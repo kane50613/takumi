@@ -1,101 +1,66 @@
 ---
 title: Astro
-description: Generate Open Graph images for every static Astro page with astro-takumi, or render an Astro component to a PDF from an endpoint.
+description: Make an Open Graph image for every static page, or render a PDF from an endpoint.
 ---
 
-[astro-takumi](https://github.com/vikas5914/astro-takumi) renders an Open Graph image for every page of an Astro site. During the build, it reads each emitted page and renders a React component or a [built-in preset](https://github.com/vikas5914/astro-takumi#presets) with Takumi. It writes each image next to its HTML file.
+[astro-takumi](https://github.com/vikas5914/astro-takumi) renders an image for every static page at build time.
 
-<Steps>
-  <Step>
-    ### Add the integration
+```npm
+npx astro add astro-takumi
+```
 
-    `astro add` adds the integration to your config. Also install React and a font. React describes the layout and never ships to the client. System fonts are unavailable, so declare every font yourself.
+It runs on Takumi 2. Pass a `render` function, such as a [preset](https://github.com/vikas5914/astro-takumi#presets). Set `site` so image URLs are absolute.
 
-    ```npm
-    npx astro add astro-takumi
-    ```
+```js title="astro.config.mjs"
+import { defineConfig } from "astro/config";
+import astroTakumi, { presets } from "astro-takumi";
 
-    ```npm
-    npm i -D react @fontsource/roboto
-    ```
+export default defineConfig({
+  site: "https://example.com",
+  integrations: [astroTakumi({ options: {}, render: presets.blackAndWhite })],
+});
+```
 
-  </Step>
-  <Step>
-    ### Configure the integration
+The built-in font covers Western European text only. Add others as URLs in `options.fonts`.
 
-    Pass the fonts and a `render` function. The presets cover common layouts. Set `site` so the integration can build absolute image URLs.
+Then add the tags to your layout. `getImagePath` returns the image URL of the current page.
 
-    <Callout>astro-takumi runs in `astro:build:done`, so it only covers statically rendered pages.</Callout>
+```astro title="src/layouts/Layout.astro"
+---
+import { getImagePath } from "astro-takumi";
 
-    ```js title="astro.config.mjs"
-    import { defineConfig } from "astro/config";
-    import * as fs from "node:fs";
-    import { fileURLToPath } from "node:url";
-    import astroTakumi, { presets } from "astro-takumi";
+const { title } = Astro.props;
+const { url, site } = Astro;
+---
 
-    export default defineConfig({
-      site: "https://example.com",
-      integrations: [
-        astroTakumi({
-          options: {
-            fonts: [fs.readFileSync(fileURLToPath(import.meta.resolve("@fontsource/roboto/files/roboto-latin-400-normal.woff")))],
-          },
-          render: presets.blackAndWhite,
-        }),
-      ],
-    });
-    ```
+<head>
+  <meta property="og:title" content={title} />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content={url.href} />
+  <meta property="og:image" content={getImagePath({ url, site })} />
+</head>
+```
 
-  </Step>
-  <Step>
-    ### Reference the image from your layout
-
-    `getImagePath` returns the URL of the current page's image.
-
-    <Callout type="warn">The build fails if `og:title`, `og:type`, or `og:image` is missing, or if `og:image` does not match that URL.</Callout>
-
-    ```astro title="src/layouts/Layout.astro"
-    ---
-    import { getImagePath } from "astro-takumi";
-
-    const { title } = Astro.props;
-    const { url, site } = Astro;
-
-    const openGraphImageUrl = getImagePath({ url, site });
-    ---
-
-    <head>
-      <title>{title}</title>
-      <meta property="og:title" content={title} />
-      <meta property="og:type" content="website" />
-      <meta property="og:url" content={url.href} />
-      <meta property="og:image" content={openGraphImageUrl} />
-    </head>
-    ```
-
-  </Step>
-</Steps>
+<Callout type="warn">
+  The build fails if `og:title`, `og:type`, `og:url`, or `og:image` is missing, or `og:image` does
+  not match `getImagePath`.
+</Callout>
 
 ## Render a PDF
 
-An endpoint can render an Astro component to a PDF with [`renderPdf`](/docs/pdf). The Container API turns the component into HTML.
+Turn a component into HTML with the Container API, then render it with [`renderPdf()`](/docs/pdf).
 
 ```npm
 npm i takumi-js
 ```
 
-The Container API returns only the component's markup, and Astro moves a plain `<style>` block to the page head. Mark the block `is:inline` so it stays in the HTML. Inline styles are not scoped, so they apply to the whole PDF.
+Mark `<style>` as `is:inline` so it stays in that HTML. The styles then apply to the whole PDF.
 
 ```astro title="src/components/Invoice.astro"
----
-const { id, total } = Astro.props;
----
-
-<h1>Invoice {id}</h1>
-<p>Total: ${total}</p>
+<h1>Invoice 1042</h1>
 
 <style is:inline>
-  h1 { font-family: Geist; }
+  h1 { color: #e11d48; }
 </style>
 ```
 
@@ -107,15 +72,8 @@ import Invoice from "../components/Invoice.astro";
 
 export const GET: APIRoute = async () => {
   const container = await AstroContainer.create();
-  const html = await container.renderToString(Invoice, { props: { id: 1042, total: 1290 } });
-  const pdf = await renderPdf(html, { size: "a4" });
+  const pdf = await renderPdf(await container.renderToString(Invoice), { size: "a4" });
 
   return new Response(pdf, { headers: { "content-type": "application/pdf" } });
 };
 ```
-
-With the default static output, `astro build` writes `dist/invoice.pdf` at build time. In server output, the endpoint renders on every request.
-
-## Next steps
-
-Load more fonts with [Fonts](/docs/fonts). Style the layout with [Styles](/docs/styles).

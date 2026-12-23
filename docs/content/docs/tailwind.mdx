@@ -1,0 +1,154 @@
+---
+title: Tailwind
+description: Use the tw prop without a build step, or pass the CSS your Tailwind build writes.
+---
+
+The `tw` prop takes Tailwind classes. It needs no build step.
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const image = await render(<div tw="bg-blue-500 p-4 text-white text-2xl">Hello</div>);
+await Bun.write("out.png", image);
+```
+
+Arbitrary values work, but not every class does. The [utility table](https://github.com/kane50613/takumi/blob/master/takumi-core/src/style/tw/utility.rs) lists what is supported.
+
+## Variants
+
+| Variant                              | Applies                                                  |
+| :----------------------------------- | :------------------------------------------------------- |
+| `sm:` to `2xl:`                      | At that viewport width and up.                           |
+| `max-md:`, `min-[600px]:`            | Below, or from, a width.                                 |
+| `@md:`, `@max-md:`                   | By the width of the nearest `@container`.                |
+| `dark:`                              | With the `colorScheme: "dark"` option.                   |
+| `portrait:`, `landscape:`, `print:`  | By the output's shape or type. `print:` is PDF.          |
+| `rtl:`, `ltr:`                       | By text direction.                                       |
+| `motion-safe:`                       | Always.                                                  |
+| `motion-reduce:`, `contrast-*:`      | Never.                                                   |
+| `first:`, `last:`, `only:`, `empty:` | By position or content. `-of-type` forms work too.       |
+| `odd:`, `even:`, `nth-3:`            | Also `nth-[2n+1]:`, `nth-last-3:`, and `nth-of-type-3:`. |
+| `not-first:` and the like            | Elements the position variant misses.                    |
+| `before:`, `after:`                  | Pseudo-elements. Spaces in `content-['…']` are `_`.      |
+| `[&>*]:`, `[&_p]:`, `[.dark_&]:`     | Any selector.                                            |
+| `hover:`, `focus:`, `active:`        | Never. The image is static.                              |
+
+`group-*`, `peer-*`, `has-*`, `data-*`, and `aria-*` variants are not supported.
+
+```tsx twoslash
+<div tw="p-3 odd:bg-slate-100 first:rounded-t-lg after:content-['NEW'] after:ml-2">Row</div>
+```
+
+Write selector variants before `before:` and `after:`, as in `[&_li]:before:`. `<img>` has neither.
+
+## Preflight
+
+Preflight is off, so an `<h1>` keeps its margin. Turn it on with one line:
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const image = await render(<h1 tw="text-4xl">Hello</h1>, {
+  css: `@import "tailwindcss";`, // [!code highlight]
+});
+```
+
+| Import                                                              | Preflight |
+| ------------------------------------------------------------------- | --------- |
+| `tailwindcss`, `tailwindcss/index.css`, `tailwindcss/preflight.css` | on        |
+| `tailwindcss/theme.css`, `tailwindcss/utilities.css`                | off       |
+
+Modifiers such as `layer(base)` and `source(none)` are ignored.
+
+<Callout type="warn">
+  Without Preflight, `border-l-2 border-dashed` also draws 3px borders on the other three sides.
+</Callout>
+
+Text fields and `<textarea>` are drawn with Chromium's default size, font, and border. `value`, `size`, `rows`, and `cols` work.
+
+## Design tokens
+
+Utilities read CSS variables, as in Tailwind. Declare only the ones you want to change.
+
+### Declaring tokens
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const image = await render(<div tw="bg-brand-500 p-gutter">Hello</div>, {
+  css: `:root { --color-brand-500: #5b21b6; --spacing-gutter: 2.5rem; }`, // [!code highlight]
+});
+```
+
+A `@theme` block works too. For values from your data, pass a rule object, which rejects invalid values:
+
+```ts
+const css = { selector: ":root", style: { "--color-brand-500": brandColor } };
+```
+
+### Which utilities read a token
+
+| Token                                               | Utilities                                           |
+| --------------------------------------------------- | --------------------------------------------------- |
+| `--color-*`                                         | `bg-*`, `text-*`, `border-*`, and other colors      |
+| `--spacing`, `--spacing-*`                          | `p-*`, `m-*`, `w-*`, `gap-*`, `inset-*`             |
+| `--container-*`                                     | `max-w-*`                                           |
+| `--text-*`, `--text-*--line-height`                 | `text-*` size and line height                       |
+| `--font-*`, `--font-weight-*`                       | `font-*`                                            |
+| `--tracking-*`, `--leading-*`                       | `tracking-*`, `leading-*`                           |
+| `--radius-*`                                        | `rounded-*`                                         |
+| `--aspect-*`                                        | `aspect-*`                                          |
+| `--blur-*`, `--drop-shadow-*`                       | `blur-*`, `backdrop-blur-*`, `drop-shadow-*`        |
+| `--shadow-*`, `--inset-shadow-*`, `--text-shadow-*` | Shadow sizes. Color utilities don't recolor yours.  |
+| `--animate-*`                                       | `animate-*`, with your `@keyframes`                 |
+| `--breakpoint-*`                                    | `sm:` to `2xl:`, or new ones. Set in plain `:root`. |
+
+The blur and shadow tokens only change built-in names such as `--shadow-md`. They can't add new ones.
+
+### Overriding tokens
+
+Tokens follow the normal cascade, so a media query or selector can override them. In a `css` array, the later entry wins.
+
+## Tailwind with your bundler
+
+For full Tailwind, compile it yourself and pass the result to `css`. With Vite:
+
+```tsx
+import { ImageResponse } from "takumi-js";
+import stylesheet from "./global.css?inline"; // [!code highlight]
+
+export function GET() {
+  return new ImageResponse(<div className="text-4xl">Hello</div>, { css: stylesheet });
+}
+```
+
+Add `tailwindcss()` from `@tailwindcss/vite` to your Vite plugins. Your CSS can use [what Takumi supports](/docs/styles#css).
+
+## Utilities in the cascade
+
+| Against a utility            | Winner           |
+| ---------------------------- | ---------------- |
+| An unlayered stylesheet rule | The rule         |
+| A rule in a named `@layer`   | The utility      |
+| The `style` prop             | The `style` prop |
+
+A `!` utility beats all of these normal declarations. Class order does not matter between utilities. Use [`tailwind-merge`](https://github.com/dcastil/tailwind-merge) to let a later class win.
+
+## Tailwind at-rules
+
+| At-rule                 | Support                                | Rejected               |
+| ----------------------- | -------------------------------------- | ---------------------- |
+| `@theme`                | Read as `:root`, with its `@keyframes` | `prefix()`             |
+| `@import "tailwindcss"` | Top level only, for Preflight          | Other import targets   |
+| `@apply`                | Expands utilities, `!` included        | Variants such as `md:` |
+
+`@utility`, `@custom-variant`, `@source`, `@plugin`, and `@config` need the [bundler setup](#tailwind-with-your-bundler).
+
+## Where this differs from Tailwind
+
+| Case                               | In Takumi                                  |
+| ---------------------------------- | ------------------------------------------ |
+| `--color-red-500: initial`         | Falls back to the built-in red.            |
+| Bare `rounded`                     | Ignores your `--radius-*`.                 |
+| `--spacing` without a unit         | Counts as pixels.                          |
+| `--color-brand: var(--background)` | Follows overrides without `@theme inline`. |

@@ -1,34 +1,24 @@
 ---
 title: Charts
-description: Render an ECharts or other SVG chart to a PNG image with Takumi, with fonts that cover every label.
+description: Draw a chart from ECharts or another SVG library to an image.
 ---
 
-To render a chart, generate it as an SVG string and pass that string to an `<img>`. Takumi draws the SVG, so the chart library never runs in a browser. The library must be able to output SVG in your runtime.
-
-## Render an ECharts chart
-
-Install ECharts alongside `takumi-js`.
+Make the chart as an SVG string, then pass it to `<img src>`.
 
 ```npm
 npm i echarts takumi-js react
 ```
 
-This example draws a bar chart and saves it as a PNG. ECharts uses its SVG server renderer, so it needs no DOM or canvas.
+## Render an ECharts chart
 
-```tsx twoslash title="Render a chart to PNG"
+```tsx twoslash title="chart.tsx"
 import * as echarts from "echarts";
-import { render, googleFonts } from "takumi-js";
-import { writeFile } from "node:fs/promises";
+import { googleFonts, render } from "takumi-js";
 
-const chart = echarts.init(null, null, {
-  renderer: "svg",
-  ssr: true,
-  width: 560,
-  height: 360,
-});
+const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width: 560, height: 360 });
 
 chart.setOption({
-  animation: false,
+  animation: false, // [!code highlight]
   textStyle: { fontFamily: "Inter" },
   xAxis: { type: "category", data: ["Q1", "Q2", "Q3", "Q4"] },
   yAxis: { type: "value" },
@@ -38,47 +28,25 @@ chart.setOption({
 const svg = chart.renderToSVGString();
 chart.dispose();
 
-const png = await render(
-  <img
-    src={svg}
-    alt="Quarterly revenue: 320, 730, 550, and 910"
-    style={{ width: 560, height: 360 }}
-  />,
-  { width: 560, height: 360, fonts: googleFonts(["Inter"]) },
-);
-
-await writeFile("revenue.png", png);
-```
-
-Keep `animation: false` for static output. With animation on, the SVG can capture an empty or half-drawn chart. Dispose of the ECharts instance once you have the SVG. The SVG string goes straight into `src`, so it needs no `images` entry. In an HTML string, put the SVG markup inside the document.
-
-For PDF output, see [Charts in PDF](/docs/pdf/charts).
-
-## Fonts for chart labels
-
-Pass fonts that cover every label, tick, and legend entry through `fonts`. Takumi reads the text inside the SVG, so the `googleFonts` subsets that only chart labels use still load:
-
-```tsx twoslash title="Load chart label fonts"
-import { render, googleFonts } from "takumi-js";
-
-declare const chart: string;
-// ---cut---
-const image = await render(<img src={chart} width={600} height={400} />, {
-  fonts: await googleFonts(["Noto Sans TC"]),
+const png = await render(<img src={svg} width={560} height={360} />, {
+  width: 560,
+  height: 360,
+  fonts: googleFonts(["Inter"]),
 });
+
+await Bun.write("revenue.png", png);
 ```
 
-Then set ECharts `textStyle.fontFamily` to `"Noto Sans TC"`. For offline output, load bundled font bytes instead. See [Fonts in CI and offline renders](/docs/fonts#fonts-in-ci-and-offline-renders).
+Keep `animation: false`, or the chart can come out empty or half drawn.
 
-## Use another chart library
+For PDFs, see [Charts in PDF](/docs/pdf/charts).
 
-Takumi takes the SVG output, not the library's interactive component. Generate the final chart before you call `render()`.
+## Label fonts [#fonts-for-chart-labels]
 
-| Library               | SVG generation                                            |
-| --------------------- | --------------------------------------------------------- |
-| ECharts               | `ssr: true`, then `renderToSVGString()`                   |
-| Vega or Vega-Lite     | Create a Vega view and call `toSVG()`                     |
-| d3-shape and d3-scale | Build SVG elements from computed paths and coordinates    |
-| React SVG components  | Render supported components with `renderToStaticMarkup()` |
+Pass [`fonts`](/docs/fonts) that cover every label. Without them, text outside Western European languages goes missing.
 
-A library that needs a DOM or canvas needs its own server rendering setup. If it outputs a PNG, pass that image to Takumi instead. A raster chart stays raster in a PDF.
+## Other chart libraries [#use-another-chart-library]
+
+Any SVG string works as `src`. React components that return `<svg>` need no string, so pass them as JSX.
+
+A library that needs a DOM or canvas needs its own server setup. If it outputs PNG, pass that as the image. It stays raster in a PDF.

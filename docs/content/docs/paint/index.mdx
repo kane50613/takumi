@@ -1,87 +1,83 @@
 ---
 title: Paint
-description: Lay out JSX or HTML with paint and get the shapes, text runs, and images to draw with your own renderer.
+description: Get laid-out shapes, text, and images to draw yourself.
 index: true
 ---
 
-Use `paint()` when you want the laid-out boxes, text runs, and images and plan to draw them with your own renderer. You can draw the tree on Canvas, write it into editable slides such as PPTX, or pass it to a native drawing API.
-
-`paint()` shares one layout engine, a port of Chromium's layout, with [image output](/docs) and [PDF output](/docs/pdf). Those produce pixels or pages. `paint()` returns a paint tree that says what to draw, where, and in which order, with every CSS value resolved.
-
-<PaintPipeline />
-
-## Install
+`paint()` turns JSX or HTML into a paint tree. You draw it on Canvas, into PPTX slides, or with a native API.
 
 ```npm
 npm i takumi-js @takumi-rs/wasm
 ```
 
+Keep both packages at the same version.
+
+<PaintPipeline />
+
 ## Paint JSX
 
-`paint()` takes JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees), and returns a `PaintTree`. The demos on these pages paint this card when the site builds.
+`paint()` takes JSX, an HTML string, or an element tree, and returns a `PaintTree`.
 
 <include cwd meta='twoslash title="card.tsx" {3,31}'>
   app/components/mdx/paint/examples/card.tsx
 </include>
 
-## Read the nodes
+Next, [draw the tree](/docs/paint/drawing).
 
-`tree.nodes` lists every node in document order.
+## Read the nodes
 
 ```tsx twoslash title="inspect.tsx"
 import { paint } from "takumi-js";
 
 const tree = await paint(
-  <div id="card" style={{ width: 240, padding: 16, background: "#F7F3EC" }}>
+  <p>
     Hello <b>world</b>
-  </div>,
+  </p>,
   { width: 320 },
 );
 
-const card = tree.nodes.find((node) => node.type === "box" && node.element?.id === "card");
-console.log(card?.drawables[0]); // { type: "fill", role: "background", shape: { type: "rect", … }, … }
-
 for (const node of tree.nodes) {
   if (node.type !== "text") continue;
-  for (const run of node.runs) console.log(run.text, run.element?.tagName, run.font.family); // [!code highlight]
+  for (const run of node.runs) console.log(run.text, run.font.family); // [!code highlight]
 }
 ```
 
-| Node    | Holds                                                                                                                                                                                          |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `box`   | A CSS box with its background, border, shadows, and children, one line of an inline element, an inline element painting as a layer of its own, or the outlines of the inline elements in a box |
-| `text`  | One paragraph, or the part of it an inline layer paints, as shaped runs in visual order                                                                                                        |
-| `image` | A replaced image, such as `<img>` or an SVG                                                                                                                                                    |
+| Node    | Holds                                                                         |
+| ------- | ----------------------------------------------------------------------------- |
+| `box`   | Background, border, shadows, and children. Inline elements can add their own. |
+| `text`  | A paragraph, or part of one, as shaped runs.                                  |
+| `image` | An `<img>` or SVG.                                                            |
 
-<Callout type="info">
-  Lengths are in device pixels. `devicePixelRatio` scales CSS lengths during layout.
-</Callout>
+Lengths are in device pixels. `tree.toJSON()` returns plain JSON without font files.
 
-`tree.toJSON()` returns the tree as plain JSON, without font files, so you can hand it to another process.
+## Images and emoji [#remote-images]
 
-## Choose a guide
+`paint()` downloads the images and `@font-face` files your markup uses. `images` sets the [fetch limits](/docs/images#fetch-limits).
 
-| Need                           | Read                                     |
-| ------------------------------ | ---------------------------------------- |
-| Draw nodes in order            | [Drawing](/docs/paint/drawing)           |
-| Place text or lay it out again | [Text runs](/docs/paint/text)            |
-| Check options and field types  | [Paint reference](/docs/paint/reference) |
+It loads no emoji set by default. Pass `loadFallbacks` to get emoji as images.
 
-## Reuse a renderer
+```ts twoslash title="emoji.ts"
+import { defaultFallbacks, paint } from "takumi-js";
 
-`paint()` runs on the renderer that images share. To keep fonts and a cache of your own, create a `Renderer` and call its `paint()`. Declare it with `using` to release its memory at the end of the scope, or call `dispose()`.
+const tree = await paint("<p>Ship it 🚀</p>", {
+  width: 320,
+  loadFallbacks: defaultFallbacks(), // [!code highlight]
+});
+```
+
+## Reuse a renderer [#reuse-a-painter]
+
+Create a `Renderer` to keep fonts and a cache of your own.
 
 ```tsx twoslash title="renderer.tsx"
 import { Renderer } from "takumi-js";
 
 using renderer = new Renderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
-
 const tree = await renderer.paint(<p>Hello</p>, { width: 320 });
-console.log(tree.height);
 ```
 
-The same renderer also renders images and PDFs. It takes `fonts` and the [`cache` option](/docs/caching).
+`using` releases its memory at the end of the scope. See the [reference](/docs/paint/reference) for options.
 
 ## Runtimes
 
-`paint()` renders with WebAssembly on every runtime. On Node.js and Bun it runs on a WebAssembly renderer beside the native addon, so install `@takumi-rs/wasm` at the version of `takumi-js`. The paint code is a separate chunk of the binary, fetched the first time you paint. A bundle that never imports `paint` leaves it out. The `takumi-paint` package re-exports `takumi-js`, with the paint tree's `PaintTextNode` and `PaintImageNode` named `TextNode` and `ImageNode`.
+`paint()` runs on WebAssembly on every runtime, Node.js and Bun included. That is why you install `@takumi-rs/wasm`. See [Runtimes](/docs/runtimes).

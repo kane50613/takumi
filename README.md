@@ -26,7 +26,7 @@ Takumi is a Rust layout engine whose block, inline, flexbox, grid, and table lay
 | [`takumi`](./takumi) ([docs](https://docs.rs/takumi))                               | Images, animations, and SVG from a node tree or HTML          | Rust                                               |
 | [`takumi-cli`](./takumi-cli) ([docs](https://takumi.kane.tw/docs/cli))              | Images, SVG, and PDF from HTML files in allowed directories   | Terminal                                           |
 
-Low-level bindings live in [`@takumi-rs/core`](./takumi-napi) and [`@takumi-rs/wasm`](./takumi-wasm), and each exports the node and font helpers. See the [node reference](https://takumi.kane.tw/docs/reference#node-types) for the underlying node-tree format.
+Low-level bindings live in [`@takumi-rs/core`](./takumi-napi) and [`@takumi-rs/wasm`](./takumi-wasm). See [element trees](https://takumi.kane.tw/docs/reference/render#element-trees) for the format they read.
 
 ## Quick Start
 
@@ -137,7 +137,7 @@ const image = await render(
 );
 ```
 
-`render()` registers only the font subsets the content uses, and every render in the process shares the fonts it loaded. See [Fonts](https://takumi.kane.tw/docs/fonts#reusing-fonts-across-renders).
+`render()` registers only the font subsets the content uses, and every render in the process shares the fonts it loaded. See [Fonts](https://takumi.kane.tw/docs/font-loading#reusing-fonts-across-renders).
 
 </details>
 

@@ -1,21 +1,19 @@
 ---
 title: renderPdf()
-description: Every option renderPdf() takes, grouped by what it sets, and what it returns.
+description: Every option of renderPdf().
 ---
 
-`renderPdf()` lays out JSX, an HTML string, or a node tree across pages and resolves to the PDF bytes, a `Uint8Array`.
-
-```ts twoslash title="Render a document"
+```ts twoslash
 import { renderPdf } from "takumi-js";
 
 const pdf = await renderPdf("<h1>Invoice 1042</h1>", { size: "letter", outline: true });
 ```
 
-It uses one renderer shared by every call. To keep a font registry of your own, call `renderPdf()` on a [`Renderer`](/docs/pdf/reference/renderer), which takes the same options.
+The input is JSX, an HTML string, or an element tree. The result is a `Uint8Array`. All calls share one renderer. Use [`Renderer`](/docs/pdf/reference/renderer) for your own.
 
 ## Page
 
-These options lay content out across pages. They can't be combined with `viewport`.
+These can't be combined with `viewport`.
 
 <TypeTable
   type={{
@@ -37,12 +35,12 @@ These options lay content out across pages. They can't be combined with `viewpor
       typeDescriptionLink: "/docs/pdf/page-setup#automatic-margins",
     },
     header: {
-      type: "JSX | string | Node | false",
+      type: "JSX | string | Element | false",
       description: "A band repeated in the top margin of every page.",
       typeDescriptionLink: "/docs/pdf/headers",
     },
     footer: {
-      type: "JSX | string | Node | false",
+      type: "JSX | string | Element | false",
       description: "A band repeated in the bottom margin of every page.",
       typeDescriptionLink: "/docs/pdf/headers",
     },
@@ -54,7 +52,7 @@ These options lay content out across pages. They can't be combined with `viewpor
     },
     pageRanges: {
       type: "(number | { from?, to? })[]",
-      description: "The pages the file keeps, counted from 1. Page numbers still count every page.",
+      description: "Pages to keep, counted from 1. Page numbers still count every page.",
       typeDescriptionLink: "/docs/pdf/pagination#page-ranges",
     },
   }}
@@ -84,9 +82,8 @@ These options lay content out across pages. They can't be combined with `viewpor
       typeDescriptionLink: "/docs/styles#css",
     },
     fonts: {
-      type: "FontLoader[]",
-      description:
-        "Fonts to load: URLs, bytes, descriptors, or `googleFonts()` entries. A loaded font is reused while the renderer's cache keeps it.",
+      type: "FontLoader[] | Promise<FontLoader[]>",
+      description: "URLs, bytes, descriptors, or `googleFonts()` entries.",
       typeDescriptionLink: "/docs/pdf/assets#fonts",
     },
     fontFamilies: {
@@ -97,20 +94,24 @@ These options lay content out across pages. They can't be combined with `viewpor
     images: {
       type: "ImageLoader[] | { sources?, cache?, fetch?, timeout?, maxBytes?, allowUrl? }",
       description:
-        "Images by `src` that the render draws without fetching, and how it fetches the rest.",
+        "Images by `src` to draw without fetching, and how to fetch the rest. A URL that `allowUrl` refuses rejects the render.",
       typeDescriptionLink: "/docs/pdf/assets#images",
     },
     lang: {
       type: "string",
-      description:
-        "The BCP 47 language of the root element. Tagged output and metadata use it too.",
+      description: "BCP 47 language of the document.",
     },
     uncoveredText: {
       type: '"error" | "placeholder" | "blank"',
       default: '"error"',
+      description: "What to do with a character no font covers.",
+      typeDescriptionLink: "/docs/pdf/assets#coverage",
+    },
+    loadFallbacks: {
+      type: "FallbacksLoader",
       description:
-        'What a character no font covers becomes. `"error"` fails the render and names the character.',
-      typeDescriptionLink: "/docs/pdf/assets#uncovered-text",
+        "Returns fonts or images for characters no font draws, such as `defaultFallbacks()` for emoji.",
+      typeDescriptionLink: "/docs/pdf/assets#emoji",
     },
     backgroundColor: {
       type: "string",
@@ -125,15 +126,13 @@ These options lay content out across pages. They can't be combined with `viewpor
   type={{
     metadata: {
       type: "{ title?, description?, authors?, keywords?, creator?, creationDate?, xmp? }",
-      description:
-        "The document properties a viewer shows. An HTML `<title>` is not read. `creationDate` is UTC, and setting it keeps the bytes reproducible.",
+      description: "Document properties. An HTML `<title>` is not read.",
       typeDescriptionLink: "/docs/pdf/links#document-metadata",
     },
     outline: {
       type: "boolean",
       default: "false",
-      description:
-        "Adds bookmarks for `h1` to `h6` headings. PDF/UA output adds them whatever this says.",
+      description: "Bookmarks from `h1` to `h6`. PDF/UA output always has them.",
       typeDescriptionLink: "/docs/pdf/links#outline",
     },
     attachments: {
@@ -143,22 +142,39 @@ These options lay content out across pages. They can't be combined with `viewpor
     },
     pdfa: {
       type: '"2a" | "2b" | "2u" | "3a" | "3b" | "3u" | "4" | "4f"',
-      description:
-        "A PDF/A level to write and validate. A file that fails validation rejects the render.",
+      description: "PDF/A level. A document that fails it rejects the render.",
       typeDescriptionLink: "/docs/pdf/conformance",
     },
     tagged: {
       type: 'boolean | "ua1" | "ua2"',
       default: "true",
-      description:
-        'Writes the structure tree, and with `"ua1"` or `"ua2"` validates it against PDF/UA.',
+      description: 'Accessibility tags. `"ua1"` and `"ua2"` validate against PDF/UA.',
       typeDescriptionLink: "/docs/pdf/conformance#tagged-output",
     },
     signal: {
       type: "AbortSignal",
-      description: "Stops the render before it reads or draws the document.",
+      description: "Cancels the render.",
+    },
+    onWarning: {
+      type: "(warning: { code, message }) => void",
+      description:
+        "Receives each warning in place of the console. What it throws rejects the render.",
     },
   }}
 />
 
-The types reject combinations a standard forbids. For example, `pdfa: "2a"` with `tagged: false`, or `attachments` with a PDF/A-2 level, fail to typecheck. See [Compatible options](/docs/pdf/conformance#compatible-options).
+Combinations a standard forbids are type errors. See [Compatible options](/docs/pdf/conformance#compatible-options).
+
+## Warnings and errors
+
+A warning means the PDF was written without something, such as an image that failed to load. An engine failure rejects with a `TakumiError`.
+
+| `code`            | Cause                                                            |
+| ----------------- | ---------------------------------------------------------------- |
+| `"invalid-input"` | An option, tree, or value that cannot be read or is out of range |
+| `"font"`          | A font failed to load, or no font draws a character              |
+| `"image"`         | An image could not be decoded                                    |
+| `"encode"`        | The PDF could not be written, such as a PDF/A failure            |
+| `"internal"`      | An unexpected failure                                            |
+
+A failed download or an argument of the wrong type throws a plain `Error` or `TypeError`. An aborted render rejects with `AbortError`.

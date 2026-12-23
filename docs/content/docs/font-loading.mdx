@@ -1,0 +1,231 @@
+---
+title: Font loading in depth
+description: Every form of the fonts option, and how to reuse, release, or replace fonts.
+---
+
+Start with [Fonts](/docs/fonts). This page lists the rest.
+
+## The `fonts` option
+
+Every render function and `ImageResponse` take `fonts`, as an array or a promise of one.
+
+| Entry      | Form                                                             |
+| ---------- | ---------------------------------------------------------------- |
+| URL string | Fetched when needed. Name, weight, and style come from the file. |
+| Raw bytes  | `Uint8Array`, `ArrayBuffer`, or `Buffer`.                        |
+| Descriptor | An object. Its fields override what the file reports.            |
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const image = await render(<div tw="font-mono">let x = 1;</div>, {
+  fonts: [
+    {
+      name: "Geist Mono",
+      generic: "monospace", // [!code highlight]
+      data: () => Bun.file("GeistMono.woff2").bytes(),
+    },
+  ],
+});
+await Bun.write("out.png", image);
+```
+
+| Descriptor field | Effect                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------- |
+| `name`           | The family name.                                                                            |
+| `data`           | Bytes, or a function that returns them.                                                     |
+| `weight`         | Pins the font to one weight. Leave it out for a variable font.                              |
+| `style`          | The font style.                                                                             |
+| `generic`        | A generic family such as `monospace`, which `font-mono` then finds.                         |
+| `key`            | Tells apart fonts that load through a function. See [reuse](#reusing-fonts-across-renders). |
+| `unicodeRange`   | Inclusive `[start, end]` codepoint ranges the font covers.                                  |
+| `cache`          | `"auto"` or `"none"`. See [Fonts used once](#fonts-used-once).                              |
+| `optional`       | `true` renders without the font [when it fails](#fonts-that-may-fail).                      |
+
+Takumi reads WOFF2, WOFF, TTF, OTF, and TTC. A Cloudflare Worker with a compatibility date before `2026-08-04` needs the `nodejs_compat` flag for WOFF2. If two faces match equally, the one listed last wins. URL fonts follow the [fetch limits](/docs/images#fetch-limits) you pass in `images`.
+
+## Google Fonts options
+
+```ts twoslash
+import { googleFonts } from "takumi-js";
+
+const fonts = await googleFonts([
+  "Inter",
+  { name: "Fraunces", weight: "100..900", style: "italic", axes: { opsz: "9..144" } },
+]);
+```
+
+| Family field | Default    | Accepts                                                |
+| ------------ | ---------- | ------------------------------------------------------ |
+| `name`       | required   | A family name.                                         |
+| `weight`     | `400`      | A weight, an array, or a range such as `"100..900"`.   |
+| `style`      | `"normal"` | `"normal"`, `"italic"`, or both.                       |
+| `axes`       | none       | `{ tag: value }`, or `{ tag: "min..max" }` to vary it. |
+| `generic`    | none       | A generic family keyword for every subset.             |
+
+A weight range loads the variable font. To set request options, pass an object with `families`:
+
+| Option      | Effect                                                 |
+| ----------- | ------------------------------------------------------ |
+| `families`  | The families, in fallback order.                       |
+| `text`      | Loads only [these characters](#fonts-for-known-text).  |
+| `display`   | The `font-display` value sent with the request.        |
+| `cacheMode` | `"auto"` or `"none"`. Sets `cache` on every subset.    |
+| `cache`     | Your own `Map` for CSS responses.                      |
+| `baseUrl`   | A css2 mirror, such as `https://fonts.bunny.net/css2`. |
+
+It also takes `timeout`, `signal`, `maxBytes`, `allowUrl`, and `fetch`, as [images](/docs/images#fetch-limits) do. The timeout applies to each request, not the whole render.
+
+### Fonts for known text
+
+```ts twoslash
+import { googleFonts } from "takumi-js";
+
+const title = "東京の夜景";
+const fonts = await googleFonts({ families: ["Noto Sans JP"], text: title });
+```
+
+Each face becomes one small file. Use it on Workers and other short-lived runtimes, or for titles that repeat. Leave it out on a long-running server with varied text.
+
+Put all the text of a render in one `text`, or Arabic and Devanagari shaping can break. Past 6000 URL-encoded characters, `googleFonts` ignores `text`.
+
+## From `@font-face` rules
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const image = await render(<div style={{ fontFamily: "Brand" }}>Hello</div>, {
+  css: `@font-face { font-family: Brand; src: url("https://example.com/Brand.woff2"); }`,
+});
+await Bun.write("out.png", image);
+```
+
+- Put the rule in `css` or a `<style>` tag. Only the files your text needs download.
+- If a `src` fails, the next one is tried.
+- `local()` names a font from `fonts`, by full name or PostScript name.
+- A relative URL needs your own `images.fetch`.
+
+## Fonts in CI and offline renders
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const inter = await Bun.file("Inter.woff2").bytes();
+
+const image = await render(<div style={{ fontFamily: "Inter" }}>Hello</div>, {
+  fonts: [{ name: "Inter", data: inter }],
+});
+await Bun.write("out.png", image);
+```
+
+## Subsetting
+
+Takumi downloads only the `unicode-range` subsets your text uses. A URL string or raw bytes is a whole file and always loads. A subset declared without a weight or style counts as normal until it loads.
+
+## Reusing fonts across renders
+
+<span id="preloading-with-registerfont" />
+
+Define the list once, outside your handler.
+
+```tsx twoslash
+import { ImageResponse } from "takumi-js";
+
+const fonts = ["https://example.com/Inter.woff2"]; // [!code highlight]
+
+Bun.serve({
+  fetch: () => new ImageResponse(<div>Hello</div>, { fonts }),
+});
+```
+
+A renderer loads a font once and recognizes it by this:
+
+| Entry                      | Recognized by                                                        |
+| -------------------------- | -------------------------------------------------------------------- |
+| URL string                 | The URL.                                                             |
+| Raw bytes                  | The bytes.                                                           |
+| Descriptor with bytes      | The bytes, `name`, `weight`, `style`, `unicodeRange`, `generic`.     |
+| Descriptor with a function | `key`, or else `name`, `weight`, `style`, `unicodeRange`, `generic`. |
+
+<Callout type="warn">
+  The function itself is not compared. Two different files with the same fields load as one. Give
+  each its own `key`.
+</Callout>
+
+A render's `fonts` reach only that render.
+
+## Fonts on your own renderer [#releasing-fonts]
+
+`new Renderer()` takes `fonts` that every one of its renders can name in `font-family`.
+
+```tsx twoslash
+import { Renderer } from "takumi-js";
+
+using renderer = new Renderer({ fonts: ["https://example.com/Inter.woff2"] }); // [!code highlight]
+const image = await renderer.render(<div>Hello</div>);
+```
+
+- They load on the first render and stay until the renderer is disposed.
+- They are fallbacks only when a render passes no `fonts` or `fontFamilies`.
+- A font that fails rejects the render, even with `optional: true`.
+
+`renderer.dispose()`, or the end of a `using` block, releases its fonts and memory. Later calls reject. To drop the fonts that renders load, see [Release fonts](/docs/caching#release-fonts).
+
+## Fonts used once
+
+Set `cache: "none"` on a descriptor, or `cacheMode: "none"` on `googleFonts`. The renderer drops the font after the render. Subsets loaded with `text` are always dropped this way.
+
+The downloaded file stays in the [download store](/docs/caching#downloaded-bytes).
+
+## Fonts that may fail
+
+A font that fails to download or decode rejects the render, unless it is optional. So does a URL that `allowUrl` refuses.
+
+```ts twoslash
+import { fontFromUrl } from "takumi-js";
+
+const fonts = [
+  fontFromUrl("https://cdn.example.com/Brand.woff2", { optional: true }), // [!code highlight]
+];
+```
+
+A descriptor takes `optional: true` directly. `fontFromUrl` uses its own fetch options, not the ones in `images`.
+
+## What a render could not draw
+
+These print a `console.warn` starting with `takumi: `, and the render goes on:
+
+- Characters no font covers.
+- A family in `font-family` or `fontFamilies` that no font provides.
+- An optional font or `@font-face` file that failed to load.
+- An image that failed to [load or decode](/docs/images#failed-fetches).
+
+To send them elsewhere or fail the render, pass [`onWarning`](/docs/troubleshooting#handle-warnings).
+
+## Load fonts for missing characters
+
+`loadFallbacks` runs only when no font covers some characters.
+
+```tsx twoslash
+import { googleFonts, render } from "takumi-js";
+
+const image = await render(<div>こんにちは</div>, {
+  loadFallbacks: async (fallbacks) => {
+    // [!code highlight:3]
+    const text = fallbacks.map(({ grapheme }) => grapheme).join("");
+    const fonts = await googleFonts({ families: ["Noto Sans JP"], text });
+    return fonts.map((font) => ({ type: "font", font }));
+  },
+});
+await Bun.write("out.png", image);
+```
+
+Each item has a `grapheme` and a `type`, `emoji` or `text`. Return any of these:
+
+| Return                             | Effect                        |
+| ---------------------------------- | ----------------------------- |
+| `{ type: "font", font }`           | Adds the font to this render. |
+| `{ type: "image", grapheme, src }` | Draws an image in its place.  |
+| `undefined` or `[]`                | Renders with what is there.   |
+
+Your function replaces the one that draws emoji. Call [`defaultFallbacks()`](/docs/images#emoji) inside it to keep them.

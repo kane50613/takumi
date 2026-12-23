@@ -1,92 +1,69 @@
 ---
 title: Performance
-description: Reuse renderers, measure before you size the caches, and keep memory and render time down on a server.
+description: Keep render time and memory low on a server.
 ---
 
-Reuse the renderer, size its cache, and measure before you change the size. Each section below covers one of these steps and the limits that go with it.
+Reuse one renderer and one `fonts` list. `render` and `ImageResponse` already share a renderer.
 
-## Reuse the renderer
+```tsx twoslash
+import { ImageResponse } from "takumi-js";
 
-```tsx twoslash title="Reuse the renderer"
-import { render } from "takumi-js";
+const fonts = ["https://example.com/Inter.woff2"]; // [!code highlight]
 
-const image = await render(<div tw="p-8 text-4xl">Hello Takumi</div>, {
-  width: 1200,
-  height: 630,
+Bun.serve({
+  fetch: () => new ImageResponse(<div tw="p-8 text-4xl">Hello</div>, { fonts }),
 });
 ```
 
-`render` and `ImageResponse` share one renderer per process, so fonts, decoded images, and parsed stylesheets survive between renders without setup. Define the `fonts` list once at module level, so every render passes the same entries and each file [decodes once](/docs/fonts#reusing-fonts-across-renders). [Caching](/docs/caching) lists what a renderer keeps and how to size its cache.
+Measure the first render apart from later ones, because it loads fonts. Then tune the [cache size](/docs/caching#set-a-renderers-cache-size).
 
-### Share one renderer between requests
+<span id="reuse-the-renderer" />
+<span id="a-panic-ends-the-process" />
 
-One renderer takes overlapping calls without a lock. Concurrent requests can call `render`, `measure`, and `renderAnimation` on it at once, and each call draws what it would draw alone with the same fonts. Two calls that list the same font load it once. On WebAssembly, JavaScript runs one call into the module at a time, and other calls run only while one waits for a font or image to download. The native renderer draws calls in parallel on worker threads, and each draw keeps the fonts it started with.
+## Share one renderer between requests
 
-A few calls change what overlapping calls see:
+Concurrent calls on one `Renderer` are safe. The native build draws them in parallel. WebAssembly runs one at a time.
 
-- With [`cache.fonts: "none"`](/docs/caching#release-fonts), a call can release a font another call loaded. The other call loads it again before it draws. A call that lists several fonts can still draw without some of them.
-- `dispose()` rejects new calls and calls still waiting for the renderer to initialize. Calls already using the renderer can finish. Takumi releases its fonts and memory when the last call settles.
+| Action            | Effect on other calls                                          |
+| :---------------- | :------------------------------------------------------------- |
+| `dispose()`       | New calls reject. Calls already drawing finish.                |
+| Aborting `signal` | Stops that call. A native draw already running still finishes. |
 
-An aborted `signal` rejects its call with the signal's reason, an `AbortError` unless you pass `abort()` one of your own, or with the error of a loader that fails first. The call checks the signal between its steps and does not start the next one, so it ends early while it waits for downloads. When the signal aborts, a font or image loader that has already started, such as a `data()` function, finishes before the call rejects. When a loader fails first, the call rejects at once, and the other loaders that started keep running. On the native renderer, a call still waiting for a worker thread rejects too. A draw that has already started runs to the end and resolves with its output instead of rejecting. The other calls on the renderer are unaffected, except one that loads the same font URL while the aborted call is downloading it: that call waits for the same download and rejects with it.
-
-### A panic ends the process
-
-The native addon is compiled with `panic = "abort"`. A panic in Takumi, which is always a bug, ends the whole Node.js or Bun process with every request in it. Worker threads share the process, so rendering in a `worker_threads` worker does not contain it. To keep a crash from taking your server down, render in a child process. On WebAssembly, a panic throws `RuntimeError: unreachable` from that call instead, and the process keeps running. Please [report the input](https://github.com/kane50613/takumi/issues) that caused it.
-
-## Measure cold and repeated renders
-
-Measure the first render separately from repeated renders, because font downloads and decoding slow the first one. Layout, painting, and encoding still run on a warm renderer. Use representative text, images, output formats, and concurrent requests. Compare latency and memory before you change the [cache size](/docs/caching#set-a-renderers-cache-size). A larger cache helps only when later renders reuse what it keeps.
+<Callout type="warn">
+  A panic in the native build ends the whole process, worker threads included. Render in a child
+  process if that matters. WebAssembly throws `RuntimeError: unreachable` instead. Please [report
+  the input](https://github.com/kane50613/takumi/issues).
+</Callout>
 
 ## Keep memory flat on Linux servers
 
-Each render allocates a few megabytes for its canvas and encoder buffers. On Linux, glibc keeps freed memory in its arenas, so a long-running process holds more memory than the renderer retains.
+glibc keeps freed memory, so a long-running process grows. A fixed mmap threshold returns it:
 
-```bash title="Fixed mmap threshold"
-GLIBC_TUNABLES=glibc.malloc.mmap_threshold=262144 node server.js
+```bash
+GLIBC_TUNABLES=glibc.malloc.mmap_threshold=262144 bun server.tsx
 ```
 
-glibc raises its mmap threshold after a large block is freed, so later canvases land in the arenas. A fixed threshold keeps buffers over 256 KiB in their own mappings, and glibc unmaps each one when it is freed.
+| Setting              | Memory (RSS) | Render time                      |
+| :------------------- | :----------- | :------------------------------- |
+| Default              | 189–235 MB   | Baseline                         |
+| Fixed threshold      | 114–130 MB   | 5–7% slower                      |
+| `MALLOC_ARENA_MAX=2` | 165–211 MB   | 7% slower with 4 renders at once |
 
-| Setting                                             | RSS over 1,275 renders | Render time                      |
-| :-------------------------------------------------- | :--------------------- | :------------------------------- |
-| Default                                             | 189–235 MB             | Baseline                         |
-| `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=262144` | 114–130 MB             | 5–7% slower                      |
-| `MALLOC_ARENA_MAX=2`                                | 165–211 MB             | 7% slower with 4 renders at once |
-
-These figures come from one test setup, described in [PR #1862](https://github.com/kane50613/takumi/pull/1862). It used the `node:24-bookworm-slim` image on Linux arm64 and rendered 65 OG templates four at a time. Both settings apply to the whole process, so measure your own server first.
+Measured on Node.js in [PR #1862](https://github.com/kane50613/takumi/pull/1862). Check your own server.
 
 ### Alpine and other musl images
 
-The glibc settings above do nothing on musl. Preload [mimalloc](https://github.com/microsoft/mimalloc) to replace the allocator for the whole process:
+Preload mimalloc instead. In [PR #2517](https://github.com/kane50613/takumi/pull/2517), a Node.js build with mimalloc went from 259 to 546 renders a second. Peak RSS rose from 144 MiB to 178 MiB. Preloading was not measured.
 
-```bash title="mimalloc on Alpine"
+```bash
 apk add mimalloc2-insecure
-LD_PRELOAD=/usr/lib/libmimalloc-insecure.so.2 node server.js
+LD_PRELOAD=/usr/lib/libmimalloc-insecure.so.2 bun server.tsx
 ```
 
-In [PR #2517](https://github.com/kane50613/takumi/pull/2517), mimalloc raised four renders at a time from 259 to 546 a second, and peak RSS from 144 MiB to 178 MiB. The `mimalloc2` package without `-insecure` is a hardened build and slower.
+## Faster first render [#measure-cold-and-repeated-renders]
 
-## Keep network requests out of repeated work
-
-Bundle fonts for a predictable startup without a font service. WOFF2 files are smaller but need decompression, while TTF files skip that step. A `fonts` list defined once decodes each file once, as long as the renderer keeps it (see [Reusing fonts across renders](/docs/fonts#reusing-fonts-across-renders)). For repeated remote images, the [download store](/docs/caching#downloaded-bytes) keeps the bytes between renders.
-
-## Reduce painting work
-
-Each filtered node needs an offscreen layer. Put filters on one node when they should apply to the same composed content. Moving filters from children to a parent can change the output, so compare the result.
+Bundle font files, so no font service is needed. TTF skips the decompression WOFF2 needs, but is larger.
 
 ## Render large canvases
 
-A canvas holds at most 64 megapixels, such as 8192 × 8192 or 4096 × 16384.
-
-```tsx twoslash title="A 4K render"
-import { render } from "takumi-js";
-
-const image = await render(<div tw="p-8 text-4xl">Hello Takumi</div>, {
-  width: 3840,
-  height: 2160,
-});
-```
-
-A larger viewport fails with `Invalid viewport dimensions: a canvas holds 1 to 64 megapixels`. Each pixel takes 4 bytes, so a full 64-megapixel render holds 256 MiB before encoding.
-
-Painting cost follows the area a node covers, not the canvas size. A `backdrop-filter` blurs only the pixels under its node. A clip mask costs only the clipped box.
+A canvas holds up to 64 megapixels, such as 8192 × 8192. Each pixel takes 4 bytes, so the largest one needs 256 MiB.

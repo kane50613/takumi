@@ -1,146 +1,101 @@
 ---
 title: Headers & footers
-description: Repeat headers, footers, and page numbers on every PDF page, and size the margins they need.
+description: Repeat headers, footers, and page numbers on every PDF page.
 ---
 
-Pass JSX, an HTML string, an [element tree](/docs/reference/render#element-trees), or `false` to `header` or `footer`. The band repeats in the top or bottom margin of every page, and automatic margins grow to fit it.
+Pass JSX, HTML, or an element tree as `header` or `footer`. It repeats on every page, and the margins grow to fit it.
 
-```tsx twoslash title="Repeat a page footer"
-import type { ReactNode } from "react";
-declare const report: ReactNode;
-// ---cut---
+```tsx twoslash
 import { PageNumber, renderPdf, TotalPages } from "takumi-js";
 
-const pdf = await renderPdf(report, {
-  // [!code highlight]
+const pdf = await renderPdf(<h1>Report</h1>, {
+  // [!code highlight:5]
   footer: (
-    <div tw="flex w-full justify-center text-[10px] text-gray-500">
+    <p tw="w-full text-center text-[10px]">
       Page <PageNumber /> of <TotalPages />
-    </div>
+    </p>
   ),
 });
 ```
 
 ## Pages that differ
 
-`pages` overrides the header or footer on some pages. Each page looks up a band in this order:
+`pages` replaces the header or footer on some pages. Use `first`, `last`, `odd`, and `even`, and `false` for none.
 
-1. `first` or `last`
-2. `odd` or `even`
-3. the top-level `header` or `footer`
+```tsx twoslash
+import { renderPdf } from "takumi-js";
 
-`false` leaves that band empty. Pages count from 1 over the whole document, before `pageRanges` drops any.
-
-```tsx twoslash title="No header on the cover, a closing note on the last page"
-import type { ReactNode } from "react";
-declare const invoice: ReactNode;
-// ---cut---
-import { PageNumber, renderPdf } from "takumi-js";
-
-const pdf = await renderPdf(invoice, {
+const pdf = await renderPdf(<h1>Invoice</h1>, {
   header: <p>Acme Ltd</p>,
-  footer: <PageNumber />,
-  // [!code highlight:11]
+  // [!code highlight:4]
   pages: {
     first: { header: false },
-    last: {
-      footer: (
-        <div>
-          <p>Thank you for your business.</p>
-          <p>Terms: net 30.</p>
-        </div>
-      ),
-    },
+    last: { footer: <p>Thank you for your business.</p> },
   },
 });
 ```
 
-Automatic margins fit the tallest band on every page, so a taller last-page footer does not change where the other pages break. A one-page document is its own first and last page, and `first` wins.
+`first` and `last` win over `odd` and `even`. On a one-page document, `first` wins over `last`.
+
+<span id="band-height" />
 
 ## Sizing the margin
 
-`margin` defaults to `"auto"`. The renderer measures the header and footer at full page width. Each automatic top or bottom margin is the band height plus a 20px inset, and at least 37.8px. Left and right margins are 37.8px. A numeric margin overrides that side, and sides left out of the object stay automatic:
+You rarely need to. The top and bottom margins fit the tallest header and footer, plus 20px. The sides are 37.8px.
 
-```ts title="Override the top margin"
+Set a side yourself with `margin`, and the others stay automatic.
+
+```ts
 const margin = { top: 96 };
 ```
 
-<Callout type="warn">A numeric margin that is too small lets the band overlap the body.</Callout>
+<Callout type="warn">A margin that is too small lets the header or footer cover the text.</Callout>
 
-To compute a safe margin, call `measurePdf()` with the same page size and fonts as the render. It lays the band out at full page width with three-digit page counters. Add the 20px inset to the returned height.
+`measurePdf()` gives the height a header or footer needs. Use the same page size and fonts as the render.
 
-```tsx twoslash title="Measure a footer margin"
-declare const report: import("react").ReactNode;
-// ---cut---
-import { googleFonts, measurePdf, PageNumber, renderPdf, TotalPages } from "takumi-js";
+```tsx twoslash
+import { measurePdf, renderPdf } from "takumi-js";
 
-const fonts = await googleFonts(["Inter"]);
-const footer = (
-  <div style={{ fontFamily: "Inter", fontSize: 10, textAlign: "center" }}>
-    Page <PageNumber /> of <TotalPages />
-  </div>
-);
-
-const { height } = await measurePdf(footer, { size: "a4", fonts }); // [!code highlight]
-const pdf = await renderPdf(report, {
+const footer = <p tw="text-[10px]">Acme Ltd</p>;
+const { height } = await measurePdf(footer, { size: "a4" }); // [!code highlight]
+const pdf = await renderPdf(<h1>Report</h1>, {
   size: "a4",
-  fonts,
   footer,
-  margin: { bottom: height + 20 }, // [!code highlight]
+  margin: { bottom: height + 20 },
 });
 ```
-
-Passing `viewport` instead of a page size measures the tree as-is. Counter hooks stay empty.
 
 ## Page counters
 
-`<PageNumber />` is the current page, counting from 1, and `<TotalPages />` is the number of pages in the document. Both take a `format` prop for a [counter style](#counter-styles), and pass `className`, `style`, and `tw` through.
+`<PageNumber />` is the current page and `<TotalPages />` is how many there are. In HTML, use an element with the class instead.
 
-Each primitive renders a `<span>` with a class hook. A node with the `pageNumber` or `totalPages` class receives the counter text in place of its children, so an empty `<span />` is enough. Chromium's print templates use the same two class names. In HTML input, write the classes directly:
-
-```html title="Page counters in HTML"
+```html
 Page <span class="pageNumber"></span> of <span class="totalPages"></span>
 ```
 
-A node with both classes gets the page number.
-
 ## Counters outside a band
 
-Counters also work in document content. A `position: fixed` box repeats on every page, so a `<PageNumber />` inside it shows each page's number:
+Counters work in the document too. In the text, `<PageNumber />` shows the page it lands on. In a `position: fixed` box, it repeats on every page.
 
-```tsx title="Page counters in a fixed box"
-<div style={{ position: "fixed", bottom: 24, left: 24, right: 24 }}>
-  Page <PageNumber /> of <TotalPages />
+```tsx
+<div style={{ position: "fixed", bottom: 24, right: 24 }}>
+  <PageNumber />
 </div>
 ```
 
-<Callout type="warn">
-  A fixed box draws over the content, not in the margin, so leave room for it. Automatic margins fit
-  only the header and footer.
-</Callout>
-
-In ordinary flow, `<PageNumber />` shows the page the counter lands on. Its value depends on pagination, so the document lays out again after the numbers are filled in.
+A fixed box is drawn over the text, so leave room for it.
 
 ## Counter styles
 
-The `format` prop names a CSS `@counter-style`. On a class hook, add the style name as another class. The first supported name wins, unsupported names are ignored, and a counter without one uses `decimal`.
+`format` takes the name of a CSS counter style. In HTML, add the name as a second class.
 
-```tsx twoslash title="Format page numbers"
-import type { ReactNode } from "react";
-declare const report: ReactNode;
-// ---cut---
-import { PageNumber, renderPdf, TotalPages } from "takumi-js";
-
-const pdf = await renderPdf(report, {
-  footer: (
-    <div style={{ fontSize: 12 }}>
-      {/* [!code highlight:2] */}
-      第 <PageNumber format="trad-chinese-informal" /> 頁，共{" "}
-      <TotalPages format="trad-chinese-informal" /> 頁
-    </div>
-  ),
-});
+```tsx
+<p>
+  第 <PageNumber format="trad-chinese-informal" /> 頁
+</p>
 ```
+
+Your fonts have to cover the digits. Latin fonts rarely have Thai or Tibetan ones.
 
 ### Numbers and numerals
 
@@ -154,11 +109,9 @@ const pdf = await renderPdf(report, {
 | `trad-chinese-informal` | 七     | 十二    |
 | `cjk-ideographic`       | 七     | 十二    |
 
-Blink defines `cjk-ideographic` as an extension of `trad-chinese-informal`, and takumi follows it. Both write numbers up to 9999 in words. Past that they fall back to `cjk-decimal`, so page 10000 formats as `一零零零零`.
-
 ### Alphabets
 
-These styles count the way a spreadsheet names its columns. The letter after `z` is `aa`.
+After the last letter comes `aa`, as in a spreadsheet.
 
 | Style                        | Page 12 |
 | ---------------------------- | ------- |
@@ -169,8 +122,6 @@ These styles count the way a spreadsheet names its columns. The letter after `z`
 | `katakana`                   | シ      |
 
 ### Other digits
-
-These styles write the decimal number in another script's digits.
 
 | Style          | Page 12 | Style       | Page 12 |
 | -------------- | ------- | ----------- | ------- |
@@ -185,13 +136,9 @@ These styles write the decimal number in another script's digits.
 | `lao`          | ໑໒      | `urdu`      | ۱۲      |
 | `malayalam`    | ൧൨      |             |         |
 
-`khmer` and `cambodian` share their digits, as do `persian` and `urdu`.
-
-Register a font that covers the digits of the style you pick. Latin fonts rarely include Thai or Tibetan digits.
-
 ## Page-margin boxes in CSS
 
-A document can draw its own headers and footers with the page-margin rules of CSS Paged Media. Nest one in an `@page` rule and give it `content`, and it draws in that part of the page's margin on every page the rule matches.
+If your document already uses `@page`, its margin boxes work.
 
 ```css title="A running header and a page number"
 @page {
@@ -213,16 +160,6 @@ A document can draw its own headers and footers with the page-margin rules of CS
 }
 ```
 
-The `:first` rule above leaves the cover without the running header, since `content: none` turns a box off on the pages that rule matches.
+There are 16 boxes, named as in [CSS Paged Media](https://www.w3.org/TR/css-page-3/#margin-boxes). Each one needs `content`, which takes strings, images, `counter(page)`, and `counter(pages)`. Both counters take a style, such as `counter(page, lower-roman)`. They inherit the font and color of the `@page` rule.
 
-There are 16 boxes: three along each edge, such as `@top-left`, `@top-center`, and `@top-right`, and one in each corner, such as `@bottom-right-corner`. A box without `content`, or with `content: none`, is not drawn. The boxes inherit from the `@page` rule, so `font` and `color` set there apply to all of them.
-
-`content` takes strings, images, and counters. `counter(page)` is the page number and `counter(pages)` the page count, each with a counter style as an optional second argument, such as `counter(page, upper-roman)`. `counter-increment: page 2` in the `@page` rule changes how far the page number moves on each page, and a counter the root element sets can be read as well.
-
-The three boxes on an edge share its length by the width of their content, and `width`, `height`, `margin`, `border`, `padding`, and `background` size and decorate a box as they do an element. Text is centered across the edge by default, with the outer boxes aligned to the page's sides. `text-align` and `vertical-align` change that, and `z-index` orders boxes that overlap.
-
-Page-margin boxes draw in the margin the `@page` rule or the `margin` option gives, and they do not grow it. They draw alongside a `header` or `footer` band, so use one or the other for each margin.
-
-## Band height
-
-A band with a counter is measured again with the real page count, up to three passes, and automatic margins use the final height. Give counters enough width that a longer page count does not wrap the band to a new line.
+These boxes never grow the margin, so set one that fits them. Pick either boxes or a `header` for the top, and the same for the bottom, because both would draw in the same place.

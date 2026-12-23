@@ -1,48 +1,15 @@
 ---
 title: See what a document paints
-description: Read where each box, text, and image lands with takumi paint, to find why a render looks wrong without opening the image.
+description: Find why a render looks wrong with takumi paint.
 ---
-
-`takumi paint` lays a document out as `takumi image` does and writes what it would draw as text. Read it when part of a render is missing, in the wrong place, or the wrong color, or hand it to a script or a coding agent that cannot look at the image.
-
-```html title="card.html"
-<style>
-  body {
-    margin: 0;
-  }
-  #card {
-    width: 1200px;
-    height: 630px;
-    padding: 64px;
-    box-sizing: border-box;
-    background: #0f172a;
-    color: white;
-    overflow: hidden;
-  }
-  .title {
-    margin: 0;
-    font-size: 64px;
-  }
-  .badge {
-    position: absolute;
-    left: 1300px;
-    top: 40px;
-    width: 96px;
-    height: 96px;
-    background: red;
-  }
-</style>
-<div id="card">
-  <h1 class="title">Quarterly report</h1>
-  <div class="badge"></div>
-</div>
-```
 
 ```sh
 takumi paint card.html -o - --width 1200 --height 630
 ```
 
-```txt title="One line for each node"
+It prints each box, text, and image with its position. Use it when something is missing, misplaced, or the wrong color.
+
+```txt
 canvas 1200x630
 box html 0,0 1200x630
   box body 0,0 1200x630
@@ -52,104 +19,42 @@ box html 0,0 1200x630
       box div.badge 1300,40 96x96 background #ff0000 offscreen past the right edge
 ```
 
-The last line shows why the red badge is missing from the image: `left: 1300px` puts it past the 1200px canvas.
+The last line shows why the badge is missing. Its `left: 1300px` puts it past the 1200px canvas. Positions are `x,y widthxheight`.
 
-A line holds the kind of node, a selector for its element, and its rectangle on the canvas as `x,y widthxheight`. A child is indented under its parent. The rest of the line says what the node shows:
+## Markers
 
-- a box's `background` color or gradient, and `border` or `box-shadow` when it draws one
-- a text's content, with `\n` where it wraps to a new line, the font it was shaped in, and its color
-- an image's `src` and natural size
-- `clips-overflow`, `opacity`, `filters`, and `transform` when they apply
+| Marker                           | Meaning                          |
+| -------------------------------- | -------------------------------- |
+| `offscreen past the <side> edge` | Fully outside the canvas.        |
+| `cut off at the <side> edge`     | Partly outside the canvas.       |
+| `empty`                          | No width or height.              |
+| `draws nothing`                  | Paints no pixel, as when hidden. |
 
-Four markers point at a node that cannot show in full:
+Two lists can follow the tree:
 
-| Marker                           | Meaning                                                                   |
-| -------------------------------- | ------------------------------------------------------------------------- |
-| `offscreen past the <side> edge` | Its rectangle lies outside the canvas, past that edge.                    |
-| `cut off at the <side> edge`     | Its rectangle crosses that edge, so the canvas shows only part of it.     |
-| `empty`                          | It has no width or no height.                                             |
-| `draws nothing`                  | Text or an image that paints no pixel, as `visibility: hidden` leaves it. |
+| List          | Holds                                                             |
+| ------------- | ----------------------------------------------------------------- |
+| `not painted` | Elements with `opacity: 0`, and `<html>` with `display: none`.    |
+| `ignored`     | CSS the parser dropped, with the reason and where it was written. |
 
-An element that `opacity: 0` hides has no node, and neither does anything inside it. Those elements come after the outline, under `not painted`:
+Other elements with `display: none` aren't listed at all. `takumi paint` doesn't warn about characters no font draws.
 
-```
-not painted
-  div.footer opacity: 0
-```
+## More detail [#ask-for-more]
 
-An element with `display: none` makes no box, so it appears nowhere in the output. The root element is the exception: `<html style="display: none">` is listed under `not painted` as `html display: none`.
+| `--detail`  | Adds                                      |
+| ----------- | ----------------------------------------- |
+| `nodes`     | One line per node. The default.           |
+| `drawables` | Each fill, border, and text a node draws. |
+| `full`      | Paint order. In JSON, also glyphs.        |
 
-Each declaration or at-rule the style parser dropped follows, under `ignored`, with why it was dropped and where it was written. JSON lists the same entries as `ignoredDeclarations`.
-
-```
-ignored
-  @counter-style thumbs unknown-at-rule style-sheet
-  writing-mode: vertical-rl unknown-property style-attribute
-  filter: blurry(4px) invalid-value style-attribute
-```
-
-An element with `display: none` is not read, so a declaration only it uses is not listed.
-
-## Ask for more
-
-`--detail` sets how much the output holds:
-
-| Value       | Adds                                                                   |
-| ----------- | ---------------------------------------------------------------------- |
-| `nodes`     | One line for each node. The default.                                   |
-| `drawables` | A line for each thing a node draws: its fills, borders, and text.      |
-| `full`      | The paint order, which says what covers what and what each clip holds. |
+## JSON [#write-json]
 
 ```sh
-takumi paint card.html -o - --detail full
+takumi paint card.html -o card.json
 ```
 
-```txt title="The end of the full output"
-paint order
-  0 draw box div#card
-  1 begin clip box div#card
-  2 end clip box div#card
-  3 begin clip box div#card
-  4 draw text h1.title
-  5 end clip box div#card
-  6 draw box div.badge
-  7 begin clip box div#card
-  8 end clip box div#card
-```
-
-A later step draws over an earlier one, and a step between `begin clip` and `end clip` shows only inside that box. Here the title is clipped to the card, and the badge is drawn outside every clip.
-
-## Write JSON
-
-`--format json`, or an output that ends in `.json`, writes the same paint tree [`paint()`](/docs/paint) returns. `--detail` trims it: `nodes` leaves out the drawables and the paint order, `drawables` keeps the drawables but still leaves out each glyph and the paint order, and `full` holds everything.
-
-```sh
-takumi paint card.html -o card.json --detail full
-```
-
-The [paint reference](/docs/paint/reference) lists every field.
-
-## Check the tree in a script
-
-A script can read the JSON with `jq` and fail when a render is wrong. Each node's `bounds` is its rectangle on the canvas, and `element` names its `id`, `tagName`, and `className`.
-
-This check fails unless the element with the id `cta` lies fully inside the canvas:
-
-```sh
-takumi paint card.html -o card.json --width 1200 --height 630
-
-jq -e --arg id cta '
-  .width as $w | .height as $h
-  | [.nodes[] | select(.element.id == $id) | .bounds
-     | .x >= 0 and .y >= 0 and .x + .width <= $w and .y + .height <= $h]
-  | length > 0 and all
-' card.json
-```
-
-This one fails when the style parser dropped any declaration. The JSON leaves out `ignoredDeclarations` when nothing was dropped, so default it to an empty list:
+A `.json` output, or `--format json`, writes the [paint tree](/docs/paint) as JSON, with nodes and fonts referenced by index. Dropped CSS is in `ignoredDeclarations`, which is absent when empty.
 
 ```sh
 jq -e '(.ignoredDeclarations // []) | length == 0' card.json
 ```
-
-An element can make several nodes, such as its box and its text, so `all` requires every one to fit. A hidden element makes no node, and `length > 0` fails the check for it too. `jq -e` exits with `1` when the last value is `false`, which fails the script.
