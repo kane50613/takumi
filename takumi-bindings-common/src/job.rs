@@ -16,6 +16,7 @@
 //! warnings until it has.
 
 use std::{
+  cell::Cell,
   collections::HashSet,
   fmt,
   mem::{replace, take},
@@ -29,6 +30,7 @@ use takumi_core::{
   layout::{
     inline::GraphemeImages,
     needs::{Fallback, RenderNeeds},
+    tree::RenderNode,
   },
   resources::{
     cache::CacheMode,
@@ -312,6 +314,39 @@ pub struct Inputs<'a> {
   pub grapheme_images: GraphemeImages,
   /// Every image the job holds. A read decodes only the SVG ones.
   pub images: &'a [ImageSource],
+  /// Whether a read sees the fonts the render draws with, since none is left to load.
+  pub settled: bool,
+  /// Where a settled read leaves its tree for the render.
+  pub tree: Option<&'a ReadTree>,
+}
+
+/// The tree a read built and the font families it built it with. It stays in the step that built
+/// it, since a tree cannot cross threads.
+#[derive(Default)]
+pub struct ReadTree(Cell<Option<(RenderNode, Option<Vec<String>>)>>);
+
+impl ReadTree {
+  /// Drops the tree an earlier read left.
+  pub fn clear(&self) {
+    self.0.take();
+  }
+}
+
+impl Inputs<'_> {
+  /// Leaves `tree`, which a read under these inputs built, for the render.
+  pub fn keep_tree(&self, tree: RenderNode) {
+    if let Some(slot) = self.tree {
+      slot.0.set(Some((tree, self.font_families.clone())));
+    }
+  }
+
+  /// The tree the read before this render built, when the render would build the same one: a read
+  /// leaves out the images that are not SVG.
+  pub fn take_tree(&self) -> Option<RenderNode> {
+    let (tree, families) = self.tree?.0.take()?;
+
+    (families == self.font_families && self.images.iter().all(ImageSource::is_svg)).then_some(tree)
+  }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -593,6 +628,8 @@ impl Job {
       font_families: self.render_families(),
       grapheme_images: self.graphemes(),
       images: &self.images,
+      settled: true,
+      tree: None,
     }
   }
 
@@ -711,6 +748,11 @@ impl Job {
       font_families: families,
       grapheme_images: self.graphemes(),
       images: &self.images,
+      settled: self
+        .fonts
+        .iter()
+        .all(|listed| matches!(listed.load, Load::Loaded(_))),
+      tree: None,
     };
     let (needs, warnings) = diagnostics::collect(|| read(inputs));
     let warnings = reported(warnings);

@@ -11,7 +11,7 @@ use takumi_core::{
 use crate::{
   FontStore,
   error_code::{Coded, ErrorCode},
-  job::{Answer, Inputs, Job, JobError, JobWarning, Needs, Step},
+  job::{Answer, Inputs, Job, JobError, JobWarning, Needs, ReadTree, Step},
   source_cache::ParsedSource,
 };
 
@@ -181,8 +181,16 @@ pub fn advance<C: Context, D: Document<C>>(
     };
   }
 
+  let tree = ReadTree::default();
   let step = job
     .step(context.fonts(), answer, blobs, &mut |inputs| {
+      tree.clear();
+
+      let inputs = Inputs {
+        tree: inputs.settled.then_some(&tree),
+        ..inputs
+      };
+
       document.read(context, inputs).map_err(StepError::Binding)
     })
     .map_err(|error| match error {
@@ -193,8 +201,11 @@ pub fn advance<C: Context, D: Document<C>>(
   match step {
     Ok(Step::Needs(needs)) => Stepped::Needs(needs),
     Ok(Step::Ready) => {
-      let (rendered, warnings) =
-        diagnostics::collect(|| document.render(context, job.inputs(context.fonts())));
+      let inputs = Inputs {
+        tree: Some(&tree),
+        ..job.inputs(context.fonts())
+      };
+      let (rendered, warnings) = diagnostics::collect(|| document.render(context, inputs));
       let warnings = job.warnings(warnings);
 
       match rendered {

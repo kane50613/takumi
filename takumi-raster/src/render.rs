@@ -134,6 +134,14 @@ impl RenderOptions<'_> {
     self.render_context(self.fonts_snapshot(), images, self.time_ms)
   }
 
+  /// The styled tree of these options' node, which [`render_tree`] draws and [`measure_tree`]
+  /// measures.
+  pub fn into_tree(mut self) -> RenderNode {
+    let render_context = self.take_render_context();
+
+    RenderNode::from_node(&render_context, self.node)
+  }
+
   fn fonts_snapshot(&self) -> FontsSnapshot {
     self
       .fonts
@@ -167,39 +175,46 @@ impl RenderOptions<'_> {
 }
 
 /// Measures the layout of a node.
-pub fn measure<'g>(mut options: RenderOptions<'g>) -> Result<MeasuredNode> {
-  let render_context = options.take_render_context();
-  let root = RenderNode::from_node(&render_context, options.node);
-  let layout_results = LayoutResults::compute_document(&root, options.viewport.into());
+pub fn measure<'g>(options: RenderOptions<'g>) -> Result<MeasuredNode> {
+  let viewport = options.viewport;
 
-  MeasuredNode::of(&root, &layout_results)
+  measure_tree(&options.into_tree(), viewport)
+}
+
+/// Measures the layout of `root` in `viewport`.
+pub fn measure_tree(root: &RenderNode, viewport: Viewport) -> Result<MeasuredNode> {
+  let layout_results = LayoutResults::compute_document(root, viewport.into());
+
+  MeasuredNode::of(root, &layout_results)
 }
 
 /// The characters of a node's text that no registered font it can use draws, each once. They
 /// render as the font's missing-glyph box.
-pub fn uncovered_characters<'g>(mut options: RenderOptions<'g>) -> Result<Vec<char>> {
-  let render_context = options.take_render_context();
-  let root = RenderNode::from_node(&render_context, options.node);
+pub fn uncovered_characters<'g>(options: RenderOptions<'g>) -> Result<Vec<char>> {
+  let viewport = options.viewport;
 
   Ok(
-    Scene::lay_out(root, options.viewport, false)?
+    Scene::lay_out(options.into_tree(), viewport, false)?
       .view()
       .uncovered_characters(),
   )
 }
 
 /// What a node needs before it renders: the images it looks up by URL and the pending fonts its text loads.
-pub fn needs(mut options: RenderOptions<'_>) -> RenderNeeds {
-  let render_context = options.take_render_context();
-
-  RenderNode::from_node(&render_context, options.node).needs()
+pub fn needs(options: RenderOptions<'_>) -> RenderNeeds {
+  options.into_tree().needs()
 }
 
 /// Renders a node to an image.
-pub fn render<'g>(mut options: RenderOptions<'g>) -> Result<Bitmap> {
-  let render_context = options.take_render_context();
+pub fn render<'g>(options: RenderOptions<'g>) -> Result<Bitmap> {
+  let viewport = options.viewport;
 
-  render_with_context(&render_context, options.node, options.viewport)
+  render_tree(options.into_tree(), viewport)
+}
+
+/// Renders a styled tree to an image the size of `viewport`.
+pub fn render_tree(root: RenderNode, viewport: Viewport) -> Result<Bitmap> {
+  render_scene(&Scene::lay_out(root, viewport, true)?)
 }
 
 /// Paints a laid-out scene to an image the size of `scene.size`.
@@ -271,17 +286,6 @@ pub(crate) fn render_pages_settling<'g>(
   }
 }
 
-/// Rasterizes `node` under a [`RenderContext`] frames share.
-fn render_with_context(
-  render_context: &RenderContext,
-  node: Node,
-  viewport: Viewport,
-) -> Result<Bitmap> {
-  let scene = Scene::lay_out(RenderNode::from_node(render_context, node), viewport, true)?;
-
-  render_scene(&scene)
-}
-
 /// A scene with the state its frames share built once.
 struct PreparedScene<'a, 'g> {
   scene: &'a SequentialScene<'g>,
@@ -301,7 +305,10 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
   fn render_at_time(&self, time_ms: u64) -> Result<Sample> {
     let options = &self.scene.options;
     let context = options.render_context(self.fonts.clone(), self.images.clone(), time_ms);
-    let image = render_with_context(&context, options.node.clone(), options.viewport)?;
+    let image = render_tree(
+      RenderNode::from_node(&context, options.node.clone()),
+      options.viewport,
+    )?;
 
     Ok(Sample {
       image,
