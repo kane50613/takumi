@@ -46,7 +46,7 @@ export default defineConfig({
               moduleResolution: "bundler",
               jsx: "preserve",
               baseUrl: undefined,
-              types: ["node"],
+              types: ["bun", "react"],
             },
           },
           typesCache: createFileSystemTypesCache({

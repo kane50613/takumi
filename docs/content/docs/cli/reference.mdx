@@ -1,104 +1,85 @@
 ---
 title: CLI reference
-description: Every takumi command and flag, with its default, plus the exit codes and file limits.
+description: Every takumi command, flag, exit code, and limit.
 ---
-
-`takumi --help` and `takumi <command> --help` print the same flags from the binary you have installed.
 
 ## Commands
 
-| Command                      | What it does                                                   |
-| ---------------------------- | -------------------------------------------------------------- |
-| `takumi image <input>`       | Renders an HTML file to a PNG, JPEG, WebP, or SVG image.       |
-| `takumi pdf <input>`         | Renders an HTML file to a paged PDF.                           |
-| `takumi paint <input>`       | Writes what painting an HTML file draws, as text or JSON.      |
-| `takumi upgrade`             | Reinstalls takumi from the source Cargo installed it from.     |
-| `takumi completions <shell>` | Writes the script that completes takumi's commands in a shell. |
+| Command                      | What it does                                 |
+| ---------------------------- | -------------------------------------------- |
+| `takumi image <input>`       | Renders PNG, JPEG, WebP, or SVG.             |
+| `takumi pdf <input>`         | Renders a PDF.                               |
+| `takumi paint <input>`       | Writes what a render draws, as text or JSON. |
+| `takumi upgrade`             | Reinstalls a `cargo install` copy.           |
+| `takumi completions <shell>` | Writes a shell completion script.            |
 
-Commands must be written in full. `takumi im` is an error, not `takumi image`.
+Command names can't be shortened.
 
 ## Global flags
 
-| Flag              | Effect                                                                                                                                            |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-q`, `--quiet`   | Hides warnings. <sup>1</sup>                                                                                                                      |
-| `--deny-warnings` | Fails with exit code `1` when the command raises a warning, and writes no output. See [fail on a warning](/docs/cli/scripting#fail-on-a-warning). |
-| `--log <level>`   | Prints what the render does to standard error, at `info` or `debug`. See [what a render did](/docs/cli/scripting#what-a-render-did).              |
-| `-h`, `--help`    | Prints help for the command.                                                                                                                      |
-| `-V`, `--version` | Prints the version.                                                                                                                               |
-
-<sup>1</sup> `--quiet` still prints errors.
+| Flag              | Effect                                                                                    |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| `-q`, `--quiet`   | Hides warnings, not errors.                                                               |
+| `--deny-warnings` | [Fails on any warning](/docs/cli/scripting#fail-on-a-warning) and writes no output.       |
+| `--log <level>`   | [Prints progress](/docs/cli/scripting#what-a-render-did) to stderr, at `info` or `debug`. |
+| `-h`, `--help`    | Prints help.                                                                              |
+| `-V`, `--version` | Prints the version.                                                                       |
 
 ## Input and output
 
-`takumi image`, `takumi pdf`, and `takumi paint` all take these:
+For `image`, `pdf`, and `paint`.
 
-| Flag                    | Default                                                | Effect                                                                         |
-| ----------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `<input>`               |                                                        | The UTF-8 HTML file to render, or `-` for standard input.                      |
-| `-o`, `--output <file>` |                                                        | The file to write, or `-` for standard output. <sup>1</sup>                    |
-| `--list-resources`      |                                                        | Lists the files the document would load and whether it may, without rendering. |
-| `--font <file>`         |                                                        | Registers a font file. <sup>2</sup>                                            |
-| `--root <dir>`          | The input file's directory, or none for standard input | The directory the document may read.                                           |
-| `--allow-read <dir>`    |                                                        | Another directory the document may read. <sup>2</sup>                          |
+| Flag                    | Default                              | Effect                                                  |
+| ----------------------- | ------------------------------------ | ------------------------------------------------------- |
+| `<input>`               |                                      | A UTF-8 HTML file, or `-` for stdin.                    |
+| `-o`, `--output <file>` |                                      | Output file, or `-` for stdout. <sup>1</sup>            |
+| `--list-resources`      |                                      | Lists linked files and whether they load. No rendering. |
+| `--font <file>`         |                                      | Registers a font file. Repeatable.                      |
+| `--root <dir>`          | Input's directory, or none for stdin | Directory the document may read.                        |
+| `--allow-read <dir>`    |                                      | Another readable directory. Repeatable.                 |
 
-<sup>1</sup> `-o` is required unless `--list-resources` is set.
-
-<sup>2</sup> Repeat `--font` or `--allow-read` to add more.
+<sup>1</sup> Required unless `--list-resources` is set.
 
 ## `takumi image`
 
-| Flag                      | Default                          | Effect                                                        |
-| ------------------------- | -------------------------------- | ------------------------------------------------------------- |
-| `--width <px>`            | `1200`                           | The viewport width in CSS pixels.                             |
-| `--height <px>`           | The content's height             | The viewport height in CSS pixels.                            |
-| `--dpr <ratio>`           | `1`                              | The device pixel ratio. <sup>1</sup>                          |
-| `--color-scheme <scheme>` | `light`                          | `light` or `dark`, the scheme `prefers-color-scheme` matches. |
-| `--selector <selector>`   |                                  | Keeps only the first element it matches, at its own size.     |
-| `--format <format>`       | From the output's extension      | `png`, `jpeg` (or `jpg`), `webp`, or `svg`. <sup>2</sup>      |
-| `--quality <0-100>`       | `75` for JPEG, lossless for WebP | The encoding quality. <sup>3</sup>                            |
+| Flag                      | Default                      | Effect                                        |
+| ------------------------- | ---------------------------- | --------------------------------------------- |
+| `--width <px>`            | `1200`                       | Width in CSS pixels.                          |
+| `--height <px>`           | Content height               | Height in CSS pixels.                         |
+| `--dpr <ratio>`           | `1`                          | Device pixel ratio, above 0. Not for SVG.     |
+| `--color-scheme <scheme>` | `light`                      | `light` or `dark`.                            |
+| `--selector <selector>`   |                              | Crops to the first matching element. Not SVG. |
+| `--format <format>`       | Output's extension           | `png`, `jpeg`, `jpg`, `webp`, or `svg`.       |
+| `--quality <0-100>`       | JPEG `75`, lossless for WebP | Makes WebP lossy. PNG and SVG ignore it.      |
 
-<sup>1</sup> The image is `width × dpr` by `height × dpr` pixels. A PNG, JPEG, or WebP image may
-hold at most 64 megapixels.
-
-<sup>2</sup> `--format` is required with `-o -`, since standard output has no extension.
-
-<sup>3</sup> Setting `--quality` makes WebP lossy. PNG and SVG ignore it.
+PNG, JPEG, and WebP images hold at most 64 megapixels. `--format` is required with `-o -`.
 
 ## `takumi pdf`
 
-| Flag                   | Default                                | Effect                                                                                                                                       |
-| ---------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--page <size>`        | `A4`                                   | The page size, as the CSS `size` property takes it, such as `letter landscape` or `210mm 297mm`, or an ISO size from A0 to A10 or B0 to B10. |
-| `--margin <margin>`    | `1cm`, grown to fit a header or footer | The page margins, as the CSS `margin` property takes them, such as `20mm` or `1in 0.75in`.                                                   |
-| `--pages <ranges>`     | Every page                             | The pages to keep, such as `1-3,8` or `5-`. <sup>1</sup>                                                                                     |
-| `--header <file>`      |                                        | An HTML file drawn in the top margin of every page.                                                                                          |
-| `--footer <file>`      |                                        | An HTML file drawn in the bottom margin of every page.                                                                                       |
-| `--title <title>`      |                                        | The title a PDF viewer shows.                                                                                                                |
-| `--author <name>`      |                                        | An author of the document. <sup>2</sup>                                                                                                      |
-| `--outline`            |                                        | Adds bookmarks for the `h1` to `h6` headings.                                                                                                |
-| `--background <color>` |                                        | A CSS color that fills every page, margins included.                                                                                         |
+| Flag                   | Default                        | Effect                                                       |
+| ---------------------- | ------------------------------ | ------------------------------------------------------------ |
+| `--page <size>`        | `A4`                           | CSS `size` value, or A0 to A10, B0 to B10. `@page` wins.     |
+| `--margin <margin>`    | `1cm`, grows for header/footer | CSS `margin` value, with units. `@page` wins.                |
+| `--pages <ranges>`     | All                            | Pages to keep, such as `1-3,8` or `5-`. Numbers don't reset. |
+| `--header <file>`      |                                | HTML drawn in every top margin.                              |
+| `--footer <file>`      |                                | HTML drawn in every bottom margin.                           |
+| `--title <title>`      |                                | Title shown by PDF viewers.                                  |
+| `--author <name>`      |                                | Author. Repeatable.                                          |
+| `--outline`            |                                | Bookmarks from `h1` to `h6`.                                 |
+| `--background <color>` |                                | CSS color for every page, margins included.                  |
 
-<sup>1</sup> Kept pages keep their numbers from the whole document.
-
-<sup>2</sup> Repeat `--author` to add more authors.
-
-A `@page` rule in the document wins over `--page` and `--margin`. In a header or footer, an element with the class `pageNumber` or `totalPages` shows the page number or the page count.
+In headers and footers, the classes `pageNumber` and `totalPages` show the page number and count.
 
 ## `takumi paint`
 
-| Flag                      | Default                     | Effect                                                        |
-| ------------------------- | --------------------------- | ------------------------------------------------------------- |
-| `--width <px>`            | `1200`                      | The viewport width in CSS pixels.                             |
-| `--height <px>`           | The content's height        | The viewport height in CSS pixels.                            |
-| `--dpr <ratio>`           | `1`                         | The device pixel ratio.                                       |
-| `--color-scheme <scheme>` | `light`                     | `light` or `dark`, the scheme `prefers-color-scheme` matches. |
-| `--detail <detail>`       | `nodes`                     | `nodes`, `drawables`, or `full`. <sup>1</sup>                 |
-| `--format <format>`       | From the output's extension | `text` or `json`. <sup>2</sup>                                |
-
-<sup>1</sup> [See what a document paints](/docs/cli/paint) shows what each detail holds.
-
-<sup>2</sup> `takumi paint` writes text unless the output ends in `.json`.
+| Flag                      | Default            | Effect                           |
+| ------------------------- | ------------------ | -------------------------------- |
+| `--width <px>`            | `1200`             | Width in CSS pixels.             |
+| `--height <px>`           | Content height     | Height in CSS pixels.            |
+| `--dpr <ratio>`           | `1`                | Device pixel ratio.              |
+| `--color-scheme <scheme>` | `light`            | `light` or `dark`.               |
+| `--detail <detail>`       | `nodes`            | `nodes`, `drawables`, or `full`. |
+| `--format <format>`       | Output's extension | `text`, or `json` for `.json`.   |
 
 ## `takumi upgrade`
 
@@ -108,29 +89,26 @@ A `@page` rule in the document wins over `--page` and `--margin`. In a header or
 
 ## `takumi completions`
 
-`takumi completions <shell>` writes a completion script to standard output. `<shell>` is `bash`, `zsh`, `fish`, `powershell`, or `elvish`. [Install takumi](/docs/cli/install#shell-completion) shows where each shell reads the script from.
+`<shell>` is `bash`, `zsh`, `fish`, `powershell`, or `elvish`. See [shell completion](/docs/cli/install#shell-completion).
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                              |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | The output was written, or the listing printed.                                                                                                                      |
-| `1`  | A file named on the command line could not be read, the output could not be written, the render failed, or it raised a warning under `--deny-warnings`. <sup>1</sup> |
-| `2`  | The command line is wrong. <sup>2</sup>                                                                                                                              |
-| `3`  | The document tried to read a file outside the granted directories.                                                                                                   |
-
-<sup>1</sup> A file the document references that is missing or cannot be decoded is skipped with a
-warning, so the command exits `0` unless `--deny-warnings` is set. A file past the [size
-limits](#limits) stops the render.
-
-<sup>2</sup> For example, an unknown flag or command, a value CSS does not accept, or an output
-format takumi does not write.
+| Code | Meaning                                                                                                                                      |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Success. Skipped files only warn.                                                                                                            |
+| `1`  | Failed to read, render, or write, hit a [limit](#limits), matched nothing with `--selector` or `--pages`, or warned under `--deny-warnings`. |
+| `2`  | Bad command line, such as an unknown flag, invalid CSS value, or unsupported output format.                                                  |
+| `3`  | The document tried to read outside the [allowed directories](/docs/cli/file-access).                                                         |
 
 ## Limits
 
-| Limit                      | Value   |
-| -------------------------- | ------- |
-| One file a document loads  | 32 MiB  |
-| All files one render loads | 256 MiB |
-| Files one render loads     | 1024    |
-| Nested `@import` levels    | 16      |
+| Limit                                | Value   |
+| ------------------------------------ | ------- |
+| One file a document loads            | 32 MiB  |
+| All files in one render              | 256 MiB |
+| Files in one render                  | 1024    |
+| Nested `@import` levels <sup>1</sup> | 16      |
+
+`data:` URLs count toward the first three.
+
+<sup>1</sup> Deeper imports are skipped with a warning.

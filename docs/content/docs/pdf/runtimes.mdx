@@ -1,13 +1,9 @@
 ---
 title: Runtimes & frameworks
-description: Import takumi-pdf on Node.js, Bun, Cloudflare Workers, Next.js, or in the browser, and return a PDF from your framework's server route.
+description: Use takumi-pdf on servers, on the edge, and in the browser.
 ---
 
-Use the default import on Node.js, Bun, and Cloudflare Workers. It loads the WebAssembly binary itself. For manual initialization, import `takumi-pdf/no-init`.
-
-A server route returns the bytes with the `application/pdf` content type. In Next.js, import from `takumi-pdf/next` instead:
-
-```ts title="Return a PDF"
+```ts twoslash
 import { render } from "takumi-pdf";
 
 export async function GET() {
@@ -17,11 +13,20 @@ export async function GET() {
 }
 ```
 
-The shape of the route depends on the framework, and a Worker answers from `fetch` instead. Each framework guide shows its own: [Next.js](/docs/frameworks/nextjs#render-a-pdf), [SvelteKit](/docs/frameworks/sveltekit#render-a-pdf), [TanStack Start](/docs/frameworks/tanstack-start#render-a-pdf), [Astro](/docs/frameworks/astro#render-a-pdf), and [Cloudflare Workers](/docs/frameworks/cloudflare-workers#render-a-pdf).
+The same import works on Bun, Node.js, and Cloudflare Workers.
+
+| Where         | Import                                         |
+| ------------- | ---------------------------------------------- |
+| Server        | `takumi-pdf`                                   |
+| Next.js       | `takumi-pdf/next`                              |
+| Browser       | `takumi-pdf/no-init` and `takumi-pdf/wasm-url` |
+| Manual set-up | `takumi-pdf/no-init`                           |
+
+Route examples: [Next.js](/docs/frameworks/nextjs#render-a-pdf), [SvelteKit](/docs/frameworks/sveltekit#render-a-pdf), [TanStack Start](/docs/frameworks/tanstack-start#render-a-pdf), [Astro](/docs/frameworks/astro#render-a-pdf), [Cloudflare Workers](/docs/frameworks/cloudflare-workers#render-a-pdf).
 
 ## Next.js
 
-Import `takumi-pdf/next` in a Next.js route handler. It works on the Node and Edge runtimes without a `serverExternalPackages` entry.
+`takumi-pdf/next` runs on the Node.js and Edge runtimes. You don't need `serverExternalPackages`.
 
 ```ts title="app/api/pdf/route.ts"
 import { render } from "takumi-pdf/next";
@@ -29,41 +34,18 @@ import { render } from "takumi-pdf/next";
 
 ## In the browser
 
-In a browser bundle, initialize the renderer with `takumi-pdf/no-init` and `takumi-pdf/wasm-url`:
+Call `init()` once and await it before you render.
 
-```ts title="Initialize in the browser"
+```ts twoslash
 import init, { render } from "takumi-pdf/no-init";
 import wasmUrl from "takumi-pdf/wasm-url";
 
 await init({ module_or_path: wasmUrl });
+
+const pdf = await render("<h1>Invoice 1042</h1>");
+const url = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
 ```
 
-Call `init()` once per page load and await it before the first render. `takumi-pdf/no-init` exports the same API as the default entry, so `render()` also takes a React element such as `<Invoice />`. To save the bytes as a file, wrap them in a `Blob`:
+It works with Vite, webpack, and Turbopack. `initSync()` takes the bytes or a compiled module instead.
 
-```ts title="Download the PDF"
-import init, { render } from "takumi-pdf/no-init";
-import wasmUrl from "takumi-pdf/wasm-url";
-
-const ready = init({ module_or_path: wasmUrl });
-
-export async function downloadInvoice() {
-  await ready;
-
-  const pdf = await render("<h1>Invoice 1042</h1>");
-  const link = document.createElement("a");
-
-  link.href = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
-  link.download = "invoice.pdf";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href));
-}
-```
-
-`takumi-pdf/wasm-url` resolves the binary with `new URL(specifier, import.meta.url)`, and Vite, webpack, and Turbopack rewrite that call to the asset they emit. The module has no top-level `await`, so it also works in a worker bundled as an IIFE.
-
-<Callout type="warn">
-  Keep the default entry in server code. A Vite SSR build leaves the URL pointing at the server
-  chunk, where the asset is not emitted.
-</Callout>
-
-On Turbopack, remove any `turbopack.rules` entry that maps `*.wasm` to `type: "wasm"`. That rule makes Turbopack instantiate the binary and look for wasm-bindgen glue the package does not ship.
+Use the default import in server code. `wasm-url` is for the browser.

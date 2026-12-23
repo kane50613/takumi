@@ -79,21 +79,8 @@ export const showcaseProjects: Project[] = [
     height: 420,
   },
   {
-    title: "Nakafa",
-    image: "https://nakafa.com/og/en/image.png",
-    url: "https://nakafa.com",
-    width: 1200,
-    height: 630,
-  },
-  {
     image: "https://shotwell.app/og/docs/image.webp",
     url: "https://shotwell.app/?utm_source=takumi&utm_medium=showcase&utm_campaign=launch",
-    width: 1200,
-    height: 630,
-  },
-  {
-    image: "https://prmpt.bio/og/smart-poster.jpg",
-    url: "https://prmpt.bio/smart-poster?utm_source=takumi",
     width: 1200,
     height: 630,
   },

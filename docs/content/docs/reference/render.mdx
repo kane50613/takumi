@@ -1,22 +1,20 @@
 ---
 title: render()
-description: Render JSX, HTML, or a node tree to image bytes with render(), and every option it, renderSvg(), and ImageResponse take.
+description: Turn JSX, HTML, or a node tree into image bytes.
 ---
 
-`render()` lays out its input and returns the encoded image. It takes JSX, an HTML string, or a node tree.
-
-```tsx twoslash title="Render a PNG"
+```tsx twoslash
 import { render } from "takumi-js";
 
 const png = await render(<div tw="w-full h-full bg-white">Hello</div>, {
   width: 1200,
   height: 630,
 });
+
+await Bun.write("out.png", png);
 ```
 
-It resolves to a `Buffer` on the native backend, which Node.js and Bun use unless you pass `module`, and to a `Uint8Array` on WebAssembly. With `format: "raw"` the bytes are the RGBA pixels, four per pixel, row by row.
-
-`renderSvg()` takes the same input and options, except the raster-only `format`, `quality`, `lossless`, `dithering`, `drawDebugBorder`, and `devicePixelRatio`, and resolves to an SVG document string. [`ImageResponse`](/docs/reference/image-response) and [`measure()`](/docs/reference/measure) take them too.
+The input is JSX, an HTML string, or a node tree. The result is a `Buffer` on the native backend, which Bun and Node.js use unless you pass `module`. On WebAssembly it is a `Uint8Array`.
 
 ## Options
 
@@ -24,58 +22,57 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
   type={{
     width: {
       type: "number",
-      description: "Image width in pixels. Omit it to size the width to the content.",
+      description: "Image width in pixels. Omit to fit the content.",
     },
     height: {
       type: "number",
-      description: "Image height in pixels. Omit it to size the height to the content.",
+      description: "Image height in pixels. Omit to fit the content.",
     },
     format: {
       type: '"png" | "jpeg" | "webp" | "ico" | "raw"',
       default: '"png"',
-      description: "The encoder. `raw` returns the RGBA pixels unencoded.",
+      description: "`raw` returns RGBA pixels, not premultiplied, row by row.",
       typeDescriptionLink: "/docs/formats",
     },
     quality: {
       type: "number",
       description:
-        "Encoder quality from 0 to 100, for JPEG. For WebP on the native backend, it picks lossy encoding unless `lossless` is set. WebAssembly always encodes WebP losslessly and ignores it.",
+        "0 to 100, for JPEG and WebP. Setting it makes WebP lossy unless `lossless` is set. WebAssembly WebP ignores it.",
+      default: "75",
     },
     lossless: {
       type: "boolean",
       description:
-        "Encodes WebP losslessly. WebP is lossless when neither `quality` nor `lossless` is set.",
+        "Lossless WebP. That is the default when `quality` is unset. WebAssembly WebP is always lossless.",
     },
     devicePixelRatio: {
       type: "number",
       default: "1",
       description:
-        "Image pixels per CSS pixel. `width` and `height` stay the image size, so double them with a ratio of `2`.",
+        "Image pixels per CSS pixel. `width` and `height` stay the image size, so double them with `2`.",
       typeDescriptionLink: "/docs/formats#device-pixel-ratio",
     },
     fonts: {
       type: "FontLoader[] | Promise<FontLoader[]>",
-      description:
-        "Fonts this render draws with: URLs, bytes, or descriptors. Each file loads once per renderer.",
+      description: "URLs, bytes, or descriptors. Each file loads once per renderer.",
       typeDescriptionLink: "/docs/fonts",
     },
     fontFamilies: {
       type: "string[]",
-      description:
-        "The families text falls back through, in order. Defaults to every registered family in registration order.",
+      description: "Fallback order for text. Defaults to all families in registration order.",
       typeDescriptionLink: "/docs/fonts",
     },
     lang: {
       type: "string",
-      description: "The BCP-47 language of the root, which nodes without their own `lang` inherit.",
+      description: "BCP-47 language of the root. Nodes without `lang` inherit it.",
       typeDescriptionLink: "/docs/typography",
     },
     colorScheme: {
       type: '"light" | "dark"',
       default: '"light"',
       description:
-        "The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose `color-scheme` lists it.",
-      typeDescriptionLink: "/docs/styles#media-queries",
+        "Matches `prefers-color-scheme`. `light-dark()` follows it under `color-scheme: light dark`.",
+      typeDescriptionLink: "/docs/reference/css#media-queries",
     },
     css: {
       type: "CssInput | CssInput[]",
@@ -83,45 +80,48 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
       typeDescriptionLink: "/docs/styles#css",
     },
     images: {
-      type: "ImageLoader[] | { sources, fetchCache, cache, ...fetchOptions }",
-      description: "Pre-fetched images keyed by `src`, and limits for the images Takumi fetches.",
+      type: "ImageLoader[] | { sources, cache, throwOnError, ...fetchOptions }",
+      description:
+        "Your own images keyed by `src`, and limits on downloads. `fetchCache` is deprecated.",
       typeDescriptionLink: "/docs/images",
     },
     emoji: {
       type: '"twemoji" | "blobmoji" | "noto" | "openmoji" | "fluent" | "fluentFlat" | false',
       default: '"twemoji"',
       description:
-        'Where the images come from for the emoji no loaded font draws. `false` leaves every emoji to the fonts. `"from-font"` is a deprecated name for `false`. A `loadFallbacks` of your own replaces this.',
+        'Image set for emoji no font draws. `false` uses fonts only. `"from-font"` is a deprecated name for `false`. Your own `loadFallbacks` replaces this.',
       typeDescriptionLink: "/docs/images#emoji",
     },
     graphemeImages: {
       type: "Record<string, string>",
-      description: "The image `src` each grapheme draws as, in place of its glyphs.",
+      description: "Maps a character to the image `src` drawn in its place.",
       typeDescriptionLink: "/docs/images#images-of-your-own",
     },
     loadFallbacks: {
       type: "(fallbacks: Fallback[]) => FallbackAsset[] | undefined",
-      description: "Returns fonts and images for the graphemes no loaded font draws.",
-      typeDescriptionLink: "/docs/fonts#load-fonts-for-missing-characters",
+      description: "Returns fonts and images for characters no loaded font draws.",
+      typeDescriptionLink: "/docs/font-loading#load-fonts-for-missing-characters",
     },
     timeMs: {
       type: "number",
       default: "0",
-      description: "The point on the animation timeline to render, in milliseconds.",
+      description: "Animation time to render, in milliseconds.",
       typeDescriptionLink: "/docs/animation",
     },
     dithering: {
-      type: '"none" | "ordered-bayer" | "floyd-steinberg"',
+      type: '"none" | "ordered-bayer"',
       default: '"none"',
-      description: "Dithers gradients before they quantize to 8-bit, which hides banding.",
+      description:
+        "Hides banding in gradients. `floyd-steinberg` is a deprecated name for `ordered-bayer`.",
     },
     drawDebugBorder: {
       type: "boolean",
-      description: "Outlines every box, for debugging layout.",
+      description: "Outlines every box.",
     },
     jsx: {
       type: "FromJsxOptions",
-      description: "JSX conversion options, such as `{ defaultStyles: false }`.",
+      description:
+        '`defaultStyles` (style presets, or `false` for none) and `tailwindClassesProperty` (default `"tw"`).',
     },
     signal: {
       type: "AbortSignal",
@@ -130,19 +130,30 @@ It resolves to a `Buffer` on the native backend, which Node.js and Bun use unles
     },
     renderer: {
       type: "Renderer",
-      description:
-        "A renderer you configured yourself. Without it, every render in the process shares one.",
+      description: "Your own renderer. Otherwise the process shares one.",
       typeDescriptionLink: "/docs/reference/image-response#bring-your-own-renderer",
     },
     module: {
       type: "InitInput | Promise<InitInput>",
       description:
-        "A WebAssembly binary to render with, on any runtime. Ignored when `renderer` is set.",
-      typeDescriptionLink: "/docs#use-webassembly-in-nodejs",
+        "WebAssembly binary to render with. Only the first call that creates the shared renderer reads it. Ignored with `renderer`.",
+      typeDescriptionLink: "/docs/runtimes#use-webassembly-in-nodejs",
+    },
+    stylesheets: {
+      type: "string[]",
+      description: "Deprecated. Use `css`. Passing both throws.",
+    },
+    keyframes: {
+      type: "Keyframes",
+      description: "Deprecated. Use a `{ keyframes, steps }` entry in `css`.",
     },
   }}
 />
 
+## renderSvg()
+
+Takes the same input and returns an SVG string. It does not take `format`, `quality`, `lossless`, `dithering`, `drawDebugBorder`, or `devicePixelRatio`.
+
 ## renderAnimation()
 
-`renderAnimation()` encodes a list of scenes as an animated WebP, APNG, or GIF. It takes one options object that holds `scenes` and requires `width`, `height`, and `fps`, and its `format` is `"webp"`, `"apng"`, or `"gif"` rather than the static formats above. See [Animation](/docs/animation#an-animated-image-with-renderanimation).
+Encodes scenes as an animated file. It takes one object with `scenes`, `width`, `height`, and `fps`. `format` is `"webp"` (default), `"apng"`, or `"gif"`. It throws above 90 fps, or 50 fps for GIF. See [Animation](/docs/animation#an-animated-image-with-renderanimation).

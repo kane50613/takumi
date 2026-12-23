@@ -1,48 +1,16 @@
-import type { ReactNode } from "react";
 import { Analytics } from "@vercel/analytics/react";
 import { generate as generateOgNode } from "fumadocs-ui/og/takumi";
 import { createPress, recommendedPreset, selectTreeRoot, type HeadTag } from "fumapress";
 import { lucideIconsPlugin } from "fumadocs-core/source/plugins/lucide-icons";
 import { linkValidationPlugin } from "fumapress/plugins/link-validation";
 import { oramaSearchPlugin } from "fumapress/plugins/orama-search";
-import { Brush, FileText, Image as ImageIcon, Shovel, Sparkles, Terminal } from "lucide-react";
+import { Shovel, Sparkles } from "lucide-react";
 import { googleFonts } from "takumi-js/helpers";
 import wasmModule from "takumi-js/wasm";
 import { docs } from "./.source/server";
 import sticker from "./public/sticker.svg?raw";
 import { baseOptions, SITE_NAME, SITE_URL } from "./app/layout-config";
 import { SearchDialog } from "./app/components/search/dialog";
-
-const PDF_ACCENT = "#3b82f6";
-const PAINT_ACCENT = "#8b5cf6";
-const CLI_ACCENT = "#10b981";
-
-const SECTION_CLASSES = [
-  ["/docs/pdf", "pdf-section"],
-  ["/docs/paint", "paint-section"],
-  ["/docs/cli", "cli-section"],
-] as const;
-
-function sectionClass(url: string) {
-  return SECTION_CLASSES.find(([root]) => url === root || url.startsWith(`${root}/`))?.[1];
-}
-
-function tabIcon(icon: ReactNode, color: string) {
-  return (
-    <div
-      style={{
-        width: "100%",
-        height: "100%",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        color,
-      }}
-    >
-      {icon}
-    </div>
-  );
-}
 
 const SITE_HEAD: HeadTag[] = [
   { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
@@ -140,46 +108,16 @@ export default app.config({
         return props.renderDefault();
       }
 
-      const className = sectionClass(props.page.url);
-
       return props.renderDefault({
         layout: "spacious",
         layoutProps: {
           tree: selectTreeRoot(props.layoutProps.tree, "docs"),
-          // Active tab resolves by findLast + prefix match, so the nested
-          // roots must come after the whole-docs tab.
-          tabs: [
-            {
-              title: "Image",
-              description: "OG images, animations & SVG",
-              url: "/docs",
-              icon: tabIcon(<ImageIcon size="100%" />, "#e11d48"),
-            },
-            {
-              title: "PDF",
-              description: "Paged documents with takumi-pdf",
-              url: "/docs/pdf",
-              icon: tabIcon(<FileText size="100%" />, PDF_ACCENT),
-            },
-            {
-              title: "Paint",
-              description: "Boxes, images, and text runs with takumi-paint",
-              url: "/docs/paint",
-              icon: tabIcon(<Brush size="100%" />, PAINT_ACCENT),
-            },
-            {
-              title: "CLI",
-              description: "Render HTML files from a terminal",
-              url: "/docs/cli",
-              icon: tabIcon(<Terminal size="100%" />, CLI_ACCENT),
-            },
-          ],
+          tabs: false,
           links: [
-            { icon: <Shovel />, text: "Try in Playground", url: "/playground" },
+            { icon: <Shovel />, text: "Playground", url: "/playground" },
             { icon: <Sparkles />, text: "Showcase", url: "/showcase" },
           ],
         },
-        pageProps: className ? { className } : undefined,
       });
     },
   },

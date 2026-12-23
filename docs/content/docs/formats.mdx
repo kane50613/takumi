@@ -1,123 +1,88 @@
 ---
 title: Output formats
-description: Choose PNG, JPEG, WebP, ICO, raw pixels, or SVG output and set its quality, resolution, and cancellation.
+description: Set the image format, quality, resolution, and cancellation.
 ---
 
-`render()` returns encoded bytes, and the `format` option chooses the encoder.
+```tsx twoslash
+import { render } from "takumi-js";
+
+const jpeg = await render(<div tw="w-full h-full bg-white">Hello</div>, {
+  width: 1200,
+  height: 630,
+  format: "jpeg", // [!code highlight]
+  quality: 80,
+});
+```
+
+Leave out `width` or `height` and the image fits its content.
+
+<span id="raw-frames" />
+<span id="animated-output" />
 
 ## Picking a format
 
-```tsx twoslash title="Choose an image encoder"
-import { render } from "takumi-js";
+| `format`        | Alpha | `quality` | Notes                                         |
+| :-------------- | :---- | :-------- | :-------------------------------------------- |
+| `png` (default) | Yes   | No        | Lossless                                      |
+| `jpeg`          | No    | Yes       | Transparent areas turn black                  |
+| `webp`          | Yes   | Yes       | Lossless unless you set `quality`             |
+| `ico`           | Yes   | No        | 1 to 256 pixels a side                        |
+| `raw`           | Yes   | No        | Uncompressed RGBA, `width × height × 4` bytes |
 
-const card = <div tw="w-full h-full grid place-items-center bg-white">Hello Takumi</div>;
+`quality` is `0` to `100`, default `75`. For WebP, `lossless` wins over `quality`. `lossless: false` alone gives quality `75`. The WebAssembly backend always writes lossless WebP.
 
-// [!code highlight:3]
-const png = await render(card, { width: 1200, height: 630, format: "png" });
-const jpeg = await render(card, { width: 1200, height: 630, format: "jpeg", quality: 80 });
-const webp = await render(card, { width: 1200, height: 630, format: "webp", quality: 80 });
-```
-
-| Format          | Alpha | `quality` | `lossless` | Notes                                           |
-| :-------------- | :---- | :-------- | :--------- | :---------------------------------------------- |
-| `png` (default) | Yes   | No        | No         | Lossless. <sup>1</sup>                          |
-| `jpeg`          | No    | Yes       | No         | Lossy. <sup>2</sup>                             |
-| `webp`          | Yes   | Yes       | Yes        | Lossless unless you set `quality`. <sup>3</sup> |
-| `ico`           | Yes   | No        | No         | Favicon file. <sup>4</sup>                      |
-| `raw`           | Yes   | No        | No         | Uncompressed RGBA bytes, `width × height × 4`.  |
-
-<sup>1</sup> Use PNG for transparency or exact pixels.
-
-<sup>2</sup> Draw an opaque background, since JPEG has no alpha channel.
-
-<sup>3</sup> `lossless: true` wins over `quality`.
-
-<sup>4</sup> An ICO image is at most 256 × 256 pixels.
-
-`quality` runs from `0` to `100` and defaults to `75`. Formats marked No in the `quality` column ignore it.
-
-<Callout type="info">
-  On the WebAssembly backend, WebP is always lossless. `quality` and `lossless` are accepted but
-  have no effect on WebP. `quality` still applies to JPEG.
-</Callout>
-
-### Raw frames
-
-`format: "raw"` skips encoding and returns the RGBA buffer, which you can feed to ffmpeg or another encoder. The [Animation](/docs/animation) page streams raw frames into ffmpeg to make a video.
+For WebP, APNG, or GIF animation, see [Animation](/docs/animation).
 
 ## Device pixel ratio
 
-`devicePixelRatio` sets how many image pixels each CSS pixel takes. `width` and `height` stay the image size in pixels. To render a 1200 × 630 design at twice the resolution, double the size and set the ratio to `2`:
+For a sharper image, raise `devicePixelRatio` and the size together. `width` and `height` are image pixels.
 
-```tsx twoslash title="Render at twice the resolution"
+```tsx twoslash
 import { render } from "takumi-js";
 
-const image = await render(<div tw="w-full h-full text-6xl">Hello Takumi</div>, {
+// A 1200 × 630 design at 2x
+const image = await render(<div tw="w-full h-full text-6xl">Hello</div>, {
   width: 2400,
   height: 1260,
   devicePixelRatio: 2, // [!code highlight]
 });
 ```
 
-The result is a 2400 × 1260 image. Every CSS length draws twice as large, so the layout matches a 1200 × 630 render at ratio `1`.
-
-<Callout type="warn">
-  With `width: 1200` and `height: 630` at ratio `2`, the image stays 1200 × 630 and the layout gets
-  only 600 × 315 CSS pixels.
-</Callout>
+Raising only the ratio gives the layout less room. At `1200 × 630` and ratio `2`, it gets 600 × 315 CSS pixels.
 
 ## Dithering
 
-`dithering` adds ordered Bayer noise to gradient fills before they drop to 8-bit color, which removes visible banding. It applies to `render()`, including `raw` output. It accepts these values:
+`dithering` reduces banding in gradients. It takes `none` (default) or `ordered-bayer`, and works with `render()`.
 
-- `none` (default)
-- `ordered-bayer`
-
-```tsx twoslash title="Reduce gradient banding"
+```tsx twoslash
 import { render } from "takumi-js";
 
 const image = await render(<div tw="w-full h-full bg-linear-to-r from-slate-900 to-slate-700" />, {
-  width: 1200,
-  height: 630,
   dithering: "ordered-bayer", // [!code highlight]
 });
 ```
 
-## Animated output
-
-`renderAnimation()` encodes a sequence of scenes as WebP, APNG, or GIF. See [Animation](/docs/animation).
-
 ## Vector SVG
 
-`renderSvg()` returns an SVG document string instead of a bitmap. It draws real `<rect>`, `<path>`, gradients, glyph outlines, and embedded images from the same layout.
+`renderSvg()` returns an SVG string.
 
-```tsx twoslash title="Render PNG and SVG"
-import { render, renderSvg } from "takumi-js";
+```tsx twoslash
+import { renderSvg } from "takumi-js";
 
-const card = <div>Hello Takumi</div>;
-
-const png = await render(card, { width: 1200, height: 630 });
-const svg = await renderSvg(card, { width: 1200, height: 630 }); // [!code highlight]
+const svg = await renderSvg(<div>Hello</div>, { width: 1200, height: 630 });
 ```
 
-SVG is a vector format, so these raster options do not apply to it:
-
-- `format`
-- `quality`
-- `lossless`
-- `dithering`
-- `drawDebugBorder`
-- `devicePixelRatio`
+It ignores `format`, `quality`, `lossless`, `dithering`, `drawDebugBorder`, and `devicePixelRatio`.
 
 ## Cancellation
 
-Pass an `AbortSignal` as `signal` to cancel a render. Takumi checks it before work starts and again after fonts and images load. An aborted signal stops the render with the signal's reason, and it also cancels image fetches that are still running.
+An aborted `signal` rejects the render with its reason and cancels downloads.
 
-```tsx twoslash title="Cancel with the request"
+```tsx twoslash
 import { ImageResponse } from "takumi-js/response";
 
 export function GET(request: Request) {
-  return new ImageResponse(<div>Hello Takumi</div>, {
+  return new ImageResponse(<div>Hello</div>, {
     width: 1200,
     height: 630,
     signal: request.signal, // [!code highlight]

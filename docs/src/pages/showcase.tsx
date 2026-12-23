@@ -1,101 +1,55 @@
-import { HomeLayout } from "fumadocs-ui/layouts/home";
-import { ArrowRight } from "lucide-react";
-import { ConfettiHeart } from "~/components/showcase/confetti-heart";
-import { GithubIcon } from "~/components/showcase/github-icon";
-import { ShowcaseCard } from "~/components/showcase/showcase-card";
-import { TemplateCard } from "~/components/showcase/template-card";
+import { Link } from "waku";
 import { Seo } from "~/components/seo";
-import { baseOptions } from "~/layout-config";
+import { Site } from "~/components/site";
+import { Wall } from "~/components/wall";
 import { showcaseProjects, showcaseTemplates } from "~/data/showcase";
 
 const TITLE = "Showcase · Takumi";
 const DESCRIPTION =
-  "Explore Open Graph images and social cards built with Takumi, and find templates for your own project.";
+  "Share images that other projects draw with Takumi, and templates to start your own from.";
+const HEADING = "text-[clamp(3rem,9vw,8rem)] leading-[0.95] font-semibold tracking-[-0.055em]";
+const LINK = "font-medium underline underline-offset-4 hover:text-primary";
 
 export default function Showcase() {
   return (
-    <HomeLayout className="overflow-x-hidden" {...baseOptions}>
+    <Site>
       <Seo title={TITLE} description={DESCRIPTION} path="/showcase" />
 
-      <div className="fixed inset-0 pointer-events-none z-[-1] overflow-hidden">
-        <div className="absolute top-[-20%] left-[-10%] w-[60%] h-[60%] opacity-[0.03] bg-[radial-gradient(circle_at_center,var(--color-primary)_0%,transparent_70%)] blur-[100px]" />
-        <div className="absolute bottom-[-20%] right-[-10%] w-[60%] h-[60%] opacity-[0.03] bg-[radial-gradient(circle_at_center,var(--color-primary)_0%,transparent_70%)] blur-[100px]" />
+      <div className="flex flex-wrap items-end justify-between gap-6 px-5 pt-16 pb-10 sm:px-8 sm:pt-24">
+        <h1 className={HEADING}>Showcase</h1>
+        <a
+          href="https://github.com/kane50613/takumi/issues/3074"
+          target="_blank"
+          rel="noreferrer"
+          className={LINK}
+        >
+          Add yours
+        </a>
       </div>
+      <Wall projects={showcaseProjects} />
 
-      <div className="max-w-300 mx-auto px-6 py-24 max-sm:py-16">
-        <div className="flex flex-col items-center text-center mb-24 max-w-3xl mx-auto">
-          <div className="mb-8 relative group">
-            <div className="absolute -inset-4 bg-primary/20 blur-2xl rounded-full animate-pulse duration-700 opacity-50 group-hover:opacity-100 transition-opacity" />
-            <ConfettiHeart />
-          </div>
-
-          <h1 className="text-[clamp(2.5rem,6vw,4.5rem)] font-[750] tracking-tighter leading-[1.1] mb-6">
-            Crafted with <span className="text-primary">Takumi</span>
-          </h1>
-          <p className="text-[1.1rem] md:text-[1.25rem] leading-relaxed text-muted-foreground text-pretty">
-            See how applications and open-source projects use Takumi to generate Open Graph images
-            and social cards.
-          </p>
-        </div>
-
-        <section className="mb-32">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 auto-rows-fr">
-            {showcaseProjects.map((project) => (
-              <ShowcaseCard key={project.url} project={project} />
-            ))}
-          </div>
-        </section>
-
-        <section className="mb-32">
-          <div className="mb-12 border-b border-border/50 pb-8 flex flex-col md:flex-row md:items-end justify-between gap-6">
-            <div>
-              <span className="inline-block text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground mb-3">
-                Starter Kits
-              </span>
-              <h2 className="text-[clamp(2rem,4vw,2.5rem)] font-[750] tracking-tighter leading-tight">
-                Ready-to-use Templates
-              </h2>
-            </div>
-            <p className="text-muted-foreground max-w-sm md:text-right">
-              Choose a template, then edit its content and styles for your project.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
-            {showcaseTemplates.map((item) => (
-              <TemplateCard key={item.title} item={item} />
-            ))}
-          </div>
-        </section>
-
-        <section className="relative overflow-hidden rounded-3xl border border-border/40 bg-zinc-950/50 dark:bg-zinc-900/20 backdrop-blur-xl">
-          <div className="absolute inset-0 bg-[linear-gradient(to_right,--theme(--color-zinc-800/0.1)_1px,transparent_1px),linear-gradient(to_bottom,--theme(--color-zinc-800/0.1)_1px,transparent_1px)] bg-size-[40px_40px] opacity-20 pointer-events-none" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-150 h-100 bg-primary/10 blur-[100px] rounded-full pointer-events-none" />
-
-          <div className="relative px-8 py-20 md:py-24 flex flex-col items-center text-center z-10">
-            <div className="text-primary/80 mb-6">
-              <GithubIcon size={48} />
-            </div>
-            <h2 className="text-3xl md:text-4xl font-[750] tracking-tighter mb-4 text-foreground">
-              Feature your creation
-            </h2>
-            <p className="text-muted-foreground text-lg mb-10 max-w-125">
-              Add your project to the showcase so others can see what you built with Takumi.
-            </p>
-
-            <a
-              href="https://github.com/kane50613/takumi/edit/master/docs/app/data/showcase.ts"
-              target="_blank"
-              rel="noreferrer"
-              className="group inline-flex items-center gap-3 px-8 py-4 bg-primary text-primary-foreground font-semibold rounded-full hover:bg-primary/90 transition-all shadow-[0_0_20px_-5px_--theme(--color-primary/0.4)] hover:shadow-[0_0_30px_-5px_--theme(--color-primary/0.6)] hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
-            >
-              Add your project
-              <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
-            </a>
-          </div>
-        </section>
+      <div className="px-5 pt-24 pb-10 sm:px-8 sm:pt-32">
+        <h2 className={HEADING}>Templates</h2>
       </div>
-    </HomeLayout>
+      <ul className="grid gap-x-6 gap-y-10 px-5 pb-28 sm:grid-cols-2 sm:px-8 lg:grid-cols-3">
+        {showcaseTemplates.map(({ title, image, href }) => (
+          <li key={title}>
+            <Link to={href} className="group block outline-offset-4 focus-visible:outline-2">
+              <img
+                src={image}
+                alt=""
+                width={1200}
+                height={630}
+                loading="lazy"
+                decoding="async"
+                className="h-auto w-full bg-card"
+              />
+              <span className="mt-3 block font-medium group-hover:text-primary">{title}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Site>
   );
 }
 
