@@ -15,6 +15,22 @@ pub fn mul_div_255(a: u8, b: u8) -> u8 {
   div_255(u16::from(a) * u16::from(b))
 }
 
+/// The channels of `pixel`, an RGBA pixel as a little-endian word, times `factor` over 255, each
+/// rounded as [`mul_div_255`] rounds it. Two channels share a multiplication, so a loop over pixels
+/// vectorizes without widening or shuffling them.
+#[inline(always)]
+pub fn scale_channels(pixel: u32, factor: u32) -> u32 {
+  const EVEN: u32 = 0x00FF_00FF;
+
+  let scale = |channels: u32| {
+    let biased = channels * factor + 0x0080_0080;
+
+    biased + ((biased >> 8) & EVEN)
+  };
+
+  ((scale(pixel & EVEN) >> 8) & EVEN) | (scale((pixel >> 8) & EVEN) & !EVEN)
+}
+
 pub(crate) fn lerp(lhs: f32, rhs: f32, progress: f32) -> f32 {
   lhs + (rhs - lhs) * progress
 }
@@ -49,7 +65,7 @@ pub(crate) fn lcm(lhs: usize, rhs: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-  use super::{div_255, mul_div_255};
+  use super::{div_255, mul_div_255, scale_channels};
 
   /// `v / 255` rounded to nearest, which no tie can reach since 255 is odd.
   fn rounded_div_255(v: u32) -> u8 {
@@ -66,6 +82,10 @@ mod tests {
         assert_eq!(
           mul_div_255(a, b),
           rounded_div_255(u32::from(a) * u32::from(b))
+        );
+        assert_eq!(
+          scale_channels(u32::from_le_bytes([a, 255, 0, a]), u32::from(b)).to_le_bytes(),
+          [mul_div_255(a, b), b, 0, mul_div_255(a, b)]
         );
       }
     }

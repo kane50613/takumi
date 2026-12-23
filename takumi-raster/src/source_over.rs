@@ -1,28 +1,12 @@
 //! Premultiplied 8-bit source-over and coverage scaling: the per-pixel and row forms of
 //! [`composite_premultiplied_over_row`], each checked against a per-pixel reference in the tests.
 
-use crate::canvas::MASK_RUN;
-
-/// The channels of `pixel`, an RGBA pixel as a little-endian word, times `factor` over 255, each
-/// rounded as `mul_div_255` rounds it. Two channels share a multiplication, so a loop over pixels
-/// vectorizes without widening or shuffling them.
-#[inline(always)]
-fn scale_word(pixel: u32, factor: u32) -> u32 {
-  const CHANNELS: u32 = 0x00FF_00FF;
-
-  let scale = |channels: u32| {
-    let biased = channels * factor + 0x0080_0080;
-
-    biased + ((biased >> 8) & CHANNELS)
-  };
-
-  ((scale(pixel & CHANNELS) >> 8) & CHANNELS) | (scale((pixel >> 8) & CHANNELS) & !CHANNELS)
-}
+use crate::{canvas::MASK_RUN, style::math::scale_channels};
 
 /// `pixel` scaled by `alpha`, without a branch so a loop over pixels vectorizes.
 #[inline(always)]
 pub(crate) fn scale_premultiplied_pixel(pixel: [u8; 4], alpha: u8) -> [u8; 4] {
-  scale_word(u32::from_le_bytes(pixel), u32::from(alpha)).to_le_bytes()
+  scale_channels(u32::from_le_bytes(pixel), u32::from(alpha)).to_le_bytes()
 }
 
 /// Premultiplied source-over of each pixel of `src` onto a `dst` as long, which keeps `dst` under a
@@ -70,7 +54,7 @@ pub(crate) fn composite_masked_over_run(
 
   // Widened first, so the loop after it works on words alone.
   for ((scaled, src), alpha) in scaled.iter_mut().zip(src).zip(mask.map(u32::from)) {
-    *scaled = scale_word(u32::from_le_bytes(*src), alpha).to_le_bytes();
+    *scaled = scale_channels(u32::from_le_bytes(*src), alpha).to_le_bytes();
   }
   composite_over_run(dst, &scaled);
 }
@@ -84,7 +68,7 @@ fn composite_over_run<const N: usize>(dst: &mut [[u8; 4]; N], src: &[[u8; 4]; N]
   for ((kept, dst), src) in kept.iter_mut().zip(&*dst).zip(src) {
     let [destination, source] = [*dst, *src].map(u32::from_le_bytes);
 
-    *kept = scale_word(destination, 255 - (source >> 24)).to_le_bytes();
+    *kept = scale_channels(destination, 255 - (source >> 24)).to_le_bytes();
   }
   for ((over, src), kept) in over
     .as_flattened_mut()
@@ -106,6 +90,19 @@ fn composite_over_run<const N: usize>(dst: &mut [[u8; 4]; N], src: &[[u8; 4]; N]
 
     *dst = picked.to_le_bytes();
   }
+}
+
+/// Every alpha bit set in the run and every bit set in at least one pixel.
+#[inline(always)]
+pub(crate) fn alpha_bits(row: &[[u8; 4]]) -> (u8, u8) {
+  // Folding whole words keeps the alpha in the high byte and lets LLVM vectorize both reductions.
+  let (all, any) = row.iter().fold((u32::MAX, 0), |(all, any), &pixel| {
+    let word = u32::from_le_bytes(pixel);
+
+    (all & word, any | word)
+  });
+
+  ((all >> 24) as u8, (any >> 24) as u8)
 }
 
 /// `color` over every pixel of `dst`, a fill when it is opaque.
