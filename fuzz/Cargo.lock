@@ -340,10 +340,11 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 [[package]]
 name = "harfrust"
 version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=4082ca23f8f89152f21dd4fec986a6c0c56ac314#4082ca23f8f89152f21dd4fec986a6c0c56ac314"
+source = "git+https://github.com/kane50613/harfrust?rev=b3ed34823ee0b5721e0fb976c55d09a08031b7d2#b3ed34823ee0b5721e0fb976c55d09a08031b7d2"
 dependencies = [
  "bitflags",
  "bytemuck",
+ "icu_properties",
  "read-fonts",
  "smallvec",
 ]
@@ -1015,6 +1016,7 @@ name = "takumi-fuzz"
 version = "0.0.0"
 dependencies = [
  "arbitrary",
+ "harfrust",
  "libfuzzer-sys",
  "takumi",
  "takumi-core",
