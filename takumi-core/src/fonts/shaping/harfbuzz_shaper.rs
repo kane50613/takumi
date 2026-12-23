@@ -523,6 +523,14 @@ impl<'t> HarfBuzzShaper<'t> {
 
         current_font_data_for_range_set = fallback_iterator.next(&fallback_chars_hint);
 
+        if current_font_data_for_range_set.font_data().is_none() && fallback_iterator.has_next() {
+          range_data
+            .reshape_queue
+            .push_front(ReshapeQueueItem::NEXT_FONT);
+
+          continue;
+        }
+
         // Blink's last resort font always exists; takumi may have no font that parses at all.
         if current_font_data_for_range_set.font_data().is_none() {
           range_data.reshape_queue.clear();
@@ -1359,5 +1367,32 @@ mod tests {
     assert_ne!(fonts[1], geist);
     assert_eq!(fonts[2], geist);
     assert_eq!(result.num_characters as usize, "ab\u{203B}cd".len());
+  }
+
+  #[test]
+  fn an_uncovered_character_keeps_the_fallback_of_the_others() {
+    let mut fonts = Fonts::default();
+
+    register(&mut fonts, GEIST, "Geist");
+    register(&mut fonts, NOTO_SANS_TC, "Noto Sans TC");
+
+    let font = font(&fonts, "Geist");
+
+    for text in [
+      "\u{20C1}\u{203B}",
+      "\u{20C1} \u{203B}",
+      "\u{9FFF}\u{4F60}",
+      "\u{203B}\u{20C1}\u{3012}",
+    ] {
+      let uncovered = HarfBuzzShaper::new(text)
+        .shape_all(&font, TextDirection::Ltr)
+        .runs
+        .iter()
+        .flat_map(|run| run.glyph_data.glyphs())
+        .filter(|glyph| glyph.glyph == 0)
+        .count();
+
+      assert_eq!(uncovered, 1, "{}", text.escape_unicode());
+    }
   }
 }

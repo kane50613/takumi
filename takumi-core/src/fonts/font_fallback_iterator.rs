@@ -25,6 +25,8 @@ enum FallbackStage {
   FontGroupFonts,
   SegmentedFace,
   SystemFonts,
+  /// Not Blink's, which stops at the first hint no system font has: asks for every other hint.
+  SystemFontsForOtherHints,
   FirstCandidateForNotdefGlyph,
   OutOfLuck,
 }
@@ -94,7 +96,7 @@ impl<'a> FontFallbackIterator<'a> {
   /// Blink's `NeedsHintList`.
   pub(crate) fn needs_hint_list(&self) -> bool {
     match self.fallback_stage {
-      FallbackStage::SegmentedFace => true,
+      FallbackStage::SegmentedFace | FallbackStage::SystemFontsForOtherHints => true,
       FallbackStage::FontGroupFonts => self
         .font_fallback_list
         .font_data_at(self.current_font_data_index)
@@ -174,7 +176,7 @@ impl<'a> FontFallbackIterator<'a> {
     candidate
   }
 
-  /// Blink's `Next`.
+  /// Blink's `Next`. No font while [`Self::has_next`] holds asks for a new hint list.
   pub(crate) fn next(&mut self, hint_list: &[char]) -> FontDataForRangeSet {
     match self.fallback_stage {
       FallbackStage::OutOfLuck => return FontDataForRangeSet::default(),
@@ -195,6 +197,18 @@ impl<'a> FontFallbackIterator<'a> {
       }
       FallbackStage::SystemFonts => {
         if let Some(system_font) = self.unique_system_font_for_hint_list(hint_list) {
+          return self.unique_or_next(FontDataForRangeSet::new(system_font), hint_list);
+        }
+
+        self.fallback_stage = FallbackStage::SystemFontsForOtherHints;
+
+        return FontDataForRangeSet::default();
+      }
+      FallbackStage::SystemFontsForOtherHints => {
+        if let Some(system_font) = hint_list
+          .iter()
+          .find_map(|&hint| self.system_font_for_hint(hint))
+        {
           return self.unique_or_next(FontDataForRangeSet::new(system_font), hint_list);
         }
 
@@ -291,8 +305,11 @@ impl<'a> FontFallbackIterator<'a> {
       return None;
     }
 
-    let hint = hint_list[Self::choose_hint_index(hint_list)];
+    self.system_font_for_hint(hint_list[Self::choose_hint_index(hint_list)])
+  }
 
+  /// The system font for `hint`, unless it was asked for before.
+  fn system_font_for_hint(&mut self, hint: char) -> Option<Rc<SimpleFontData>> {
     if hint == '\0' || !self.previously_asked_for_hint.insert(hint) {
       return None;
     }
