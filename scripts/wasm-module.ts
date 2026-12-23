@@ -95,6 +95,15 @@ class Rewriter {
     this.#copied = this.reader.offset;
   }
 
+  /** Leaves out the use of a local under the cursor. */
+  omitUse(): void {
+    this.#copy();
+
+    this.reader.skip(1);
+    this.reader.u32();
+    this.#copied = this.reader.offset;
+  }
+
   /** Writes a call over everything from `start` to the cursor. */
   call(start: number, index: number): void {
     this.#copy(start);
@@ -490,6 +499,31 @@ export class WasmModule {
 
         constant =
           opcode === 0x41 ? { start, value: new Reader(body, start + 1).u32() } : undefined;
+      }
+
+      this.bodies[index] = Uint8Array.from(rewriter.finish());
+    }
+  }
+
+  /** Names the local at each use of each body, and leaves out the uses without a name. */
+  replaceUses(names: readonly (readonly (number | undefined)[])[]): void {
+    for (const [index, body] of this.bodies.entries()) {
+      const rewriter = new Rewriter(new Reader(body));
+      const { reader } = rewriter;
+      let use = 0;
+
+      declaredLocals(reader);
+
+      while (!reader.done) {
+        const opcode = body[reader.offset] ?? 0;
+        const isUse = opcode >= 0x20 && opcode <= 0x22;
+        const name = isUse ? names[index]?.[use++] : undefined;
+
+        if (isUse && name === undefined) {
+          rewriter.omitUse();
+        } else {
+          instruction(rewriter, { ...KEEP, local: (local) => name ?? local });
+        }
       }
 
       this.bodies[index] = Uint8Array.from(rewriter.finish());

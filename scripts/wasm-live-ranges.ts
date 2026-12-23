@@ -1,11 +1,18 @@
 import type { FunctionCode, Step } from "./wasm-module";
 
 const GET = 0x20;
+const SET = 0x21;
 
 /** Instructions that run in order, with the locals they use. */
 type Block = { uses: Use[]; next: Block[] };
 
-type Use = { local: number; reads: boolean; range: number };
+type Use = {
+  local: number;
+  reads: boolean;
+  range: number;
+  /** The use right before this write that leaves the value it takes in another local. */
+  source?: Use;
+};
 
 /** A `block`, `loop` or `if` around the current instruction. */
 type Frame = { target: Block; end?: Block; otherwise?: Block };
@@ -37,14 +44,28 @@ function blocksOf(steps: readonly Step[]): { blocks: Block[]; uses: Use[] } {
   let current = open();
   const end = open();
   const frames: Frame[] = [{ target: end, end }];
+  let value: { use: Use; offset: number } | undefined;
 
   for (const { opcode, local, labels } of steps) {
     for (const depth of labels) {
       current.next.push(known(frames.at(-1 - depth)).target);
     }
 
+    // A zero stands for the index, so each use takes two bytes.
+    const source = local && local.offset - (value?.offset ?? 0) === 2 ? value?.use : undefined;
+
+    value = undefined;
+
     if (local) {
-      const use = { local: local.index, reads: opcode === GET, range: 0 };
+      const use: Use = { local: local.index, reads: opcode === GET, range: 0 };
+
+      if (!use.reads) {
+        use.source = source;
+      }
+
+      if (opcode !== SET) {
+        value = { use, offset: local.offset };
+      }
 
       current.uses.push(use);
       uses.push(use);
@@ -131,7 +152,7 @@ function liveIn(blocks: readonly Block[]): Map<Block, Set<number>> {
 }
 
 /** Numbers that can be merged into sets. */
-class Merges {
+export class Merges {
   readonly #parents: number[] = [];
 
   add(): number {
@@ -168,6 +189,12 @@ export class LiveRanges {
   readonly locals: number[] = [];
   /** The ranges each range overlaps. */
   readonly overlaps: Set<number>[] = [];
+  /** The ranges each range overlaps while they hold different values. */
+  readonly conflicts: Set<number>[] = [];
+  /** The uses that write a value nothing reads. */
+  readonly unread: ReadonlySet<number>;
+  /** The ranges on either side of each move from one local to another. */
+  readonly moves: readonly (readonly [number, number])[];
   /** The ranges that start with an argument, which its parameter has to hold. */
   readonly arguments = new Set<number>();
   /** The ranges that start with the zero a declared local holds. */
@@ -206,6 +233,7 @@ export class LiveRanges {
     const range = (value: number, local: number): number =>
       numbers.getOrInsertComputed(merges.find(value), () => {
         this.overlaps.push(new Set());
+        this.conflicts.push(new Set());
 
         return this.locals.push(local) - 1;
       });
@@ -226,8 +254,10 @@ export class LiveRanges {
       }
     }
 
+    const unread = new Set<Use>();
+
     for (const block of blocks) {
-      this.#findOverlaps(block, starts);
+      this.#findOverlaps(block, starts, unread);
     }
 
     const first = starts.get(known(blocks[0]));
@@ -237,6 +267,8 @@ export class LiveRanges {
     }
 
     this.uses = uses.map((use) => use.range);
+    this.unread = new Set(uses.keys().filter((index) => unread.has(known(uses[index]))));
+    this.moves = uses.flatMap((use) => (use.source ? [[use.source.range, use.range]] : []));
   }
 
   /** Whether every read sees the same values in both, whichever locals hold them. */
@@ -253,24 +285,38 @@ export class LiveRanges {
   }
 
   /** A range overlaps the ones still to be read where it gets a value. */
-  #findOverlaps({ uses, next }: Block, starts: Map<Block, Map<number, number>>): void {
+  #findOverlaps(
+    { uses, next }: Block,
+    starts: Map<Block, Map<number, number>>,
+    unread: Set<Use>,
+  ): void {
     const live = new Set(next.flatMap((block) => [...(starts.get(block)?.values() ?? [])]));
 
-    for (const { range, reads } of uses.toReversed()) {
+    for (const use of uses.toReversed()) {
+      const { range, reads, source } = use;
+
       if (reads) {
         live.add(range);
       } else {
-        live.delete(range);
-        this.#overlap(range, live);
+        if (!live.delete(range)) {
+          unread.add(use);
+        }
+
+        this.#overlap(range, live, source?.range);
       }
     }
   }
 
-  #overlap(range: number, others: Iterable<number>): void {
+  #overlap(range: number, others: Iterable<number>, source?: number): void {
     for (const other of others) {
       if (other !== range) {
         this.overlaps[range]?.add(other);
         this.overlaps[other]?.add(range);
+
+        if (other !== source) {
+          this.conflicts[range]?.add(other);
+          this.conflicts[other]?.add(range);
+        }
       }
     }
   }

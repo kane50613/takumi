@@ -1,14 +1,15 @@
 import { shareCopies } from "./wasm-copies";
 import { nameLocals } from "./wasm-locals";
 import { WasmModule } from "./wasm-module";
+import { removeMoves } from "./wasm-moves";
 
 /** The bytes per sequence two functions can share. Shorter ones match unrelated code. */
 const SEQUENCE = 6;
 /** Sequences more functions than this share say little about which ones belong together. */
 const COMMON = 1000;
 /** How many of the functions before it a function is compared to, each weighted less than the next. */
-const NEIGHBORS = 4;
-const NEIGHBOR_WEIGHT = 0.6;
+const NEIGHBORS = 8;
+const NEIGHBOR_WEIGHT = 0.8;
 /** Keeps a function of a few sequences from matching everything. */
 const SMALL = 20;
 
@@ -118,6 +119,7 @@ export function rewriteForCompression(bytes: Uint8Array): Uint8Array {
   }
 
   shareCopies(module);
+  removeMoves(module);
 
   const aligned = new WasmModule(module.write({ alignment: () => 0 }));
   const renamed = new WasmModule(aligned.write({ locals: nameLocals(aligned) }));
