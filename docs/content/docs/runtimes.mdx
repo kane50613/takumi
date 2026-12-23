@@ -1,0 +1,26 @@
+---
+title: Runtimes
+description: Where Takumi runs, and how to choose WebAssembly.
+---
+
+Import `takumi-js` everywhere. It picks the build that fits.
+
+| Runtime                                                          | Build       |
+| ---------------------------------------------------------------- | ----------- |
+| Bun, Node.js                                                     | native      |
+| Cloudflare Workers, edge runtimes, Deno, browsers, WebContainers | WebAssembly |
+
+## Use WebAssembly in Node.js
+
+If the native addon cannot ship with your server, pass the WebAssembly file as `module`. This works in Bun and Node.js.
+
+Pass it on the first render. The first render picks the build, and later `module` values are ignored.
+
+```ts twoslash
+import { render } from "takumi-js";
+import wasmUrl from "takumi-js/wasm-url";
+
+const image = await render("<h1>Hello</h1>", {
+  module: Bun.file(wasmUrl).arrayBuffer(), // [!code highlight]
+});
+```

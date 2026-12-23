@@ -1,142 +1,69 @@
 ---
 title: Next.js
-description: Generate Open Graph images or PDFs from React components in Next.js App Router route handlers.
+description: Return images or PDFs from App Router route handlers.
 ---
 
-Return an Open Graph image from a Next.js App Router route. `ImageResponse` from `takumi-js/response` renders a React component and answers with the image.
+```npm
+npm i takumi-js
+```
 
-<Steps>
-  <Step>
-    ### Install Takumi
+Keep the native addon out of the bundle:
 
-    ```npm
-    npm i takumi-js
-    ```
+```ts title="next.config.ts"
+import type { NextConfig } from "next";
 
-  </Step>
-  <Step>
-    ### Keep the native binding out of the bundle
+const config: NextConfig = {
+  serverExternalPackages: ["@takumi-rs/core"], // [!code ++]
+};
 
-    Add `@takumi-rs/core` to `serverExternalPackages`. It holds a native `.node` addon, which Next.js cannot bundle.
+export default config;
+```
 
-    ```ts title="next.config.ts"
-    import type { NextConfig } from "next";
+Then add a route:
 
-    const config: NextConfig = {
-      serverExternalPackages: ["@takumi-rs/core"], // [!code ++]
-    };
+```tsx title="app/og/route.tsx"
+import { ImageResponse } from "takumi-js/response";
 
-    export default config;
-    ```
+export function GET(request: Request) {
+  const title = new URL(request.url).searchParams.get("title") ?? "Hello";
 
-  </Step>
-  <Step>
-    ### Create an image component
+  return new ImageResponse(<h1 tw="p-16 text-8xl">{title}</h1>, { width: 1200, height: 630 });
+}
+```
 
-    ```tsx title="app/og/OgImage.tsx"
-    type OgImageProps = {
-      title: string;
-      description: string;
-    };
-
-    export default function OgImage({ title, description }: OgImageProps) {
-      return (
-        <div
-          style={{
-            width: "100%",
-            height: "100%",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
-            padding: "64px",
-            backgroundImage: "linear-gradient(to bottom right, #fff7ed, #fecaca)",
-          }}
-        >
-          <p style={{ fontSize: 72, fontWeight: 700, color: "#111827" }}>{title}</p>
-          <p style={{ fontSize: 42, fontWeight: 500, color: "#4b5563" }}>{description}</p>
-        </div>
-      );
-    }
-    ```
-
-  </Step>
-  <Step>
-    ### Return the image from a route handler
-
-    ```tsx title="app/og/route.tsx"
-    import { ImageResponse } from "takumi-js/response";
-    import OgImage from "./OgImage";
-
-    export function GET(request: Request) {
-      const url = new URL(request.url);
-      const title = url.searchParams.get("title") ?? "Takumi + Next.js";
-      const description = url.searchParams.get("description") ?? "Render OG images with React.";
-
-      return new ImageResponse(<OgImage title={title} description={description} />, {
-        width: 1200,
-        height: 630,
-      });
-    }
-    ```
-
-    Visit `/og?title=Hello` to see the image.
-
-  </Step>
-</Steps>
+Open `/og?title=Hello`.
 
 ## Use the `opengraph-image` file convention
 
-Next.js also reads an `opengraph-image.tsx` file next to a page and adds the meta tags for you. Return an `ImageResponse` from its default export:
+Next.js adds the meta tags for this file.
 
 ```tsx title="app/opengraph-image.tsx"
 import { ImageResponse } from "takumi-js/response";
-import OgImage from "./og/OgImage";
 
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
 export default function Image() {
-  return new ImageResponse(
-    <OgImage title="Takumi + Next.js" description="Render OG images with React." />,
-    size,
-  );
+  return new ImageResponse(<h1 tw="p-16 text-8xl">Hello</h1>, size);
 }
 ```
 
 ## Render a PDF
 
-[`takumi-pdf`](/docs/pdf) renders the same kind of React component to a PDF. Import it from `takumi-pdf/next`, which loads its WebAssembly binary on the Node.js and Edge runtimes, so it needs no `serverExternalPackages` entry.
+Import from `takumi-pdf/next`. It needs no `serverExternalPackages` entry and runs on the Node.js and Edge runtimes.
 
 ```npm
 npm i takumi-pdf
 ```
 
-```tsx title="app/invoice.pdf/Invoice.tsx"
-export default function Invoice({ id }: { id: number }) {
-  return (
-    <main style={{ padding: 48 }}>
-      <h1>Invoice {id}</h1>
-      <p>Total: $1,290</p>
-    </main>
-  );
-}
-```
-
 ```tsx title="app/invoice.pdf/route.tsx"
 import { render } from "takumi-pdf/next";
-import Invoice from "./Invoice";
 
 export async function GET() {
-  const pdf = await render(<Invoice id={1042} />, { size: "a4" });
+  const pdf = await render(<h1>Invoice 1042</h1>, { size: "a4" });
 
-  return new Response(pdf, {
-    headers: { "content-type": "application/pdf" },
-  });
+  return new Response(pdf, { headers: { "content-type": "application/pdf" } });
 }
 ```
 
-Content longer than a page flows onto the next one. See [Pagination](/docs/pdf/pagination) to control the breaks and [Headers & footers](/docs/pdf/headers) to repeat page numbers.
-
-## Next steps
-
-Style the component with [Styles](/docs/styles), load fonts with [Fonts](/docs/fonts), and see [`ImageResponse`](/docs/reference/image-response) for every option. If the build fails, see [Troubleshooting](/docs/troubleshooting#bundler-errors).
+See [Pagination](/docs/pdf/pagination), [Headers & footers](/docs/pdf/headers), and [bundler errors](/docs/troubleshooting#bundler-errors).

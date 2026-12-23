@@ -29,13 +29,15 @@ Open `https://takumi.localhost`. The dev script uses portless. Check `portless l
 | PDF guides                                | `content/docs/pdf/`         |
 | Navigation order                          | `content/docs/**/meta.json` |
 | Homepage, playground, and showcase routes | `src/pages/`                |
-| Homepage sections                         | `app/components/home/`      |
+| Homepage                                  | `app/components/home/`      |
 | Showcase projects and templates           | `app/data/showcase.ts`      |
 | Installable image templates               | `app/registry/image/`       |
 | Playground templates                      | `app/playground/templates/` |
 | Site configuration and MDX components     | `press.config.tsx`          |
 
-Give each guide a distinct title and description in its frontmatter. These appear in navigation, page metadata, and generated Open Graph images. Keep existing URLs and heading anchors when editing prose so incoming links continue to work.
+Give each guide a distinct title and description in its frontmatter. These appear in navigation, page metadata, and generated Open Graph images. Keep existing URLs and heading anchors when editing prose so incoming links continue to work. When a section moves to another page, list its anchor in a `<Moved>` on the old one.
+
+Run `bun run mark` after editing `app/components/home/mark.tsx`, which writes the picture the homepage shows first.
 
 ## Validate edits
 

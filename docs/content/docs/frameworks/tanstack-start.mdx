@@ -1,104 +1,25 @@
 ---
 title: TanStack Start
-description: Generate Open Graph images or PDFs from React components in TanStack Start server file routes.
+description: Return images or PDFs from server file routes.
 ---
 
-Add a server file route that returns an `ImageResponse`. The example reads the title and description from the query string.
-
-<Steps>
-  <Step>
-    ### Install Takumi
-
-    ```npm
-    npm i takumi-js
-    ```
-
-  </Step>
-  <Step>
-    ### Create a server file route
-
-    A file route defines HTTP handlers under `server.handlers`.
-
-    ```tsx title="src/routes/og-image.tsx"
-    import { createFileRoute } from "@tanstack/react-router";
-    import ImageResponse from "takumi-js/response";
-
-    export const Route = createFileRoute("/og-image")({
-      server: {
-        handlers: {
-          GET({ request }) {
-            const url = new URL(request.url);
-            const title = url.searchParams.get("title") ?? "Takumi + TanStack Start";
-            const description =
-              url.searchParams.get("description") ?? "Render OG images from a route handler.";
-
-            return new ImageResponse(
-              <div
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "center",
-                  padding: "64px",
-                  backgroundImage: "linear-gradient(to bottom right, #eff6ff, #dbeafe)",
-                }}
-              >
-                <p style={{ fontSize: 72, fontWeight: 700, color: "#111827" }}>{title}</p>
-                <p style={{ fontSize: 42, fontWeight: 500, color: "#4b5563" }}>{description}</p>
-              </div>,
-              {
-                width: 1200,
-                height: 630,
-              },
-            );
-          },
-        },
-      },
-    });
-    ```
-
-  </Step>
-  <Step>
-    ### Request the endpoint
-
-    Visit `/og-image?title=Hello&description=From%20TanStack%20Start`.
-
-  </Step>
-</Steps>
-
-## Render a PDF
-
-[`takumi-pdf`](/docs/pdf) renders a React component to a PDF from a server file route. The `[.]` in the file name escapes the dot, so the route answers at `/invoice.pdf`.
-
 ```npm
-npm i takumi-pdf
+npm i takumi-js
 ```
 
-```tsx title="src/components/Invoice.tsx"
-export default function Invoice({ id }: { id: number }) {
-  return (
-    <main style={{ padding: 48 }}>
-      <h1>Invoice {id}</h1>
-      <p>Total: $1,290</p>
-    </main>
-  );
-}
-```
-
-```tsx title="src/routes/invoice[.]pdf.tsx"
+```tsx title="src/routes/og-image.tsx"
 import { createFileRoute } from "@tanstack/react-router";
-import { render } from "takumi-pdf";
-import Invoice from "../components/Invoice";
+import ImageResponse from "takumi-js/response";
 
-export const Route = createFileRoute("/invoice.pdf")({
+export const Route = createFileRoute("/og-image")({
   server: {
     handlers: {
-      async GET() {
-        const pdf = await render(<Invoice id={1042} />, { size: "a4" });
+      GET({ request }) {
+        const title = new URL(request.url).searchParams.get("title") ?? "Hello";
 
-        return new Response(pdf, {
-          headers: { "content-type": "application/pdf" },
+        return new ImageResponse(<h1 tw="p-16 text-8xl">{title}</h1>, {
+          width: 1200,
+          height: 630,
         });
       },
     },
@@ -106,8 +27,31 @@ export const Route = createFileRoute("/invoice.pdf")({
 });
 ```
 
-The route also runs on Cloudflare Workers through `@cloudflare/vite-plugin`. See [Pagination](/docs/pdf/pagination) to control page breaks.
+Open `/og-image?title=Hello`.
 
-## Next steps
+## Render a PDF
 
-Style the layout with [Styles](/docs/styles), load fonts with [Fonts](/docs/fonts), and see [`ImageResponse`](/docs/reference/image-response) for every option.
+```npm
+npm i takumi-pdf
+```
+
+`[.]` in the file name makes the route `/invoice.pdf`.
+
+```tsx title="src/routes/invoice[.]pdf.tsx"
+import { createFileRoute } from "@tanstack/react-router";
+import { render } from "takumi-pdf";
+
+export const Route = createFileRoute("/invoice.pdf")({
+  server: {
+    handlers: {
+      async GET() {
+        const pdf = await render(<h1>Invoice 1042</h1>, { size: "a4" });
+
+        return new Response(pdf, { headers: { "content-type": "application/pdf" } });
+      },
+    },
+  },
+});
+```
+
+It also runs on Cloudflare Workers through `@cloudflare/vite-plugin`. See [Pagination](/docs/pdf/pagination).

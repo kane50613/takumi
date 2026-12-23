@@ -1,191 +1,92 @@
 ---
 title: Typography
-description: Style text, control how it wraps, truncates, and fits, and set its direction and language in Takumi.
+description: Wrap, truncate, fit, and decorate text, and set its direction and language.
 ---
 
-Style text with color, stroke, decoration, shadow, and spacing, then control how it wraps, truncates, and fits its container. This page also covers right-to-left text and language-aware shaping. Takumi draws text with the fonts you load, so [load your fonts](/docs/fonts) first.
+The built-in font covers Western European text only. [Load a font](/docs/fonts) for anything else, Polish and Turkish included.
 
-## Styling text
+## Fit to container
 
-### Color, stroke, and fill
+`text-fit` scales each line to the box width. It does not stop wrapping, so add `nowrap` for a one-line headline.
 
-`color` takes modern CSS color spaces, such as `oklch()`, `lab()`, and `color(display-p3 ...)`, as well as `rgb()` and `hsl()`. Outline glyphs with `-webkit-text-stroke`. Set a separate fill with `-webkit-text-fill-color`. The stroke uses `color` when you leave its color out. It draws over the fill, so half of a thick stroke covers the letters. `paint-order: stroke` draws it underneath instead, and the fill keeps its full shape.
-
-```tsx title="Color, stroke, and fill"
-<div
-  style={{
-    color: "oklch(0.7 0.15 200)",
-    WebkitTextStroke: "2px black",
-    WebkitTextFillColor: "white",
-  }}
->
-  Outlined
+```tsx
+<div style={{ textFit: "shrink", whiteSpace: "nowrap" }}>
+  A long headline that stays on one line
 </div>
 ```
 
-### Decoration & transform
+The value is `grow`, `shrink`, or `none`, then an optional target and a percentage limit, as in `grow per-line 150%`.
 
-`text-decoration` draws `underline`, `line-through`, and `overline`. The shorthand also takes a style, color, and thickness, in any order. `text-transform` changes the case.
+| Target                 | Effect                                                      |
+| :--------------------- | :---------------------------------------------------------- |
+| `consistent` (default) | One scale for the whole block                               |
+| `per-line`             | Each line scales, except the last and before a forced break |
+| `per-line-all`         | Every line scales                                           |
 
-```tsx title="Decoration & transform"
-<div
-  style={{
-    textDecoration: "underline overline 2px red",
-    textTransform: "uppercase",
-  }}
->
-  Marked up
-</div>
+To find the largest font size that fits in several lines, search with [`measure()`](/docs/reference/measure).
+
+## Truncate
+
+```tsx
+<div style={{ lineClamp: 3 }}>A long description</div>
+<div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>One line</div>
 ```
 
-### Shadow
+| Value                     | Effect                                                   |
+| :------------------------ | :------------------------------------------------------- |
+| `line-clamp: 3`           | Cuts after three lines, with an ellipsis                 |
+| `3 no-ellipsis`           | Cuts without an ellipsis                                 |
+| `auto`                    | Cuts at the last line that fits `height` or `max-height` |
+| `4 auto`                  | Whichever comes first                                    |
+| `text-overflow: ellipsis` | Ends a too-wide line. Needs `overflow: hidden`.          |
 
-`text-shadow` takes offsets, a blur radius, and a color. Separate layers with commas.
+`line-clamp` needs a block container, so put it on a block inside flex or grid. `-webkit-line-clamp` needs `display: -webkit-box` and `-webkit-box-orient: vertical`.
 
-```tsx title="Shadow"
-<div style={{ textShadow: "2px 2px 4px rgba(0,0,0,0.5), 0 0 8px blue" }}>Glow</div>
-```
+## Wrap
 
-### Spacing & alignment
+| CSS                       | Effect                      |
+| :------------------------ | :-------------------------- |
+| `text-wrap: balance`      | Evens out line lengths      |
+| `text-wrap: pretty`       | Avoids a one-word last line |
+| `word-break: keep-all`    | Keeps CJK words whole       |
+| `word-break: break-all`   | Splits anywhere             |
+| `overflow-wrap: anywhere` | Splits long words and URLs  |
 
-`letter-spacing`, `word-spacing`, `line-height`, `text-indent`, and `text-align` work as in a browser, `justify` included.
+## Style
 
-```tsx title="Spacing & alignment"
-<div
-  style={{
-    letterSpacing: "0.05em",
-    lineHeight: 1.4,
-    textAlign: "justify",
-    textIndent: "2em",
-  }}
->
-  Body copy
-</div>
-```
+| Property                                                       | Notes                                                                 |
+| :------------------------------------------------------------- | :-------------------------------------------------------------------- |
+| `color`                                                        | Includes `oklch()`, `lab()`, and `color(display-p3 ...)`              |
+| `-webkit-text-stroke`                                          | Draws over the fill. Add `paint-order: stroke` to draw it underneath. |
+| `-webkit-text-fill-color`                                      | Fill color, separate from the stroke                                  |
+| `text-decoration`                                              | `underline`, `overline`, `line-through`, with style, color, thickness |
+| `text-shadow`                                                  | Separate layers with commas                                           |
+| `text-transform`                                               | Changes case                                                          |
+| `letter-spacing`, `word-spacing`, `line-height`, `text-indent` | As in a browser                                                       |
+| `text-align`                                                   | `justify` included                                                    |
 
-## Flowing text
+## Right-to-left text
 
-### Wrapping
+Set `dir="rtl"` or `direction: rtl`. `dir="auto"`, `<bdi>`, `<bdo>`, and `unicode-bidi` work as in a browser.
 
-`text-wrap: balance` evens out line lengths. `text-wrap: pretty` keeps the last line from holding a single word.
+A hyphenated date after Arabic text reorders. Wrap it in `<bdi>`.
 
-```tsx title="Wrapping"
-<div style={{ textWrap: "balance" }}>Super Long Text</div>
-```
-
-`word-break` and `overflow-wrap` decide where a long word splits. Use `word-break: keep-all` to keep CJK (Chinese, Japanese, Korean) words whole, and `break-all` or `overflow-wrap: anywhere` to split long URLs.
-
-### Truncation
-
-`line-clamp` cuts text after a number of lines and ends the last line with an ellipsis, as Chrome does. The lines of child blocks count too, and the content after the last line is hidden. `line-clamp: 3 no-ellipsis` cuts without an ellipsis. `line-clamp: auto` cuts after the last line that fits the box's `height` or `max-height`, and `line-clamp: 4 auto` cuts at whichever comes first. `line-clamp` clamps only a block container, as in Chrome, so put it on a block inside a flex or grid container. The legacy `-webkit-line-clamp` works only with `display: -webkit-box` and `-webkit-box-orient: vertical`, as in browsers.
-
-```tsx title="Truncation"
-<div
-  style={{
-    lineClamp: 3,
-  }}
->
-  Super Long Text
-</div>
-```
-
-`text-overflow: ellipsis` works only on a box that clips its overflow, as in Chrome, so set `overflow: hidden` with it. It ends a line that is wider than the box, such as `white-space: nowrap` text or a word too long to break. Text cut off by the box's height gets no ellipsis, so use `line-clamp` for that.
-
-### Fit to container
-
-`text-fit` scales text to fit its line box instead of wrapping or overflowing. The value starts with a mode: `grow`, `shrink`, or `none`. An optional target and a percentage cap follow.
-
-```tsx title="Fit to container"
-<div style={{ textFit: "shrink" }}>Headline that always fits</div>
-<div style={{ textFit: "grow per-line 150%" }}>Per-line scaled, capped at 150%</div>
-```
-
-The target decides which lines share a scale:
-
-| Target                 | Effect                            |
-| ---------------------- | --------------------------------- |
-| `consistent` (default) | One scale for the whole block.    |
-| `per-line`             | Scales each line except the last. |
-| `per-line-all`         | Scales every line.                |
-
-The percentage caps how far the scale can go. With `text-overflow: ellipsis`, Takumi fits the text first. Only a line that still overflows at its fitted size gets an ellipsis, such as a line the cap holds back. The `line-clamp` count still applies.
-
-`text-fit` scales one line box at a time, so it cannot find the largest size that fits in a number of lines. Find that size with [`measure`](/docs/reference/measure), which lays out without painting:
-
-```tsx title="Largest font size that fits in two lines"
-import { measure } from "takumi-js";
-
-async function fitLines(title: string, width: number, maxLines: number) {
-  const fits = async (size: number) => {
-    const { height } = await measure(
-      <div style={{ width, fontSize: size, lineHeight: 1.2, overflowWrap: "anywhere" }}>
-        {title}
-      </div>,
-    );
-
-    return height <= maxLines * size * 1.2;
-  };
-  let low = 24;
-  let high = 96;
-
-  // Even the smallest size overflows, so clamp the text with `line-clamp` at this size.
-  if (!(await fits(low))) {
-    return low;
-  }
-
-  while (high - low > 1) {
-    const size = Math.floor((low + high) / 2);
-
-    if (await fits(size)) {
-      low = size;
-    } else {
-      high = size;
-    }
-  }
-
-  return low;
-}
-```
-
-`overflowWrap: "anywhere"` breaks a word too long for the width, so the height alone tells whether the text fits. Render the title with the same `width`, `lineHeight`, and `overflowWrap` as the measure, so it wraps the way it was measured. Each step is one layout on the default renderer, and the fonts load once, so the search costs about eight layouts for this range.
-
-### RTL & bidirectional text
-
-Takumi runs the Unicode Bidirectional Algorithm, so Arabic and Hebrew text, mixed with left-to-right text, orders correctly. Set the base direction with the `dir` attribute or `direction: rtl`. `unicode-bidi` controls embedding, isolation, and overrides, as in a browser.
-
-```tsx title="Right-to-left paragraph"
-<p dir="rtl">مرحبا بالعالم, Hello</p>
-```
-
-An element with a `dir` attribute isolates its text from the text around it, as does `<bdi>`. `dir="auto"` and `<bdi>` take their direction from their content, and `<bdo>` overrides the order of its text. These match the HTML default styles a browser applies.
-
-Digits right after Arabic text count as Arabic numbers, so a date written with hyphens, such as `2026-11-19`, reorders the same way it does in a browser. Wrap it in `<bdi>` to keep it in order:
-
-```tsx title="Keep a date in order"
+```tsx
 <p dir="rtl">
   التاريخ: <bdi>2026-11-19</bdi>
 </p>
 ```
 
-### Language-aware text
+## Language
 
-The `lang` attribute sets a node's BCP-47 language. Descendants inherit it, and a nested `lang` overrides it. Takumi uses it in three places.
+Set `lang` to pick the right Chinese, Japanese, or Korean glyphs. It also drives `text-transform` and `:lang()`.
 
-- Shaping, where one code point can draw a different glyph for `zh-Hans`, `zh-Hant`, `ja`, or `ko` (Han unification).
-- Case mapping, where `text-transform` follows Turkish, Azerbaijani, and Greek rules for those languages.
-- Selectors, where `:lang()` matches it.
+```tsx twoslash
+import { render } from "takumi-js";
 
-```tsx title="Set each element’s language"
-<div>
-  <p lang="ja">日本語</p>
-  <p lang="zh-Hant">繁體中文</p>
-</div>
+const image = await render(<p lang="ja">日本語</p>, {
+  lang: "zh-Hant", // default for nodes without `lang` // [!code highlight]
+});
 ```
 
-Pass `lang` to set a default for the whole render. A node's own `lang` still overrides it.
-
-```tsx title="Set the default language"
-const image = await render(node, { width: 1200, height: 630, fonts, lang: "ja" });
-```
-
-Glyphs change only when the font has per-language variants, such as a pan-CJK font. A font made for one region draws the same glyph for every language. Emoji have their own section in [Image loading & emoji](/docs/images#emoji).
+Glyphs change only if the font has variants for each language. For emoji, see [Images & emoji](/docs/images#emoji).

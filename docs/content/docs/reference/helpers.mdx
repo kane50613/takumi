@@ -1,11 +1,9 @@
 ---
 title: Helpers
-description: Look up the helpers that build node trees, convert JSX and HTML, prepare images, and load fonts.
+description: Build node trees, convert JSX and HTML, and load fonts.
 ---
 
-`takumi-js/helpers` builds node trees and loads fonts for `render`. It re-exports `@takumi-rs/helpers`, which `takumi-pdf` and the renderer bindings import from directly.
-
-```ts twoslash title="Build a node tree"
+```ts twoslash
 import { container, text } from "takumi-js/helpers";
 
 const node = container({
@@ -14,47 +12,40 @@ const node = container({
 });
 ```
 
-Use it to build node trees or load fonts yourself. For JSX or HTML input, `render` and `ImageResponse` already convert the input and load its resources.
+You only need helpers to build trees or load fonts yourself. `render` and `ImageResponse` already take JSX and HTML. `takumi-js/helpers` re-exports `@takumi-rs/helpers`.
 
 ## Fonts
 
-| Helper                           | Use                                                     |
-| :------------------------------- | :------------------------------------------------------ |
-| `googleFonts(options)`           | Load Google Fonts families in one request. <sup>1</sup> |
-| `fontFromUrl(url, options?)`     | Turn a font URL into a lazy `fonts` entry. <sup>2</sup> |
-| `subsetFonts({ fonts, source })` | Deprecated. <sup>3</sup>                                |
+| Helper                           | Use                                                                                        |
+| :------------------------------- | :----------------------------------------------------------------------------------------- |
+| `googleFonts(options)`           | Loads [Google Fonts](/docs/fonts#from-google-fonts). `render` keeps only the subsets used. |
+| `fontFromUrl(url, options?)`     | Makes a lazy `fonts` entry. Without options, pass the URL string in `fonts` instead.       |
+| `subsetFonts({ fonts, source })` | Deprecated. Renders already subset fonts, including text in SVG images.                    |
 
-<sup>1</sup> `render` keeps only the subsets the text uses. See [Fonts &
-text](/docs/fonts#from-google-fonts).
+`fontFromUrl` options are the [fetch limits](/docs/images#fetch-limits) and `optional`. With `optional`, a render goes on [without a font](/docs/font-loading#fonts-that-may-fail) that fails to load.
 
-<sup>2</sup> `options` takes the [fetch limits](/docs/images#fetch-limits), and `optional`, which
-lets a render go on [without the font](/docs/fonts#fonts-that-may-fail) when it fails to load.
-Without options, pass the URL string in `fonts` instead.
+`googleFonts` takes a list of families, or an object with `families`, the fetch limits, and these:
 
-<sup>3</sup> `subsetFonts` is no longer needed, since a render keeps the subsets its text uses, the
-text inside SVG images included.
-
-`googleFonts`, `fontFromUrl`, and `prepareImages` share [fetch limits and retry behavior](/docs/images#fetch-limits).
+| Option      | Effect                                                               |
+| :---------- | :------------------------------------------------------------------- |
+| `text`      | Loads only these characters. Above 6000 URL-encoded, loads subsets   |
+| `display`   | `font-display` sent with the CSS request                             |
+| `cacheMode` | `"auto"` (default) or `"none"`, whether the renderer keeps the fonts |
+| `cache`     | Your own cache for the CSS request                                   |
+| `baseUrl`   | A css2 mirror, such as `https://fonts.bunny.net/css2`                |
 
 ## Building nodes
 
-| Helper                               | Returns                       |
-| :----------------------------------- | :---------------------------- |
-| `container(props)`                   | A container node.             |
-| `text(text, style?)` / `text(props)` | A text node.                  |
-| `image(props)`                       | An image node.                |
-| `style(css)`                         | The same style object, typed. |
+| Helper                               | Returns                      |
+| :----------------------------------- | :--------------------------- |
+| `container(props)`                   | A container node             |
+| `text(text, style?)` / `text(props)` | A text node                  |
+| `image(props)`                       | An image node                |
+| `style(css)`                         | The same style object, typed |
 
-The `props` argument holds the node's own fields. [Node types](/docs/reference#node-types) lists them. Styles, presets, and stylesheet rules share the `Declarations` type. Custom properties such as `"--accent": "red"` accept strings or numbers, including in React's `style` prop.
+`props` are the [node fields](/docs/reference#node-types). Styles, presets, and stylesheet rules share the `Declarations` type. Custom properties such as `"--accent"` take strings or numbers, also in React's `style` prop.
 
-Length and color shorthands return CSS strings. `vw` and `vh` are viewport units, `em` and `rem` are font-relative, and `fr` is a grid fraction. See the [MDN CSS values reference](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_Values_and_Units).
-
-<Callout type="info">
-  `rem` resolves against the viewport's font size, not the outermost node.
-  [Units](/docs/reference#units) covers what each font-relative unit follows.
-</Callout>
-
-| Helper                 | Output             |
+| Value helper           | Output             |
 | :--------------------- | :----------------- |
 | `percentage(50)`       | `50%`              |
 | `vw(100)` / `vh(100)`  | `100vw` / `100vh`  |
@@ -62,27 +53,36 @@ Length and color shorthands return CSS strings. `vw` and `vh` are viewport units
 | `fr(1)`                | `1fr`              |
 | `rgba(0, 0, 0, 0.5)`   | `rgb(0 0 0 / 0.5)` |
 
+`rem` is 16px in a node tree, whatever the outermost node sets. See [Units](/docs/reference#units).
+
 ## Parsing templates
 
-| Helper                       | Import                   | Use                                                |
-| :--------------------------- | :----------------------- | :------------------------------------------------- |
-| `fromJsx(element, options?)` | `takumi-js/helpers/jsx`  | Convert JSX or a React element to `{ node, css }`. |
-| `fromHtml(html)`             | `takumi-js/helpers/html` | Convert an HTML string to `{ node, css }`.         |
+| Helper                       | Import                   | Returns                                  |
+| :--------------------------- | :----------------------- | :--------------------------------------- |
+| `fromJsx(element, options?)` | `takumi-js/helpers/jsx`  | A promise of `{ node, css }`             |
+| `fromHtml(html)`             | `takumi-js/helpers/html` | Deprecated. Pass the HTML to a renderer. |
 
-`fromJsx` resolves React hooks and context without `react-dom`. Components that call `useState`, `useContext`, or `use()` render with server semantics: initial state, no effects. Preact trees work only when their components call no Preact hooks.
+`fromJsx` runs React hooks and context without `react-dom`. You get the initial state, and effects do not run. Preact components must not call Preact hooks. Its options are those of the [`jsx` render option](/docs/reference/render#options).
 
 ## Images & emoji
 
-| Helper                           | Import                    | Use                      |
-| :------------------------------- | :------------------------ | :----------------------- |
-| `prepareImages(options)`         | `takumi-js/helpers`       | Deprecated. <sup>1</sup> |
-| `extractEmojis(node, emojiType)` | `takumi-js/helpers/emoji` | Deprecated. <sup>2</sup> |
+| Deprecated helper                | Import                    | Use instead                                                |
+| :------------------------------- | :------------------------ | :--------------------------------------------------------- |
+| `prepareImages(options)`         | `takumi-js/helpers`       | A renderer's `prepare`                                     |
+| `extractEmojis(node, emojiType)` | `takumi-js/helpers/emoji` | The `emoji` option, or `loadFallbacks: defaultFallbacks()` |
+| `collectCodepoints(source)`      | `takumi-js/helpers`       | Nothing. Renders pick font subsets                         |
+| `LIST_MARKER_CHARACTERS`         | `takumi-js/helpers`       | Nothing                                                    |
 
-<sup>1</sup> Use a renderer's `prepare` instead, which reads the images a document draws and fetches
-them.
+`extractEmojis` turns emoji into `<img>` nodes, which takes them out of the text. `emojiType` is one of the [emoji sets](/docs/images#emoji-sets), not `false`.
 
-<sup>2</sup> It replaces emoji with `<img>` nodes, which take them out of the text. Use the
-`emoji` option instead, or pass `loadFallbacks: defaultFallbacks()` to a renderer's `prepare`. See
-[Emoji](/docs/images#emoji).
+## Fetching
 
-`emojiType` takes the CDN values of the `emoji` option listed in [Image loading & emoji](/docs/images#emoji-sets). It does not take `false`, which fetches nothing.
+For your own downloads, `takumi-js/helpers` exports the functions Takumi uses.
+
+| Export                             | Does                                                 |
+| :--------------------------------- | :--------------------------------------------------- |
+| `fetchOk(url, options)`            | Fetches with the fetch limits, and throws on non-2xx |
+| `readBodyLimited(response, bytes)` | Reads a body, and rejects above the limit            |
+| `defaultMaxFetchBytes`             | 32 MiB                                               |
+
+`isEmojiImageUrl` from `takumi-js/helpers/emoji` tells whether a URL is an emoji image.

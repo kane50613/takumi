@@ -1,23 +1,16 @@
 ---
 title: Attachments
-description: Embed files such as invoice XML in a PDF, and set the fields PDF/A-3 requires on each attachment.
+description: Embed files such as invoice XML in a PDF.
 ---
 
-Pass files through `attachments` to embed source data, supporting documents, or invoice XML. Viewers with an attachment panel list them there. This example embeds the line items as CSV:
-
-```tsx twoslash title="Attachments"
-import type { ReactNode } from "react";
-declare const invoice: ReactNode;
-declare const csv: string;
-// ---cut---
+```tsx twoslash
 import { render } from "takumi-pdf";
 
-const pdf = await render(invoice, {
-  // [!code highlight]
+const pdf = await render(<h1>Invoice 1042</h1>, {
   attachments: [
     {
       name: "line-items.csv",
-      data: csv,
+      data: await Bun.file("line-items.csv").bytes(),
       mimeType: "text/csv",
       description: "Invoice line items",
       relationship: "source",
@@ -26,58 +19,38 @@ const pdf = await render(invoice, {
 });
 ```
 
-| Field              | Value                                                     |
-| ------------------ | --------------------------------------------------------- |
-| `name`             | File name in the PDF <sup>1</sup>                         |
-| `data`             | A `Uint8Array`, or a string written as UTF-8              |
-| `mimeType`         | IANA media type, such as `"application/xml"`              |
-| `description`      | Human-readable description                                |
-| `relationship`     | The file's role, written as `AFRelationship` <sup>2</sup> |
-| `modificationDate` | UTC `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS` <sup>3</sup>    |
+| Field              | Value                                                                          |
+| ------------------ | ------------------------------------------------------------------------------ |
+| `name`             | File name in the PDF. Must be unique                                           |
+| `data`             | A `Uint8Array`, or a string saved as UTF-8                                     |
+| `mimeType`         | Media type, such as `"application/xml"`                                        |
+| `description`      | A short description                                                            |
+| `relationship`     | The file's role. Default `"unspecified"`                                       |
+| `modificationDate` | UTC `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`. Defaults to `metadata.creationDate` |
 
-<sup>1</sup> Two attachments cannot share a name.
+| `relationship`  | Use it when                              |
+| --------------- | ---------------------------------------- |
+| `"source"`      | The document was made from the file      |
+| `"alternative"` | The file is another form of the document |
+| `"data"`        | The document shows the file's data       |
+| `"supplement"`  | The file adds extra material             |
+| `"unspecified"` | None of the above                        |
 
-<sup>2</sup> The next table lists the `relationship` values.
-
-<sup>3</sup> When unset, it falls back to `metadata.creationDate`.
-
-`relationship` takes one of these values.
-
-| Value           | Meaning                                                           |
-| --------------- | ----------------------------------------------------------------- |
-| `"source"`      | The document was created from this file.                          |
-| `"alternative"` | An alternative representation of the document.                    |
-| `"data"`        | The PDF presents the file's data, as an invoice presents its XML. |
-| `"supplement"`  | Additional resources for the document.                            |
-| `"unspecified"` | No clear relationship. <sup>1</sup>                               |
-
-<sup>1</sup> `"unspecified"` is the default.
-
-## Electronic invoices
-
-For a Factur-X or ZUGFeRD document, use PDF/A-3 and attach the invoice XML. [Invoices](/docs/pdf/invoices#electronic-invoices) shows a complete Factur-X MINIMUM example with its XMP metadata.
-
-The PDF/A-3 levels require three fields on each attachment:
-
-- `mimeType`
-- `description`
-- a modification date from `modificationDate`, or the `metadata.creationDate` fallback
-
-TypeScript enforces `mimeType` and `description` under these levels. A missing date fails the render.
-
-## Levels that allow attachments
+## PDF/A rules
 
 | `pdfa`                        | Attachments                                             |
 | ----------------------------- | ------------------------------------------------------- |
 | unset                         | Allowed                                                 |
-| `"3b"`, `"3u"`, `"3a"`        | Allowed, with the three fields above                    |
-| `"4f"`                        | Allowed, with `mimeType` and `description` <sup>1</sup> |
-| `"2b"`, `"2u"`, `"2a"`, `"4"` | Not allowed, and a TypeScript type error                |
+| `"3b"`, `"3u"`, `"3a"`        | Need `mimeType`, `description`, and a modification date |
+| `"4f"`                        | Need `mimeType` and `description`                       |
+| `"2b"`, `"2u"`, `"2a"`, `"4"` | Not allowed (type error)                                |
 
-<sup>1</sup> `"4f"` is the PDF 2.0 option.
+A missing date fails the render. With `tagged: "ua1"` or `"ua2"`, every file needs a `description`.
+
+## Electronic invoices
+
+Factur-X and ZUGFeRD need PDF/A-3 and the invoice XML attached. See the [full example](/docs/pdf/invoices#electronic-invoices).
 
 <Callout type="warn">
-  Attaching the XML does not validate it or its profile. Add the profile's XMP metadata and validate
-  the result as described in [Invoices](/docs/pdf/invoices#electronic-invoices). See also [PDF/A and
-  PDF/UA](/docs/pdf/conformance) for the levels.
+  Takumi does not validate the XML you attach. Check it with a validator before you send it.
 </Callout>

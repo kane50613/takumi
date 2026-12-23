@@ -1,41 +1,9 @@
 ---
 title: Drawing
-description: Place each node with its transform, replay the paint steps in order, and draw every drawable type on your own canvas.
+description: Draw a paint tree on your own canvas.
 ---
 
-A renderer reads where each node sits and the order to draw it in.
-
-## Place a node
-
-Each node has a local space from `(0, 0)` to `(width, height)`. Its drawables use that space. `node.transform` maps the space onto the canvas.
-
-Pick a rotation below. The drawables stay the same. Only the transform changes.
-
-<LocalSpace />
-
-`node.bounds` is the node's bounding rectangle on the canvas, so it can change when the node rotates. To apply the transform, call `ctx.setTransform(...node.transform)`, which takes the matrix in the same order.
-
-| Node    | Local space                                |
-| ------- | ------------------------------------------ |
-| `box`   | Its border box                             |
-| `text`  | The border box of the block its lines fill |
-| `image` | Its content box                            |
-
-## Replay the steps
-
-`tree.steps` lists every step, bottom to top. The demo draws the card from [Paint JSX](/docs/paint#paint-jsx) one step at a time.
-
-<StepReplay />
-
-The order already accounts for `z-index`, including negative values. An outline that paints after later siblings has its own `draw` step in the right place.
-
-| Step                        | Do                                                   |
-| --------------------------- | ---------------------------------------------------- |
-| `draw`                      | Draw `drawables` under `node.transform`              |
-| `begin-group` / `end-group` | Draw the steps between them into a layer, then blend |
-| `begin-clip` / `end-clip`   | Clip the steps between them to `clip`, in node space |
-
-This loop replays the steps onto a canvas:
+Go through `tree.steps` in order. Set each node's transform, then draw its drawables.
 
 ```ts twoslash title="replay.ts"
 import type { Drawable, PaintTree } from "takumi-paint";
@@ -62,15 +30,15 @@ function replay(ctx: CanvasRenderingContext2D, tree: PaintTree) {
         target.restore();
         break;
       case "begin-group":
-        layers.push(target); // [!code highlight]
-        target = newLayer(); // [!code highlight]
+        layers.push(target);
+        target = newLayer();
         break;
       case "end-group": {
         const parent = layers.pop() ?? ctx;
-        // Filter, clip, and mask the layer per step.node.effects, then blend it into parent.
+        // Apply step.node.effects here.
         parent.resetTransform();
         parent.globalAlpha = step.node.effects?.opacity ?? 1;
-        parent.drawImage(target.canvas, 0, 0); // [!code highlight]
+        parent.drawImage(target.canvas, 0, 0);
         parent.globalAlpha = 1;
         target = parent;
         break;
@@ -81,40 +49,54 @@ function replay(ctx: CanvasRenderingContext2D, tree: PaintTree) {
 ```
 
 <Callout type="warn">
-  A group needs its own layer. Setting `globalAlpha` per draw darkens the spots where draws overlap.
+  Give each group its own layer. Setting `globalAlpha` per draw darkens overlaps.
 </Callout>
 
-## Draw a drawable
+The steps already follow `z-index`.
 
-| Type     | Draw                                                                                                                     |
-| -------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `fill`   | Fill `shape` with `paint`, clipped to every shape in `clips` <sup>1</sup>                                                |
-| `stroke` | Stroke `shape` with `stroke` and `paint`, clipped to every shape in `clips`                                              |
-| `shadow` | Blur a copy of `shape`, filled or stroked with `stroke`, moved by `offset`, visible only `outside` or `inside` its `box` |
-| `glyphs` | Fill the run's outlines with `paint`, moved by `offset` and blurred by `blur` <sup>2</sup>                               |
-| `image`  | Draw `image` into `rect`, clipped to `clip`, sampled per `sampling`                                                      |
-| `masked` | Draw `content` into a layer, keep it only where `mask` covers, then composite it                                         |
-| `group`  | Draw `drawables` into a layer, then composite it at `opacity`                                                            |
+<StepReplay />
 
-<sup>1</sup> A `fill` blends with `blendMode` when it is set.
+## Place a node
 
-<sup>2</sup> When `stroke` is set, `glyphs` strokes the outlines instead.
+Drawables use the node's local space, from `(0, 0)` to `(width, height)`. `node.transform` maps it to the canvas. `node.bounds` is the node's rectangle on the canvas.
 
-A `shadow` or `glyphs` blur is a Gaussian standard deviation, half the CSS blur radius. A `glyphs` drawable with a blur is a text shadow. Every drawable except `group` has a `role`, such as `background`, `border`, or `text`, which exporters use to rebuild editable objects. For example, a slide writer can merge a box's background, border, and shadow into one shape.
+<LocalSpace />
 
-## Read paints
+| Node    | Local space                 |
+| ------- | --------------------------- |
+| `box`   | Its border box              |
+| `text`  | The border box of its block |
+| `image` | Its content box             |
 
-Interpolate gradient stops linearly in sRGB. Takumi adds stops wherever the CSS interpolation color space, Oklab by default, would differ. A repeating gradient has `spread: "repeat"` and its stops cover one period, as with SVG's `spreadMethod`. Canvas gradients only pad, so repeat the stops across the area yourself.
+## Drawable types
 
-Background and mask layers arrive as `pattern` paints. A pattern draws one tile at every `x` and `y` pair, clipped to `area`.
+| Type     | Draw                                                                                |
+| -------- | ----------------------------------------------------------------------------------- |
+| `fill`   | Fill `shape` with `paint` inside `clips`. Use `blendMode` if set.                   |
+| `stroke` | Stroke `shape` with `stroke` and `paint` inside `clips`.                            |
+| `shadow` | Fill or stroke `shape` in `color`, blurred and offset, `outside` or `inside` `box`. |
+| `glyphs` | Fill the outlines, or stroke them if `stroke` is set. Apply `offset`, `blur`.       |
+| `image`  | Draw `image` into `rect`, clipped to `clip`, sampled per `sampling`.                |
+| `masked` | Draw `content`, keep what `mask` covers.                                            |
+| `group`  | Draw `drawables` in a layer, then apply `opacity`.                                  |
 
-## Apply effects
+A `path` shape has a `fillRule` to pass to `fill()` and `clip()`. `blur` is a Gaussian standard deviation, half the CSS blur radius. Every drawable except `group` has a `role`, such as `border` or `text`.
 
-A box with `effects` composites as a group. Apply them in this order:
+## Gradients and patterns
 
-1. Render the group's steps into a layer.
-2. Run `filters` over it.
-3. Clip it to `clip`, and multiply it by the alpha of `mask`.
-4. Blend it with `opacity` and `blendMode`.
+Blend gradient stops in sRGB. The stops already account for CSS color spaces. With `spread: "repeat"`, the stops cover one period. Canvas can't repeat gradients, so repeat the stops yourself.
 
-`backdropFilters` apply to what is already drawn behind the node. They run inside `backdropClip`, the node's border box, before the node draws.
+A radial gradient with two radii is an ellipse, so scale y by `radiusY / radiusX` about `center`. Offset 0 sits at `start` times the radius. Conic angles are radians, clockwise from the positive x axis.
+
+A `pattern` paint tiles at every `x` and `y` pair, inside `area`.
+
+## Effects
+
+For a group with `effects`:
+
+1. Render its steps into a layer.
+2. Run `filters`.
+3. Apply `clip` and the alpha of `mask`.
+4. Blend with `opacity` and `blendMode`.
+
+Before the node draws, apply `backdropFilters` to what is behind it, inside `backdropClip`.

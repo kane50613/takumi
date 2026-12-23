@@ -1,7 +1,6 @@
-import { HomeLayout } from "fumadocs-ui/layouts/home";
 import { LazyPlayground } from "~/components/playground/lazy-playground";
 import { Seo } from "~/components/seo";
-import { baseOptions } from "~/layout-config";
+import { Site } from "~/components/site";
 
 const TITLE = "Playground · Takumi";
 const DESCRIPTION =
@@ -9,10 +8,10 @@ const DESCRIPTION =
 
 export default function Playground() {
   return (
-    <HomeLayout {...baseOptions}>
+    <Site>
       <Seo title={TITLE} description={DESCRIPTION} path="/playground" />
       <LazyPlayground />
-    </HomeLayout>
+    </Site>
   );
 }
 

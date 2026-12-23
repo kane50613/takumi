@@ -19,6 +19,7 @@ import {
 import type { MDXComponents } from "mdx/types";
 import { Accordion, Accordions } from "./accordion";
 import { Mermaid } from "./mdx/mermaid";
+import { Moved } from "./mdx/moved";
 import { LocalSpace, PaintPipeline, RenderPipeline, StepReplay, TextRuns } from "./mdx/paint";
 import { TypeTable } from "./type-table";
 import { Video } from "./video";
@@ -42,6 +43,7 @@ export default {
   RenderPipeline,
   StepReplay,
   LocalSpace,
+  Moved,
   TextRuns,
   Step,
   Steps,
