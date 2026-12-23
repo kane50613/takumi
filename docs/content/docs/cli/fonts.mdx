@@ -9,7 +9,7 @@ takumi image card.html -o card.png --font ~/fonts/Inter.woff2
 
 Then use the name inside the file, such as `font-family: Inter`. Repeat `--font` for more. These files can live anywhere. They also fill in characters your other fonts lack, without any CSS.
 
-`takumi` never reads system fonts. Without your own, text uses the built-in Geist, which covers Latin and Cyrillic, but not Greek or CJK. A missing character draws as an empty box with a warning in images. In PDFs it is an error.
+`takumi` never reads system fonts. Without your own, text uses the built-in Geist, which covers Latin and most Cyrillic, but not Greek or CJK. A missing character draws as an empty box with a warning in images. In PDFs it is an error.
 
 ## `@font-face` [#load-a-font-from-the-document]
 
