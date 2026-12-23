@@ -3005,7 +3005,8 @@ fn apply_winning_declarations(
   let mut seen: PropertyMask = [LonghandId::Direction].into_iter().collect();
   let mut important = PropertyMask::new();
   let mut animated = animations.map_or_else(PropertyMask::new, AnimationOrigin::longhands);
-  let mut winners: SmallVec<[(usize, usize, LonghandId, StyleDeclaration); 8]> = SmallVec::new();
+  // Each phase's winners, from the last declaration to the first.
+  let mut winners: [SmallVec<[(usize, LonghandId, StyleDeclaration); 8]>; 4] = Default::default();
 
   while let Some((declaration, source)) = declarations.pop() {
     let index = declarations.len();
@@ -3033,7 +3034,7 @@ fn apply_winning_declarations(
       if landed.is_some_and(|landed| landed.origin.is_important()) {
         important.insert(longhand);
       }
-      winners.push((phase(longhand), index, longhand, resolved));
+      winners[phase(longhand)].push((index, longhand, resolved));
     };
 
     if declaration.deferred().is_some() {
@@ -3048,27 +3049,14 @@ fn apply_winning_declarations(
       accept(declaration);
     }
   }
-  winners.sort_unstable_by_key(|&(phase, index, ..)| (phase, index));
 
   // The position of the declaration that won `vertical-align`, whatever it rolled back to.
-  let vertical_align = winners
-    .iter()
-    .find(|(_, _, longhand, _)| *longhand == LonghandId::VerticalAlign)
-    .map(|&(_, index, ..)| index);
+  let vertical_align = winners[2].first().map(|&(index, ..)| index);
   let parent_font_weight = parent.inherited_data.font_weight.value();
   animated.difference(&important);
 
-  let mut winners = winners.into_iter().peekable();
-
-  for (animation_phase, group) in [Some(&HIGH_PRIORITY[0]), Some(&HIGH_PRIORITY[1]), None]
-    .into_iter()
-    .enumerate()
-  {
-    let last_phase = if group.is_some() { animation_phase } else { 3 };
-
-    while let Some((_, index, longhand, mut declaration)) =
-      winners.next_if(|(phase, ..)| *phase <= last_phase)
-    {
+  for (phase, winners) in winners.into_iter().enumerate() {
+    for (index, longhand, mut declaration) in winners.into_iter().rev() {
       // `vertical-align` resets `baseline-source`, which keeps a value only from a later declaration.
       if longhand == LonghandId::BaselineSource && vertical_align > Some(index) {
         continue;
@@ -3084,14 +3072,19 @@ fn apply_winning_declarations(
       continue;
     };
     let mut longhands = animated;
-
-    match group {
-      Some(group) => longhands.intersect(group),
-      None => {
+    let animation_phase = match phase {
+      0 | 1 => {
+        longhands.intersect(&HIGH_PRIORITY[phase]);
+        phase
+      }
+      2 => continue,
+      _ => {
         longhands.difference(&HIGH_PRIORITY[0]);
         longhands.difference(&HIGH_PRIORITY[1]);
+        2
       }
-    }
+    };
+
     if !longhands.is_empty() {
       animations.apply(style, &longhands, animation_phase);
     }

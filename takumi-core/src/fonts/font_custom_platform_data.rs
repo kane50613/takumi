@@ -8,11 +8,11 @@
 use std::{
   fmt::{self, Debug, Formatter},
   ops::RangeInclusive,
-  sync::{Arc, OnceLock},
+  sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 use harfrust::{
-  Feature, Tag,
+  Direction, Feature, Language, Script, ShapePlan, ShapePlanKey, Tag,
   font::{Blob, Font as ShapingFont, Variation},
 };
 use skrifa::{
@@ -47,6 +47,9 @@ const SLNT_TAG: Tag = Tag::new(b"slnt");
 const WDTH_TAG: Tag = Tag::new(b"wdth");
 const WGHT_TAG: Tag = Tag::new(b"wght");
 const CFF2_TAG: Tag = Tag::new(b"CFF2");
+
+/// Past this many shape plans a face starts over, since each `font-feature-settings` compiles its own.
+const MAX_SHAPE_PLANS: usize = 64;
 
 /// Skia's `SkFontStyle::kSemiBold_Weight`, from which `SkTypeface::isBold` holds.
 const SK_SEMI_BOLD_WEIGHT: f32 = 600.0;
@@ -113,6 +116,7 @@ pub(crate) struct FontCustomPlatformData {
   /// The default instance harfrust shapes with, built once, so every size, variation, and render
   /// of the face shares its layout tables.
   shaping_font: OnceLock<Option<ShapingFont>>,
+  shape_plans: Mutex<Vec<Arc<ShapePlan>>>,
 }
 
 /// Blink's `FontPlatformData`, as far as a registered face's instance goes.
@@ -166,6 +170,7 @@ impl FontCustomPlatformData {
       attributes,
       is_color,
       shaping_font: OnceLock::new(),
+      shape_plans: Mutex::default(),
     })
   }
 
@@ -175,6 +180,44 @@ impl FontCustomPlatformData {
       .shaping_font
       .get_or_init(|| ShapingFont::new(Blob::from(Arc::clone(&self.data)), self.index))
       .as_ref()
+  }
+
+  /// The plan `font`, an instance of this face, shapes a segment of `script` with, compiled once
+  /// for every size and render, as HarfBuzz's `hb_shape_plan_create_cached` keeps plans on the face.
+  pub(crate) fn shape_plan(
+    &self,
+    font: &ShapingFont,
+    direction: Direction,
+    script: Script,
+    language: Option<&Language>,
+    features: &[Feature],
+  ) -> Arc<ShapePlan> {
+    let key = ShapePlanKey::new(font, Some(script), direction)
+      .language(language)
+      .features(features);
+    let mut plans = self
+      .shape_plans
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner);
+
+    if let Some(plan) = plans.iter().find(|plan| key.matches(plan)) {
+      return Arc::clone(plan);
+    }
+
+    if plans.len() >= MAX_SHAPE_PLANS {
+      plans.clear();
+    }
+
+    let plan = Arc::new(ShapePlan::new(
+      font,
+      direction,
+      Some(script),
+      language,
+      features,
+    ));
+
+    plans.push(Arc::clone(&plan));
+    plan
   }
 
   /// The sfnt bytes and the id glyph caches key them by.

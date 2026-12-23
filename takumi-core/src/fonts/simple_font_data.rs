@@ -1,13 +1,14 @@
 //! Blink's `SimpleFontData`, with `FontPlatformData` and `HarfBuzzFace` folded in.
 
 use std::{
-  cell::{OnceCell, RefCell},
+  cell::OnceCell,
   fmt::{self, Debug, Formatter},
   rc::Rc,
+  sync::Arc,
 };
 
 use harfrust::{
-  Direction, Feature, Language, Script, ShapePlan, ShapePlanKey,
+  Direction, Feature, Language, Script, ShapePlan,
   font::{Font as ShapingFont, Variation},
 };
 use skrifa::{
@@ -47,7 +48,6 @@ pub(crate) struct SimpleFontData {
   pub(crate) space_glyph: u16,
   font_metrics: OnceCell<Option<PrimaryFontMetrics>>,
   shaping_font: OnceCell<Option<ShapingFont>>,
-  shape_plans: RefCell<Vec<Rc<ShapePlan>>>,
   small_caps: OnceCell<Rc<SimpleFontData>>,
 }
 
@@ -99,7 +99,6 @@ impl SimpleFontData {
       space_glyph,
       font_metrics: OnceCell::new(),
       shaping_font: OnceCell::new(),
-      shape_plans: RefCell::default(),
       small_caps: OnceCell::new(),
     })
   }
@@ -126,7 +125,6 @@ impl SimpleFontData {
       space_glyph: self.space_glyph,
       font_metrics: OnceCell::new(),
       shaping_font: OnceCell::new(),
-      shape_plans: RefCell::default(),
       small_caps: OnceCell::new(),
     }
   }
@@ -252,35 +250,23 @@ impl SimpleFontData {
       .as_ref()
   }
 
-  /// The harfrust plan for a segment's direction, script, language, and features, compiled once
-  /// per font, as HarfBuzz's `hb_shape_plan_create_cached` keeps plans on the face for Blink.
+  /// The harfrust plan for a segment's direction, script, language, and features, from the plans
+  /// the face keeps.
   pub(crate) fn shape_plan(
     &self,
     direction: Direction,
     script: Script,
     language: Option<&Language>,
     features: &[Feature],
-  ) -> Option<Rc<ShapePlan>> {
+  ) -> Option<Arc<ShapePlan>> {
     let font = self.shaping_font()?;
-    let key = ShapePlanKey::new(font, Some(script), direction)
-      .language(language)
-      .features(features);
-    let mut plans = self.shape_plans.borrow_mut();
 
-    if let Some(plan) = plans.iter().find(|plan| key.matches(plan)) {
-      return Some(Rc::clone(plan));
-    }
-
-    let plan = Rc::new(ShapePlan::new(
-      font,
-      direction,
-      Some(script),
-      language,
-      features,
-    ));
-
-    plans.push(Rc::clone(&plan));
-    Some(plan)
+    Some(
+      self
+        .face
+        .typeface
+        .shape_plan(font, direction, script, language, features),
+    )
   }
 }
 

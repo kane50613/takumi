@@ -33,7 +33,7 @@ use crate::{
     list_marker::SymbolMarker,
   },
   layout_unit::LayoutUnit,
-  resources::glyph::ResolvedGlyphs,
+  resources::glyph::ResolvedGlyph,
   scene::text_ink_reach,
   sort_key::{sort_by_key, sort_order},
   style::{Affine, Direction},
@@ -671,17 +671,14 @@ impl FragmentItems {
           relative_offset: Point::ZERO,
           line_box: line.line_box,
         },
-        |run, resolved_glyphs| {
-          include_glyph_ink(&mut ink.content, run, resolved_glyphs, scaled, scale);
+        |glyph, resolved| {
+          include_glyph_ink(&mut ink.content, glyph, resolved, scaled, scale);
         },
       );
     }
   }
 }
 
-/// `ink` grown to take the ink of `run`'s glyphs, placed by `scaled` and sized by `scale`: what
-/// the run's metrics box misses, such as synthetic-italic skew, faux-bold outset, negative
-/// bearings, and glyphs taller than the font's metrics.
 impl DecoratedLeaves {
   /// The leaves of `lines` in order, and the leaf each line's child is, by line and child.
   fn of_lines(lines: &[LineBoxFragment<'_, '_>]) -> (Self, Vec<Vec<Option<usize>>>) {
@@ -748,33 +745,31 @@ impl DecoratedLeaf {
   }
 }
 
+/// `ink` grown to take the ink of `glyph`, which `resolved` draws, placed by `scaled` and sized by
+/// `scale`: what the run's metrics box misses, such as synthetic-italic skew, faux-bold outset,
+/// negative bearings, and glyphs taller than the font's metrics.
 fn include_glyph_ink(
   ink: &mut Option<InkBox>,
-  run: &ShapedRun,
-  resolved_glyphs: &ResolvedGlyphs,
+  glyph: &PositionedGlyph,
+  resolved: &ResolvedGlyph,
   scaled: impl Fn(Point<f32>) -> Point<f32>,
   scale: f32,
 ) {
-  for glyph in &run.glyphs {
-    let Some((min_x, min_y, max_x, max_y)) = resolved_glyphs
-      .get(&glyph.id)
-      .and_then(|resolved| resolved.ink_extents())
-    else {
-      continue;
-    };
+  let Some((min_x, min_y, max_x, max_y)) = resolved.ink_extents() else {
+    return;
+  };
 
-    InkBox::include(
-      ink,
-      scaled(Point {
-        x: glyph.x + min_x,
-        y: glyph.y + min_y,
-      }),
-      Size {
-        width: (max_x - min_x) * scale,
-        height: (max_y - min_y) * scale,
-      },
-    );
-  }
+  InkBox::include(
+    ink,
+    scaled(Point {
+      x: glyph.x + min_x,
+      y: glyph.y + min_y,
+    }),
+    Size {
+      width: (max_x - min_x) * scale,
+      height: (max_y - min_y) * scale,
+    },
+  );
 }
 
 /// Whether two glyphs draw in the same font data.
