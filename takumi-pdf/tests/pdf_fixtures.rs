@@ -2687,6 +2687,25 @@ fn a_conic_gradient_is_placed_in_page_units() {
   );
 }
 
+/// Two gradients in one box that only their centers tell apart, the second over the right half.
+#[test]
+fn conic_gradients_in_one_box_keep_their_own_centers() {
+  run_pdf_fixture("conic-gradient-centers", |fonts| {
+    let layer = |center: &str, clip: &str| {
+      format!(
+        r##"<div style="position: absolute; inset: 0; clip-path: inset({clip}); background-image: conic-gradient(from 90deg at {center}, red, lime, blue, red);"></div>"##
+      )
+    };
+    let source = layer("25% 50%", "0 50% 0 0") + &layer("75% 50%", "0 0 0 50%");
+
+    PdfOptions::builder()
+      .node(from_html(&source, FromHtmlOptions::default()).expect("parse conic centers fixture"))
+      .viewport(Viewport::new((240, 120)))
+      .fonts(fonts)
+      .build()
+  });
+}
+
 /// `box-shadow`: a sharp shadow is one exact ring, a blurred one is a stack of
 /// bands, and an inset shadow fills the box minus the hole it casts.
 #[test]

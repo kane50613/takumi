@@ -79,6 +79,8 @@ impl Hash for PostScriptGradient {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.min.to_bits().hash(state);
     self.max.to_bits().hash(state);
+    self.cx.to_bits().hash(state);
+    self.cy.to_bits().hash(state);
     self.stops.hash(state);
     self.domain.hash(state);
     self.spread_method.hash(state);
