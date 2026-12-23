@@ -1,99 +1,96 @@
 ---
 title: Paint reference
-description: Look up paint options, tree methods, and the fields of nodes, runs, and drawables.
+description: Options, methods, and types of paint().
 ---
 
 ## Entry points
 
-| API                      | Result                                                                        |
-| ------------------------ | ----------------------------------------------------------------------------- |
-| `paint(node, options?)`  | A `Promise<PaintTree>` from the shared renderer                               |
-| `new Renderer(options?)` | A renderer with its own fonts and cache. Its `paint` takes the same arguments |
-| `renderer.cache`         | The renderer's `configure`, `stats`, and `clear`                              |
-| `renderer.dispose()`     | Releases the renderer's fonts and WebAssembly memory                          |
+Import from `takumi-js`. `node` is JSX, an HTML string, or an element tree.
 
-`node` accepts JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees).
-
-`new Renderer({ fonts, cache })` registers `fonts` when the renderer first paints and sets the memory it keeps between paints and which kinds of data it keeps. See [Caching](/docs/caching). The tree's node types are exported as `PaintNode`, `BoxNode`, `PaintTextNode`, and `PaintImageNode`.
+| API                              | Result                                                       |
+| -------------------------------- | ------------------------------------------------------------ |
+| `paint(node, options?)`          | `Promise<PaintTree>` from the shared renderer                |
+| `new Renderer(options?)`         | A renderer with its own `fonts` and [`cache`](/docs/caching) |
+| `renderer.paint(node, options?)` | `Promise<PaintTree>`                                         |
+| `renderer.cache`                 | `configure()`, `stats()`, and `clear()`                      |
+| `renderer.dispose()`             | Releases its memory. Later calls reject.                     |
 
 ## Paint options
 
-| Option             | Type                              | Effect                                               |
-| ------------------ | --------------------------------- | ---------------------------------------------------- |
-| `width`, `height`  | `number`                          | Canvas size in device pixels <sup>1</sup>            |
-| `devicePixelRatio` | `number`                          | Device pixels per CSS pixel <sup>2</sup>             |
-| `fonts`            | `FontLoader[]`                    | Fonts registered before layout                       |
-| `images`           | `ImagesInput`                     | Image bytes, keyed by the `src` that references them |
-| `css`              | `CssInput \| readonly CssInput[]` | Stylesheets applied before layout                    |
-| `fontFamilies`     | `string[]`                        | Fallback family chain for this call                  |
-| `lang`             | `string`                          | Default BCP 47 language tag on the root              |
-| `colorScheme`      | `"light" \| "dark"`               | Scheme `prefers-color-scheme` matches <sup>3</sup>   |
-
-<sup>1</sup> An omitted dimension follows the content.
-
-<sup>2</sup> `devicePixelRatio` defaults to `1`.
-
-<sup>3</sup> `colorScheme` defaults to `"light"`. `light-dark()` follows it on elements whose
-`color-scheme` lists it.
+| Option             | Type                              | Default   | Effect                                                              |
+| ------------------ | --------------------------------- | --------- | ------------------------------------------------------------------- |
+| `width`, `height`  | `number`                          | Content   | Canvas size in device pixels                                        |
+| `devicePixelRatio` | `number`                          | `1`       | Device pixels per CSS pixel                                         |
+| `fonts`            | `FontLoader[]`                    |           | Fonts to register before layout                                     |
+| `fontFamilies`     | `string[]`                        |           | Fallback families for this call                                     |
+| `images`           | `ImagesInput`                     |           | Bytes keyed by `src`, and [fetch limits](/docs/images#fetch-limits) |
+| `loadFallbacks`    | `FallbacksLoader`                 |           | Supplies fonts or images for characters no font draws               |
+| `css`              | `CssInput \| readonly CssInput[]` |           | Stylesheets                                                         |
+| `lang`             | `string`                          |           | BCP 47 language of the root                                         |
+| `colorScheme`      | `"light" \| "dark"`               | `"light"` | Used by `prefers-color-scheme` and `light-dark()`                   |
+| `onWarning`        | `(warning) => void`               | Console   | Receives each warning. A throw rejects the call.                    |
+| `signal`           | `AbortSignal`                     |           | Cancels the call                                                    |
 
 ## PaintTree
 
-| Member            | Value                                               |
-| ----------------- | --------------------------------------------------- |
-| `width`, `height` | Canvas size in device pixels                        |
-| `fonts`           | Every `Font` the runs use                           |
-| `root`            | The root `BoxNode`                                  |
-| `nodes`           | Every node in document order, as an array           |
-| `steps`           | Steps a renderer takes, in paint order, as an array |
-| `toJSON()`        | The tree as plain JSON, without font files          |
+| Member                | Value                                                  |
+| --------------------- | ------------------------------------------------------ |
+| `width`, `height`     | Canvas size in device pixels                           |
+| `fonts`               | Every `PaintFont` the runs use                         |
+| `root`                | The root `BoxNode`                                     |
+| `nodes`               | All nodes in document order                            |
+| `steps`               | Drawing steps in paint order                           |
+| `toJSON()`            | The tree as plain JSON, without font files             |
+| `ignoredDeclarations` | CSS the parser dropped                                 |
+| `free()`              | Releases fonts and outlines early. Works with `using`. |
+
+After `free()`, `toJSON()`, `outlines()`, and a `data()` you haven't read throw.
 
 ## Nodes
 
-Every node has these fields.
+| Field             | Value                                                  |
+| ----------------- | ------------------------------------------------------ |
+| `type`            | `box`, `text`, or `image`                              |
+| `element`         | The element's `id`, `tagName`, `className`, child path |
+| `transform`       | Matrix from local space to the canvas                  |
+| `width`, `height` | Size of the local space                                |
+| `bounds`          | Rectangle on the canvas                                |
+| `parent`          | The enclosing `BoxNode`                                |
+| `drawables`       | What the node draws, in local space                    |
 
-| Field             | Value                                                            |
-| ----------------- | ---------------------------------------------------------------- |
-| `type`            | `box`, `text`, or `image`                                        |
-| `element`         | The input element's `id`, `tagName`, `className`, and child path |
-| `transform`       | Matrix from local space onto the canvas                          |
-| `width`, `height` | Size of the local space                                          |
-| `bounds`          | The node's rectangle on the canvas, after `transform`            |
-| `parent`          | The enclosing `BoxNode`                                          |
-| `drawables`       | What the node draws, in local space                              |
-
-| Node        | Extra fields                                                          |
-| ----------- | --------------------------------------------------------------------- |
-| `BoxNode`   | `contentBox`, `outline`, `effects`, `overflowClip`, `children`        |
-| `TextNode`  | `textAlign` with `start` and `end` resolved, `runs` in visual order   |
-| `ImageNode` | `image`, which holds the decoded image's `src`, `width`, and `height` |
+| Node             | Extra fields                                                     |
+| ---------------- | ---------------------------------------------------------------- |
+| `BoxNode`        | `contentBox`, `outline`, `effects`, `overflowClip`, `children`   |
+| `PaintTextNode`  | `textAlign` (`start` and `end` resolved), `runs` in visual order |
+| `PaintImageNode` | `image`, with the decoded `src`, `width`, and `height`           |
 
 ## TextRun
 
-| Field                                     | Value                                                        |
-| ----------------------------------------- | ------------------------------------------------------------ |
-| `text`                                    | Final text, after `text-transform` and ellipsis              |
-| `element?`                                | The inline element the run came from                         |
-| `x`, `y`                                  | Baseline start in the text node's local space                |
-| `width`                                   | Advance                                                      |
-| `line`                                    | Index of the line, from `0`                                  |
-| `ascent`, `descent`                       | Typographic distances from the baseline                      |
-| `font`                                    | The `Font` the run was shaped with                           |
-| `fontSize`, `lineHeight`, `letterSpacing` | Used text metrics in device pixels                           |
-| `glyphs`                                  | Glyph `id`, `x`, `y` from the baseline start, and `cluster?` |
-| `outlines()`                              | Each glyph's outline as SVG path data                        |
-| `transform?`                              | The `text-fit` scale, applied before `x`, `y`                |
+| Field                                     | Value                                              |
+| ----------------------------------------- | -------------------------------------------------- |
+| `text`                                    | Text after `text-transform` and ellipsis           |
+| `element?`                                | The inline element it came from                    |
+| `x`, `y`                                  | Baseline start in the text node                    |
+| `width`                                   | Advance                                            |
+| `line`                                    | Line index, from `0`                               |
+| `ascent`, `descent`                       | Distances from the baseline                        |
+| `font`                                    | The `PaintFont` used                               |
+| `fontSize`, `lineHeight`, `letterSpacing` | Used values in device pixels                       |
+| `glyphs`                                  | `id`, `x`, `y` from baseline start, and `cluster?` |
+| `outlines()`                              | SVG path data per glyph                            |
+| `transform?`                              | `text-fit` scale, applied before `x`, `y`          |
 
-`Font` records `family?`, `weight`, `style`, `stretch`, `variationSettings`, and `faceIndex`. `font.data()` returns the font file.
+`PaintFont` has `family?`, `weight`, `style`, `stretch`, `variationSettings`, `faceIndex`, and `data()`, which returns the file. Runs in the same face share one `PaintFont`.
 
 ## Value formats
 
 | Type          | Format                                                                                                                                 |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `Rgba`        | `[r, g, b, a]`, each byte from `0` to `255`, in sRGB                                                                                   |
-| `Matrix`      | `[a, b, c, d, e, f]`, as `setTransform` takes it                                                                                       |
+| `Rgba`        | `[r, g, b, a]`, `0` to `255`, sRGB                                                                                                     |
+| `Matrix`      | `[a, b, c, d, e, f]`, as in `setTransform`                                                                                             |
 | `Rect`        | `{ x, y, width, height }`                                                                                                              |
-| `CornerRadii` | `topLeft`, `topRight`, `bottomRight`, `bottomLeft`, each an `{ x, y }` radius                                                          |
-| `Shape`       | `rect`, `rounded-rect`, or `path` (SVG path data, as `new Path2D()` takes it)                                                          |
+| `CornerRadii` | `topLeft`, `topRight`, `bottomRight`, `bottomLeft`, each `{ x, y }`                                                                    |
+| `Shape`       | `rect`, `rounded-rect`, or `path` (SVG path data)                                                                                      |
 | `Paint`       | `color`, `linear-gradient`, `radial-gradient`, `conic-gradient`, `image`, `pattern`                                                    |
 | `Stroke`      | `width`, `dash?`, `cap`, `join`                                                                                                        |
 | `Drawable`    | `fill`, `stroke`, `shadow`, `glyphs`, `image`, `masked`, `group`                                                                       |
@@ -101,8 +98,10 @@ Every node has these fields.
 | `Effects`     | `opacity`, `blendMode`, `isolation`, `filters`, `backdropFilters`, `backdropClip?`, `clip?`, `mask?`                                   |
 | `Role`        | `background`, `border`, `box-shadow`, `outline`, `image`, `text`, `text-shadow`, `text-stroke`, `text-decoration`, `inline-background` |
 
-## What stays unresolved
+## What the tree leaves out
 
-- `filter: url(#id)` arrives as `{ type: "unsupported", css }`.
-- `backdrop-filter` needs what is already drawn behind the node. Targets such as PPTX cannot read that.
-- `run.outlines()` holds `null` for glyphs the run's color does not fill. These are color font layers, which arrive as their own drawables, and bitmap glyphs such as some emoji.
+- `filter: url()`.
+- `drop-shadow()` in `backdrop-filter`.
+- Bitmap and COLRv1 emoji.
+
+`backdrop-filter` needs the pixels behind the node, which targets such as PPTX can't read.

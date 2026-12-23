@@ -1,36 +1,46 @@
 ---
 title: Renderer
-description: Keep fonts and a cache across renders with new Renderer, and measure a band with measurePdf().
+description: Keep fonts and a cache of your own across renders.
 ---
 
-`renderPdf()` and `measurePdf()` run on one renderer that every call in the process shares. To keep fonts and a cache of your own, such as one per tenant, create a `Renderer`. It renders images, PDFs, and paint trees alike, so they register fonts and cache glyphs once.
-
-```tsx twoslash title="Reuse fonts"
+```ts twoslash
 import { Renderer } from "takumi-js";
 
 using renderer = new Renderer({ fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"] });
 
 const pdf = await renderer.renderPdf("<h1>Invoice 1042</h1>");
-const png = await renderer.render(<h1>Invoice 1042</h1>, { width: 1200, height: 630 });
+const png = await renderer.render("<h1>Invoice 1042</h1>", { width: 1200, height: 630 });
 ```
 
-The constructor does no I/O, so a renderer can live in a Worker's global scope. The backend and `fonts` load on the first render, and the renderer keeps the fonts until you dispose of it. A font listed in a render's `fonts` is reused while the renderer's [cache](/docs/caching) keeps it, and loads again after the cache drops it.
+The top-level functions share one renderer. Create your own to keep fonts apart, such as one per tenant. The constructor loads nothing, so it works in a Worker's global scope.
 
-| Option  | Effect                                                                      |
-| ------- | --------------------------------------------------------------------------- |
-| `fonts` | Fonts every render can use                                                  |
-| `cache` | The memory the renderer keeps between renders. See [Caching](/docs/caching) |
+| Option  | Effect                                                    |
+| ------- | --------------------------------------------------------- |
+| `fonts` | Fonts every render can use. They load on the first render |
+| `cache` | Memory kept between renders. See [Caching](/docs/caching) |
 
-A renderer has `render`, `measure`, `renderAnimation`, `renderPdf`, `measurePdf`, and `paint`, which take the same arguments as the top-level functions. Each method stays bound, so you can destructure it. `cache` is the renderer's own [cache](/docs/caching), and `dispose()` releases its fonts and memory for every output. `using` calls `dispose()` for you.
+| Member              | Effect                                                       |
+| ------------------- | ------------------------------------------------------------ |
+| `renderPdf()`       | Returns PDF bytes. [Options](/docs/pdf/reference/render)     |
+| `measurePdf()`      | Returns the size of a PDF layout                             |
+| `render()`          | Returns an image or an SVG                                   |
+| `measure()`         | Lays out an image without painting it                        |
+| `renderAnimation()` | Returns an animated image                                    |
+| `paint()`           | Returns a [paint tree](/docs/paint). Needs `@takumi-rs/wasm` |
+| `cache`             | The renderer's own [cache](/docs/caching)                    |
+| `dispose()`         | Releases the renderer. `using` calls it for you              |
+| `registerFont()`    | Deprecated, removed in v4. Pass `fonts` instead              |
 
-## measurePdf()
+Each method takes the same arguments as the top-level function and works when destructured.
 
-`measurePdf()` lays a document out without rendering it and resolves to its size in CSS px. With page options it lays out against the full page width with unbounded height, as a header or footer band does, so the height is the margin the band needs.
+## measurePdf() [#measure]
 
-```ts twoslash title="Size a footer's margin"
+Use it to find how tall a header or footer is.
+
+```ts twoslash
 import { measurePdf } from "takumi-js";
 
-const { height } = await measurePdf("<footer>Page 1 of 12</footer>", { size: "a4" });
+const { height } = await measurePdf("<p>Page 1 of 12</p>", { size: "a4" });
 ```
 
-The size is the document's own, not the space it laid out in. A box with `width: 100px` measures 100 wide on any page. See [Sizing the margin](/docs/pdf/headers#sizing-the-margin).
+The result is the content's own size in CSS px, so a `width: 100px` box is 100 wide. It takes `size` and `landscape`, or `viewport`. It also takes `fonts`, `images`, `css`, `fontFamilies`, `lang`, `loadFallbacks`, `onWarning`, and `signal`. See [Sizing the margin](/docs/pdf/headers#sizing-the-margin).

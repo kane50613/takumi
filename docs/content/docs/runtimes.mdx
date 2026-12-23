@@ -1,0 +1,42 @@
+---
+title: Runtimes
+description: Where Takumi runs, and how to choose WebAssembly.
+---
+
+Import `takumi-js` everywhere. The export condition of your runtime or bundler picks the backend.
+
+| Export condition | Backend     | Runtimes                 |
+| :--------------- | :---------- | :----------------------- |
+| `workerd`        | WebAssembly | Cloudflare Workers       |
+| `browser`        | WebAssembly | Browsers and web workers |
+| any other        | native      | Bun, Node.js, Deno       |
+
+For WebAssembly, and for [`paint()`](/docs/paint) on any runtime, install `@takumi-rs/wasm` at the same version.
+
+```npm
+npm i takumi-js @takumi-rs/wasm
+```
+
+## Use WebAssembly in Node.js [#use-webassembly-in-nodejs]
+
+Set the `browser` condition when the native addon cannot ship or load, such as in a WebContainer. Takumi does not switch on its own.
+
+```sh
+bun --conditions=browser server.ts
+node --conditions=browser server.js
+```
+
+A bundler has its own setting, such as `resolve.conditionNames` in webpack or `--conditions` in esbuild. In Vite:
+
+```ts title="vite.config.ts"
+import { defaultServerConditions, defineConfig } from "vite";
+
+export default defineConfig({
+  ssr: {
+    resolve: {
+      conditions: ["browser", ...defaultServerConditions],
+      externalConditions: ["browser"], // for takumi-js loaded from node_modules
+    },
+  },
+});
+```

@@ -1,84 +1,58 @@
 ---
-title: Generate PDFs
-description: Install takumi-js, render your first PDF from JSX or HTML, and find the guide for your document.
+title: PDFs
+description: Render paged PDFs from JSX or HTML with renderPdf().
 index: true
 ---
 
-`renderPdf()` from `takumi-js` is takumi's PDF output, for invoices, reports, and other paged documents. Pass JSX, an HTML string, or an [element tree](/docs/reference/render#element-trees), and style it with CSS or Tailwind. The renderer runs in WebAssembly and does not launch a browser.
-
-It shares one layout engine, a port of Chromium's layout, with [image output](/docs) and the [paint tree](/docs/paint). Each output applies the same layout rules to a template. To turn an HTML file into a PDF without writing code, use the [command line](/docs/cli/pdf) instead.
-
-## Install
-
-```npm
-npm i takumi-js
-```
-
-JSX input also needs `react`, which supplies the JSX runtime.
-
-## Render a document
-
-Save this as `invoice.tsx` and run `bun invoice.tsx` to write `invoice.pdf`. On Node.js, compile the JSX first.
-
 ```tsx twoslash title="invoice.tsx"
-import { googleFonts, PageNumber, renderPdf, TotalPages } from "takumi-js";
-import { writeFile } from "node:fs/promises";
+import { renderPdf } from "takumi-js";
 
 const pdf = await renderPdf(
   <main>
     <h1>Invoice 1042</h1>
     <p>Total: $1,290</p>
   </main>,
-  {
-    size: "a4",
-    // [!code highlight]
-    fonts: await googleFonts(["Inter"]),
-    footer: (
-      <div tw="flex w-full justify-center text-[10px] text-gray-500">
-        Page <PageNumber /> of <TotalPages />
-      </div>
-    ),
-  },
 );
 
-await writeFile("invoice.pdf", pdf);
+await Bun.write("invoice.pdf", pdf);
 ```
 
-`renderPdf()` returns a `Uint8Array`. By default, these hold:
+```npm
+npm i takumi-js react
+```
 
-- Content flows across A4 pages with automatic margins.
-- Text stays selectable, and fonts are embedded as subsets.
-- Text inside an SVG image is drawn as outlines, so it cannot be selected.
+Run it with `bun invoice.tsx`. No browser is involved, and text stays selectable. Pages are A4 unless you say otherwise. `react` is only for JSX.
 
-An HTML string goes through the same parser as image output. A `<style>` tag in the string applies only to that render:
+## HTML input
 
-```ts twoslash title="Render HTML"
+An HTML string or an element tree works too. `<style>` tags apply.
+
+```ts twoslash
 import { renderPdf } from "takumi-js";
 
-// [!code highlight:4]
 const pdf = await renderPdf(`
   <style>.total { font-weight: 700 }</style>
-  <div><span class="total">Total: $1,290</span></div>
+  <p class="total">Total: $1,290</p>
 `);
 ```
 
-Headers, footers, and `measurePdf()` take the same inputs.
+For an HTML file and no code, use the [command line](/docs/cli/pdf).
 
 ## Find your guide
 
-| Task                                           | Guide                                                                                                                                          |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Generate a PDF in the browser                  | [Runtimes & frameworks](/docs/pdf/runtimes#in-the-browser)                                                                                     |
-| Return a PDF from a server route               | [Runtimes & frameworks](/docs/pdf/runtimes)                                                                                                    |
-| Set the page size, orientation, and margins    | [Page setup](/docs/pdf/page-setup)                                                                                                             |
-| Control page breaks and repeated table headers | [Pagination](/docs/pdf/pagination)                                                                                                             |
-| Add page numbers, headers, and footers         | [Headers & footers](/docs/pdf/headers)                                                                                                         |
-| Load fonts, logos, and photos                  | [Fonts & images](/docs/pdf/assets)                                                                                                             |
-| Add links, a table of contents, or bookmarks   | [Links, outline & metadata](/docs/pdf/links)                                                                                                   |
-| Create a receipt, certificate, or label        | [Tickets & receipts](/docs/pdf/tickets), [Single-page PDFs](/docs/pdf/viewport)                                                                |
-| Generate archival or accessible output         | [PDF/A & PDF/UA](/docs/pdf/conformance)                                                                                                        |
-| Embed invoice XML or another file              | [Attachments](/docs/pdf/attachments)                                                                                                           |
-| Build a complete document                      | [Invoices](/docs/pdf/invoices), [Reports & statements](/docs/pdf/reports), [Charts](/docs/pdf/charts), [Tickets & receipts](/docs/pdf/tickets) |
-| Move from Puppeteer or react-pdf               | [From Puppeteer](/docs/pdf/migration/puppeteer), [From react-pdf](/docs/pdf/migration/react-pdf)                                               |
-| Compare takumi with other tools                | [Comparison](/docs/pdf/comparison)                                                                                                             |
-| Look up every option                           | [`renderPdf()` reference](/docs/pdf/reference/render)                                                                                          |
+| You want to                       | Read                                                                                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Serve a PDF from a route          | [Runtimes & frameworks](/docs/pdf/runtimes)                                                      |
+| Generate one in the browser       | [In the browser](/docs/pdf/runtimes#in-the-browser)                                              |
+| Set page size and margins         | [Page setup](/docs/pdf/page-setup)                                                               |
+| Control page breaks               | [Pagination](/docs/pdf/pagination)                                                               |
+| Add page numbers and footers      | [Headers & footers](/docs/pdf/headers)                                                           |
+| Load fonts and images             | [Fonts & images](/docs/pdf/assets)                                                               |
+| Add links, contents, or bookmarks | [Links, outline & metadata](/docs/pdf/links)                                                     |
+| Make a label or certificate       | [Tickets & receipts](/docs/pdf/tickets), [Single-page PDFs](/docs/pdf/viewport)                  |
+| Meet PDF/A or PDF/UA              | [PDF/A & PDF/UA](/docs/pdf/conformance)                                                          |
+| Embed invoice XML or another file | [Attachments](/docs/pdf/attachments)                                                             |
+| Build a full document             | [Invoices](/docs/pdf/invoices), [Reports](/docs/pdf/reports), [Charts](/docs/pdf/charts)         |
+| Switch from another tool          | [From Puppeteer](/docs/pdf/migration/puppeteer), [From react-pdf](/docs/pdf/migration/react-pdf) |
+| Compare with other tools          | [Comparison](/docs/pdf/comparison)                                                               |
+| Look up an option                 | [`renderPdf()` reference](/docs/pdf/reference/render)                                            |

@@ -1,0 +1,294 @@
+---
+title: Upgrade to v3
+description: Breaking changes from Takumi v2 to v3.
+---
+
+v3 puts every output in `takumi-js` and reads documents the way it reads HTML.
+
+## Install
+
+```npm
+npm i takumi-js
+```
+
+`takumi-js` no longer installs `@takumi-rs/wasm`. Add it, at the same version, if you render on Cloudflare Workers, in a browser or a WebContainer, or call `paint`.
+
+```npm
+npm i takumi-js @takumi-rs/wasm
+```
+
+Remove `@takumi-rs/helpers` and `@takumi-rs/image-response` from your dependencies. Both are no longer published.
+
+## Runtimes
+
+### The backend follows export conditions
+
+`takumi-js` renders with WebAssembly under the `workerd` and `browser` conditions, and natively elsewhere. It no longer falls back to WebAssembly when the native addon cannot load.
+
+```sh
+node server.js # [!code --]
+node --conditions=browser server.js # [!code ++]
+```
+
+On Cloudflare Workers, WOFF2 fonts need compatibility date `2026-08-04` or later, or the `nodejs_compat` flag.
+
+### Vercel Edge is not supported
+
+Use the Node.js runtime, and add `@takumi-rs/core` to Next.js `serverExternalPackages`.
+
+```ts
+export const runtime = "edge"; // [!code --]
+```
+
+## JavaScript
+
+### Import from `takumi-js`
+
+```ts
+import { render } from "takumi-js/wasm"; // [!code --]
+import { render } from "takumi-js"; // [!code ++]
+```
+
+| Removed                                            | Import instead             |
+| :------------------------------------------------- | :------------------------- |
+| `takumi-js/wasm`, `takumi-js/wasm/response`        | `takumi-js`                |
+| `takumi-js/helpers/jsx`, `takumi-js/helpers/emoji` | `takumi-js`                |
+| `takumi-js/helpers/html`                           | `takumi-js`                |
+| `takumi-js/wasm/no-init`                           | `@takumi-rs/wasm`          |
+| `takumi-js/wasm-url`                               | `@takumi-rs/wasm/wasm-url` |
+| `@takumi-rs/image-response`                        | `takumi-js`                |
+
+`takumi-js/response`, `takumi-js/node`, and `takumi-js/helpers` still work until v4.
+
+### A failed image is left out
+
+<Callout type="warn">
+  An image that fails to fetch no longer rejects the render. It is missing from the output, with a
+  warning. A URL that `allowUrl` refuses still rejects.
+</Callout>
+
+To fail on it, throw from [`onWarning`](/docs/troubleshooting#handle-warnings).
+
+### Removed render options
+
+| v2                               | v3                                     |
+| :------------------------------- | :------------------------------------- |
+| `stylesheets`                    | `css`                                  |
+| `keyframes`                      | `@keyframes` rules or objects in `css` |
+| `images.throwOnError`            | Removed, see above                     |
+| `images.fetchCache`              | Removed. Downloads are stored          |
+| `emoji: "from-font"`             | `emoji: false`                         |
+| `dithering: "floyd-steinberg"`   | `dithering: "ordered-bayer"`           |
+| `jsx.defaultStyles`              | Restyle the tag in `css`               |
+| `module`, `renderer` on `render` | [`new Renderer()`](#renderers)         |
+
+`stylesheets` and `keyframes` are ignored without an error.
+
+```ts
+await render(node, {
+  stylesheets: [sheet], // [!code --]
+  keyframes: { fade: { from: { opacity: 0 }, to: { opacity: 1 } } }, // [!code --]
+  css: [sheet, "@keyframes fade { from { opacity: 0 } to { opacity: 1 } }"], // [!code ++]
+});
+```
+
+### Font options
+
+| v2                  | v3              |
+| :------------------ | :-------------- |
+| `subsetOf`          | `name`          |
+| `ranges`            | `unicodeRange`  |
+| `subsetRank`        | Removed         |
+| `loadFallbackFonts` | `loadFallbacks` |
+
+```ts
+const font = { data, subsetOf: "Inter", ranges: [[0x370, 0x3ff]] }; // [!code --]
+const font = { data, name: "Inter", unicodeRange: [[0x370, 0x3ff]] }; // [!code ++]
+```
+
+`loadFallbacks` receives [each missing grapheme](/docs/font-loading#load-fonts-for-missing-characters), marked `emoji` or `text`, and returns fonts and images.
+
+```ts
+loadFallbackFonts: (characters) => loadFonts(characters.join("")), // [!code --]
+loadFallbacks: async (fallbacks) => { // [!code ++]
+  const text = fallbacks.map(({ grapheme }) => grapheme).join(""); // [!code ++]
+  return (await loadFonts(text)).map((font) => ({ type: "font", font })); // [!code ++]
+}, // [!code ++]
+```
+
+Your `loadFallbacks` replaces the emoji images. Add [`defaultFallbacks()`](/docs/images#emoji) to keep them.
+
+### `renderSvg` is removed
+
+```ts
+const svg = await renderSvg(node, { width: 1200, height: 630 }); // [!code --]
+const svg = await render(node, { width: 1200, height: 630, format: "svg" }); // [!code ++]
+```
+
+### Animation arguments and times
+
+Scenes are the first argument of `renderAnimation`. Times are still milliseconds.
+
+```ts
+await renderAnimation({ scenes: [{ node, durationMs: 1000 }], width: 600, height: 400, fps: 30 }); // [!code --]
+await renderAnimation([{ node, duration: 1000 }], { width: 600, height: 400, fps: 30 }); // [!code ++]
+
+await render(node, { timeMs: 500 }); // [!code --]
+await render(node, { time: 500 }); // [!code ++]
+```
+
+The old names are no longer read.
+
+### Renderers
+
+`Renderer` comes from `takumi-js` on every runtime. It needs no `init`.
+
+```ts
+const renderer = new Renderer(); // [!code --]
+await renderer.registerFont(font); // [!code --]
+const png = await render(node, { renderer }); // [!code --]
+using renderer = new Renderer({ fonts: [font] }); // [!code ++]
+const png = await renderer.render(node); // [!code ++]
+```
+
+| v2                                         | v3                                        |
+| :----------------------------------------- | :---------------------------------------- |
+| `renderer.registerFont(font)`              | Deprecated. Pass `fonts`                  |
+| `unregisterFont`, `clearFonts`             | Removed. `dispose()` and create another   |
+| `renderer.prepare()`, `prepareAnimation()` | Removed. `render` fetches what it draws   |
+| `renderer.renderSvg()`                     | `render` with `format: "svg"`             |
+| `cacheStats()`, `renderer.cacheStats()`    | `cache.stats()`, `renderer.cache.stats()` |
+| `cacheMaxBytes`                            | `cache: { maxBytes }`                     |
+| `fontCacheMaxBytes: 0`                     | `cache: { fonts: "none" }`                |
+| `setGlyphCacheMaxBytes(0)`                 | `cache.configure({ glyphs: "none" })`     |
+
+### Node trees become element trees
+
+v2 node trees are not read. Write JSX, HTML, or an [element tree](/docs/reference/render#element-trees). `style` is CSS text.
+
+```ts
+const node = {
+  type: "container",
+  style: { padding: 32 },
+  children: [{ type: "text", text: "Hi" }],
+}; // [!code --]
+const node = { tagName: "div", style: "padding: 32px", children: ["Hi"] }; // [!code ++]
+```
+
+Convert stored trees with `fromV2Node`. A node with a `tagName` now gets that tag's default styles.
+
+```ts
+import { fromV2Node } from "takumi-js/helpers";
+
+await render(fromV2Node(storedNode), options);
+```
+
+A hand-built `{ type, props }` object is no longer JSX. Use `createElement`.
+
+`container`, `text`, and `image` are deprecated and leave in v4. They now return element trees, and only `takumi-js/helpers` exports them.
+
+### Removed helpers
+
+| v2                                                                           | v3                              |
+| :--------------------------------------------------------------------------- | :------------------------------ |
+| `fromJsx()`                                                                  | Pass JSX to `render`            |
+| `fromHtml()` returning `{ node, css }`                                       | Pass HTML to `render`           |
+| `prepareImages()`                                                            | `render` fetches images         |
+| `extractEmojis()`                                                            | The `emoji` option              |
+| `subsetFonts()`, `collectCodepoints()`                                       | Removed. `render` picks subsets |
+| `LIST_MARKER_CHARACTERS`                                                     | Removed                         |
+| `style()`, `percentage()`, `vw()`, `vh()`, `em()`, `rem()`, `fr()`, `rgba()` | Write the object or CSS string  |
+| `defaultStylePresets`, `preset`                                              | CSS                             |
+| `fetchOk()`, `readBodyLimited()`                                             | `fetch`                         |
+| `defaultMaxFetchBytes`, `isEmojiImageUrl()`                                  | Removed                         |
+
+v3 has a new [`fromHtml()`](/docs/reference/render#fromhtml) that returns an element tree.
+
+```ts
+const { node, css } = await fromJsx(<Card />); // [!code --]
+await render(node, { css }); // [!code --]
+await render(<Card />); // [!code ++]
+```
+
+## CSS and layout
+
+- A `-webkit-` property applies only when Chrome reads it. `-moz-`, `-ms-`, and `-o-` properties are dropped without a warning.
+- `<style>`, `<script>`, `<head>`, `<meta>`, and `<link>` count as siblings, as in the DOM. This changes what `:nth-child()` and `+` match.
+
+## PDF and paint packages
+
+`takumi-pdf` and `takumi-paint` still work and leave in v4. Both now use `takumi-js`.
+
+```ts
+import { render } from "takumi-pdf"; // [!code --]
+import { renderPdf } from "takumi-js"; // [!code ++]
+```
+
+| v2                                   | v3                            |
+| :----------------------------------- | :---------------------------- |
+| `takumi-pdf` `render`, `measure`     | `renderPdf`, `measurePdf`     |
+| `new PdfRenderer()`, `new Painter()` | `new Renderer()`              |
+| `init`, `initSync`, `…/no-init`      | Removed. Loading is automatic |
+| `…/next`, `…/wasm-url`               | Removed                       |
+
+On Node.js and Bun, PDFs need the native addon. There is no WebAssembly fallback.
+
+## `@takumi-rs/core` and `@takumi-rs/wasm`
+
+The option, font, and tree changes above apply. `renderSvg` and `renderAnimation(options)` stay. Also:
+
+| v2                                   | v3                                            |
+| :----------------------------------- | :-------------------------------------------- |
+| `prepare()`, `Prepared`              | Call `render` directly                        |
+| `ImageCacheMode`                     | `CacheMode`                                   |
+| `cacheMaxBytes`, `fontCacheMaxBytes` | `cache: { maxBytes, fonts }`                  |
+| `setGlyphCacheMaxBytes(0)`           | `new Renderer({ cache: { glyphs: "none" } })` |
+| `@takumi-rs/wasm/no-bundler`         | `@takumi-rs/wasm`                             |
+| `@takumi-rs/wasm/vite`               | `@takumi-rs/wasm/auto`                        |
+
+## Rust
+
+| v2                                             | v3                                                |
+| :--------------------------------------------- | :------------------------------------------------ |
+| `ImageCacheMode`                               | `CacheMode`                                       |
+| `Style::with_margin` and other `with_` setters | `Style::margin`                                   |
+| `FontResource::subset_of`, `subset_rank`       | `override_info` with `family_name`                |
+| `DitheringAlgorithm::FloydSteinberg`           | `DitheringAlgorithm::OrderedBayer`                |
+| `set_glyph_cache_max_bytes(0)`                 | `CacheOptions::builder().glyphs(CacheMode::None)` |
+| `resources::image::SvgLineCap`, `SvgLineJoin`  | `style::LineCap`, `style::LineJoin`               |
+| `resources::image::SvgSpreadMethod`            | `paint::SpreadMethod`                             |
+| `Affine::transform_vector`                     | Multiply by `a`, `b`, `c`, `d`                    |
+| `StyleSheet::has_page_margin_rules`            | Removed                                           |
+| `PngEncoding::write`                           | `PngEncoding::deflate` or `Pixels::encode`        |
+| `WebPError::EncodeFailed`                      | Removed                                           |
+
+### `AnimationTimingFunction` is not `Copy`
+
+`LinearEasing` is not either.
+
+```rust
+let function = animation.timing_function; // [!code --]
+let function = animation.timing_function.clone(); // [!code ++]
+```
+
+### `RenderNeeds` lists are `Vec`s
+
+`images`, `faces`, `font_files`, and `loaded_font_files` were `BTreeSet`s. They stay sorted and unique.
+
+### `Node::with_attributes` takes any pairs
+
+A `BTreeMap` of `.into()` calls no longer infers its types.
+
+```rust
+node.with_attributes(BTreeMap::from([("alt".into(), "text".into())])); // [!code --]
+node.with_attributes([("alt", "text")]); // [!code ++]
+```
+
+### Layout helpers are private
+
+`ComputedStyle`, `SpacePair`, `Size`, and others lost methods that only Takumi used. Set public fields directly.
+
+```rust
+let gap = SpacePair::from_pair(row, column); // [!code --]
+let gap = SpacePair { x: row, y: column }; // [!code ++]
+```

@@ -34,9 +34,8 @@ const redirects: [from: string, to: string][] = [
   ["/docs/deep-dives", "/docs/reference"],
   ["/docs/deep-dives/*", "/docs/reference"],
   ["/docs/persistent-images", "/docs/images"],
-  ["/docs/tailwind-css", "/docs/styles"],
+  ["/docs/tailwind-css", "/docs/tailwind"],
   ["/docs/quickstart", "/docs"],
-  ["/docs/runtimes", "/docs"],
   ["/docs/layout-engine", "/docs"],
 ];
 

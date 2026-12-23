@@ -1,22 +1,20 @@
 ---
 title: render()
-description: Render JSX, HTML, or an element tree to image bytes with render(), and every option it and ImageResponse take.
+description: Turn JSX, HTML, or an element tree into an image or SVG.
 ---
 
-`render()` lays out its input and returns the encoded image. It takes JSX, an HTML string, or an [element tree](#element-trees).
-
-```tsx twoslash title="Render a PNG"
+```tsx twoslash
 import { render } from "takumi-js";
 
 const png = await render(<div tw="w-full h-full bg-white">Hello</div>, {
   width: 1200,
   height: 630,
 });
+
+await Bun.write("out.png", png);
 ```
 
-It resolves to a `Buffer` on the native backend, which Node.js and Bun use, and to a `Uint8Array` on WebAssembly. With `format: "raw"` the bytes are the RGBA pixels, four per pixel, row by row.
-
-With `format: "svg"`, `render()` resolves to an SVG document string instead. It takes the same input and options, except the raster-only `quality`, `lossless`, `dithering`, `drawDebugBorder`, and `devicePixelRatio`. Only `render()` writes SVG. [`ImageResponse`](/docs/reference/image-response) and [`measure()`](/docs/reference/measure) take the image options.
+The input is JSX, an HTML string, or an [element tree](#element-trees). The result is a `Buffer` on the native backend and a `Uint8Array` on WebAssembly. With `format: "svg"` it is a string.
 
 ## Options
 
@@ -24,59 +22,57 @@ With `format: "svg"`, `render()` resolves to an SVG document string instead. It 
   type={{
     width: {
       type: "number",
-      description: "Image width in pixels. Omit it to size the width to the content.",
+      description: "Image width in pixels. Omit to fit the content.",
     },
     height: {
       type: "number",
-      description: "Image height in pixels. Omit it to size the height to the content.",
+      description: "Image height in pixels. Omit to fit the content.",
     },
     format: {
       type: '"png" | "jpeg" | "webp" | "ico" | "raw" | "svg"',
       default: '"png"',
-      description:
-        "The encoder. `raw` returns the RGBA pixels unencoded, and `svg` returns an SVG document string.",
+      description: "`raw` returns RGBA pixels, not premultiplied, row by row.",
       typeDescriptionLink: "/docs/formats",
     },
     quality: {
       type: "number",
       description:
-        "Encoder quality from 0 to 100, for JPEG. For WebP on the native backend, it picks lossy encoding unless `lossless` is set. WebAssembly always encodes WebP losslessly and ignores it.",
+        "0 to 100, for JPEG and WebP. Setting it makes WebP lossy unless `lossless` is set. WebAssembly WebP ignores it.",
+      default: "75",
     },
     lossless: {
       type: "boolean",
       description:
-        "Encodes WebP losslessly. WebP is lossless when neither `quality` nor `lossless` is set.",
+        "Lossless WebP. That is the default when `quality` is unset. WebAssembly WebP is always lossless.",
     },
     devicePixelRatio: {
       type: "number",
       default: "1",
       description:
-        "Image pixels per CSS pixel. `width` and `height` stay the image size, so double them with a ratio of `2`.",
+        "Image pixels per CSS pixel. `width` and `height` stay the image size, so double them with `2`.",
       typeDescriptionLink: "/docs/formats#device-pixel-ratio",
     },
     fonts: {
       type: "FontLoader[] | Promise<FontLoader[]>",
-      description:
-        "Fonts this render draws with: URLs, bytes, or descriptors. Each file loads once per renderer.",
+      description: "URLs, bytes, or descriptors. Each file loads once per renderer.",
       typeDescriptionLink: "/docs/fonts",
     },
     fontFamilies: {
       type: "string[]",
-      description:
-        "The families text falls back through, in order. Defaults to every registered family in registration order.",
+      description: "Fallback order for text. Defaults to all families in registration order.",
       typeDescriptionLink: "/docs/fonts",
     },
     lang: {
       type: "string",
-      description: "The BCP-47 language of the root, which nodes without their own `lang` inherit.",
+      description: "BCP-47 language of the root. Elements without `lang` inherit it.",
       typeDescriptionLink: "/docs/typography",
     },
     colorScheme: {
       type: '"light" | "dark"',
       default: '"light"',
       description:
-        "The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements whose `color-scheme` lists it.",
-      typeDescriptionLink: "/docs/styles#media-queries",
+        "Matches `prefers-color-scheme`. `light-dark()` follows it under `color-scheme: light dark`.",
+      typeDescriptionLink: "/docs/reference/css#media-queries",
     },
     css: {
       type: "CssInput | CssInput[]",
@@ -85,44 +81,44 @@ With `format: "svg"`, `render()` resolves to an SVG document string instead. It 
     },
     images: {
       type: "ImageLoader[] | { sources, cache, ...fetchOptions }",
-      description: "Pre-fetched images keyed by `src`, and limits for the images Takumi fetches.",
+      description: "Your own images keyed by `src`, and limits on downloads.",
       typeDescriptionLink: "/docs/images",
     },
     emoji: {
       type: '"twemoji" | "blobmoji" | "noto" | "openmoji" | "fluent" | "fluentFlat" | false',
       default: '"twemoji"',
       description:
-        "Where the images come from for the emoji no loaded font draws. `false` leaves every emoji to the fonts. A `loadFallbacks` of your own replaces this.",
+        "Image set for emoji no font draws. `false` uses fonts only. Your own `loadFallbacks` replaces this.",
       typeDescriptionLink: "/docs/images#emoji",
     },
     graphemeImages: {
       type: "Record<string, string>",
-      description: "The image `src` each grapheme draws as, in place of its glyphs.",
+      description: "Maps a character to the image `src` drawn in its place.",
       typeDescriptionLink: "/docs/images#images-of-your-own",
     },
     loadFallbacks: {
       type: "(fallbacks: Fallback[]) => FallbackAsset[] | undefined",
-      description: "Returns fonts and images for the graphemes no loaded font draws.",
-      typeDescriptionLink: "/docs/fonts#load-fonts-for-missing-characters",
+      description: "Returns fonts and images for characters no loaded font draws. May be async.",
+      typeDescriptionLink: "/docs/font-loading#load-fonts-for-missing-characters",
     },
     time: {
       type: "number",
       default: "0",
-      description: "The point on the animation timeline to render, in milliseconds.",
+      description: "Animation time to render, in milliseconds.",
       typeDescriptionLink: "/docs/animation",
     },
     dithering: {
       type: '"none" | "ordered-bayer"',
       default: '"none"',
-      description: "Dithers gradients before they quantize to 8-bit, which hides banding.",
+      description: "Hides banding in gradients.",
     },
     drawDebugBorder: {
       type: "boolean",
-      description: "Outlines every box, for debugging layout.",
+      description: "Outlines every box.",
     },
     jsx: {
       type: "FromJsxOptions",
-      description: "JSX conversion options.",
+      description: '`tailwindClassesProperty` (default `"tw"`) and `onWarning`.',
     },
     signal: {
       type: "AbortSignal",
@@ -132,76 +128,99 @@ With `format: "svg"`, `render()` resolves to an SVG document string instead. It 
     onWarning: {
       type: "(warning: TakumiWarning) => void",
       description:
-        "Receives each warning this render raises, as `{ code, message }`, in place of the console.",
+        "Receives each warning as `{ code, message }` instead of the console. Throwing rejects the render.",
       typeDescriptionLink: "/docs/troubleshooting#handle-warnings",
     },
   }}
 />
 
-Every render in the process shares one renderer. For one with its own fonts, cache, and memory, create a [`Renderer`](/docs/reference/image-response#bring-your-own-renderer). Its `render()` takes the same options. Every renderer shares the process's [download store](/docs/caching#downloaded-bytes), so a renderer's `cache.clear("downloads")` or `cache.configure({ downloads })` reaches them all.
+SVG output ignores `quality`, `lossless`, `dithering`, `drawDebugBorder`, and `devicePixelRatio`.
+
+All calls share one renderer. For separate fonts and cache, use a [`Renderer`](/docs/reference/image-response#bring-your-own-renderer).
 
 ## Element trees
 
-An element tree describes a document as plain objects. Each element has a `tagName` and, optionally, `attributes`, `style`, and `children`.
+An element tree is a document written as plain objects.
 
-```ts twoslash title="Render an element tree"
+```ts twoslash
 import { render } from "takumi-js";
 
 const png = await render(
   {
     tagName: "div",
     attributes: { class: "card" },
-    style: "display: flex; padding: 48px; background: #0f172a; color: white",
-    children: [
-      { tagName: "h1", children: "Hello" },
-      {
-        tagName: "img",
-        attributes: { src: "https://example.com/logo.png", width: 64, height: 64 },
-      },
-      { html: "<b>Markup</b> parsed in place" },
-    ],
+    style: "display: flex; padding: 48px",
+    children: [{ tagName: "h1", children: "Hello" }, { html: "<b>world</b>" }],
   },
   { width: 1200, height: 630 },
 );
 ```
 
-| Key          | Value                                                                                       |
-| :----------- | :------------------------------------------------------------------------------------------ |
-| `tagName`    | A lowercase HTML or SVG tag name. An unknown tag lays out as `display: inline`, as in HTML. |
-| `attributes` | Attributes by name, such as `class`, `id`, `lang`, `dir`, `src`, `alt`, and `tw`.           |
-| `style`      | The inline style as CSS text, never an object.                                              |
-| `children`   | An element, a string, a number, a list of children, or `{ html: "<markup>" }`.              |
+| Key          | Value                                                                       |
+| :----------- | :-------------------------------------------------------------------------- |
+| `tagName`    | An HTML or SVG tag name. It gets that tag's default styles.                 |
+| `attributes` | Such as `class`, `id`, `lang`, `dir`, `src`, `alt`, and `tw`. Not `style`.  |
+| `style`      | Inline CSS text, not an object.                                             |
+| `children`   | An element, a string, a number, a list, or `{ html }` with markup to parse. |
 
-A string or number child is text. `null`, `undefined`, and booleans draw nothing. `{ html }` is an object with no other key, and its markup is parsed in place. `{ children }` without a `tagName` is a fragment, as a `DocumentFragment` is: its children take its place, and it can be the root of a tree.
+- `{ children }` without a `tagName` is a fragment. `null` and booleans draw nothing.
+- An `<img>` `src` is a URL, file bytes, or [raw pixels](/docs/images#raw-pixels).
+- Any other key is an error that names it.
+- Wrap a top-level list in an element. A list passed to `render` is read as JSX.
 
-An `<img>` takes its image in `attributes.src`. It is a URL, encoded image bytes as a `Uint8Array` or `ArrayBuffer`, or raw RGBA pixels as `{ width, height, data }`. See [Images](/docs/images).
+### fromHtml()
 
-Every element gets the default styles of its tag, as it does in HTML. Restyle a tag with a `style` or a rule in `css`. A `<style>` element stays in the tree and its CSS applies, as in HTML. A tree whose root is not `<html>` fills the canvas, and `rem` follows the root element. See [Units](/docs/reference#units).
+`fromHtml()` parses HTML into an element tree you can store and edit. It renders the same image as the HTML.
 
-The element keys are a closed set, so an unknown key is rejected with an error that names it. A tree from Takumi v2 fails this way, and [`fromV2Node`](/docs/troubleshooting#unknown-field-type-expected-one-of-tagname-attributes-style-children-html) converts it.
-
-`render()` tells its input apart by marks the input's owner defines. A string is HTML. Escaped markup from `html` or Hono JSX is HTML. A React or Preact element, a list, an iterable, or a promise is JSX. Anything else is an element tree, checked strictly.
-
-### Parse HTML into an element tree
-
-`fromHtml()` resolves to the element tree an HTML string parses to. Store the tree, edit it, and pass it to `render()` later. It draws the same image as the HTML, because Takumi parses both with the same parser.
-
-```ts twoslash title="Turn HTML into a tree you can edit"
+```ts twoslash
 import { fromHtml, render } from "takumi-js";
 
-const tree = await fromHtml('<div class="card" style="padding: 48px"><h1>Hello</h1></div>');
-// { tagName: "div", attributes: { class: "card" }, style: "padding: 48px",
-//   children: [{ tagName: "h1", children: ["Hello"] }] }
+const tree = await fromHtml('<h1 style="color: red">Hello</h1>');
+// { tagName: "h1", style: "color: red", children: ["Hello"] }
 
 const png = await render(tree, { width: 1200, height: 630 });
 ```
 
-The tree is one element or text, or a fragment, `{ children: [...] }`, when the markup has another number of nodes at its top, such as a `<style>` before a `<div>`. Every element's `children` is a list, and its `style` attribute moves to the `style` key. `<style>`, `<link>`, and the other elements a browser keeps stay in the tree, so their CSS still applies.
+Markup with more than one top-level node becomes a fragment.
 
-HTML that starts with a doctype or `<html>` parses as a whole document, so the tree's root is the `html` element with its `head` and `body`. Anything else parses as a fragment, as `render()` parses it, and gains no wrappers.
+## Errors
 
-The doctype and comments are left out, since they draw nothing. A comment between two runs of text stays as `{ html: "<!-- … -->" }`, which keeps the texts apart as they are in the HTML. `fromHtml()` rejects HTML whose tag or attribute names hold a character an element tree refuses, such as `<div a"b>`.
+A failed render rejects with a `TakumiError`.
+
+```ts twoslash
+import { render, TakumiError } from "takumi-js";
+
+try {
+  await render("<p>Hello</p>", { width: 0, height: 0 });
+} catch (error) {
+  if (error instanceof TakumiError) {
+    console.log(error.code); // "invalid-input"
+  }
+}
+```
+
+| `code`          | Cause                                               |
+| :-------------- | :-------------------------------------------------- |
+| `invalid-input` | Unreadable input or option, or a value out of range |
+| `font`          | A required font failed to load or decode            |
+| `image`         | An image failed the render                          |
+| `encode`        | The output could not be encoded                     |
+| `internal`      | A bug in Takumi                                     |
+
+An aborted render rejects with `AbortError`. A failed download or a wrong argument type throws `Error` or `TypeError`.
 
 ## renderAnimation()
 
-`renderAnimation()` encodes a list of scenes as an animated WebP, APNG, or GIF. It takes the scenes first and an options object second that requires `width`, `height`, and `fps`, and its `format` is `"webp"`, `"apng"`, or `"gif"` rather than the static formats above. See [Animation](/docs/animation#an-animated-image-with-renderanimation).
+Encodes scenes as an animated file.
+
+```tsx twoslash
+import { renderAnimation } from "takumi-js";
+
+const webp = await renderAnimation([{ node: <div>Hello</div>, duration: 1000 }], {
+  width: 600,
+  height: 400,
+  fps: 30,
+});
+```
+
+`duration` is in milliseconds. `format` is `"webp"` (default), `"apng"`, or `"gif"`. It throws above 90 fps, or 50 fps for GIF. See [Animation](/docs/animation#an-animated-image-with-renderanimation).

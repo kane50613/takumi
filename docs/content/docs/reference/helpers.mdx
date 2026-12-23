@@ -1,11 +1,9 @@
 ---
 title: Helpers
-description: Look up the helpers that write markup, convert v2 nodes, and load fonts.
+description: Write markup, convert documents, and load fonts.
 ---
 
-`takumi-js` writes markup and loads fonts for `render`. `@takumi-rs/core` and `@takumi-rs/wasm` export the same helpers.
-
-```ts twoslash title="Write markup without JSX"
+```ts twoslash
 import { html } from "takumi-js";
 
 const title = "Hello <Takumi>";
@@ -14,40 +12,52 @@ const markup = html`<div style="padding: 32px; background: white">
 </div>`;
 ```
 
-Use them to write markup without JSX or to load fonts yourself. For JSX or HTML input, `render` and `ImageResponse` already convert the input and load its resources.
+`render` and `ImageResponse` already take JSX and HTML. You need helpers to write markup without JSX or to load fonts yourself. `@takumi-rs/core` and `@takumi-rs/wasm` export the same ones.
 
 ## Fonts
 
-| Helper                       | Use                                                     |
-| :--------------------------- | :------------------------------------------------------ |
-| `googleFonts(families)`      | Load Google Fonts families in one request. <sup>1</sup> |
-| `fontFromUrl(url, options?)` | Turn a font URL into a lazy `fonts` entry. <sup>2</sup> |
+| Helper                       | Use                                                                                        |
+| :--------------------------- | :----------------------------------------------------------------------------------------- |
+| `googleFonts(options)`       | Loads [Google Fonts](/docs/fonts#from-google-fonts). `render` keeps only the subsets used. |
+| `fontFromUrl(url, options?)` | Makes a lazy `fonts` entry. Without options, pass the URL string in `fonts` instead.       |
 
-<sup>1</sup> `render` keeps only the subsets the text uses. See [Fonts &
-text](/docs/fonts#from-google-fonts).
+`fontFromUrl` options are the [fetch limits](/docs/images#fetch-limits) and `optional`. With `optional`, a render goes on [without a font](/docs/font-loading#fonts-that-may-fail) that fails to load.
 
-<sup>2</sup> `options` takes the [fetch limits](/docs/images#fetch-limits), and `optional`, which
-lets a render go on [without the font](/docs/fonts#fonts-that-may-fail) when it fails to load.
-Without options, pass the URL string in `fonts` instead.
+`googleFonts` takes a list of families, or an object with `families`, the fetch limits, and these:
 
-`googleFonts` and `fontFromUrl` share [fetch limits and retry behavior](/docs/images#fetch-limits).
+| Option      | Effect                                                               |
+| :---------- | :------------------------------------------------------------------- |
+| `text`      | Loads only these characters. Above 6000 URL-encoded, loads subsets   |
+| `display`   | `font-display` sent with the CSS request                             |
+| `cacheMode` | `"auto"` (default) or `"none"`, whether the renderer keeps the fonts |
+| `cache`     | Your own cache for the CSS request                                   |
+| `baseUrl`   | A css2 mirror, such as `https://fonts.bunny.net/css2`                |
 
 ## Writing markup
 
-| Helper          | Returns                                           |
-| :-------------- | :------------------------------------------------ |
-| `` html`...` `` | HTML markup with each interpolated value escaped. |
-
-`html` escapes `&`, `<`, `>`, `"`, and `'` in each interpolated value, as [Hono's `html`](https://hono.dev/docs/helpers/html) does, so text from a request cannot add elements. Markup from another `html` call and arrays join as they are, numbers print, and `null`, `undefined`, and booleans print nothing. Pass the result to `render` or `ImageResponse` as you would an HTML string.
-
-An `<img>` takes a URL, or the `src` of an entry in [`images`](/docs/images). An entry's `data` holds encoded image bytes, or raw RGBA pixels as `{ width, height, data }`.
+`` html`...` `` escapes `&`, `<`, `>`, `"`, and `'` in each value, as [Hono's `html`](https://hono.dev/docs/helpers/html) does. Text from a request cannot add elements. Nested `html` and arrays join as they are. `null`, `undefined`, and booleans print nothing.
 
 ## Parsing templates
 
-| Helper             | Import              | Use                                                                                                                                                                  |
-| :----------------- | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fromV2Node(node)` | `takumi-js/helpers` | Convert a Takumi v2 node to an element tree. See [Troubleshooting](/docs/troubleshooting#unknown-field-type-expected-one-of-tagname-attributes-style-children-html). |
+| Helper                                                                   | Import              | Returns                           |
+| :----------------------------------------------------------------------- | :------------------ | :-------------------------------- |
+| [`fromHtml(html)`](/docs/reference/render#fromhtml)                      | `takumi-js`         | A promise of an element tree      |
+| [`fromV2Node(node)`](/docs/migration/v3#node-trees-become-element-trees) | `takumi-js/helpers` | A v2 node tree as an element tree |
 
-`render` takes JSX directly. `<style>` elements in it apply their CSS as they do in HTML. A style object becomes CSS text the way React DOM writes it, so numbers get `px` except for unitless properties. A plain object as a JSX child throws, as in React, and `dangerouslySetInnerHTML` renders its markup.
+There is no JSX step, since `render` takes JSX. Its [`jsx` option](/docs/reference/render#options) configures it.
 
-`render` resolves React hooks and context without `react-dom`. Components that call `useState`, `useContext`, or `use()` render with server semantics: initial state, no effects. Preact trees work only when their components call no Preact hooks.
+- A style object becomes CSS text as in React DOM, so numbers get `px` unless the property is unitless.
+- React hooks and context work without `react-dom`. You get the initial state, and effects do not run.
+- Preact components must not call Preact hooks.
+- A plain object as a child throws. `dangerouslySetInnerHTML` renders its markup.
+
+## Images and emoji
+
+| Helper                         | Use                                                                               |
+| :----------------------------- | :-------------------------------------------------------------------------------- |
+| `<Bitmap width height data />` | Draws [raw RGBA pixels](/docs/images#raw-pixels)                                  |
+| `defaultFallbacks({ emoji })`  | The `loadFallbacks` that draws emoji from an [emoji set](/docs/images#emoji-sets) |
+
+## Deprecated node builders
+
+`container`, `text`, and `image` from `takumi-js/helpers` return element trees. They leave in v4.

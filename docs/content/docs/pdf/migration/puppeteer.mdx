@@ -1,95 +1,66 @@
 ---
 title: From Puppeteer
-description: Move a Puppeteer PDF script to takumi-js by mapping each page.pdf() option, setting fetch limits, and checking for browser-only features.
+description: Replace page.pdf() with renderPdf().
 ---
 
-Start with the HTML you pass to `page.setContent()`. Pass the same string to `renderPdf()`, which fetches its images. Translate the `page.pdf()` options with the [option map](#option-map). A `footerTemplate` or `headerTemplate` that uses only the `pageNumber` and `totalPages` classes passes as it is. Write the values of `date`, `title`, and `url` into the template yourself.
+Pass the HTML you gave `page.setContent()` to `renderPdf()`.
 
-<Callout type="warn">
-  Takumi does not load a page or run its scripts. Generate dynamic content and fetch document images
-  before you render.
-</Callout>
-
-## Before and after
-
-```ts title="Before: Puppeteer"
-// Puppeteer
+```ts title="Before"
 const browser = await puppeteer.launch();
 const page = await browser.newPage();
 await page.setContent(html, { waitUntil: "networkidle0" });
-
-const pdf = await page.pdf({
-  format: "A4",
-  margin: { top: "48px", bottom: "64px", left: "48px", right: "48px" },
-  displayHeaderFooter: true,
-  footerTemplate: `<div style="font-size:10px;width:100%;text-align:center">
-    Page <span class="pageNumber"></span> of <span class="totalPages"></span>
-  </div>`,
-  printBackground: true,
-});
-
+const pdf = await page.pdf({ format: "A4", margin: { top: "48px" } });
 await browser.close();
 ```
 
-```tsx twoslash title="After: takumi-js"
-declare const html: string;
-// ---cut---
-// takumi-js
-import { googleFonts, renderPdf } from "takumi-js";
+```ts twoslash title="After"
+import { renderPdf } from "takumi-js";
 
-const pdf = await renderPdf(html, {
-  size: "a4",
-  margin: { top: 48, bottom: 64, left: 48, right: 48 },
-  footer: `<div style="font-size:10px;width:100%;text-align:center">
-    Page <span class="pageNumber"></span> of <span class="totalPages"></span>
-  </div>`,
-  fonts: await googleFonts(["Inter"]),
-});
+const html = await Bun.file("invoice.html").text();
+const pdf = await renderPdf(html, { size: "a4", margin: { top: 48 } });
 ```
 
-`renderPdf()` parses HTML strings, including `<style>` tags. It also takes JSX and node trees, and so do `header` and `footer`.
+<Callout type="warn">
+  Scripts do not run. Charts and other client-side content must already be in the HTML or SVG.
+</Callout>
 
 ## Option map
 
-| `page.pdf()`                             | `takumi-js`                                                  |
-| ---------------------------------------- | ------------------------------------------------------------ |
-| `format: "A4"`                           | `size: "a4"`                                                 |
-| `width`, `height`                        | `size: { width, height }`                                    |
-| `landscape`                              | `landscape`                                                  |
-| `margin`                                 | `margin`, in CSS px. A side you leave out is `"auto"`, not 0 |
-| `displayHeaderFooter` + `headerTemplate` | `header`                                                     |
-| `footerTemplate`                         | `footer`                                                     |
-| `pageNumber`, `totalPages` classes       | the same classes                                             |
-| `date`, `title`, `url` classes           | interpolate the value yourself                               |
-| `tagged` (default on)                    | `tagged` (default on)                                        |
-| `outline`                                | `outline`                                                    |
-| `printBackground`                        | always on                                                    |
-| `path`                                   | write the returned `Uint8Array`                              |
-| `timeout`, `waitForFonts`                | not needed, since there is no page to load                   |
-| `scale`                                  | not supported, so scale the CSS instead                      |
-| `pageRanges`                             | `pageRanges: [1, { from: 4, to: 8 }]`                        |
-| `preferCSSPageSize`, `@page`             | `@page` wins for the descriptors it sets                     |
-| `omitBackground`                         | not supported                                                |
+| `page.pdf()`                             | `renderPdf()`                                 |
+| ---------------------------------------- | --------------------------------------------- |
+| `format: "A4"`                           | `size: "a4"`                                  |
+| `width`, `height`                        | `size: { width, height }`                     |
+| `landscape`                              | `landscape`                                   |
+| `margin`                                 | `margin`, as CSS px numbers (`"0.5in"` is 48) |
+| `displayHeaderFooter` + `headerTemplate` | `header`                                      |
+| `footerTemplate`                         | `footer`                                      |
+| `pageNumber`, `totalPages` classes       | Same classes                                  |
+| `date`, `title`, `url` classes           | Write the value into the string               |
+| `tagged`                                 | `tagged` (also on by default)                 |
+| `outline`                                | `outline`                                     |
+| `pageRanges`                             | `pageRanges: [1, { from: 4, to: 8 }]`         |
+| `preferCSSPageSize`                      | Not needed, `@page` always wins               |
+| `printBackground`                        | Always on                                     |
+| `omitBackground`                         | Not supported                                 |
+| `scale`                                  | Not supported, scale the CSS                  |
+| `path`                                   | `Bun.write(path, pdf)`                        |
+| `timeout`                                | `signal: AbortSignal.timeout(ms)`             |
+| `waitForFonts`                           | Not needed                                    |
 
-Margins take numbers in CSS px, not length strings. For Chromium's `"0.5in"`, pass `48`.
+A margin side you leave out is `"auto"`, not 0.
 
-## Fetching
+## Assets [#fetching-moves-to-your-code]
 
-`renderPdf()` styles the document, fetches the images it draws, and loads the fonts its text uses. An image that fails to fetch is left out with a warning.
+`renderPdf()` downloads the images and `@font-face` files the document uses.
 
-`renderPdf()` fetches every remote `http` or `https` URL in `<img src>`, `background-image`, `mask-image`, and `list-style-image`, including those that `<style>` rules set and those in the header and footer.
+- An image that fails to load is left out with a warning. Set time and size limits in [`images`](/docs/pdf/assets#images).
+- Relative URLs such as `/logo.png` need your own `images.fetch`.
+- System fonts such as Arial are not read. Pass them in [`fonts`](/docs/pdf/assets#fonts) or declare `@font-face`.
 
-- Its `images` option takes `timeout`, `maxBytes`, an `allowUrl` predicate, and your own `fetch`. Your `fetch` also receives relative URLs such as `/logo.png`. The renderer keeps what it downloads in the [download store](/docs/caching#downloaded-bytes).
+## Differences [#known-gaps]
 
-Fonts come from the `fonts` option or from CSS `@font-face` rules, whose files `renderPdf()` downloads with the `images` fetch options. See [Fonts & images](/docs/pdf/assets). Font URL loaders and `googleFonts()` make their own requests, so give them their own fetch limits.
+- Takumi supports a subset of browser CSS. Check your templates.
+- `filter: blur()` and `drop-shadow()` fail the render. `backdrop-filter` is ignored.
+- Blurred shadows are approximate.
 
-## Known gaps
-
-Takumi supports a subset of browser CSS. Check these differences before you replace Puppeteer.
-
-- Scripts do not run, so charts and diagrams have to arrive as markup, SVG, or images. A client-side chart library does not work.
-- System fonts are not read. A `font-family` such as Arial needs its file in `fonts`. Without it, Latin text falls back to the built-in Geist, and other scripts fail the render.
-- PDF output rejects `filter: blur()` and `drop-shadow()`, and does not draw `backdrop-filter`. Blurred `box-shadow` and `text-shadow` are approximated with bands. Grid, flexbox, transforms, gradients, masks, and clip paths all work.
-- `@page` reads `size`, the margins, and margin boxes such as `@top-center`, for `:first`, `:left`, `:right`, and the page names the `page` property gives.
-
-Keep Puppeteer to reproduce a live web page as a browser shows it. Use `takumi-js` for documents written for print. See [Comparison](/docs/pdf/comparison) for measured numbers.
+Keep Puppeteer to capture a live web page. See [Comparison](/docs/pdf/comparison) for numbers.

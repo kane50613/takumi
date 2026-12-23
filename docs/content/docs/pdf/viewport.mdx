@@ -1,35 +1,34 @@
 ---
 title: Single-page PDFs
-description: Render a one-page PDF at a fixed size or at the height of its content.
+description: Render one page at a fixed size or at the height of its content.
 ---
 
-Set `viewport` to render one page, such as a certificate, card, or label. Its size is in CSS px, 96 to the inch, so a 4 × 6 in label is 384 × 576. With both dimensions set, the page works like an image render: percentage heights resolve against the viewport, and content outside it is clipped.
+Set `viewport` to get one page. Sizes are CSS px, 96 to the inch.
 
-```tsx twoslash title="Single-page viewport"
+```tsx twoslash
 import { renderPdf } from "takumi-js";
 
 const pdf = await renderPdf(<div style={{ width: "100%", height: "100%" }}>Certificate</div>, {
-  // [!code highlight]
-  viewport: { width: 1123, height: 794 }, // A4 landscape in px
+  viewport: { width: 1123, height: 794 }, // A4 landscape
 });
 ```
 
+Content outside the page is clipped. There is no margin, so use padding.
+
 ## Content-sized pages
 
-Omit `height` and the page grows to fit its content, like a thermal receipt. Percentage heights do not resolve in this mode, so size elements by their content or with explicit lengths:
+Leave out `height` and the page grows to fit, like a receipt.
 
-```tsx twoslash title="Content-sized pages"
-import type { ReactNode } from "react";
-declare const receipt: ReactNode;
-// ---cut---
+```tsx twoslash
 import { renderPdf } from "takumi-js";
 
-// [!code highlight]
-const pdf = await renderPdf(receipt, { viewport: { width: 302 } }); // 80mm at 96 dpi
+const pdf = await renderPdf(<p>Coffee $4</p>, {
+  viewport: { width: 302 }, // 80mm
+});
 ```
+
+Percentage heights do not work in this mode.
 
 ## Options
 
-`viewport` cannot be combined with the paged options: `size`, `landscape`, `margin`, `header`, `footer`, `pages`, or `pageRanges`. TypeScript reports the combination as a type error. A single page has no margin, so add padding inside the document for whitespace.
-
-Every other option works the same, including links, `outline`, `metadata`, `pdfa`, and `attachments`.
+`viewport` cannot be combined with `size`, `landscape`, `margin`, `header`, `footer`, `pages`, or `pageRanges`. TypeScript reports it. All other options work.
