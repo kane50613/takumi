@@ -6,15 +6,12 @@ use rustc_hash::FxHashMap;
 use skrifa::{
   GlyphId,
   bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin},
-  color::{
-    Brush, ColorGlyphCollection, ColorGlyphFormat, ColorPainter, ColorPalette, CompositeMode,
-    PaintCachedColorGlyph, Transform,
-  },
+  color::ColorPalette,
   instance::{LocationRef, Size},
   outline::{
     AdjustedMetrics, DrawError, DrawSettings, OutlineGlyph, OutlineGlyphCollection, OutlinePen,
   },
-  raw::types::BoundingBox,
+  raw::tables::colr::Colr,
 };
 
 #[cfg(feature = "png")]
@@ -411,31 +408,9 @@ impl OutlinePen for GlyphOutlinePen {
   }
 }
 
-struct ColorLayerCollector<'a, 'g> {
-  outline_glyphs: &'g OutlineGlyphCollection<'a>,
-  size: Size,
-  location: LocationRef<'a>,
-  layers: Vec<ResolvedColorLayer>,
-}
-
-impl<'a, 'g> ColorLayerCollector<'a, 'g> {
-  fn new(
-    outline_glyphs: &'g OutlineGlyphCollection<'a>,
-    size: Size,
-    location: LocationRef<'a>,
-  ) -> Self {
-    Self {
-      outline_glyphs,
-      size,
-      location,
-      layers: Vec::new(),
-    }
-  }
-}
-
 pub(crate) struct GlyphResolveContext<'a> {
   pub(crate) outline_glyphs: OutlineGlyphCollection<'a>,
-  pub(crate) color_glyphs: ColorGlyphCollection<'a>,
+  pub(crate) colr: Option<Colr<'a>>,
   pub(crate) bitmap_strikes: BitmapStrikes<'a>,
   pub(crate) font_size: f32,
   pub(crate) size: Size,
@@ -468,28 +443,40 @@ impl<'a> GlyphResolveContext<'a> {
     scale_bitmap_glyph(bitmap, self.font_size)
   }
 
+  /// The COLR v0 layers of the glyph, bottom first.
   fn resolve_color_outline_glyph(&self, glyph_id: GlyphId) -> Option<ResolvedOutlineGlyph> {
-    let color_glyph = self
-      .color_glyphs
-      .get_with_format(glyph_id, ColorGlyphFormat::ColrV0)?;
-    let mut collector = ColorLayerCollector::new(&self.outline_glyphs, self.size, self.location);
-    color_glyph.paint(self.location, &mut collector).ok()?;
-    let color_layers = collector.layers;
-    if color_layers.is_empty() {
+    let colr = self.colr.as_ref()?;
+    let mut paths = Vec::new();
+    let mut layers = Vec::new();
+
+    for layer in colr.v0_base_glyph(glyph_id)? {
+      let (glyph_id, palette_index) = colr.v0_layer(layer)?;
+      let Some(layer_paths) = resolve_outline_commands(
+        &self.outline_glyphs,
+        glyph_id.into(),
+        self.size,
+        self.location,
+      ) else {
+        continue;
+      };
+
+      paths.extend_from_slice(&layer_paths);
+      layers.push(ResolvedColorLayer {
+        cache_signature: Command::digest(&layer_paths),
+        paths: layer_paths,
+        palette_index,
+        alpha: 1.0,
+      });
+    }
+    if layers.is_empty() {
       return None;
     }
 
-    let mut paths = Vec::new();
-    for layer in &color_layers {
-      paths.extend(layer.paths.iter().copied());
-    }
-    let cache_signature = Command::digest(&paths);
-
     Some(ResolvedOutlineGlyph::Color {
       ink: outline_ink(&paths, None),
+      cache_signature: Command::digest(&paths),
       paths,
-      layers: color_layers,
-      cache_signature,
+      layers,
     })
   }
 
@@ -508,58 +495,6 @@ impl<'a> GlyphResolveContext<'a> {
       cache_signature,
     })
   }
-}
-
-/// Records COLR v0 solid layers, skipping transforms, clips, and non-solid brushes.
-impl ColorPainter for ColorLayerCollector<'_, '_> {
-  fn push_transform(&mut self, _transform: Transform) {}
-
-  fn pop_transform(&mut self) {}
-
-  fn push_clip_glyph(&mut self, _glyph_id: GlyphId) {}
-
-  fn push_clip_box(&mut self, _clip_box: BoundingBox<f32>) {}
-
-  fn pop_clip(&mut self) {}
-
-  fn fill(&mut self, _brush: Brush<'_>) {}
-
-  fn fill_glyph(
-    &mut self,
-    glyph_id: GlyphId,
-    _brush_transform: Option<Transform>,
-    brush: Brush<'_>,
-  ) {
-    let Brush::Solid {
-      palette_index,
-      alpha,
-    } = brush
-    else {
-      return;
-    };
-
-    let Some(paths) =
-      resolve_outline_commands(self.outline_glyphs, glyph_id, self.size, self.location)
-    else {
-      return;
-    };
-
-    self.layers.push(ResolvedColorLayer {
-      cache_signature: Command::digest(&paths),
-      paths,
-      palette_index,
-      alpha,
-    });
-  }
-
-  fn paint_cached_color_glyph(
-    &mut self,
-    _glyph: GlyphId,
-  ) -> Result<PaintCachedColorGlyph, skrifa::color::PaintError> {
-    Ok(PaintCachedColorGlyph::Unimplemented)
-  }
-
-  fn push_layer(&mut self, _composite_mode: CompositeMode) {}
 }
 
 fn resolve_outline_commands(
