@@ -91,10 +91,6 @@ function bindingOptions(options: PipelineOptions | undefined, css: CssInput[]): 
   return { ...rest, css };
 }
 
-function mergeCss(options: PipelineOptions | undefined, extra: string[]): CssInput[] {
-  return sheetsOf(options?.css, extra) ?? [];
-}
-
 /** The functions that render images and SVG documents, on the shared renderer or one of your own. */
 export type RenderFunctions = {
   render: {
@@ -175,7 +171,7 @@ async function sceneOf(
   options?: PipelineOptions,
 ): Promise<{ node: unknown; inner: napi.RenderOptions }> {
   const node = await resolveDocument(element, jsxOptions(options));
-  const layout = bindingOptions(options, mergeCss(options, []));
+  const layout = bindingOptions(options, sheetsOf(options?.css) ?? []);
 
   return {
     node,
@@ -206,7 +202,7 @@ async function animationOf(
   return {
     ...forward,
     loadFallbacks: forward.loadFallbacks ?? defaultFallbacks({ emoji: options.emoji ?? "twemoji" }),
-    css: mergeCss(options, []),
+    css: sheetsOf(options?.css) ?? [],
     scenes: resolved,
   };
 }

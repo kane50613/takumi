@@ -327,5 +327,3 @@ impl Renderer {
     job.close();
   }
 }
-
-impl Renderer {}

@@ -1,6 +1,6 @@
 import { type FromJsxOptions, fromJsx, type JsxChild } from "./jsx";
 import { isValidElement } from "./jsx/utils";
-import type { Element, Fragment, ReactElementLike } from "./types";
+import type { CssInput, Element, Fragment, ReactElementLike } from "./types";
 import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
 import type { ReactNode } from "react";
 
@@ -54,4 +54,20 @@ export async function resolveDocument(
   }
 
   return input;
+}
+
+/**
+ * The `css` option as a list, or `undefined` for no sheets.
+ *
+ * @internal
+ */
+export function sheetsOf(css: CssInput | readonly CssInput[] | undefined): CssInput[] | undefined {
+  const sheets = css === undefined ? [] : isCssList(css) ? [...css] : [css];
+
+  return sheets.length > 0 ? sheets : undefined;
+}
+
+/** Narrows the `css` option, which takes one entry or a list of them. */
+function isCssList(css: CssInput | readonly CssInput[]): css is readonly CssInput[] {
+  return Array.isArray(css);
 }

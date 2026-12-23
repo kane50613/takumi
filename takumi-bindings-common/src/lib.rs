@@ -49,21 +49,18 @@ pub mod renderer;
 #[cfg(feature = "wasm")]
 pub mod source;
 pub mod source_cache;
-#[cfg(feature = "wasm")]
-pub mod warning;
 
 use std::{
   collections::HashSet,
   sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use input::{Font, ListedFont, ListedFonts, RegisteredFont, load_font};
+use input::{FontOptions, ListedFont, ListedFonts, RegisteredFont, load_resource};
 use registrations::{FontRegistrations, RenderLeases, Retention};
 #[cfg(feature = "wasm")]
 use renderer::CacheStats;
 #[cfg(feature = "wasm")]
 use serde_wasm_bindgen::to_value;
-use source_cache::ParsedSource;
 #[cfg(feature = "wasm")]
 use takumi_core::resources::cache::CacheKind;
 #[cfg(feature = "wasm")]
@@ -71,7 +68,6 @@ use wasm_bindgen::JsCast;
 
 use takumi_core::{
   Error as CoreError, Fonts,
-  layout::node::Node,
   resources::{
     cache::Cache,
     font::{FontError, FontOverride, FontResource, FontSource, RegisteredFamily},
@@ -87,7 +83,7 @@ const EMBEDDED_FONTS: &[(&[u8], &str)] = &[(
 )];
 
 /// The default font set, with the embedded fonts as its system fonts.
-pub fn default_fonts() -> Result<Fonts, FontError> {
+fn default_fonts() -> Result<Fonts, FontError> {
   Fonts::with_system_fonts(EMBEDDED_FONTS.iter().map(|(bytes, name)| {
     FontResource::new(FontSource::from_static(bytes)).override_info(FontOverride {
       family_name: Some((*name).into()),
@@ -294,15 +290,19 @@ impl FontStore {
     Some(families)
   }
 
-  /// Registers `font` under `key`, its file leased to `lease`, kept as `retention` says.
+  /// Registers the font file `data` as `options` describe under `key`, its file leased to `lease`,
+  /// kept as `retention` says.
   pub fn register(
     &self,
-    font: Font,
+    data: Vec<u8>,
+    options: &FontOptions,
     key: Option<&str>,
     retention: Retention,
     lease: Option<u32>,
   ) -> Result<Vec<RegisteredFamily>, FontError> {
-    self.admit(key, retention, lease, |fonts| load_font(fonts, font))
+    self.admit(key, retention, lease, |fonts| {
+      load_resource(fonts, options.resource(data)?)
+    })
   }
 
   /// Registers `resource`, which [`FontResource::into_resolved`] gave, under `key`, its file leased
@@ -498,15 +498,6 @@ impl FontStore {
     self.release_evicted();
   }
 
-  /// Forgets the fonts registered under `keys` that no render leases; see
-  /// [`FontRegistrations::forget_unleased`].
-  pub fn drop_fonts(&self, keys: &[String]) -> Vec<String> {
-    self.release_evicted();
-    self
-      .update(|fonts, registrations| Ok(registrations.forget_unleased(fonts, &self.cache, keys)))
-      .unwrap_or_default()
-  }
-
   /// Goes back to the embedded system fonts alone.
   pub fn reset(&self) -> Result<(), FontError> {
     let fonts = default_fonts()?;
@@ -550,40 +541,6 @@ pub fn append_css(css: Option<Vec<CssSource>>, document: Vec<String>) -> Option<
 
   css.extend(document.into_iter().map(CssSource::Text));
   Some(css)
-}
-
-/// An animation's scene trees, each with how long it shows, and the CSS every scene renders with.
-pub struct Scenes {
-  /// Each scene's tree and its duration in milliseconds.
-  pub nodes: Vec<(Node, u32)>,
-  /// The render's CSS followed by the CSS of each HTML scene's `<style>` elements.
-  pub css: Option<Vec<CssSource>>,
-}
-
-impl Scenes {
-  /// `scenes` with each source parsed by `read`, styled by `css` and every scene's `<style>`.
-  pub fn read<S, C: Default, E>(
-    scenes: impl IntoIterator<Item = (S, u32)>,
-    css: Option<Vec<CssSource>>,
-    read: impl Fn(S, &C) -> Result<ParsedSource, E>,
-  ) -> Result<Self, E> {
-    let mut document_css = Vec::new();
-    let nodes = scenes
-      .into_iter()
-      .map(|(source, duration_ms)| {
-        let (node, css) = read(source, &C::default())?;
-
-        document_css.extend(css);
-
-        Ok((node, duration_ms))
-      })
-      .collect::<Result<Vec<_>, E>>()?;
-
-    Ok(Self {
-      nodes,
-      css: append_css(css, document_css),
-    })
-  }
 }
 
 /// The stylesheet for a render: the loose-parsed sheet list with its keyframes.

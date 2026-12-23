@@ -61,7 +61,7 @@ impl Renderer {
   pub fn begin_paint(
     &self,
     source: SourceType,
-    #[wasm_bindgen(unchecked_param_type = "PaintOptions | undefined")] options: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "object | undefined")] options: JsValue,
     #[wasm_bindgen(unchecked_param_type = "object")] plan: JsValue,
   ) -> Result<RenderJob, JsValue> {
     self.job(

@@ -15,7 +15,7 @@ use takumi_raster::{
 };
 
 use crate::{
-  Scenes, append_css,
+  append_css,
   document::{Context, Document, Rendering, nothing_held},
   error_code::ErrorCode,
   input::{ImageSource, decode_images},
@@ -174,9 +174,18 @@ impl<S> ImageDocument<S> {
         scenes
           .get(
             |sources| {
-              let Scenes { nodes, css } =
-                Scenes::read(sources, css, |source, _: &()| context.parse(source))?;
-              let sheet = stylesheet(context.cache(), css).map_err(C::fail)?;
+              let mut document_css = Vec::new();
+              let nodes = sources
+                .into_iter()
+                .map(|(source, duration_ms)| {
+                  let (node, document) = context.parse(source)?;
+
+                  document_css.extend(document);
+                  Ok((node, duration_ms))
+                })
+                .collect::<Result<Vec<_>, C::Error>>()?;
+              let sheet =
+                stylesheet(context.cache(), append_css(css, document_css)).map_err(C::fail)?;
 
               Ok((nodes, sheet))
             },
