@@ -1,89 +1,58 @@
 ---
 title: SvelteKit
-description: Render Svelte components and their CSS as Open Graph images or PDFs in SvelteKit server routes.
+description: Render Svelte components to images or PDFs in server routes.
 ---
 
-Render a Svelte component to HTML on the server. Then pass that HTML and its CSS to `ImageResponse`.
+Render the component to HTML, then pass that HTML to `ImageResponse`.
 
-<Steps>
-  <Step>
-    ### Install Takumi
+```npm
+npm i takumi-js
+```
 
-    ```npm
-    npm i takumi-js
-    ```
+Set `css="injected"`, or the `<style>` block is missing from the HTML.
 
-  </Step>
-  <Step>
-    ### Make a Svelte component
+```svelte title="src/lib/components/OgImage.svelte"
+<script lang="ts">
+  let { name } = $props();
+</script>
 
-    <Callout type="warn">Set `css="injected"` so the component's `<style>` block lands in the server-rendered HTML.</Callout>
+<!-- [!code highlight] -->
+<svelte:options css="injected" />
 
-    ```svelte title="src/lib/components/OgImage.svelte"
-    <script lang="ts">
-      let { name = "Goo goo gaga" } = $props();
-    </script>
+<div>Hello {name}</div>
 
-    <!-- [!code highlight] -->
-    <svelte:options css="injected" />
+<style>
+  div {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    font-size: 72px;
+  }
+</style>
+```
 
-    <div
-      id="og-image"
-      class="w-full h-full flex items-center justify-center p-12 flex-col gap-4"
-    >
-      <div class="text-center whitespace-pre-wrap leading-normal text-7xl font-semibold text-black">
-        Welcome {name} to
-        <span class="font-bold">Svelte</span> world
-      </div>
-    </div>
+The import below needs `"#lib/*": "./src/lib/*"` in the `imports` field of `package.json`.
 
-    <style>
-      #og-image {
-        background-image: linear-gradient(to bottom right, var(--color-orange-50), var(--color-red-200));
-      }
-    </style>
-    ```
+```ts title="src/routes/+server.ts"
+import { render } from "svelte/server";
+import ImageResponse from "takumi-js/response";
+import OgImage from "#lib/components/OgImage.svelte";
+import type { RequestEvent } from "./$types";
 
-  </Step>
-  <Step>
-    ### Render the component on a server route
+export async function GET({ url }: RequestEvent) {
+  const { head, body } = await render(OgImage, {
+    props: { name: url.searchParams.get("name") ?? "Takumi" },
+  });
 
-    Render the component with `render` from `svelte/server`, then return an `ImageResponse`. If you use Tailwind, import `app.css` with `?inline` and pass it as `css`.
+  return new ImageResponse(`${head}${body}`, { width: 1200, height: 630 });
+}
+```
 
-    The example imports through `#lib/*`. Map it to `./src/lib/*` in the `imports` field of `package.json`.
-
-    ```ts title="src/routes/+server.ts"
-    import { render } from "svelte/server";
-    import style from "../app.css?inline";
-    import ImageResponse from "takumi-js/response";
-    import OgImage from "#lib/components/OgImage.svelte";
-    import type { RequestEvent } from "./$types";
-
-    export async function GET({ url }: RequestEvent) {
-      const { body, head } = await render(OgImage, {
-        props: {
-          name: url.searchParams.get("name") ?? "Goo goo gaga",
-        },
-      });
-
-      return new ImageResponse(`${head}${body}`, {
-        width: 1200,
-        height: 630,
-        // [!code highlight]
-        css: style,
-        fonts: ["https://takumi.kane.tw/fonts/Geist.woff2"],
-      });
-    }
-    ```
-
-    `head` carries the injected `<style>`, and `body` carries the markup. `fonts` takes a font URL, which Takumi fetches on demand.
-
-  </Step>
-</Steps>
+For Tailwind classes, import `app.css?inline` and pass it as `css`.
 
 ## Render a PDF
-
-The same component HTML renders to a PDF with [`takumi-pdf`](/docs/pdf). The component needs `css="injected"` here too, or its styles stay out of `head`. Install the package, then return its bytes from a server route.
 
 ```npm
 npm i takumi-pdf
@@ -91,16 +60,12 @@ npm i takumi-pdf
 
 ```svelte title="src/lib/components/Invoice.svelte"
 <script lang="ts">
-  let { id }: { id: number } = $props();
+  let { id } = $props();
 </script>
 
 <svelte:options css="injected" />
 
 <h1>Invoice {id}</h1>
-
-<style>
-  h1 { color: #e11d48; }
-</style>
 ```
 
 ```ts title="src/routes/invoice.pdf/+server.ts"
@@ -109,34 +74,25 @@ import { render } from "takumi-pdf";
 import Invoice from "#lib/components/Invoice.svelte";
 
 export async function GET() {
-  const { head, body } = await renderSvelte(Invoice, {
-    props: { id: 1042 },
-  });
-
+  const { head, body } = await renderSvelte(Invoice, { props: { id: 1042 } });
   const pdf = await render(`${head}${body}`, { size: "a4" });
 
-  return new Response(pdf, {
-    headers: { "content-type": "application/pdf" },
-  });
+  return new Response(pdf, { headers: { "content-type": "application/pdf" } });
 }
 ```
 
-Content longer than a page flows onto the next one. See [Pagination](/docs/pdf/pagination) to control the breaks and [Headers & footers](/docs/pdf/headers) to repeat page numbers.
+See [Pagination](/docs/pdf/pagination) and [Headers & footers](/docs/pdf/headers).
 
 ## Deploy to Cloudflare
 
-`@sveltejs/adapter-cloudflare` 8.0.3 resolves server code for Cloudflare Workers but leaves out the plugin that loads `.wasm` imports. Both `vite dev` and `vite build` then stop with this error:
+`@sveltejs/adapter-cloudflare` 8.0.3 cannot load `.wasm` files. `vite dev` and `vite build` stop with:
 
 ```
 Failed to load url ./takumi_wasm_bg.js (resolved id: ./takumi_wasm_bg.js) in .../@takumi-rs/wasm/pkg/takumi_wasm_bg.wasm. Does the file exist?
 ```
 
-Versions 8.0.4 and 9.0.1 load `.wasm` imports again ([sveltejs/kit#17823](https://github.com/sveltejs/kit/pull/17823)). Install 9.0.1 or later, or 8.0.4 or later if you stay on version 8.
+Upgrade to 9.0.1 or later, or to 8.0.4 or later on version 8.
 
 ```npm
-npm i -D @sveltejs/adapter-cloudflare@latest
+npm i -d @sveltejs/adapter-cloudflare@latest
 ```
-
-## Next steps
-
-See [`ImageResponse`](/docs/reference/image-response) for every option, [Styles](/docs/styles) for the CSS Takumi supports, and [Fonts](/docs/fonts) for loading them.

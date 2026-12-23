@@ -96,10 +96,10 @@ testRender(
 testRender(
   "quote",
   <QuoteTemplate
-    quote="We replaced our Puppeteer farm with Takumi and cut OG render time from 800ms to 12ms."
-    author="Sara Vieira"
-    role="Staff Engineer"
-    company="Vercel"
+    quote="Perfection is reached not when there is nothing left to add, but when there is nothing left to take away."
+    author="Antoine de Saint-Exupéry"
+    role="Author"
+    company="Wind, Sand and Stars"
   />,
 );
 

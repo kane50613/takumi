@@ -1,17 +1,87 @@
 ---
 title: Animation
-description: Render CSS keyframe animations as animated WebP, APNG, GIF, a single frame, or raw frames for ffmpeg.
+description: Render CSS keyframes as an animated image, a single frame, or video.
 ---
 
-Takumi samples CSS animations at a point in time. The output you need decides which call to use.
+Write CSS `@keyframes` in a `<style>` tag, then call `renderAnimation()`.
+
+```tsx twoslash title="animation.tsx"
+import { renderAnimation } from "takumi-js";
+
+const scene = (
+  <div tw="flex w-full h-full items-center justify-center">
+    <style>{`@keyframes move { to { transform: translateX(40px) } }`}</style>
+    <div tw="w-10 h-10 bg-red-500 animate-[move_1s_ease-in-out_infinite_alternate]" />
+  </div>
+);
+
+const webp = await renderAnimation({
+  width: 100,
+  height: 100,
+  fps: 30,
+  format: "webp",
+  scenes: [{ durationMs: 1000, node: scene }],
+});
+
+await Bun.write("animation.webp", webp);
+```
 
 | Output                      | Call                                         |
 | :-------------------------- | :------------------------------------------- |
 | Animated WebP, APNG, or GIF | `renderAnimation()`                          |
-| One frame at a given time   | `render()` with `timeMs`                     |
+| One frame                   | `render()` with `timeMs`                     |
 | Video through ffmpeg        | `render()` with `timeMs` and `format: "raw"` |
 
-This video was rendered frame by frame and encoded with ffmpeg, and its code is highlighted with shiki.
+## An animated image with `renderAnimation()`
+
+`scenes` play one after another. Each starts its timeline at 0, with no tween between them. CSS from a `<style>` tag applies to every scene, so give keyframes different names.
+
+| `format`         | Max `fps` | Notes                                       |
+| :--------------- | :-------- | :------------------------------------------ |
+| `webp` (default) | 90        | Lossless unless you set `quality`           |
+| `apng`           | 90        |                                             |
+| `gif`            | 50        | Use 50, 25, 20, or 10 fps, or it plays slow |
+
+See every [option](/docs/reference/render#renderanimation).
+
+## One frame with `render()`
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const frame = await render(<div tw="w-10 h-10 bg-red-500 animate-spin" />, {
+  width: 100,
+  height: 100,
+  timeMs: 500, // [!code highlight]
+});
+```
+
+A paused animation stays at its start, whatever `timeMs` is. To hold a later frame, add a negative `animation-delay` such as `-250ms`.
+
+## Video with ffmpeg
+
+Pipe raw RGBA frames into ffmpeg. See the [full example](https://github.com/kane50613/takumi/blob/master/example/ffmpeg-keyframe-animation/).
+
+```tsx twoslash title="video.tsx"
+import { render } from "takumi-js";
+
+const scene = <div tw="w-full h-full bg-red-500 animate-pulse" />;
+
+const ffmpeg = Bun.spawn(
+  "ffmpeg -y -f rawvideo -pixel_format rgba -video_size 1200x630 -framerate 30 -i pipe:0 -pix_fmt yuv420p out.mp4".split(
+    " ",
+  ),
+  { stdin: "pipe" },
+);
+
+for (let i = 0; i < 120; i++) {
+  const timeMs = (i / 30) * 1000;
+  ffmpeg.stdin.write(await render(scene, { width: 1200, height: 630, format: "raw", timeMs }));
+}
+
+ffmpeg.stdin.end();
+await ffmpeg.exited;
+```
 
 <Video
   src="https://raw.githubusercontent.com/kane50613/takumi/master/example/ffmpeg-keyframe-animation/output/animation.mp4"
@@ -19,47 +89,36 @@ This video was rendered frame by frame and encoded with ffmpeg, and its code is 
   height={630}
 />
 
-## Define an animation
+## Tailwind utilities [#with-tailwind-utilities]
 
-### With a stylesheet
+| Class            | Effect              |
+| :--------------- | :------------------ |
+| `animate-none`   | No animation        |
+| `animate-spin`   | Rotates             |
+| `animate-ping`   | Scales up and fades |
+| `animate-pulse`  | Fades in and out    |
+| `animate-bounce` | Bounces up and down |
 
-Write `@keyframes` in a `<style>` tag inside the tree. `render()` and `renderAnimation()` both pick it up, so the animation travels with the component.
+- In `animate-[...]`, each `_` becomes a space.
+- A custom name such as `animate-wiggle` reads `--animate-wiggle`. Declare it and its `@keyframes` as [design tokens](/docs/tailwind#design-tokens).
+- `animate-(--my-animation)` is not supported.
 
-```tsx twoslash title="scene.tsx"
-// @noErrors
-export function Scene() {
-  return (
-    <div tw="flex w-full h-full items-center justify-center">
-      <style>{`
-        @keyframes move {
-          from {
-            transform: translateX(0);
-          }
+## Timing functions
 
-          to {
-            transform: translateX(60px);
-          }
-        }
-      `}</style>
-      <div tw="w-10 h-10 bg-red-500 animate-[move_1s_ease-in-out_infinite_alternate]" />
-    </div>
-  );
-}
+`animation-timing-function` takes the keywords, `steps()`, `cubic-bezier()`, and `linear()`.
+
+```css
+animation-timing-function: linear(0, 1 30%, 0.8 45%, 1 60%, 0.95 75%, 1);
 ```
 
-The next examples render this `Scene`.
+## Keyframes from data [#as-an-object]
 
-### As an object
+Pass an object in `css` when the values come from your app. Each value is checked before use.
 
-When the values come from application data, pass the animation as a `css` entry. Takumi checks every value before parsing, so no value is concatenated into a CSS string.
-
-```tsx twoslash title="render.tsx"
-// @noErrors
+```tsx twoslash
 import { render } from "takumi-js";
 
-const frame = await render(<div tw="animate-[move_1s_ease-in-out_infinite_alternate]" />, {
-  width: 100,
-  height: 100,
+const frame = await render(<div tw="w-10 h-10 bg-red-500 animate-[move_1s]" />, {
   timeMs: 500,
   css: {
     keyframes: "move",
@@ -72,142 +131,4 @@ const frame = await render(<div tw="animate-[move_1s_ease-in-out_infinite_altern
 });
 ```
 
-Each step takes an `offset` with one of these values.
-
-| Offset   | Position                             |
-| -------- | ------------------------------------ |
-| `from`   | Start of the animation               |
-| `to`     | End of the animation                 |
-| `"<n>%"` | A percentage offset, such as `"50%"` |
-
-<Callout type="info">
-  The `keyframes` render option takes the same animation as a nested record. It is deprecated and
-  will be removed in v3.
-</Callout>
-
-### With Tailwind utilities
-
-Takumi supports these Tailwind presets.
-
-| Preset           | Effect                                |
-| ---------------- | ------------------------------------- |
-| `animate-none`   | No animation                          |
-| `animate-spin`   | Continuous rotation                   |
-| `animate-ping`   | Scale and fade out, like a radar ping |
-| `animate-pulse`  | Fade opacity in and out               |
-| `animate-bounce` | Bounce up and down                    |
-
-An arbitrary value turns each `_` into a space, so `animate-[move_1s_ease-in-out_infinite_alternate]` becomes this declaration:
-
-```css title="Generated declaration"
-animation: move 1s ease-in-out infinite alternate;
-```
-
-A named utility reads its theme variable, as in Tailwind. `animate-wiggle` reads `var(--animate-wiggle)`, so declare that variable and its `@keyframes`. See [Design tokens](/docs/styles#design-tokens).
-
-<Callout type="warning">
-  Takumi does not parse the `animate-(--my-animation)` form. Use a named utility with its
-  `--animate-*` variable instead.
-</Callout>
-
-### Timing functions
-
-`animation-timing-function` takes the keywords, `steps()`, `cubic-bezier()`, and `linear()`. `linear()` draws straight lines between its points, so it can approximate a bounce or a spring:
-
-```css
-animation-timing-function: linear(0, 1 30%, 0.8 45%, 1 60%, 0.95 75%, 1);
-```
-
-A point without a percentage sits evenly between its neighbours, and a point with two takes both.
-
-## Render the animation
-
-### One frame with `render()`
-
-Pass `timeMs` to render the frame at that point of the timeline.
-
-An animation with `animation-play-state: paused` stays at its start whatever `timeMs` is, as in Chrome. To hold a fixed frame, pause it and pick the frame with a negative `animation-delay`, such as `-250ms`.
-
-```tsx twoslash title="render.tsx"
-// @noErrors
-import { render } from "takumi-js";
-import { Scene } from "./scene";
-
-const frame = await render(<Scene />, {
-  width: 100,
-  height: 100,
-  timeMs: 500,
-});
-```
-
-### An animated image with `renderAnimation()`
-
-`renderAnimation()` samples each scene at `fps` and encodes the frames. It converts each scene's JSX, HTML string, or node tree, extracts its `<style>` tags, and fetches images once across every scene.
-
-```tsx twoslash title="render.tsx"
-// @noErrors
-import { renderAnimation } from "takumi-js";
-import { Scene } from "./scene";
-
-const webp = await renderAnimation({
-  width: 100,
-  height: 100,
-  fps: 30,
-  format: "webp",
-  scenes: [{ durationMs: 1000, node: <Scene /> }],
-});
-```
-
-`scenes` plays several scenes in a row. Each scene starts its own timeline at 0, and Takumi does not tween between scenes.
-
-### Video with ffmpeg
-
-Render each frame with `format: "raw"` and pipe the RGBA bytes into ffmpeg. The [`ffmpeg-keyframe-animation` example](https://github.com/kane50613/takumi/blob/master/example/ffmpeg-keyframe-animation/) is a complete version.
-
-```tsx twoslash title="render.tsx"
-// @noErrors
-import { render } from "takumi-js";
-import { spawn } from "bun";
-import { Scene } from "./scene";
-
-const fps = 30;
-const durationSeconds = 4;
-const width = 1200;
-const height = 630;
-const totalFrames = fps * durationSeconds;
-
-const ffmpeg = spawn(
-  [
-    "ffmpeg",
-    "-y",
-    "-f",
-    "rawvideo",
-    "-pixel_format",
-    "rgba",
-    "-video_size",
-    `${width}x${height}`,
-    "-framerate",
-    `${fps}`,
-    "-i",
-    "pipe:0",
-    "output.mp4",
-  ],
-  { stdin: "pipe", stdout: "ignore", stderr: "ignore" },
-);
-
-const scene = <Scene />;
-
-for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
-  const frame = await render(scene, {
-    width,
-    height,
-    format: "raw",
-    timeMs: (frameIndex / fps) * 1000,
-  });
-
-  ffmpeg.stdin.write(frame);
-}
-
-ffmpeg.stdin.end();
-await ffmpeg.exited;
-```
+`offset` is `"from"`, `"to"`, or a percentage such as `"50%"`. The `keyframes` render option is deprecated and goes away in v3.
