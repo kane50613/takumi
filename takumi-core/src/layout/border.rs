@@ -6,8 +6,28 @@ use crate::{
     corner_shape::{CornerContour, KAPPA, corner_contour},
     decoration::{ClipBox, ContourOrigin},
   },
-  style::{AbsoluteColor, BorderStyle, ImageScalingAlgorithm, Sides, SpacePair, Superellipse},
+  style::{
+    AbsoluteColor, BorderStyle, Color, ColorInput, ImageScalingAlgorithm, Sides, SpacePair,
+    Superellipse,
+  },
 };
+
+/// The colour of a side, whose `currentcolor` is `#eee` in the styles shaded from it outside tables:
+/// Blink's `ComputedStyleUtils::BorderSideColor`.
+fn side_color(context: &RenderContext, color: &ColorInput, style: BorderStyle) -> AbsoluteColor {
+  let display = context.style.base_data.display;
+  let is_shaded = matches!(
+    style,
+    BorderStyle::Inset | BorderStyle::Outset | BorderStyle::Ridge | BorderStyle::Groove
+  );
+  let current_color = if is_shaded && !display.is_table() && !display.is_table_part() {
+    AbsoluteColor::from(Color([238, 238, 238, 255]))
+  } else {
+    context.current_color
+  };
+
+  color.resolve(current_color)
+}
 
 /// Border side identifier used by per-side geometry and rasterization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,38 +140,25 @@ impl BorderProperties {
     border_box: Size<f32>,
     border_width: Rect<f32>,
   ) -> Self {
+    let surround = &context.style.surround_data;
+    let style = Rect {
+      top: context.style.box_data.border_top_style,
+      right: context.style.box_data.border_right_style,
+      bottom: context.style.box_data.border_bottom_style,
+      left: context.style.box_data.border_left_style,
+    };
+
     Self {
       width: border_width,
       color: Rect {
-        top: context
-          .style
-          .surround_data
-          .border_top_color
-          .resolve(context.current_color),
-        right: context
-          .style
-          .surround_data
-          .border_right_color
-          .resolve(context.current_color),
-        bottom: context
-          .style
-          .surround_data
-          .border_bottom_color
-          .resolve(context.current_color),
-        left: context
-          .style
-          .surround_data
-          .border_left_color
-          .resolve(context.current_color),
+        top: side_color(context, &surround.border_top_color, style.top),
+        right: side_color(context, &surround.border_right_color, style.right),
+        bottom: side_color(context, &surround.border_bottom_color, style.bottom),
+        left: side_color(context, &surround.border_left_color, style.left),
       },
       radius: Self::resolve_radius_part(context, border_box),
       shape: Self::resolve_shape_part(context),
-      style: Rect {
-        top: context.style.box_data.border_top_style,
-        right: context.style.box_data.border_right_style,
-        bottom: context.style.box_data.border_bottom_style,
-        left: context.style.box_data.border_left_style,
-      },
+      style,
       image_rendering: context.style.misc_inherited_data.image_rendering,
       collapsed: context.collapsed_borders,
     }

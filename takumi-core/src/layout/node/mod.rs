@@ -1,5 +1,6 @@
 mod container;
 mod directionality;
+mod element_hints;
 mod html_dimension;
 mod image;
 mod input;
@@ -714,6 +715,7 @@ impl Node {
 
     let mut presentation = self.metadata.presentation.take();
 
+    self.push_element_presentation(&mut presentation);
     self.push_table_cell_presentation(&mut presentation);
 
     let mut inline = self.metadata.style.take();

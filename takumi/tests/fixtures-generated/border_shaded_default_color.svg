@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="210" viewBox="0 0 320 210">
+  <rect x="16" y="16" width="60" height="6" fill="#9a9a9a"/>
+  <rect x="16" y="50" width="60" height="6" fill="#eee"/>
+  <path d="M70 22v34h6v-40Z" fill="#eee"/>
+  <path d="M16 16v40l6-6v-34Z" fill="#9a9a9a"/>
+  <rect x="92" y="16" width="60" height="6" fill="#eee"/>
+  <rect x="92" y="50" width="60" height="6" fill="#9a9a9a"/>
+  <path d="M146 22v34h6v-40Z" fill="#9a9a9a"/>
+  <path d="M92 16v40l6-6v-34Z" fill="#eee"/>
+  <rect x="168" y="16" width="60" height="3" fill="#9a9a9a"/>
+  <rect x="168" y="19" width="60" height="3" fill="#eee"/>
+  <rect x="168" y="50" width="60" height="3" fill="#9a9a9a"/>
+  <rect x="168" y="53" width="60" height="3" fill="#eee"/>
+  <clipPath id="cp0">
+    <path d="M228 15.9l-6 6v34.1h6Z"/>
+  </clipPath>
+  <g clip-path="url(#cp0)">
+    <clipPath id="cp1">
+      <path shape-rendering="crispEdges" d="M228 16h-6v34.1l6 6Z"/>
+    </clipPath>
+    <g clip-path="url(#cp1)">
+      <rect x="222" y="16" width="3" height="40" fill="#9a9a9a"/>
+      <rect x="225" y="16" width="3" height="40" fill="#eee"/>
+    </g>
+  </g>
+  <clipPath id="cp2">
+    <path d="M168 56.1l6-6v-34.1h-6Z"/>
+  </clipPath>
+  <g clip-path="url(#cp2)">
+    <clipPath id="cp3">
+      <path shape-rendering="crispEdges" d="M168 56h6v-34.1l-6-6Z"/>
+    </clipPath>
+    <g clip-path="url(#cp3)">
+      <rect x="168" y="16" width="3" height="40" fill="#9a9a9a"/>
+      <rect x="171" y="16" width="3" height="40" fill="#eee"/>
+    </g>
+  </g>
+  <rect x="244" y="16" width="60" height="3" fill="#eee"/>
+  <rect x="244" y="19" width="60" height="3" fill="#9a9a9a"/>
+  <rect x="244" y="50" width="60" height="3" fill="#eee"/>
+  <rect x="244" y="53" width="60" height="3" fill="#9a9a9a"/>
+  <clipPath id="cp4">
+    <path d="M304 15.9l-6 6v34.1h6Z"/>
+  </clipPath>
+  <g clip-path="url(#cp4)">
+    <clipPath id="cp5">
+      <path shape-rendering="crispEdges" d="M304 16h-6v34.1l6 6Z"/>
+    </clipPath>
+    <g clip-path="url(#cp5)">
+      <rect x="298" y="16" width="3" height="40" fill="#eee"/>
+      <rect x="301" y="16" width="3" height="40" fill="#9a9a9a"/>
+    </g>
+  </g>
+  <clipPath id="cp6">
+    <path d="M244 56.1l6-6v-34.1h-6Z"/>
+  </clipPath>
+  <g clip-path="url(#cp6)">
+    <clipPath id="cp7">
+      <path shape-rendering="crispEdges" d="M244 56h6v-34.1l-6-6Z"/>
+    </clipPath>
+    <g clip-path="url(#cp7)">
+      <rect x="244" y="16" width="3" height="40" fill="#eee"/>
+      <rect x="247" y="16" width="3" height="40" fill="#9a9a9a"/>
+    </g>
+  </g>
+  <rect x="16" y="72" width="60" height="6" fill="#ab0000"/>
+  <rect x="16" y="106" width="60" height="6" fill="#f00"/>
+  <path d="M70 78v34h6v-40Z" fill="#f00"/>
+  <path d="M16 72v40l6-6v-34Z" fill="#ab0000"/>
+  <path d="M92 72h60v40h-60v-40Zm6 6h48v28h-48v-28Z" fill="#b91c1c" fill-rule="evenodd"/>
+  <path d="M168 72h60v40h-60v-40Zm2 2h56v36h-56v-36Z" fill="#b91c1c" fill-rule="evenodd"/>
+  <path d="M172 76h52v32h-52v-32Zm2 2h48v28h-48v-28Z" fill="#b91c1c" fill-rule="evenodd"/>
+  <rect x="244" y="72" width="60" height="6" fill="#650f0f"/>
+  <rect x="244" y="106" width="60" height="6" fill="#ff2626"/>
+  <path d="M298 78v34h6v-40Z" fill="#ff2626"/>
+  <path d="M244 72v40l6-6v-34Z" fill="#650f0f"/>
+</svg>

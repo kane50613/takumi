@@ -100,6 +100,9 @@ export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CS
     marginLeft: "auto",
     marginRight: "auto",
     borderWidth: 1,
+    borderStyle: "inset",
+    color: "gray",
+    overflow: "hidden",
     display: "block",
   },
   // Lists
@@ -162,6 +165,20 @@ export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CS
     display: "block",
   },
   summary: {
+    display: "block",
+  },
+  dialog: {
+    position: "absolute",
+    insetInlineStart: 0,
+    insetInlineEnd: 0,
+    width: "fit-content",
+    height: "fit-content",
+    margin: "auto",
+    borderStyle: "solid",
+    borderWidth: 3,
+    padding: "1em",
+    backgroundColor: "white",
+    color: "black",
     display: "block",
   },
   search: {
@@ -243,6 +260,9 @@ export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CS
     fontStyle: "italic",
   },
   dfn: {
+    fontStyle: "italic",
+  },
+  var: {
     fontStyle: "italic",
   },
   code: {

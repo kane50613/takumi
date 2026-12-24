@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="takumi-presets" content="chromium" />
+    <title>html_default_styles</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .page {
+        display: flex;
+        gap: 24px;
+        width: 100%;
+        height: 100%;
+        padding: 16px;
+        background: white;
+        font-size: 18px;
+      }
+      .page > div {
+        width: 170px;
+      }
+    </style>
+  </head>
+  <body style="margin: 0; width: 640px; height: 300px">
+    <div class="page">
+      <div>
+        above
+        <hr />
+        below
+        <hr style="border: 0; height: 4px; background: tomato" />
+        <p hidden>hidden</p>
+        <dialog>closed dialog</dialog>
+        <dialog open>open dialog</dialog>
+        <div hidden style="display: block">shown by its style</div>
+      </div>
+      <div>
+        <strike>strike</strike> <var>var</var>
+        <div style="width: 40px"><nobr>never wraps here</nobr></div>
+      </div>
+      <div>
+        <ol type="a">
+          <li>lower</li>
+          <li type="I">roman</li>
+        </ol>
+        <ul type="square">
+          <li>square</li>
+          <li type="circle">circle</li>
+          <li type="none">none</li>
+        </ul>
+      </div>
+    </div>
+  </body>
+</html>
