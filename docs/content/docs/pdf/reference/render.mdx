@@ -110,6 +110,11 @@ These can't be combined with `viewport`.
       type: "string",
       description: "A CSS color painted under everything on every page, margins included.",
     },
+    onLayout: {
+      type: "(layout: { pageCount: number }) => void",
+      description: "Runs once per render with the number of pages in the PDF.",
+      typeDescriptionLink: "/docs/pdf/pagination#count-the-pages",
+    },
   }}
 />
 
