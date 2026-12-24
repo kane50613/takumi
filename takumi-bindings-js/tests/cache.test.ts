@@ -29,6 +29,14 @@ describe("createCache", () => {
     downloads.configure({});
   });
 
+  test("configure leaves the renderer alone when it only resizes the download store", () => {
+    const { calls, target: renderer } = target();
+
+    createCache(renderer).configure({ downloads: { maxBytes: 2048 } });
+    expect(calls.configured).toEqual([]);
+    downloads.configure({});
+  });
+
   test("clear reaches the renderer except for the download store's own kind", () => {
     const { calls, target: renderer } = target();
     const cache = createCache(renderer);

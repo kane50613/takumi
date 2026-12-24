@@ -51,7 +51,10 @@ export function createCache(target: CacheTarget): Cache {
         downloads.configure(downloadOptions);
       }
 
-      target.configure(options);
+      // A renderer starts empty when it is configured, which `downloads` alone does not ask for.
+      if (!downloadOptions || Object.keys(options).length > 0) {
+        target.configure(options);
+      }
     },
     clear(kind?: SharedCacheKind): void {
       if (kind === undefined || kind === "downloads") {
