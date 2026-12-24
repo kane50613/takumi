@@ -1,0 +1,84 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>text_color_fonts</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      @font-face {
+        font-family: "COLR Test";
+        src: url("assets/fonts/colr-v1/test_glyphs-glyf_colr_1.ttf");
+      }
+      @font-face {
+        font-family: "Noto COLR";
+        src: url("assets/fonts/noto-sans/NotoColorEmoji.COLR.subset.ttf");
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+      }
+      .test {
+        font: 60px/1.1 "COLR Test";
+      }
+      .emoji {
+        font: 80px/1.2 "Noto COLR";
+        gap: 24px;
+      }
+    </style>
+  </head>
+  <body style="width: 1000px; height: 640px; background-color: white">
+    <div
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 16px;
+        background-color: white;
+      "
+    >
+      <div class="row test"
+        ><span>&#xf0a00;</span><span>&#xf0a01;</span><span>&#xf0a02;</span><span>&#xf0a03;</span
+        ><span>&#xf0a04;</span><span>&#xf0a05;</span><span>&#xf0a06;</span><span>&#xf0a07;</span
+        ><span>&#xf0a08;</span><span>&#xf0a09;</span><span>&#xf0a0a;</span><span>&#xf0a0b;</span
+        ><span>&#xf0a0c;</span><span>&#xf0a0d;</span></div
+      >
+      <div class="row test"
+        ><span>&#xf0a0e;</span><span>&#xf0a0f;</span><span>&#xf0a10;</span><span>&#xf0a11;</span
+        ><span>&#xf0a12;</span><span>&#xf0a13;</span><span>&#xf0a14;</span><span>&#xf0a15;</span
+        ><span>&#xf0a16;</span><span>&#xf0a17;</span><span>&#xf0a18;</span><span>&#xf0a19;</span
+        ><span>&#xf0a1a;</span><span>&#xf0a1b;</span></div
+      >
+      <div class="row test"
+        ><span>&#xf0200;</span><span>&#xf0203;</span><span>&#xf0205;</span><span>&#xf0207;</span
+        ><span>&#xf0209;</span><span>&#xf020b;</span><span>&#xf020d;</span></div
+      >
+      <div class="row test"
+        ><span>&#xf0214;</span><span>&#xf021c;</span><span>&#xf0100;</span><span>&#xf0101;</span
+        ><span>&#xf0d00;</span></div
+      >
+      <div class="row test"
+        ><span>&#xf0500;</span><span>&#xf0501;</span><span>&#xf0502;</span><span>&#xf0503;</span
+        ><span>&#xf0504;</span><span>&#xf0505;</span><span>&#xf0506;</span><span>&#xf0507;</span
+        ><span>&#xf0508;</span><span>&#xf0c05;</span><span>&#xf0c06;</span><span>&#xf0c07;</span
+        ><span>&#xf0c08;</span><span>&#xf0c09;</span></div
+      >
+      <div class="row test" style="color: rgb(200, 0, 80)"
+        ><span>&#xf0b00;</span><span>&#xf0b01;</span><span>&#xf0b02;</span><span>&#xf0b03;</span
+        ><span>&#xf0b04;</span><span>&#xf0b05;</span><span>&#xf0b06;</span
+        ><span>&#xf0b07;</span></div
+      >
+      <div class="row emoji">
+        <span>&#x1f98e;</span>
+        <span style="color: rgba(0, 0, 0, 0.4)">&#x1f98e;</span>
+        <span style="text-shadow: 6px 6px 4px rgb(255, 0, 0)">&#x1f308;</span>
+        <span style="text-shadow: 6px 6px 0 rgb(0, 0, 255)">&#x1f47b;</span>
+        <span style="-webkit-text-stroke: 2px red">&#x1f525;</span>
+        <span style="transform: rotate(20deg)">&#x1f345;</span>
+        <svg width="90" height="90" viewBox="0 0 90 90">
+          <text x="0" y="75" font-size="72" fill="green" fill-opacity="0.6">&#x1f9a9;</text>
+        </svg>
+      </div>
+    </div>
+  </body>
+</html>

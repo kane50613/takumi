@@ -222,6 +222,11 @@ impl<'b> SvgPainter<'b> {
         self.container(&document.root);
         self.push(SvgOp::Pop);
       }
+      PictureContent::Drawing(ops) => {
+        for op in ops.iter() {
+          self.push(op.clone());
+        }
+      }
       PictureContent::Bitmap(data) => {
         if let Some(data) = data {
           self.push(SvgOp::Image {

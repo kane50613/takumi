@@ -34,7 +34,6 @@ use crate::style::{AbsoluteColor, ToCss};
 use crate::svg::filter::SvgFilter;
 #[cfg(feature = "svg")]
 use crate::svg::{HostReads, SvgDocument, SvgHost};
-#[cfg(feature = "svg")]
 pub use crate::svg_vector::{
   SvgFill, SvgFilters, SvgGradient, SvgGradientStop, SvgImageData, SvgOp, SvgOpPaint,
   SvgRasterizer, SvgStrokeStyle,

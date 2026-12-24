@@ -21,7 +21,7 @@ use crate::{
     PaintRole, ShadowShape, StripBackground, StrokeStyle,
   },
   path_data::path_data,
-  resources::glyph::ResolvedBitmapGlyph,
+  resources::{color_glyph::ColorGlyph, glyph::ResolvedBitmapGlyph, image::SvgOp},
   shadow::SizedShadow,
   style::{Affine, Color, LineJoin, PaintPhase},
 };
@@ -579,6 +579,9 @@ impl Recorder {
             });
           }
         }
+        GlyphPaint::Drawing(drawing) => {
+          self.record_drawing(drawing, frame.place(glyph.transform), brush.color.0[3]);
+        }
         GlyphPaint::Bitmap(bitmap) => self.record_bitmap(bitmap, frame.place(glyph.transform)),
       }
     }
@@ -636,7 +639,48 @@ impl Recorder {
             }
           }
         }
+        GlyphPaint::Drawing(drawing) => self.record_drawing(drawing, placed, u8::MAX),
         GlyphPaint::Bitmap(bitmap) => self.record_bitmap(bitmap, placed),
+      }
+    }
+  }
+
+  /// Records the fills of a color glyph placed by `transform`, faded by the text's `alpha`.
+  ///
+  /// Approximate: its blend modes and masks do not apply, since a drawable has neither.
+  fn record_drawing(&mut self, drawing: &ColorGlyph, transform: Affine, alpha: u8) {
+    let shape = |path: &[PathCommand]| Shape::Path {
+      d: path_data(path, transform),
+      fill_rule: FillRuleName::Nonzero,
+    };
+    // The open groups, `None` for one that does not clip.
+    let mut groups = Vec::new();
+
+    for op in &drawing.ops {
+      match op {
+        SvgOp::Pop => {
+          groups.pop();
+        }
+        SvgOp::PushClip { path, .. } => groups.push(Some(shape(path))),
+        SvgOp::Draw {
+          path,
+          fill: Some(fill),
+          ..
+        } => {
+          let opacity = fill.opacity * f32::from(alpha) / 255.0;
+
+          if let Some(paint) = Paint::of_op(&fill.paint, transform, opacity) {
+            self.drawables.push(Drawable::Fill {
+              role: self.role,
+              shape: shape(path),
+              paint,
+              blend_mode: None,
+              clips: groups.iter().flatten().cloned().collect(),
+            });
+          }
+        }
+        SvgOp::Draw { .. } | SvgOp::Image { .. } => {}
+        _ => groups.push(None),
       }
     }
   }

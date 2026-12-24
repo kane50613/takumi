@@ -17,7 +17,7 @@
     <g style="isolation:isolate">
       <g transform="matrix(.1 0 0 .1 0 0)">
         <path d="M0 0h2000v2000h-2000Z" fill="#102040"/>
-        <mask id="mk2" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="-6200" y="-2150" width="11999.999" height="6300">
+        <mask id="mk2" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="-620" y="-215" width="1200" height="630">
           <clipPath id="cp3">
             <path d="M0 0h2000v2000h-2000Z"/>
           </clipPath>

@@ -159,7 +159,6 @@ mod raster;
 mod shadow;
 #[cfg(all(test, feature = "zlib"))]
 mod streaming_tests;
-#[cfg(all(feature = "svg", feature = "images"))]
 mod svg;
 mod tags;
 #[cfg(test)]

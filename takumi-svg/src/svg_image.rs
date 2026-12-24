@@ -1,25 +1,60 @@
-//! An SVG image written as the vector ops takumi-core flattens it to, so its text draws in the
-//! fonts the render registered instead of whatever the viewer falls back to.
+//! An SVG image or a color glyph written as the vector ops takumi-core flattens it to, so an
+//! image's text draws in the fonts the render registered instead of whatever the viewer falls back to.
 
 use std::{
+  f32::consts::TAU,
   hash::{Hash, Hasher},
   io,
 };
 
 use takumi_core::{
+  geometry::{Point, Rect},
   paint::SpreadMethod,
   path_data::path_data,
   resources::{
     deflate::Deflating,
+    glyph::outline_ink,
     image::{
-      SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle, sniff_mime, to_data_url,
+      SvgFill, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle, sniff_mime,
+      to_data_url,
     },
   },
   style::{Affine, FillRule, ImageScalingAlgorithm, LineCap, LineJoin, ToCss},
 };
 use xxhash_rust::xxh3::Xxh3Default;
 
-use crate::{Frame, GradientStop, ImageKey, Rgba, SvgDocument, href::png_data_url};
+use crate::{
+  Frame, GradientStop, ImageKey, Rgba, SvgDocument, gradient::CONIC_WEDGES, href::png_data_url,
+};
+
+/// The color `gradient` paints at `position`, `None` without stops.
+fn color_at(gradient: &SvgGradient, position: f32) -> Option<Rgba> {
+  let position = match gradient.spread {
+    SpreadMethod::Pad => position.clamp(0.0, 1.0),
+    SpreadMethod::Repeat => position.rem_euclid(1.0),
+    SpreadMethod::Reflect => 1.0 - (position.rem_euclid(2.0) - 1.0).abs(),
+  };
+  let after = gradient
+    .stops
+    .partition_point(|stop| stop.offset <= position);
+  let from = gradient.stops.get(after.saturating_sub(1))?;
+  let to = gradient.stops.get(after).unwrap_or(from);
+  let span = to.offset - from.offset;
+  let t = if span > 0.0 {
+    ((position - from.offset) / span).clamp(0.0, 1.0)
+  } else {
+    0.0
+  };
+  let mix = |from: f32, to: f32| (from + (to - from) * t).round() as u8;
+  let channel = |index: usize| mix(f32::from(from.color.0[index]), f32::from(to.color.0[index]));
+
+  Some(Rgba([
+    channel(0),
+    channel(1),
+    channel(2),
+    mix(from.opacity * 255.0, to.opacity * 255.0),
+  ]))
+}
 
 /// Whether SVG elements can express all of `ops`, which leaves out filters.
 pub(crate) fn is_vector(ops: &[SvgOp]) -> bool {
@@ -39,8 +74,8 @@ pub(crate) fn is_vector(ops: &[SvgOp]) -> bool {
 }
 
 impl SvgDocument {
-  /// Writes `ops`, each `Push*` as a `<g>` its `Pop` closes.
-  pub(crate) fn svg_ops(&mut self, ops: &[SvgOp]) -> io::Result<()> {
+  /// Writes `ops`, each `Push*` as a `<g>` its `Pop` closes, with their masks covering `region`.
+  pub(crate) fn svg_ops(&mut self, ops: &[SvgOp], region: Frame) -> io::Result<()> {
     let mut groups = Vec::new();
 
     for op in ops {
@@ -65,9 +100,9 @@ impl SvgDocument {
           groups.push(self.begin_group(Affine::IDENTITY, *opacity, None, None)?);
         }
         SvgOp::PushMask { ops, luminance } => {
-          let (token, reference) = self.begin_mask(*luminance)?;
+          let (token, reference) = self.begin_mask(*luminance, region)?;
 
-          self.svg_ops(ops)?;
+          self.svg_ops(ops, region)?;
           self.end_mask(token)?;
           groups.push(self.begin_masked_group(&reference)?);
         }
@@ -77,14 +112,46 @@ impl SvgDocument {
           }
         }
         SvgOp::Draw {
+          path,
+          fill:
+            Some(SvgFill {
+              paint:
+                SvgOpPaint::Sweep {
+                  center,
+                  start_angle,
+                  end_angle,
+                  gradient,
+                },
+              opacity,
+              ..
+            }),
+          ..
+        } => {
+          let clip = self.begin_clipped_group(&path_data(path, Affine::IDENTITY))?;
+          let group = self.begin_group(gradient.transform, *opacity, None, None)?;
+          let bounds = outline_ink(path, None)
+            .and_then(|(left, top, right, bottom)| Rect::from_ltrb(left, top, right, bottom))
+            .and_then(|bounds| bounds.transformed(gradient.transform.skia_invert()?));
+
+          if let Some(bounds) = bounds {
+            self.sweep(gradient, *center, [*start_angle, *end_angle], bounds)?;
+          }
+          self.end_group(group)?;
+          self.end_group(clip)?;
+        }
+        SvgOp::Draw {
           path, fill, stroke, ..
         } => {
           let fill_paint = match fill {
-            Some(fill) => Some((self.svg_paint(&fill.paint)?, fill.opacity, fill.evenodd)),
+            Some(fill) => Some((
+              self.svg_paint(&fill.paint, region)?,
+              fill.opacity,
+              fill.evenodd,
+            )),
             None => None,
           };
           let stroke_paint = match stroke {
-            Some(stroke) => Some((self.svg_paint(&stroke.paint)?, stroke)),
+            Some(stroke) => Some((self.svg_paint(&stroke.paint, region)?, stroke)),
             None => None,
           };
 
@@ -137,6 +204,53 @@ impl SvgDocument {
     Ok(())
   }
 
+  /// Fills `bounds` with a sweep `gradient` as wedges, which SVG has no gradient for.
+  fn sweep(
+    &mut self,
+    gradient: &SvgGradient,
+    center: Point<f32>,
+    [start, end]: [f32; 2],
+    bounds: Rect<f32>,
+  ) -> io::Result<()> {
+    let radius = [bounds.left, bounds.right]
+      .into_iter()
+      .flat_map(|x| [bounds.top, bounds.bottom].map(|y| center.distance(Point::new(x, y))))
+      .fold(0.0_f32, f32::max);
+    // The wedges' chords fall short of the arc between their corners.
+    let reach = radius / (TAU / CONIC_WEDGES as f32).cos();
+    // An opaque wedge runs on under the next one, so no seam shows between them.
+    let opaque = gradient.stops.iter().all(|stop| stop.opacity >= 1.0);
+    let at = |index: f32| {
+      let (sin, cos) = (index / CONIC_WEDGES as f32 * TAU).sin_cos();
+
+      (center.x + reach * cos, center.y + reach * sin)
+    };
+
+    for index in 0..CONIC_WEDGES {
+      let angle = (index as f32 + 0.5) / CONIC_WEDGES as f32 * 360.0;
+      let position = (angle - start) / (end - start).max(f32::EPSILON);
+
+      if let Some(fill) = color_at(gradient, position).filter(|fill| fill.0[3] > 0) {
+        let overlap = if opaque && index + 1 < CONIC_WEDGES {
+          0.5
+        } else {
+          0.0
+        };
+
+        self.fill_wedge(
+          [
+            (center.x, center.y),
+            at(index as f32),
+            at(index as f32 + 1.0 + overlap),
+          ],
+          fill,
+        )?;
+      }
+    }
+
+    Ok(())
+  }
+
   fn write_stroke_attrs(&mut self, paint: &str, stroke: &SvgStrokeStyle) {
     self.attr_raw("stroke", paint);
     self.attr_opacity("stroke-opacity", stroke.opacity);
@@ -161,7 +275,7 @@ impl SvgDocument {
   }
 
   /// The `fill` or `stroke` value for `paint`, defining its gradient or pattern first.
-  fn svg_paint(&mut self, paint: &SvgOpPaint) -> io::Result<String> {
+  fn svg_paint(&mut self, paint: &SvgOpPaint, region: Frame) -> io::Result<String> {
     match paint {
       SvgOpPaint::Color(color) => Ok(Rgba(color.0).hex()),
       SvgOpPaint::Linear {
@@ -190,6 +304,8 @@ impl SvgDocument {
           doc.attr_num("fr", *focal_radius);
         }
       }),
+      // `svg_ops` fills with one through `sweep`, and nothing strokes with one.
+      SvgOpPaint::Sweep { .. } => Ok("none".to_owned()),
       SvgOpPaint::Pattern {
         ops,
         transform,
@@ -205,7 +321,7 @@ impl SvgDocument {
         self.attr_num("width", *width);
         self.attr_num("height", *height);
         self.finish_open_tag();
-        self.svg_ops(ops)?;
+        self.svg_ops(ops, region)?;
         self.close_tag("pattern");
 
         Ok(reference)

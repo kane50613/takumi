@@ -1,6 +1,6 @@
 //! Text as the shapes and pictures it paints, after Blink's `TextFragmentPainter` for SVG.
 
-use std::{mem, ptr, rc::Rc, sync::Arc};
+use std::{iter::once, mem, ptr, rc::Rc, sync::Arc};
 
 use skrifa::{FontRef, MetadataProvider, raw::types::F2Dot14};
 
@@ -10,13 +10,14 @@ use super::{
 };
 use crate::{
   fonts::{font_custom_platform_data::FontCustomPlatformData, simple_font_data::SimpleFontData},
-  geometry::{PathCommand, Rect},
+  geometry::{PathCommand, Rect, Size},
   layout::inline::decorations::{DecoratingBox, DecorationFont},
   resources::{
     cache::Cache,
+    color_glyph::ColorGlyph,
     font::{RunFace, RunSynthesis},
-    glyph::{ResolvedGlyph, ResolvedOutlineGlyph},
-    image::SvgImageData,
+    glyph::{ResolvedBitmapGlyph, ResolvedGlyph, ResolvedOutlineGlyph},
+    image::{SvgImageData, SvgOp},
   },
   style::{
     Affine, Color, ImageScalingAlgorithm, LineCap, LineJoin, SizedTextDecorationThickness,
@@ -49,14 +50,15 @@ impl ResolvedFont {
     }
   }
 
-  /// The face its glyphs resolve against.
-  fn face(&self) -> RunFace<'_> {
+  /// The face its glyphs resolve against, filled with `foreground`.
+  fn face(&self, foreground: Color) -> RunFace<'_> {
     RunFace {
       font_id: self.typeface.id,
       font_index: self.typeface.index,
       font_size: self.size,
       normalized_coords: &self.normalized_coords,
       synthesis: self.synthesis,
+      foreground,
     }
   }
 }
@@ -372,19 +374,28 @@ impl TextPainter<'_> {
     let Some(font) = glyph.font.typeface.font_ref() else {
       return;
     };
-    let Some(resolved) = self
-      .cache
-      .glyphs()
-      .resolve(glyph.font.face(), font.clone(), glyph.id)
-    else {
+    let Some(resolved) = self.cache.glyphs().resolve(
+      glyph.font.face(span.element.foreground()),
+      font.clone(),
+      glyph.id,
+    ) else {
       return;
     };
     let transform = glyph.transform;
-    let ResolvedGlyph::Outline(outline) = resolved.as_ref() else {
-      self.flush(span, outlines);
-      self.paint_bitmap(span, &resolved, transform);
+    let outline = match resolved.as_ref() {
+      ResolvedGlyph::Outline(outline) => outline,
+      ResolvedGlyph::Bitmap(bitmap) => {
+        self.flush(span, outlines);
+        self.paint_bitmap(span, bitmap, transform);
 
-      return;
+        return;
+      }
+      ResolvedGlyph::Drawing(drawing) => {
+        self.flush(span, outlines);
+        self.paint_drawing(span, drawing, transform);
+
+        return;
+      }
     };
     let path = place(outline.paths(), transform);
     let element = span.element;
@@ -442,30 +453,74 @@ impl TextPainter<'_> {
     );
   }
 
-  /// Paints the bitmap `glyph` in the span's fill opacity, as Skia draws a color glyph.
-  fn paint_bitmap(&mut self, span: &LaidOutSpan<'_>, glyph: &ResolvedGlyph, transform: Affine) {
-    let ResolvedGlyph::Bitmap(bitmap) = glyph else {
-      return;
-    };
-    let Some(fill) = &span.element.fill else {
-      return;
-    };
-
+  /// Paints `bitmap` in the span's fill opacity.
+  fn paint_bitmap(
+    &mut self,
+    span: &LaidOutSpan<'_>,
+    bitmap: &ResolvedBitmapGlyph,
+    transform: Affine,
+  ) {
     // Each glyph keeps its own copy of the pixels, so they are charged as decoded image bytes.
     if !self.charge(1) || !self.budget.spend_image_bytes(bitmap.image.data().len()) {
       self.exhausted = true;
       return;
     }
 
-    let placement = transform * bitmap.image_transform();
+    self.paint_picture(
+      span,
+      PictureContent::Bitmap(Some(Rc::new(SvgImageData::Bitmap(bitmap.image.clone())))),
+      Size::new(bitmap.image.width() as f32, bitmap.image.height() as f32),
+      transform * bitmap.image_transform(),
+    );
+  }
+
+  /// Paints `drawing` in the span's fill opacity.
+  fn paint_drawing(&mut self, span: &LaidOutSpan<'_>, drawing: &ColorGlyph, transform: Affine) {
+    let Some(bounds) = drawing.bounds else {
+      return;
+    };
+
+    if !self.charge(drawing.ops.len()) {
+      self.exhausted = true;
+      return;
+    }
+
+    // A picture's box starts at its origin.
+    let ops = once(SvgOp::PushTransform(Affine::translation(
+      -bounds.left,
+      -bounds.top,
+    )))
+    .chain(drawing.ops.iter().cloned())
+    .chain(once(SvgOp::Pop))
+    .collect();
+
+    self.paint_picture(
+      span,
+      PictureContent::Drawing(ops),
+      Size::new(bounds.width(), bounds.height()),
+      transform * Affine::translation(bounds.left, bounds.top),
+    );
+  }
+
+  /// Paints a color glyph as a picture in the span's fill opacity, as Skia draws one.
+  fn paint_picture(
+    &mut self,
+    span: &LaidOutSpan<'_>,
+    content: PictureContent,
+    size: Size<f32>,
+    placement: Affine,
+  ) {
+    let Some(fill) = &span.element.fill else {
+      return;
+    };
     let mut group = Container::new(self.abs_transform * placement);
 
     group.transform = placement;
     group.opacity = fill.opacity;
     group.children.push(LayoutObject::Picture(Box::new(Picture {
-      content: PictureContent::Bitmap(Some(Rc::new(SvgImageData::Bitmap(bitmap.image.clone())))),
-      width: bitmap.image.width() as f32,
-      height: bitmap.image.height() as f32,
+      content,
+      width: size.width,
+      height: size.height,
       visible: span.element.visible,
       rendering: ImageScalingAlgorithm::Auto,
     })));
@@ -484,7 +539,16 @@ impl TextElement {
     })
   }
 
-  /// The fills of a COLR glyph's layers, as the raster backend paints them.
+  /// The color a COLR glyph's foreground takes: the fill's, or black where a gradient or a pattern
+  /// fills the text.
+  fn foreground(&self) -> Color {
+    match self.fill.as_ref().map(|fill| &fill.paint) {
+      Some(Paint::Color(color)) => *color,
+      _ => Color::black(),
+    }
+  }
+
+  /// The fills of a COLR v0 glyph's layers, as the raster backend paints them.
   fn color_layer_fills(
     &self,
     outline: &ResolvedOutlineGlyph,
@@ -496,10 +560,8 @@ impl TextElement {
     let palettes = font.color_palettes();
     let palette = palettes.get(0);
     let opacity = (fill.opacity * 255.0).round() as u8;
-    let foreground = match &fill.paint {
-      Paint::Color(Color([red, green, blue, _])) => Color([*red, *green, *blue, opacity]),
-      _ => Color([0, 0, 0, opacity]),
-    };
+    let Color([red, green, blue, _]) = self.foreground();
+    let foreground = Color([red, green, blue, opacity]);
 
     layers
       .iter()

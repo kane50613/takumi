@@ -24,6 +24,14 @@ use crate::{
     Affine, BlendMode, Color, FillRule, ImageScalingAlgorithm, PaintPhase, math::mul_div_255,
   },
 };
+#[cfg(feature = "svg")]
+use crate::{
+  alpha_mask,
+  geometry::{Placement, Size},
+  placement_overlap,
+  resources::color_glyph::ColorGlyph,
+  svg::draw as draw_ops,
+};
 
 /// A glyph transform split into the cached mask's transform and the whole pixels it is blitted at.
 #[derive(Clone, Copy)]
@@ -284,6 +292,10 @@ pub(crate) fn draw_glyph(
     (ResolvedGlyph::Bitmap(bitmap), PaintPhase::Fill) => {
       draw_bitmap_glyph(canvas, bitmap, transform, ImageScalingAlgorithm::default())
     }
+    #[cfg(feature = "svg")]
+    (ResolvedGlyph::Drawing(drawing), PaintPhase::Fill) => {
+      draw_color_glyph(canvas, drawing, transform, f32::from(color.0[3]) / 255.0)?;
+    }
     (ResolvedGlyph::Outline(outline), PaintPhase::Fill) => {
       if let Some(color_layers) = outline.color_layers()
         && let Some(palette) = palette
@@ -309,7 +321,10 @@ pub(crate) fn draw_glyph(
     (ResolvedGlyph::Outline(outline), PaintPhase::Stroke) => {
       GlyphPaintCtx::new(canvas, style, stroke, font_size, transform, outline).draw_text_stroke();
     }
-    (ResolvedGlyph::Bitmap(_), PaintPhase::Stroke) | (_, PaintPhase::Markers) => {}
+    #[cfg(not(feature = "svg"))]
+    (ResolvedGlyph::Drawing(_), PaintPhase::Fill) => {}
+    (ResolvedGlyph::Bitmap(_) | ResolvedGlyph::Drawing(_), PaintPhase::Stroke)
+    | (_, PaintPhase::Markers) => {}
   }
 
   Ok(())
@@ -356,7 +371,70 @@ fn draw_color_layer(
   );
 }
 
-/// The alpha coverage `bitmap` leaves on the canvas drawn under `transform`, within `cull`.
+/// Draws a color glyph under `transform`, faded by the text's `opacity` as one group.
+#[cfg(feature = "svg")]
+fn draw_color_glyph(
+  canvas: &mut Canvas,
+  glyph: &ColorGlyph,
+  transform: Affine,
+  opacity: f32,
+) -> Result<()> {
+  let Some(placement) = device_box(glyph, transform)
+    .and_then(|[left, top, right, bottom]| Placement::from_bounds(left, top, right, bottom))
+    .and_then(|placement| placement_overlap(placement, canvas.viewport().placement()))
+    .map(|overlap| overlap.placement)
+  else {
+    return Ok(());
+  };
+  let layer = canvas.begin_subcanvas(placement)?;
+
+  canvas.with_pixmap(|pixmap| draw_ops_at(glyph, transform, placement, pixmap));
+  canvas.composite_subcanvas(layer, BlendMode::Normal, opacity);
+
+  Ok(())
+}
+
+/// The alpha coverage a color `glyph` leaves on the canvas drawn under `transform`, within `cull`.
+#[cfg(feature = "svg")]
+pub(crate) fn color_glyph_coverage(
+  glyph: &ColorGlyph,
+  transform: Affine,
+  cull: CanvasViewport,
+) -> Option<CoverageMask> {
+  let placement = cull_bounds(device_box(glyph, transform)?, Some(cull))?;
+  let mut pixmap = Pixmap::new(Size::new(placement.width, placement.height))?;
+
+  draw_ops_at(glyph, transform, placement, &mut pixmap);
+
+  Some(CoverageMask {
+    alpha: alpha_mask(pixmap.data()),
+    placement,
+  })
+}
+
+/// Draws `glyph` under `transform` onto the `pixmap` that sits at `placement`.
+#[cfg(feature = "svg")]
+fn draw_ops_at(glyph: &ColorGlyph, transform: Affine, placement: Placement, pixmap: &mut Pixmap) {
+  draw_ops(
+    &glyph.ops,
+    Affine::translation(-placement.left as f32, -placement.top as f32) * transform,
+    &mut pixmap.as_mut(),
+  );
+}
+
+/// The pixels `glyph` may draw on under `transform`, with room for antialiased edges.
+#[cfg(feature = "svg")]
+fn device_box(glyph: &ColorGlyph, transform: Affine) -> Option<[i32; 4]> {
+  let bounds = glyph.bounds?.transformed(transform)?;
+
+  Some([
+    (bounds.left.floor() as i32).saturating_sub(1),
+    (bounds.top.floor() as i32).saturating_sub(1),
+    (bounds.right.ceil() as i32).saturating_add(1),
+    (bounds.bottom.ceil() as i32).saturating_add(1),
+  ])
+}
+
 /// Draws `bitmap`'s pixels at its placement under `transform`, sampled with `algorithm` from the
 /// mipmap level nearest the size it lands at.
 pub(crate) fn draw_bitmap_glyph(
@@ -392,6 +470,7 @@ pub(crate) fn draw_bitmap_glyph(
   );
 }
 
+/// The alpha coverage `bitmap` leaves on the canvas drawn under `transform`, within `cull`.
 pub(crate) fn bitmap_coverage(
   bitmap: &ResolvedBitmapGlyph,
   transform: Affine,
@@ -459,6 +538,7 @@ pub(crate) fn bitmap_coverage(
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[cfg(not(feature = "svg"))]
   use takumi_core::geometry::Size;
 
   fn layer(rects: &[(f32, f32)]) -> ResolvedColorLayer {

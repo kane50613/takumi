@@ -614,16 +614,19 @@ impl SvgDocument {
     self.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)
   }
 
-  /// Opens a `<mask>` over the viewport in user space, by luminance or else alpha, and returns the
-  /// open token plus its `url(#id)`; CSS `mask-image` defaults to alpha masking.
-  pub(crate) fn begin_mask(&mut self, luminance: bool) -> io::Result<(GroupToken, String)> {
+  /// Opens a `<mask>` over `region` in user space, by luminance or else alpha, and returns the open
+  /// token plus its `url(#id)`; CSS `mask-image` defaults to alpha masking.
+  pub(crate) fn begin_mask(
+    &mut self,
+    luminance: bool,
+    region: Frame,
+  ) -> io::Result<(GroupToken, String)> {
     let (id, reference) = self.alloc_id("mk");
     let mask_type = if luminance {
       "mask-type:luminance"
     } else {
       "mask-type:alpha"
     };
-    let region = self.blur_region(0.0);
     self.start_tag("mask");
     self.attr_raw("id", &id);
     self.attr_raw("maskUnits", "userSpaceOnUse");
@@ -960,7 +963,7 @@ impl SvgDocument {
   }
 
   /// The viewport grown by a blur's reach, as Chromium's `ShadowData::RectOutsets` bounds it.
-  fn blur_region(&self, std_deviation: f32) -> Frame {
+  pub(crate) fn blur_region(&self, std_deviation: f32) -> Frame {
     let outset = (3.0 * std_deviation).ceil();
     let Frame { x, y, w, h } = self.viewport;
     // A singular transform draws nothing, so any region serves it.

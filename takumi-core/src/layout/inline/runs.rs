@@ -126,6 +126,7 @@ impl ShapedRun {
         embolden: self.synthetic_bold,
         skew: self.synthetic_skew,
       },
+      foreground: self.brush.color,
     }
   }
 

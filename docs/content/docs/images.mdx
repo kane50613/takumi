@@ -75,11 +75,7 @@ const image = await render(<div tw="text-6xl">Hello 👋</div>, {
 
 ### COLR / bitmap fonts
 
-To draw emoji offline, register a color font in [`fonts`](/docs/fonts) and set `emoji: false`. Use a COLRv0 font such as Twemoji Mozilla, or a bitmap font such as `NotoColorEmoji.ttf`.
-
-<Callout type="warn">
-  COLRv1 fonts draw nothing in images, with no warning. The Noto Color Emoji on Google Fonts is one.
-</Callout>
+To draw emoji offline, register a color font in [`fonts`](/docs/fonts) and set `emoji: false`. Noto Color Emoji and Twemoji Mozilla both work.
 
 ### Images of your own
 

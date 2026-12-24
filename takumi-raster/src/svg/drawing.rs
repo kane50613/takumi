@@ -1,4 +1,4 @@
-//! Draws flattened SVG ops onto a pixmap. A layer covers its supplied paint bounds, or a
+//! Draws the flattened ops of an SVG or a color glyph onto a pixmap. A layer covers its supplied paint bounds, or a
 //! filter layer's region when it has none.
 
 use std::{ops::Range, slice::Iter};
@@ -592,6 +592,19 @@ fn shader_of<'t>(
         start_radius: *focal_radius,
         end: *center,
         end_radius: *radius,
+      },
+      stops,
+    ),
+    SvgOpPaint::Sweep {
+      center,
+      start_angle,
+      end_angle,
+      gradient: stops,
+    } => gradient(
+      GradientShape::Sweep {
+        center: *center,
+        start_angle: *start_angle,
+        end_angle: *end_angle,
       },
       stops,
     ),

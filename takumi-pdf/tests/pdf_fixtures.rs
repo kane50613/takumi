@@ -3207,6 +3207,47 @@ fn color_glyph_text_shadow() {
   });
 }
 
+/// COLR v1 glyphs: every composite mode, sweeps, gradients, the text colour, and emoji with a
+/// shadow, an opacity and a transform.
+#[test]
+fn colr_v1_glyphs() {
+  let mut fonts = Fonts::default();
+
+  for (family, path) in [
+    ("COLR Test", "colr-v1/test_glyphs-glyf_colr_1.ttf"),
+    ("Noto COLR", "noto-sans/NotoColorEmoji.COLR.subset.ttf"),
+  ] {
+    let data = fs::read(
+      Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/fonts")
+        .join(path),
+    )
+    .expect("read COLR v1 font");
+
+    fonts
+      .register(FontResource::new(data).override_info(FontOverride {
+        family_name: Some(family.into()),
+        ..Default::default()
+      }))
+      .expect("load COLR v1 font");
+  }
+  run_pdf_fixture_with("colr-v1-glyphs", &fonts, |fonts| {
+    let source = r##"<div style="display: flex; flex-direction: column; row-gap: 8px; width: 100%; height: 100%; padding: 16px; background-color: #ffffff; font: 60px/1.1 'COLR Test'">
+      <div style="display: flex; column-gap: 8px"><span>&#xf0a00;</span><span>&#xf0a01;</span><span>&#xf0a02;</span><span>&#xf0a03;</span><span>&#xf0a04;</span><span>&#xf0a05;</span><span>&#xf0a06;</span><span>&#xf0a07;</span><span>&#xf0a08;</span><span>&#xf0a09;</span><span>&#xf0a0a;</span><span>&#xf0a0b;</span><span>&#xf0a0c;</span><span>&#xf0a0d;</span></div>
+      <div style="display: flex; column-gap: 8px"><span>&#xf0a0e;</span><span>&#xf0a0f;</span><span>&#xf0a10;</span><span>&#xf0a11;</span><span>&#xf0a12;</span><span>&#xf0a13;</span><span>&#xf0a14;</span><span>&#xf0a15;</span><span>&#xf0a16;</span><span>&#xf0a17;</span><span>&#xf0a18;</span><span>&#xf0a19;</span><span>&#xf0a1a;</span><span>&#xf0a1b;</span></div>
+      <div style="display: flex; column-gap: 8px"><span>&#xf0200;</span><span>&#xf0205;</span><span>&#xf0209;</span><span>&#xf020d;</span><span>&#xf0219;</span><span>&#xf0221;</span><span>&#xf0500;</span><span>&#xf0501;</span><span>&#xf0503;</span><span>&#xf0505;</span><span>&#xf0506;</span><span>&#xf0508;</span></div>
+      <div style="display: flex; column-gap: 8px; color: rgb(200, 0, 80)"><span>&#xf0b00;</span><span>&#xf0b01;</span><span>&#xf0b02;</span><span>&#xf0b03;</span><span>&#xf0b04;</span><span>&#xf0b05;</span><span>&#xf0b06;</span><span>&#xf0b07;</span></div>
+      <div style="display: flex; column-gap: 24px; font: 80px/1.2 'Noto COLR'"><span>🦎</span><span style="color: rgba(0, 0, 0, 0.4)">🦎</span><span style="text-shadow: 6px 6px 4px rgb(255, 0, 0)">🌈</span><span style="text-shadow: 6px 6px 0 rgb(0, 0, 255)">👻</span><span style="transform: rotate(20deg)">🍅</span></div>
+    </div>"##;
+
+    PdfOptions::builder()
+      .node(from_html(source, FromHtmlOptions::default()).expect("parse COLR v1 glyphs"))
+      .viewport(Viewport::new((1000, 500)))
+      .fonts(fonts)
+      .build()
+  });
+}
+
 /// A bitmap glyph's `text-shadow`, sharp and blurred, is its alpha in the shadow colour.
 #[test]
 fn bitmap_glyph_text_shadow() {

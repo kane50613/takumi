@@ -171,7 +171,27 @@ pub(crate) fn emit_run_glyphs(
           }
         }
       }
-      // Color/bitmap glyphs (emoji) have no vector form, so embed the rasterized
+      ResolvedGlyph::Drawing(drawing) => {
+        let Some(bounds) = drawing.bounds else {
+          continue;
+        };
+
+        doc.flush_glyph_uses(&mut uses, fill, stroke)?;
+
+        let silhouette = color_override
+          .map(|color| doc.silhouette_filter(color))
+          .transpose()?;
+        let opacity = match color_override {
+          Some(_) => 1.0,
+          None => f32::from(fill.0[3]) / 255.0,
+        };
+        let group = doc.begin_group(placed, opacity, None, silhouette.as_deref())?;
+        let region = Frame::new(bounds.left, bounds.top, bounds.width(), bounds.height());
+
+        doc.svg_ops(&drawing.ops, region)?;
+        doc.end_group(group)?;
+      }
+      // Bitmap glyphs have no vector form, so embed the rasterized
       // pixmap as a `data:image/png` `<image>`, as a silhouette in the shadow pass.
       ResolvedGlyph::Bitmap(bitmap) => {
         let key = ImageKey::BitmapGlyph {

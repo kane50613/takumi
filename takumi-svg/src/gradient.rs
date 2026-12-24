@@ -19,7 +19,7 @@ use crate::{
   image::{Drawing, PRESERVE_ASPECT_NONE},
 };
 
-const CONIC_WEDGES: usize = 180;
+pub(crate) const CONIC_WEDGES: usize = 180;
 
 /// Emits background/mask image layers for one node into an SVG document.
 pub(crate) struct LayerEmitter<'a, 'd> {
@@ -253,18 +253,31 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
       }
       let (x0, y0) = (ccx + radius * a0.sin(), ccy - radius * a0.cos());
       let (x1, y1) = (ccx + radius * a1.sin(), ccy - radius * a1.cos());
-      let mut wedge = PathData::with_capacity(6 * APPROX_CHARS_PER_NUMBER);
-      wedge.command(b'M');
-      wedge.pair(ccx, ccy);
-      wedge.command(b'L');
-      wedge.pair(x0, y0);
-      wedge.pair(x1, y1);
-      wedge.close();
+
       self
         .doc
-        .fill_path(&wedge.into_string(), fill, FillRule::NonZero)?;
+        .fill_wedge([(ccx, ccy), (x0, y0), (x1, y1)], fill)?;
     }
     self.doc.end_group(group)
+  }
+}
+
+impl SvgDocument {
+  /// Fills the triangle between a conic gradient's center and two points around it.
+  pub(crate) fn fill_wedge(
+    &mut self,
+    [center, from, to]: [(f32, f32); 3],
+    fill: Rgba,
+  ) -> io::Result<()> {
+    let mut wedge = PathData::with_capacity(6 * APPROX_CHARS_PER_NUMBER);
+
+    wedge.command(b'M');
+    wedge.pair(center.0, center.1);
+    wedge.command(b'L');
+    wedge.pair(from.0, from.1);
+    wedge.pair(to.0, to.1);
+    wedge.close();
+    self.fill_path(&wedge.into_string(), fill, FillRule::NonZero)
   }
 }
 

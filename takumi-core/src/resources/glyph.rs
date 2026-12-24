@@ -1,12 +1,12 @@
-//! Resolves a shaped glyph to a bitmap or an outline, COLR layers included.
+//! Resolves a shaped glyph to a bitmap, a COLR v1 drawing, or an outline, COLR v0 layers included.
 
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use skrifa::{
-  GlyphId,
+  FontRef, GlyphId, MetadataProvider,
   bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin},
-  color::ColorPalette,
+  color::{ColorGlyphFormat, ColorPalette},
   instance::{LocationRef, Size},
   outline::{
     AdjustedMetrics, DrawError, DrawSettings, OutlineGlyph, OutlineGlyphCollection, OutlinePen,
@@ -20,19 +20,23 @@ use crate::{
   geometry::{PathCommand as Command, Placement, Point},
   resources::{
     cache::ENTRY_OVERHEAD,
+    color_glyph::ColorGlyph,
     image_buffer::{ImageBuffer, rgba_len},
   },
   style::{Affine, Color},
+  svg_vector::SvgOp,
 };
 
 /// A run's resolved glyphs by glyph id.
 pub type ResolvedGlyphs = FxHashMap<u32, Arc<ResolvedGlyph>>;
 
-/// A resolved glyph, either an embedded bitmap or a vector outline.
+/// A resolved glyph: an embedded bitmap, a color drawing, or a vector outline.
 #[derive(Clone)]
 pub enum ResolvedGlyph {
   /// Embedded bitmap glyph.
   Bitmap(ResolvedBitmapGlyph),
+  /// COLR v1 glyph, drawn from the pen origin at the run's font size.
+  Drawing(ColorGlyph),
   /// Vector outline glyph.
   Outline(ResolvedOutlineGlyph),
 }
@@ -238,6 +242,7 @@ impl ResolvedGlyph {
   pub(crate) fn estimated_bytes(&self) -> usize {
     match self {
       Self::Bitmap(bitmap) => bitmap.image.data().len() + ENTRY_OVERHEAD,
+      Self::Drawing(drawing) => SvgOp::estimated_bytes(&drawing.ops) + ENTRY_OVERHEAD,
       Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => {
         paths.capacity() * size_of::<Command>() + ENTRY_OVERHEAD
       }
@@ -264,6 +269,9 @@ impl ResolvedGlyph {
           )
         })
       }
+      Self::Drawing(drawing) => drawing
+        .bounds
+        .map(|bounds| (bounds.left, bounds.top, bounds.right, bounds.bottom)),
       Self::Outline(
         ResolvedOutlineGlyph::Plain { ink, .. } | ResolvedOutlineGlyph::Color { ink, .. },
       ) => *ink,
@@ -409,6 +417,10 @@ impl OutlinePen for GlyphOutlinePen {
 }
 
 pub(crate) struct GlyphResolveContext<'a> {
+  pub(crate) font: &'a FontRef<'a>,
+  /// The text color, for a font whose glyphs may draw in it.
+  pub(crate) foreground: Option<Color>,
+  pub(crate) units_per_em: f32,
   pub(crate) outline_glyphs: OutlineGlyphCollection<'a>,
   pub(crate) colr: Option<Colr<'a>>,
   pub(crate) bitmap_strikes: BitmapStrikes<'a>,
@@ -426,6 +438,7 @@ impl<'a> GlyphResolveContext<'a> {
     self
       .resolve_bitmap_glyph(glyph_id)
       .map(ResolvedGlyph::Bitmap)
+      .or_else(|| self.resolve_drawing(glyph_id).map(ResolvedGlyph::Drawing))
       .or_else(|| {
         self
           .resolve_color_outline_glyph(glyph_id)
@@ -441,6 +454,28 @@ impl<'a> GlyphResolveContext<'a> {
   fn resolve_bitmap_glyph(&self, glyph_id: GlyphId) -> Option<ResolvedBitmapGlyph> {
     let bitmap = self.bitmap_strikes.glyph_for_size(self.size, glyph_id)?;
     scale_bitmap_glyph(bitmap, self.font_size)
+  }
+
+  /// The COLR v1 drawing of the glyph, which a build without `svg` cannot draw.
+  fn resolve_drawing(&self, glyph_id: GlyphId) -> Option<ColorGlyph> {
+    if !cfg!(feature = "svg") {
+      return None;
+    }
+
+    let foreground = self.foreground?;
+    let glyph = self
+      .font
+      .color_glyphs()
+      .get_with_format(glyph_id, ColorGlyphFormat::ColrV1)?;
+    let scale = self.font_size / self.units_per_em;
+
+    ColorGlyph::record(
+      self.font,
+      self.location,
+      &glyph,
+      foreground,
+      Affine::scale(scale, -scale),
+    )
   }
 
   /// The COLR v0 layers of the glyph, bottom first.

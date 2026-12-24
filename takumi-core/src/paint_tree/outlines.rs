@@ -31,7 +31,7 @@ impl OutlineGlyph {
         outline.paths(),
         Affine::translation(self.offset.x, self.offset.y),
       )),
-      ResolvedGlyph::Bitmap(_) => None,
+      ResolvedGlyph::Bitmap(_) | ResolvedGlyph::Drawing(_) => None,
     }
   }
 }

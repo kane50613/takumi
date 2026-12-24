@@ -1,4 +1,4 @@
-//! The drawing ops every backend draws an SVG image from.
+//! The drawing ops every backend draws SVG images and color glyphs from.
 
 use std::sync::Arc;
 
@@ -25,7 +25,7 @@ pub trait SvgRasterizer {
   ) -> Option<ImageBuffer>;
 }
 
-/// One flattened SVG drawing instruction, in SVG canvas coordinates.
+/// One flattened drawing instruction, in the coordinates of the SVG canvas or the glyph.
 #[derive(Debug, Clone)]
 pub enum SvgOp {
   /// Applies an affine transform to nested ops.
@@ -135,9 +135,9 @@ impl SvgOpPaint {
   /// The bytes the stops of a gradient or the ops of a pattern retain.
   fn estimated_bytes(&self) -> usize {
     match self {
-      Self::Linear { gradient, .. } | Self::Radial { gradient, .. } => {
-        size_of_val(gradient.stops.as_slice())
-      }
+      Self::Linear { gradient, .. }
+      | Self::Radial { gradient, .. }
+      | Self::Sweep { gradient, .. } => size_of_val(gradient.stops.as_slice()),
       Self::Pattern { ops, .. } => SvgOp::estimated_bytes(ops),
       Self::Color(_) => 0,
     }
@@ -276,6 +276,17 @@ pub enum SvgOpPaint {
     /// Shared gradient parameters.
     gradient: SvgGradient,
   },
+  /// Gradient around a point, which only a color glyph has.
+  Sweep {
+    /// Center.
+    center: Point<f32>,
+    /// Where the gradient starts, in degrees from the positive x-axis towards the positive y-axis.
+    start_angle: f32,
+    /// Where the gradient ends, in the same degrees.
+    end_angle: f32,
+    /// Shared gradient parameters.
+    gradient: SvgGradient,
+  },
   /// Tiling pattern: `ops` draw one `width` x `height` tile placed by `transform`.
   Pattern {
     /// Tile content, flattened recursively.
@@ -289,7 +300,7 @@ pub enum SvgOpPaint {
   },
 }
 
-/// Parameters shared by both gradient kinds.
+/// Parameters the gradient kinds share.
 #[derive(Debug, Clone)]
 pub struct SvgGradient {
   /// Extra gradient transform.

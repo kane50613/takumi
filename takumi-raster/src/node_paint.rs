@@ -26,7 +26,7 @@ use takumi_core::resources::{glyph::ResolvedBitmapGlyph, image_buffer::ImageBuff
 
 #[cfg(feature = "svg")]
 use crate::{
-  SvgPixmapRasterizer,
+  SvgPixmapRasterizer, color_glyph_coverage,
   resources::image::{ImageSource, SvgRaster},
 };
 
@@ -584,6 +584,13 @@ impl<'c> CanvasDevice<'c> {
             coverages
               .extend(bitmap_coverage(bitmap, transform, viewport).map(CoverageMask::shared));
           }
+          #[cfg(feature = "svg")]
+          Some(ResolvedGlyph::Drawing(drawing)) => {
+            coverages
+              .extend(color_glyph_coverage(drawing, transform, viewport).map(CoverageMask::shared));
+          }
+          #[cfg(not(feature = "svg"))]
+          Some(ResolvedGlyph::Drawing(_)) => {}
           None => {}
         }
       }

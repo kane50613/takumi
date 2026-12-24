@@ -7,7 +7,10 @@ use takumi_core::{
   geometry::{PathCommand, Point},
   layout::inline::{PositionedInlineRun, ShapedRun},
   path::Path,
-  resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
+  resources::{
+    glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
+    image::SvgOp,
+  },
 };
 
 use crate::{
@@ -60,6 +63,18 @@ impl<'r> ColorGlyphs<'r> {
             }
           }
         }
+        // Approximate: a drawing casts the union of its fills, opaque.
+        Some(ResolvedGlyph::Drawing(drawing)) => {
+          for op in &drawing.ops {
+            if let SvgOp::Draw { path, .. } = op {
+              opaque.extend(
+                path
+                  .iter()
+                  .map(|command| command.map_points(|point| point + at)),
+              );
+            }
+          }
+        }
         Some(ResolvedGlyph::Bitmap(bitmap)) => {
           bitmaps.push((bitmap, at));
         }
@@ -92,7 +107,7 @@ impl<'r> ColorGlyphs<'r> {
   pub(crate) fn contains(run: &PositionedInlineRun, id: GlyphId) -> bool {
     match run.resolved_glyphs.get(&id.to_u32()).map(AsRef::as_ref) {
       Some(ResolvedGlyph::Outline(outline)) => outline.color_layers().is_some(),
-      Some(ResolvedGlyph::Bitmap(_)) => true,
+      Some(ResolvedGlyph::Bitmap(_) | ResolvedGlyph::Drawing(_)) => true,
       None => false,
     }
   }

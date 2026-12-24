@@ -88,7 +88,6 @@ pub mod viewport;
 /// SVG documents laid out through the CSS cascade.
 #[cfg(feature = "svg")]
 pub(crate) mod svg;
-#[cfg(feature = "svg")]
 mod svg_vector;
 /// The SVG filter primitives a raster backend runs.
 #[cfg(feature = "svg-raster")]

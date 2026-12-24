@@ -1,23 +1,26 @@
-//! Draws flattened SVG ops onto a writer surface, leaving out a group's SVG filters.
+//! Draws the flattened ops of an SVG or a color glyph onto a writer surface, leaving out a group's
+//! SVG filters.
 
 use takumi_core::{
-  geometry::{Point, Size},
-  resources::image::{SvgFill, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle},
+  geometry::Point,
+  resources::image::{SvgFill, SvgGradient, SvgOp, SvgOpPaint, SvgStrokeStyle},
   style::{Affine, Color, FillRule, MaskType},
 };
+#[cfg(feature = "images")]
+use takumi_core::{geometry::Size, resources::image::SvgImageData};
 
 use crate::{
   filter::{ColorFilter, filtered},
-  paint::{bitmap_image, draw_stream, normalized, pdf_path},
-  raster::embedded_image,
+  paint::{draw_stream, normalized, pdf_path},
   writer::{
     color::rgb,
-    image::Image as PdfImage,
     mask::Mask,
-    paint::{Fill, LinearGradient, Paint, Pattern, RadialGradient, Stop, Stroke},
+    paint::{Fill, LinearGradient, Paint, Pattern, RadialGradient, Stop, Stroke, SweepGradient},
     surface::Surface,
   },
 };
+#[cfg(feature = "images")]
+use crate::{paint::bitmap_image, raster::embedded_image, writer::image::Image as PdfImage};
 
 /// Draws SVG ops in the colors a CSS `filter` leaves them.
 pub(crate) struct SvgPainter<'a> {
@@ -74,6 +77,9 @@ impl<'a> SvgPainter<'a> {
           surface.set_stroke(stroke);
           surface.draw_path(&path);
         }
+        #[cfg(not(feature = "images"))]
+        SvgOp::Image { .. } => {}
+        #[cfg(feature = "images")]
         SvgOp::Image {
           data,
           width,
@@ -94,6 +100,7 @@ impl<'a> SvgPainter<'a> {
   }
 
   /// An encoded bitmap embeds as it came, unless the filter recolors it or it does not embed.
+  #[cfg(feature = "images")]
   fn image(&self, data: &SvgImageData) -> Option<PdfImage> {
     if let (SvgImageData::Encoded(bytes), None) = (data, self.filter)
       && let Some(image) = embedded_image(bytes)
@@ -174,6 +181,25 @@ impl<'a> SvgPainter<'a> {
           fx: focal.x,
           fy: focal.y,
           fr: *focal_radius,
+          transform: gradient.transform,
+          spread_method: gradient.spread,
+          stops: self.gradient_stops(gradient),
+          anti_alias: false,
+        }
+        .into(),
+        opacity,
+      ),
+      SvgOpPaint::Sweep {
+        center,
+        start_angle,
+        end_angle,
+        gradient,
+      } => (
+        SweepGradient {
+          cx: center.x,
+          cy: center.y,
+          start_angle: *start_angle,
+          end_angle: *end_angle,
           transform: gradient.transform,
           spread_method: gradient.spread,
           stops: self.gradient_stops(gradient),

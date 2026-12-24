@@ -6,7 +6,10 @@ use super::outlines::{OutlineGlyph, RunOutline};
 use crate::{
   geometry::{ComputedLayout, PathCommand, Point},
   layout::inline::{PositionedInlineRun, ProcessedInlineSpan},
-  resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
+  resources::{
+    color_glyph::ColorGlyph,
+    glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
+  },
   style::{Affine, Color},
 };
 
@@ -26,6 +29,8 @@ pub(super) enum GlyphPaint<'g> {
   },
   /// Colour font layers, bottom first.
   Layers(Vec<(Color, &'g [PathCommand])>),
+  /// A COLR v1 drawing.
+  Drawing(&'g ColorGlyph),
   /// An embedded bitmap, such as colour emoji.
   Bitmap(&'g ResolvedBitmapGlyph),
 }
@@ -85,6 +90,7 @@ impl PositionedInlineRun {
           }
         }
         ResolvedGlyph::Bitmap(bitmap) => GlyphPaint::Bitmap(bitmap),
+        ResolvedGlyph::Drawing(drawing) => GlyphPaint::Drawing(drawing),
       };
 
       Some(PlacedGlyph {

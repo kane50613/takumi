@@ -14,13 +14,14 @@ use crate::{
   filter::{ColorMatrix, ColorMatrixChain},
   geometry::{Point, Rect, Size},
   layout::{background_image_geometry::BackgroundLayer, node::resolve_image},
-  paint::SrgbStop,
+  paint::{SpreadMethod, SrgbStop},
   painter::{FillShape, UNBOUNDED},
   path_data::path_data,
+  resources::image::{SvgGradient, SvgOpPaint},
   shadow::SizedShadow,
   style::{
-    Affine, BackgroundImage, BlendMode, ColorInterpolationMethod, ConicGradient, FillRule, Filter,
-    ImageScalingAlgorithm, LinearGradient, RadialGradient, ResolvedGradientStop, ToCss,
+    Affine, BackgroundImage, BlendMode, Color, ColorInterpolationMethod, ConicGradient, FillRule,
+    Filter, ImageScalingAlgorithm, LinearGradient, RadialGradient, ResolvedGradientStop, ToCss,
     properties::gradient_utils::LutAxis,
   },
 };
@@ -203,6 +204,94 @@ impl GradientStops {
     } else {
       Self::Once(stops)
     })
+  }
+}
+
+impl Paint {
+  /// What `paint` fills with under `transform`, faded by `opacity`, or `None` where that shows
+  /// nothing.
+  ///
+  /// Approximate: a gradient's center and ends move with `transform` while its shape does not skew,
+  /// a focal point sits at the center, and a reflected gradient repeats.
+  pub(super) fn of_op(paint: &SvgOpPaint, transform: Affine, opacity: f32) -> Option<Self> {
+    let rgba = |color: Color, alpha: f32| {
+      let [red, green, blue, _] = color.0;
+
+      [red, green, blue, (alpha * opacity * 255.0).round() as u8]
+    };
+    let stops = |gradient: &SvgGradient| {
+      gradient
+        .stops
+        .iter()
+        .map(|stop| ColorStop {
+          offset: stop.offset,
+          color: rgba(stop.color, stop.opacity),
+        })
+        .collect::<Vec<_>>()
+    };
+    let spread = |gradient: &SvgGradient| match gradient.spread {
+      SpreadMethod::Pad => Spread::Pad,
+      SpreadMethod::Repeat | SpreadMethod::Reflect => Spread::Repeat,
+    };
+    let place = |gradient: &SvgGradient, point: Point<f32>| {
+      let (x, y) = (transform * gradient.transform).transform_point(point.x, point.y);
+
+      PaintPoint { x, y }
+    };
+
+    match paint {
+      SvgOpPaint::Color(color) => {
+        let color = rgba(*color, 1.0);
+
+        (color[3] > 0).then_some(Self::Color { color })
+      }
+      SvgOpPaint::Linear {
+        start,
+        end,
+        gradient,
+      } => Some(Self::LinearGradient {
+        start: place(gradient, *start),
+        end: place(gradient, *end),
+        stops: stops(gradient),
+        spread: spread(gradient),
+      }),
+      SvgOpPaint::Radial {
+        center,
+        radius,
+        focal_radius,
+        gradient,
+        ..
+      } => {
+        let (scale_x, scale_y) = (transform * gradient.transform).scale_components();
+
+        (*radius > 0.0).then(|| Self::RadialGradient {
+          center: place(gradient, *center),
+          radius_x: radius * scale_x,
+          radius_y: radius * scale_y,
+          start: focal_radius / radius,
+          stops: stops(gradient),
+          spread: spread(gradient),
+        })
+      }
+      SvgOpPaint::Sweep {
+        center,
+        start_angle,
+        end_angle,
+        gradient,
+      } => {
+        let Affine { a, b, .. } = transform * gradient.transform;
+        let turn = b.atan2(a);
+
+        Some(Self::ConicGradient {
+          center: place(gradient, *center),
+          start_angle: turn + start_angle.to_radians(),
+          end_angle: turn + end_angle.to_radians(),
+          stops: stops(gradient),
+          spread: spread(gradient),
+        })
+      }
+      SvgOpPaint::Pattern { .. } => None,
+    }
   }
 }
 

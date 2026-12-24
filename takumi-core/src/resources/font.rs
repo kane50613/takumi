@@ -51,7 +51,7 @@ use crate::{
     glyph_cache::GlyphCache,
     unicode_range::UnicodeRangeSet,
   },
-  style::{FontFamily, FontFamilyToken, FontStyle as CssFontStyle, GenericFamilyType},
+  style::{Color, FontFamily, FontFamilyToken, FontStyle as CssFontStyle, GenericFamilyType},
 };
 use crate::{hash64, hash128};
 
@@ -127,6 +127,7 @@ fn glyph_cache_key_prefix(
   coords: &[F2Dot14],
   embolden: Option<f32>,
   skew: Option<f32>,
+  foreground: Option<Color>,
 ) -> u64 {
   let mut h = Xxh3Default::new();
   h.update(&font_id.to_le_bytes());
@@ -143,6 +144,9 @@ fn glyph_cache_key_prefix(
       }
       None => h.update(&[0u8]),
     }
+  }
+  if let Some(Color([red, green, blue, _])) = foreground {
+    h.update(&[red, green, blue]);
   }
   h.digest()
 }
@@ -532,6 +536,8 @@ pub(crate) struct RunFace<'a> {
   pub(crate) font_size: f32,
   pub(crate) normalized_coords: &'a [F2Dot14],
   pub(crate) synthesis: RunSynthesis,
+  /// The text color, which COLR v1 glyphs may draw in.
+  pub(crate) foreground: Color,
 }
 
 impl Fonts {
@@ -1477,13 +1483,25 @@ impl GlyphCache {
       font_size,
       normalized_coords,
       synthesis: RunSynthesis { embolden, skew },
+      foreground,
     } = face;
+    let colr = font_ref.colr().ok();
+    let foreground = colr
+      .as_ref()
+      .filter(|colr| colr.version() >= 1)
+      .map(|_| foreground);
     // Built on the first cache miss; a run whose glyphs are all cached never needs it.
     let resolver = OnceCell::new();
     let resolver = || {
       resolver.get_or_init(|| GlyphResolveContext {
+        font: &font_ref,
+        foreground,
+        units_per_em: font_ref
+          .metrics(Size::unscaled(), LocationRef::default())
+          .units_per_em
+          .into(),
         outline_glyphs: font_ref.outline_glyphs(),
-        colr: font_ref.colr().ok(),
+        colr: colr.clone(),
         bitmap_strikes: font_ref.bitmap_strikes(),
         font_size,
         size: Size::new(font_size),
@@ -1500,6 +1518,7 @@ impl GlyphCache {
       normalized_coords,
       embolden,
       skew,
+      foreground,
     );
     for (index, glyph_id) in glyph_ids.enumerate() {
       let glyph = match resolved.entry(glyph_id) {

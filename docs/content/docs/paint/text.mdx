@@ -22,7 +22,7 @@ A paragraph is one `TextNode`. Its `runs` are pieces with one font and size, in 
 | `""`    | No shape, such as a space.     |
 | `null`  | A color or bitmap emoji glyph. |
 
-COLRv0 color glyphs arrive as `fill` drawables. Bitmap and COLRv1 emoji are left out of the tree.
+COLR color glyphs arrive as `fill` drawables, without the blend modes and masks a COLRv1 glyph may use. Bitmap emoji are left out of the tree.
 
 Draw a run's drawables in order. `-webkit-text-stroke` and faux bold arrive as `glyphs` with `stroke`, and `background-clip: text` as `masked`.
 

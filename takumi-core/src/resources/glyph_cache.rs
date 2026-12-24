@@ -124,7 +124,7 @@ mod tests {
   fn signature_of(glyph: &ResolvedGlyph) -> Option<u64> {
     match glyph {
       ResolvedGlyph::Outline(outline) => Some(outline.cache_signature()),
-      ResolvedGlyph::Bitmap(_) => None,
+      ResolvedGlyph::Bitmap(_) | ResolvedGlyph::Drawing(_) => None,
     }
   }
 

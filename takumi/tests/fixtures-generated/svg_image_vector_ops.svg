@@ -21,7 +21,7 @@
           <path d="M7.5 5c0 1.38-1.12 2.5-2.5 2.5s-2.5-1.12-2.5-2.5 1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5Z" fill="#34c759"/>
         </pattern>
         <path d="M10 110h120v80h-120Z" fill="url(#pat3)" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-dasharray="8 4" stroke-dashoffset="0"/>
-        <mask id="mk4" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="-100" y="-57.5" width="600" height="315">
+        <mask id="mk4" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="-200" y="-115" width="1200" height="630">
           <clipPath id="cp5">
             <path d="M142 102h96v96h-96Z"/>
           </clipPath>

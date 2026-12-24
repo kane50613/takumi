@@ -460,6 +460,8 @@ pub(super) struct Picture {
 pub(super) enum PictureContent {
   Bitmap(Option<Rc<SvgImageData>>),
   Svg(Rc<LayoutDocument>),
+  /// A color glyph's ops, in the picture's box.
+  Drawing(Rc<[SvgOp]>),
 }
 
 impl Picture {
