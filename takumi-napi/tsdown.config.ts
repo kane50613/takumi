@@ -14,6 +14,10 @@ const npmBugMessage = new RegExp(
   `${/(?=["'`]Cannot find native binding\. )/.source}(?:${stringLiteral})(?:\\s*\\+\\s*(?:${stringLiteral}))*`,
 );
 
+/** The lines of the generated ESM loader that make its `require`. */
+const createdRequire =
+  /^import \{ createRequire \} from "module";\n|^const require = createRequire\(import\.meta\.url\);\n/gm;
+
 const troubleshootingUrl = "https://takumi.kane.tw/docs/troubleshooting#cannot-find-native-binding";
 
 /** The platform package suffixes `@takumi-rs/core` publishes, such as `linux-x64-gnu`. */
@@ -85,6 +89,11 @@ const config: UserConfig = defineConfig({
       if (unpatched.length > 0) {
         throw new Error(`Generated loader patch matched nothing in: ${unpatched.join(", ")}`);
       }
+
+      writeFileSync(
+        new URL("dist/export.bun.mjs", import.meta.url),
+        bunLoader(readFileSync(new URL("dist/export.mjs", import.meta.url), "utf8")),
+      );
     },
   },
 });
@@ -105,6 +114,20 @@ function patchGeneratedLoader(content: string) {
       /(require(?:\$1)?)\((?!\/\* turbopackOptional: true \*\/ )/g,
       "$1(/* turbopackOptional: true */ ",
     );
+}
+
+/**
+ * The ESM loader with Bun's own `require`, whose literal paths Bun's bundler follows to copy the
+ * binary into its output. The Node loader makes one with `createRequire`, which it does not follow.
+ */
+function bunLoader(content: string) {
+  const loader = content.replace(createdRequire, "");
+
+  if (loader === content || loader.includes("createRequire")) {
+    throw new Error("Generated loader has no `createRequire` to leave out for Bun");
+  }
+
+  return loader;
 }
 
 /** The package suffix NAPI-RS names a target triple's platform package with, such as `linux-x64-gnu`. */

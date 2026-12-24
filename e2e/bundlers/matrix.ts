@@ -6,7 +6,8 @@ export interface Cell {
   build: string[];
   /** Build output, relative to `cwd`. Inspected for the backend and run from. */
   out: string;
-  runtime: "node" | "bun" | "workerd" | "none";
+  /** `executable` runs `entry` itself. */
+  runtime: "node" | "bun" | "workerd" | "executable" | "none";
   /** File inside `out` to run, relative to it. */
   entry?: string;
   /** `script` prints `magic <hex>`. `server` listens on `PORT` and serves a PNG at `path`. */
@@ -117,6 +118,24 @@ export const cells: Cell[] = [
     runtime: "node",
     entry: "node.js",
     isolated: false,
+    backend: "native",
+  },
+  {
+    name: "bun build --target=bun",
+    build: ["bun", "build", "src/node.ts", "--target=bun", "--outdir", "out/bun-bun"],
+    out: "out/bun-bun",
+    runtime: "bun",
+    entry: "node.js",
+    isolated: true,
+    backend: "native",
+  },
+  {
+    name: "bun build --compile",
+    build: ["bun", "build", "src/node.ts", "--compile", "--outfile", "out/compile/image"],
+    out: "out/compile",
+    runtime: "executable",
+    entry: "image",
+    isolated: true,
     backend: "native",
   },
   nitro("node-server", {
