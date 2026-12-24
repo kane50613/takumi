@@ -1,25 +1,11 @@
 ---
 title: Fumapress
-description: Generate Open Graph images and page metadata for every docs page with the built-in Fumapress Takumi plugin.
+description: Get an Open Graph image and meta tags for every docs page.
 ---
 
-[Fumapress](https://press.fumadocs.dev) is a docs framework on Waku. It ships a Takumi plugin that renders an image for every docs page and adds the matching meta tags. See the [Fumapress Takumi docs](https://press.fumadocs.dev/docs/plugins/takumi) for the full plugin API.
+[Fumapress](https://press.fumadocs.dev)'s `recommended` preset already includes its [Takumi plugin](https://press.fumadocs.dev/docs/plugins/takumi). Each page gets a 1200 × 630 WebP image.
 
-## Default setup
-
-The plugin is part of Fumapress's `recommended` preset, which is on by default. With no setup, every docs page gets a 1200 × 630 WebP image and these tags:
-
-```html title="Generated meta tags"
-<meta property="og:image" content="/docs/page.webp" />
-<meta property="og:image:width" content="1200" />
-<meta property="og:image:height" content="630" />
-<meta property="twitter:card" content="summary_large_image" />
-```
-
-<Callout type="warn">
-  Set `site.baseUrl` so `og:image` is an absolute URL. Without it, the tag holds a relative path,
-  which most crawlers cannot follow.
-</Callout>
+Set `site.baseUrl`, or `og:image` is a relative path that most crawlers cannot follow.
 
 ```tsx title="press.config.tsx"
 import { createPress } from "fumapress";
@@ -33,72 +19,35 @@ export default createPress(content).config({
 
 ## Customize the image
 
-Pass `ogImage` to `recommendedPreset()` to set options. It takes the options of `takumiPlugin()`, and `ogImage: false` turns the images off.
+Pass `ogImage` to `recommendedPreset()`. `ogImage: false` turns images off.
 
 ```tsx title="press.config.tsx"
-import { createPress, recommendedPreset } from "fumapress"; // [!code ++]
-
-export default createPress(content).config({
-  preset: recommendedPreset({ ogImage: { width: 1200 } }), // [!code ++]
-});
-```
-
-`getImage` returns the image for one page. It runs with the app context as `this`, so `this.siteConfig` and the loaders are available. This example uses the docs card from `fumadocs-ui/og/takumi` with a Google font:
-
-```tsx title="press.config.tsx"
-import { generate as generateOgNode } from "fumadocs-ui/og/takumi";
+import { generate } from "fumadocs-ui/og/takumi";
 import { recommendedPreset } from "fumapress";
 import { googleFonts } from "takumi-js/helpers";
 
-recommendedPreset({
+const preset = recommendedPreset({
   ogImage: {
     getImage(page) {
       return {
-        node: generateOgNode({
-          title: page.data.title,
-          description: page.data.description,
-          site: this.siteConfig.name,
-        }),
+        node: generate({ title: page.data.title, site: this.siteConfig.name }),
       };
     },
-    options: {
-      fonts: googleFonts([{ name: "Noto Serif", weight: [600, 800] }]),
-    },
+    options: { fonts: googleFonts(["Noto Serif"]) },
   },
 });
 ```
 
-`getImage` returns:
-
-| Field     | Type                            | Role                                      |
-| --------- | ------------------------------- | ----------------------------------------- |
-| `node`    | `ReactNode`                     | The content Takumi renders                |
-| `options` | `ImageResponseOptions`, partial | Forwarded to `ImageResponse`, no `format` |
-
 ## Options
 
-These come from `TakumiOptions` in `fumapress/plugins/takumi`:
+| Option     | Default                           | Effect                                                              |
+| :--------- | :-------------------------------- | :------------------------------------------------------------------ |
+| `getImage` | Title and description card        | `(page) => { node, options? }`. `this` is the app context.          |
+| `options`  | none                              | `ImageResponse` options for every image. `getImage` overrides them. |
+| `width`    | `1200`                            | Image width and `og:image:width`                                    |
+| `height`   | `630`                             | Image height and `og:image:height`                                  |
+| `path`     | `/` static, or `/_takumi` dynamic | Route prefix for image URLs                                         |
 
-| Option     | Default                               | Notes                                                      |
-| ---------- | ------------------------------------- | ---------------------------------------------------------- |
-| `getImage` | A built-in title and description card | `(page) => { node, options? }` <sup>1</sup>                |
-| `options`  | None                                  | `ImageResponse` options shared by every image <sup>2</sup> |
-| `width`    | `1200`                                | Image width, also written to `og:image:width`              |
-| `height`   | `630`                                 | Image height, also written to `og:image:height`            |
-| `path`     | `/` (static) or `/_takumi` (dynamic)  | Route prefix for image URLs                                |
+The output is always WebP, so there is no `format` option.
 
-<sup>1</sup> Inside `getImage`, `this` is the app context.
-
-<sup>2</sup> `getImage` overrides them per page.
-
-The plugin always encodes WebP, so `format` is not an option.
-
-### Image paths
-
-Image paths follow page slugs. A page at `/docs/styles` gets `/docs/styles.webp` under `path`, and a section index gets `index.webp`. With i18n, the locale segment comes first.
-
-## Fonts
-
-Takumi never reads system fonts. To cover characters outside the built-in Latin font, load families through `options.fonts`. Put fonts every page uses in the shared `options`, so they resolve once.
-
-See [Fonts](/docs/fonts), and [Styles](/docs/styles) for the template.
+Image URLs follow page URLs, such as `/docs/styles.webp`. The root page gets `index.webp`.

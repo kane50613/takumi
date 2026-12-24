@@ -1,20 +1,16 @@
 {
-  "title": "CLI",
+  "title": "Command line",
   "description": "Render HTML files from a terminal or a script",
-  "root": true,
-  "icon": "Terminal",
   "pages": [
-    "index",
     "install",
-    "---[BookOpen]Guides---",
+    "---Guides---",
     "images",
     "pdf",
     "fonts",
     "file-access",
     "scripting",
     "paint",
-    "---[Library]Reference---",
-    "reference",
-    "[Styles](/docs/styles)"
+    "---Reference---",
+    "reference"
   ]
 }

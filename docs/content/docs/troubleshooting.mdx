@@ -1,29 +1,33 @@
 ---
 title: Troubleshooting
-description: Search an error message from your build or server logs and apply the fix for your runtime and bundler.
+description: Find your error message and apply the fix.
 ---
 
-Search this page for the error message from your build or server logs. If the failure depends on your runtime, start with the import table in the next section.
+Search this page for your error message.
 
 ## Pick the right entry
 
-Check that your import matches the runtime and bundler. The table lists the import for each target.
-
-| Target                                  | Import                                                                                   |
-| --------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Node.js, Bun, Deno, Cloudflare Workers  | `takumi-js` / `takumi-pdf`                                                               |
-| Node.js or Bun without the native addon | `takumi-js` with a [`module`](/docs#use-webassembly-in-nodejs) from `takumi-js/wasm-url` |
-| A Next.js route, either runtime         | `takumi-js` / `takumi-pdf/next`                                                          |
-| A browser bundle, image output          | `takumi-js/wasm/no-init` plus `takumi-js/wasm-url`                                       |
-| A browser or web worker bundle, PDF     | `takumi-pdf/no-init` plus `takumi-pdf/wasm-url`                                          |
-
-The default entry follows the export conditions your bundler sets. If it picks the wrong build, use the runtime-specific entry.
+| Target                          | Import                                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Node.js, Bun, Deno, Workers     | `takumi-js` / `takumi-pdf`                                                                        |
+| Node.js or Bun, no native addon | `takumi-js` with a [`module`](/docs/runtimes#use-webassembly-in-nodejs) from `takumi-js/wasm-url` |
+| Next.js route                   | `takumi-js` / `takumi-pdf/next`                                                                   |
+| Browser, images                 | `takumi-js/wasm/no-init` and `takumi-js/wasm-url`                                                 |
+| Browser or web worker, PDF      | `takumi-pdf/no-init` and `takumi-pdf/wasm-url`                                                    |
 
 ## Bundler errors
 
 ### Export default doesn't exist in target module
 
-Load the WebAssembly binary yourself.
+Your bundler picked the Vite entry. Upgrade Takumi first. If it still fails, load the WebAssembly file yourself:
+
+```ts title="takumi-js"
+import { init, Renderer } from "takumi-js/wasm/no-init";
+import wasmUrl from "takumi-js/wasm-url";
+
+await init({ module_or_path: wasmUrl });
+const renderer = new Renderer();
+```
 
 ```ts title="takumi-pdf"
 import init, { render } from "takumi-pdf/no-init";
@@ -32,48 +36,29 @@ import wasmUrl from "takumi-pdf/wasm-url";
 await init({ module_or_path: wasmUrl });
 ```
 
-```ts title="takumi-js"
-import { init, Renderer } from "takumi-js/wasm/no-init";
-import wasmUrl from "takumi-js/wasm-url";
-
-await init({ module_or_path: wasmUrl });
-
-const renderer = new Renderer();
-```
-
-`takumi-js/wasm/no-init` exports `init` by name, not as the default export. Its `Renderer` takes a node tree. Build one with [`fromJsx`](/docs/reference/helpers#parsing-templates).
-
-The cause is that your browser bundle resolved the entry made for Vite. That entry imports the binary with a `?url` suffix, which only Vite understands.
+The `takumi-js` renderer takes a node tree or HTML. [`fromJsx`](/docs/reference/helpers#parsing-templates) turns JSX into a node tree.
 
 ### non-ecmascript placeable asset
 
-Keep `@takumi-rs/core` out of the bundle:
+Keep the native addon out of the bundle:
 
 ```ts title="next.config.ts"
 const config: NextConfig = {
   serverExternalPackages: ["@takumi-rs/core"], // [!code ++]
 };
 ```
-
-The package holds a native `.node` addon, which no bundler can inline. `takumi-pdf` needs no entry here, because it runs on WebAssembly only.
 
 ### Cannot find module '@takumi-rs/core-42dc295dcb05a7ef'
 
-Add the `serverExternalPackages` entry above, then delete `.next` and start again. This is the same native addon in dev mode, where Turbopack rewrote the specifier to an internal id, which Node.js cannot resolve at runtime.
+Add the `serverExternalPackages` line above, delete `.next`, and start again.
+
+<span id="keep-the-package-out-of-the-bundle" />
+<span id="hoist-the-native-package" />
+<span id="install-the-package-for-your-deploy-target" />
 
 ### Cannot find native binding
 
-`@takumi-rs/core` loads a platform-specific native package, and the one for the current platform is missing. The error names that package, such as `@takumi-rs/core-linux-x64-gnu`. Check the bundler, package hoisting, and the deploy target.
-
-#### Keep the package out of the bundle
-
-A bundler that inlines `@takumi-rs/core` leaves its platform package behind. Mark it external so it loads from `node_modules` at runtime:
-
-```ts title="next.config.ts"
-const config: NextConfig = {
-  serverExternalPackages: ["@takumi-rs/core"], // [!code ++]
-};
-```
+`takumi-js` reports this as `Failed to load the native @takumi-rs/core backend`. The native package for your platform is missing. First, keep `@takumi-rs/core` out of the bundle. In Next.js, use the line above. In Vite:
 
 ```ts title="vite.config.ts"
 export default defineConfig({
@@ -81,27 +66,10 @@ export default defineConfig({
 });
 ```
 
-#### Hoist the native package
+If you install on one platform and deploy to another, install for the target:
 
-A package manager with a virtual store, such as pnpm, must hoist the native binary. Add the pattern, then run `pnpm i` again.
-
-```yaml title="pnpm-workspace.yaml"
-publicHoistPattern:
-  - "@takumi-rs/core-*"
-```
-
-With pnpm older than 10.5.0, put the setting in `.npmrc` instead:
-
-```text title=".npmrc"
-public-hoist-pattern[]=@takumi-rs/core-*
-```
-
-#### Install the package for your deploy target
-
-Package managers install the native package for the machine that runs the install. Installing on macOS and deploying to Linux leaves the Linux package missing. Install it explicitly:
-
-```npm
-npm install @takumi-rs/core-linux-x64-gnu
+```bash
+bun install --os=linux --cpu=x64
 ```
 
 | Target                   | Package                            |
@@ -115,9 +83,18 @@ npm install @takumi-rs/core-linux-x64-gnu
 | Windows x64              | `@takumi-rs/core-win32-x64-msvc`   |
 | Windows arm64            | `@takumi-rs/core-win32-arm64-msvc` |
 
+With pnpm, also hoist the package and reinstall:
+
+```yaml title="pnpm-workspace.yaml"
+publicHoistPattern:
+  - "@takumi-rs/core-*"
+```
+
+Before pnpm 10.5.0, put `public-hoist-pattern[]=@takumi-rs/core-*` in `.npmrc`.
+
 ### Cannot find package '#backend'
 
-Nitro's dependency trace copies `takumi-js` but can leave out the backend file that its `#backend` import picks for your runtime, so the route fails on its first render. Trace the whole package by listing it in `traceDeps` with a trailing `*`:
+Nitro left out a file. Trace the whole package:
 
 ```ts title="nitro.config.ts"
 export default defineConfig({
@@ -125,11 +102,9 @@ export default defineConfig({
 });
 ```
 
-The tracer bug is [unjs/nf3#69](https://github.com/unjs/nf3/issues/69).
-
 ### Module not found: Can't resolve './takumi_pdf_wasm_bg.js'
 
-On Turbopack, remove the rule that causes it:
+With Turbopack, remove this rule:
 
 ```ts title="next.config.ts"
 const config: NextConfig = {
@@ -139,33 +114,23 @@ const config: NextConfig = {
 };
 ```
 
-On webpack or Rspack with `target: "node"`, upgrade instead:
+With webpack or Rspack and `target: "node"`, upgrade:
 
 ```npm
-npm install takumi-pdf@latest @takumi-rs/wasm@latest
+npm i takumi-pdf@latest @takumi-rs/wasm@latest
 ```
-
-The rule tells the bundler to instantiate the binary itself. The bundler then looks for wasm-bindgen glue next to the binary, but the package ships the glue in `dist` and only the binary in `pkg`.
 
 ### Module parse failed: Unexpected character '\0'
 
-Upgrade, then build again:
-
-```npm
-npm install takumi-pdf@latest @takumi-rs/wasm@latest
-```
-
-Rspack parsed the binary as JavaScript, for the same reason as above.
+Upgrade with the command above, then build again.
 
 ### ENOENT: no such file or directory, open '.../pkg/takumi_pdf_wasm_bg.wasm'
 
-Mark the package external for that build:
+`bun build --target=node` and esbuild bundle the code but not the binary. With Bun, build with `--target=bun`, which copies it. Or mark `takumi-pdf` external:
 
-```js title="esbuild"
-esbuild.build({ external: ["takumi-pdf"] });
+```bash
+bun build server.ts --target=node --outdir=dist --external takumi-pdf
 ```
-
-The Node.js entry finds the binary with `new URL(specifier, import.meta.url)`. esbuild, Rollup, and Bun's bundler flatten that entry into one file and leave the call alone, so the path points next to your output instead of into `node_modules`. Vite, webpack, and Turbopack rewrite the call and copy the binary, so they need no change.
 
 ### Unable to locate Takumi WASM asset for SSR
 
@@ -175,91 +140,83 @@ Keep the package external for SSR:
 export default { ssr: { external: ["takumi-pdf"] } };
 ```
 
-Vite writes the client asset and the server chunk to different directories. The entry checks the usual layouts for the binary, and an external package skips that search. If your framework must bundle the package, [open an issue](https://github.com/kane50613/takumi/issues) with your output layout.
+If you must bundle it, [open an issue](https://github.com/kane50613/takumi/issues) with your output layout.
 
 ## Render errors
 
 ### No font the text can use draws क (U+0915)
 
-Check that each font's `unicodeRange` includes the characters the error names, and that its family is in the `font-family` stack. If none of your fonts has them, add one that does to your `fonts` list. `googleFonts` comes from `@takumi-rs/helpers`, which you install next to the package you render with:
+Add a font that has the character:
 
 ```npm
 npm i @takumi-rs/helpers
 ```
 
-```ts title="Add a Devanagari font"
+```tsx
 import { googleFonts } from "@takumi-rs/helpers";
 import { render } from "takumi-pdf";
 
-const pdf = await render(document, {
-  fonts: [...fonts, ...(await googleFonts(["Noto Sans Devanagari"]))],
+const pdf = await render(<p>क</p>, {
+  fonts: await googleFonts(["Noto Sans Devanagari"]), // [!code highlight]
 });
+await Bun.write("out.pdf", pdf);
 ```
 
-A `unicodeRange` subset can claim a character it has no glyph for. A font draws only the characters in both its `unicodeRange` and its own character map, the [effective character map](https://drafts.csswg.org/css-fonts-4/#effective-character-map) of CSS Fonts 4, so the render moves such a character on to the next family in the stack. This error means no family drew it.
-
-The PDF renderer stops on uncovered characters, because they would be missing from both the page and its text layer. To draw them as blanks or as the font's placeholder glyph instead, set [`uncoveredText`](/docs/pdf/assets).
+If you already have one, check its `unicodeRange` and add its family to `font-family`. To draw a blank or placeholder instead, set [`uncoveredText`](/docs/pdf/assets).
 
 ### A PDF cannot draw filter: blur(2px)
 
-Remove the filter, or rasterize that subtree yourself and place it as an `<img>`. PDF has no blur operator, so `filter: blur()` and `drop-shadow()` cannot be drawn. The renderer stops rather than ship a page that differs from the image output.
+PDF has no blur, so `blur()` and `drop-shadow()` fail. Remove the filter, or render that part to an image and use `<img>`.
 
-### An error occurred while decoding the image data
+### Image could not be decoded [#an-error-occurred-while-decoding-the-image-data]
 
-In PDF output, re-encode the image as PNG, JPEG, or WebP. The message may start with `Image could not be decoded`. A PDF embeds those three formats as they are. Other formats, such as GIF, need decoding, and the PDF build decodes only PNG. An image under a CSS `filter` needs its pixels too, so a JPEG or WebP under a filter raises this error.
+The rest of the message names the image. In a PDF, use PNG, JPEG, or WebP. An image under a CSS `filter` must be PNG.
 
 ### Invalid viewport dimensions: a canvas holds 1 to 64 megapixels
 
-Shrink the viewport. 8192 × 8192 is the largest square that fits. A zero-sized viewport raises the same error. To go larger, render in tiles and stitch them. See [Render large canvases](/docs/performance#render-large-canvases).
+The width or height is zero, or the canvas is too large. Content with no size of its own, such as one image that did not load, gives zero. 8192 × 8192 is the largest square. For more, render tiles and join them.
 
 ### The content spans more than 20000 pages
 
-Give the tree a height that resolves. A percentage height in a paged render has nothing to resolve against, so the content grows until the page limit stops it.
+A percentage height has nothing to resolve against in a paged render. Set a fixed height.
+
+### TypeError: fetch failed
+
+The download of a remote image failed. Node.js's `fetch` can drop some connections ([#349](https://github.com/kane50613/takumi/issues/349)). Pass the image as a base64 data URL.
+
+## An image is blank
+
+A relative `src` such as `/logo.png` is not downloaded and prints no warning. Use the full URL, or [pass the bytes](/docs/images#pre-fetched-images).
 
 ## Handle warnings
 
-A log line that starts with `takumi: ` is a warning. The render finished, but it went without something its source asks for, such as a font, a family, an image, or a CSS property takumi does not support. [What a render could not draw](/docs/fonts#what-a-render-could-not-draw) lists the font and image warnings. Takumi prints every warning through `console.warn`, so a warning that repeats across renders prints each time.
+A log line starting with `takumi: ` means the render finished without something you asked for. There is no option to silence these. To send them elsewhere, wrap `console.warn`:
 
-Takumi has no option to take the warnings or silence them. To send them to your error tracker, wrap `console.warn` before you render:
-
-```ts twoslash title="Send warnings to Sentry"
-declare const Sentry: {
-  captureMessage(message: string, context: { level: "warning" }): void;
-};
-// ---cut---
+```ts twoslash
 const warn = console.warn;
 
 console.warn = (...data: unknown[]) => {
   if (typeof data[0] === "string" && data[0].startsWith("takumi: ")) {
-    Sentry.captureMessage(data[0], { level: "warning" });
+    // send data[0] to your error tracker
   }
 
   warn(...data);
 };
 ```
 
-## Node.js
+<span id="layout" />
 
-### TypeError: fetch failed
+## The layout is not what I expected
 
-Pass the image as a base64 data URL, which skips the fetch. Node.js's fetch, through [undici](https://github.com/nodejs/undici), can drop the socket while loading a remote `img` URL ([#349](https://github.com/kane50613/takumi/issues/349)).
+Outline every node with `drawDebugBorder`:
 
-## Layout
+```tsx twoslash
+import { render } from "takumi-js";
 
-### The layout is not what I expected
-
-Set `drawDebugBorder` to outline every node:
-
-```tsx title="Outline every node"
-import { ImageResponse } from "takumi-js/response";
-
-export function GET() {
-  return new ImageResponse(<div tw="flex w-full h-full p-8">Hello</div>, {
-    width: 1200,
-    height: 630,
-    drawDebugBorder: true,
-  });
-}
+const image = await render(<div tw="flex w-full h-full p-8">Hello</div>, {
+  drawDebugBorder: true, // [!code highlight]
+});
+await Bun.write("debug.png", image);
 ```
 
-If the outlines look right and the render still does not, [file an issue](https://github.com/kane50613/takumi/issues).
+If the outlines look right and the picture does not, [file an issue](https://github.com/kane50613/takumi/issues).
