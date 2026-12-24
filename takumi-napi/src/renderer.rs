@@ -535,11 +535,11 @@ impl Renderer {
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<PdfRenderTask>> {
     Ok(AsyncTask::with_optional_signal(
-      PdfRenderTask::new(
+      PdfRenderTask(PdfJob::new(
         NodeSource::from_js(source)?,
         read_options(options)?,
         Arc::clone(&self.state),
-      ),
+      )),
       signal,
     ))
   }

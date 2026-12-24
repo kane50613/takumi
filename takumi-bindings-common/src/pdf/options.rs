@@ -4,7 +4,11 @@
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::{FontScope, FontStore, input::ImageSource, number};
+use crate::{
+  FontScope, FontStore,
+  input::{ImageSource, ListedFonts},
+  number,
+};
 use takumi_core::{
   Fonts,
   layout::{inline::GraphemeImages, node::Node},
@@ -335,6 +339,12 @@ impl PdfRenderOptions {
   /// The fonts a render under these options draws with, as `fonts` holds them now.
   pub fn render_fonts(&self, fonts: &FontStore) -> Arc<Fonts> {
     fonts.for_render(&self.font_scope)
+  }
+
+  /// The fonts a needs pass under these options reads with, as `fonts` holds them now, falling
+  /// back through the families `listed` describes when the options name none.
+  pub fn needs_fonts(&mut self, fonts: &FontStore, listed: Option<&ListedFonts>) -> Arc<Fonts> {
+    fonts.for_needs(&mut self.font_families, listed, &self.font_scope)
   }
 
   /// Every band, the page rules' included.

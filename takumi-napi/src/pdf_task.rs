@@ -18,6 +18,8 @@ use crate::{
 /// A document and its options as JS passed them, parsed on the worker.
 pub(crate) struct PdfJob {
   input: Option<(NodeSource, PdfRenderOptions)>,
+  /// The fonts as they were when the call was made, so a later change leaves this one alone.
+  fonts: Arc<Fonts>,
   state: Arc<RendererState>,
 }
 
@@ -27,8 +29,11 @@ impl PdfJob {
     options: PdfRenderOptions,
     state: Arc<RendererState>,
   ) -> Self {
+    let fonts = options.render_fonts(&state.fonts);
+
     Self {
       input: Some((source, options)),
+      fonts,
       state,
     }
   }
@@ -46,24 +51,7 @@ impl PdfJob {
 }
 
 /// A render to PDF bytes.
-pub struct PdfRenderTask {
-  job: PdfJob,
-  /// The fonts as they were when the call was made, so a later change leaves this one alone.
-  fonts: Arc<Fonts>,
-}
-
-impl PdfRenderTask {
-  pub(crate) fn new(
-    source: NodeSource,
-    options: PdfRenderOptions,
-    state: Arc<RendererState>,
-  ) -> Self {
-    Self {
-      fonts: options.render_fonts(&state.fonts),
-      job: PdfJob::new(source, options, state),
-    }
-  }
-}
+pub struct PdfRenderTask(pub(crate) PdfJob);
 
 impl Task for PdfRenderTask {
   type Output = Vec<u8>;
@@ -72,9 +60,9 @@ impl Task for PdfRenderTask {
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
       self
-        .job
+        .0
         .document()?
-        .render(&self.fonts, &self.job.state.cache)
+        .render(&self.0.fonts, &self.0.state.cache)
         .map_err(map_error)
     })
   }
@@ -93,11 +81,10 @@ impl Task for PdfMeasureTask {
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      let document = self.0.document()?;
-      let state = &self.0.state;
-
-      document
-        .measure(&state.fonts, &state.cache)
+      self
+        .0
+        .document()?
+        .measure(Arc::clone(&self.0.fonts), &self.0.state.cache)
         .map_err(map_error)
     })
   }
@@ -119,14 +106,19 @@ pub struct PdfNeedsTask {
 impl PdfNeedsTask {
   pub(crate) fn new(
     source: NodeSource,
-    options: PdfRenderOptions,
+    mut options: PdfRenderOptions,
     fonts: Option<Vec<ListedFont>>,
     state: Arc<RendererState>,
   ) -> Self {
     let listed = fonts.map(|fonts| state.fonts.read_listed(fonts));
+    let fonts = options.needs_fonts(&state.fonts, listed.as_ref());
 
     Self {
-      job: PdfJob::new(source, options, state),
+      job: PdfJob {
+        input: Some((source, options)),
+        fonts,
+        state,
+      },
       listed,
     }
   }
@@ -138,11 +130,10 @@ impl Task for PdfNeedsTask {
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      let document = self.job.document()?;
-      let state = &self.job.state;
-
-      document
-        .needs(&state.fonts, &state.cache, self.listed.as_ref())
+      self
+        .job
+        .document()?
+        .needs(Arc::clone(&self.job.fonts), &self.job.state.cache)
         .map_err(map_error)
     })
   }

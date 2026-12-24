@@ -270,9 +270,11 @@ impl PdfRenderer {
     node: NodeType,
     options: Option<MeasureOptionsType>,
   ) -> Result<MeasuredSizeType, js_sys::Error> {
+    let options = read_options(options.map(Into::into))?;
+    let fonts = options.render_fonts(&self.fonts);
     let measured = self
-      .read_document(node, read_options(options.map(Into::into))?)?
-      .measure(&self.fonts, &self.cache)
+      .read_document(node, options)?
+      .measure(fonts, &self.cache)
       .map_err(map_error)?;
 
     Ok(
@@ -293,9 +295,11 @@ impl PdfRenderer {
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, js_sys::Error> {
     let listed = self.fonts.listed(fonts.map(Into::into))?;
+    let mut options = read_options(options.map(Into::into))?;
+    let fonts = options.needs_fonts(&self.fonts, listed.as_ref());
     let needs = self
-      .read_document(node, read_options(options.map(Into::into))?)?
-      .needs(&self.fonts, &self.cache, listed.as_ref())
+      .read_document(node, options)?
+      .needs(fonts, &self.cache)
       .map_err(map_error)?;
 
     Ok(

@@ -24,8 +24,8 @@ use takumi_pdf::{
 };
 
 use crate::{
-  FontStore, append_css,
-  input::{ListedFonts, decode_images, retain_svg},
+  append_css,
+  input::{decode_images, retain_svg},
   parse_lang,
   source_cache::ParsedSource,
   stylesheet,
@@ -167,22 +167,18 @@ impl Document {
   }
 
   /// The main tree's laid-out size in CSS px.
-  pub fn measure(mut self, fonts: &FontStore, cache: &Cache) -> Result<MeasuredSize, Error> {
-    let inputs = measure_inputs(&mut self.options, fonts, cache, None)?;
+  pub fn measure(mut self, fonts: Arc<Fonts>, cache: &Cache) -> Result<MeasuredSize, Error> {
+    let inputs = measure_inputs(&mut self.options, fonts, cache)?;
 
     takumi_pdf::measure(inputs.options(self.node)).map_err(Error::from_display)
   }
 
-  /// The images the document and its bands look up and the pending fonts their text loads.
-  pub fn needs(
-    mut self,
-    fonts: &FontStore,
-    cache: &Cache,
-    listed: Option<&ListedFonts>,
-  ) -> Result<RenderNeeds, Error> {
+  /// The images the document and its bands look up and the pending fonts their text loads, with
+  /// `fonts` as [`PdfRenderOptions::needs_fonts`] gives them.
+  pub fn needs(mut self, fonts: Arc<Fonts>, cache: &Cache) -> Result<RenderNeeds, Error> {
     retain_svg(&mut self.options.images);
 
-    let inputs = measure_inputs(&mut self.options, fonts, cache, listed)?;
+    let inputs = measure_inputs(&mut self.options, fonts, cache)?;
     let bands = self
       .options
       .bands_mut()
@@ -213,13 +209,12 @@ fn layout(options: &PdfRenderOptions, cache: &Cache) -> Result<Layout, Error> {
 /// What the document's trees lay out with as `measure` lays them out.
 fn measure_inputs(
   options: &mut PdfRenderOptions,
-  fonts: &FontStore,
+  fonts: Arc<Fonts>,
   cache: &Cache,
-  listed: Option<&ListedFonts>,
 ) -> Result<MeasureInputs, Error> {
   Ok(MeasureInputs {
     layout: layout(options, cache)?,
-    fonts: fonts.for_needs(&mut options.font_families, listed, &options.font_scope),
+    fonts,
     stylesheet: stylesheet(cache, options.css.take(), Vec::new()).map_err(Error::from_display)?,
     cache: cache.clone(),
     font_families: options.font_families.take().map(FontFamily::from_names),
