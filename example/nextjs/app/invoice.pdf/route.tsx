@@ -1,4 +1,4 @@
-import { render } from "takumi-pdf/next";
+import { render } from "takumi-pdf";
 import Invoice from "./Invoice";
 
 export async function GET() {

@@ -50,14 +50,18 @@ export default function Image() {
 
 ## Render a PDF
 
-Import from `takumi-pdf/next`. It needs no `serverExternalPackages` entry and runs on the Node.js and Edge runtimes.
-
 ```npm
 npm i takumi-pdf
 ```
 
+Keep it out of the bundle too:
+
+```ts title="next.config.ts"
+serverExternalPackages: ["@takumi-rs/core", "takumi-pdf"],
+```
+
 ```tsx title="app/invoice.pdf/route.tsx"
-import { render } from "takumi-pdf/next";
+import { render } from "takumi-pdf";
 
 export async function GET() {
   const pdf = await render(<h1>Invoice 1042</h1>, { size: "a4" });
@@ -65,5 +69,7 @@ export async function GET() {
   return new Response(pdf, { headers: { "content-type": "application/pdf" } });
 }
 ```
+
+On the Edge runtime, import from `takumi-pdf/next`. It needs no config.
 
 See [Pagination](/docs/pdf/pagination), [Headers & footers](/docs/pdf/headers), and [bundler errors](/docs/troubleshooting#bundler-errors).
