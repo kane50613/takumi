@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { render } from "takumi-pdf";
 
-/** Whether this process mapped a native addon of Takumi's, read from Linux. */
+/** The binding this process loaded, from the files Linux mapped for it. */
 function backend(): "native" | "wasm" {
-  return /\/[^/\n]*\.node$/m.test(readFileSync("/proc/self/maps", "utf8")) ? "native" : "wasm";
+  return /\/core\.[\w-]+\.node$/m.test(readFileSync("/proc/self/maps", "utf8")) ? "native" : "wasm";
 }
 
 export async function handle(): Promise<Response> {
