@@ -7,7 +7,7 @@ use takumi_core::geometry::{Point, Size};
 
 use super::{
   MaskView,
-  blit::{HighpBlend, OpaqueSource, OverlayBounds, RowBlend, blit_rows},
+  blit::{HighpBlend, OverlayBounds, RowBlend, blit_rows},
 };
 use crate::{
   BackgroundTile, RenderContext,
@@ -107,7 +107,7 @@ impl GradientTile {
   /// The rows over columns `x_start..x_start + width`, what repeats filled once.
   pub(crate) fn rows<P: ShadedPixel>(&self, x_start: u32, width: u32) -> GradientRows<'_, P> {
     let repeat = match self.shader.constant_axis() {
-      Some((ConstantAxis::Vertical, period)) => {
+      Some((ConstantAxis::Vertical, period)) if self.height() as usize > period => {
         let width = width as usize;
         let mut rows = vec![P::default(); period * width];
 
@@ -122,7 +122,7 @@ impl GradientTile {
         RowRepeat::Rows { period, rows }
       }
       Some((ConstantAxis::Horizontal, period)) => RowRepeat::Pixels { period },
-      None => RowRepeat::None,
+      _ => RowRepeat::None,
     };
 
     GradientRows {
@@ -147,21 +147,24 @@ impl GradientTile {
     };
     let pixels = pixmap.pixels_mut();
 
-    let opaque = mode == BlendMode::Normal && self.shader.is_opaque();
+    // Skia reduces src-over to src for an opaque shader at full coverage.
+    if mode == BlendMode::Normal && combined_mask.is_none() && self.shader.is_opaque() {
+      let rows = self.rows(bounds.source_x(), bounds.width());
 
-    if self.shader.draws_in_highp(mode) {
+      for y in bounds.y_min..bounds.y_max {
+        rows.fill(
+          (y - bounds.offset_y) as u32,
+          0,
+          bounds.row_mut(pixels, width, y),
+        );
+      }
+    } else if self.shader.draws_in_highp(mode) {
       let blend = HighpBlend {
         mode,
         dithered: self.shader.dithers(),
       };
 
-      if opaque {
-        self.blit_rows(pixels, width, bounds, OpaqueSource(blend), combined_mask);
-      } else {
-        self.blit_rows(pixels, width, bounds, blend, combined_mask);
-      }
-    } else if opaque {
-      self.blit_rows(pixels, width, bounds, OpaqueSource(mode), combined_mask);
+      self.blit_rows(pixels, width, bounds, blend, combined_mask);
     } else {
       self.blit_rows(pixels, width, bounds, mode, combined_mask);
     }
@@ -178,10 +181,7 @@ impl GradientTile {
   ) where
     B::Pixel: ShadedPixel,
   {
-    let rows = self.rows(
-      (bounds.x_min - bounds.offset_x) as u32,
-      (bounds.x_max - bounds.x_min) as u32,
-    );
+    let rows = self.rows(bounds.source_x(), bounds.width());
 
     blit_rows(
       pixels,
@@ -221,11 +221,19 @@ impl<P: ShadedPixel> GradientRows<'_, P> {
         out.copy_from_slice(&row[offset..offset + out.len()]);
       }
       RowRepeat::Pixels { period } => {
-        let shaded = (*period).min(out.len());
+        let mut written = (*period).min(out.len());
 
-        P::shade_row(self.shader, x, device_y, &mut out[..shaded]);
-        for index in shaded..out.len() {
-          out[index] = out[index - period];
+        P::shade_row(self.shader, x, device_y, &mut out[..written]);
+        if written == 1 {
+          out.fill(out[0]);
+          return;
+        }
+
+        while written < out.len() {
+          let copy = written.min(out.len() - written);
+
+          out.copy_within(..copy, written);
+          written += copy;
         }
       }
       RowRepeat::None => P::shade_row(self.shader, x, device_y, out),
@@ -254,15 +262,16 @@ pub(crate) fn try_overlay_gradient_tile(
 mod tests {
   use super::*;
   use crate::{
-    Fonts,
+    Fonts, PaintSource,
     blend::blend_highp_pixel,
     gradient::{
       GradientShape, GradientStop,
       tests::{BLUE, LIME, RED, row, stop, svg_gradient},
     },
+    int_rect::IntRect,
     pixmap::Pixmap,
     source_over::composite_premultiplied_over,
-    style::{FromCssStr, SizingContext},
+    style::{FromCssStr, ImageScalingAlgorithm, SizingContext},
     viewport::Viewport,
   };
   use takumi_core::paint::SpreadMethod;
@@ -605,6 +614,99 @@ mod tests {
             assert_eq!(
               copied, full,
               "{css} dither {dither} from {x_start} + {offset} row {y}"
+            );
+          }
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn clipped_draws_rasterize_only_up_to_their_sample_count() {
+    let size = Size::new(60, 30);
+    let tile = BackgroundTile::Gradient(tile("linear-gradient(red,blue)", size, false));
+    let source = PaintSource::from(&tile);
+
+    for (width, height, algorithm, cached) in [
+      (60, 30, ImageScalingAlgorithm::Pixelated, true),
+      (30, 15, ImageScalingAlgorithm::Pixelated, false),
+      (30, 15, ImageScalingAlgorithm::Auto, true),
+      (30, 14, ImageScalingAlgorithm::Auto, false),
+    ] {
+      let bounds = OverlayBounds::new(Size::new(width, height), Point::default(), size).unwrap();
+      let mut raster = None;
+      let resolved = source.resolve_for_sampling(bounds, algorithm, &mut raster);
+
+      assert_eq!(resolved.get_pixel(31, 4), tile.get_pixel(31, 4));
+      assert_eq!(raster.is_some(), cached);
+    }
+  }
+
+  #[test]
+  fn cropped_gradients_match_sampling_at_the_original_coordinates() {
+    let size = Size::new(117, 36);
+
+    for css in [
+      "linear-gradient(33deg, #b487, #123, transparent)",
+      "linear-gradient(to right, #abc, #0125)",
+      "radial-gradient(circle at 75% 0%, #6d38, #fff)",
+      "conic-gradient(from 20deg, red, blue, #3f37)",
+    ] {
+      for dither in [false, true] {
+        let tile = BackgroundTile::Gradient(placed_tile(css, size, Point::new(-3, 7), dither));
+
+        for rect in [
+          IntRect::from_size(0, 0, 117, 36),
+          IntRect::from_size(9, 3, 101, 19),
+        ] {
+          let cut = tile.cut(rect).unwrap();
+
+          for (i, &pixel) in cut.pixels().iter().enumerate() {
+            let x = rect.left as u32 + i as u32 % rect.width();
+            let y = rect.top as u32 + i as u32 / rect.width();
+
+            assert_eq!(pixel, tile.get_pixel(x, y), "{css} ({x}, {y})");
+          }
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn clipped_opaque_rows_match_shading_one_device_pixel_at_a_time() {
+    let size = Size::new(155, 19);
+    let canvas = Size::new(143, 14);
+
+    for css in [
+      "linear-gradient(to right, #123, #abc)",
+      "linear-gradient(to bottom, #aaa, #bbb)",
+      "linear-gradient(63deg in oklab, red, lime, blue)",
+      "radial-gradient(ellipse at 25% 55%, red, blue)",
+      "conic-gradient(from 21deg, #234, #345, #aef)",
+    ] {
+      for dither in [false, true] {
+        let tile = placed_tile(css, size, Point::new(-7, 13), dither);
+        let mut pixmap = Pixmap::new(canvas).unwrap();
+
+        assert!(tile.shader.is_opaque(), "{css}");
+        pixmap.pixels_mut().fill([30, 10, 50, 71]);
+        tile.overlay(
+          &mut pixmap.as_mut(),
+          Point::new(-3.0, -2.0),
+          BlendMode::Normal,
+          None,
+        );
+
+        for (y, row) in pixmap
+          .pixels()
+          .chunks_exact(canvas.width as usize)
+          .enumerate()
+        {
+          for (x, &pixel) in row.iter().enumerate() {
+            assert_eq!(
+              pixel,
+              tile.get_pixel(x as u32 + 3, y as u32 + 2),
+              "{css} dither {dither} at {x},{y}"
             );
           }
         }
