@@ -15,6 +15,8 @@ pub enum Overflow {
   Clip,
   /// The automatic minimum size of this node as a flexbox/grid item should be `0`.
   /// Content that overflows this node should *not* contribute to the scroll region of its parent.
+  ///
+  /// `auto`, `scroll`, and `overlay` read as this, a scroll container at rest without scrollbars.
   Hidden,
 }
 
@@ -22,7 +24,7 @@ impl_css_enum!(
   Overflow,
   "visible" => Overflow::Visible,
   "clip" => Overflow::Clip,
-  "hidden" => Overflow::Hidden,
+  "hidden" | "auto" | "scroll" | "overlay" => Overflow::Hidden,
 );
 
 impl TailwindPropertyParser for Overflow {
@@ -30,7 +32,7 @@ impl TailwindPropertyParser for Overflow {
     match_ignore_ascii_case! {token,
       "visible" => Some(Overflow::Visible),
       "clip" => Some(Overflow::Clip),
-      "hidden" => Some(Overflow::Hidden),
+      "hidden" | "auto" | "scroll" => Some(Overflow::Hidden),
       _ => None,
     }
   }
@@ -51,6 +53,16 @@ mod tests {
   #[test]
   fn parses_css_clip() {
     assert_eq!(Overflow::from_css_str("clip"), Ok(Overflow::Clip));
+  }
+
+  #[test]
+  fn scrolling_values_read_as_hidden() {
+    for value in ["auto", "scroll", "overlay"] {
+      assert_eq!(Overflow::from_css_str(value), Ok(Overflow::Hidden));
+    }
+    for token in ["auto", "scroll"] {
+      assert_eq!(Overflow::parse_tw(token), Some(Overflow::Hidden));
+    }
   }
 
   #[test]

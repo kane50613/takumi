@@ -1055,6 +1055,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   "absolute" => fixed!(position(Position::Absolute)),
   "relative" => fixed!(position(Position::Relative)),
   "static" => fixed!(position(Position::Static)),
+  "sticky" => fixed!(position(Position::Sticky)),
   "fixed" => fixed!(position(Position::Fixed)),
   "contain-none" => fixed!(contain(Contain::NONE)),
   "contain-content" => fixed!(contain(Contain::CONTENT)),

@@ -138,7 +138,7 @@ impl PaintReach {
             });
           }
         }
-        Position::Static | Position::Relative => {}
+        Position::Static | Position::Relative | Position::Sticky => {}
       }
 
       let absolute_container = if claims.absolute {
@@ -304,7 +304,7 @@ fn displacement(styles: &[LayoutStyle; 2]) -> Option<f32> {
   let style = &styles[0];
 
   match style.position {
-    Position::Static => Some(0.0),
+    Position::Static | Position::Sticky => Some(0.0),
     Position::Relative => Some(
       fixed(styles, |style| &style.inset.top)?.abs()
         + fixed(styles, |style| &style.inset.bottom)?.abs(),
