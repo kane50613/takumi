@@ -121,10 +121,7 @@ impl SvgLayout<'_> {
 
         (view_box, aspect)
       });
-    let clips = matches!(
-      marker_styled.style().base_data.overflow_x,
-      Overflow::Hidden | Overflow::Clip
-    );
+    let clips = marker_styled.style().base_data.overflow_x != Overflow::Visible;
     let clip_path = if clips {
       let clip_rect = match view_box {
         Some((view_box, _)) => {

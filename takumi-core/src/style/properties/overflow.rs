@@ -15,16 +15,20 @@ pub enum Overflow {
   Clip,
   /// The automatic minimum size of this node as a flexbox/grid item should be `0`.
   /// Content that overflows this node should *not* contribute to the scroll region of its parent.
-  ///
-  /// `auto`, `scroll`, and `overlay` read as this, a scroll container at rest without scrollbars.
   Hidden,
+  /// Draws as `hidden`, since a render does not scroll, without its scrollbars.
+  Scroll,
+  /// Draws as `hidden`, since a render does not scroll, without its scrollbars.
+  Auto,
 }
 
 impl_css_enum!(
   Overflow,
   "visible" => Overflow::Visible,
   "clip" => Overflow::Clip,
-  "hidden" | "auto" | "scroll" | "overlay" => Overflow::Hidden,
+  "hidden" => Overflow::Hidden,
+  "scroll" => Overflow::Scroll,
+  "auto" | "overlay" => Overflow::Auto,
 );
 
 impl TailwindPropertyParser for Overflow {
@@ -32,7 +36,9 @@ impl TailwindPropertyParser for Overflow {
     match_ignore_ascii_case! {token,
       "visible" => Some(Overflow::Visible),
       "clip" => Some(Overflow::Clip),
-      "hidden" | "auto" | "scroll" => Some(Overflow::Hidden),
+      "hidden" => Some(Overflow::Hidden),
+      "scroll" => Some(Overflow::Scroll),
+      "auto" => Some(Overflow::Auto),
       _ => None,
     }
   }
@@ -56,13 +62,17 @@ mod tests {
   }
 
   #[test]
-  fn scrolling_values_read_as_hidden() {
-    for value in ["auto", "scroll", "overlay"] {
-      assert_eq!(Overflow::from_css_str(value), Ok(Overflow::Hidden));
+  fn parses_the_scrolling_values() {
+    for (value, expected) in [
+      ("auto", Overflow::Auto),
+      ("overlay", Overflow::Auto),
+      ("scroll", Overflow::Scroll),
+    ] {
+      assert_eq!(Overflow::from_css_str(value), Ok(expected));
+      assert!(!expected.is_clip_or_visible());
     }
-    for token in ["auto", "scroll"] {
-      assert_eq!(Overflow::parse_tw(token), Some(Overflow::Hidden));
-    }
+    assert_eq!(Overflow::parse_tw("auto"), Some(Overflow::Auto));
+    assert_eq!(Overflow::parse_tw("scroll"), Some(Overflow::Scroll));
   }
 
   #[test]
