@@ -7,18 +7,20 @@ Tables follow Chromium's layout.
 
 ```tsx
 <table style={{ width: "100%" }}>
-  <tr>
-    <th>Name</th>
-    <th style={{ width: 80 }}>Qty</th>
-  </tr>
-  <tr>
-    <td>Wireframe kit</td>
-    <td>3</td>
-  </tr>
+  <tbody>
+    <tr>
+      <th>Name</th>
+      <th style={{ width: 80 }}>Qty</th>
+    </tr>
+    <tr>
+      <td>Wireframe kit</td>
+      <td>3</td>
+    </tr>
+  </tbody>
 </table>
 ```
 
-In JSX, cells align to the top. Set `verticalAlign: "middle"` to match a browser. HTML strings already do.
+In JSX, wrap the rows in `<tbody>`. Without it, cells align to the top instead of the middle. HTML strings add it for you.
 
 <span id="columns-and-spans" />
 <span id="borders-and-backgrounds" />
