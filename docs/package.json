@@ -24,7 +24,7 @@
     "fumadocs-core": "^16.20.1",
     "fumadocs-mdx": "^15.6.4",
     "fumadocs-twoslash": "^4.0.6",
-    "fumadocs-ui": "npm:@fumadocs/base-ui@^16.19.4",
+    "fumadocs-ui": "npm:@fumadocs/base-ui@^17.0.0",
     "fumapress": "^2.0.2",
     "lucide-react": "catalog:",
     "monaco-editor": "^0.58.0",
