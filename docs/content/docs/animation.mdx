@@ -35,11 +35,11 @@ await Bun.write("animation.webp", webp);
 
 The first argument lists the scenes, which play one after another. Each starts its timeline at 0, with no tween between them. CSS from a `<style>` tag applies to every scene, so give keyframes different names.
 
-| `format`         | Max `fps` | Notes                                       |
-| :--------------- | :-------- | :------------------------------------------ |
-| `webp` (default) | 90        | Lossless unless you set `quality`           |
-| `apng`           | 90        |                                             |
-| `gif`            | 50        | Use 50, 25, 20, or 10 fps, or it plays slow |
+| `format`         | Max `fps` | Notes                             |
+| :--------------- | :-------- | :-------------------------------- |
+| `webp` (default) | 90        | Lossless unless you set `quality` |
+| `apng`           | 90        |                                   |
+| `gif`            | 50        | 256 colors a frame                |
 
 See every [option](/docs/reference/render#renderanimation).
 
