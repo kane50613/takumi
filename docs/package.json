@@ -21,7 +21,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "echarts": "^6.1.0",
-    "fumadocs-core": "^16.20.1",
+    "fumadocs-core": "^17.0.0",
     "fumadocs-mdx": "^15.6.4",
     "fumadocs-twoslash": "^4.0.6",
     "fumadocs-ui": "npm:@fumadocs/base-ui@^16.19.4",
