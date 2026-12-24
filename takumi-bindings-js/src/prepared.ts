@@ -169,11 +169,14 @@ export type NeedsRequest = {
 };
 
 /**
- * Reads what a source needs after the cascade.
+ * Reads what a source needs after the cascade, under the signal of the call that asks.
  *
  * @internal
  */
-export type SourceReader = (request: NeedsRequest) => Awaitable<SourceNeeds>;
+export type SourceReader = (
+  request: NeedsRequest,
+  signal: AbortSignal | undefined,
+) => Awaitable<SourceNeeds>;
 
 /**
  * The options and listed fonts a binding's `needs` takes for `request` on top of `layout`.
@@ -223,7 +226,7 @@ type PreparedState<TSource, TLayout> = {
   failedFontFiles: string[];
   fontFetch: Omit<FontFetch, "signal">;
   /** Reads the source again with `failedFontFiles`, so their rules move on to their next `src`. */
-  reread: (failedFontFiles: string[]) => Awaitable<SourceNeeds>;
+  reread: (failedFontFiles: string[], signal: AbortSignal | undefined) => Awaitable<SourceNeeds>;
 };
 
 let createPrepared: <TSource, TLayout>(
@@ -390,7 +393,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     graphemeImages: extras.graphemeImages,
   };
   let first: Promise<SourceNeeds> | undefined;
-  const read = () => (first ??= Promise.resolve(needs(request)));
+  const read = () => (first ??= Promise.resolve(needs(request, signal)));
   const {
     sources = [],
     cache,
@@ -425,7 +428,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
   // The images go into the read, so text and `@font-face` files inside a downloaded SVG count.
   const readWithImages = () =>
-    entries.length > 0 ? needs({ ...request, images: entries }) : read();
+    entries.length > 0 ? needs({ ...request, images: entries }, signal) : read();
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
   /**
    * Hands the graphemes `coverage` finds no font for to `loadFallbacks` and fetches the images it
@@ -475,13 +478,16 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const failedFontFiles: string[] = [];
   const fontFetch = { ...fetchOptions, fetchCache };
   const fetch = { ...fontFetch, signal };
-  const reread = (failed: string[]) =>
-    needs({
-      ...request,
-      fonts: listedWithout(listed, failed),
-      images: entries,
-      fontScope: fontScope(listedKeys, failed),
-    });
+  const reread = (failed: string[], signal: AbortSignal | undefined) =>
+    needs(
+      {
+        ...request,
+        fonts: listedWithout(listed, failed),
+        images: entries,
+        fontScope: fontScope(listedKeys, failed),
+      },
+      signal,
+    );
   /** Loads every font of `fonts` as the render does, then calls `use` with the families it falls back through. */
   const resolveFonts = <T>(
     fonts: FontLoader[] | undefined,
@@ -510,12 +516,15 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       fonts,
       families,
       (resolved, keys) =>
-        needs({
-          images: entries,
-          fontFamilies: resolved,
-          fontScope: fontScope(keys, failedFontFiles),
-          graphemeImages: request.graphemeImages,
-        }),
+        needs(
+          {
+            images: entries,
+            fontFamilies: resolved,
+            fontScope: fontScope(keys, failedFontFiles),
+            graphemeImages: request.graphemeImages,
+          },
+          signal,
+        ),
       implicitFamilies,
     );
 
@@ -528,7 +537,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       const reached = await loadReached(
         registry,
         firstReached,
-        reread,
+        (failed) => reread(failed, signal),
         {
           tried,
           fetch: fontFileFetch,
@@ -566,7 +575,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
           : resolvedFonts
             ? await readLoaded(kept, fontFamilies)
             : (reached ?? (await readWithImages())),
-        () => (resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles)),
+        () => (resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles, signal)),
       );
       const characters = coverage?.missingCharacters ?? [];
       const added = [
@@ -696,9 +705,15 @@ export function renderPrepared<
 
             // Only another read reaches the next `src` of a rule whose file failed again.
             const tried = new Set([...state.fontFiles, ...load.failed]);
-            const first = await state.reread(load.failed);
+            const reread = (failed: string[]) => state.reread(failed, signal);
 
-            await loadReached(registry, first, state.reread, { tried, fetch, signal }, load);
+            await loadReached(
+              registry,
+              await reread(load.failed),
+              reread,
+              { tried, fetch, signal },
+              load,
+            );
 
             return load.failed.slice(state.failedFontFiles.length);
           },

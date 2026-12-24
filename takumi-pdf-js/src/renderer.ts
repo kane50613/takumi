@@ -248,8 +248,8 @@ export class BackendPdfRenderer extends WasmRenderer<RegisteredFamily, PdfBindin
     const layout = { ...rest, css: sheetsOf(css, main.css) };
 
     // The tree measured may itself be a band, so its counters are always in play.
-    const prepared = await readSource(fonts, main.node, layout, extras, (request) =>
-      inner.needs(main.node, ...needsArgs(layout, request)),
+    const prepared = await readSource(fonts, main.node, layout, extras, (request, signal) =>
+      inner.needs(main.node, ...needsArgs(layout, request), signal),
     );
 
     return renderPrepared(fonts, prepared, {}, (native, opts, signal) =>
@@ -271,8 +271,8 @@ export class BackendPdfRenderer extends WasmRenderer<RegisteredFamily, PdfBindin
     const document = await resolveLayout(node, { header, footer, pages, css });
     const layout = { ...rest, ...document.layout };
 
-    return collect(fonts, document.node, layout, extras, (request) =>
-      inner.needs(document.node, ...needsArgs(layout, request)),
+    return collect(fonts, document.node, layout, extras, (request, signal) =>
+      inner.needs(document.node, ...needsArgs(layout, request), signal),
     );
   }
 }
