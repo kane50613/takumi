@@ -88,7 +88,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("center", "text-align:center;display:block"),
   (
     "hr",
-    "margin-top:0.5em;margin-bottom:0.5em;margin-left:auto;margin-right:auto;border:1px inset;color:gray;overflow:hidden;display:block",
+    "margin-top:0.5em;margin-bottom:0.5em;margin-left:auto;margin-right:auto;border:1px inset #eee;color:gray;overflow:hidden;display:block",
   ),
   (
     "ul",

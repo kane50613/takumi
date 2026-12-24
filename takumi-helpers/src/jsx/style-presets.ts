@@ -101,6 +101,7 @@ export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CS
     marginRight: "auto",
     borderWidth: 1,
     borderStyle: "inset",
+    borderColor: "#eee",
     color: "gray",
     overflow: "hidden",
     display: "block",
