@@ -119,6 +119,7 @@ function patchGeneratedLoader(content: string) {
 /**
  * The ESM loader with Bun's own `require`, whose literal paths Bun's bundler follows to copy the
  * binary into its output. The Node loader makes one with `createRequire`, which it does not follow.
+ * Nitro's file tracer follows only that one, so an uncalled function names the Node loader for it.
  */
 function bunLoader(content: string) {
   const loader = content.replace(createdRequire, "");
@@ -127,7 +128,7 @@ function bunLoader(content: string) {
     throw new Error("Generated loader has no `createRequire` to leave out for Bun");
   }
 
-  return loader;
+  return `${loader}\nconst tracedLoader = () => import.meta.resolve("./export.mjs");\n`;
 }
 
 /** The package suffix NAPI-RS names a target triple's platform package with, such as `linux-x64-gnu`. */
