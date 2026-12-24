@@ -214,7 +214,7 @@ export class BackendPdfRenderer extends WasmRenderer<RegisteredFamily, PdfBindin
       (native, opts, signal) => inner.render(native, opts, signal),
     );
 
-    onLayout?.({ pageCount });
+    await onLayout?.({ pageCount });
 
     return plainBytes(data);
   }

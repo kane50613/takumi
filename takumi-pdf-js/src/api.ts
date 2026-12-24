@@ -310,8 +310,8 @@ export type RenderOptions = (PagedOptions | ViewportOptions) &
      * `"ua2"`, which forbid glyph 0.
      */
     uncoveredText?: UncoveredText;
-    /** Runs before the render resolves, with what the layout found. An error it throws rejects the render. */
-    onLayout?: (layout: LayoutInfo) => void;
+    /** Runs before the render resolves, with what the layout found. An error or rejection rejects the render. */
+    onLayout?: (layout: LayoutInfo) => void | Promise<void>;
     /** Stops the render before it reads the document or draws it. */
     signal?: AbortSignal;
   };

@@ -512,12 +512,11 @@ test("onLayout reports the pages in the file before the render resolves", async 
   }
 });
 
-test("an error thrown by onLayout rejects the render", async () => {
-  await expect(
-    renderer.render("<p>1</p>", {
-      onLayout: () => {
-        throw new Error("too long");
-      },
-    }),
-  ).rejects.toThrow("too long");
+test.each([
+  () => {
+    throw new Error("too long");
+  },
+  () => Promise.reject(new Error("too long")),
+])("an onLayout that fails rejects the render", async (onLayout) => {
+  await expect(renderer.render("<p>1</p>", { onLayout })).rejects.toThrow("too long");
 });
