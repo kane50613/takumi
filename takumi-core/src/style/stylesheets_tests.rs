@@ -2578,3 +2578,18 @@ fn an_animation_duration_is_never_negative() {
     );
   }
 }
+
+/// Blink maps Mtavruli back whether or not the text changed.
+#[test]
+fn uppercase_keeps_georgian_in_mkhedruli() {
+  let style =
+    inherited_style_from_pairs([("text-transform", "uppercase")], &ComputedStyle::default());
+
+  for (text, expected) in [
+    ("\u{10D0}", "\u{10D0}"),
+    ("\u{1C90}", "\u{10D0}"),
+    ("a\u{1C90}", "A\u{10D0}"),
+  ] {
+    assert_eq!(style.apply_text_transform(text, ' '), expected, "{text}");
+  }
+}

@@ -28,6 +28,7 @@ describe("text transforms and grapheme boundaries", () => {
     expect(
       await runsOf(`<p lang="el" style="text-transform: uppercase">Ελληνικά άέήίόύώ</p>`),
     ).toEqual(["ΕΛΛΗΝΙΚΑ ΑΕΗΪΟΫΩ"]);
+    expect(await runsOf(`<p style="text-transform: uppercase">\u1C90</p>`)).toEqual(["\u10D0"]);
   });
 
   test("lowercases dotted and dotless I and final sigma in context", async () => {
