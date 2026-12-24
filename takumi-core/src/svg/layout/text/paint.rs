@@ -480,8 +480,7 @@ impl TextPainter<'_> {
       return;
     };
 
-    if !self.charge(drawing.ops.len()) {
-      self.exhausted = true;
+    if !self.charge(SvgOp::total_weight(&drawing.ops)) {
       return;
     }
 

@@ -97,6 +97,55 @@ pub enum SvgOp {
 }
 
 impl SvgOp {
+  /// What the op costs a drawing budget: one, with a unit for each path command, dash and gradient
+  /// stop. Ops nested in it cost their own.
+  pub(crate) fn weight(&self) -> usize {
+    1 + match self {
+      Self::PushClip { path, .. } => path.len(),
+      Self::Draw {
+        path, fill, stroke, ..
+      } => {
+        path.len()
+          + fill.as_ref().map_or(0, |fill| fill.paint.stops().len())
+          + stroke.as_ref().map_or(0, |stroke| {
+            stroke.paint.stops().len() + stroke.dash.as_ref().map_or(0, |(dashes, _)| dashes.len())
+          })
+      }
+      Self::Image {
+        data: SvgImageData::Bitmap(buffer),
+        ..
+      } => buffer.data().len() / 64,
+      _ => 0,
+    }
+  }
+
+  /// The [`Self::weight`] of `ops` and those in their masks and patterns.
+  pub(crate) fn total_weight(ops: &[SvgOp]) -> usize {
+    ops
+      .iter()
+      .map(|op| {
+        op.weight()
+          + match op {
+            Self::PushMask { ops, .. } => Self::total_weight(ops),
+            Self::Draw { fill, stroke, .. } => {
+              let fill = fill.as_ref().map(|fill| &fill.paint);
+              let stroke = stroke.as_ref().map(|stroke| &stroke.paint);
+
+              fill
+                .into_iter()
+                .chain(stroke)
+                .map(|paint| match paint {
+                  SvgOpPaint::Pattern { ops, .. } => Self::total_weight(ops),
+                  _ => 0,
+                })
+                .sum()
+            }
+            _ => 0,
+          }
+      })
+      .sum()
+  }
+
   /// The bytes `ops` retain, for cache budgeting.
   pub(crate) fn estimated_bytes(ops: &[SvgOp]) -> usize {
     ops
@@ -132,14 +181,21 @@ impl SvgOp {
 }
 
 impl SvgOpPaint {
-  /// The bytes the stops of a gradient or the ops of a pattern retain.
-  fn estimated_bytes(&self) -> usize {
+  /// The stops of a gradient, none for the other paints.
+  fn stops(&self) -> &[SvgGradientStop] {
     match self {
       Self::Linear { gradient, .. }
       | Self::Radial { gradient, .. }
-      | Self::Sweep { gradient, .. } => size_of_val(gradient.stops.as_slice()),
+      | Self::Sweep { gradient, .. } => &gradient.stops,
+      Self::Pattern { .. } | Self::Color(_) => &[],
+    }
+  }
+
+  /// The bytes the stops of a gradient or the ops of a pattern retain.
+  fn estimated_bytes(&self) -> usize {
+    match self {
       Self::Pattern { ops, .. } => SvgOp::estimated_bytes(ops),
-      Self::Color(_) => 0,
+      _ => size_of_val(self.stops()),
     }
   }
 }

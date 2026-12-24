@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use indexmap::IndexSet;
 use takumi_core::{
-  geometry::{PathCommand, Point},
+  geometry::Point,
   layout::inline::{PositionedInlineRun, ShapedRun},
   path::Path,
   resources::{
@@ -18,6 +18,7 @@ use crate::{
   paint::{normalized, pdf_path},
   writer::{
     num::NormalizedF32,
+    paint::Fill,
     surface::{Location, Surface},
     text::{Glyph, GlyphId},
   },
@@ -25,8 +26,8 @@ use crate::{
 
 /// A run's colour glyphs, which a shadow fills as silhouettes, as Blink's does through `SrcIn`.
 pub(crate) struct ColorGlyphs<'r> {
-  /// The colour-layered outlines, placed, each with the alpha its layer paints at; the opaque
-  /// layers joined into one path.
+  /// The colour-layered outlines, placed, each with the alpha its layer paints at. Joined into one
+  /// path, layers wound in opposite directions would cancel where they overlap.
   outlines: Vec<(NormalizedF32, Path)>,
   /// The bitmap glyphs, each with its origin.
   #[cfg_attr(not(feature = "images"), expect(dead_code))]
@@ -36,7 +37,6 @@ pub(crate) struct ColorGlyphs<'r> {
 impl<'r> ColorGlyphs<'r> {
   /// The colour glyphs of `run` placed from `origin`.
   pub(crate) fn of(run: &'r PositionedInlineRun, origin: Point<f32>) -> Self {
-    let mut opaque: Vec<PathCommand> = Vec::new();
     let mut outlines = Vec::new();
     let mut bitmaps = Vec::new();
 
@@ -49,17 +49,10 @@ impl<'r> ColorGlyphs<'r> {
       match run.resolved_glyphs.get(&glyph.id).map(AsRef::as_ref) {
         Some(ResolvedGlyph::Outline(outline)) => {
           for (color, paths) in run.resolve_color_layers(outline, run.glyph_run.brush.color) {
-            let placed = paths
-              .iter()
-              .map(|command| command.map_points(|point| point + at));
-
-            match color.0[3] {
-              0 => {}
-              u8::MAX => opaque.extend(placed),
-              alpha => outlines.extend(
-                pdf_path(&placed.collect::<Vec<_>>(), Point::ZERO)
-                  .map(|path| (normalized(f32::from(alpha) / 255.0), path)),
-              ),
+            if color.0[3] > 0 {
+              outlines.extend(
+                pdf_path(paths, at).map(|path| (normalized(f32::from(color.0[3]) / 255.0), path)),
+              );
             }
           }
         }
@@ -67,11 +60,7 @@ impl<'r> ColorGlyphs<'r> {
         Some(ResolvedGlyph::Drawing(drawing)) => {
           for op in &drawing.ops {
             if let SvgOp::Draw { path, .. } = op {
-              opaque.extend(
-                path
-                  .iter()
-                  .map(|command| command.map_points(|point| point + at)),
-              );
+              outlines.extend(pdf_path(path, at).map(|path| (NormalizedF32::ONE, path)));
             }
           }
         }
@@ -81,8 +70,6 @@ impl<'r> ColorGlyphs<'r> {
         None => {}
       }
     }
-
-    outlines.extend(pdf_path(&opaque, Point::ZERO).map(|path| (NormalizedF32::ONE, path)));
 
     Self { outlines, bitmaps }
   }
@@ -100,6 +87,28 @@ impl<'r> ColorGlyphs<'r> {
       if translucent {
         surface.pop();
       }
+    }
+  }
+
+  /// Fills the outlines with `paint`, whose opacity applies once over layers drawn opaque.
+  pub(crate) fn draw_shadow(&self, paint: Fill, surface: &mut Surface) {
+    if self.outlines.is_empty() {
+      return;
+    }
+
+    let opacity = paint.opacity;
+    let translucent = opacity != NormalizedF32::ONE;
+
+    if translucent {
+      surface.push_opacity(opacity);
+      surface.set_fill(Some(Fill {
+        opacity: NormalizedF32::ONE,
+        ..paint
+      }));
+    }
+    self.draw_outlines(surface);
+    if translucent {
+      surface.pop();
     }
   }
 

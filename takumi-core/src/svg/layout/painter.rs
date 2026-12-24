@@ -54,26 +54,9 @@ impl<'b> SvgPainter<'b> {
     nested
   }
 
-  /// Appends an op, charging the budget for it and the path it carries.
+  /// Appends an op, charging the budget for it.
   fn push(&mut self, op: SvgOp) {
-    let weight = match &op {
-      SvgOp::PushClip { path, .. } => 1 + path.len(),
-      SvgOp::Draw { path, stroke, .. } => {
-        let dashes = stroke
-          .as_ref()
-          .and_then(|stroke| stroke.dash.as_ref())
-          .map_or(0, |(dashes, _)| dashes.len());
-
-        1 + path.len() + dashes
-      }
-      SvgOp::Image {
-        data: SvgImageData::Bitmap(buffer),
-        ..
-      } => 1 + buffer.data().len() / 64,
-      _ => 1,
-    };
-
-    if self.exhausted || !self.budget.spend_painted(weight) {
+    if self.exhausted || !self.budget.spend_painted(op.weight()) {
       self.exhausted = true;
       return;
     }
@@ -223,9 +206,12 @@ impl<'b> SvgPainter<'b> {
         self.push(SvgOp::Pop);
       }
       PictureContent::Drawing(ops) => {
-        for op in ops.iter() {
-          self.push(op.clone());
+        if self.exhausted || !self.budget.spend_painted(SvgOp::total_weight(ops)) {
+          self.exhausted = true;
+          return;
         }
+
+        self.ops.extend_from_slice(ops);
       }
       PictureContent::Bitmap(data) => {
         if let Some(data) = data {

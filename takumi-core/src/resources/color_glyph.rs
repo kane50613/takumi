@@ -1,7 +1,7 @@
 //! A COLR glyph recorded from skrifa's painter callbacks as the drawing ops an SVG image flattens
 //! to, so every backend that draws those draws color glyphs.
 
-use std::{iter::once, mem::take};
+use std::{iter::once, mem::take, rc::Rc};
 
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
@@ -23,8 +23,9 @@ use crate::{
   svg_vector::{SvgFill, SvgGradient, SvgGradientStop, SvgOp, SvgOpPaint},
 };
 
-/// The most ops one glyph records, since a mode that draws a layer twice doubles what is under it.
-const MAX_OPS: usize = 1 << 16;
+/// The most one glyph records in units of [`SvgOp::weight`], since each fill copies the clips around
+/// it and a mode that draws a layer twice doubles what is under it.
+const MAX_WEIGHT: usize = 1 << 17;
 
 /// A COLR glyph's drawing, and the box its clips bound.
 #[derive(Clone, Debug)]
@@ -57,22 +58,22 @@ impl ColorGlyph {
 #[derive(Clone, Default)]
 struct Drawn {
   ops: Vec<SvgOp>,
-  /// How many ops that is, a mask's included.
-  count: usize,
+  /// The [`SvgOp::total_weight`] of the ops.
+  weight: usize,
   /// Whether one of the ops blends with what lies below the layer.
   blends: bool,
 }
 
 impl Drawn {
   fn push(&mut self, op: SvgOp) {
+    self.weight += op.weight();
     self.ops.push(op);
-    self.count += 1;
   }
 
   /// `op` around these ops, which keeps their blend modes inside.
   fn within(self, op: SvgOp) -> Self {
     Self {
-      count: self.count + 2,
+      weight: self.weight + 2,
       ops: once(op).chain(self.ops).chain(once(SvgOp::Pop)).collect(),
       blends: false,
     }
@@ -92,7 +93,7 @@ impl Drawn {
     let above = above.isolated();
 
     self.ops.extend(above.ops);
-    self.count += above.count;
+    self.weight += above.weight;
     self
   }
 
@@ -106,28 +107,28 @@ impl Drawn {
       });
 
     self.ops.extend(above.ops);
-    self.count += above.count;
+    self.weight += above.weight;
     self.blends = true;
     self
   }
 
   /// These ops where `mask` draws.
   fn inside(self, mask: Self) -> Self {
-    let count = self.count + mask.count;
+    let weight = self.weight + mask.weight;
     let masked = self.isolated().within(SvgOp::PushMask {
       ops: mask.ops,
       luminance: false,
     });
 
     Self {
-      count: count + 2,
+      weight: weight + 2,
       ..masked
     }
   }
 
   /// These ops where `mask` does not draw, through the luminance of `mask` in black over white.
   fn outside(self, mask: Self) -> Self {
-    let count = self.count + mask.count;
+    let weight = self.weight + mask.weight;
     let ops = once(everywhere(solid(Color::white(), 1.0)))
       .chain(mask.isolated().ops.into_iter().map(blackened))
       .collect();
@@ -137,7 +138,7 @@ impl Drawn {
     });
 
     Self {
-      count: count + 3,
+      weight: weight + 3,
       ..masked
     }
   }
@@ -274,10 +275,13 @@ struct Recorder<'a> {
   /// The font's first palette.
   palette: Option<ColorPalette<'a>>,
   foreground: Color,
-  clips: Vec<Vec<Path>>,
+  clips: Vec<Vec<Rc<Path>>>,
   layers: Vec<Layer>,
   bounds: Option<Rect<f32>>,
   transforms: Vec<Affine>,
+  /// What is left of [`MAX_WEIGHT`].
+  budget: usize,
+  /// Whether the glyph is malformed or past its budget, which ends the recording.
   error: bool,
 }
 
@@ -300,6 +304,7 @@ impl<'a> Recorder<'a> {
       layers: vec![Layer::new(CompositeMode::SrcOver)],
       bounds: None,
       transforms: vec![base],
+      budget: MAX_WEIGHT,
       error: false,
     }
   }
@@ -325,6 +330,16 @@ impl<'a> Recorder<'a> {
     })
   }
 
+  /// Takes `weight` of the budget, false once it is spent.
+  fn spend(&mut self, weight: usize) -> bool {
+    match self.budget.checked_sub(weight) {
+      Some(left) => self.budget = left,
+      None => self.error = true,
+    }
+
+    !self.error
+  }
+
   fn push_clip(&mut self, path: Path) {
     let Some(mut clips) = self.clips.last().cloned() else {
       self.error = true;
@@ -341,7 +356,7 @@ impl<'a> Recorder<'a> {
       return;
     }
 
-    clips.push(path);
+    clips.push(Rc::new(path));
     self.clips.push(clips);
   }
 
@@ -484,6 +499,10 @@ impl ColorPainter for Recorder<'_> {
   }
 
   fn push_clip_glyph(&mut self, glyph_id: GlyphId) {
+    if self.error {
+      return;
+    }
+
     let outline_glyphs = self.font.outline_glyphs();
     let mut builder = PathBuilder::new();
     let drawn = outline_glyphs.get(glyph_id).is_some_and(|outline| {
@@ -524,6 +543,24 @@ impl ColorPainter for Recorder<'_> {
   }
 
   fn fill(&mut self, brush: Brush<'_>) {
+    let copied = self
+      .clips
+      .last()
+      .into_iter()
+      .flatten()
+      .map(|clip| 2 + clip.segments().count())
+      .sum::<usize>();
+    let stops = match &brush {
+      Brush::Solid { .. } => 0,
+      Brush::LinearGradient { color_stops, .. }
+      | Brush::RadialGradient { color_stops, .. }
+      | Brush::SweepGradient { color_stops, .. } => color_stops.len(),
+    };
+
+    if self.error || !self.spend(1 + copied + stops) {
+      return;
+    }
+
     let fill = self.paint(brush);
     let (Some(fill), Some(clips), Some(layer)) = (fill, self.clips.last(), self.layers.last_mut())
     else {
@@ -551,10 +588,13 @@ impl ColorPainter for Recorder<'_> {
     for _ in outer {
       layer.drawn.push(SvgOp::Pop);
     }
-    self.error |= layer.drawn.count > MAX_OPS;
   }
 
   fn push_layer(&mut self, composite_mode: CompositeMode) {
+    if self.error {
+      return;
+    }
+
     self.layers.push(Layer::new(composite_mode));
   }
 
@@ -576,8 +616,14 @@ impl ColorPainter for Recorder<'_> {
       CompositeMode::SrcIn | CompositeMode::DestIn => source.bounded || backdrop.bounded,
       _ => source.bounded && backdrop.bounded,
     };
+
+    let weight = backdrop.drawn.weight + source.drawn.weight;
+
     backdrop.drawn = take(&mut backdrop.drawn).composite(source.drawn, source.mode);
-    self.error |= backdrop.drawn.count > MAX_OPS;
+
+    let grown = backdrop.drawn.weight.saturating_sub(weight);
+
+    self.spend(grown);
   }
 }
 
@@ -741,6 +787,20 @@ mod tests {
       }
       for _ in 0..64 {
         recorder.pop_layer();
+      }
+    });
+
+    assert!(glyph.is_none());
+  }
+
+  #[test]
+  fn clips_copied_into_many_fills_stop_at_the_budget() {
+    let glyph = record(|recorder| {
+      for _ in 0..64 {
+        recorder.push_clip_box(CLIP);
+      }
+      for _ in 0..1000 {
+        recorder.fill(BLACK);
       }
     });
 

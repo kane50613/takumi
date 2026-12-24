@@ -2792,7 +2792,7 @@ impl TextDevice<'_, '_, '_, '_> {
             }
           }
           None => {
-            surface.set_fill(Some(paint));
+            surface.set_fill(Some(paint.clone()));
             surface.set_stroke(stroke);
             surface.draw_glyphs(
               origin,
@@ -2803,7 +2803,7 @@ impl TextDevice<'_, '_, '_, '_> {
               shadow_color.is_some() || !owned,
             );
             if let Some(colors) = &colors {
-              colors.draw_outlines(surface);
+              colors.draw_shadow(paint, surface);
               #[cfg(feature = "images")]
               draw_silhouettes(&colors.bitmaps, rgba, surface);
             }
