@@ -8,10 +8,14 @@ interface Cell {
   /** Directory the commands run in, relative to this folder. */
   cwd: string;
   build?: string[];
+  env?: Record<string, string>;
   /** Build output, relative to `cwd`. The server runs from a copy of it with no parent node_modules. */
   out?: string;
-  /** Starts a server that serves the PDF at `/`. */
+  /** Starts a server that serves the PDF at `path`. */
   serve: (port: number) => string[];
+  /** The route the PDF is at, or by default `/`. */
+  path?: string;
+  backend: "native" | "wasm";
 }
 
 const PDF_MAGIC = "%PDF-";
@@ -19,20 +23,97 @@ const root = import.meta.dir;
 const logs = join(root, ".logs");
 const nitro = "../node_modules/.bin/nitro";
 const nuxt = "../node_modules/.bin/nuxt";
+const next = "../node_modules/.bin/next";
+
+/** A server a bundler wrote to one file, which finds `@takumi-rs/core` in the node_modules above it. */
+const bundle = (name: string, build: string[], command: string[]): Cell => ({
+  name,
+  cwd: ".",
+  build,
+  serve: () => command,
+  backend: "native",
+});
+
+/** `external` lists `takumi-pdf` in `serverExternalPackages`, which copies the native binding into the output. */
+const nextBuild = (bundler: string, external: boolean, backend: Cell["backend"]): Cell => ({
+  name: `next ${bundler} standalone${external ? " external" : ""}`,
+  cwd: "next",
+  env: external ? { TAKUMI_PDF_EXTERNAL: "1" } : undefined,
+  build: [next, "build", `--${bundler}`],
+  out: ".next/standalone",
+  serve: () => ["node", "next/server.js"],
+  path: "/pdf",
+  backend,
+});
 
 const cells: Cell[] = [
-  { name: "nitro dev", cwd: "nitro", serve: (port) => [nitro, "dev", "--port", String(port)] },
+  { name: "node", cwd: ".", serve: () => ["node", "src/server.ts"], backend: "native" },
+  { name: "bun", cwd: ".", serve: () => ["bun", "src/server.ts"], backend: "native" },
+  bundle(
+    "bun build",
+    ["bun", "build", "src/server.ts", "--target=bun", "--outdir", "out/bun"],
+    ["bun", "out/bun/server.js"],
+  ),
+  bundle(
+    "bun build --target=node",
+    ["bun", "build", "src/server.ts", "--target=node", "--outdir", "out/bun-node"],
+    ["node", "out/bun-node/server.js"],
+  ),
+  bundle(
+    "bun build --compile",
+    ["bun", "build", "src/server.ts", "--compile", "--outfile", "out/compile/server"],
+    ["out/compile/server"],
+  ),
+  {
+    name: "bun build --compile without node_modules",
+    cwd: ".",
+    build: ["bun", "build", "src/server.ts", "--compile", "--outfile", "out/compile-alone/server"],
+    out: "out/compile-alone",
+    serve: () => ["./server"],
+    backend: "wasm",
+  },
+  bundle(
+    "esbuild platform=node",
+    [
+      "node_modules/.bin/esbuild",
+      "src/server.ts",
+      "--bundle",
+      "--platform=node",
+      "--format=esm",
+      "--outfile=out/esbuild/server.js",
+      "--log-level=warning",
+    ],
+    ["node", "out/esbuild/server.js"],
+  ),
+  bundle(
+    "vite ssr noExternal",
+    ["node_modules/.bin/vite", "build", "-c", "vite.config.ts"],
+    ["node", "out/vite/server.js"],
+  ),
+  // Next.js bundles `takumi-pdf` here, and Turbopack does not trace the import it leaves alone.
+  nextBuild("turbopack", false, "wasm"),
+  nextBuild("turbopack", true, "native"),
+  nextBuild("webpack", false, "native"),
+  nextBuild("webpack", true, "native"),
+  {
+    name: "nitro dev",
+    cwd: "nitro",
+    serve: (port) => [nitro, "dev", "--port", String(port)],
+    backend: "native",
+  },
   {
     name: "nitro build",
     cwd: "nitro",
     build: [nitro, "build"],
     out: ".output",
     serve: () => ["node", "server/index.mjs"],
+    backend: "native",
   },
   {
     name: "nuxt dev",
     cwd: "nuxt",
     serve: (port) => [nuxt, "dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)],
+    backend: "native",
   },
   {
     name: "nuxt build",
@@ -40,6 +121,7 @@ const cells: Cell[] = [
     build: [nuxt, "build"],
     out: ".output",
     serve: () => ["node", "server/index.mjs"],
+    backend: "native",
   },
 ];
 
@@ -49,9 +131,11 @@ async function check(cell: Cell): Promise<string | undefined> {
   let directory = cwd;
 
   if (cell.build) {
-    rmSync(join(cwd, cell.out ?? ""), { recursive: true, force: true });
+    if (cell.out) {
+      rmSync(join(cwd, cell.out), { recursive: true, force: true });
+    }
 
-    const build = await runLogged(cell.build, { cwd, log: `${log}-build.log` });
+    const build = await runLogged(cell.build, { cwd, env: cell.env, log: `${log}-build.log` });
 
     if (build.exitCode !== 0) {
       return `build exited ${build.exitCode}: ${tail(build.output())}`;
@@ -68,7 +152,7 @@ async function check(cell: Cell): Promise<string | undefined> {
     const response = await serve(cell.serve(port), {
       cwd: directory,
       port,
-      path: "/",
+      path: cell.path ?? "/",
       log: `${log}-run.log`,
     });
 
@@ -78,11 +162,19 @@ async function check(cell: Cell): Promise<string | undefined> {
 
     const magic = response.body.subarray(0, PDF_MAGIC.length).toString("latin1");
 
-    if (response.status !== 200 || response.type !== "application/pdf" || magic !== PDF_MAGIC) {
-      return `status ${response.status} ${response.type}: ${tail(readFileSync(`${log}-run.log`, "utf8"))}`;
+    if (
+      response.status !== 200 ||
+      response.headers.get("content-type") !== "application/pdf" ||
+      magic !== PDF_MAGIC
+    ) {
+      return `status ${response.status} ${response.headers.get("content-type")}: ${tail(readFileSync(`${log}-run.log`, "utf8"))}`;
     }
 
-    return undefined;
+    const backend = response.headers.get("x-backend");
+
+    return backend === cell.backend
+      ? undefined
+      : `expected ${cell.backend}, rendered on ${backend}`;
   } finally {
     if (cell.out) {
       rmSync(directory, { recursive: true, force: true });
@@ -106,7 +198,7 @@ for (const cell of chosen) {
   const begin = performance.now();
   const failure = await check(cell);
   const seconds = ((performance.now() - begin) / 1000).toFixed(1);
-  const line = `${failure ? "✗" : "✓"} ${cell.name} ${seconds}s`;
+  const line = `${failure ? "✗" : "✓"} ${cell.name} (${cell.backend}) ${seconds}s`;
   const entry = failure ? `${line}\n    ${failure}` : line;
 
   if (failure) {

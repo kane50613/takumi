@@ -5,3 +5,7 @@ bun.lock
 .output
 .nuxt
 .nitro
+.next
+out
+next-env.d.ts
+tsconfig.json
