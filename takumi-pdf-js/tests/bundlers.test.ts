@@ -29,6 +29,8 @@ test.each(cases)(
           "build",
           entry,
           "--target=node",
+          // The CI job that builds the wasm package has no build of it.
+          "--external=@takumi-rs/core",
           "--external=*.wasm",
           "--external=*.wasm?module",
           ...conditions.map((condition) => `--conditions=${condition}`),

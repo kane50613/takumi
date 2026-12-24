@@ -17,7 +17,16 @@ export function setWasmReader(read: () => Promise<InitInput>): void {
 export default function init(
   source?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>,
 ): Promise<InitOutput> {
-  return initWasm(source ?? (readWasm && { module_or_path: readWasm() }));
+  if (source !== undefined || !readWasm) {
+    return initWasm(source);
+  }
+
+  const bytes = readWasm();
+
+  // A module already loading leaves `bytes` unread, so a failure to read them has no other handler.
+  bytes.catch(() => {});
+
+  return initWasm({ module_or_path: bytes });
 }
 
 /**
