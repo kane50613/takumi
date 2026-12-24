@@ -30,7 +30,7 @@ use crate::{
   source_cache::ParsedSource,
   stylesheet,
 };
-pub use takumi_pdf::MeasuredSize;
+pub use takumi_pdf::{MeasuredSize, RenderedPdf};
 
 use options::{BandInput, PdfRenderOptions, page_background, resolve_geometry};
 
@@ -118,8 +118,8 @@ impl Document {
     Ok(Self { node, options })
   }
 
-  /// The document as PDF bytes, drawn with `fonts`.
-  pub fn render(self, fonts: &Fonts, cache: &Cache) -> Result<Vec<u8>, Error> {
+  /// The document as a PDF, drawn with `fonts`.
+  pub fn render(self, fonts: &Fonts, cache: &Cache) -> Result<RenderedPdf, Error> {
     let Self { node, options } = self;
     let Layout {
       viewport,
@@ -129,7 +129,7 @@ impl Document {
       lang,
     } = layout(&options, cache)?;
 
-    takumi_pdf::render(PdfOptions {
+    takumi_pdf::render_document(PdfOptions {
       viewport,
       fonts,
       node,

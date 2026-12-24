@@ -493,3 +493,31 @@ test("a header's invalid style value warns and the PDF still renders", async () 
     warn.mockRestore();
   }
 });
+
+test("onLayout reports the pages in the file before the render resolves", async () => {
+  const pages = `<p>1</p><p style="break-before:page">2</p><p style="break-before:page">3</p>`;
+  const onLayout = mock((_layout: { pageCount: number }) => {});
+
+  const whole = await renderer.render(pages, { onLayout });
+  const range = await renderer.render(pages, { pageRanges: [{ from: 2 }], onLayout });
+  const prepared = await renderer.render(await renderer.prepare(pages), { onLayout });
+  const single = await renderer.render("<p>1</p>", { viewport: { width: 100 }, onLayout });
+
+  expect(onLayout.mock.calls.map(([layout]) => layout.pageCount)).toEqual([3, 2, 3, 1]);
+
+  for (const [index, pdf] of [whole, range, prepared, single].entries()) {
+    expect(new TextDecoder("latin1").decode(pdf)).toContain(
+      `/Count ${onLayout.mock.calls[index]?.[0].pageCount}`,
+    );
+  }
+});
+
+test("an error thrown by onLayout rejects the render", async () => {
+  await expect(
+    renderer.render("<p>1</p>", {
+      onLayout: () => {
+        throw new Error("too long");
+      },
+    }),
+  ).rejects.toThrow("too long");
+});

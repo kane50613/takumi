@@ -66,6 +66,16 @@ extern "C" {
   #[wasm_bindgen(typescript_type = "MeasureOptions")]
   pub type MeasureOptionsType;
 
+  /// JavaScript object holding a PDF file and how many pages it has.
+  #[wasm_bindgen(typescript_type = "RenderedPdf")]
+  pub type RenderedPdfType;
+
+  #[wasm_bindgen(method, setter)]
+  fn set_data(this: &RenderedPdfType, data: js_sys::Uint8Array);
+
+  #[wasm_bindgen(method, setter, js_name = pageCount)]
+  fn set_page_count(this: &RenderedPdfType, page_count: u32);
+
   /// JavaScript object representing a measured size.
   #[wasm_bindgen(typescript_type = "MeasuredSize")]
   pub type MeasuredSizeType;
@@ -244,21 +254,25 @@ impl PdfRenderer {
     self.fonts.reset().map_err(map_error)
   }
 
-  /// Renders a node tree to PDF bytes. Without options the output is paged A4;
+  /// Renders a node tree to a PDF. Without options the output is paged A4;
   /// `viewport` renders a single fixed page instead.
-  #[wasm_bindgen(unchecked_return_type = "Uint8Array<ArrayBuffer>")]
   pub fn render(
     &self,
     node: NodeType,
     options: Option<PdfRenderOptionsType>,
-  ) -> Result<Vec<u8>, js_sys::Error> {
+  ) -> Result<RenderedPdfType, js_sys::Error> {
     let options = read_options(options.map(Into::into))?;
     let fonts = options.render_fonts(&self.fonts);
-
-    self
+    let rendered = self
       .read_document(node, options)?
       .render(&fonts, &self.cache)
-      .map_err(map_error)
+      .map_err(map_error)?;
+    let output: RenderedPdfType = js_sys::Object::new().unchecked_into();
+
+    output.set_data(js_sys::Uint8Array::from(rendered.bytes.as_slice()));
+    output.set_page_count(rendered.page_count as u32);
+
+    Ok(output)
   }
 
   /// Lays out a node tree without rendering and returns its size in CSS px.
