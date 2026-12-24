@@ -712,18 +712,27 @@ impl Element for ArenaElement<'_> {
 
 /// A matched declaration block: a stylesheet rule's, or the rule a `tw` utility compiles to.
 #[derive(Debug, Clone)]
-pub(crate) enum MatchedBlock<'a> {
+enum MatchedBlock<'a> {
   Sheet(&'a StyleDeclarationBlock),
   Tw(Arc<TwRule>),
 }
 
-impl Deref for MatchedBlock<'_> {
+/// A declaration block and its place in the cascade, as in Blink's `MatchedProperties`.
+#[derive(Debug, Clone)]
+pub(crate) struct MatchedProperties<'a> {
+  block: MatchedBlock<'a>,
+  pub(crate) layer: usize,
+  /// Sheet rules in source order, then utilities in Tailwind order.
+  pub(crate) position: usize,
+}
+
+impl Deref for MatchedProperties<'_> {
   type Target = StyleDeclarationBlock;
 
   fn deref(&self) -> &StyleDeclarationBlock {
-    match self {
-      Self::Sheet(declarations) => declarations,
-      Self::Tw(rule) => &rule.declarations,
+    match &self.block {
+      MatchedBlock::Sheet(declarations) => declarations,
+      MatchedBlock::Tw(rule) => &rule.declarations,
     }
   }
 }
@@ -739,66 +748,35 @@ pub(crate) enum RuleId {
 /// Declaration blocks that apply to one element, split by `!important`.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct MatchedDeclarationsView<'a> {
-  normal: SmallVec<[MatchedBlock<'a>; 4]>,
-  /// A `Vec`, as `!important` is rare and every node of the tree holds this.
-  important: Vec<MatchedBlock<'a>>,
-  /// Where unlayered blocks begin in `normal`, after every named `@layer` and then the `tw` layer,
-  /// which is declared last.
-  unlayered_start: usize,
-  /// Where layered blocks begin in `important`, which reverses layer order: the `tw` layer first,
-  /// then every named `@layer`.
-  layered_important_start: usize,
-  /// The rule each block came from and whether it is the `!important` block, in cascade order.
-  rules: SmallVec<[(RuleId, bool); 4]>,
-  /// Each block's layer in declaration order: named layers, then the `tw` layer, then unlayered
-  /// rules, for important blocks as for normal ones.
-  layers: SmallVec<[usize; 4]>,
+  blocks: SmallVec<[MatchedProperties<'a>; 4]>,
+  important_start: usize,
 }
 
 impl<'a> MatchedDeclarationsView<'a> {
-  /// Matched blocks without `!important` from named layers and the `tw` layer, in cascade order.
-  pub(crate) fn layered_normal(&self) -> &[MatchedBlock<'a>] {
-    &self.normal[..self.unlayered_start]
+  /// Named layers, then the `tw` layer and unlayered rules.
+  pub(crate) fn normal(&self) -> &[MatchedProperties<'a>] {
+    &self.blocks[..self.important_start]
   }
 
-  /// Matched unlayered blocks without `!important`, in cascade order.
-  pub(crate) fn unlayered_normal(&self) -> &[MatchedBlock<'a>] {
-    &self.normal[self.unlayered_start..]
+  /// Important blocks reverse the layer order.
+  pub(crate) fn important(&self) -> &[MatchedProperties<'a>] {
+    &self.blocks[self.important_start..]
   }
 
-  /// Matched declaration blocks marked `!important`, in cascade order.
-  #[cfg(test)]
-  pub(crate) fn important(&self) -> &[MatchedBlock<'a>] {
-    &self.important
-  }
-
-  /// Matched unlayered blocks marked `!important`, in cascade order.
-  pub(crate) fn unlayered_important(&self) -> &[MatchedBlock<'a>] {
-    &self.important[..self.layered_important_start]
-  }
-
-  /// Matched blocks marked `!important` from the `tw` layer and named layers, in cascade order.
-  pub(crate) fn layered_important(&self) -> &[MatchedBlock<'a>] {
-    &self.important[self.layered_important_start..]
-  }
-
-  /// The rules the blocks came from, which name the same blocks on every element of the render.
-  pub(crate) fn rules(&self) -> &[(RuleId, bool)] {
-    &self.rules
-  }
-
-  /// Each block's layer, normal blocks then important ones, in cascade order.
-  pub(crate) fn layers(&self) -> &[usize] {
-    &self.layers
+  /// A utility's position depends on which other utilities appeared in this tree.
+  pub(crate) fn rules(&self) -> impl ExactSizeIterator<Item = (RuleId, bool)> {
+    self.blocks.iter().enumerate().map(|(index, matched)| {
+      let id = match &matched.block {
+        MatchedBlock::Sheet(_) => RuleId::Sheet(matched.position),
+        MatchedBlock::Tw(rule) => RuleId::Tw(rule.id),
+      };
+      (id, index >= self.important_start)
+    })
   }
 
   /// Whether a matched declaration may copy a non-inherited value from the parent.
   pub(crate) fn inherits_explicitly(&self) -> bool {
-    self
-      .normal
-      .iter()
-      .chain(&self.important)
-      .any(|block| block.inherits_explicitly())
+    self.blocks.iter().any(|block| block.inherits_explicitly())
   }
 }
 
@@ -831,16 +809,40 @@ impl<'a> NodeMatchedDeclarations<'a> {
 
 #[derive(Debug, Clone)]
 struct MatchedRule<'a> {
-  important: bool,
-  layer_order: usize,
-  specificity: u32,
-  /// How many generations up its `@scope` root is, `u32::MAX` without one.
-  proximity: u32,
-  /// A stylesheet rule's position, or a `tw` rule's place in Tailwind's sort of this render's
-  /// utilities.
-  source_order: usize,
-  id: RuleId,
-  declarations: MatchedBlock<'a>,
+  sort_key: u128,
+  properties: MatchedProperties<'a>,
+}
+
+impl<'a> MatchedRule<'a> {
+  const IMPORTANT: u128 = 1 << 112;
+
+  /// Blink's `MatchedRule::SortKey` and position, with importance and 32-bit layer order.
+  fn new(
+    properties: MatchedProperties<'a>,
+    important: bool,
+    layers: usize,
+    specificity: u32,
+    proximity: u32,
+  ) -> Self {
+    let layer = if important {
+      layers - properties.layer
+    } else {
+      properties.layer
+    };
+    let layer = u32::try_from(layer).unwrap_or(u32::MAX);
+    let proximity = u16::MAX - u16::try_from(proximity).unwrap_or(u16::MAX);
+    let position = u32::try_from(properties.position).unwrap_or(u32::MAX);
+    let sort_key = (if important { Self::IMPORTANT } else { 0 })
+      | (u128::from(layer) << 80)
+      | (u128::from(specificity) << 48)
+      | (u128::from(proximity) << 32)
+      | u128::from(position);
+
+    Self {
+      sort_key,
+      properties,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1342,7 +1344,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
         record_tw_match(
           rule,
           specificity,
-          tw_order[&rule.id],
+          rule_offset + tw_order[&rule.id],
           layers,
           &mut node_rules[target as usize],
         );
@@ -1351,9 +1353,9 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
 
     let [element_rules, before, after] = &mut node_rules;
 
-    finalize_bucket(element_rules, layers, &mut matched.element);
-    matched.before = take_pseudo_bucket(before, layers).map(Box::new);
-    matched.after = take_pseudo_bucket(after, layers).map(Box::new);
+    finalize_bucket(element_rules, &mut matched.element);
+    matched.before = take_pseudo_bucket(before).map(Box::new);
+    matched.after = take_pseudo_bucket(after).map(Box::new);
     ancestor_stack.push(i);
     add_node_unique_hashes_to_filter(arena.nodes[i].node, &mut ancestor_bloom_filter);
   }
@@ -1607,27 +1609,18 @@ fn record_matches<'a>(
     (true, &rule.important_declarations),
   ] {
     if !declarations.is_empty() {
-      bucket.push(MatchedRule {
+      bucket.push(MatchedRule::new(
+        MatchedProperties {
+          block: MatchedBlock::Sheet(declarations),
+          layer: layer.unwrap_or(layers),
+          position: source_order,
+        },
         important,
-        layer_order: layer_order(layer, important, layers),
+        layers,
         specificity,
         proximity,
-        source_order,
-        id: RuleId::Sheet(source_order),
-        declarations: MatchedBlock::Sheet(declarations),
-      });
+      ));
     }
-  }
-}
-
-/// Where a block of `layer`, or of no layer, sorts among `layers`: layers in declaration order
-/// and unlayered last, or for `!important` blocks the reverse.
-fn layer_order(layer: Option<usize>, important: bool, layers: usize) -> usize {
-  match (layer, important) {
-    (Some(layer), false) => layer,
-    (None, false) => layers,
-    (Some(layer), true) => layers - layer,
-    (None, true) => 0,
   }
 }
 
@@ -1640,67 +1633,39 @@ fn record_tw_match<'a>(
   layers: usize,
   bucket: &mut Vec<MatchedRule<'a>>,
 ) {
-  bucket.push(MatchedRule {
-    important: tw_rule.important,
-    layer_order: layer_order(Some(layers - 1), tw_rule.important, layers),
+  bucket.push(MatchedRule::new(
+    MatchedProperties {
+      block: MatchedBlock::Tw(Arc::clone(tw_rule)),
+      layer: layers - 1,
+      position: source_order,
+    },
+    tw_rule.important,
+    layers,
     specificity,
-    proximity: u32::MAX,
-    source_order,
-    id: RuleId::Tw(tw_rule.id),
-    declarations: MatchedBlock::Tw(Arc::clone(tw_rule)),
-  });
+    u32::MAX,
+  ));
 }
 
 fn finalize_bucket<'a>(
   rules: &mut Vec<MatchedRule<'a>>,
-  layers: usize,
   matched: &mut MatchedDeclarationsView<'a>,
 ) {
-  // Blink's `ElementRuleCollector::CompareRules`: a closer scope root wins after specificity.
-  sort_by_key(rules, |rule| {
-    (
-      rule.important,
-      rule.layer_order,
-      rule.specificity,
-      (
-        u16::MAX - u16::try_from(rule.proximity).unwrap_or(u16::MAX),
-        rule.source_order,
-      ),
-    )
-  });
-  for rule in rules.drain(..) {
-    matched.rules.push((rule.id, rule.important));
-    // `layer_order` reverses important blocks, which a layer comparison reads unreversed.
-    matched
-      .layers
-      .push(match (rule.important, rule.layer_order) {
-        (true, 0) => layers,
-        (true, layer_order) => layers - layer_order,
-        (false, layer_order) => layer_order,
-      });
+  sort_by_key(rules, |rule| rule.sort_key);
 
-    if rule.important {
-      if rule.layer_order == 0 {
-        matched.layered_important_start += 1;
-      }
-      matched.important.push(rule.declarations);
-    } else {
-      if rule.layer_order < layers {
-        matched.unlayered_start += 1;
-      }
-      matched.normal.push(rule.declarations);
+  matched.blocks.reserve(rules.len());
+  for rule in rules.drain(..) {
+    if rule.sort_key < MatchedRule::IMPORTANT {
+      matched.important_start += 1;
     }
+    matched.blocks.push(rule.properties);
   }
 }
 
-fn take_pseudo_bucket<'a>(
-  rules: &mut Vec<MatchedRule<'a>>,
-  layers: usize,
-) -> Option<MatchedDeclarationsView<'a>> {
+fn take_pseudo_bucket<'a>(rules: &mut Vec<MatchedRule<'a>>) -> Option<MatchedDeclarationsView<'a>> {
   // `content` does not inherit, and its initial `normal` computes to `none` on these pseudo-elements.
   let sets_content = rules.iter().any(|rule| {
     rule
-      .declarations
+      .properties
       .iter()
       .any(|declaration| declaration.affects(LonghandId::Content))
   });
@@ -1710,7 +1675,7 @@ fn take_pseudo_bucket<'a>(
     return None;
   }
   let mut view = MatchedDeclarationsView::default();
-  finalize_bucket(rules, layers, &mut view);
+  finalize_bucket(rules, &mut view);
   Some(view)
 }
 

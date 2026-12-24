@@ -6,7 +6,7 @@ use smallvec::{SmallVec, smallvec};
 use crate::{
   math::{NEARLY_ZERO, clamp_to_finite, nearly_zero},
   resources::image_buffer::demultiplied,
-  sort_key::sort_by_key,
+  sort_key::sort_by,
   style::{
     AbsoluteColor, Color, ColorInput, ColorInterpolationMethod, ColorSpace, FromCss, GradientStop,
     Length, ParseResult, PositionValue, ResolvedGradientItem, ResolvedGradientStop, SizingContext,
@@ -480,7 +480,7 @@ impl SrgbStop {
         color: after,
       });
     }
-    sort_by_key(&mut stops, |stop| stop.offset);
+    sort_by(&mut stops, |a, b| a.offset.total_cmp(&b.offset));
     stops
   }
 }
