@@ -108,14 +108,14 @@ impl FramePlacement {
 pub(super) struct UniqueFrame<T> {
   pub image: T,
   pub placement: FramePlacement,
-  pub duration_ms: u32,
+  pub duration_ms: u64,
 }
 
 impl<T: Borrow<Bitmap>> UniqueFrame<T> {
   pub(super) fn first(image: T, duration_ms: u32, options: &AnimatedWebpOptions) -> Self {
     Self {
       placement: FramePlacement::first(image.borrow(), options),
-      duration_ms: duration_ms.clamp(0, U24_MAX),
+      duration_ms: u64::from(duration_ms),
       image,
     }
   }
@@ -130,7 +130,7 @@ impl<T: Borrow<Bitmap>> UniqueFrame<T> {
     canvas_height: u32,
     options: &AnimatedWebpOptions,
   ) -> Option<Self> {
-    let duration_ms = duration_ms.clamp(0, U24_MAX);
+    let duration_ms = u64::from(duration_ms);
     let Some(placement) = FramePlacement::next(
       self.image.borrow(),
       image.borrow(),
@@ -160,12 +160,19 @@ pub(super) struct EncodedFrame<B> {
   payload_range: Range<usize>,
   tag: [u8; 4],
   placement: FramePlacement,
+  duration_ms: u64,
+}
+
+struct FrameChunk<'a> {
+  tag: [u8; 4],
+  payload: &'a [u8],
+  placement: FramePlacement,
   duration_ms: u32,
 }
 
 impl<B: AsRef<[u8]>> EncodedFrame<B> {
   /// `None` when `encoded` holds no VP8 or VP8L chunk.
-  pub(super) fn new(encoded: B, placement: FramePlacement, duration_ms: u32) -> Option<Self> {
+  pub(super) fn new(encoded: B, placement: FramePlacement, duration_ms: u64) -> Option<Self> {
     let (tag, payload_range) = vp8_chunk(encoded.as_ref())?;
 
     Some(Self {
@@ -177,8 +184,36 @@ impl<B: AsRef<[u8]>> EncodedFrame<B> {
     })
   }
 
-  fn payload(&self) -> &[u8] {
-    &self.encoded.as_ref()[self.payload_range.clone()]
+  fn chunks(&self, dispose: bool) -> impl Iterator<Item = FrameChunk<'_>> {
+    // Spread the delay evenly. A short final delay can be rounded up by players.
+    let count = self.duration_ms.div_ceil(u64::from(U24_MAX)).max(1);
+    let delay = (self.duration_ms / count) as u32;
+    let extra = self.duration_ms % count;
+
+    (0..count).map(move |index| {
+      let duration_ms = delay + u32::from(index < extra);
+
+      if index == 0 || dispose {
+        FrameChunk {
+          tag: self.tag,
+          payload: &self.encoded.as_ref()[self.payload_range.clone()],
+          placement: self.placement,
+          duration_ms,
+        }
+      } else {
+        // A transparent pixel holds the canvas without applying the source alpha again.
+        // https://github.com/webmproject/libwebp/blob/5beb026c077b220c619f3942036370460e9a7fd6/src/mux/anim_encode.c#L1143-L1190
+        FrameChunk {
+          tag: *b"VP8L",
+          payload: &[0x2f, 0, 0, 0, 0x10, 0x88, 0x88, 0x08],
+          placement: FramePlacement {
+            region: FrameRegion::full(1, 1),
+            blend: true,
+          },
+          duration_ms,
+        }
+      }
+    })
   }
 }
 
@@ -236,9 +271,14 @@ pub(super) fn write_riff_container<W: Write, B: AsRef<[u8]>>(
   destination: &mut W,
   options: &AnimatedWebpOptions,
 ) -> Result<()> {
-  let frames_total = frames.iter().try_fold(0usize, |acc, frame| {
+  let chunks = || {
+    frames
+      .iter()
+      .flat_map(|frame| frame.chunks(options.dispose))
+  };
+  let frames_total = chunks().try_fold(0usize, |acc, frame| {
     acc
-      .checked_add(anmf_chunk_bytes(frame.payload().len())?)
+      .checked_add(anmf_chunk_bytes(frame.payload.len())?)
       .ok_or(WebPError::ContainerSizeOverflow)
       .map_err(Error::from)
   })?;
@@ -266,17 +306,10 @@ pub(super) fn write_riff_container<W: Write, B: AsRef<[u8]>>(
   destination.write_all(&[0u8; 4])?;
   destination.write_all(&options.loop_count.unwrap_or(0).to_le_bytes())?;
 
-  for frame in frames {
-    let vp8_payload = frame.payload();
-    let vp8_len = vp8_payload.len();
-    let padding = vp8_len & 1;
-    let anmf_payload_size_usize = 16usize
-      .checked_add(8)
-      .and_then(|v| v.checked_add(vp8_len))
-      .and_then(|v| v.checked_add(padding))
-      .ok_or(WebPError::ContainerSizeOverflow)?;
-    let anmf_payload_size =
-      u32::try_from(anmf_payload_size_usize).map_err(|_| WebPError::ContainerSizeOverflow)?;
+  for frame in chunks() {
+    let vp8_len = frame.payload.len();
+    let anmf_payload_size = u32::try_from(anmf_chunk_bytes(vp8_len)? - 8)
+      .map_err(|_| WebPError::ContainerSizeOverflow)?;
 
     let region = frame.placement.region;
     let frame_flags: u8 = (u8::from(!frame.placement.blend) << 1) | u8::from(options.dispose);
@@ -287,13 +320,13 @@ pub(super) fn write_riff_container<W: Write, B: AsRef<[u8]>>(
     write_le24(destination, region.y / 2)?;
     write_le24(destination, region.width - 1)?;
     write_le24(destination, region.height - 1)?;
-    write_le24(destination, frame.duration_ms.clamp(0, U24_MAX))?;
+    write_le24(destination, frame.duration_ms)?;
     destination.write_all(&[frame_flags])?;
     destination.write_all(&frame.tag)?;
     let vp8_len_u32 = u32::try_from(vp8_len).map_err(|_| WebPError::ContainerSizeOverflow)?;
     destination.write_all(&vp8_len_u32.to_le_bytes())?;
-    destination.write_all(vp8_payload)?;
-    if padding == 1 {
+    destination.write_all(frame.payload)?;
+    if vp8_len & 1 == 1 {
       destination.write_all(&[0u8])?;
     }
   }

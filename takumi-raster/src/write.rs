@@ -260,8 +260,7 @@ impl Bitmap {
 pub struct AnimationFrame {
   /// The image data for the frame.
   pub image: Bitmap,
-  /// The duration of the frame in milliseconds.
-  /// Maximum value is 0xffffff (24-bit), overflow will be clamped.
+  /// How long to show the image, in milliseconds.
   pub duration_ms: u32,
 }
 
