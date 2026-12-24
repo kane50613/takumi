@@ -850,22 +850,25 @@ impl Job {
     };
 
     for fetched in answer.images {
-      match blob(fetched.blob) {
+      let failure = match blob(fetched.blob) {
         Some(Ok(data)) => {
           self
             .images
             .push(ImageSource::fetched(&fetched.url, data, self.image_cache));
-        }
-        _ => {
-          let reason = fetched.error.unwrap_or_default();
 
-          // A grapheme whose image failed falls back to the fonts.
-          self
-            .grapheme_images
-            .retain(|image| image.src != fetched.url);
-          self.failed_images.push((fetched.url, reason));
+          continue;
         }
-      }
+        Some(Err(error)) => Some(error.to_string()),
+        None => fetched.error,
+      };
+
+      // A grapheme whose image failed falls back to the fonts.
+      self
+        .grapheme_images
+        .retain(|image| image.src != fetched.url);
+      self
+        .failed_images
+        .extend(failure.map(|reason| (fetched.url, reason)));
     }
 
     for fetched in answer.font_files {
@@ -1689,12 +1692,16 @@ mod tests {
     let mut job = Job::new(
       &store,
       plan(
-        r#"{ "fetch": true, "graphemeImages": [{ "grapheme": "😀", "src": "https://e/1.svg" }] }"#,
+        r#"{ "fetch": true, "graphemeImages": [{ "grapheme": "😀", "src": "https://e/1.svg" }, { "grapheme": "🎉", "src": "https://e/2.svg" }] }"#,
       ),
       Vec::new(),
     );
     let mut script = Script::new(vec![read(|needs| {
-      needs.images = vec!["https://a/b.png".into(), "https://e/1.svg".into()];
+      needs.images = vec![
+        "https://a/b.png".into(),
+        "https://e/1.svg".into(),
+        "https://e/2.svg".into(),
+      ];
       needs.font_files = vec!["https://f/x.woff2".into()];
     })]);
 
@@ -1703,7 +1710,7 @@ mod tests {
         .step(&mut job, &store, Answer::default(), Vec::new())
         .unwrap(),
       Step::Needs(needs(
-        r#"{ "images": ["https://a/b.png", "https://e/1.svg"], "fontFiles": ["https://f/x.woff2"] }"#
+        r#"{ "images": ["https://a/b.png", "https://e/1.svg", "https://e/2.svg"], "fontFiles": ["https://f/x.woff2"] }"#
       ))
     );
     assert_eq!(
@@ -1713,7 +1720,7 @@ mod tests {
           &store,
           answer(
             r#"{
-              "images": [{ "url": "https://a/b.png", "blob": 0 }, { "url": "https://e/1.svg", "error": "404" }],
+              "images": [{ "url": "https://a/b.png", "blob": 0 }, { "url": "https://e/1.svg", "error": "404" }, { "url": "https://e/2.svg" }],
               "fontFiles": [{ "url": "https://f/x.woff2", "error": "offline" }]
             }"#
           ),
