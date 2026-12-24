@@ -44,15 +44,27 @@
   "exports": {
     ".": {
       "unwasm": {
+        "workerd": {
+          "types": "./bundlers/node.d.ts",
+          "default": "./bundlers/next.mjs"
+        },
+        "edge-light": {
+          "types": "./bundlers/node.d.ts",
+          "default": "./bundlers/next.mjs"
+        },
         "node": {
           "development": {
             "types": "./bundlers/node.d.ts",
-            "default": "./bundlers/nitro-dev.mjs"
+            "default": "./bundlers/node.mjs"
           },
           "default": {
             "types": "./bundlers/node.d.ts",
-            "default": "./bundlers/next.mjs"
+            "default": "./bundlers/nitro.mjs"
           }
+        },
+        "bun": {
+          "types": "./bundlers/node.d.ts",
+          "default": "./bundlers/nitro.mjs"
         },
         "types": "./bundlers/node.d.ts",
         "default": "./bundlers/next.mjs"
@@ -89,10 +101,6 @@
         "types": "./bundlers/node.d.ts",
         "default": "./bundlers/browser.mjs"
       },
-      "module": {
-        "types": "./bundlers/node.d.ts",
-        "default": "./bundlers/vite.mjs"
-      },
       "node": {
         "require": {
           "types": "./bundlers/node.d.cts",
@@ -102,6 +110,10 @@
           "types": "./bundlers/node.d.ts",
           "default": "./bundlers/node.mjs"
         }
+      },
+      "module": {
+        "types": "./bundlers/node.d.ts",
+        "default": "./bundlers/vite.mjs"
       },
       "default": {
         "types": "./bundlers/node.d.ts",

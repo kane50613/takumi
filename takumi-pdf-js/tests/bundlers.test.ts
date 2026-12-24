@@ -9,9 +9,9 @@ const cases = [
     name: "bun with unwasm",
     conditions: ["bun", "unwasm"],
     loader: "?module",
-    other: "readFileSync",
+    other: "readFile(",
   },
-  { name: "bun alone", conditions: ["bun"], loader: "readFileSync", other: "?module" },
+  { name: "bun alone", conditions: ["bun"], loader: "readFile(", other: "?module" },
 ];
 
 test.each(cases)(

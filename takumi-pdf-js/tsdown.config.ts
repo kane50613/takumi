@@ -5,6 +5,7 @@ const config: UserConfig = defineConfig({
   entry: {
     export: "src/export.ts",
     native: "src/native.ts",
+    "native-backend": "src/native-backend.ts",
     primitives: "src/primitives.ts",
   },
   format: ["esm", "cjs"],
