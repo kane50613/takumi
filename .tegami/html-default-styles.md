@@ -15,7 +15,7 @@ packages:
 HTML and JSX now follow Chrome in these places:
 
 - `<hr>` draws a line. It took up space but drew nothing.
-- An element with `hidden` and a `<dialog>` without `open` draw nothing. An open `<dialog>` is a framed box over the content.
+- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden="until-found"`, which draws as before. An open `<dialog>` is a framed box over the content.
 - `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type="a">`.
 - `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.
 

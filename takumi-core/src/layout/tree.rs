@@ -3588,6 +3588,7 @@ impl RenderContext {
     is_document_root: bool,
   ) -> (ComputedStyle, SizingContext, AbsoluteColor) {
     let lang = layers.lang.clone();
+    let is_rule = layers.is_rule;
     // What reads the container through the parent's sizing while the child resolves is the
     // child's read.
     let parent_read = self.sizing.container_read.take();
@@ -3635,6 +3636,9 @@ impl RenderContext {
         LineHeight::Length(Length::Px(sizing.to_css(sizing.line_height)));
     }
     style.make_computed(&sizing);
+    if is_rule {
+      style.lighten_shaded_borders();
+    }
     if self.sizing.container_read.replace(parent_read) {
       sizing.container_read.set(true);
     }

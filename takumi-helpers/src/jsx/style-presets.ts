@@ -101,7 +101,6 @@ export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CS
     marginRight: "auto",
     borderWidth: 1,
     borderStyle: "inset",
-    borderColor: "#eee",
     color: "gray",
     overflow: "hidden",
     display: "block",
@@ -178,8 +177,8 @@ export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CS
     borderStyle: "solid",
     borderWidth: 3,
     padding: "1em",
-    backgroundColor: "white",
-    color: "black",
+    backgroundColor: "Canvas",
+    color: "CanvasText",
     display: "block",
   },
   search: {

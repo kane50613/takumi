@@ -88,7 +88,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("center", "text-align:center;display:block"),
   (
     "hr",
-    "margin-top:0.5em;margin-bottom:0.5em;margin-left:auto;margin-right:auto;border:1px inset #eee;color:gray;overflow:hidden;display:block",
+    "margin-top:0.5em;margin-bottom:0.5em;margin-left:auto;margin-right:auto;border:1px inset;color:gray;overflow:hidden;display:block",
   ),
   (
     "ul",
@@ -116,7 +116,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("summary", "display:block"),
   (
     "dialog",
-    "position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:white;color:black;display:block",
+    "position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:canvas;color:canvastext;display:block",
   ),
   ("search", "display:block"),
   (
