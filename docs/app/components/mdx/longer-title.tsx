@@ -21,7 +21,7 @@ export function LongerTitle() {
             {title}
           </p>
           <p className="m-0! flex shrink-0 justify-between text-[2.67cqw] leading-normal text-[#ff6038]">
-            <span>林怡君</span>
+            <span>Lin Yi-Chun</span>
             <span>12 min read</span>
           </p>
         </div>
