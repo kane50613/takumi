@@ -1,13 +1,9 @@
 ---
 title: Text runs
-description: Draw shaped text runs as glyph outlines or collect their values to rebuild text boxes in an exporter.
+description: Draw shaped text or rebuild editable text boxes.
 ---
 
-A paragraph's text is one `TextNode`, and `node.runs` holds its runs in visual order. A run is text shaped with one font and size, so a `<b>` starts a new run.
-
-## Read a run
-
-Hover a run to see its fields. The dot marks `run.x` and `run.y`, where the baseline starts.
+A paragraph is one `TextNode`. Its `runs` are pieces with one font and size, in visual order.
 
 <TextRuns />
 
@@ -15,81 +11,35 @@ Hover a run to see its fields. The dot marks `run.x` and `run.y`, where the base
   app/components/mdx/paint/examples/paragraph.tsx
 </include>
 
-| Field               | Value                                               |
-| ------------------- | --------------------------------------------------- |
-| `x`, `y`            | Baseline start, in the text node's local space      |
-| `width`             | Advance                                             |
-| `ascent`, `descent` | Typographic distances from the baseline             |
-| `line`              | Index of the line, from `0`                         |
-| `element`           | The inline element the run came from, such as `<b>` |
-
-In `tree.nodes`, the text node comes before the inline boxes in its paragraph, and its runs can sit on both sides of those boxes. `run.transform` is set when `text-fit` scales the line. Apply it before placing the run at `x`, `y`.
+`run.x` and `run.y` mark where the baseline starts. For `text-fit` lines, `run.transform` applies after you move there.
 
 ## Draw glyphs
 
-`run.outlines()` returns each glyph's outline as SVG path data, in the order of `run.glyphs`. The paths are relative to the baseline start, and `run.outlines().join("")` draws the whole run. Drawing them needs no font engine.
+`run.outlines()` returns SVG path data for each glyph, relative to the baseline start. `run.outlines().join("")` draws the whole run.
 
-An outline is an empty string for a glyph with no contours, such as a space. It is `null` for a glyph the run's color does not fill. Color font layers arrive as their own drawables, as does the image a render's `graphemeImages` draws in place of a cluster. Bitmap glyphs, such as some emoji, are left out.
+| Outline | Means                          |
+| ------- | ------------------------------ |
+| `""`    | No shape, such as a space.     |
+| `null`  | A color or bitmap emoji glyph. |
 
-| Drawable                               | Draw                                              |
-| -------------------------------------- | ------------------------------------------------- |
-| `glyphs`                               | Fill the outline with `paint`, blurred by `blur`  |
-| `glyphs` with `stroke`                 | Stroke the outline, as `-webkit-text-stroke` does |
-| `masked` under `background-clip: text` | Draw the background layers, masked by the glyphs  |
+COLRv0 color glyphs arrive as `fill` drawables. Bitmap and COLRv1 emoji are left out of the tree.
 
-Draw a run's drawables in the order they arrive. `paint-order: stroke` puts the stroke before the fill.
+Draw a run's drawables in order. `-webkit-text-stroke` and faux bold arrive as `glyphs` with `stroke`, and `background-clip: text` as `masked`.
 
-A native text API reads `run.glyphs` instead. Each glyph has an `id` in `run.font`, its `x` and `y` offset from the baseline start, and usually a `cluster`, which is where its cluster starts in `run.text`, in UTF-16 code units. `run.font.data()` returns the font file. Runs in the same face share one `Font` object.
+For a native text API, use `run.glyphs` and `run.font.data()`. Each glyph has an `id`, `x`, `y`, and usually a `cluster`, its UTF-16 index in `run.text`.
 
-## Lay text out again
+## Rebuild text boxes [#lay-text-out-again]
 
-A slide writer can rebuild a text box from the paragraph box and the run fields.
+To write editable slides, read these fields.
 
-```tsx twoslash title="slides.tsx"
-import { paint } from "takumi-paint";
-
-const tree = await paint(
-  <div style={{ width: 240, padding: 12, textAlign: "center", lineHeight: "30px" }}>Title</div>,
-  { width: 320 },
-);
-
-const paragraphs = tree.nodes.flatMap((node) =>
-  node.type === "text"
-    ? [
-        {
-          box: node.parent?.contentBox, // [!code highlight]
-          matrix: node.transform,
-          align: node.textAlign,
-          runs: node.runs.map((run) => ({
-            text: run.text,
-            font: run.font,
-            fontSize: run.fontSize,
-            lineHeight: run.lineHeight,
-            letterSpacing: run.letterSpacing,
-            baseline: [run.x, run.y], // [!code highlight]
-          })),
-        },
-      ]
-    : [],
-);
-
-console.log(paragraphs);
-```
-
-| Value          | Field                    |
-| -------------- | ------------------------ |
-| Text box       | `node.parent.contentBox` |
-| Alignment      | `node.textAlign`         |
-| Line           | `run.line`               |
-| Text and face  | `run.text`, `run.font`   |
-| Font size      | `run.fontSize`           |
-| Line height    | `run.lineHeight`         |
-| Letter spacing | `run.letterSpacing`      |
-| Baseline       | `run.x`, `run.y`         |
-
-<Callout type="warn">
-  `run.letterSpacing` is already applied to the glyph positions, so do not add it again when you
-  place glyphs.
-</Callout>
-
-Under `line-height: normal`, a fallback face can make `run.lineHeight` taller.
+| Value          | Field                                               |
+| -------------- | --------------------------------------------------- |
+| Text box       | `node.parent.contentBox`                            |
+| Position       | `node.transform`                                    |
+| Alignment      | `node.textAlign`                                    |
+| Line           | `run.line`                                          |
+| Text and font  | `run.text`, `run.font`                              |
+| Font size      | `run.fontSize`                                      |
+| Line height    | `run.lineHeight`                                    |
+| Letter spacing | `run.letterSpacing`, already in the glyph positions |
+| Baseline       | `run.x`, `run.y`                                    |

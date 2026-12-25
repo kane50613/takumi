@@ -1,84 +1,59 @@
 ---
 title: Tickets & receipts
-description: Render a PDF ticket, shipping label, certificate, or receipt on a fixed page or on a page that grows with its content.
+description: Render a ticket, shipping label, certificate, or receipt as one page.
 ---
 
-A ticket, shipping label, certificate, or receipt is a single page, so it needs a page size and no pagination. Use `viewport` and set both dimensions for a fixed paper size, or omit `height` for a receipt that grows with its content. The sections below cover each case.
+Set [`viewport`](/docs/pdf/viewport) to the paper size.
 
-## Labels and tickets
-
-Give `viewport` the paper size in CSS px at 96 dpi. Percentage heights resolve against it, so a full-bleed background is `height: "100%"`.
-
-```tsx twoslash title="Labels and tickets"
-declare const qrSvg: Uint8Array;
-// ---cut---
+```tsx twoslash
 import { render } from "takumi-pdf";
 
-// 4in × 6in shipping label
 const pdf = await render(
-  <div tw="flex h-full w-full flex-col justify-between bg-white p-6">
-    <span tw="text-2xl font-semibold">ACME · Priority</span>
-    <img src="qr.svg" alt="Tracking code" tw="h-40 w-40 self-center" />
-    <span tw="text-xs text-gray-500">1Z 999 AA1 0123 4567</span>
+  <div tw="flex h-full w-full flex-col justify-between p-6">
+    <span tw="text-2xl">ACME · Priority</span>
+    <img src="qr.svg" alt="Tracking code" tw="h-40 w-40" />
   </div>,
-  // [!code highlight]
-  { viewport: { width: 384, height: 576 }, images: [{ src: "qr.svg", data: qrSvg }] },
+  {
+    viewport: { width: 384, height: 576 }, // 4 × 6 in label
+    images: [{ src: "qr.svg", data: await Bun.file("qr.svg").bytes() }],
+  },
 );
 ```
 
-Generate the QR code or barcode as SVG and pass its bytes through `images`. It stays vector at any print size. Check that the printed code is large enough, with enough clear space around it, to scan. [Fonts & images](/docs/pdf/assets) covers `images`.
+Make QR codes and barcodes as SVG, so they stay sharp in print. Test-scan a printed one.
 
-The table lists common sizes in CSS px.
-
-| Paper           | Width × height |
-| --------------- | -------------- |
-| A4 portrait     | 794 × 1123     |
-| A4 landscape    | 1123 × 794     |
-| A6 postcard     | 397 × 559      |
-| 4in × 6in label | 384 × 576      |
-| 80mm receipt    | 302 × auto     |
+| Paper        | `viewport`                     |
+| ------------ | ------------------------------ |
+| A4 portrait  | `{ width: 794, height: 1123 }` |
+| A4 landscape | `{ width: 1123, height: 794 }` |
+| A6 postcard  | `{ width: 397, height: 559 }`  |
+| 4 × 6 in     | `{ width: 384, height: 576 }`  |
+| 80mm receipt | `{ width: 302 }`               |
 
 ## Receipts
 
-Omit `height` and the page grows to fit the content, so a till receipt is one continuous strip however many lines it has.
-
-```tsx twoslash title="Receipts"
-import type { ReactNode } from "react";
-declare const receipt: ReactNode;
-// ---cut---
-import { render } from "takumi-pdf";
-
-// [!code highlight]
-const pdf = await render(receipt, { viewport: { width: 302 } }); // 80mm at 96 dpi
-```
-
-Percentage heights do not resolve in this mode, because the page height is known only after layout.
+Leave out `height` and the page grows with its content. See [Content-sized pages](/docs/pdf/viewport#content-sized-pages).
 
 ## Certificates
 
-A certificate is a fixed page with artwork behind the text. Gradients, borders, border radii, and transforms all draw as vectors.
+Gradients, borders, rounded corners, and transforms stay vector.
 
-```tsx twoslash title="Certificates"
-declare const recipient: string;
-// ---cut---
+```tsx twoslash
 import { render } from "takumi-pdf";
 
 const pdf = await render(
   <div
-    tw="flex h-full w-full flex-col items-center justify-center"
-    // [!code highlight]
+    tw="flex h-full w-full items-center justify-center text-5xl"
     style={{ backgroundImage: "linear-gradient(135deg, #eef2ff, #ffffff)" }}
   >
-    <span tw="text-sm tracking-[0.3em] text-indigo-500">CERTIFICATE OF COMPLETION</span>
-    <span tw="mt-6 text-5xl">{recipient}</span>
+    Ada Lovelace
   </div>,
   { viewport: { width: 1123, height: 794 } },
 );
 ```
 
 <Callout type="warn">
-  Content that overflows the page is clipped, as in an image render. Size the text to fit, or check
-  it first with `measure()`.
+  Content that overflows the page is clipped. Long names need a size that fits.
 </Callout>
 
-The same component also renders as a PNG with [`takumi-js`](/docs). Pass `width` and `height` to the image renderer instead of `viewport`.
+The same component renders to PNG with [`takumi-js`](/docs). Pass `width` and `height` instead of `viewport`.

@@ -140,7 +140,7 @@ const image = await render(
 );
 ```
 
-`render()` registers only the font subsets the content uses, and every render in the process shares the fonts it loaded. See [Fonts](https://takumi.kane.tw/docs/fonts#reusing-fonts-across-renders).
+`render()` registers only the font subsets the content uses, and every render in the process shares the fonts it loaded. See [Fonts](https://takumi.kane.tw/docs/font-loading#reusing-fonts-across-renders).
 
 </details>
 

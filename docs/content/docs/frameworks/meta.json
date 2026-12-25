@@ -1,6 +1,4 @@
 {
-  "defaultOpen": true,
-  "icon": "ToyBrick",
   "pages": [
     "nextjs",
     "fumapress",

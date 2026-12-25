@@ -1,0 +1,103 @@
+---
+title: CSS features
+description: Media queries, math functions, typed custom properties, and rule objects.
+---
+
+Use these in the [`css` option](/docs/styles#css) or a `<style>` tag.
+
+## Media queries
+
+| Feature                                      | Matches                                                                                  |
+| :------------------------------------------- | :--------------------------------------------------------------------------------------- |
+| `width`, `height`                            | Viewport size                                                                            |
+| `aspect-ratio`                               | Viewport ratio, as `16/9` or a number                                                    |
+| `orientation`                                | `portrait` or `landscape`                                                                |
+| `resolution`                                 | Device pixel ratio, in `dppx`, `x`, `dpi`, `dpcm`, or `calc()`                           |
+| `screen`, `print`, `all`                     | Images are `screen`, PDFs are `print`                                                    |
+| `prefers-color-scheme`                       | `dark` with `colorScheme: "dark"` or `--color-scheme dark` in the CLI, otherwise `light` |
+| `prefers-reduced-motion`, `prefers-contrast` | Always `no-preference`                                                                   |
+| `forced-colors`, `inverted-colors`           | Always `none`                                                                            |
+
+`width`, `height`, `aspect-ratio`, and `resolution` take `min-`, `max-`, and range syntax such as `(400px < width <= 700px)`. Combine queries with `and`, `or`, `not`, and parentheses. Any other feature matches nothing.
+
+## Math functions
+
+Lengths, numbers, angles, times, and resolutions take these, nested in any order.
+
+| Function                            | Takes                                    |
+| :---------------------------------- | :--------------------------------------- |
+| `calc()`                            | `+`, `-`, `*`, `/`, and parentheses      |
+| `min()`, `max()`, `clamp()`         | Values of one type                       |
+| `round()`, `mod()`, `rem()`         | A value and a step, `round()` a strategy |
+| `abs()`, `sign()`, `hypot()`        | Values of one type                       |
+| `sin()`, `cos()`, `tan()`           | A number or an angle                     |
+| `asin()`, `acos()`, `atan()`        | A number                                 |
+| `atan2()`                           | Two values of one type                   |
+| `pow()`, `sqrt()`, `log()`, `exp()` | Numbers                                  |
+
+- The constants `e`, `pi`, `infinity`, `-infinity`, and `NaN` work inside them.
+- Dividing two values of one type gives a number, so `calc(1px * atan2(1, 1) / 1deg)` is `45px`.
+- Number and angle values take only absolute lengths. `rotate(atan2(1em, 1em))` is rejected.
+
+## Registered custom properties
+
+`@property` gives a custom property a type, so it can animate. Without it, `--angle` below would jump from `0deg` to `360deg` halfway.
+
+```css
+@property --angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes spin {
+  to {
+    --angle: 360deg;
+  }
+}
+.badge {
+  background: conic-gradient(from var(--angle), red, blue);
+  animation: spin 2s linear infinite;
+}
+```
+
+`syntax` takes `*`, or type names and keywords joined by `|`. `+` after a name means a space-separated list, and `#` a comma-separated one.
+
+| `syntax`                                                    | Computes to                         | Animates         |
+| :---------------------------------------------------------- | :---------------------------------- | :--------------- |
+| `<length>`                                                  | px                                  | Yes              |
+| `<length-percentage>`                                       | px, percentage, or `calc()` of both | Yes              |
+| `<number>`, `<percentage>`                                  | Number, percentage                  | Yes              |
+| `<integer>`                                                 | Integer, `calc()` rounded           | Yes, rounded     |
+| `<angle>`, `<time>`, `<resolution>`                         | deg, s, dppx                        | Yes              |
+| `<color>`                                                   | `rgb()`, `rgba()`, `currentcolor`   | Yes              |
+| `<transform-function>`, `<transform-list>`                  | Transforms, lengths in px           | Yes              |
+| `<image>`, `<url>`, `<string>`, `<custom-ident>`, a keyword | As written                          | Switches halfway |
+| `*`                                                         | As written                          | Switches halfway |
+
+- A rule needs `syntax` and `inherits`, or it is ignored.
+- A `syntax` other than `*` also needs a matching `initial-value` without `var()`, `em`, or `vw`.
+- A value that does not match falls back to the inherited value if `inherits` is `true`, else to `initial-value`.
+- The numeric types take [math functions](#math-functions), so `calc(1turn / 4)` computes to `90deg`.
+
+## Rule objects
+
+A `css` entry can be an object, which keeps your data out of CSS strings.
+
+| Entry                        | Writes                                                  |
+| :--------------------------- | :------------------------------------------------------ |
+| `{ selector, style, rules }` | A style rule. `rules` nests child rules.                |
+| `{ keyframes, steps }`       | A [`@keyframes` rule](/docs/animation)                  |
+| `{ media, rules }`           | A `@media` group                                        |
+| `{ supports, rules }`        | A `@supports` group                                     |
+| `{ layer, rules }`           | A `@layer` block. Without `rules`, only declares order. |
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const image = await render(<div className="card">Hello</div>, {
+  // [!code highlight]
+  css: [{ selector: ".card", style: { background: "#fff", padding: 48 } }],
+});
+```
+
+A selector, query, or name that contains a block is rejected, so data cannot open a second rule.

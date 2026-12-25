@@ -1,118 +1,99 @@
 ---
 title: Fonts & images
-description: Load fonts and images into a PDF render, and choose what happens to characters no font covers.
+description: Load fonts and images into a PDF.
 ---
 
-Pass fonts through `fonts` and image bytes through `images`. The renderer fetches neither on its own. Font URL loaders and `googleFonts()` make their own requests, and you fetch document images before rendering.
+```tsx twoslash
+import { render } from "takumi-pdf";
+import { googleFonts } from "@takumi-rs/helpers";
+
+const pdf = await render(<img src="logo" />, {
+  fonts: await googleFonts(["Inter"]),
+  images: [{ src: "logo", data: await Bun.file("logo.png").bytes() }],
+});
+```
+
+<span id="family-names" />
 
 ## Fonts
 
-```tsx twoslash title="Fonts"
-import type { ReactNode } from "react";
-declare const doc: ReactNode;
-declare const fontBytes: Uint8Array;
-// ---cut---
+`fonts` takes URLs, bytes, descriptors, or [`googleFonts()`](/docs/fonts#from-google-fonts) results. Await `googleFonts()`, because the option takes an array.
+
+```tsx twoslash
 import { render } from "takumi-pdf";
 
-import { googleFonts } from "@takumi-rs/helpers";
-
-const pdf = await render(doc, {
-  // [!code highlight:2]
-  fonts: [...(await googleFonts(["Inter"])), { name: "Brand Sans", weight: 700, data: fontBytes }],
-  fontFamilies: ["Brand Sans", "Inter", "sans-serif"],
+const pdf = await render(<h1>Report</h1>, {
+  fonts: [{ name: "Brand Sans", weight: 700, data: await Bun.file("brand.woff2").bytes() }],
+  fontFamilies: ["Brand Sans", "sans-serif"],
 });
 ```
 
-`fonts` takes font URLs, raw bytes, descriptors, or [`googleFonts()`](/docs/fonts#from-google-fonts) entries. It takes an array, not a promise, so await `googleFonts()` here. The image guides import the same helper from `takumi-js/helpers`. `fontFamilies` sets the fallback chain. A reused renderer loads each font once. An [`@font-face` rule](/docs/fonts#from-font-face-rules) in `css` also loads a font, its files downloaded by `prepare()`.
+`fontFamilies` sets the fallback order. [`@font-face`](/docs/font-loading#from-font-face-rules) in your CSS works too, with `prepare()` downloading the files. For offline builds, [bundle the font files](/docs/font-loading#fonts-in-ci-and-offline-renders).
 
-For offline renders, [bundle font files](/docs/fonts#fonts-in-ci-and-offline-renders). Google Fonts requests use the shared [fetch limits and retries](/docs/images#fetch-limits).
-
-### Coverage
-
-The renderer does not read system fonts. Its only built-in font is Geist, a variable last-resort face for Latin text in weights 300 to 800. By default, a character that no registered font covers fails the render, and the error names the character and its codepoint. Register fonts for every script you use. Google Fonts can split accented letters between its `latin` and `latin-ext` subsets.
-
-### Family names
+System fonts are not read. The only built-in font is Geist, for Western European text in weights 300 to 800.
 
 <Callout type="warn">
-  Quote a family name when one of its words starts with a digit, such as `fontFamily: '"Source Serif
-  4"'`. Unquoted, `Source Serif 4` is not a valid `font-family` value. The declaration is dropped
-  and the text falls back to the next family.
+  Quote a family name with a word that starts with a digit, such as `'"Source Serif 4"'`. Without
+  quotes, CSS drops the declaration.
 </Callout>
 
-## Uncovered text
-
-`uncoveredText` sets what happens to a character that no registered font covers:
-
-| Value               | Result                                                     |
-| ------------------- | ---------------------------------------------------------- |
-| `"error"` (default) | Fails the render, naming each character and its codepoint. |
-| `"placeholder"`     | Draws the font's glyph 0, which the font may leave empty.  |
-| `"blank"`           | Draws nothing.                                             |
-
-Neither `"placeholder"` nor `"blank"` reflows the line. The character keeps the width it had during layout.
-
-```tsx twoslash title="Render with uncovered characters"
-import type { ReactNode } from "react";
-declare const doc: ReactNode;
-// ---cut---
-import { render } from "takumi-pdf";
-
-const pdf = await render(doc, { uncoveredText: "placeholder" });
-```
-
-### Standards forbid the placeholder
-
-Every PDF/A level and both PDF/UA levels forbid glyph 0, so `"placeholder"` fails the render with any `pdfa` level, `tagged: "ua1"`, or `tagged: "ua2"`. The error names the uncovered characters and the standard, and `"blank"` is the value to use there. See [PDF/A & PDF/UA](/docs/pdf/conformance).
-
-### What copied text keeps
-
-Whether an uncovered character survives in copied text depends on its shaping cluster, for `"placeholder"` and `"blank"` alike.
-
-| Uncovered character                  | Copied text                                            |
-| ------------------------------------ | ------------------------------------------------------ |
-| On its own                           | Nothing. <sup>1</sup>                                  |
-| A combining mark on a covered letter | The mark, through the letter it shares a cluster with. |
-
-<sup>1</sup> A PDF carries no Unicode mapping for glyph 0.
+<span id="formats" />
+<span id="filters" />
 
 ## Images
 
-Pass the bytes for each image URL in the document. The renderer does not fetch them:
+`render()` does not download images. An image without bytes is left out. Pass the bytes in `images`, or let [`prepare()`](/docs/pdf/reference/renderer#prepare) download every remote one.
 
-```tsx twoslash title="Images"
-import type { ReactNode } from "react";
-declare const doc: ReactNode;
-declare const logoUrl: string;
-// ---cut---
+```tsx twoslash
+import { prepare, render } from "takumi-pdf";
+
+const document = await prepare(<img src="https://example.com/logo.png" />);
+const pdf = await render(document);
+```
+
+| Format | In the PDF                                    |
+| ------ | --------------------------------------------- |
+| SVG    | Vectors. SVG `<filter>` effects are not drawn |
+| PNG    | Image                                         |
+| JPEG   | Your bytes, not re-compressed                 |
+| WebP   | Image                                         |
+| GIF    | Left out, with a warning                      |
+
+CSS color filters work on PNG only. A filtered JPEG or WebP fails the render, and so do `filter: blur()` and `drop-shadow()`.
+
+## Emoji
+
+Emoji need a color font, or the render fails.
+
+```tsx twoslash
 import { render } from "takumi-pdf";
+import { googleFonts } from "@takumi-rs/helpers";
 
-const response = await fetch(logoUrl);
-if (!response.ok) throw new Error(`Logo request failed: ${response.status}`);
-const logoBytes = new Uint8Array(await response.arrayBuffer());
-
-const pdf = await render(doc, {
-  // [!code highlight]
-  images: [{ src: logoUrl, data: logoBytes }],
+const pdf = await render(<p>Launch 🚀</p>, {
+  fonts: await googleFonts(["Noto Color Emoji"]),
 });
 ```
 
-To fetch every remote image a document draws at once, use [`prepare()`](/docs/pdf/reference/renderer#prepare).
+<span id="coverage" />
+<span id="standards-forbid-the-placeholder" />
+<span id="what-copied-text-keeps" />
 
-### Formats
+## Uncovered text
 
-| Source | In the PDF                                                  |
-| ------ | ----------------------------------------------------------- |
-| SVG    | Vector paths and gradients <sup>1</sup>                     |
-| PNG    | Embedded as an image                                        |
-| JPEG   | Embedded as the bytes you passed, keeping their compression |
-| WebP   | Embedded as an image                                        |
-| GIF    | Rejected, since the PDF build ships no GIF decoder          |
+A character that no font covers fails the render, and the error names it. `uncoveredText` changes that.
 
-<sup>1</sup> Parts vectors cannot express, such as filters and embedded bitmaps, rasterize at 2×
-their placed size.
+| Value               | Result                                       |
+| ------------------- | -------------------------------------------- |
+| `"error"` (default) | The render fails                             |
+| `"placeholder"`     | Draws the font's glyph 0, which may be empty |
+| `"blank"`           | Draws nothing                                |
 
-Identical raster images are embedded once.
+```tsx twoslash
+import { render } from "takumi-pdf";
 
-### Filters
+const pdf = await render(<p>Hello 世界</p>, { uncoveredText: "blank" });
+```
 
-A CSS color filter on an image needs decoded pixels, and the PDF build decodes only PNG. A filtered JPEG or WebP image fails the render. PDF output also rejects `filter: blur()` and `drop-shadow()`, naming the function in the error. Bake those effects into a raster image before rendering.
+With either one, copied text usually loses the character too.
+
+PDF/A and PDF/UA forbid glyph 0, so use `"blank"` there. `"placeholder"` fails the render.
