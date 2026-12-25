@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use crate::{
   layout::{
     list_marker::{ListItemOrdinals, explicit_value},
-    node::Node,
+    node::{HtmlTag, Node},
   },
   style::{ComputedStyle, CounterChange, Display},
 };
@@ -57,14 +57,11 @@ impl ListItemCounter {
     ordinals: &ListItemOrdinals,
     enclosing: &ListItemOrdinals,
   ) -> Self {
-    let Some(tag) = node.tag_name() else {
+    let Some(tag @ (HtmlTag::Ol | HtmlTag::Ul | HtmlTag::Li | HtmlTag::Menu | HtmlTag::Dir)) =
+      node.html_tag()
+    else {
       return Self::None;
     };
-    let is = |name: &str| tag.eq_ignore_ascii_case(name);
-
-    if !["ol", "ul", "li", "menu", "dir"].into_iter().any(is) {
-      return Self::None;
-    }
 
     if display == Display::ListItem {
       return Self::Item {
@@ -73,7 +70,7 @@ impl ListItemCounter {
       };
     }
 
-    if is("ol")
+    if tag == HtmlTag::Ol
       && let Some(initial_counter) = ordinals.initial_counter()
     {
       return Self::OrderedList {
@@ -82,7 +79,7 @@ impl ListItemCounter {
       };
     }
 
-    if is("li") {
+    if tag == HtmlTag::Li {
       Self::None
     } else {
       Self::OtherList
