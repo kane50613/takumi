@@ -1,3 +1,20 @@
+## @takumi-rs/helpers@2.24.0
+
+### Table cells in JSX center vertically, as in a browser
+
+A cell inside `<thead>`, `<tbody>`, or `<tfoot>` now centers its content when another cell makes the row taller. HTML strings already did this. In JSX, such cells lined up on their first line of text, near the top of the row. Set `verticalAlign: "baseline"` on the cells to keep that.
+
+### `<hr>`, `hidden`, `<dialog>`, and list `type` draw as in Chrome
+
+HTML and JSX now follow Chrome in these places:
+
+- `<hr>` draws a line. It took up space but drew nothing.
+- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden="until-found"`, which draws as before. An open `<dialog>` is a framed box over the content.
+- `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type="a">`.
+- `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.
+
+An `<hr>` you styled with only `height` and `background` gains a 1px border on each side, as it has in Chrome. Add `border: 0` to remove it.
+
 ## @takumi-rs/helpers@2.23.2
 
 ### An SVG style leaves out empty values as React does

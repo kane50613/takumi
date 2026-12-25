@@ -1,123 +1,229 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Fractional sizes and times render instead of throwing\n\n`width`, `height`, `timeMs`, `fps`, and a scene's `durationMs` now round a fractional number to the nearest integer, so a size computed as `width * devicePixelRatio` renders. A `quality` above 100 renders at 100. A value that cannot fit, such as a negative `width`, throws an error that names the option.\n\n```ts\nawait render(node, { width: 333.5, height: 175.2, timeMs: 33.33 });\n// Before: throws \"invalid type: floating point `333.5`, expected u32\"\n// After: renders 334 by 175 pixels at 33 ms\n\nawait render(node, { width: -1, height: 8 });\n// Before: throws \"invalid value: integer `-1`, expected u32\"\n// After: throws \"`width` must be a number from 0 to 4294967295, got -1\"\n```\n"
-    filename: numeric-options.md
+  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi:\n    type: minor\n  \"@takumi-rs/core\":\n    type: minor\n  \"@takumi-rs/wasm\":\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi-paint:\n    type: minor\n  takumi-cli:\n    type: minor\n---\n\n# `overflow: auto`, `word-wrap`, and `position: sticky` work\n\n- `overflow: auto` and `scroll` clip like `hidden`. No scrollbar is drawn. They were ignored, so the content spilled out of the box.\n- `word-wrap` is read as `overflow-wrap`, the property it was renamed to.\n- `position: sticky` keeps the box where it lays out and holds the absolute boxes inside it. `top` and the other offsets do nothing.\n- `min-width` and `min-height` accept `min-content`, `max-content`, `fit-content`, and `stretch`, as `width` and `height` do.\n- In a table that names a height, a percentage-height box with `overflow: auto` or `scroll` takes its `min-height` while the rows are sized.\n- A wrapped inline span with `background-clip: text` no longer paints the glyphs of one line with the background of the next.\n\nThe Tailwind classes `overflow-auto`, `overflow-scroll`, and `sticky` work too.\n\nA box with a fixed height and `overflow: auto` now cuts off what does not fit. Set `overflow: visible` to keep it.\n"
+    filename: scroll-keywords.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@takumi-rs/helpers\":\n    type: patch\n---\n\n# An SVG style leaves out empty values as React does\n\nJSX converted to an SVG now skips a `style` entry whose value is `undefined`, `null`, a boolean, or an empty string, and leaves out an empty `style` attribute, as React DOM does. Before, the SVG markup carried values such as `transform:undefined`.\n\n```tsx\n<svg style={{ transform: undefined, fill: \"red\" }} />\n// Before: <svg style=\"transform:undefined;fill:red\">\n// After: <svg style=\"fill:red\">\n```\n"
-    filename: jsx-svg-style-nullish.md
+  - content: "---\npackages:\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Smaller WebAssembly downloads for image, PDF, and paint rendering\n\nThe WebAssembly packages now use JavaScript's `String` methods and `Intl.Segmenter` for `text-transform`, `line-break: anywhere`, justification, and grapheme images. If your runtime uses older Unicode data than Takumi, case conversion and word or grapheme boundaries may differ for newer characters.\n"
+    filename: wasm-host-text.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi:\n    type: minor\n  \"@takumi-rs/helpers\":\n    type: minor\n  \"@takumi-rs/core\":\n    type: minor\n  \"@takumi-rs/wasm\":\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi-paint:\n    type: minor\n  takumi-cli:\n    type: minor\n---\n\n# `<hr>`, `hidden`, `<dialog>`, and list `type` draw as in Chrome\n\nHTML and JSX now follow Chrome in these places:\n\n- `<hr>` draws a line. It took up space but drew nothing.\n- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden=\"until-found\"`, which draws as before. An open `<dialog>` is a framed box over the content.\n- `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type=\"a\">`.\n- `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.\n\nAn `<hr>` you styled with only `height` and `background` gains a 1px border on each side, as it has in Chrome. Add `border: 0` to remove it.\n"
+    filename: html-default-styles.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# A PDF names the weight of a variable font it embeds\n\nThe PDF now names the instance of a variable font that each text uses, and gives its stem width and slant. Before, every weight had the name of the font's default instance, so programs that read the weight from the name took all text for the same one.\n\n```diff\n  Noto Sans TC at 400 and 700\n- NotoSansTC-Thin, NotoSansTC-Thin\n+ NotoSansTC-Regular, NotoSansTC-Bold\n```\n"
+    filename: pdf-variable-font-names.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# `prepare()` in `takumi-pdf` and `takumi-paint` takes `loadFallbacks`\n\nTypeScript now accepts `loadFallbacks` in the options of `prepare()`. It already worked at runtime, so you can draw emoji as images without a color font.\n\n```ts\nimport { defaultFallbacks, prepare, render } from \"takumi-pdf\";\n\nconst pdf = await render(await prepare(\"<p>Launch 🚀</p>\", { loadFallbacks: defaultFallbacks() }));\n```\n"
+    filename: pdf-load-fallbacks.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# Keep the center of each conic gradient in a PDF\n\nTwo conic gradients with the same colors in the same box could share one center, the first one's. Each now turns about its own.\n"
+    filename: pdf-conic-centers.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-cli:\n    type: patch\n---\n\n# A list item's marker stays on the page the item starts on\n\nA list item that continued on another page had its bullet or number beside the first line of its last page. In a long document it could show on the first page and again on the last. It now shows once, beside the first line of the item.\n"
+    filename: list-marker-page.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# Lossless and transparent WebP images render in a PDF\n\nA WebP image that is lossless or has an alpha channel now renders. Before, most of them failed with `RuntimeError: unreachable`, while opaque lossy ones rendered.\n"
+    filename: pdf-webp-lossless.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# A text run's `lineHeight` reports the `line-height` you set\n\nA run's `lineHeight` now gives the line height its box uses, so an exporter that rebuilds text boxes spaces lines as the layout did. Before, it gave the font's ascent plus descent, whatever `line-height` said.\n\n```tsx\nconst tree = await paint(<h1 style={{ fontSize: 64, lineHeight: 1.2 }}>Title</h1>, { width: 800 });\n// Before: run.lineHeight === 83, Geist's ascent plus descent at 64px\n// After: run.lineHeight === 76.796875, 64px × 1.2\n```\n"
+    filename: paint-run-used-line-height.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi:\n    type: minor\n  \"@takumi-rs/core\":\n    type: patch\n---\n\n# A tree nested as deep as the limit renders natively\n\nA document nested about 200 levels or deeper crashed the Node.js process, since each level of layout and paint takes about 10 KB of stack and the render threads had 2 MiB. They now have 8 MiB, enough for the 512 levels the nesting limit allows, and a deeper document fails with the limit's error.\n\nRust callers that render on their own threads can size them with `RENDER_STACK_SIZE`, which `takumi::prelude` exports:\n\n```rust\nuse std::thread::Builder;\nuse takumi::{prelude::*, render};\n\nlet image = Builder::new()\n  .stack_size(RENDER_STACK_SIZE)\n  .spawn(move || {\n    let options = RenderOptions::builder()\n      .viewport(viewport)\n      .fonts(&fonts)\n      .node(node)\n      .build();\n\n    render(options)\n  })?\n  .join();\n```\n\nWebAssembly still runs out of stack at about 300 levels, since its frames run on the JavaScript engine's own stack, which a library cannot enlarge. It fails with an error rather than ending the process.\n"
+    filename: render-stack.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@takumi-rs/core\":\n    type: minor\n---\n\n# bun build includes the native addon\n\n`bun build --compile` now puts the native addon inside the executable, and `bun build --target=bun` copies it next to the bundle. Before, the output only ran where `node_modules` was present, unless you imported the addon as a file and set `TAKUMI_CORE_TARGET`. You can remove that workaround.\n\nTo compile for another platform, install that platform's addon first, such as with `bun install --os=linux --cpu=x64`.\n"
+    filename: bun-compile-addon.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@takumi-rs/helpers\":\n    type: minor\n---\n\n# Table cells in JSX center vertically, as in a browser\n\nA cell inside `<thead>`, `<tbody>`, or `<tfoot>` now centers its content when another cell makes the row taller. HTML strings already did this. In JSX, such cells lined up on their first line of text, near the top of the row. Set `verticalAlign: \"baseline\"` on the cells to keep that.\n"
+    filename: jsx-table-align.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# A column flex item no longer covers an item whose overflow continues on the next page\n\nIn a column flex container, an item that grows when it breaks across pages now pushes the next item down even when its own content overflows past its end onto a later page. Before, the next item kept its unbroken position and painted over the grown item.\n"
+    filename: flex-column-overflow-expansion.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Faster PDFs when one box spans many pages\n\nA table, list, or section that runs over many pages renders faster. The PDF is unchanged.\n"
+    filename: long-pdf-boxes.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n---\n\n# Draw images, blurs, and filters faster\n\nDrawing an opaque image at its own size takes 85% less time in the native binding, and enlarging a background image takes 35% less. SVG blurs, drop shadows, and rotated images are faster too. Every pixel stays the same.\n"
+    filename: raster-speed.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# A column flex item no longer covers a cloned item that broke across pages\n\nIn a column flex container, the item after a `box-decoration-break: clone` item that breaks across pages now starts below that item's last fragment. Before, it started higher by the border and padding the item repeats at each break, and painted over the item's last lines.\n\n```diff\n  <div style=\"display: flex; flex-direction: column\">\n    <div style=\"padding: 20px; box-decoration-break: clone\">…breaks across a page…</div>\n    <div>Next card</div>\n  </div>\n- \"Next card\" starts 40px too high on the second page, over the first card's last lines\n+ \"Next card\" starts below the first card's bottom padding\n```\n"
+    filename: flex-column-cloned-decorations.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Speed up documents that reuse an embedded font\n\nWhen collecting resources, Takumi records the URLs of a loaded font file once per pass, even when many elements use that font.\n"
+    filename: inline-font-needs.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Style and lay out documents faster\n\nMatching CSS rules, building the box tree, and shaping text do less repeated work. Pages with many rules and documents with a lot of text render a few percent faster. Every pixel stays the same.\n"
+    filename: css-layout-speed.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Georgian text stays readable under `text-transform: uppercase`\n\nText written only in Georgian capitals (Mtavruli) now draws with the ordinary letters, as mixed text already did. Few fonts have the capitals.\n"
+    filename: georgian-uppercase.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n---\n\n# Preserve long WebP frame durations\n\nWebP stores up to 16,777,215 ms in one frame. If a still image or a run of identical frames lasts longer, the encoder splits the delay across frames so the next image appears on time.\n\n```rust\nlet frame = AnimationFrame::new(image, 18_000_000);\n\n// Before, a five-hour hold lost about twenty minutes.\n// The exported animation now shows the image for all five hours.\nwrite_animated_webp(Cow::Owned(vec![frame]), &mut bytes, options)?;\n```\n"
+    filename: webp-hold.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n---\n\n# A GIF plays at the speed you set\n\nA GIF at 30 fps now lasts as long as the same animation in WebP. GIF counts time in hundredths of a second, and each frame was rounded up on its own, so one second at 30 fps played for 1.2 seconds.\n"
+    filename: gif-timing.md
     v: 0.0.0
 core:packages:
   - id: npm:takumi-workspace
     updated: false
-  - id: npm:takumi-js
-    updated: true
   - changelogIds:
-      - numeric-options.md
+      - scroll-keywords.md
+      - wasm-host-text.md
+      - html-default-styles.md
     id: npm:@takumi-rs/wasm
-    updated: true
-  - id: npm:@takumi-rs/bindings-js
-    updated: true
-  - changelogIds:
-      - jsx-svg-style-nullish.md
-    id: npm:@takumi-rs/helpers
     updated: true
   - id: npm:docs
     updated: false
-  - changelogIds:
-      - numeric-options.md
-    id: npm:takumi-pdf
-    updated: true
   - id: npm:@takumi-rs/image-response
     updated: true
   - changelogIds:
-      - numeric-options.md
+      - pdf-variable-font-names.md
+      - scroll-keywords.md
+      - pdf-load-fallbacks.md
+      - pdf-conic-centers.md
+      - list-marker-page.md
+      - pdf-webp-lossless.md
+      - wasm-host-text.md
+      - html-default-styles.md
+    id: npm:takumi-pdf
+    updated: true
+  - changelogIds:
+      - scroll-keywords.md
+      - pdf-load-fallbacks.md
+      - paint-run-used-line-height.md
+      - wasm-host-text.md
+      - html-default-styles.md
     id: npm:takumi-paint
     updated: true
   - changelogIds:
-      - numeric-options.md
+      - scroll-keywords.md
+      - render-stack.md
+      - bun-compile-addon.md
+      - html-default-styles.md
     id: npm:@takumi-rs/core
     updated: true
-  - id: npm:@takumi-rs/cli
+  - id: npm:takumi-js
     updated: true
-  - id: npm:example-liquid-glass
-    updated: false
-  - id: npm:example-satori-html
-    updated: false
-  - id: npm:example-twitter-images
+  - changelogIds:
+      - jsx-table-align.md
+      - html-default-styles.md
+    id: npm:@takumi-rs/helpers
+    updated: true
+  - id: npm:@takumi-rs/bindings-js
+    updated: true
+  - id: npm:waku-ssr
     updated: false
   - id: npm:ffmpeg-keyframe-animation
     updated: false
-  - id: npm:example-tanstack-start
-    updated: false
-  - id: npm:example-cloudflare-workers
-    updated: false
-  - id: npm:waku-ssr
+  - id: npm:example-e-invoice
     updated: false
   - id: npm:example-svelte
     updated: false
+  - id: npm:example-satori-html
+    updated: false
+  - id: npm:example-tanstack-start
+    updated: false
   - id: npm:example-css-library-integration
-    updated: false
-  - id: npm:example-generate-invoice
-    updated: false
-  - id: npm:example-nextjs
-    updated: false
-  - id: npm:example-e-invoice
     updated: false
   - id: npm:ffplay
     updated: false
-  - id: npm:@takumi-rs/cli-darwin-arm64
-    updated: true
-  - id: npm:@takumi-rs/cli-win32-arm64
-    updated: true
-  - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:example-nextjs
+    updated: false
+  - id: npm:example-liquid-glass
+    updated: false
+  - id: npm:example-twitter-images
+    updated: false
+  - id: npm:example-generate-invoice
+    updated: false
+  - id: npm:example-cloudflare-workers
+    updated: false
+  - id: npm:@takumi-rs/cli
     updated: true
   - id: npm:@takumi-rs/cli-darwin-x64
     updated: true
-  - id: npm:@takumi-rs/cli-win32-x64
-    updated: true
   - id: npm:@takumi-rs/cli-linux-arm64
     updated: true
-  - id: cargo:takumi-svg
-    updated: false
-  - id: cargo:takumi-cli
+  - id: npm:@takumi-rs/cli-linux-x64
     updated: true
-  - id: cargo:takumi-raster
-    updated: false
-  - id: cargo:takumi
+  - id: npm:@takumi-rs/cli-win32-arm64
     updated: true
-  - id: cargo:takumi-core
-    updated: false
+  - id: npm:@takumi-rs/cli-win32-x64
+    updated: true
+  - id: npm:@takumi-rs/cli-darwin-arm64
+    updated: true
   - changelogIds:
-      - numeric-options.md
+      - scroll-keywords.md
+      - flex-column-overflow-expansion.md
+      - paint-run-used-line-height.md
+      - long-pdf-boxes.md
+      - render-stack.md
+      - raster-speed.md
+      - flex-column-cloned-decorations.md
+      - list-marker-page.md
+      - inline-font-needs.md
+      - css-layout-speed.md
+      - html-default-styles.md
+      - georgian-uppercase.md
+    id: cargo:takumi-core
+    updated: true
+  - changelogIds:
+      - scroll-keywords.md
+      - render-stack.md
+      - html-default-styles.md
+    id: cargo:takumi
+    updated: true
+  - id: cargo:takumi-svg
+    updated: true
+  - changelogIds:
+      - scroll-keywords.md
+      - list-marker-page.md
+      - html-default-styles.md
+    id: cargo:takumi-cli
+    updated: true
+  - changelogIds:
+      - webp-hold.md
+      - gif-timing.md
+      - raster-speed.md
+    id: cargo:takumi-raster
+    updated: true
+  - changelogIds:
+      - pdf-variable-font-names.md
+      - scroll-keywords.md
+      - pdf-load-fallbacks.md
+      - pdf-conic-centers.md
+      - list-marker-page.md
+      - pdf-webp-lossless.md
+      - wasm-host-text.md
+      - html-default-styles.md
     id: cargo:takumi-pdf
     updated: true
 npm:packages:
   - id: npm:takumi-workspace
-  - id: npm:takumi-js
   - id: npm:@takumi-rs/wasm
-  - id: npm:@takumi-rs/bindings-js
-  - id: npm:@takumi-rs/helpers
   - id: npm:docs
-  - id: npm:takumi-pdf
   - id: npm:@takumi-rs/image-response
+  - id: npm:takumi-pdf
   - id: npm:takumi-paint
   - id: npm:@takumi-rs/core
-  - id: npm:@takumi-rs/cli
-  - id: npm:example-liquid-glass
-  - id: npm:example-satori-html
-  - id: npm:example-twitter-images
-  - id: npm:ffmpeg-keyframe-animation
-  - id: npm:example-tanstack-start
-  - id: npm:example-cloudflare-workers
+  - id: npm:takumi-js
+  - id: npm:@takumi-rs/helpers
+  - id: npm:@takumi-rs/bindings-js
   - id: npm:waku-ssr
-  - id: npm:example-svelte
-  - id: npm:example-css-library-integration
-  - id: npm:example-generate-invoice
-  - id: npm:example-nextjs
+  - id: npm:ffmpeg-keyframe-animation
   - id: npm:example-e-invoice
+  - id: npm:example-svelte
+  - id: npm:example-satori-html
+  - id: npm:example-tanstack-start
+  - id: npm:example-css-library-integration
   - id: npm:ffplay
-  - id: npm:@takumi-rs/cli-darwin-arm64
-  - id: npm:@takumi-rs/cli-win32-arm64
-  - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:example-nextjs
+  - id: npm:example-liquid-glass
+  - id: npm:example-twitter-images
+  - id: npm:example-generate-invoice
+  - id: npm:example-cloudflare-workers
+  - id: npm:@takumi-rs/cli
   - id: npm:@takumi-rs/cli-darwin-x64
-  - id: npm:@takumi-rs/cli-win32-x64
   - id: npm:@takumi-rs/cli-linux-arm64
+  - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:@takumi-rs/cli-win32-arm64
+  - id: npm:@takumi-rs/cli-win32-x64
+  - id: npm:@takumi-rs/cli-darwin-arm64

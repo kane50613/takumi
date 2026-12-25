@@ -1,3 +1,65 @@
+## takumi-pdf@0.23.0
+
+### A PDF names the weight of a variable font it embeds
+
+The PDF now names the instance of a variable font that each text uses, and gives its stem width and slant. Before, every weight had the name of the font's default instance, so programs that read the weight from the name took all text for the same one.
+
+```diff
+  Noto Sans TC at 400 and 700
+- NotoSansTC-Thin, NotoSansTC-Thin
++ NotoSansTC-Regular, NotoSansTC-Bold
+```
+
+### `overflow: auto`, `word-wrap`, and `position: sticky` work
+
+- `overflow: auto` and `scroll` clip like `hidden`. No scrollbar is drawn. They were ignored, so the content spilled out of the box.
+- `word-wrap` is read as `overflow-wrap`, the property it was renamed to.
+- `position: sticky` keeps the box where it lays out and holds the absolute boxes inside it. `top` and the other offsets do nothing.
+- `min-width` and `min-height` accept `min-content`, `max-content`, `fit-content`, and `stretch`, as `width` and `height` do.
+- In a table that names a height, a percentage-height box with `overflow: auto` or `scroll` takes its `min-height` while the rows are sized.
+- A wrapped inline span with `background-clip: text` no longer paints the glyphs of one line with the background of the next.
+
+The Tailwind classes `overflow-auto`, `overflow-scroll`, and `sticky` work too.
+
+A box with a fixed height and `overflow: auto` now cuts off what does not fit. Set `overflow: visible` to keep it.
+
+### `prepare()` in `takumi-pdf` and `takumi-paint` takes `loadFallbacks`
+
+TypeScript now accepts `loadFallbacks` in the options of `prepare()`. It already worked at runtime, so you can draw emoji as images without a color font.
+
+```ts
+import { defaultFallbacks, prepare, render } from "takumi-pdf";
+
+const pdf = await render(await prepare("<p>Launch 🚀</p>", { loadFallbacks: defaultFallbacks() }));
+```
+
+### Keep the center of each conic gradient in a PDF
+
+Two conic gradients with the same colors in the same box could share one center, the first one's. Each now turns about its own.
+
+### A list item's marker stays on the page the item starts on
+
+A list item that continued on another page had its bullet or number beside the first line of its last page. In a long document it could show on the first page and again on the last. It now shows once, beside the first line of the item.
+
+### Lossless and transparent WebP images render in a PDF
+
+A WebP image that is lossless or has an alpha channel now renders. Before, most of them failed with `RuntimeError: unreachable`, while opaque lossy ones rendered.
+
+### Smaller WebAssembly downloads for image, PDF, and paint rendering
+
+The WebAssembly packages now use JavaScript's `String` methods and `Intl.Segmenter` for `text-transform`, `line-break: anywhere`, justification, and grapheme images. If your runtime uses older Unicode data than Takumi, case conversion and word or grapheme boundaries may differ for newer characters.
+
+### `<hr>`, `hidden`, `<dialog>`, and list `type` draw as in Chrome
+
+HTML and JSX now follow Chrome in these places:
+
+- `<hr>` draws a line. It took up space but drew nothing.
+- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden="until-found"`, which draws as before. An open `<dialog>` is a framed box over the content.
+- `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type="a">`.
+- `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.
+
+An `<hr>` you styled with only `height` and `background` gains a 1px border on each side, as it has in Chrome. Add `border: 0` to remove it.
+
 ## takumi-pdf@0.22.2
 
 ### Fractional sizes and times render instead of throwing

@@ -1,3 +1,25 @@
+## takumi-raster@0.10.2
+
+### Preserve long WebP frame durations
+
+WebP stores up to 16,777,215 ms in one frame. If a still image or a run of identical frames lasts longer, the encoder splits the delay across frames so the next image appears on time.
+
+```rust
+let frame = AnimationFrame::new(image, 18_000_000);
+
+// Before, a five-hour hold lost about twenty minutes.
+// The exported animation now shows the image for all five hours.
+write_animated_webp(Cow::Owned(vec![frame]), &mut bytes, options)?;
+```
+
+### A GIF plays at the speed you set
+
+A GIF at 30 fps now lasts as long as the same animation in WebP. GIF counts time in hundredths of a second, and each frame was rounded up on its own, so one second at 30 fps played for 1.2 seconds.
+
+### Draw images, blurs, and filters faster
+
+Drawing an opaque image at its own size takes 85% less time in the native binding, and enlarging a background image takes 35% less. SVG blurs, drop shadows, and rotated images are faster too. Every pixel stays the same.
+
 ## takumi-raster@0.10.0
 
 ### Downscaled images and bitmap glyphs render closer to Chrome

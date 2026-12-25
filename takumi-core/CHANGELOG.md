@@ -1,3 +1,106 @@
+## takumi-core@0.41.0
+
+### `overflow: auto`, `word-wrap`, and `position: sticky` work
+
+- `overflow: auto` and `scroll` clip like `hidden`. No scrollbar is drawn. They were ignored, so the content spilled out of the box.
+- `word-wrap` is read as `overflow-wrap`, the property it was renamed to.
+- `position: sticky` keeps the box where it lays out and holds the absolute boxes inside it. `top` and the other offsets do nothing.
+- `min-width` and `min-height` accept `min-content`, `max-content`, `fit-content`, and `stretch`, as `width` and `height` do.
+- In a table that names a height, a percentage-height box with `overflow: auto` or `scroll` takes its `min-height` while the rows are sized.
+- A wrapped inline span with `background-clip: text` no longer paints the glyphs of one line with the background of the next.
+
+The Tailwind classes `overflow-auto`, `overflow-scroll`, and `sticky` work too.
+
+A box with a fixed height and `overflow: auto` now cuts off what does not fit. Set `overflow: visible` to keep it.
+
+### A column flex item no longer covers an item whose overflow continues on the next page
+
+In a column flex container, an item that grows when it breaks across pages now pushes the next item down even when its own content overflows past its end onto a later page. Before, the next item kept its unbroken position and painted over the grown item.
+
+### A text run's `lineHeight` reports the `line-height` you set
+
+A run's `lineHeight` now gives the line height its box uses, so an exporter that rebuilds text boxes spaces lines as the layout did. Before, it gave the font's ascent plus descent, whatever `line-height` said.
+
+```tsx
+const tree = await paint(<h1 style={{ fontSize: 64, lineHeight: 1.2 }}>Title</h1>, { width: 800 });
+// Before: run.lineHeight === 83, Geist's ascent plus descent at 64px
+// After: run.lineHeight === 76.796875, 64px × 1.2
+```
+
+### Faster PDFs when one box spans many pages
+
+A table, list, or section that runs over many pages renders faster. The PDF is unchanged.
+
+### A tree nested as deep as the limit renders natively
+
+A document nested about 200 levels or deeper crashed the Node.js process, since each level of layout and paint takes about 10 KB of stack and the render threads had 2 MiB. They now have 8 MiB, enough for the 512 levels the nesting limit allows, and a deeper document fails with the limit's error.
+
+Rust callers that render on their own threads can size them with `RENDER_STACK_SIZE`, which `takumi::prelude` exports:
+
+```rust
+use std::thread::Builder;
+use takumi::{prelude::*, render};
+
+let image = Builder::new()
+  .stack_size(RENDER_STACK_SIZE)
+  .spawn(move || {
+    let options = RenderOptions::builder()
+      .viewport(viewport)
+      .fonts(&fonts)
+      .node(node)
+      .build();
+
+    render(options)
+  })?
+  .join();
+```
+
+WebAssembly still runs out of stack at about 300 levels, since its frames run on the JavaScript engine's own stack, which a library cannot enlarge. It fails with an error rather than ending the process.
+
+### Draw images, blurs, and filters faster
+
+Drawing an opaque image at its own size takes 85% less time in the native binding, and enlarging a background image takes 35% less. SVG blurs, drop shadows, and rotated images are faster too. Every pixel stays the same.
+
+### A column flex item no longer covers a cloned item that broke across pages
+
+In a column flex container, the item after a `box-decoration-break: clone` item that breaks across pages now starts below that item's last fragment. Before, it started higher by the border and padding the item repeats at each break, and painted over the item's last lines.
+
+```diff
+  <div style="display: flex; flex-direction: column">
+    <div style="padding: 20px; box-decoration-break: clone">…breaks across a page…</div>
+    <div>Next card</div>
+  </div>
+- "Next card" starts 40px too high on the second page, over the first card's last lines
++ "Next card" starts below the first card's bottom padding
+```
+
+### A list item's marker stays on the page the item starts on
+
+A list item that continued on another page had its bullet or number beside the first line of its last page. In a long document it could show on the first page and again on the last. It now shows once, beside the first line of the item.
+
+### Speed up documents that reuse an embedded font
+
+When collecting resources, Takumi records the URLs of a loaded font file once per pass, even when many elements use that font.
+
+### Style and lay out documents faster
+
+Matching CSS rules, building the box tree, and shaping text do less repeated work. Pages with many rules and documents with a lot of text render a few percent faster. Every pixel stays the same.
+
+### `<hr>`, `hidden`, `<dialog>`, and list `type` draw as in Chrome
+
+HTML and JSX now follow Chrome in these places:
+
+- `<hr>` draws a line. It took up space but drew nothing.
+- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden="until-found"`, which draws as before. An open `<dialog>` is a framed box over the content.
+- `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type="a">`.
+- `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.
+
+An `<hr>` you styled with only `height` and `background` gains a 1px border on each side, as it has in Chrome. Add `border: 0` to remove it.
+
+### Georgian text stays readable under `text-transform: uppercase`
+
+Text written only in Georgian capitals (Mtavruli) now draws with the ordinary letters, as mixed text already did. Few fonts have the capitals.
+
 ## takumi-core@0.40.1
 
 ### Right-aligned lines ending in RTL text and U+3000 reach the edge
