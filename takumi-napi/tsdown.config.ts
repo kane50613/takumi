@@ -14,6 +14,14 @@ const npmBugMessage = new RegExp(
   `${/(?=["'`]Cannot find native binding\. )/.source}(?:${stringLiteral})(?:\\s*\\+\\s*(?:${stringLiteral}))*`,
 );
 
+/**
+ * The lines of the CommonJS loader that make its `require`, as the bundler converts them.
+ * `@vercel/nft`, which Nitro and Next.js trace files with, follows only a destructured
+ * `createRequire`.
+ */
+const convertedRequire =
+  /^let module\$1 = require\("module"\);$([^]*?)^const require\$1 = \(0, module\$1\.createRequire\)\([^\n]*\);$/m;
+
 const troubleshootingUrl = "https://takumi.kane.tw/docs/troubleshooting#cannot-find-native-binding";
 
 /** The platform package suffixes `@takumi-rs/core` publishes, such as `linux-x64-gnu`. */
@@ -74,6 +82,10 @@ const config: UserConfig = defineConfig({
           throw new Error(`Generated loader still blames npm for a missing binding in: ${name}`);
         }
 
+        if (name === "export.cjs" && !patched.includes("= createRequire(")) {
+          throw new Error(`Generated loader has no converted \`createRequire\` in: ${name}`);
+        }
+
         if (patched !== original) {
           writeFileSync(file, patched);
           patchedOutputs.add(name);
@@ -93,6 +105,11 @@ export default config;
 
 function patchGeneratedLoader(content: string) {
   return content
+    .replace(
+      convertedRequire,
+      (_, between: string) =>
+        `const { createRequire } = require("module");${between}const require$1 = createRequire(__filename);`,
+    )
     .replaceAll(/^[^\n]*new URL\((["'])\.\1,\s*import\.meta\.url\)\.pathname;?[^\n]*\n?/gm, "")
     .replaceAll("process.env.NAPI_RS_NATIVE_LIBRARY_PATH", "process.env.TAKUMI_CORE_TARGET")
     .replace(npmBugMessage, () => missingBindingMessage)
