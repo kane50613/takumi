@@ -518,6 +518,36 @@ fn a_truncated_run_and_its_ellipsis_keep_their_boxs_used_line_height() {
   );
 }
 
+/// The ellipsis is shaped with the line's style, so it takes the line box's line height, whatever it follows.
+#[test]
+fn an_ellipsis_takes_the_lines_line_height() {
+  for content in [
+    Node::container([]).with_class_name("block"),
+    Node::container([Node::text("a line too long to fit")]).with_class_name("tall"),
+  ] {
+    let document = build_with(
+      Node::container([content]).with_id("clipped"),
+      r#"
+        #clipped {
+          display: block;
+          width: 100px;
+          overflow: hidden;
+          white-space: nowrap;
+          text-overflow: ellipsis;
+          font-family: Geist;
+          font-size: 64px;
+          line-height: 1.2;
+        }
+        .block { display: inline-block; width: 150px; height: 20px; }
+        .tall { display: inline; line-height: 2; }
+      "#,
+    );
+    let clipped = find(&document, "clipped");
+    let ellipsis = *runs(&document, clipped).last().expect("no ellipsis run");
+    assert_eq!(ellipsis.line_height, 76.796875);
+  }
+}
+
 #[test]
 fn unpainted_root_still_leaves_a_root_box() {
   for class_name in ["card fade-out", "card flatten"] {
