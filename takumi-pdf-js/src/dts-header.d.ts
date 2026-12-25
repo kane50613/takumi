@@ -131,7 +131,7 @@ export type PdfMetadata = {
   authors?: string[];
   keywords?: string[];
   creator?: string;
-  /** UTC creation date, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`. */
+  /** Creation date, `YYYY-MM-DD[THH:MM:SS[.sss][Z|±HH:MM]]`, UTC without an offset. */
   creationDate?: string;
 };
 
@@ -151,8 +151,8 @@ export type Attachment = {
    */
   relationship?: "source" | "data" | "alternative" | "supplement" | "unspecified";
   /**
-   * UTC modification date, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`; falls back
-   * to `metadata.creationDate`. The PDF/A-3 levels require one.
+   * Modification date, in the forms of `metadata.creationDate`, which it falls
+   * back to. The PDF/A-3 levels require one.
    */
   modificationDate?: string;
 };

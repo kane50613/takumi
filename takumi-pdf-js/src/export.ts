@@ -217,9 +217,10 @@ export type PdfMetadata = {
   /** The tool that created the source document. */
   creator?: string;
   /**
-   * UTC creation date, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`. PDF/A output
-   * requires one when `metadata` is set, or `lang` on tagged output. Supplying
-   * it keeps output deterministic.
+   * Creation date, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`, optionally followed by
+   * `Z` or `±HH:MM`, as `Date.prototype.toISOString()` writes it. UTC without an
+   * offset. PDF/A output requires one when `metadata` is set, or `lang` on tagged
+   * output. Supplying it keeps output deterministic.
    */
   creationDate?: string;
   /**
@@ -273,8 +274,8 @@ export type Attachment = {
    */
   relationship?: "source" | "data" | "alternative" | "supplement" | "unspecified";
   /**
-   * UTC modification date, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`; falls back
-   * to `metadata.creationDate`. The PDF/A-3 levels require one.
+   * Modification date, in the forms of `metadata.creationDate`, which it falls
+   * back to. The PDF/A-3 levels require one.
    */
   modificationDate?: string;
 };

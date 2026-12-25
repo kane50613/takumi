@@ -757,7 +757,7 @@ impl NodeBuilder<'_> {
       "br" => Node::text("\n"),
       "img" => match handle.attribute("src").filter(|src| !src.trim().is_empty()) {
         Some(src) => Node::image(ImageData {
-          src: ImageSourceInput::Url(src.into()),
+          src: ImageSourceInput::from_src(src.into()),
           width: pixels(handle, tag, "width"),
           height: pixels(handle, tag, "height"),
         }),
@@ -1602,5 +1602,15 @@ mod tests {
   fn void_elements_dropped() {
     let node = parse("<style>.a{color:red}</style><div>x</div>");
     assert!(node.to_html().starts_with("<div"));
+  }
+
+  #[test]
+  fn an_image_src_loses_surrounding_ascii_whitespace() {
+    let image = parse("<img src=\" \ta.png\n \">");
+
+    assert!(matches!(
+      &image.kind,
+      NodeKind::Image(ImageData { src: ImageSourceInput::Url(src), .. }) if &**src == "a.png"
+    ));
   }
 }

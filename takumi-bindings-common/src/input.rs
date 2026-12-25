@@ -335,7 +335,7 @@ impl RegisteredFont {
 
 /// Decodes the per-render image inputs into a `src`-keyed map, warning of and leaving out each one that fails.
 pub fn decode_images(cache: &Cache, sources: &[ImageSource]) -> HashMap<Arc<str>, DecodedImage> {
-  sources
+  let mut images: HashMap<_, _> = sources
     .iter()
     .filter_map(
       |source| match cache.decode_image(&source.data, source.cache.unwrap_or_default()) {
@@ -347,7 +347,19 @@ pub fn decode_images(cache: &Cache, sources: &[ImageSource]) -> HashMap<Arc<str>
         }
       },
     )
-    .collect()
+    .collect();
+  // A node's `src` loses the whitespace around it, so its key is found without it too.
+  let trimmed: Vec<_> = images
+    .iter()
+    .filter(|(src, _)| src.trim_ascii().len() != src.len())
+    .map(|(src, image)| (Arc::from(src.trim_ascii()), image.clone()))
+    .collect();
+
+  for (src, image) in trimmed {
+    images.entry(src).or_insert(image);
+  }
+
+  images
 }
 
 #[cfg(test)]
@@ -370,5 +382,18 @@ mod tests {
       served_ranges(r#"{ "unicodeRange": [[48, 57]], "ranges": [[65, 90]] }"#),
       [UnicodeRange::new(48, 57)]
     );
+  }
+
+  #[test]
+  fn an_image_key_with_surrounding_whitespace_also_matches_without_it() {
+    let sources = [ImageSource {
+      src: " a.svg\n".into(),
+      data: ByteBuf::from(*b"<svg xmlns=http://www.w3.org/2000/svg width=1 height=1/>"),
+      cache: None,
+    }];
+    let images = decode_images(&Cache::default(), &sources);
+
+    assert!(images.contains_key("a.svg"));
+    assert!(images.contains_key(" a.svg\n"));
   }
 }

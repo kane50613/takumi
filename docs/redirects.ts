@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 // The first match wins. A trailing `*` matches the rest of the path and carries it to a `*` target.
 const redirects: [from: string, to: string][] = [
+  ["/rss.xml", "/blog/rss.xml"],
   ["/docs/integration/rust", "https://docs.rs/takumi"],
   ["/docs/integration", "/docs/frameworks"],
   ["/docs/integration/*", "/docs/frameworks/*"],

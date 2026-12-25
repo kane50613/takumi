@@ -9,7 +9,7 @@ const DESCRIPTION =
 export default function Playground() {
   return (
     <Site>
-      <Seo title={TITLE} description={DESCRIPTION} path="/playground" />
+      <Seo title={TITLE} description={DESCRIPTION} />
       <LazyPlayground />
     </Site>
   );
@@ -18,5 +18,6 @@ export default function Playground() {
 export async function getConfig() {
   return {
     render: "static" as const,
+    autoI18n: false,
   };
 }
