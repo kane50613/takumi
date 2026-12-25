@@ -721,6 +721,7 @@ impl Node {
 
     self.push_image_size_preset(&mut preset);
     self.center_table_header_preset(&mut preset);
+    self.push_closed_dialog_preset(&mut preset);
 
     let mut presentation = self.metadata.presentation.take();
 

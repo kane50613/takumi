@@ -1,7 +1,9 @@
 //! The style an element's `hidden`, `open`, and `type` attributes map to: Blink's
 //! `HTMLElement::CollectStyleForPresentationAttribute`
 //! (`third_party/blink/renderer/core/html/html_element.cc`) and those of the list elements beside
-//! it, and the `dialog:not([open])` rule of `html.css`.
+//! it. The `dialog:not([open])` rule of `html.css` joins the preset.
+
+use std::sync::Arc;
 
 use cssparser::match_ignore_ascii_case;
 
@@ -11,7 +13,20 @@ use crate::{
 };
 
 impl Node {
-  /// Pushes the element's `hidden`, `open`, and `type` attributes into its presentation attributes'
+  /// Pushes `html.css`'s `dialog:not([open])` into the preset, where `revert` lands on it.
+  pub(super) fn push_closed_dialog_preset(&self, preset: &mut Option<Arc<Style>>) {
+    let is_closed_dialog = self
+      .tag_name()
+      .is_some_and(|tag| tag.eq_ignore_ascii_case("dialog"))
+      && self.attribute("open").is_none();
+
+    if is_closed_dialog {
+      Arc::make_mut(preset.get_or_insert_default())
+        .push(StyleDeclaration::display(Display::None), false);
+    }
+  }
+
+  /// Pushes the element's `hidden` and `type` attributes into its presentation attributes'
   /// style.
   pub(super) fn push_element_presentation(&self, presentation: &mut Option<Box<Style>>) {
     let Some(tag) = self.tag_name() else {
@@ -35,14 +50,11 @@ impl Node {
   }
 
   fn is_hidden(&self, tag: &str) -> bool {
-    let is_closed_dialog = tag.eq_ignore_ascii_case("dialog") && self.attribute("open").is_none();
     // `hidden` is an attribute of HTML elements alone, and `until-found` keeps the box.
-    let is_hidden = !tag.eq_ignore_ascii_case("svg")
+    !tag.eq_ignore_ascii_case("svg")
       && self
         .attribute("hidden")
-        .is_some_and(|value| !value.eq_ignore_ascii_case("until-found"));
-
-    is_closed_dialog || is_hidden
+        .is_some_and(|value| !value.eq_ignore_ascii_case("until-found"))
   }
 }
 
@@ -96,7 +108,6 @@ mod tests {
     for html in [
       "<p hidden>a</p>",
       "<p hidden=hidden>a</p>",
-      "<dialog>a</dialog>",
       "<dialog open hidden>a</dialog>",
     ] {
       assert_eq!(presentation(html), hidden, "{html}");
@@ -104,6 +115,7 @@ mod tests {
     for html in [
       "<p>a</p>",
       "<p hidden=until-found>a</p>",
+      "<dialog>a</dialog>",
       "<dialog open>a</dialog>",
       "<svg hidden></svg>",
     ] {

@@ -2,7 +2,9 @@ use std::str::FromStr;
 
 use takumi::{prelude::*, unstable::base::style::ComputedStyle};
 
-use crate::test_utils::{block, create_test_viewport, measure_with_css, measure_with_stylesheets};
+use crate::test_utils::{
+  block, create_test_viewport, measure_with_css, measure_with_stylesheets, render_node,
+};
 
 /// A block carrying the `style` object a JS caller would send, so the value
 /// takes the deserializing path rather than the typed builder.
@@ -2828,4 +2830,42 @@ fn a_table_hr_shades_its_border_from_current_color() {
     top_border_pixels(style.clone(), &["hr"]),
     top_border_pixels(style, &["div"])
   );
+}
+
+/// The height of a block around the parsed `html`.
+fn height_of_html(html: &str) -> f32 {
+  let node = Node::from_html(&format!("<div>{html}</div>"), FromHtmlOptions::default())
+    .expect("html should parse");
+
+  measure_with_css(Node::container([node]), "").children[0].height
+}
+
+/// `dialog:not([open])` is a user-agent rule, which `revert` lands on. `hidden` is a presentation
+/// attribute, which `revert` rolls back, as Chrome does.
+#[test]
+fn revert_keeps_a_closed_dialog_hidden_and_shows_a_hidden_element() {
+  assert_eq!(
+    height_of_html(r#"<dialog style="position: static; display: revert">a</dialog>"#),
+    0.0
+  );
+  assert!(height_of_html(r#"<dialog style="position: static; display: block">a</dialog>"#) > 0.0);
+  assert!(height_of_html(r#"<p hidden style="display: revert">a</p>"#) > 0.0);
+  assert!(height_of_html(r#"<span hidden style="display: revert">a</span>"#) > 0.0);
+  assert_eq!(height_of_html(r#"<p hidden>a</p>"#), 0.0);
+}
+
+#[test]
+fn a_reverted_border_color_stays_light_on_an_hr() {
+  let pixels = |style: &str| {
+    let node = Node::from_html(
+      &format!(r#"<hr style="margin: 0; border-width: 4px; height: 20px; {style}">"#),
+      FromHtmlOptions::default(),
+    )
+    .expect("html should parse");
+
+    render_node(node, Viewport::new((20, 20))).as_raw().to_vec()
+  };
+
+  assert_eq!(pixels("border-color: revert"), pixels(""));
+  assert_ne!(pixels("border-color: red"), pixels(""));
 }
