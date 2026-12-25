@@ -2784,3 +2784,38 @@ fn a_drop_down_select_shows_its_selected_option() {
   );
   assert!(wide > width("<select><option selected>B</option></select>"));
 }
+
+/// The top border pixel of each box, `tags` stacked, each with the preset `style`.
+fn top_border_pixels(style: serde_json::Value, tags: &[&'static str]) -> Vec<Vec<u8>> {
+  let preset: Style = serde_json::from_value(style).expect("style should deserialize");
+  let boxes: Vec<Node> = tags
+    .iter()
+    .map(|tag| {
+      Node::container([])
+        .with_tag_name(*tag)
+        .with_preset(preset.clone())
+    })
+    .collect();
+  let image = takumi::render(
+    RenderOptions::builder()
+      .viewport(Viewport::new((20, 20 * tags.len() as u32)))
+      .node(block_of(boxes))
+      .fonts(&crate::test_utils::CONTEXT)
+      .build(),
+  )
+  .unwrap();
+
+  (0..tags.len() as u32)
+    .map(|index| image.as_raw()[(20 * index as usize + 1) * 80 + 40..][..4].to_vec())
+    .collect()
+}
+
+#[test]
+fn an_hr_lightens_its_border_after_a_box_sharing_its_preset() {
+  let style = serde_json::json!({ "display": "block", "height": "20px", "border": "4px inset", "color": "gray" });
+  let alone = top_border_pixels(style.clone(), &["hr"]);
+  let after_div = top_border_pixels(style, &["div", "hr"]);
+
+  assert_eq!(after_div[1], alone[0]);
+  assert_ne!(after_div[1], after_div[0]);
+}

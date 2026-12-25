@@ -3528,6 +3528,7 @@ impl RenderContext {
     // parsed document.
     let is_document_root = source_order == 0 && node.is_element(HtmlTag::Html);
     let layers = node.take_style_layers();
+    let is_rule = layers.is_rule;
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
     let key =
@@ -3540,6 +3541,24 @@ impl RenderContext {
             self.current_color,
           )
         });
+    let (mut style, sizing, current_color) =
+      self.shared_child_style(key, layers, matched, is_document_root);
+    // The cache's key leaves the tag out, so the style it shares is unadjusted.
+    if is_rule {
+      Rc::make_mut(&mut style).lighten_shaded_borders();
+    }
+
+    (style, sizing, current_color)
+  }
+
+  /// The style the matched-style cache holds under `key`, resolving and keeping it on a miss.
+  fn shared_child_style(
+    &self,
+    key: Option<MatchedStyleKey>,
+    layers: NodeStyleLayers,
+    matched: &MatchedDeclarationsView<'_>,
+    is_document_root: bool,
+  ) -> (Rc<ComputedStyle>, SizingContext, AbsoluteColor) {
     let cache = self.matched_styles();
 
     if let Some(key) = &key
@@ -3584,7 +3603,6 @@ impl RenderContext {
     is_document_root: bool,
   ) -> (ComputedStyle, SizingContext, AbsoluteColor) {
     let lang = layers.lang.clone();
-    let is_rule = layers.is_rule;
     // What reads the container through the parent's sizing while the child resolves is the
     // child's read.
     let parent_read = self.sizing.container_read.take();
@@ -3632,9 +3650,6 @@ impl RenderContext {
         LineHeight::Length(Length::Px(sizing.to_css(sizing.line_height)));
     }
     style.make_computed(&sizing);
-    if is_rule {
-      style.lighten_shaded_borders();
-    }
     if self.sizing.container_read.replace(parent_read) {
       sizing.container_read.set(true);
     }
