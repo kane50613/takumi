@@ -33,15 +33,12 @@ export function SiteJsonLd() {
 export function Seo({
   title,
   description,
-  path,
   image = OG_IMAGE,
 }: {
   title: string;
   description: string | undefined;
-  path: string;
   image?: string;
 }) {
-  const url = path ? `${SITE_URL}${path}` : HOME_URL;
   return (
     <>
       <title>{title}</title>
@@ -56,10 +53,7 @@ export function Seo({
           <meta property="og:description" content={description} />
         </>
       )}
-      <meta property="og:url" content={url} />
       <meta name="twitter:image" content={image} />
-      <meta name="twitter:url" content={url} />
-      <link rel="canonical" href={url} />
     </>
   );
 }
