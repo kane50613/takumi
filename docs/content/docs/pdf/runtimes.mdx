@@ -42,9 +42,10 @@ On the Edge runtime, import from `takumi-pdf/next` instead. It needs no config.
 
 ## PDFs render with WebAssembly on the JavaScript thread
 
-`takumi-pdf` warns once when a Node.js or Bun server cannot load `@takumi-rs/core`. PDFs still render, but each one blocks other requests until it finishes.
+`takumi-pdf` warns once, with the reason, when a Node.js or Bun server cannot load `@takumi-rs/core`. PDFs still render, but each one blocks other requests until it finishes.
 
 - In Next.js, add the config above.
+- With pnpm and esbuild, webpack, or `bun build`, keep `takumi-pdf` out of the bundle, as in `--external:takumi-pdf`.
 - In a Docker image, install dependencies inside the image, so you get the binary for its platform.
 - With `bun build --compile`, [import the native addon](/docs/frameworks/bun-compile).
 

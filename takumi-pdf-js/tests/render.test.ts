@@ -244,6 +244,16 @@ test("rejects an unknown size keyword", async () => {
   );
 });
 
+test("says what a mistyped option takes", async () => {
+  for (const options of [{ size: 4 }, { margin: "wide" }, { pageRanges: ["2-3"] }, { tagged: 1 }]) {
+    const [name] = Object.keys(options);
+
+    await expect(renderer.render(doc, { size: "a4", ...options } as never)).rejects.toThrow(
+      `\`${name}\` must`,
+    );
+  }
+});
+
 test("measures a band at full page width with counters filled", async () => {
   const footer = container({
     style: { display: "flex", columnGap: 3, fontSize: 12 },

@@ -41,7 +41,10 @@ struct ViewportInput {
 
 /// A page size: a preset name (`"a4"`, `"letter"`) or explicit dimensions.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(
+  untagged,
+  expecting = "`size` must be a page size name or `{ width, height }`"
+)]
 enum SizeInput {
   Named(String),
   Dimensions(Dimensions),
@@ -50,7 +53,10 @@ enum SizeInput {
 /// A page margin: one value for all sides, or per-side values (a side left out
 /// is `auto`).
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(
+  untagged,
+  expecting = "`margin` must be a number, `\"auto\"`, or an object of sides"
+)]
 enum MarginInput {
   Uniform(SideInput),
   Sides {
@@ -63,7 +69,7 @@ enum MarginInput {
 
 /// One side: a length in px, or a keyword for a size the renderer works out.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "a margin must be a number or `\"auto\"`")]
 enum SideInput {
   Px(f32),
   Keyword(MarginKeyword),
@@ -153,7 +159,10 @@ fn resolve_page(
 
 /// One entry of `pageRanges`: a 1-based page number, or an inclusive span.
 #[derive(Deserialize, Clone, Copy)]
-#[serde(untagged)]
+#[serde(
+  untagged,
+  expecting = "`pageRanges` must hold page numbers or `{ from, to }` objects"
+)]
 pub(super) enum PageRangeInput {
   Single(usize),
   Span {
@@ -260,7 +269,10 @@ impl From<UncoveredTextInput> for UncoveredText {
 
 /// A band as the caller writes it: a node, HTML, or `false` for none.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(
+  untagged,
+  expecting = "`header` and `footer` must be a node, HTML, or `false`"
+)]
 pub(super) enum BandInput {
   Off(False),
   Node(Box<Node>),

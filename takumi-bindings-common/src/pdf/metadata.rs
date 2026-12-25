@@ -25,7 +25,7 @@ pub(super) struct AttachmentInput {
 
 /// Attachment bytes, or a string encoded as UTF-8.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "attachment `data` must be bytes or a string")]
 enum AttachmentData {
   Bytes(ByteBuf),
   Text(String),
@@ -84,7 +84,10 @@ impl TryFrom<AttachmentInput> for Attachment {
 
 /// `tagged` values accepted from JS.
 #[derive(Deserialize, Clone, Copy)]
-#[serde(untagged)]
+#[serde(
+  untagged,
+  expecting = "`tagged` must be a boolean, `\"ua1\"`, or `\"ua2\"`"
+)]
 pub(super) enum TaggedInput {
   Enabled(bool),
   Accessibility(AccessibilityInput),

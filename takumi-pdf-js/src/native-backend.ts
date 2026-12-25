@@ -62,7 +62,7 @@ async function load(): Promise<void> {
         );
       });
       console.warn(
-        `takumi: PDFs render with WebAssembly on the JavaScript thread, because @takumi-rs/core did not load. See ${docsUrl}`,
+        `takumi: PDFs render with WebAssembly on the JavaScript thread, because @takumi-rs/core did not load. See ${docsUrl}\n${cause instanceof Error ? cause.message : cause}`,
       );
     }
   }
