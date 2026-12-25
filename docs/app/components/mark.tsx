@@ -120,48 +120,78 @@ const LIT: Record<string, Colors> = {
 /** Where a box sits in its tile, so that boxes of one letter share one gradient. */
 const offset = (start: number, size: number) => (size < 100 ? (start / (100 - size)) * 100 : 0);
 
-function Tiles({ word, colors, columns }: { word: string; colors: Colors; columns?: number }) {
-  return (
-    <div
-      className="mark"
-      style={{
-        display: "grid",
-        width: "100%",
-        height: "100%",
-        gridAutoRows: "1fr",
-        gridTemplateColumns: columns && `repeat(${columns}, 1fr)`,
-      }}
-    >
-      {[...word].map((letter, index) => {
-        const [paper, ink] = colors[index % colors.length];
+/**
+ * The letters in rows of `columns`. Between two whole counts the word wraps like a ribbon: a letter
+ * cut off at the end of a row goes on at the start of the next.
+ */
+function Tiles({ word, colors, columns }: { word: string; colors: Colors; columns: number }) {
+  const width = 100 / columns;
+  const height = (100 * columns) / word.length;
+  const tiles = [];
 
-        return (
-          <div key={index} style={{ position: "relative", overflow: "hidden", background: paper }}>
-            {letters[letter].map(([x, y, w, h, fill, borderRadius], box) => (
-              <i
-                key={box}
-                style={{
-                  position: "absolute",
-                  left: `${x}%`,
-                  top: `${y}%`,
-                  width: `${w}%`,
-                  height: `${h}%`,
-                  background: fill === "ink" ? ink : paper,
-                  backgroundSize: `${1e4 / w}% ${1e4 / h}%`,
-                  backgroundPosition: `${offset(x, w)}% ${offset(y, h)}%`,
-                  borderRadius,
-                }}
-              />
-            ))}
-          </div>
-        );
-      })}
+  for (let row = 0; row * columns < word.length; row++) {
+    for (let index = Math.floor(row * columns); index < (row + 1) * columns; index++) {
+      const letter = index % word.length;
+      const [paper, ink] = colors[letter % colors.length];
+
+      tiles.push(
+        <div
+          key={`${row} ${index}`}
+          style={{
+            position: "absolute",
+            left: `${(index - row * columns) * width}%`,
+            top: `${row * height}%`,
+            // The next letter covers the extra, which closes the gap that rounding can leave.
+            width: `calc(${width}% + 0.05px)`,
+            height: `calc(${height}% + 0.05px)`,
+            overflow: "hidden",
+            background: paper,
+          }}
+        >
+          {letters[word[letter]].map(([x, y, w, h, fill, borderRadius], box) => (
+            <i
+              key={box}
+              style={{
+                position: "absolute",
+                left: `${x}%`,
+                top: `${y}%`,
+                width: `${w}%`,
+                height: `${h}%`,
+                background: fill === "ink" ? ink : paper,
+                backgroundSize: `${1e4 / w}% ${1e4 / h}%`,
+                backgroundPosition: `${offset(x, w)}% ${offset(y, h)}%`,
+                borderRadius,
+              }}
+            />
+          ))}
+        </div>,
+      );
+    }
+  }
+
+  return (
+    <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }}>
+      {tiles}
     </div>
   );
 }
 
-/** The logo mark. Without `columns`, a style sheet sets them on `.mark`. */
-export function Mark({ columns }: { columns?: number }) {
+/** How many letters stand side by side in a frame of this shape. */
+export function columnsFor({ width, height }: { width: number; height: number }): number {
+  const aspect = width / height;
+
+  if (aspect >= 2.5) {
+    return 6;
+  }
+  if (aspect >= 1) {
+    return 3;
+  }
+
+  return aspect > 0.4 ? 2 : 1;
+}
+
+/** The logo mark. */
+export function Mark({ columns }: { columns: number }) {
   return <Tiles word="TAKUMI" colors={LOGO} columns={columns} />;
 }
 

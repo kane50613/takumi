@@ -79,6 +79,11 @@
   --color-fd-background: var(--background);
   --color-fd-foreground: var(--foreground);
   --color-fd-popover: var(--background);
+
+  /* The black of the logo mark has to stand out from the page. */
+  &:has(.site) {
+    --background: #242424;
+  }
 }
 
 @theme inline {

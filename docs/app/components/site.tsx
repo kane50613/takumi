@@ -32,7 +32,7 @@ export function Site({
   const { resolvedTheme, setTheme } = useTheme();
 
   return (
-    <div className="flex min-h-dvh flex-col bg-white font-sans dark:bg-[#242424]">
+    <div className="site flex min-h-dvh flex-col font-sans">
       <header className="flex h-14 shrink-0 items-center gap-4 px-5 text-sm font-medium max-[25rem]:gap-2.5 max-[25rem]:px-3 max-[25rem]:text-xs sm:gap-7 sm:px-8 sm:text-[0.9375rem]">
         <Link to="/" className="mr-auto shrink-0">
           <img
