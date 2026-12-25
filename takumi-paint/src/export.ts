@@ -1,6 +1,7 @@
 import type { CssInput, Node } from "@takumi-rs/helpers";
 import {
   type DocumentInput,
+  type FallbacksLoader,
   type FontLoader,
   type ImagesInput,
   type JsonSource,
@@ -113,6 +114,8 @@ export type PaintOptions = {
 export type PrepareOptions = Omit<PaintOptions, "images"> & {
   /** Images to use as they are, and how to fetch the rest the document draws. */
   images?: PrepareImagesInput;
+  /** Returns fonts and images for the characters no font draws, such as {@link defaultFallbacks}. */
+  loadFallbacks?: FallbacksLoader;
   signal?: AbortSignal;
 };
 

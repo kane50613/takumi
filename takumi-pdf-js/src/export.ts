@@ -1,6 +1,7 @@
 import type { CssInput, Node } from "@takumi-rs/helpers";
 import {
   type DocumentInput,
+  type FallbacksLoader,
   type FontLoader,
   type ImagesInput,
   type JsonSource,
@@ -132,8 +133,8 @@ export type UncoveredText = "error" | "placeholder" | "blank";
 /**
  * Paged output (the default): content flows across pages of `size`, like
  * Puppeteer's `page.pdf()`. The layout canvas has unbounded height, so
- * percentage heights do not resolve. CSS `@page` rules in `css` are
- * not supported — page geometry comes from these options.
+ * percentage heights do not resolve. An `@page` rule in the document's CSS
+ * wins over the page options.
  */
 type PagedOptions = {
   viewport?: never;
@@ -365,6 +366,8 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 export type PrepareOptions = DistributiveOmit<RenderOptions, OutputOnly | "images"> & {
   /** Images to use as they are, and how to fetch the rest the document draws. */
   images?: PrepareImagesInput;
+  /** Returns fonts and images for the characters no font draws, such as {@link defaultFallbacks}. */
+  loadFallbacks?: FallbacksLoader;
   signal?: AbortSignal;
 };
 
