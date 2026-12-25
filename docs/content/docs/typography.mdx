@@ -25,18 +25,61 @@ The value is `grow`, `shrink`, or `none`, then an optional target and a percenta
 
 ### Several lines
 
-`text-fit` never wraps the text again, so it cannot shrink a title to two lines. `fitFontSize` finds the largest font size that does.
+`text-fit` never wraps the text again, so it cannot shrink a title to two lines. Copy this into your project to find the largest font size that does.
 
-```tsx twoslash
-import { fitFontSize, render } from "takumi-js";
+```tsx twoslash title="fit-font-size.ts"
+import { measure, type MeasuredNode, type RenderInput, type RenderOptions } from "takumi-js";
 
-const title = (fontSize: number) => <h1 style={{ margin: 0, fontSize }}>A title of any length</h1>;
-const fontSize = await fitFontSize(title, { width: 720, min: 48, max: 108, maxLines: 2 });
+function fits({ width, runs, children }: MeasuredNode, maxLines: number): boolean {
+  let lines = 0;
+  let bottom = -Infinity;
 
-const image = await render(title(fontSize ?? 48), { width: 720, height: 400 });
+  for (const run of runs) {
+    if (run.y + run.height / 2 > bottom) {
+      lines++;
+    }
+
+    bottom = Math.max(bottom, run.y + run.height);
+  }
+
+  return (
+    lines <= maxLines &&
+    runs.every((run) => run.x + run.width <= width + 0.5) &&
+    children.every((child) => fits(child, maxLines))
+  );
+}
+
+export async function fitFontSize(
+  content: (fontSize: number) => RenderInput,
+  { min, max, maxLines, ...options }: RenderOptions & Record<"min" | "max" | "maxLines", number>,
+): Promise<number> {
+  let best = min;
+
+  while (min <= max) {
+    const fontSize = Math.floor((min + max) / 2);
+
+    if (fits(await measure(content(fontSize), options), maxLines)) {
+      best = fontSize;
+      min = fontSize + 1;
+    } else {
+      max = fontSize - 1;
+    }
+  }
+
+  return best;
+}
 ```
 
-It returns `null` when even `min` does not fit. Pass `height` to limit the height as well, and the `fonts` and `css` you render with. Leave `line-clamp` out of the content, since cut text always fits.
+Pass the `fonts` and `css` you render with.
+
+```tsx
+const title = (fontSize: number) => <h1 style={{ margin: 0, fontSize }}>{post.title}</h1>;
+const fontSize = await fitFontSize(title, { width: 720, min: 48, max: 108, maxLines: 2 });
+
+const image = await render(title(fontSize), { width: 720, height: 400 });
+```
+
+If nothing fits, it returns `min`.
 
 ## Truncate [#truncation]
 

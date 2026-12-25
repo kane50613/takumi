@@ -34,7 +34,6 @@ export type {
 export { defaultFallbacks } from "@takumi-rs/bindings-js";
 export { cacheStats } from "./cache";
 export { setGlyphCacheMaxBytes } from "./glyph-cache";
-export { fitFontSize, type FitFontSizeOptions } from "./fit";
 export { measure, render, renderAnimation, renderSvg } from "./render";
 
 export type {
