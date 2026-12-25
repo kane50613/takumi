@@ -31,7 +31,8 @@ With the built-in font, the installed binary draws this card in about a hundredt
 A picture does not show everything. The author's name is 林怡君, and the built-in font covers only Latin. The first render said so:
 
 ```
-warning: no font draws 林 (U+6797), 怡 (U+6021), 君 (U+541B), so each shows as an empty box.
+warning: no font draws 林 (U+6797), 怡 (U+6021), 君 (U+541B),
+so each shows as an empty box.
 ```
 
 An agent that reads only the exit code misses that line. With `--deny-warnings`, the command writes no file and exits with `1`, so the agent has to deal with it. The fix was one flag:
@@ -50,7 +51,8 @@ Paste this into `AGENTS.md` or `CLAUDE.md`:
 ```md
 After you change an HTML card, render it and look at it:
 
-bunx @takumi-rs/cli@latest image card.html -o /tmp/card.png --width 1200 --height 630 --deny-warnings
+bunx @takumi-rs/cli@latest image card.html -o /tmp/card.png \
+  --width 1200 --height 630 --deny-warnings
 
 Open /tmp/card.png. Check that no text is cut off, that nothing overlaps,
 and that every line is easy to read. Fix what is wrong and render again.
