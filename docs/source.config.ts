@@ -13,6 +13,8 @@ export const docs = defineDocs({
   docs: {
     schema: pageSchema.extend({
       index: z.boolean().optional(),
+      /** What the browser tab and search results show, where `title` alone would not say enough. */
+      searchTitle: z.string().optional(),
     }),
     postprocess: {
       includeProcessedMarkdown: true,
@@ -20,6 +22,21 @@ export const docs = defineDocs({
   },
   meta: {
     schema: metaSchema,
+  },
+});
+
+export const blog = defineDocs({
+  dir: "content/blog",
+  docs: {
+    schema: pageSchema.extend({
+      description: z.string(),
+      date: z.coerce.date(),
+      authors: z.array(z.enum(["kane"])),
+      tags: z.tuple([z.enum(["Product", "Tech"])]),
+    }),
+    postprocess: {
+      includeProcessedMarkdown: true,
+    },
   },
 });
 
