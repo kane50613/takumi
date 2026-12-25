@@ -113,6 +113,7 @@ impl From<RenderContextInit> for RenderContext {
       style: init.style,
       text_decorations: AppliedTextDecorations::default(),
       collapsed_borders: init.collapsed_borders,
+      is_rule: false,
       #[cfg(feature = "svg")]
       svg_element: false,
       identity: BoxIdentity::new(),
@@ -164,6 +165,8 @@ pub struct RenderContext {
   pub(crate) text_decorations: AppliedTextDecorations,
   /// Whether this box is a table that collapses its borders, or one of its cells.
   pub(crate) collapsed_borders: bool,
+  /// Whether this box is an `<hr>` with its preset.
+  pub(crate) is_rule: bool,
   /// Whether an SVG drawn in this context is an `svg` element's content, which inherits the box's
   /// `color` as an inline `svg` does.
   #[cfg(feature = "svg")]
@@ -303,6 +306,7 @@ impl RenderContext {
       style: Rc::new(ComputedStyle::for_anonymous(&parent.style, &parent.sizing)),
       text_decorations: parent.text_decorations.clone(),
       collapsed_borders: parent.collapsed_borders,
+      is_rule: false,
       #[cfg(feature = "svg")]
       svg_element: false,
       identity: BoxIdentity::new(),
@@ -332,6 +336,7 @@ impl RenderContext {
       current_color,
       style,
       collapsed_borders: false,
+      is_rule: false,
       #[cfg(feature = "svg")]
       svg_element: false,
       identity: BoxIdentity::new(),

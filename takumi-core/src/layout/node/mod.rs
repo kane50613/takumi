@@ -1,5 +1,6 @@
 mod container;
 mod directionality;
+mod element_hints;
 mod html_dimension;
 mod image;
 mod input;
@@ -715,14 +716,21 @@ impl Node {
     }
   }
 
+  /// Whether the element is an `<hr>` with its preset.
+  pub(crate) fn is_rule(&self) -> bool {
+    self.metadata.preset.is_some() && self.is_element(HtmlTag::Hr)
+  }
+
   pub(crate) fn take_style_layers(&mut self) -> NodeStyleLayers {
     let mut preset = self.metadata.preset.take();
 
     self.push_image_size_preset(&mut preset);
     self.center_table_header_preset(&mut preset);
+    self.push_closed_dialog_preset(&mut preset);
 
     let mut presentation = self.metadata.presentation.take();
 
+    self.push_element_presentation(&mut presentation);
     self.push_table_cell_presentation(&mut presentation);
 
     let mut inline = self.metadata.style.take();

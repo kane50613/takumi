@@ -3071,6 +3071,7 @@ impl PendingRenderNode {
     let is_text_run = node.is_text_run();
 
     walk.source_cursor += 1;
+    let is_rule = node.is_rule();
     let (style, sizing, current_color) =
       parent_context.resolve_child_style(&mut node, source_order, walk.matched_declarations);
     // A textarea's value is its text content, which its children stop carrying once taken.
@@ -3087,6 +3088,7 @@ impl PendingRenderNode {
     let shown_child = shown_child(&node, &children);
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
+    context.is_rule = is_rule;
     if context.style.base_data.display == Display::Contents && !node.unboxes() {
       context.style_mut().base_data_mut().display = Display::None;
     }
