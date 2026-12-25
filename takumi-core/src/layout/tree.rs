@@ -3066,6 +3066,7 @@ impl PendingRenderNode {
     let is_text_run = node.is_text_run();
 
     walk.source_cursor += 1;
+    let is_rule = node.is_rule();
     let (style, sizing, current_color) =
       parent_context.resolve_child_style(&mut node, source_order, walk.matched_declarations);
     // A textarea's value is its text content, which its children stop carrying once taken.
@@ -3082,6 +3083,7 @@ impl PendingRenderNode {
     let shown_child = shown_child(&node, &children);
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
+    context.is_rule = is_rule;
     if context.style.base_data.display == Display::Contents && !node.unboxes() {
       context.style_mut().base_data_mut().display = Display::None;
     }
@@ -3528,7 +3530,6 @@ impl RenderContext {
     // parsed document.
     let is_document_root = source_order == 0 && node.is_element(HtmlTag::Html);
     let layers = node.take_style_layers();
-    let is_rule = layers.is_rule;
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
     let key =
@@ -3541,24 +3542,6 @@ impl RenderContext {
             self.current_color,
           )
         });
-    let (mut style, sizing, current_color) =
-      self.shared_child_style(key, layers, matched, is_document_root);
-    // The cache's key leaves the tag out, so the style it shares is unadjusted.
-    if is_rule {
-      Rc::make_mut(&mut style).lighten_shaded_borders();
-    }
-
-    (style, sizing, current_color)
-  }
-
-  /// The style the matched-style cache holds under `key`, resolving and keeping it on a miss.
-  fn shared_child_style(
-    &self,
-    key: Option<MatchedStyleKey>,
-    layers: NodeStyleLayers,
-    matched: &MatchedDeclarationsView<'_>,
-    is_document_root: bool,
-  ) -> (Rc<ComputedStyle>, SizingContext, AbsoluteColor) {
     let cache = self.matched_styles();
 
     if let Some(key) = &key

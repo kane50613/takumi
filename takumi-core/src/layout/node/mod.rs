@@ -716,6 +716,11 @@ impl Node {
     }
   }
 
+  /// Whether the element is an `<hr>` with its preset.
+  pub(crate) fn is_rule(&self) -> bool {
+    self.metadata.preset.is_some() && self.is_element(HtmlTag::Hr)
+  }
+
   pub(crate) fn take_style_layers(&mut self) -> NodeStyleLayers {
     let mut preset = self.metadata.preset.take();
 
@@ -734,13 +739,7 @@ impl Node {
       self.metadata.ignored = take(&mut inline.declarations.ignored);
     }
 
-    let is_rule = preset.is_some()
-      && self
-        .tag_name()
-        .is_some_and(|tag| tag.eq_ignore_ascii_case("hr"));
-
     NodeStyleLayers {
-      is_rule,
       preset,
       presentation,
       inline,
@@ -867,8 +866,6 @@ impl Node {
 /// Style layers contributed by a node before cascade/inheritance assembly.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct NodeStyleLayers {
-  /// Whether the element is an `<hr>` with its preset.
-  pub(crate) is_rule: bool,
   /// UA/default style preset for the element.
   pub(crate) preset: Option<Arc<Style>>,
   /// Presentation attributes, which author rules outrank.

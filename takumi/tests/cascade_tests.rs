@@ -2832,12 +2832,76 @@ fn a_table_hr_shades_its_border_from_current_color() {
   );
 }
 
+/// The top border pixel of an `<hr>` with `style`, its color red, and `css`, inside a `parent` box.
+fn hr_border_pixel(parent: &str, style: &str, css: &str) -> Vec<u8> {
+  let node = Node::from_html(
+    &format!(
+      r#"<div style="{parent}; width: 20px; height: 20px"><hr style="margin: 0; width: 20px; height: 20px; color: rgb(200,0,0); {style}"></div>"#
+    ),
+    FromHtmlOptions::default(),
+  )
+  .expect("html should parse");
+  let image = takumi::render(
+    RenderOptions::builder()
+      .viewport(Viewport::new((20, 20)))
+      .node(node)
+      .stylesheet(StyleSheet::parse_loosy(css).into())
+      .fonts(&crate::test_utils::CONTEXT)
+      .build(),
+  )
+  .expect("the hr renders");
+
+  image.as_raw()[80 + 40..][..4].to_vec()
+}
+
+/// A flex container turns its table-cell child into a block, whose shade is the block's.
+#[test]
+fn an_hr_a_flex_container_blockifies_shades_as_a_block() {
+  let border = "border: 4px inset";
+
+  assert_eq!(
+    hr_border_pixel(
+      "display: flex",
+      &format!("display: table-cell; {border}"),
+      ""
+    ),
+    hr_border_pixel("display: flex", border, "")
+  );
+}
+
+/// The light shade is what the `<hr>` paints, so a child inheriting its border color takes
+/// `currentcolor`.
+#[test]
+fn a_box_inheriting_an_hr_border_color_takes_current_color() {
+  assert_eq!(
+    hr_border_pixel(
+      "display: block",
+      "border: 0 inset",
+      "hr::before { content: ''; display: block; height: 10px; border: 4px solid; border-color: inherit }"
+    ),
+    [200, 0, 0, 255]
+  );
+}
+
 /// The height of a block around the parsed `html`.
 fn height_of_html(html: &str) -> f32 {
   let node = Node::from_html(&format!("<div>{html}</div>"), FromHtmlOptions::default())
     .expect("html should parse");
 
   measure_with_css(Node::container([node]), "").children[0].height
+}
+
+#[test]
+fn a_closed_dialog_shows_without_presets() {
+  let height = |presets: StylePresets| {
+    let options = FromHtmlOptions::builder().presets(presets).build();
+    let node = Node::from_html("<dialog>a</dialog>", options).expect("html should parse");
+
+    measure_with_css(Node::container([node]), "").height
+  };
+
+  assert!(height(StylePresets::empty()) > 0.0);
+  assert_eq!(height(StylePresets::chromium()), 0.0);
 }
 
 /// `dialog:not([open])` is a user-agent rule, which `revert` lands on. `hidden` is a presentation

@@ -159,43 +159,6 @@ impl ComputedStyle {
     }
   }
 
-  /// Shades each `inset`, `outset`, `ridge`, or `groove` side without a colour from `#eee`, except
-  /// on table boxes, as Blink's `ComputedStyleUtils::BorderSideColor` does. CSS shades it from
-  /// `currentcolor`, so this holds for an `<hr>` alone, whose line Blink draws light.
-  pub(crate) fn lighten_shaded_borders(&mut self) {
-    let display = self.base_data.display;
-    if display.is_table() || display.is_table_part() {
-      return;
-    }
-
-    let is_shaded = |style| {
-      matches!(
-        style,
-        BorderStyle::Inset | BorderStyle::Outset | BorderStyle::Ridge | BorderStyle::Groove
-      )
-    };
-    let shaded = [
-      self.box_data.border_top_style,
-      self.box_data.border_right_style,
-      self.box_data.border_bottom_style,
-      self.box_data.border_left_style,
-    ]
-    .map(is_shaded);
-    let surround = self.surround_data_mut();
-    let colors = [
-      &mut surround.border_top_color,
-      &mut surround.border_right_color,
-      &mut surround.border_bottom_color,
-      &mut surround.border_left_color,
-    ];
-
-    for (color, is_shaded) in colors.into_iter().zip(shaded) {
-      if is_shaded && *color == ColorInput::CurrentColor {
-        *color = ColorInput::from(Color([238, 238, 238, 255]));
-      }
-    }
-  }
-
   /// Whether the element and everything inside it paint nothing: zero opacity or `display:none`.
   /// A `visibility: hidden` element still lets its visible descendants paint.
   pub fn is_invisible(&self) -> bool {

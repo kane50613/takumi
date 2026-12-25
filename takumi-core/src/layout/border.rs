@@ -6,7 +6,10 @@ use crate::{
     corner_shape::{CornerContour, KAPPA, corner_contour},
     decoration::{ClipBox, ContourOrigin},
   },
-  style::{AbsoluteColor, BorderStyle, ImageScalingAlgorithm, Sides, SpacePair, Superellipse},
+  style::{
+    AbsoluteColor, BorderStyle, Color, ColorInput, ImageScalingAlgorithm, Sides, SpacePair,
+    Superellipse,
+  },
 };
 
 /// Border side identifier used by per-side geometry and rasterization.
@@ -120,29 +123,18 @@ impl BorderProperties {
     border_box: Size<f32>,
     border_width: Rect<f32>,
   ) -> Self {
+    let surround = &context.style.surround_data;
+    let box_data = &context.style.box_data;
+    let side_color =
+      |color: &ColorInput, style: BorderStyle| color.resolve(style.current_color(context));
+
     Self {
       width: border_width,
       color: Rect {
-        top: context
-          .style
-          .surround_data
-          .border_top_color
-          .resolve(context.current_color),
-        right: context
-          .style
-          .surround_data
-          .border_right_color
-          .resolve(context.current_color),
-        bottom: context
-          .style
-          .surround_data
-          .border_bottom_color
-          .resolve(context.current_color),
-        left: context
-          .style
-          .surround_data
-          .border_left_color
-          .resolve(context.current_color),
+        top: side_color(&surround.border_top_color, box_data.border_top_style),
+        right: side_color(&surround.border_right_color, box_data.border_right_style),
+        bottom: side_color(&surround.border_bottom_color, box_data.border_bottom_style),
+        left: side_color(&surround.border_left_color, box_data.border_left_style),
       },
       radius: Self::resolve_radius_part(context, border_box),
       shape: Self::resolve_shape_part(context),
@@ -643,6 +635,22 @@ impl BorderStyle {
       BorderStyle::Groove | BorderStyle::Ridge if width <= 1.0 => BorderStyle::Solid,
       style => style,
     }
+  }
+
+  /// Blink's `ComputedStyleUtils::BorderSideColor`: what a side of this style without a colour
+  /// takes. Blink shades every box but a table's from `#eee`, where CSS has `currentcolor`, so
+  /// that holds for an `<hr>` alone, whose line it draws light.
+  fn current_color(self, context: &RenderContext) -> AbsoluteColor {
+    let display = context.style.base_data.display;
+    let is_shaded = matches!(
+      self,
+      BorderStyle::Inset | BorderStyle::Outset | BorderStyle::Ridge | BorderStyle::Groove
+    );
+
+    if context.is_rule && is_shaded && !display.is_table() && !display.is_table_part() {
+      return Color([238, 238, 238, 255]).into();
+    }
+    context.current_color
   }
 
   /// Returns a dash interval and round-cap flag for this style. A dotted line up to 3px wide

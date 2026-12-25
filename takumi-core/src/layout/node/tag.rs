@@ -42,6 +42,7 @@ html_tags! {
   Colgroup => "colgroup",
   Dd => "dd",
   Details => "details",
+  Dialog => "dialog",
   Dir => "dir",
   Div => "div",
   Dl => "dl",

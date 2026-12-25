@@ -8,22 +8,22 @@ use std::sync::Arc;
 use cssparser::match_ignore_ascii_case;
 
 use crate::{
-  layout::node::Node,
+  layout::node::{Node, tag::HtmlTag},
   style::{Display, ListStyleType, Style, StyleDeclaration},
 };
 
 impl Node {
-  /// Pushes `html.css`'s `dialog:not([open])` into the preset, where `revert` lands on it.
+  /// Pushes `html.css`'s `dialog:not([open])` into the element's preset, where `revert` lands on
+  /// it. Without presets the element keeps its bare style.
   pub(super) fn push_closed_dialog_preset(&self, preset: &mut Option<Arc<Style>>) {
-    let is_closed_dialog = self
-      .tag_name()
-      .is_some_and(|tag| tag.eq_ignore_ascii_case("dialog"))
-      && self.attribute("open").is_none();
+    let Some(preset) = preset
+      .as_mut()
+      .filter(|_| self.is_element(HtmlTag::Dialog) && self.attribute("open").is_none())
+    else {
+      return;
+    };
 
-    if is_closed_dialog {
-      Arc::make_mut(preset.get_or_insert_default())
-        .push(StyleDeclaration::display(Display::None), false);
-    }
+    Arc::make_mut(preset).push(StyleDeclaration::display(Display::None), false);
   }
 
   /// Pushes the element's `hidden` and `type` attributes into its presentation attributes'
