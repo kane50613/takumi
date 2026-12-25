@@ -45,15 +45,14 @@ impl<'c> UnpositionedListMarker<'c> {
     inline_margins_for_outside(&self.node.context, marker_inline_size).0
   }
 
-  /// Blink's `ContentAlignmentBaseline` over line boxes: the line the marker aligns with, past
-  /// the empty lines floats leave before it.
-  pub(crate) fn content_alignment_line<'l, 'a>(
+  /// The line among `lines` block layout placed the marker beside, and how far floats push the
+  /// marker there. A later fragment of the item has none.
+  pub(crate) fn line_beside<'l, 'a>(
     lines: &'l [LineBoxFragment<'a, 'c>],
-  ) -> Option<(usize, &'l LineBoxFragment<'a, 'c>)> {
+  ) -> Option<(&'l LineBoxFragment<'a, 'c>, LayoutUnit)> {
     lines
       .iter()
-      .enumerate()
-      .find(|(_, line)| line.line_box_bfc_block_offset.is_some())
+      .find_map(|line| Some((line, line.list_marker_intruded_float_offset?)))
   }
 
   /// Blink's `AddToBox` block offset.
@@ -87,19 +86,18 @@ impl<'c> UnpositionedListMarker<'c> {
     )
   }
 
-  /// Blink's `AddToBox`: the marker's border box, laid out as `result`, beside `line` in the
-  /// content box of `layout`, whose block lays out in `direction`.
+  /// Blink's `AddToBox`: the marker's border box, laid out as `result`, beside the line of
+  /// [`Self::line_beside`] in the content box of `layout`, whose block lays out in `direction`.
   pub(crate) fn offset(
     self,
     result: &LayoutResult,
-    line: &LineBoxFragment<'_, 'c>,
+    (line, intruded_float_offset): (&LineBoxFragment<'_, 'c>, LayoutUnit),
     layout: ComputedLayout,
     direction: Direction,
   ) -> Point<f32> {
     let baseline = line.bfc_baseline().unwrap_or(LayoutUnit::ZERO);
     let marker_ascent = result.baseline_metrics(&LineBoxStrut::default()).ascent;
-    let inline_offset =
-      (self.inline_offset(result.inline_size) + line.list_marker_intruded_float_offset).to_float();
+    let inline_offset = (self.inline_offset(result.inline_size) + intruded_float_offset).to_float();
     let border_box_x = match direction {
       Direction::Ltr => inline_offset,
       Direction::Rtl => layout.size.width - inline_offset - result.inline_size.to_float(),
@@ -181,7 +179,7 @@ mod tests {
 
     read_lines(item, 100.0, |data, lines| {
       let marker = UnpositionedListMarker::of(data).expect("an outside marker");
-      let (_, line) = UnpositionedListMarker::content_alignment_line(lines).expect("a line");
+      let line = UnpositionedListMarker::line_beside(lines).expect("a line");
       let result = marker.layout(&mut atomic_inline);
 
       (

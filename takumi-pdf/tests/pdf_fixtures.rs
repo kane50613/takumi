@@ -4776,8 +4776,8 @@ fn attachments() {
   );
 }
 
-/// A marker belongs to the page containing its line baseline, so a list item
-/// continuing across pages does not repeat the marker in later content streams.
+/// A marker belongs to the page of the item's first line, so a list item continuing across pages
+/// does not repeat it.
 #[test]
 fn list_marker_pagination() {
   let doc = r#"<ol style="font-size:16px;line-height:20px;margin:0;">
@@ -4813,11 +4813,50 @@ fn list_marker_pagination() {
   )
   .expect("render markerless list");
 
+  let extra_shows: Vec<usize> = text_shows_per_page(&pdf)
+    .iter()
+    .zip(text_shows_per_page(&without_marker))
+    .map(|(with, without)| with.len() - without.len())
+    .collect();
+
   assert_eq!(
-    text_show_operators(&pdf),
-    text_show_operators(&without_marker) + 1,
-    "the ordered marker was repeated across pages"
+    extra_shows,
+    [1, 0, 0],
+    "the ordered marker belongs to the first page alone"
   );
+}
+
+/// An item whose first line stays beside a float while the rest of its text moves below it, pages
+/// on, keeps its marker beside that first line, as Chrome does.
+#[test]
+fn a_marker_stays_on_the_page_of_the_first_line() {
+  let fonts = fonts();
+  let render_item = |list_style: &str| {
+    let html = format!(
+      r#"<div style="float: right; width: 400px; height: 300px"></div><ol style="margin: 0; padding-left: 30px; font-size: 16px; line-height: 20px; list-style-type: {list_style}"><li><br>below</li></ol>"#
+    );
+
+    run_pdf_fixture_with(
+      &format!("list-marker-beside-a-float-{list_style}"),
+      &fonts,
+      |fonts| {
+        PdfOptions::builder()
+          .node(from_html(&html, FromHtmlOptions::default()).expect("parse list doc"))
+          .page(PageOptions {
+            width: 300.0,
+            height: 80.0,
+            margin: PageMargins::uniform(0.0),
+          })
+          .fonts(fonts)
+          .build()
+      },
+    )
+  };
+  let shows =
+    |pdf: &[u8]| -> Vec<usize> { text_shows_per_page(pdf).iter().map(Vec::len).collect() };
+
+  assert_eq!(shows(&render_item("decimal")), [1, 0, 0, 1]);
+  assert_eq!(shows(&render_item("none")), [0, 0, 0, 1]);
 }
 
 /// A non-marker in-flow inline box also belongs to the page that owns its
