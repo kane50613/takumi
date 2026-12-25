@@ -425,21 +425,26 @@ impl ComputedStyle {
       TextTransformCase::None => Cow::Borrowed(text),
       TextTransformCase::Capitalize => Cow::Owned(capitalize(text, previous_character)),
       // Fonts lack the Mtavruli letters, so Georgian stays in Mkhedruli. <https://crbug.com/865427>
-      TextTransformCase::Uppercase => match case_map().to_upper(text) {
-        Cow::Owned(upper) if upper.contains(is_modern_georgian_uppercase) => Cow::Owned(
+      TextTransformCase::Uppercase => {
+        let upper = case_map().to_upper(text);
+
+        if upper.contains(is_modern_georgian_uppercase) {
+          Cow::Owned(
+            upper
+              .chars()
+              .map(|c| {
+                if is_modern_georgian_uppercase(c) {
+                  lowercase_modern_georgian_uppercase(c)
+                } else {
+                  c
+                }
+              })
+              .collect(),
+          )
+        } else {
           upper
-            .chars()
-            .map(|c| {
-              if is_modern_georgian_uppercase(c) {
-                lowercase_modern_georgian_uppercase(c)
-              } else {
-                c
-              }
-            })
-            .collect(),
-        ),
-        upper => upper,
-      },
+        }
+      }
       TextTransformCase::Lowercase => case_map().to_lower(text),
     };
 

@@ -1,10 +1,10 @@
 use takumi_core::geometry::Size;
 
-use crate::pixmap::{Pixmap, PixmapRef};
-
+use super::within_pixmap_pixel_budget;
 use crate::{
   BackgroundTile, BilinearRows, ColorTile, GradientRows, SampledBitmapView,
-  canvas::within_pixmap_pixel_budget,
+  pixmap::{Pixmap, PixmapRef},
+  style::ImageScalingAlgorithm,
 };
 
 #[derive(Clone, Copy)]
@@ -15,6 +15,40 @@ pub(crate) enum PaintSource<'a> {
 }
 
 impl<'a> PaintSource<'a> {
+  /// Shades the tile in rows when `samples`, the pixels the sampler draws, read at least that many
+  /// texels.
+  pub(super) fn resolve_for_sampling(
+    self,
+    samples: impl FnOnce() -> u64,
+    algorithm: ImageScalingAlgorithm,
+    raster: &'a mut Option<Pixmap>,
+  ) -> ResolvedSource<'a> {
+    let resolved = self.resolve();
+    let Self::BackgroundTile(tile) = self else {
+      return resolved;
+    };
+
+    if !tile.needs_sampling() || matches!(resolved, ResolvedSource::Direct(Self::Pixmap(_))) {
+      return resolved;
+    }
+
+    let taps = if matches!(algorithm, ImageScalingAlgorithm::Pixelated) {
+      1
+    } else {
+      4
+    };
+    let size = Size::new(tile.width(), tile.height());
+
+    if u64::from(size.width) * u64::from(size.height) <= samples() * taps
+      && within_pixmap_pixel_budget(size)
+      && let Some(pixmap) = tile.rasterize()
+    {
+      return raster.insert(pixmap).as_ref().into();
+    }
+
+    resolved
+  }
+
   pub(crate) fn width(self) -> u32 {
     match self {
       Self::Pixmap(pixmap) => pixmap.width(),

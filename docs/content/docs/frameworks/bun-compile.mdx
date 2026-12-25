@@ -1,18 +1,13 @@
 ---
 title: Bun single-file executable
-description: Include Takumi's native addon in a bun build --compile executable.
+description: Compile an app that uses Takumi with bun build --compile.
 ---
 
-`bun build --compile` leaves out Takumi's native addon. The executable then fails with `Failed to load the native @takumi-rs/core backend`.
-
-Import the addon as a file, and set `TAKUMI_CORE_TARGET` before `takumi-js` loads.
+`bun build --compile` puts Takumi's native addon inside the executable. You don't need any setup.
 
 ```ts title="image.ts"
-import addon from "@takumi-rs/core-linux-x64-gnu/core.linux-x64-gnu.node" with { type: "file" };
+import { render } from "takumi-js";
 
-process.env.TAKUMI_CORE_TARGET = addon;
-
-const { render } = await import("takumi-js"); // [!code highlight]
 const png = await render(`<h1>Hello</h1>`, { width: 1200, height: 630 });
 
 await Bun.write("hello.png", png);
@@ -22,12 +17,11 @@ await Bun.write("hello.png", png);
 bun build --compile image.ts --outfile image
 ```
 
-If Bun cannot resolve the addon, install it. Match the version of `@takumi-rs/core`.
-
-```npm
-npm i @takumi-rs/core-linux-x64-gnu
-```
-
 ## Build for another platform
 
-Install and import the target's addon, such as `@takumi-rs/core-darwin-arm64` or `@takumi-rs/core-linux-x64-musl`. Pass the same platform to `--target`.
+Bun only installs the addon for your own platform. Install the target's addon too, then pass the target to `bun build`.
+
+```sh
+bun install --os=linux --cpu=x64
+bun build --compile --target=bun-linux-x64 image.ts --outfile image
+```

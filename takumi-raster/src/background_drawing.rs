@@ -6,7 +6,6 @@ use crate::{
   pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
   style::FillRule,
 };
-use bytemuck::cast_slice_mut;
 use smallvec::SmallVec;
 use takumi_core::{
   geometry::{Placement, Point, Rect, Size},
@@ -22,7 +21,7 @@ use crate::svg::SvgPixmapRasterizer;
 use crate::{
   Bilerp, BilinearAxis, BilinearColumns, BilinearRows, BorderProperties, DrawTarget, GradientTile,
   MaskView, OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result,
-  RowSource, checked_area, coverage, interpolate,
+  checked_area, coverage, interpolate,
   layout::node::resolve_image,
   overlay_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
@@ -151,41 +150,6 @@ fn device_pixel(transform: Affine, size: Size<u32>) -> Option<Point<i32>> {
     axis(transform.x, size.width)?,
     axis(transform.y, size.height)?,
   ))
-}
-
-fn should_rasterize_repeated_tile(
-  tile: &BackgroundTile,
-  xs: &SmallVec<[f32; 1]>,
-  ys: &SmallVec<[f32; 1]>,
-) -> bool {
-  xs.len().saturating_mul(ys.len()) > 1
-    && matches!(
-      tile,
-      BackgroundTile::Gradient(_) | BackgroundTile::SampledBitmap { .. }
-    )
-}
-
-fn rasterize_tile(tile: BackgroundTile) -> Result<BackgroundTile> {
-  let (width, height) = tile.dimensions();
-  let Some(size) = Pixmap::checked_size(width, height) else {
-    return Ok(tile);
-  };
-  let Some(len) = checked_area(width, height, 4) else {
-    return Ok(tile);
-  };
-  let mut data = vec![0; len];
-  let row_bytes = width as usize * 4;
-
-  let rows = tile.rows(width);
-
-  for (y, dst_row) in data.chunks_exact_mut(row_bytes).enumerate() {
-    rows.fill(y as u32, cast_slice_mut(dst_row));
-  }
-
-  let Some(pixmap) = Pixmap::from_vec(data, size) else {
-    return Ok(tile);
-  };
-  Ok(BackgroundTile::Pixmap(Arc::new(pixmap)))
 }
 
 pub(crate) fn rasterize_layers(
@@ -399,6 +363,24 @@ pub(crate) enum BackgroundTile {
 }
 
 impl BackgroundTile {
+  pub(crate) fn needs_sampling(&self) -> bool {
+    matches!(self, Self::Gradient(_) | Self::SampledBitmap { .. })
+  }
+
+  pub(crate) fn rasterize(&self) -> Option<Pixmap> {
+    let (width, height) = self.dimensions();
+
+    checked_area(width, height, 4)?;
+    self.cut(IntRect::from_size(0, 0, width, height))
+  }
+
+  fn into_raster(self) -> Self {
+    match self.rasterize() {
+      Some(pixmap) => Self::Pixmap(Arc::new(pixmap)),
+      None => self,
+    }
+  }
+
   pub(crate) fn width(&self) -> u32 {
     match self {
       Self::Gradient(t) => t.width(),
@@ -472,24 +454,17 @@ impl BackgroundTile {
     }
 
     let mut cut = Pixmap::new(part.size())?;
-    let rows = self.rows(self.width());
-    let mut row = vec![0; self.width() as usize * 4];
-    let start = part.left as usize * 4;
+    let rows = PaintSource::from(self).rows(part.left as u32, part.width());
 
-    for (y, dst) in cut
-      .data_mut()
-      .chunks_exact_mut(part.width() as usize * 4)
+    for (y, row) in cut
+      .pixels_mut()
+      .chunks_exact_mut(part.width() as usize)
       .enumerate()
     {
-      rows.fill(part.top as u32 + y as u32, cast_slice_mut(&mut row));
-      dst.copy_from_slice(&row[start..start + dst.len()]);
+      rows.fill(part.top as u32 + y as u32, row);
     }
 
     Some(cut)
-  }
-
-  pub(crate) fn rows(&self, width: u32) -> RowSource<'_> {
-    PaintSource::from(self).rows(0, width)
   }
 }
 
@@ -610,8 +585,8 @@ fn tile_layers(
     else {
       continue;
     };
-    let tile = if should_rasterize_repeated_tile(&tile, &xs, &ys) {
-      rasterize_tile(tile)?
+    let tile = if xs.len().saturating_mul(ys.len()) > 1 && tile.needs_sampling() {
+      tile.into_raster()
     } else {
       tile
     };
@@ -673,7 +648,7 @@ fn rasterize_pattern(
     return Ok(None);
   };
   let content = match GradientTile::new(image, tiling.tile, Point::default(), context) {
-    Some(gradient) => rasterize_tile(BackgroundTile::Gradient(gradient))?,
+    Some(gradient) => BackgroundTile::Gradient(gradient).into_raster(),
     None => {
       let Some(tile) = render_tile(
         image,

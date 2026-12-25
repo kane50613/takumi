@@ -96,8 +96,8 @@ pub(crate) struct LineBoxFragment<'a, 'c> {
   #[cfg(feature = "fragmentation")]
   pub(crate) is_line_for_parallel_flow: bool,
   /// Blink's `ComputeIntrudedFloatOffset`: how far the floats beside this line push in the
-  /// outside list marker it holds.
-  pub(crate) list_marker_intruded_float_offset: LayoutUnit,
+  /// outside list marker it holds, or `None` when it holds none.
+  pub(crate) list_marker_intruded_float_offset: Option<LayoutUnit>,
 }
 
 impl<'c> LineBoxFragment<'_, 'c> {
@@ -127,7 +127,7 @@ impl<'c> LineBoxFragment<'_, 'c> {
       is_pushed_by_floats: false,
       #[cfg(feature = "fragmentation")]
       is_line_for_parallel_flow: false,
-      list_marker_intruded_float_offset: LayoutUnit::ZERO,
+      list_marker_intruded_float_offset: None,
     }
   }
 

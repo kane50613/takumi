@@ -4,11 +4,14 @@
 use std::{ops::RangeInclusive, rc::Rc};
 
 use icu_segmenter::{
-  GraphemeClusterSegmenter, LineSegmenter,
+  LineSegmenter,
   options::{LineBreakOptions, LineBreakStrictness as IcuStrictness, LineBreakWordOption},
 };
 
-use crate::text::character::{SOFT_HYPHEN, is_mandatory_break};
+use crate::text::{
+  character::{SOFT_HYPHEN, is_mandatory_break},
+  segmenter::grapheme_boundaries,
+};
 
 /// Whether a line breaks between two ASCII characters where a table overrides UAX #14.
 struct AsciiLineBreakTable {
@@ -219,7 +222,7 @@ impl<'a> LineBreakIterator<'a> {
     let mut breakable = vec![false; text.len() + 1];
 
     if break_type == LineBreakType::BreakCharacter {
-      for position in GraphemeClusterSegmenter::new().segment_str(text) {
+      for position in grapheme_boundaries(text) {
         breakable[position] = true;
       }
     } else {

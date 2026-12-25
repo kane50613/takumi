@@ -15,7 +15,7 @@ use crate::{
     contoured_rect::{Corner, CornerInfo, aligned_inset_corners, side_clips_from_corners},
     decoration::{ClipBox, ContourOrigin},
   },
-  sort_key::sort_by_key,
+  sort_key::sort_by,
   style::{AbsoluteColor, Affine, BorderStyle, Color, FillRule, Sides, SpacePair},
 };
 
@@ -212,7 +212,7 @@ impl BorderShape {
       device.push_clip_out(&self.inner_rrect(), at);
     }
 
-    sort_by_key(&mut sides, |side| {
+    let priority = |side: &PaintedSide| {
       let style = match side.style {
         BorderStyle::None | BorderStyle::Hidden => 0,
         BorderStyle::Dotted | BorderStyle::Dashed | BorderStyle::Double => 1,
@@ -226,7 +226,14 @@ impl BorderShape {
         BorderSide::Left => 3,
       };
 
-      (side.color.alpha(), style, position)
+      (style, position)
+    };
+
+    sort_by(&mut sides, |a, b| {
+      a.color
+        .alpha()
+        .total_cmp(&b.color.alpha())
+        .then_with(|| priority(a).cmp(&priority(b)))
     });
 
     let groups: SmallVec<[&[PaintedSide]; 4]> = sides

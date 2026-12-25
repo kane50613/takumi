@@ -1,5 +1,6 @@
 language: "en-US"
 reviews:
+  profile: chill
   poem: false
   sequence_diagrams: false
   # Stacked pull requests target the branch below them, not the default one,
@@ -12,68 +13,71 @@ reviews:
     - "!takumi-pdf/tests/fixtures-generated/**"
     - "!takumi-cli/tests/fixtures-generated/**"
   path_instructions:
+    - path: "**"
+      instructions: |
+        Settle each finding before posting it. Read the whole function, its callers, and its tests, then name the input that reaches the fault and the wrong result a user gets. Withhold a finding that ends in "verify", "consider", or "could".
+
+        Withhold it as well when:
+        - The fault is on the base branch too. Post it only when this change makes it worse or claims to fix it.
+        - The code, its doc, a page under `docs/`, or the pull request description states the behavior as a choice or a known limit. Post it only when that statement is wrong.
+        - It asks for a layer above. Pull requests here are often stacked, so an item without a caller yet, a doc ahead of its code, or a duplicate that a later layer removes is expected.
+        - Another test already covers the behavior through the same code.
+
+        Post one finding per cause, at the place that owns the fix, and list the other places in it.
     - path: "**/*.rs"
       instructions: |
-        takumi renders HTML and CSS the way Chromium does. Review every change against that.
+        takumi renders HTML and CSS the way Chrome does. Chrome's behavior is the reference, ahead of the CSS, SVG, and HTML specifications and of what seems mathematically right.
 
         Chromium parity:
-        - For layout, text, font, paint, SVG, and CSS parsing changes, compare the behavior with Blink at https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/ and with the CSS, SVG, or HTML spec. Flag a divergence the code does not document.
-        - A type or function ported from Blink keeps Blink's name and says so in its doc, such as "Blink's `ShapeResultSpacing`". Flag a port that renames, merges, or reorders Blink's logic without saying where it drifts.
-        - An approximate implementation must say it is approximate and name where it differs from the reference. Flag a doc that sells accuracy instead of naming the drift.
-        - Flag a change that fixes output by special-casing a fixture instead of following Blink.
+        - Before calling a layout, text, font, paint, path, color, or CSS parsing result wrong, read the Blink, Skia, or HarfBuzz function that decides it at https://source.chromium.org/chromium/chromium/src/, and name that function in the finding. When it does the same, withhold the finding. This includes its odd cases: overflow, infinity, NaN, zero lengths, degenerate matrices, rounding, and `f32` narrowing.
+        - When code says it ports a function, compare it with that function line by line. Flag a step that is missing, reordered, or merged without saying so.
+        - An approximate implementation says where it differs from the reference. Flag one that claims accuracy it does not have.
+        - Flag a change that fixes output by special-casing a fixture.
+
+        Faults worth the most attention:
+        - A value that reaches one path and not its siblings, such as raster but not SVG or PDF, one writing direction, one pseudo-element, or a cache key that omits it.
+        - A panic, unbounded recursion, or unbounded work that a document, stylesheet, font, or image can cause. Library crates deny `unwrap_used`, `expect_used`, and `panic`, so `unwrap` outside tests is already a lint error.
+        - An `unsafe` block whose `// SAFETY:` comment does not name the invariant that makes this use sound, and new `unsafe` that safe code could replace.
 
         Structure:
-        - Before accepting new code, look for an existing type or function that already does the job. Flag a parallel version of an existing concept, and a pattern that now appears twice instead of having one owner.
-        - An operation whose first argument is a type the project owns belongs on that type. Values that travel together belong in a type. New modules are named after domain nouns.
-        - Siblings doing the same job share parameter order, units, naming, and error handling.
-        - Items used only by an optional feature, such as `svg`, are compiled behind that feature, so `cargo clippy --target wasm32-unknown-unknown -p takumi-paint-wasm` sees no dead code.
-
-        Safety and errors:
-        - Every `unsafe` block and `unsafe impl` opens with a `// SAFETY:` comment, which clippy's `undocumented_unsafe_blocks` requires. Flag a comment that restates the call instead of naming the invariant that makes this use sound, such as who owns the pointer and how long it lives.
-        - Flag new `unsafe` that safe code could replace. When the reason is speed, ask for the measurement.
-        - Library code returns `Result` or `Option` instead of panicking: its crates deny `unwrap_used`, `expect_used`, and `panic` outside tests. Examples propagate errors with `?`, since readers copy them. Tests and benchmarks may panic.
-        - Prefer `if let` or `let ... else` to checking a value and then unwrapping it.
-        - A `bool` parameter whose meaning is unclear at the call site becomes an enum. When the codebase already models the choice as an enum, use that enum.
-        - An assertion message says what went wrong, not the condition it checks.
-
-        Style:
-        - `use` statements sit at the top of the file. Flag a fully qualified path in a new expression.
-        - Every `if`, `else`, `for`, and `while` body has braces.
-        - A blank line separates declarations from the statements that use them.
-        - Comments only link an external reference, mark a TODO, explain unidiomatic code, or state an invariant the code cannot show. Flag comments that narrate the change, restate the code, or explain why the diff was made.
-        - An item doc is one line and a module doc is one short paragraph, unless it cites a spec or reference implementation. Flag a doc that contradicts the code it describes, including module docs of partly edited files.
-    - path: "**/*.{ts,tsx}"
+        - Flag a second version of a type, table, or rule that the repository already has, and name the existing one.
+        - An operation whose first argument is a type the project owns belongs on that type.
+        - A `bool` parameter whose meaning is unclear at the call site becomes an enum.
+        - A doc or comment that contradicts the code is a fault. Flag a comment that narrates the change or restates the code. An item doc is one line unless it cites a reference.
+        - `use` statements sit at the top of the file, and new expressions name items without a path.
+        - rustfmt and Clippy run in CI. Leave formatting and lints to them.
+    - path: "**/*.{ts,tsx,mts}"
       instructions: |
-        - Flag non-null assertions, type assertions, `as any`, `@ts-ignore`, and `@ts-expect-error`. Type errors are fixed at their source.
-        - Every exported function, method, and value of a published package has an explicit type, since the packages build with `isolatedDeclarations`.
-        - Relative imports are extensionless.
-        - Every `if`, `else`, `for`, and `while` body has braces.
+        - Flag type assertions, non-null assertions, `any`, `@ts-ignore`, and `@ts-expect-error`. A type error is fixed at its source.
+        - Check that both backends, native and WebAssembly, accept an option the shared code passes, and that a rejected promise reaches the caller.
+        - oxlint, oxfmt, and `tsc` run in CI. Leave style, missing braces, and missing types to them.
+    - path: "docs/**"
+      instructions: |
+        Check each claim, option name, default, error message, import path, and command against the code in this repository. Flag what the code does not do, and a claim that is broader than what it does. Withhold comments on tone and layout.
     - path: "takumi/tests/fixtures-html/**"
       instructions: |
-        Each fixture pins one behavior that no other fixture pins. For a fixture that matches browser behavior, check what Chromium renders for the same HTML, and flag a fixture whose expected output Chromium would not produce.
+        Each fixture pins one behavior that no other fixture pins. Fixtures use the fonts the test harness registers, such as Geist, so do not ask for a font file. Flag a fixture whose HTML does not reach the behavior its name states.
     - path: ".tegami/*.md"
       instructions: |
-        A user reads a changeset to decide whether to upgrade and what to change. Review each entry as that user.
+        A user reads a changeset to decide whether to upgrade and what to change.
 
-        - An entry is earned only when a published package's output, public API, or errors change. Refactors, performance work, tests, CI, and docs take no entry.
-        - The entry has one `#` heading that states the outcome a user gets, such as "`registerFont` rejects data that is not a font", not the mechanism, such as "Check the face count in `FontContext::register`".
-        - The body opens with one short paragraph on who is affected and what they see now. Flag a single dense paragraph that packs several cases, options, or conditions together. Those belong in a list.
-        - A change to what a user writes or gets back has a code block. A changed behavior shows `// Before` and `// After` in one block, or a `diff` block. A new option, function, or CLI flag is shown in use. A pure rendering fix may go without one.
-        - A deprecation or breaking change has a `#### Migration` section with the replacement as a `diff` block.
-        - Flag implementation details, such as internal modules, private types, algorithms, Blink function names, which crate changed, tests, and how the bug was found. Every sentence names something a user can see, type, configure, or catch.
-        - Check each claim against the diff. Flag a behavior, option, or error message the code does not have.
-        - Each paragraph is one line, since changelogs render every line break.
+        - Check each claim against the diff. Flag a behavior, option, package, or error message that the code does not have, a user-visible change that no entry states, and a package whose output changes but is not listed.
+        - An entry is earned by a change to a published package's output, API, errors, speed a user can notice, or published metadata. Flag an entry for a refactor, tests, CI, or docs.
+        - The `#` heading states what the user gets, such as "`registerFont` rejects data that is not a font". The body says who is affected and what they see. Flag internal modules, private types, algorithms, and Blink function names.
+        - A change to what a user writes or gets back has a code block, with `// Before` and `// After` for a changed behavior. A pure rendering fix may go without one.
+        - A deprecation or breaking change of released API has a `#### Migration` section with the replacement as a `diff` block. An API that no release has shipped needs none.
+        - Length is the author's choice. Withhold requests to shorten an entry, or to turn paragraphs into a list or back.
   pre_merge_checks:
     custom_checks:
       - name: "Chromium parity"
         mode: "warning"
         instructions: |
-          Pass when the pull request does not change rendered or measured output. Otherwise pass only when the changed code or the pull request description names the Blink source or the spec section the new behavior follows, or documents the change as an approximation and says where it differs from Chromium.
+          Pass when the pull request does not change rendered or measured output. Performance work, refactors, bindings, the CLI, and tests count as unchanged unless the description says otherwise. When output changes, pass if the changed code, a test, or the description names a Blink, Skia, or HarfBuzz source, a specification section, or a result measured in Chrome.
       - name: "Golden fixture"
         mode: "warning"
         instructions: |
-          Pass when the pull request does not change rendered or serialized output. Otherwise pass only when it adds or updates a golden file under `takumi/tests/fixtures-generated/`, `takumi-pdf/tests/fixtures-generated/`, or `takumi-cli/tests/fixtures-generated/` that shows the change.
+          Generated fixtures are excluded from review by a path filter, so take the list of changed files from the pull request, not from the reviewed diff. Pass when rendered or serialized output does not change. Pass when a file under a `fixtures-generated/` directory changes. Pass when a unit test asserts the changed output directly, such as a size, a position, a pixel, or a string. Otherwise fail, and name the output that nothing pins.
       - name: "Refactor stays separate"
         mode: "warning"
         instructions: |
-          Fail when a single commit both restructures code and changes output. A commit described as a refactor, rename, or move must leave every golden file unchanged.
+          Judge by the pull request's title and description, not by its commits, which are squashed. Fail only when they call the whole change a refactor, rename, or move and a file under a `fixtures-generated/` directory changes. Take the list of changed files from the pull request. Otherwise pass.

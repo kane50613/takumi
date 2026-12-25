@@ -351,11 +351,14 @@ impl GifClock {
 
     self.wanted_ms += u64::from(duration_ms);
 
-    let delay = ((self.wanted_ms + 5) / 10)
-      .saturating_sub(self.shown)
-      .max(u64::from(shortest));
+    let due = ((self.wanted_ms + 5) / 10).saturating_sub(self.shown);
+    let delay = due.max(u64::from(shortest));
 
     self.shown += delay;
+    // The time a raised delay adds is not taken from the frames after it.
+    if delay > due {
+      self.wanted_ms = self.shown * 10;
+    }
     // A frame longer than the format holds is cut short, and the frames after it keep their length.
     u16::try_from(delay).unwrap_or(u16::MAX)
   }
@@ -1185,6 +1188,9 @@ mod tests {
     // Browsers raise a delay of 1 to 100ms, so a frame above 10ms never gets one.
     assert_eq!(total(&[15; 4]), 8);
     assert_eq!(total(&[10; 4]), 4);
+    // A raised delay leaves the frames after it their own length.
+    assert_eq!(total(&[&[15; 100][..], &[500]].concat()), 200 + 50);
+    assert_eq!(total(&[&[5; 10][..], &[100]].concat()), 10 + 10);
   }
 
   #[test]

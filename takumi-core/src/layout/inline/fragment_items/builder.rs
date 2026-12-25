@@ -1,7 +1,7 @@
 //! Blink's [`FragmentItemsBuilder`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/fragment_items_builder.cc):
 //! the items the inline layout port's line boxes place, as fragment items for painting.
 
-use std::{ops::Range, rc::Rc};
+use std::{ops::Range, ptr, rc::Rc};
 
 use rustc_hash::FxHashMap;
 
@@ -35,7 +35,7 @@ use crate::{
   layout_unit::LayoutUnit,
   resources::glyph::ResolvedGlyphs,
   scene::text_ink_reach,
-  sort_key::sort_by_key,
+  sort_key::{sort_by_key, sort_order},
   style::{Affine, Direction},
 };
 
@@ -60,15 +60,40 @@ struct TextSource<'s, 'c> {
 }
 
 /// A glyph of a text item, in the order Blink's `ForEachGlyph` visits them.
-struct ItemGlyph {
-  character_index: u32,
+struct ItemGlyph<'a> {
+  cluster: Range<usize>,
   glyph: u16,
   /// The glyph's origin past the item's start, its offset included.
   x: f32,
   y: f32,
   /// The pen position before the glyph, past the item's start.
   advance: f32,
-  font_data: Option<Rc<SimpleFontData>>,
+  font_data: Option<&'a SimpleFontData>,
+}
+
+impl ItemGlyph<'_> {
+  /// Blink's `ClusterStarts::Finish` in logical order, including nonadjacent repeated starts.
+  fn finish_clusters(glyphs: &mut [Self], text_end: usize) {
+    let order = sort_order(glyphs.len(), &|left, right| {
+      glyphs[left].cluster.start.cmp(&glyphs[right].cluster.start)
+    });
+    let mut end = text_end;
+    let mut next = None;
+
+    for offset in (0..glyphs.len()).rev() {
+      let index = order.get(offset).copied().unwrap_or(offset);
+      let cluster = &mut glyphs[index].cluster;
+
+      if let Some(start) = next
+        && start != cluster.start
+      {
+        end = start;
+      }
+
+      cluster.end = end;
+      next = Some(cluster.start);
+    }
+  }
 }
 
 impl FragmentItems {
@@ -455,7 +480,8 @@ impl FragmentItems {
       .inline_item
       .is_some_and(InlineItem::is_image_glyph)
       .then(|| ImageGlyph::of(&self.text[child.text_offset.clone()], object.context()))
-      .flatten();
+      .flatten()
+      .map(Rc::new);
     let index_offset = match &child.text_content {
       // An ellipsis or hyphen counts its offsets from its own start, and takes the text's end.
       Some(generated) => {
@@ -466,16 +492,18 @@ impl FragmentItems {
       }
       None => 0,
     };
-    let mut glyphs: Vec<ItemGlyph> = Vec::with_capacity(shape_result.num_glyphs());
+    let mut glyphs = Vec::with_capacity(shape_result.num_glyphs());
     let total_advance =
       shape_result.for_each_glyph(0.0, |character_index, glyph, offset, advance, font_data| {
+        let start = (character_index + index_offset) as usize;
+
         glyphs.push(ItemGlyph {
-          character_index: character_index + index_offset,
+          cluster: start..start,
           glyph,
           x: advance + offset.x,
           y: offset.y,
           advance,
-          font_data: font_data.cloned(),
+          font_data,
         });
       });
     let text_end = if child.text_content.is_some() {
@@ -483,26 +511,15 @@ impl FragmentItems {
     } else {
       child.text_offset.end
     };
-    let mut starts: Vec<u32> = glyphs.iter().map(|glyph| glyph.character_index).collect();
+    ItemGlyph::finish_clusters(&mut glyphs, text_end);
 
-    sort_by_key(&mut starts, |&start| start);
-    starts.dedup();
-
-    let cluster_of = |character_index: u32| {
-      let start = character_index as usize;
-      let end = starts
-        .get(starts.partition_point(|&start| start <= character_index))
-        .map_or(text_end, |&next| next as usize);
-
-      start..end
-    };
     let mut group_start = 0;
 
     while group_start < glyphs.len() {
-      let font_data = glyphs[group_start].font_data.clone();
+      let font_data = glyphs[group_start].font_data;
       let group_end = glyphs[group_start..]
         .iter()
-        .position(|glyph| !same_font(&glyph.font_data, &font_data))
+        .position(|glyph| !same_font(glyph.font_data, font_data))
         .map_or(glyphs.len(), |length| group_start + length);
       let group = &glyphs[group_start..group_end];
       let start_x = group[0].advance;
@@ -524,10 +541,8 @@ impl FragmentItems {
       };
       let face = &font_data.face;
       let is_color = face.typeface.is_color;
-      let cluster_ranges: Vec<Range<usize>> = group
-        .iter()
-        .map(|glyph| cluster_of(glyph.character_index))
-        .collect();
+      let cluster_ranges: Vec<Range<usize>> =
+        group.iter().map(|glyph| glyph.cluster.clone()).collect();
       let text_range = cluster_ranges
         .iter()
         .map(|range| range.start)
@@ -766,9 +781,9 @@ fn include_glyph_ink(
 }
 
 /// Whether two glyphs draw in the same font data.
-fn same_font(left: &Option<Rc<SimpleFontData>>, right: &Option<Rc<SimpleFontData>>) -> bool {
+fn same_font(left: Option<&SimpleFontData>, right: Option<&SimpleFontData>) -> bool {
   match (left, right) {
-    (Some(left), Some(right)) => Rc::ptr_eq(left, right),
+    (Some(left), Some(right)) => ptr::eq(left, right),
     (None, None) => true,
     _ => false,
   }
@@ -799,7 +814,7 @@ impl FragmentItems {
     let Some(marker) = UnpositionedListMarker::of(items_data) else {
       return;
     };
-    let Some((_, line)) = UnpositionedListMarker::content_alignment_line(lines) else {
+    let Some(line) = UnpositionedListMarker::line_beside(lines) else {
       return;
     };
     let Some(span) = spans.span_of(marker.node) else {
@@ -825,7 +840,7 @@ impl FragmentItems {
         y: offset.y,
         width: size.width,
         height: size.height,
-        line_baseline: line.bfc_baseline().map(LayoutUnit::to_float),
+        line_baseline: line.0.bfc_baseline().map(LayoutUnit::to_float),
         kind: marker.node.inline_box_kind(),
       },
     );
@@ -946,7 +961,36 @@ fn fragment_ends(
 
 #[cfg(test)]
 mod tests {
-  use super::fragment_ends;
+  use super::{ItemGlyph, fragment_ends};
+
+  #[test]
+  fn clusters_end_at_the_next_logical_start_in_any_glyph_order() {
+    for starts in [
+      &[][..],
+      &[0, 2, 2, 4, 6],
+      &[6, 4, 4, 2, 0],
+      &[6, 4, 6, 0, 0, 2, 6, 4, 2, 0],
+    ] {
+      let mut glyphs: Vec<_> = starts
+        .iter()
+        .map(|&start| ItemGlyph {
+          cluster: start..start,
+          glyph: 1,
+          x: 0.0,
+          y: 0.0,
+          advance: 0.0,
+          font_data: None,
+        })
+        .collect();
+
+      ItemGlyph::finish_clusters(&mut glyphs, 9);
+      for (glyph, &start) in glyphs.iter().zip(starts) {
+        let end = if start == 6 { 9 } else { start + 2 };
+
+        assert_eq!(glyph.cluster, start..end);
+      }
+    }
+  }
 
   #[test]
   fn a_group_before_a_trailing_zero_advance_group_holds_the_end() {

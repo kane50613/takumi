@@ -2,7 +2,9 @@ use std::str::FromStr;
 
 use takumi::{prelude::*, unstable::base::style::ComputedStyle};
 
-use crate::test_utils::{block, create_test_viewport, measure_with_css, measure_with_stylesheets};
+use crate::test_utils::{
+  block, create_test_viewport, measure_with_css, measure_with_stylesheets, render_node,
+};
 
 /// A block carrying the `style` object a JS caller would send, so the value
 /// takes the deserializing path rather than the typed builder.
@@ -100,6 +102,17 @@ fn tw_sits_below_author_rules() {
   let result = measure_with_css(root, r#".box { width: 100px; }"#);
 
   assert_eq!(result.children[0].width, 100.0);
+}
+
+#[test]
+fn revert_rule_keeps_the_first_utility_distinct_from_the_first_sheet_rule() {
+  let root = Node::container([tw_block("box", "w-10")]);
+  let result = measure_with_css(
+    root,
+    ".box { display: block; width: 80px; width: revert-rule !important }",
+  );
+
+  assert_eq!(result.children[0].width, 40.0);
 }
 
 /// Unlayered important rules sort below every layer in the reversed important
@@ -2818,4 +2831,151 @@ fn a_scrolling_percentage_box_takes_its_min_height_while_its_table_sizes_rows() 
   );
 
   assert_eq!(result.children[0].height, 100.0);
+}
+
+/// The top border pixel of each box, `tags` stacked, each with the preset `style`.
+fn top_border_pixels(style: serde_json::Value, tags: &[&'static str]) -> Vec<Vec<u8>> {
+  let preset: Style = serde_json::from_value(style).expect("style should deserialize");
+  let boxes: Vec<Node> = tags
+    .iter()
+    .map(|tag| {
+      Node::container([])
+        .with_tag_name(*tag)
+        .with_preset(preset.clone())
+    })
+    .collect();
+  let image = takumi::render(
+    RenderOptions::builder()
+      .viewport(Viewport::new((20, 20 * tags.len() as u32)))
+      .node(block_of(boxes))
+      .fonts(&crate::test_utils::CONTEXT)
+      .build(),
+  )
+  .unwrap();
+
+  (0..tags.len() as u32)
+    .map(|index| image.as_raw()[(20 * index as usize + 1) * 80 + 40..][..4].to_vec())
+    .collect()
+}
+
+#[test]
+fn an_hr_lightens_its_border_after_a_box_sharing_its_preset() {
+  let style = serde_json::json!({ "display": "block", "height": "20px", "border": "4px inset", "color": "gray" });
+  let alone = top_border_pixels(style.clone(), &["hr"]);
+  let after_div = top_border_pixels(style, &["div", "hr"]);
+
+  assert_eq!(after_div[1], alone[0]);
+  assert_ne!(after_div[1], after_div[0]);
+}
+
+#[test]
+fn a_table_hr_shades_its_border_from_current_color() {
+  let style = serde_json::json!({ "display": "table", "width": "20px", "height": "20px", "border": "4px inset", "color": "rgb(200,0,0)" });
+
+  assert_eq!(
+    top_border_pixels(style.clone(), &["hr"]),
+    top_border_pixels(style, &["div"])
+  );
+}
+
+/// The top border pixel of an `<hr>` with `style`, its color red, and `css`, inside a `parent` box.
+fn hr_border_pixel(parent: &str, style: &str, css: &str) -> Vec<u8> {
+  let node = Node::from_html(
+    &format!(
+      r#"<div style="{parent}; width: 20px; height: 20px"><hr style="margin: 0; width: 20px; height: 20px; color: rgb(200,0,0); {style}"></div>"#
+    ),
+    FromHtmlOptions::default(),
+  )
+  .expect("html should parse");
+  let image = takumi::render(
+    RenderOptions::builder()
+      .viewport(Viewport::new((20, 20)))
+      .node(node)
+      .stylesheet(StyleSheet::parse_loosy(css).into())
+      .fonts(&crate::test_utils::CONTEXT)
+      .build(),
+  )
+  .expect("the hr renders");
+
+  image.as_raw()[80 + 40..][..4].to_vec()
+}
+
+/// A flex container turns its table-cell child into a block, whose shade is the block's.
+#[test]
+fn an_hr_a_flex_container_blockifies_shades_as_a_block() {
+  let border = "border: 4px inset";
+
+  assert_eq!(
+    hr_border_pixel(
+      "display: flex",
+      &format!("display: table-cell; {border}"),
+      ""
+    ),
+    hr_border_pixel("display: flex", border, "")
+  );
+}
+
+/// The light shade is what the `<hr>` paints, so a child inheriting its border color takes
+/// `currentcolor`.
+#[test]
+fn a_box_inheriting_an_hr_border_color_takes_current_color() {
+  assert_eq!(
+    hr_border_pixel(
+      "display: block",
+      "border: 0 inset",
+      "hr::before { content: ''; display: block; height: 10px; border: 4px solid; border-color: inherit }"
+    ),
+    [200, 0, 0, 255]
+  );
+}
+
+/// The height of a block around the parsed `html`.
+fn height_of_html(html: &str) -> f32 {
+  let node = Node::from_html(&format!("<div>{html}</div>"), FromHtmlOptions::default())
+    .expect("html should parse");
+
+  measure_with_css(Node::container([node]), "").children[0].height
+}
+
+#[test]
+fn a_closed_dialog_shows_without_presets() {
+  let height = |presets: StylePresets| {
+    let options = FromHtmlOptions::builder().presets(presets).build();
+    let node = Node::from_html("<dialog>a</dialog>", options).expect("html should parse");
+
+    measure_with_css(Node::container([node]), "").height
+  };
+
+  assert!(height(StylePresets::empty()) > 0.0);
+  assert_eq!(height(StylePresets::chromium()), 0.0);
+}
+
+/// `dialog:not([open])` is a user-agent rule, which `revert` lands on. `hidden` is a presentation
+/// attribute, which `revert` rolls back, as Chrome does.
+#[test]
+fn revert_keeps_a_closed_dialog_hidden_and_shows_a_hidden_element() {
+  assert_eq!(
+    height_of_html(r#"<dialog style="position: static; display: revert">a</dialog>"#),
+    0.0
+  );
+  assert!(height_of_html(r#"<dialog style="position: static; display: block">a</dialog>"#) > 0.0);
+  assert!(height_of_html(r#"<p hidden style="display: revert">a</p>"#) > 0.0);
+  assert!(height_of_html(r#"<span hidden style="display: revert">a</span>"#) > 0.0);
+  assert_eq!(height_of_html(r#"<p hidden>a</p>"#), 0.0);
+}
+
+#[test]
+fn a_reverted_border_color_stays_light_on_an_hr() {
+  let pixels = |style: &str| {
+    let node = Node::from_html(
+      &format!(r#"<hr style="margin: 0; border-width: 4px; height: 20px; {style}">"#),
+      FromHtmlOptions::default(),
+    )
+    .expect("html should parse");
+
+    render_node(node, Viewport::new((20, 20))).as_raw().to_vec()
+  };
+
+  assert_eq!(pixels("border-color: revert"), pixels(""));
+  assert_ne!(pixels("border-color: red"), pixels(""));
 }

@@ -5,17 +5,17 @@ use cssparser::{
   ToCss as CssParserToCss, Token,
 };
 
-use crate::style::{
-  AbsoluteColor, SizingContext, build_unexpected_token, math::lcm, merge_enum_values,
-};
+use crate::style::{AbsoluteColor, SizingContext, math::lcm, merge_enum_values};
 
 /// Parser result type alias for CSS property parsers.
 pub(crate) type ParseResult<'i, T> = Result<T, CssParseError<ValueError<'i>>>;
 
-/// Why a CSS value failed to parse, put into words only when a caller shows it: parsers try
-/// alternatives and drop most failures.
+/// Keeps every parser's result small and formats the diagnostic only when a caller displays it.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ValueError<'i> {
+pub(crate) struct ValueError<'i>(Box<ValueErrorKind<'i>>);
+
+#[derive(Debug, Clone, PartialEq)]
+enum ValueErrorKind<'i> {
   Message(Cow<'i, str>),
   /// `token` where `expect` asked for one of `valid_tokens`.
   UnexpectedToken {
@@ -26,17 +26,37 @@ pub(crate) enum ValueError<'i> {
 }
 
 impl<'i> ValueError<'i> {
-  /// The parse error that says `message`.
-  pub(crate) fn invalid(message: &'static str) -> CssParseError<Self> {
-    CssParseError::custom(Self::Message(Cow::Borrowed(message)))
+  pub(crate) fn invalid(message: impl Into<Cow<'i, str>>) -> CssParseError<Self> {
+    CssParseError::custom(Self(Box::new(ValueErrorKind::Message(message.into()))))
+  }
+
+  #[cold]
+  #[inline(never)]
+  pub(crate) fn unexpected_token(
+    token: &Token<'i>,
+    expect: CssExpectedMessage,
+    valid_tokens: &'static [&'static str],
+  ) -> CssParseError<Self> {
+    CssParseError::custom(Self(Box::new(ValueErrorKind::UnexpectedToken {
+      token: token.clone(),
+      expect,
+      valid_tokens,
+    })))
+  }
+
+  pub(crate) fn token(&self) -> Option<&Token<'i>> {
+    match self.0.as_ref() {
+      ValueErrorKind::UnexpectedToken { token, .. } => Some(token),
+      ValueErrorKind::Message(_) => None,
+    }
   }
 }
 
 impl fmt::Display for ValueError<'_> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::Message(message) => f.write_str(message),
-      Self::UnexpectedToken {
+    match self.0.as_ref() {
+      ValueErrorKind::Message(message) => f.write_str(message),
+      ValueErrorKind::UnexpectedToken {
         token,
         expect,
         valid_tokens,
@@ -45,12 +65,6 @@ impl fmt::Display for ValueError<'_> {
         merge_enum_values(valid_tokens),
       )),
     }
-  }
-}
-
-impl<'i> From<Cow<'i, str>> for ValueError<'i> {
-  fn from(message: Cow<'i, str>) -> Self {
-    Self::Message(message)
   }
 }
 
@@ -155,11 +169,11 @@ pub(crate) fn parse_enum_keyword<'i>(
   let token = input.next()?;
 
   let Token::Ident(ident) = token else {
-    return Err(build_unexpected_token(token, expect, valid_tokens));
+    return Err(ValueError::unexpected_token(token, expect, valid_tokens));
   };
 
   keyword_index(ident, valid_tokens)
-    .ok_or_else(|| build_unexpected_token(token, expect, valid_tokens))
+    .ok_or_else(|| ValueError::unexpected_token(token, expect, valid_tokens))
 }
 
 #[inline(never)]
@@ -170,8 +184,9 @@ pub(crate) fn parse_ident_enum_keyword<'i>(
 ) -> ParseResult<'i, usize> {
   let ident = input.expect_ident()?;
 
-  keyword_index(ident, valid_tokens)
-    .ok_or_else(|| build_unexpected_token(&Token::Ident(ident.to_owned()), expect, valid_tokens))
+  keyword_index(ident, valid_tokens).ok_or_else(|| {
+    ValueError::unexpected_token(&Token::Ident(ident.to_owned()), expect, valid_tokens)
+  })
 }
 
 /// The keyword in `tokens` that `impl_css_enum` lists first for `value` among the parallel

@@ -115,12 +115,18 @@ impl<'a> LayoutView<'a> {
   /// How many of `fragments` a live layout has placed, counting through `fragment_index`.
   #[cfg(feature = "fragmentation")]
   fn placed_count(self, fragments: &[BoxFragment], fragment_index: usize) -> usize {
-    fragment_index
-      + 1
-      + fragments[fragment_index + 1..]
+    let later = &fragments[fragment_index + 1..];
+    let placed = later.partition_point(|fragment| self.is_placed(fragment));
+
+    debug_assert_eq!(
+      placed,
+      later
         .iter()
         .take_while(|fragment| self.is_placed(fragment))
-        .count()
+        .count(),
+      "a fragment an earlier run left came before one the layout placed"
+    );
+    fragment_index + 1 + placed
   }
 
   /// `grid`, the table grid of `node_id`'s fragment `fragment_index`, placed in the grids of all
@@ -196,7 +202,7 @@ impl<'a> LayoutView<'a> {
   pub(crate) fn fragment_containers(
     self,
     node_id: NodeId,
-  ) -> impl Iterator<Item = (usize, usize)> + 'a {
+  ) -> impl DoubleEndedIterator<Item = (usize, usize)> + 'a {
     #[cfg(feature = "fragmentation")]
     return self
       .parts(node_id)
@@ -207,6 +213,17 @@ impl<'a> LayoutView<'a> {
       .map(|(index, fragment)| (index, fragment.container_fragment_index));
     #[cfg(not(feature = "fragmentation"))]
     return self.parts(node_id).ok().map(|_| (0, 0)).into_iter();
+  }
+
+  /// The container fragment holding `node_id`'s fragment `fragment_index`, once layout placed it.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn container_of(self, node_id: NodeId, fragment_index: usize) -> Option<usize> {
+    let (fragments, _) = self.parts(node_id).ok()?;
+    let fragment = fragments.get(fragment_index)?;
+
+    self
+      .is_placed(fragment)
+      .then_some(fragment.container_fragment_index)
   }
 
   /// The first fragment of `node_id` the parent's fragment `container_fragment_index` holds.
@@ -299,9 +316,7 @@ impl<'a> LayoutView<'a> {
       let child = &children[position as usize];
 
       self.hoisted_cb(node_id, child).is_none()
-        && self
-          .fragment_containers(child.node_id)
-          .any(|(_, container)| container == fragment_index)
+        && self.fragment_in(child.node_id, fragment_index).is_some()
     });
     let hoisted = links.hoisted().iter().filter(|&&position| {
       self
@@ -331,7 +346,7 @@ impl<'a> LayoutView<'a> {
       let containers = |child: &OrderedChild| {
         let mut fragments = self.fragment_containers(child.node_id);
         let (_, first) = fragments.next()?;
-        let last = fragments.last().map_or(first, |(_, last)| last);
+        let last = fragments.next_back().map_or(first, |(_, last)| last);
 
         Some((first, last))
       };

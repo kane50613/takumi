@@ -88,7 +88,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("center", "text-align:center;display:block"),
   (
     "hr",
-    "margin-top:0.5em;margin-bottom:0.5em;margin-left:auto;margin-right:auto;border-width:1px;display:block",
+    "margin-top:0.5em;margin-bottom:0.5em;margin-left:auto;margin-right:auto;border:1px inset;color:gray;overflow:hidden;display:block",
   ),
   (
     "ul",
@@ -114,6 +114,10 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("legend", "padding-left:2px;padding-right:2px;display:block"),
   ("details", "display:block"),
   ("summary", "display:block"),
+  (
+    "dialog",
+    "position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:canvas;color:canvastext;display:block",
+  ),
   ("search", "display:block"),
   (
     "h1",
@@ -148,9 +152,11 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("em", "font-style:italic"),
   ("cite", "font-style:italic"),
   ("dfn", "font-style:italic"),
+  ("var", "font-style:italic"),
   ("code", "font-family:monospace"),
   ("kbd", "font-family:monospace"),
   ("samp", "font-family:monospace"),
+  ("tt", "font-family:monospace"),
   (
     "pre",
     "font-family:monospace;white-space:pre;margin:1em 0;display:block",
@@ -159,7 +165,9 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("big", "font-size:larger"),
   ("small", "font-size:smaller"),
   ("s", "text-decoration:line-through"),
+  ("strike", "text-decoration:line-through"),
   ("del", "text-decoration:line-through"),
+  ("nobr", "white-space:nowrap"),
   ("sub", "font-size:smaller;vertical-align:sub"),
   ("sup", "font-size:smaller;vertical-align:super"),
   ("div", "display:block"),

@@ -1,5 +1,6 @@
 mod container;
 mod directionality;
+mod element_hints;
 mod html_dimension;
 mod image;
 mod input;
@@ -715,14 +716,21 @@ impl Node {
     }
   }
 
+  /// Whether the element is an `<hr>` with its preset.
+  pub(crate) fn is_rule(&self) -> bool {
+    self.metadata.preset.is_some() && self.is_element(HtmlTag::Hr)
+  }
+
   pub(crate) fn take_style_layers(&mut self) -> NodeStyleLayers {
     let mut preset = self.metadata.preset.take();
 
     self.push_image_size_preset(&mut preset);
     self.center_table_header_preset(&mut preset);
+    self.push_closed_dialog_preset(&mut preset);
 
     let mut presentation = self.metadata.presentation.take();
 
+    self.push_element_presentation(&mut presentation);
     self.push_table_cell_presentation(&mut presentation);
 
     let mut inline = self.metadata.style.take();
@@ -1193,11 +1201,7 @@ mod matching_tests {
 
   fn computed_style_from_matches(matches: &MatchedDeclarationsView<'_>) -> ComputedStyle {
     let mut style = Style::default();
-    for declarations in matches
-      .layered_normal()
-      .iter()
-      .chain(matches.unlayered_normal())
-    {
+    for declarations in matches.normal() {
       for declaration in declarations.iter() {
         style.push(declaration.clone(), false);
       }
@@ -1528,12 +1532,8 @@ mod matching_tests {
       Cache::default().tailwind(),
     );
 
-    assert_eq!(matched[0].element().unlayered_normal()[0].len(), 1);
-    assert!(
-      matched[0].element().unlayered_normal()[0]
-        .importance
-        .is_empty()
-    );
+    assert_eq!(matched[0].element().normal()[0].len(), 1);
+    assert!(matched[0].element().normal()[0].importance.is_empty());
 
     assert_eq!(matched[0].element().important()[0].len(), 1);
     assert!(!matched[0].element().important()[0].importance.is_empty());
@@ -1553,7 +1553,7 @@ mod matching_tests {
       Viewport::default(),
       Cache::default().tailwind(),
     );
-    let matches_empty = |index: usize| !matched[index].element().unlayered_normal().is_empty();
+    let matches_empty = |index: usize| !matched[index].element().normal().is_empty();
 
     assert!(matches_empty(1));
     assert!(!matches_empty(3));
@@ -1579,7 +1579,7 @@ mod matching_tests {
     );
     assert_eq!(matched.len(), 1);
 
-    assert!(!matched[0].element().unlayered_normal().is_empty());
+    assert!(!matched[0].element().normal().is_empty());
     assert!(matched[0].before().is_some());
     assert!(matched[0].after().is_some());
   }

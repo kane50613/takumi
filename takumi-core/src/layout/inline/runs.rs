@@ -14,7 +14,7 @@ use crate::{
   style::{Affine, Color},
 };
 use skrifa::{FontRef, MetadataProvider, instance::LocationRef, raw::types::F2Dot14};
-use std::{ops::Range, sync::Arc};
+use std::{ops::Range, rc::Rc, sync::Arc};
 
 use super::{
   ImageGlyph, InlineBrush,
@@ -109,7 +109,7 @@ pub struct ShapedRun {
   pub(crate) symbol_marker: Option<SymbolMarker>,
   /// The image a grapheme cluster the render draws as an image paints instead of its glyphs,
   /// which are spaces.
-  pub(crate) image_glyph: Option<ImageGlyph>,
+  pub(crate) image_glyph: Option<Rc<ImageGlyph>>,
   // Accessor, not a `pub` field: the backing font bytes stay out of the public API.
   pub(super) font_data: FontBlob,
 }
