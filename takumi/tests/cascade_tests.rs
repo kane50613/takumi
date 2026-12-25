@@ -2819,3 +2819,13 @@ fn an_hr_lightens_its_border_after_a_box_sharing_its_preset() {
   assert_eq!(after_div[1], alone[0]);
   assert_ne!(after_div[1], after_div[0]);
 }
+
+#[test]
+fn a_table_hr_shades_its_border_from_current_color() {
+  let style = serde_json::json!({ "display": "table", "width": "20px", "height": "20px", "border": "4px inset", "color": "rgb(200,0,0)" });
+
+  assert_eq!(
+    top_border_pixels(style.clone(), &["hr"]),
+    top_border_pixels(style, &["div"])
+  );
+}

@@ -159,10 +159,15 @@ impl ComputedStyle {
     }
   }
 
-  /// Shades each `inset`, `outset`, `ridge`, or `groove` side without a colour from `#eee`, as
-  /// Blink's `ComputedStyleUtils::BorderSideColor` does. CSS shades it from `currentcolor`, so this
-  /// holds for an `<hr>` alone, whose line Blink draws light.
+  /// Shades each `inset`, `outset`, `ridge`, or `groove` side without a colour from `#eee`, except
+  /// on table boxes, as Blink's `ComputedStyleUtils::BorderSideColor` does. CSS shades it from
+  /// `currentcolor`, so this holds for an `<hr>` alone, whose line Blink draws light.
   pub(crate) fn lighten_shaded_borders(&mut self) {
+    let display = self.base_data.display;
+    if display.is_table() || display.is_table_part() {
+      return;
+    }
+
     let is_shaded = |style| {
       matches!(
         style,
