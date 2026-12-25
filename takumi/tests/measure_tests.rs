@@ -3187,3 +3187,25 @@ fn test_measure_hanging_space_after_rtl_text() {
   // Only U+3000 hangs, so the rest of the line ends at the right edge.
   assert_close(first_line[0].x, 96.0 - content_width);
 }
+
+/// A percentage width leaves an image's `min-width` as what its container shrinks to, and a keyword
+/// there takes the image's own 200px.
+#[test]
+fn test_measure_image_minimum_keeps_a_shrunk_container_open() {
+  let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAACWCAYAAACb3McZAAAAHUlEQVR42u3BAQ0AAADCoPdPbQ8HFAAAAAAAAAB4DSMgAAGIL7gAAAAAAElFTkSuQmCC";
+
+  for (min_width, expected) in [
+    ("auto", 0.0),
+    ("min-content", 200.0),
+    ("max-content", 200.0),
+    ("50px", 50.0),
+  ] {
+    let html = format!(
+      r#"<div style="width: min-content"><img style="display: block; width: 100%; min-width: {min_width}" src="{png}"></div>"#
+    );
+    let node = Node::from_html(&html, FromHtmlOptions::default()).expect("parse");
+    let measured = measure(Node::container([node]), create_test_viewport());
+
+    assert_eq!(measured.children[0].width, expected, "{min_width}");
+  }
+}

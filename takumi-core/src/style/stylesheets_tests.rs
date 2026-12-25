@@ -2478,7 +2478,7 @@ fn a_math_function_computes_into_its_property_range() {
   style.make_computed(&sizing);
 
   assert_eq!(style.box_data.width, SizeValue::Length(Length::Px(0.0)));
-  assert_eq!(style.box_data.min_width, Length::Px(0.0));
+  assert_eq!(style.box_data.min_width, SizeValue::Length(Length::Px(0.0)));
   assert!(matches!(style.box_data.padding_left, Length::Calculated(_)));
   assert_eq!(style.box_data.padding_left.to_px(&sizing, 200.0), 0.0);
   assert_eq!(style.box_data.padding_right, Length::Percentage(0.0));

@@ -119,8 +119,6 @@ struct PaintedRun<'r> {
   style: &'r SizedFontStyle<'r>,
   /// The spans around the run, innermost first.
   chain: Option<&'r DecorationLink<'r>>,
-  /// The run's baseline in the block's border box.
-  baseline: f32,
 }
 
 /// A pass over a line's runs, and which of their pieces it draws.
@@ -428,9 +426,8 @@ impl InlineLines<'_> {
         }
 
         let chain = run.span_chain(spans);
-        let baseline = run.glyph_offset(frame.layout).y + run.glyph_run.baseline;
 
-        if within.is_some_and(|fragment| !PaintedRun::lies_within(chain, baseline, fragment)) {
+        if within.is_some_and(|fragment| !PaintedRun::lies_within(chain, run.line_box, fragment)) {
           return None;
         }
 
@@ -439,7 +436,6 @@ impl InlineLines<'_> {
           decorations: run.decorations(self.cache, frame.layout, at, device_transform),
           style,
           chain,
-          baseline,
         })
       })
       .collect()
@@ -538,20 +534,20 @@ impl PositionedInlineRun {
 impl PaintedRun<'_> {
   /// Whether the run sits inside `fragment`: within its span, on its line.
   fn lies_in(&self, fragment: &InlineBackgroundFragment) -> bool {
-    Self::lies_within(self.chain, self.baseline, fragment)
+    Self::lies_within(self.chain, self.run.line_box, fragment)
   }
 
-  /// Whether a run around `chain` with its baseline at `baseline` sits inside `fragment`.
+  /// Whether a run around `chain` on the line of `line_box` sits inside `fragment`.
   fn lies_within(
     chain: Option<&DecorationLink>,
-    baseline: f32,
+    line_box: (f32, f32),
     fragment: &InlineBackgroundFragment,
   ) -> bool {
     chain.is_some_and(|chain| {
       chain
         .ancestors()
         .any(|link| link.decoration.id == fragment.link.decoration.id)
-    }) && (fragment.y..=fragment.y + fragment.height).contains(&baseline)
+    }) && line_box == fragment.line_box
   }
 
   /// Paints the run's glyphs and decorations into a `background-clip: text` mask, as Blink's

@@ -192,7 +192,7 @@ impl ComputedStyle {
 
   /// Blink's `CalculateIsStackingContextWithoutContainment` and `LayoutObject::IsStackingContext`.
   pub(crate) fn creates_stacking_context(&self, is_flex_or_grid_item: bool) -> bool {
-    self.base_data.position == Position::Fixed
+    matches!(self.base_data.position, Position::Fixed | Position::Sticky)
       || self.misc_data.contain.contains(Contain::LAYOUT)
       || self.misc_data.contain.contains(Contain::PAINT)
       || self.is_z_index_applicable(is_flex_or_grid_item)
@@ -203,7 +203,9 @@ impl ComputedStyle {
   /// Whether a `display: inline` element is a stacking context, by the properties that apply to
   /// a box that is not atomic: `transform` and `contain` do not.
   pub(crate) fn creates_inline_stacking_context(&self) -> bool {
-    self.is_z_index_applicable(false) || self.needs_offscreen_compositing()
+    self.base_data.position == Position::Sticky
+      || self.is_z_index_applicable(false)
+      || self.needs_offscreen_compositing()
   }
 
   /// Whether a `display: inline` element paints as a layer of its own, as Blink gives its

@@ -1805,8 +1805,8 @@ define_style! {
       height: Size where builder = manual where non_negative = true,
       max_width: MaxSize where non_negative = true,
       max_height: MaxSize where non_negative = true,
-      min_width: Length where non_negative = true,
-      min_height: Length where non_negative = true,
+      min_width: Size where builder = manual where non_negative = true,
+      min_height: Size where builder = manual where non_negative = true,
       padding_top: Length where non_negative = true = Length::zero(),
       padding_right: Length where non_negative = true = Length::zero(),
       padding_bottom: Length where non_negative = true = Length::zero(),
@@ -2221,10 +2221,10 @@ define_style! {
     block_size: Size => [Height] |value, target| {
       target.push(StyleDeclaration::height(value));
     },
-    min_inline_size: Length => [MinWidth] |value, target| {
+    min_inline_size: Size => [MinWidth] |value, target| {
       target.push(StyleDeclaration::min_width(value));
     },
-    min_block_size: Length => [MinHeight] |value, target| {
+    min_block_size: Size => [MinHeight] |value, target| {
       target.push(StyleDeclaration::min_height(value));
     },
     max_inline_size: MaxSize => [MaxWidth] |value, target| {
@@ -2627,6 +2627,16 @@ impl StyleDeclaration {
   /// Returns a declaration for this property.
   pub fn height(value: impl Into<Size>) -> Self {
     Self::Height(value.into())
+  }
+
+  /// Returns a declaration for this property.
+  pub fn min_width(value: impl Into<Size>) -> Self {
+    Self::MinWidth(value.into())
+  }
+
+  /// Returns a declaration for this property.
+  pub fn min_height(value: impl Into<Size>) -> Self {
+    Self::MinHeight(value.into())
   }
 }
 

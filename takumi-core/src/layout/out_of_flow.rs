@@ -61,7 +61,7 @@ impl ContainingBlockClaims {
     match position {
       Position::Absolute => self.absolute,
       Position::Fixed => self.fixed,
-      Position::Static | Position::Relative => false,
+      Position::Static | Position::Relative | Position::Sticky => false,
     }
   }
 }

@@ -724,6 +724,9 @@ pub enum Position {
   /// The element is laid out in the normal flow, then offset relative to itself.
   /// Offsets (top, right, bottom, left) shift it without affecting other boxes.
   Relative,
+  /// The element is laid out in the normal flow and stays there, since a render does not scroll.
+  /// Offsets have no effect, unlike in a browser, where they can move the box at rest.
+  Sticky,
   /// The element is removed from the normal document flow and positioned relative to its nearest positioned ancestor.
   /// Offsets (top, right, bottom, left) specify the distance from the ancestor.
   Absolute,
@@ -736,7 +739,8 @@ impl_css_enum!(
   "relative" => Position::Relative,
   "absolute" => Position::Absolute,
   "static" => Position::Static,
-  "fixed" => Position::Fixed
+  "fixed" => Position::Fixed,
+  "sticky" => Position::Sticky,
 );
 
 impl Position {
@@ -748,7 +752,7 @@ impl Position {
   /// A positioned element (anything but `static`): establishes a containing
   /// block for absolutely-positioned descendants and honors `z-index`.
   pub(crate) const fn is_positioned(self) -> bool {
-    matches!(self, Self::Relative | Self::Absolute | Self::Fixed)
+    !matches!(self, Self::Static)
   }
 
   /// Removed from normal flow.

@@ -713,6 +713,12 @@ impl<'a> LengthResolver<'a> {
   ) -> Option<LayoutUnit> {
     let style = self.style;
     let height = &style.size.height;
+    // https://drafts.csswg.org/css-tables-3/#row-layout
+    if self.space.is_restricted_block_size_table_cell_child {
+      return Some(
+        self.resolve_initial_min_block_length(&style.min_size.height, override_available_size),
+      );
+    }
     let may_apply_aspect_ratio = style.aspect_ratio.is_some() && inline_size.is_some();
     let auto_length = if self.space.available_block_size.is_none() {
       LayoutLength::FitContent
@@ -1128,17 +1134,14 @@ impl<'a> LengthResolver<'a> {
     natural: NaturalSize,
   ) -> MinMaxSizesResult {
     let style = self.style;
-    let mut sizes = MinMaxSizes::both(
-      self
-        .replaced_size(natural, ReplacedSizeMode::Normal)
-        .inline_size,
-    );
+    let inline_size = self
+      .replaced_size(natural, ReplacedSizeMode::Normal)
+      .inline_size;
+    let mut sizes = MinMaxSizes::both(inline_size);
 
     if style.size.width.has_percent() || style.max_size.width.has_percent() {
-      let border_padding = self.border_padding.inline_sum();
-
       sizes.min_size = self.resolve_min_inline_length(
-        &mut |_| MinMaxSizesResult::new(MinMaxSizes::both(border_padding), false),
+        &mut |_| MinMaxSizesResult::new(MinMaxSizes::both(inline_size), false),
         &style.min_size.width,
         None,
         None,
