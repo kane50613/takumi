@@ -34,6 +34,9 @@ pub enum ContentItem {
   /// `counter()` or `counters()`, resolved at render-tree-build time against the counters in
   /// scope.
   Counter(CounterFunction),
+  /// The [alternative text](https://drafts.csswg.org/css-content-3/#alt) after a `/`, read in
+  /// place of the items before it. Always last, and holds strings, `attr()` and counters only.
+  Alternative(Box<[ContentItem]>),
 }
 
 /// The most bytes one `counters()` writes, a resource limit: nested counters and a long separator
@@ -167,7 +170,7 @@ impl<'i> FromCss<'i> for ContentValue {
 
     while !input.is_exhausted() {
       if input.try_parse(|input| input.expect_delim('/')).is_ok() {
-        skip_alternative_text(input, mode)?;
+        items.push(parse_alternative_text(input, mode)?);
         break;
       }
 
@@ -180,24 +183,28 @@ impl<'i> FromCss<'i> for ContentValue {
   const VALID_TOKENS: &'static [&'static str] = &["none", "normal", "<string>", "<image>"];
 }
 
-/// Reads the [alternative text](https://drafts.csswg.org/css-content-3/#alt) after the `/`, which
-/// assistive technology reads in place of the content. No backend writes it yet.
-fn skip_alternative_text<'i>(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, ()> {
+/// Reads the [`ContentItem::Alternative`] after the `/`.
+fn parse_alternative_text<'i>(
+  input: &mut Parser<'i>,
+  mode: ParseMode,
+) -> ParseResult<'i, ContentItem> {
+  let mut items = Vec::new();
+
   loop {
     let start = input.state();
+    let item = ContentItem::from_css_in(input, mode)?;
 
-    if matches!(
-      ContentItem::from_css_in(input, mode)?,
-      ContentItem::Image(_)
-    ) {
+    if matches!(item, ContentItem::Image(_)) {
       input.reset(&start);
       let token = input.next()?.clone();
 
       return Err(unexpected_token!(ContentItem, &token));
     }
 
+    items.push(item);
+
     if input.is_exhausted() {
-      return Ok(());
+      return Ok(ContentItem::Alternative(items.into_boxed_slice()));
     }
   }
 }
@@ -268,6 +275,10 @@ impl ToCss for ContentItem {
       ContentItem::Image(image) => image.to_css(dest),
       ContentItem::Attr(attr) => attr.to_css(dest),
       ContentItem::Counter(counter) => counter.to_css(dest),
+      ContentItem::Alternative(items) => {
+        dest.write_str("/ ")?;
+        items.to_css(dest)
+      }
     }
   }
 }
@@ -391,11 +402,21 @@ mod tests {
   }
 
   #[test]
-  fn alternative_text_leaves_the_drawn_items() {
-    let icon = parse("\"\\f015\"");
+  fn alternative_text_follows_the_drawn_items() {
+    let ContentValue::Items(items) = parse("\"x\" / \"Go \" attr(label)") else {
+      panic!("items");
+    };
 
-    for alternative in ["\"\"", "\"Home\"", "\"Go \" attr(label) counter(item)"] {
-      assert_eq!(parse(&format!("\"\\f015\" / {alternative}")), icon);
+    assert_eq!(
+      items.as_ref(),
+      [
+        ContentItem::Text("x".into()),
+        ContentItem::Alternative([ContentItem::Text("Go ".into()), attr("label", "")].into()),
+      ]
+    );
+
+    for css in ["\"x\" / \"\"", "\"x\" / \"Go \" attr(label) counter(item)"] {
+      assert_eq!(parse(css).to_css_string(), css);
     }
 
     for css in [

@@ -1,6 +1,7 @@
 ---
 packages:
   takumi-core: minor
+  takumi-pdf: minor
 ---
 
 # Draw generated content that has alternative text
@@ -13,4 +14,4 @@ packages:
 }
 ```
 
-The alternative text itself is not written to SVG or PDF yet.
+In a tagged PDF, the content is read as its alternative text, and an empty alternative makes it decorative. An image in `content` takes it as its alt text. SVG output does not carry it.

@@ -543,13 +543,30 @@ fn build_children(
   }
 }
 
+/// Whether the node is an `<img>`, or an image in `content` that has alternative text.
+fn is_image(node: &RenderNode) -> bool {
+  node.node.as_ref().is_some_and(|source| {
+    source.tag_name() == Some("img")
+      || (node.alternative_text.is_some() && matches!(source.kind, NodeKind::Image(_)))
+  })
+}
+
+/// The alternate text of an image, `None` when it has none or the node is no image.
+pub(crate) fn image_alt(node: &RenderNode) -> Option<&str> {
+  if !is_image(node) {
+    return None;
+  }
+
+  node
+    .alternative_text
+    .as_deref()
+    .or_else(|| node.node.as_ref()?.alt())
+}
+
 /// The alternate description a `<figure>` takes from the image it illustrates.
 fn figure_alt(node: &RenderNode) -> Option<String> {
-  if let Some(source) = node.node.as_ref()
-    && source.tag_name() == Some("img")
-  {
-    return source
-      .alt()
+  if is_image(node) {
+    return image_alt(node)
       .filter(|alt| !alt.is_empty())
       .map(str::to_string);
   }
@@ -578,6 +595,14 @@ fn is_row_flex(node: &RenderNode) -> bool {
 
 fn role(node: &RenderNode, walk: &mut Walk, nesting: Nesting) -> Option<Tag> {
   let source = node.node.as_ref()?;
+
+  // `alt=""` marks a decorative image: emitted as an artifact, no element.
+  if is_image(node) {
+    let alt = image_alt(node);
+
+    return (!nesting.in_figure && alt != Some("")).then(|| Tag::figure(alt.map(str::to_string)));
+  }
+
   let tag_name = source.tag_name()?;
 
   match tag_name {
@@ -601,9 +626,6 @@ fn role(node: &RenderNode, walk: &mut Walk, nesting: Nesting) -> Option<Tag> {
     "p" => Some(Tag::P),
     // A `Figure` encloses the illustration, and only with alternate text, as PDF/UA requires.
     "figure" => Some(Tag::figure(Some(figure_alt(node)?))),
-    "img" if nesting.in_figure => None,
-    // `alt=""` marks a decorative image: emitted as an artifact, no element.
-    "img" if source.alt() != Some("") => Some(Tag::figure(source.alt().map(str::to_string))),
     "a" if source.href().is_some() => Some(Tag::LINK),
     "blockquote" => Some(Tag::BLOCK_QUOTE),
     "section" => Some(Tag::SECTION),
@@ -645,6 +667,10 @@ pub(crate) fn text_content(node: &RenderNode) -> String {
 }
 
 fn collect_text(node: &RenderNode, out: &mut String) {
+  if let Some(alternative) = node.alternative_text.as_deref() {
+    out.push_str(alternative);
+    return;
+  }
   if let Some(NodeKind::Text(text)) = node.node.as_ref().map(|source| &source.kind) {
     out.push_str(&text.text);
   }

@@ -62,7 +62,7 @@ use crate::{
     pdf_path, pdf_stops, pop_transforms, positioned, shape_path, spread,
   },
   shadow::Band,
-  tags::TagCollector,
+  tags::{TagCollector, image_alt},
   tree::draws,
   window::{LineFrame, Window},
   writer::{
@@ -368,6 +368,7 @@ impl Emitter<'_> {
           text: None,
           shadow: None,
           through: None,
+          content: None,
         },
       );
 
@@ -1190,7 +1191,7 @@ impl Emitter<'_> {
       node_id,
       frame.layout,
       |painted, font_style| {
-        self.draw_runs(painted, frame, font_style, surface);
+        self.draw_runs(node, painted, frame, font_style, surface);
 
         if let OwnContent::Inline(_) = content {
           self.emit_inline_boxes(node, painted, frame, surface);
@@ -1204,6 +1205,7 @@ impl Emitter<'_> {
   /// painting them at `frame`.
   fn draw_runs(
     &mut self,
+    node: &RenderNode,
     painted: &PaintedInline<'_>,
     frame: BoxFrame,
     font_style: &SizedFontStyle,
@@ -1218,6 +1220,11 @@ impl Emitter<'_> {
       text: Some(painted.text()),
       shadow: None,
       through: None,
+      content: Some(PaintedContent {
+        owner: node,
+        spans: &painted.spans,
+        read: None,
+      }),
     };
 
     lines.paint(&painted.spans, font_style, frame, &mut device);
@@ -2278,6 +2285,16 @@ struct TextDevice<'e, 'x, 's, 'a> {
   /// While a `background-clip: text` mask draws, the fills each of its shapes and glyphs shows
   /// in place of its own paint.
   through: Option<Rc<[GlyphBackground]>>,
+  /// Where the glyphs come from, unless they only draw a mask.
+  content: Option<PaintedContent<'e>>,
+}
+
+/// The inline content a [`TextDevice`] paints for `owner`.
+struct PaintedContent<'e> {
+  owner: &'e RenderNode,
+  spans: &'e [ProcessedInlineSpan<'e>],
+  /// The alternative text already read, which further runs of its content do not repeat.
+  read: Option<Rc<str>>,
 }
 
 impl TextDevice<'_, '_, '_, '_> {
@@ -2603,7 +2620,7 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
       (GlyphFill::Text | GlyphFill::Mask, _) => (None, true),
     };
 
-    self.paint_glyph_run(run, frame, fills.as_deref().unwrap_or_default(), with_paint);
+    self.paint_read_run(run, frame, fills.as_deref().unwrap_or_default(), with_paint);
   }
 
   /// Approximate: each shape of the mask paints the fills itself, since viewers disagree on
@@ -2631,6 +2648,63 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 }
 
 impl TextDevice<'_, '_, '_, '_> {
+  /// [`Self::paint_glyph_run`], read as the alternative text of the run's content: an empty one
+  /// makes the run an artifact.
+  fn paint_read_run(
+    &mut self,
+    run: &PositionedInlineRun,
+    frame: BoxFrame,
+    fills: &[GlyphBackground],
+    with_paint: bool,
+  ) {
+    let emitter = self.emitter;
+    let alternative = self.content.as_ref().and_then(|content| {
+      let id = run.glyph_run.brush.source_span_id?;
+      let ProcessedInlineSpan::Text {
+        alternative_text, ..
+      } = content.spans.get(id as usize)?
+      else {
+        return None;
+      };
+
+      Some((content.owner, alternative_text.clone()?))
+    });
+    let Some((owner, alternative)) = alternative.filter(|_| emitter.tagged) else {
+      return self.paint_glyph_run(run, frame, fills, with_paint);
+    };
+
+    // An artifact may not sit in tagged content, so it takes the owner's region over. A group
+    // is a stream of its own that cannot, and reads the run as nothing instead.
+    if alternative.is_empty()
+      && self.device.stack.is_empty()
+      && self.device.surface.in_marked_content()
+    {
+      self.device.surface.end_tagged();
+      self.device.surface.start_tagged(ContentTag::Artifact);
+      self.paint_glyph_run(run, frame, fills, with_paint);
+      self.device.surface.end_tagged();
+      emitter.start_tagged_node(owner, self.device.surface);
+      return;
+    }
+
+    let mut text = "";
+
+    if with_paint
+      && self.shadow.is_none()
+      && let Some(content) = &mut self.content
+      && !content
+        .read
+        .replace(Rc::clone(&alternative))
+        .is_some_and(|read| Rc::ptr_eq(&read, &alternative))
+    {
+      text = &alternative;
+    }
+
+    self.device.surface.start_actual_text(text);
+    self.paint_glyph_run(run, frame, fills, with_paint);
+    self.device.surface.end_actual_text();
+  }
+
   /// Paints `fills` seen through `run`'s glyphs in the block at `frame`, then the glyphs themselves
   /// `with_paint`, or their shadow while one is open.
   fn paint_glyph_run(
@@ -2941,12 +3015,10 @@ fn image_label(src: &ImageSourceInput) -> &str {
   }
 }
 
-/// Whether the node is an image explicitly marked decorative (`alt=""`), so its content is emitted
-/// as an artifact instead of a `Figure` element.
+/// Whether the node is an image explicitly marked decorative by an empty alternate text, so its
+/// content is emitted as an artifact instead of a `Figure` element.
 fn decorative_image(node: &RenderNode) -> bool {
-  node.node.as_ref().is_some_and(|source| {
-    source.tag_name().is_some_and(|name| name == "img") && source.alt() == Some("")
-  })
+  image_alt(node) == Some("")
 }
 
 /// The stroke that fakes bold for a face with no weight of its own to reach, at the width the

@@ -8258,3 +8258,78 @@ fn hostile_paged_backgrounds_render_bounded() {
     assert!(pdf.len() < 8 << 20, "{} bytes for {source}", pdf.len());
   }
 }
+
+/// Renders a tagged paragraph whose `::before` has `content`.
+fn render_generated_content(content: &str) -> Vec<u8> {
+  let css = format!("p::before {{ content: {content} }}");
+  let buffer = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
+
+  render(
+    PdfOptions::builder()
+      .node(
+        from_html(r#"<p data-n="7">Body</p>"#, FromHtmlOptions::default())
+          .expect("parse paragraph"),
+      )
+      .stylesheet(Arc::new(
+        StyleSheet::parse(&css).expect("parse the stylesheet"),
+      ))
+      .images(HashMap::from([(
+        "pixel".into(),
+        ImageSource::Bitmap(Arc::new(buffer)),
+      )]))
+      .page(PageOptions::A4)
+      .tagged(Tagging::On)
+      .fonts(&fonts())
+      .build(),
+  )
+  .expect("render generated content")
+}
+
+/// How many text-show operators sit in an artifact.
+fn artifact_text_shows(pdf: &[u8]) -> usize {
+  content_lines(pdf)
+    .fold((0, false), |(count, artifact), line| {
+      let artifact = if find(&line, b"BMC").is_some() {
+        true
+      } else {
+        artifact && !line.starts_with(b"EMC")
+      };
+      let shows = line.ends_with(b"TJ") || line.ends_with(b"Tj");
+
+      (count + usize::from(artifact && shows), artifact)
+    })
+    .0
+}
+
+#[test]
+fn generated_content_without_alternative_text_reads_as_drawn() {
+  let pdf = render_generated_content(r#""*""#);
+
+  assert!(!inflated_text(&pdf).contains("/ActualText"));
+  assert_eq!(artifact_text_shows(&pdf), 0);
+}
+
+#[test]
+fn generated_content_with_empty_alternative_text_is_an_artifact() {
+  let pdf = render_generated_content(r#""*" / """#);
+
+  assert!(!inflated_text(&pdf).contains("/ActualText"));
+  assert_eq!(artifact_text_shows(&pdf), 1);
+}
+
+#[test]
+fn generated_content_reads_as_its_alternative_text() {
+  let pdf = render_generated_content(r#""*" / "Item " attr(data-n)"#);
+
+  assert!(inflated_text(&pdf).contains("/ActualText(Item 7)"));
+  assert_eq!(artifact_text_shows(&pdf), 0);
+}
+
+#[test]
+fn a_generated_image_takes_its_alternative_text() {
+  let named = inflated_text(&render_generated_content(r#"url(pixel) / "Logo""#));
+
+  assert!(named.contains("/Figure"));
+  assert!(named.contains("/Alt(Logo)"));
+  assert!(!inflated_text(&render_generated_content(r#"url(pixel) / """#)).contains("/Figure"));
+}

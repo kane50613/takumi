@@ -752,6 +752,9 @@ pub struct RenderNode {
   pub(crate) layout_style_override: Option<Rc<LayoutStyle>>,
   /// Text for an anonymous inline-text wrapper.
   pub anonymous_text_content: Option<String>,
+  /// What a box of generated content is read as in place of what it draws, empty for a box that
+  /// is not read at all. `None` reads what it draws.
+  pub alternative_text: Option<Rc<str>>,
   pub(crate) force_inline_layout: bool,
   /// Blink's `IsBlockInInline`: the anonymous block holding block-level children of an inline box.
   pub(crate) is_block_in_inline: bool,
@@ -1909,6 +1912,7 @@ impl RenderNode {
       children,
       layout_style_override: None,
       anonymous_text_content: None,
+      alternative_text: None,
       force_inline_layout: false,
       is_block_in_inline: false,
       is_root_element: false,
@@ -2152,6 +2156,8 @@ impl RenderNode {
   ) -> Box<[Self]> {
     let mut children = Vec::with_capacity(items.len());
     let mut text = String::new();
+    let mut alternative = None;
+    let direction = pseudo_context.style.inherited_data.direction;
     let flush = |text: &mut String, children: &mut Vec<Self>| {
       if !text.is_empty() {
         children.push(Self::anonymous_text_item(pseudo_context, take(text)));
@@ -2160,26 +2166,59 @@ impl RenderNode {
 
     for item in items {
       match item {
-        ContentItem::Text(content) => text.push_str(&content),
-        ContentItem::Attr(attr) => text.push_str(
-          originating_node
-            .attribute(&attr.name)
-            .unwrap_or(&attr.fallback),
-        ),
-        ContentItem::Counter(counter) => {
-          let values = counters.get_counter_values(&counter.name, counter.separator.is_none());
-
-          text.push_str(&counter.text(&values, pseudo_context.style.inherited_data.direction));
-        }
         ContentItem::Image(image) => {
           flush(&mut text, &mut children);
           children.push(Self::anonymous_image_item(pseudo_context, *image));
+        }
+        ContentItem::Alternative(items) => {
+          let mut resolved = String::new();
+
+          for item in &items {
+            Self::push_content_text(&mut resolved, item, originating_node, direction, counters);
+          }
+
+          alternative = Some(Rc::<str>::from(resolved));
+        }
+        item => {
+          Self::push_content_text(&mut text, &item, originating_node, direction, counters);
         }
       }
     }
 
     flush(&mut text, &mut children);
+
+    // The first box is read as the alternative, which stands for them all.
+    if let Some(mut alternative) = alternative {
+      for child in &mut children {
+        child.alternative_text = Some(take(&mut alternative));
+      }
+    }
+
     children.into_boxed_slice()
+  }
+
+  /// Appends the text `item` generates, nothing for one that is not text.
+  fn push_content_text(
+    text: &mut String,
+    item: &ContentItem,
+    originating_node: &Node,
+    direction: Direction,
+    counters: &mut CountersAttachmentContext,
+  ) {
+    match item {
+      ContentItem::Text(content) => text.push_str(content),
+      ContentItem::Attr(attr) => text.push_str(
+        originating_node
+          .attribute(&attr.name)
+          .unwrap_or(&attr.fallback),
+      ),
+      ContentItem::Counter(counter) => {
+        let values = counters.get_counter_values(&counter.name, counter.separator.is_none());
+
+        text.push_str(&counter.text(&values, direction));
+      }
+      ContentItem::Image(_) | ContentItem::Alternative(_) => {}
+    }
   }
 
   /// The box of `pseudo`, entering and leaving it in `counters` around its content.
@@ -4917,6 +4956,45 @@ mod tests {
     assert_eq!(
       second[1].context.style.box_data.width,
       Length::Px(20.0).into()
+    );
+  }
+
+  /// The alternative text of each box of the first child's `::before`, its content `content`.
+  fn alternative_texts(content: &str) -> Vec<Option<Rc<str>>> {
+    let stylesheet = parse_stylesheet(&format!(
+      "div {{ counter-reset: n 4 }} p::before {{ counter-increment: n; content: {content} }}"
+    ));
+    let context = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::default())
+          .build(),
+      )
+      .stylesheet(Arc::new(stylesheet))
+      .build();
+    let paragraph = Node::container([])
+      .with_tag_name("p")
+      .with_attributes([("data-label".into(), "Item".into())].into());
+    let tree = RenderNode::from_node(&context, Node::container([paragraph]).with_tag_name("div"));
+    let paragraphs = tree.children.as_deref().expect("paragraph");
+    let pseudos = paragraphs[0].children.as_deref().expect("::before");
+
+    pseudos[0]
+      .children
+      .iter()
+      .flatten()
+      .map(|child| child.alternative_text.clone())
+      .collect()
+  }
+
+  #[test]
+  fn alternative_text_resolves_on_the_first_box() {
+    assert_eq!(alternative_texts(r#""x""#), [None]);
+    assert_eq!(alternative_texts(r#""x" / """#), [Some("".into())]);
+    assert_eq!(
+      alternative_texts(r#"url(a.png) "x" / attr(data-label) " " counter(n) counters(n, ".")"#),
+      [Some("Item 55".into()), Some("".into())]
     );
   }
 }
