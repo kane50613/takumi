@@ -94,6 +94,11 @@ pub(crate) struct ConstraintSpace {
   pub(crate) is_new_formatting_context: bool,
   /// Blink's `IsTableCell`.
   pub(crate) is_table_cell: bool,
+  /// Blink's `IsRestrictedBlockSizeTableCell`: the table or the cell names a block size.
+  pub(crate) is_restricted_block_size_table_cell: bool,
+  /// Blink's `IsRestrictedBlockSizeTableCellChild`: a box that takes its `min-height` while its
+  /// cell is measured.
+  pub(crate) is_restricted_block_size_table_cell_child: bool,
   /// Blink's `TableCellAlignmentBaseline`: the baseline of the row a baseline-aligned cell
   /// aligns its own to.
   pub(crate) table_cell_alignment_baseline: Option<LayoutUnit>,
@@ -172,6 +177,8 @@ impl ConstraintSpace {
       is_initial_block_size_indefinite: false,
       is_new_formatting_context: false,
       is_table_cell: false,
+      is_restricted_block_size_table_cell: false,
+      is_restricted_block_size_table_cell_child: false,
       table_cell_alignment_baseline: None,
       exclusion_space: ExclusionSpace::empty(),
       margin_strut: MarginStrut::default(),

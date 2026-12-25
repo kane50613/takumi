@@ -286,8 +286,8 @@ impl LayoutStyle {
         height: LayoutLength::from_size(&box_data.height, sizing),
       },
       min_size: Size {
-        width: length(&box_data.min_width),
-        height: length(&box_data.min_height),
+        width: LayoutLength::from_size(&box_data.min_width, sizing),
+        height: LayoutLength::from_size(&box_data.min_height, sizing),
       },
       max_size: Size {
         width: LayoutLength::from_max_size(&box_data.max_width, sizing),

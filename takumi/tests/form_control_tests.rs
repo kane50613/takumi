@@ -347,3 +347,15 @@ fn a_textarea_with_wrap_off_keeps_a_long_line_whole() {
   assert!(run_texts(&wrapped).len() > 1, "{:?}", run_texts(&wrapped));
   assert_eq!(run_texts(&unwrapped), ["abc def ghi jkl"]);
 }
+
+#[test]
+fn a_textarea_that_may_scroll_makes_room_for_its_scrollbar() {
+  let width = |style: &str| {
+    measure_html(&format!("<div><textarea style='{style}'></textarea></div>")).children[0].width
+  };
+  let hidden = width("overflow: hidden");
+
+  for style in ["", "overflow: auto", "overflow: scroll"] {
+    assert_eq!(width(style), hidden + 15.0, "{style}");
+  }
+}

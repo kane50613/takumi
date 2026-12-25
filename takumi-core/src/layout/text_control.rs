@@ -133,8 +133,7 @@ impl TextControl {
   }
 
   /// Blink's `StyleAdjuster` for a `<textarea>`, which scrolls in each axis whose `overflow` is
-  /// `visible`. Approximate: takumi has no `auto`, so it clips where Blink would scroll, which a
-  /// static render paints the same.
+  /// `visible`.
   pub(crate) fn adjust_host_style(&mut self, style: &mut ComputedStyle) {
     let Self::MultiLine {
       reserves_scrollbar, ..
@@ -144,13 +143,13 @@ impl TextControl {
     };
     let base = style.base_data_mut();
 
-    // Blink's `TextAreaIntrinsicInlineSize` makes room for a scrollbar an `auto` axis may show.
-    *reserves_scrollbar = base.overflow_y == Overflow::Visible;
     for overflow in [&mut base.overflow_x, &mut base.overflow_y] {
       if *overflow == Overflow::Visible {
-        *overflow = Overflow::Hidden;
+        *overflow = Overflow::Auto;
       }
     }
+    // Blink's `TextAreaIntrinsicInlineSize` makes room for a scrollbar the axis may show.
+    *reserves_scrollbar = base.overflow_y.is_auto_or_scroll();
   }
 
   /// The box `host` lays out its value in, after Blink's

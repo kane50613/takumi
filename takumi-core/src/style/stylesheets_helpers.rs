@@ -4,7 +4,7 @@ use cssparser::{
   Delimiter, ParseError, ParseErrorKind, Parser, ToCss as CssParserToCss, Token, parse_important,
 };
 
-use super::{LonghandId, ParsedDeclarations, PropertyId, ShorthandId};
+use super::{LonghandId, PropertyId, ShorthandId};
 use crate::style::{
   CssInput, CssNumber, CssUnexpected, CssWideKeyword, FromCss, ParseResult, ValueError,
   unexpected_token,
@@ -153,9 +153,7 @@ impl CssInputParseFailure {
   /// The token a parse stopped at, when its error names one.
   pub(crate) fn new(error: &ParseError<ValueError<'_>>) -> Self {
     let detail = match &error.kind {
-      ParseErrorKind::Custom(ValueError::UnexpectedToken { token, .. }) => {
-        Some(token.to_css_string())
-      }
+      ParseErrorKind::Custom(error) => error.token().map(CssParserToCss::to_css_string),
       _ => None,
     }
     .map(|token| {
@@ -206,6 +204,7 @@ fn legacy_alias_property_id(name: &str) -> Option<PropertyId> {
     // `continue` is a Rust keyword; its longhand field is `r#continue`, so the
     // name-derived lookup can't reach it.
     "continue" => Some(PropertyId::Longhand(LonghandId::Continue)),
+    "word_wrap" => Some(PropertyId::Longhand(LonghandId::OverflowWrap)),
     "page_break_before" => Some(PropertyId::Longhand(LonghandId::BreakBefore)),
     "page_break_after" => Some(PropertyId::Longhand(LonghandId::BreakAfter)),
     "page_break_inside" => Some(PropertyId::Longhand(LonghandId::BreakInside)),
@@ -217,15 +216,6 @@ fn strip_vendor_prefix(normalized: &str) -> Option<&str> {
   ["webkit_", "moz_", "ms_", "o_"]
     .into_iter()
     .find_map(|prefix| normalized.strip_prefix(prefix))
-}
-
-pub(crate) fn expand_shorthand<T>(
-  value: T,
-  expand: impl FnOnce(T, &mut ParsedDeclarations),
-) -> ParsedDeclarations {
-  let mut declarations = ParsedDeclarations::new();
-  expand(value, &mut declarations);
-  declarations
 }
 
 pub(crate) fn normalize_kebab_property_name(name: &str) -> Cow<'_, str> {

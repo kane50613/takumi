@@ -5,7 +5,7 @@ use takumi_core::geometry::{Point, Rect, Size};
 
 use super::{
   MASK_RUN, MaskSamplingOptions, MaskView, PaintSource,
-  blit::{OverlayBounds, blend_row_masked},
+  blit::{OverlayBounds, active_span, blend_row_masked},
   mask::MaskRow,
   paint_source::ResolvedSource,
   whole_pixel_translation,
@@ -50,7 +50,7 @@ impl DestRegion {
   }
 
   fn span(&self) -> usize {
-    (self.bounds.x_max - self.bounds.x_min) as usize
+    self.bounds.width() as usize
   }
 
   fn dst_row(&self, dest_y: i32) -> Range<usize> {
@@ -60,10 +60,17 @@ impl DestRegion {
   }
 
   fn mask_row(&self, dest_y: i32) -> Range<usize> {
-    let start = (dest_y - self.bounds.offset_y) as usize * self.mask_stride
-      + (self.bounds.x_min - self.bounds.offset_x) as usize;
+    let start =
+      (dest_y - self.bounds.offset_y) as usize * self.mask_stride + self.bounds.source_x() as usize;
 
     start..start + self.span()
+  }
+
+  /// How many pixels [`PixelSampler::sample_into`] reads the source for under `mask`.
+  fn sampled_pixels(&self, mask: &[u8]) -> u64 {
+    (self.bounds.y_min..self.bounds.y_max)
+      .map(|dest_y| active_span(&mask[self.mask_row(dest_y)]).len() as u64)
+      .sum()
   }
 }
 
@@ -358,7 +365,12 @@ fn source_general(
 ) {
   let bounds = region.bounds;
   let bias = options.sampling.sample_bias;
-  let resolved = source.resolve();
+  let mut raster = None;
+  let resolved = source.resolve_for_sampling(
+    || region.sampled_pixels(mask),
+    options.sampling.algorithm,
+    &mut raster,
+  );
   let bilerp = options.bilerp();
 
   if let Some(rows) = ScaledRows::new(
@@ -394,7 +406,7 @@ fn source_general(
         .canvas_to_source
         .transform_point(bounds.x_min as f32 + bias.x, dest_y as f32 + bias.y)
     },
-    |dest_y, dest_x| mask[region.mask_row(dest_y).start + (dest_x - bounds.x_min) as usize],
+    |dest_y| Some(&mask[region.mask_row(dest_y)]),
   );
 }
 
@@ -409,15 +421,14 @@ pub(super) struct PixelSampler<'a> {
 }
 
 impl PixelSampler<'_> {
-  /// `row_start` gives a destination row's first sample position and
-  /// `mask_alpha` the rectangular mask at a pixel, 255 where there is none.
-  pub(super) fn sample_into(
+  /// Samples each row from its first position, skipping clear mask runs at both ends.
+  pub(super) fn sample_into<'a>(
     &self,
     pixels: &mut [[u8; 4]],
     canvas_width: usize,
     bounds: OverlayBounds,
     row_start: impl Fn(i32) -> (f32, f32),
-    mask_alpha: impl Fn(i32, i32) -> u8,
+    mask_row: impl Fn(i32) -> Option<&'a [u8]>,
   ) {
     for dest_y in bounds.y_min..bounds.y_max {
       let combined_row = self
@@ -427,11 +438,24 @@ impl PixelSampler<'_> {
         continue;
       }
 
-      let dst_row = dest_y as usize * canvas_width;
+      let mask = mask_row(dest_y);
+      let span = mask.map_or(0..bounds.width() as usize, active_span);
+
+      if span.is_empty() {
+        continue;
+      }
+
+      let dst_row = dest_y as usize * canvas_width + bounds.x_min as usize;
       let (mut sample_x, mut sample_y) = row_start(dest_y);
 
-      for (i, dest_x) in (bounds.x_min..bounds.x_max).enumerate() {
-        let mask_alpha = mask_alpha(dest_y, dest_x);
+      // Multiplying by the offset would round differently from the per-pixel increments.
+      for _ in 0..span.start {
+        sample_x += self.transform.a;
+        sample_y += self.transform.b;
+      }
+
+      for i in span {
+        let mask_alpha = mask.map_or(u8::MAX, |row| row[i]);
         let sampled = if mask_alpha == 0 {
           None
         } else {
@@ -449,7 +473,7 @@ impl PixelSampler<'_> {
 
         if let Some(src) = sampled {
           blend_sampled(
-            &mut pixels[dst_row + dest_x as usize],
+            &mut pixels[dst_row + i],
             src,
             mask_alpha,
             combined_row,
@@ -535,7 +559,15 @@ fn blend_sampled(
 #[inline(always)]
 fn blend_clipped(dst: &mut [u8; 4], src: [u8; 4], coverage: u8, clip: u8, mode: BlendMode) {
   if mode == BlendMode::Normal {
-    let src = scale_premultiplied_pixel(scale_premultiplied_pixel(src, coverage), clip);
+    if src[3] == 0 {
+      return;
+    }
+
+    let src = if coverage & clip == u8::MAX {
+      src
+    } else {
+      scale_premultiplied_pixel(scale_premultiplied_pixel(src, coverage), clip)
+    };
 
     blend_premultiplied_pixel(dst, src, mode);
     return;
@@ -572,7 +604,7 @@ mod scaled_rows_tests {
     source
   }
 
-  fn render(scaled: bool, transform: Affine, mode: BlendMode) -> Vec<u8> {
+  fn render(scaled: bool, transform: Affine, mode: BlendMode, sparse: bool) -> Vec<u8> {
     let source = source();
     let mut canvas = Pixmap::new(Size::new(40, 30)).unwrap();
 
@@ -580,8 +612,9 @@ mod scaled_rows_tests {
       *pixel = [0, (i % 100) as u8, 20, 120];
     }
 
-    let mask: Vec<u8> = (0..36 * 26)
+    let mask: Vec<u8> = (0usize..36 * 26)
       .map(|i| match i % 7 {
+        _ if sparse && (i % 36).abs_diff(i / 36 * 4) > 2 => 0,
         0 => 0,
         1 => 128,
         2 => 17,
@@ -637,7 +670,7 @@ mod scaled_rows_tests {
         region.canvas_width,
         bounds,
         |dest_y| transform.transform_point(bounds.x_min as f32 + 0.5, dest_y as f32 + 0.5),
-        |dest_y, dest_x| mask[region.mask_row(dest_y).start + (dest_x - bounds.x_min) as usize],
+        |dest_y| Some(&mask[region.mask_row(dest_y)]),
       );
     }
 
@@ -665,11 +698,13 @@ mod scaled_rows_tests {
       };
 
       for mode in [BlendMode::Normal, BlendMode::Multiply] {
-        assert_eq!(
-          render(true, transform, mode),
-          render(false, transform, mode),
-          "a={a} d={d} x={x} y={y} mode={mode:?}"
-        );
+        for sparse in [false, true] {
+          assert_eq!(
+            render(true, transform, mode, sparse),
+            render(false, transform, mode, sparse),
+            "a={a} d={d} x={x} y={y} mode={mode:?} sparse={sparse}"
+          );
+        }
       }
     }
   }
@@ -680,7 +715,9 @@ mod tests {
   use crate::pixmap::{Mask, Pixmap};
   use takumi_core::geometry::{Point, Size};
 
-  use super::{DestRegion, MaskView, constant_clipped, constant_general, constant_normal};
+  use super::{
+    DestRegion, MASK_RUN, MaskView, constant_clipped, constant_general, constant_normal,
+  };
   use crate::{Placement, canvas::noise, style::BlendMode};
 
   /// Coverage that runs empty or full, as glyph and clip masks do.
@@ -690,6 +727,24 @@ mod tests {
       1 => u8::MAX,
       _ => noise(index, salt + 1),
     }
+  }
+
+  #[test]
+  fn a_sparse_mask_samples_only_around_its_coverage() {
+    let placement = Placement {
+      left: 0,
+      top: 0,
+      width: 64,
+      height: 64,
+    };
+    let region = DestRegion::new(Size::new(64, 64), placement).unwrap();
+    let mut mask = vec![0; 64 * 64];
+
+    assert_eq!(region.sampled_pixels(&mask), 0);
+    mask[64 * 30 + 20] = 1;
+    assert_eq!(region.sampled_pixels(&mask), MASK_RUN as u64);
+    mask.fill(1);
+    assert_eq!(region.sampled_pixels(&mask), 64 * 64);
   }
 
   #[test]

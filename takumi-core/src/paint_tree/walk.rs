@@ -1344,8 +1344,7 @@ fn enclosing_fragment(
 
   for link in fragment.link.parent.as_deref()?.ancestors() {
     let enclosing = fragments.iter().rev().find(|(outer, _)| {
-      outer.link.decoration.id == link.decoration.id
-        && (outer.y..=outer.y + outer.height).contains(&fragment.baseline)
+      outer.link.decoration.id == link.decoration.id && outer.line_box == fragment.line_box
     });
 
     if let Some(&(_, id)) = enclosing {

@@ -127,7 +127,8 @@ async function render(cell: Cell, out: string, log: string): Promise<string | un
         : (result ?? `no response: ${tail(readFileSync(log, "utf8"))}`);
     }
 
-    const run = await runLogged([cell.runtime, entry], { cwd: directory, log });
+    const command = cell.runtime === "executable" ? [`./${entry}`] : [cell.runtime, entry];
+    const run = await runLogged(command, { cwd: directory, log });
 
     return run.exitCode === 0
       ? magicOf(run.output())
@@ -155,7 +156,9 @@ async function check(cell: Cell): Promise<Outcome> {
   }
 
   const files = inspect(out);
-  const backend = detectBackend(files);
+  // An executable holds its backend inside. It runs away from node_modules and has no WebAssembly
+  // to turn to, so rendering at all means it holds the addon.
+  const backend = cell.runtime === "executable" ? "native" : detectBackend(files);
   const problems: string[] = [];
 
   if (backend !== cell.backend) {

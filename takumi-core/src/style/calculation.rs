@@ -1,5 +1,4 @@
-//! A computed math function, Blink's `CalculationValue` and the `CalculationExpressionNode` tree
-//! it holds when px and a percentage do not make it up.
+//! Blink's `CalculationValue` and its shared `CalculationExpressionNode` tree.
 //! <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/geometry/calculation_expression_node.cc>
 
 use std::{
@@ -345,30 +344,20 @@ fn std_max(a: f32, b: f32) -> f32 {
   if a < b { b } else { a }
 }
 
-/// A computed math function, Blink's `CalculationValue`: px and a percentage, or a tree of
-/// operations that needs its basis to compute, shared as Blink's garbage-collected tree is.
+/// A computed math function that needs a percentage basis to resolve.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalculationValue {
-  calculation: Calculation,
+  node: Arc<CalculationNode>,
   range: ValueRange,
-}
-
-/// Blink's `value_` and `expression_`, of which a value holds one.
-#[derive(Debug, Clone, PartialEq)]
-enum Calculation {
-  PixelsAndPercent(PixelsAndPercent),
-  Expression(Arc<CalculationNode>),
 }
 
 impl CalculationValue {
   /// Blink's `CalculationValue::CreateSimplified`.
   pub(crate) fn new(node: CalculationNode, range: ValueRange) -> Self {
-    let calculation = match node {
-      CalculationNode::PixelsAndPercent(value) => Calculation::PixelsAndPercent(value),
-      node => Calculation::Expression(Arc::new(node)),
-    };
-
-    Self { calculation, range }
+    Self {
+      node: Arc::new(node),
+      range,
+    }
   }
 
   /// The value clamped to `range` when it evaluates.
@@ -376,67 +365,43 @@ impl CalculationValue {
     Self { range, ..self }
   }
 
-  /// What `read` makes of the tree, Blink's `GetOrCreateExpression`.
-  fn with<R>(&self, read: impl FnOnce(&CalculationNode) -> R) -> R {
-    match &self.calculation {
-      Calculation::PixelsAndPercent(value) => read(&CalculationNode::PixelsAndPercent(*value)),
-      Calculation::Expression(node) => read(node),
-    }
-  }
-
   /// px and a percentage, when they make the value up.
   pub(crate) fn pixels_and_percent(&self) -> Option<PixelsAndPercent> {
-    match self.calculation {
-      Calculation::PixelsAndPercent(value) => Some(value),
-      Calculation::Expression(_) => None,
+    match *self.node {
+      CalculationNode::PixelsAndPercent(value) => Some(value),
+      _ => None,
     }
   }
 
   /// Blink's `Evaluate`, `basis` as 100%, a negative result as 0 in a non-negative range.
   pub(crate) fn evaluate(&self, basis: f32) -> f32 {
-    let value = match &self.calculation {
-      Calculation::PixelsAndPercent(value) => clamp_length(value.evaluate(basis)),
-      Calculation::Expression(node) => node.evaluate_value(basis, &[]),
-    };
-
-    self.range.clamp(value)
+    self.range.clamp(self.node.evaluate_value(basis, &[]))
   }
 
   /// [`Self::evaluate`] of [`Self::zoom`], without holding the zoomed tree.
   pub(crate) fn evaluate_zoomed(&self, basis: f32, factor: f64) -> f32 {
     self
       .range
-      .clamp(self.with(|node| node.zoom(factor).evaluate_value(basis, &[])))
+      .clamp(self.node.zoom(factor).evaluate_value(basis, &[]))
   }
 
   /// Blink's `HasPercent`.
   pub(crate) fn has_percent(&self) -> bool {
-    match &self.calculation {
-      Calculation::PixelsAndPercent(value) => value.has_explicit_percent,
-      Calculation::Expression(node) => node.has_percent(),
-    }
+    self.node.has_percent()
   }
 
   /// Blink's `Zoom`: px scaled by `factor`.
   pub(crate) fn zoom(&self, factor: f64) -> Self {
-    match &self.calculation {
-      Calculation::PixelsAndPercent(value) => Self {
-        calculation: Calculation::PixelsAndPercent(value.zoom(factor)),
-        range: self.range,
-      },
-      Calculation::Expression(node) => Self::new(node.zoom(factor), self.range),
-    }
+    Self::new(self.node.zoom(factor), self.range)
   }
 
   /// The value with its sign flipped, Blink's `CreateSimplified` of a product by -1, in the range
   /// of every value.
   pub(crate) fn negate(&self) -> Self {
-    let negated = self.with(|node| {
-      CalculationNode::simplified(
-        vec![node.clone(), CalculationNode::Number(-1.0)],
-        Operator::Multiply,
-      )
-    });
+    let negated = CalculationNode::simplified(
+      vec![(*self.node).clone(), CalculationNode::Number(-1.0)],
+      Operator::Multiply,
+    );
 
     Self::new(negated, ValueRange::All)
   }
@@ -445,6 +410,6 @@ impl CalculationValue {
 impl ToCss for CalculationValue {
   /// Blink's `CSSMathFunctionValue` of `CSSMathExpressionNode::Create(const CalculationValue&)`.
   fn to_css<W: Write>(&self, dest: &mut W) -> fmt::Result {
-    self.with(|node| write_calculation(node, dest))
+    write_calculation(&self.node, dest)
   }
 }

@@ -23,7 +23,7 @@ features = ["wasm", "pdf"]
 [dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["woff2", "png"]
+features = ["woff2", "png", "host-text"]
 
 [lints]
 workspace = true

@@ -1560,6 +1560,12 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     builder.available_block_size = child_available_size.block_size;
     builder.percentage_resolution_inline_size = self.child_percentage_size.inline_size;
     builder.percentage_resolution_block_size = self.child_percentage_size.block_size;
+    builder.is_restricted_block_size_table_cell_child = space.is_restricted_block_size_table_cell
+      && self.child_percentage_size.block_size.is_none()
+      && child_style.size.height.has_percent()
+      && child_style.overflow.y.is_auto_or_scroll()
+      && !child_style.is_replaced
+      && child.is_some_and(|child| self.tree.render_node(child).text_control.is_none());
     builder.is_new_formatting_context = is_new_fc;
     builder.cache_slot = space.cache_slot;
 
@@ -2389,6 +2395,10 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       .context
       .enable_measuring_mode_if_necessary(Some(paragraph_scale));
     self.layout_inline_children(&mut inline_child, previous)?;
+    #[cfg(feature = "fragmentation")]
+    {
+      self.builder.has_unpositioned_list_marker = inline_child.unpositioned_list_marker.is_some();
+    }
 
     Ok(inline_child.lines)
   }
@@ -2501,7 +2511,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let marker_block_offset = marker.add_to_box(line, block_offset, &mut self.box_atomic_inline());
 
     line.list_marker_intruded_float_offset =
-      self.list_marker_intruded_float_offset(marker.node, marker_block_offset);
+      Some(self.list_marker_intruded_float_offset(marker.node, marker_block_offset));
   }
 
   /// Blink's `PositionOrPropagateListMarker`.

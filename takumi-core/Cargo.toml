@@ -97,6 +97,14 @@ workspace = true
 [dependencies.unicode-bidi]
 workspace = true
 
+[target.'cfg(target_arch = "wasm32")'.dependencies.js-sys]
+workspace = true
+optional = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.wasm-bindgen]
+workspace = true
+optional = true
+
 [dependencies.brotli-decompressor]
 workspace = true
 optional = true
@@ -121,6 +129,9 @@ woff = ["dep:fdeflate"]
 rayon = ["dep:rayon"]
 # The paint tree: what the backends paint, as data. Off by default; `takumi-paint` turns it on.
 paint-tree = []
+# Case mapping and grapheme and word segmentation through the JavaScript host's `String` and
+# `Intl.Segmenter` in a WebAssembly build, in place of ICU4X. Line breaking stays with ICU4X.
+host-text = ["dep:js-sys", "dep:wasm-bindgen"]
 # `@font-face` rules: their faces join a render's fonts, and `RenderNeeds::fonts` reports the files
 # they load.
 font-face = []

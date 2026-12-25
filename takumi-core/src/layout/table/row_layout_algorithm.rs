@@ -197,7 +197,8 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
       );
       let inline_size = span_inline_size(&data.column_locations, cell.column, cell.colspan);
       let mut space = ConstraintSpace::for_table_cell(
-        self.tree.layout_style(cell.node).direction,
+        self.tree.layout_style(cell.node),
+        data.is_table_block_size_specified,
         inline_size,
         Some(block_size),
         is_initial_block_size_indefinite,

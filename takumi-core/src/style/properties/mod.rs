@@ -109,7 +109,7 @@ pub use container::*;
 pub use content::*;
 pub use corner_shape::*;
 pub use counter::*;
-use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
+use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case};
 pub use filter::{
   BlurType, Filter, Filters, LUMA_WEIGHTS, MapDirection, SEPIA_WEIGHTS, TransferTable,
   expand_filter_bounds, map_filter_bounds, map_filter_bounds_in_layer,
@@ -271,7 +271,7 @@ macro_rules! unexpected_token {
     $crate::style::unexpected_token!(Self, $token)
   };
   ($type:ty, $token:expr $(,)?) => {
-    $crate::style::build_unexpected_token(
+    $crate::style::ValueError::unexpected_token(
       $token,
       <$type as $crate::style::FromCss>::EXPECT_MESSAGE,
       <$type as $crate::style::FromCss>::VALID_TOKENS,
@@ -280,21 +280,6 @@ macro_rules! unexpected_token {
 }
 
 pub(crate) use unexpected_token;
-
-/// Builds the `ParseError` for an unexpected token, out-of-line and `#[cold]` to keep the many `FromCss` call sites tiny.
-#[cold]
-#[inline(never)]
-pub(crate) fn build_unexpected_token<'i>(
-  token: &Token<'i>,
-  expect: CssExpectedMessage,
-  valid_tokens: &'static [&'static str],
-) -> CssParseError<ValueError<'i>> {
-  CssParseError::custom(ValueError::UnexpectedToken {
-    token: token.clone(),
-    expect,
-    valid_tokens,
-  })
-}
 
 /// `tokens` as an error message lists them: keywords quoted, `<syntax>` as is, the last joined
 /// with `or`.
@@ -739,6 +724,9 @@ pub enum Position {
   /// The element is laid out in the normal flow, then offset relative to itself.
   /// Offsets (top, right, bottom, left) shift it without affecting other boxes.
   Relative,
+  /// The element is laid out in the normal flow and stays there, since a render does not scroll.
+  /// Offsets have no effect, unlike in a browser, where they can move the box at rest.
+  Sticky,
   /// The element is removed from the normal document flow and positioned relative to its nearest positioned ancestor.
   /// Offsets (top, right, bottom, left) specify the distance from the ancestor.
   Absolute,
@@ -751,7 +739,8 @@ impl_css_enum!(
   "relative" => Position::Relative,
   "absolute" => Position::Absolute,
   "static" => Position::Static,
-  "fixed" => Position::Fixed
+  "fixed" => Position::Fixed,
+  "sticky" => Position::Sticky,
 );
 
 impl Position {
@@ -763,7 +752,7 @@ impl Position {
   /// A positioned element (anything but `static`): establishes a containing
   /// block for absolutely-positioned descendants and honors `z-index`.
   pub(crate) const fn is_positioned(self) -> bool {
-    matches!(self, Self::Relative | Self::Absolute | Self::Fixed)
+    !matches!(self, Self::Static)
   }
 
   /// Removed from normal flow.

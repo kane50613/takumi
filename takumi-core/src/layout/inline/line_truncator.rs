@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use super::{
-  inline_box_state::InlineLayoutStateStack,
+  inline_box_state::{InlineLayoutStateStack, TextLineHeight},
   line_info::LineInfo,
   logical_line_item::{LogicalLineItem, LogicalLineItems},
   text_fit_scale::TextFitScale,
@@ -189,6 +189,7 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
     &self,
     line_box: &mut LogicalLineItems<'a, 'c>,
     ellipsized_index: usize,
+    line_height: TextLineHeight,
   ) -> LayoutUnit {
     let ellipsized_child = &line_box[ellipsized_index];
 
@@ -197,7 +198,6 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
     let Some(layout_object) = ellipsized_child.layout_object() else {
       return LayoutUnit::ZERO;
     };
-    let line_height = ellipsized_child.line_height;
     let ellipsis_inline_offset = match self.line_direction {
       TextDirection::Ltr => {
         ellipsized_child.rect.offset.inline_offset + ellipsized_child.inline_size
@@ -227,7 +227,7 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
         ellipsis.bidi_level,
       );
 
-      ellipsis_item.line_height = line_height;
+      ellipsis_item.line_height = Some(line_height);
 
       // Approximate: Blink leaves the ellipsis of a fitted line unscaled.
       if self.text_fit_scale != 1.0 {
@@ -303,7 +303,9 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
       }
     }
 
-    let ellipsis_inline_offset = self.place_ellipsis_next_to(line_box, ellipsized_index);
+    let line_height = box_states.line_box_state().text_line_height();
+    let ellipsis_inline_offset =
+      self.place_ellipsis_next_to(line_box, ellipsized_index, line_height);
 
     (ellipsis_inline_offset + self.ellipsis_width).max(line_width)
   }

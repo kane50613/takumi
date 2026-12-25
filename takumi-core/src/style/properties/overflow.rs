@@ -16,6 +16,10 @@ pub enum Overflow {
   /// The automatic minimum size of this node as a flexbox/grid item should be `0`.
   /// Content that overflows this node should *not* contribute to the scroll region of its parent.
   Hidden,
+  /// Draws as `hidden`, since a render does not scroll, without its scrollbars.
+  Scroll,
+  /// Draws as `hidden`, since a render does not scroll, without its scrollbars.
+  Auto,
 }
 
 impl_css_enum!(
@@ -23,6 +27,8 @@ impl_css_enum!(
   "visible" => Overflow::Visible,
   "clip" => Overflow::Clip,
   "hidden" => Overflow::Hidden,
+  "scroll" => Overflow::Scroll,
+  "auto" | "overlay" => Overflow::Auto,
 );
 
 impl TailwindPropertyParser for Overflow {
@@ -31,6 +37,8 @@ impl TailwindPropertyParser for Overflow {
       "visible" => Some(Overflow::Visible),
       "clip" => Some(Overflow::Clip),
       "hidden" => Some(Overflow::Hidden),
+      "scroll" => Some(Overflow::Scroll),
+      "auto" => Some(Overflow::Auto),
       _ => None,
     }
   }
@@ -40,6 +48,11 @@ impl Overflow {
   /// Blink's `IsOverflowClipOrVisible`.
   pub(crate) fn is_clip_or_visible(self) -> bool {
     matches!(self, Overflow::Visible | Overflow::Clip)
+  }
+
+  /// Whether the box may show a scrollbar, which `hidden` never does.
+  pub(crate) fn is_auto_or_scroll(self) -> bool {
+    matches!(self, Overflow::Auto | Overflow::Scroll)
   }
 }
 
@@ -51,6 +64,20 @@ mod tests {
   #[test]
   fn parses_css_clip() {
     assert_eq!(Overflow::from_css_str("clip"), Ok(Overflow::Clip));
+  }
+
+  #[test]
+  fn parses_the_scrolling_values() {
+    for (value, expected) in [
+      ("auto", Overflow::Auto),
+      ("overlay", Overflow::Auto),
+      ("scroll", Overflow::Scroll),
+    ] {
+      assert_eq!(Overflow::from_css_str(value), Ok(expected));
+      assert!(!expected.is_clip_or_visible());
+    }
+    assert_eq!(Overflow::parse_tw("auto"), Some(Overflow::Auto));
+    assert_eq!(Overflow::parse_tw("scroll"), Some(Overflow::Scroll));
   }
 
   #[test]

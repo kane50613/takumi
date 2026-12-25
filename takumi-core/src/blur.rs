@@ -328,27 +328,36 @@ impl Pass {
     }
 
     let columns = (x.0 - rect[0].0) as usize..(x.1 - rect[0].0) as usize;
-    let parallel = out.len() * N >= PARALLEL_CHANNELS;
+    let init = || Rows::new(input, self.ops, weights, x);
+    let work = |rows: &mut Rows<'_, N>, (band, pixels): (usize, &mut [[u8; N]])| {
+      let top = rect[1].0 + (band * BAND_ROWS) as i64;
 
-    for_each_with(
-      out.chunks_mut(BAND_ROWS * width).enumerate().collect(),
-      parallel,
-      || Rows::new(input, self.ops, weights, x),
-      |rows, (band, pixels)| {
-        let top = rect[1].0 + (band * BAND_ROWS) as i64;
-
-        for (row_y, row) in (top..).zip(pixels.chunks_exact_mut(width)) {
-          if x.is_empty() || !y.contains(row_y) {
-            row.fill([0; N]);
-            continue;
-          }
-
-          row[..columns.start].fill([0; N]);
-          rows.row(row_y, &mut row[columns.clone()]);
-          row[columns.end..].fill([0; N]);
+      for (row_y, row) in (top..).zip(pixels.chunks_exact_mut(width)) {
+        if x.is_empty() || !y.contains(row_y) {
+          row.fill([0; N]);
+          continue;
         }
-      },
-    );
+
+        row[..columns.start].fill([0; N]);
+        rows.row(row_y, &mut row[columns.clone()]);
+        row[columns.end..].fill([0; N]);
+      }
+    };
+
+    #[cfg(feature = "rayon")]
+    if out.len() * N >= PARALLEL_CHANNELS {
+      out
+        .par_chunks_mut(BAND_ROWS * width)
+        .enumerate()
+        .for_each_init(init, work);
+      return;
+    }
+
+    let mut rows = init();
+
+    for band in out.chunks_mut(BAND_ROWS * width).enumerate() {
+      work(&mut rows, band);
+    }
   }
 }
 
@@ -356,26 +365,8 @@ impl Pass {
 const BAND_ROWS: usize = 64;
 
 /// Smallest pass, in channels, worth spreading across threads; a glyph's shadow mask stays on one.
+#[cfg(feature = "rayon")]
 const PARALLEL_CHANNELS: usize = 1 << 18;
-
-/// Runs `work` on each item with scratch state from `init`, across threads when `parallel` and
-/// built with `rayon`.
-fn for_each_with<T: Send, S>(
-  items: Vec<T>,
-  #[cfg_attr(not(feature = "rayon"), allow(unused_variables))] parallel: bool,
-  init: impl Fn() -> S + Send + Sync,
-  work: impl Fn(&mut S, T) + Send + Sync,
-) {
-  #[cfg(feature = "rayon")]
-  if parallel {
-    items.into_par_iter().for_each_init(init, work);
-    return;
-  }
-
-  let mut state = init();
-
-  items.into_iter().for_each(|item| work(&mut state, item));
-}
 
 /// The operation of a pass along one axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -445,9 +436,12 @@ struct Rows<'a, const N: usize> {
   reads: Span,
   /// An input row over `reads`, transparent outside the input.
   padded: Vec<[u8; N]>,
-  /// Horizontal results in a ring, with the input row each one holds.
-  ring: Vec<Vec<u16>>,
-  held: Vec<Option<i64>>,
+  /// The horizontal results for one vertical window, packed in a ring.
+  ring: Vec<u16>,
+  stride: usize,
+  top: Option<i64>,
+  /// The slot holding the top row is also the first slot to overwrite.
+  head: usize,
   split: Split<N>,
 }
 
@@ -462,7 +456,8 @@ impl<'a, const N: usize> Rows<'a, N> {
       _ => x.1,
     };
     let reads = ops[0].reads(first, end, weights[0]);
-    let ring = ops[1].rows(0, weights[1]).1;
+    let count = ops[1].rows(0, weights[1]).1;
+    let stride = (end - first) as usize * N;
 
     Self {
       input,
@@ -471,8 +466,10 @@ impl<'a, const N: usize> Rows<'a, N> {
       skip: (x.0 - first) as usize * N,
       reads,
       padded: vec![[0; N]; reads.len()],
-      ring: vec![vec![0; (end - first) as usize * N]; ring],
-      held: vec![None; ring],
+      ring: vec![0; stride * count],
+      stride,
+      top: None,
+      head: 0,
       split: Split::default(),
     }
   }
@@ -480,19 +477,28 @@ impl<'a, const N: usize> Rows<'a, N> {
   /// Computes output row `y` into `out`.
   fn row(&mut self, y: i64, out: &mut [[u8; N]]) {
     let (top, count) = self.ops[1].rows(y, self.weights[1]);
-    let mut slots = [0; MAX_TAPS];
+    let next_slot = |slot: usize| if slot + 1 == count { 0 } else { slot + 1 };
+    let advance = self
+      .top
+      .replace(top)
+      .and_then(|previous| usize::try_from(top - previous).ok())
+      .unwrap_or(count)
+      .min(count);
 
-    for (offset, slot) in slots.iter_mut().take(count).enumerate() {
-      *slot = self.horizontal(top + offset as i64);
+    for offset in count - advance..count {
+      self.horizontal(top + offset as i64);
+      self.head = next_slot(self.head);
     }
 
-    let rows: [&[u16]; MAX_TAPS] = array::from_fn(|index| {
-      if index < count {
-        &self.ring[slots[index]][self.skip..][..out.len() * N]
-      } else {
-        &[]
-      }
-    });
+    let mut rows: [&[u16]; MAX_TAPS] = [&[]; MAX_TAPS];
+    let mut slot = self.head;
+
+    for row in &mut rows[..count] {
+      let begin = slot * self.stride + self.skip;
+
+      *row = &self.ring[begin..][..out.len() * N];
+      slot = next_slot(slot);
+    }
 
     vertical(
       self.ops[1],
@@ -504,14 +510,8 @@ impl<'a, const N: usize> Rows<'a, N> {
     );
   }
 
-  /// The ring slot that holds the horizontal result of input row `y`.
-  fn horizontal(&mut self, y: i64) -> usize {
-    let slot = y.rem_euclid(self.ring.len() as i64) as usize;
-
-    if self.held[slot] == Some(y) {
-      return slot;
-    }
-
+  /// Writes the horizontal result for input row `y` to the head of the ring.
+  fn horizontal(&mut self, y: i64) {
     let Self {
       input,
       ops,
@@ -519,11 +519,11 @@ impl<'a, const N: usize> Rows<'a, N> {
       reads,
       padded,
       ring,
-      held,
       split,
       ..
     } = self;
-    let out = &mut ring[slot];
+    let start = self.stride * self.head;
+    let out = &mut ring[start..][..self.stride];
 
     match input.row(y) {
       None => out.fill(0),
@@ -545,9 +545,6 @@ impl<'a, const N: usize> Rows<'a, N> {
         horizontal(ops[0], weights[0], row, out, split);
       }
     }
-
-    held[slot] = Some(y);
-    slot
   }
 }
 
@@ -691,7 +688,7 @@ fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, 
 }
 
 /// Channels a vertical Gaussian sums at once.
-const GAUSS_LANES: usize = 64;
+const GAUSS_LANES: usize = 256;
 
 /// `value` times the Q15 `weight`, rounded, as Arm's `vqrdmulh` and x86's `pmulhrsw` compute it.
 #[inline(always)]
@@ -888,9 +885,31 @@ impl Layout {
 #[cfg(test)]
 mod tests {
   use super::{
-    Axis, Layout, Placement, Point, Size, Span, blur_alpha, blur_alpha_region, blur_rgba_axes,
-    reach, spans,
+    Axis, Image, Layout, Op, Placement, Point, Rows, Size, Span, blur_alpha, blur_alpha_region,
+    blur_rgba_axes, reach, spans,
   };
+
+  #[test]
+  fn reused_blur_rows_match_fresh_rows_across_band_boundaries_and_jumps() {
+    let pixels: Vec<_> = (0..32 * 160).map(|i| [(i * 31 + i / 32) as u8]).collect();
+    let x = Span(-3, 29);
+    let image = Image::new(&pixels, [x, Span(-12, 148)]);
+    let axis = Axis::new(2.0);
+
+    for op in [Op::Copy, Op::Double, Op::Halve, Op::Gauss] {
+      let fresh = || Rows::new(image, [Op::Copy, op], [&[], &axis.weights], x);
+      let mut rows = fresh();
+
+      for y in (-15..68).chain([67, 68, 75, 130, 62, 63, 64, 2, -4, -3]) {
+        let mut expected = [[0]; 32];
+        let mut actual = [[0]; 32];
+
+        fresh().row(y, &mut expected);
+        rows.row(y, &mut actual);
+        assert_eq!(actual, expected, "{op:?} at {y}");
+      }
+    }
+  }
 
   #[test]
   fn dimensions_whose_product_overflows_leave_the_pixels_alone() {
