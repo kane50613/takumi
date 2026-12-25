@@ -11,6 +11,7 @@ const LINKS = [
   ["Docs", "/docs"],
   ["Playground", "/playground"],
   ["Showcase", "/showcase"],
+  ["Blog", "/blog"],
 ] as const;
 const ITEM = "cursor-pointer hover:text-primary";
 
@@ -22,21 +23,21 @@ export function Site({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-dvh flex-col bg-white font-sans dark:bg-[#242424]">
-      <header className="flex h-14 shrink-0 items-center gap-4 px-5 text-sm font-medium max-[23rem]:gap-3 max-[23rem]:px-4 max-[23rem]:text-[0.8125rem] sm:gap-7 sm:px-8 sm:text-[0.9375rem]">
+      <header className="flex h-14 shrink-0 items-center gap-4 px-5 text-sm font-medium max-[25rem]:gap-2.5 max-[25rem]:px-3 max-[25rem]:text-xs sm:gap-7 sm:px-8 sm:text-[0.9375rem]">
         <Link to="/" className="mr-auto shrink-0">
           <img
             src="/sticker.svg"
             alt="Takumi"
             width={530}
             height={210}
-            className="h-9 w-auto max-[23rem]:h-7"
+            className="h-9 w-auto max-[25rem]:h-7"
           />
         </Link>
         {LINKS.map(([name, to]) => (
           <Link
             key={to}
             to={to}
-            aria-current={path === to ? "page" : undefined}
+            aria-current={path === to || path.startsWith(`${to}/`) ? "page" : undefined}
             className={cn(ITEM, "aria-[current=page]:text-primary")}
           >
             {name}
