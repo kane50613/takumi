@@ -12,7 +12,7 @@ use skrifa::{
   Axis, FontRef, MetadataProvider, OutlineGlyphCollection,
   instance::{Location, LocationRef, NormalizedCoord, Size},
   metrics::GlyphMetrics,
-  raw::{ReadError, TableProvider},
+  raw::{ReadError, TableProvider, types::Fixed},
   string::StringId,
 };
 use takumi_core::geometry::Rect;
@@ -423,13 +423,16 @@ impl Instance<'_> {
     Some(self.coordinate_on(&axis))
   }
 
+  /// The coordinate skrifa draws at: 16.16 fixed-point, NaN as zero, and an axis whose maximum is
+  /// under its minimum pinned to the minimum.
   fn coordinate_on(&self, axis: &Axis) -> f32 {
     self
       .coordinates
       .iter()
       .rfind(|(tag, _)| skrifa::Tag::new(tag.get()) == axis.tag())
       .map_or(axis.default_value(), |&(_, value)| {
-        value.clamp(axis.min_value(), axis.max_value())
+        let drawn = Fixed::from_f64(f64::from(value)).to_f64() as f32;
+        drawn.clamp(axis.min_value(), axis.max_value().max(axis.min_value()))
       })
   }
 
@@ -451,7 +454,7 @@ impl Instance<'_> {
     // holds the default style, as in "Noto Sans TC Thin". The PostScript name sets it apart.
     let Some(mut generated) = self
       .alphanumeric_name(StringId::VARIATIONS_POSTSCRIPT_NAME_PREFIX)
-      .or_else(|| Some(name.as_deref()?.split('-').next()?.to_owned()))
+      .or_else(|| alphanumeric(name.as_deref()?.split('-').next()?))
       .or_else(|| self.alphanumeric_name(StringId::TYPOGRAPHIC_FAMILY_NAME))
       .or_else(|| self.alphanumeric_name(StringId::FAMILY_NAME))
     else {
@@ -496,16 +499,14 @@ impl Instance<'_> {
 
   /// The name with only the letters and digits a generated PostScript name takes.
   fn alphanumeric_name(&self, id: StringId) -> Option<String> {
-    self
-      .name(id)
-      .map(|name| {
-        name
-          .chars()
-          .filter(char::is_ascii_alphanumeric)
-          .collect::<String>()
-      })
-      .filter(|name| !name.is_empty())
+    alphanumeric(&self.name(id)?)
   }
+}
+
+/// The letters and digits of `name`, `None` without any.
+fn alphanumeric(name: &str) -> Option<String> {
+  let kept: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+  (!kept.is_empty()).then_some(kept)
 }
 
 /// A yoke so that we can attach a `FontRef` object to the corresponding `Font`,
@@ -515,4 +516,93 @@ struct FontRefYoke<'a> {
   pub font_ref: FontRef<'a>,
   pub glyph_metrics: GlyphMetrics<'a>,
   pub outline_glyphs: OutlineGlyphCollection<'a>,
+}
+
+#[cfg(test)]
+mod tests {
+  use std::{fs, path::Path};
+
+  use skrifa::{FontRef, raw::types::Fixed};
+
+  use super::{FontInfo, Tag};
+
+  fn font(path: &str) -> Vec<u8> {
+    fs::read(
+      Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/fonts")
+        .join(path),
+    )
+    .expect("read font")
+  }
+
+  fn archivo() -> Vec<u8> {
+    font("archivo/Archivo-VariableFont_wdth,wght.ttf")
+  }
+
+  /// Rewrites the `fvar` record of the axis `tag`.
+  fn patch_axis(data: &mut [u8], tag: &[u8; 4], new_tag: &[u8; 4], range: [f64; 3]) {
+    let table = FontRef::new(data)
+      .expect("parse font")
+      .table_directory
+      .table_records()
+      .iter()
+      .find(|record| record.tag() == skrifa::Tag::new(b"fvar"))
+      .map(|record| record.offset() as usize)
+      .expect("fvar table");
+    let axes = table + usize::from(u16::from_be_bytes([data[table + 4], data[table + 5]]));
+    let size = usize::from(u16::from_be_bytes([data[table + 10], data[table + 11]]));
+    let record = (axes..)
+      .step_by(size)
+      .find(|&record| data[record..record + 4] == *tag)
+      .expect("axis");
+    data[record..record + 4].copy_from_slice(new_tag);
+    for (index, value) in range.into_iter().enumerate() {
+      let start = record + 4 + index * 4;
+      data[start..start + 4].copy_from_slice(&Fixed::from_f64(value).to_be_bytes());
+    }
+  }
+
+  fn info(data: &[u8], coordinates: &[(&[u8; 4], f32)]) -> FontInfo {
+    let coordinates: Vec<_> = coordinates
+      .iter()
+      .map(|&(tag, value)| (Tag::new(tag), value))
+      .collect();
+    FontInfo::new(data, 0, &coordinates).expect("font info")
+  }
+
+  fn postscript_name(data: &[u8], coordinates: &[(&[u8; 4], f32)]) -> String {
+    info(data, coordinates)
+      .postscript_name
+      .expect("PostScript name")
+  }
+
+  #[test]
+  fn an_inverted_axis_clamps_to_its_minimum() {
+    let mut data = archivo();
+    patch_axis(&mut data, b"wght", b"wght", [900.0, 400.0, 800.0]);
+    // A width no named instance takes, so the name lists the coordinates.
+    let info = info(&data, &[(b"wght", 500.0), (b"wdth", 70.0)]);
+    assert_eq!(info.weight.get(), 900.0);
+    let name = info.postscript_name.expect("PostScript name");
+    assert!(name.contains("_900wght"), "{name}");
+  }
+
+  #[test]
+  fn a_nan_coordinate_is_the_zero_it_is_drawn_at() {
+    let data = font("geist/geist-latin-wght-300-800.ttf");
+    assert_eq!(
+      postscript_name(&data, &[(b"wght", f32::NAN)]),
+      postscript_name(&data, &[(b"wght", 0.0)])
+    );
+  }
+
+  #[test]
+  fn a_coordinate_that_rounds_to_the_default_is_not_listed() {
+    let mut data = archivo();
+    patch_axis(&mut data, b"wdth", b"slnt", [-10.0, 0.0, 0.0]);
+    assert_eq!(
+      postscript_name(&data, &[(b"wght", 650.0), (b"slnt", -0.000001)]),
+      postscript_name(&data, &[(b"wght", 650.0)])
+    );
+  }
 }
