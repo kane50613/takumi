@@ -13,6 +13,8 @@ export const docs = defineDocs({
   docs: {
     schema: pageSchema.extend({
       index: z.boolean().optional(),
+      /** What the browser tab and search results show, where `title` alone would not say enough. */
+      searchTitle: z.string().optional(),
     }),
     postprocess: {
       includeProcessedMarkdown: true,
