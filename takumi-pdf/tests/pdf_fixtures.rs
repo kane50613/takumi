@@ -4034,6 +4034,7 @@ fn a_link_target_without_meaning_still_gets_an_element() {
             hour: 0,
             minute: 0,
             second: 0,
+            utc_offset_minutes: 0,
           }),
           ..Default::default()
         })
@@ -4624,6 +4625,7 @@ fn attachments() {
       hour: 0,
       minute: 0,
       second: 0,
+      utc_offset_minutes: 0,
     }),
     xmp: vec![factur_x_schema()],
     ..PdfMetadata::default()
@@ -5135,6 +5137,7 @@ fn tagged_standards() {
       hour: 0,
       minute: 0,
       second: 0,
+      utc_offset_minutes: 0,
     }),
     ..Default::default()
   };
@@ -5274,6 +5277,7 @@ fn structure_types_pdf20() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -5336,6 +5340,7 @@ fn table_structure_tags() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -5405,6 +5410,7 @@ fn a_link_on_a_table_row_or_row_group_joins_the_structure_tree() {
               hour: 0,
               minute: 0,
               second: 0,
+              utc_offset_minutes: 0,
             }),
             ..Default::default()
           })
@@ -5459,6 +5465,7 @@ fn tagged_ua2() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -5503,6 +5510,7 @@ fn tagged_borders_are_artifacts() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -5553,6 +5561,7 @@ fn tagged_ua2_needs_lang() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -6035,6 +6044,7 @@ fn font_format_standards() {
       hour: 0,
       minute: 0,
       second: 0,
+      utc_offset_minutes: 0,
     }),
     ..Default::default()
   };
@@ -6109,6 +6119,7 @@ fn inline_box_language() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -6159,6 +6170,7 @@ fn heading_levels_and_orphan_list_item() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
