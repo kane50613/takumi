@@ -387,6 +387,14 @@ impl DateTime {
     self.utc_offset_hour = Some(hour.clamp(-23, 23));
     self
   }
+
+  /// Add the minutes of the offset from UTC, which take the sign of `utc_offset_hour`. It will be
+  /// clamped within the range 0-59.
+  #[inline]
+  pub fn utc_offset_minute(mut self, minute: u8) -> Self {
+    self.utc_offset_minute = minute.min(59);
+    self
+  }
 }
 
 /// Converts a datetime to a pdf-writer date.

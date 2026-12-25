@@ -9,7 +9,7 @@ use crate::{
   layout::{
     counters::{CounterDirectives, LIST_ITEM, saturate},
     layout_style::LayoutLength,
-    node::{HtmlTag, Node, resolve_image},
+    node::{HtmlTag, Node, html_integer::parse_integer, resolve_image},
     tree::{NodeOrigin, RenderNode},
   },
   layout_unit::LayoutUnit,
@@ -404,9 +404,7 @@ pub(super) fn explicit_value(node: &Node) -> Option<i32> {
 }
 
 fn attribute_number(node: &Node, name: &str) -> Option<i32> {
-  node
-    .attribute(name)
-    .and_then(|value| value.trim().parse::<i32>().ok())
+  node.attribute(name).and_then(parse_integer)
 }
 
 #[cfg(test)]
@@ -791,5 +789,15 @@ mod tests {
     let css = ".list { list-style-image: radial-gradient(red, blue) }                .item { display: list-item; list-style-type: decimal }";
 
     assert_eq!(markers(list, css), ["1. "]);
+  }
+
+  #[test]
+  fn start_and_value_take_the_integer_html_reads() {
+    let list = ol(
+      [li(&[]), li(&[("value", "9px")]), li(&[])],
+      &[("start", "3.")],
+    );
+
+    assert_eq!(markers(list, LIST_CSS), ["3. ", "9. ", "10. "]);
   }
 }
