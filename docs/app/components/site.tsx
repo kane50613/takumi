@@ -5,18 +5,28 @@ import { useTheme } from "next-themes";
 import type { ReactNode } from "react";
 import { Link, useRouter } from "waku";
 import { baseOptions } from "~/layout-config";
+import { localeOf, localize, type Translation } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 
-const LINKS = [
+const ENGLISH_LINKS = [
   ["Docs", "/docs"],
   ["Playground", "/playground"],
   ["Showcase", "/showcase"],
-  ["Blog", "/blog"],
 ] as const;
 const ITEM = "cursor-pointer hover:text-primary";
 
 /** Every page but the docs: a line of links, and nothing around them. */
-export function Site({ children }: { children: ReactNode }) {
+export function Site({
+  children,
+  lang,
+  translations = [],
+}: {
+  children: ReactNode;
+  lang?: string;
+  translations?: Translation[];
+}) {
+  const words = localeOf(lang);
+  const links = [...ENGLISH_LINKS, [words.blog, localize(lang, "/blog")] as const];
   const { path } = useRouter();
   const { setOpenSearch } = useSearchContext();
   const { resolvedTheme, setTheme } = useTheme();
@@ -33,7 +43,7 @@ export function Site({ children }: { children: ReactNode }) {
             className="h-9 w-auto max-[25rem]:h-7"
           />
         </Link>
-        {LINKS.map(([name, to]) => (
+        {links.map(([name, to]) => (
           <Link
             key={to}
             to={to}
@@ -43,12 +53,23 @@ export function Site({ children }: { children: ReactNode }) {
             {name}
           </Link>
         ))}
+        {translations.map((translation) => (
+          <Link
+            key={translation.lang}
+            to={translation.url}
+            hrefLang={translation.lang}
+            lang={translation.lang}
+            className={ITEM}
+          >
+            {localeOf(translation.lang).name}
+          </Link>
+        ))}
         <button
           type="button"
           onClick={() => setOpenSearch(true)}
           className={cn(ITEM, "max-sm:hidden")}
         >
-          Search
+          {words.search}
         </button>
         <a href={baseOptions.githubUrl} className={cn(ITEM, "max-sm:hidden")}>
           GitHub

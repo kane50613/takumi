@@ -5,12 +5,18 @@ import { Link } from "waku";
 import { Word } from "~/components/mark";
 import { Seo } from "~/components/seo";
 import { Site } from "~/components/site";
+import { formatDate, localeOf, localize, type Translation } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 
 type Post = BlogPost<{ url: string; data: { title: string; description?: string } }>;
 
 const LINK = "font-medium underline underline-offset-4 hover:text-primary";
-export const DATE = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
+
+/** The language a page is in, and the others it exists in. */
+export interface PageLanguage {
+  lang?: string;
+  translations?: Translation[];
+}
 
 function Banner({ children }: { children: string }) {
   return (
@@ -20,23 +26,23 @@ function Banner({ children }: { children: string }) {
   );
 }
 
-function Rss() {
+function Rss({ lang }: { lang?: string }) {
   return (
-    <a href="/blog/rss.xml" className={LINK}>
+    <a href={localize(lang, "/blog/rss.xml")} className={LINK}>
       RSS
     </a>
   );
 }
 
-function Day({ date }: { date: Date }) {
-  return <time dateTime={date.toISOString().slice(0, 10)}>{DATE.format(date)}</time>;
+function Day({ date, lang }: { date: Date; lang?: string }) {
+  return <time dateTime={date.toISOString().slice(0, 10)}>{formatDate(lang, date)}</time>;
 }
 
-function Byline({ post: { authors, date, tags } }: { post: Post }) {
+function Byline({ post: { authors, date, tags }, lang }: { post: Post; lang?: string }) {
   return (
     <p className="mt-3 flex flex-wrap gap-x-4 text-sm text-muted-foreground">
       <span className="text-foreground">{authors.map(({ name }) => name).join(", ")}</span>
-      {date && <Day date={date} />}
+      {date && <Day date={date} lang={lang} />}
       {tags.map(({ tag }) => (
         <span key={tag}>{tag}</span>
       ))}
@@ -47,33 +53,32 @@ function Byline({ post: { authors, date, tags } }: { post: Post }) {
 function Listing({
   title,
   description,
-  path,
   word,
   children,
-}: {
+  ...language
+}: PageLanguage & {
   title: string;
   description: string;
-  path: string;
   word: string;
   children: ReactNode;
 }) {
   return (
-    <Site>
-      <Seo title={title} description={description} path={path} />
+    <Site {...language}>
+      <Seo title={title} description={description} />
       <h1 className="sr-only">{word}</h1>
       <Banner>{word}</Banner>
       <div className="px-5 pt-8 pb-16 sm:px-8 sm:pt-10">{children}</div>
       <div className="mt-auto px-5 pb-10 sm:px-8">
-        <Rss />
+        <Rss lang={language.lang} />
       </div>
     </Site>
   );
 }
 
-function Tags({ tags }: { tags: TagInfo[] }) {
+function Tags({ tags, lang }: { tags: TagInfo[]; lang?: string }) {
   return (
     <nav
-      aria-label="Tags"
+      aria-label={localeOf(lang).tags}
       className="mb-10 flex flex-wrap gap-x-6 gap-y-2 text-lg font-medium sm:mb-14"
     >
       {tags.map(
@@ -88,7 +93,15 @@ function Tags({ tags }: { tags: TagInfo[] }) {
   );
 }
 
-function Posts({ posts, sameTag = false }: { posts: Post[]; sameTag?: boolean }) {
+function Posts({
+  posts,
+  sameTag = false,
+  lang,
+}: {
+  posts: Post[];
+  sameTag?: boolean;
+  lang?: string;
+}) {
   return (
     <ul className="grid gap-y-12 sm:gap-y-14">
       {posts.map((post) => (
@@ -112,7 +125,7 @@ function Posts({ posts, sameTag = false }: { posts: Post[]; sameTag?: boolean })
               <p className="mt-2 max-w-[60ch] text-pretty text-muted-foreground">
                 {post.page.data.description}
               </p>
-              <Byline post={post} />
+              <Byline post={post} lang={lang} />
             </div>
           </Link>
         </li>
@@ -121,7 +134,9 @@ function Posts({ posts, sameTag = false }: { posts: Post[]; sameTag?: boolean })
   );
 }
 
-export function BlogIndex({ posts }: { posts: Post[] }) {
+export function BlogIndex({ posts, ...language }: PageLanguage & { posts: Post[] }) {
+  const { lang } = language;
+  const words = localeOf(lang);
   const [latest, ...rest] = posts;
   const tags = [
     ...new Map(posts.flatMap((post) => post.tags).map((tag) => [tag.tag, tag])).values(),
@@ -129,12 +144,12 @@ export function BlogIndex({ posts }: { posts: Post[] }) {
 
   return (
     <Listing
-      title="Blog · Takumi"
-      description="Posts about Takumi, which renders JSX, HTML and CSS to images and PDFs without a browser."
-      path="/blog"
+      {...language}
+      title={`${words.blog} · Takumi`}
+      description={words.blogDescription}
       word="Blog"
     >
-      {tags.length > 1 && <Tags tags={tags} />}
+      {tags.length > 1 && <Tags tags={tags} lang={lang} />}
       {latest && (
         <Link
           to={latest.page.url}
@@ -147,37 +162,45 @@ export function BlogIndex({ posts }: { posts: Post[] }) {
             <p className="max-w-[45ch] text-lg leading-normal text-pretty">
               {latest.page.data.description}
             </p>
-            <Byline post={latest} />
+            <Byline post={latest} lang={lang} />
           </div>
         </Link>
       )}
-      <Posts posts={rest} />
+      <Posts posts={rest} lang={lang} />
     </Listing>
   );
 }
 
-export function BlogTag({ tag, posts }: { tag: TagInfo; posts: Post[] }) {
+export function BlogTag({
+  tag,
+  posts,
+  ...language
+}: PageLanguage & { tag: TagInfo; posts: Post[] }) {
+  const words = localeOf(language.lang);
+
   return (
     <Listing
-      title={`${tag.tag} · Takumi Blog`}
-      description={`Takumi blog posts tagged ${tag.tag}.`}
-      path={tag.url ?? "/blog/tags"}
+      {...language}
+      title={`${tag.tag} · Takumi ${words.blog}`}
+      description={words.taggedDescription(tag.tag)}
       word={tag.tag}
     >
-      <Posts posts={posts} sameTag />
+      <Posts posts={posts} lang={language.lang} sameTag />
     </Listing>
   );
 }
 
-export function BlogTags({ tags }: { tags: TagInfo[] }) {
+export function BlogTags({ tags, ...language }: PageLanguage & { tags: TagInfo[] }) {
+  const words = localeOf(language.lang);
+
   return (
     <Listing
-      title="Tags · Takumi Blog"
-      description="Every tag on the Takumi blog."
-      path="/blog/tags"
+      {...language}
+      title={`${words.tags} · Takumi ${words.blog}`}
+      description={words.tagsDescription}
       word="Blog"
     >
-      <Tags tags={tags} />
+      <Tags tags={tags} lang={language.lang} />
     </Listing>
   );
 }
@@ -187,14 +210,18 @@ export function BlogPostView({
   newer,
   older,
   children,
-}: {
+  ...language
+}: PageLanguage & {
   post: Post;
   newer?: Post;
   older?: Post;
   children: ReactNode;
 }) {
+  const { lang } = language;
+  const words = localeOf(lang);
+
   return (
-    <Site>
+    <Site {...language}>
       <article className="pb-28">
         <Banner>{tags[0].tag}</Banner>
         <div className="mx-auto w-full max-w-[calc(40rem+2.5rem)] px-5">
@@ -215,7 +242,7 @@ export function BlogPostView({
                 {name}
               </a>
             ))}
-            {date && <Day date={date} />}
+            {date && <Day date={date} lang={lang} />}
             {tags.map(
               ({ tag, url }) =>
                 url && (
@@ -227,13 +254,13 @@ export function BlogPostView({
           </p>
           <DocsBody className="post mt-12">{children}</DocsBody>
           <p className="mt-16">
-            <Rss />
+            <Rss lang={lang} />
           </p>
           {(newer || older) && (
-            <nav aria-label="More posts" className="mt-12 grid gap-8 sm:grid-cols-2">
-              {newer && <Neighbor label="Newer" post={newer} />}
+            <nav aria-label={words.morePosts} className="mt-12 grid gap-8 sm:grid-cols-2">
+              {newer && <Neighbor label={words.newer} post={newer} />}
               {older && (
-                <Neighbor label="Older" post={older} className="sm:col-start-2 sm:text-end" />
+                <Neighbor label={words.older} post={older} className="sm:col-start-2 sm:text-end" />
               )}
             </nav>
           )}

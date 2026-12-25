@@ -179,6 +179,12 @@
   }
 }
 
+/* Chinese has no spaces, so a heading breaks at its punctuation instead of inside a word. */
+:lang(zh) :is(h1, h2, h3) {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 /* ─── Playground boot ─── */
 
 /* Delayed so a fast load goes straight to the editor instead of flashing a
