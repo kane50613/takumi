@@ -11,7 +11,7 @@ use crate::{
     cache::{KindStore, Weighed},
     glyph::ResolvedOutlineGlyph,
   },
-  sort_key::sort_by_key,
+  sort_key::sort_by,
   text::character::is_cjk_ideograph_or_symbol,
 };
 
@@ -193,7 +193,7 @@ fn filled_at(edges: &[(Point<f32>, Point<f32>)], y: f32) -> Spans {
 
     crossings.push((a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y), winding));
   }
-  sort_by_key(&mut crossings, |crossing| crossing.0);
+  sort_by(&mut crossings, |a, b| a.0.total_cmp(&b.0));
 
   let mut spans = Spans::new();
   let mut winding = 0;
@@ -268,7 +268,7 @@ fn merge(mut spans: Spans) -> Spans {
   if spans.len() < 2 {
     return spans;
   }
-  sort_by_key(&mut spans, |span| span.0);
+  sort_by(&mut spans, |a, b| a.0.total_cmp(&b.0));
 
   let mut merged = Spans::new();
 

@@ -1,6 +1,6 @@
 //! Inline items flattened from a render subtree: text, spacers and boxes.
 
-use std::{borrow::Cow, iter::successors, ops::Range, rc::Rc, sync::Arc};
+use std::{borrow::Cow, iter::successors, mem::replace, ops::Range, rc::Rc, sync::Arc};
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -414,23 +414,30 @@ pub(crate) struct InlineSpans<'c> {
   node_decorations: FxHashMap<BoxId, Rc<DecorationLink<'c>>>,
 }
 
+/// The innermost decoration, link and element open at an inline item.
+struct OpenSpan<'c> {
+  chain: Option<Rc<DecorationLink<'c>>>,
+  link: Option<Arc<str>>,
+  element: Option<usize>,
+}
+
 impl<'c> InlineSpans<'c> {
   /// The spans of the items `block` lays out.
   pub(crate) fn of(block: &'c RenderNode, items_data: &InlineNodeData<'c>) -> Self {
     let mut spans: Vec<ProcessedInlineSpan<'c>> = Vec::new();
     let mut item_spans = Vec::with_capacity(items_data.items.len());
-    // The spans and links open at each item, the formatting context's own first.
-    let mut chains: Vec<Option<Rc<DecorationLink<'c>>>> = vec![None];
-    let mut links: Vec<Option<Arc<str>>> = vec![link_of(block)];
-    let mut elements: Vec<Option<usize>> = vec![None];
+    let mut ancestors = Vec::new();
+    let mut current = OpenSpan {
+      chain: None,
+      link: link_of(block),
+      element: None,
+    };
     let mut next_span = 0;
     let mut last_text: Option<(BoxId, usize)> = None;
     let mut node_spans = FxHashMap::default();
     let mut node_decorations = FxHashMap::default();
 
     for item in &items_data.items {
-      let chain = chains.last().cloned().flatten();
-      let link = links.last().cloned().flatten();
       let Some(object) = item.layout_object else {
         item_spans.push(None);
 
@@ -440,12 +447,12 @@ impl<'c> InlineSpans<'c> {
       let span = match item.item_type {
         InlineItemType::OpenTag => {
           let decoration =
-            inline_span_decoration(node, chains.len(), next_span).map(|decoration| {
+            inline_span_decoration(node, ancestors.len() + 1, next_span).map(|decoration| {
               next_span += 1;
 
               Rc::new(DecorationLink {
                 decoration,
-                parent: chain.clone(),
+                parent: current.chain.clone(),
               })
             });
 
@@ -453,16 +460,18 @@ impl<'c> InlineSpans<'c> {
             node_decorations.insert(node.context.box_id(), Rc::clone(decoration));
           }
 
-          chains.push(decoration.or(chain));
-          links.push(link_of(node).or(link));
-          elements.push(node.source_order());
+          let child = OpenSpan {
+            chain: decoration.or_else(|| current.chain.clone()),
+            link: link_of(node).or_else(|| current.link.clone()),
+            element: node.source_order(),
+          };
+
+          ancestors.push(replace(&mut current, child));
           None
         }
         InlineItemType::CloseTag => {
-          if chains.len() > 1 {
-            chains.pop();
-            links.pop();
-            elements.pop();
+          if let Some(parent) = ancestors.pop() {
+            current = parent;
           }
 
           None
@@ -489,12 +498,12 @@ impl<'c> InlineSpans<'c> {
                   &node.context.style,
                   &node.context,
                 )),
-                link: link_of(node).or(link),
-                decorations: chain,
+                link: link_of(node).or_else(|| current.link.clone()),
+                decorations: current.chain.clone(),
                 element: node
                   .source_order()
                   .filter(|_| !node.is_untagged_text())
-                  .or_else(|| elements.last().copied().flatten()),
+                  .or(current.element),
               });
               node_spans
                 .entry(node.context.box_id())
@@ -513,7 +522,7 @@ impl<'c> InlineSpans<'c> {
         | InlineItemType::ListMarker => {
           spans.push(ProcessedInlineSpan::Box(InlineBoxItem {
             render_node: node,
-            decorations: chain,
+            decorations: current.chain.clone(),
             paint_width: 0.0,
             paint_height: 0.0,
             margin: node.margin_px(),

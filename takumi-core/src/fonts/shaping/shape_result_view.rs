@@ -484,10 +484,10 @@ impl ShapeResultView {
   }
 
   /// Blink's `ForEachGlyph`.
-  pub(crate) fn for_each_glyph(
-    &self,
+  pub(crate) fn for_each_glyph<'a>(
+    &'a self,
     initial_advance: f32,
-    mut glyph_callback: impl FnMut(u32, u16, GlyphOffset, f32, Option<&Rc<SimpleFontData>>),
+    mut glyph_callback: impl FnMut(u32, u16, GlyphOffset, f32, Option<&'a SimpleFontData>),
   ) -> f32 {
     let mut total_advance = initial_advance;
 
@@ -509,7 +509,7 @@ impl ShapeResultView {
           glyph_data.glyph,
           offset,
           advance.to_float(),
-          run.font_data.as_ref(),
+          run.font_data.as_deref(),
         );
         advance += glyph_data.advance.into();
       }

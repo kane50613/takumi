@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
 
 #[cfg(feature = "svg")]
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 
 #[cfg(feature = "svg")]
 use crate::style::{ValueError, properties::filter_reference::FilterReference};
@@ -464,9 +464,7 @@ fn parse_filter_url<'i>(url: &str) -> ParseResult<'i, Filter> {
   if url.starts_with("data:") {
     return FilterReference::from_url(url)
       .map(|reference| Filter::Reference(Arc::new(reference)))
-      .map_err(|error| {
-        CssParseError::custom(ValueError::from(Cow::<str>::Owned(error.to_string())))
-      });
+      .map_err(|error| ValueError::invalid(error.to_string()));
   }
 
   Ok(Filter::Url(SvgResource::new(url)))

@@ -102,6 +102,17 @@ fn tw_sits_below_author_rules() {
   assert_eq!(result.children[0].width, 100.0);
 }
 
+#[test]
+fn revert_rule_keeps_the_first_utility_distinct_from_the_first_sheet_rule() {
+  let root = Node::container([tw_block("box", "w-10")]);
+  let result = measure_with_css(
+    root,
+    ".box { display: block; width: 80px; width: revert-rule !important }",
+  );
+
+  assert_eq!(result.children[0].width, 40.0);
+}
+
 /// Unlayered important rules sort below every layer in the reversed important
 /// order, so `tw` beats them.
 #[test]
