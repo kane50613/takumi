@@ -439,7 +439,8 @@ impl Instance<'_> {
   /// The PostScript name, which a variable font generates away from its default instance.
   /// <https://adobe-type-tools.github.io/font-tech-notes/pdfs/5902.AdobePSNameGeneration.pdf>
   fn postscript_name(&self) -> Option<String> {
-    let name = self.name(StringId::POSTSCRIPT_NAME);
+    let postscript = |id| postscript_characters(&self.name(id)?);
+    let name = postscript(StringId::POSTSCRIPT_NAME);
 
     if self
       .location
@@ -467,7 +468,7 @@ impl Instance<'_> {
       .find(|named| named.location().coords() == self.location.coords());
 
     if let Some(named) = named {
-      if let Some(name) = named.postscript_name_id().and_then(|id| self.name(id)) {
+      if let Some(name) = named.postscript_name_id().and_then(postscript) {
         return Some(name);
       }
       if let Some(style) = self.alphanumeric_name(named.subfamily_name_id()) {
@@ -479,10 +480,9 @@ impl Instance<'_> {
       let coordinate = self.coordinate_on(&axis);
 
       if coordinate != axis.default_value() {
-        // Coordinates are 16.16 fixed-point numbers, which five decimals tell apart.
-        let rounded = (f64::from(coordinate) * 1e5).round() / 1e5;
-
-        generated.push_str(&format!("_{rounded}{}", axis.tag().to_string().trim_end()));
+        generated.push('_');
+        generated.push_str(&fixed_decimal(coordinate));
+        generated.push_str(axis.tag().to_string().trim_end());
       }
     }
     Some(generated)
@@ -501,6 +501,30 @@ impl Instance<'_> {
   fn alphanumeric_name(&self, id: StringId) -> Option<String> {
     alphanumeric(&self.name(id)?)
   }
+}
+
+/// The characters of `name` that a PostScript name takes, `None` without any.
+/// <https://learn.microsoft.com/en-us/typography/opentype/spec/name#name-ids>
+fn postscript_characters(name: &str) -> Option<String> {
+  let kept: String = name
+    .chars()
+    .filter(|char| char.is_ascii_graphic() && !"[](){}<>/%".contains(*char))
+    .collect();
+  (!kept.is_empty()).then_some(kept)
+}
+
+/// The fewest decimals that read back as the 16.16 fixed-point number `coordinate` is.
+fn fixed_decimal(coordinate: f32) -> String {
+  let fixed = Fixed::from_f64(f64::from(coordinate));
+
+  (0..5)
+    .map(|decimals| format!("{coordinate:.decimals$}"))
+    .find(|text| {
+      text
+        .parse()
+        .is_ok_and(|value| Fixed::from_f64(value) == fixed)
+    })
+    .unwrap_or_else(|| format!("{coordinate:.5}"))
 }
 
 /// The letters and digits of `name`, `None` without any.
@@ -524,7 +548,7 @@ mod tests {
 
   use skrifa::{FontRef, raw::types::Fixed};
 
-  use super::{FontInfo, Tag};
+  use super::{FontInfo, Tag, fixed_decimal, postscript_characters};
 
   fn font(path: &str) -> Vec<u8> {
     fs::read(
@@ -533,6 +557,29 @@ mod tests {
         .join(path),
     )
     .expect("read font")
+  }
+
+  #[test]
+  fn a_postscript_name_keeps_only_its_own_characters() {
+    assert_eq!(
+      postscript_characters("Aé (Bold)/B-1.5").as_deref(),
+      Some("ABoldB-1.5")
+    );
+    assert_eq!(postscript_characters("é"), None);
+  }
+
+  #[test]
+  fn a_coordinate_takes_the_fewest_decimals_that_tell_it_apart() {
+    for (value, expected) in [
+      (0.1, "0.1"),
+      (450.0, "450"),
+      (-12.5, "-12.5"),
+      (1.0 / 65536.0, "0.00002"),
+    ] {
+      let drawn = Fixed::from_f64(value).to_f64() as f32;
+
+      assert_eq!(fixed_decimal(drawn), expected);
+    }
   }
 
   fn archivo() -> Vec<u8> {
