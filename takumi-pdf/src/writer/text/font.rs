@@ -513,18 +513,24 @@ fn postscript_characters(name: &str) -> Option<String> {
   (!kept.is_empty()).then_some(kept)
 }
 
-/// The fewest decimals that read back as the 16.16 fixed-point number `coordinate` is.
+/// The fewest decimals that read back as the 16.16 fixed-point number `coordinate` is, without a
+/// zero before the point.
 fn fixed_decimal(coordinate: f32) -> String {
   let fixed = Fixed::from_f64(f64::from(coordinate));
-
-  (0..5)
+  let text = (0..5)
     .map(|decimals| format!("{coordinate:.decimals$}"))
     .find(|text| {
       text
         .parse()
         .is_ok_and(|value| Fixed::from_f64(value) == fixed)
     })
-    .unwrap_or_else(|| format!("{coordinate:.5}"))
+    .unwrap_or_else(|| format!("{coordinate:.5}"));
+
+  if coordinate.abs() < 1.0 {
+    text.replacen("0.", ".", 1)
+  } else {
+    text
+  }
 }
 
 /// The letters and digits of `name`, `None` without any.
@@ -571,10 +577,13 @@ mod tests {
   #[test]
   fn a_coordinate_takes_the_fewest_decimals_that_tell_it_apart() {
     for (value, expected) in [
-      (0.1, "0.1"),
+      (0.1, ".1"),
+      (-0.5, "-.5"),
+      (0.0, "0"),
+      (10.5, "10.5"),
       (450.0, "450"),
       (-12.5, "-12.5"),
-      (1.0 / 65536.0, "0.00002"),
+      (1.0 / 65536.0, ".00002"),
     ] {
       let drawn = Fixed::from_f64(value).to_f64() as f32;
 
