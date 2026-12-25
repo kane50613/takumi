@@ -386,6 +386,10 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       return true;
     };
 
+    if !self.keeps_list_marker() {
+      inline_child.unpositioned_list_marker = None;
+    }
+
     // The out-of-flow boxes come first, as Blink's `BlockChildIterator` gives them.
     for child_token in &token.child_break_tokens {
       if let BreakToken::Block(child_token) = child_token
@@ -406,8 +410,6 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     match inline_child.resumed_break_tokens.pop_front() {
       Some(inline_break_token) => {
         inline_child.break_token = Some(inline_break_token);
-        // The marker went beside a line on an earlier page.
-        inline_child.unpositioned_list_marker = None;
         true
       }
       None => !token.has_seen_all_children,
@@ -729,7 +731,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
   /// What the box's layout result tells its container about breaking.
   pub(super) fn break_info(&mut self) -> BreakInfo {
-    self.builder.has_unpositioned_list_marker = self.list_marker.is_some();
+    self.builder.has_unpositioned_list_marker |= self.list_marker.is_some();
     self.builder.finish_break_info(self.node)
   }
 
