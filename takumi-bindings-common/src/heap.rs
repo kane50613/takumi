@@ -55,11 +55,15 @@ unsafe impl GlobalAlloc for Heap {
     unsafe { (*self.0.get()).calloc(layout.size(), layout.align()) }
   }
 
+  // dlmalloc reads the chunk header before the allocation. Inlining that read into a
+  // zeroed allocation's caller lets LLVM fold the header to zero under LTO.
+  #[inline(never)]
   unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
     // SAFETY: see the impl.
     unsafe { (*self.0.get()).free(ptr, layout.size(), layout.align()) }
   }
 
+  #[inline(never)]
   unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
     // SAFETY: see the impl.
     unsafe { (*self.0.get()).realloc(ptr, layout.size(), layout.align(), new_size) }
