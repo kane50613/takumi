@@ -6317,6 +6317,49 @@ fn font_variation_settings() {
   );
 }
 
+/// A variable font's name, `StemV` and `ItalicAngle` are those of the instance it is embedded at.
+#[test]
+fn variable_font_instance_names() {
+  let doc = r#"<main style="display:flex;flex-direction:column;font-family:Archivo;font-size:32px;color:#141414;">
+      <p>Regular</p>
+      <p style="font-weight:700;">Bold</p>
+      <p style="font-weight:450;">Between instances</p>
+      <p style="font-weight:700;font-stretch:62.5%;">Condensed bold</p>
+    </main>"#;
+  let pdf = run_pdf_fixture_with("variable-font-instance-names", &latin_font(), |fonts| {
+    PdfOptions::builder()
+      .node(from_html(doc, FromHtmlOptions::default()).expect("parse instance doc"))
+      .page(PageOptions::A4)
+      .fonts(fonts)
+      .build()
+  });
+  let text = inflated_text(&pdf);
+  let mut descriptors: Vec<_> = text
+    .split("/FontName/")
+    .skip(1)
+    .map(|rest| {
+      let name = rest.split(['/', '\n']).next().unwrap_or_default();
+      let stem = rest
+        .split_once("/StemV ")
+        .and_then(|(_, stem)| stem.split(['/', '\n', '>']).next())
+        .unwrap_or_default();
+
+      (name.split_once('+').map_or(name, |(_, name)| name), stem)
+    })
+    .collect();
+
+  descriptors.sort_unstable();
+  assert_eq!(
+    descriptors,
+    [
+      ("ArchivoRoman-Bold", "168.6"),
+      ("ArchivoRoman-Regular", "95.4"),
+      ("ArchivoRoman_450wght", "107.6"),
+      ("ArchivoRoman_700wght_62.5wdth", "168.6"),
+    ]
+  );
+}
+
 /// `font-optical-sizing: auto` embeds the font at the `opsz` each size shaped at.
 #[test]
 fn font_optical_sizing() {
