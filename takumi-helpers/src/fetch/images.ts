@@ -10,9 +10,21 @@ export function isRemoteUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
 }
 
+const asciiWhitespace = "\t\n\f\r ";
+
 /** `url` without the ASCII whitespace around it, which the URL standard does not read. */
 export function stripAsciiWhitespace(url: string): string {
-  return url.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+  let start = 0;
+  let end = url.length;
+
+  while (start < end && asciiWhitespace.includes(url.charAt(start))) {
+    start++;
+  }
+  while (end > start && asciiWhitespace.includes(url.charAt(end - 1))) {
+    end--;
+  }
+
+  return url.slice(start, end);
 }
 
 /** The URL each download a `fetchCache` keeps came from after redirects. */
