@@ -915,6 +915,7 @@ pub(in crate::layout::inline) fn line_span_fragments<'s, 'c>(
           width: fragment.size.inline_size.to_float(),
           height: fragment.size.block_size.to_float(),
           baseline: content.y + baseline,
+          line_box: (line_top, line_top + line.block_size.to_float()),
           has_start,
           has_end,
         },

@@ -29,6 +29,8 @@ pub struct InlineBackgroundFragment<'c> {
   pub padding: Rect<f32>,
   /// Baseline of the owning line in border-box space.
   pub baseline: f32,
+  /// The top and bottom of the owning line box, below the content box's top.
+  pub(crate) line_box: (f32, f32),
   /// The span's background, when it paints one.
   pub background: Option<FragmentBackground<'c>>,
   /// The span and the spans around it.
@@ -89,6 +91,7 @@ fn resolve_fragment(
     width,
     height,
     baseline,
+    line_box,
     has_start,
     has_end,
     ..
@@ -184,6 +187,7 @@ fn resolve_fragment(
       border,
       padding,
       baseline,
+      line_box,
       background,
       span: id,
     });
@@ -199,6 +203,7 @@ pub(super) struct BackgroundItem {
   border: BorderProperties,
   padding: Rect<f32>,
   baseline: f32,
+  line_box: (f32, f32),
   /// The strip's origin, the strip, and the fragment of the span's background.
   background: Option<(Point<f32>, ComputedLayout, ComputedLayout)>,
   pub(super) span: usize,
@@ -217,6 +222,7 @@ impl BackgroundItem {
       border: self.border,
       padding: self.padding,
       baseline: self.baseline,
+      line_box: self.line_box,
       background: self
         .background
         .map(|(strip_origin, strip, fragment)| FragmentBackground {
@@ -240,6 +246,7 @@ pub(super) struct SpanFragment {
   pub(super) width: f32,
   pub(super) height: f32,
   pub(super) baseline: f32,
+  pub(super) line_box: (f32, f32),
   /// Whether the span's start edge sits on this line, its first.
   pub(super) has_start: bool,
   /// Whether the span's end edge sits on this line, its last.
