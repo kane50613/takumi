@@ -453,14 +453,11 @@ impl Instance<'_> {
 
     // Google Fonts serves files without a prefix or a typographic family, whose family name then
     // holds the default style, as in "Noto Sans TC Thin". The PostScript name sets it apart.
-    let Some(mut generated) = self
+    let mut generated = self
       .alphanumeric_name(StringId::VARIATIONS_POSTSCRIPT_NAME_PREFIX)
       .or_else(|| alphanumeric(name.as_deref()?.split('-').next()?))
       .or_else(|| self.alphanumeric_name(StringId::TYPOGRAPHIC_FAMILY_NAME))
-      .or_else(|| self.alphanumeric_name(StringId::FAMILY_NAME))
-    else {
-      return None;
-    };
+      .or_else(|| self.alphanumeric_name(StringId::FAMILY_NAME))?;
     let named = self
       .font
       .named_instances()
