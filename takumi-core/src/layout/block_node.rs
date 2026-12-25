@@ -3,7 +3,7 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use std::{mem::take, rc::Rc};
+use std::{collections::VecDeque, mem::take, rc::Rc};
 
 use crate::{
   form_control::is_drop_down_select,
@@ -64,7 +64,7 @@ pub(crate) struct LayoutCache {
 struct CacheEntries {
   /// Blink's `layout_results_`: the last layout of each fragment, with the break token it resumed
   /// at, from fragment `released` on.
-  layouts: Vec<(ConstraintSpace, ChildBreakToken, Rc<LayoutResult>)>,
+  layouts: VecDeque<(ConstraintSpace, ChildBreakToken, Rc<LayoutResult>)>,
   measures: Vec<(ConstraintSpace, Rc<LayoutResult>)>,
   min_max_sizes: Vec<((MinMaxKey, SizeType), MinMaxSizesResult)>,
 }
@@ -144,10 +144,11 @@ impl LayoutCache {
       // The later fragments resumed from an earlier layout of this one, and lay out anew.
       layouts.truncate(slot);
       if layouts.len() == slot {
-        push_tight(
-          layouts,
-          (space.clone(), input.child_break_token(), Rc::clone(result)),
-        );
+        // Most boxes keep one, where a first push would make room for four.
+        if layouts.capacity() == 0 {
+          layouts.reserve_exact(1);
+        }
+        layouts.push_back((space.clone(), input.child_break_token(), Rc::clone(result)));
       }
       return;
     }

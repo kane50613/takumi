@@ -556,34 +556,45 @@ impl BoxFragment {
       };
     }
 
+    // The box ends in the first fragment that reaches its block end, past which only its overflow
+    // goes on, or in the last one so far.
+    let goes_on = |fragment: &Self| {
+      fragment
+        .break_token
+        .is_some_and(|token| !token.is_repeated && !token.is_at_block_end)
+    };
+    let end = fragments.partition_point(goes_on);
+
+    debug_assert_eq!(
+      end,
+      fragments
+        .iter()
+        .take_while(|fragment| goes_on(fragment))
+        .count(),
+      "a box went on after a fragment that reached its block end"
+    );
+
+    let end = end.min(fragments.len() - 1);
+    let last = &fragments[end].layout;
+    let consumed_before = |index: usize| {
+      index
+        .checked_sub(1)
+        .and_then(|previous| fragments[previous].break_token)
+        .map_or(0.0, |token| token.consumed_block_size.to_float())
+    };
     let mut stitched = ComputedLayout {
       location: fragment.location,
       ..first.layout
     };
-    let mut previous_token: Option<FragmentBreak> = None;
-    let mut last = first;
 
-    for current in fragments {
-      last = current;
-      stitched.size.height = current.layout.size.height
-        + previous_token.map_or(0.0, |token| token.consumed_block_size.to_float());
-      previous_token = current.break_token;
-
-      if previous_token.is_none_or(|token| token.is_repeated || token.is_at_block_end) {
-        break;
-      }
-    }
-
-    stitched.border.bottom = last.layout.border.bottom;
-    stitched.padding.bottom = last.layout.padding.bottom;
+    stitched.size.height = last.size.height + consumed_before(end);
+    stitched.border.bottom = last.border.bottom;
+    stitched.padding.bottom = last.padding.bottom;
 
     StitchedFragment {
       layout: fragment,
       stitched,
-      block_offset: index
-        .checked_sub(1)
-        .and_then(|previous| fragments[previous].break_token)
-        .map_or(0.0, |token| token.consumed_block_size.to_float()),
+      block_offset: consumed_before(index),
       has_multiple_fragments: true,
     }
   }
