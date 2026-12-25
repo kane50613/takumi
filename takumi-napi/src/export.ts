@@ -13,6 +13,13 @@ import { Renderer as RendererInternal } from "../index";
 
 export { setGlyphCacheMaxBytes } from "../index";
 
+/**
+ * The binding's own renderer, which `takumi-pdf` renders PDFs on.
+ *
+ * @internal
+ */
+export { RendererInternal as PdfBindingRenderer };
+
 import {
   FontRegistry,
   Prepared,
@@ -86,8 +93,8 @@ export class Renderer {
     const { extras, layout } = splitExtras(options ?? {});
     const native = toNativeSource(source);
 
-    return prepareSource(this.fonts, native, layout, extras, (request) =>
-      this.inner.needs(native, ...needsArgs(layout, request), extras.signal),
+    return prepareSource(this.fonts, native, layout, extras, (request, signal) =>
+      this.inner.needs(native, ...needsArgs(layout, request), signal),
     );
   }
 
@@ -141,8 +148,8 @@ export class Renderer {
     const { extras, layout } = splitExtras(options);
     const native = toNativeSource(source);
 
-    return readSource(this.fonts, native, layout, extras, (request) =>
-      this.inner.needs(native, ...needsArgs(layout, request), extras.signal),
+    return readSource(this.fonts, native, layout, extras, (request, signal) =>
+      this.inner.needs(native, ...needsArgs(layout, request), signal),
     );
   }
 
@@ -182,11 +189,8 @@ export class Renderer {
     } = splitExtras(options);
     const sources = scenes.map((scene) => ({ ...scene, node: toNativeSource(scene.node) }));
 
-    return collect(this.fonts, sources, layout, extras, (request) =>
-      this.inner.animationNeeds(
-        ...needsArgs({ ...layout, scenes: sources }, request),
-        extras.signal,
-      ),
+    return collect(this.fonts, sources, layout, extras, (request, signal) =>
+      this.inner.animationNeeds(...needsArgs({ ...layout, scenes: sources }, request), signal),
     );
   }
 

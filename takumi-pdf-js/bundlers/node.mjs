@@ -1,9 +1,17 @@
-import { readFileSync } from "node:fs";
-import * as wasm from "../dist/export.mjs";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { setWasmReader } from "../dist/native-backend.mjs";
 
-const wasmBytes = readFileSync(new URL("../pkg/takumi_pdf_wasm_bg.wasm", import.meta.url));
+// A bundler that inlines this file may leave the binary behind, so look the package up next.
+setWasmReader(() =>
+  readFile(new URL("../pkg/takumi_pdf_wasm_bg.wasm", import.meta.url)).catch(() =>
+    readFile(
+      createRequire(import.meta.url).resolve(
+        /* turbopackIgnore: true */ "takumi-pdf/takumi_pdf_wasm_bg.wasm",
+      ),
+    ),
+  ),
+);
 
-wasm.initSync({ module: wasmBytes });
-
-export * from "../dist/export.mjs";
-export default wasm.default;
+export * from "../dist/native.mjs";
+export { default } from "../dist/native.mjs";

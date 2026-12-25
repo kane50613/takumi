@@ -13,24 +13,41 @@ export async function GET() {
 }
 ```
 
-The same import works on Bun, Node.js, and Cloudflare Workers.
+On Node.js and Bun, PDFs render on worker threads, so your server keeps answering requests. Cloudflare Workers, Deno, and browsers render with WebAssembly on the calling thread. The API is the same.
 
-| Where         | Import                                         |
-| ------------- | ---------------------------------------------- |
-| Server        | `takumi-pdf`                                   |
-| Next.js       | `takumi-pdf/next`                              |
-| Browser       | `takumi-pdf/no-init` and `takumi-pdf/wasm-url` |
-| Manual set-up | `takumi-pdf/no-init`                           |
+| Where                                  | Import                                         |
+| -------------------------------------- | ---------------------------------------------- |
+| Node.js, Bun, Cloudflare Workers, Deno | `takumi-pdf`                                   |
+| Next.js Edge runtime                   | `takumi-pdf/next`                              |
+| Browser                                | `takumi-pdf/no-init` and `takumi-pdf/wasm-url` |
+| Manual set-up                          | `takumi-pdf/no-init`                           |
 
 Route examples: [Next.js](/docs/frameworks/nextjs#render-a-pdf), [SvelteKit](/docs/frameworks/sveltekit#render-a-pdf), [TanStack Start](/docs/frameworks/tanstack-start#render-a-pdf), [Astro](/docs/frameworks/astro#render-a-pdf), [Cloudflare Workers](/docs/frameworks/cloudflare-workers#render-a-pdf).
 
 ## Next.js
 
-`takumi-pdf/next` runs on the Node.js and Edge runtimes. You don't need `serverExternalPackages`.
+Keep `takumi-pdf` out of the bundle, so a deploy includes its native binary.
 
-```ts title="app/api/pdf/route.ts"
-import { render } from "takumi-pdf/next";
+```ts title="next.config.ts"
+import type { NextConfig } from "next";
+
+const config: NextConfig = {
+  serverExternalPackages: ["takumi-pdf"], // [!code ++]
+};
+
+export default config;
 ```
+
+On the Edge runtime, import from `takumi-pdf/next` instead. It needs no config.
+
+## PDFs render with WebAssembly on the JavaScript thread
+
+`takumi-pdf` warns once, with the reason, when a Node.js or Bun server cannot load `@takumi-rs/core`. PDFs still render, but each one blocks other requests until it finishes.
+
+- In Next.js, add the config above.
+- With pnpm and esbuild, webpack, or `bun build`, keep `takumi-pdf` out of the bundle, as in `--external:takumi-pdf`.
+- In a Docker image, install dependencies inside the image, so you get the binary for its platform.
+- With `bun build --compile` for another platform, [install its addon first](/docs/frameworks/bun-compile#build-for-another-platform).
 
 ## In the browser
 

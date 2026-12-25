@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
 import { container, text } from "@takumi-rs/helpers";
-import { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import init, { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import { native } from "./backend";
 
 const renderer = new PdfRenderer();
 
@@ -243,6 +244,16 @@ test("rejects an unknown size keyword", async () => {
   );
 });
 
+test("says what a mistyped option takes", async () => {
+  for (const options of [{ size: 4 }, { margin: "wide" }, { pageRanges: ["2-3"] }, { tagged: 1 }]) {
+    const [name] = Object.keys(options);
+
+    await expect(renderer.render(doc, { size: "a4", ...options } as never)).rejects.toThrow(
+      `\`${name}\` must`,
+    );
+  }
+});
+
 test("measures a band at full page width with counters filled", async () => {
   const footer = container({
     style: { display: "flex", columnGap: 3, fontSize: 12 },
@@ -352,17 +363,33 @@ test.each(["gradient-lossless.webp", "gradient-alpha.webp"])("embeds %s", async 
   expect(decoder.decode(pdf)).toContain("/Subtype/Image");
 });
 
-test("rejects a filter it cannot apply to a JPEG", async () => {
+// CI sets this where it built the native binary, so a binding that fails to load cannot pass as wasm.
+test.if(process.env.TAKUMI_PDF_EXPECT_NATIVE === "1")("renders on the native binding", () => {
+  expect(native).toBe(true);
+});
+
+test("init resolves without a source", async () => {
+  await expect(init()).resolves.toBeDefined();
+});
+
+// The wasm build leaves out the JPEG decoder to stay small, so it cannot read the pixels a filter changes.
+test("filters a JPEG only where the binding decodes JPEG", async () => {
   const jpeg = new Uint8Array(
     readFileSync(new URL("../../takumi-pdf/tests/images/checker.jpg", import.meta.url)),
   );
-
-  await expect(
-    renderer.render(`<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`, {
+  const rendering = renderer.render(
+    `<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`,
+    {
       viewport: { width: 48, height: 48 },
       images: [{ src: "photo", data: jpeg }],
-    }),
-  ).rejects.toThrow("Image could not be decoded");
+    },
+  );
+
+  if (native) {
+    expect(pdfHeader(await rendering)).toBe("%PDF-");
+  } else {
+    await expect(rendering).rejects.toThrow("Image could not be decoded");
+  }
 });
 
 test("rejects a filter a PDF cannot express", async () => {

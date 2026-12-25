@@ -372,6 +372,35 @@ describe("@font-face files a prepared render loaded", () => {
 
     expect(call.mock.calls[0]?.[1].fontScope.failed).toEqual([url]);
   });
+
+  test("read again under the signal of the render that loads them", async () => {
+    const { fonts, files } = fontBackend();
+    const fetch = mock(async () => new Response(bytes()));
+    const reads = mock((_request: unknown, _signal: AbortSignal | undefined) => ({
+      images: [],
+      fonts: [],
+      fontFiles: [url],
+    }));
+    const preparing = new AbortController().signal;
+    const rendering = new AbortController().signal;
+    const prepared = await prepareSource(
+      fonts,
+      textNode("a"),
+      {},
+      { images: { fetch }, signal: preparing },
+      reads,
+    );
+
+    expect(reads.mock.calls.every(([, signal]) => signal === preparing)).toBe(true);
+
+    reads.mockClear();
+    files.clear();
+    fetch.mockImplementation(async () => new Response(null, { status: 404 }));
+    await renderPrepared(fonts, prepared, { signal: rendering }, () => undefined);
+
+    expect(reads).toHaveBeenCalled();
+    expect(reads.mock.calls.every(([, signal]) => signal === rendering)).toBe(true);
+  });
 });
 
 test("prepare loads each @font-face file once even when the cache releases it", async () => {

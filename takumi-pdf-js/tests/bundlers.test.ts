@@ -9,9 +9,9 @@ const cases = [
     name: "bun with unwasm",
     conditions: ["bun", "unwasm"],
     loader: "?module",
-    other: "readFileSync",
+    other: "readFile(",
   },
-  { name: "bun alone", conditions: ["bun"], loader: "readFileSync", other: "?module" },
+  { name: "bun alone", conditions: ["bun"], loader: "readFile(", other: "?module" },
 ];
 
 test.each(cases)(
@@ -29,6 +29,8 @@ test.each(cases)(
           "build",
           entry,
           "--target=node",
+          // The CI job that builds the wasm package has no build of it.
+          "--external=@takumi-rs/core",
           "--external=*.wasm",
           "--external=*.wasm?module",
           ...conditions.map((condition) => `--conditions=${condition}`),
