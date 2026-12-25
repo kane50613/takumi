@@ -51,7 +51,7 @@ use crate::{
     logical_rect::{AvailableLogicalSize, LogicalBoxStrut, LogicalOffset, LogicalSize},
     margin_strut::MarginStrut,
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
-    node::Node,
+    node::HtmlTag,
     relative_utils::compute_relative_offset,
     text_control::{TextControl, TextControlBox, baseline_for_empty_line},
     tree::{LayoutTree, RenderNode},
@@ -1081,8 +1081,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     ) || render_node
       .node
       .as_ref()
-      .and_then(Node::tag_name)
-      .is_some_and(|tag| tag.eq_ignore_ascii_case("button"))
+      .is_some_and(|node| node.is_element(HtmlTag::Button))
   }
 
   /// Blink's `ClampIntrinsicBlockSize`: for a text control the content block size its attributes

@@ -341,6 +341,18 @@ test("embeds JPEG and WebP image bytes", async () => {
   expect(bytes).toContain(decoder.decode(jpeg));
 });
 
+test.each(["gradient-lossless.webp", "gradient-alpha.webp"])("embeds %s", async (name) => {
+  const data = new Uint8Array(
+    readFileSync(new URL(`../../takumi-pdf/tests/images/${name}`, import.meta.url)),
+  );
+  const pdf = await renderer.render(`<img src="image" style="width:64px;height:64px" />`, {
+    viewport: { width: 64, height: 64 },
+    images: [{ src: "image", data }],
+  });
+
+  expect(decoder.decode(pdf)).toContain("/Subtype/Image");
+});
+
 // CI sets this where it built the native binary, so a binding that fails to load cannot pass as wasm.
 test.if(process.env.TAKUMI_PDF_EXPECT_NATIVE === "1")("renders on the native binding", () => {
   expect(native).toBe(true);

@@ -1,6 +1,7 @@
 use std::{collections::BTreeSet, fs};
 
 use takumi::{needs, prelude::*};
+use takumi_core::resources::image::to_data_url;
 
 use crate::test_utils::{CONTEXT, repo_base_path};
 
@@ -87,6 +88,28 @@ fn loaded_fonts<const N: usize>(urls: [&str; N]) -> Fonts {
   }
 
   fonts
+}
+
+#[test]
+fn needs_keeps_every_url_for_repeated_uses_of_one_font_file() {
+  let bytes = fs::read(repo_base_path(MANROPE)).unwrap();
+  let url = to_data_url("font/woff2", &bytes);
+  let css = format!("@font-face {{ font-family: Face; src: url({url}); }}");
+  let mut fonts = CONTEXT.clone();
+
+  assert_eq!(reached(&fonts, &css, "Face", "abc"), urls([&url]));
+
+  for name in [url.as_str(), MANROPE] {
+    fonts
+      .load_font_file(name, FontSource::from(bytes.clone()))
+      .unwrap();
+  }
+
+  let expected = urls([&url, MANROPE]);
+
+  for text in ["abc", "xyz"] {
+    assert_eq!(read(&fonts, &css, "Face", text).loaded_font_files, expected);
+  }
 }
 
 #[test]

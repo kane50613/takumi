@@ -1078,9 +1078,14 @@ impl FlexLayoutAlgorithm<'_, '_> {
         let data = &mut line.line_items_data[item_index];
 
         data.main_axis_final_size += cloned_block_decorations;
-        data.total_remaining_block_size -= result.size.block_size - cloned_block_decorations;
+        // Blink's `PlaceFlexItems` leaves the cloned decorations out here, so the items after a
+        // cloned item that broke overlap it by them, as Chrome 159 renders.
+        data.total_remaining_block_size -= result.size.block_size;
         if data.total_remaining_block_size < LayoutUnit::ZERO
-          && result.break_info.break_token.is_none()
+          && is_at_block_end
+          && !item_break_token
+            .as_deref()
+            .is_some_and(|token| token.is_at_block_end)
         {
           let expansion = -data.total_remaining_block_size;
 

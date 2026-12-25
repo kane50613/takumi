@@ -26,7 +26,7 @@ use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
   fonts::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList},
-  form_control::{is_drop_down_select, is_element, text_content},
+  form_control::{is_drop_down_select, text_content},
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Rect, Size},
   layout::{
     block_node::LayoutCache,
@@ -46,7 +46,7 @@ use crate::{
     list_marker::{
       ListItemCounts, ListItemOrdinals, counts_list_items, is_list_owner, list_marker,
     },
-    node::{Node, NodeKind, NodeStyleLayers, TextData},
+    node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData},
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
     table::{ColumnConstraints, HiddenParts, TableFragment, TableStructure},
     text_control::{TextControl, TextControlBox},
@@ -1884,8 +1884,7 @@ impl RenderNode {
     if self
       .node
       .as_ref()
-      .and_then(Node::tag_name)
-      .is_some_and(|tag| tag.eq_ignore_ascii_case("svg"))
+      .is_some_and(|node| node.is_element(HtmlTag::Svg))
     {
       return Cow::Owned(context.for_svg_element());
     }
@@ -3070,7 +3069,7 @@ impl PendingRenderNode {
     let (style, sizing, current_color) =
       parent_context.resolve_child_style(&mut node, source_order, walk.matched_declarations);
     // A textarea's value is its text content, which its children stop carrying once taken.
-    if is_element(&node, "textarea") && matches!(node.kind, NodeKind::Container { .. }) {
+    if node.is_element(HtmlTag::Textarea) && matches!(node.kind, NodeKind::Container { .. }) {
       walk.source_cursor += node.subtree_len() - 1;
       node.kind = NodeKind::Text(TextData {
         text: text_content(&node),
@@ -3527,10 +3526,7 @@ impl RenderContext {
       .unwrap_or(&default_matched);
     // `rem` resolves against the viewport in a tree built in code, and the `<html>` element in a
     // parsed document.
-    let is_document_root = source_order == 0
-      && node
-        .tag_name()
-        .is_some_and(|tag| tag.eq_ignore_ascii_case("html"));
+    let is_document_root = source_order == 0 && node.is_element(HtmlTag::Html);
     let layers = node.take_style_layers();
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
