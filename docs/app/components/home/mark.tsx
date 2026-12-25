@@ -8,8 +8,4 @@ export const css = `
   @media (max-aspect-ratio: 2/5) { .mark { grid-template-columns: 1fr } }
 `;
 
-export function LogoMark() {
-  return <Mark word="TAKUMI" />;
-}
-
-export const draw = (options: RenderOptions) => render(<LogoMark />, { ...options, css });
+export const draw = (options: RenderOptions) => render(<Mark />, { ...options, css });

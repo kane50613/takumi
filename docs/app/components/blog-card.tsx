@@ -31,7 +31,7 @@ export function BlogCard({
       }}
     >
       <div style={{ width: 420, height: 630, flexShrink: 0 }}>
-        <Mark word="TAKUMI" columns={2} />
+        <Mark columns={2} />
       </div>
       <div
         style={{

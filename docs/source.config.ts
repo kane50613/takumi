@@ -30,8 +30,7 @@ export const blog = defineDocs({
       description: z.string(),
       date: z.coerce.date(),
       authors: z.array(z.enum(["kane"])),
-      tags: z.array(z.string()),
-      mark: z.string().regex(/^[AIKLMOTU]{2,6}$/),
+      tags: z.tuple([z.enum(["Product", "Tech"])]),
     }),
     postprocess: {
       includeProcessedMarkdown: true,
