@@ -91,11 +91,11 @@ class NodeBuilder {
 
     if (element.name === "img") {
       const src = element.attributes?.src;
-      if (!src) {
-        throw new Error("Image element must have a 'src' prop.");
+      if (!src && !element.attributes?.srcset) {
+        throw new Error("Image element must have a 'src' or 'srcset' attribute.");
       }
 
-      nodes.push(image({ src: decodeHtmlEntities(src), ...metadata }));
+      nodes.push(image({ src: decodeHtmlEntities(src ?? ""), ...metadata }));
       return;
     }
 

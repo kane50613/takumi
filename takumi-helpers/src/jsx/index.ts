@@ -179,13 +179,12 @@ class NodeBuilder implements RenderEnv {
     }
 
     if (isHtmlElement(element, "img")) {
-      if (!element.props.src) {
-        throw new Error("Image element must have a 'src' prop.");
+      const { src, srcSet } = element.props;
+      if (!src && !srcSet) {
+        throw new Error("Image element must have a 'src' or 'srcSet' prop.");
       }
 
-      return nodeResult(
-        image({ src: element.props.src, ...pixelDimensions(element.props), ...metadata }),
-      );
+      return nodeResult(image({ src: src || "", ...pixelDimensions(element.props), ...metadata }));
     }
 
     if (isHtmlElement(element, "svg")) {

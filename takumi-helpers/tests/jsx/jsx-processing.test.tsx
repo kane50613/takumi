@@ -482,8 +482,23 @@ describe("fromJsx", () => {
 
   test("handles img without src satisfies container", async () => {
     await expect(fromJsx(<img alt="No src" />)).rejects.toThrowError(
-      "Image element must have a 'src' prop.",
+      "Image element must have a 'src' or 'srcSet' prop.",
     );
+  });
+
+  test("keeps an img that has only srcSet, as srcset", async () => {
+    const { node } = await fromJsx(<img srcSet="a.png 1x, b.png 2x" />);
+
+    expect(node).toMatchObject({
+      type: "image",
+      src: "",
+      attributes: { srcset: "a.png 1x, b.png 2x" },
+    });
+    expect(fromHtml('<img srcset="a.png 1x">').node).toMatchObject({
+      type: "image",
+      src: "",
+      attributes: { srcset: "a.png 1x" },
+    });
   });
 
   test("handles external lucide-react icon", async () => {

@@ -4,10 +4,12 @@ mod element_hints;
 mod html_dimension;
 mod image;
 mod input;
+mod responsive_image;
 mod table_cell;
 mod tag;
 
 pub(crate) use directionality::DirectionStyle;
+pub(crate) use responsive_image::{Selection, select_image_sources};
 pub(crate) use tag::{HtmlTag, Tag};
 
 use std::{cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
@@ -110,6 +112,8 @@ pub(crate) struct NodeMetadata {
   pub lang: Option<Lang>,
   /// The owner a `<style>` child of the element names, which an `@scope` without a start roots at.
   pub style_owner: Option<u32>,
+  /// What source selection changed on an `<img>`.
+  pub selection: Option<Box<Selection>>,
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -469,6 +473,7 @@ impl Node {
       dir: _,
       lang: _,
       style_owner: _,
+      selection: _,
     } = &self.metadata;
 
     matches!(self.kind, NodeKind::Text(_))
@@ -948,11 +953,16 @@ impl Node {
 
   /// The URL an `<img>` loads, which its `src` attribute reads.
   fn img_src(&self) -> Option<&str> {
-    let NodeKind::Image(ImageData {
-      src: ImageSourceInput::Url(src),
-      ..
-    }) = &self.kind
-    else {
+    let NodeKind::Image(image) = &self.kind else {
+      return None;
+    };
+    let authored = self
+      .metadata
+      .selection
+      .as_ref()
+      .and_then(|selection| selection.authored_src.as_ref())
+      .unwrap_or(&image.src);
+    let ImageSourceInput::Url(src) = authored else {
       return None;
     };
 

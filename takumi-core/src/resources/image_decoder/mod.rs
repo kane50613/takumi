@@ -271,6 +271,16 @@ impl DetectedImageFormat {
     }
   }
 
+  /// Whether this build has the format's decoder.
+  fn is_compiled_in(self) -> bool {
+    match self {
+      Self::Png => cfg!(feature = "png"),
+      Self::Jpeg => cfg!(feature = "jpeg"),
+      Self::Gif => cfg!(feature = "gif"),
+      Self::WebP => cfg!(feature = "webp"),
+    }
+  }
+
   fn name(self) -> &'static str {
     match self {
       Self::Png => "PNG",
@@ -287,20 +297,37 @@ impl Display for DetectedImageFormat {
   }
 }
 
+/// Whether this build decodes images of the MIME type `mime`, by the types Blink's
+/// `MIMETypeRegistry::IsSupportedImageMIMEType` takes.
+pub(crate) fn decodes_mime(mime: &str) -> bool {
+  let is = |other: &str| mime.eq_ignore_ascii_case(other);
+
+  if is("image/svg+xml") {
+    return cfg!(feature = "svg-sizing");
+  }
+
+  [
+    DetectedImageFormat::Png,
+    DetectedImageFormat::Jpeg,
+    DetectedImageFormat::Gif,
+    DetectedImageFormat::WebP,
+  ]
+  .into_iter()
+  .filter(|format| format.is_compiled_in())
+  .any(|format| {
+    is(format.mime())
+      || match format {
+        DetectedImageFormat::Png => is("image/apng"),
+        DetectedImageFormat::Jpeg => is("image/jpg"),
+        _ => false,
+      }
+  })
+}
+
 /// Whether these bytes are a format this build has no decoder for.
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 pub(crate) fn decoder_compiled_out(bytes: &[u8]) -> bool {
-  match detect_image_format(bytes) {
-    #[cfg(not(feature = "gif"))]
-    Some(DetectedImageFormat::Gif) => true,
-    #[cfg(not(feature = "png"))]
-    Some(DetectedImageFormat::Png) => true,
-    #[cfg(not(feature = "jpeg"))]
-    Some(DetectedImageFormat::Jpeg) => true,
-    #[cfg(not(feature = "webp"))]
-    Some(DetectedImageFormat::WebP) => true,
-    _ => false,
-  }
+  detect_image_format(bytes).is_some_and(|format| !format.is_compiled_in())
 }
 
 /// Dimensions from the format header, for a format whose decoder is compiled out.
