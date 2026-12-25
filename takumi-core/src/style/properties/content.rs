@@ -163,19 +163,43 @@ impl<'i> FromCss<'i> for ContentValue {
       return Ok(ContentValue::Normal);
     }
 
-    let mut items = Vec::new();
-    while !input.is_exhausted() {
-      items.push(ContentItem::from_css_in(input, mode)?);
-    }
+    let mut items = vec![ContentItem::from_css_in(input, mode)?];
 
-    if items.is_empty() {
-      return Err(unexpected_token!(Self, &Token::WhiteSpace("")));
+    while !input.is_exhausted() {
+      if input.try_parse(|input| input.expect_delim('/')).is_ok() {
+        skip_alternative_text(input, mode)?;
+        break;
+      }
+
+      items.push(ContentItem::from_css_in(input, mode)?);
     }
 
     Ok(ContentValue::Items(items.into_boxed_slice()))
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["none", "normal", "<string>", "<image>"];
+}
+
+/// Reads the [alternative text](https://drafts.csswg.org/css-content-3/#alt) after the `/`, which
+/// assistive technology reads in place of the content. No backend writes it yet.
+fn skip_alternative_text<'i>(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, ()> {
+  loop {
+    let start = input.state();
+
+    if matches!(
+      ContentItem::from_css_in(input, mode)?,
+      ContentItem::Image(_)
+    ) {
+      input.reset(&start);
+      let token = input.next()?.clone();
+
+      return Err(unexpected_token!(ContentItem, &token));
+    }
+
+    if input.is_exhausted() {
+      return Ok(());
+    }
+  }
 }
 
 impl<'i> FromCss<'i> for ContentItem {
@@ -364,6 +388,24 @@ mod tests {
       parse("\"Prefix: \" attr(name) url(\"icon.png\")"),
       ContentValue::Items(items) if items.len() == 3
     );
+  }
+
+  #[test]
+  fn alternative_text_leaves_the_drawn_items() {
+    let icon = parse("\"\\f015\"");
+
+    for alternative in ["\"\"", "\"Home\"", "\"Go \" attr(label) counter(item)"] {
+      assert_eq!(parse(&format!("\"\\f015\" / {alternative}")), icon);
+    }
+
+    for css in [
+      "\"x\" /",
+      "/ \"x\"",
+      "\"x\" / \"y\" / \"z\"",
+      "\"x\" / url(\"icon.png\")",
+    ] {
+      assert!(ContentValue::from_css_str(css).is_err(), "{css}");
+    }
   }
 
   #[test]
