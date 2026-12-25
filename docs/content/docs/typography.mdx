@@ -23,7 +23,20 @@ The value is `grow`, `shrink`, or `none`, then an optional target and a percenta
 | `per-line`             | Each line scales, except the last and before a forced break |
 | `per-line-all`         | Every line scales                                           |
 
-To find the largest font size that fits in several lines, search with [`measure()`](/docs/reference/measure).
+### Several lines
+
+`text-fit` never wraps the text again, so it cannot shrink a title to two lines. `fitFontSize` finds the largest font size that does.
+
+```tsx twoslash
+import { fitFontSize, render } from "takumi-js";
+
+const title = (fontSize: number) => <h1 style={{ margin: 0, fontSize }}>A title of any length</h1>;
+const fontSize = await fitFontSize(title, { width: 720, min: 48, max: 108, maxLines: 2 });
+
+const image = await render(title(fontSize ?? 48), { width: 720, height: 400 });
+```
+
+It returns `null` when even `min` does not fit. Pass `height` to limit the height as well, and the `fonts` and `css` you render with. Leave `line-clamp` out of the content, since cut text always fits.
 
 ## Truncate [#truncation]
 
