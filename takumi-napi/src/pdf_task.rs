@@ -5,14 +5,14 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use takumi_bindings_common::{
   input::{ListedFont, ListedFonts},
-  pdf::{Document, MeasuredSize, options::PdfRenderOptions},
+  pdf::{Document, MeasuredSize, RenderedPdf, options::PdfRenderOptions},
 };
 use takumi_core::{Fonts, layout::needs::RenderNeeds as DocumentNeeds};
 
 use crate::{
   NodeSource, map_error,
   pool::install,
-  renderer::{PdfMeasuredSize, RenderNeeds, RendererState},
+  renderer::{PdfFile, PdfMeasuredSize, RenderNeeds, RendererState},
 };
 
 /// A document and its options as JS passed them, parsed on the worker.
@@ -50,12 +50,12 @@ impl PdfJob {
   }
 }
 
-/// A render to PDF bytes.
+/// A render to a PDF file.
 pub struct PdfRenderTask(pub(crate) PdfJob);
 
 impl Task for PdfRenderTask {
-  type Output = Vec<u8>;
-  type JsValue = Buffer;
+  type Output = RenderedPdf;
+  type JsValue = PdfFile;
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
@@ -68,7 +68,10 @@ impl Task for PdfRenderTask {
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(output.into())
+    Ok(PdfFile {
+      page_count: output.page_count as u32,
+      data: output.bytes.into(),
+    })
   }
 }
 

@@ -156,7 +156,7 @@ export type PdfBinding = WasmBinding<RegisteredFamily> & {
     source: BindingSource,
     options: PdfRenderOptions,
     signal?: AbortSignal,
-  ): Awaitable<Uint8Array>;
+  ): Awaitable<{ data: Uint8Array; pageCount: number }>;
   measure(
     source: BindingSource,
     options: BindingMeasureOptions,
@@ -206,13 +206,17 @@ export class BackendPdfRenderer extends WasmRenderer<RegisteredFamily, PdfBindin
     options: RenderOptions = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
     const { inner, fonts } = await this.ready();
-
-    return renderPrepared(
+    const { onLayout, ...rest } = options;
+    const { data, pageCount } = await renderPrepared(
       fonts,
-      node instanceof Prepared ? node : await this.read(node, options, readSource),
-      node instanceof Prepared ? options : { signal: options.signal },
-      async (native, opts, signal) => plainBytes(await inner.render(native, opts, signal)),
+      node instanceof Prepared ? node : await this.read(node, rest, readSource),
+      node instanceof Prepared ? rest : { signal: options.signal },
+      (native, opts, signal) => inner.render(native, opts, signal),
     );
+
+    await onLayout?.({ pageCount });
+
+    return plainBytes(data);
   }
 
   /**

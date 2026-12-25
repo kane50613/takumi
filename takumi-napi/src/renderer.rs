@@ -192,6 +192,16 @@ pub struct PdfMeasuredSize {
   pub height: f64,
 }
 
+/// A PDF file and how many pages it has.
+#[napi(object)]
+pub struct PdfFile {
+  /// The file's bytes.
+  #[napi(ts_type = "Buffer<ArrayBuffer>")]
+  pub data: Buffer,
+  /// The pages in the file.
+  pub page_count: u32,
+}
+
 /// The main renderer for Takumi image rendering engine (Node.js version).
 #[napi]
 pub struct Renderer {
@@ -522,11 +532,11 @@ impl Renderer {
     ))
   }
 
-  /// Renders a node tree or HTML to PDF bytes on a worker.
+  /// Renders a node tree or HTML to a PDF on a worker.
   #[napi(
     js_name = "renderPdf",
     ts_args_type = "source: Node | string | { json: string }, options?: PdfRenderOptions, signal?: AbortSignal",
-    ts_return_type = "Promise<Buffer<ArrayBuffer>>"
+    ts_return_type = "Promise<PdfFile>"
   )]
   pub fn render_pdf(
     &self,

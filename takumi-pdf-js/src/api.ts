@@ -311,9 +311,17 @@ export type RenderOptions = (PagedOptions | ViewportOptions) &
      * `"ua2"`, which forbid glyph 0.
      */
     uncoveredText?: UncoveredText;
+    /** Runs before the render resolves, with what the layout found. An error or rejection rejects the render. */
+    onLayout?: (layout: LayoutInfo) => void | Promise<void>;
     /** Stops the render before it reads the document or draws it. */
     signal?: AbortSignal;
   };
+
+/** What {@link RenderOptions.onLayout} learns about a render. */
+export type LayoutInfo = {
+  /** The pages in the PDF, so with `pageRanges` only the ones it keeps. */
+  pageCount: number;
+};
 
 /** The render options that only change how laid-out pages are written to the file. */
 type OutputOnly =
@@ -321,6 +329,7 @@ type OutputOnly =
   | "outline"
   | "backgroundColor"
   | "uncoveredText"
+  | "onLayout"
   | "pdfa"
   | "tagged"
   | "attachments";
@@ -341,7 +350,7 @@ export type PrepareOptions = DistributiveOmit<RenderOptions, OutputOnly | "image
 export type PreparedRenderOptions = ConformanceOptions &
   Pick<
     PagedOptions & RenderOptions,
-    "metadata" | "outline" | "backgroundColor" | "uncoveredText"
+    "metadata" | "outline" | "backgroundColor" | "uncoveredText" | "onLayout"
   > & {
     signal?: AbortSignal;
   };

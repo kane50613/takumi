@@ -244,6 +244,9 @@ export type MeasureOptions = (
   Pick<PdfRenderOptions, "images" | "css" | "cssVariables" | "fontFamilies" | "lang">;
 
 /** A node tree's laid-out size in CSS px. */
+/** A PDF file and how many pages it has. */
+export type RenderedPdf = { data: Uint8Array<ArrayBuffer>; pageCount: number };
+
 export type MeasuredSize = { width: number; height: number };
 
 /** The images a node tree looks up by URL and the listed fonts the render loads, read after the cascade. */

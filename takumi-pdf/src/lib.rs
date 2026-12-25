@@ -285,12 +285,30 @@ pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
 /// when [`PdfOptions::page`] is set.
 pub fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
+  render_document(options).map(|rendered| rendered.bytes)
+}
+
+/// [`render`], with what its layout found out besides the bytes.
+pub fn render_document(options: PdfOptions<'_>) -> Result<RenderedPdf, PdfError> {
   render_settling(options, SETTLED_PAGES)
+}
+
+/// A PDF [`render_document`] wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RenderedPdf {
+  /// The PDF file.
+  pub bytes: Vec<u8>,
+  /// The pages in the file, which [`PdfOptions::page_ranges`] can make fewer than the document has.
+  pub page_count: usize,
 }
 
 /// [`render`] with `settle`, given the layout, saying how many of the first pages of a document
 /// that streams are safe to draw.
-fn render_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Vec<u8>, PdfError> {
+fn render_settling(
+  mut options: PdfOptions<'_>,
+  settle: Settle<'_>,
+) -> Result<RenderedPdf, PdfError> {
   let attachments = take(&mut options.attachments);
   let mut pdf = open_document(&options, attachments)?;
   let tagged = options.writes_structure();
@@ -371,7 +389,10 @@ fn render_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Ve
     return Err(error);
   }
 
-  pdf.finish().map_err(PdfError::Writer)
+  Ok(RenderedPdf {
+    page_count: pdf.page_count(),
+    bytes: pdf.finish().map_err(PdfError::Writer)?,
+  })
 }
 
 /// A document with its validators, metadata and attachments set, before any

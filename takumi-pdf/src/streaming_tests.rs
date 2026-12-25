@@ -74,7 +74,7 @@ struct Rendered {
 fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
   let laid_at_first_page = Cell::new(usize::MAX);
   let layouts = Cell::new(0);
-  let pdf = render_settling(options, &|layout| {
+  let rendered = render_settling(options, &|layout| {
     let settled = layout.settled_pages();
 
     if layout.page_count() == 1 {
@@ -88,9 +88,11 @@ fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
   })
   .expect("the document renders");
 
+  assert_eq!(rendered.page_count, page_count(&rendered.bytes));
+
   Rendered {
-    pages: page_count(&pdf),
-    pdf,
+    pages: rendered.page_count,
+    pdf: rendered.bytes,
     layouts: layouts.get(),
     laid_at_first_page: laid_at_first_page.get(),
   }
@@ -106,6 +108,7 @@ fn render_after_layout(options: PdfOptions<'_>) -> Vec<u8> {
     }
   })
   .expect("the document renders")
+  .bytes
 }
 
 /// Renders the document both ways and checks the bytes, and returns how the first went.
@@ -544,7 +547,7 @@ fn an_absolute_box_found_on_a_later_page_holds_the_pages_of_its_containing_block
 
   assert!(rendered.pages > 3);
   assert_ne!(
-    next_page_laid, rendered.pdf,
+    next_page_laid.bytes, rendered.pdf,
     "the box paints on a page before the one that lays it out"
   );
   assert!(rendered.laid_at_first_page > 3);

@@ -86,6 +86,24 @@ Leave out `from` to start at page 1, or `to` to run to the end. Page numbers sti
 
 The render fails if a range names page 0, runs backwards, or keeps no page.
 
+## Count the pages
+
+`onLayout` tells you how many pages the PDF has.
+
+```tsx twoslash
+import { render } from "takumi-pdf";
+
+let pages = 0;
+
+const pdf = await render(<h1>Report</h1>, {
+  onLayout: ({ pageCount }) => {
+    pages = pageCount;
+  },
+});
+```
+
+With `pageRanges`, it counts only the pages you keep. To print the total on a page, use [`<TotalPages />`](/docs/pdf/headers).
+
 ## Watermarks
 
 A `position: fixed` box repeats on every page.
