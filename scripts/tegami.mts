@@ -101,10 +101,10 @@ const bumpDep = ({
   kind: string;
 }): BumpType | false => (dependent.version && kind === "dependencies" ? "patch" : false);
 
-// v2 releases from its own branch beside the v3 alpha on master, each with its own version PR.
+// The v3 alpha releases from its own branch beside master, each with its own version PR.
 const versionPr =
-  process.env.GITHUB_REF_NAME === "v2"
-    ? { base: "v2", branch: "tegami/version-packages-v2" }
+  process.env.GITHUB_REF_NAME === "v3"
+    ? { base: "v3", branch: "tegami/version-packages-v3" }
     : { base: "master" };
 
 const paper = tegami({
