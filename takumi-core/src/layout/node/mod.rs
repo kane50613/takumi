@@ -2,6 +2,7 @@ mod container;
 mod directionality;
 mod element_hints;
 mod html_dimension;
+pub(crate) mod html_integer;
 mod image;
 mod input;
 mod table_cell;
