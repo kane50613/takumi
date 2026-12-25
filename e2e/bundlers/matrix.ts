@@ -189,6 +189,19 @@ export const cells: Cell[] = [
     backend: "native",
   },
   {
+    // Next.js traces the files Node.js loads, and Bun has to run on those.
+    name: "next webpack standalone on bun",
+    cwd: "next-node",
+    build: ["../node_modules/.bin/next", "build", "--webpack"],
+    out: ".next/standalone",
+    runtime: "bun",
+    entry: "next-node/server.js",
+    mode: "server",
+    path: "/og",
+    isolated: true,
+    backend: "native",
+  },
+  {
     name: "next edge runtime",
     cwd: "next-edge",
     build: ["../node_modules/.bin/next", "build", "--turbopack"],

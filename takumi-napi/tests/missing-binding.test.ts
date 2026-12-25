@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 
 // The shipped loader in `dist`, whose `TAKUMI_CORE_TARGET` names the only binary it tries.
-test.each(["export.mjs", "export.bun.mjs", "export.cjs"])(
+test.each(["export.mjs", "export.cjs"])(
   "%s names the platform package it could not load",
   (output) => {
     const { stderr, exitCode } = Bun.spawnSync({

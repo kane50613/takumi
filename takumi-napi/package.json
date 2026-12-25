@@ -47,8 +47,8 @@
         "default": "./not-available.js"
       },
       "bun": {
-        "types": "./dist/export.d.mts",
-        "default": "./dist/export.bun.mjs"
+        "types": "./dist/export.d.cts",
+        "default": "./dist/export.cjs"
       },
       "import": {
         "types": "./dist/export.d.mts",
