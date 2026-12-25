@@ -29,8 +29,9 @@ export const blog = defineDocs({
     schema: pageSchema.extend({
       description: z.string(),
       date: z.coerce.date(),
-      authors: z.array(z.string()),
+      authors: z.array(z.enum(["kane"])),
       tags: z.array(z.string()),
+      mark: z.string().regex(/^[AIKLMOTU]{2,6}$/),
     }),
     postprocess: {
       includeProcessedMarkdown: true,

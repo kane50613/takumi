@@ -12,6 +12,7 @@ import { blog, docs } from "./.source/server";
 import sticker from "./public/sticker.svg?raw";
 import { baseOptions, SITE_NAME, SITE_URL } from "./app/layout-config";
 import { SearchDialog } from "./app/components/search/dialog";
+import { BlogCard } from "./app/components/blog-card";
 import { BlogIndex, BlogPostView, BlogTag, BlogTags } from "./app/components/blog";
 
 const SITE_HEAD: HeadTag[] = [
@@ -38,7 +39,15 @@ const SITE_HEAD: HeadTag[] = [
 ];
 
 const OG_FONTS = googleFonts([{ name: "Noto Serif", weight: [600, 800] }]);
-const BLOG_OG_FONTS = googleFonts([{ name: "Geist", weight: 600 }]);
+const BLOG_OG_FONTS = googleFonts([{ name: "Geist", weight: [400, 600] }]);
+
+const AUTHORS = {
+  kane: {
+    name: "Kane Wang",
+    url: "https://github.com/kane50613",
+    image: "https://github.com/kane50613.png?size=40",
+  },
+};
 
 export const app = createPress(
   {
@@ -51,7 +60,7 @@ export const app = createPress(
   linkValidationPlugin(),
   blogPlugin({
     source: "blog",
-    authors: { kane: { name: "Kane Wang", url: "https://github.com/kane50613" } },
+    authors: AUTHORS,
   }),
 );
 
@@ -80,37 +89,13 @@ export default app.config({
         if (page.type === "blog") {
           return {
             node: (
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                  width: "100%",
-                  height: "100%",
-                  padding: 80,
-                  backgroundColor: "white",
-                  color: "#111111",
-                  fontFamily: "Geist",
-                }}
-              >
-                <img
-                  src={sticker}
-                  alt={SITE_NAME}
-                  style={{ height: 96, alignSelf: "flex-start" }}
-                />
-                <div
-                  style={{
-                    fontSize: 80,
-                    fontWeight: 600,
-                    lineHeight: 1.05,
-                    letterSpacing: "-0.04em",
-                    textWrap: "balance",
-                    lineClamp: 4,
-                  }}
-                >
-                  {page.data.title}
-                </div>
-              </div>
+              <BlogCard
+                title={page.data.title}
+                description={page.data.description}
+                authors={page.data.authors.map((author) => AUTHORS[author].name)}
+                date={page.data.date}
+                tags={page.data.tags}
+              />
             ),
             options: { fonts: BLOG_OG_FONTS },
           };

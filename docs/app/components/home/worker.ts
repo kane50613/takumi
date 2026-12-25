@@ -15,11 +15,11 @@ if (import.meta.env.DEV) {
 const mark = import("./mark");
 
 async function save(file: string, { width, height }: Request): Promise<Blob> {
-  const { Mark, css, draw } = await mark;
+  const { LogoMark, css, draw } = await mark;
 
   if (file.endsWith(".pdf")) {
     const pdf = await import("takumi-pdf");
-    const bytes = await pdf.render(createElement(Mark), { viewport: { width, height }, css });
+    const bytes = await pdf.render(createElement(LogoMark), { viewport: { width, height }, css });
 
     return new Blob([bytes.slice()], { type: "application/pdf" });
   }
