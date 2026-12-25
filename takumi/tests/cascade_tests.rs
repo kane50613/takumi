@@ -2784,3 +2784,38 @@ fn a_drop_down_select_shows_its_selected_option() {
   );
   assert!(wide > width("<select><option selected>B</option></select>"));
 }
+
+/// https://drafts.csswg.org/css-flexbox/#min-size-auto
+#[test]
+fn a_min_content_min_height_holds_a_scrolling_flex_item() {
+  let root =
+    Node::container([block_of([block("tall")]).with_class_name("item")]).with_class_name("column");
+  let result = measure_with_css(
+    Node::container([root]),
+    r#"
+      .column { display: flex; flex-direction: column; height: 40px; }
+      .item { overflow: auto; min-height: min-content; }
+      .tall { height: 80px; }
+    "#,
+  );
+
+  assert_eq!(result.children[0].children[0].height, 80.0);
+}
+
+/// https://drafts.csswg.org/css-tables-3/#row-layout
+#[test]
+fn a_scrolling_percentage_box_takes_its_min_height_while_its_table_sizes_rows() {
+  let scroller = block_of([block("tall")]).with_class_name("scroller");
+  let cell = Node::container([scroller]).with_class_name("cell");
+  let result = measure_with_css(
+    Node::container([Node::container([cell]).with_class_name("table")]),
+    r#"
+      .table { display: table; height: 10px; }
+      .cell { display: table-cell; }
+      .scroller { height: 100%; min-height: 100px; overflow-y: scroll; }
+      .tall { height: 200px; }
+    "#,
+  );
+
+  assert_eq!(result.children[0].height, 100.0);
+}

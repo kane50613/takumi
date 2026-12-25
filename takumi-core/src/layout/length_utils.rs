@@ -713,6 +713,12 @@ impl<'a> LengthResolver<'a> {
   ) -> Option<LayoutUnit> {
     let style = self.style;
     let height = &style.size.height;
+    // https://drafts.csswg.org/css-tables-3/#row-layout
+    if self.space.is_restricted_block_size_table_cell_child {
+      return Some(
+        self.resolve_initial_min_block_length(&style.min_size.height, override_available_size),
+      );
+    }
     let may_apply_aspect_ratio = style.aspect_ratio.is_some() && inline_size.is_some();
     let auto_length = if self.space.available_block_size.is_none() {
       LayoutLength::FitContent

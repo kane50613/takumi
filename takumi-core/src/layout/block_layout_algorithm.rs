@@ -1560,6 +1560,12 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     builder.available_block_size = child_available_size.block_size;
     builder.percentage_resolution_inline_size = self.child_percentage_size.inline_size;
     builder.percentage_resolution_block_size = self.child_percentage_size.block_size;
+    builder.is_restricted_block_size_table_cell_child = space.is_restricted_block_size_table_cell
+      && self.child_percentage_size.block_size.is_none()
+      && child_style.size.height.has_percent()
+      && child_style.overflow.y.is_auto_or_scroll()
+      && !child_style.is_replaced
+      && child.is_some_and(|child| self.tree.render_node(child).text_control.is_none());
     builder.is_new_formatting_context = is_new_fc;
     builder.cache_slot = space.cache_slot;
 

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="500" height="130" viewBox="0 0 500 130">
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="130" viewBox="0 0 700 130">
   <rect x="16" y="16" width="80" height="80" fill="#e0e7ff"/>
   <clipPath id="cp0">
     <path d="M16 16h80v80h-80v-80Z"/>
@@ -48,6 +48,60 @@
   </g>
   <rect x="304" y="16" width="80" height="80" fill="#e0e7ff"/>
   <rect x="304" y="66" width="80" height="20" fill="#10b981"/>
+  <rect x="400" y="16" width="80" height="80" fill="#e0e7ff"/>
+  <clipPath id="cp2">
+    <path d="M400 16h60v40h-60v-40Z"/>
+  </clipPath>
+  <g clip-path="url(#cp2)">
+    <rect x="400" y="16" width="60" height="70" fill="#6366f1"/>
+  </g>
+  <clipPath id="cp3">
+    <path d="M400 16h60v40h-60v-40Z"/>
+  </clipPath>
+  <g clip-path="url(#cp3)">
+  </g>
+  <rect x="496" y="16" width="80" height="80" fill="#e0e7ff"/>
+  <rect x="496" y="16" width="80" height="60" fill="#fbbf24"/>
+  <clipPath id="cp4">
+    <path d="M496 16h80v60h-80v-60Z"/>
+  </clipPath>
+  <g clip-path="url(#cp4)">
+  </g>
+  <rect x="592" y="16" width="80" height="80" fill="#e0e7ff"/>
+  <mask id="mk5" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="700" height="130">
+    <g fill="#000">
+      <use href="#g26" x="592" y="40"/>
+      <use href="#g26" x="611.4" y="40"/>
+      <use href="#g26" x="630.81" y="40"/>
+      <use href="#g26" x="650.21" y="40"/>
+    </g>
+  </mask>
+  <g mask="url(#mk5)">
+    <rect x="592" y="12" width="78" height="36" fill="#b45309"/>
+  </g>
+  <mask id="mk6" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="700" height="130">
+    <g fill="#000">
+      <use href="#g26" x="592" y="68"/>
+      <use href="#g26" x="611.4" y="68"/>
+      <use href="#g26" x="630.81" y="68"/>
+      <use href="#g26" x="650.21" y="68"/>
+    </g>
+  </mask>
+  <g mask="url(#mk6)">
+    <rect x="592" y="40" width="78" height="36" fill="#b45309"/>
+  </g>
+  <g fill="#000" fill-opacity="0">
+    <use href="#g26" x="592" y="40"/>
+    <use href="#g26" x="611.4" y="40"/>
+    <use href="#g26" x="630.81" y="40"/>
+    <use href="#g26" x="650.21" y="40"/>
+  </g>
+  <g fill="#000" fill-opacity="0">
+    <use href="#g26" x="592" y="68"/>
+    <use href="#g26" x="611.4" y="68"/>
+    <use href="#g26" x="630.81" y="68"/>
+    <use href="#g26" x="650.21" y="68"/>
+  </g>
   <rect x="304" y="36" width="80" height="40" fill="#fbbf24"/>
   <rect x="364" y="56" width="20" height="20" fill="#b45309"/>
   <defs>
@@ -77,5 +131,6 @@
     <path id="g23" d="M.66 0l2.73-3.81-2.59-3.61h1.37l1.94 2.8 1.89-2.8h1.41l-2.57 3.64 2.69 3.78h-1.37l-2.05-3-2.05 3Z"/>
     <path id="g24" d="M1.44 2.09v-1.03h.86q.39 0 .58-.12t.28-.38l.28-.7h-.41l-2.72-7.28h1.28l2.22 6.19 2.11-6.19h1.28l-3 8.36q-.22.61-.64.87-.4.28-1.15.28Z"/>
     <path id="g25" d="M.72 0v-1.17l4.69-5.22h-4.55v-1.03h5.83v1.17l-4.69 5.22h4.8v1.03Z"/>
+    <path id="g26" d="M2.58 0v-19.88h2.4v9.66l-1.23-.95h12.47l-1.24.95v-9.66h2.41v19.88h-2.41v-9.77l1.24.96h-12.47l1.23-.96v9.77Z"/>
   </defs>
 </svg>

@@ -49,6 +49,11 @@ impl Overflow {
   pub(crate) fn is_clip_or_visible(self) -> bool {
     matches!(self, Overflow::Visible | Overflow::Clip)
   }
+
+  /// Whether the box may show a scrollbar, which `hidden` never does.
+  pub(crate) fn is_auto_or_scroll(self) -> bool {
+    matches!(self, Overflow::Auto | Overflow::Scroll)
+  }
 }
 
 #[cfg(test)]

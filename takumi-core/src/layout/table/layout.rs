@@ -22,7 +22,7 @@ use crate::{
     content_alignment::BlockContentAlignment,
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     layout_result::{LayoutResult, OutOfFlowCandidate},
-    layout_style::LayoutStyle,
+    layout_style::{LayoutLength, LayoutStyle},
     length_utils::{LengthResolver, inline_size_from_aspect_ratio},
     logical_rect::{LogicalBoxStrut, LogicalSize},
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
@@ -654,7 +654,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
     if self.space.is_fixed_inline_size
       || !style.box_data.width.is_auto()
-      || style.box_data.min_width != Length::Auto
+      || !style.box_data.min_width.is_auto()
     {
       return assignable + undistributable;
     }
@@ -1055,7 +1055,8 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     percentage_inline_size: LayoutUnit,
   ) -> CellMeasure {
     let space = ConstraintSpace::for_table_cell(
-      self.tree.layout_style(cell.node).direction,
+      self.tree.layout_style(cell.node),
+      !self.style.size.height.is_auto(),
       inline_size,
       None,
       false,
@@ -1716,17 +1717,20 @@ impl ConstraintSpace {
   /// Blink's `SetupTableCellConstraintSpaceBuilder`: a space fixing a cell's inline size, and its
   /// block size when there is one.
   pub(super) fn for_table_cell(
-    direction: Direction,
+    cell_style: &LayoutStyle,
+    is_table_block_size_specified: bool,
     inline_size: LayoutUnit,
     block_size: Option<LayoutUnit>,
     is_initial_block_size_indefinite: bool,
     percentage_inline_size: LayoutUnit,
     cache_slot: CacheSlot,
   ) -> Self {
-    let mut space = Self::new(Some(inline_size), direction);
+    let mut space = Self::new(Some(inline_size), cell_style.direction);
 
     space.is_new_formatting_context = true;
     space.is_table_cell = true;
+    space.is_restricted_block_size_table_cell =
+      is_table_block_size_specified || matches!(cell_style.size.height, LayoutLength::Fixed(_));
     space.is_fixed_inline_size = true;
     space.available_block_size = block_size;
     space.is_fixed_block_size = block_size.is_some();

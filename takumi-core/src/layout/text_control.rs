@@ -149,7 +149,7 @@ impl TextControl {
       }
     }
     // Blink's `TextAreaIntrinsicInlineSize` makes room for a scrollbar the axis may show.
-    *reserves_scrollbar = matches!(base.overflow_y, Overflow::Auto | Overflow::Scroll);
+    *reserves_scrollbar = base.overflow_y.is_auto_or_scroll();
   }
 
   /// The box `host` lays out its value in, after Blink's

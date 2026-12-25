@@ -167,11 +167,11 @@ subtree, and list markers inside number from 1. Broad use of `contain` makes ren
 | Property                                                  | Values                                                                                |
 | :-------------------------------------------------------- | :------------------------------------------------------------------------------------ |
 | `width`, `height` (`inlineSize`, `blockSize`)             | `<length-percentage>`, `auto`, `min-content`, `max-content`, `fit-content`, `stretch` |
-| `minWidth`, `minHeight` (`minInlineSize`, `minBlockSize`) | `<length-percentage>`, `auto`                                                         |
+| `minWidth`, `minHeight` (`minInlineSize`, `minBlockSize`) | `<length-percentage>`, `auto`, `min-content`, `max-content`, `fit-content`, `stretch` |
 | `maxWidth`, `maxHeight` (`maxInlineSize`, `maxBlockSize`) | `<length-percentage>`, `none` <sup>1</sup>                                            |
 | `aspectRatio`                                             | `auto`, `<number>`, `<number> / <number>`                                             |
 
-<sup>1</sup> `auto` also works and means `none`. Min and max properties reject `min-content`,
+<sup>1</sup> `auto` also works and means `none`. Max properties reject `min-content`,
 `max-content`, `fit-content`, and `stretch`.
 
 ### Spacing

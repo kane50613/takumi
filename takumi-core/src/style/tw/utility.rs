@@ -522,9 +522,9 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     .theme(&[(Namespace::Spacing, &[LonghandId::Width])]),
   "h" => Utility::functional(&[value!(Size: height)])
     .theme(&[(Namespace::Spacing, &[LonghandId::Height])]),
-  "min-w" => Utility::functional(&[value!(Length: min_width)])
+  "min-w" => Utility::functional(&[value!(Size: min_width)])
     .theme(&[(Namespace::Spacing, &[LonghandId::MinWidth])]),
-  "min-h" => Utility::functional(&[value!(Length: min_height)])
+  "min-h" => Utility::functional(&[value!(Size: min_height)])
     .theme(&[(Namespace::Spacing, &[LonghandId::MinHeight])]),
   "max-w" => Utility::functional(&[value!(
     Length [Namespace::Container, Namespace::Spacing],
