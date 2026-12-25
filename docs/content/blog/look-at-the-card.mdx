@@ -1,0 +1,63 @@
+---
+title: Let your agent look at the card it wrote
+description: The command succeeded and the author's name was gone. A coding agent finds that only by looking at the picture.
+date: 2026-12-26
+authors: [kane]
+tags: [CLI, Agents]
+---
+
+This share image should have an author and a reading time at the bottom. The command that drew it exited with `0`.
+
+![A share card whose title runs off the bottom edge](/blog/look-at-the-card/first.webp)
+
+A coding agent that wrote this HTML has no reason to doubt it. The CSS is valid, and nothing failed. The title is just too long for its size, so it pushed the last row off the card.
+
+People catch this at a glance. An agent can too, since most of them read image files. It needs a quick way to turn its HTML into one.
+
+## Render, look, fix
+
+```bash
+bunx @takumi-rs/cli@latest image card.html -o card.png --width 1200 --height 630
+```
+
+The agent opens `card.png`, sees the cut-off title, and changes the HTML. Then it renders again. Here the title went from 112 to 88 pixels.
+
+![The same card with the whole title, the author 林怡君, and 12 min read](/blog/look-at-the-card/second.webp)
+
+With the built-in font, the installed binary draws this card in about a hundredth of a second. A headless Chrome that starts, takes the screenshot, and quits took 16 times as long on the same machine. In a sandbox the size matters more. The CLI is an 11 MB install on Linux, and Chrome's headless build is 292 MB.
+
+## Let warnings stop the render
+
+A picture does not show everything. The author's name is 林怡君, and the built-in font covers only Latin. The first render said so:
+
+```
+warning: no font draws 林 (U+6797), 怡 (U+6021), 君 (U+541B), so each shows as an empty box.
+```
+
+An agent that reads only the exit code misses that line. With `--deny-warnings`, the command writes no file and exits with `1`, so the agent has to deal with it. The fix was one flag:
+
+```sh
+takumi image card.html -o card.png --width 1200 --height 630 \
+  --font NotoSansTC.woff2 --deny-warnings
+```
+
+The two checks cover different mistakes. Warnings catch a missing font, a missing image, or a CSS property that Takumi does not support. Only the picture shows that a title is too long, or that gray text is hard to read on blue.
+
+## Put it in your agent's instructions
+
+Paste this into `AGENTS.md` or `CLAUDE.md`:
+
+```md
+After you change an HTML card, render it and look at it:
+
+bunx @takumi-rs/cli@latest image card.html -o /tmp/card.png --width 1200 --height 630 --deny-warnings
+
+Open /tmp/card.png. Check that no text is cut off, that nothing overlaps,
+and that every line is easy to read. Fix what is wrong and render again.
+```
+
+Give the agent the longest title you have. A card that fits "Hello world" tells you little.
+
+This checks cards, emails, and other static HTML. Takumi runs no JavaScript and lays out no web app, so keep a browser for those.
+
+The [CLI docs](/docs/cli) cover PDFs, fonts, and what a page may load.
