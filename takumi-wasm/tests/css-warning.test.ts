@@ -26,3 +26,28 @@ test("warns about an unsupported property in each style sheet that uses it", asy
     renderer.free();
   }
 });
+
+test("warns about a style object value only where nothing stands in for it", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const renderer = new Renderer();
+  const style = {
+    display: "flexx",
+    background: "red",
+    backgroundImage: "paint(dots)",
+    width: "-moz-fit-content",
+    color: "",
+    opacity: false,
+  };
+
+  try {
+    await renderer.render({ type: "container", style }, { width: 4, height: 4, format: "raw" });
+
+    const warnings = warn.mock.calls.map(([message]) => String(message));
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toStartWith("takumi: ignoring invalid value for display");
+  } finally {
+    warn.mockRestore();
+    renderer.free();
+  }
+});
