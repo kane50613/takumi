@@ -433,7 +433,9 @@ css/
 !css/CSS2/text/white-space-processing-055.xht
 !css/CSS2/visudet/content-height-004.html
 !css/CSS2/visudet/height-percentage-003a.xht
+!css/CSS2/visudet/inline-block-baseline-003.xht
 !css/CSS2/visudet/inline-block-baseline-004.xht
+!css/CSS2/visudet/inline-block-baseline-005.xht
 !css/CSS2/visudet/inline-block-baseline-006.xht
 !css/CSS2/visudet/line-height-203.html
 !css/CSS2/visudet/line-height-206.html
@@ -493,6 +495,7 @@ css/css-backgrounds/animations/invalidation/background-color-animation-with-zero
 !css/css-backgrounds/background-clip/clip-text-constrain-geometry.html
 !css/css-backgrounds/background-clip/clip-text-fragmentation.html
 !css/css-backgrounds/background-clip/clip-text-inline.html
+!css/css-backgrounds/background-clip/clip-text-multiline-background-image.html
 !css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html
 !css/css-backgrounds/background-clip/clip-text-on-body-not-propagated-to-root.html
 !css/css-backgrounds/background-clip/clip-text-on-body-propagated-to-root.html
