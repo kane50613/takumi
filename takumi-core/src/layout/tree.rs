@@ -1364,7 +1364,7 @@ impl<'r> LayoutTree<'r> {
       let display = nodes[index].layout_style.display;
 
       if display.is_flex() || display.is_grid() {
-        sort_children_by_order(&mut child_ids, |child_id| {
+        sort_by_key(&mut child_ids, |&child_id| {
           render_nodes
             .get(usize::from(child_id))
             .map_or(0, |child| child.context.style.misc3_data.order.0)
@@ -1813,11 +1813,6 @@ pub(crate) fn push_tight<T>(entries: &mut Vec<T>, item: T) {
     entries.reserve_exact(1);
   }
   entries.push(item);
-}
-
-/// Stable-sorts flex/grid children by `order`, keeping source order for ties.
-fn sort_children_by_order(children: &mut [NodeId], child_order: impl Fn(NodeId) -> i32) {
-  sort_by_key(children, |&child_id| child_order(child_id));
 }
 
 impl RenderNode {
@@ -3944,10 +3939,7 @@ impl PageContext {
 mod tests {
   use std::{rc::Rc, str::FromStr, sync::Arc};
 
-  use super::{
-    NodeId, NodeOrigin, RecentStyles, RenderNode, registered_custom_property_parent_style,
-    sort_children_by_order,
-  };
+  use super::{NodeOrigin, RecentStyles, RenderNode, registered_custom_property_parent_style};
   #[cfg(feature = "fragmentation")]
   use crate::style::{
     Direction, PageName,
@@ -4141,19 +4133,6 @@ mod tests {
     assert_eq!(style.box_data.border_right_width.to_used_px(sizing), 0.0);
     assert_eq!(style.box_data.border_bottom_width.to_used_px(sizing), 0.0);
     assert_eq!(style.box_data.border_left_width.to_used_px(sizing), 0.0);
-  }
-
-  #[test]
-  fn sort_children_by_order_keeps_source_order_for_equal_values() {
-    let mut children = vec![NodeId::new(3), NodeId::new(1), NodeId::new(2)];
-    sort_children_by_order(&mut children, |child_id| match usize::from(child_id) {
-      1 => -1,
-      _ => 0,
-    });
-    assert_eq!(
-      children,
-      vec![NodeId::new(1), NodeId::new(3), NodeId::new(2)]
-    );
   }
 
   #[test]

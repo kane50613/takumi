@@ -753,17 +753,17 @@ pub(crate) struct MatchedDeclarationsView<'a> {
 }
 
 impl<'a> MatchedDeclarationsView<'a> {
-  /// Named layers, then the `tw` layer and unlayered rules.
+  /// Blocks without `!important`, in cascade order.
   pub(crate) fn normal(&self) -> &[MatchedProperties<'a>] {
     &self.blocks[..self.important_start]
   }
 
-  /// Important blocks reverse the layer order.
+  /// Blocks marked `!important`, in cascade order.
   pub(crate) fn important(&self) -> &[MatchedProperties<'a>] {
     &self.blocks[self.important_start..]
   }
 
-  /// A utility's position depends on which other utilities appeared in this tree.
+  /// Each block's rule and whether it is `!important`, which name the same block on every element.
   pub(crate) fn rules(&self) -> impl ExactSizeIterator<Item = (RuleId, bool)> {
     self.blocks.iter().enumerate().map(|(index, matched)| {
       let id = match &matched.block {
