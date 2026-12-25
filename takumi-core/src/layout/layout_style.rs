@@ -141,6 +141,8 @@ pub(crate) struct LayoutStyle {
   pub(crate) is_replaced: bool,
   /// Blink's `ShouldIgnoreOverflowPropertyForInlineBlockBaseline`.
   pub(crate) ignores_overflow_for_inline_block_baseline: bool,
+  /// Blink's `InlineBlockBaselineEdge::kBorderBox`, which a checkbox the theme paints takes.
+  pub(crate) takes_border_box_baseline: bool,
   /// The direction `-webkit-box-orient` resolves to for a `-webkit-box`.
   pub(crate) flex_direction: FlexDirection,
   pub(crate) flex_wrap: FlexWrap,
@@ -204,6 +206,7 @@ impl Default for LayoutStyle {
       align_self: AlignItems::Normal,
       is_replaced: false,
       ignores_overflow_for_inline_block_baseline: false,
+      takes_border_box_baseline: false,
       flex_direction: FlexDirection::Row,
       flex_wrap: FlexWrap::NoWrap,
       flex_line_count: 1,
@@ -328,6 +331,7 @@ impl LayoutStyle {
       align_self: style.misc_data.align_self,
       is_replaced,
       ignores_overflow_for_inline_block_baseline: false,
+      takes_border_box_baseline: false,
       flex_direction: style.resolved_flex_direction(),
       flex_wrap: style.misc_data.flex_wrap,
       flex_line_count: usize::from(style.misc2_data.flex_line_count.get()),

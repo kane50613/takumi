@@ -2,6 +2,7 @@
 
 mod absolute_color;
 mod animation;
+mod appearance;
 mod aspect_ratio;
 mod background;
 mod background_image;
@@ -87,6 +88,7 @@ use std::{array, borrow::Cow, fmt};
 
 pub use absolute_color::*;
 pub use animation::*;
+pub use appearance::*;
 pub use aspect_ratio::*;
 pub use background::*;
 pub use background_image::*;

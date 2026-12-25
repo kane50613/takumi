@@ -359,3 +359,36 @@ fn a_textarea_that_may_scroll_makes_room_for_its_scrollbar() {
     assert_eq!(width(style), hidden + 15.0, "{style}");
   }
 }
+
+/// Blink's theme sizes a checkbox and radio button, whatever the font size, and `appearance: none`
+/// leaves an empty box.
+#[test]
+fn checkable_controls_take_the_theme_size() {
+  let sizes: Vec<_> = inputs(
+    r#"<input type="checkbox" style="font-size: 40px; padding: 8px; border: 4px solid">
+       <input type="radio">
+       <input type="checkbox" style="width: 26px">
+       <input type="checkbox" style="appearance: none">"#,
+  )
+  .iter()
+  .map(|input| (input.width, input.height))
+  .collect();
+
+  assert_eq!(
+    sizes,
+    [(13.0, 13.0), (13.0, 13.0), (26.0, 13.0), (0.0, 0.0)]
+  );
+}
+
+#[test]
+fn progress_and_meter_hide_their_content() {
+  let boxes = inputs(r#"<progress value="1">50%</progress><meter><b>60%</b></meter>"#);
+
+  assert_eq!(
+    boxes
+      .iter()
+      .map(|control| (control.width, control.height, control.children.len()))
+      .collect::<Vec<_>>(),
+    [(160.0, 16.0, 0), (80.0, 16.0, 0)]
+  );
+}

@@ -30,6 +30,7 @@ const booleanishProps = new Set(["contentEditable", "draggable", "spellCheck"]);
 /** The attribute names React DOM writes for props that spell them otherwise. */
 const attributeNames: Record<string, string> = {
   acceptCharset: "accept-charset",
+  defaultChecked: "checked",
   htmlFor: "for",
   httpEquiv: "http-equiv",
 };

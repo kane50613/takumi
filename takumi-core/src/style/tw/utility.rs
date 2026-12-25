@@ -652,6 +652,8 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     builder.push(StyleDeclaration::outline_style(BorderStyle::Solid));
   })
   .theme(&[(Namespace::Color, &[LonghandId::OutlineColor])]),
+  "accent" => Utility::functional(&[value!(AccentColor: accent_color)])
+    .theme(&[(Namespace::Color, &[LonghandId::AccentColor])]),
   "outline-offset" => Utility::functional(&[value!(LineWidth, |offset, builder| builder
     .push(StyleDeclaration::outline_offset(Length::from(offset))))]),
   "shadow" => Utility::functional(&[
@@ -1066,6 +1068,8 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   "isolation-auto" => fixed!(isolation(Isolation::Auto)),
   "visible" => fixed!(visibility(Visibility::Visible)),
   "invisible" => fixed!(visibility(Visibility::Hidden)),
+  "appearance-none" => fixed!(appearance(Appearance::None)),
+  "appearance-auto" => fixed!(appearance(Appearance::Auto)),
 };
 
 fn background_image(image: BackgroundImage, builder: &mut TailwindDeclarationBuilder) {

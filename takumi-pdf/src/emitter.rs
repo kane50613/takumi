@@ -2144,9 +2144,9 @@ impl PaintDevice for SurfaceDevice<'_, '_> {
     if stroke.color.0[3] == 0 || stroke.width <= 0.0 {
       return;
     }
-    let paint = fill_from_rgba(filtered(self.filter, stroke.color), 1.0).paint;
+    let fill = fill_from_rgba(filtered(self.filter, stroke.color), 1.0);
 
-    self.stroke_path(shape, stroke, paint, NormalizedF32::ONE, transform);
+    self.stroke_path(shape, stroke, fill.paint, fill.opacity, transform);
   }
 
   fn push_clip(&mut self, shape: &FillShape, transform: Affine) {

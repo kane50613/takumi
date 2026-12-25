@@ -404,8 +404,6 @@ fn is_inert_property(name: &str) -> bool {
         | "touch-action"
         | "resize"
         | "caret-color"
-        | "accent-color"
-        | "appearance"
         | "text-size-adjust"
         | "print-color-adjust"
         | "forced-color-adjust"
@@ -1965,6 +1963,7 @@ define_style! {
     }
     /// Blink's `misc->misc3` field group, which Blink nests in `misc`.
     misc3_data: StyleMisc3Data {
+      appearance: Appearance,
       max_lines: MaxLines where anonymous = true,
       object_position: PositionValue where anonymous = true = PositionValue::center(),
       offset_anchor: OffsetAnchor,
@@ -2029,6 +2028,7 @@ define_style! {
     }
     /// Blink's `misc-inherited` field group: its rarely set inherited fields under eight bits.
     misc_inherited_data: StyleMiscInheritedData {
+      accent_color: AccentColor where inherit = true,
       stroke_linejoin: LineJoin where inherit = true,
       text_underline_position: TextUnderlinePosition where inherit = true,
       text_decoration_skip_ink: TextDecorationSkipInk where inherit = true,

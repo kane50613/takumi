@@ -24,6 +24,7 @@ use cssparser::match_ignore_ascii_case;
 use crate::{
   Xxh3HashSet,
   context::RenderContext,
+  form_control::Control,
   layout::{inline::InlineContentKind, length_utils::NaturalSize},
   resources::{
     image::{ImageCacheMode, ImageError, ImageResult, ImageSource},
@@ -98,6 +99,8 @@ pub(crate) struct NodeMetadata {
   /// Presentation attributes as declarations, which the cascade places between the preset and
   /// author rules, as Blink's presentational hints.
   pub presentation: Option<Box<Style>>,
+  /// The control the element is, which [`render_widgets`](crate::layout::widget) reads off it.
+  pub control: Option<Control>,
   /// The styling properties for this node.
   pub style: Option<Box<Style>>,
   /// The declarations parsing dropped from `style`, kept after the cascade takes it.
@@ -463,6 +466,7 @@ impl Node {
       attributes,
       preset,
       presentation,
+      control: _,
       style,
       ignored: _,
       tw,

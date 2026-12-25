@@ -19,7 +19,7 @@ use crate::layout::{
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
-use crate::layout::widget::{adjust_menu_list_inner, render_widgets, shown_child};
+use crate::layout::widget::{adjust_control, adjust_menu_list_inner, render_widgets, shown_child};
 #[cfg(feature = "fragmentation")]
 use crate::style::page_rule::PageContext;
 use crate::{
@@ -60,12 +60,12 @@ use crate::{
   resources::font::PrimaryFontMetrics,
   sort_key::{sort_by, sort_by_key},
   style::{
-    AbsoluteColor, Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin,
-    CascadeSource, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem,
-    ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
-    LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position, PropertyMask, Registrations,
-    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, UnicodeBidi,
-    WhiteSpaceCollapse,
+    AbsoluteColor, Affine, AnimationOrigin, Appearance, BackgroundImage, BackgroundImages,
+    CascadeOrigin, CascadeSource, ColorInput, ComputedStyle, ContainerName, ContainerType,
+    ContentItem, ContentValue, Direction, Display, ElementAnimations, Float, FontUnits,
+    LangAttribute, Length, LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position,
+    PropertyMask, Registrations, SizingContext, Style as NodeStyle, StyleDeclaration,
+    StyleDeclarationBlock, UnicodeBidi, WhiteSpaceCollapse,
   },
   viewport::ColorScheme,
 };
@@ -1868,6 +1868,9 @@ impl RenderNode {
 
     style.ignores_overflow_for_inline_block_baseline =
       matches!(self.text_control, Some(TextControlBox::InnerEditor(_)));
+    style.takes_border_box_baseline = self.context.control.is_some_and(|control| {
+      control.is_checkable() && self.context.style.misc3_data.appearance != Appearance::None
+    });
     if self.is_flex_or_grid_item {
       style.float = LayoutFloat::None;
     }
@@ -3089,6 +3092,10 @@ impl PendingRenderNode {
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
     context.is_rule = is_rule;
+    if let Some(control) = node.metadata.control {
+      context.control = Some(control);
+      adjust_control(&mut context, control);
+    }
     if context.style.base_data.display == Display::Contents && !node.unboxes() {
       context.style_mut().base_data_mut().display = Display::None;
     }

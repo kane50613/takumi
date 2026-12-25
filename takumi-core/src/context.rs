@@ -21,6 +21,7 @@ use crate::{
     font_fallback_list::FontFallbackList,
     font_fallback_map::FontFallbackMap,
   },
+  form_control::Control,
   geometry::{ComputedLayout, Point},
   layout::inline::{GraphemeImages, InlineLayoutCache},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
@@ -114,6 +115,7 @@ impl From<RenderContextInit> for RenderContext {
       text_decorations: AppliedTextDecorations::default(),
       collapsed_borders: init.collapsed_borders,
       is_rule: false,
+      control: None,
       #[cfg(feature = "svg")]
       svg_element: false,
       identity: BoxIdentity::new(),
@@ -167,6 +169,8 @@ pub struct RenderContext {
   pub(crate) collapsed_borders: bool,
   /// Whether this box is an `<hr>` with its preset.
   pub(crate) is_rule: bool,
+  /// The control this box is, which the painter fills.
+  pub(crate) control: Option<Control>,
   /// Whether an SVG drawn in this context is an `svg` element's content, which inherits the box's
   /// `color` as an inline `svg` does.
   #[cfg(feature = "svg")]
@@ -307,6 +311,7 @@ impl RenderContext {
       text_decorations: parent.text_decorations.clone(),
       collapsed_borders: parent.collapsed_borders,
       is_rule: false,
+      control: None,
       #[cfg(feature = "svg")]
       svg_element: false,
       identity: BoxIdentity::new(),
@@ -337,6 +342,7 @@ impl RenderContext {
       style,
       collapsed_borders: false,
       is_rule: false,
+      control: None,
       #[cfg(feature = "svg")]
       svg_element: false,
       identity: BoxIdentity::new(),

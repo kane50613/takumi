@@ -4,6 +4,7 @@ mod background;
 mod border;
 mod box_side;
 mod content;
+mod control;
 mod decoration;
 mod outline;
 mod replaced;
@@ -565,11 +566,21 @@ impl<'c> BoxPainter<'c> {
     }
   }
 
-  /// Paints the box's `border` at `origin`.
+  /// Paints the box's `border` at `origin`, or the form control the box is.
   pub fn paint_border(&self, origin: Point<f32>, device: &mut dyn PaintDevice) {
+    let control = self.context.control;
+
     device.set_role(PaintRole::Border);
+    if let Some(control) = control.filter(|&control| self.is_themed(control)) {
+      self.paint_themed_control(control, origin, device);
+      return;
+    }
+
     BoxBorderPainter::new(&self.border, self.snapped.size())
       .paint(origin + self.snapped.offset(), device);
+    if let Some(control) = control {
+      self.paint_plain_control(control, origin, device);
+    }
   }
 
   /// The `clip-path` shape the box and its descendants clip to, or `None` when it has none or the
