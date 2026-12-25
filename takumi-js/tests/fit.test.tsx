@@ -56,8 +56,8 @@ test("mixed sizes on one line count as one line", async () => {
   expect(await fitFontSize(content, { width: 720, min: 40, max: 60, maxLines: 1 })).toBe(60);
 });
 
-test("min above max throws", () => {
-  expect(fitFontSize(title("Hi"), { min: 20, max: 10 })).rejects.toThrow(
+test("min above max throws", async () => {
+  await expect(fitFontSize(title("Hi"), { min: 20, max: 10 })).rejects.toThrow(
     "`min` must not be larger",
   );
 });
