@@ -29,79 +29,24 @@ const unitlessNumbers = new Set(
   ),
 );
 
-const propertiesToKebabCase = new Set([
-  "stopColor",
-  "stopOpacity",
-  "strokeWidth",
-  "strokeDasharray",
-  "strokeDashoffset",
-  "strokeLinecap",
-  "strokeLinejoin",
-  "fillRule",
-  "clipRule",
-  "colorInterpolationFilters",
-  "floodColor",
-  "floodOpacity",
-  "accentHeight",
-  "alignmentBaseline",
-  "arabicForm",
-  "baselineShift",
-  "capHeight",
-  "clipPath",
-  "colorInterpolation",
-  "colorProfile",
-  "colorRendering",
-  "dominantBaseline",
-  "enableBackground",
-  "fillOpacity",
-  "fontFamily",
-  "fontSize",
-  "fontSizeAdjust",
-  "fontStretch",
-  "fontStyle",
-  "fontVariant",
-  "fontWeight",
-  "glyphName",
-  "glyphOrientationHorizontal",
-  "glyphOrientationVertical",
-  "horizAdvX",
-  "horizOriginX",
-  "imageRendering",
-  "letterSpacing",
-  "lightingColor",
-  "markerEnd",
-  "markerMid",
-  "markerStart",
-  "overlinePosition",
-  "overlineThickness",
-  "paintOrder",
-  "pointerEvents",
-  "renderingIntent",
-  "shapeRendering",
-  "strikethroughPosition",
-  "strikethroughThickness",
-  "strokeMiterlimit",
-  "strokeOpacity",
-  "textAnchor",
-  "textDecoration",
-  "textRendering",
-  "transformOrigin",
-  "underlinePosition",
-  "underlineThickness",
-  "unicodeBidi",
-  "unicodeRange",
-  "unitsPerEm",
-  "vectorEffect",
-  "vertAdvY",
-  "vertOriginX",
-  "vertOriginY",
-  "vAlphabetic",
-  "vHanging",
-  "vIdeographic",
-  "vMathematical",
-  "wordSpacing",
-  "writingMode",
-  "xHeight",
+// The props React DOM renames: `getAttributeAlias` and the namespaced cases of `pushAttribute`.
+// https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/shared/getAttributeAlias.js
+// https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/server/ReactFizzConfigDOM.js
+const kebabCaseProps = new Set(
+  "acceptCharset httpEquiv accentHeight alignmentBaseline arabicForm baselineShift capHeight clipPath clipRule colorInterpolation colorInterpolationFilters colorProfile colorRendering dominantBaseline enableBackground fillOpacity fillRule floodColor floodOpacity fontFamily fontSize fontSizeAdjust fontStretch fontStyle fontVariant fontWeight glyphName glyphOrientationHorizontal glyphOrientationVertical horizAdvX horizOriginX imageRendering letterSpacing lightingColor markerEnd markerMid markerStart maskType overlinePosition overlineThickness paintOrder pointerEvents renderingIntent shapeRendering stopColor stopOpacity strikethroughPosition strikethroughThickness strokeDasharray strokeDashoffset strokeLinecap strokeLinejoin strokeMiterlimit strokeOpacity strokeWidth textAnchor textDecoration textRendering transformOrigin underlinePosition underlineThickness unicodeBidi unicodeRange unitsPerEm vAlphabetic vHanging vIdeographic vMathematical vectorEffect vertAdvY vertOriginX vertOriginY wordSpacing writingMode xHeight".split(
+    " ",
+  ),
+);
+const namespacedProps = new Set(
+  "xlinkActuate xlinkArcrole xlinkHref xlinkRole xlinkShow xlinkTitle xlinkType xmlBase xmlLang xmlSpace xmlnsXlink".split(
+    " ",
+  ),
+);
+const renamedProps = new Map([
+  ["className", "class"],
+  ["crossOrigin", "crossorigin"],
+  ["htmlFor", "for"],
+  ["tabIndex", "tabindex"],
 ]);
 
 export function serializeSvg(element: ReactElement<ComponentProps<"svg">, "svg">): string {
@@ -164,9 +109,12 @@ function serializeAttributes(props: Record<string, unknown>): string {
 }
 
 function attributeName(prop: string): string {
-  if (prop === "className") return "class";
+  if (kebabCaseProps.has(prop)) return camelToKebab(prop);
 
-  return propertiesToKebabCase.has(prop) ? camelToKebab(prop) : prop;
+  // `xlinkHref` is `xlink:href`.
+  if (namespacedProps.has(prop)) return prop.replace(/[A-Z]/, ":$&").toLowerCase();
+
+  return renamedProps.get(prop) ?? prop;
 }
 
 // Skips the values React DOM's `pushStyleAttribute` skips:
@@ -175,12 +123,10 @@ function serializeStyle(style: object): string {
   return Object.entries(style)
     .filter(([, value]) => value != null && typeof value !== "boolean" && value !== "")
     .map(([key, value]) => {
-      const property = camelToKebab(key);
+      const isCustom = key.startsWith("--");
+      const property = isCustom ? key : camelToKebab(key);
       const text =
-        typeof value === "number" &&
-        value !== 0 &&
-        !key.startsWith("--") &&
-        !unitlessNumbers.has(key)
+        typeof value === "number" && value !== 0 && !isCustom && !unitlessNumbers.has(key)
           ? `${value}px`
           : String(value).trim();
 

@@ -193,3 +193,32 @@ test("serializeSvg keeps camelCase attributes SVG itself spells in camelCase", (
 
   expectReactDomMarkup(component);
 });
+
+test("serializeSvg names props as react-dom does", () => {
+  const component = (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      xmlnsXlink="http://www.w3.org/1999/xlink"
+      xmlSpace="preserve"
+      xmlLang="en"
+      tabIndex={0}
+    >
+      <defs>
+        <path id="a" {...{ maskType: "alpha" }} />
+      </defs>
+      <use xlinkHref="#a" xlinkTitle="a" />
+    </svg>
+  );
+
+  expectReactDomMarkup(component);
+});
+
+test("serializeSvg keeps the name of a custom property", () => {
+  const component = (
+    <svg xmlns="http://www.w3.org/2000/svg">
+      <rect style={{ "--themeColor": "red", fill: "var(--themeColor)" }} />
+    </svg>
+  );
+
+  expectReactDomMarkup(component);
+});
