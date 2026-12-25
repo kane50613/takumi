@@ -1269,7 +1269,7 @@ pub(crate) mod tests {
     let radius_at = |t: f64| r0 + t * dr;
     let t = if a.abs() < 1e-9 {
       (b != 0.0)
-        .then(|| c / (2.0 * b))
+        .then_some(c / (2.0 * b))
         .filter(|&t| radius_at(t) >= 0.0)
     } else {
       let discriminant = b * b - a * c;

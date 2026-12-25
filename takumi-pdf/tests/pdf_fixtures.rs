@@ -2661,6 +2661,25 @@ fn a_conic_gradient_is_placed_in_page_units() {
   );
 }
 
+/// Two gradients in one box that only their centers tell apart, the second over the right half.
+#[test]
+fn conic_gradients_in_one_box_keep_their_own_centers() {
+  run_pdf_fixture("conic-gradient-centers", |fonts| {
+    let layer = |center: &str, clip: &str| {
+      format!(
+        r##"<div style="position: absolute; inset: 0; clip-path: inset({clip}); background-image: conic-gradient(from 90deg at {center}, red, lime, blue, red);"></div>"##
+      )
+    };
+    let source = layer("25% 50%", "0 50% 0 0") + &layer("75% 50%", "0 0 0 50%");
+
+    PdfOptions::builder()
+      .node(from_html(&source, FromHtmlOptions::default()).expect("parse conic centers fixture"))
+      .viewport(Viewport::new((240, 120)))
+      .fonts(fonts)
+      .build()
+  });
+}
+
 /// `box-shadow`: a sharp shadow is one exact ring, a blurred one is a stack of
 /// bands, and an inset shadow fills the box minus the hole it casts.
 #[test]
@@ -3420,6 +3439,41 @@ fn paged_clone_decorations() {
 
     PdfOptions::builder()
       .node(from_html(&source, FromHtmlOptions::default()).expect("parse clone fixture"))
+      .page(PageOptions {
+        width: 360.0,
+        height: 260.0,
+        margin: PageMargins::uniform(20.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+}
+
+/// The card after a cloned card that breaks starts below the decorations its continuation repeats.
+#[test]
+fn paged_clone_cards_in_column() {
+  run_pdf_fixture("paged-clone-cards-in-column", |fonts| {
+    let rows: String = (1..=9)
+      .map(|i| format!(r#"<div style="font-size: 13px;">Route detail {i}</div>"#))
+      .collect();
+    let card = r#"display: flex; flex-direction: column; row-gap: 4px; padding: 16px; border-radius: 14px; box-decoration-break: clone; background-color: #fef3c7;"#;
+    let source = format!(
+      r#"<div style="display: flex; flex-direction: column; width: 100%; row-gap: 8px; color: #1c1917;">
+        <div style="{card}">
+          {rows}
+          <div style="display: flex; flex-direction: column; row-gap: 4px; break-inside: avoid;">
+            <div style="font-size: 13px;">Kept-together line one</div>
+            <div style="font-size: 13px;">Kept-together last line</div>
+          </div>
+        </div>
+        <div style="{card} background-color: #dcfce7;">
+          <div style="font-size: 13px;">The next card starts below</div>
+        </div>
+      </div>"#
+    );
+
+    PdfOptions::builder()
+      .node(from_html(&source, FromHtmlOptions::default()).expect("parse clone cards fixture"))
       .page(PageOptions {
         width: 360.0,
         height: 260.0,

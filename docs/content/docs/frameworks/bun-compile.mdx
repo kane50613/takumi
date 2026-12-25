@@ -22,8 +22,6 @@ await Bun.write("hello.png", png);
 bun build --compile image.ts --outfile image
 ```
 
-`takumi-pdf` reads the same variable. Without the addon, it renders PDFs with WebAssembly instead of failing.
-
 If Bun cannot resolve the addon, install it. Match the version of `@takumi-rs/core`.
 
 ```npm

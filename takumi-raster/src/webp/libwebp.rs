@@ -466,6 +466,13 @@ mod tests {
     assert_eq!(decoded.dimensions(), image.dimensions());
   }
 
+  fn decoded_pixels(encoded: &[u8]) -> Vec<Vec<u8>> {
+    decode_animation(encoded)
+      .iter()
+      .map(|frame| frame.as_raw().to_vec())
+      .collect()
+  }
+
   fn decode_animation(encoded: &[u8]) -> Vec<Bitmap> {
     let data = WebPData {
       bytes: encoded.as_ptr(),
@@ -522,9 +529,8 @@ mod tests {
     u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0])
   }
 
-  /// (x, y, width, height, flags) of every ANMF chunk in the container.
-  fn anmf_rects(encoded: &[u8]) -> Vec<(u32, u32, u32, u32, u8)> {
-    let mut rects = Vec::new();
+  fn anmf_headers(encoded: &[u8]) -> Vec<&[u8]> {
+    let mut headers = Vec::new();
     let mut offset = 12;
 
     while offset + 8 <= encoded.len() {
@@ -532,20 +538,36 @@ mod tests {
       let len = u32::from_le_bytes(encoded[offset + 4..offset + 8].try_into().unwrap()) as usize;
 
       if tag == b"ANMF" {
-        let header = &encoded[offset + 8..offset + 24];
-        rects.push((
-          read_le24(&header[0..3]) * 2,
-          read_le24(&header[3..6]) * 2,
-          read_le24(&header[6..9]) + 1,
-          read_le24(&header[9..12]) + 1,
-          header[15],
-        ));
+        headers.push(&encoded[offset + 8..offset + 24]);
       }
 
       offset += 8 + len + (len & 1);
     }
 
-    rects
+    headers
+  }
+
+  /// (x, y, width, height, flags) of every ANMF chunk in the container.
+  fn anmf_rects(encoded: &[u8]) -> Vec<(u32, u32, u32, u32, u8)> {
+    anmf_headers(encoded)
+      .into_iter()
+      .map(|header| {
+        (
+          read_le24(&header[0..3]) * 2,
+          read_le24(&header[3..6]) * 2,
+          read_le24(&header[6..9]) + 1,
+          read_le24(&header[9..12]) + 1,
+          header[15],
+        )
+      })
+      .collect()
+  }
+
+  fn anmf_durations(encoded: &[u8]) -> Vec<u32> {
+    anmf_headers(encoded)
+      .into_iter()
+      .map(|header| read_le24(&header[12..15]))
+      .collect()
   }
 
   /// A moving 30x20 box over a static gradient, with a transparent border.
@@ -703,24 +725,122 @@ mod tests {
 
     let rects = anmf_rects(&encoded);
     assert_eq!(rects.len(), 1);
-    assert_eq!(read_le24(&anmf_duration_bytes(&encoded)), 80);
+    assert_eq!(anmf_durations(&encoded), [80]);
   }
 
-  fn anmf_duration_bytes(encoded: &[u8]) -> [u8; 3] {
-    let mut offset = 12;
+  #[test]
+  fn long_hold_preserves_a_translucent_canvas() {
+    let image = Bitmap::from_pixel(2, 2, [18, 122, 190, 140]);
+    let mut encoded = Vec::new();
 
-    while offset + 8 <= encoded.len() {
-      let tag = &encoded[offset..offset + 4];
-      let len = u32::from_le_bytes(encoded[offset + 4..offset + 8].try_into().unwrap()) as usize;
+    write_animated_webp(
+      Cow::Owned(vec![AnimationFrame::new(image.clone(), U24_MAX + 1)]),
+      &mut encoded,
+      AnimatedWebpOptions::default(),
+    )
+    .unwrap();
 
-      if tag == b"ANMF" {
-        return encoded[offset + 20..offset + 23].try_into().unwrap();
+    assert_eq!(
+      encoded,
+      include_bytes!("../../tests/fixtures/webp-long-hold.webp").as_slice()
+    );
+    assert_eq!(anmf_durations(&encoded), [1 << 23, 1 << 23]);
+    assert_eq!(anmf_rects(&encoded), [(0, 0, 2, 2, 0), (0, 0, 1, 1, 0)]);
+    assert_eq!(decoded_pixels(&encoded), [image.as_raw(), image.as_raw()]);
+  }
+
+  #[test]
+  fn long_hold_keeps_the_lossy_pixels_without_encoding_them_again() {
+    let image = Bitmap::from_pixel(1, 1, [143, 182, 16, 255]);
+    let mut encoded = Vec::new();
+
+    write_animated_webp(
+      Cow::Owned(vec![AnimationFrame::new(image, 2 * U24_MAX + 1)]),
+      &mut encoded,
+      AnimatedWebpOptions::builder().lossless(false).build(),
+    )
+    .unwrap();
+
+    let frames = decode_animation(&encoded);
+
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[0].get_pixel(0, 0)[3], 255);
+    assert_eq!(frames[0].as_raw(), frames[1].as_raw());
+    assert_eq!(frames[0].as_raw(), frames[2].as_raw());
+    assert_eq!(
+      anmf_durations(&encoded).iter().sum::<u32>(),
+      2 * U24_MAX + 1
+    );
+  }
+
+  #[test]
+  fn long_hold_preserves_merged_delays_and_the_next_frame() {
+    let image = Bitmap::from_pixel(4, 4, [21, 64, 148, 112]);
+    let mut changed = image.clone();
+    changed.put_pixel(3, 3, [55, 80, 113, 220]);
+
+    for dispose in [false, true] {
+      for blend in [false, true] {
+        let frames = vec![
+          AnimationFrame::new(image.clone(), 40),
+          AnimationFrame::new(changed.clone(), U24_MAX),
+          AnimationFrame::new(changed.clone(), 80),
+          AnimationFrame::new(image.clone(), 30),
+        ];
+        let mut encoded = Vec::new();
+        let options = AnimatedWebpOptions::builder()
+          .lossless(true)
+          .dispose(dispose)
+          .blend(blend)
+          .build();
+
+        write_animated_webp(Cow::Owned(frames), &mut encoded, options).unwrap();
+
+        let durations = anmf_durations(&encoded);
+
+        assert_eq!(durations.len(), 4);
+        assert_eq!(
+          [durations[0], durations[1] + durations[2], durations[3]],
+          [40, U24_MAX + 80, 30]
+        );
+        assert_eq!(
+          decoded_pixels(&encoded),
+          [&image, &changed, &changed, &image].map(Bitmap::as_raw)
+        );
       }
-
-      offset += 8 + len + (len & 1);
     }
+  }
 
-    unreachable!("no ANMF chunk")
+  #[test]
+  fn long_hold_sums_delays_past_u32() {
+    for duration in [0, U24_MAX, u32::MAX] {
+      let frame = AnimationFrame::new(Bitmap::from_pixel(1, 1, [1, 2, 3, 255]), duration);
+      let mut encoded = Vec::new();
+      let repeats = if duration == u32::MAX { 2 } else { 1 };
+      let expected = u64::from(duration) * repeats as u64;
+
+      write_animated_webp(
+        Cow::Owned(vec![frame; repeats]),
+        &mut encoded,
+        AnimatedWebpOptions::default(),
+      )
+      .unwrap();
+
+      let durations = anmf_durations(&encoded);
+
+      assert_eq!(
+        durations.iter().copied().map(u64::from).sum::<u64>(),
+        expected
+      );
+      assert_eq!(
+        durations.len() as u64,
+        expected.div_ceil(u64::from(U24_MAX)).max(1)
+      );
+      assert_eq!(
+        u32::from_le_bytes(encoded[4..8].try_into().unwrap()) as usize,
+        encoded.len() - 8
+      );
+    }
   }
 
   /// An opaque variant of the moving box, since the animated container carries

@@ -72,8 +72,8 @@ await writeFile("invoice.pdf", pdf);
 ## Before using an existing template
 
 - **Fonts.** Takumi does not read system fonts. Register fonts that cover your text.
-- **Images.** Fetch remote document images yourself and pass their bytes through `images`.
-- **Page geometry.** Use `size`, `landscape`, and `margin`. CSS `@page` rules are not supported.
+- **Images.** Call `prepare` to download the images a document draws, or pass their bytes through `images`.
+- **Page geometry.** Use `size`, `landscape`, and `margin`, or an `@page` rule, which wins over them.
 - **Effects.** PDF output rejects CSS `filter: blur()` and `drop-shadow()`, and it does not draw `backdrop-filter`. Prepare those effects as images before rendering.
 - **Validation.** Tagged PDF is enabled by default. Choose the conformance options your document needs and validate the result.
 
