@@ -71,6 +71,16 @@ impl Node {
       .map_or(1.0, |selection| selection.density)
   }
 
+  /// The URL of each candidate in the element's `srcset`.
+  pub(crate) fn srcset_urls(&self) -> impl Iterator<Item = &str> {
+    self
+      .attribute("srcset")
+      .map(parse_srcset)
+      .into_iter()
+      .flatten()
+      .map(|candidate| candidate.url)
+  }
+
   /// Takes the candidate of the first `<source>` in `preceding` that applies, else of the
   /// `<img>`'s own `srcset` and `src`. Blink's `HTMLImageElement::FindBestFitImageFromPictureParent`
   /// and `BestFitSourceForImageAttributes`.
@@ -651,6 +661,18 @@ mod tests {
     ] {
       assert_eq!(needed(node, viewport), BTreeSet::from([url.to_owned()]));
     }
+  }
+
+  #[test]
+  fn image_urls_list_every_candidate() {
+    let source = element("source", Node::container([]), &[("srcset", "b.png 1x, c.png 2x")]);
+    let img = element("img", Node::image("a.png"), &[("srcset", "d.png 2x")]);
+    let picture = element("picture", Node::container([source, img]), &[]);
+
+    assert_eq!(
+      picture.image_urls().collect::<BTreeSet<_>>(),
+      BTreeSet::from(["a.png", "b.png", "c.png", "d.png"])
+    );
   }
 
   #[test]

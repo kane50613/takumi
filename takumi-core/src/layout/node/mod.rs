@@ -773,6 +773,10 @@ impl Node {
 
   /// Collects resource URLs referenced by this node tree.
   fn metadata_image_urls<'a>(&'a self, urls: &mut Xxh3HashSet<&'a str>) {
+    if self.is_element(HtmlTag::Img) || self.is_element(HtmlTag::Source) {
+      urls.extend(self.srcset_urls());
+    }
+
     match &self.kind {
       NodeKind::Container { children } => {
         for child in children {
@@ -811,7 +815,8 @@ impl Node {
     }
   }
 
-  /// Collects unique resource URLs referenced by this node tree and styles.
+  /// Every image URL this node tree and its styles name, with each `srcset` candidate.
+  /// [`RenderNeeds::images`](crate::layout::needs::RenderNeeds::images) lists those one render draws.
   pub fn image_urls(&self) -> impl Iterator<Item = &str> {
     let mut urls = Xxh3HashSet::default();
     self.metadata_image_urls(&mut urls);

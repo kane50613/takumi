@@ -10,4 +10,4 @@ packages:
 - `<picture>` takes the first `<source>` whose `media` and `type` apply. Its `width` and `height` size the image.
 - JSX and HTML strings accept an `<img>` with `srcSet` and no `src`.
 
-`Node::image_urls` still lists only `src`, since it has no viewport to choose with. To preload for a render, read `RenderNeeds::images`.
+`Node::image_urls` lists every candidate. `RenderNeeds::images` lists the ones a render draws.
