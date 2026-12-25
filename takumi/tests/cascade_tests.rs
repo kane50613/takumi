@@ -2978,6 +2978,7 @@ fn a_reverted_border_color_stays_light_on_an_hr() {
 
   assert_eq!(pixels("border-color: revert"), pixels(""));
   assert_ne!(pixels("border-color: red"), pixels(""));
+}
 
 /// The widths of the `div`s in `body`, each its own `style`, under a 20px Geist root.
 fn cap_widths(styles: &[&str]) -> Vec<f32> {
