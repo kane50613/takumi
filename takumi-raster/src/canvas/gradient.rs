@@ -635,7 +635,7 @@ mod tests {
     ] {
       let bounds = OverlayBounds::new(Size::new(width, height), Point::default(), size).unwrap();
       let mut raster = None;
-      let resolved = source.resolve_for_sampling(bounds, algorithm, &mut raster);
+      let resolved = source.resolve_for_sampling(|| bounds.area(), algorithm, &mut raster);
 
       assert_eq!(resolved.get_pixel(31, 4), tile.get_pixel(31, 4));
       assert_eq!(raster.is_some(), cached);

@@ -106,6 +106,10 @@ impl OverlayBounds {
     (self.x_max - self.x_min) as u32
   }
 
+  pub(super) fn area(self) -> u64 {
+    u64::from(self.width()) * (self.y_max - self.y_min) as u64
+  }
+
   pub(super) fn source_x(self) -> u32 {
     (self.x_min - self.offset_x) as u32
   }
@@ -141,7 +145,7 @@ fn blit_sampled_paint_source_translation(
 
   let pixels = pixmap.pixels_mut();
   let mut raster = None;
-  let resolved = source.resolve_for_sampling(bounds, sampling.algorithm, &mut raster);
+  let resolved = source.resolve_for_sampling(|| bounds.area(), sampling.algorithm, &mut raster);
   let bilerp = Bilerp::for_draw(
     Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32),
     sampling.logical_to_source,

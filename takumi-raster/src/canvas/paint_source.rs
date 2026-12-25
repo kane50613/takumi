@@ -1,6 +1,6 @@
 use takumi_core::geometry::Size;
 
-use super::{blit::OverlayBounds, within_pixmap_pixel_budget};
+use super::within_pixmap_pixel_budget;
 use crate::{
   BackgroundTile, BilinearRows, ColorTile, GradientRows, SampledBitmapView,
   pixmap::{Pixmap, PixmapRef},
@@ -15,10 +15,11 @@ pub(crate) enum PaintSource<'a> {
 }
 
 impl<'a> PaintSource<'a> {
-  /// Shade the tile in rows if the sampler would read at least that many texels.
+  /// Shades the tile in rows when `samples`, the pixels the sampler draws, read at least that many
+  /// texels.
   pub(super) fn resolve_for_sampling(
     self,
-    bounds: OverlayBounds,
+    samples: impl FnOnce() -> u64,
     algorithm: ImageScalingAlgorithm,
     raster: &'a mut Option<Pixmap>,
   ) -> ResolvedSource<'a> {
@@ -36,10 +37,9 @@ impl<'a> PaintSource<'a> {
     } else {
       4
     };
-    let samples = u64::from(bounds.width()) * (bounds.y_max - bounds.y_min) as u64;
     let size = Size::new(tile.width(), tile.height());
 
-    if u64::from(size.width) * u64::from(size.height) <= samples * taps
+    if u64::from(size.width) * u64::from(size.height) <= samples() * taps
       && within_pixmap_pixel_budget(size)
       && let Some(pixmap) = tile.rasterize()
     {

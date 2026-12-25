@@ -65,6 +65,13 @@ impl DestRegion {
 
     start..start + self.span()
   }
+
+  /// How many pixels [`PixelSampler::sample_into`] reads the source for under `mask`.
+  fn sampled_pixels(&self, mask: &[u8]) -> u64 {
+    (self.bounds.y_min..self.bounds.y_max)
+      .map(|dest_y| active_span(&mask[self.mask_row(dest_y)]).len() as u64)
+      .sum()
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -359,7 +366,11 @@ fn source_general(
   let bounds = region.bounds;
   let bias = options.sampling.sample_bias;
   let mut raster = None;
-  let resolved = source.resolve_for_sampling(bounds, options.sampling.algorithm, &mut raster);
+  let resolved = source.resolve_for_sampling(
+    || region.sampled_pixels(mask),
+    options.sampling.algorithm,
+    &mut raster,
+  );
   let bilerp = options.bilerp();
 
   if let Some(rows) = ScaledRows::new(
@@ -704,7 +715,9 @@ mod tests {
   use crate::pixmap::{Mask, Pixmap};
   use takumi_core::geometry::{Point, Size};
 
-  use super::{DestRegion, MaskView, constant_clipped, constant_general, constant_normal};
+  use super::{
+    DestRegion, MASK_RUN, MaskView, constant_clipped, constant_general, constant_normal,
+  };
   use crate::{Placement, canvas::noise, style::BlendMode};
 
   /// Coverage that runs empty or full, as glyph and clip masks do.
@@ -714,6 +727,24 @@ mod tests {
       1 => u8::MAX,
       _ => noise(index, salt + 1),
     }
+  }
+
+  #[test]
+  fn a_sparse_mask_samples_only_around_its_coverage() {
+    let placement = Placement {
+      left: 0,
+      top: 0,
+      width: 64,
+      height: 64,
+    };
+    let region = DestRegion::new(Size::new(64, 64), placement).unwrap();
+    let mut mask = vec![0; 64 * 64];
+
+    assert_eq!(region.sampled_pixels(&mask), 0);
+    mask[64 * 30 + 20] = 1;
+    assert_eq!(region.sampled_pixels(&mask), MASK_RUN as u64);
+    mask.fill(1);
+    assert_eq!(region.sampled_pixels(&mask), 64 * 64);
   }
 
   #[test]
