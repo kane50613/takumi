@@ -1,69 +1,74 @@
 //! HTML's [directionality](https://html.spec.whatwg.org/multipage/dom.html#the-directionality) of
 //! an element and the style its `dir` attribute maps to, after Blink's `HTMLElement`.
 
-use super::{Node, NodeKind};
+use super::{HtmlTag, Node, NodeKind};
 use crate::{
-  form_control::{InputType, is_element},
+  form_control::InputType,
   style::{Direction, FromCssStr, UnicodeBidi},
   text::bidi_paragraph::BidiParagraph,
 };
 
-/// The elements html.css's [bidi rendering](https://html.spec.whatwg.org/multipage/rendering.html#bidi-rendering)
-/// gives `unicode-bidi: isolate`. Approximate: it leaves out `listing`, `plaintext`, `xmp`, and
-/// `dir`, which have no default style here.
-const ISOLATING_TAGS: &[&str] = &[
-  "address",
-  "blockquote",
-  "center",
-  "div",
-  "figure",
-  "figcaption",
-  "footer",
-  "form",
-  "header",
-  "hr",
-  "legend",
-  "main",
-  "p",
-  "pre",
-  "summary",
-  "article",
-  "aside",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "hgroup",
-  "nav",
-  "section",
-  "search",
-  "table",
-  "caption",
-  "colgroup",
-  "col",
-  "thead",
-  "tbody",
-  "tfoot",
-  "tr",
-  "td",
-  "th",
-  "dd",
-  "dl",
-  "dt",
-  "menu",
-  "ol",
-  "ul",
-  "li",
-  "bdi",
-  "output",
-];
+impl HtmlTag {
+  /// The elements html.css's [bidi rendering](https://html.spec.whatwg.org/multipage/rendering.html#bidi-rendering)
+  /// gives `unicode-bidi: isolate`. Approximate: it leaves out `listing`, `plaintext`, `xmp`, and
+  /// `dir`, which have no default style here.
+  const fn isolates_bidi(self) -> bool {
+    matches!(
+      self,
+      Self::Address
+        | Self::Blockquote
+        | Self::Center
+        | Self::Div
+        | Self::Figure
+        | Self::Figcaption
+        | Self::Footer
+        | Self::Form
+        | Self::Header
+        | Self::Hr
+        | Self::Legend
+        | Self::Main
+        | Self::P
+        | Self::Pre
+        | Self::Summary
+        | Self::Article
+        | Self::Aside
+        | Self::H1
+        | Self::H2
+        | Self::H3
+        | Self::H4
+        | Self::H5
+        | Self::H6
+        | Self::Hgroup
+        | Self::Nav
+        | Self::Section
+        | Self::Search
+        | Self::Table
+        | Self::Caption
+        | Self::Colgroup
+        | Self::Col
+        | Self::Thead
+        | Self::Tbody
+        | Self::Tfoot
+        | Self::Tr
+        | Self::Td
+        | Self::Th
+        | Self::Dd
+        | Self::Dl
+        | Self::Dt
+        | Self::Menu
+        | Self::Ol
+        | Self::Ul
+        | Self::Li
+        | Self::Bdi
+        | Self::Output
+    )
+  }
+}
 
 /// The declarations an element's `dir` attribute and tag give the cascade.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct DirectionStyle {
-  /// html.css's `unicode-bidi: isolate` for a valid `dir` or an [`ISOLATING_TAGS`] element.
+  /// html.css's `unicode-bidi: isolate` for a valid `dir` or an [`HtmlTag::isolates_bidi`] element.
   pub(crate) isolate: bool,
   /// html.css's `textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext }`.
   pub(crate) plaintext: bool,
@@ -88,9 +93,9 @@ impl Node {
   /// and `MatchPresentationalHints`.
   pub(crate) fn direction_style(&self) -> DirectionStyle {
     let auto = self.has_dir_auto_attribute();
-    let is_any = |tags: &[&str]| tags.iter().any(|tag| is_element(self, tag));
+    let tag = self.html_tag();
     let direction = self.own_directionality().or_else(|| {
-      (self.attribute("dir").is_some() && is_element(self, "body")).then_some(Direction::Ltr)
+      (self.attribute("dir").is_some() && self.is_element(HtmlTag::Body)).then_some(Direction::Ltr)
     });
 
     let plaintext_input = matches!(
@@ -98,14 +103,14 @@ impl Node {
       Some(InputType::Search | InputType::Tel | InputType::Url | InputType::Email)
     );
     let auto_unicode_bidi = match () {
-      _ if !auto || is_any(&["bdo", "textarea", "pre"]) => None,
+      _ if !auto || matches!(tag, Some(HtmlTag::Bdo | HtmlTag::Textarea | HtmlTag::Pre)) => None,
       _ if plaintext_input => Some(UnicodeBidi::Plaintext),
       _ => Some(UnicodeBidi::Isolate),
     };
 
     DirectionStyle {
-      isolate: self.has_valid_dir_attribute() || is_any(ISOLATING_TAGS),
-      plaintext: auto && is_any(&["textarea", "pre"]),
+      isolate: self.has_valid_dir_attribute() || tag.is_some_and(HtmlTag::isolates_bidi),
+      plaintext: auto && matches!(tag, Some(HtmlTag::Textarea | HtmlTag::Pre)),
       auto_unicode_bidi,
       direction,
     }
@@ -159,7 +164,8 @@ impl Node {
 
   /// Blink's `HTMLElement::HasDirectionAuto`: a `dir` of `auto`, or a `<bdi>` without a valid one.
   fn has_direction_auto(&self) -> bool {
-    self.has_dir_auto_attribute() || (is_element(self, "bdi") && !self.has_valid_dir_attribute())
+    self.has_dir_auto_attribute()
+      || (self.is_element(HtmlTag::Bdi) && !self.has_valid_dir_attribute())
   }
 
   /// Blink's `HTMLElement::IsValidDirAttribute`: `ltr`, `rtl`, or `auto`.
@@ -194,10 +200,10 @@ impl Node {
 
   /// Whether an ancestor's contained text reads this descendant's.
   fn affects_contained_text(&self) -> bool {
-    !["bdi", "script", "style", "textarea"]
-      .iter()
-      .any(|tag| is_element(self, tag))
-      && !self.has_valid_dir_attribute()
+    !matches!(
+      self.html_tag(),
+      Some(HtmlTag::Bdi | HtmlTag::Script | HtmlTag::Style | HtmlTag::Textarea)
+    ) && !self.has_valid_dir_attribute()
   }
 }
 

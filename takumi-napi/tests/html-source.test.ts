@@ -49,3 +49,19 @@ describe("HTML sources", () => {
     expect(Buffer.compare(html, tree)).toBe(0);
   });
 });
+
+describe("deeply nested html", () => {
+  const nested = (depth: number) => `${"<div>".repeat(depth)}x${"</div>".repeat(depth)}`;
+
+  it("renders as deep as the nesting limit", async () => {
+    const png = await new Renderer().render(nested(512), { width: 16, height: 16 });
+
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+  });
+
+  it("rejects past the nesting limit", async () => {
+    await expect(new Renderer().render(nested(513), { width: 16, height: 16 })).rejects.toThrow(
+      "512",
+    );
+  });
+});

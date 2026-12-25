@@ -317,24 +317,30 @@ export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CS
   },
   thead: {
     display: "table-header-group",
+    verticalAlign: "middle",
     breakInside: "avoid",
   },
   tbody: {
     display: "table-row-group",
+    verticalAlign: "middle",
   },
   tfoot: {
     display: "table-footer-group",
+    verticalAlign: "middle",
     breakInside: "avoid",
   },
   tr: {
     display: "table-row",
+    verticalAlign: "inherit",
   },
   td: {
     display: "table-cell",
+    verticalAlign: "inherit",
     padding: 1,
   },
   th: {
     display: "table-cell",
+    verticalAlign: "inherit",
     padding: 1,
     fontWeight: "bold",
     textAlign: "center",

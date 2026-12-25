@@ -142,14 +142,22 @@ struct NeedsCollector {
   /// Identity is the question: two lists of one key built over different fonts reach different
   /// faces.
   walked: FxHashMap<*const FontFallbackList, WalkedCharacters>,
-  /// The URLs of the loaded `@font-face` files, by the id of their data.
-  loaded_font_files: FxHashMap<u64, Vec<Arc<str>>>,
+  files: FontFiles,
   /// The characters `needs.missing_characters` holds.
   missing: FxHashSet<char>,
   /// The graphemes `needs.fallbacks` holds.
   fallback_graphemes: FxHashSet<String>,
   /// The families `needs.unresolved_families` holds, folded as family matching folds them.
   unresolved: FxHashSet<String>,
+}
+
+#[derive(Default)]
+struct FontFiles {
+  /// Loaded URLs not yet reported in this walk, by font data id.
+  loaded: FxHashMap<u64, Vec<Arc<str>>>,
+  /// Keep each pending source alive so its address stays unique during the walk.
+  #[cfg(feature = "font-face")]
+  pending: FxHashMap<*const str, Arc<str>>,
 }
 
 /// A fallback list and the characters it has walked, each at a fallback priority.
@@ -205,7 +213,10 @@ impl RenderNode {
         ..RenderNeeds::default()
       },
       #[cfg(feature = "font-face")]
-      loaded_font_files: self.context.fonts().loaded_font_files(),
+      files: FontFiles {
+        loaded: self.context.fonts().loaded_font_files(),
+        ..FontFiles::default()
+      },
       ..NeedsCollector::default()
     };
 
@@ -250,6 +261,12 @@ impl RenderNode {
       );
     }
 
+    #[cfg(feature = "font-face")]
+    needs
+      .needs
+      .font_files
+      .extend(needs.files.pending.into_values().map(|url| url.to_string()));
+
     needs.needs
   }
 }
@@ -284,7 +301,7 @@ impl NeedsCollector {
   /// Adds the loaded `@font-face` file whose metrics size the box's font-relative lengths and lines,
   /// whether or not the box has text.
   fn add_primary_face(&mut self, context: &RenderContext) {
-    if self.loaded_font_files.is_empty() {
+    if self.files.loaded.is_empty() {
       return;
     }
 
@@ -294,7 +311,7 @@ impl NeedsCollector {
     )));
 
     if let Some(id) = font.fallback_list.primary_face() {
-      insert_loaded(&mut self.needs, &self.loaded_font_files, id);
+      self.files.insert_loaded(&mut self.needs, id);
     }
   }
 
@@ -420,27 +437,27 @@ impl NeedsCollector {
     let synthesizes_caps = font.description.variant_caps != FontVariantCaps::Normal;
 
     if let Some(id) = list.primary_face() {
-      insert_loaded(&mut self.needs, &self.loaded_font_files, id);
+      self.files.insert_loaded(&mut self.needs, id);
     }
 
     while let Some((end, priority)) = symbols.consume() {
       let mut characters = text[start..end].chars().peekable();
 
       while let Some(character) = characters.next() {
-        if !self.loaded_font_files.is_empty()
+        if !self.files.loaded.is_empty()
           && characters
             .peek()
             .copied()
             .is_some_and(is_variation_selector)
         {
           for id in list.loaded_faces_for_sequence(character, priority) {
-            insert_loaded(&mut self.needs, &self.loaded_font_files, id);
+            self.files.insert_loaded(&mut self.needs, id);
           }
         }
 
         reach(
           &mut self.needs,
-          &self.loaded_font_files,
+          &mut self.files,
           &mut self.missing,
           walked,
           list,
@@ -453,7 +470,7 @@ impl NeedsCollector {
           for mapped in character.to_uppercase().chain(character.to_lowercase()) {
             reach(
               &mut self.needs,
-              &self.loaded_font_files,
+              &mut self.files,
               &mut self.missing,
               walked,
               list,
@@ -473,7 +490,7 @@ impl NeedsCollector {
 /// `needs.missing_characters` and `missing` when it reaches none, once per `walked` pair.
 fn reach(
   needs: &mut RenderNeeds,
-  loaded_font_files: &FxHashMap<u64, Vec<Arc<str>>>,
+  files: &mut FontFiles,
   missing: &mut FxHashSet<char>,
   walked: &mut FxHashSet<(char, FontFallbackPriority)>,
   list: &FontFallbackList,
@@ -490,10 +507,10 @@ fn reach(
     }
     #[cfg(feature = "font-face")]
     Some(ReachedFace::Pending(PendingSource::Url(url))) => {
-      needs.font_files.insert(url.to_string());
+      files.pending.entry(Arc::as_ptr(&url)).or_insert(url);
     }
     Some(ReachedFace::Loaded(id)) => {
-      insert_loaded(needs, loaded_font_files, id);
+      files.insert_loaded(needs, id);
     }
     None if !is_invisible(character) && missing.insert(character) => {
       needs.missing_characters.push(character);
@@ -502,10 +519,13 @@ fn reach(
   }
 }
 
-/// Adds the loaded `@font-face` files whose data `id` names to what `needs` keeps loaded.
-fn insert_loaded(needs: &mut RenderNeeds, files: &FxHashMap<u64, Vec<Arc<str>>>, id: u64) {
-  for url in files.get(&id).into_iter().flatten() {
-    needs.loaded_font_files.insert(url.to_string());
+impl FontFiles {
+  fn insert_loaded(&mut self, needs: &mut RenderNeeds, id: u64) {
+    if let Some(urls) = self.loaded.remove(&id) {
+      for url in urls {
+        needs.loaded_font_files.insert(url.to_string());
+      }
+    }
   }
 }
 
