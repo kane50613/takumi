@@ -1,24 +1,27 @@
 "use client";
 
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { columnsFor } from "../mark";
 import type { Reply, Request } from "./worker";
 import MarkWorker from "./worker?worker";
 
 type Size = { width: number; height: number };
 
-/** The shapes the frame takes by itself, as the files people make. */
-const shapes: (Size & { file: string })[] = [
-  { width: 1200, height: 630, file: "share.png" },
-  { width: 794, height: 1123, file: "a4.pdf" },
-  { width: 1500, height: 500, file: "banner.webp" },
-  { width: 1080, height: 1080, file: "square.png" },
-  { width: 520, height: 1300, file: "story.webp" },
+const FIRST: Size = { width: 1200, height: 630 };
+/** The shapes the frame takes by itself: a share image, a page, a banner, a square, and a story. */
+const shapes = [
+  FIRST,
+  { width: 794, height: 1123 },
+  { width: 1500, height: 500 },
+  { width: 1080, height: 1080 },
+  { width: 520, height: 1300 },
 ];
-const FIRST = shapes[0] ?? { width: 1200, height: 630, file: "share.png" };
-const HOLD = 1500;
-const MOVE = 900;
+const HOLD = 1100;
+const MOVE = 1300;
+/** How fast the letters flow into new rows, as the frequency of a spring that does not bounce. */
+const FLOW = 0.009;
 
-const ease = (t: number) => (t < 0.5 ? 16 * t ** 5 : 1 - (-2 * t + 2) ** 5 / 2);
+const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
 
 /** `shape` as large as `room` lets it be. */
 function fit(shape: Size, room: Size): Size {
@@ -33,15 +36,11 @@ export function Stage() {
   const frame = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const worker = useRef<Worker>(undefined);
-  const size = useRef<Size>(undefined);
+  const size = useRef<Size>(FIRST);
+  const columns = useRef(columnsFor(FIRST));
   const drawing = useRef(false);
-  const next = useRef<Size>(undefined);
+  const stale = useRef(false);
   const held = useRef(false);
-  const [label, setLabel] = useState({
-    width: FIRST.width,
-    height: FIRST.height,
-    file: FIRST.file,
-  });
   const [live, setLive] = useState(false);
 
   const room = useCallback((): Size => {
@@ -50,17 +49,19 @@ export function Stage() {
     return { width: (box?.width ?? 0) * 0.92, height: (box?.height ?? 0) * 0.9 };
   }, []);
 
-  const request = useCallback(({ width, height }: Size) => {
+  /** Draws the frame as it is now, or once the drawing under way is done. */
+  const draw = useCallback(() => {
+    stale.current = drawing.current;
+
     if (drawing.current) {
-      next.current = { width, height };
       return;
     }
 
     drawing.current = true;
-    next.current = undefined;
     worker.current?.postMessage({
-      width: Math.max(1, Math.round(width * devicePixelRatio)),
-      height: Math.max(1, Math.round(height * devicePixelRatio)),
+      width: Math.max(1, Math.round(size.current.width * devicePixelRatio)),
+      height: Math.max(1, Math.round(size.current.height * devicePixelRatio)),
+      columns: columns.current,
     } satisfies Request);
   }, []);
 
@@ -73,14 +74,9 @@ export function Stage() {
         width: Math.min(most.width, Math.max(72, wanted.width)),
         height: Math.min(most.height, Math.max(72, wanted.height)),
       };
-      setLabel({
-        width: Math.round(size.current.width * 2),
-        height: Math.round(size.current.height * 2),
-        file: "takumi.png",
-      });
-      request(size.current);
+      draw();
     },
-    [request, room],
+    [draw, room],
   );
 
   useEffect(() => {
@@ -88,17 +84,6 @@ export function Stage() {
 
     worker.current = made;
     made.addEventListener("message", ({ data }: MessageEvent<Reply>) => {
-      if ("file" in data) {
-        const link = document.createElement("a");
-        const url = URL.createObjectURL(data.body);
-
-        link.href = url;
-        link.download = data.file;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
-        return;
-      }
-
       const target = canvas.current;
       const box = frame.current;
 
@@ -122,51 +107,83 @@ export function Stage() {
         setLive(true);
       }
 
-      if (next.current) {
-        request(next.current);
+      if (stale.current) {
+        draw();
       }
     });
 
     size.current = fit(FIRST, room());
-    request(size.current);
+    draw();
 
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let shape = 0;
     let since = performance.now();
+    let before = since;
     let from = size.current;
+    let speed = 0;
     let tick = 0;
 
-    const step = (now: number) => {
-      tick = requestAnimationFrame(step);
+    /** Moves the frame toward its next shape, and says whether it moved. */
+    const morph = (now: number): boolean => {
+      const elapsed = now - since - HOLD;
 
-      if (held.current || still || document.hidden) {
-        return;
+      if (held.current || still || elapsed < 0) {
+        return false;
       }
 
-      const elapsed = now - since;
-      const to = shapes[(shape + 1) % shapes.length];
-
-      if (!to || elapsed < HOLD) {
-        return;
-      }
-
-      const target = fit(to, room());
-      const at = ease(Math.min(1, (elapsed - HOLD) / MOVE));
+      const target = fit(shapes[(shape + 1) % shapes.length], room());
+      const at = ease(Math.min(1, elapsed / MOVE));
 
       size.current = {
         width: from.width + (target.width - from.width) * at,
         height: from.height + (target.height - from.height) * at,
       };
-      request(size.current);
-
-      if (at >= 0.5) {
-        setLabel(to);
-      }
 
       if (at === 1) {
         shape = (shape + 1) % shapes.length;
         since = now;
         from = size.current;
+      }
+
+      return true;
+    };
+
+    /** Lets the letters flow toward the rows that suit the frame, and says whether they moved. */
+    const flow = (passed: number): boolean => {
+      const goal = columnsFor(size.current);
+
+      if (columns.current === goal) {
+        return false;
+      }
+
+      // The count changes by ratio, so 6 to 3 takes as long as 2 to 1.
+      const gap = Math.log2(columns.current / goal);
+      const push = speed + FLOW * gap;
+      const decay = Math.exp(-FLOW * passed);
+      const left = (gap + push * passed) * decay;
+
+      speed = (speed - FLOW * push * passed) * decay;
+
+      if (still || (Math.abs(left) < 0.002 && Math.abs(speed) < 0.00002)) {
+        columns.current = goal;
+        speed = 0;
+      } else {
+        columns.current = goal * 2 ** left;
+      }
+
+      return true;
+    };
+
+    const step = (now: number) => {
+      tick = requestAnimationFrame(step);
+
+      const passed = Math.min(now - before, 50);
+      const morphed = morph(now);
+
+      before = now;
+
+      if (flow(passed) || morphed) {
+        draw();
       }
     };
 
@@ -174,13 +191,13 @@ export function Stage() {
 
     const resized = new ResizeObserver(() => {
       if (held.current) {
-        resize(size.current ?? FIRST);
+        resize(size.current);
         return;
       }
 
-      size.current = fit(shapes[shape] ?? FIRST, room());
+      size.current = fit(shapes[shape], room());
       from = size.current;
-      request(size.current);
+      draw();
     });
 
     if (stage.current) {
@@ -193,15 +210,11 @@ export function Stage() {
       made.terminate();
       drawing.current = false;
     };
-  }, [request, resize, room]);
+  }, [draw, resize, room]);
 
   const grab = (event: PointerEvent<HTMLButtonElement>) => {
     const start = size.current;
     const { clientX, clientY, currentTarget, pointerId } = event;
-
-    if (!start) {
-      return;
-    }
 
     currentTarget.setPointerCapture(pointerId);
     resize(start);
@@ -222,64 +235,46 @@ export function Stage() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div ref={stage} className="relative grid min-h-0 flex-1 place-items-center">
-        <div
-          ref={frame}
-          className="relative aspect-[1200/630] w-[min(92%,calc((100svh-16rem)*1.9))] bg-[#ff3d14]"
-        >
-          {!live && (
-            <img
-              src="/home/mark.png"
-              alt=""
-              width={1200}
-              height={630}
-              className="absolute inset-0 size-full"
-            />
-          )}
-          <canvas
-            ref={canvas}
-            role="img"
-            aria-label="The word Takumi in six letters built from CSS boxes"
-            className="absolute inset-0 size-full"
+    <div ref={stage} className="relative grid min-h-0 flex-1 place-items-center">
+      <div ref={frame} className="relative aspect-[1200/630] w-[min(92%,calc((100svh-16rem)*1.9))]">
+        {!live && (
+          <img
+            src="/home/mark.png"
+            alt=""
+            width={1200}
+            height={630}
+            className="absolute inset-0 size-full bg-[#ff3d14]"
           />
-          <button
-            type="button"
-            aria-label="Resize the picture. Drag, or use the arrow keys."
-            onPointerDown={grab}
-            onKeyDown={(event) => {
-              const now = size.current;
-              const by = {
-                ArrowRight: [40, 0],
-                ArrowLeft: [-40, 0],
-                ArrowDown: [0, 40],
-                ArrowUp: [0, -40],
-              }[event.key];
-
-              if (now && by) {
-                event.preventDefault();
-                resize({ width: now.width + (by[0] ?? 0), height: now.height + (by[1] ?? 0) });
-              }
-            }}
-            className="absolute -right-5 -bottom-5 grid size-10 cursor-nwse-resize touch-none place-items-center outline-none"
-          >
-            <span className="size-4 border-2 border-foreground bg-background transition-transform duration-150 [button:hover>&]:scale-150 [button:focus-visible>&]:scale-150 [button:focus-visible>&]:bg-primary" />
-          </button>
-        </div>
-      </div>
-      <p className="flex justify-center gap-5 pb-5 text-sm tabular-nums">
-        <span className="text-muted-foreground">
-          {label.width} × {label.height}
-        </span>
+        )}
+        <canvas
+          ref={canvas}
+          role="img"
+          aria-label="The word Takumi in six letters built from CSS boxes"
+          className="absolute inset-0 size-full"
+        />
         <button
           type="button"
-          aria-label={`Save ${label.file}`}
-          onClick={() => worker.current?.postMessage(label satisfies Request)}
-          className="cursor-pointer font-medium underline underline-offset-4 hover:text-primary"
+          aria-label="Resize the picture. Drag, or use the arrow keys."
+          onPointerDown={grab}
+          onKeyDown={(event) => {
+            const now = size.current;
+            const by = {
+              ArrowRight: [40, 0],
+              ArrowLeft: [-40, 0],
+              ArrowDown: [0, 40],
+              ArrowUp: [0, -40],
+            }[event.key];
+
+            if (by) {
+              event.preventDefault();
+              resize({ width: now.width + (by[0] ?? 0), height: now.height + (by[1] ?? 0) });
+            }
+          }}
+          className="absolute -right-5 -bottom-5 grid size-10 cursor-nwse-resize touch-none place-items-center outline-none"
         >
-          {label.file}
+          <span className="size-4 border-2 border-foreground bg-background transition-transform duration-150 [button:hover>&]:scale-150 [button:focus-visible>&]:scale-150 [button:focus-visible>&]:bg-primary" />
         </button>
-      </p>
+      </div>
     </div>
   );
 }

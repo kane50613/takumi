@@ -6,7 +6,7 @@ import { draw } from "../app/components/home/mark";
 const at = (file: string) => join(import.meta.dirname, "../public", file);
 
 /** What the home page shows before its own renderer has loaded. */
-await Bun.write(at("home/mark.png"), await draw({ width: 1200, height: 630 }));
+await Bun.write(at("home/mark.png"), await draw(3, { width: 1200, height: 630 }));
 
 /** What the first sample in the docs draws. */
 await Bun.write(
