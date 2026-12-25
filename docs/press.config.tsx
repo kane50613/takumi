@@ -1,16 +1,19 @@
+import { blogPlugin } from "@fumapress/blog";
 import { Analytics } from "@vercel/analytics/react";
 import { generate as generateOgNode } from "fumadocs-ui/og/takumi";
 import { createPress, recommendedPreset, selectTreeRoot, type HeadTag } from "fumapress";
 import { lucideIconsPlugin } from "fumadocs-core/source/plugins/lucide-icons";
 import { linkValidationPlugin } from "fumapress/plugins/link-validation";
 import { oramaSearchPlugin } from "fumapress/plugins/orama-search";
-import { Shovel, Sparkles } from "lucide-react";
+import { Newspaper, Shovel, Sparkles } from "lucide-react";
 import { googleFonts } from "takumi-js/helpers";
 import wasmModule from "takumi-js/wasm";
-import { docs } from "./.source/server";
+import { blog, docs } from "./.source/server";
 import sticker from "./public/sticker.svg?raw";
 import { baseOptions, SITE_NAME, SITE_URL } from "./app/layout-config";
 import { SearchDialog } from "./app/components/search/dialog";
+import { BlogCard } from "./app/components/blog-card";
+import { BlogIndex, BlogPostView, BlogTag, BlogTags } from "./app/components/blog";
 
 const SITE_HEAD: HeadTag[] = [
   { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
@@ -35,16 +38,69 @@ const SITE_HEAD: HeadTag[] = [
   },
 ];
 
+const OG_FONTS = googleFonts([{ name: "Noto Serif", weight: [600, 800] }]);
+const BLOG_OG_FONTS = googleFonts([{ name: "Geist", weight: [400, 600] }]);
+
+const AUTHORS = {
+  kane: {
+    name: "Kane Wang",
+    url: "https://github.com/kane50613",
+    image: "https://github.com/kane50613.png?size=40",
+  },
+};
+
 export const app = createPress(
-  { docs: docs.toFumadocsSource({ baseDir: "docs" }) },
+  {
+    docs: docs.toFumadocsSource({ baseDir: "docs" }),
+    blog: blog.toFumadocsSource({ baseDir: "blog" }),
+  },
   { loaderPlugins: [lucideIconsPlugin()] },
-).plugins(oramaSearchPlugin(), linkValidationPlugin());
+).plugins(
+  oramaSearchPlugin(),
+  linkValidationPlugin(),
+  blogPlugin({
+    source: "blog",
+    authors: AUTHORS,
+  }),
+);
 
 export default app.config({
   preset: recommendedPreset({
     search: false,
+    rss: {
+      path: "/blog/rss.xml",
+      title: `${SITE_NAME} Blog`,
+      getItem(page) {
+        if (page.type !== "blog") {
+          return;
+        }
+
+        return {
+          title: page.data.title,
+          description: page.data.description,
+          link: this.absoluteUrl(page.url),
+          pubDate: page.data.date,
+          categories: page.data.tags,
+        };
+      },
+    },
     ogImage: {
       getImage(page) {
+        if (page.type === "blog") {
+          return {
+            node: (
+              <BlogCard
+                title={page.data.title}
+                description={page.data.description}
+                authors={page.data.authors.map((author) => AUTHORS[author].name)}
+                date={page.data.date}
+                tags={page.data.tags}
+              />
+            ),
+            options: { fonts: BLOG_OG_FONTS },
+          };
+        }
+
         return {
           node: generateOgNode({
             title: page.data.title,
@@ -56,7 +112,7 @@ export default app.config({
         };
       },
       options: {
-        fonts: googleFonts([{ name: "Noto Serif", weight: [600, 800] }]),
+        fonts: OG_FONTS,
         module: wasmModule,
       },
     },
@@ -72,6 +128,29 @@ export default app.config({
     },
   },
   head({ page }) {
+    if (page?.type === "blog") {
+      return [
+        { tag: "title", children: `${page.data.title} · ${SITE_NAME}` },
+        {
+          tag: "meta",
+          attrs: { property: "og:image:alt", content: `${page.data.title} — ${SITE_NAME}` },
+        },
+        { tag: "meta", attrs: { property: "og:type", content: "article" } },
+        {
+          tag: "meta",
+          attrs: { property: "article:published_time", content: page.data.date.toISOString() },
+        },
+        {
+          tag: "meta",
+          attrs: { property: "article:author", content: "https://github.com/kane50613" },
+        },
+        ...page.data.tags.map((tag): HeadTag => ({
+          tag: "meta",
+          attrs: { property: "article:tag", content: tag },
+        })),
+      ];
+    }
+
     if (page) {
       return [
         {
@@ -104,21 +183,33 @@ export default app.config({
       );
     },
     renderPage(props) {
-      if (props.type !== "docs") {
-        return props.renderDefault();
+      switch (props.type) {
+        case "docs":
+          return props.renderDefault({
+            layout: "spacious",
+            layoutProps: {
+              tree: selectTreeRoot(props.layoutProps.tree, "docs"),
+              tabs: false,
+              links: [
+                { icon: <Shovel />, text: "Playground", url: "/playground" },
+                { icon: <Sparkles />, text: "Showcase", url: "/showcase" },
+                { icon: <Newspaper />, text: "Blog", url: "/blog" },
+              ],
+            },
+          });
+        case "blog":
+          return (
+            <BlogPostView post={props.post} newer={props.newer} older={props.older}>
+              {props.body}
+            </BlogPostView>
+          );
+        case "blog.index":
+          return <BlogIndex posts={props.posts} />;
+        case "blog.tag":
+          return <BlogTag tag={props.tag} posts={props.posts} />;
+        case "blog.tags":
+          return <BlogTags tags={props.tags} />;
       }
-
-      return props.renderDefault({
-        layout: "spacious",
-        layoutProps: {
-          tree: selectTreeRoot(props.layoutProps.tree, "docs"),
-          tabs: false,
-          links: [
-            { icon: <Shovel />, text: "Playground", url: "/playground" },
-            { icon: <Sparkles />, text: "Showcase", url: "/showcase" },
-          ],
-        },
-      });
     },
   },
 });

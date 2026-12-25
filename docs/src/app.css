@@ -135,6 +135,50 @@
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+/* ─── Blog posts ─── */
+
+.post {
+  --tw-prose-body: color-mix(in oklab, var(--foreground) 84%, var(--background));
+  font-size: 1.0625rem;
+  line-height: 1.65;
+
+  p,
+  li {
+    text-wrap: pretty;
+  }
+
+  :is(h2, h3) {
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+
+  h2 {
+    margin-block: 3.5rem 0.625rem;
+    font-size: 1.625rem;
+  }
+
+  h3 {
+    margin-block: 2.25rem 0.375rem;
+    font-size: 1.25rem;
+  }
+
+  /* Figures run wider than the text beside them. */
+  > :is(figure:not(.shiki), p:has(> img:only-child)) {
+    width: min(56rem, 100vw - 2.5rem);
+    margin-block: 2.5rem;
+    margin-inline: calc((100% - min(56rem, 100vw - 2.5rem)) / 2);
+  }
+
+  > figure.shiki {
+    margin-block: 1.25rem;
+  }
+
+  img {
+    border-radius: 0;
+  }
+}
+
 /* ─── Playground boot ─── */
 
 /* Delayed so a fast load goes straight to the editor instead of flashing a

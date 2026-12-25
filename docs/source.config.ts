@@ -23,6 +23,21 @@ export const docs = defineDocs({
   },
 });
 
+export const blog = defineDocs({
+  dir: "content/blog",
+  docs: {
+    schema: pageSchema.extend({
+      description: z.string(),
+      date: z.coerce.date(),
+      authors: z.array(z.enum(["kane"])),
+      tags: z.tuple([z.enum(["Product", "Tech"])]),
+    }),
+    postprocess: {
+      includeProcessedMarkdown: true,
+    },
+  },
+});
+
 export default defineConfig({
   plugins: [lastModified()],
   mdxOptions: {
