@@ -847,7 +847,7 @@ jobs:
   deploy-docs:
     name: Deploy docs
     runs-on: ubuntu-slim
-    needs: pass-test
+    needs: build-js
     permissions:
       contents: read
       pull-requests: write
