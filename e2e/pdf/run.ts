@@ -70,7 +70,7 @@ const cells: Cell[] = [
     build: ["bun", "build", "src/server.ts", "--compile", "--outfile", "out/compile-alone/server"],
     out: "out/compile-alone",
     serve: () => ["./server"],
-    backend: "wasm",
+    backend: "native",
   },
   bundle(
     "esbuild platform=node",

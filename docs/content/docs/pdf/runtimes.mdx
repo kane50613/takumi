@@ -47,7 +47,7 @@ On the Edge runtime, import from `takumi-pdf/next` instead. It needs no config.
 - In Next.js, add the config above.
 - With pnpm and esbuild, webpack, or `bun build`, keep `takumi-pdf` out of the bundle, as in `--external:takumi-pdf`.
 - In a Docker image, install dependencies inside the image, so you get the binary for its platform.
-- With `bun build --compile`, [import the native addon](/docs/frameworks/bun-compile).
+- With `bun build --compile` for another platform, [install its addon first](/docs/frameworks/bun-compile#build-for-another-platform).
 
 ## In the browser
 
