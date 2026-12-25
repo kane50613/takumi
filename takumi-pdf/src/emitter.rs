@@ -62,7 +62,7 @@ use crate::{
     pdf_path, pdf_stops, pop_transforms, positioned, shape_path, spread,
   },
   shadow::Band,
-  tags::{TagCollector, image_alt},
+  tags::{TagCollector, image_alt, is_image},
   tree::draws,
   window::{LineFrame, Window},
   writer::{
@@ -225,6 +225,12 @@ impl Emitter<'_> {
   /// The marked-content identifiers this walk records into, if it tags.
   fn tags(&self) -> Option<&RefCell<TagCollector>> {
     self.tagged.then_some(self.document.tags.as_ref()?)
+  }
+
+  /// What generated content with `alternative` text reads as where it draws now, `None` when the
+  /// walk does not tag.
+  fn read_alternative<'t>(&self, alternative: &'t Rc<str>) -> Option<&'t str> {
+    Some(self.tags()?.borrow_mut().read(alternative))
   }
 
   /// The marked-content tag a node's own content opens.
@@ -508,7 +514,7 @@ impl Emitter<'_> {
       return;
     }
 
-    self.in_artifact(surface, |surface| {
+    let draw = |surface: &mut Surface| {
       match (mask, &clip) {
         (Some(border), _) => {
           let stream = border_mask_stream(&border, background.size, origin, surface);
@@ -520,7 +526,15 @@ impl Emitter<'_> {
       }
       self.paint_background_layers(node, background, frame, surface);
       surface.pop();
-    });
+    };
+
+    // A gradient in `content` with alternative text is that content, not a decoration of its box.
+    if !self.tagged || node.alternative_text.is_none() {
+      return self.in_artifact(surface, draw);
+    }
+    self.start_tagged_node(node, surface);
+    draw(surface);
+    surface.end_tagged();
   }
 
   /// Draws one layer, a repeated one as a single pattern tile.
@@ -1223,7 +1237,6 @@ impl Emitter<'_> {
       content: Some(PaintedContent {
         owner: node,
         spans: &painted.spans,
-        read: None,
       }),
     };
 
@@ -1359,7 +1372,12 @@ impl Emitter<'_> {
   /// Opens the marked-content region a node's own content draws in: an
   /// artifact for a decorative image, otherwise a region recorded at `path`.
   fn start_node_region(&self, node: &RenderNode, path: Option<&[usize]>, surface: &mut Surface) {
-    if decorative_image(node) {
+    // An image in `content` is one box of it, and another may have read the alternative.
+    let reads_nothing = match &node.alternative_text {
+      Some(alternative) if is_image(node) => self.read_alternative(alternative) == Some(""),
+      _ => decorative_image(node),
+    };
+    if reads_nothing {
       surface.start_tagged(ContentTag::Artifact);
       return;
     }
@@ -2293,8 +2311,6 @@ struct TextDevice<'e, 'x, 's, 'a> {
 struct PaintedContent<'e> {
   owner: &'e RenderNode,
   spans: &'e [ProcessedInlineSpan<'e>],
-  /// The alternative text already read, which further runs of its content do not repeat.
-  read: Option<Rc<str>>,
 }
 
 impl TextDevice<'_, '_, '_, '_> {
@@ -2598,13 +2614,15 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
     };
 
     if owned {
-      self.device.surface.draw_invisible_glyphs(
-        origin,
-        &glyphs,
-        font,
-        text,
-        run.glyph_run.font_size,
-      );
+      self.read_run(run, true, |device| {
+        device.device.surface.draw_invisible_glyphs(
+          origin,
+          &glyphs,
+          font,
+          text,
+          run.glyph_run.font_size,
+        );
+      });
     }
   }
 
@@ -2620,7 +2638,9 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
       (GlyphFill::Text | GlyphFill::Mask, _) => (None, true),
     };
 
-    self.paint_read_run(run, frame, fills.as_deref().unwrap_or_default(), with_paint);
+    self.read_run(run, with_paint && self.shadow.is_none(), |device| {
+      device.paint_glyph_run(run, frame, fills.as_deref().unwrap_or_default(), with_paint);
+    });
   }
 
   /// Approximate: each shape of the mask paints the fills itself, since viewers disagree on
@@ -2648,15 +2668,9 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 }
 
 impl TextDevice<'_, '_, '_, '_> {
-  /// [`Self::paint_glyph_run`], read as the alternative text of the run's content: an empty one
-  /// makes the run an artifact.
-  fn paint_read_run(
-    &mut self,
-    run: &PositionedInlineRun,
-    frame: BoxFrame,
-    fills: &[GlyphBackground],
-    with_paint: bool,
-  ) {
+  /// Runs `draw`, which draws `run`, read as the alternative text of the run's content: an empty
+  /// one makes the run an artifact. Only a run that `speaks` carries it, so a shadow does not.
+  fn read_run(&mut self, run: &PositionedInlineRun, speaks: bool, draw: impl FnOnce(&mut Self)) {
     let emitter = self.emitter;
     let alternative = self.content.as_ref().and_then(|content| {
       let id = run.glyph_run.brush.source_span_id?;
@@ -2667,10 +2681,10 @@ impl TextDevice<'_, '_, '_, '_> {
         return None;
       };
 
-      Some((content.owner, alternative_text.clone()?))
+      Some((content.owner, alternative_text.as_ref()?))
     });
     let Some((owner, alternative)) = alternative.filter(|_| emitter.tagged) else {
-      return self.paint_glyph_run(run, frame, fills, with_paint);
+      return draw(self);
     };
 
     // An artifact may not sit in tagged content, so it takes the owner's region over. A group
@@ -2681,27 +2695,18 @@ impl TextDevice<'_, '_, '_, '_> {
     {
       self.device.surface.end_tagged();
       self.device.surface.start_tagged(ContentTag::Artifact);
-      self.paint_glyph_run(run, frame, fills, with_paint);
+      draw(self);
       self.device.surface.end_tagged();
       emitter.start_tagged_node(owner, self.device.surface);
       return;
     }
 
-    let mut text = "";
+    let text = speaks
+      .then(|| emitter.read_alternative(alternative))
+      .flatten();
 
-    if with_paint
-      && self.shadow.is_none()
-      && let Some(content) = &mut self.content
-      && !content
-        .read
-        .replace(Rc::clone(&alternative))
-        .is_some_and(|read| Rc::ptr_eq(&read, &alternative))
-    {
-      text = &alternative;
-    }
-
-    self.device.surface.start_actual_text(text);
-    self.paint_glyph_run(run, frame, fills, with_paint);
+    self.device.surface.start_actual_text(text.unwrap_or(""));
+    draw(self);
     self.device.surface.end_actual_text();
   }
 

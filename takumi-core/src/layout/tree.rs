@@ -752,8 +752,8 @@ pub struct RenderNode {
   pub(crate) layout_style_override: Option<Rc<LayoutStyle>>,
   /// Text for an anonymous inline-text wrapper.
   pub anonymous_text_content: Option<String>,
-  /// What a box of generated content is read as in place of what it draws, empty for a box that
-  /// is not read at all. `None` reads what it draws.
+  /// The alternative text of the generated content this box belongs to, read in place of what its
+  /// boxes draw, which all share the one string. Empty reads nothing, `None` reads what it draws.
   pub alternative_text: Option<Rc<str>>,
   pub(crate) force_inline_layout: bool,
   /// Blink's `IsBlockInInline`: the anonymous block holding block-level children of an inline box.
@@ -2187,10 +2187,10 @@ impl RenderNode {
 
     flush(&mut text, &mut children);
 
-    // The first box is read as the alternative, which stands for them all.
-    if let Some(mut alternative) = alternative {
+    // The boxes share one string, which is read once for all of them.
+    if let Some(alternative) = alternative {
       for child in &mut children {
-        child.alternative_text = Some(take(&mut alternative));
+        child.alternative_text = Some(Rc::clone(&alternative));
       }
     }
 
@@ -4989,12 +4989,16 @@ mod tests {
   }
 
   #[test]
-  fn alternative_text_resolves_on_the_first_box() {
+  fn boxes_share_one_alternative_text() {
     assert_eq!(alternative_texts(r#""x""#), [None]);
     assert_eq!(alternative_texts(r#""x" / """#), [Some("".into())]);
     assert_eq!(
       alternative_texts(r#"url(a.png) "x" / attr(data-label) " " counter(n) counters(n, ".")"#),
-      [Some("Item 55".into()), Some("".into())]
+      [Some("Item 55".into()), Some("Item 55".into())]
     );
+
+    let shared = alternative_texts(r#"url(a.png) "x" / "y""#);
+
+    assert!(matches!(shared.as_slice(), [Some(a), Some(b)] if Rc::ptr_eq(a, b)));
   }
 }

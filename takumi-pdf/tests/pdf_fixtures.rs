@@ -8262,22 +8262,28 @@ fn hostile_paged_backgrounds_render_bounded() {
 /// Renders a tagged paragraph whose `::before` has `content`.
 fn render_generated_content(content: &str) -> Vec<u8> {
   let css = format!("p::before {{ content: {content} }}");
+
+  render_styled_paragraph(r#"<p data-n="7">Body</p>"#, &css, PageOptions::A4)
+}
+
+/// Renders `html` tagged and styled by `css`, with a `pixel` image that `*` also draws.
+fn render_styled_paragraph(html: &str, css: &str, page: PageOptions) -> Vec<u8> {
   let buffer = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
 
   render(
     PdfOptions::builder()
-      .node(
-        from_html(r#"<p data-n="7">Body</p>"#, FromHtmlOptions::default())
-          .expect("parse paragraph"),
-      )
+      .node(from_html(html, FromHtmlOptions::default()).expect("parse paragraph"))
       .stylesheet(Arc::new(
-        StyleSheet::parse(&css).expect("parse the stylesheet"),
+        StyleSheet::parse(css).expect("parse the stylesheet"),
       ))
       .images(HashMap::from([(
         "pixel".into(),
         ImageSource::Bitmap(Arc::new(buffer)),
       )]))
-      .page(PageOptions::A4)
+      .grapheme_images(GraphemeImages::from_iter([("*", "pixel")]))
+      // The test fonts have no Hebrew, which only has to reorder.
+      .uncovered_text(UncoveredText::Placeholder)
+      .page(page)
       .tagged(Tagging::On)
       .fonts(&fonts())
       .build(),
@@ -8303,7 +8309,7 @@ fn artifact_text_shows(pdf: &[u8]) -> usize {
 
 #[test]
 fn generated_content_without_alternative_text_reads_as_drawn() {
-  let pdf = render_generated_content(r#""*""#);
+  let pdf = render_generated_content(r#""+""#);
 
   assert!(!inflated_text(&pdf).contains("/ActualText"));
   assert_eq!(artifact_text_shows(&pdf), 0);
@@ -8311,7 +8317,7 @@ fn generated_content_without_alternative_text_reads_as_drawn() {
 
 #[test]
 fn generated_content_with_empty_alternative_text_is_an_artifact() {
-  let pdf = render_generated_content(r#""*" / """#);
+  let pdf = render_generated_content(r#""+" / """#);
 
   assert!(!inflated_text(&pdf).contains("/ActualText"));
   assert_eq!(artifact_text_shows(&pdf), 1);
@@ -8319,7 +8325,7 @@ fn generated_content_with_empty_alternative_text_is_an_artifact() {
 
 #[test]
 fn generated_content_reads_as_its_alternative_text() {
-  let pdf = render_generated_content(r#""*" / "Item " attr(data-n)"#);
+  let pdf = render_generated_content(r#""+" / "Item " attr(data-n)"#);
 
   assert!(inflated_text(&pdf).contains("/ActualText(Item 7)"));
   assert_eq!(artifact_text_shows(&pdf), 0);
@@ -8332,4 +8338,59 @@ fn a_generated_image_takes_its_alternative_text() {
   assert!(named.contains("/Figure"));
   assert!(named.contains("/Alt(Logo)"));
   assert!(!inflated_text(&render_generated_content(r#"url(pixel) / """#)).contains("/Figure"));
+}
+
+/// The alternative text belongs to the content, however its boxes draw: it is read once when
+/// white space collapses before an image, across pages, between the runs of another, through an
+/// image glyph and on a gradient.
+#[test]
+fn an_alternative_text_is_read_once_however_the_content_draws() {
+  let reads = |pdf: &str, alternative: &str| pdf.matches(alternative).count();
+  let after_space = inflated_text(&render_generated_content(r#"" " url(pixel) / "Logo""#));
+
+  assert_eq!(reads(&after_space, "/Alt(Logo)"), 1);
+
+  let paged = render_styled_paragraph(
+    "<p>Body</p>",
+    r#"p { orphans: 1; widows: 1 }
+       p::before { content: "a\A b\A c\A d" / "Label"; white-space: pre }"#,
+    PageOptions {
+      height: 120.0,
+      ..PageOptions::A4
+    },
+  );
+
+  assert!(page_count(&paged) > 1);
+  assert_eq!(reads(&inflated_text(&paged), "/ActualText(Label)"), 1);
+
+  // Visual order puts the second content's Hebrew between the two runs of the first.
+  let interleaved = inflated_text(&render_styled_paragraph(
+    "<p></p>",
+    "p::before { content: 'x \u{5d0}\u{5d1}' / 'First' }
+     p::after { content: '\u{5d2}\u{5d3}' / 'Second' }",
+    PageOptions::A4,
+  ));
+
+  assert_eq!(reads(&interleaved, "/ActualText(First)"), 1);
+  assert_eq!(reads(&interleaved, "/ActualText(Second)"), 1);
+
+  let glyph = render_generated_content(r#""*" / "Icon""#);
+
+  assert_eq!(reads(&inflated_text(&glyph), "/ActualText(Icon)"), 1);
+  assert_eq!(
+    artifact_text_shows(&render_generated_content(r#""*" / """#)),
+    1
+  );
+
+  let gradient = inflated_text(&render_generated_content(
+    r#"linear-gradient(red, blue) / "Status""#,
+  ));
+
+  assert_eq!(reads(&gradient, "/Alt(Status)"), 1);
+  assert!(
+    !inflated_text(&render_generated_content(
+      r#"linear-gradient(red, blue) / """#
+    ))
+    .contains("/Figure")
+  );
 }

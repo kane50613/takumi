@@ -3,6 +3,7 @@
 use std::{
   mem,
   num::{NonZeroU16, NonZeroU32},
+  rc::Rc,
 };
 
 use rustc_hash::FxHashSet;
@@ -21,6 +22,8 @@ use crate::writer::tagging::{
 #[derive(Default)]
 pub(crate) struct TagCollector {
   records: Vec<Record>,
+  /// The alternative texts already read, by the address of the string their boxes share.
+  read: FxHashSet<usize>,
 }
 
 /// One identifier a source node recorded, `None` once the structure tree took it.
@@ -49,6 +52,19 @@ struct Recorded {
 }
 
 impl TagCollector {
+  /// What a box of generated content reads as where it draws now: `alternative` the first time
+  /// any box sharing it draws, on any page, and nothing after.
+  pub(crate) fn read<'a>(&mut self, alternative: &'a Rc<str>) -> &'a str {
+    if self
+      .read
+      .insert(Rc::as_ptr(alternative).cast::<u8>().addr())
+    {
+      alternative
+    } else {
+      ""
+    }
+  }
+
   pub(crate) fn record(&mut self, node: BoxId, identifier: Identifier) {
     self.push(node, RecordKind::Content, identifier);
   }
@@ -543,12 +559,13 @@ fn build_children(
   }
 }
 
-/// Whether the node is an `<img>`, or an image in `content` that has alternative text.
-fn is_image(node: &RenderNode) -> bool {
-  node.node.as_ref().is_some_and(|source| {
-    source.tag_name() == Some("img")
-      || (node.alternative_text.is_some() && matches!(source.kind, NodeKind::Image(_)))
-  })
+/// Whether the node is an `<img>`, or an image in `content` that has alternative text, a gradient
+/// included. The text of `content` has no source node.
+pub(crate) fn is_image(node: &RenderNode) -> bool {
+  node
+    .node
+    .as_ref()
+    .is_some_and(|source| source.tag_name() == Some("img") || node.alternative_text.is_some())
 }
 
 /// The alternate text of an image, `None` when it has none or the node is no image.
@@ -662,13 +679,19 @@ fn list_numbering(node: &RenderNode) -> ListNumbering {
 pub(crate) fn text_content(node: &RenderNode) -> String {
   let mut out = String::new();
 
-  collect_text(node, &mut out);
+  collect_text(node, &mut out, &mut None);
   out.trim().to_string()
 }
 
-fn collect_text(node: &RenderNode, out: &mut String) {
-  if let Some(alternative) = node.alternative_text.as_deref() {
-    out.push_str(alternative);
+fn collect_text<'a>(node: &'a RenderNode, out: &mut String, read: &mut Option<&'a Rc<str>>) {
+  // The boxes sharing an alternative are neighbours, so the last one read is enough to know it.
+  if let Some(alternative) = &node.alternative_text {
+    if !read
+      .replace(alternative)
+      .is_some_and(|read| Rc::ptr_eq(read, alternative))
+    {
+      out.push_str(alternative);
+    }
     return;
   }
   if let Some(NodeKind::Text(text)) = node.node.as_ref().map(|source| &source.kind) {
@@ -679,7 +702,7 @@ fn collect_text(node: &RenderNode, out: &mut String) {
   }
   if let Some(children) = node.children.as_ref() {
     for child in children.iter() {
-      collect_text(child, out);
+      collect_text(child, out, read);
     }
   }
 }
