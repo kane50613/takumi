@@ -235,7 +235,7 @@ export function Stage() {
   };
 
   return (
-    <div ref={stage} className="relative grid min-h-0 flex-1 place-items-center">
+    <div ref={stage} className="relative grid min-h-0 flex-1 place-items-center overflow-x-clip">
       <div ref={frame} className="relative aspect-[1200/630] w-[min(92%,calc((100svh-16rem)*1.9))]">
         {!live && (
           <img

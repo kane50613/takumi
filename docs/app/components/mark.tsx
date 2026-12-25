@@ -8,7 +8,7 @@ const bowl = "0 0 50% 50% / 0 0 60% 60%";
 const side = "0 60% 60% 0 / 0 50% 50% 0";
 
 type Box = [x: number, y: number, w: number, h: number, fill: "ink" | "paper", radius?: string];
-type Colors = readonly (readonly [paper: string, ink: string])[];
+export type Colors = readonly (readonly [paper: string, ink: string])[];
 
 /** Each letter is boxes: left, top, width, and height in percent, a fill, and a radius. */
 const letters: Record<string, Box[]> = {
@@ -120,11 +120,39 @@ const LIT: Record<string, Colors> = {
 /** Where a box sits in its tile, so that boxes of one letter share one gradient. */
 const offset = (start: number, size: number) => (size < 100 ? (start / (100 - size)) * 100 : 0);
 
+/** One letter, over the whole of the positioned box around it. */
+export function Letter({ children, paper, ink }: { children: string; paper: string; ink: string }) {
+  return letters[children].map(([x, y, w, h, fill, borderRadius], box) => (
+    <i
+      key={box}
+      style={{
+        position: "absolute",
+        left: `${x}%`,
+        top: `${y}%`,
+        width: `${w}%`,
+        height: `${h}%`,
+        background: fill === "ink" ? ink : paper,
+        backgroundSize: `${1e4 / w}% ${1e4 / h}%`,
+        backgroundPosition: `${offset(x, w)}% ${offset(y, h)}%`,
+        borderRadius,
+      }}
+    />
+  ));
+}
+
 /**
  * The letters in rows of `columns`. Between two whole counts the word wraps like a ribbon: a letter
  * cut off at the end of a row goes on at the start of the next.
  */
-function Tiles({ word, colors, columns }: { word: string; colors: Colors; columns: number }) {
+export function Tiles({
+  word,
+  colors,
+  columns,
+}: {
+  word: string;
+  colors: Colors;
+  columns: number;
+}) {
   const width = 100 / columns;
   const height = (100 * columns) / word.length;
   const tiles = [];
@@ -148,22 +176,9 @@ function Tiles({ word, colors, columns }: { word: string; colors: Colors; column
             background: paper,
           }}
         >
-          {letters[word[letter]].map(([x, y, w, h, fill, borderRadius], box) => (
-            <i
-              key={box}
-              style={{
-                position: "absolute",
-                left: `${x}%`,
-                top: `${y}%`,
-                width: `${w}%`,
-                height: `${h}%`,
-                background: fill === "ink" ? ink : paper,
-                backgroundSize: `${1e4 / w}% ${1e4 / h}%`,
-                backgroundPosition: `${offset(x, w)}% ${offset(y, h)}%`,
-                borderRadius,
-              }}
-            />
-          ))}
+          <Letter paper={paper} ink={ink}>
+            {word[letter]}
+          </Letter>
         </div>,
       );
     }
