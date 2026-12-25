@@ -443,6 +443,7 @@ fn interpolate_bilinear(
 }
 
 impl Bilerp {
+  /// [`bilerp_clamp`] over `pixels`, compiled once per pipeline so the texel reads inline.
   fn sample(self, pixels: &[[u8; 4]], width: u32, height: u32, x: f32, y: f32) -> [u8; 4] {
     let tap = |x: usize, y: usize| pixels[y * width as usize + x];
 

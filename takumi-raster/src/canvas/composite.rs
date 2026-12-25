@@ -50,7 +50,7 @@ impl DestRegion {
   }
 
   fn span(&self) -> usize {
-    (self.bounds.x_max - self.bounds.x_min) as usize
+    self.bounds.width() as usize
   }
 
   fn dst_row(&self, dest_y: i32) -> Range<usize> {
@@ -60,8 +60,8 @@ impl DestRegion {
   }
 
   fn mask_row(&self, dest_y: i32) -> Range<usize> {
-    let start = (dest_y - self.bounds.offset_y) as usize * self.mask_stride
-      + (self.bounds.x_min - self.bounds.offset_x) as usize;
+    let start =
+      (dest_y - self.bounds.offset_y) as usize * self.mask_stride + self.bounds.source_x() as usize;
 
     start..start + self.span()
   }
