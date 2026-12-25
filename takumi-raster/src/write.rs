@@ -260,8 +260,7 @@ impl Bitmap {
 pub struct AnimationFrame {
   /// The image data for the frame.
   pub image: Bitmap,
-  /// The duration of the frame in milliseconds.
-  /// Maximum value is 0xffffff (24-bit), overflow will be clamped.
+  /// How long to show the image, in milliseconds.
   pub duration_ms: u32,
 }
 
@@ -328,11 +327,37 @@ pub struct AnimatedGifOptions {
   pub loop_count: Option<u16>,
 }
 
-fn duration_ms_to_gif_delay(duration_ms: u32) -> u16 {
-  if duration_ms == 0 {
-    0
-  } else {
-    duration_ms.div_ceil(10).min(u16::MAX as u32) as u16
+/// Times frames in GIF89a's Delay Time (section 23, hundredths of a second), so each one ends as
+/// near its own time as that allows and the rounding never adds up.
+#[derive(Default)]
+struct GifClock {
+  /// When the last frame ends, in milliseconds.
+  wanted_ms: u64,
+  /// When its delays make it end, in hundredths of a second.
+  shown: u64,
+}
+
+impl GifClock {
+  fn delay(&mut self, duration_ms: u32) -> u16 {
+    if duration_ms == 0 {
+      return 0;
+    }
+
+    let shortest = if duration_ms > u32::from(BROWSER_RAISED_GIF_DELAY) * 10 {
+      BROWSER_RAISED_GIF_DELAY + 1
+    } else {
+      1
+    };
+
+    self.wanted_ms += u64::from(duration_ms);
+
+    let delay = ((self.wanted_ms + 5) / 10)
+      .saturating_sub(self.shown)
+      .max(u64::from(shortest));
+
+    self.shown += delay;
+    // A frame longer than the format holds is cut short, and the frames after it keep their length.
+    u16::try_from(delay).unwrap_or(u16::MAX)
   }
 }
 
@@ -525,6 +550,7 @@ where
   };
   let frames = HeldFrames {
     frames: once(Ok(first)).chain(frames),
+    clock: GifClock::default(),
     held: None,
   };
 
@@ -568,12 +594,12 @@ const BROWSER_RAISED_GIF_DELAY: u16 = 1;
 
 /// Frames with each run of equal images made one frame shown for the run's summed delay.
 ///
-/// Each frame rounds its own delay to GIF89a's Delay Time (section 23, hundredths of a second), as
-/// it would shown alone, and a run splits where the sum would pass `u16::MAX`. A frame of 10ms or
-/// less ends the run, since browsers raise such a delay to 100ms and the merged frame would play
-/// shorter than the frames would one by one.
+/// A run splits where the sum would pass `u16::MAX`. A frame of 10ms or less ends the run, since
+/// browsers raise such a delay to 100ms and the merged frame would play shorter than the frames
+/// would one by one.
 struct HeldFrames<I> {
   frames: I,
+  clock: GifClock,
   /// The frame shown and its delay so far, in hundredths of a second.
   held: Option<(AnimationFrame, u16)>,
 }
@@ -588,7 +614,7 @@ impl<I: Iterator<Item = Result<AnimationFrame>>> Iterator for HeldFrames<I> {
         Some(Err(error)) => return Some(Err(error)),
         None => return self.held.take().map(Ok),
       };
-      let delay = duration_ms_to_gif_delay(frame.duration_ms);
+      let delay = self.clock.delay(frame.duration_ms);
 
       match &mut self.held {
         Some((held, held_delay))
@@ -970,7 +996,7 @@ mod tests {
   use takumi_core::Error;
 
   use super::{
-    AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFrame, Bitmap,
+    AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFrame, Bitmap, GifClock,
     OutputFormat, Quality, write_animated_gif, write_animated_png, write_animated_webp,
     write_image,
   };
@@ -1130,8 +1156,8 @@ mod tests {
     assert_eq!(
       shown,
       [
-        (12, vec![255, 0, 0, 255]),
-        (8, vec![0, 255, 0, 255]),
+        (10, vec![255, 0, 0, 255]),
+        (7, vec![0, 255, 0, 255]),
         (10, vec![255, 0, 0, 255]),
         (40_000, vec![0, 0, 255, 255]),
         (40_000, vec![0, 0, 255, 255]),
@@ -1139,6 +1165,26 @@ mod tests {
         (1, vec![0, 255, 0, 255]),
       ]
     );
+  }
+
+  #[test]
+  fn gif_delays_add_up_to_the_animation_length() {
+    let total = |durations: &[u32]| {
+      let mut clock = GifClock::default();
+
+      durations
+        .iter()
+        .map(|&duration| u32::from(clock.delay(duration)))
+        .sum::<u32>()
+    };
+
+    // One second at 30fps, and one frame past the longest delay before ten short ones.
+    assert_eq!(total(&[33, 33, 34].repeat(10)), 100);
+    assert_eq!(total(&[700_000]) + total(&[20; 10]), 65_535 + 20);
+    assert_eq!(total(&[700_000, 20, 20]), 65_535 + 4);
+    // Browsers raise a delay of 1 to 100ms, so a frame above 10ms never gets one.
+    assert_eq!(total(&[15; 4]), 8);
+    assert_eq!(total(&[10; 4]), 4);
   }
 
   #[test]

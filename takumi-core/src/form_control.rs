@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use crate::layout::node::{Node, NodeKind};
+use crate::layout::node::{HtmlTag, Node, NodeKind};
 
 /// The state of an `<input>` element's `type` attribute.
 /// <https://html.spec.whatwg.org/multipage/input.html#attr-input-type>
@@ -55,7 +55,9 @@ pub enum InputType {
 impl InputType {
   /// The type of `node` when it is an `<input>`.
   pub(crate) fn of(node: &Node) -> Option<Self> {
-    is_element(node, "input").then(|| Self::parse(node.attribute("type")))
+    node
+      .is_element(HtmlTag::Input)
+      .then(|| Self::parse(node.attribute("type")))
   }
 
   /// The state the `type` attribute `keyword` selects. A missing, invalid, or unknown keyword
@@ -151,13 +153,6 @@ impl InputType {
   }
 }
 
-/// Whether `node` is the HTML element named `tag`.
-pub(crate) fn is_element(node: &Node, tag: &str) -> bool {
-  node
-    .tag_name()
-    .is_some_and(|name| name.eq_ignore_ascii_case(tag))
-}
-
 /// Whether `node` has the boolean attribute `name`.
 pub(crate) fn has_attribute(node: &Node, name: &str) -> bool {
   node.attribute(name).is_some()
@@ -176,7 +171,9 @@ pub(crate) fn select_display_size(select: &Node) -> u32 {
 /// Whether `node` is a `<select>` that HTML renders as a drop-down box: without `multiple`, showing
 /// a single row. <https://html.spec.whatwg.org/multipage/rendering.html#the-select-element-2>
 pub(crate) fn is_drop_down_select(node: &Node) -> bool {
-  is_element(node, "select") && !has_attribute(node, "multiple") && select_display_size(node) == 1
+  node.is_element(HtmlTag::Select)
+    && !has_attribute(node, "multiple")
+    && select_display_size(node) == 1
 }
 
 /// The option a single-selection `<select>` of `display_size` shows selected among `options`, in
@@ -205,9 +202,10 @@ pub(crate) fn selected_option<T: Copy>(
 /// Whether `node` is a listed form-associated element the `disabled` attribute applies to.
 /// <https://html.spec.whatwg.org/multipage/forms.html#concept-fe-disabled>
 pub(crate) fn is_disableable_form_control(node: &Node) -> bool {
-  ["button", "input", "select", "textarea"]
-    .iter()
-    .any(|tag| is_element(node, tag))
+  matches!(
+    node.html_tag(),
+    Some(HtmlTag::Button | HtmlTag::Input | HtmlTag::Select | HtmlTag::Textarea)
+  )
 }
 
 /// Whether `node` matches `:read-write` on its own, ignoring the editing hosts above it: a
@@ -216,7 +214,7 @@ pub(crate) fn is_disableable_form_control(node: &Node) -> bool {
 pub(crate) fn is_mutable_text_control(node: &Node, is_disabled: bool) -> bool {
   let applies = match InputType::of(node) {
     Some(input_type) => input_type.applies_readonly(),
-    None => is_element(node, "textarea"),
+    None => node.is_element(HtmlTag::Textarea),
   };
 
   applies && !is_disabled && !has_attribute(node, "readonly")
@@ -226,7 +224,7 @@ pub(crate) fn is_mutable_text_control(node: &Node, is_disabled: bool) -> bool {
 pub(crate) fn required_state(node: &Node) -> Option<bool> {
   let applies = match InputType::of(node) {
     Some(input_type) => input_type.applies_required(),
-    None => is_element(node, "select") || is_element(node, "textarea"),
+    None => node.is_element(HtmlTag::Select) || node.is_element(HtmlTag::Textarea),
   };
 
   applies.then(|| has_attribute(node, "required"))
@@ -247,7 +245,7 @@ pub(crate) fn is_placeholder_shown(node: &Node) -> bool {
           .sanitize_value(node.attribute("value").unwrap_or_default())
           .is_empty()
     }
-    None => is_element(node, "textarea") && !has_text(node),
+    None => node.is_element(HtmlTag::Textarea) && !has_text(node),
   }
 }
 

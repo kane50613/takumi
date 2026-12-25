@@ -1,123 +1,167 @@
 ---
-title: Image loading & emoji
-description: Load remote, pre-fetched, and raw-pixel images, render emoji, and tune fetch and decode limits in Takumi.
+title: Images & emoji
+description: Load remote images, pass your own bytes or pixels, and pick an emoji set.
 ---
 
-Takumi fetches the remote images your markup references, accepts images you fetch or decode yourself, and turns emoji into images. Fetch limits, retries, and decode limits come after these, at the end of the page. [Caching](/docs/caching) covers how Takumi keeps downloaded and decoded images between renders.
+## Remote images [#external-images]
 
-## External images
+Use a URL anywhere a browser would take one. Takumi downloads it before it draws.
 
-`render()` and `ImageResponse` fetch every remote `http://` or `https://` image the tree draws once its styles apply:
+```tsx
+<div style={{ backgroundImage: "url(https://example.com/paper.png)" }}>
+  <img src="https://example.com/avatar.png" width={96} height={96} />
+</div>
+```
 
-- an `<img>` `src`
-- `background-image`, `mask-image`, and `list-style-image`, whether `style`, `tw`, `css`, a `<style>` element, or a `::before` rule sets them
-- images an animation's `@keyframes` switch to
+A relative URL such as `/logo.png` is left blank, without a warning. Use the full URL, or pass the bytes yourself.
 
-An image under `display: none` is not fetched. A relative URL such as `/logo.png` is fetched only through your own [`fetch`](#fetch-limits), which can resolve it.
-
-When user input can reach the markup, set `allowUrl`, as [URLs from user input](#urls-from-user-input) describes.
-
-Renderers keep the bytes they download in a [download store](/docs/caching#downloaded-bytes), so a later render skips the download.
+<Callout type="warn">
+  If users can put URLs in the markup, set [`allowUrl`](#urls-from-user-input). The downloads come
+  from your server.
+</Callout>
 
 ## Pre-fetched images
 
-Give images a key so the renderer never fetches them. Use the key in any `src` or CSS `url()`.
+Name your own bytes in `images`, then use the name as a `src` or in `url()`.
 
-```tsx twoslash title="Load named image sources"
-import { ImageResponse } from "takumi-js/response";
-
-export function GET(request: Request) {
-  return new ImageResponse(<OgImage />, {
-    // [!code ++:10]
-    images: [
-      {
-        src: "my-logo",
-        data: () => fetch(new URL("/logo.png", request.url)).then((res) => res.arrayBuffer()),
-      },
-      {
-        src: "background",
-        data: () => fetch(new URL("/background.png", request.url)).then((res) => res.arrayBuffer()),
-      },
-    ],
-  });
-}
-
-function OgImage() {
-  return (
-    <div
-      style={{
-        backgroundImage: "url(background)",
-      }}
-    >
-      <img src="my-logo" />
-    </div>
-  );
-}
-```
-
-`data` is raw bytes or a function that returns them. Takumi skips fetching any remote URL that already has an entry.
-
-## Raw pixels
-
-Pass raw RGBA pixels instead of encoding a PNG first, and Takumi skips decoding. The `Bitmap` helper renders a row-major buffer of `width * height * 4` bytes as an `<img>`. This example fills a 64 × 64 image with opaque blue:
-
-```tsx twoslash title="Render raw RGBA pixels"
+```tsx twoslash
 import { render } from "takumi-js";
-import { Bitmap } from "takumi-js/helpers/jsx";
 
-const pixels = new Uint8Array(64 * 64 * 4);
-
-for (let offset = 0; offset < pixels.length; offset += 4) {
-  pixels.set([59, 130, 246, 255], offset);
-}
-
-const image = await render(<Bitmap width={64} height={64} data={pixels} />, {
-  width: 64,
-  height: 64,
+const image = await render(<img src="logo" />, {
+  images: [{ src: "logo", data: () => Bun.file("logo.png").bytes() }], // [!code highlight]
 });
 ```
 
-Set `premultiplied` when the bytes already have premultiplied alpha. Takumi then uses them as they are. Outside JSX, an image node's `src` takes the same `{ width, height, data, premultiplied? }` object.
+`data` is the bytes, or a function that returns them. An entry named after a full URL replaces that download.
+
+## Raw pixels
+
+`Bitmap` draws RGBA pixels without encoding them first. It takes `width * height * 4` bytes, row by row.
+
+```tsx twoslash
+import { render } from "takumi-js";
+import { Bitmap } from "takumi-js/helpers/jsx";
+
+const pixels = new Uint8Array(64 * 64 * 4).fill(255);
+const image = await render(<Bitmap width={64} height={64} data={pixels} />);
+```
+
+Set `premultiplied` if the colors are already multiplied by alpha.
 
 ## Emoji
 
-`takumi-js` draws emoji without any setup. For each emoji in the text, Takumi tries these in order:
-
-1. A loaded font that draws it, such as a [color emoji font](#colr--bitmap-fonts) you register.
-2. An image from the emoji set the `emoji` option picks, Twemoji by default, fetched from a CDN.
-3. The fonts again, if the image fails to fetch. The render does not fail, and an emoji no font draws prints the [missing-character warning](/docs/fonts).
-
-An emoji drawn as an image stays text, so lines wrap and align around it as they do around any other character. A sequence joined by `U+200D`, such as 👨‍👩‍👧, draws as one image.
+Emoji work without setup. They are Twemoji images from a CDN, unless one of your fonts draws them.
 
 ### Emoji sets
 
-Set `emoji` to pick the set. `render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` all take it, and the values match satori's. Each emoji's SVG comes from jsDelivr, at the version the table lists:
+```tsx twoslash
+import { render } from "takumi-js";
 
-| Value               | Emoji set           | Fetched from                                                                                  |
-| :------------------ | :------------------ | :-------------------------------------------------------------------------------------------- |
-| `twemoji` (default) | Twemoji             | [jdecked/twemoji](https://github.com/jdecked/twemoji) 17.0.2                                  |
-| `blobmoji`          | Blobmoji            | [`@svgmoji/blob`](https://www.npmjs.com/package/@svgmoji/blob) 2.0.0                          |
-| `noto`              | Noto Emoji          | [googlefonts/noto-emoji](https://github.com/googlefonts/noto-emoji) v2.051                    |
-| `openmoji`          | OpenMoji            | [`@svgmoji/openmoji`](https://www.npmjs.com/package/@svgmoji/openmoji) 2.0.0                  |
-| `fluent`            | Fluent Emoji, color | [shuding/fluentui-emoji-unicode](https://github.com/shuding/fluentui-emoji-unicode) `7a40f1a` |
-| `fluentFlat`        | Fluent Emoji, flat  | [shuding/fluentui-emoji-unicode](https://github.com/shuding/fluentui-emoji-unicode) `7a40f1a` |
-| `false`             | None                | No fetch, so every emoji comes from the fonts                                                 |
-
-```tsx twoslash title="Pick an emoji set"
-import { ImageResponse } from "takumi-js/response";
-
-export function GET() {
-  return new ImageResponse(<div tw="flex justify-center items-center text-3xl">Hello 👋😁</div>, {
-    emoji: "noto", // [!code ++]
-  });
-}
+const image = await render(<div tw="text-6xl">Hello 👋</div>, {
+  emoji: "noto", // [!code highlight]
+});
 ```
 
-`emoji: "from-font"` is a deprecated name for `false`.
+| `emoji`      | Set                                                                         |
+| :----------- | :-------------------------------------------------------------------------- |
+| `twemoji`    | [Twemoji](https://github.com/jdecked/twemoji) 17.0.2, the default           |
+| `noto`       | [Noto Emoji](https://github.com/googlefonts/noto-emoji) v2.051              |
+| `fluent`     | [Fluent Emoji](https://github.com/shuding/fluentui-emoji-unicode), in color |
+| `fluentFlat` | [Fluent Emoji](https://github.com/shuding/fluentui-emoji-unicode), flat     |
+| `openmoji`   | [OpenMoji](https://www.npmjs.com/package/@svgmoji/openmoji) 2.0.0           |
+| `blobmoji`   | [Blobmoji](https://www.npmjs.com/package/@svgmoji/blob) 2.0.0               |
+| `false`      | None. Only your fonts draw emoji.                                           |
 
-`takumi-js` draws emoji through a [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters) it builds with `defaultFallbacks({ emoji })`. A renderer from `@takumi-rs/core` or `@takumi-rs/wasm` fetches no emoji unless you pass the same to its [`prepare()`](#prepare-on-your-own-renderer), which then fetches the emoji with the other images:
+### COLR / bitmap fonts
 
-```ts twoslash title="Draw emoji on your own renderer"
+To draw emoji offline, register a color font in [`fonts`](/docs/fonts) and set `emoji: false`. Use a COLRv0 font such as Twemoji Mozilla, or a bitmap font such as `NotoColorEmoji.ttf`.
+
+<Callout type="warn">
+  COLRv1 fonts draw nothing in images, with no warning. The Noto Color Emoji on Google Fonts is one.
+</Callout>
+
+### Images of your own
+
+`graphemeImages` draws a picture in place of a character. It works for any character, not only emoji.
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const image = await render(<div tw="text-3xl">Ship it 🚀</div>, {
+  graphemeImages: { "🚀": "https://example.com/rocket.svg" }, // [!code highlight]
+});
+```
+
+The picture is one em tall and keeps its proportions.
+
+### Emoji or text
+
+Some characters, such as `▶` and `‼`, are text by default. Add `U+FE0F` after one to draw it as emoji. Add `U+FE0E` after an emoji to draw it as text.
+
+## Fetch limits
+
+```tsx twoslash
+import { render } from "takumi-js";
+
+const image = await render(<img src="https://example.com/image.png" />, {
+  images: { timeout: 3000, maxBytes: 4 * 1024 * 1024 }, // [!code highlight]
+});
+```
+
+| Option         | Default            | Effect                                                          |
+| :------------- | :----------------- | :-------------------------------------------------------------- |
+| `timeout`      | `30000` ms         | Time for one image, retries included. `0` turns it off.         |
+| `maxBytes`     | 32 MiB             | Rejects a larger file.                                          |
+| `allowUrl`     | allow all          | Decides whether to fetch a URL, and every redirect it leads to. |
+| `throwOnError` | `true`             | `false` leaves out an image that fails and draws the rest.      |
+| `signal`       | none               | Cancels the downloads.                                          |
+| `fetch`        | `globalThis.fetch` | Replaces `fetch`. Yours can resolve relative URLs.              |
+
+They also cover the fonts a render downloads by URL. `googleFonts` takes the same options.
+
+### Retries
+
+Takumi tries a GET up to three times when the connection fails or the server answers `408`, `429`, `500`, `502`, `503`, or `504`. It gives up if `Retry-After` asks for more than one second.
+
+### Failed fetches
+
+One failed image rejects the render. With `throwOnError: false`, the image is left out and a [warning](/docs/font-loading#what-a-render-could-not-draw) names its URL.
+
+Two cases never reject. An emoji or `graphemeImages` picture that fails to download is drawn by your fonts, and a file that is not an image is left out with a warning.
+
+### URLs from user input
+
+```ts
+const images = {
+  allowUrl: (url: string) => new URL(url).hostname === "images.example.com",
+};
+```
+
+`allowUrl` sees the URL, not the IP address behind it. To block private addresses, pass a `fetch` that checks them.
+
+## Decode limits
+
+Each side of an image can be at most 8192 pixels. An animated one can total four times that across its frames, and frames past 1024 are dropped.
+
+## Prepare on your own renderer
+
+`render()` on a `Renderer` you create does not download images or `@font-face` files. Call `prepare()` first, then render the result.
+
+```tsx twoslash
+import { Renderer } from "takumi-js/node";
+
+declare const html: string;
+// ---cut---
+const renderer = new Renderer();
+const prepared = await renderer.prepare(html, { width: 1200, height: 630 });
+const image = await renderer.render(prepared, { format: "webp" });
+```
+
+`prepare()` takes the size, `css`, `fonts`, and `images`. `render()` then takes only output options such as `format`. Use `prepareAnimation()` for an animation. `PdfRenderer` and `Painter` have `prepare()` too.
+
+This renderer draws emoji from your fonts. To download them as well, pass `loadFallbacks`:
+
+```ts twoslash
 import { defaultFallbacks, Renderer } from "takumi-js/node";
 
 declare const html: string;
@@ -126,142 +170,3 @@ const prepared = await new Renderer().prepare(html, {
   loadFallbacks: defaultFallbacks({ emoji: "noto" }), // [!code highlight]
 });
 ```
-
-### Images of your own
-
-`graphemeImages` maps a grapheme cluster to the image drawn in its place, as satori's option of the same name does. It applies whatever the fonts draw, and it works for any cluster, not only emoji. Takumi resolves each `src` as it resolves an `<img>`'s, so it can be a URL, a `data:` URI, or SVG markup:
-
-```tsx twoslash title="Draw a cluster as your own image"
-import { render } from "takumi-js";
-
-const image = await render(<div tw="text-3xl">Ship it 🚀</div>, {
-  graphemeImages: { "🚀": "https://example.com/rocket.svg" }, // [!code ++]
-});
-```
-
-To pick the images when the render runs, return `{ type: "image", grapheme, src }` entries from [`loadFallbacks`](/docs/fonts#load-fonts-for-missing-characters), which gets only the graphemes no loaded font draws.
-
-An image draws one em tall at the font size and keeps its aspect ratio, so a wide image takes more of the line. As Twemoji's inline style places an emoji `<img>`, it takes 0.1em of space before it and 0.05em after it, and sits 0.1em below the baseline.
-
-### Emoji or text
-
-Emoji detection follows the Unicode presentation rules. A pictograph that defaults to text presentation, such as `‼` or `▶`, stays text and renders with your fonts. Add `U+FE0F` after it to ask for emoji presentation. Add `U+FE0E` after an emoji to keep the text glyph.
-
-### COLR / bitmap fonts
-
-Takumi draws emoji from color fonts, either COLR fonts such as `Twemoji-COLR` or bitmap fonts such as `Noto Color Emoji`. A COLR file is much smaller than a bitmap font.
-
-Register the font through [`fonts`](/docs/fonts#the-fonts-option). Every emoji the font draws comes from it, and only an emoji it lacks fetches an image. Set `emoji: false` as well to fetch none.
-
-Variation selectors take priority over font order. A code point followed by `U+FE0F` renders as a color emoji, even when a text font comes first in the stack. A code point followed by `U+FE0E` renders as a monochrome glyph, even when a color font comes first. Bare code points follow stack order, as in browsers.
-
-## Prepare on your own renderer
-
-A renderer you create yourself fetches nothing on its own. Its `prepare()` does what `render()` does before drawing. It styles the source, fetches the images it draws, and loads the font subsets its text uses. Pass the result to the renderer's `render`, `renderSvg`, or `measure`:
-
-```tsx twoslash title="Prepare, then render"
-import { Renderer } from "takumi-js/node";
-
-declare const html: string;
-// ---cut---
-const renderer = new Renderer();
-
-const prepared = await renderer.prepare(html, {
-  width: 1200,
-  height: 630,
-});
-
-const image = await renderer.render(prepared, { format: "webp" });
-```
-
-`prepare` takes the layout options of `render`, such as the size, `css`, `lang`, and `fonts`, plus `images` with the same [fetch limits](#fetch-limits). Rendering the result takes only output options such as `format`, so the layout stays the one you prepared.
-
-- A prepared source renders on any renderer from the same package, which loads the fonts again if it no longer holds them.
-- Leave a node tree unchanged once you prepare it. A render of the prepared source can draw the tree as `prepare` read it, so prepare a changed tree again.
-- `prepareAnimation` prepares every scene of an animation from the options of `renderAnimation`, which then takes its result.
-
-`PdfRenderer` from `takumi-pdf` and `Painter` from `takumi-paint` have the same `prepare`. A PDF's header, footer, and page bands count as part of the document, and rendering a prepared PDF takes the file options such as `metadata`, `outline`, and `pdfa`.
-
-## Fetch limits
-
-```tsx twoslash title="Limit image fetches"
-import { render } from "takumi-js";
-
-const element = <img src="https://example.com/image.png" />;
-
-const image = await render(element, {
-  images: {
-    // [!code highlight:3]
-    timeout: 3000,
-    maxBytes: 4 * 1024 * 1024,
-    allowUrl: (url) => new URL(url).hostname === "example.com",
-  },
-});
-```
-
-`images` and `googleFonts` take these options. The options in `images` also apply to the `@font-face` files a render loads and to the fonts its `fonts` list names by URL. A custom `data` loader makes its own requests, so the options do not apply to it.
-
-| Option     | Default            | Effect                                                            |
-| :--------- | :----------------- | :---------------------------------------------------------------- |
-| `timeout`  | `30000` ms         | Deadline for each request, including retry delays. <sup>1</sup>   |
-| `signal`   | none               | Cancels a request and any pending retry.                          |
-| `maxBytes` | 32 MiB             | Rejects larger bodies, by `content-length` and by streamed bytes. |
-| `allowUrl` | allow all          | Rejects a URL before fetching it, redirect destinations included. |
-| `fetch`    | `globalThis.fetch` | Replaces the fetch implementation.                                |
-
-<sup>1</sup> A `timeout` of `0` or less disables the deadline.
-
-### Retries
-
-GET and HEAD requests make up to three attempts. A request retries when `fetch` throws a `TypeError` (such as a connection error) or a `TimeoutError`, and on HTTP `408`, `429`, `500`, `502`, `503`, and `504`. Takumi waits 100 ms before the first retry and 200 ms before the second. A `Retry-After` header can extend a wait to at most one second. If it asks for a longer wait, Takumi returns the error without retrying.
-
-Retries also stop when any of these happens:
-
-- the caller's `signal` aborts
-- the deadline passes
-- any other HTTP error
-- a failure while reading the response body
-
-A custom `fetch` must honor the abort signal it receives.
-
-### Failed fetches
-
-By default, one image that fails to fetch rejects the whole render. Set `throwOnError: false` to leave that image out and draw the rest. An emoji image never rejects the render, whatever `throwOnError` says. When one fails to fetch, such as an emoji Twemoji does not draw, the emoji falls back to the fonts.
-
-```tsx twoslash title="Render without the images that failed"
-import { render } from "takumi-js";
-
-const element = <img src="https://example.com/image.png" />;
-
-const image = await render(element, {
-  images: {
-    throwOnError: false, // [!code highlight]
-  },
-});
-```
-
-Each image left out prints a [warning](/docs/fonts#what-a-render-could-not-draw) through `console.warn` that names its URL and the error. An emoji image that fails to fetch prints none.
-
-An image that downloads but cannot be decoded, such as an error page served with status 200, is always left out with a warning, whatever `throwOnError` says. A browser draws such an image as a broken image and still renders the page.
-
-### URLs from user input
-
-<Callout type="warn">
-  Takumi fetches these URLs from your server. Set `allowUrl` whenever user input can reach the
-  markup.
-</Callout>
-
-- `allowUrl` checks each redirect destination, up to five hops. Each hop shares the same deadline and gets its own attempts.
-- A [stored download](/docs/caching#downloaded-bytes) serves a render only when its `allowUrl` accepts the URL a redirect led to, so routes with different policies can share a renderer.
-- `allowUrl` sees URLs, not IP addresses. To filter by resolved address, pass a custom `fetch`.
-
-## Decode limits
-
-Takumi rejects oversized images when it decodes them. The limits protect servers from decode bombs, which are small files that declare huge dimensions to force huge allocations.
-
-| Input                       | Limit                                                      |
-| --------------------------- | ---------------------------------------------------------- |
-| Image                       | 8192 × 8192 pixels                                         |
-| Animated GIF, APNG, or WebP | 4 × 8192 × 8192 pixels summed over all frames <sup>1</sup> |
-
-<sup>1</sup> Frames past 1024 are dropped.

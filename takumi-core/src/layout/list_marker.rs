@@ -4,12 +4,12 @@ use rustc_hash::FxHashMap;
 
 use crate::{
   context::RenderContext,
-  form_control::{has_attribute, is_element},
+  form_control::has_attribute,
   geometry::{Point, Size},
   layout::{
     counters::{CounterDirectives, LIST_ITEM, saturate},
     layout_style::LayoutLength,
-    node::{Node, resolve_image},
+    node::{HtmlTag, Node, resolve_image},
     tree::{NodeOrigin, RenderNode},
   },
   layout_unit::LayoutUnit,
@@ -306,7 +306,7 @@ impl ListItemOrdinals {
   /// The ordinals of the items `node` encloses, a list owner or the parent of items that no list
   /// owner encloses, at `source_order`.
   pub(super) fn new(node: &Node, source_order: usize, counts: &ListItemCounts) -> Self {
-    if !is_element(node, "ol") {
+    if !node.is_element(HtmlTag::Ol) {
       return Self::default();
     }
 
@@ -379,17 +379,17 @@ impl ListItemOrdinals {
 /// Blink's `ListItemOrdinal::IsListOwner`: an `ol`, `ul`, or `menu`, or a box with style
 /// containment, which the counting of the items inside it does not cross.
 pub(super) fn is_list_owner(node: &Node, style: &ComputedStyle) -> bool {
-  ["ol", "ul", "menu"]
-    .into_iter()
-    .any(|tag| is_element(node, tag))
-    || style.contains_style()
+  matches!(
+    node.html_tag(),
+    Some(HtmlTag::Ol | HtmlTag::Ul | HtmlTag::Menu)
+  ) || style.contains_style()
 }
 
 /// Whether the tree holds an `ol` with `reversed` and no `start`, which numbers its items from
 /// their count.
 pub(super) fn counts_list_items(root: &Node) -> bool {
   root.subtree().any(|node| {
-    is_element(node, "ol")
+    node.is_element(HtmlTag::Ol)
       && has_attribute(node, "reversed")
       && attribute_number(node, "start").is_none()
   })
@@ -397,7 +397,8 @@ pub(super) fn counts_list_items(root: &Node) -> bool {
 
 /// An `li`'s `value`, which `HTMLLIElement::ParseValue` gives its ordinal.
 pub(super) fn explicit_value(node: &Node) -> Option<i32> {
-  is_element(node, "li")
+  node
+    .is_element(HtmlTag::Li)
     .then(|| attribute_number(node, "value"))
     .flatten()
 }

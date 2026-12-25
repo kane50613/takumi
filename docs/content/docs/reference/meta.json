@@ -1,5 +1,4 @@
 {
   "title": "Reference",
-  "defaultOpen": true,
-  "pages": ["index", "render", "image-response", "helpers", "measure"]
+  "pages": ["index", "css", "render", "image-response", "helpers", "measure"]
 }

@@ -1,44 +1,9 @@
 ---
-title: Introduction
-description: Takumi lays out JSX, HTML, and CSS with one engine and turns the result into images, PDFs, or paint trees, without a browser.
+title: Get started
+description: Install Takumi and draw your first image.
 ---
 
-Takumi is one layout engine, with text and inline layout ported from Chromium. It turns JSX, HTML, and CSS into images, PDFs, and other outputs without a headless browser.
-
-## Pick a package
-
-Each package runs the same layout engine. Pick the one that produces your output.
-
-<Cards>
-  <Card
-    title="Images and animations"
-    href="#install"
-    description="takumi-js renders PNG, JPEG, WebP, SVG, and animated WebP, APNG, or GIF. Open Graph images are one use."
-    icon={<Zap />}
-  />
-  <Card
-    title="PDF documents"
-    href="/docs/pdf"
-    description="takumi-pdf writes paged documents such as invoices, reports, and tickets."
-    icon={<BookOpen />}
-  />
-  <Card
-    title="Paint"
-    href="/docs/paint"
-    description="takumi-paint returns every box, text run, and image with its position. Draw them with Canvas, slides, or a native API, or read the layout."
-    icon={<Palette />}
-  />
-  <Card
-    title="Command line"
-    href="/docs/cli"
-    description="The takumi CLI renders an HTML file to an image or a PDF from a terminal or a script, without writing code."
-    icon={<Terminal />}
-  />
-</Cards>
-
-The rest of this page uses `takumi-js`.
-
-For how a render goes from input to output, and where it differs from a browser, see [How Takumi works](/docs/concepts).
+Takumi draws JSX, HTML, and CSS to images and PDFs, without a browser.
 
 ## Install
 
@@ -46,157 +11,70 @@ For how a render goes from input to output, and where it differs from a browser,
 npm i takumi-js react
 ```
 
-The examples below write JSX, and `react` provides the JSX runtime that compiles it. If you pass HTML strings or node trees instead, you can leave the `react` runtime out, but a TypeScript project still needs `@types/react`, which the types of `takumi-js` import.
+You only need `react` for JSX. HTML strings work without it.
 
-`takumi-js` ships two backends and picks one at runtime:
-
-| Runtime                                           | Backend                         |
-| ------------------------------------------------- | ------------------------------- |
-| Node.js, Bun                                      | native (`@takumi-rs/core`)      |
-| Cloudflare Workers, edge runtimes, Deno, browsers | WebAssembly (`@takumi-rs/wasm`) |
-
-### Use WebAssembly in Node.js
-
-Pass the WebAssembly binary as `module` to render on WebAssembly in Node.js and Bun too, such as when the native addon cannot ship with your server. Takumi then never loads the native addon.
-
-```ts twoslash title="Render on WebAssembly in Node.js"
-import { readFile } from "node:fs/promises";
-import { render } from "takumi-js";
-import wasmUrl from "takumi-js/wasm-url";
-
-const image = await render("<div>Hello</div>", {
-  width: 1200,
-  height: 630,
-  module: readFile(wasmUrl),
-});
-```
-
-The first call loads the binary, and later calls in the process reuse it, with or without `module`.
-
-## Render an image
-
-`render` takes JSX and returns encoded image bytes. Save this as `image.tsx` and run `bun image.tsx`. In Node.js, compile the JSX first.
+## Draw an image [#render-an-image]
 
 ```tsx twoslash title="image.tsx"
 import { render } from "takumi-js";
-import { writeFile } from "node:fs/promises";
 
 const png = await render(
-  <div
-    style={{
-      fontSize: 72,
-      background: "linear-gradient(to bottom right, #fff7ed, #fecaca)",
-    }}
-    tw="w-full h-full flex items-center justify-center"
-  >
-    Hello Takumi
-  </div>,
-  { width: 1200, height: 630 }, // [!code highlight]
+  <h1 tw="size-full m-0 flex items-center justify-center bg-amber-300 text-9xl">Hello</h1>,
+  { width: 1200, height: 630 },
 );
 
-await writeFile("hello.png", png);
+await Bun.write("hello.png", png);
 ```
 
-- `width` and `height` set the image size. Leave one out to size that side to the content.
-- `tw="w-full h-full"` makes the root fill the image.
+Run `bun image.tsx`, and this is `hello.png`:
 
-## Serve it over HTTP
+![The word Hello on an amber background](/images/docs/hello.png)
 
-[`ImageResponse`](/docs/reference/image-response) extends the web `Response`. Return it from any route handler that uses `Request` and `Response`. Its API matches `next/og`.
+`tw` takes Tailwind classes, with no build step. [Plain CSS](/docs/styles) works too.
+
+## Serve it from a route [#serve-it-over-http]
+
+`ImageResponse` is a web `Response`. Return it from any route.
 
 ```tsx twoslash title="app/og/route.tsx"
 import { ImageResponse } from "takumi-js/response";
 
 export function GET() {
-  return new ImageResponse(<div tw="w-full h-full grid place-items-center">Hello Takumi</div>, {
-    width: 1200,
-    height: 630,
-  });
+  return new ImageResponse(<h1 tw="p-16 text-8xl">Hello</h1>, { width: 1200, height: 630 });
 }
 ```
 
-<Callout type="warning">
-  Takumi never reads system fonts. The only built-in font is Geist, which covers Latin at weights
-  300 to 800. Load fonts for other scripts through `fonts`, or their glyphs go missing. See
-  [Fonts](/docs/fonts).
+See the guide for [your framework](/docs/frameworks).
+
+<span id="load-a-font" />
+
+<Callout>
+  The built-in font only covers Western European text. [Load a font](/docs/fonts) for the rest.
 </Callout>
 
-## Load a font
+## Next [#next-steps]
 
-`googleFonts` loads Google Fonts families in one request. A weight range or an `axes` entry loads the variable font. Then `font-weight` and `font-variation-settings` set its axes per element.
+<Cards>
+  <Card title="PDFs" href="/docs/pdf" description="Invoices, reports, and tickets." />
+  <Card
+    title="Animation"
+    href="/docs/animation"
+    description="CSS keyframes as WebP, APNG, or GIF."
+  />
+  <Card title="Templates" href="/docs/templates" description="Seven designs to copy." />
+  <Card title="Command line" href="/docs/cli" description="Draw an HTML file, no code." />
+</Cards>
 
-```tsx twoslash title="Load a variable font"
-import { render } from "takumi-js";
-import { googleFonts } from "takumi-js/helpers";
+<span id="coming-from-satori" />
 
-const png = await render(
-  <div
-    style={{
-      fontSize: 72,
-      fontFamily: "Fraunces",
-      // [!code highlight]
-      fontVariationSettings: "'opsz' 72, 'wght' 700",
-    }}
-    tw="w-full h-full flex items-center justify-center"
-  >
-    Hello Takumi
-  </div>,
-  {
-    width: 1200,
-    height: 630,
-    // [!code highlight:7]
-    fonts: googleFonts([
-      {
-        name: "Fraunces",
-        weight: "100..900",
-        axes: { opsz: "9..144" },
-      },
-    ]),
-  },
-);
-```
+Coming from Satori or `next/og`? [Move over](/docs/migration/satori).
 
-`googleFonts` comes from `takumi-js/helpers`. `fonts` also takes a font URL, raw bytes, or a descriptor. Every render in the process shares one renderer, so define the list once and later renders reuse its fonts. See [Reusing fonts across renders](/docs/fonts#reusing-fonts-across-renders).
+## With a coding agent [#coding-agents]
 
-## Coming from satori
-
-A bare `<div>` lays out as a block, as in a browser. Keep explicit Flexbox styles when you move a Satori template, and compare the output. `renderSvg()` returns SVG like `satori()` does. `render()` returns encoded image bytes. See the [Satori comparison and migration guide](/docs/migration/satori).
-
-## Coding agents
-
-Takumi ships skills that walk a coding agent through common jobs, such as an Open Graph route, fonts for other scripts, a deploy, or a migration from satori. Install them into your project:
-
-```sh
+```npm
 npx skills add kane50613/takumi
 ```
 
-Agents can also read these docs as Markdown. [`/llms.txt`](https://takumi.kane.tw/llms.txt) lists every page, and adding `.md` to a page's URL returns its Markdown.
+Add `.md` to any page's URL for Markdown, or start from [`/llms.txt`](https://takumi.kane.tw/llms.txt).
 
-## Next steps
-
-<Cards>
-  <Card
-    title="Playground"
-    href="https://takumi.kane.tw/playground"
-    description="Try Takumi in your browser without any setup"
-    icon={<Shovel />}
-  />
-  <Card
-    title="Integration"
-    href="/docs/frameworks"
-    description="Add Takumi to your framework"
-    icon={<ToyBrick />}
-  />
-  <Card
-    title="Styling"
-    href="/docs/styles"
-    description="Inline styles, Tailwind, and full stylesheets"
-    icon={<FileCode2 />}
-  />
-  <Card
-    title="Fonts & text"
-    href="/docs/fonts"
-    description="Load fonts, set fallbacks, and style multilingual text"
-    icon={<Type />}
-  />
-</Cards>
+<Moved to="/docs/runtimes" ids={["use-webassembly-in-nodejs"]} />
