@@ -665,7 +665,11 @@ mod tests {
 
   #[test]
   fn image_urls_list_every_candidate() {
-    let source = element("source", Node::container([]), &[("srcset", "b.png 1x, c.png 2x")]);
+    let source = element(
+      "source",
+      Node::container([]),
+      &[("srcset", "b.png 1x, c.png 2x")],
+    );
     let img = element("img", Node::image("a.png"), &[("srcset", "d.png 2x")]);
     let picture = element("picture", Node::container([source, img]), &[]);
 
