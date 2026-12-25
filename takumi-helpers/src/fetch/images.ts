@@ -10,6 +10,11 @@ export function isRemoteUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
 }
 
+/** `url` without the ASCII whitespace around it, which the URL standard does not read. */
+export function stripAsciiWhitespace(url: string): string {
+  return url.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
+}
+
 /** The URL each download a `fetchCache` keeps came from after redirects. */
 const finalUrls = new WeakMap<Promise<ArrayBuffer>, string>();
 
@@ -190,8 +195,10 @@ function startFetches<T extends { src: string }>({
   tasks: ImageFetch[];
 } {
   const provided = new Map(sources.map((image) => [image.src, image]));
+  const registered = new Set(sources.map((image) => stripAsciiWhitespace(image.src)));
   const missing = [...new Set(urls)].filter(
-    (url) => !provided.has(url) && (fetch !== undefined || isRemoteUrl(url)),
+    (url) =>
+      !registered.has(stripAsciiWhitespace(url)) && (fetch !== undefined || isRemoteUrl(url)),
   );
   const fetchOptions: FetchOptions = { fetch, timeout, signal, maxBytes, allowUrl };
 

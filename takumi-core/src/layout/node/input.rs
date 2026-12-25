@@ -42,7 +42,7 @@ impl<'de> Visitor<'de> for ImageSourceVisitor {
   }
 
   fn visit_str<E: Error>(self, url: &str) -> Result<Self::Value, E> {
-    Ok(ImageSourceInput::Url(url.into()))
+    Ok(ImageSourceInput::from_src(url.into()))
   }
 
   fn visit_bytes<E: Error>(self, bytes: &[u8]) -> Result<Self::Value, E> {
