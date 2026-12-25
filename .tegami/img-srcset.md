@@ -1,13 +1,7 @@
 ---
 packages:
   takumi-core: minor
-  takumi: minor
   "@takumi-rs/helpers": minor
-  "@takumi-rs/core": minor
-  "@takumi-rs/wasm": minor
-  takumi-pdf: minor
-  takumi-paint: minor
-  takumi-cli: minor
 ---
 
 # `<img srcset sizes>` and `<picture>` work
