@@ -63,7 +63,7 @@ CSS color filters work on PNG only. A filtered JPEG or WebP fails the render, an
 
 ## Emoji
 
-Emoji need a color font, or the render fails.
+Emoji need a color font, or the render fails. To draw them as images instead, pass `loadFallbacks: defaultFallbacks()` to [`prepare()`](/docs/pdf/reference/renderer#prepare).
 
 ```tsx twoslash
 import { render } from "takumi-pdf";

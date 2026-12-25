@@ -14,13 +14,10 @@ impl Node {
   /// Pushes a table cell's `nowrap`, `width`, and `height` attributes into its presentation
   /// attributes' style.
   pub(super) fn push_table_cell_presentation(&self, presentation: &mut Option<Box<Style>>) {
-    let is_table_cell = self.tag_name().is_some_and(|tag| {
-      TABLE_CELL_TAGS
-        .iter()
-        .any(|cell| tag.eq_ignore_ascii_case(cell))
-    });
-
-    if !is_table_cell {
+    if !self
+      .html_tag()
+      .is_some_and(|tag| TABLE_CELL_TAGS.contains(&tag))
+    {
       return;
     }
 

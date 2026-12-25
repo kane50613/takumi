@@ -31,7 +31,7 @@ export function Home() {
           <h1 className="max-w-[22rem] text-[1.375rem] leading-[1.25] font-medium tracking-[-0.02em] sm:text-[1.625rem]">
             JSX and CSS to images and PDFs. No browser.
           </h1>
-          <div className="flex items-center gap-7">
+          <div className="flex flex-wrap items-center gap-x-7 gap-y-1 whitespace-nowrap">
             <InstallCommand />
             <Link
               to="/docs"

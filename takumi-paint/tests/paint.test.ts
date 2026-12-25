@@ -346,4 +346,23 @@ describe("Painter.prepare", () => {
 
     expect(JSON.stringify(tree.toJSON())).toContain(src);
   });
+
+  it("paints the images `loadFallbacks` returns for emoji", async () => {
+    const src = "https://example.com/wave.svg";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>`;
+    const requested: string[] = [];
+    const prepared = await painter.prepare("<p>Hi 👋</p>", {
+      width: 100,
+      height: 40,
+      images: { fetch: async () => new Response(svg) },
+      loadFallbacks: (fallbacks) => {
+        requested.push(...fallbacks.map(({ grapheme }) => grapheme));
+
+        return fallbacks.map(({ grapheme }) => ({ type: "image", grapheme, src }));
+      },
+    });
+
+    expect(requested).toEqual(["👋"]);
+    expect(JSON.stringify((await painter.paint(prepared)).toJSON())).toContain(src);
+  });
 });

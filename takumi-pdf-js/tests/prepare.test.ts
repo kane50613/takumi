@@ -41,6 +41,25 @@ test("measures the document it prepared", async () => {
   );
 });
 
+test("draws the images `loadFallbacks` returns for emoji", async () => {
+  const requested: string[] = [];
+  const prepared = await renderer.prepare("<p>Hi 👋</p>", {
+    images: { fetch: async () => new Response(png) },
+    loadFallbacks: (fallbacks) => {
+      requested.push(...fallbacks.map(({ grapheme }) => grapheme));
+
+      return fallbacks.map(({ grapheme }) => ({
+        type: "image",
+        grapheme,
+        src: "https://example.com/wave.png",
+      }));
+    },
+  });
+
+  expect(requested).toEqual(["👋"]);
+  expect(decoder.decode(await renderer.render(prepared))).toContain("/Subtype/Image");
+});
+
 test("stops when its signal aborts", async () => {
   const controller = new AbortController();
 

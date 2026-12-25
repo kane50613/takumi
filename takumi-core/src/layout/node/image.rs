@@ -41,13 +41,12 @@ impl ImageData {
     NaturalSize {
       inline_size: intrinsic_sizing.width.map(to_device),
       block_size: intrinsic_sizing.height.map(to_device),
-      aspect_ratio: intrinsic_sizing
-        .ratio()
-        .filter(|ratio| *ratio > 0.0)
-        .or_else(|| match (intrinsic_sizing.width, intrinsic_sizing.height) {
+      aspect_ratio: intrinsic_sizing.ratio().filter(|ratio| *ratio > 0.0).or(
+        match (intrinsic_sizing.width, intrinsic_sizing.height) {
           (Some(width), Some(height)) if height != 0.0 => Some(width / height),
           _ => None,
-        }),
+        },
+      ),
       ..NaturalSize::default()
     }
   }
