@@ -206,7 +206,7 @@ impl RenderNode {
     }
 
     if let Some(marker) = UnpositionedListMarker::of(items_data)
-      && let Some((_, line)) = UnpositionedListMarker::content_alignment_line(lines)
+      && let Some(line) = UnpositionedListMarker::line_beside(lines)
     {
       let result = marker.layout(atomic_inline);
       let offset = marker.offset(

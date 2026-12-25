@@ -799,7 +799,7 @@ impl FragmentItems {
     let Some(marker) = UnpositionedListMarker::of(items_data) else {
       return;
     };
-    let Some((_, line)) = UnpositionedListMarker::content_alignment_line(lines) else {
+    let Some(line) = UnpositionedListMarker::line_beside(lines) else {
       return;
     };
     let Some(span) = spans.span_of(marker.node) else {
@@ -825,7 +825,7 @@ impl FragmentItems {
         y: offset.y,
         width: size.width,
         height: size.height,
-        line_baseline: line.bfc_baseline().map(LayoutUnit::to_float),
+        line_baseline: line.0.bfc_baseline().map(LayoutUnit::to_float),
         kind: marker.node.inline_box_kind(),
       },
     );

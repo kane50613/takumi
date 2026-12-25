@@ -2389,6 +2389,10 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       .context
       .enable_measuring_mode_if_necessary(Some(paragraph_scale));
     self.layout_inline_children(&mut inline_child, previous)?;
+    #[cfg(feature = "fragmentation")]
+    {
+      self.builder.has_unpositioned_list_marker = inline_child.unpositioned_list_marker.is_some();
+    }
 
     Ok(inline_child.lines)
   }
@@ -2501,7 +2505,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let marker_block_offset = marker.add_to_box(line, block_offset, &mut self.box_atomic_inline());
 
     line.list_marker_intruded_float_offset =
-      self.list_marker_intruded_float_offset(marker.node, marker_block_offset);
+      Some(self.list_marker_intruded_float_offset(marker.node, marker_block_offset));
   }
 
   /// Blink's `PositionOrPropagateListMarker`.
