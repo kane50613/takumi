@@ -81,6 +81,27 @@ pub struct RenderContextInit {
   stylesheet: Arc<StyleSheet>,
 }
 
+/// `images` with each key also under the URL it names, which has no ASCII whitespace around it.
+fn keyed_by_url(
+  mut images: Rc<HashMap<Arc<str>, ImageSource>>,
+) -> Rc<HashMap<Arc<str>, ImageSource>> {
+  let padded: Vec<_> = images
+    .iter()
+    .filter(|(src, _)| src.trim_ascii().len() != src.len())
+    .map(|(src, image)| (Arc::from(src.trim_ascii()), image.clone()))
+    .collect();
+
+  if !padded.is_empty() {
+    let images = Rc::make_mut(&mut images);
+
+    for (url, image) in padded {
+      images.entry(url).or_insert(image);
+    }
+  }
+
+  images
+}
+
 impl From<RenderContextInit> for RenderContext {
   fn from(init: RenderContextInit) -> Self {
     Self {
@@ -93,7 +114,7 @@ impl From<RenderContextInit> for RenderContext {
         ),
         #[cfg(not(feature = "font-face"))]
         fonts: init.fonts,
-        images: init.images,
+        images: keyed_by_url(init.images),
         grapheme_images: init.grapheme_images,
         cache: init.cache,
         stylesheet: init.stylesheet,

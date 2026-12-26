@@ -1605,6 +1605,10 @@ fn record_matches<'a>(
   };
   let layer = rule.layer_order.map(|layer| layer_offset + layer);
 
+  for warning in &rule.normal_declarations.warnings {
+    warning.say();
+  }
+
   for (important, declarations) in [
     (false, &rule.normal_declarations),
     (true, &rule.important_declarations),

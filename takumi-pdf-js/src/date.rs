@@ -1,4 +1,4 @@
-//! Parsing of the `YYYY-MM-DD[THH:MM:SS]` dates accepted for metadata and
+//! Parsing of the `YYYY-MM-DD[THH:MM:SS[.sss][Z|±HH:MM]]` dates accepted for metadata and
 //! attachments.
 
 use std::str::FromStr;
@@ -14,25 +14,68 @@ fn parse_field<T: FromStr>(part: Option<&str>, width: usize) -> Option<T> {
   part.parse().ok()
 }
 
+/// The time of day before its zone, and that zone's offset from UTC in minutes.
+fn split_offset(time: &str) -> Option<(&str, i16)> {
+  if let Some(time) = time.strip_suffix('Z') {
+    return Some((time, 0));
+  }
+  let Some(at) = time.find(['+', '-']) else {
+    return Some((time, 0));
+  };
+  let (time, offset) = time.split_at(at);
+  let (hour, minute) = offset[1..].split_once(':')?;
+  let hour: i16 = parse_field(Some(hour), 2)?;
+  let minute: i16 = parse_field(Some(minute), 2)?;
+
+  if hour > 23 || minute > 59 {
+    return None;
+  }
+  if offset.starts_with('+') {
+    return Some((time, hour * 60 + minute));
+  }
+  // A PDF date signs the offset on its hour, so `-00:30` has no spelling.
+  if hour == 0 && minute != 0 {
+    return None;
+  }
+  Some((time, -(hour * 60 + minute)))
+}
+
+/// The seconds, dropping a decimal fraction, which a PDF date cannot hold.
+fn parse_seconds(part: Option<&str>) -> Option<u8> {
+  let part = part?;
+  let whole = match part.split_once('.') {
+    Some((whole, fraction))
+      if !fraction.is_empty() && fraction.bytes().all(|byte| byte.is_ascii_digit()) =>
+    {
+      whole
+    }
+    Some(_) => return None,
+    None => part,
+  };
+
+  parse_field(Some(whole), 2)
+}
+
 pub(crate) fn parse_date(value: &str) -> Option<PdfDate> {
   let (date, time) = match value.split_once('T') {
-    Some((date, time)) => (date, Some(time.strip_suffix('Z').unwrap_or(time))),
+    Some((date, time)) => (date, Some(split_offset(time)?)),
     None => (value, None),
   };
   let mut parts = date.splitn(3, '-');
   let year: u16 = parse_field(parts.next(), 4)?;
   let month: u8 = parse_field(parts.next(), 2)?;
   let day: u8 = parse_field(parts.next(), 2)?;
-  let (hour, minute, second) = match time {
-    Some(time) => {
+  let (hour, minute, second, utc_offset_minutes) = match time {
+    Some((time, offset)) => {
       let mut parts = time.splitn(3, ':');
       (
         parse_field(parts.next(), 2)?,
         parse_field(parts.next(), 2)?,
-        parse_field(parts.next(), 2)?,
+        parse_seconds(parts.next())?,
+        offset,
       )
     }
-    None => (0u8, 0u8, 0u8),
+    None => (0u8, 0u8, 0u8, 0),
   };
   let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
   let days_in_month = match month {
@@ -53,6 +96,7 @@ pub(crate) fn parse_date(value: &str) -> Option<PdfDate> {
     hour,
     minute,
     second,
+    utc_offset_minutes,
   })
 }
 
@@ -74,5 +118,33 @@ mod tests {
     assert!(parse_date("2026-02-30").is_none());
     assert!(parse_date("2026-13-01").is_none());
     assert!(parse_date("26-08-06").is_none());
+  }
+
+  #[test]
+  fn parse_date_accepts_to_iso_string_and_utc_offsets() {
+    for value in [
+      "2026-12-26T10:00:00.000Z",
+      "2026-12-26T10:00:00+08:00",
+      "2026-12-26T10:00:00.5-03:30",
+    ] {
+      assert!(parse_date(value).is_some(), "{value}");
+    }
+
+    let offset = |value| parse_date(value).map(|date| date.utc_offset_minutes);
+
+    assert_eq!(offset("2026-12-26T10:00:00+05:45"), Some(345));
+    assert_eq!(offset("2026-12-26T10:00:00-03:30"), Some(-210));
+    assert_eq!(offset("2026-12-26T10:00:00+00:30"), Some(30));
+
+    for value in [
+      "2026-12-26T10:00:00.Z",
+      "2026-12-26T10:00:00+24:00",
+      "2026-12-26T10:00:00+0800",
+      "2026-12-26T10:00:00+08:00Z",
+      "2026-12-26T10:00:00-00:30",
+      "2026-12-26+08:00",
+    ] {
+      assert!(parse_date(value).is_none(), "{value}");
+    }
   }
 }

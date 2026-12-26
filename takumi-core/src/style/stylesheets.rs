@@ -20,7 +20,8 @@ use crate::{
   error::StyleDeclarationBlockParseError,
   style::{
     CssInput, CssNumber, CssUnexpected, CssValueSeed, CustomProperties, DeclarationOrigin,
-    IgnoredDeclaration, IgnoredReason, SizingContext, Stamped,
+    DroppedValues, HeldWarning, IgnoredDeclaration, IgnoredReason, SizingContext, Stamped,
+    drop_shows,
     properties::*,
     selector::{StyleDeclarationParser, log_ignored},
     unexpected_token,
@@ -415,7 +416,7 @@ fn is_inert_property(name: &str) -> bool {
 }
 
 /// Logs the declaration of a property takumi has no support for, as a warning when it could change the render.
-fn log_unsupported_property(name: &str, location: SourceLocation) {
+pub(crate) fn log_unsupported_property(name: &str, location: SourceLocation) {
   // A vendor-prefixed property is written for another engine, not by mistake.
   if name.starts_with('-') {
     return;
@@ -774,8 +775,6 @@ macro_rules! define_style {
         ) -> ParseResult<'i, ParsedDeclarations> {
           match self {
             Self::Ignored => {
-              log_unsupported_property(name, input.current_source_location());
-
               while input.next_including_whitespace_and_comments().is_ok() {}
               Ok(ParsedDeclarations::new())
             }
@@ -980,11 +979,15 @@ macro_rules! define_style {
         {
           let mut style = Style::default();
 
+          let mut dropped = Vec::new();
+
           while let Some(key) = map.next_key::<Cow<'de, str>>()? {
             let css_input = map.next_value_seed(CssValueSeed)?;
 
-            style.declarations.push_object_entry(key, css_input, self.0);
+            dropped.extend(style.declarations.push_object_entry(key, css_input, self.0));
           }
+
+          style.declarations.warn_of_dropped(dropped);
 
           Ok(style)
         }
@@ -3188,6 +3191,16 @@ pub struct StyleDeclarationBlock {
   pub importance: DeclarationImportance,
   /// The declarations parsing dropped from this block.
   pub(crate) ignored: ThinVec<IgnoredDeclaration>,
+  /// What to warn of when a style sheet's rule first matches.
+  pub(crate) warnings: ThinVec<Arc<HeldWarning>>,
+}
+
+/// A style object's value that did not parse.
+struct DroppedObjectValue {
+  key: String,
+  property: PropertyId,
+  value: String,
+  message: String,
 }
 
 impl StyleDeclarationBlock {
@@ -3228,16 +3241,17 @@ impl StyleDeclarationBlock {
     self.declarations.push(declaration);
   }
 
-  /// Appends what the `key: value` entry of a style object declares, or records it as ignored.
+  /// Appends what the `key: value` entry of a style object declares, or records it as ignored,
+  /// giving back a dropped value and its warning.
   fn push_object_entry(
     &mut self,
     key: Cow<'_, str>,
     css_input: CssInput<'_>,
     values: Option<&ParsedValues>,
-  ) {
+  ) -> Option<DroppedObjectValue> {
     // `undefined` / `null` values are how JS callers express "no declaration".
     if matches!(css_input, CssInput::Unexpected(CssUnexpected::Unit)) {
-      return;
+      return None;
     }
 
     let property = PropertyId::from_camel_case(&key);
@@ -3249,7 +3263,7 @@ impl StyleDeclarationBlock {
         IgnoredReason::UnknownProperty,
         DeclarationOrigin::StyleObject,
       ));
-      return;
+      return None;
     }
 
     let (css_input, important) = split_important(css_input);
@@ -3274,16 +3288,68 @@ impl StyleDeclarationBlock {
           self.append_parsed_declarations(declarations, important);
         }
         Err(error) => {
-          log::warn!(target: "takumi::style", "ignoring {}", error.message(&key));
+          let value = error.value();
+
           self.ignored.push(IgnoredDeclaration::new(
             key.as_ref(),
-            &error.value(),
+            &value,
             IgnoredReason::InvalidValue,
             DeclarationOrigin::StyleObject,
           ));
+
+          // `condition && value` gives `false`, and React writes nothing for it or an empty string.
+          if !(error.is_false()
+            || matches!(error, CssInputParseError::Value { .. }) && value.is_empty())
+          {
+            return Some(DroppedObjectValue {
+              key: key.as_ref().to_owned(),
+              property,
+              value: value.into_owned(),
+              message: error.message(&key),
+            });
+          }
         }
       }
     }
+
+    None
+  }
+
+  /// Warns of each of `dropped` whose loss shows beside what the object did set.
+  fn warn_of_dropped(&self, dropped: Vec<DroppedObjectValue>) {
+    if dropped.is_empty() {
+      return;
+    }
+
+    let set = self.longhands();
+
+    for DroppedObjectValue {
+      key,
+      property,
+      value,
+      message,
+    } in dropped
+    {
+      // A `Webkit` key is the object's spelling of a `-webkit-` property.
+      let prefixed = ["Webkit", "Moz", "ms"]
+        .iter()
+        .any(|prefix| key.starts_with(prefix));
+
+      if !prefixed && drop_shows(&key, property, &value, &set) {
+        log::warn!(target: "takumi::style", "ignoring {message}");
+      }
+    }
+  }
+
+  /// The longhands the block's declarations set.
+  pub(crate) fn longhands(&self) -> PropertyMask {
+    let mut longhands = PropertyMask::new();
+
+    for declaration in &self.declarations {
+      longhands.union(&declaration.affected_longhands());
+    }
+
+    longhands
   }
 
   fn append_parsed_declarations(&mut self, declarations: ParsedDeclarations, important: bool) {
@@ -3310,6 +3376,7 @@ impl StyleDeclarationBlock {
 
     let mut normal = Self {
       ignored: self.ignored,
+      warnings: self.warnings,
       ..Self::default()
     };
     let mut important = Self::default();
@@ -3348,6 +3415,7 @@ impl StyleDeclarationBlock {
       .append(self.declarations.len(), &other.important);
     self.declarations.extend(other.declarations);
     self.ignored.extend(other.ignored);
+    self.warnings.extend(other.warnings);
   }
 
   /// Iterates over the declarations in source order.
@@ -3499,17 +3567,21 @@ impl StyleDeclarationBlock {
       takes_important: true,
     };
     let mut block = Self::default();
+    let mut dropped = DroppedValues::default();
 
     for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
       match result {
         Ok(declarations) => block.append(declarations),
         Err((_, source, location)) => {
           log_ignored(source, location);
-          block
-            .ignored
-            .extend(IgnoredDeclaration::invalid_value(source, origin));
+          dropped.push(source, origin, location);
         }
       }
+    }
+    let set = block.longhands();
+
+    for warning in dropped.report(&set, &mut block.ignored) {
+      warning.say();
     }
     block
   }

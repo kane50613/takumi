@@ -25,7 +25,10 @@ use crate::{
     math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
     number::NumericLiteral,
     parse_nested_block,
-    tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
+    tw::{
+      Namespace, TailwindPropertyParser, extract_arbitrary_value, parse_opacity_modifier,
+      with_opacity,
+    },
     unexpected_token,
   },
   viewport::ColorScheme,
@@ -527,20 +530,22 @@ impl TailwindPropertyParser for ColorInput {
     Color::parse_tw(token).map(ColorInput::from)
   }
 
-  /// `Color::parse_tw` already reads the `/50` modifier, so this only carries it across the
+  /// `Color::parse_tw` reads the `/50` modifier of its own colours, so this reads it for the
   /// `current` keyword that `Color` has no representation for.
   fn parse_tw_with_arbitrary(token: &str) -> Option<Self> {
     if let Some(value) = extract_arbitrary_value(token) {
       return Self::from_css_str(&value).ok();
     }
 
-    let base = token.split_once('/').map_or(token, |(color, _)| color);
+    if let Some((base, modifier)) = token.split_once('/')
+      && base.eq_ignore_ascii_case("current")
+    {
+      let percentage = parse_opacity_modifier(modifier)?;
 
-    if base.eq_ignore_ascii_case("current") {
-      return Some(ColorInput::CurrentColor);
+      return Self::from_css_str(&with_opacity("currentcolor", percentage)).ok();
     }
 
-    Color::parse_tw(token).map(ColorInput::from)
+    Self::parse_tw(token)
   }
 }
 
@@ -721,7 +726,7 @@ impl TailwindPropertyParser for Color {
   fn parse_tw(token: &str) -> Option<Self> {
     if let Some((color, opacity)) = token.split_once('/') {
       let color = Color::parse_tw(color)?;
-      let opacity = (opacity.parse::<f32>().ok()? * 2.55).round() as u8;
+      let opacity = (parse_opacity_modifier(opacity)? * 2.55).round() as u8;
 
       return Some(color.with_opacity(opacity));
     }

@@ -2460,3 +2460,61 @@ fn an_em_breakpoint_resolves_in_css_px() {
   assert!(matches("max-[40em]"));
   assert!(matches("min-[20em]"));
 }
+
+#[test]
+fn arbitrary_opacity_modifiers_match_the_bare_percentage() {
+  let block = |class: &str| {
+    format!(
+      "{:?}",
+      TailwindValues::from_str(class)
+        .expect("tailwind values should parse")
+        .into_declaration_block(Viewport::new((100, 100)), &Default::default())
+    )
+  };
+  let dropped = block("unknown-utility");
+
+  for prefix in [
+    "bg",
+    "text",
+    "border",
+    "border-t",
+    "border-r",
+    "border-b",
+    "border-l",
+    "border-x",
+    "border-y",
+    "outline",
+    "decoration",
+    "shadow",
+    "inset-shadow",
+    "ring",
+    "ring-offset",
+    "inset-ring",
+    "text-shadow",
+    "from",
+    "via",
+    "to",
+  ] {
+    for color in ["black", "pink-500", "brand-500", "current"] {
+      for (arbitrary, bare) in [("[.5]", "50"), ("[0.5]", "50"), ("[71.37%]", "71.37")] {
+        let expected = block(&format!("{prefix}-{color}/{bare}"));
+
+        assert_eq!(
+          block(&format!("{prefix}-{color}/{arbitrary}")),
+          expected,
+          "{prefix}-{color}/{arbitrary}"
+        );
+      }
+
+      for modifier in ["150", "[1.5]", "[50]", "[-0.1]", "[%]"] {
+        assert_eq!(
+          block(&format!("{prefix}-{color}/{modifier}")),
+          dropped,
+          "{prefix}-{color}/{modifier}"
+        );
+      }
+    }
+  }
+
+  assert_ne!(block("bg-black/[.5]"), dropped);
+}

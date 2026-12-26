@@ -18,7 +18,7 @@ pub(crate) struct AttachmentInput {
   mime_type: Option<String>,
   description: Option<String>,
   relationship: Option<RelationshipInput>,
-  /// UTC modification date as `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`.
+  /// Modification date as `YYYY-MM-DD[THH:MM:SS[.sss][Z|±HH:MM]]`.
   modification_date: Option<String>,
 }
 
@@ -62,7 +62,9 @@ impl TryFrom<AttachmentInput> for Attachment {
       .as_deref()
       .map(|value| {
         parse_date(value).ok_or_else(|| {
-          js_sys::Error::new("invalid modificationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS")
+          js_sys::Error::new(
+            "invalid modificationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss][Z|±HH:MM]",
+          )
         })
       })
       .transpose()?;
@@ -153,7 +155,7 @@ pub(crate) struct MetadataInput {
   authors: Option<Vec<String>>,
   keywords: Option<Vec<String>>,
   creator: Option<String>,
-  /// UTC creation date as `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`.
+  /// Creation date as `YYYY-MM-DD[THH:MM:SS[.sss][Z|±HH:MM]]`.
   creation_date: Option<String>,
   /// Custom XMP schemas written into the packet.
   xmp: Option<Vec<XmpSchemaInput>>,
@@ -206,7 +208,9 @@ impl TryFrom<MetadataInput> for PdfMetadata {
       .as_deref()
       .map(|value| {
         parse_date(value).ok_or_else(|| {
-          js_sys::Error::new("invalid creationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS")
+          js_sys::Error::new(
+            "invalid creationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss][Z|±HH:MM]",
+          )
         })
       })
       .transpose()?;

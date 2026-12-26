@@ -161,3 +161,22 @@ describe("prepareImages", () => {
     expect(images.map((i) => i.src)).toEqual(["https://example.com/good.png"]);
   });
 });
+
+describe("prepareImages with whitespace around a URL", () => {
+  const url = "https://example.com/a.png";
+
+  test("fetches an image src without it", async () => {
+    const fetchMock = mock((input: string) => Promise.resolve(ok(input)));
+    const images = await prepareImages({ node: imageTree(` \t${url}\n`), fetch: fetchMock });
+
+    expect(images.map((image) => image.src)).toEqual([url]);
+  });
+
+  test("does not fetch a URL the caller registered with it", async () => {
+    const fetchMock = mock(() => Promise.resolve(notFound()));
+    const sources = [{ src: ` ${url}\n`, data: new ArrayBuffer(1) }];
+
+    expect(await prepareImages({ urls: [url], sources, fetch: fetchMock })).toEqual(sources);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
