@@ -17,8 +17,8 @@ export default function OgImage() {
         flexDirection: "column",
         width: "100%",
         height: "100%",
-        backgroundColor: "#eecbd7",
-        color: "#161616",
+        backgroundColor: "#ffc4da",
+        color: "#121212",
         fontFamily: "Geist",
       }}
     >
