@@ -631,10 +631,6 @@ impl<'c, 'g> PageComposer<'c, 'g> {
   ) -> Result<(), PdfError> {
     let size = fragment.size.map(|length| length.ceil() as u32);
 
-    if size.width == 0 || size.height == 0 {
-      return Ok(());
-    }
-
     let viewport = Viewport::new((size.width, size.height)).with_media_target(MediaTarget::Print);
     let tree = PreparedTree::lay_out(fragment.root, viewport)?;
 

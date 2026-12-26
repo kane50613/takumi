@@ -2,6 +2,12 @@ import { OG_IMAGE, SITE_NAME, SITE_URL } from "~/layout-config";
 
 const HOME_URL = `${SITE_URL}/`;
 
+function JsonLd({ data }: { data: object }) {
+  return (
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data) }} />
+  );
+}
+
 // https://developers.google.com/search/docs/appearance/site-names
 export function SiteJsonLd() {
   const data = {
@@ -25,9 +31,39 @@ export function SiteJsonLd() {
     ],
   };
 
-  return (
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data) }} />
-  );
+  return <JsonLd data={data} />;
+}
+
+// https://developers.google.com/search/docs/appearance/structured-data/article
+export function PostJsonLd({
+  title,
+  description,
+  url,
+  date,
+  authors,
+  lang,
+}: {
+  title: string;
+  description?: string;
+  url: string;
+  date?: Date;
+  authors: { name: string; url?: string }[];
+  lang?: string;
+}) {
+  const data = {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: title,
+    description,
+    inLanguage: lang ?? "en",
+    datePublished: date?.toISOString(),
+    author: authors.map(({ name, url }) => ({ "@type": "Person", name, url })),
+    publisher: { "@id": `${HOME_URL}#organization` },
+    image: `${SITE_URL}${url}.webp`,
+    mainEntityOfPage: `${SITE_URL}${url}`,
+  };
+
+  return <JsonLd data={data} />;
 }
 
 export function Seo({

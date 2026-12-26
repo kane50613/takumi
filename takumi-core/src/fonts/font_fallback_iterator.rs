@@ -25,6 +25,8 @@ enum FallbackStage {
   FontGroupFonts,
   SegmentedFace,
   SystemFonts,
+  /// Not Blink's, which stops at the first hint no system font has: asks for every other hint.
+  SystemFontsForOtherHints,
   FirstCandidateForNotdefGlyph,
   OutOfLuck,
 }
@@ -94,7 +96,7 @@ impl<'a> FontFallbackIterator<'a> {
   /// Blink's `NeedsHintList`.
   pub(crate) fn needs_hint_list(&self) -> bool {
     match self.fallback_stage {
-      FallbackStage::SegmentedFace => true,
+      FallbackStage::SegmentedFace | FallbackStage::SystemFontsForOtherHints => true,
       FallbackStage::FontGroupFonts => self
         .font_fallback_list
         .font_data_at(self.current_font_data_index)
@@ -137,6 +139,22 @@ impl<'a> FontFallbackIterator<'a> {
     }
   }
 
+  fn typeface_id(font: &SimpleFontData) -> (u64, u32) {
+    (font.face.typeface.id, font.face.typeface.index)
+  }
+
+  /// Whether the face of `font` was returned before with its entire range.
+  fn was_returned_whole(&self, font: &SimpleFontData) -> bool {
+    let id = Self::typeface_id(font);
+
+    self.first_candidate.as_ref().is_some_and(|first| {
+      first.is_entire_range()
+        && first
+          .font_data()
+          .is_some_and(|first| Self::typeface_id(first) == id)
+    }) || self.unique_font_data_for_range_sets_returned.contains(&id)
+  }
+
   /// Blink's `UniqueOrNext`.
   fn unique_or_next(
     &mut self,
@@ -146,35 +164,26 @@ impl<'a> FontFallbackIterator<'a> {
     let Some(font_data) = candidate.font_data() else {
       return self.next(hint_list);
     };
-    let id = |font: &SimpleFontData| (font.face.typeface.id, font.face.typeface.index);
-    let candidate_id = id(font_data);
-
-    let Some(first) = &self.first_candidate else {
+    if self.first_candidate.is_none() {
       self.first_candidate = Some(candidate.clone());
-      return candidate;
-    };
 
-    if (first.is_entire_range()
-      && first
-        .font_data()
-        .is_some_and(|font| id(font) == candidate_id))
-      || self
-        .unique_font_data_for_range_sets_returned
-        .contains(&candidate_id)
-    {
+      return candidate;
+    }
+
+    if self.was_returned_whole(font_data) {
       return self.next(hint_list);
     }
 
     if candidate.is_entire_range() {
       self
         .unique_font_data_for_range_sets_returned
-        .insert(candidate_id);
+        .insert(Self::typeface_id(font_data));
     }
 
     candidate
   }
 
-  /// Blink's `Next`.
+  /// Blink's `Next`. No font while [`Self::has_next`] holds asks for a new hint list.
   pub(crate) fn next(&mut self, hint_list: &[char]) -> FontDataForRangeSet {
     match self.fallback_stage {
       FallbackStage::OutOfLuck => return FontDataForRangeSet::default(),
@@ -195,6 +204,20 @@ impl<'a> FontFallbackIterator<'a> {
       }
       FallbackStage::SystemFonts => {
         if let Some(system_font) = self.unique_system_font_for_hint_list(hint_list) {
+          return self.unique_or_next(FontDataForRangeSet::new(system_font), hint_list);
+        }
+
+        self.fallback_stage = FallbackStage::SystemFontsForOtherHints;
+
+        return FontDataForRangeSet::default();
+      }
+      FallbackStage::SystemFontsForOtherHints => {
+        // A returned font is passed over here: `unique_or_next` would recurse once for each hint.
+        if let Some(system_font) = hint_list.iter().find_map(|&hint| {
+          self
+            .system_font_for_hint(hint)
+            .filter(|font| !self.was_returned_whole(font))
+        }) {
           return self.unique_or_next(FontDataForRangeSet::new(system_font), hint_list);
         }
 
@@ -291,8 +314,11 @@ impl<'a> FontFallbackIterator<'a> {
       return None;
     }
 
-    let hint = hint_list[Self::choose_hint_index(hint_list)];
+    self.system_font_for_hint(hint_list[Self::choose_hint_index(hint_list)])
+  }
 
+  /// The system font for `hint`, unless it was asked for before.
+  fn system_font_for_hint(&mut self, hint: char) -> Option<Rc<SimpleFontData>> {
     if hint == '\0' || !self.previously_asked_for_hint.insert(hint) {
       return None;
     }
