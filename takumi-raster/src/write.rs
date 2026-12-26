@@ -12,7 +12,7 @@ use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingF
 use png::chunk::{acTL, fcTL};
 use takumi_core::resources::{
   image_buffer::rgba_len,
-  png_encoder::{Pixels, PngEncoding},
+  png_encoder::{Pixels, PngEncoding, write_image_data},
 };
 use typed_builder::TypedBuilder;
 
@@ -418,9 +418,9 @@ pub fn write_image<T: Write>(
 
       let mut writer = encoder.write_header().map_err(Error::encode)?;
 
-      PngEncoding::for_pixels(pixels)
-        .write(&mut writer, pixels, None)
-        .map_err(Error::encode)?;
+      let image_data = png_image_data(PngEncoding::for_pixels(pixels), pixels)?;
+
+      write_image_data(&mut writer, &image_data, None).map_err(Error::encode)?;
       writer.finish().map_err(Error::encode)?;
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -434,6 +434,13 @@ pub fn write_image<T: Write>(
   }
 
   Ok(())
+}
+
+/// The PNG image data of `pixels`. It is not generic, so the scanline filters that inline into it
+/// are built with this crate, for speed, and not with the one that names the writer.
+#[inline(never)]
+fn png_image_data(encoding: PngEncoding, pixels: Pixels<'_>) -> Result<Vec<u8>> {
+  encoding.encode(pixels).map_err(Error::encode)
 }
 
 /// The error for an image with no pixels to write.
@@ -730,13 +737,14 @@ where
     let frame_pixels =
       Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
 
-    encoding
-      .write(
-        &mut writer,
-        frame_pixels,
-        (written > 0).then_some(&mut sequence),
-      )
-      .map_err(Error::encode)?;
+    let image_data = png_image_data(encoding, frame_pixels)?;
+
+    write_image_data(
+      &mut writer,
+      &image_data,
+      (written > 0).then_some(&mut sequence),
+    )
+    .map_err(Error::encode)?;
     written += 1;
     previous = Some(frame);
   }

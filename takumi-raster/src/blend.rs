@@ -2,6 +2,7 @@ use std::{array::from_fn, num::Wrapping};
 
 use crate::{
   div_255, mul_div_255,
+  pipeline::round_byte,
   resources::image_buffer::premultiply_pixel,
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::BlendMode,
@@ -366,7 +367,7 @@ pub(crate) fn unit_pixel(pixel: [u8; 4]) -> [f32; 4] {
 /// clamps, as it takes a value below 0 or NaN to 0 and one above 255 to 255.
 #[inline(always)]
 pub(crate) fn store_unorm(pixel: [f32; 4]) -> [u8; 4] {
-  pixel.map(|value| (value * 255.0).round_ties_even() as u8)
+  pixel.map(|value| round_byte(value * 255.0) as u8)
 }
 
 /// Skia's `highp` blit of `src`, a premultiplied float color from a shader's color pipeline, which
