@@ -49,10 +49,11 @@ impl SvgLayout<'_> {
 
     // A language matches when a user language equals it or is a prefix of it before a hyphen.
     languages.split(',').map(str::trim).any(|language| {
-      LANGUAGES.contains(&language)
-        || language
-          .split_once('-')
-          .is_some_and(|(prefix, _)| LANGUAGES.contains(&prefix))
+      let prefix = language.split('-').next().unwrap_or(language);
+
+      LANGUAGES
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(language) || known.eq_ignore_ascii_case(prefix))
     })
   }
 }
