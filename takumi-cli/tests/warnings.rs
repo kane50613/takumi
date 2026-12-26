@@ -49,6 +49,36 @@ fn an_unsupported_property_warns_once_with_its_place() {
 }
 
 #[test]
+fn a_dropped_value_warns_only_without_a_fallback() {
+  let page = r#"<style>
+  p { display: flexx; transform: skeww(3deg) }
+  p { display: block; display: run-in; width: 1px }
+  p { width: wat; width: 1px; background: red; background-image: paint(dots) }
+  p { width: -moz-fit-content; display: -ms-flexbox }
+  .absent { display: flexx } p:hover { color: reed }
+  @supports (colr: red) or (display: flexx) { p { color: red } }
+</style>
+<p style="color: reed">One</p><p style="color: red; color: reed">Two</p>"#;
+  let (output, _dir) = render("values", page, &[]);
+  let messages = String::from_utf8(output.stderr).unwrap();
+  let warning = |declaration: &str, line: u32, column: u32| {
+    format!(
+      "warning: ignored `{declaration}` at line {line}, column {column} of its style sheet or `style` attribute, since takumi cannot read the value. Check its spelling."
+    )
+  };
+
+  assert!(output.status.success(), "{messages}");
+  assert_eq!(
+    messages.lines().collect::<Vec<_>>(),
+    [
+      warning("color: reed", 1, 1),
+      warning("display: flexx", 2, 7),
+      warning("transform: skeww(3deg)", 2, 23),
+    ]
+  );
+}
+
+#[test]
 fn deny_warnings_fails_before_writing() {
   let (output, dir) = render("deny", PAGE, &["--deny-warnings"]);
   let messages = String::from_utf8(output.stderr).unwrap();

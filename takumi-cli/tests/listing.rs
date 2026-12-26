@@ -88,6 +88,37 @@ fn an_image_warns_of_the_characters_no_font_draws() {
 }
 
 #[test]
+fn a_pdf_renders_past_uncovered_characters_when_told_to() {
+  let dir = TempDir::new("uncovered-pdf");
+
+  fs::write(dir.join("page.html"), "<p>Hello \u{4F60}</p>").unwrap();
+
+  let run = |flags: &[&str]| {
+    let pdf = dir.join("page.pdf");
+    let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+      .arg("pdf")
+      .arg(dir.join("page.html"))
+      .arg("-o")
+      .arg(&pdf)
+      .args(flags)
+      .output()
+      .expect("runs takumi");
+
+    (
+      output.status.success() && pdf.exists(),
+      String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+  };
+  let (rendered, error) = run(&[]);
+
+  assert!(!rendered);
+  assert!(error.contains("\u{4F60} (U+4F60)"), "{error}");
+  assert!(error.contains("`--uncovered-text placeholder`"), "{error}");
+  assert!(run(&["--uncovered-text", "placeholder"]).0);
+  assert!(run(&["--uncovered-text", "blank"]).0);
+}
+
+#[test]
 fn an_image_named_as_a_pdf_points_to_the_pdf_command() {
   let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
     .args(["image", "page.html", "-o", "page.pdf"])
