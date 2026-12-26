@@ -55,9 +55,10 @@ use crate::{
     relative_utils::compute_relative_offset,
     text_control::{TextControl, TextControlBox, baseline_for_empty_line},
     tree::{LayoutTree, RenderNode},
+    widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
-  style::{AlignItems, Direction, MaxLines, TextFitMode, TextFitTarget, TextWrapStyle},
+  style::{AlignItems, Direction, MaxLines, TextAlign, TextFitMode, TextFitTarget, TextWrapStyle},
 };
 
 /// Blink's `PreviousInflowPosition`.
@@ -1084,11 +1085,15 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       .is_some_and(|node| node.is_element(HtmlTag::Button))
   }
 
-  /// Blink's `ClampIntrinsicBlockSize`: for a text control the content block size its attributes
-  /// give, one line of its inner editor for a text field, and otherwise none from the content of a
-  /// block-size-contained box.
+  /// Blink's `ClampIntrinsicBlockSize`: for a checkbox or radio button its theme's size, for a text
+  /// control the content block size its attributes give, one line of its inner editor for a text
+  /// field, and otherwise none from the content of a block-size-contained box.
   fn default_intrinsic_block_size(&self) -> Option<LayoutUnit> {
     let render_node = self.tree.render_node(self.node);
+
+    if let Some(size) = default_checkable_size(&render_node.context) {
+      return Some(size + self.border_padding.block_start + self.border_padding.block_end);
+    }
 
     let Some(TextControlBox::Host(control)) = render_node.text_control else {
       return self
@@ -1439,8 +1444,13 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
         &mut margins,
       );
     } else {
-      text_align_offset =
-        justify_self_offset(child_style, available_space, &margins, child_inline_size);
+      text_align_offset = justify_self_offset(
+        child_style,
+        &self.style,
+        available_space,
+        &margins,
+        child_inline_size,
+      );
     }
 
     let additional_line_offset = match self.direction() {
@@ -1880,6 +1890,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       } else {
         text_align_offset = justify_self_offset(
           child_style,
+          &self.style,
           opportunity.rect.inline_size(),
           &child_data.margins,
           result.size.inline_size,
@@ -2896,9 +2907,11 @@ fn calculate_out_of_flow_static_inline_level_offset(
   inline_offset
 }
 
-/// Blink's `WebkitTextAlignAndJustifySelfOffset`, for `justify-self` alone.
+/// Blink's `WebkitTextAlignAndJustifySelfOffset`: how far from the inline start `justify-self`, or else
+/// the container's `-webkit-` `text-align`, puts a box with no `auto` margin.
 fn justify_self_offset(
   child_style: &LayoutStyle,
+  container_style: &LayoutStyle,
   available_space: LayoutUnit,
   margins: &LogicalBoxStrut,
   child_inline_size: LayoutUnit,
@@ -2909,6 +2922,17 @@ fn justify_self_offset(
     AlignItems::SafeCenter => (InlineEdge::Center, true),
     AlignItems::End | AlignItems::FlexEnd => (InlineEdge::End, false),
     AlignItems::SafeEnd | AlignItems::SafeFlexEnd => (InlineEdge::End, true),
+    AlignItems::Normal => {
+      let is_rtl = container_style.direction == Direction::Rtl;
+      let position = match container_style.text_align {
+        TextAlign::WebkitCenter => InlineEdge::Center,
+        TextAlign::WebkitLeft if is_rtl => InlineEdge::End,
+        TextAlign::WebkitRight if !is_rtl => InlineEdge::End,
+        _ => return LayoutUnit::ZERO,
+      };
+
+      (position, true)
+    }
     _ => return LayoutUnit::ZERO,
   };
   // `normal` alignment is safe; a stated one is unsafe unless it says otherwise.

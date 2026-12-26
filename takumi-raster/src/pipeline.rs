@@ -25,6 +25,46 @@ pub(crate) fn lanes<T: Copy + Default>(mut value: impl FnMut(usize) -> T) -> [T;
   lanes
 }
 
+/// 2^23, from where on an `f32` has no fraction bits, so adding it rounds a smaller value half to
+/// even and leaves the integer in the low bits of the sum.
+const INTEGRAL: f32 = 8_388_608.0;
+
+/// `value` clamped to 0 to 255, NaN to 0, and rounded half to even, as
+/// `value.round_ties_even() as u8` gives it. A float to integer cast saturates, which the compiler
+/// does one value at a time, and these operations it vectorizes.
+#[allow(
+  clippy::manual_clamp,
+  reason = "`clamp` keeps NaN, which must become 0"
+)]
+#[inline(always)]
+pub(crate) fn round_byte(value: f32) -> u32 {
+  (value.max(0.0).min(255.0) + INTEGRAL).to_bits() & 0x1ff
+}
+
+/// [`round_byte`] rounding toward zero, as `value as u8` gives it.
+#[allow(
+  clippy::manual_clamp,
+  reason = "`clamp` keeps NaN, which must become 0"
+)]
+#[inline(always)]
+pub(crate) fn truncate_byte(value: f32) -> u32 {
+  let value = value.max(0.0).min(255.0);
+  let rounded = round_byte(value);
+
+  rounded - u32::from(rounded as i32 as f32 > value)
+}
+
+/// Writes the lanes' red, green, blue and alpha bytes to the `pixels` they cover.
+#[inline(always)]
+pub(crate) fn store_pixels([red, green, blue, alpha]: [[u32; LANES]; 4], pixels: &mut [[u8; 4]]) {
+  // A word per lane, since the interleaving byte stores do not vectorize.
+  let words: [[u8; 4]; LANES] = lanes(|lane| {
+    (red[lane] | green[lane] << 8 | blue[lane] << 16 | alpha[lane] << 24).to_le_bytes()
+  });
+
+  pixels.copy_from_slice(&words[..pixels.len()]);
+}
+
 /// The color registers Skia's stages pass along: `r`, `g`, `b` and `a`.
 #[derive(Clone, Copy)]
 pub(crate) struct Rgba {

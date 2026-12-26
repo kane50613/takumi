@@ -19,14 +19,16 @@ use crate::layout::{
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
-use crate::layout::widget::{adjust_menu_list_inner, render_widgets, shown_child};
+use crate::layout::widget::{
+  adjust_control, adjust_menu_list_inner, default_checkable_size, render_widgets, shown_child,
+};
 #[cfg(feature = "fragmentation")]
 use crate::style::page_rule::PageContext;
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
   fonts::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList},
-  form_control::{is_drop_down_select, text_content},
+  form_control::{ControlPart, is_drop_down_select, text_content},
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Rect, Size},
   layout::{
     block_node::LayoutCache,
@@ -48,7 +50,7 @@ use crate::{
     },
     node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData, select_image_sources},
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
-    table::{ColumnConstraints, HiddenParts, TableFragment, TableStructure},
+    table::{ColumnConstraints, HiddenParts, TABLE_CELL_TAGS, TableFragment, TableStructure},
     text_control::{TextControl, TextControlBox},
   },
   layout_unit::{BoxStrut, LayoutUnit},
@@ -64,8 +66,8 @@ use crate::{
     CascadeSource, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem,
     ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
     LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position, PropertyMask, Registrations,
-    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, UnicodeBidi,
-    WhiteSpaceCollapse,
+    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, TextAlign,
+    UnicodeBidi, WhiteSpaceCollapse,
   },
   viewport::ColorScheme,
 };
@@ -884,11 +886,22 @@ thread_local! {
     .map(|direction| Rc::new(LayoutStyle { direction, ..LayoutStyle::default() }));
 }
 
-/// The layout of an anonymous block box in `context`, whose direction it inherits.
+/// The layout of an anonymous block box in `context`, whose direction it inherits, with a
+/// `text-align` that moves the blocks it holds.
 fn block_style(context: &RenderContext) -> Rc<LayoutStyle> {
-  let index = usize::from(context.style.inherited_data.direction == Direction::Rtl);
+  let inherited = &context.style.inherited_data;
+  let index = usize::from(inherited.direction == Direction::Rtl);
+  let shared = BLOCK_STYLES.with(|styles| Rc::clone(&styles[index]));
 
-  BLOCK_STYLES.with(|styles| Rc::clone(&styles[index]))
+  match inherited.text_align {
+    text_align @ (TextAlign::WebkitLeft | TextAlign::WebkitCenter | TextAlign::WebkitRight) => {
+      Rc::new(LayoutStyle {
+        text_align,
+        ..(*shared).clone()
+      })
+    }
+    _ => shared,
+  }
 }
 
 fn registered_custom_property_parent_style<'a>(
@@ -1871,6 +1884,7 @@ impl RenderNode {
 
     style.ignores_overflow_for_inline_block_baseline =
       matches!(self.text_control, Some(TextControlBox::InnerEditor(_)));
+    style.takes_border_box_baseline = default_checkable_size(&self.context).is_some();
     if self.is_flex_or_grid_item {
       style.float = LayoutFloat::None;
     }
@@ -3129,6 +3143,19 @@ impl PendingRenderNode {
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
     context.is_rule = is_rule;
+    if let Some(mut control) = node.metadata.control {
+      if let ControlPart::Radio { checked } = &mut control.part {
+        *checked &= !walk
+          .matched_declarations
+          .get(source_order)
+          .is_some_and(|matched| matched.unchecked_radio);
+      }
+      context.control = Some(control);
+      adjust_control(&mut context, control);
+    }
+    if node.is_element(HtmlTag::Table) {
+      context.table_cell_style = node.table_cell_style();
+    }
     context.image_density = node.image_density();
     if context.style.base_data.display == Display::Contents && !node.unboxes() {
       context.style_mut().base_data_mut().display = Display::None;
@@ -3554,7 +3581,19 @@ impl RenderContext {
     // `rem` resolves against the viewport in a tree built in code, and the `<html>` element in a
     // parsed document.
     let is_document_root = source_order == 0 && node.is_element(HtmlTag::Html);
-    let layers = node.take_style_layers();
+    let mut layers = node.take_style_layers();
+
+    if let Some(cell_style) = &self.table_cell_style
+      && node
+        .html_tag()
+        .is_some_and(|tag| TABLE_CELL_TAGS.contains(&tag))
+    {
+      layers
+        .presentation
+        .get_or_insert_default()
+        .append_block(cell_style.declarations.clone());
+    }
+
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
     let key =

@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="takumi-presets" content="chromium" />
+    <title>html_wbr_fieldset_select</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .page {
+        height: 160px;
+        box-sizing: border-box;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: start;
+        gap: 12px;
+        background: #fff;
+        font: 16px Geist;
+      }
+      p {
+        margin: 0;
+        width: 100px;
+      }
+      fieldset {
+        width: 100px;
+        margin: 0;
+        padding: 0;
+        border: 4px solid #000;
+      }
+      fieldset div {
+        width: 220px;
+        height: 24px;
+        background: #0284c7;
+      }
+      .row {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+      }
+      input,
+      select {
+        height: 38px;
+        width: 96px;
+        font: 14px Geist;
+        border: 2px solid #000;
+      }
+    </style>
+  </head>
+  <body style="width: 300px; height: 160px">
+    <div class="page">
+      <p>Workspace<wbr />Workspace</p>
+      <fieldset><div></div></fieldset>
+      <div class="row">
+        <span>Label</span><input value="Search" /><select>
+          <option>All</option>
+        </select>
+      </div>
+    </div>
+  </body>
+</html>

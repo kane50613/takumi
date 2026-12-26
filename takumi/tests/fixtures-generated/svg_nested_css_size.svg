@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
+  <rect x="0" y="0" width="200" height="100" fill="#fff"/>
+  <clipPath id="cp0">
+    <path d="M0 0H200V100H0Z"/>
+  </clipPath>
+  <g clip-path="url(#cp0)">
+    <g style="isolation:isolate">
+      <path d="M0 0h200v100h-200Z" fill="#e5e7eb"/>
+      <clipPath id="cp1">
+        <path d="M10 10h50v50h-50Z"/>
+      </clipPath>
+      <g clip-path="url(#cp1)">
+        <g transform="matrix(5 0 0 5 10 10)">
+          <path d="M0 0h10v10h-10Z" fill="#0284c7"/>
+        </g>
+      </g>
+      <clipPath id="cp2">
+        <path d="M120 10h30v60h-30Z"/>
+      </clipPath>
+      <g clip-path="url(#cp2)">
+        <g transform="matrix(1 0 0 1 120 10)">
+          <path d="M0 0h30v60h-30Z" fill="#e11d48"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

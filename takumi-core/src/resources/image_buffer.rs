@@ -193,11 +193,71 @@ const DEMULTIPLY_RECIPROCALS: [u32; 256] = {
   reciprocals
 };
 
+/// A pixel's channels in the 16-bit lanes of a word, which blends all four at once where a loop
+/// over bytes does not vectorize.
+#[derive(Clone, Copy)]
+pub struct PixelWord(u64);
+
+impl PixelWord {
+  const BYTES: u64 = 0x00ff_00ff_00ff_00ff;
+  const HALVES: u64 = 0x0080_0080_0080_0080;
+
+  /// The lanes hold red, blue, green, and alpha from the lowest up.
+  #[inline(always)]
+  pub fn new(pixel: [u8; 4]) -> Self {
+    let word = u64::from(u32::from_le_bytes(pixel));
+
+    Self((word | (word << 24)) & Self::BYTES)
+  }
+
+  #[inline(always)]
+  fn pixel(self) -> [u8; 4] {
+    ((self.0 | (self.0 >> 24)) as u32).to_le_bytes()
+  }
+
+  #[inline(always)]
+  fn alpha(self) -> u8 {
+    (self.0 >> 48) as u8
+  }
+
+  /// [`mul_div_255`] of each channel.
+  #[inline(always)]
+  pub fn scaled(self, alpha: u8) -> Self {
+    let product = self.0 * u64::from(alpha);
+    let carry = ((product + Self::HALVES) >> 8) & Self::BYTES;
+
+    Self(((product + carry + Self::HALVES) >> 8) & Self::BYTES)
+  }
+
+  /// This pixel over `dst`, as [`composite_premultiplied_over_row`] has it.
+  #[inline(always)]
+  pub fn over(self, dst: [u8; 4]) -> [u8; 4] {
+    if self.alpha() == 0 {
+      return dst;
+    }
+    if self.alpha() == u8::MAX || dst[3] == 0 {
+      return self.pixel();
+    }
+
+    let sum = self.0 + Self::new(dst).scaled(u8::MAX - self.alpha()).0;
+    let past = (sum >> 8) & Self::BYTES;
+
+    Self((sum | ((past << 8) - past)) & Self::BYTES).pixel()
+  }
+}
+
 /// Premultiplied source-over of each pixel of `src` onto `dst`, which keeps `dst` under a clear
 /// source and takes `src` over a clear destination. A run of pixels blends first and picks after,
 /// with word selects instead of branches, so both passes vectorize.
 #[inline(always)]
 pub fn composite_premultiplied_over_row(dst: &mut [[u8; 4]], src: &[[u8; 4]]) {
+  if cfg!(target_arch = "wasm32") {
+    for (dst, src) in dst.iter_mut().zip(src) {
+      *dst = PixelWord::new(*src).over(*dst);
+    }
+    return;
+  }
+
   const RUN: usize = 64;
 
   for (dst, src) in dst.chunks_mut(RUN).zip(src.chunks(RUN)) {
@@ -298,12 +358,38 @@ pub(crate) fn premultiply_rgba_in_place(raw: &mut [u8]) {
 mod tests {
   #[cfg(target_pointer_width = "32")]
   use super::ImageBuffer;
-  use super::{demultiplied, demultiply_pixel, has_opaque_alpha};
+  use super::{PixelWord, demultiplied, demultiply_pixel, has_opaque_alpha};
+  use crate::style::math::mul_div_255;
 
   #[cfg(target_pointer_width = "32")]
   #[test]
   fn an_empty_image_with_rows_too_long_for_memory_is_rejected() {
     assert!(ImageBuffer::from_premultiplied_rgba(Vec::new(), 1 << 30, 0).is_none());
+  }
+
+  #[test]
+  fn a_pixel_word_scales_and_blends_as_its_bytes_do() {
+    for alpha in 0..=u8::MAX {
+      for channel in 0..=u8::MAX {
+        let source = [channel, alpha, channel / 2, alpha];
+        let scaled = PixelWord::new([channel; 4]).scaled(alpha).pixel();
+
+        assert_eq!(scaled, [mul_div_255(channel, alpha); 4]);
+
+        for below in [0, 1, 127, 254, 255] {
+          let dst = [below, channel, 255, below];
+          let over = match (alpha, below) {
+            (0, _) => dst,
+            (_, 0) => source,
+            _ => std::array::from_fn(|lane| {
+              source[lane].saturating_add(mul_div_255(dst[lane], u8::MAX - alpha))
+            }),
+          };
+
+          assert_eq!(PixelWord::new(source).over(dst), over, "{source:?} {dst:?}");
+        }
+      }
+    }
   }
 
   #[test]

@@ -3,6 +3,8 @@
 
 use std::rc::Rc;
 
+use cssparser::Parser;
+
 use super::{
   Scope, Styled, SvgLayout,
   object::{Container, ContextSource, LayoutClip, LayoutObject},
@@ -12,7 +14,7 @@ use crate::{
   context::RenderContext,
   geometry::{Rect, Size},
   resources::svg_size::ViewBox,
-  style::{Affine, Length, Overflow, Size as SizeValue},
+  style::{Affine, Length, Overflow, ParseMode},
   svg::{element::SvgElementKind, length::LengthAxis},
 };
 
@@ -315,9 +317,7 @@ impl SvgLayout<'_> {
   ) {
     // The original transform is needed to set up the clip path.
     let mut original_transform = self.resolve_transform(styled, scope);
-    let geometry = &styled.style().svg_geometry_data;
-    let x = self.px(styled, scope, &geometry.x, LengthAxis::X);
-    let y = self.px(styled, scope, &geometry.y, LengthAxis::Y);
+    let (x, y) = self.viewport_origin(styled, scope);
     let mut new_transform = Affine::translation(x, y);
 
     if let Some(transform) = self.view_box_transform(styled, styled, scope) {
@@ -411,9 +411,7 @@ impl SvgLayout<'_> {
       return None;
     }
 
-    let geometry = &viewport.style().svg_geometry_data;
-    let x = self.px(viewport, scope, &geometry.x, LengthAxis::X);
-    let y = self.px(viewport, scope, &geometry.y, LengthAxis::Y);
+    let (x, y) = self.viewport_origin(viewport, scope);
     let (mut width, mut height) = self.viewport_size(viewport, scope);
 
     if viewport.kind == SvgElementKind::Svg {
@@ -428,59 +426,68 @@ impl SvgLayout<'_> {
     Rect::positive_from_xywh(x, y, width, height)
   }
 
-  /// Whether the element sets its width or height, as an attribute of a `use` or the property of
-  /// an `svg`.
+  /// Whether the element sets its width or height.
   fn has_size(&self, styled: &Styled, axis: LengthAxis) -> bool {
-    if styled.kind == SvgElementKind::Svg {
-      let style = &styled.style().box_data;
+    let name = if axis == LengthAxis::X {
+      "width"
+    } else {
+      "height"
+    };
 
-      return !match axis {
-        LengthAxis::X => style.width.clone(),
-        _ => style.height.clone(),
-      }
-      .is_auto();
+    if styled.kind == SvgElementKind::Svg {
+      return self.svg_length_attribute(styled, name).is_some();
     }
 
-    self.has_attribute(
-      styled.index,
-      if axis == LengthAxis::X {
-        "width"
-      } else {
-        "height"
-      },
-    )
+    self.has_attribute(styled.index, name)
   }
 
   /// The width and height of a `use` or `svg`, a hundred percent of the viewport where unset.
   fn viewport_size(&self, styled: &Styled, scope: &Scope) -> (f32, f32) {
-    let hundred_percent = Length::Percentage(100.0);
+    let size = |name, axis| {
+      let hundred_percent = Length::Percentage(100.0);
 
+      if styled.kind == SvgElementKind::Svg {
+        let length = self
+          .svg_length_attribute(styled, name)
+          .unwrap_or(hundred_percent);
+
+        return self.px(styled, scope, &length, axis);
+      }
+
+      self.attribute_px(styled, scope, name, axis, hundred_percent)
+    };
+
+    (size("width", LengthAxis::X), size("height", LengthAxis::Y))
+  }
+
+  /// The `width` or `height` attribute of an `svg` inside another. No CSS property sizes one:
+  /// Blink's `LayoutSVGViewportContainer` reads the attribute, a negative one counting as unset.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/svg/layout_svg_viewport_container.cc>
+  fn svg_length_attribute(&self, styled: &Styled, name: &str) -> Option<Length> {
+    let mut parser = Parser::new(self.attribute(styled.index, name)?);
+
+    Length::from_css_non_negative(&mut parser, ParseMode::SvgAttribute)
+      .ok()
+      .filter(|length| *length != Length::Auto)
+  }
+
+  /// The corner of a viewport: the `x` and `y` attributes of an `svg`, which no CSS property moves
+  /// either, and the properties of any other element.
+  fn viewport_origin(&self, styled: &Styled, scope: &Scope) -> (f32, f32) {
     if styled.kind == SvgElementKind::Svg {
-      let style = &styled.style().box_data;
-      let size = |size: SizeValue, axis| match size {
-        SizeValue::Length(Length::Auto)
-        | SizeValue::MinContent
-        | SizeValue::MaxContent
-        | SizeValue::FitContent
-        | SizeValue::Stretch => self.px(styled, scope, &hundred_percent, axis),
-        SizeValue::Length(length) => self.px(styled, scope, &length, axis),
-      };
+      let zero = Length::Px(0.0);
 
       return (
-        size(style.width.clone(), LengthAxis::X),
-        size(style.height.clone(), LengthAxis::Y),
+        self.attribute_px(styled, scope, "x", LengthAxis::X, zero.clone()),
+        self.attribute_px(styled, scope, "y", LengthAxis::Y, zero),
       );
     }
 
+    let geometry = &styled.style().svg_geometry_data;
+
     (
-      self.attribute_px(
-        styled,
-        scope,
-        "width",
-        LengthAxis::X,
-        hundred_percent.clone(),
-      ),
-      self.attribute_px(styled, scope, "height", LengthAxis::Y, hundred_percent),
+      self.px(styled, scope, &geometry.x, LengthAxis::X),
+      self.px(styled, scope, &geometry.y, LengthAxis::Y),
     )
   }
 

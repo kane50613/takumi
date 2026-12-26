@@ -323,7 +323,7 @@ fn deeply_nested_groups_do_not_overflow_the_stack() {
   // A debug build spends several kilobytes of stack on each level, so the test thread gets more
   // than the default.
   let drawn = std::thread::Builder::new()
-    .stack_size(4 << 20)
+    .stack_size(8 << 20)
     .spawn(move || draw_count(&ops(&body)))
     .map(|handle| handle.join().ok());
 

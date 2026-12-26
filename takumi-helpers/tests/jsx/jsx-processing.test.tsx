@@ -833,6 +833,12 @@ describe("fromJsx", () => {
     } satisfies ContainerNode);
   });
 
+  test("writes defaultChecked as the checked attribute", async () => {
+    const { node } = await fromJsx(<input type="checkbox" defaultChecked />);
+
+    expect(node).toMatchObject({ attributes: { type: "checkbox", checked: "" } });
+  });
+
   test("writes boolean props as React DOM does", async () => {
     const element = (
       <label

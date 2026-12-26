@@ -2,6 +2,7 @@
 
 mod absolute_color;
 mod animation;
+mod appearance;
 mod aspect_ratio;
 mod background;
 mod background_image;
@@ -88,6 +89,7 @@ use std::{array, borrow::Cow, fmt};
 
 pub use absolute_color::*;
 pub use animation::*;
+pub use appearance::*;
 pub use aspect_ratio::*;
 pub use background::*;
 pub use background_image::*;
@@ -511,6 +513,12 @@ pub enum TextAlign {
   /// initial value, which it takes instead, so no computed style holds it. Approximate: Blink
   /// parses it only in the user-agent stylesheet, and an author may write it here too.
   InternalCenter,
+  /// `left`, which also places block children whose margins are not `auto`.
+  WebkitLeft,
+  /// `right`, which also places block children whose margins are not `auto`.
+  WebkitRight,
+  /// `center`, which also places block children whose margins are not `auto`.
+  WebkitCenter,
 }
 
 impl_css_enum!(
@@ -521,15 +529,22 @@ impl_css_enum!(
   "justify" => TextAlign::Justify,
   "start" => TextAlign::Start,
   "end" => TextAlign::End,
-  "-internal-center" => TextAlign::InternalCenter
+  "-internal-center" => TextAlign::InternalCenter,
+  "-webkit-left" => TextAlign::WebkitLeft,
+  "-webkit-right" => TextAlign::WebkitRight,
+  "-webkit-center" => TextAlign::WebkitCenter
 );
 
 impl TextAlign {
-  /// The physical side `start` and `end` name under `direction`.
+  /// The alignment of a line: the physical side `start` and `end` name under `direction`, and
+  /// the plain keyword of a `-webkit-` one.
   pub(crate) fn resolve(self, direction: Direction) -> Self {
     match (self, direction) {
       (Self::Start, Direction::Ltr) | (Self::End, Direction::Rtl) => Self::Left,
       (Self::Start, Direction::Rtl) | (Self::End, Direction::Ltr) => Self::Right,
+      (Self::WebkitLeft, _) => Self::Left,
+      (Self::WebkitRight, _) => Self::Right,
+      (Self::WebkitCenter, _) => Self::Center,
       (align, _) => align,
     }
   }

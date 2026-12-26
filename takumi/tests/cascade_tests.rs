@@ -2580,6 +2580,35 @@ fn measured_html(html: &str) -> MeasuredNode {
   measure_with_css(Node::container([node]), "body { margin: 0 }")
 }
 
+/// The offset of the first box `width` wide under `node`.
+fn x_of_width(node: &MeasuredNode, width: f32) -> Option<f32> {
+  if node.width == width {
+    return Some(node.transform[4]);
+  }
+
+  node
+    .children
+    .iter()
+    .find_map(|child| x_of_width(child, width))
+}
+
+/// `align` centers a block inside an inline box as it does the cell's own block, since the
+/// anonymous block around it inherits `text-align`.
+#[test]
+fn a_cell_align_centers_a_block_inside_an_inline_box() {
+  let x = |content: &str| {
+    let html = format!(
+      r#"<table width="300" cellspacing="0" cellpadding="0"><tr><td align="center">{content}</td></tr></table>"#
+    );
+
+    x_of_width(&measured_html(&html), 100.0)
+  };
+  let block = r#"<div style="width: 100px; height: 10px"></div>"#;
+
+  assert_eq!(x(block), Some(100.0));
+  assert_eq!(x(&format!("<span>{block}</span>")), Some(100.0));
+}
+
 /// HTML renders a closed `<details>` as its summary alone, an open one whole, and a `<details>`
 /// without a summary under the default one. https://github.com/kane50613/takumi/issues/2958
 #[test]
@@ -2978,6 +3007,86 @@ fn a_reverted_border_color_stays_light_on_an_hr() {
 
   assert_eq!(pixels("border-color: revert"), pixels(""));
   assert_ne!(pixels("border-color: red"), pixels(""));
+}
+
+fn measure_html(html: &str) -> MeasuredNode {
+  let options = FromHtmlOptions::builder()
+    .presets(StylePresets::chromium())
+    .build();
+  let node = Node::from_html(html, options).expect("html should parse");
+
+  measure_with_css(Node::container([node]), "").children[0].clone()
+}
+
+#[test]
+fn wbr_breaks_a_word_that_overflows() {
+  let height = |html: &str| measure_html(html).height;
+  let one = height(r#"<div style="width: 90px">Workspace</div>"#);
+
+  for white_space in ["normal", "nowrap"] {
+    let two = height(&format!(
+      r#"<div style="width: 90px; white-space: {white_space}">Workspace<wbr>Workspace</div>"#
+    ));
+
+    assert!(two > one * 1.5, "{white_space}: {two} {one}");
+  }
+}
+
+#[test]
+fn a_fieldset_grows_to_its_min_content_width() {
+  let width = |style: &str| {
+    measure_html(&format!(
+      r#"<fieldset style="width: 100px; margin: 0; padding: 0; border: 0; {style}"><div style="width: 300px"></div></fieldset>"#
+    ))
+    .width
+  };
+
+  assert_eq!(width(""), 300.0);
+  assert_eq!(width("min-width: 0"), 100.0);
+}
+
+#[test]
+fn a_tall_select_centers_its_label() {
+  let inner_top = |height: u32| {
+    let select = measure_html(&format!(
+      r#"<select style="height: {height}px"><option>All</option></select>"#
+    ));
+
+    select.children[0].transform[5] - select.transform[5]
+  };
+
+  assert_eq!(inner_top(60) - inner_top(40), 10.0);
+}
+
+#[test]
+fn nth_child_counts_the_siblings_its_selector_list_matches() {
+  let item = |class: &str| Node::container([]).with_class_name(class);
+  let widths = |css: &str| {
+    let root = Node::container([item("i"), item("i k"), item("i"), item("i k")]);
+    let result = measure_with_css(
+      root,
+      &format!(".i {{ display: block; width: 10px; height: 10px }} {css}"),
+    );
+
+    result
+      .children
+      .iter()
+      .map(|child| child.width)
+      .collect::<Vec<_>>()
+  };
+
+  assert_eq!(
+    widths(".i:nth-child(1 of .k) { width: 20px }"),
+    [10.0, 20.0, 10.0, 10.0]
+  );
+  assert_eq!(
+    widths(".i:nth-last-child(1 of .k) { width: 20px }"),
+    [10.0, 10.0, 10.0, 20.0]
+  );
+  assert_eq!(
+    widths(".i:nth-child(2n of .k) { width: 20px }"),
+    [10.0, 10.0, 10.0, 20.0]
+  );
 }
 
 /// The widths of the `div`s in `body`, each its own `style`, under a 20px Geist root.

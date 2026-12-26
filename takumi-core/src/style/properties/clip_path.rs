@@ -6,8 +6,8 @@ use crate::{
   geometry::{Point, Size},
   path_data::PathData,
   style::{
-    FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult, Sides, SizingContext,
-    SpacePair, SvgResource, ToCss, ValueError, impl_css_enum, parse_comma_separated,
+    FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult, PositionValue, Sides,
+    SizingContext, SpacePair, SvgResource, ToCss, ValueError, impl_css_enum, parse_comma_separated,
     parse_nested_block, unexpected_token,
   },
 };
@@ -244,16 +244,16 @@ impl FillRule {
 }
 
 impl<'i> FromCss<'i> for ShapePosition {
+  /// A `<position>`, as Blink's `ConsumeBasicShapeCircle` and `ConsumeBasicShapeEllipse` read it
+  /// with `ConsumePosition`.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/properties/css_parsing_utils.cc>
   fn from_css_in(parser: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let first = Length::from_css_in(parser, mode)?;
-    let second = parser
-      .try_parse(|input| Length::from_css_in(input, mode))
-      .unwrap_or(Length::Percentage(50.0));
+    let SpacePair { x, y } = PositionValue::from_css_in(parser, mode)?.0;
 
-    Ok(ShapePosition(SpacePair::from_pair(first, second)))
+    Ok(ShapePosition(SpacePair::from_pair(x.into(), y.into())))
   }
 
-  const VALID_TOKENS: &'static [&'static str] = Length::VALID_TOKENS;
+  const VALID_TOKENS: &'static [&'static str] = PositionValue::VALID_TOKENS;
 }
 
 impl<'i> FromCss<'i> for BasicShape {
@@ -640,5 +640,30 @@ mod tests {
         position: ShapePosition::default(),
       })))
     );
+  }
+
+  #[test]
+  fn circle_and_ellipse_positions_take_keywords() {
+    for (keywords, lengths) in [
+      ("circle(40px at center)", "circle(40px at 50% 50%)"),
+      ("circle(at left top)", "circle(at 0% 0%)"),
+      ("circle(at top left)", "circle(at 0% 0%)"),
+      ("circle(at bottom)", "circle(at 50% 100%)"),
+      ("ellipse(4px 5px at right)", "ellipse(4px 5px at 100% 50%)"),
+      (
+        "ellipse(4px 5px at left 2px bottom 25%)",
+        "ellipse(4px 5px at 2px 75%)",
+      ),
+    ] {
+      assert_eq!(
+        BasicShape::from_css_str(keywords),
+        BasicShape::from_css_str(lengths),
+        "{keywords}"
+      );
+      assert!(BasicShape::from_css_str(keywords).is_ok(), "{keywords}");
+    }
+    for css in ["circle(at left right)", "circle(at top 10px)"] {
+      assert!(BasicShape::from_css_str(css).is_err(), "{css}");
+    }
   }
 }

@@ -28,7 +28,7 @@ use crate::{
       previous_character::PreviousCharacter,
     },
     list_marker::width_of_symbol,
-    node::{Node, NodeKind},
+    node::{HtmlTag, Node, NodeKind},
     tree::{NodeOrigin, RenderNode},
   },
   style::{
@@ -250,6 +250,8 @@ impl<'c> InlineNode<'c> {
           } else if node.context.style.base_data.float != Float::None {
             builder.append_floating(LayoutObject::Box(node));
             previous_character.pass_box(node);
+          } else if node.is_wbr() {
+            builder.append_break_opportunity(LayoutObject::Box(node));
           } else if node.is_atomic_inline() {
             if node.is_outside_list_marker() {
               builder.append_opaque(InlineItemType::ListMarker, LayoutObject::Box(node));
@@ -727,6 +729,15 @@ impl RenderNode {
       .node
       .as_ref()
       .is_some_and(|node| node.is_br() || self.is_text_run)
+  }
+
+  /// Blink's `LayoutWordBreak`, which `HTMLWBRElement` creates whatever styles it.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/html/html_wbr_element.cc>
+  fn is_wbr(&self) -> bool {
+    self
+      .node
+      .as_ref()
+      .is_some_and(|node| node.is_element(HtmlTag::Wbr))
   }
 
   /// Blink's `IsAtomicInline`.

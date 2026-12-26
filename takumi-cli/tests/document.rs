@@ -68,6 +68,34 @@ fn a_page_and_its_header_keep_their_own_image_of_one_name() {
 }
 
 #[test]
+fn a_header_finds_its_images_in_the_language_of_the_page() {
+  let dir = TempDir::new("band-language");
+
+  fs::write(dir.join("logo.png"), RED).unwrap();
+  fs::write(
+    dir.join("page.html"),
+    r#"<html lang="fr"><body><p>Bonjour</p></body></html>"#,
+  )
+  .unwrap();
+  fs::write(
+    dir.join("header.html"),
+    r#"<style>.fr { display: none } .fr:lang(fr) { display: block }</style><img class="fr" src="logo.png">"#,
+  )
+  .unwrap();
+
+  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .args(["pdf", "--list-resources"])
+    .arg(dir.join("page.html"))
+    .arg("--header")
+    .arg(dir.join("header.html"))
+    .output()
+    .expect("runs takumi");
+  let listing = String::from_utf8_lossy(&output.stdout);
+
+  assert!(listing.contains("logo.png"), "{listing}");
+}
+
+#[test]
 fn a_style_element_with_media_loads_its_imports() {
   let dir = TempDir::new("style-media");
 
