@@ -10,6 +10,7 @@ export default function Playground() {
   return (
     <Site>
       <Seo title={TITLE} description={DESCRIPTION} />
+      <h1 className="sr-only">Playground</h1>
       <LazyPlayground />
     </Site>
   );

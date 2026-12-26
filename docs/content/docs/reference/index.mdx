@@ -116,7 +116,7 @@ A `fontSize` on your outermost node does not change `rem`, so `text-2xl` there l
 
 Write names in camelCase in style objects and kebab-case in CSS. Longhands are in parentheses. `Supported` means the property follows its CSS spec.
 
-Takumi skips a name or value it cannot read, and keeps the rest. It warns about a bad value in a style object and an unknown name in CSS. A bad value in CSS is silent. `ignoredDeclarations` on a [`takumi-paint`](/docs/paint) tree lists everything skipped.
+Takumi skips a name or value it cannot read, and keeps the rest. It warns about an unknown name, and about a bad value that has no fallback. Another declaration of the property in the same rule or style object is a fallback, and so is a vendor-prefixed value. `ignoredDeclarations` on a [`takumi-paint`](/docs/paint) tree lists everything skipped.
 
 Every property takes `initial`, `inherit`, `unset`, `revert`, `revert-layer`, and `revert-rule`. `all` takes them too. `--custom` properties work with `var()`. Vendor prefixes are stripped, so `WebkitMaskImage` is `maskImage`.
 

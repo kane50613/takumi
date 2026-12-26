@@ -3,7 +3,7 @@ import { DocsBody } from "fumadocs-ui/layouts/docs/page";
 import type { ReactNode } from "react";
 import { Link } from "waku";
 import { Word } from "~/components/mark";
-import { Seo } from "~/components/seo";
+import { PostJsonLd, Seo } from "~/components/seo";
 import { Site } from "~/components/site";
 import { formatDate, localeOf, localize, type Translation } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -38,14 +38,11 @@ function Day({ date, lang }: { date: Date; lang?: string }) {
   return <time dateTime={date.toISOString().slice(0, 10)}>{formatDate(lang, date)}</time>;
 }
 
-function Byline({ post: { authors, date, tags }, lang }: { post: Post; lang?: string }) {
+function Byline({ post: { authors, date }, lang }: { post: Post; lang?: string }) {
   return (
     <p className="mt-3 flex flex-wrap gap-x-4 text-sm text-muted-foreground">
       <span className="text-foreground">{authors.map(({ name }) => name).join(", ")}</span>
       {date && <Day date={date} lang={lang} />}
-      {tags.map(({ tag }) => (
-        <span key={tag}>{tag}</span>
-      ))}
     </p>
   );
 }
@@ -222,6 +219,14 @@ export function BlogPostView({
 
   return (
     <Site {...language}>
+      <PostJsonLd
+        title={page.data.title}
+        description={page.data.description}
+        url={page.url}
+        date={date}
+        authors={authors}
+        lang={lang}
+      />
       <article className="pb-28">
         <Banner>{tags[0].tag}</Banner>
         <div className="mx-auto w-full max-w-[calc(40rem+2.5rem)] px-5">
@@ -243,25 +248,12 @@ export function BlogPostView({
               </a>
             ))}
             {date && <Day date={date} lang={lang} />}
-            {tags.map(
-              ({ tag, url }) =>
-                url && (
-                  <Link key={tag} to={url} className="hover:text-primary">
-                    {tag}
-                  </Link>
-                ),
-            )}
           </p>
           <DocsBody className="post mt-12">{children}</DocsBody>
-          <p className="mt-16">
-            <Rss lang={lang} />
-          </p>
           {(newer || older) && (
-            <nav aria-label={words.morePosts} className="mt-12 grid gap-8 sm:grid-cols-2">
-              {newer && <Neighbor label={words.newer} post={newer} />}
-              {older && (
-                <Neighbor label={words.older} post={older} className="sm:col-start-2 sm:text-end" />
-              )}
+            <nav aria-label={words.morePosts} className="mt-16 grid gap-8 sm:grid-cols-2">
+              {newer && <Neighbor post={newer} />}
+              {older && <Neighbor post={older} className="sm:col-start-2 sm:text-end" />}
             </nav>
           )}
         </div>
@@ -270,13 +262,13 @@ export function BlogPostView({
   );
 }
 
-function Neighbor({ label, post, className }: { label: string; post: Post; className?: string }) {
+function Neighbor({ post, className }: { post: Post; className?: string }) {
   return (
-    <Link to={post.page.url} className={cn("group block", className)}>
-      <span className="block text-sm text-muted-foreground">{label}</span>
-      <span className="mt-1 block font-medium text-balance group-hover:text-primary">
-        {post.page.data.title}
-      </span>
+    <Link
+      to={post.page.url}
+      className={cn("text-lg font-medium text-balance hover:text-primary", className)}
+    >
+      {post.page.data.title}
     </Link>
   );
 }

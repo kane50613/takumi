@@ -176,8 +176,18 @@ export default app.config({
     },
   },
   head({ page, lang }) {
+    const markdown: HeadTag[] = page
+      ? [
+          {
+            tag: "link",
+            attrs: { rel: "alternate", type: "text/markdown", href: `${page.url}.md` },
+          },
+        ]
+      : [];
+
     if (page?.type === "blog") {
       return [
+        ...markdown,
         { tag: "title", children: `${page.data.title} · ${SITE_NAME}` },
         {
           tag: "meta",
@@ -201,6 +211,7 @@ export default app.config({
 
     if (page) {
       return [
+        ...markdown,
         { tag: "title", children: `${page.data.searchTitle ?? page.data.title} · ${SITE_NAME}` },
         {
           tag: "meta",

@@ -5,7 +5,7 @@
   "scripts": {
     "build": "waku build && bun redirects.ts",
     "dev": "portless run --name takumi waku dev",
-    "mark": "bun scripts/mark.ts",
+    "mark": "bun scripts/mark.tsx",
     "start": "waku start",
     "test": "bun test app/playground",
     "typecheck": "fumadocs-mdx && tsc --noEmit"
