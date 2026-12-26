@@ -42,7 +42,7 @@ export function Home() {
       </section>
 
       <section aria-labelledby="made">
-        <Made projects={showcaseProjects.slice(0, 16)} />
+        <Made projects={showcaseProjects.slice(0, 24)} />
       </section>
 
       <Panels />
