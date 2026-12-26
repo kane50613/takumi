@@ -46,7 +46,7 @@ use crate::{
     list_marker::{
       ListItemCounts, ListItemOrdinals, counts_list_items, is_list_owner, list_marker,
     },
-    node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData},
+    node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData, select_image_sources},
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
     table::{ColumnConstraints, HiddenParts, TableFragment, TableStructure},
     text_control::{TextControl, TextControlBox},
@@ -752,6 +752,9 @@ pub struct RenderNode {
   pub(crate) layout_style_override: Option<Rc<LayoutStyle>>,
   /// Text for an anonymous inline-text wrapper.
   pub anonymous_text_content: Option<String>,
+  /// The alternative text of the generated content this box belongs to, read in place of what its
+  /// boxes draw, which all share the one string. Empty reads nothing, `None` reads what it draws.
+  pub alternative_text: Option<Rc<str>>,
   pub(crate) force_inline_layout: bool,
   /// Blink's `IsBlockInInline`: the anonymous block holding block-level children of an inline box.
   pub(crate) is_block_in_inline: bool,
@@ -1909,6 +1912,7 @@ impl RenderNode {
       children,
       layout_style_override: None,
       anonymous_text_content: None,
+      alternative_text: None,
       force_inline_layout: false,
       is_block_in_inline: false,
       is_root_element: false,
@@ -2152,6 +2156,8 @@ impl RenderNode {
   ) -> Box<[Self]> {
     let mut children = Vec::with_capacity(items.len());
     let mut text = String::new();
+    let mut alternative = None;
+    let direction = pseudo_context.style.inherited_data.direction;
     let flush = |text: &mut String, children: &mut Vec<Self>| {
       if !text.is_empty() {
         children.push(Self::anonymous_text_item(pseudo_context, take(text)));
@@ -2160,26 +2166,59 @@ impl RenderNode {
 
     for item in items {
       match item {
-        ContentItem::Text(content) => text.push_str(&content),
-        ContentItem::Attr(attr) => text.push_str(
-          originating_node
-            .attribute(&attr.name)
-            .unwrap_or(&attr.fallback),
-        ),
-        ContentItem::Counter(counter) => {
-          let values = counters.get_counter_values(&counter.name, counter.separator.is_none());
-
-          text.push_str(&counter.text(&values, pseudo_context.style.inherited_data.direction));
-        }
         ContentItem::Image(image) => {
           flush(&mut text, &mut children);
           children.push(Self::anonymous_image_item(pseudo_context, *image));
+        }
+        ContentItem::Alternative(items) => {
+          let mut resolved = String::new();
+
+          for item in &items {
+            Self::push_content_text(&mut resolved, item, originating_node, direction, counters);
+          }
+
+          alternative = Some(Rc::<str>::from(resolved));
+        }
+        item => {
+          Self::push_content_text(&mut text, &item, originating_node, direction, counters);
         }
       }
     }
 
     flush(&mut text, &mut children);
+
+    // The boxes share one string, which is read once for all of them.
+    if let Some(alternative) = alternative {
+      for child in &mut children {
+        child.alternative_text = Some(Rc::clone(&alternative));
+      }
+    }
+
     children.into_boxed_slice()
+  }
+
+  /// Appends the text `item` generates, nothing for one that is not text.
+  fn push_content_text(
+    text: &mut String,
+    item: &ContentItem,
+    originating_node: &Node,
+    direction: Direction,
+    counters: &mut CountersAttachmentContext,
+  ) {
+    match item {
+      ContentItem::Text(content) => text.push_str(content),
+      ContentItem::Attr(attr) => text.push_str(
+        originating_node
+          .attribute(&attr.name)
+          .unwrap_or(&attr.fallback),
+      ),
+      ContentItem::Counter(counter) => {
+        let values = counters.get_counter_values(&counter.name, counter.separator.is_none());
+
+        text.push_str(&counter.text(&values, direction));
+      }
+      ContentItem::Image(_) | ContentItem::Alternative(_) => {}
+    }
   }
 
   /// The box of `pseudo`, entering and leaving it in `counters` around its content.
@@ -2421,6 +2460,7 @@ impl RenderNode {
 
   fn build(parent_context: &RenderContext, mut node: Node, root: MatchRoot) -> Self {
     render_widgets(&mut node);
+    select_image_sources(&mut node, parent_context.sizing.viewport);
 
     if !parent_context.stylesheet().may_query_containers()
       && !node.may_query_containers(parent_context.cache().tailwind())
@@ -3089,6 +3129,7 @@ impl PendingRenderNode {
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
     context.is_rule = is_rule;
+    context.image_density = node.image_density();
     if context.style.base_data.display == Display::Contents && !node.unboxes() {
       context.style_mut().base_data_mut().display = Display::None;
     }
@@ -3779,10 +3820,22 @@ impl RenderContext {
     font_size_basis: &SizingContext,
     is_document_root: bool,
   ) -> SizingContext {
+    // Only the initial context has no root cap height yet. It has read no font, so the top node's
+    // `cap` and `rcap` read the initial font here, before any length resolves.
+    let initial_cap = self.sizing.root_cap.is_none().then(|| self.initial_cap());
+    let initial_basis = initial_cap.map(|cap| SizingContext {
+      cap,
+      root_cap: Some(cap),
+      ..font_size_basis.clone()
+    });
+    let basis = initial_basis.as_ref().unwrap_or(font_size_basis);
     let font_size = style
       .inherited_data
       .font_size
-      .to_px(font_size_basis, font_size_basis.font_size);
+      .to_px(basis, font_size_basis.font_size);
+    if basis.container_read.get() {
+      font_size_basis.container_read.set(true);
+    }
     let fallback_list = self.fallback_list(style, font_size);
     let metrics = fallback_list
       .primary_simple_font_data()
@@ -3796,6 +3849,8 @@ impl RenderContext {
     let ex = metrics
       .and_then(|metrics| metrics.x_height)
       .unwrap_or(font_size / 2.0);
+    // Blink's `FontSizes::Cap`: the cap height of the primary font, or zero without one.
+    let cap = metrics.map_or(0.0, |metrics| metrics.cap_height);
     let normal_basis = match style.inherited_data.line_height {
       LineHeight::Normal => metrics.map_or(font_size, PrimaryFontMetrics::line_spacing),
       _ => 0.0,
@@ -3808,8 +3863,15 @@ impl RenderContext {
         .or_else(|| is_document_root.then_some(font_size)),
       self.sizing.line_height,
       self.sizing.root_line_height,
-      FontUnits { ch, ex },
+      FontUnits { ch, ex, cap },
     );
+    // A tree built in code has no `<html>` root, so `rcap` reads the initial font at the
+    // viewport's font size, as `rem` reads the viewport's font size.
+    sizing.root_cap = sizing.root_cap.or(if is_document_root {
+      Some(cap)
+    } else {
+      initial_cap
+    });
     // Blink's `CSSToLengthConversionData::LineHeightSize`: `lh` reads the element's own line
     // height, which resolves against its own font size.
     let line_height = style
@@ -3822,6 +3884,17 @@ impl RenderContext {
       .root_line_height
       .or_else(|| is_document_root.then_some(line_height));
     sizing.with_color_scheme(self.used_color_scheme(style))
+  }
+
+  /// The cap height of the font the initial style selects at the viewport's font size.
+  fn initial_cap(&self) -> f32 {
+    let font_size = self.sizing.to_device(self.sizing.viewport.font_size);
+
+    self
+      .fallback_list(&ComputedStyle::default(), font_size)
+      .primary_simple_font_data()
+      .and_then(|font| font.font_metrics())
+      .map_or(0.0, |metrics| metrics.cap_height)
   }
 }
 
@@ -4918,5 +4991,48 @@ mod tests {
       second[1].context.style.box_data.width,
       Length::Px(20.0).into()
     );
+  }
+
+  /// The alternative text of each box of the first child's `::before`, its content `content`.
+  fn alternative_texts(content: &str) -> Vec<Option<Rc<str>>> {
+    let stylesheet = parse_stylesheet(&format!(
+      "div {{ counter-reset: n 4 }} p::before {{ counter-increment: n; content: {content} }}"
+    ));
+    let context = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::default())
+          .build(),
+      )
+      .stylesheet(Arc::new(stylesheet))
+      .build();
+    let paragraph = Node::container([])
+      .with_tag_name("p")
+      .with_attributes([("data-label".into(), "Item".into())].into());
+    let tree = RenderNode::from_node(&context, Node::container([paragraph]).with_tag_name("div"));
+    let paragraphs = tree.children.as_deref().expect("paragraph");
+    let pseudos = paragraphs[0].children.as_deref().expect("::before");
+
+    pseudos[0]
+      .children
+      .iter()
+      .flatten()
+      .map(|child| child.alternative_text.clone())
+      .collect()
+  }
+
+  #[test]
+  fn boxes_share_one_alternative_text() {
+    assert_eq!(alternative_texts(r#""x""#), [None]);
+    assert_eq!(alternative_texts(r#""x" / """#), [Some("".into())]);
+    assert_eq!(
+      alternative_texts(r#"url(a.png) "x" / attr(data-label) " " counter(n) counters(n, ".")"#),
+      [Some("Item 55".into()), Some("Item 55".into())]
+    );
+
+    let shared = alternative_texts(r#"url(a.png) "x" / "y""#);
+
+    assert!(matches!(shared.as_slice(), [Some(a), Some(b)] if Rc::ptr_eq(a, b)));
   }
 }

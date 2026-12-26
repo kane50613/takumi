@@ -200,6 +200,8 @@ pub enum ProcessedInlineSpan<'c> {
     /// Source order of the element the text belongs to, absent for text of the formatting
     /// context itself or of generated content.
     element: Option<usize>,
+    /// [`RenderNode::alternative_text`] of the generated content the text belongs to.
+    alternative_text: Option<Rc<str>>,
   },
   /// An inline box.
   Box(InlineBoxItem<'c>),
@@ -504,6 +506,7 @@ impl<'c> InlineSpans<'c> {
                   .source_order()
                   .filter(|_| !node.is_untagged_text())
                   .or(current.element),
+                alternative_text: node.alternative_text.clone(),
               });
               node_spans
                 .entry(node.context.box_id())
