@@ -55,8 +55,12 @@ export default defineConfig({
     },
     rehypeCodeOptions: {
       themes: {
-        light: "github-light",
-        dark: "github-dark",
+        light: "github-light-default",
+        dark: "github-dark-default",
+      },
+      // GitHub's gray and purple are too pale on the gray of a code block.
+      colorReplacements: {
+        "github-light-default": { "#6e7781": "#59636e", "#8250df": "#6639ba" },
       },
       langs: ["ts", "tsx", "js", "svelte", "astro"],
       transformers: [
