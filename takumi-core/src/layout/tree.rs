@@ -46,7 +46,7 @@ use crate::{
     list_marker::{
       ListItemCounts, ListItemOrdinals, counts_list_items, is_list_owner, list_marker,
     },
-    node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData},
+    node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData, select_image_sources},
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
     table::{ColumnConstraints, HiddenParts, TableFragment, TableStructure},
     text_control::{TextControl, TextControlBox},
@@ -2421,6 +2421,7 @@ impl RenderNode {
 
   fn build(parent_context: &RenderContext, mut node: Node, root: MatchRoot) -> Self {
     render_widgets(&mut node);
+    select_image_sources(&mut node, parent_context.sizing.viewport);
 
     if !parent_context.stylesheet().may_query_containers()
       && !node.may_query_containers(parent_context.cache().tailwind())
@@ -3089,6 +3090,7 @@ impl PendingRenderNode {
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
     context.is_rule = is_rule;
+    context.image_density = node.image_density();
     if context.style.base_data.display == Display::Contents && !node.unboxes() {
       context.style_mut().base_data_mut().display = Display::None;
     }

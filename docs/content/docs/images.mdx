@@ -21,6 +21,19 @@ A relative URL such as `/logo.png` is left blank, without a warning. Use the ful
   from your server.
 </Callout>
 
+## Responsive images [#responsive-images]
+
+`<img srcset sizes>` and `<picture>` choose a file as Chrome does, from the viewport and the device pixel ratio. Only the chosen one is downloaded.
+
+```tsx
+<img
+  srcSet="https://example.com/photo-800.jpg 800w, https://example.com/photo-1600.jpg 1600w"
+  sizes="600px"
+/>
+```
+
+A render with no `width` has nothing for `100vw` or `vw` sizes to measure against, so it takes the widest candidate.
+
 ## Pre-fetched images
 
 Name your own bytes in `images`, then use the name as a `src` or in `url()`.
