@@ -389,6 +389,10 @@ impl<'i> selectors::Parser<'i> for TakumiSelectorParser {
     true
   }
 
+  fn parse_nth_child_of(&self) -> bool {
+    true
+  }
+
   fn parse_non_ts_pseudo_class(
     &self,
     name: &str,
