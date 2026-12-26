@@ -1,14 +1,11 @@
-/* The ring is the clock: the batch changes when it is full. It waits while a picture is pointed at or focused. */
+/* The ring is the clock: the batch changes when it is full. It waits while the next pictures load, and
+   while a picture is pointed at or focused. */
 .made .fill {
   animation: made-fill 4s linear both paused;
 }
 
-.made[data-seen]:not(:has(ul:hover, ul:focus-within)) .fill {
+:root:not([data-paused]) .made[data-ready]:not(:has(ul:hover, ul:focus-within)) .fill {
   animation-play-state: running;
-}
-
-:root[data-paused] .made .fill {
-  animation-play-state: paused;
 }
 
 /* Both move by one tile at once, so the next picture pushes the last one out. */
