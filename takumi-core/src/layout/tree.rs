@@ -3779,10 +3779,22 @@ impl RenderContext {
     font_size_basis: &SizingContext,
     is_document_root: bool,
   ) -> SizingContext {
+    // Only the initial context has no root cap height yet. It has read no font, so the top node's
+    // `cap` and `rcap` read the initial font here, before any length resolves.
+    let initial_cap = self.sizing.root_cap.is_none().then(|| self.initial_cap());
+    let initial_basis = initial_cap.map(|cap| SizingContext {
+      cap,
+      root_cap: Some(cap),
+      ..font_size_basis.clone()
+    });
+    let basis = initial_basis.as_ref().unwrap_or(font_size_basis);
     let font_size = style
       .inherited_data
       .font_size
-      .to_px(font_size_basis, font_size_basis.font_size);
+      .to_px(basis, font_size_basis.font_size);
+    if basis.container_read.get() {
+      font_size_basis.container_read.set(true);
+    }
     let fallback_list = self.fallback_list(style, font_size);
     let metrics = fallback_list
       .primary_simple_font_data()
@@ -3812,6 +3824,13 @@ impl RenderContext {
       self.sizing.root_line_height,
       FontUnits { ch, ex, cap },
     );
+    // A tree built in code has no `<html>` root, so `rcap` reads the initial font at the
+    // viewport's font size, as `rem` reads the viewport's font size.
+    sizing.root_cap = sizing.root_cap.or(if is_document_root {
+      Some(cap)
+    } else {
+      initial_cap
+    });
     // Blink's `CSSToLengthConversionData::LineHeightSize`: `lh` reads the element's own line
     // height, which resolves against its own font size.
     let line_height = style
@@ -3823,15 +3842,6 @@ impl RenderContext {
     sizing.root_line_height = sizing
       .root_line_height
       .or_else(|| is_document_root.then_some(line_height));
-    // A tree built in code has no `<html>` root, so `rcap` reads the initial font at the
-    // viewport's font size, as `rem` reads the viewport's font size.
-    sizing.root_cap = sizing.root_cap.or_else(|| {
-      Some(if is_document_root {
-        cap
-      } else {
-        self.initial_cap()
-      })
-    });
     sizing.with_color_scheme(self.used_color_scheme(style))
   }
 

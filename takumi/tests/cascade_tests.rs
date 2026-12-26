@@ -3065,7 +3065,44 @@ fn rcap_in_a_tree_without_a_root_reads_the_initial_font() {
   };
 
   assert_eq!(width("Geist"), width("Archivo"));
-  assert!(width("Geist") > 0.0);
+  assert_eq!(width("Geist"), INITIAL_RCAP * 10.0);
+}
+
+/// The initial font's cap height at the 16px viewport font size.
+const INITIAL_RCAP: f32 = 11.359_375;
+
+/// The top node of a tree built in code reads `cap` and `rcap` from the initial font in its own
+/// `font-size`, and `rcap` in its `line-height`, as a root element does.
+#[test]
+fn a_top_node_resolves_font_size_and_line_height_against_the_initial_font() {
+  let top = |style: &str| {
+    let node = Node::from_html(
+      &format!(r#"<div style="{style}"><div style="width: 10em; height: 1px"></div></div>"#),
+      FromHtmlOptions::default(),
+    )
+    .expect("parses");
+
+    measure_with_css(node, "")
+  };
+
+  for unit in ["cap", "rcap"] {
+    let child = top(&format!("font-size: 2{unit}")).children[0].width;
+
+    assert_eq!(child, INITIAL_RCAP * 20.0, "{unit}");
+  }
+
+  let line = top("font: 100px Archivo; line-height: 10rcap; width: 1lh");
+
+  assert_eq!(line.width, INITIAL_RCAP * 10.0);
+
+  let root = Node::from_html(
+    r#"<html style="font: 2rcap Archivo"><body style="margin: 0"><div style="width: 10rem; height: 1px"></div></body></html>"#,
+    FromHtmlOptions::builder().document(true).build(),
+  )
+  .expect("parses");
+  let root = measure_with_css(root, "");
+
+  assert_eq!(root.children[0].children[0].width, INITIAL_RCAP * 20.0);
 }
 
 /// An SVG image sized in `cap` keeps a positive size, where no font is read.
