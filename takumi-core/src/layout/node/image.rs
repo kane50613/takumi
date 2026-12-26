@@ -244,6 +244,28 @@ mod tests {
     );
   }
 
+  #[cfg(feature = "svg")]
+  #[test]
+  fn an_image_key_with_whitespace_around_it_matches_with_and_without_it() {
+    use std::{collections::HashMap, rc::Rc};
+
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>";
+    let source = resolve_image(svg, &context()).unwrap();
+    let context = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::new((1200, 630)))
+          .build(),
+      )
+      .cache(Cache::default())
+      .images(Rc::new(HashMap::from([(" a.svg\n".into(), source)])))
+      .build();
+
+    assert!(resolve_image("a.svg", &context).is_ok());
+    assert!(resolve_image(" a.svg\n", &context).is_ok());
+  }
+
   #[test]
   fn deserialize_image_src_from_string() -> std::result::Result<(), serde_json::Error> {
     let image: ImageData = from_value(serde_json::json!({

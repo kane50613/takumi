@@ -158,7 +158,7 @@ const prepared = await renderer.prepare(html, { width: 1200, height: 630 });
 const image = await renderer.render(prepared, { format: "webp" });
 ```
 
-`prepare()` takes the size, `css`, `fonts`, and `images`. `render()` then takes only output options such as `format`. Use `prepareAnimation()` for an animation. `PdfRenderer` and `Painter` have `prepare()` too.
+`prepare()` takes the size, `css`, `fonts`, and `images`. `render()` then takes only output options such as `format`. Use `prepareAnimation()` for an animation. `PdfRenderer` and `Painter` have `prepare()` too. See every [`Renderer` method](/docs/reference/renderer).
 
 This renderer draws emoji from your fonts. To download them as well, pass `loadFallbacks`:
 
