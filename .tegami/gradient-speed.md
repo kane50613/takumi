@@ -2,8 +2,9 @@
 packages:
   takumi-raster: patch
   "@takumi-rs/core": patch
+  "@takumi-rs/wasm": patch
 ---
 
-# Draw non-horizontal linear gradients faster in native builds
+# Draw linear gradients at an angle faster
 
-In native builds, a linear gradient at an angle now renders in about half the time it took in 2.23, though it is still slower than in 2.22. Pixels are unchanged, and WebAssembly render times stay as they were.
+A linear gradient that is not horizontal took several times as long to draw in 2.23 as in 2.22. It now takes about a quarter of its 2.23 time in WebAssembly and at most half of it in native builds. In WebAssembly, radial and conic gradients also draw in about half the time. Pixels are unchanged.
