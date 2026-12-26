@@ -205,8 +205,10 @@ async function prepareScene(
 ): Promise<{ renderer: PreparedRenderer; prepared: PreparedSource; output: SceneOutput }> {
   options?.signal?.throwIfAborted();
 
-  const renderer = await resolveRenderer(options);
-  const { node, css } = await resolveDocument(element, options?.jsx);
+  const [renderer, { node, css }] = await Promise.all([
+    resolveRenderer(options),
+    resolveDocument(element, options?.jsx),
+  ]);
   const layout = bindingOptions(options, mergeCss(options, css));
   const prepared = await renderer.prepare(node, {
     ...layout,
@@ -334,13 +336,13 @@ async function prepareAnimation(
 ): Promise<{ renderer: PreparedRenderer; prepared: PreparedAnimation }> {
   options.signal?.throwIfAborted();
 
-  const renderer = await resolveRenderer(options);
-  const scenes = await Promise.all(
-    options.scenes.map(async (scene) => {
+  const [renderer, ...scenes] = await Promise.all([
+    resolveRenderer(options),
+    ...options.scenes.map(async (scene) => {
       const { node, css } = await resolveDocument(scene.node, options.jsx);
       return { node, durationMs: scene.durationMs, css };
     }),
-  );
+  ]);
   const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
