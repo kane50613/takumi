@@ -1086,8 +1086,8 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   }
 
   /// Blink's `ClampIntrinsicBlockSize`: for a checkbox or radio button its theme's size, for a text
-  /// control the content block size its attributes give, one line of its inner editor for a text field, and otherwise none from the content of a
-  /// block-size-contained box.
+  /// control the content block size its attributes give, one line of its inner editor for a text
+  /// field, and otherwise none from the content of a block-size-contained box.
   fn default_intrinsic_block_size(&self) -> Option<LayoutUnit> {
     let render_node = self.tree.render_node(self.node);
 
