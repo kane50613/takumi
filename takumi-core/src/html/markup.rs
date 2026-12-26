@@ -130,13 +130,12 @@ impl<'a> Parser<'a> {
 
     if let Some(rest) = rest.strip_prefix("<!--") {
       // `<!-->` and `<!--->` end an empty comment.
-      let (contents, rest) = match rest.strip_prefix('>').or_else(|| rest.strip_prefix("->")) {
-        Some(rest) => ("", rest),
-        None => rest.split_once("-->").unwrap_or((rest, "")),
-      };
-
-      self.rest = rest;
-      self.insert_comment(contents);
+      self.rest = rest
+        .strip_prefix('>')
+        .or_else(|| rest.strip_prefix("->"))
+        .or_else(|| rest.split_once("-->").map(|(_, rest)| rest))
+        .unwrap_or_default();
+      self.insert_comment();
     } else if let Some(rest) = rest.strip_prefix("<![CDATA[")
       && self.child_namespace() != Namespace::Html
     {
@@ -163,7 +162,7 @@ impl<'a> Parser<'a> {
         self.rest = rest;
 
         if !comment.is_empty() {
-          self.insert_comment(comment);
+          self.insert_comment();
         }
       }
     } else {
@@ -175,26 +174,25 @@ impl<'a> Parser<'a> {
     }
   }
 
-  /// A doctype, or a bogus comment holding `declaration`.
+  /// A doctype, or a bogus comment.
   fn declaration(&mut self, declaration: &str) {
     let Some(doctype) = declaration
       .split_at_checked(7)
       .filter(|(prefix, _)| prefix.eq_ignore_ascii_case("doctype"))
       .map(|(_, doctype)| doctype)
     else {
-      self.insert_comment(declaration);
+      self.insert_comment();
       return;
     };
-    let name = doctype
-      .split_ascii_whitespace()
-      .next()
-      .unwrap_or_default()
-      .to_ascii_lowercase();
+
     if self.html.is_none() {
-      self.quirks = name != "html";
+      self.quirks = !doctype
+        .split_ascii_whitespace()
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("html"));
     }
 
-    let doctype = self.dom.push(NodeData::Doctype { name: name.into() });
+    let doctype = self.dom.push(NodeData::Doctype);
 
     self.dom.append_node(Dom::DOCUMENT, doctype);
   }
@@ -548,14 +546,14 @@ impl<'a> Parser<'a> {
     self.dom.append_text(parent, text);
   }
 
-  fn insert_comment(&mut self, contents: &str) {
+  fn insert_comment(&mut self) {
     let parent = self
       .open
       .last()
       .copied()
       .or(self.body)
       .unwrap_or(Dom::DOCUMENT);
-    let comment = self.dom.push(NodeData::Comment(contents.into()));
+    let comment = self.dom.push(NodeData::Comment);
 
     self.dom.append_node(parent, comment);
   }
@@ -886,14 +884,80 @@ const SVG_ATTRIBUTES: [&str; 58] = [
 
 #[cfg(test)]
 mod tests {
-  use super::parse;
+  use super::{super::dom::NodeRef, ElementName, Namespace, NodeData, VOID_ELEMENTS, parse};
+
+  /// HTML elements whose text serialization writes unescaped, with scripting disabled.
+  const UNESCAPED_TEXT_ELEMENTS: [&str; 8] = [
+    "style",
+    "script",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "plaintext",
+    "noscript",
+  ];
+
+  /// `node` and its subtree, as the fragment serialization algorithm writes them.
+  /// <https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments>
+  fn write_html(out: &mut String, node: NodeRef<'_>, parent: Option<&ElementName>) {
+    let is_html = |name: &ElementName, names: &[&str]| {
+      name.ns == Namespace::Html && names.contains(&&*name.local)
+    };
+    let escape = |text: &str| {
+      text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\u{a0}', "&nbsp;")
+    };
+    let mut inside = None;
+
+    match node.data() {
+      NodeData::Element { name, attrs, .. } => {
+        out.push_str(&format!("<{}", name.local));
+        for attr in attrs {
+          let value = escape(&attr.value).replace('"', "&quot;");
+          out.push_str(&format!(" {}{}=\"{value}\"", attr.prefix(), attr.local));
+        }
+        out.push('>');
+        if is_html(name, &VOID_ELEMENTS) {
+          return;
+        }
+        inside = Some(name);
+      }
+      NodeData::Text(text) => {
+        if parent.is_some_and(|parent| is_html(parent, &UNESCAPED_TEXT_ELEMENTS)) {
+          out.push_str(text);
+        } else {
+          out.push_str(&escape(text));
+        }
+      }
+      NodeData::Doctype => out.push_str("<!DOCTYPE html>"),
+      NodeData::Comment => out.push_str("<!---->"),
+      NodeData::Document => {}
+    }
+    for child in node.children() {
+      write_html(out, child, inside);
+    }
+    if let Some(name) = inside {
+      out.push_str(&format!("</{}>", name.local));
+    }
+  }
+
+  fn html(node: NodeRef<'_>) -> String {
+    let mut out = String::new();
+
+    write_html(&mut out, node, None);
+    out
+  }
 
   fn fragment(source: &str) -> String {
-    String::from_utf8(parse(source, false).document().outer_html()).unwrap()
+    html(parse(source, false).document())
   }
 
   fn document(source: &str) -> String {
-    String::from_utf8(parse(source, true).document().outer_html()).unwrap()
+    html(parse(source, true).document())
   }
 
   #[test]

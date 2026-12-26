@@ -9,7 +9,7 @@ use std::fs;
 use takumi::prelude::{Length::*, *};
 use takumi_svg::{SvgOptions, render};
 
-use crate::test_utils::{rasterize_svg, repo_base_path};
+use crate::test_utils::{generated_path, rasterize_svg, repo_base_path};
 
 const W: u32 = 200;
 const H: u32 = 100;
@@ -215,4 +215,56 @@ fn mask_composite_grows_linearly_with_layers() {
 
     assert!(full * 4 <= half * 9, "{operator}: {half} then {full} bytes");
   }
+}
+
+fn base64_decode(text: &str) -> Vec<u8> {
+  let (mut bits, mut count, mut bytes) = (0u32, 0, Vec::new());
+
+  for digit in text.bytes().take_while(|&byte| byte != b'=') {
+    let value = match digit {
+      b'A'..=b'Z' => digit - b'A',
+      b'a'..=b'z' => digit - b'a' + 26,
+      b'0'..=b'9' => digit - b'0' + 52,
+      b'+' => 62,
+      _ => 63,
+    };
+    bits = (bits << 6) | u32::from(value);
+    count += 6;
+    if count >= 8 {
+      count -= 8;
+      bytes.push((bits >> count) as u8);
+    }
+  }
+  bytes
+}
+
+/// A filtered inline `<svg>` leaves as a `data:` image, which a browser reads as XML.
+#[test]
+fn filtered_inline_svg_embeds_as_a_standalone_document() {
+  let html = r##"<svg width="160" height="80" viewBox="0 0 160 80" style="display: block"><filter id="soft"><feGaussianBlur stdDeviation="2"/></filter><!-- a -- comment --><rect id="box" x="16" y="16" width="48" height="48" fill="#d9480f" filter="url(#soft)"/><use xlink:href="#box" x="72"/></svg>"##;
+  let fonts = context();
+  let svg = render(
+    SvgOptions::builder()
+      .node(Node::from_html(html, FromHtmlOptions::default()).expect("parse html"))
+      .viewport(Viewport::new((160, 80)))
+      .fonts(&fonts)
+      .build(),
+  )
+  .expect("render svg");
+
+  fs::write(generated_path("svg_export_filtered_inline_svg.svg"), &svg).expect("write golden");
+
+  let (_, data) = svg
+    .split_once("data:image/svg+xml;base64,")
+    .expect("an embedded svg");
+  let embedded = String::from_utf8(base64_decode(
+    &data[..data.find('"').expect("closing quote")],
+  ))
+  .expect("utf-8 markup");
+  let document = roxmltree::Document::parse(&embedded).expect("well-formed XML");
+
+  assert_eq!(
+    document.root_element().tag_name().namespace(),
+    Some("http://www.w3.org/2000/svg")
+  );
 }
