@@ -1,6 +1,7 @@
 "use client";
 
 import { useSearchContext } from "fumadocs-ui/contexts/search";
+import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { ReactNode } from "react";
 import { Link, useRouter } from "waku";
@@ -84,8 +85,11 @@ export function Site({
           type="button"
           aria-label={words.theme}
           onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-          className="size-4 cursor-pointer rounded-full bg-foreground outline-offset-4 hover:bg-primary focus-visible:outline-2 max-sm:hidden"
-        />
+          className={cn(ITEM, "-mx-3 grid size-11 place-items-center max-sm:hidden")}
+        >
+          <Sun className="size-[1.125rem] dark:hidden" aria-hidden />
+          <Moon className="hidden size-[1.125rem] dark:block" aria-hidden />
+        </button>
       </header>
       <main id="content" tabIndex={-1} className="flex flex-1 flex-col outline-none">
         {children}

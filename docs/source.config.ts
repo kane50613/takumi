@@ -49,6 +49,8 @@ export default defineConfig({
   plugins: [lastModified()],
   mdxOptions: {
     remarkPlugins: [remarkMdxMermaid],
+    // An imported image loses its size, and a wrong `srcset` density then shrinks it.
+    remarkImageOptions: { useImport: false },
     remarkStructureOptions: {
       mdxTypes: (node) =>
         node.name === "td" || node.name === "th" || !node.children || node.children.length === 0,
