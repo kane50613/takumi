@@ -2,11 +2,13 @@
 use std::collections::VecDeque;
 use std::{
   borrow::{Borrow, Cow},
+  collections::BTreeSet,
   io::{self, Write},
   iter::once,
   slice::ChunksExact,
 };
 
+use color_quant::NeuQuant;
 use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
 use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
 use png::chunk::{acTL, fcTL};
@@ -551,8 +553,7 @@ where
       return Err(Error::MixedAnimationFrameDimensions);
     }
 
-    let mut pixels = frame.image.into_raw();
-    let mut gif_frame = GifFrame::from_rgba_speed(width, height, &mut pixels, 28);
+    let mut gif_frame = quantize_gif(width, height, frame.image.into_raw());
 
     gif_frame.delay = delay;
     gif_frame.make_lzw_pre_encoded();
@@ -597,6 +598,55 @@ where
     }
     Ok(())
   }
+}
+
+/// NeuQuant's sampling factor, from 1 for quality to 30 for speed.
+const GIF_QUANTIZE_SPEED: i32 = 28;
+
+/// Straight-alpha RGBA `pixels` as a frame with its own palette, where any alpha above zero is
+/// opaque.
+///
+/// `GifFrame::from_rgba_speed` reduces too many colors to 256 and then picks the transparent index
+/// among them, which opaque pixels share. Such a frame reduces its opaque colors to 255 here and
+/// keeps the last index for transparency.
+fn quantize_gif(width: u16, height: u16, mut pixels: Vec<u8>) -> GifFrame<'static> {
+  let colors = pixels.as_chunks::<4>().0;
+  let opaque = || colors.iter().filter(|color| color[3] != 0);
+
+  if opaque().count() == colors.len() || fits_palette(opaque(), usize::from(u8::MAX)) {
+    return GifFrame::from_rgba_speed(width, height, &mut pixels, GIF_QUANTIZE_SPEED);
+  }
+
+  let samples: Vec<u8> = opaque()
+    .flat_map(|&[red, green, blue, _]| [red, green, blue, u8::MAX])
+    .collect();
+  let quantizer = NeuQuant::new(GIF_QUANTIZE_SPEED, usize::from(u8::MAX), &samples);
+  let indices: Vec<u8> = colors
+    .iter()
+    .map(|&[red, green, blue, alpha]| {
+      if alpha == 0 {
+        u8::MAX
+      } else {
+        quantizer.index_of(&[red, green, blue, u8::MAX]) as u8
+      }
+    })
+    .collect();
+  let mut palette = quantizer.color_map_rgb();
+
+  palette.extend_from_slice(&[0; 3]);
+  GifFrame::from_palette_pixels(width, height, indices, palette, Some(u8::MAX))
+}
+
+/// Whether `colors` hold at most `limit` distinct RGB values.
+fn fits_palette<'a>(colors: impl Iterator<Item = &'a [u8; 4]>, limit: usize) -> bool {
+  let mut seen = BTreeSet::new();
+
+  for &[red, green, blue, _] in colors {
+    if seen.insert([red, green, blue]) && seen.len() > limit {
+      return false;
+    }
+  }
+  true
 }
 
 /// The longest GIF delay, in hundredths of a second, that browsers raise to 100ms.
