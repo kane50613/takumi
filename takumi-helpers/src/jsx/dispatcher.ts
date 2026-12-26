@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { isFunctionComponent, type ReactElementLike } from "./utils";
 
 /**
  * A server-semantics hooks dispatcher installed around component calls, as
@@ -31,6 +32,10 @@ export function getProperty(object: unknown, key: string): unknown {
   return typeof object === "object" && object !== null && key in object
     ? (object as Record<string, unknown>)[key]
     : undefined;
+}
+
+export function getElementChildren(element: ReactElementLike): ReactNode | undefined {
+  return getProperty(element.props, "children") as ReactNode | undefined;
 }
 
 function isThenable(value: unknown): value is TrackedThenable {
@@ -73,10 +78,47 @@ function getSlot(): Promise<DispatcherSlot | null> {
   return slotPromise;
 }
 
-export function readContext(env: RenderEnv, context: unknown): unknown {
+function readContext(env: RenderEnv, context: unknown): unknown {
   return env.contexts.has(context)
     ? env.contexts.get(context)
     : getProperty(context, "_currentValue");
+}
+
+const REACT_PROVIDER_TYPE = Symbol.for("react.provider");
+const REACT_CONSUMER_TYPE = Symbol.for("react.consumer");
+const REACT_CONTEXT_TYPE = Symbol.for("react.context");
+
+/**
+ * What a context provider or consumer renders, and the contexts that sees; `undefined` for another
+ * element. A `react.context` type is a provider on React 19 and a consumer on 18, told apart by its
+ * render-prop children.
+ */
+export function enterContext(
+  element: ReactElementLike,
+  env: RenderEnv,
+): { children: ReactNode; contexts: RenderEnv["contexts"] } | undefined {
+  const { type } = element;
+  const tag = getProperty(type, "$$typeof");
+  if (tag !== REACT_PROVIDER_TYPE && tag !== REACT_CONSUMER_TYPE && tag !== REACT_CONTEXT_TYPE) {
+    return;
+  }
+
+  const children = getElementChildren(element);
+  const context = tag === REACT_CONTEXT_TYPE ? type : (getProperty(type, "_context") ?? type);
+  const { contexts } = env;
+
+  if (tag !== REACT_PROVIDER_TYPE && isFunctionComponent(children)) {
+    return { children: children(readContext(env, context)), contexts };
+  }
+
+  if (tag === REACT_CONSUMER_TYPE) {
+    return { children, contexts };
+  }
+
+  return {
+    children,
+    contexts: new Map(contexts).set(context, getProperty(element.props, "value")),
+  };
 }
 
 const noop = () => {};
