@@ -13,9 +13,9 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   style::{
-    AlignItems, BaselineSource, BoxSizing, CalculationValue, ComputedStyle, Contain, ContainerType,
-    Direction, Display, FlexBasis, FlexDirection, FlexWrap, Gap, JustifyContent, Length, MaxSize,
-    Overflow, Position, Size as SizeValue, SizingContext, TextAlign,
+    AlignItems, AspectRatio, BaselineSource, BoxSizing, CalculationValue, ComputedStyle, Contain,
+    ContainerType, Direction, Display, FlexBasis, FlexDirection, FlexWrap, Gap, JustifyContent,
+    Length, MaxSize, Overflow, Position, Size as SizeValue, SizingContext, TextAlign,
   },
 };
 
@@ -120,6 +120,8 @@ pub(crate) struct LayoutStyle {
   /// `auto` stands for `none`.
   pub(crate) max_size: Size<LayoutLength>,
   pub(crate) aspect_ratio: Option<f32>,
+  /// Whether `aspect_ratio` came with `auto`, which yields to a natural ratio.
+  pub(crate) aspect_ratio_auto: bool,
   pub(crate) box_sizing: BoxSizing,
   pub(crate) baseline_source: BaselineSource,
   pub(crate) margin: Rect<LayoutLength>,
@@ -192,6 +194,7 @@ impl Default for LayoutStyle {
       min_size: Size::all(LayoutLength::Auto),
       max_size: Size::all(LayoutLength::Auto),
       aspect_ratio: None,
+      aspect_ratio_auto: false,
       box_sizing: BoxSizing::ContentBox,
       baseline_source: BaselineSource::Auto,
       margin: Rect::all(LayoutLength::Fixed(0.0)),
@@ -299,6 +302,7 @@ impl LayoutStyle {
         height: LayoutLength::from_max_size(&box_data.max_height, sizing),
       },
       aspect_ratio: style.surround_data.aspect_ratio.into(),
+      aspect_ratio_auto: matches!(style.surround_data.aspect_ratio, AspectRatio::AutoRatio(_)),
       box_sizing: box_data.box_sizing,
       baseline_source: box_data.baseline_source,
       margin: Rect {
@@ -370,9 +374,9 @@ impl LayoutStyle {
     }
   }
 
-  /// Blink's `BoxSizingForAspectRatio`: a natural aspect ratio applies to the content box.
+  /// Blink's `BoxSizingForAspectRatio`: a natural or `auto` ratio applies to the content box.
   pub(crate) fn box_sizing_for_aspect_ratio(&self) -> BoxSizing {
-    if self.aspect_ratio.is_some() {
+    if self.aspect_ratio.is_some() && !self.aspect_ratio_auto {
       return self.box_sizing;
     }
 

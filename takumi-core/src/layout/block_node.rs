@@ -845,7 +845,11 @@ impl<'r> LayoutTree<'r> {
     let style = self.layout_style(node);
 
     NaturalSize {
-      aspect_ratio: style.aspect_ratio.or(natural.aspect_ratio),
+      aspect_ratio: if style.aspect_ratio_auto {
+        natural.aspect_ratio.or(style.aspect_ratio)
+      } else {
+        style.aspect_ratio.or(natural.aspect_ratio)
+      },
       default_size: default_natural_size(&render_node.context.sizing),
       ..natural
     }

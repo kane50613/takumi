@@ -242,20 +242,18 @@ impl BorderProperties {
     border_box: Size<f32>,
     offset: Point<f32>,
   ) {
-    let mut border = *self;
-
-    border.append_mask_commands(paths, border_box, offset);
+    self.append_mask_commands(paths, border_box, offset);
     let inner_size = Size {
-      width: (border_box.width - border.width.left - border.width.right).max(0.0),
-      height: (border_box.height - border.width.top - border.width.bottom).max(0.0),
+      width: (border_box.width - self.width.left - self.width.right).max(0.0),
+      height: (border_box.height - self.width.top - self.width.bottom).max(0.0),
     };
     let max_inner_x = (offset.x + border_box.width - inner_size.width).max(offset.x);
     let max_inner_y = (offset.y + border_box.height - inner_size.height).max(offset.y);
     let inner_offset = Point {
-      x: (offset.x + border.width.left).clamp(offset.x, max_inner_x),
-      y: (offset.y + border.width.top).clamp(offset.y, max_inner_y),
+      x: (offset.x + self.width.left).clamp(offset.x, max_inner_x),
+      y: (offset.y + self.width.top).clamp(offset.y, max_inner_y),
     };
-    border.inset_by_border_width();
+    let border = self.inset_corners(border_box, self.width);
 
     let inner = ClipBox {
       border,
@@ -375,9 +373,14 @@ impl BorderProperties {
     }
   }
 
-  /// Shrink radii by the border width to get inner radius path.
-  pub(crate) fn inset_by_border_width(&mut self) {
-    self.expand_by(self.width.map(|size| -size))
+  /// The corners of the region `insets` in from a `size` border box, shrunk from its used radii,
+  /// as Blink insets an already constrained `FloatRoundedRect`.
+  pub(crate) fn inset_corners(&self, size: Size<f32>, insets: Rect<f32>) -> Self {
+    let mut inner = *self;
+
+    inner.radius = self.scaled_corner_radii(size);
+    inner.expand_by(insets.map(|inset| -inset));
+    inner
   }
 
   /// CSS overlapping-curves scale factor: shrinks corner radii so adjacent radii on a side never
