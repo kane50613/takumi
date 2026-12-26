@@ -185,7 +185,7 @@ impl FontContainer {
       _ => {}
     }
 
-    Some(self.cid_font.alias(glyph_id, text, location))
+    self.cid_font.alias(glyph_id, text, location)
   }
 
   #[inline]

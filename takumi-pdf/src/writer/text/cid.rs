@@ -182,14 +182,24 @@ impl CIDFont {
     }
   }
 
-  /// The CID that draws `glyph_id` again and reads as `text`.
-  pub(crate) fn alias(&mut self, glyph_id: GlyphId, text: &str, location: Option<Location>) -> Cid {
+  /// The CID that draws `glyph_id` again and reads as `text`, `None` when the subset has no room.
+  pub(crate) fn alias(
+    &mut self,
+    glyph_id: GlyphId,
+    text: &str,
+    location: Option<Location>,
+  ) -> Option<Cid> {
     self.is_empty = false;
 
     let old = u16::try_from(glyph_id.to_u32()).unwrap_or(0);
 
     if let Some(&cid) = self.aliases.get(&(old, text.to_string())) {
-      return cid;
+      return Some(cid);
+    }
+
+    // Every glyph of the font may still join the subset, those only a composite uses included.
+    if self.font.num_glyphs() as usize + self.aliases.len() >= usize::from(u16::MAX) {
+      return None;
     }
 
     let cid = self.glyph_remapper.duplicate(old);
@@ -199,7 +209,7 @@ impl CIDFont {
     self.aliases.insert((old, text.to_string()), cid);
     self.set_codepoints(cid, text.to_string(), location);
 
-    cid
+    Some(cid)
   }
 
   #[inline]
