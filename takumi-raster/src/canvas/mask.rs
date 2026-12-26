@@ -247,7 +247,7 @@ fn composite_layers(
           BlendMode::Normal,
         );
 
-        draw_frame_layers(vec![white].into(), mask, transform, context, canvas)
+        draw_frame_layers(vec![white], mask, transform, context, canvas)
       })
     })?;
 
@@ -255,8 +255,7 @@ fn composite_layers(
     for ((destination, &source), &coverage) in below.iter_mut().zip(&source).zip(&coverage) {
       let composited = layer.composite.alpha(source, *destination);
 
-      *destination = mul_div_255(composited.into(), coverage.into())
-        + mul_div_255((*destination).into(), (255 - coverage).into());
+      *destination = mul_div_255(composited, coverage) + mul_div_255(*destination, 255 - coverage);
     }
   }
 
