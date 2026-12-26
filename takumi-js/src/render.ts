@@ -5,6 +5,7 @@ import {
   type EscapedHtml,
   resolveDocument,
   sheetsOf,
+  warnUnknownOptions,
 } from "@takumi-rs/bindings-js";
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import {
@@ -16,6 +17,7 @@ import {
 } from "@takumi-rs/helpers";
 import type { FromJsxOptions } from "@takumi-rs/helpers/jsx";
 import { defaultRenderer, type Renderer } from "./backend/renderer";
+import { animationOptionNames, renderOptionNames, svgOptionNames } from "./options";
 import type { ReactNode } from "react";
 
 type ImageLoader = napi.ImageLoader | wasm.ImageLoader;
@@ -236,6 +238,20 @@ export async function render(
   element: RenderInput,
   options?: RenderOptions,
 ): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
+  warnUnknownOptions("render", options, renderOptionNames);
+
+  return renderImage(element, options);
+}
+
+/**
+ * {@link render} without the warning about unknown options, for a caller that gives its own.
+ *
+ * @internal
+ */
+export async function renderImage(
+  element: RenderInput,
+  options?: RenderOptions,
+): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
   const scene = await prepareScene(element, options);
 
   return scene.renderer.render(scene.prepared, scene.output);
@@ -255,6 +271,8 @@ export async function measure(
   element: RenderInput,
   options?: RenderOptions,
 ): Promise<napi.MeasuredNode> {
+  warnUnknownOptions("measure", options, renderOptionNames);
+
   const scene = await prepareScene(element, options);
 
   return scene.renderer.measure(scene.prepared, { signal: options?.signal });
@@ -274,6 +292,8 @@ export async function measure(
  * ```
  */
 export async function renderSvg(element: RenderInput, options?: RenderSvgOptions): Promise<string> {
+  warnUnknownOptions("renderSvg", options, svgOptionNames);
+
   const scene = await prepareScene(element, options);
 
   return scene.renderer.renderSvg(scene.prepared, { signal: options?.signal });
@@ -301,6 +321,8 @@ export async function renderSvg(element: RenderInput, options?: RenderSvgOptions
 export async function renderAnimation(
   options: RenderAnimationOptions,
 ): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
+  warnUnknownOptions("renderAnimation", options, animationOptionNames);
+
   const { renderer, prepared } = await prepareAnimation(options);
 
   return renderer.renderAnimation(prepared, { signal: options.signal });

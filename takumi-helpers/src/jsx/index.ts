@@ -113,6 +113,7 @@ class NodeBuilder implements RenderEnv {
     readonly contexts: ReadonlyMap<unknown, unknown>,
     readonly ids: { current: number },
     private readonly selectValue?: unknown,
+    private readonly inPicture = false,
   ) {}
 
   async build(element: ReactNode | ReactElementLike): Promise<ConvertedNodes> {
@@ -179,13 +180,13 @@ class NodeBuilder implements RenderEnv {
     }
 
     if (isHtmlElement(element, "img")) {
-      if (!element.props.src) {
-        throw new Error("Image element must have a 'src' prop.");
+      const { src, srcSet } = element.props;
+      // In a `<picture>`, a preceding `<source>` can give the image.
+      if (!src && !srcSet && !this.inPicture) {
+        throw new Error("Image element must have a 'src' or 'srcSet' prop.");
       }
 
-      return nodeResult(
-        image({ src: element.props.src, ...pixelDimensions(element.props), ...metadata }),
-      );
+      return nodeResult(image({ src: src || "", ...pixelDimensions(element.props), ...metadata }));
     }
 
     if (isHtmlElement(element, "svg")) {
@@ -259,22 +260,33 @@ class NodeBuilder implements RenderEnv {
     const contexts = new Map(this.contexts);
     contexts.set(context, getProperty(element.props, "value"));
 
-    return new NodeBuilder(this.metadata, contexts, this.ids, this.selectValue).children(element);
+    return new NodeBuilder(
+      this.metadata,
+      contexts,
+      this.ids,
+      this.selectValue,
+      this.inPicture,
+    ).children(element);
   }
 
-  /** The builder of the children of a `tag` element, with the `<select>` value they see. */
+  /**
+   * The builder of the children of a `tag` element, with the `<select>` value they see and whether
+   * a `<picture>` is their parent.
+   */
   private childBuilder(tag: string, props: unknown): NodeBuilder {
+    let selectValue = this.selectValue;
     if (tag === "select") {
-      const value = getProperty(props, "value") ?? getProperty(props, "defaultValue");
-
-      return new NodeBuilder(this.metadata, this.contexts, this.ids, value);
+      selectValue = getProperty(props, "value") ?? getProperty(props, "defaultValue");
+    } else if (selectValueBoundaries.has(tag) && selectValue != null) {
+      selectValue = undefined;
     }
 
-    if (selectValueBoundaries.has(tag) && this.selectValue != null) {
-      return new NodeBuilder(this.metadata, this.contexts, this.ids);
+    const inPicture = tag === "picture";
+    if (Object.is(selectValue, this.selectValue) && inPicture === this.inPicture) {
+      return this;
     }
 
-    return this;
+    return new NodeBuilder(this.metadata, this.contexts, this.ids, selectValue, inPicture);
   }
 
   /** Whether an `<option>` is selected, as React DOM's `pushStartOption` decides. */

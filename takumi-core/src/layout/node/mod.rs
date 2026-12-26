@@ -5,10 +5,12 @@ mod html_dimension;
 pub(crate) mod html_integer;
 mod image;
 mod input;
+mod responsive_image;
 mod table_cell;
 mod tag;
 
 pub(crate) use directionality::DirectionStyle;
+pub(crate) use responsive_image::{Selection, select_image_sources};
 pub(crate) use tag::{HtmlTag, Tag};
 
 use std::{cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
@@ -111,6 +113,8 @@ pub(crate) struct NodeMetadata {
   pub lang: Option<Lang>,
   /// The owner a `<style>` child of the element names, which an `@scope` without a start roots at.
   pub style_owner: Option<u32>,
+  /// What source selection changed on an `<img>`.
+  pub selection: Option<Box<Selection>>,
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -482,6 +486,7 @@ impl Node {
       dir: _,
       lang: _,
       style_owner: _,
+      selection: _,
     } = &self.metadata;
 
     matches!(self.kind, NodeKind::Text(_))
@@ -781,6 +786,10 @@ impl Node {
 
   /// Collects resource URLs referenced by this node tree.
   fn metadata_image_urls<'a>(&'a self, urls: &mut Xxh3HashSet<&'a str>) {
+    if self.is_element(HtmlTag::Img) || self.is_element(HtmlTag::Source) {
+      urls.extend(self.srcset_urls());
+    }
+
     match &self.kind {
       NodeKind::Container { children } => {
         for child in children {
@@ -819,7 +828,8 @@ impl Node {
     }
   }
 
-  /// Collects unique resource URLs referenced by this node tree and styles.
+  /// Every image URL this node tree and its styles name, with each `srcset` candidate.
+  /// [`RenderNeeds::images`](crate::layout::needs::RenderNeeds::images) lists those one render draws.
   pub fn image_urls(&self) -> impl Iterator<Item = &str> {
     let mut urls = Xxh3HashSet::default();
     self.metadata_image_urls(&mut urls);
@@ -965,11 +975,16 @@ impl Node {
 
   /// The URL an `<img>` loads, which its `src` attribute reads.
   fn img_src(&self) -> Option<&str> {
-    let NodeKind::Image(ImageData {
-      src: ImageSourceInput::Url(src),
-      ..
-    }) = &self.kind
-    else {
+    let NodeKind::Image(image) = &self.kind else {
+      return None;
+    };
+    let authored = self
+      .metadata
+      .selection
+      .as_ref()
+      .and_then(|selection| selection.authored_src.as_ref())
+      .unwrap_or(&image.src);
+    let ImageSourceInput::Url(src) = authored else {
       return None;
     };
 

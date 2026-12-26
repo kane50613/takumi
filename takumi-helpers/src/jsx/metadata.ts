@@ -32,6 +32,7 @@ const attributeNames: Record<string, string> = {
   acceptCharset: "accept-charset",
   htmlFor: "for",
   httpEquiv: "http-equiv",
+  srcSet: "srcset",
 };
 
 /** Reads node metadata from element props under one set of {@link FromJsxOptions}. */
