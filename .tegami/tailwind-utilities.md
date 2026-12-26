@@ -13,3 +13,5 @@ These classes were ignored with a warning and now do what Tailwind does.
 - **Text:** `tabular-nums` and the other number styles, `indent-*`, `underline-offset-*`, `break-words`, `hyphens-*` and `max-w-prose`.
 - **Shape:** `skew-*`, `bg-gradient-to-*`, `border-s-*`, `border-e-*`, `rounded-s-*`, `rounded-ss-*` and the other corners by text direction, and negative `outline-offset-*`.
 - **Visibility:** `sr-only` and `not-sr-only`.
+
+`border-dashed` and the other border styles no longer draw a side that has no width. `border-b-2 border-dashed` draws the bottom only.

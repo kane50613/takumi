@@ -3,7 +3,10 @@
 //! sorts them.
 
 use crate::sort_key::sort_by_key;
-use std::cmp::{Ordering, Reverse};
+use std::{
+  cmp::{Ordering, Reverse},
+  sync::{Arc, LazyLock},
+};
 
 use selectors::parser::{Selector, SelectorList};
 use smallvec::SmallVec;
@@ -168,6 +171,19 @@ impl TwRule {
   /// generates no box.
   pub(crate) fn sets_pseudo_content(&self) -> bool {
     self.pseudo_element.is_some() && self.declarations.sets(LonghandId::Content)
+  }
+
+  /// What Tailwind's [preflight](https://github.com/tailwindlabs/tailwindcss/blob/main/packages/tailwindcss/preflight.css)
+  /// sets under a utility that gives every side a border style, `border: 0`, so that only a side
+  /// with a width draws.
+  pub(crate) fn preflight(&self) -> Option<&'static Arc<Self>> {
+    static NO_BORDER: LazyLock<Option<Arc<TwRule>>> =
+      LazyLock::new(|| TwRule::parse("border-0").map(Arc::new));
+
+    let sets_style_only = self.declarations.sets(LonghandId::BorderTopStyle)
+      && !self.declarations.sets(LonghandId::BorderTopWidth);
+
+    NO_BORDER.as_ref().filter(|_| sets_style_only)
   }
 
   /// The rule a class compiles to: its variants, then the utility, `!` marking it important at

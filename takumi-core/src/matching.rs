@@ -1656,6 +1656,20 @@ fn record_tw_match<'a>(
   layers: usize,
   bucket: &mut Vec<MatchedRule<'a>>,
 ) {
+  if let Some(preflight) = tw_rule.preflight() {
+    bucket.push(MatchedRule::new(
+      MatchedProperties {
+        block: MatchedBlock::Tw(Arc::clone(preflight)),
+        layer: 0,
+        position: 0,
+      },
+      false,
+      layers,
+      0,
+      u32::MAX,
+    ));
+  }
+
   bucket.push(MatchedRule::new(
     MatchedProperties {
       block: MatchedBlock::Tw(Arc::clone(tw_rule)),
