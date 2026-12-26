@@ -32,6 +32,7 @@ use crate::{
     table::TableLayoutAlgorithm,
     text_control::TextControlBox,
     tree::{BoxFragment, LayoutTree, NodeOrigin, push_tight},
+    widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
   style::{ContainerType, Display, JustifyContent},
@@ -706,6 +707,13 @@ impl<'r> LayoutTree<'r> {
     }
 
     let render_node = self.render_node(node);
+
+    if let Some(size) = default_checkable_size(&render_node.context) {
+      return MinMaxSizesResult::new(
+        MinMaxSizes::both(size + resolver.border_padding.inline_sum()),
+        false,
+      );
+    }
 
     // Blink's `CalculateMinMaxSizesIgnoringChildren`: a text control takes the size its
     // attributes give.

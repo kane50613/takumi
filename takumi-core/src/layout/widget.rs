@@ -22,8 +22,9 @@ use crate::{
     text_content,
   },
   layout::node::{HtmlTag, Node, NodeKind},
+  layout_unit::LayoutUnit,
   style::{
-    Appearance, BorderStyle, Length, LineHeight, Size, SpacePair, Style, StyleDeclarationBlock,
+    Appearance, BorderStyle, Length, LineHeight, LineWidth, SpacePair, Style, StyleDeclarationBlock,
   },
 };
 
@@ -234,11 +235,21 @@ fn render_control(node: &mut Node, in_disabled_fieldset: bool) {
   node.metadata.control = Some(control);
 }
 
+/// Blink's `ThemePartIntrinsicSize`: the content size of a checkbox or radio button its theme
+/// paints, in both axes.
+pub(crate) fn default_checkable_size(context: &RenderContext) -> Option<LayoutUnit> {
+  context
+    .control
+    .filter(|control| {
+      control.is_checkable() && context.style.misc3_data.appearance != Appearance::None
+    })
+    .map(|_| LayoutUnit::from_float(context.sizing.to_device(CHECKABLE_SIZE)))
+}
+
 /// Blink's `LayoutTheme::AdjustStyle` for a checkbox or radio button its theme paints: no padding
-/// or border, the theme's size where the style leaves it `auto`, and a round radio button, whose
-/// shadow and outline follow it.
+/// or border, and a round radio button, whose shadow and outline follow it.
 pub(crate) fn adjust_control(context: &mut RenderContext, control: Control) {
-  if !control.is_checkable() || context.style.misc3_data.appearance == Appearance::None {
+  if default_checkable_size(context).is_none() {
     return;
   }
 
@@ -260,10 +271,13 @@ pub(crate) fn adjust_control(context: &mut RenderContext, control: Control) {
   ] {
     *style = BorderStyle::None;
   }
-  for size in [&mut box_data.width, &mut box_data.height] {
-    if *size == Size::Length(Length::Auto) {
-      *size = Size::Length(Length::Px(CHECKABLE_SIZE));
-    }
+  for width in [
+    &mut box_data.border_top_width,
+    &mut box_data.border_right_width,
+    &mut box_data.border_bottom_width,
+    &mut box_data.border_left_width,
+  ] {
+    *width = LineWidth::Length(Length::zero());
   }
 
   if matches!(control.part, ControlPart::Radio { .. }) {

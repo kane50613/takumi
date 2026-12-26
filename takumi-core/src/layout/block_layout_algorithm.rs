@@ -55,6 +55,7 @@ use crate::{
     relative_utils::compute_relative_offset,
     text_control::{TextControl, TextControlBox, baseline_for_empty_line},
     tree::{LayoutTree, RenderNode},
+    widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
   style::{AlignItems, Direction, MaxLines, TextFitMode, TextFitTarget, TextWrapStyle},
@@ -1084,11 +1085,15 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       .is_some_and(|node| node.is_element(HtmlTag::Button))
   }
 
-  /// Blink's `ClampIntrinsicBlockSize`: for a text control the content block size its attributes
-  /// give, one line of its inner editor for a text field, and otherwise none from the content of a
+  /// Blink's `ClampIntrinsicBlockSize`: for a checkbox or radio button its theme's size, for a text
+  /// control the content block size its attributes give, one line of its inner editor for a text field, and otherwise none from the content of a
   /// block-size-contained box.
   fn default_intrinsic_block_size(&self) -> Option<LayoutUnit> {
     let render_node = self.tree.render_node(self.node);
+
+    if let Some(size) = default_checkable_size(&render_node.context) {
+      return Some(size + self.border_padding.block_start + self.border_padding.block_end);
+    }
 
     let Some(TextControlBox::Host(control)) = render_node.text_control else {
       return self
