@@ -8,6 +8,8 @@ pub mod animated_image_sources;
 pub mod animation;
 #[path = "fixtures/deep_nesting.rs"]
 pub mod deep_nesting;
+#[path = "fixtures/gif_transparency.rs"]
+pub mod gif_transparency;
 #[path = "fixtures/html_byte_order_mark.rs"]
 pub mod html_byte_order_mark;
 #[path = "fixtures/html_parser_recovery.rs"]
