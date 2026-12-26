@@ -2989,7 +2989,11 @@ fn wrap_runs(
   in_run: impl Fn(&RenderNode) -> bool,
   wrap: impl Fn(Vec<RenderNode>) -> Vec<RenderNode>,
 ) -> Box<[RenderNode]> {
-  let mut wrapped = Vec::new();
+  if !children.iter().any(&in_run) {
+    return children;
+  }
+
+  let mut wrapped = Vec::with_capacity(children.len());
   let mut run = Vec::new();
 
   for child in children {
@@ -3019,6 +3023,13 @@ fn drop_collapsible_boundary_whitespace(
   input: Vec<RenderNode>,
   parent_is_inline: bool,
 ) -> Vec<RenderNode> {
+  if !input
+    .iter()
+    .any(RenderNode::is_collapsible_whitespace_only_text_node)
+  {
+    return input;
+  }
+
   let mut out = Vec::with_capacity(input.len());
   let mut after_in_flow_inline = parent_is_inline;
 

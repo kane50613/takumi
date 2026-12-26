@@ -411,7 +411,7 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
       node: painted.node.context.box_id(),
       repeated: painted.repeated,
     }),
-    None if painted.node.should_create_inline_layout() => {
+    None if painted.node.should_create_inline_layout() && holds_link(painted.node) => {
       collect_inline_links(
         painted.node,
         painted.layout,
@@ -499,6 +499,13 @@ fn allowed_link_uri(uri: &str) -> bool {
   ["http", "https", "mailto", "tel"]
     .iter()
     .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+}
+
+/// Whether `node` or a box in it is an anchor, whose text [`collect_inline_links`] looks for.
+fn holds_link(node: &RenderNode) -> bool {
+  node
+    .path_where(|node| node.node.as_ref().and_then(Node::href).is_some())
+    .is_some()
 }
 
 /// Measures a box's inline layout and records one link box per glyph run that
