@@ -204,13 +204,12 @@ lto = true
 panic = "abort"
 codegen-units = 1
 
-# The leaf crate is bindings and orchestration; per-pixel work lives in raster.
-# Every serde-wasm-bindgen monomorph for the node tree is instantiated here, so
-# this is where the bundle pays for them. Full "z" costs 18% of render time,
-# which is not worth the extra 6KB it saves over "s".
+# Fat LTO links with the leaf crate's level, and LLVM vectorizes loops only at 2 and 3, so this one
+# is at 3. Its package.json puts the other crates at "s" or "z", and `#[optimize(speed)]` keeps the
+# pixel loops fast.
 [profile.release.package."takumi-wasm"]
 strip = "debuginfo"
-opt-level = "s"
+opt-level = 3
 
 [profile.release.package."takumi-bindings-common"]
 opt-level = "z"
@@ -229,8 +228,8 @@ incremental = true
 
 # Crates that run at most once per image (parse/decode/encode), never per pixel.
 # Size-optimizing them is perf-neutral (verified via the napi JS bench). Hot
-# raster/shaping and image-webp (wasm webp encode) stay at opt-level 3, as do
-# the exceptions below.
+# raster/shaping and image-webp stay at opt-level 3, as do the exceptions below.
+# takumi-wasm/package.json lowers every dependency with no entry here to "s".
 [profile.release.package.imagesize]
 opt-level = "z"
 [profile.release.package.cssparser]
@@ -274,6 +273,7 @@ opt-level = "s"
 strip = "debuginfo"
 opt-level = "z"
 [profile.release.package.takumi-paint-wasm]
+strip = "debuginfo"
 opt-level = "z"
 [profile.release.package.write-fonts]
 opt-level = "z"

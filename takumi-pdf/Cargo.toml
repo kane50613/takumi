@@ -6,7 +6,7 @@ license = "MIT OR Apache-2.0"
 description = "Vector PDF output backend for takumi. Emits selectable, searchable text with embedded subset fonts."
 repository = "https://github.com/kane50613/takumi"
 readme = "README.md"
-rust-version = "1.91"
+rust-version = "1.101"
 
 [features]
 default = ["images", "svg", "font-face"]

@@ -6,7 +6,7 @@ license = "MIT OR Apache-2.0"
 description = "Backend-agnostic layout, style, and resource core for takumi."
 repository = "https://github.com/kane50613/takumi"
 readme = "README.md"
-rust-version = "1.91"
+rust-version = "1.101"
 
 # `serde_bytes` is used via `#[serde(with = "serde_bytes")]`, which cargo-machete can't see.
 [package.metadata.cargo-machete]

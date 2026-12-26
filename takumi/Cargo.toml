@@ -9,7 +9,7 @@ categories = ["graphics", "rendering", "web-programming"]
 repository = "https://github.com/kane50613/takumi"
 homepage = "https://takumi.kane.tw"
 readme = "README.md"
-rust-version = "1.91"
+rust-version = "1.101"
 autobenches = false
 autotests = false
 

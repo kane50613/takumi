@@ -37,7 +37,6 @@ use crate::{
   BackgroundTile, Bitmap, BorderProperties, Placement, Result,
   error::Error,
   mul_div_255,
-  simd::Simd,
   source_over::scale_premultiplied_pixel,
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
 };
@@ -641,10 +640,19 @@ impl Canvas {
 }
 
 /// Undoes premultiplication in place, skipping runs whose alpha is uniform.
+#[optimize(speed)]
 fn demultiply_rgba_in_place(data: &mut [u8]) {
-  Simd::detect().edit_mixed_alpha_runs(data, |pixels| {
-    pixels.iter_mut().for_each(demultiply_pixel);
-  });
+  for run in data.as_chunks_mut::<4>().0.chunks_mut(16) {
+    let (all, any) = run.iter().fold((u32::MAX, 0), |(all, any), &pixel| {
+      let word = u32::from_le_bytes(pixel);
+
+      (all & word, any | word)
+    });
+
+    if all >> 24 != 0xFF && any >> 24 != 0 {
+      run.iter_mut().for_each(demultiply_pixel);
+    }
+  }
 }
 
 /// Bytes from a fixed hash of `index`, so every test run sees the same noise.

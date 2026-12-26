@@ -121,6 +121,7 @@ impl PngEncoding {
 
   /// The zlib stream `pixels` deflate to under this encoding, in its segments at once.
   #[inline]
+  #[optimize(speed)]
   fn deflate(self, pixels: Rows<'_>) -> io::Result<Vec<u8>> {
     let scanlines = Scanlines::new(pixels, matches!(self.filter, Filter::Adaptive));
 
