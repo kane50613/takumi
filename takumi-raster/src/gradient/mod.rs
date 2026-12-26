@@ -523,19 +523,24 @@ impl Gradient {
     // Only the `highp` conical stages leave a lane undefined.
     let t_of = |chunk: usize| self.t_at(x + (chunk * LANES) as i32, y, &mut [true; LANES]);
 
-    match self.runs(out.len()) {
-      Some(runs) if runs.len() <= usize::from(self.most_runs_to_fill()) => {
-        self.fill_row(runs, x, y, out);
+    let Some(runs) = self.runs(out.len()) else {
+      for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+        self.shade_lowp(&t_of(chunk), pixels);
       }
-      Some(runs) => {
-        for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
-          pixels.copy_from_slice(&runs.colors(&t_of(chunk))[..pixels.len()]);
-        }
-      }
-      None => {
-        for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
-          self.shade_lowp(&t_of(chunk), pixels);
-        }
+      return;
+    };
+
+    if runs.len() <= usize::from(self.most_runs_to_fill()) && self.fill_row(runs, x, y, out) {
+      return;
+    }
+
+    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+      let t = t_of(chunk);
+
+      if t.iter().all(|t| t.is_finite()) {
+        pixels.copy_from_slice(&runs.colors(&t)[..pixels.len()]);
+      } else {
+        self.shade_lowp(&t, pixels);
       }
     }
   }
@@ -549,15 +554,18 @@ impl Gradient {
     }
   }
 
-  fn fill_row(&self, runs: &ColorRuns, x: i32, y: i32, out: &mut [[u8; 4]]) {
+  /// Fills a row from `runs`, or reports that its `t` overflows, which only the stages color.
+  fn fill_row(&self, runs: &ColorRuns, x: i32, y: i32, out: &mut [[u8; 4]]) -> bool {
     let matrix = &self.device_to_unit;
     // As `seed_and_map` has it.
     let row_x = (y as f32 + 0.5) * matrix.c + matrix.x;
-    // Below the infinity the last run ends at, even where `t` overflows.
-    let t =
-      |pixel: usize| ((x as f32 + pixel as i32 as f32 + 0.5) * matrix.a + row_x).min(f32::MAX);
+    let t = |pixel: usize| (x as f32 + pixel as i32 as f32 + 0.5) * matrix.a + row_x;
+    let finite = t(0).is_finite() && t(out.len()).is_finite();
 
-    runs.fill(t, matrix.a, out);
+    if finite {
+      runs.fill(t, matrix.a, out);
+    }
+    finite
   }
 
   /// The runs of one color, once the gradient has shaded about as many pixels as finding them
@@ -579,6 +587,9 @@ impl Gradient {
           self.most_runs_to_fill()
         };
 
+        if most == 0 {
+          return None;
+        }
         ColorRuns::new(self, most)
       })
       .as_ref()
@@ -686,16 +697,10 @@ impl Gradient {
 
   /// `clamp_x_1`, `repeat_x_1` or `mirror_x_1`. `Pad` leaves `t` as it is unless the gradient
   /// [`clamps`](Self::clamps), since the outer intervals hold the end colors.
-  #[allow(clippy::manual_clamp, reason = "`clamp` keeps NaN, which has no color")]
   #[inline(always)]
   fn tile(&self, t: &mut F) {
     match self.spread {
-      // An infinite `t` times an outer interval's zero factor would lose the end color.
-      SpreadMethod::Pad if !self.clamps => {
-        for t in t {
-          *t = t.max(f32::MIN).min(f32::MAX);
-        }
-      }
+      SpreadMethod::Pad if !self.clamps => {}
       SpreadMethod::Pad => {
         for t in t {
           *t = t.clamp(0.0, 1.0);
@@ -1465,42 +1470,51 @@ pub(crate) mod tests {
     }
   }
 
+  /// `t` squares past the largest float in the first gradient and has no value in the second.
   #[test]
-  fn an_overflowing_t_keeps_the_end_color() -> Result<(), Option<[u8; 4]>> {
+  fn a_row_whose_t_overflows_keeps_to_the_stages() -> Result<(), Option<[u8; 4]>> {
     let stops = [
       stop(0.0, [1.0, 0.0, 0.0, 1.0]),
       stop(0.3, [0.0, 1.0, 0.0, 1.0]),
       stop(1.0, [0.0, 0.0, 1.0, 1.0]),
     ];
     let center = Point::new(-1e20, 0.0);
-    let shape = GradientShape::Conical {
+    let radial = GradientShape::Conical {
       start: center,
       start_radius: 0.0,
       end: center,
       end_radius: 1.0,
     };
-    let gradient = Gradient::new(
-      shape,
-      &stops,
-      SpreadMethod::Pad,
-      SVG,
-      Affine::IDENTITY,
-      false,
-    )?;
-    let mut row = [[0; 4]; 40];
+    let linear = GradientShape::Linear {
+      start: Point::new(0.0, 0.0),
+      end: Point::new(0.0, 0.0001),
+    };
+    let squash = Affine {
+      d: 1e-38,
+      y: 1.0,
+      ..Affine::IDENTITY
+    };
 
-    gradient.shade_row(0, 0, &mut row);
-    assert_eq!(row, [[0, 0, 255, 255]; 40]);
+    for (shape, matrix) in [(radial, Affine::IDENTITY), (linear, squash)] {
+      let gradient = Gradient::new(shape, &stops, SpreadMethod::Pad, SVG, matrix, false)?;
+      let row = || {
+        let mut row = [[0; 4]; 40];
 
-    assert!(
-      gradient
-        .runs
-        .set(ColorRuns::new(&gradient, u16::MAX))
-        .is_ok()
-    );
-    gradient.shaded.store(usize::MAX, Ordering::Relaxed);
-    gradient.shade_row(0, 0, &mut row);
-    assert_eq!(row, [[0, 0, 255, 255]; 40]);
+        gradient.shade_row(0, 0, &mut row);
+        row
+      };
+      let stages = row();
+
+      assert!(
+        gradient
+          .runs
+          .set(ColorRuns::new(&gradient, u16::MAX))
+          .is_ok()
+      );
+      gradient.shaded.store(usize::MAX, Ordering::Relaxed);
+      assert_eq!(row(), stages, "{shape:?}");
+    }
+
     Ok(())
   }
 
