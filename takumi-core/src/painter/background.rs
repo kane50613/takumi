@@ -13,7 +13,7 @@ use crate::{
   painter::{FillShape, SnappedBox},
   style::{
     AbsoluteColor, BackgroundClip, BackgroundImage, BackgroundOrigin, BlendMode, BorderStyle,
-    Color, CompositeOperator, Sides,
+    Color, CompositeOperator, MaskBox, Sides,
   },
 };
 
@@ -58,13 +58,13 @@ impl BackgroundClipArea {
 
   /// The region a mask layer of `mask-clip: clip` paints in.
   pub fn mask(
-    clip: BackgroundOrigin,
+    clip: MaskBox,
     layout: ComputedLayout,
     border: BorderProperties,
     paint_offset: Point<f32>,
   ) -> Self {
     Self::inset(
-      clip,
+      clip.into(),
       layout,
       border,
       &SnappedBox::new(paint_offset, layout.size),
@@ -349,6 +349,6 @@ impl MaskStroke {
 impl BackgroundLayer<'_> {
   /// Whether a mask layer needs nothing but drawing over the ones below, across the border box.
   pub fn is_plain_mask(&self) -> bool {
-    self.composite == CompositeOperator::SourceOver && self.clip == BackgroundOrigin::BorderBox
+    self.composite == CompositeOperator::SourceOver && self.clip == MaskBox::BorderBox
   }
 }

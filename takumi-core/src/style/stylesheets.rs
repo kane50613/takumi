@@ -447,6 +447,15 @@ fn restrict_to_range<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, Pa
     .ok_or_else(|| ValueError::invalid("a negative value is invalid here"))
 }
 
+/// Brings `value` into Blink's `kNonNegative` range, `false` for a negative literal.
+fn restrict<T: NonNegative + Clone>(value: &mut T) -> bool {
+  value
+    .clone()
+    .non_negative()
+    .map(|restricted| *value = restricted)
+    .is_some()
+}
+
 macro_rules! define_style {
   // Field default for `ComputedStyle`: explicit `= expr` when given, else the type's `Default`.
   (@default $default:expr) => { $default };
@@ -454,8 +463,8 @@ macro_rules! define_style {
   // `where builder = manual` keeps the generated constructor out of the way of a
   // hand-written one.
   // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
-  (@non_negative $value:ident, true) => { NonNegative::non_negative($value) };
-  (@non_negative $value:ident) => { Some($value) };
+  (@restrict $value:ident, true) => { restrict($value) };
+  (@restrict $value:ident) => { true };
   (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated($value) };
   (@clamp_interpolated $value:expr) => {};
   // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
@@ -512,7 +521,8 @@ macro_rules! define_style {
   ) => {
     paste! {
       /// Identifies a single longhand property.
-      #[repr(u8)]
+      // As wide as `StyleDeclaration`'s discriminant, which `longhand_id` then returns unmapped.
+      #[repr(u16)]
       #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
       #[non_exhaustive]
       pub(crate) enum LonghandId {
@@ -1581,22 +1591,21 @@ macro_rules! define_style {
       impl StyleDeclaration {
         /// The declaration in the range of the property it sets, `None` when the value is a
         /// literal outside it.
-        fn in_property_range(self) -> Option<Self> {
-          match self {
+        fn in_property_range(mut self) -> Option<Self> {
+          let in_range = match &mut self {
             $($(
-              Self::[<$longhand:camel>](value) => {
-                define_style!(@non_negative value $(, $longhand_non_negative)?)
-                  .map(Self::[<$longhand:camel>])
+              Self::[<$longhand:camel>](_value) => {
+                define_style!(@restrict _value $(, $longhand_non_negative)?)
               }
             )*)*
             $(
-              Self::[<$transient:camel>](value) => {
-                define_style!(@non_negative value $(, $transient_non_negative)?)
-                  .map(Self::[<$transient:camel>])
+              Self::[<$transient:camel>](_value) => {
+                define_style!(@restrict _value $(, $transient_non_negative)?)
               }
             )*
-            declaration => Some(declaration),
-          }
+            _ => true,
+          };
+          in_range.then_some(self)
         }
 
         /// Whether applying it may copy a non-inherited value from the parent, which Blink's
@@ -1961,10 +1970,10 @@ define_style! {
       grid_template_areas: Option<GridTemplateAreas>,
       grid_template_columns: Option<GridTemplateComponents>,
       grid_template_rows: Option<GridTemplateComponents>,
-      mask_clip: BackgroundOrigins,
+      mask_clip: MaskBoxes,
       mask_composite: CompositeOperators,
       mask_image: Option<BackgroundImages>,
-      mask_origin: BackgroundOrigins,
+      mask_origin: MaskBoxes,
       mask_position: PositionValues,
       mask_repeat: BackgroundRepeats,
       mask_size: BackgroundSizes,

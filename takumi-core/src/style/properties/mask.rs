@@ -1,8 +1,11 @@
 use cssparser::Parser;
 
-use crate::style::{
-  FromCss, ParseMode, ParseResult, impl_comma_list_from_css, impl_css_enum, properties::*,
-  unexpected_token,
+use crate::{
+  layout::background_image_geometry::FillLayerType,
+  style::{
+    FromCss, ParseMode, ParseResult, impl_comma_list_from_css, impl_css_enum,
+    properties::{background::parse_layer, *},
+  },
 };
 
 /// Blink's `CompositingOperator`: how a mask layer meets the layers below it.
@@ -82,10 +85,50 @@ pub type CompositeOperators = Box<[CompositeOperator]>;
 
 impl_comma_list_from_css!(CompositeOperators, CompositeOperator);
 
-/// A list of `mask-clip` or `mask-origin` boxes, one per layer.
-pub type BackgroundOrigins = Box<[BackgroundOrigin]>;
+/// A `mask-clip` or `mask-origin` box. The SVG names take the CSS box Blink gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum MaskBox {
+  /// `border-box`, `stroke-box`, `view-box`.
+  #[default]
+  BorderBox,
+  /// `padding-box`.
+  PaddingBox,
+  /// `content-box`, `fill-box`.
+  ContentBox,
+}
 
-impl_comma_list_from_css!(BackgroundOrigins, BackgroundOrigin);
+impl_css_enum!(
+  MaskBox,
+  "border-box" | "stroke-box" | "view-box" => MaskBox::BorderBox,
+  "padding-box" => MaskBox::PaddingBox,
+  "content-box" | "fill-box" => MaskBox::ContentBox
+);
+
+impl From<MaskBox> for BackgroundClip {
+  fn from(value: MaskBox) -> Self {
+    match value {
+      MaskBox::BorderBox => Self::BorderBox,
+      MaskBox::PaddingBox => Self::PaddingBox,
+      MaskBox::ContentBox => Self::ContentBox,
+    }
+  }
+}
+
+impl From<MaskBox> for BackgroundOrigin {
+  fn from(value: MaskBox) -> Self {
+    match value {
+      MaskBox::BorderBox => Self::BorderBox,
+      MaskBox::PaddingBox => Self::PaddingBox,
+      MaskBox::ContentBox => Self::ContentBox,
+    }
+  }
+}
+
+/// A list of `mask-clip` or `mask-origin` boxes, one per layer.
+pub type MaskBoxes = Box<[MaskBox]>;
+
+impl_comma_list_from_css!(MaskBoxes, MaskBox);
 
 /// One layer of the `mask` shorthand.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,83 +142,30 @@ pub struct MaskLayer {
   /// `mask-repeat`.
   pub repeat: BackgroundRepeat,
   /// `mask-clip`.
-  pub clip: BackgroundOrigin,
+  pub clip: MaskBox,
   /// `mask-origin`.
-  pub origin: BackgroundOrigin,
+  pub origin: MaskBox,
   /// `mask-composite`.
   pub composite: CompositeOperator,
 }
 
 impl<'i> FromCss<'i> for MaskLayer {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let mut image = None;
-    let mut position = None;
-    let mut size = None;
-    let mut repeat = None;
-    let mut origin = None;
-    let mut clip = None;
-    let mut box_count = 0u8;
-    let mut composite = None;
-
-    while !input.is_exhausted() && !next_is_comma(input) {
-      if position.is_none()
-        && let Ok(value) =
-          input.try_parse(|input| PositionValue::parse(input, PositionSyntax::Background, mode))
-      {
-        position = Some(value);
-        size = input
-          .try_parse(|input| {
-            input.expect_delim('/')?;
-            BackgroundSize::from_css_in(input, mode)
-          })
-          .ok();
-        continue;
-      }
-
-      if image.is_none()
-        && let Ok(value) = input.try_parse(|input| BackgroundImage::from_css_in(input, mode))
-      {
-        image = Some(value);
-        continue;
-      }
-
-      if repeat.is_none()
-        && let Ok(value) = input.try_parse(BackgroundRepeat::from_css)
-      {
-        repeat = Some(value);
-        continue;
-      }
-
-      // The first `<box>` sets `mask-origin` and `mask-clip`, a second `mask-clip` alone.
-      if box_count < 2
-        && let Ok(value) = input.try_parse(BackgroundOrigin::from_css)
-      {
-        if box_count == 0 {
-          origin = Some(value);
-        }
-        clip = Some(value);
-        box_count += 1;
-        continue;
-      }
-
-      if composite.is_none()
-        && let Ok(value) = input.try_parse(CompositeOperator::from_css)
-      {
-        composite = Some(value);
-        continue;
-      }
-
-      return Err(unexpected_token!(input.next()?,));
-    }
+    let values = parse_layer(input, mode, FillLayerType::Mask)?;
+    let mask_box = |value: Option<BackgroundOrigin>| match value {
+      Some(BackgroundOrigin::PaddingBox) => MaskBox::PaddingBox,
+      Some(BackgroundOrigin::ContentBox) => MaskBox::ContentBox,
+      _ => MaskBox::BorderBox,
+    };
 
     Ok(Self {
-      image: image.unwrap_or_default(),
-      position: position.unwrap_or_default(),
-      size: size.unwrap_or_default(),
-      repeat: repeat.unwrap_or_default(),
-      clip: clip.unwrap_or(BackgroundOrigin::BorderBox),
-      origin: origin.unwrap_or(BackgroundOrigin::BorderBox),
-      composite: composite.unwrap_or_default(),
+      image: values.image.unwrap_or_default(),
+      position: values.position.unwrap_or_default(),
+      size: values.size.unwrap_or_default(),
+      repeat: values.repeat.unwrap_or_default(),
+      clip: mask_box(values.clip.and_then(Option::<BackgroundOrigin>::from)),
+      origin: mask_box(values.origin),
+      composite: values.composite.unwrap_or_default(),
     })
   }
 

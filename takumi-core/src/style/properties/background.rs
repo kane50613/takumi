@@ -1,6 +1,9 @@
 use cssparser::{ParseError as CssParseError, Parser};
 
-use crate::style::{impl_comma_list_from_css, unexpected_token, *};
+use crate::{
+  layout::background_image_geometry::FillLayerType,
+  style::{impl_comma_list_from_css, unexpected_token, *},
+};
 
 /// Parsed `background` shorthand value.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -43,87 +46,141 @@ fn parse_attachment<'i>(input: &mut Parser<'i>) -> ParseResult<'i, ()> {
   Err(CssParseError::unexpected_token())
 }
 
-impl<'i> FromCss<'i> for Background {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let mut color = None;
-    let mut image = None;
-    let mut position = None;
-    let mut size = None;
-    let mut repeat = None;
-    let mut origin = None;
-    let mut clip = None;
-    let mut box_count = 0u8;
-    let mut has_attachment = false;
+/// The values one layer of the `background` or `mask` shorthand names.
+pub(super) struct LayerValues {
+  pub color: Option<ColorInput>,
+  pub image: Option<BackgroundImage>,
+  pub position: Option<PositionValue>,
+  pub size: Option<BackgroundSize>,
+  pub repeat: Option<BackgroundRepeat>,
+  pub origin: Option<BackgroundOrigin>,
+  pub clip: Option<BackgroundClip>,
+  pub composite: Option<CompositeOperator>,
+}
 
-    while !input.is_exhausted() && !next_is_comma(input) {
-      if color.is_none()
-        && let Ok(value) = input.try_parse(ColorInput::from_css)
-      {
-        color = Some(value);
-        continue;
-      }
+/// Parses a layer of either shorthand. A mask layer takes `mask-composite` and no color or
+/// attachment.
+// One copy for both shorthands, which keeps the wasm small.
+#[inline(never)]
+pub(super) fn parse_layer<'i>(
+  input: &mut Parser<'i>,
+  mode: ParseMode,
+  kind: FillLayerType,
+) -> ParseResult<'i, LayerValues> {
+  let mut color = None;
+  let mut image = None;
+  let mut position = None;
+  let mut size = None;
+  let mut repeat = None;
+  let mut origin = None;
+  let mut clip = None;
+  let mut box_count = 0u8;
+  let mut has_attachment = false;
+  let mut composite = None;
+  let is_mask = matches!(kind, FillLayerType::Mask);
 
-      if position.is_none()
-        && let Ok(value) =
-          input.try_parse(|input| PositionValue::parse(input, PositionSyntax::Background, mode))
-      {
-        position = Some(value);
-
-        size = input
-          .try_parse(|input| {
-            input.expect_delim('/')?;
-            BackgroundSize::from_css_in(input, mode)
-          })
-          .ok();
-
-        continue;
-      }
-
-      if image.is_none()
-        && let Ok(value) = input.try_parse(|input| BackgroundImage::from_css_in(input, mode))
-      {
-        image = Some(value);
-        continue;
-      }
-
-      if repeat.is_none()
-        && let Ok(value) = input.try_parse(BackgroundRepeat::from_css)
-      {
-        repeat = Some(value);
-        continue;
-      }
-
-      // Approximate: takumi never scrolls, so `scroll` and `local` paint alike, and `fixed`, which
-      // positions against the viewport, paints like them too.
-      if !has_attachment && input.try_parse(parse_attachment).is_ok() {
-        has_attachment = true;
-        continue;
-      }
-
-      // A `<box>` value: the first sets origin (and clip), a second overrides
-      // clip only. https://drafts.csswg.org/css-backgrounds/#background
-      if box_count < 2
-        && let Ok(value) = input.try_parse(BackgroundClip::from_css)
-      {
-        if box_count == 0 {
-          origin = Option::<BackgroundOrigin>::from(value);
-        }
-        clip = Some(value);
-        box_count += 1;
-        continue;
-      }
-
-      return Err(unexpected_token!(input.next()?,));
+  while !input.is_exhausted() && !next_is_comma(input) {
+    if !is_mask
+      && color.is_none()
+      && let Ok(value) = input.try_parse(ColorInput::from_css)
+    {
+      color = Some(value);
+      continue;
     }
 
+    if position.is_none()
+      && let Ok(value) =
+        input.try_parse(|input| PositionValue::parse(input, PositionSyntax::Background, mode))
+    {
+      position = Some(value);
+
+      size = input
+        .try_parse(|input| {
+          input.expect_delim('/')?;
+          BackgroundSize::from_css_in(input, mode)
+        })
+        .ok();
+
+      continue;
+    }
+
+    if image.is_none()
+      && let Ok(value) = input.try_parse(|input| BackgroundImage::from_css_in(input, mode))
+    {
+      image = Some(value);
+      continue;
+    }
+
+    if repeat.is_none()
+      && let Ok(value) = input.try_parse(BackgroundRepeat::from_css)
+    {
+      repeat = Some(value);
+      continue;
+    }
+
+    // Approximate: takumi never scrolls, so `scroll` and `local` paint alike, and `fixed`, which
+    // positions against the viewport, paints like them too.
+    if !is_mask && !has_attachment && input.try_parse(parse_attachment).is_ok() {
+      has_attachment = true;
+      continue;
+    }
+
+    // A `<box>` value: the first sets origin (and clip), a second overrides
+    // clip only. https://drafts.csswg.org/css-backgrounds/#background
+    if box_count < 2
+      && let Ok(value) = input.try_parse(|input| match kind {
+        FillLayerType::Background => BackgroundClip::from_css(input),
+        FillLayerType::Mask => MaskBox::from_css(input).map(BackgroundClip::from),
+      })
+    {
+      if box_count == 0 {
+        origin = Option::<BackgroundOrigin>::from(value);
+      }
+      clip = Some(value);
+      box_count += 1;
+      continue;
+    }
+
+    if is_mask
+      && composite.is_none()
+      && let Ok(value) = input.try_parse(CompositeOperator::from_css)
+    {
+      composite = Some(value);
+      continue;
+    }
+
+    let token = input.next()?;
+
+    return Err(match kind {
+      FillLayerType::Background => unexpected_token!(Background, token),
+      FillLayerType::Mask => unexpected_token!(MaskLayer, token),
+    });
+  }
+
+  Ok(LayerValues {
+    color,
+    image,
+    position,
+    size,
+    repeat,
+    origin,
+    clip,
+    composite,
+  })
+}
+
+impl<'i> FromCss<'i> for Background {
+  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+    let values = parse_layer(input, mode, FillLayerType::Background)?;
+
     Ok(Background {
-      color,
-      image: image.unwrap_or_default(),
-      position: position.unwrap_or_default(),
-      size: size.unwrap_or_default(),
-      repeat: repeat.unwrap_or_default(),
-      clip: clip.unwrap_or_default(),
-      origin: origin.unwrap_or_default(),
+      color: values.color,
+      image: values.image.unwrap_or_default(),
+      position: values.position.unwrap_or_default(),
+      size: values.size.unwrap_or_default(),
+      repeat: values.repeat.unwrap_or_default(),
+      clip: values.clip.unwrap_or_default(),
+      origin: values.origin.unwrap_or_default(),
     })
   }
 

@@ -17,7 +17,7 @@ use crate::{
   style::{
     AbsoluteColor, BackgroundClip, BackgroundImage, BackgroundOrigin, BackgroundRepeat,
     BackgroundRepeatStyle, BackgroundSize, BlendMode, BorderCollapse, BorderStyle,
-    BoxDecorationBreak, CompositeOperator, ComputedStyle, IntrinsicSizing, Length,
+    BoxDecorationBreak, CompositeOperator, ComputedStyle, IntrinsicSizing, Length, MaskBox,
     PositionComponent, PositionValue, SizingContext,
   },
 };
@@ -42,20 +42,20 @@ pub struct BackgroundLayer<'i> {
   /// `ShouldApplyBlendOperation` leaves it.
   pub composite: CompositeOperator,
   /// A mask layer's `mask-clip`.
-  pub clip: BackgroundOrigin,
+  pub clip: MaskBox,
 }
 
 /// The box `values` names for the mask layer at `index`, the border box where they name none.
-fn mask_box(values: &[BackgroundOrigin], index: usize) -> BackgroundOrigin {
+fn mask_box(values: &[MaskBox], index: usize) -> MaskBox {
   if values.is_empty() {
-    return BackgroundOrigin::BorderBox;
+    return MaskBox::BorderBox;
   }
   values[index % values.len()]
 }
 
 /// Blink's `EFillLayerType`: whether a layer paints a background or a mask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FillLayerType {
+pub(crate) enum FillLayerType {
   Background,
   Mask,
 }
@@ -102,8 +102,8 @@ pub struct FillLayers<'s> {
   blend_modes: &'s [BlendMode],
   clip: FillBox,
   origin: FillBox,
-  mask_clips: &'s [BackgroundOrigin],
-  mask_origins: &'s [BackgroundOrigin],
+  mask_clips: &'s [MaskBox],
+  mask_origins: &'s [MaskBox],
   composites: &'s [CompositeOperator],
 }
 
@@ -204,8 +204,8 @@ impl<'s> FillLayers<'s> {
     let (clip, origin) = match self.kind {
       FillLayerType::Background => (self.clip, self.origin),
       FillLayerType::Mask => (
-        mask_box(self.mask_clips, index).into(),
-        mask_box(self.mask_origins, index).into(),
+        BackgroundOrigin::from(mask_box(self.mask_clips, index)).into(),
+        BackgroundOrigin::from(mask_box(self.mask_origins, index)).into(),
       ),
     };
 
