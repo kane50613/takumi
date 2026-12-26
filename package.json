@@ -28,11 +28,11 @@
     "typecheck": "bun --filter '@takumi-rs/*' --filter 'takumi-*' typecheck"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "0.18.5",
+    "@arethetypeswrong/cli": "0.18.6",
     "@types/bun": "^1.4.5",
     "knip": "^6.51.1",
     "lefthook": "^2.2.4",
-    "oxfmt": "^0.78.0",
+    "oxfmt": "^0.83.0",
     "oxlint": "^1.96.0",
     "publint": "^0.3.25",
     "tegami": "^1.5.0",
@@ -43,16 +43,16 @@
     "dompurify": "3.5.1",
     "rolldown-plugin-dts": "0.30.2",
     "takumi-js": "workspace:*",
-    "tar": "8.1.2",
-    "vite": "8.3.8",
-    "waku": "1.0.0-rc.4",
-    "ws": "8.23.1"
+    "tar": "8.1.10",
+    "vite": "8.4.4",
+    "waku": "1.0.0-rc.7",
+    "ws": "8.23.4"
   },
   "catalog": {
     "@tailwindcss/vite": "^4.3.5",
     "@types/bun": "^1.4.4",
     "@types/node": "^26.6.6",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "^19.3.0",
     "csstype": "^3.2.3",
     "lucide-react": "^1.75.0",
@@ -60,7 +60,7 @@
     "react-dom": "^19.3.1",
     "shiki": "^4.6.0",
     "tailwindcss": "^4.3.5",
-    "tsdown": "0.23.7",
+    "tsdown": "0.23.11",
     "typescript": "^7.0.2",
     "unrun": "^0.3.1",
     "vite": "^8.3.8"

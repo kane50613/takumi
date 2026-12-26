@@ -40,7 +40,7 @@ log = "0.4"
 napi-build = "2"
 napi-derive = "3"
 pastey = "0.2"
-pdf-writer = "0.15"
+pdf-writer = "0.16"
 precomputed-hash = "0.1"
 pretty_assertions = "1"
 quick-xml = "0.42"
@@ -63,7 +63,7 @@ zune-core = "0.5"
 zune-jpeg = "0.5"
 
 [workspace.dependencies.quick_cache]
-version = "0.7"
+version = "0.8"
 default-features = false
 
 [workspace.dependencies.libz-rs-sys]
