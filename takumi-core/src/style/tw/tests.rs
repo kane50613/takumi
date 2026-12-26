@@ -3,6 +3,8 @@ use std::{assert_matches, collections::HashMap, ptr, sync::Arc};
 use super::{builder::TailwindDeclarationBuilder, parser::*, *};
 use crate::{
   Cache,
+  fonts::shaping::testing::GEIST,
+  layout::{inline::testing::render_root, node::Node},
   style::{ComputedStyle, LonghandId, PropertyRule, Stamped, Style, properties::BackgroundImage},
   viewport::{ColorScheme, MediaTarget},
 };
@@ -2549,6 +2551,26 @@ fn test_utilities_that_set_a_single_property() {
       StyleDeclaration::align_items(AlignItems::SafeCenter),
     ),
     (
+      "items-end-safe",
+      StyleDeclaration::align_items(AlignItems::SafeFlexEnd),
+    ),
+    (
+      "items-end",
+      StyleDeclaration::align_items(AlignItems::FlexEnd),
+    ),
+    (
+      "justify-start",
+      StyleDeclaration::justify_content(JustifyContent::FlexStart),
+    ),
+    (
+      "justify-[start]",
+      StyleDeclaration::justify_content(JustifyContent::Start),
+    ),
+    (
+      "justify-items-end",
+      StyleDeclaration::justify_items(AlignItems::End),
+    ),
+    (
       "max-w-prose",
       StyleDeclaration::max_width(Length::Ch(65.0).into()),
     ),
@@ -2589,4 +2611,15 @@ fn test_space_and_divide_style_the_children() {
 
   assert!(TwRule::parse("[&_ul]:space-y-2").is_some());
   assert!(TwRule::parse("before:space-y-2").is_none());
+}
+
+#[test]
+fn a_border_style_resets_the_width_below_every_author_rule() {
+  let tw = TailwindValues::from_str("border-dashed").expect("a utility");
+
+  for (css, width) in [("@layer base { * { border-width: 4px } }", 4.0), ("", 0.0)] {
+    let node = render_root(GEIST, "Geist", Node::container([]).with_tw(tw.clone()), css);
+
+    assert_eq!(node.border_px().top, width, "{css}");
+  }
 }

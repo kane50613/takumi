@@ -14,4 +14,16 @@ These classes were ignored with a warning and now do what Tailwind does.
 - **Shape:** `skew-*`, `bg-gradient-to-*`, `border-s-*`, `border-e-*`, `rounded-s-*`, `rounded-ss-*` and the other corners by text direction, and negative `outline-offset-*`.
 - **Visibility:** `sr-only` and `not-sr-only`.
 
-`border-dashed` and the other border styles no longer draw a side that has no width. `border-b-2 border-dashed` draws the bottom only.
+In `tw`, `border-dashed` and the other border styles no longer draw a side that has no width. `border-b-2 border-dashed` draws the bottom only.
+
+`justify-*`, `items-*`, `self-*`, `content-*` and `justify-self-*` with `start` or `end` now follow a reversed container, as in Tailwind.
+
+```tsx
+<div tw="flex flex-row-reverse justify-start">…</div>
+
+// Before
+// The children sat on the left.
+
+// After
+// The children sit on the right, where the reversed row starts.
+```
