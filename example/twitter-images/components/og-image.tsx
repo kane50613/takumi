@@ -7,8 +7,6 @@ export const height = 630;
 
 export const fonts = ["geist/Geist[wght].woff2"];
 
-export const images = [{ src: "sticker.svg", path: "../../docs/public/sticker.svg" }];
-
 export default function OgImage() {
   return (
     <div
@@ -17,12 +15,12 @@ export default function OgImage() {
         flexDirection: "column",
         width: "100%",
         height: "100%",
-        backgroundColor: "#eecbd7",
-        color: "#161616",
+        backgroundColor: "#ffc4da",
+        color: "#121212",
         fontFamily: "Geist",
       }}
     >
-      <div style={{ height: "60%" }}>
+      <div style={{ height: "60%", flexShrink: 0 }}>
         <Mark columns={6} />
       </div>
       <div
@@ -30,16 +28,18 @@ export default function OgImage() {
           display: "flex",
           flex: 1,
           alignItems: "center",
-          justifyContent: "space-between",
-          padding: "0 48px",
+          padding: "0 44px",
+          fontSize: 104,
+          fontWeight: 600,
+          lineHeight: 1,
+          letterSpacing: "-0.045em",
         }}
       >
-        <div style={{ fontSize: 84, fontWeight: 600, lineHeight: 1, letterSpacing: "-0.045em" }}>
+        <div>
           JSX and CSS to images
           <br />
           and PDFs. No browser.
         </div>
-        <img src="sticker.svg" alt="" style={{ height: 84 }} />
       </div>
     </div>
   );

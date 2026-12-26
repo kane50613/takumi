@@ -1,6 +1,6 @@
-import OgImage, { fonts, images } from "./og-image";
+import OgImage, { fonts } from "./og-image";
 
-export { fonts, images };
+export { fonts };
 
 export const name = "github-social-preview";
 

@@ -268,14 +268,14 @@ export function Stage() {
             fetchPriority="high"
             width={1200}
             height={630}
-            className="absolute inset-0 size-full bg-[#dcdce1] dark:brightness-[0.85]"
+            className="absolute inset-0 size-full bg-[#ffe3d8] dark:brightness-95"
           />
         )}
         <canvas
           ref={canvas}
           role="img"
           aria-label="The word Takumi in six letters built from CSS boxes"
-          className="absolute inset-0 size-full dark:brightness-[0.85]"
+          className="absolute inset-0 size-full dark:brightness-95"
         />
         <button
           type="button"

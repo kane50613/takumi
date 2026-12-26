@@ -222,17 +222,17 @@ function Scripts() {
 
 const DIM: Colors = [["#141414", "#212123"]];
 const GLOW: Colors = [
-  ["linear-gradient(#232038, #1f2a44)", "linear-gradient(100deg, #6f86c9, #8f7fc4 50%, #b783b4)"],
-  ["linear-gradient(#b98a4a, #d6b27a)", "radial-gradient(#f3ead2, #e6d3a3)"],
+  ["linear-gradient(#2a1f5c, #1d2f6b)", "linear-gradient(100deg, #6f9bff, #a98bff 50%, #ff8fd0)"],
+  ["linear-gradient(#ffb25e, #ffd98a)", "radial-gradient(#fff6dc, #ffe2a0)"],
   [
-    "repeating-linear-gradient(45deg, #d9a5b8 0 6%, #dfb1c2 6% 12%)",
-    "conic-gradient(#8a4f7d, #f0d3de, #8a4f7d)",
+    "repeating-linear-gradient(45deg, #ffa8c8 0 6%, #ffbcd5 6% 12%)",
+    "conic-gradient(#a34f98, #ffd3e4, #a34f98)",
   ],
-  ["radial-gradient(#ecd3dc, #cf94aa)", "repeating-radial-gradient(#141414 0 8%, #2a2326 8% 16%)"],
-  ["linear-gradient(#6faea2, #2f5f6b)", "linear-gradient(#eef3f1, #bcded6)"],
+  ["radial-gradient(#ffe0ea, #ff9dc0)", "repeating-radial-gradient(#121212 0 8%, #33252b 8% 16%)"],
+  ["linear-gradient(#5fd0b8, #1f7384)", "linear-gradient(#f3fffb, #b5f0df)"],
   [
-    "conic-gradient(#1f2a44, #b783b4, #1f2a44)",
-    "linear-gradient(100deg, #e9e9ec, #a9a9b5 40%, #50505e 55%, #e9e9ec)",
+    "conic-gradient(#1d2f6b, #ff8fd0, #1d2f6b)",
+    "linear-gradient(100deg, #ffffff, #b4b4c6 40%, #4c4c60 55%, #ffffff)",
   ],
 ];
 
