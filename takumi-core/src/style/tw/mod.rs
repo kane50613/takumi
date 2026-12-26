@@ -18,7 +18,7 @@ use std::{
 pub(crate) use namespace::Namespace;
 pub(crate) use rule::{TwRule, TwSelector};
 use serde::{Deserialize, Deserializer, de::Error as DeError};
-pub(crate) use variant::{Breakpoint, BreakpointOverrides};
+pub(crate) use variant::{Breakpoint, BreakpointOverrides, waits_for_interaction};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
@@ -161,6 +161,11 @@ impl PartialEq for TailwindValues {
 }
 
 impl TailwindValues {
+  /// The class list as written.
+  pub(crate) fn source(&self) -> &str {
+    &self.source
+  }
+
   /// The utilities' rules, in the order they were written, compiled the first time through
   /// `cache`, or in place without one.
   pub(crate) fn rules(&self, cache: Option<&TailwindCache>) -> &[Arc<TwRule>] {

@@ -1992,7 +1992,7 @@ define_style! {
     /// Blink's `misc->misc4` field group, which Blink nests in `misc`.
     misc4_data: StyleMisc4Data {
       text_overflow: TextOverflow where anonymous = true,
-      translate: SpacePair<Length>,
+      translate: Option<SpacePair<Length>> where parse = parse_translate_property,
     }
     /// Blink's `inherited` field group, plus the inherited fields Blink keeps on `ComputedStyleBase` itself.
     inherited_data: StyleInheritedData {

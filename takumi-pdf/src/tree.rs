@@ -10,6 +10,7 @@ use takumi_core::{
     inline::GraphemeImages,
     layout_view::LayoutView,
     node::{Node, NodeKind},
+    omissions::Omissions,
     page_sizes::{PageSizer, PageSizes},
     paged_layout::PagedLayout,
     tree::{LayoutResults, RenderNode},
@@ -42,6 +43,7 @@ pub(crate) struct TreeInputs<'g> {
   pub(crate) cache: Cache,
   pub(crate) font_families: Option<FontFamily>,
   pub(crate) lang: Option<Lang>,
+  pub(crate) omissions: Omissions,
 }
 
 impl TreeInputs<'_> {
@@ -68,6 +70,7 @@ impl TreeInputs<'_> {
     let node = fill_root(node, viewport);
     let root = RenderNode::from_initial_containing_block(&self.context(viewport), node);
 
+    self.omissions.report(&root);
     PreparedTree::lay_out(root, viewport)
   }
 
@@ -112,6 +115,9 @@ impl TreeInputs<'_> {
     // its preorder position names in the tree it was taken from.
     let source = has_page_counters(&node).then(|| node.clone());
     let mut root = RenderNode::from_initial_containing_block(&self.context(viewport), node);
+
+    self.omissions.report(&root);
+
     let fixed = take_repeating_fixed(&mut root);
     let repeated = frames.try_map_shared(
       |frame| frame.page_area,

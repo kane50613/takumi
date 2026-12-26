@@ -6,10 +6,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+#[cfg(feature = "images")]
+use takumi_core::resources::image::ImageSource;
 #[cfg(all(feature = "svg", feature = "images"))]
-use takumi_core::resources::image::SvgPicture;
-#[cfg(all(feature = "images", feature = "svg"))]
-use takumi_core::resources::image::{ImageSource, SvgSource};
+use takumi_core::resources::image::{SvgPicture, SvgSource};
 #[cfg(feature = "images")]
 use takumi_core::{
   blur::{blur_alpha, image_filter_sigma},
@@ -62,7 +62,7 @@ use crate::{
     pdf_path, pdf_stops, pop_transforms, positioned, shape_path, spread,
   },
   shadow::Band,
-  tags::TagCollector,
+  tags::{TagCollector, image_alt, is_image},
   tree::draws,
   window::{LineFrame, Window},
   writer::{
@@ -228,6 +228,12 @@ impl Emitter<'_> {
     self.tagged.then_some(self.document.tags.as_ref()?)
   }
 
+  /// What generated content with `alternative` text reads as where it draws now, `None` when the
+  /// walk does not tag.
+  fn read_alternative<'t>(&self, alternative: &'t Rc<str>) -> Option<&'t str> {
+    Some(self.tags()?.borrow_mut().read(alternative))
+  }
+
   /// The marked-content tag a node's own content opens.
   fn content_tag<'t>(&self, node: &'t RenderNode) -> ContentTag<'t> {
     match node.context.style.lang.as_ref().map(Lang::as_str) {
@@ -369,6 +375,7 @@ impl Emitter<'_> {
           text: None,
           shadow: None,
           through: None,
+          content: None,
         },
       );
 
@@ -508,7 +515,7 @@ impl Emitter<'_> {
       return;
     }
 
-    self.in_artifact(surface, |surface| {
+    let draw = |surface: &mut Surface| {
       match (mask, &clip) {
         (Some(border), _) => {
           let stream = border_mask_stream(&border, background.size, origin, surface);
@@ -520,7 +527,15 @@ impl Emitter<'_> {
       }
       self.paint_background_layers(node, background, frame, surface);
       surface.pop();
-    });
+    };
+
+    // A gradient in `content` with alternative text is that content, not a decoration of its box.
+    if !self.tagged || node.alternative_text.is_none() {
+      return self.in_artifact(surface, draw);
+    }
+    self.start_tagged_node(node, surface);
+    draw(surface);
+    surface.end_tagged();
   }
 
   /// Draws one layer, a repeated one as a single pattern tile.
@@ -1069,14 +1084,9 @@ impl Emitter<'_> {
     if w <= 0.0 || h <= 0.0 {
       return;
     }
-    let Ok(source) = image.src.resolve(context) else {
+    let Some((source, (iw, ih))) = drawn_source(image, context) else {
       return;
     };
-    let (iw, ih) = source.size(&context.sizing);
-
-    if iw <= 0.0 || ih <= 0.0 {
-      return;
-    }
     let replaced = BoxPainter::new(context, layout).replaced_content(Size {
       width: iw,
       height: ih,
@@ -1282,7 +1292,7 @@ impl Emitter<'_> {
       node_id,
       frame.layout,
       |painted, font_style| {
-        self.draw_runs(painted, frame, font_style, surface);
+        self.draw_runs(node, painted, frame, font_style, surface);
 
         if let OwnContent::Inline(_) = content {
           self.emit_inline_boxes(node, painted, frame, surface);
@@ -1296,6 +1306,7 @@ impl Emitter<'_> {
   /// painting them at `frame`.
   fn draw_runs(
     &mut self,
+    node: &RenderNode,
     painted: &PaintedInline<'_>,
     frame: BoxFrame,
     font_style: &SizedFontStyle,
@@ -1310,6 +1321,10 @@ impl Emitter<'_> {
       text: Some(painted.text()),
       shadow: None,
       through: None,
+      content: Some(PaintedContent {
+        owner: node,
+        spans: &painted.spans,
+      }),
     };
 
     lines.paint(&painted.spans, font_style, frame, &mut device);
@@ -1444,7 +1459,14 @@ impl Emitter<'_> {
   /// Opens the marked-content region a node's own content draws in: an
   /// artifact for a decorative image, otherwise a region recorded at `path`.
   fn start_node_region(&self, node: &RenderNode, path: Option<&[usize]>, surface: &mut Surface) {
-    if decorative_image(node) {
+    // An image in `content` is one box of it, and another may have read the alternative.
+    let reads_nothing = match &node.alternative_text {
+      Some(alternative) if is_image(node) => {
+        !image_draws(node) || self.read_alternative(alternative) == Some("")
+      }
+      _ => decorative_image(node),
+    };
+    if reads_nothing {
       surface.start_tagged(ContentTag::Artifact);
       return;
     }
@@ -2370,6 +2392,14 @@ struct TextDevice<'e, 'x, 's, 'a> {
   /// While a `background-clip: text` mask draws, the fills each of its shapes and glyphs shows
   /// in place of its own paint.
   through: Option<Rc<[GlyphBackground]>>,
+  /// Where the glyphs come from, unless they only draw a mask.
+  content: Option<PaintedContent<'e>>,
+}
+
+/// The inline content a [`TextDevice`] paints for `owner`.
+struct PaintedContent<'e> {
+  owner: &'e RenderNode,
+  spans: &'e [ProcessedInlineSpan<'e>],
 }
 
 impl TextDevice<'_, '_, '_, '_> {
@@ -2673,13 +2703,15 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
     };
 
     if owned {
-      self.device.surface.draw_invisible_glyphs(
-        origin,
-        &glyphs,
-        font,
-        text,
-        run.glyph_run.font_size,
-      );
+      self.read_run(run, true, |device| {
+        device.device.surface.draw_invisible_glyphs(
+          origin,
+          &glyphs,
+          font,
+          text,
+          run.glyph_run.font_size,
+        );
+      });
     }
   }
 
@@ -2695,7 +2727,9 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
       (GlyphFill::Text | GlyphFill::Mask, _) => (None, true),
     };
 
-    self.paint_glyph_run(run, frame, fills.as_deref().unwrap_or_default(), with_paint);
+    self.read_run(run, with_paint && self.shadow.is_none(), |device| {
+      device.paint_glyph_run(run, frame, fills.as_deref().unwrap_or_default(), with_paint);
+    });
   }
 
   /// Approximate: each shape of the mask paints the fills itself, since viewers disagree on
@@ -2723,6 +2757,48 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 }
 
 impl TextDevice<'_, '_, '_, '_> {
+  /// Runs `draw`, which draws `run`, read as the alternative text of the run's content: an empty
+  /// one makes the run an artifact. Only a run that `speaks` carries it, so a shadow does not.
+  fn read_run(&mut self, run: &PositionedInlineRun, speaks: bool, draw: impl FnOnce(&mut Self)) {
+    let emitter = self.emitter;
+    let alternative = self.content.as_ref().and_then(|content| {
+      let id = run.glyph_run.brush.source_span_id?;
+      let ProcessedInlineSpan::Text {
+        alternative_text, ..
+      } = content.spans.get(id as usize)?
+      else {
+        return None;
+      };
+
+      Some((content.owner, alternative_text.as_ref()?))
+    });
+    let Some((owner, alternative)) = alternative.filter(|_| emitter.tagged) else {
+      return draw(self);
+    };
+
+    // An artifact may not sit in tagged content, so it takes the owner's region over. A group
+    // is a stream of its own that cannot, and reads the run as nothing instead.
+    if alternative.is_empty()
+      && self.device.stack.is_empty()
+      && self.device.surface.in_marked_content()
+    {
+      self.device.surface.end_tagged();
+      self.device.surface.start_tagged(ContentTag::Artifact);
+      draw(self);
+      self.device.surface.end_tagged();
+      emitter.start_tagged_node(owner, self.device.surface);
+      return;
+    }
+
+    let text = speaks
+      .then(|| emitter.read_alternative(alternative))
+      .flatten();
+
+    self.device.surface.start_actual_text(text.unwrap_or(""));
+    draw(self);
+    self.device.surface.end_actual_text();
+  }
+
   /// Paints `fills` seen through `run`'s glyphs in the block at `frame`, then the glyphs themselves
   /// `with_paint`, or their shadow while one is open.
   fn paint_glyph_run(
@@ -3033,12 +3109,35 @@ fn image_label(src: &ImageSourceInput) -> &str {
   }
 }
 
-/// Whether the node is an image explicitly marked decorative (`alt=""`), so its content is emitted
-/// as an artifact instead of a `Figure` element.
+/// The source of `image` and its size, `None` when it is not loaded or has no size.
+#[cfg(feature = "images")]
+fn drawn_source(image: &ImageData, context: &RenderContext) -> Option<(ImageSource, (f32, f32))> {
+  let source = image.src.resolve(context).ok()?;
+  let (width, height) = source.size(&context.sizing);
+
+  (width > 0.0 && height > 0.0).then_some((source, (width, height)))
+}
+
+/// Whether the image of a node draws, so that one which is not loaded leaves the alternative text to
+/// the next.
+#[cfg(feature = "images")]
+fn image_draws(node: &RenderNode) -> bool {
+  if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|source| &source.kind) {
+    return drawn_source(image, &node.image_context(&node.context)).is_some();
+  }
+
+  true
+}
+
+#[cfg(not(feature = "images"))]
+fn image_draws(_node: &RenderNode) -> bool {
+  true
+}
+
+/// Whether the node is an image explicitly marked decorative by an empty alternate text, so its
+/// content is emitted as an artifact instead of a `Figure` element.
 fn decorative_image(node: &RenderNode) -> bool {
-  node.node.as_ref().is_some_and(|source| {
-    source.tag_name().is_some_and(|name| name == "img") && source.alt() == Some("")
-  })
+  image_alt(node) == Some("")
 }
 
 /// The stroke that fakes bold for a face with no weight of its own to reach, at the width the

@@ -727,7 +727,7 @@ fn test_transform_utilities_resolve_to_standard_longhands() {
 
   assert_eq!(
     style.misc4_data.translate,
-    SpacePair::from_pair(Length::Rem(1.0), Length::Rem(2.0))
+    Some(SpacePair::from_pair(Length::Rem(1.0), Length::Rem(2.0)))
   );
   assert_eq!(
     style.misc3_data.scale,
@@ -1963,8 +1963,10 @@ fn test_translate_composes_through_variables() {
     Style::from(values.into_declaration_block(Viewport::new((100, 100)), &Default::default()))
       .inherit(&ComputedStyle::default());
 
-  assert_eq!(computed.misc4_data.translate.x, Length::Rem(1.0));
-  assert_eq!(computed.misc4_data.translate.y, Length::Rem(-0.5));
+  assert_eq!(
+    computed.misc4_data.translate,
+    Some(SpacePair::from_pair(Length::Rem(1.0), Length::Rem(-0.5)))
+  );
 }
 
 #[test]

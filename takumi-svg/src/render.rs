@@ -14,6 +14,7 @@ use takumi_core::{
     inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
+    omissions::Omissions,
     tree::RenderNode,
   },
   paint_chunk::OutlineRange,
@@ -99,11 +100,11 @@ pub fn render(options: SvgOptions<'_>) -> Result<String> {
     )))
     .build();
 
-  let scene = Scene::lay_out(
-    RenderNode::from_node(&context, options.node),
-    viewport,
-    true,
-  )?;
+  let root = RenderNode::from_node(&context, options.node);
+
+  Omissions::default().report(&root);
+
+  let scene = Scene::lay_out(root, viewport, true)?;
   let mut doc = SvgDocument::new(scene.size.width, scene.size.height)?;
 
   SceneEmitter { scene: &scene }.emit(&mut doc)?;
