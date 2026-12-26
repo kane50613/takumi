@@ -69,7 +69,7 @@ const markdown = [
 // Fumapress names its page trees by content.
 const caching = [
   {
-    src: "^/(?:fonts|home|images|templates|blog/[\\w-]+)/[^/]+(?:/[^/]+)*\\.(?:avif|webp|png|jpg|svg|woff2)$|^/(?:sticker|logo)\\.svg$",
+    src: "^/(?:fonts|home|images|showcase|templates|blog/[\\w-]+)/[^/]+(?:/[^/]+)*\\.(?:avif|webp|png|jpg|svg|woff2)$|^/(?:sticker|logo)\\.svg$",
     headers: { "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800" },
     continue: true,
   },
