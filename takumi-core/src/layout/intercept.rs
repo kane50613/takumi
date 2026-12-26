@@ -84,8 +84,9 @@ pub(crate) fn skips_ink(character: char) -> bool {
   let code = u32::from(character);
 
   !matches!(character, '/' | '\\' | '_')
-    && !is_cjk_ideograph_or_symbol(character)
-    && !NO_SKIP_INK_BLOCKS.iter().any(|range| range.contains(&code))
+    && (character.is_ascii()
+      || !is_cjk_ideograph_or_symbol(character)
+        && !NO_SKIP_INK_BLOCKS.iter().any(|range| range.contains(&code)))
 }
 
 /// The Hangul and Linear B blocks `CanTextDecorationSkipInk` adds.
