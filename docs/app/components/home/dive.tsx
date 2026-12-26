@@ -18,11 +18,16 @@ export function Dive({
     const panel = target.closest<HTMLElement>("[data-panel]");
     const stage = currentTarget.firstElementChild;
 
-    if (panel && stage && target.matches(":focus-visible")) {
+    // Stacked panels need no help, since the browser scrolls to what has focus.
+    if (
+      panel &&
+      stage &&
+      target.matches(":focus-visible") &&
+      getComputedStyle(stage).position === "sticky"
+    ) {
       const top = currentTarget.getBoundingClientRect().top + scrollY;
-      const isStacked = getComputedStyle(stage).position !== "sticky";
 
-      scrollTo({ top: top + Number(panel.dataset.panel) * innerHeight * (isStacked ? 1 : zoom) });
+      scrollTo({ top: top + Number(panel.dataset.panel) * stage.clientHeight * zoom });
     }
   };
 

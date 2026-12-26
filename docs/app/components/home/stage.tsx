@@ -184,10 +184,12 @@ export function Stage() {
 
       const passed = Math.min(now - before, 50);
       const morphed = morph(now);
+      // A paused picture still follows the hand that resizes it.
+      const flowed = (held.current || !isPaused()) && flow(passed);
 
       before = now;
 
-      if (flow(passed) || morphed) {
+      if (flowed || morphed) {
         draw();
       }
     };
