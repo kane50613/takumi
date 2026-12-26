@@ -29,16 +29,16 @@ Use the `style` prop, a stylesheet in `css` or `<style>`, or Tailwind classes in
 
 ## Where it differs from a browser
 
-| Topic           | In Takumi                                                                                                      |
-| :-------------- | :------------------------------------------------------------------------------------------------------------- |
-| Fonts           | No system fonts. The built-in Geist covers Western European text only. [Load fonts](/docs/fonts) for the rest. |
-| Interaction     | `:hover` and `:focus` never match.                                                                             |
-| `@media`        | Images are `screen` and PDFs are `print`. Unknown features never match.                                        |
-| Preflight       | Off by default, so elements keep their margins. See [Preflight](/docs/tailwind#preflight).                     |
-| `rem`           | 16px, unless a full HTML document sets a font size on `<html>`.                                                |
-| `writing-mode`  | Only `horizontal-tb`.                                                                                          |
-| Unsupported CSS | Unknown properties and invalid values are dropped, and the [render goes on](/docs/reference#style-properties). |
-| PDF filters     | `filter: blur()` and `drop-shadow()` [stop the render](/docs/troubleshooting).                                 |
+| Topic           | In Takumi                                                                                                                     |
+| :-------------- | :---------------------------------------------------------------------------------------------------------------------------- |
+| Fonts           | No system fonts. The built-in Geist covers Western European text only. [Load fonts](/docs/fonts) for the rest.                |
+| Interaction     | `:hover` and `:focus` never match.                                                                                            |
+| `@media`        | Images are `screen` and PDFs are `print`. Unknown features never match.                                                       |
+| Preflight       | Off by default, so elements keep their margins. See [Preflight](/docs/tailwind#preflight).                                    |
+| `rem`           | 16px, unless a full HTML document sets a font size on `<html>`.                                                               |
+| `writing-mode`  | Only `horizontal-tb`.                                                                                                         |
+| Unsupported CSS | Unknown properties and invalid values are dropped with a warning, and the [render goes on](/docs/reference#style-properties). |
+| PDF filters     | `filter: blur()` and `drop-shadow()` [stop the render](/docs/troubleshooting).                                                |
 
 To see what was dropped, read `ignoredDeclarations` on a [paint tree](/docs/paint), or the `ignored` list from `takumi paint`.
 

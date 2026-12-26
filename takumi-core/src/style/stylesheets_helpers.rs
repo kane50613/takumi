@@ -54,6 +54,17 @@ impl<'de> CssInputParseError<'de> {
     }
   }
 
+  /// Whether the input was a boolean.
+  pub(crate) fn is_boolean(&self) -> bool {
+    matches!(
+      self,
+      Self::UnexpectedType {
+        unexpected: CssUnexpected::Bool(_),
+        ..
+      }
+    )
+  }
+
   /// The input as text, as [`CssInput::into_string`] gives it.
   pub(crate) fn value(&self) -> Cow<'_, str> {
     match self {
