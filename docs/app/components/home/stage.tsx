@@ -4,6 +4,7 @@ import { type PointerEvent, useCallback, useEffect, useRef, useState } from "rea
 import { columnsFor } from "../mark";
 import type { Reply, Request } from "./worker";
 import MarkWorker from "./worker?worker";
+import { isPaused } from "./pause";
 
 type Size = { width: number; height: number };
 
@@ -125,9 +126,13 @@ export function Stage() {
 
     /** Moves the frame toward its next shape, and says whether it moved. */
     const morph = (now: number): boolean => {
+      if (isPaused()) {
+        since += now - before;
+      }
+
       const elapsed = now - since - HOLD;
 
-      if (held.current || still || elapsed < 0) {
+      if (held.current || still || isPaused() || elapsed < 0) {
         return false;
       }
 

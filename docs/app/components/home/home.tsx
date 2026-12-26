@@ -4,6 +4,7 @@ import { baseOptions } from "~/layout-config";
 import { Wall } from "../wall";
 import { InstallCommand } from "./install";
 import { Panels } from "./panels";
+import { PauseButton } from "./pause";
 import { Stage } from "./stage";
 
 const WALL = new Set([
@@ -34,6 +35,7 @@ export function Home() {
             JSX and CSS to images and PDFs. No browser.
           </h1>
           <div className="flex flex-wrap items-center justify-between gap-x-7 gap-y-1 whitespace-nowrap max-[52rem]:w-full">
+            <PauseButton className="-mr-4" />
             <InstallCommand />
             <Link
               to="/docs"

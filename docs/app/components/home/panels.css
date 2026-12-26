@@ -14,7 +14,7 @@
  * that window fills the screen. Without scroll timelines, or with reduced motion, they stack.
  */
 @media (prefers-reduced-motion: no-preference) {
-  @supports (animation-timeline: view()) {
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
     .dive {
       height: calc((var(--length) + 1) * 100svh);
       view-timeline: --dive;
@@ -98,6 +98,10 @@
   }
 }
 
+:root[data-paused] :is(.hop, .ball) {
+  animation-play-state: paused;
+}
+
 @keyframes dive-zoom {
   to {
     scale: calc(1 / var(--size));
@@ -116,21 +120,21 @@
 
 @keyframes panel-settle {
   from {
-    translate: calc(var(--x, 0) * 1cqw) calc(var(--y, 0) * 1cqh);
-    rotate: calc(var(--turn, 0) * 1deg);
+    translate: calc(var(--x, 0) * 0.3cqw) calc(var(--y, 0) * 0.3cqh);
+    rotate: calc(var(--turn, 0) * 0.5deg);
   }
 }
 
 @keyframes panel-spread {
   to {
-    translate: calc(var(--x, 0) * 0.4cqw) calc(var(--y, 0) * -0.25cqh);
+    translate: calc(var(--x, 0) * 0.4cqw) calc(var(--y, 0) * -0.08cqh);
     rotate: calc(var(--turn, 0) * 0.4deg);
   }
 }
 
 @keyframes panel-rise {
   from {
-    scale: 1 0;
+    scale: 1 0.6;
   }
 }
 
@@ -170,7 +174,7 @@
 
 @keyframes panel-ball {
   from {
-    translate: 0 -15cqh;
+    translate: 0 -11cqh;
   }
 
   to {
