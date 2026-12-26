@@ -142,6 +142,7 @@ mod bands;
 mod chunks;
 mod color_glyph;
 mod counters;
+mod date;
 mod emitter;
 mod filter;
 mod glyph;

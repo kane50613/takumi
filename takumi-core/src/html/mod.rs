@@ -359,6 +359,12 @@ pub struct ParsedHtml {
   pub links: Vec<StyleSheetLink>,
   /// The `href` of the first `<base>` element that has one, which relative URLs resolve against.
   pub base_href: Option<String>,
+  /// The text of the first `<title>` element, its white space collapsed.
+  pub title: Option<String>,
+  /// The `lang` attribute of the `<html>` element.
+  pub lang: Option<String>,
+  /// The `name` and `content` of each `<meta>` element that has both, in document order.
+  pub meta: Vec<(String, String)>,
 }
 
 impl ParsedHtml {
@@ -466,17 +472,21 @@ pub fn parse_html(source: &str, options: FromHtmlOptions) -> Result<ParsedHtml, 
     styles: Vec::new(),
     links: Vec::new(),
     base_href: None,
+    title: None,
+    lang: None,
+    meta: Vec::new(),
   };
 
-  parsed.read_style_sheets(dom.document());
+  parsed.read_document(dom.document());
 
   Ok(parsed)
 }
 
 impl ParsedHtml {
-  /// Reads the `<style>`, `<link rel="stylesheet">`, and `<base>` elements under `document`,
-  /// keeping the style sheets Blink's `CSSStyleSheet::CanBeActivated` would.
-  fn read_style_sheets(&mut self, document: NodeRef<'_>) {
+  /// Reads what `document` says beside its tree: its `<style>`, `<link rel="stylesheet">`,
+  /// `<base>`, `<title>`, and `<meta>` elements and its language. It keeps the style sheets
+  /// Blink's `CSSStyleSheet::CanBeActivated` would.
+  fn read_document(&mut self, document: NodeRef<'_>) {
     let mut sheets = Vec::new();
     let mut preferred_set: Option<&str> = None;
     let mut pending: Vec<_> = document
@@ -511,7 +521,19 @@ impl ParsedHtml {
           }
           None
         }
+        "title" => {
+          if self.title.is_none() {
+            let text = element_text(node);
+            let words: Vec<&str> = text.split_ascii_whitespace().collect();
+
+            self.title = Some(words.join(" "));
+          }
+          None
+        }
         "meta" => {
+          if let Some((name, content)) = node.attribute("name").zip(node.attribute("content")) {
+            self.meta.push((name.to_owned(), content.to_owned()));
+          }
           if node
             .attribute("http-equiv")
             .is_some_and(|equiv| equiv.eq_ignore_ascii_case("default-style"))
@@ -521,7 +543,10 @@ impl ParsedHtml {
           }
           None
         }
-        _ => {
+        local => {
+          if local == "html" {
+            self.lang = node.attribute("lang").map(str::to_owned);
+          }
           pending.extend(node.children().rev().map(|child| (child, Some(node))));
           None
         }
@@ -576,19 +601,22 @@ fn style_element(style: NodeRef<'_>, parent: Option<NodeRef<'_>>) -> Option<Styl
     return None;
   }
 
-  let text: String = style
+  Some(StyleElement {
+    text: element_text(style),
+    media: media_attribute(style).map(str::to_owned),
+    owner: parent.and_then(style_owner),
+  })
+}
+
+/// The text `element` holds itself.
+fn element_text(element: NodeRef<'_>) -> String {
+  element
     .children()
     .filter_map(|child| match child.data() {
       NodeData::Text(text) => Some(&**text),
       _ => None,
     })
-    .collect();
-
-  Some(StyleElement {
-    text,
-    media: media_attribute(style).map(str::to_owned),
-    owner: parent.and_then(style_owner),
-  })
+    .collect()
 }
 
 /// The `href` a `<link>` loads a style sheet from, as Blink's
