@@ -168,6 +168,9 @@
   --color-fd-background: var(--background);
   --color-fd-foreground: var(--foreground);
   --color-fd-popover: var(--background);
+  --color-fd-card: #121214;
+  --color-fd-secondary: var(--muted);
+  --color-fd-muted: var(--muted);
 }
 
 @theme inline {
