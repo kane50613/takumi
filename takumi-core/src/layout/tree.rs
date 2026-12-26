@@ -2332,6 +2332,10 @@ impl RenderNode {
     &children[usize::from(self.marker().is_some())..]
   }
 
+  fn is_br(&self) -> bool {
+    self.node.as_ref().is_some_and(Node::is_br)
+  }
+
   fn is_anonymous_text_item(&self) -> bool {
     self.anonymous_text_content.is_some() && self.node.is_none()
   }
@@ -2789,9 +2793,9 @@ impl RenderNode {
     if makes_items {
       children = wrap_runs(
         children,
-        |child| child.is_text_run,
+        |child| child.is_text_run || child.is_br(),
         |run| {
-          if run.len() == 1 {
+          if matches!(&run[..], [text] if !text.is_br()) {
             run
           } else if run
             .iter()
