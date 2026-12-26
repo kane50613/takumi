@@ -15,5 +15,5 @@ await render(html, { heder: "Draft" });
 // Nothing was printed, and the PDF had no header.
 
 // After
-// ignored the option `heder`, since `render` has no option of that name. Did you mean `header`?
+// takumi: ignored the option `heder`, since `render` has no option of that name. Did you mean `header`?
 ```
