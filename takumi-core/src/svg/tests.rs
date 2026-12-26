@@ -385,7 +385,7 @@ fn a_system_language_matches_in_any_case_and_by_its_first_part() {
 fn an_embedded_image_is_read_under_any_name_of_its_type() {
   let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
-  for mime in ["image/png", "image/x-png", "image/apng"] {
+  for mime in ["image/png", "image/x-png", "image/apng", "image/pjpeg"] {
     let painted = ops(&format!(
       r#"<image width="1" height="1" xlink:href="data:{mime};base64,{png}"/>"#
     ));
