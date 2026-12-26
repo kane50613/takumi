@@ -1,0 +1,2234 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="500" viewBox="0 0 540 500">
+  <rect x="0" y="0" width="540" height="500" fill="#fff"/>
+  <mask id="mk0" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp1">
+      <path d="M34 10h202c13.25 0 24 10.75 24 24v72c0 13.25-10.75 24-24 24h-202c-13.25 0-24-10.75-24-24v-72c0-13.25 10.75-24 24-24Z"/>
+    </clipPath>
+    <g clip-path="url(#cp1)">
+      <mask id="mk2" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg3" gradientUnits="userSpaceOnUse" x1="135" y1="10" x2="135" y2="130">
+          <stop offset="0" stop-color="#fff"/>
+          <stop offset="0" stop-color="#fff"/>
+          <stop offset=".016" stop-color="#fff"/>
+          <stop offset=".032" stop-color="#fff"/>
+          <stop offset=".048" stop-color="#fff"/>
+          <stop offset=".063" stop-color="#fff"/>
+          <stop offset=".079" stop-color="#fff"/>
+          <stop offset=".095" stop-color="#fff"/>
+          <stop offset=".111" stop-color="#fff"/>
+          <stop offset=".127" stop-color="#fff"/>
+          <stop offset=".143" stop-color="#fff"/>
+          <stop offset=".159" stop-color="#fff"/>
+          <stop offset=".175" stop-color="#fff"/>
+          <stop offset=".19" stop-color="#fff"/>
+          <stop offset=".206" stop-color="#fff"/>
+          <stop offset=".222" stop-color="#fff"/>
+          <stop offset=".238" stop-color="#fff"/>
+          <stop offset=".254" stop-color="#fff"/>
+          <stop offset=".27" stop-color="#fff"/>
+          <stop offset=".286" stop-color="#fff"/>
+          <stop offset=".302" stop-color="#fff"/>
+          <stop offset=".317" stop-color="#fff"/>
+          <stop offset=".333" stop-color="#fff"/>
+          <stop offset=".349" stop-color="#fff"/>
+          <stop offset=".365" stop-color="#fff"/>
+          <stop offset=".381" stop-color="#fff"/>
+          <stop offset=".397" stop-color="#fff"/>
+          <stop offset=".413" stop-color="#fff"/>
+          <stop offset=".429" stop-color="#fff"/>
+          <stop offset=".444" stop-color="#fff"/>
+          <stop offset=".46" stop-color="#fff"/>
+          <stop offset=".476" stop-color="#fff"/>
+          <stop offset=".492" stop-color="#fff"/>
+          <stop offset=".508" stop-color="#fff"/>
+          <stop offset=".524" stop-color="#fff"/>
+          <stop offset=".54" stop-color="#fff"/>
+          <stop offset=".556" stop-color="#fff"/>
+          <stop offset=".571" stop-color="#fff"/>
+          <stop offset=".587" stop-color="#fff"/>
+          <stop offset=".603" stop-color="#fff"/>
+          <stop offset=".619" stop-color="#fff"/>
+          <stop offset=".635" stop-color="#fff"/>
+          <stop offset=".651" stop-color="#fff"/>
+          <stop offset=".667" stop-color="#fff"/>
+          <stop offset=".683" stop-color="#fff"/>
+          <stop offset=".698" stop-color="#fff"/>
+          <stop offset=".714" stop-color="#fff"/>
+          <stop offset=".73" stop-color="#fff"/>
+          <stop offset=".746" stop-color="#fff"/>
+          <stop offset=".762" stop-color="#fff"/>
+          <stop offset=".778" stop-color="#fff"/>
+          <stop offset=".794" stop-color="#fff"/>
+          <stop offset=".81" stop-color="#fff"/>
+          <stop offset=".825" stop-color="#fff"/>
+          <stop offset=".841" stop-color="#fff"/>
+          <stop offset=".857" stop-color="#fff"/>
+          <stop offset=".873" stop-color="#fff"/>
+          <stop offset=".889" stop-color="#fff"/>
+          <stop offset=".905" stop-color="#fff"/>
+          <stop offset=".921" stop-color="#fff"/>
+          <stop offset=".937" stop-color="#fff"/>
+          <stop offset=".952" stop-color="#fff"/>
+          <stop offset=".968" stop-color="#fff"/>
+          <stop offset=".984" stop-color="#fff"/>
+          <stop offset="1" stop-color="#fff"/>
+        </linearGradient>
+        <rect x="10" y="10" width="250" height="120" fill="url(#lg3)"/>
+      </mask>
+      <g mask="url(#mk2)">
+        <rect x="10" y="10" width="250" height="120" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp4">
+      <path d="M34 18h202c8.84 0 16 7.16 16 16v72c0 8.84-7.16 16-16 16h-202c-8.84 0-16-7.16-16-16v-72c0-8.84 7.16-16 16-16Z"/>
+    </clipPath>
+    <g clip-path="url(#cp4)">
+      <g style="mix-blend-mode:exclusion">
+        <mask id="mk5" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+          <linearGradient id="lg6" gradientUnits="userSpaceOnUse" x1="135" y1="18" x2="135" y2="122">
+            <stop offset="0" stop-color="#fff"/>
+            <stop offset="0" stop-color="#fff"/>
+            <stop offset=".016" stop-color="#fff"/>
+            <stop offset=".032" stop-color="#fff"/>
+            <stop offset=".048" stop-color="#fff"/>
+            <stop offset=".063" stop-color="#fff"/>
+            <stop offset=".079" stop-color="#fff"/>
+            <stop offset=".095" stop-color="#fff"/>
+            <stop offset=".111" stop-color="#fff"/>
+            <stop offset=".127" stop-color="#fff"/>
+            <stop offset=".143" stop-color="#fff"/>
+            <stop offset=".159" stop-color="#fff"/>
+            <stop offset=".175" stop-color="#fff"/>
+            <stop offset=".19" stop-color="#fff"/>
+            <stop offset=".206" stop-color="#fff"/>
+            <stop offset=".222" stop-color="#fff"/>
+            <stop offset=".238" stop-color="#fff"/>
+            <stop offset=".254" stop-color="#fff"/>
+            <stop offset=".27" stop-color="#fff"/>
+            <stop offset=".286" stop-color="#fff"/>
+            <stop offset=".302" stop-color="#fff"/>
+            <stop offset=".317" stop-color="#fff"/>
+            <stop offset=".333" stop-color="#fff"/>
+            <stop offset=".349" stop-color="#fff"/>
+            <stop offset=".365" stop-color="#fff"/>
+            <stop offset=".381" stop-color="#fff"/>
+            <stop offset=".397" stop-color="#fff"/>
+            <stop offset=".413" stop-color="#fff"/>
+            <stop offset=".429" stop-color="#fff"/>
+            <stop offset=".444" stop-color="#fff"/>
+            <stop offset=".46" stop-color="#fff"/>
+            <stop offset=".476" stop-color="#fff"/>
+            <stop offset=".492" stop-color="#fff"/>
+            <stop offset=".508" stop-color="#fff"/>
+            <stop offset=".524" stop-color="#fff"/>
+            <stop offset=".54" stop-color="#fff"/>
+            <stop offset=".556" stop-color="#fff"/>
+            <stop offset=".571" stop-color="#fff"/>
+            <stop offset=".587" stop-color="#fff"/>
+            <stop offset=".603" stop-color="#fff"/>
+            <stop offset=".619" stop-color="#fff"/>
+            <stop offset=".635" stop-color="#fff"/>
+            <stop offset=".651" stop-color="#fff"/>
+            <stop offset=".667" stop-color="#fff"/>
+            <stop offset=".683" stop-color="#fff"/>
+            <stop offset=".698" stop-color="#fff"/>
+            <stop offset=".714" stop-color="#fff"/>
+            <stop offset=".73" stop-color="#fff"/>
+            <stop offset=".746" stop-color="#fff"/>
+            <stop offset=".762" stop-color="#fff"/>
+            <stop offset=".778" stop-color="#fff"/>
+            <stop offset=".794" stop-color="#fff"/>
+            <stop offset=".81" stop-color="#fff"/>
+            <stop offset=".825" stop-color="#fff"/>
+            <stop offset=".841" stop-color="#fff"/>
+            <stop offset=".857" stop-color="#fff"/>
+            <stop offset=".873" stop-color="#fff"/>
+            <stop offset=".889" stop-color="#fff"/>
+            <stop offset=".905" stop-color="#fff"/>
+            <stop offset=".921" stop-color="#fff"/>
+            <stop offset=".937" stop-color="#fff"/>
+            <stop offset=".952" stop-color="#fff"/>
+            <stop offset=".968" stop-color="#fff"/>
+            <stop offset=".984" stop-color="#fff"/>
+            <stop offset="1" stop-color="#fff"/>
+          </linearGradient>
+          <rect x="18" y="18" width="234" height="104" fill="url(#lg6)"/>
+        </mask>
+        <g mask="url(#mk5)">
+          <rect x="10" y="10" width="250" height="120" fill="#fff"/>
+        </g>
+      </g>
+    </g>
+  </mask>
+  <g mask="url(#mk0)">
+    <clipPath id="cp7">
+      <path d="M34 10h202c13.25 0 24 10.75 24 24v72c0 13.25-10.75 24-24 24h-202c-13.25 0-24-10.75-24-24v-72c0-13.25 10.75-24 24-24Z"/>
+    </clipPath>
+    <g clip-path="url(#cp7)">
+      <linearGradient id="lg8" gradientUnits="userSpaceOnUse" x1="10" y1="70" x2="260" y2="70">
+        <stop offset="0" stop-color="#e11d48"/>
+        <stop offset=".016" stop-color="#de1e4b"/>
+        <stop offset=".032" stop-color="#db1f4d"/>
+        <stop offset=".048" stop-color="#d82050"/>
+        <stop offset=".063" stop-color="#d52152"/>
+        <stop offset=".079" stop-color="#d22355"/>
+        <stop offset=".095" stop-color="#cf2458"/>
+        <stop offset=".111" stop-color="#cc255a"/>
+        <stop offset=".127" stop-color="#c9265d"/>
+        <stop offset=".143" stop-color="#c6275f"/>
+        <stop offset=".159" stop-color="#c32862"/>
+        <stop offset=".175" stop-color="#c02964"/>
+        <stop offset=".19" stop-color="#bd2a67"/>
+        <stop offset=".206" stop-color="#ba2b6a"/>
+        <stop offset=".222" stop-color="#b72d6c"/>
+        <stop offset=".238" stop-color="#b42e6f"/>
+        <stop offset=".254" stop-color="#b12f71"/>
+        <stop offset=".27" stop-color="#ae3074"/>
+        <stop offset=".286" stop-color="#ab3177"/>
+        <stop offset=".302" stop-color="#a83279"/>
+        <stop offset=".317" stop-color="#a5337c"/>
+        <stop offset=".333" stop-color="#a2347e"/>
+        <stop offset=".349" stop-color="#9f3581"/>
+        <stop offset=".365" stop-color="#9c3784"/>
+        <stop offset=".381" stop-color="#993886"/>
+        <stop offset=".397" stop-color="#963989"/>
+        <stop offset=".413" stop-color="#933a8b"/>
+        <stop offset=".429" stop-color="#903b8e"/>
+        <stop offset=".444" stop-color="#8d3c90"/>
+        <stop offset=".46" stop-color="#8a3d93"/>
+        <stop offset=".476" stop-color="#873e96"/>
+        <stop offset=".492" stop-color="#843f98"/>
+        <stop offset=".508" stop-color="#82419b"/>
+        <stop offset=".524" stop-color="#7f429d"/>
+        <stop offset=".54" stop-color="#7c43a0"/>
+        <stop offset=".556" stop-color="#7944a3"/>
+        <stop offset=".571" stop-color="#7645a5"/>
+        <stop offset=".587" stop-color="#7346a8"/>
+        <stop offset=".603" stop-color="#7047aa"/>
+        <stop offset=".619" stop-color="#6d48ad"/>
+        <stop offset=".635" stop-color="#6a49af"/>
+        <stop offset=".651" stop-color="#674bb2"/>
+        <stop offset=".667" stop-color="#644cb5"/>
+        <stop offset=".683" stop-color="#614db7"/>
+        <stop offset=".698" stop-color="#5e4eba"/>
+        <stop offset=".714" stop-color="#5b4fbc"/>
+        <stop offset=".73" stop-color="#5850bf"/>
+        <stop offset=".746" stop-color="#5551c2"/>
+        <stop offset=".762" stop-color="#5252c4"/>
+        <stop offset=".778" stop-color="#4f53c7"/>
+        <stop offset=".794" stop-color="#4c55c9"/>
+        <stop offset=".81" stop-color="#4956cc"/>
+        <stop offset=".825" stop-color="#4657cf"/>
+        <stop offset=".841" stop-color="#4358d1"/>
+        <stop offset=".857" stop-color="#4059d4"/>
+        <stop offset=".873" stop-color="#3d5ad6"/>
+        <stop offset=".889" stop-color="#3a5bd9"/>
+        <stop offset=".905" stop-color="#375cdb"/>
+        <stop offset=".921" stop-color="#345dde"/>
+        <stop offset=".937" stop-color="#315fe1"/>
+        <stop offset=".952" stop-color="#2e60e3"/>
+        <stop offset=".968" stop-color="#2b61e6"/>
+        <stop offset=".984" stop-color="#2862e8"/>
+        <stop offset="1" stop-color="#2563eb"/>
+      </linearGradient>
+      <rect x="10" y="10" width="250" height="120" fill="url(#lg8)"/>
+    </g>
+  </g>
+  <mask id="mk9" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp10">
+      <path d="M294 10h202c13.25 0 24 10.75 24 24v72c0 13.25-10.75 24-24 24h-202c-13.25 0-24-10.75-24-24v-72c0-13.25 10.75-24 24-24Z"/>
+    </clipPath>
+    <g clip-path="url(#cp10)">
+      <mask id="mk11" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg12" gradientUnits="userSpaceOnUse" x1="395" y1="10" x2="395" y2="130">
+          <stop offset="0" stop-color="#fff"/>
+          <stop offset="0" stop-color="#fff"/>
+          <stop offset=".016" stop-color="#fff"/>
+          <stop offset=".032" stop-color="#fff"/>
+          <stop offset=".048" stop-color="#fff"/>
+          <stop offset=".063" stop-color="#fff"/>
+          <stop offset=".079" stop-color="#fff"/>
+          <stop offset=".095" stop-color="#fff"/>
+          <stop offset=".111" stop-color="#fff"/>
+          <stop offset=".127" stop-color="#fff"/>
+          <stop offset=".143" stop-color="#fff"/>
+          <stop offset=".159" stop-color="#fff"/>
+          <stop offset=".175" stop-color="#fff"/>
+          <stop offset=".19" stop-color="#fff"/>
+          <stop offset=".206" stop-color="#fff"/>
+          <stop offset=".222" stop-color="#fff"/>
+          <stop offset=".238" stop-color="#fff"/>
+          <stop offset=".254" stop-color="#fff"/>
+          <stop offset=".27" stop-color="#fff"/>
+          <stop offset=".286" stop-color="#fff"/>
+          <stop offset=".302" stop-color="#fff"/>
+          <stop offset=".317" stop-color="#fff"/>
+          <stop offset=".333" stop-color="#fff"/>
+          <stop offset=".349" stop-color="#fff"/>
+          <stop offset=".365" stop-color="#fff"/>
+          <stop offset=".381" stop-color="#fff"/>
+          <stop offset=".397" stop-color="#fff"/>
+          <stop offset=".413" stop-color="#fff"/>
+          <stop offset=".429" stop-color="#fff"/>
+          <stop offset=".444" stop-color="#fff"/>
+          <stop offset=".46" stop-color="#fff"/>
+          <stop offset=".476" stop-color="#fff"/>
+          <stop offset=".492" stop-color="#fff"/>
+          <stop offset=".508" stop-color="#fff"/>
+          <stop offset=".524" stop-color="#fff"/>
+          <stop offset=".54" stop-color="#fff"/>
+          <stop offset=".556" stop-color="#fff"/>
+          <stop offset=".571" stop-color="#fff"/>
+          <stop offset=".587" stop-color="#fff"/>
+          <stop offset=".603" stop-color="#fff"/>
+          <stop offset=".619" stop-color="#fff"/>
+          <stop offset=".635" stop-color="#fff"/>
+          <stop offset=".651" stop-color="#fff"/>
+          <stop offset=".667" stop-color="#fff"/>
+          <stop offset=".683" stop-color="#fff"/>
+          <stop offset=".698" stop-color="#fff"/>
+          <stop offset=".714" stop-color="#fff"/>
+          <stop offset=".73" stop-color="#fff"/>
+          <stop offset=".746" stop-color="#fff"/>
+          <stop offset=".762" stop-color="#fff"/>
+          <stop offset=".778" stop-color="#fff"/>
+          <stop offset=".794" stop-color="#fff"/>
+          <stop offset=".81" stop-color="#fff"/>
+          <stop offset=".825" stop-color="#fff"/>
+          <stop offset=".841" stop-color="#fff"/>
+          <stop offset=".857" stop-color="#fff"/>
+          <stop offset=".873" stop-color="#fff"/>
+          <stop offset=".889" stop-color="#fff"/>
+          <stop offset=".905" stop-color="#fff"/>
+          <stop offset=".921" stop-color="#fff"/>
+          <stop offset=".937" stop-color="#fff"/>
+          <stop offset=".952" stop-color="#fff"/>
+          <stop offset=".968" stop-color="#fff"/>
+          <stop offset=".984" stop-color="#fff"/>
+          <stop offset="1" stop-color="#fff"/>
+        </linearGradient>
+        <rect x="270" y="10" width="250" height="120" fill="url(#lg12)"/>
+      </mask>
+      <g mask="url(#mk11)">
+        <rect x="270" y="10" width="250" height="120" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp13">
+      <path d="M294 18h202c8.84 0 16 7.16 16 16v72c0 8.84-7.16 16-16 16h-202c-8.84 0-16-7.16-16-16v-72c0-8.84 7.16-16 16-16Z"/>
+    </clipPath>
+    <g clip-path="url(#cp13)">
+      <g style="mix-blend-mode:exclusion">
+        <mask id="mk14" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+          <linearGradient id="lg15" gradientUnits="userSpaceOnUse" x1="395" y1="18" x2="395" y2="122">
+            <stop offset="0" stop-color="#fff"/>
+            <stop offset="0" stop-color="#fff"/>
+            <stop offset=".016" stop-color="#fff"/>
+            <stop offset=".032" stop-color="#fff"/>
+            <stop offset=".048" stop-color="#fff"/>
+            <stop offset=".063" stop-color="#fff"/>
+            <stop offset=".079" stop-color="#fff"/>
+            <stop offset=".095" stop-color="#fff"/>
+            <stop offset=".111" stop-color="#fff"/>
+            <stop offset=".127" stop-color="#fff"/>
+            <stop offset=".143" stop-color="#fff"/>
+            <stop offset=".159" stop-color="#fff"/>
+            <stop offset=".175" stop-color="#fff"/>
+            <stop offset=".19" stop-color="#fff"/>
+            <stop offset=".206" stop-color="#fff"/>
+            <stop offset=".222" stop-color="#fff"/>
+            <stop offset=".238" stop-color="#fff"/>
+            <stop offset=".254" stop-color="#fff"/>
+            <stop offset=".27" stop-color="#fff"/>
+            <stop offset=".286" stop-color="#fff"/>
+            <stop offset=".302" stop-color="#fff"/>
+            <stop offset=".317" stop-color="#fff"/>
+            <stop offset=".333" stop-color="#fff"/>
+            <stop offset=".349" stop-color="#fff"/>
+            <stop offset=".365" stop-color="#fff"/>
+            <stop offset=".381" stop-color="#fff"/>
+            <stop offset=".397" stop-color="#fff"/>
+            <stop offset=".413" stop-color="#fff"/>
+            <stop offset=".429" stop-color="#fff"/>
+            <stop offset=".444" stop-color="#fff"/>
+            <stop offset=".46" stop-color="#fff"/>
+            <stop offset=".476" stop-color="#fff"/>
+            <stop offset=".492" stop-color="#fff"/>
+            <stop offset=".508" stop-color="#fff"/>
+            <stop offset=".524" stop-color="#fff"/>
+            <stop offset=".54" stop-color="#fff"/>
+            <stop offset=".556" stop-color="#fff"/>
+            <stop offset=".571" stop-color="#fff"/>
+            <stop offset=".587" stop-color="#fff"/>
+            <stop offset=".603" stop-color="#fff"/>
+            <stop offset=".619" stop-color="#fff"/>
+            <stop offset=".635" stop-color="#fff"/>
+            <stop offset=".651" stop-color="#fff"/>
+            <stop offset=".667" stop-color="#fff"/>
+            <stop offset=".683" stop-color="#fff"/>
+            <stop offset=".698" stop-color="#fff"/>
+            <stop offset=".714" stop-color="#fff"/>
+            <stop offset=".73" stop-color="#fff"/>
+            <stop offset=".746" stop-color="#fff"/>
+            <stop offset=".762" stop-color="#fff"/>
+            <stop offset=".778" stop-color="#fff"/>
+            <stop offset=".794" stop-color="#fff"/>
+            <stop offset=".81" stop-color="#fff"/>
+            <stop offset=".825" stop-color="#fff"/>
+            <stop offset=".841" stop-color="#fff"/>
+            <stop offset=".857" stop-color="#fff"/>
+            <stop offset=".873" stop-color="#fff"/>
+            <stop offset=".889" stop-color="#fff"/>
+            <stop offset=".905" stop-color="#fff"/>
+            <stop offset=".921" stop-color="#fff"/>
+            <stop offset=".937" stop-color="#fff"/>
+            <stop offset=".952" stop-color="#fff"/>
+            <stop offset=".968" stop-color="#fff"/>
+            <stop offset=".984" stop-color="#fff"/>
+            <stop offset="1" stop-color="#fff"/>
+          </linearGradient>
+          <rect x="278" y="18" width="234" height="104" fill="url(#lg15)"/>
+        </mask>
+        <g mask="url(#mk14)">
+          <rect x="270" y="10" width="250" height="120" fill="#fff"/>
+        </g>
+      </g>
+    </g>
+  </mask>
+  <g mask="url(#mk9)">
+    <clipPath id="cp16">
+      <path d="M294 10h202c13.25 0 24 10.75 24 24v72c0 13.25-10.75 24-24 24h-202c-13.25 0-24-10.75-24-24v-72c0-13.25 10.75-24 24-24Z"/>
+    </clipPath>
+    <g clip-path="url(#cp16)">
+      <linearGradient id="lg17" gradientUnits="userSpaceOnUse" x1="270" y1="70" x2="520" y2="70">
+        <stop offset="0" stop-color="#e11d48"/>
+        <stop offset=".016" stop-color="#de1e4b"/>
+        <stop offset=".032" stop-color="#db1f4d"/>
+        <stop offset=".048" stop-color="#d82050"/>
+        <stop offset=".063" stop-color="#d52152"/>
+        <stop offset=".079" stop-color="#d22355"/>
+        <stop offset=".095" stop-color="#cf2458"/>
+        <stop offset=".111" stop-color="#cc255a"/>
+        <stop offset=".127" stop-color="#c9265d"/>
+        <stop offset=".143" stop-color="#c6275f"/>
+        <stop offset=".159" stop-color="#c32862"/>
+        <stop offset=".175" stop-color="#c02964"/>
+        <stop offset=".19" stop-color="#bd2a67"/>
+        <stop offset=".206" stop-color="#ba2b6a"/>
+        <stop offset=".222" stop-color="#b72d6c"/>
+        <stop offset=".238" stop-color="#b42e6f"/>
+        <stop offset=".254" stop-color="#b12f71"/>
+        <stop offset=".27" stop-color="#ae3074"/>
+        <stop offset=".286" stop-color="#ab3177"/>
+        <stop offset=".302" stop-color="#a83279"/>
+        <stop offset=".317" stop-color="#a5337c"/>
+        <stop offset=".333" stop-color="#a2347e"/>
+        <stop offset=".349" stop-color="#9f3581"/>
+        <stop offset=".365" stop-color="#9c3784"/>
+        <stop offset=".381" stop-color="#993886"/>
+        <stop offset=".397" stop-color="#963989"/>
+        <stop offset=".413" stop-color="#933a8b"/>
+        <stop offset=".429" stop-color="#903b8e"/>
+        <stop offset=".444" stop-color="#8d3c90"/>
+        <stop offset=".46" stop-color="#8a3d93"/>
+        <stop offset=".476" stop-color="#873e96"/>
+        <stop offset=".492" stop-color="#843f98"/>
+        <stop offset=".508" stop-color="#82419b"/>
+        <stop offset=".524" stop-color="#7f429d"/>
+        <stop offset=".54" stop-color="#7c43a0"/>
+        <stop offset=".556" stop-color="#7944a3"/>
+        <stop offset=".571" stop-color="#7645a5"/>
+        <stop offset=".587" stop-color="#7346a8"/>
+        <stop offset=".603" stop-color="#7047aa"/>
+        <stop offset=".619" stop-color="#6d48ad"/>
+        <stop offset=".635" stop-color="#6a49af"/>
+        <stop offset=".651" stop-color="#674bb2"/>
+        <stop offset=".667" stop-color="#644cb5"/>
+        <stop offset=".683" stop-color="#614db7"/>
+        <stop offset=".698" stop-color="#5e4eba"/>
+        <stop offset=".714" stop-color="#5b4fbc"/>
+        <stop offset=".73" stop-color="#5850bf"/>
+        <stop offset=".746" stop-color="#5551c2"/>
+        <stop offset=".762" stop-color="#5252c4"/>
+        <stop offset=".778" stop-color="#4f53c7"/>
+        <stop offset=".794" stop-color="#4c55c9"/>
+        <stop offset=".81" stop-color="#4956cc"/>
+        <stop offset=".825" stop-color="#4657cf"/>
+        <stop offset=".841" stop-color="#4358d1"/>
+        <stop offset=".857" stop-color="#4059d4"/>
+        <stop offset=".873" stop-color="#3d5ad6"/>
+        <stop offset=".889" stop-color="#3a5bd9"/>
+        <stop offset=".905" stop-color="#375cdb"/>
+        <stop offset=".921" stop-color="#345dde"/>
+        <stop offset=".937" stop-color="#315fe1"/>
+        <stop offset=".952" stop-color="#2e60e3"/>
+        <stop offset=".968" stop-color="#2b61e6"/>
+        <stop offset=".984" stop-color="#2862e8"/>
+        <stop offset="1" stop-color="#2563eb"/>
+      </linearGradient>
+      <rect x="270" y="10" width="250" height="120" fill="url(#lg17)"/>
+    </g>
+  </g>
+  <mask id="mk18" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+    <linearGradient id="lg19" gradientUnits="userSpaceOnUse" x1="50" y1="140" x2="50" y2="220">
+      <stop offset="0" stop-color="#000"/>
+      <stop offset=".016" stop-color="#000"/>
+      <stop offset=".032" stop-color="#000"/>
+      <stop offset=".048" stop-color="#000"/>
+      <stop offset=".063" stop-color="#000"/>
+      <stop offset=".079" stop-color="#000"/>
+      <stop offset=".095" stop-color="#000"/>
+      <stop offset=".111" stop-color="#000"/>
+      <stop offset=".127" stop-color="#000"/>
+      <stop offset=".143" stop-color="#000"/>
+      <stop offset=".159" stop-color="#000"/>
+      <stop offset=".175" stop-color="#000"/>
+      <stop offset=".19" stop-color="#000"/>
+      <stop offset=".206" stop-color="#000"/>
+      <stop offset=".222" stop-color="#000"/>
+      <stop offset=".238" stop-color="#000"/>
+      <stop offset=".254" stop-color="#000"/>
+      <stop offset=".27" stop-color="#000"/>
+      <stop offset=".286" stop-color="#000"/>
+      <stop offset=".302" stop-color="#000"/>
+      <stop offset=".317" stop-color="#000"/>
+      <stop offset=".333" stop-color="#000"/>
+      <stop offset=".349" stop-color="#000"/>
+      <stop offset=".365" stop-color="#000"/>
+      <stop offset=".381" stop-color="#000"/>
+      <stop offset=".397" stop-color="#000"/>
+      <stop offset=".413" stop-color="#000"/>
+      <stop offset=".429" stop-color="#000"/>
+      <stop offset=".444" stop-color="#000"/>
+      <stop offset=".46" stop-color="#000"/>
+      <stop offset=".476" stop-color="#000"/>
+      <stop offset=".492" stop-color="#000"/>
+      <stop offset=".508" stop-color="#000"/>
+      <stop offset=".524" stop-color="#000"/>
+      <stop offset=".54" stop-color="#000"/>
+      <stop offset=".556" stop-color="#000"/>
+      <stop offset=".571" stop-color="#000"/>
+      <stop offset=".587" stop-color="#000"/>
+      <stop offset=".603" stop-color="#000"/>
+      <stop offset=".619" stop-color="#000"/>
+      <stop offset=".635" stop-color="#000"/>
+      <stop offset=".651" stop-color="#000"/>
+      <stop offset=".667" stop-color="#000"/>
+      <stop offset=".683" stop-color="#000"/>
+      <stop offset=".698" stop-color="#000"/>
+      <stop offset=".714" stop-color="#000"/>
+      <stop offset=".73" stop-color="#000"/>
+      <stop offset=".746" stop-color="#000"/>
+      <stop offset=".762" stop-color="#000"/>
+      <stop offset=".778" stop-color="#000"/>
+      <stop offset=".794" stop-color="#000"/>
+      <stop offset=".81" stop-color="#000"/>
+      <stop offset=".825" stop-color="#000"/>
+      <stop offset=".841" stop-color="#000"/>
+      <stop offset=".857" stop-color="#000"/>
+      <stop offset=".873" stop-color="#000"/>
+      <stop offset=".889" stop-color="#000"/>
+      <stop offset=".905" stop-color="#000"/>
+      <stop offset=".921" stop-color="#000"/>
+      <stop offset=".937" stop-color="#000"/>
+      <stop offset=".952" stop-color="#000"/>
+      <stop offset=".968" stop-color="#000"/>
+      <stop offset=".984" stop-color="#000"/>
+      <stop offset="1" stop-color="#000"/>
+    </linearGradient>
+    <rect x="10" y="140" width="80" height="80" fill="url(#lg19)"/>
+    <linearGradient id="lg20" gradientUnits="userSpaceOnUse" x1="95" y1="155" x2="95" y2="205">
+      <stop offset="0" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".016" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".032" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".048" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".063" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".079" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".095" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".111" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".127" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".143" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".159" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".175" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".19" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".206" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".222" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".238" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".254" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".27" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".286" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".302" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".317" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".333" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".349" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".365" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".381" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".397" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".413" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".429" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".444" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".46" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".476" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".492" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".508" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".524" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".54" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".556" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".571" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".587" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".603" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".619" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".635" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".651" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".667" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".683" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".698" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".714" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".73" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".746" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".762" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".778" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".794" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".81" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".825" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".841" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".857" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".873" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".889" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".905" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".921" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".937" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".952" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".968" stop-color="#000" stop-opacity=".6"/>
+      <stop offset=".984" stop-color="#000" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".6"/>
+    </linearGradient>
+    <rect x="60" y="155" width="70" height="50" fill="url(#lg20)"/>
+  </mask>
+  <g mask="url(#mk18)">
+    <rect x="10" y="140" width="120" height="80" fill="#111"/>
+  </g>
+  <mask id="mk21" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp22">
+      <path d="M140 140h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp22)">
+      <mask id="mk23" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg24" gradientUnits="userSpaceOnUse" x1="180" y1="140" x2="180" y2="220">
+          <stop offset="0" stop-color="#000"/>
+          <stop offset=".016" stop-color="#000"/>
+          <stop offset=".032" stop-color="#000"/>
+          <stop offset=".048" stop-color="#000"/>
+          <stop offset=".063" stop-color="#000"/>
+          <stop offset=".079" stop-color="#000"/>
+          <stop offset=".095" stop-color="#000"/>
+          <stop offset=".111" stop-color="#000"/>
+          <stop offset=".127" stop-color="#000"/>
+          <stop offset=".143" stop-color="#000"/>
+          <stop offset=".159" stop-color="#000"/>
+          <stop offset=".175" stop-color="#000"/>
+          <stop offset=".19" stop-color="#000"/>
+          <stop offset=".206" stop-color="#000"/>
+          <stop offset=".222" stop-color="#000"/>
+          <stop offset=".238" stop-color="#000"/>
+          <stop offset=".254" stop-color="#000"/>
+          <stop offset=".27" stop-color="#000"/>
+          <stop offset=".286" stop-color="#000"/>
+          <stop offset=".302" stop-color="#000"/>
+          <stop offset=".317" stop-color="#000"/>
+          <stop offset=".333" stop-color="#000"/>
+          <stop offset=".349" stop-color="#000"/>
+          <stop offset=".365" stop-color="#000"/>
+          <stop offset=".381" stop-color="#000"/>
+          <stop offset=".397" stop-color="#000"/>
+          <stop offset=".413" stop-color="#000"/>
+          <stop offset=".429" stop-color="#000"/>
+          <stop offset=".444" stop-color="#000"/>
+          <stop offset=".46" stop-color="#000"/>
+          <stop offset=".476" stop-color="#000"/>
+          <stop offset=".492" stop-color="#000"/>
+          <stop offset=".508" stop-color="#000"/>
+          <stop offset=".524" stop-color="#000"/>
+          <stop offset=".54" stop-color="#000"/>
+          <stop offset=".556" stop-color="#000"/>
+          <stop offset=".571" stop-color="#000"/>
+          <stop offset=".587" stop-color="#000"/>
+          <stop offset=".603" stop-color="#000"/>
+          <stop offset=".619" stop-color="#000"/>
+          <stop offset=".635" stop-color="#000"/>
+          <stop offset=".651" stop-color="#000"/>
+          <stop offset=".667" stop-color="#000"/>
+          <stop offset=".683" stop-color="#000"/>
+          <stop offset=".698" stop-color="#000"/>
+          <stop offset=".714" stop-color="#000"/>
+          <stop offset=".73" stop-color="#000"/>
+          <stop offset=".746" stop-color="#000"/>
+          <stop offset=".762" stop-color="#000"/>
+          <stop offset=".778" stop-color="#000"/>
+          <stop offset=".794" stop-color="#000"/>
+          <stop offset=".81" stop-color="#000"/>
+          <stop offset=".825" stop-color="#000"/>
+          <stop offset=".841" stop-color="#000"/>
+          <stop offset=".857" stop-color="#000"/>
+          <stop offset=".873" stop-color="#000"/>
+          <stop offset=".889" stop-color="#000"/>
+          <stop offset=".905" stop-color="#000"/>
+          <stop offset=".921" stop-color="#000"/>
+          <stop offset=".937" stop-color="#000"/>
+          <stop offset=".952" stop-color="#000"/>
+          <stop offset=".968" stop-color="#000"/>
+          <stop offset=".984" stop-color="#000"/>
+          <stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <rect x="140" y="140" width="80" height="80" fill="url(#lg24)"/>
+      </mask>
+      <g mask="url(#mk23)">
+        <rect x="140" y="140" width="120" height="80" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp25">
+      <path d="M140 140h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp25)">
+      <rect x="140" y="140" width="120" height="80" fill="#000"/>
+      <mask id="mk26" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg27" gradientUnits="userSpaceOnUse" x1="225" y1="155" x2="225" y2="205">
+          <stop offset="0" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".016" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".032" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".048" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".063" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".079" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".095" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".111" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".127" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".143" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".159" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".175" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".19" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".206" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".222" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".238" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".254" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".27" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".286" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".302" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".317" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".333" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".349" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".365" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".381" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".397" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".413" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".429" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".444" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".46" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".476" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".492" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".508" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".524" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".54" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".556" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".571" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".587" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".603" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".619" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".635" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".651" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".667" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".683" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".698" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".714" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".73" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".746" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".762" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".778" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".794" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".81" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".825" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".841" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".857" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".873" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".889" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".905" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".921" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".937" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".952" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".968" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".984" stop-color="#000" stop-opacity=".6"/>
+          <stop offset="1" stop-color="#000" stop-opacity=".6"/>
+        </linearGradient>
+        <rect x="190" y="155" width="70" height="50" fill="url(#lg27)"/>
+      </mask>
+      <g mask="url(#mk26)">
+        <rect x="140" y="140" width="120" height="80" fill="#fff"/>
+      </g>
+      <mask id="mk28" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+        <clipPath id="cp29">
+          <path d="M140 140h120v80h-120v-80Z"/>
+        </clipPath>
+        <g clip-path="url(#cp29)">
+          <mask id="mk30" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+            <linearGradient id="lg31" gradientUnits="userSpaceOnUse" x1="180" y1="140" x2="180" y2="220">
+              <stop offset="0" stop-color="#000"/>
+              <stop offset=".016" stop-color="#000"/>
+              <stop offset=".032" stop-color="#000"/>
+              <stop offset=".048" stop-color="#000"/>
+              <stop offset=".063" stop-color="#000"/>
+              <stop offset=".079" stop-color="#000"/>
+              <stop offset=".095" stop-color="#000"/>
+              <stop offset=".111" stop-color="#000"/>
+              <stop offset=".127" stop-color="#000"/>
+              <stop offset=".143" stop-color="#000"/>
+              <stop offset=".159" stop-color="#000"/>
+              <stop offset=".175" stop-color="#000"/>
+              <stop offset=".19" stop-color="#000"/>
+              <stop offset=".206" stop-color="#000"/>
+              <stop offset=".222" stop-color="#000"/>
+              <stop offset=".238" stop-color="#000"/>
+              <stop offset=".254" stop-color="#000"/>
+              <stop offset=".27" stop-color="#000"/>
+              <stop offset=".286" stop-color="#000"/>
+              <stop offset=".302" stop-color="#000"/>
+              <stop offset=".317" stop-color="#000"/>
+              <stop offset=".333" stop-color="#000"/>
+              <stop offset=".349" stop-color="#000"/>
+              <stop offset=".365" stop-color="#000"/>
+              <stop offset=".381" stop-color="#000"/>
+              <stop offset=".397" stop-color="#000"/>
+              <stop offset=".413" stop-color="#000"/>
+              <stop offset=".429" stop-color="#000"/>
+              <stop offset=".444" stop-color="#000"/>
+              <stop offset=".46" stop-color="#000"/>
+              <stop offset=".476" stop-color="#000"/>
+              <stop offset=".492" stop-color="#000"/>
+              <stop offset=".508" stop-color="#000"/>
+              <stop offset=".524" stop-color="#000"/>
+              <stop offset=".54" stop-color="#000"/>
+              <stop offset=".556" stop-color="#000"/>
+              <stop offset=".571" stop-color="#000"/>
+              <stop offset=".587" stop-color="#000"/>
+              <stop offset=".603" stop-color="#000"/>
+              <stop offset=".619" stop-color="#000"/>
+              <stop offset=".635" stop-color="#000"/>
+              <stop offset=".651" stop-color="#000"/>
+              <stop offset=".667" stop-color="#000"/>
+              <stop offset=".683" stop-color="#000"/>
+              <stop offset=".698" stop-color="#000"/>
+              <stop offset=".714" stop-color="#000"/>
+              <stop offset=".73" stop-color="#000"/>
+              <stop offset=".746" stop-color="#000"/>
+              <stop offset=".762" stop-color="#000"/>
+              <stop offset=".778" stop-color="#000"/>
+              <stop offset=".794" stop-color="#000"/>
+              <stop offset=".81" stop-color="#000"/>
+              <stop offset=".825" stop-color="#000"/>
+              <stop offset=".841" stop-color="#000"/>
+              <stop offset=".857" stop-color="#000"/>
+              <stop offset=".873" stop-color="#000"/>
+              <stop offset=".889" stop-color="#000"/>
+              <stop offset=".905" stop-color="#000"/>
+              <stop offset=".921" stop-color="#000"/>
+              <stop offset=".937" stop-color="#000"/>
+              <stop offset=".952" stop-color="#000"/>
+              <stop offset=".968" stop-color="#000"/>
+              <stop offset=".984" stop-color="#000"/>
+              <stop offset="1" stop-color="#000"/>
+            </linearGradient>
+            <rect x="140" y="140" width="80" height="80" fill="url(#lg31)"/>
+          </mask>
+          <g mask="url(#mk30)">
+            <rect x="140" y="140" width="120" height="80" fill="#fff"/>
+          </g>
+        </g>
+      </mask>
+      <g mask="url(#mk28)">
+        <rect x="140" y="140" width="120" height="80" fill="#000"/>
+      </g>
+    </g>
+  </mask>
+  <g mask="url(#mk21)">
+    <rect x="140" y="140" width="120" height="80" fill="#111"/>
+  </g>
+  <mask id="mk32" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp33">
+      <path d="M270 140h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp33)">
+      <mask id="mk34" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg35" gradientUnits="userSpaceOnUse" x1="310" y1="140" x2="310" y2="220">
+          <stop offset="0" stop-color="#000"/>
+          <stop offset=".016" stop-color="#000"/>
+          <stop offset=".032" stop-color="#000"/>
+          <stop offset=".048" stop-color="#000"/>
+          <stop offset=".063" stop-color="#000"/>
+          <stop offset=".079" stop-color="#000"/>
+          <stop offset=".095" stop-color="#000"/>
+          <stop offset=".111" stop-color="#000"/>
+          <stop offset=".127" stop-color="#000"/>
+          <stop offset=".143" stop-color="#000"/>
+          <stop offset=".159" stop-color="#000"/>
+          <stop offset=".175" stop-color="#000"/>
+          <stop offset=".19" stop-color="#000"/>
+          <stop offset=".206" stop-color="#000"/>
+          <stop offset=".222" stop-color="#000"/>
+          <stop offset=".238" stop-color="#000"/>
+          <stop offset=".254" stop-color="#000"/>
+          <stop offset=".27" stop-color="#000"/>
+          <stop offset=".286" stop-color="#000"/>
+          <stop offset=".302" stop-color="#000"/>
+          <stop offset=".317" stop-color="#000"/>
+          <stop offset=".333" stop-color="#000"/>
+          <stop offset=".349" stop-color="#000"/>
+          <stop offset=".365" stop-color="#000"/>
+          <stop offset=".381" stop-color="#000"/>
+          <stop offset=".397" stop-color="#000"/>
+          <stop offset=".413" stop-color="#000"/>
+          <stop offset=".429" stop-color="#000"/>
+          <stop offset=".444" stop-color="#000"/>
+          <stop offset=".46" stop-color="#000"/>
+          <stop offset=".476" stop-color="#000"/>
+          <stop offset=".492" stop-color="#000"/>
+          <stop offset=".508" stop-color="#000"/>
+          <stop offset=".524" stop-color="#000"/>
+          <stop offset=".54" stop-color="#000"/>
+          <stop offset=".556" stop-color="#000"/>
+          <stop offset=".571" stop-color="#000"/>
+          <stop offset=".587" stop-color="#000"/>
+          <stop offset=".603" stop-color="#000"/>
+          <stop offset=".619" stop-color="#000"/>
+          <stop offset=".635" stop-color="#000"/>
+          <stop offset=".651" stop-color="#000"/>
+          <stop offset=".667" stop-color="#000"/>
+          <stop offset=".683" stop-color="#000"/>
+          <stop offset=".698" stop-color="#000"/>
+          <stop offset=".714" stop-color="#000"/>
+          <stop offset=".73" stop-color="#000"/>
+          <stop offset=".746" stop-color="#000"/>
+          <stop offset=".762" stop-color="#000"/>
+          <stop offset=".778" stop-color="#000"/>
+          <stop offset=".794" stop-color="#000"/>
+          <stop offset=".81" stop-color="#000"/>
+          <stop offset=".825" stop-color="#000"/>
+          <stop offset=".841" stop-color="#000"/>
+          <stop offset=".857" stop-color="#000"/>
+          <stop offset=".873" stop-color="#000"/>
+          <stop offset=".889" stop-color="#000"/>
+          <stop offset=".905" stop-color="#000"/>
+          <stop offset=".921" stop-color="#000"/>
+          <stop offset=".937" stop-color="#000"/>
+          <stop offset=".952" stop-color="#000"/>
+          <stop offset=".968" stop-color="#000"/>
+          <stop offset=".984" stop-color="#000"/>
+          <stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <rect x="270" y="140" width="80" height="80" fill="url(#lg35)"/>
+      </mask>
+      <g mask="url(#mk34)">
+        <rect x="270" y="140" width="120" height="80" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp36">
+      <path d="M270 140h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp36)">
+      <rect x="270" y="140" width="120" height="80" fill="#000"/>
+      <mask id="mk37" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+        <clipPath id="cp38">
+          <path d="M270 140h120v80h-120v-80Z"/>
+        </clipPath>
+        <g clip-path="url(#cp38)">
+          <mask id="mk39" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+            <linearGradient id="lg40" gradientUnits="userSpaceOnUse" x1="310" y1="140" x2="310" y2="220">
+              <stop offset="0" stop-color="#000"/>
+              <stop offset=".016" stop-color="#000"/>
+              <stop offset=".032" stop-color="#000"/>
+              <stop offset=".048" stop-color="#000"/>
+              <stop offset=".063" stop-color="#000"/>
+              <stop offset=".079" stop-color="#000"/>
+              <stop offset=".095" stop-color="#000"/>
+              <stop offset=".111" stop-color="#000"/>
+              <stop offset=".127" stop-color="#000"/>
+              <stop offset=".143" stop-color="#000"/>
+              <stop offset=".159" stop-color="#000"/>
+              <stop offset=".175" stop-color="#000"/>
+              <stop offset=".19" stop-color="#000"/>
+              <stop offset=".206" stop-color="#000"/>
+              <stop offset=".222" stop-color="#000"/>
+              <stop offset=".238" stop-color="#000"/>
+              <stop offset=".254" stop-color="#000"/>
+              <stop offset=".27" stop-color="#000"/>
+              <stop offset=".286" stop-color="#000"/>
+              <stop offset=".302" stop-color="#000"/>
+              <stop offset=".317" stop-color="#000"/>
+              <stop offset=".333" stop-color="#000"/>
+              <stop offset=".349" stop-color="#000"/>
+              <stop offset=".365" stop-color="#000"/>
+              <stop offset=".381" stop-color="#000"/>
+              <stop offset=".397" stop-color="#000"/>
+              <stop offset=".413" stop-color="#000"/>
+              <stop offset=".429" stop-color="#000"/>
+              <stop offset=".444" stop-color="#000"/>
+              <stop offset=".46" stop-color="#000"/>
+              <stop offset=".476" stop-color="#000"/>
+              <stop offset=".492" stop-color="#000"/>
+              <stop offset=".508" stop-color="#000"/>
+              <stop offset=".524" stop-color="#000"/>
+              <stop offset=".54" stop-color="#000"/>
+              <stop offset=".556" stop-color="#000"/>
+              <stop offset=".571" stop-color="#000"/>
+              <stop offset=".587" stop-color="#000"/>
+              <stop offset=".603" stop-color="#000"/>
+              <stop offset=".619" stop-color="#000"/>
+              <stop offset=".635" stop-color="#000"/>
+              <stop offset=".651" stop-color="#000"/>
+              <stop offset=".667" stop-color="#000"/>
+              <stop offset=".683" stop-color="#000"/>
+              <stop offset=".698" stop-color="#000"/>
+              <stop offset=".714" stop-color="#000"/>
+              <stop offset=".73" stop-color="#000"/>
+              <stop offset=".746" stop-color="#000"/>
+              <stop offset=".762" stop-color="#000"/>
+              <stop offset=".778" stop-color="#000"/>
+              <stop offset=".794" stop-color="#000"/>
+              <stop offset=".81" stop-color="#000"/>
+              <stop offset=".825" stop-color="#000"/>
+              <stop offset=".841" stop-color="#000"/>
+              <stop offset=".857" stop-color="#000"/>
+              <stop offset=".873" stop-color="#000"/>
+              <stop offset=".889" stop-color="#000"/>
+              <stop offset=".905" stop-color="#000"/>
+              <stop offset=".921" stop-color="#000"/>
+              <stop offset=".937" stop-color="#000"/>
+              <stop offset=".952" stop-color="#000"/>
+              <stop offset=".968" stop-color="#000"/>
+              <stop offset=".984" stop-color="#000"/>
+              <stop offset="1" stop-color="#000"/>
+            </linearGradient>
+            <rect x="270" y="140" width="80" height="80" fill="url(#lg40)"/>
+          </mask>
+          <g mask="url(#mk39)">
+            <rect x="270" y="140" width="120" height="80" fill="#fff"/>
+          </g>
+        </g>
+      </mask>
+      <g mask="url(#mk37)">
+        <mask id="mk41" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+          <linearGradient id="lg42" gradientUnits="userSpaceOnUse" x1="355" y1="155" x2="355" y2="205">
+            <stop offset="0" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".016" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".032" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".048" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".063" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".079" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".095" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".111" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".127" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".143" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".159" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".175" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".19" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".206" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".222" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".238" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".254" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".27" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".286" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".302" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".317" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".333" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".349" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".365" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".381" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".397" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".413" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".429" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".444" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".46" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".476" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".492" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".508" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".524" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".54" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".556" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".571" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".587" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".603" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".619" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".635" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".651" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".667" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".683" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".698" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".714" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".73" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".746" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".762" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".778" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".794" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".81" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".825" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".841" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".857" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".873" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".889" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".905" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".921" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".937" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".952" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".968" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".984" stop-color="#000" stop-opacity=".6"/>
+            <stop offset="1" stop-color="#000" stop-opacity=".6"/>
+          </linearGradient>
+          <rect x="320" y="155" width="70" height="50" fill="url(#lg42)"/>
+        </mask>
+        <g mask="url(#mk41)">
+          <rect x="270" y="140" width="120" height="80" fill="#fff"/>
+        </g>
+      </g>
+    </g>
+  </mask>
+  <g mask="url(#mk32)">
+    <rect x="270" y="140" width="120" height="80" fill="#111"/>
+  </g>
+  <mask id="mk43" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp44">
+      <path d="M400 140h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp44)">
+      <mask id="mk45" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg46" gradientUnits="userSpaceOnUse" x1="440" y1="140" x2="440" y2="220">
+          <stop offset="0" stop-color="#000"/>
+          <stop offset=".016" stop-color="#000"/>
+          <stop offset=".032" stop-color="#000"/>
+          <stop offset=".048" stop-color="#000"/>
+          <stop offset=".063" stop-color="#000"/>
+          <stop offset=".079" stop-color="#000"/>
+          <stop offset=".095" stop-color="#000"/>
+          <stop offset=".111" stop-color="#000"/>
+          <stop offset=".127" stop-color="#000"/>
+          <stop offset=".143" stop-color="#000"/>
+          <stop offset=".159" stop-color="#000"/>
+          <stop offset=".175" stop-color="#000"/>
+          <stop offset=".19" stop-color="#000"/>
+          <stop offset=".206" stop-color="#000"/>
+          <stop offset=".222" stop-color="#000"/>
+          <stop offset=".238" stop-color="#000"/>
+          <stop offset=".254" stop-color="#000"/>
+          <stop offset=".27" stop-color="#000"/>
+          <stop offset=".286" stop-color="#000"/>
+          <stop offset=".302" stop-color="#000"/>
+          <stop offset=".317" stop-color="#000"/>
+          <stop offset=".333" stop-color="#000"/>
+          <stop offset=".349" stop-color="#000"/>
+          <stop offset=".365" stop-color="#000"/>
+          <stop offset=".381" stop-color="#000"/>
+          <stop offset=".397" stop-color="#000"/>
+          <stop offset=".413" stop-color="#000"/>
+          <stop offset=".429" stop-color="#000"/>
+          <stop offset=".444" stop-color="#000"/>
+          <stop offset=".46" stop-color="#000"/>
+          <stop offset=".476" stop-color="#000"/>
+          <stop offset=".492" stop-color="#000"/>
+          <stop offset=".508" stop-color="#000"/>
+          <stop offset=".524" stop-color="#000"/>
+          <stop offset=".54" stop-color="#000"/>
+          <stop offset=".556" stop-color="#000"/>
+          <stop offset=".571" stop-color="#000"/>
+          <stop offset=".587" stop-color="#000"/>
+          <stop offset=".603" stop-color="#000"/>
+          <stop offset=".619" stop-color="#000"/>
+          <stop offset=".635" stop-color="#000"/>
+          <stop offset=".651" stop-color="#000"/>
+          <stop offset=".667" stop-color="#000"/>
+          <stop offset=".683" stop-color="#000"/>
+          <stop offset=".698" stop-color="#000"/>
+          <stop offset=".714" stop-color="#000"/>
+          <stop offset=".73" stop-color="#000"/>
+          <stop offset=".746" stop-color="#000"/>
+          <stop offset=".762" stop-color="#000"/>
+          <stop offset=".778" stop-color="#000"/>
+          <stop offset=".794" stop-color="#000"/>
+          <stop offset=".81" stop-color="#000"/>
+          <stop offset=".825" stop-color="#000"/>
+          <stop offset=".841" stop-color="#000"/>
+          <stop offset=".857" stop-color="#000"/>
+          <stop offset=".873" stop-color="#000"/>
+          <stop offset=".889" stop-color="#000"/>
+          <stop offset=".905" stop-color="#000"/>
+          <stop offset=".921" stop-color="#000"/>
+          <stop offset=".937" stop-color="#000"/>
+          <stop offset=".952" stop-color="#000"/>
+          <stop offset=".968" stop-color="#000"/>
+          <stop offset=".984" stop-color="#000"/>
+          <stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <rect x="400" y="140" width="80" height="80" fill="url(#lg46)"/>
+      </mask>
+      <g mask="url(#mk45)">
+        <rect x="400" y="140" width="120" height="80" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp47">
+      <path d="M400 140h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp47)">
+      <g style="mix-blend-mode:exclusion">
+        <mask id="mk48" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+          <linearGradient id="lg49" gradientUnits="userSpaceOnUse" x1="485" y1="155" x2="485" y2="205">
+            <stop offset="0" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".016" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".032" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".048" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".063" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".079" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".095" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".111" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".127" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".143" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".159" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".175" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".19" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".206" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".222" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".238" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".254" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".27" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".286" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".302" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".317" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".333" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".349" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".365" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".381" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".397" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".413" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".429" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".444" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".46" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".476" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".492" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".508" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".524" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".54" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".556" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".571" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".587" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".603" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".619" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".635" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".651" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".667" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".683" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".698" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".714" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".73" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".746" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".762" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".778" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".794" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".81" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".825" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".841" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".857" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".873" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".889" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".905" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".921" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".937" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".952" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".968" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".984" stop-color="#000" stop-opacity=".6"/>
+            <stop offset="1" stop-color="#000" stop-opacity=".6"/>
+          </linearGradient>
+          <rect x="450" y="155" width="70" height="50" fill="url(#lg49)"/>
+        </mask>
+        <g mask="url(#mk48)">
+          <rect x="400" y="140" width="120" height="80" fill="#fff"/>
+        </g>
+      </g>
+    </g>
+  </mask>
+  <g mask="url(#mk43)">
+    <rect x="400" y="140" width="120" height="80" fill="#111"/>
+  </g>
+  <mask id="mk50" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp51">
+      <path d="M10 230h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp51)">
+      <mask id="mk52" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg53" gradientUnits="userSpaceOnUse" x1="50" y1="230" x2="50" y2="310">
+          <stop offset="0" stop-color="#000"/>
+          <stop offset=".016" stop-color="#000"/>
+          <stop offset=".032" stop-color="#000"/>
+          <stop offset=".048" stop-color="#000"/>
+          <stop offset=".063" stop-color="#000"/>
+          <stop offset=".079" stop-color="#000"/>
+          <stop offset=".095" stop-color="#000"/>
+          <stop offset=".111" stop-color="#000"/>
+          <stop offset=".127" stop-color="#000"/>
+          <stop offset=".143" stop-color="#000"/>
+          <stop offset=".159" stop-color="#000"/>
+          <stop offset=".175" stop-color="#000"/>
+          <stop offset=".19" stop-color="#000"/>
+          <stop offset=".206" stop-color="#000"/>
+          <stop offset=".222" stop-color="#000"/>
+          <stop offset=".238" stop-color="#000"/>
+          <stop offset=".254" stop-color="#000"/>
+          <stop offset=".27" stop-color="#000"/>
+          <stop offset=".286" stop-color="#000"/>
+          <stop offset=".302" stop-color="#000"/>
+          <stop offset=".317" stop-color="#000"/>
+          <stop offset=".333" stop-color="#000"/>
+          <stop offset=".349" stop-color="#000"/>
+          <stop offset=".365" stop-color="#000"/>
+          <stop offset=".381" stop-color="#000"/>
+          <stop offset=".397" stop-color="#000"/>
+          <stop offset=".413" stop-color="#000"/>
+          <stop offset=".429" stop-color="#000"/>
+          <stop offset=".444" stop-color="#000"/>
+          <stop offset=".46" stop-color="#000"/>
+          <stop offset=".476" stop-color="#000"/>
+          <stop offset=".492" stop-color="#000"/>
+          <stop offset=".508" stop-color="#000"/>
+          <stop offset=".524" stop-color="#000"/>
+          <stop offset=".54" stop-color="#000"/>
+          <stop offset=".556" stop-color="#000"/>
+          <stop offset=".571" stop-color="#000"/>
+          <stop offset=".587" stop-color="#000"/>
+          <stop offset=".603" stop-color="#000"/>
+          <stop offset=".619" stop-color="#000"/>
+          <stop offset=".635" stop-color="#000"/>
+          <stop offset=".651" stop-color="#000"/>
+          <stop offset=".667" stop-color="#000"/>
+          <stop offset=".683" stop-color="#000"/>
+          <stop offset=".698" stop-color="#000"/>
+          <stop offset=".714" stop-color="#000"/>
+          <stop offset=".73" stop-color="#000"/>
+          <stop offset=".746" stop-color="#000"/>
+          <stop offset=".762" stop-color="#000"/>
+          <stop offset=".778" stop-color="#000"/>
+          <stop offset=".794" stop-color="#000"/>
+          <stop offset=".81" stop-color="#000"/>
+          <stop offset=".825" stop-color="#000"/>
+          <stop offset=".841" stop-color="#000"/>
+          <stop offset=".857" stop-color="#000"/>
+          <stop offset=".873" stop-color="#000"/>
+          <stop offset=".889" stop-color="#000"/>
+          <stop offset=".905" stop-color="#000"/>
+          <stop offset=".921" stop-color="#000"/>
+          <stop offset=".937" stop-color="#000"/>
+          <stop offset=".952" stop-color="#000"/>
+          <stop offset=".968" stop-color="#000"/>
+          <stop offset=".984" stop-color="#000"/>
+          <stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <rect x="10" y="230" width="80" height="80" fill="url(#lg53)"/>
+      </mask>
+      <g mask="url(#mk52)">
+        <rect x="10" y="230" width="120" height="80" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp54">
+      <path d="M10 230h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp54)">
+      <mask id="mk55" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg56" gradientUnits="userSpaceOnUse" x1="95" y1="245" x2="95" y2="295">
+          <stop offset="0" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".016" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".032" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".048" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".063" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".079" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".095" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".111" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".127" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".143" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".159" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".175" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".19" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".206" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".222" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".238" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".254" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".27" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".286" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".302" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".317" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".333" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".349" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".365" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".381" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".397" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".413" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".429" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".444" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".46" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".476" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".492" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".508" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".524" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".54" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".556" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".571" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".587" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".603" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".619" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".635" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".651" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".667" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".683" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".698" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".714" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".73" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".746" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".762" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".778" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".794" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".81" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".825" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".841" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".857" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".873" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".889" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".905" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".921" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".937" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".952" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".968" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".984" stop-color="#000" stop-opacity=".6"/>
+          <stop offset="1" stop-color="#000" stop-opacity=".6"/>
+        </linearGradient>
+        <rect x="60" y="245" width="70" height="50" fill="url(#lg56)"/>
+      </mask>
+      <g mask="url(#mk55)">
+        <rect x="10" y="230" width="120" height="80" fill="#000"/>
+      </g>
+    </g>
+  </mask>
+  <g mask="url(#mk50)">
+    <rect x="10" y="230" width="120" height="80" fill="#111"/>
+  </g>
+  <mask id="mk57" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp58">
+      <path d="M140 230h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp58)">
+      <mask id="mk59" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg60" gradientUnits="userSpaceOnUse" x1="180" y1="230" x2="180" y2="310">
+          <stop offset="0" stop-color="#000"/>
+          <stop offset=".016" stop-color="#000"/>
+          <stop offset=".032" stop-color="#000"/>
+          <stop offset=".048" stop-color="#000"/>
+          <stop offset=".063" stop-color="#000"/>
+          <stop offset=".079" stop-color="#000"/>
+          <stop offset=".095" stop-color="#000"/>
+          <stop offset=".111" stop-color="#000"/>
+          <stop offset=".127" stop-color="#000"/>
+          <stop offset=".143" stop-color="#000"/>
+          <stop offset=".159" stop-color="#000"/>
+          <stop offset=".175" stop-color="#000"/>
+          <stop offset=".19" stop-color="#000"/>
+          <stop offset=".206" stop-color="#000"/>
+          <stop offset=".222" stop-color="#000"/>
+          <stop offset=".238" stop-color="#000"/>
+          <stop offset=".254" stop-color="#000"/>
+          <stop offset=".27" stop-color="#000"/>
+          <stop offset=".286" stop-color="#000"/>
+          <stop offset=".302" stop-color="#000"/>
+          <stop offset=".317" stop-color="#000"/>
+          <stop offset=".333" stop-color="#000"/>
+          <stop offset=".349" stop-color="#000"/>
+          <stop offset=".365" stop-color="#000"/>
+          <stop offset=".381" stop-color="#000"/>
+          <stop offset=".397" stop-color="#000"/>
+          <stop offset=".413" stop-color="#000"/>
+          <stop offset=".429" stop-color="#000"/>
+          <stop offset=".444" stop-color="#000"/>
+          <stop offset=".46" stop-color="#000"/>
+          <stop offset=".476" stop-color="#000"/>
+          <stop offset=".492" stop-color="#000"/>
+          <stop offset=".508" stop-color="#000"/>
+          <stop offset=".524" stop-color="#000"/>
+          <stop offset=".54" stop-color="#000"/>
+          <stop offset=".556" stop-color="#000"/>
+          <stop offset=".571" stop-color="#000"/>
+          <stop offset=".587" stop-color="#000"/>
+          <stop offset=".603" stop-color="#000"/>
+          <stop offset=".619" stop-color="#000"/>
+          <stop offset=".635" stop-color="#000"/>
+          <stop offset=".651" stop-color="#000"/>
+          <stop offset=".667" stop-color="#000"/>
+          <stop offset=".683" stop-color="#000"/>
+          <stop offset=".698" stop-color="#000"/>
+          <stop offset=".714" stop-color="#000"/>
+          <stop offset=".73" stop-color="#000"/>
+          <stop offset=".746" stop-color="#000"/>
+          <stop offset=".762" stop-color="#000"/>
+          <stop offset=".778" stop-color="#000"/>
+          <stop offset=".794" stop-color="#000"/>
+          <stop offset=".81" stop-color="#000"/>
+          <stop offset=".825" stop-color="#000"/>
+          <stop offset=".841" stop-color="#000"/>
+          <stop offset=".857" stop-color="#000"/>
+          <stop offset=".873" stop-color="#000"/>
+          <stop offset=".889" stop-color="#000"/>
+          <stop offset=".905" stop-color="#000"/>
+          <stop offset=".921" stop-color="#000"/>
+          <stop offset=".937" stop-color="#000"/>
+          <stop offset=".952" stop-color="#000"/>
+          <stop offset=".968" stop-color="#000"/>
+          <stop offset=".984" stop-color="#000"/>
+          <stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <rect x="140" y="230" width="80" height="80" fill="url(#lg60)"/>
+      </mask>
+      <g mask="url(#mk59)">
+        <rect x="140" y="230" width="120" height="80" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp61">
+      <path d="M140 230h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp61)">
+      <rect x="140" y="230" width="120" height="80" fill="#000"/>
+      <mask id="mk62" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+        <clipPath id="cp63">
+          <path d="M140 230h120v80h-120v-80Z"/>
+        </clipPath>
+        <g clip-path="url(#cp63)">
+          <mask id="mk64" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+            <linearGradient id="lg65" gradientUnits="userSpaceOnUse" x1="180" y1="230" x2="180" y2="310">
+              <stop offset="0" stop-color="#000"/>
+              <stop offset=".016" stop-color="#000"/>
+              <stop offset=".032" stop-color="#000"/>
+              <stop offset=".048" stop-color="#000"/>
+              <stop offset=".063" stop-color="#000"/>
+              <stop offset=".079" stop-color="#000"/>
+              <stop offset=".095" stop-color="#000"/>
+              <stop offset=".111" stop-color="#000"/>
+              <stop offset=".127" stop-color="#000"/>
+              <stop offset=".143" stop-color="#000"/>
+              <stop offset=".159" stop-color="#000"/>
+              <stop offset=".175" stop-color="#000"/>
+              <stop offset=".19" stop-color="#000"/>
+              <stop offset=".206" stop-color="#000"/>
+              <stop offset=".222" stop-color="#000"/>
+              <stop offset=".238" stop-color="#000"/>
+              <stop offset=".254" stop-color="#000"/>
+              <stop offset=".27" stop-color="#000"/>
+              <stop offset=".286" stop-color="#000"/>
+              <stop offset=".302" stop-color="#000"/>
+              <stop offset=".317" stop-color="#000"/>
+              <stop offset=".333" stop-color="#000"/>
+              <stop offset=".349" stop-color="#000"/>
+              <stop offset=".365" stop-color="#000"/>
+              <stop offset=".381" stop-color="#000"/>
+              <stop offset=".397" stop-color="#000"/>
+              <stop offset=".413" stop-color="#000"/>
+              <stop offset=".429" stop-color="#000"/>
+              <stop offset=".444" stop-color="#000"/>
+              <stop offset=".46" stop-color="#000"/>
+              <stop offset=".476" stop-color="#000"/>
+              <stop offset=".492" stop-color="#000"/>
+              <stop offset=".508" stop-color="#000"/>
+              <stop offset=".524" stop-color="#000"/>
+              <stop offset=".54" stop-color="#000"/>
+              <stop offset=".556" stop-color="#000"/>
+              <stop offset=".571" stop-color="#000"/>
+              <stop offset=".587" stop-color="#000"/>
+              <stop offset=".603" stop-color="#000"/>
+              <stop offset=".619" stop-color="#000"/>
+              <stop offset=".635" stop-color="#000"/>
+              <stop offset=".651" stop-color="#000"/>
+              <stop offset=".667" stop-color="#000"/>
+              <stop offset=".683" stop-color="#000"/>
+              <stop offset=".698" stop-color="#000"/>
+              <stop offset=".714" stop-color="#000"/>
+              <stop offset=".73" stop-color="#000"/>
+              <stop offset=".746" stop-color="#000"/>
+              <stop offset=".762" stop-color="#000"/>
+              <stop offset=".778" stop-color="#000"/>
+              <stop offset=".794" stop-color="#000"/>
+              <stop offset=".81" stop-color="#000"/>
+              <stop offset=".825" stop-color="#000"/>
+              <stop offset=".841" stop-color="#000"/>
+              <stop offset=".857" stop-color="#000"/>
+              <stop offset=".873" stop-color="#000"/>
+              <stop offset=".889" stop-color="#000"/>
+              <stop offset=".905" stop-color="#000"/>
+              <stop offset=".921" stop-color="#000"/>
+              <stop offset=".937" stop-color="#000"/>
+              <stop offset=".952" stop-color="#000"/>
+              <stop offset=".968" stop-color="#000"/>
+              <stop offset=".984" stop-color="#000"/>
+              <stop offset="1" stop-color="#000"/>
+            </linearGradient>
+            <rect x="140" y="230" width="80" height="80" fill="url(#lg65)"/>
+          </mask>
+          <g mask="url(#mk64)">
+            <rect x="140" y="230" width="120" height="80" fill="#fff"/>
+          </g>
+        </g>
+      </mask>
+      <g mask="url(#mk62)">
+        <mask id="mk66" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+          <linearGradient id="lg67" gradientUnits="userSpaceOnUse" x1="225" y1="245" x2="225" y2="295">
+            <stop offset="0" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".016" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".032" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".048" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".063" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".079" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".095" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".111" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".127" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".143" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".159" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".175" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".19" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".206" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".222" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".238" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".254" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".27" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".286" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".302" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".317" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".333" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".349" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".365" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".381" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".397" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".413" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".429" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".444" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".46" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".476" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".492" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".508" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".524" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".54" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".556" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".571" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".587" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".603" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".619" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".635" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".651" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".667" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".683" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".698" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".714" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".73" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".746" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".762" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".778" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".794" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".81" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".825" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".841" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".857" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".873" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".889" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".905" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".921" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".937" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".952" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".968" stop-color="#000" stop-opacity=".6"/>
+            <stop offset=".984" stop-color="#000" stop-opacity=".6"/>
+            <stop offset="1" stop-color="#000" stop-opacity=".6"/>
+          </linearGradient>
+          <rect x="190" y="245" width="70" height="50" fill="url(#lg67)"/>
+        </mask>
+        <g mask="url(#mk66)">
+          <rect x="140" y="230" width="120" height="80" fill="#fff"/>
+        </g>
+      </g>
+    </g>
+  </mask>
+  <g mask="url(#mk57)">
+    <rect x="140" y="230" width="120" height="80" fill="#111"/>
+  </g>
+  <mask id="mk68" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp69">
+      <path d="M270 230h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp69)">
+      <mask id="mk70" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg71" gradientUnits="userSpaceOnUse" x1="310" y1="230" x2="310" y2="310">
+          <stop offset="0" stop-color="#000"/>
+          <stop offset=".016" stop-color="#000"/>
+          <stop offset=".032" stop-color="#000"/>
+          <stop offset=".048" stop-color="#000"/>
+          <stop offset=".063" stop-color="#000"/>
+          <stop offset=".079" stop-color="#000"/>
+          <stop offset=".095" stop-color="#000"/>
+          <stop offset=".111" stop-color="#000"/>
+          <stop offset=".127" stop-color="#000"/>
+          <stop offset=".143" stop-color="#000"/>
+          <stop offset=".159" stop-color="#000"/>
+          <stop offset=".175" stop-color="#000"/>
+          <stop offset=".19" stop-color="#000"/>
+          <stop offset=".206" stop-color="#000"/>
+          <stop offset=".222" stop-color="#000"/>
+          <stop offset=".238" stop-color="#000"/>
+          <stop offset=".254" stop-color="#000"/>
+          <stop offset=".27" stop-color="#000"/>
+          <stop offset=".286" stop-color="#000"/>
+          <stop offset=".302" stop-color="#000"/>
+          <stop offset=".317" stop-color="#000"/>
+          <stop offset=".333" stop-color="#000"/>
+          <stop offset=".349" stop-color="#000"/>
+          <stop offset=".365" stop-color="#000"/>
+          <stop offset=".381" stop-color="#000"/>
+          <stop offset=".397" stop-color="#000"/>
+          <stop offset=".413" stop-color="#000"/>
+          <stop offset=".429" stop-color="#000"/>
+          <stop offset=".444" stop-color="#000"/>
+          <stop offset=".46" stop-color="#000"/>
+          <stop offset=".476" stop-color="#000"/>
+          <stop offset=".492" stop-color="#000"/>
+          <stop offset=".508" stop-color="#000"/>
+          <stop offset=".524" stop-color="#000"/>
+          <stop offset=".54" stop-color="#000"/>
+          <stop offset=".556" stop-color="#000"/>
+          <stop offset=".571" stop-color="#000"/>
+          <stop offset=".587" stop-color="#000"/>
+          <stop offset=".603" stop-color="#000"/>
+          <stop offset=".619" stop-color="#000"/>
+          <stop offset=".635" stop-color="#000"/>
+          <stop offset=".651" stop-color="#000"/>
+          <stop offset=".667" stop-color="#000"/>
+          <stop offset=".683" stop-color="#000"/>
+          <stop offset=".698" stop-color="#000"/>
+          <stop offset=".714" stop-color="#000"/>
+          <stop offset=".73" stop-color="#000"/>
+          <stop offset=".746" stop-color="#000"/>
+          <stop offset=".762" stop-color="#000"/>
+          <stop offset=".778" stop-color="#000"/>
+          <stop offset=".794" stop-color="#000"/>
+          <stop offset=".81" stop-color="#000"/>
+          <stop offset=".825" stop-color="#000"/>
+          <stop offset=".841" stop-color="#000"/>
+          <stop offset=".857" stop-color="#000"/>
+          <stop offset=".873" stop-color="#000"/>
+          <stop offset=".889" stop-color="#000"/>
+          <stop offset=".905" stop-color="#000"/>
+          <stop offset=".921" stop-color="#000"/>
+          <stop offset=".937" stop-color="#000"/>
+          <stop offset=".952" stop-color="#000"/>
+          <stop offset=".968" stop-color="#000"/>
+          <stop offset=".984" stop-color="#000"/>
+          <stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <rect x="270" y="230" width="80" height="80" fill="url(#lg71)"/>
+      </mask>
+      <g mask="url(#mk70)">
+        <rect x="270" y="230" width="120" height="80" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp72">
+      <path d="M270 230h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp72)">
+      <rect x="270" y="230" width="120" height="80" fill="#000"/>
+      <mask id="mk73" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg74" gradientUnits="userSpaceOnUse" x1="355" y1="245" x2="355" y2="295">
+          <stop offset="0" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".016" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".032" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".048" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".063" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".079" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".095" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".111" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".127" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".143" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".159" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".175" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".19" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".206" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".222" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".238" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".254" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".27" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".286" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".302" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".317" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".333" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".349" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".365" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".381" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".397" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".413" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".429" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".444" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".46" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".476" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".492" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".508" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".524" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".54" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".556" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".571" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".587" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".603" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".619" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".635" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".651" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".667" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".683" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".698" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".714" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".73" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".746" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".762" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".778" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".794" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".81" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".825" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".841" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".857" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".873" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".889" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".905" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".921" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".937" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".952" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".968" stop-color="#000" stop-opacity=".6"/>
+          <stop offset=".984" stop-color="#000" stop-opacity=".6"/>
+          <stop offset="1" stop-color="#000" stop-opacity=".6"/>
+        </linearGradient>
+        <rect x="320" y="245" width="70" height="50" fill="url(#lg74)"/>
+      </mask>
+      <g mask="url(#mk73)">
+        <rect x="270" y="230" width="120" height="80" fill="#fff"/>
+      </g>
+    </g>
+  </mask>
+  <g mask="url(#mk68)">
+    <rect x="270" y="230" width="120" height="80" fill="#111"/>
+  </g>
+  <mask id="mk75" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp76">
+      <path d="M400 230h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp76)">
+      <mask id="mk77" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <linearGradient id="lg78" gradientUnits="userSpaceOnUse" x1="440" y1="230" x2="440" y2="310">
+          <stop offset="0" stop-color="#000"/>
+          <stop offset=".016" stop-color="#000"/>
+          <stop offset=".032" stop-color="#000"/>
+          <stop offset=".048" stop-color="#000"/>
+          <stop offset=".063" stop-color="#000"/>
+          <stop offset=".079" stop-color="#000"/>
+          <stop offset=".095" stop-color="#000"/>
+          <stop offset=".111" stop-color="#000"/>
+          <stop offset=".127" stop-color="#000"/>
+          <stop offset=".143" stop-color="#000"/>
+          <stop offset=".159" stop-color="#000"/>
+          <stop offset=".175" stop-color="#000"/>
+          <stop offset=".19" stop-color="#000"/>
+          <stop offset=".206" stop-color="#000"/>
+          <stop offset=".222" stop-color="#000"/>
+          <stop offset=".238" stop-color="#000"/>
+          <stop offset=".254" stop-color="#000"/>
+          <stop offset=".27" stop-color="#000"/>
+          <stop offset=".286" stop-color="#000"/>
+          <stop offset=".302" stop-color="#000"/>
+          <stop offset=".317" stop-color="#000"/>
+          <stop offset=".333" stop-color="#000"/>
+          <stop offset=".349" stop-color="#000"/>
+          <stop offset=".365" stop-color="#000"/>
+          <stop offset=".381" stop-color="#000"/>
+          <stop offset=".397" stop-color="#000"/>
+          <stop offset=".413" stop-color="#000"/>
+          <stop offset=".429" stop-color="#000"/>
+          <stop offset=".444" stop-color="#000"/>
+          <stop offset=".46" stop-color="#000"/>
+          <stop offset=".476" stop-color="#000"/>
+          <stop offset=".492" stop-color="#000"/>
+          <stop offset=".508" stop-color="#000"/>
+          <stop offset=".524" stop-color="#000"/>
+          <stop offset=".54" stop-color="#000"/>
+          <stop offset=".556" stop-color="#000"/>
+          <stop offset=".571" stop-color="#000"/>
+          <stop offset=".587" stop-color="#000"/>
+          <stop offset=".603" stop-color="#000"/>
+          <stop offset=".619" stop-color="#000"/>
+          <stop offset=".635" stop-color="#000"/>
+          <stop offset=".651" stop-color="#000"/>
+          <stop offset=".667" stop-color="#000"/>
+          <stop offset=".683" stop-color="#000"/>
+          <stop offset=".698" stop-color="#000"/>
+          <stop offset=".714" stop-color="#000"/>
+          <stop offset=".73" stop-color="#000"/>
+          <stop offset=".746" stop-color="#000"/>
+          <stop offset=".762" stop-color="#000"/>
+          <stop offset=".778" stop-color="#000"/>
+          <stop offset=".794" stop-color="#000"/>
+          <stop offset=".81" stop-color="#000"/>
+          <stop offset=".825" stop-color="#000"/>
+          <stop offset=".841" stop-color="#000"/>
+          <stop offset=".857" stop-color="#000"/>
+          <stop offset=".873" stop-color="#000"/>
+          <stop offset=".889" stop-color="#000"/>
+          <stop offset=".905" stop-color="#000"/>
+          <stop offset=".921" stop-color="#000"/>
+          <stop offset=".937" stop-color="#000"/>
+          <stop offset=".952" stop-color="#000"/>
+          <stop offset=".968" stop-color="#000"/>
+          <stop offset=".984" stop-color="#000"/>
+          <stop offset="1" stop-color="#000"/>
+        </linearGradient>
+        <rect x="400" y="230" width="80" height="80" fill="url(#lg78)"/>
+      </mask>
+      <g mask="url(#mk77)">
+        <rect x="400" y="230" width="120" height="80" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp79">
+      <path d="M400 230h120v80h-120v-80Z"/>
+    </clipPath>
+    <g clip-path="url(#cp79)">
+    </g>
+  </mask>
+  <g mask="url(#mk75)">
+    <rect x="400" y="230" width="120" height="80" fill="#111"/>
+  </g>
+  <mask id="mk80" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+    <clipPath id="cp81">
+      <path d="M40 320h190c16.57 0 30 13.43 30 30v60c0 16.57-13.43 30-30 30h-190c-16.57 0-30-13.43-30-30v-60c0-16.57 13.43-30 30-30Z"/>
+    </clipPath>
+    <g clip-path="url(#cp81)">
+      <mask id="mk82" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+        <pattern id="pat83" patternUnits="userSpaceOnUse" x="-180" y="260" width="210" height="80">
+          <linearGradient id="lg84" gradientUnits="userSpaceOnUse" x1="105" y1="0" x2="105" y2="80">
+            <stop offset="0" stop-color="#000"/>
+            <stop offset=".016" stop-color="#000"/>
+            <stop offset=".032" stop-color="#000"/>
+            <stop offset=".048" stop-color="#000"/>
+            <stop offset=".063" stop-color="#000"/>
+            <stop offset=".079" stop-color="#000"/>
+            <stop offset=".095" stop-color="#000"/>
+            <stop offset=".111" stop-color="#000"/>
+            <stop offset=".127" stop-color="#000"/>
+            <stop offset=".143" stop-color="#000"/>
+            <stop offset=".159" stop-color="#000"/>
+            <stop offset=".175" stop-color="#000"/>
+            <stop offset=".19" stop-color="#000"/>
+            <stop offset=".206" stop-color="#000"/>
+            <stop offset=".222" stop-color="#000"/>
+            <stop offset=".238" stop-color="#000"/>
+            <stop offset=".254" stop-color="#000"/>
+            <stop offset=".27" stop-color="#000"/>
+            <stop offset=".286" stop-color="#000"/>
+            <stop offset=".302" stop-color="#000"/>
+            <stop offset=".317" stop-color="#000"/>
+            <stop offset=".333" stop-color="#000"/>
+            <stop offset=".349" stop-color="#000"/>
+            <stop offset=".365" stop-color="#000"/>
+            <stop offset=".381" stop-color="#000"/>
+            <stop offset=".397" stop-color="#000"/>
+            <stop offset=".413" stop-color="#000"/>
+            <stop offset=".429" stop-color="#000"/>
+            <stop offset=".444" stop-color="#000"/>
+            <stop offset=".46" stop-color="#000"/>
+            <stop offset=".476" stop-color="#000"/>
+            <stop offset=".492" stop-color="#000"/>
+            <stop offset=".508" stop-color="#000"/>
+            <stop offset=".524" stop-color="#000"/>
+            <stop offset=".54" stop-color="#000"/>
+            <stop offset=".556" stop-color="#000"/>
+            <stop offset=".571" stop-color="#000"/>
+            <stop offset=".587" stop-color="#000"/>
+            <stop offset=".603" stop-color="#000"/>
+            <stop offset=".619" stop-color="#000"/>
+            <stop offset=".635" stop-color="#000"/>
+            <stop offset=".651" stop-color="#000"/>
+            <stop offset=".667" stop-color="#000"/>
+            <stop offset=".683" stop-color="#000"/>
+            <stop offset=".698" stop-color="#000"/>
+            <stop offset=".714" stop-color="#000"/>
+            <stop offset=".73" stop-color="#000"/>
+            <stop offset=".746" stop-color="#000"/>
+            <stop offset=".762" stop-color="#000"/>
+            <stop offset=".778" stop-color="#000"/>
+            <stop offset=".794" stop-color="#000"/>
+            <stop offset=".81" stop-color="#000"/>
+            <stop offset=".825" stop-color="#000"/>
+            <stop offset=".841" stop-color="#000"/>
+            <stop offset=".857" stop-color="#000"/>
+            <stop offset=".873" stop-color="#000"/>
+            <stop offset=".889" stop-color="#000"/>
+            <stop offset=".905" stop-color="#000"/>
+            <stop offset=".921" stop-color="#000"/>
+            <stop offset=".937" stop-color="#000"/>
+            <stop offset=".952" stop-color="#000"/>
+            <stop offset=".968" stop-color="#000"/>
+            <stop offset=".984" stop-color="#000"/>
+            <stop offset="1" stop-color="#000"/>
+          </linearGradient>
+          <rect x="0" y="0" width="210" height="80" fill="url(#lg84)"/>
+        </pattern>
+        <rect x="10" y="320" width="250" height="120" fill="url(#pat83)"/>
+      </mask>
+      <g mask="url(#mk82)">
+        <rect x="10" y="320" width="250" height="120" fill="#fff"/>
+      </g>
+    </g>
+    <clipPath id="cp85">
+      <path d="M40 328h190c12.15 0 22 9.85 22 22v60c0 12.15-9.85 22-22 22h-190c-12.15 0-22-9.85-22-22v-60c0-12.15 9.85-22 22-22Z"/>
+    </clipPath>
+    <g clip-path="url(#cp85)">
+      <rect x="10" y="320" width="250" height="120" fill="#000"/>
+      <mask id="mk86" maskUnits="userSpaceOnUse" style="mask-type:luminance" x="0" y="0" width="540" height="500">
+        <clipPath id="cp87">
+          <path d="M40 320h190c16.57 0 30 13.43 30 30v60c0 16.57-13.43 30-30 30h-190c-16.57 0-30-13.43-30-30v-60c0-16.57 13.43-30 30-30Z"/>
+        </clipPath>
+        <g clip-path="url(#cp87)">
+          <mask id="mk88" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+            <pattern id="pat89" patternUnits="userSpaceOnUse" x="-180" y="260" width="210" height="80">
+              <linearGradient id="lg90" gradientUnits="userSpaceOnUse" x1="105" y1="0" x2="105" y2="80">
+                <stop offset="0" stop-color="#000"/>
+                <stop offset=".016" stop-color="#000"/>
+                <stop offset=".032" stop-color="#000"/>
+                <stop offset=".048" stop-color="#000"/>
+                <stop offset=".063" stop-color="#000"/>
+                <stop offset=".079" stop-color="#000"/>
+                <stop offset=".095" stop-color="#000"/>
+                <stop offset=".111" stop-color="#000"/>
+                <stop offset=".127" stop-color="#000"/>
+                <stop offset=".143" stop-color="#000"/>
+                <stop offset=".159" stop-color="#000"/>
+                <stop offset=".175" stop-color="#000"/>
+                <stop offset=".19" stop-color="#000"/>
+                <stop offset=".206" stop-color="#000"/>
+                <stop offset=".222" stop-color="#000"/>
+                <stop offset=".238" stop-color="#000"/>
+                <stop offset=".254" stop-color="#000"/>
+                <stop offset=".27" stop-color="#000"/>
+                <stop offset=".286" stop-color="#000"/>
+                <stop offset=".302" stop-color="#000"/>
+                <stop offset=".317" stop-color="#000"/>
+                <stop offset=".333" stop-color="#000"/>
+                <stop offset=".349" stop-color="#000"/>
+                <stop offset=".365" stop-color="#000"/>
+                <stop offset=".381" stop-color="#000"/>
+                <stop offset=".397" stop-color="#000"/>
+                <stop offset=".413" stop-color="#000"/>
+                <stop offset=".429" stop-color="#000"/>
+                <stop offset=".444" stop-color="#000"/>
+                <stop offset=".46" stop-color="#000"/>
+                <stop offset=".476" stop-color="#000"/>
+                <stop offset=".492" stop-color="#000"/>
+                <stop offset=".508" stop-color="#000"/>
+                <stop offset=".524" stop-color="#000"/>
+                <stop offset=".54" stop-color="#000"/>
+                <stop offset=".556" stop-color="#000"/>
+                <stop offset=".571" stop-color="#000"/>
+                <stop offset=".587" stop-color="#000"/>
+                <stop offset=".603" stop-color="#000"/>
+                <stop offset=".619" stop-color="#000"/>
+                <stop offset=".635" stop-color="#000"/>
+                <stop offset=".651" stop-color="#000"/>
+                <stop offset=".667" stop-color="#000"/>
+                <stop offset=".683" stop-color="#000"/>
+                <stop offset=".698" stop-color="#000"/>
+                <stop offset=".714" stop-color="#000"/>
+                <stop offset=".73" stop-color="#000"/>
+                <stop offset=".746" stop-color="#000"/>
+                <stop offset=".762" stop-color="#000"/>
+                <stop offset=".778" stop-color="#000"/>
+                <stop offset=".794" stop-color="#000"/>
+                <stop offset=".81" stop-color="#000"/>
+                <stop offset=".825" stop-color="#000"/>
+                <stop offset=".841" stop-color="#000"/>
+                <stop offset=".857" stop-color="#000"/>
+                <stop offset=".873" stop-color="#000"/>
+                <stop offset=".889" stop-color="#000"/>
+                <stop offset=".905" stop-color="#000"/>
+                <stop offset=".921" stop-color="#000"/>
+                <stop offset=".937" stop-color="#000"/>
+                <stop offset=".952" stop-color="#000"/>
+                <stop offset=".968" stop-color="#000"/>
+                <stop offset=".984" stop-color="#000"/>
+                <stop offset="1" stop-color="#000"/>
+              </linearGradient>
+              <rect x="0" y="0" width="210" height="80" fill="url(#lg90)"/>
+            </pattern>
+            <rect x="10" y="320" width="250" height="120" fill="url(#pat89)"/>
+          </mask>
+          <g mask="url(#mk88)">
+            <rect x="10" y="320" width="250" height="120" fill="#fff"/>
+          </g>
+        </g>
+      </mask>
+      <g mask="url(#mk86)">
+        <mask id="mk91" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+          <pattern id="pat92" patternUnits="userSpaceOnUse" x="-180" y="260" width="210" height="80">
+            <linearGradient id="lg93" gradientUnits="userSpaceOnUse" x1="0" y1="40" x2="210" y2="40">
+              <stop offset="0" stop-color="#000"/>
+              <stop offset=".016" stop-color="#000" stop-opacity=".988"/>
+              <stop offset=".032" stop-color="#000" stop-opacity=".976"/>
+              <stop offset=".048" stop-color="#000" stop-opacity=".961"/>
+              <stop offset=".063" stop-color="#000" stop-opacity=".949"/>
+              <stop offset=".079" stop-color="#000" stop-opacity=".937"/>
+              <stop offset=".095" stop-color="#000" stop-opacity=".925"/>
+              <stop offset=".111" stop-color="#000" stop-opacity=".91"/>
+              <stop offset=".127" stop-color="#000" stop-opacity=".898"/>
+              <stop offset=".143" stop-color="#000" stop-opacity=".886"/>
+              <stop offset=".159" stop-color="#000" stop-opacity=".875"/>
+              <stop offset=".175" stop-color="#000" stop-opacity=".859"/>
+              <stop offset=".19" stop-color="#000" stop-opacity=".847"/>
+              <stop offset=".206" stop-color="#000" stop-opacity=".835"/>
+              <stop offset=".222" stop-color="#000" stop-opacity=".824"/>
+              <stop offset=".238" stop-color="#000" stop-opacity=".808"/>
+              <stop offset=".254" stop-color="#000" stop-opacity=".796"/>
+              <stop offset=".27" stop-color="#000" stop-opacity=".784"/>
+              <stop offset=".286" stop-color="#000" stop-opacity=".773"/>
+              <stop offset=".302" stop-color="#000" stop-opacity=".757"/>
+              <stop offset=".317" stop-color="#000" stop-opacity=".745"/>
+              <stop offset=".333" stop-color="#000" stop-opacity=".733"/>
+              <stop offset=".349" stop-color="#000" stop-opacity=".722"/>
+              <stop offset=".365" stop-color="#000" stop-opacity=".71"/>
+              <stop offset=".381" stop-color="#000" stop-opacity=".694"/>
+              <stop offset=".397" stop-color="#000" stop-opacity=".682"/>
+              <stop offset=".413" stop-color="#000" stop-opacity=".671"/>
+              <stop offset=".429" stop-color="#000" stop-opacity=".659"/>
+              <stop offset=".444" stop-color="#000" stop-opacity=".643"/>
+              <stop offset=".46" stop-color="#000" stop-opacity=".631"/>
+              <stop offset=".476" stop-color="#000" stop-opacity=".62"/>
+              <stop offset=".492" stop-color="#000" stop-opacity=".608"/>
+              <stop offset=".508" stop-color="#000" stop-opacity=".592"/>
+              <stop offset=".524" stop-color="#000" stop-opacity=".58"/>
+              <stop offset=".54" stop-color="#000" stop-opacity=".569"/>
+              <stop offset=".556" stop-color="#000" stop-opacity=".557"/>
+              <stop offset=".571" stop-color="#000" stop-opacity=".541"/>
+              <stop offset=".587" stop-color="#000" stop-opacity=".529"/>
+              <stop offset=".603" stop-color="#000" stop-opacity=".518"/>
+              <stop offset=".619" stop-color="#000" stop-opacity=".506"/>
+              <stop offset=".635" stop-color="#000" stop-opacity=".49"/>
+              <stop offset=".651" stop-color="#000" stop-opacity=".478"/>
+              <stop offset=".667" stop-color="#000" stop-opacity=".467"/>
+              <stop offset=".683" stop-color="#000" stop-opacity=".455"/>
+              <stop offset=".698" stop-color="#000" stop-opacity=".443"/>
+              <stop offset=".714" stop-color="#000" stop-opacity=".427"/>
+              <stop offset=".73" stop-color="#000" stop-opacity=".416"/>
+              <stop offset=".746" stop-color="#000" stop-opacity=".404"/>
+              <stop offset=".762" stop-color="#000" stop-opacity=".392"/>
+              <stop offset=".778" stop-color="#000" stop-opacity=".376"/>
+              <stop offset=".794" stop-color="#000" stop-opacity=".365"/>
+              <stop offset=".81" stop-color="#000" stop-opacity=".353"/>
+              <stop offset=".825" stop-color="#000" stop-opacity=".341"/>
+              <stop offset=".841" stop-color="#000" stop-opacity=".325"/>
+              <stop offset=".857" stop-color="#000" stop-opacity=".314"/>
+              <stop offset=".873" stop-color="#000" stop-opacity=".302"/>
+              <stop offset=".889" stop-color="#000" stop-opacity=".29"/>
+              <stop offset=".905" stop-color="#000" stop-opacity=".275"/>
+              <stop offset=".921" stop-color="#000" stop-opacity=".263"/>
+              <stop offset=".937" stop-color="#000" stop-opacity=".251"/>
+              <stop offset=".952" stop-color="#000" stop-opacity=".239"/>
+              <stop offset=".968" stop-color="#000" stop-opacity=".224"/>
+              <stop offset=".984" stop-color="#000" stop-opacity=".212"/>
+              <stop offset="1" stop-color="#000" stop-opacity=".2"/>
+            </linearGradient>
+            <rect x="0" y="0" width="210" height="80" fill="url(#lg93)"/>
+          </pattern>
+          <rect x="18" y="328" width="234" height="104" fill="url(#pat92)"/>
+        </mask>
+        <g mask="url(#mk91)">
+          <rect x="10" y="320" width="250" height="120" fill="#fff"/>
+        </g>
+      </g>
+    </g>
+    <clipPath id="cp94">
+      <path d="M40 320h190c16.57 0 30 13.43 30 30v60c0 16.57-13.43 30-30 30h-190c-16.57 0-30-13.43-30-30v-60c0-16.57 13.43-30 30-30Z"/>
+    </clipPath>
+    <g clip-path="url(#cp94)">
+      <g style="mix-blend-mode:exclusion">
+        <mask id="mk95" maskUnits="userSpaceOnUse" style="mask-type:alpha" x="0" y="0" width="540" height="500">
+          <pattern id="pat96" patternUnits="userSpaceOnUse" x="-180" y="260" width="210" height="80">
+            <radialGradient id="rg97" gradientUnits="userSpaceOnUse" cx="63" cy="40" r="152.345">
+              <stop offset="0" stop-color="#000"/>
+              <stop offset=".016" stop-color="#000"/>
+              <stop offset=".032" stop-color="#000"/>
+              <stop offset=".048" stop-color="#000"/>
+              <stop offset=".063" stop-color="#000"/>
+              <stop offset=".079" stop-color="#000"/>
+              <stop offset=".095" stop-color="#000"/>
+              <stop offset=".111" stop-color="#000"/>
+              <stop offset=".127" stop-color="#000"/>
+              <stop offset=".143" stop-color="#000"/>
+              <stop offset=".159" stop-color="#000"/>
+              <stop offset=".175" stop-color="#000"/>
+              <stop offset=".19" stop-color="#000"/>
+              <stop offset=".206" stop-color="#000"/>
+              <stop offset=".222" stop-color="#000"/>
+              <stop offset=".238" stop-color="#000"/>
+              <stop offset=".254" stop-color="#000"/>
+              <stop offset=".27" stop-color="#000"/>
+              <stop offset=".286" stop-color="#000"/>
+              <stop offset=".302" stop-color="#000"/>
+              <stop offset=".317" stop-color="#000"/>
+              <stop offset=".333" stop-color="#000"/>
+              <stop offset=".349" stop-color="#000"/>
+              <stop offset=".365" stop-color="#000"/>
+              <stop offset=".381" stop-color="#000"/>
+              <stop offset=".397" stop-color="#000"/>
+              <stop offset=".413" stop-color="#000"/>
+              <stop offset=".429" stop-color="#000"/>
+              <stop offset=".444" stop-color="#000"/>
+              <stop offset=".46" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".476" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".492" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".508" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".524" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".54" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".556" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".571" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".587" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".603" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".619" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".635" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".651" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".667" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".683" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".698" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".714" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".73" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".746" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".762" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".778" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".794" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".81" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".825" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".841" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".857" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".873" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".889" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".905" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".921" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".937" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".952" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".968" stop-color="#000" stop-opacity="0"/>
+              <stop offset=".984" stop-color="#000" stop-opacity="0"/>
+              <stop offset="1" stop-color="#000" stop-opacity="0"/>
+            </radialGradient>
+            <rect x="0" y="0" width="210" height="80" fill="url(#rg97)"/>
+          </pattern>
+          <rect x="10" y="320" width="250" height="120" fill="url(#pat96)"/>
+        </mask>
+        <g mask="url(#mk95)">
+          <rect x="10" y="320" width="250" height="120" fill="#fff"/>
+        </g>
+      </g>
+    </g>
+  </mask>
+  <g mask="url(#mk80)">
+    <path d="M40 324h190c14.36 0 26 11.64 26 26v60c0 14.36-11.64 26-26 26h-190c-14.36 0-26-11.64-26-26v-60c0-14.36 11.64-26 26-26Z" fill="#0f766e"/>
+    <path d="M40 320h190c16.57 0 30 13.43 30 30v60c0 16.57-13.43 30-30 30h-190c-16.57 0-30-13.43-30-30v-60c0-16.57 13.43-30 30-30Zm0 8h190c12.15 0 22 9.85 22 22v60c0 12.15-9.85 22-22 22h-190c-12.15 0-22-9.85-22-22v-60c0-12.15 9.85-22 22-22Z" fill="#000" fill-rule="evenodd"/>
+  </g>
+</svg>
