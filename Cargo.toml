@@ -273,6 +273,7 @@ opt-level = "s"
 strip = "debuginfo"
 opt-level = "z"
 [profile.release.package.takumi-paint-wasm]
+strip = "debuginfo"
 opt-level = "z"
 [profile.release.package.write-fonts]
 opt-level = "z"
