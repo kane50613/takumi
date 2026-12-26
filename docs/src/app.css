@@ -15,7 +15,10 @@
   src: url("./fonts/geist-latin.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
-  unicode-range: U+20-7E, U+A0-AC, U+AE-B4, U+B6-FF, U+131, U+152-153, U+2BC, U+2C6, U+2DA, U+2DC, U+304, U+308, U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2190-2199, U+2212;
+  unicode-range:
+    U+20-7E, U+A0-AC, U+AE-B4, U+B6-FF, U+131, U+152-153, U+2BC, U+2C6, U+2DA, U+2DC, U+304, U+308,
+    U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2030, U+2032-2033, U+2039-203A,
+    U+2044, U+20AC, U+2122, U+2190-2199, U+2212;
 }
 
 @font-face {
@@ -23,7 +26,19 @@
   src: url("./fonts/geist-rest.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
-  unicode-range: U+100-113, U+116-12B, U+12E-130, U+132-137, U+139-13E, U+141-148, U+14A-14D, U+150-151, U+154-17E, U+18F, U+192, U+1CD-1CE, U+1E4-1E9, U+218-21B, U+237, U+259, U+2B9, U+2C7-2C8, U+2D8-2D9, U+2DB, U+2DD, U+300-303, U+306-307, U+30A-30C, U+312, U+326-328, U+335-338, U+39B, U+3A9, U+3BB-3BC, U+3C0, U+400-45F, U+462-463, U+46A-46B, U+472-475, U+490-493, U+496-497, U+49A-49B, U+4A2-4A3, U+4AE-4B3, U+4B6-4B7, U+4BA-4BB, U+4C0, U+4CF, U+4D8-4D9, U+4E2-4E3, U+4E8-4E9, U+4EE-4EF, U+E3F, U+1E20-1E21, U+1E80-1E85, U+1E9E, U+1EBC-1EBD, U+1EF2-1EF3, U+1EF8-1EF9, U+2070, U+2074-2079, U+2080-2089, U+20AA, U+20B1, U+20B4, U+20B9, U+20BD, U+2116-2117, U+2153-2155, U+215B-215E, U+219D, U+21A9-21AA, U+21B0-21B1, U+21B3-21B5, U+21E4-21E5, U+21E7, U+2202, U+2206, U+220F, U+2211, U+221A, U+221E, U+222B, U+2236, U+2248, U+2260, U+2264-2265, U+2460-2468, U+24EA, U+24FF, U+25B2-25B3, U+25B6-25B7, U+25BC-25BD, U+25C0-25C1, U+25CA-25CC, U+25CF, U+2639-263A, U+2776-277E, U+301C, U+A78B-A78C, U+F8FF, U+FB01-FB02;
+  unicode-range:
+    U+100-113, U+116-12B, U+12E-130, U+132-137, U+139-13E, U+141-148, U+14A-14D, U+150-151,
+    U+154-17E, U+18F, U+192, U+1CD-1CE, U+1E4-1E9, U+218-21B, U+237, U+259, U+2B9, U+2C7-2C8,
+    U+2D8-2D9, U+2DB, U+2DD, U+300-303, U+306-307, U+30A-30C, U+312, U+326-328, U+335-338, U+39B,
+    U+3A9, U+3BB-3BC, U+3C0, U+400-45F, U+462-463, U+46A-46B, U+472-475, U+490-493, U+496-497,
+    U+49A-49B, U+4A2-4A3, U+4AE-4B3, U+4B6-4B7, U+4BA-4BB, U+4C0, U+4CF, U+4D8-4D9, U+4E2-4E3,
+    U+4E8-4E9, U+4EE-4EF, U+E3F, U+1E20-1E21, U+1E80-1E85, U+1E9E, U+1EBC-1EBD, U+1EF2-1EF3,
+    U+1EF8-1EF9, U+2070, U+2074-2079, U+2080-2089, U+20AA, U+20B1, U+20B4, U+20B9, U+20BD,
+    U+2116-2117, U+2153-2155, U+215B-215E, U+219D, U+21A9-21AA, U+21B0-21B1, U+21B3-21B5,
+    U+21E4-21E5, U+21E7, U+2202, U+2206, U+220F, U+2211, U+221A, U+221E, U+222B, U+2236, U+2248,
+    U+2260, U+2264-2265, U+2460-2468, U+24EA, U+24FF, U+25B2-25B3, U+25B6-25B7, U+25BC-25BD,
+    U+25C0-25C1, U+25CA-25CC, U+25CF, U+2639-263A, U+2776-277E, U+301C, U+A78B-A78C, U+F8FF,
+    U+FB01-FB02;
 }
 
 /* Local fonts scaled to the width and line box of the web fonts, so text stays put when those
@@ -66,7 +81,9 @@
 
 @font-face {
   font-family: "Geist Mono Fallback";
-  src: local("Menlo"), local("Courier New"), local("Liberation Mono"), local("DejaVu Sans Mono"), local("Droid Sans Mono");
+  src:
+    local("Menlo"), local("Courier New"), local("Liberation Mono"), local("DejaVu Sans Mono"),
+    local("Droid Sans Mono");
   size-adjust: 100%;
   ascent-override: 100.5%;
   descent-override: 29.5%;
@@ -114,11 +131,12 @@
   --color-fd-muted-foreground: var(--muted-foreground);
 
   --font-sans:
-    "Geist", "Geist Fallback", "Geist Fallback Android", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell,
-    "Helvetica Neue", Arial, sans-serif;
+    "Geist", "Geist Fallback", "Geist Fallback Android", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
   --font-mono:
-    "Geist Mono", "Geist Mono Fallback", "Geist Mono Fallback Consolas", "SF Mono", Consolas, Monaco, "Cascadia Mono", "Roboto Mono", "Ubuntu Mono",
-    "Liberation Mono", Menlo, "Courier New", monospace;
+    "Geist Mono", "Geist Mono Fallback", "Geist Mono Fallback Consolas", "SF Mono", Consolas,
+    Monaco, "Cascadia Mono", "Roboto Mono", "Ubuntu Mono", "Liberation Mono", Menlo, "Courier New",
+    monospace;
 }
 
 .dark {
