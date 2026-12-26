@@ -14,6 +14,8 @@ pub mod gif_transparency;
 pub mod html_byte_order_mark;
 #[path = "fixtures/html_parser_recovery.rs"]
 pub mod html_parser_recovery;
+#[path = "fixtures/image_cmyk_jpeg.rs"]
+pub mod image_cmyk_jpeg;
 #[path = "fixtures/image_glyphs.rs"]
 pub mod image_glyphs;
 #[path = "fixtures/image_orientation.rs"]
