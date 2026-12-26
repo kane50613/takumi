@@ -156,23 +156,18 @@
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
 
-  --background: #161616;
-  --foreground: #ededed;
+  --background: #0c0c0d;
+  --foreground: #e2e2e5;
   --primary: #f0937a;
   --primary-foreground: white;
-  --border: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.09);
   --ring: rgba(240, 147, 122, 0.5);
-  --muted: #202020;
+  --muted: #17171a;
   --muted-foreground: #a1a1aa;
 
   --color-fd-background: var(--background);
   --color-fd-foreground: var(--foreground);
   --color-fd-popover: var(--background);
-
-  /* The black of the logo mark has to stand out from the page. */
-  &:has(.site) {
-    --background: #242424;
-  }
 }
 
 @theme inline {
