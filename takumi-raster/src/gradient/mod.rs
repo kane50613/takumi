@@ -520,22 +520,22 @@ impl Gradient {
       return;
     }
 
-    let runs = self.runs(out.len());
+    // Only the `highp` conical stages leave a lane undefined.
+    let t_of = |chunk: usize| self.t_at(x + (chunk * LANES) as i32, y, &mut [true; LANES]);
 
-    if let Some(runs) = runs
-      && runs.len() <= usize::from(self.most_runs_to_fill())
-    {
-      self.fill_row(runs, x, y, out);
-      return;
-    }
-
-    for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
-      // Only the `highp` conical stages leave a lane undefined.
-      let (t, _) = self.t_at(x + (chunk * LANES) as i32, y);
-
-      match runs {
-        Some(runs) => pixels.copy_from_slice(&runs.colors(&t)[..pixels.len()]),
-        None => self.shade_lowp(&t, pixels),
+    match self.runs(out.len()) {
+      Some(runs) if runs.len() <= usize::from(self.most_runs_to_fill()) => {
+        self.fill_row(runs, x, y, out);
+      }
+      Some(runs) => {
+        for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+          pixels.copy_from_slice(&runs.colors(&t_of(chunk))[..pixels.len()]);
+        }
+      }
+      None => {
+        for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
+          self.shade_lowp(&t_of(chunk), pixels);
+        }
       }
     }
   }
@@ -636,21 +636,21 @@ impl Gradient {
   /// and the lanes where a conical gradient is defined.
   #[inline(always)]
   fn colors_at(&self, x: i32, y: i32) -> (Rgba, [bool; LANES]) {
-    let (t, defined) = self.t_at(x, y);
+    let mut defined = [true; LANES];
+    let t = self.t_at(x, y, &mut defined);
 
     (self.fill.colors(&t), defined)
   }
 
-  /// The tiled `t` of the [`LANES`] pixels from device pixel `(x, y)` on, and the lanes where a
-  /// conical gradient is defined.
+  /// The tiled `t` of the [`LANES`] pixels from device pixel `(x, y)` on, clearing `defined` where
+  /// a conical gradient is not.
   #[inline(always)]
-  fn t_at(&self, x: i32, y: i32) -> (F, [bool; LANES]) {
+  fn t_at(&self, x: i32, y: i32, defined: &mut [bool; LANES]) -> F {
     let (ux, uy) = seed_and_map(&self.device_to_unit, x, y);
-    let mut defined = [true; LANES];
-    let mut t = self.t(ux, uy, &mut defined);
+    let mut t = self.t(ux, uy, defined);
 
     self.tile(&mut t);
-    (t, defined)
+    t
   }
 
   /// The gradient's `t` at each lane's `(x, y)` of its unit space, clearing `defined` where a
@@ -686,6 +686,7 @@ impl Gradient {
 
   /// `clamp_x_1`, `repeat_x_1` or `mirror_x_1`. `Pad` leaves `t` as it is unless the gradient
   /// [`clamps`](Self::clamps), since the outer intervals hold the end colors.
+  #[allow(clippy::manual_clamp, reason = "`clamp` keeps NaN, which has no color")]
   #[inline(always)]
   fn tile(&self, t: &mut F) {
     match self.spread {
@@ -1242,7 +1243,7 @@ pub(crate) mod tests {
     assert!(pixels[4][0] > pixels[0][0]);
   }
 
-  /// Skia's 8x8 ordered pattern, `1/64 x [0 48 12 60 3 51 15 63]` along the build x2, rounds a
+  /// Skia's 8x8 ordered pattern, `1/64 x [0 48 12 60 3 51 15 63]` along the first row, rounds a
   /// value halfway between two bytes up at half the pixels.
   #[test]
   fn dithering_follows_skias_pattern() {
