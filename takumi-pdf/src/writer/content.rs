@@ -134,6 +134,23 @@ impl ContentBuilder {
     tag.write_properties(properties);
   }
 
+  pub(crate) fn in_marked_content(&self) -> bool {
+    self.active_marked_content
+  }
+
+  /// Opens a span that reads as `text` in place of its content, which may nest in marked content.
+  pub(crate) fn start_actual_text(&mut self, text: &str) {
+    self
+      .content
+      .begin_marked_content_with_properties(Name(b"Span"))
+      .properties()
+      .actual_text(TextStr(text));
+  }
+
+  pub(crate) fn end_actual_text(&mut self) {
+    self.content.end_marked_content();
+  }
+
   #[track_caller]
   pub(crate) fn end_marked_content(&mut self) {
     if !self.active_marked_content {
