@@ -1,7 +1,7 @@
 //! Deserialization of the render/measure option object, and the geometry and
 //! image resolution it drives.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use takumi_bindings_common::{FontScope, input::ImageSource, number};
 use takumi_core::{
   layout::{inline::GraphemeImages, node::Node},
@@ -11,6 +11,7 @@ use takumi_core::{
 use takumi_pdf::{
   Band, PageMargin, PageMargins, PageOptions, PageOverride, PageRange, PageRules, UncoveredText,
 };
+use wasm_bindgen::JsValue;
 
 use crate::metadata::{AttachmentInput, MetadataInput, PdfaInput, TaggedInput};
 
@@ -251,36 +252,25 @@ impl From<UncoveredTextInput> for UncoveredText {
 }
 
 /// A band as the caller writes it: a node, HTML, or `false` for none.
-#[derive(Deserialize)]
-#[serde(untagged)]
 pub(crate) enum BandInput {
-  Off(False),
+  Off,
   Node(Box<Node>),
-  Html(String),
+  /// What the options hold until `read_document` reads it.
+  Unread(JsValue),
 }
 
-impl BandInput {
-  /// The tree this band draws, once `read_document` parsed its HTML.
-  pub(crate) fn node(&self) -> Option<&Node> {
-    match self {
-      Self::Node(node) => Some(node),
-      Self::Off(False) | Self::Html(_) => None,
-    }
+impl<'de> Deserialize<'de> for BandInput {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    serde_wasm_bindgen::preserve::deserialize(deserializer).map(Self::Unread)
   }
 }
 
-/// The one boolean a band takes.
-#[derive(Deserialize)]
-#[serde(try_from = "bool")]
-pub(crate) struct False;
-
-impl TryFrom<bool> for False {
-  type Error = String;
-
-  fn try_from(value: bool) -> Result<Self, Self::Error> {
-    match value {
-      false => Ok(Self),
-      true => Err("a band is a node, HTML, or false; true names nothing".into()),
+impl BandInput {
+  /// The tree this band draws, once `read_document` read it.
+  pub(crate) fn node(&self) -> Option<&Node> {
+    match self {
+      Self::Node(node) => Some(node),
+      Self::Off | Self::Unread(_) => None,
     }
   }
 }
@@ -288,11 +278,10 @@ impl TryFrom<bool> for False {
 impl From<BandInput> for Band {
   fn from(input: BandInput) -> Self {
     match input {
-      BandInput::Off(False) => Self::Off,
+      BandInput::Off => Self::Off,
       BandInput::Node(node) => Self::from(*node),
-      // `read_document` parses every HTML band into a node before the options convert.
-      BandInput::Html(_) => {
-        debug_assert!(false, "an HTML band reached conversion unparsed");
+      BandInput::Unread(_) => {
+        debug_assert!(false, "a band reached conversion unread");
 
         Self::Off
       }
