@@ -1,22 +1,12 @@
 import { Link } from "waku";
 import { showcaseProjects } from "~/data/showcase";
 import { baseOptions } from "~/layout-config";
-import { Wall } from "../wall";
 import { InstallCommand } from "./install";
+import { Made } from "./made";
 import { Panels } from "./panels";
 import { PauseButton } from "./pause";
 import { Stage } from "./stage";
 
-const WALL = new Set([
-  "https://dcard.tw",
-  "https://tanstack.com",
-  "https://fumadocs.dev/",
-  "https://lu.ma",
-  "https://swetrix.com",
-  "https://seedcord.org/",
-  "https://bookhive.buzz",
-  "https://stepperize.com",
-]);
 const NEXT = [
   ["Docs", "/docs"],
   ["Playground", "/playground"],
@@ -52,26 +42,34 @@ export function Home() {
       <Panels />
 
       <section aria-labelledby="made">
-        <h2
-          id="made"
-          className="px-5 pt-20 pb-8 text-[clamp(2.5rem,7vw,6rem)] leading-[0.95] font-semibold tracking-[-0.05em] sm:px-8 sm:pt-28 sm:pb-12"
-        >
-          Made with Takumi
-        </h2>
-        <Wall projects={showcaseProjects.filter(({ url }) => WALL.has(url))} />
+        <div className="flex items-end justify-between gap-4 px-5 pt-20 pb-8 sm:px-8 sm:pt-28 sm:pb-12">
+          <h2
+            id="made"
+            className="text-[clamp(2.5rem,7vw,6rem)] leading-[0.95] font-semibold tracking-[-0.05em]"
+          >
+            Made with Takumi
+          </h2>
+          <PauseButton className="-mr-3.5 shrink-0" />
+        </div>
+        <Made projects={showcaseProjects.slice(0, 16)} />
       </section>
 
-      <nav aria-label="Next" className="px-5 py-20 sm:px-8 sm:py-28">
-        {NEXT.map(([name, to]) => (
-          <Link
-            key={to}
-            to={to}
-            className="block w-fit text-[clamp(3.5rem,13vw,12rem)] leading-[0.95] font-semibold tracking-[-0.06em] outline-none hover:text-primary focus-visible:text-primary"
-          >
-            {name}
-          </Link>
-        ))}
-      </nav>
+      <footer className="px-5 py-10 sm:px-8 sm:py-14">
+        <nav
+          aria-label="Footer"
+          className="flex flex-wrap gap-x-5 text-[0.9375rem] font-medium sm:gap-x-7"
+        >
+          {NEXT.map(([name, to]) => (
+            <Link
+              key={to}
+              to={to}
+              className="flex h-11 items-center text-muted-foreground hover:text-foreground"
+            >
+              {name}
+            </Link>
+          ))}
+        </nav>
+      </footer>
     </>
   );
 }

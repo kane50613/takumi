@@ -1,169 +1,67 @@
-// Add your showcase projects here!
-// If no `title` provided, the hostname will be used as the title (or github owner/repo name).
+/**
+ * Projects that draw their images with Takumi. The home page shows the first sixteen.
+ *
+ * To add one, save its picture as a WebP of 960 by 504 pixels in `public/showcase`, and put it at the end.
+ */
 export const showcaseProjects: Project[] = [
+  { title: "Dcard", image: "/showcase/dcard.webp", url: "https://dcard.tw" },
+  { title: "Flathub", image: "/showcase/flathub.webp", url: "https://flathub.org" },
+  { title: "Passage", image: "/showcase/passage.webp", url: "https://www.share-ai-passage.com" },
+  { title: "TanStack", image: "/showcase/tanstack.webp", url: "https://tanstack.com" },
+  { title: "Stepperize", image: "/showcase/stepperize.webp", url: "https://stepperize.com" },
+  { title: "Fumadocs", image: "/showcase/fumadocs.webp", url: "https://fumadocs.dev" },
+  { title: "Fontsource", image: "/showcase/fontsource.webp", url: "https://fontsource.org" },
   {
-    image: "/images/dcard-post-260376394.webp",
-    url: "https://dcard.tw",
-    width: 1200,
-    height: 630,
+    title: "Alfan Jauhari",
+    image: "/showcase/alfan-jauhari.webp",
+    url: "https://www.alfanjauhari.com",
   },
-  {
-    title: "TanStack",
-    image: "https://tanstack.com/api/og/query.png",
-    url: "https://tanstack.com",
-    width: 1200,
-    height: 630,
-  },
-  {
-    image: "https://www.fumadocs.dev/og/image.webp",
-    url: "https://fumadocs.dev/",
-    width: 1200,
-    height: 630,
-  },
-  {
-    title: "Wotaku",
-    image: "https://wotaku.wiki/__og_image__/og.png",
-    url: "https://wotaku.wiki",
-    width: 1200,
-    height: 630,
-  },
-  {
-    title: "Stepperize",
-    image:
-      "https://stepperize.com/api/og?title=Stepperize&description=The+type-safe+way+to+build+multi-step+experiences+in+React.&section=Documentation&variant=website",
-    url: "https://stepperize.com",
-    width: 1200,
-    height: 630,
-  },
-  {
-    title: "Swetrix",
-    image:
-      "https://swetrix.com/api/og-image.png?title=Swetrix&description=Open+source,+privacy-first+web+analytics",
-    url: "https://swetrix.com",
-    width: 1200,
-    height: 630,
-  },
+  { title: "Luma", image: "/showcase/luma.webp", url: "https://lu.ma" },
   {
     title: "Kawaii Logos",
-    image: "https://kawaiilogos.alfon.dev/opengraph-image",
-    url: "https://kawaiilogos.alfon.dev/",
-    width: 1200,
-    height: 630,
+    image: "/showcase/kawaii-logos.webp",
+    url: "https://kawaiilogos.alfon.dev",
   },
+  { title: "Bookhive", image: "/showcase/bookhive.webp", url: "https://bookhive.buzz" },
+  { title: "seedcord", image: "/showcase/seedcord.webp", url: "https://seedcord.org" },
+  { title: "Nathan Brodin", image: "/showcase/nathan-brodin.webp", url: "https://brodin.dev" },
+  { title: "Juno", image: "/showcase/juno.webp", url: "https://junocompanion.com" },
+  { title: "Swetrix", image: "/showcase/swetrix.webp", url: "https://swetrix.com" },
   {
-    title: "seedcord",
-    image: "https://seedcord.org/og.png",
-    url: "https://seedcord.org/",
-    width: 1200,
-    height: 630,
-  },
-  {
-    image: "https://raw.githubusercontent.com/pi0/shiki-image/main/test/.snapshot/image.webp",
-    url: "https://github.com/pi0/shiki-image",
-    width: 1200,
-    height: 630,
-  },
-  {
-    title: "Bookhive",
-    image: "https://bookhive.buzz/og/marketing",
-    url: "https://bookhive.buzz",
-    width: 1200,
-    height: 630,
-  },
-  {
-    title: "Luma",
-    image:
-      "https://og.luma.com/cdn-cgi/image/format=auto,fit=cover,dpr=1,anim=false,background=white,quality=75,width=800,height=420/event?calendar_avatar=https%3A%2F%2Fcdn.lu.ma%2Favatars-default%2Fcommunity_avatar_16.png&color0=%23fdf8f2&color1=%23f4856a&color2=%236285eb&host_avatar=https%3A%2F%2Fcdn.lu.ma%2Favatars-default%2Favatar_16.png&host_name=Kindred%20Haven%20KH&img=https%3A%2F%2Fimages.lumacdn.com%2Fuploads%2Fhe%2F8cb747e6-ff8d-4182-b47f-bd81a842578e.png&name=Bloom%20%26%20Breathe%3A%20A%20Mindful%20Floral%20Session%20for%20Mothers&palette_neutral=%23fdf8f2%3A15.88&palette_vibrant=%23f4856a%3A10.27%2C%236285eb%3A7.64",
-    url: "https://lu.ma",
-    width: 800,
-    height: 420,
-  },
-  {
-    image: "https://shotwell.app/og/docs/image.webp",
+    title: "Shotwell",
+    image: "/showcase/shotwell.webp",
     url: "https://shotwell.app/?utm_source=takumi&utm_medium=showcase&utm_campaign=launch",
-    width: 1200,
-    height: 630,
-  },
-  {
-    image: "https://www.motion-gpu.dev/docs/og/index",
-    url: "https://www.motion-gpu.dev/",
-    width: 1200,
-    height: 630,
-  },
-  {
-    image: "https://petit-meme.io/api/og?type=home&locale=en&v=1",
-    url: "https://petit-meme.io",
-    width: 1200,
-    height: 630,
-  },
-  {
-    image: "https://res.cloudinary.com/alfanjauhari/image/upload/og/works/gcbc.webp",
-    url: "https://www.alfanjauhari.com/",
-    width: 1200,
-    height: 630,
-  },
-  {
-    image: "https://cdn.astrxl.dev/takumi-enka-embed-example.webp",
-    url: "https://git.astrxl.dev/astral/api",
-    title: "Enka Embed",
-    width: 1359,
-    height: 604,
-  },
-  {
-    url: "https://who-to-bother-at.com",
-    image: "https://who-to-bother-at.com/og/vercel",
-    width: 1200,
-    height: 630,
-  },
-  {
-    image:
-      "https://image-bench.kane.tw/render?provider=takumi-webp&template=gradients&width=800&height=400",
-    url: "https://image-bench.kane.tw",
-    width: 800,
-    height: 400,
-  },
-  {
-    title: "TS SAAS",
-    image: "https://ts-saas.com/og/home",
-    url: "https://ts-saas.com",
-    width: 1200,
-    height: 630,
-  },
-  {
-    title: "Passage",
-    image: "/images/passage.webp",
-    url: "https://www.share-ai-passage.com",
-    width: 1200,
-    height: 630,
   },
   {
     title: "Cultural Alignment",
-    image: "/images/cultural-alignment-keep-summer-safe.webp",
+    image: "/showcase/cultural-alignment.webp",
     url: "https://cultural-alignment.com",
-    width: 1200,
-    height: 630,
   },
+  { title: "Spektral", image: "/showcase/spektral.webp", url: "https://spektral.madebyhex.com" },
   {
     title: "Palgakalkulaator",
-    image: "https://www.palgakalkulaator.ee/en.png",
+    image: "/showcase/palgakalkulaator.webp",
     url: "https://www.palgakalkulaator.ee/en?utm_source=takumi&utm_medium=showcase",
-    width: 1200,
-    height: 630,
   },
+  { title: "TS SAAS", image: "/showcase/ts-saas.webp", url: "https://ts-saas.com" },
   {
-    title: "Juno",
-    image: "https://junocompanion.com/social/home-brand-v7.png",
-    url: "https://junocompanion.com/",
-    width: 1200,
-    height: 630,
+    title: "Enka Embed",
+    image: "/showcase/enka-embed.webp",
+    url: "https://git.astrxl.dev/astral/api",
   },
+  { title: "Petit Meme", image: "/showcase/petit-meme.webp", url: "https://petit-meme.io" },
   {
-    title: "Nathan Brodin",
-    image: "https://brodin.dev/og",
-    url: "https://brodin.dev",
-    width: 1200,
-    height: 630,
+    title: "shiki-image",
+    image: "/showcase/shiki-image.webp",
+    url: "https://github.com/pi0/shiki-image",
   },
+  { title: "Wotaku", image: "/showcase/wotaku.webp", url: "https://wotaku.wiki" },
+  {
+    title: "Who to bother at",
+    image: "/showcase/who-to-bother-at.webp",
+    url: "https://who-to-bother-at.com",
+  },
+  { title: "Image Bench", image: "/showcase/image-bench.webp", url: "https://image-bench.kane.tw" },
 ];
 
 export const showcaseTemplates: Template[] = [
@@ -208,11 +106,9 @@ export const showcaseTemplates: Template[] = [
 export const PROJECT_LINK_REL = "nofollow ugc noopener noreferrer";
 
 export interface Project {
-  title?: string;
+  title: string;
   image: string;
   url: string;
-  width: number;
-  height: number;
 }
 
 export interface Template {
