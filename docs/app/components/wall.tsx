@@ -26,7 +26,7 @@ export function Wall({ projects }: { projects: Project[] }) {
               />
               <span
                 aria-hidden
-                className="absolute inset-0 flex items-end bg-[#ff3d14] p-4 text-lg font-semibold text-black opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                className="absolute inset-0 flex items-end bg-[#161616] p-4 text-lg font-semibold text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
               >
                 {name}
               </span>

@@ -9,6 +9,7 @@ interface Locale {
   /** The Google Fonts family of the glyphs the share image fonts lack. */
   cardFont?: string;
   blog: string;
+  menu: string;
   search: string;
   skip: string;
   theme: string;
@@ -25,6 +26,7 @@ const LOCALES = {
   en: {
     name: "English",
     blog: "Blog",
+    menu: "Menu",
     search: "Search",
     skip: "Skip to content",
     theme: "Switch between light and dark",
@@ -42,6 +44,7 @@ const LOCALES = {
     hreflang: "zh-Hant",
     cardFont: "Noto Sans TC",
     blog: "部落格",
+    menu: "選單",
     search: "搜尋",
     skip: "跳到內容",
     theme: "切換淺色與深色",

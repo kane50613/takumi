@@ -27,7 +27,7 @@ const SCRIPTS: { words: string; color: string; fonts: GoogleFontFamily[] }[] = [
   },
   {
     words: "تاكومي ताकुमी Такуми",
-    color: "#ff3d14",
+    color: "#0e0e0e",
     fonts: ["Cairo", "Poppins", "Geologica"].map(heavy),
   },
   {

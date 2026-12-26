@@ -32,10 +32,10 @@
 
   --background: #ffffff;
   --foreground: #111111;
-  --primary: #bf2306;
+  --primary: #a83a20;
   --primary-foreground: white;
   --border: rgba(0, 0, 0, 0.08);
-  --ring: rgba(191, 35, 6, 0.5);
+  --ring: rgba(168, 58, 32, 0.5);
   --muted: #f4f4f5;
   --muted-foreground: #60606a;
 
@@ -70,10 +70,10 @@
 
   --background: #161616;
   --foreground: #ededed;
-  --primary: #ff6038;
+  --primary: #f0937a;
   --primary-foreground: white;
   --border: rgba(255, 255, 255, 0.08);
-  --ring: rgba(255, 96, 56, 0.5);
+  --ring: rgba(240, 147, 122, 0.5);
   --muted: #202020;
   --muted-foreground: #a1a1aa;
 
@@ -139,6 +139,13 @@
   --default-font-family: "Noto Serif", serif;
   --font-mono: "Geist Mono", monospace;
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* The page stays where it is behind the open phone menu. */
+@media (width < 40rem) {
+  html:has(#menu:popover-open) {
+    overflow: hidden;
+  }
 }
 
 /* Tables and code use the whole column. Text stops where a line gets too long to follow. */
