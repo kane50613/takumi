@@ -2566,8 +2566,6 @@ css/css-text/text-spacing-trim/text-spacing-trim-start-001.html
 !css/css-text/text-transform/text-transform-upperlower-006.html
 !css/css-text/text-transform/text-transform-upperlower-016.html
 !css/css-text/text-transform/text-transform-upperlower-035.html
-!css/css-text/white-space/break-spaces-tab-005.html
-!css/css-text/white-space/break-spaces-tab-006.html
 !css/css-text/white-space/control-chars-00D.html
 !css/css-text/white-space/eol-spaces-bidi-003.html
 !css/css-text/white-space/full-width-leading-spaces-004.html
@@ -2629,7 +2627,6 @@ css/css-text/text-spacing-trim/text-spacing-trim-start-001.html
 !css/css-text/white-space/ws-break-spaces-applies-to-010.html
 !css/css-text/white-space/ws-break-spaces-applies-to-011.html
 !css/css-text/word-break/auto-phrase/
-css/css-text/word-break/auto-phrase/word-break-auto-phrase-002.html
 css/css-text/word-break/auto-phrase/word-break-auto-phrase-007.html
 css/css-text/word-break/auto-phrase/word-break-auto-phrase-008.html
 css/css-text/word-break/auto-phrase/word-break-auto-phrase-009.html

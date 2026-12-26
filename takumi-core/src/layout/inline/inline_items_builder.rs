@@ -580,7 +580,7 @@ impl<'c> InlineItemsBuilder<'c> {
   }
 
   /// Blink's `AppendBreakOpportunity`: a zero width space.
-  fn append_break_opportunity(&mut self, layout_object: LayoutObject<'c>) -> usize {
+  pub(crate) fn append_break_opportunity(&mut self, layout_object: LayoutObject<'c>) -> usize {
     let index = self.append_opaque_char(InlineItemType::Control, ZERO_WIDTH_SPACE, layout_object);
 
     self.items[index].text_type = TextItemType::FlowControl;

@@ -110,7 +110,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("form", "display:block"),
   (
     "fieldset",
-    "margin-left:2px;margin-right:2px;padding-top:0.35em;padding-right:0.75em;padding-bottom:0.625em;padding-left:0.75em;border-width:2px;display:block",
+    "margin-left:2px;margin-right:2px;padding-top:0.35em;padding-right:0.75em;padding-bottom:0.625em;padding-left:0.75em;border-width:2px;min-inline-size:min-content;display:block",
   ),
   ("legend", "padding-left:2px;padding-right:2px;display:block"),
   ("details", "display:block"),
