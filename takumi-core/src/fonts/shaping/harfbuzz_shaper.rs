@@ -1395,4 +1395,20 @@ mod tests {
       assert_eq!(uncovered, 1, "{}", text.escape_unicode());
     }
   }
+
+  #[test]
+  fn a_long_run_of_unshaped_clusters_stays_within_the_stack() {
+    let mut fonts = Fonts::default();
+
+    register(&mut fonts, GEIST, "Geist");
+    register(&mut fonts, NOTO_SANS_TC, "Noto Sans TC");
+
+    // Each Han character has a font that the combining mark after it has not.
+    let text: String = std::iter::once('\u{20C1}')
+      .chain(('\u{4E00}'..='\u{9FA5}').flat_map(|base| [base, '\u{20F0}']))
+      .collect();
+    let result = HarfBuzzShaper::new(&text).shape_all(&font(&fonts, "Geist"), TextDirection::Ltr);
+
+    assert_eq!(result.num_characters as usize, text.len());
+  }
 }

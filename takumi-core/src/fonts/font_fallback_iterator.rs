@@ -139,6 +139,22 @@ impl<'a> FontFallbackIterator<'a> {
     }
   }
 
+  fn typeface_id(font: &SimpleFontData) -> (u64, u32) {
+    (font.face.typeface.id, font.face.typeface.index)
+  }
+
+  /// Whether the face of `font` was returned before with its entire range.
+  fn was_returned_whole(&self, font: &SimpleFontData) -> bool {
+    let id = Self::typeface_id(font);
+
+    self.first_candidate.as_ref().is_some_and(|first| {
+      first.is_entire_range()
+        && first
+          .font_data()
+          .is_some_and(|first| Self::typeface_id(first) == id)
+    }) || self.unique_font_data_for_range_sets_returned.contains(&id)
+  }
+
   /// Blink's `UniqueOrNext`.
   fn unique_or_next(
     &mut self,
@@ -148,29 +164,20 @@ impl<'a> FontFallbackIterator<'a> {
     let Some(font_data) = candidate.font_data() else {
       return self.next(hint_list);
     };
-    let id = |font: &SimpleFontData| (font.face.typeface.id, font.face.typeface.index);
-    let candidate_id = id(font_data);
-
-    let Some(first) = &self.first_candidate else {
+    if self.first_candidate.is_none() {
       self.first_candidate = Some(candidate.clone());
-      return candidate;
-    };
 
-    if (first.is_entire_range()
-      && first
-        .font_data()
-        .is_some_and(|font| id(font) == candidate_id))
-      || self
-        .unique_font_data_for_range_sets_returned
-        .contains(&candidate_id)
-    {
+      return candidate;
+    }
+
+    if self.was_returned_whole(font_data) {
       return self.next(hint_list);
     }
 
     if candidate.is_entire_range() {
       self
         .unique_font_data_for_range_sets_returned
-        .insert(candidate_id);
+        .insert(Self::typeface_id(font_data));
     }
 
     candidate
@@ -205,10 +212,12 @@ impl<'a> FontFallbackIterator<'a> {
         return FontDataForRangeSet::default();
       }
       FallbackStage::SystemFontsForOtherHints => {
-        if let Some(system_font) = hint_list
-          .iter()
-          .find_map(|&hint| self.system_font_for_hint(hint))
-        {
+        // A returned font is passed over here: `unique_or_next` would recurse once for each hint.
+        if let Some(system_font) = hint_list.iter().find_map(|&hint| {
+          self
+            .system_font_for_hint(hint)
+            .filter(|font| !self.was_returned_whole(font))
+        }) {
           return self.unique_or_next(FontDataForRangeSet::new(system_font), hint_list);
         }
 
