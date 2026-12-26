@@ -54,10 +54,11 @@ export interface Invoice {
 }
 
 // https://docs.stripe.com/currencies#zero-decimal
-const wholeUnits = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf".split(" ");
+const zeroDecimal = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf".split(" ");
+const threeDecimal = "bhd jod kwd omr tnd".split(" ");
 
 function money(amount: number, currency: string) {
-  const digits = wholeUnits.includes(currency) ? 0 : 2;
+  const digits = zeroDecimal.includes(currency) ? 0 : threeDecimal.includes(currency) ? 3 : 2;
 
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -137,7 +138,7 @@ export async function renderInvoice(invoice: Invoice) {
 }
 ```
 
-Stripe gives most amounts in hundredths, such as cents, but yen and fourteen other currencies in whole units. `money` keeps that list itself, because `Intl` in Node disagrees with Stripe on twelve currencies. It would print a Hungarian invoice at a hundred times the price.
+Stripe gives most amounts in hundredths, such as cents. Yen and fourteen other currencies come in whole units, and five, such as the Kuwaiti dinar, in thousandths. `money` keeps those lists itself, because `Intl` in Node disagrees with Stripe on twelve currencies. It would print a Hungarian invoice at a hundred times the price.
 
 Put it behind a route while you work on the design, and reload the page to see each change.
 

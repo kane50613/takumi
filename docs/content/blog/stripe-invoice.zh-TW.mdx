@@ -6,7 +6,7 @@ date: 2026-12-27
 authors: [kane]
 tags: [Guide]
 image: /blog/stripe-invoice/cover.webp
-source: "2b2f2478f7e3"
+source: "abc5a16dfbbf"
 ---
 
 客人用 Stripe Checkout 付了錢，過一會兒他們的會計就來要發票。一次性付款的發票，Stripe 要你[另外開啟](https://docs.stripe.com/payments/checkout/receipts)才會產生。開啟後每筆收[金額的 0.4%，最多 2 美元](https://support.stripe.com/questions/pricing-for-post-payment-invoices-for-one-time-purchases-via-checkout-and-payment-links)，客人收到的是一個連結，版面也是 Stripe 的。如果一個月有一千筆 100 美元的訂單，光這項就要 400 美元。
@@ -57,10 +57,11 @@ export interface Invoice {
 }
 
 // https://docs.stripe.com/currencies#zero-decimal
-const wholeUnits = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf".split(" ");
+const zeroDecimal = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf".split(" ");
+const threeDecimal = "bhd jod kwd omr tnd".split(" ");
 
 function money(amount: number, currency: string) {
-  const digits = wholeUnits.includes(currency) ? 0 : 2;
+  const digits = zeroDecimal.includes(currency) ? 0 : threeDecimal.includes(currency) ? 3 : 2;
 
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -140,7 +141,7 @@ export async function renderInvoice(invoice: Invoice) {
 }
 ```
 
-Stripe 的金額大多以百分之一為單位，美元就是分，但日圓和另外 14 種幣別直接用元。這份清單要自己寫在 `money` 裡，因為 Node 的 `Intl` 有 12 種幣別和 Stripe 不同，照它算的話，匈牙利客人的發票金額會變成 100 倍。
+Stripe 的金額大多以百分之一為單位，美元就是分。日圓和另外 14 種幣別直接用元，科威特第納爾等 5 種則用千分之一。這兩份清單要自己寫在 `money` 裡，因為 Node 的 `Intl` 有 12 種幣別和 Stripe 不同，照它算的話，匈牙利客人的發票金額會變成 100 倍。
 
 調整版面時，先把它放在一個 route 後面，改完重新整理就看得到。
 
