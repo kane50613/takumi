@@ -1052,11 +1052,7 @@ mod tests {
 
   #[test]
   fn transform_arguments_need_their_commas() {
-    for css in [
-      "translate(1px,)",
-      "translate()",
-      "skew(20deg 10deg)",
-    ] {
+    for css in ["translate(1px,)", "translate()", "skew(20deg 10deg)"] {
       assert!(Transform::from_css_str(css).is_err(), "{css}");
     }
   }
