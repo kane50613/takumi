@@ -582,9 +582,16 @@ impl<'a> ImageShader<'a> {
       #[cfg(feature = "svg")]
       ImageFilter::Nearest => self.sample_row(x, y, out, |u, v| scaled(self.nearest(u, v))),
       ImageFilter::Linear => match self.spread {
-        SpreadMethod::Repeat | SpreadMethod::Reflect => {
-          self.sample_row(x, y, out, |u, v| scaled(self.bilinear(u - 0.5, v - 0.5)))
-        }
+        SpreadMethod::Repeat | SpreadMethod::Reflect => match self.whole_offset() {
+          Some(offset) => {
+            self.copy_row(i64::from(x) + offset.x, i64::from(y) + offset.y, out);
+
+            if alpha != u8::MAX {
+              out.iter_mut().for_each(|pixel| *pixel = scaled(*pixel));
+            }
+          }
+          None => self.sample_row(x, y, out, |u, v| scaled(self.bilinear(u - 0.5, v - 0.5))),
+        },
         SpreadMethod::Pad => self.sample_row(x, y, out, |u, v| scaled(self.bilinear_clamped(u, v))),
       },
     }
@@ -603,6 +610,49 @@ impl<'a> ImageShader<'a> {
       ImageFilter::Linear => self.sample_row(x, y, out, |u, v| {
         scaled(self.bilinear_highp(u - 0.5, v - 0.5))
       }),
+    }
+  }
+
+  /// The offset from device pixels to image pixels, if the image only moves by whole pixels, where
+  /// [`Self::bilinear`] weighs one texel by 1 and the others by 0.
+  fn whole_offset(&self) -> Option<Point<i64>> {
+    /// Up to here an `f32` holds every pixel center.
+    const MAX_EXACT: f32 = (1 << 22) as f32;
+
+    let Affine { a, b, c, d, x, y } = self.device_to_image;
+    let whole = |offset: f32| offset.fract() == 0.0 && offset.abs() < MAX_EXACT;
+
+    ([a, b, c, d] == [1.0, 0.0, 0.0, 1.0] && whole(x) && whole(y))
+      .then(|| Point::new(x as i64, y as i64))
+  }
+
+  /// The texels from column `x` of row `y` on, repeated or mirrored past the image's edges.
+  fn copy_row(&self, x: i64, y: i64, mut out: &mut [[u8; 4]]) {
+    let tile = |index: i64, size: u32| {
+      let size = i64::from(size);
+      let mirrored = self.spread == SpreadMethod::Reflect && index.div_euclid(size) % 2 != 0;
+
+      (index.rem_euclid(size) as usize, mirrored)
+    };
+    let (width, height) = (self.width as usize, self.height as usize);
+    let (row, mirrored) = tile(y, self.height);
+    let row = if mirrored { height - 1 - row } else { row };
+    let texels = &self.pixels[row * width..][..width];
+    let mut x = x;
+
+    while !out.is_empty() {
+      let (first, mirrored) = tile(x, self.width);
+      let (run, rest) = out.split_at_mut(out.len().min(width - first));
+
+      if mirrored {
+        for (pixel, texel) in run.iter_mut().zip(texels[..width - first].iter().rev()) {
+          *pixel = *texel;
+        }
+      } else {
+        run.copy_from_slice(&texels[first..][..run.len()]);
+      }
+      x += run.len() as i64;
+      out = rest;
     }
   }
 
@@ -722,7 +772,7 @@ mod tests {
 
   use super::{
     Bilerp, BilinearAxis, BilinearColumns, ImageFilter, ImageShader, PixmapRef, ScaledColumns,
-    ScaledRows, interpolate, interpolate_bilinear,
+    ScaledRows, interpolate, interpolate_bilinear, scale_premultiplied_pixel, unorm_to_byte,
   };
   use crate::style::{Affine, ImageScalingAlgorithm};
 
@@ -1064,5 +1114,52 @@ mod tests {
     shader.shade_row(0, 0, &mut row);
 
     assert_eq!(row.map(|pixel| pixel[0]), [20, 10, 10, 20, 30, 40, 40, 30]);
+  }
+
+  /// An image moved by whole pixels shades as the sampler weighs it, past every edge.
+  #[test]
+  fn a_tiled_image_moved_by_whole_pixels_shades_as_sampled() {
+    for (width, height) in [(1, 1), (1, 3), (2, 2), (5, 3), (7, 1)] {
+      let pixels: Vec<[u8; 4]> = (0..width * height)
+        .map(|index| [index as u8 * 7, index as u8 * 3, index as u8, 200])
+        .collect();
+      let Some(image) = PixmapRef::from_bytes(pixels.as_flattened(), Size::new(width, height))
+      else {
+        unreachable!("the pixels fill the image");
+      };
+
+      for (spread, opacity, offset) in [SpreadMethod::Repeat, SpreadMethod::Reflect]
+        .into_iter()
+        .flat_map(|spread| [1.0, 0.4].map(|opacity| (spread, opacity)))
+        .flat_map(|(spread, opacity)| {
+          [(0.0, 0.0), (3.0, -4.0), (-11.0, 6.0)].map(|offset| (spread, opacity, offset))
+        })
+      {
+        let transform = Affine::translation(offset.0, offset.1);
+        let Some(shader) =
+          ImageShader::new(image, transform, None, spread, ImageFilter::Linear, opacity)
+        else {
+          unreachable!("a translation inverts");
+        };
+
+        assert!(shader.whole_offset().is_some());
+
+        for y in -9..9 {
+          let mut row = [[0; 4]; 37];
+          let mut sampled = row;
+          let alpha = unorm_to_byte(opacity);
+
+          shader.shade_row(-13, y, &mut row);
+          shader.sample_row(-13, y, &mut sampled, |u, v| {
+            scale_premultiplied_pixel(shader.bilinear(u - 0.5, v - 0.5), alpha)
+          });
+
+          assert_eq!(
+            row, sampled,
+            "{width}x{height} {spread:?} {offset:?} row {y}"
+          );
+        }
+      }
+    }
   }
 }
