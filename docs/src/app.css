@@ -295,6 +295,11 @@
     margin-block: 1.25rem;
   }
 
+  blockquote {
+    font-style: normal;
+    quotes: none;
+  }
+
   img {
     border-radius: 0;
   }

@@ -1,91 +1,121 @@
 ---
-title: A card full of empty boxes, and exit code 0
-description: I gave coding agents a goal and no hints. Some of their mistakes only show in the picture.
+title: My agent couldn't see the wrong font
+description: It looked at the broken card and called it clean, ten times out of ten. With a good card beside it, it found the fault every time.
 date: 2026-12-26
 authors: [kane]
 tags: [Tech]
 image: /blog/look-at-the-card/cover.webp
 ---
 
-In November I gave a few coding agents a goal, `takumi --help`, and no hints. One of them drew a card with Chinese text. Every character came out as an empty box, and the command exited with `0`.
+The card on the left is the design. The one on the right is what the script drew, because the font for the title wasn't loaded.
 
-![A dark share card. Every Chinese character in the title and the author's name is an empty box.](/blog/look-at-the-card/boxes.webp)
+<Pair>
+  <PairCard
+    src="/blog/look-at-the-card/good.webp"
+    alt="A travel card titled Tea & Moss in Kyoto, set in a serif font, next to a drawing of a red gate."
+  >
+    The design
+  </PairCard>
+  <PairCard
+    src="/blog/look-at-the-card/font.webp"
+    alt="The same card with the title in a heavy sans-serif font, over three lines."
+  >
+    What came out
+  </PairCard>
+</Pair>
 
-I maintain Takumi, which turns HTML and CSS into images without a browser. The command line tool started with [an issue](https://github.com/kane50613/takumi/issues/2229) from someone who was tired of writing a small program every time a shell script needed an image. I thought agents would want it too, and I wasn't sure, so I told Claude to have some small models play new users. "Don't give them any clues, only tell them the goal."
+I gave an agent the script and the card on the right, and asked whether it came out as intended.
 
-## What the exit code hid
+> The card rendered cleanly with balanced padding, legible typography, matching accent color, and properly cropped cover and avatar images.
 
-The agent with the boxes had assumed that Takumi would find the fonts on a Mac. It doesn't read system fonts. The command printed a warning, but a script that only checks the exit code never sees one. Another agent misspelled two CSS properties and got no message at all.
+I asked ten times, and it never noticed. That's fair, in a way. The card looks fine if you have never seen the design.
 
-So an unsupported property now prints a warning too, and `--deny-warnings` makes any warning fail the command:
+## Show it a card that came out right
 
-```sh
-takumi image card.html -o card.png \
-  --width 1200 --height 630 --deny-warnings
+So I gave it one more picture, the card of another post:
+
+<Pair>
+  <PairCard
+    src="/blog/look-at-the-card/other.webp"
+    alt="A travel card titled Salt & Wind in Porto, set in the same serif font as the design."
+  >
+    Another post, drawn as designed
+  </PairCard>
+  <PairCard
+    src="/blog/look-at-the-card/font.webp"
+    alt="The card of the Kyoto post, with its title in the wrong font."
+  >
+    The card to check
+  </PairCard>
+</Pair>
+
+> The title "Tea & Moss in Kyoto" rendered in the fallback sans-serif font instead of the serif display font used on the reference card, which points to an invalid or unloaded value in `titleFont`.
+
+Now it found the fault ten times out of ten. The good card had a different title, author, and drawing. That was enough for it to know what the title should look like.
+
+## Twelve ways to break a card
+
+I broke the same card in eleven more ways. Each time the agent got either the picture alone, or only what the renderer printed.
+
+<Faults>
+  <Fault src="/blog/look-at-the-card/font.webp" by={{ picture: false, warning: true }}>
+    Font not loaded
+  </Fault>
+  <Fault src="/blog/look-at-the-card/tracking.webp" by={{ picture: false, warning: true }}>
+    Letter spacing of NaNem
+  </Fault>
+  <Fault src="/blog/look-at-the-card/author.webp" by={{ picture: true, warning: false }}>
+    No author
+  </Fault>
+  <Fault src="/blog/look-at-the-card/date.webp" by={{ picture: true, warning: false }}>
+    Invalid date
+  </Fault>
+  <Fault src="/blog/look-at-the-card/entity.webp" by={{ picture: true, warning: false }}>
+    Title escaped twice
+  </Fault>
+  <Fault src="/blog/look-at-the-card/long.webp" by={{ picture: true, warning: false }}>
+    Title too long
+  </Fault>
+  <Fault src="/blog/look-at-the-card/cover-empty.webp" by={{ picture: true, warning: false }}>
+    Empty cover URL
+  </Fault>
+  <Fault src="/blog/look-at-the-card/cover-path.webp" by={{ picture: true, warning: true }}>
+    Cover not found
+  </Fault>
+  <Fault src="/blog/look-at-the-card/accent.webp" by={{ picture: true, warning: true }}>
+    Color lacks a digit
+  </Fault>
+  <Fault src="/blog/look-at-the-card/size.webp" by={{ picture: true, warning: true }}>
+    Font size without a unit
+  </Fault>
+  <Fault src="/blog/look-at-the-card/padding.webp" by={{ picture: true, warning: true }}>
+    Padding without a unit
+  </Fault>
+  <Fault src="/blog/look-at-the-card/glyphs.webp" by={{ picture: true, warning: true }}>
+    No font for the name
+  </Fault>
+</Faults>
+
+The picture gave away ten of the twelve, and the warnings seven. With both, the agent noticed all twelve. Every result was the same in all ten tries, and it never complained about a good card.
+
+A warning can only point at something the renderer can't read. An author called "undefined" is perfectly good text, so nothing gets printed. The letter spacing is the opposite. The change is so small that even the good card didn't help, but the warning names it:
+
+```
+takumi: ignored `letter-spacing: NaNem` at line 5, column 111 of its style sheet
+or `style` attribute, since takumi cannot read the value. Check its spelling.
 ```
 
-```
-warning: no font draws 四 (U+56DB), 千 (U+5343), 萬 (U+842C), …, so each
-shows as an empty box. Pass a font that does with `--font`, or check the
-`font-family` of that text.
-error: `--deny-warnings` is set and the command raised 1 warning, so it
-wrote nothing. Fix each one, or drop the flag to write the output anyway.
-```
+## Tell your agent
 
-It writes no file and exits with `1`. Adding `--font NotoSansTC.woff2` fixes this one.
-
-## What no warning catches
-
-This card has no missing font and no misspelled property. Press Longest.
-
-<LongerTitle />
-
-The title pushes the author and the reading time off the card. Your browser drew that, and Takumi lays it out the same way. It exits with `0` even with `--deny-warnings`, because the CSS is valid.
-
-Somebody has to look. This week an agent was animating a scene for me, and a scarf jumped between two shots. I ended up telling it, "There are too many for me to list. Find them yourself. You're not really looking."
-
-Most coding agents can open an image file, so looking costs one more step. The render itself has to be quick enough to repeat. On a busy Linux machine with a Ryzen AI Max+ PRO 395, version 0.3.4 of the command drew this card in 19 ms. Headless Chrome 161 took 303 ms to start, take the screenshot, and quit. Both are the median of 40 runs. A browser that stays open skips the start, so the gap there is smaller.
-
-An agent that can't open images can read the layout as text. `takumi paint` says what fell off the card:
-
-```
-$ takumi paint card.html -o - --width 1200 --height 630
-…
-text span 72,659.97 168.23x41 "Lin Yi-Chun" … offscreen past the bottom edge
-```
-
-## Fix the rule, not the title
-
-Smaller type would save this title and lose the next one. I let the title give up lines when it runs out of room instead:
-
-```css
-h1 {
-  flex: 1;
-  min-height: 0;
-  line-clamp: auto;
-}
-```
-
-![The same card with the longest title. It ends in an ellipsis, above the author and the reading time.](/blog/look-at-the-card/fixed.webp)
-
-In Takumi, `line-clamp: auto` cuts at the last line that fits, so the row below keeps its place. Browsers don't support that value by default yet. If the page also has to work in one, count the lines yourself with `-webkit-line-clamp`. The [typography docs](/docs/typography) cover both, and `text-fit` for a headline that must stay on one line.
-
-## Put it in your agent's instructions
-
-Paste this into `AGENTS.md` or `CLAUDE.md`:
+Keep a card that came out right in the repository, and put this into `AGENTS.md` or `CLAUDE.md`:
 
 ```md
-After you change an HTML card, render it with the longest title we have
-and look at it:
-
-bunx @takumi-rs/cli@latest image card.html -o /tmp/card.png \
---width 1200 --height 630 --deny-warnings
-
-Open /tmp/card.png. Check that every part of the card is there, that
-nothing overlaps, and that every line is easy to read. A long title may
-end in an ellipsis. Fix what is wrong and render again.
+After you render a card, read every warning the command printed.
+Then open the card next to good-card.png and list what differs.
+Different text and pictures are fine. Different fonts, colors, sizes,
+and spacing are not.
 ```
 
-This works for a card whose final form is the picture. It doesn't show how a mail client or another browser will lay out the same HTML, and Takumi runs no JavaScript.
+None of this needs a certain renderer, as long as yours says what it skipped. Mine is [Takumi](/docs), which turns HTML and CSS into images without a browser.
 
-I'm still not sure a command line tool is what agents want. They often seem quicker at writing a few lines of code than at learning someone's flags, and [the same render is a function](/docs). Either way, make them open the picture.
+I tested one small model, `gemini-helium`, on one design, and I asked it directly whether the card was right. An agent that is busy with something else may not look at all.
