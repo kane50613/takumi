@@ -2846,6 +2846,35 @@ fn text_show_operators(pdf: &[u8]) -> usize {
     .count()
 }
 
+/// Tagging a long table costs what its cells need, not what their object numbers spell out.
+#[test]
+fn tagging_a_long_table_stays_small() {
+  let rows: String = (0..500)
+    .map(|row| {
+      format!(
+        "<tr><td>{row}</td><td>Item {row}</td><td>{}</td></tr>",
+        row * 7
+      )
+    })
+    .collect();
+  let html = format!("<table>{rows}</table>");
+  let size = |tagging| {
+    render(
+      PdfOptions::builder()
+        .node(from_html(&html, FromHtmlOptions::default()).expect("parse the table"))
+        .page(PageOptions::A4)
+        .fonts(&fonts())
+        .tagged(tagging)
+        .build(),
+    )
+    .expect("render the table")
+    .len()
+  };
+  let bytes_per_cell = (size(Tagging::On) - size(Tagging::Off)) / 1500;
+
+  assert!(bytes_per_cell < 22, "{bytes_per_cell} bytes for each cell");
+}
+
 /// Every deflated stream in the document that draws, in file order.
 fn content_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
   inflated_streams(pdf, |dict| {
