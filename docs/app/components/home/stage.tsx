@@ -259,8 +259,9 @@ export function Stage() {
       <div ref={frame} className="relative aspect-[1200/630] w-[min(92%,calc((100svh-16rem)*1.9))]">
         {!live && (
           <img
-            src="/home/mark.png"
+            src="/home/mark.webp"
             alt=""
+            fetchPriority="high"
             width={1200}
             height={630}
             className="absolute inset-0 size-full bg-[#dcdce1] dark:brightness-[0.85]"
