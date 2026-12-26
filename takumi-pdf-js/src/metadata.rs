@@ -4,10 +4,9 @@
 use serde::Deserialize;
 use serde_bytes::ByteBuf;
 use takumi_pdf::{
-  Attachment, AttachmentRelationship, PdfMetadata, PdfStandard, Tagging, XmpProperty, XmpSchema,
+  Attachment, AttachmentRelationship, PdfDate, PdfMetadata, PdfStandard, Tagging, XmpProperty,
+  XmpSchema,
 };
-
-use crate::date::parse_date;
 
 /// A file attached to the document.
 #[derive(Deserialize)]
@@ -61,7 +60,7 @@ impl TryFrom<AttachmentInput> for Attachment {
       .modification_date
       .as_deref()
       .map(|value| {
-        parse_date(value).ok_or_else(|| {
+        PdfDate::parse(value).ok_or_else(|| {
           js_sys::Error::new(
             "invalid modificationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss][Z|±HH:MM]",
           )
@@ -207,7 +206,7 @@ impl TryFrom<MetadataInput> for PdfMetadata {
       .creation_date
       .as_deref()
       .map(|value| {
-        parse_date(value).ok_or_else(|| {
+        PdfDate::parse(value).ok_or_else(|| {
           js_sys::Error::new(
             "invalid creationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss][Z|±HH:MM]",
           )

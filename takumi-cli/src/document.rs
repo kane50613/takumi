@@ -25,9 +25,25 @@ pub(crate) struct Document {
   /// The style sheet it renders with, which [`Document::share_style_sheet`] can widen.
   pub(crate) stylesheet: Arc<StyleSheet>,
   pub(crate) base: Url,
+  /// The text of its `<title>`.
+  pub(crate) title: Option<String>,
+  /// The `lang` of its `<html>`.
+  pub(crate) lang: Option<String>,
+  /// The `name` and `content` of its `<meta>` elements.
+  pub(crate) meta: Vec<(String, String)>,
 }
 
 impl Document {
+  /// The non-empty `content` of each `<meta>` named `name`, in document order.
+  pub(crate) fn meta(&self, name: &'static str) -> impl Iterator<Item = &str> {
+    self
+      .meta
+      .iter()
+      .filter(move |(named, _)| named.eq_ignore_ascii_case(name))
+      .map(|(_, content)| content.trim())
+      .filter(|content| !content.is_empty())
+  }
+
   /// Parses the HTML file `html` found at `location` as a whole document, as a browser opens it,
   /// and loads the style sheets it links and imports through `loader`, after `default_css`,
   /// which they override.
@@ -101,6 +117,9 @@ impl Document {
       stylesheet: Arc::new(StyleSheet::parse_owned_list_loosy(css.clone())),
       css,
       base,
+      title: parsed.title,
+      lang: parsed.lang,
+      meta: parsed.meta,
     })
   }
 

@@ -2,18 +2,20 @@
 
 use std::{
   error::Error,
+  fs,
   path::{Path, PathBuf},
   sync::Arc,
 };
 
 use cssparser::{Parser, Token};
 use takumi::prelude::{
-  AbsoluteColor, Color, ColorInput, Fonts, FromCssStr, PageName, RenderNeeds, StyleSheet, Viewport,
+  AbsoluteColor, Color, ColorInput, Fonts, FromCssStr, Lang, PageName, RenderNeeds, StyleSheet,
+  Viewport,
   page_rule::{PageContext, PageKind},
 };
 use takumi_pdf::{
-  MeasureOptions, PageOptions, PageRange, PdfError, PdfMetadata, PdfOptions, needs as pdf_needs,
-  render as render_pdf,
+  Attachment, AttachmentRelationship, MeasureOptions, PageOptions, PageRange, PdfDate, PdfError,
+  PdfMetadata, PdfOptions, PdfStandard, Tagging, needs as pdf_needs, render as render_pdf,
 };
 
 use crate::{
@@ -29,6 +31,12 @@ use crate::{
   takumi pdf report.html -o report.pdf --page \"letter landscape\" --margin \"0.5in\"
   takumi pdf book.html -o excerpt.pdf --pages 1-3,8 --outline
   takumi pdf report.html -o report.pdf --margin \"2cm 1cm\" --footer footer.html
+  takumi pdf invoice.html -o invoice.pdf --standard 3b --creation-date 2026-08-06 \\
+    --attach \"invoice.xml;mimeType=text/xml;description=Invoice data;relationship=data\"
+
+The PDF takes its title from `<title>`, its language from `<html lang>`, and its authors,
+description, keywords, and creator from the `<meta>` elements `author`, `description`,
+`keywords`, and `generator`.
 
 A header or footer fills elements with the class `pageNumber` or `totalPages`
 with the page number or the page count, as in
@@ -64,11 +72,11 @@ pub(crate) struct PdfArgs {
   #[arg(long, value_name = "COLOR", value_parser = parse_color)]
   background: Option<Color>,
 
-  /// The document title the PDF viewer shows.
+  /// The document title the PDF viewer shows, over the document's `<title>`.
   #[arg(long)]
   title: Option<String>,
 
-  /// An author of the document. Repeat it for more.
+  /// An author of the document, over its `<meta name="author">`. Repeat it for more.
   #[arg(long = "author", value_name = "NAME")]
   authors: Vec<String>,
 
@@ -87,6 +95,67 @@ pub(crate) struct PdfArgs {
   /// An HTML file drawn in the bottom margin of every page, as `--header` is in the top one.
   #[arg(long, value_name = "FILE")]
   footer: Option<PathBuf>,
+
+  /// A standard the PDF must conform to. Repeat it to pair PDF/A with PDF/UA.
+  #[arg(
+    long = "standard",
+    value_name = "STANDARD",
+    long_help = "A standard the PDF must conform to: a PDF/A level, such as `3b`, or a PDF/UA part, `ua1` or `ua2`. Repeat it to pair the two. A document that breaks a rule of the standard fails to render."
+  )]
+  standards: Vec<Standard>,
+
+  /// Leaves out the tags that describe the document's structure to screen readers.
+  #[arg(long)]
+  no_tagged: bool,
+
+  /// A file to attach, such as an invoice's XML. Repeat it for more.
+  #[arg(
+    long = "attach",
+    value_name = "FILE[;KEY=VALUE]",
+    value_parser = parse_attachment,
+    value_hint = clap::ValueHint::FilePath,
+    long_help = "A file to attach to the PDF, such as an invoice's XML, then any of these after `;`: `name` (the file name in the PDF), `mimeType`, `description`, `relationship` (`source`, `data`, `alternative`, `supplement`, or `unspecified`), and `modificationDate`. Repeat it for more files."
+  )]
+  attachments: Vec<AttachmentArg>,
+
+  /// When the document was created, as `2026-08-06` or `2026-08-06T10:00:00Z`.
+  #[arg(
+    long,
+    value_name = "DATE",
+    value_parser = parse_date,
+    long_help = "When the document was created, as `2026-08-06` or `2026-08-06T10:00:00Z`, over its `<meta name=\"dcterms.created\">`. PDF/A needs one."
+  )]
+  creation_date: Option<PdfDate>,
+}
+
+/// What `--standard` takes, by the names the JavaScript `pdfa` and `tagged` options use.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Standard {
+  #[value(name = "2a")]
+  A2a,
+  #[value(name = "2b")]
+  A2b,
+  #[value(name = "2u")]
+  A2u,
+  #[value(name = "3a")]
+  A3a,
+  #[value(name = "3b")]
+  A3b,
+  #[value(name = "3u")]
+  A3u,
+  #[value(name = "4")]
+  A4,
+  #[value(name = "4f")]
+  A4f,
+  Ua1,
+  Ua2,
+}
+
+/// One `--attach`, its file not yet read.
+#[derive(Clone)]
+struct AttachmentArg {
+  path: PathBuf,
+  attachment: Attachment,
 }
 
 /// The `--pages` spans, in a type clap can hold.
@@ -100,7 +169,12 @@ pub(crate) struct Pdf {
   footer: Option<PathBuf>,
   page_ranges: Option<Vec<PageRange>>,
   background: Option<Color>,
-  metadata: Option<PdfMetadata>,
+  title: Option<String>,
+  authors: Vec<String>,
+  creation_date: Option<PdfDate>,
+  standard: PdfStandard,
+  tagged: Tagging,
+  attachments: Vec<AttachmentArg>,
   outline: bool,
 }
 
@@ -126,11 +200,7 @@ impl PdfArgs {
       })
       .collect::<Result<_, _>>()
       .map_err(UsageError)?;
-    let metadata = (self.title.is_some() || !self.authors.is_empty()).then(|| PdfMetadata {
-      title: self.title.clone(),
-      authors: self.authors.clone(),
-      ..PdfMetadata::default()
-    });
+    let (standard, tagged) = self.conformance().map_err(UsageError)?;
 
     Ok(Pdf {
       header: self.header.clone(),
@@ -140,10 +210,188 @@ impl PdfArgs {
         .then(|| format!("@page {{ {} }}", declarations.join("; "))),
       page_ranges: self.pages.clone().map(|ranges| ranges.0),
       background: self.background,
-      metadata,
+      title: self.title.clone(),
+      authors: self.authors.clone(),
+      creation_date: self.creation_date,
+      standard,
+      tagged,
+      attachments: self.attachments.clone(),
       outline: self.outline,
     })
   }
+
+  /// The PDF/A level and the tagging `--standard` and `--no-tagged` ask for.
+  fn conformance(&self) -> Result<(PdfStandard, Tagging), String> {
+    let mut archival = None;
+    let mut accessibility = None;
+
+    for standard in &self.standards {
+      let taken = match standard {
+        Standard::A2a => archival.replace(PdfStandard::A2a).is_some(),
+        Standard::A2b => archival.replace(PdfStandard::A2b).is_some(),
+        Standard::A2u => archival.replace(PdfStandard::A2u).is_some(),
+        Standard::A3a => archival.replace(PdfStandard::A3a).is_some(),
+        Standard::A3b => archival.replace(PdfStandard::A3b).is_some(),
+        Standard::A3u => archival.replace(PdfStandard::A3u).is_some(),
+        Standard::A4 => archival.replace(PdfStandard::A4).is_some(),
+        Standard::A4f => archival.replace(PdfStandard::A4f).is_some(),
+        Standard::Ua1 => accessibility.replace(Tagging::Ua1).is_some(),
+        Standard::Ua2 => accessibility.replace(Tagging::Ua2).is_some(),
+      };
+
+      if taken {
+        return Err("`--standard` takes one PDF/A level and one PDF/UA part at most.".into());
+      }
+    }
+
+    let standard = archival.unwrap_or_default();
+    let is_pdf_2 = matches!(standard, PdfStandard::A4 | PdfStandard::A4f);
+    let pairs = match accessibility {
+      Some(Tagging::Ua1) => !is_pdf_2,
+      Some(Tagging::Ua2) => is_pdf_2 || standard == PdfStandard::None,
+      _ => true,
+    };
+
+    if !pairs {
+      return Err("these standards cannot be combined. `ua1` goes with a PDF/A-2 or PDF/A-3 level, and `ua2` with `4` or `4f`.".into());
+    }
+
+    if !self.no_tagged {
+      return Ok((standard, accessibility.unwrap_or_default()));
+    }
+
+    if accessibility.is_some() || matches!(standard, PdfStandard::A2a | PdfStandard::A3a) {
+      return Err("this `--standard` needs tags. Remove `--no-tagged`.".into());
+    }
+
+    Ok((standard, Tagging::Off))
+  }
+}
+
+impl Pdf {
+  /// What the PDF says about itself: the flags, then what the document's head says.
+  fn metadata(&self, document: &Document) -> Option<PdfMetadata> {
+    let title = self
+      .title
+      .clone()
+      .or_else(|| document.title.clone().filter(|title| !title.is_empty()));
+    let authors = if self.authors.is_empty() {
+      document.meta("author").map(str::to_owned).collect()
+    } else {
+      self.authors.clone()
+    };
+    let description = document.meta("description").next().map(str::to_owned);
+    let keywords: Vec<String> = document
+      .meta("keywords")
+      .flat_map(|content| content.split(','))
+      .map(str::trim)
+      .filter(|keyword| !keyword.is_empty())
+      .map(str::to_owned)
+      .collect();
+    let creator = document.meta("generator").next().map(str::to_owned);
+    let creation_date = self
+      .creation_date
+      .or_else(|| document.meta("dcterms.created").find_map(PdfDate::parse));
+    let says_nothing = title.is_none()
+      && authors.is_empty()
+      && description.is_none()
+      && keywords.is_empty()
+      && creator.is_none()
+      && creation_date.is_none();
+
+    (!says_nothing).then(|| PdfMetadata {
+      title,
+      authors,
+      description,
+      keywords,
+      creator,
+      creation_date,
+      ..PdfMetadata::default()
+    })
+  }
+}
+
+impl AttachmentArg {
+  fn read(&self) -> Result<Attachment, String> {
+    let data = fs::read(&self.path)
+      .map_err(|error| format!("`--attach {}`: {error}", self.path.display()))?;
+
+    Ok(Attachment {
+      data,
+      ..self.attachment.clone()
+    })
+  }
+}
+
+/// `--attach`: a path, then `;key=value` settings named as the JavaScript `attachments` are.
+fn parse_attachment(value: &str) -> Result<AttachmentArg, String> {
+  let mut parts = value.split(';');
+  let path = PathBuf::from(parts.next().unwrap_or_default());
+  let mut name = None;
+  let mut mime_type = None;
+  let mut description = None;
+  let mut relationship = AttachmentRelationship::default();
+  let mut modification_date = None;
+
+  for part in parts {
+    let Some((key, setting)) = part.split_once('=') else {
+      return Err(format!("`{part}` after `;` is not a `key=value` setting."));
+    };
+
+    match key.trim() {
+      "name" => name = Some(setting.to_owned()),
+      "mimeType" => mime_type = Some(setting.to_owned()),
+      "description" => description = Some(setting.to_owned()),
+      "relationship" => {
+        relationship = match setting {
+          "source" => AttachmentRelationship::Source,
+          "data" => AttachmentRelationship::Data,
+          "alternative" => AttachmentRelationship::Alternative,
+          "supplement" => AttachmentRelationship::Supplement,
+          "unspecified" => AttachmentRelationship::Unspecified,
+          _ => {
+            return Err(format!(
+              "`{setting}` is not a relationship. Use `source`, `data`, `alternative`, `supplement`, or `unspecified`."
+            ));
+          }
+        };
+      }
+      "modificationDate" => modification_date = Some(parse_date(setting)?),
+      key => {
+        return Err(format!(
+          "`{key}` is not a setting of an attachment. Use `name`, `mimeType`, `description`, `relationship`, or `modificationDate`."
+        ));
+      }
+    }
+  }
+
+  let name = match name {
+    Some(name) => name,
+    None => path
+      .file_name()
+      .and_then(|name| name.to_str())
+      .map(str::to_owned)
+      .ok_or_else(|| format!("`{value}` names no file."))?,
+  };
+
+  Ok(AttachmentArg {
+    path,
+    attachment: Attachment {
+      name,
+      data: Vec::new(),
+      mime_type,
+      description,
+      relationship,
+      modification_date,
+    },
+  })
+}
+
+/// A date as the JavaScript `metadata.creationDate` takes it.
+fn parse_date(value: &str) -> Result<PdfDate, String> {
+  PdfDate::parse(value).ok_or_else(|| {
+    format!("`{value}` is not a date. Write `2026-08-06` or `2026-08-06T10:00:00Z`.")
+  })
 }
 
 /// The width and height in millimetres of `value`, an ISO 216 A or B size CSS does not name, such
@@ -346,6 +594,17 @@ impl Product for Pdf {
     fonts: &Fonts,
     images: Images,
   ) -> Result<Vec<u8>, Box<dyn Error>> {
+    let metadata = self.metadata(&document);
+    // A `lang` that is not a language tag was ignored before, and still is.
+    let lang = document
+      .lang
+      .as_deref()
+      .and_then(|tag| Lang::parse(tag).ok());
+    let attachments = self
+      .attachments
+      .iter()
+      .map(AttachmentArg::read)
+      .collect::<Result<Vec<_>, _>>()?;
     let mut bands = bands.into_iter().map(|band| band.node);
     let header = self.header.as_ref().and_then(|_| bands.next());
     let footer = self.footer.as_ref().and_then(|_| bands.next());
@@ -359,7 +618,11 @@ impl Product for Pdf {
 
     options.page_ranges = self.page_ranges.clone();
     options.background_color = self.background;
-    options.metadata = self.metadata.clone();
+    options.metadata = metadata;
+    options.lang = lang;
+    options.standard = self.standard;
+    options.tagged = self.tagged;
+    options.attachments = attachments;
     options.outline = self.outline;
     options.header = header;
     options.footer = footer;

@@ -10,7 +10,6 @@
   clippy::unimplemented
 )]
 
-mod date;
 mod metadata;
 mod options;
 

@@ -1,9 +1,8 @@
-//! Parsing of the `YYYY-MM-DD[THH:MM:SS[.sss][Z|±HH:MM]]` dates accepted for metadata and
-//! attachments.
+//! Parsing of the `YYYY-MM-DD[THH:MM:SS[.sss][Z|±HH:MM]]` dates callers write.
 
 use std::str::FromStr;
 
-use takumi_pdf::PdfDate;
+use crate::options::PdfDate;
 
 fn parse_field<T: FromStr>(part: Option<&str>, width: usize) -> Option<T> {
   let part = part?;
@@ -56,68 +55,72 @@ fn parse_seconds(part: Option<&str>) -> Option<u8> {
   parse_field(Some(whole), 2)
 }
 
-pub(crate) fn parse_date(value: &str) -> Option<PdfDate> {
-  let (date, time) = match value.split_once('T') {
-    Some((date, time)) => (date, Some(split_offset(time)?)),
-    None => (value, None),
-  };
-  let mut parts = date.splitn(3, '-');
-  let year: u16 = parse_field(parts.next(), 4)?;
-  let month: u8 = parse_field(parts.next(), 2)?;
-  let day: u8 = parse_field(parts.next(), 2)?;
-  let (hour, minute, second, utc_offset_minutes) = match time {
-    Some((time, offset)) => {
-      let mut parts = time.splitn(3, ':');
-      (
-        parse_field(parts.next(), 2)?,
-        parse_field(parts.next(), 2)?,
-        parse_seconds(parts.next())?,
-        offset,
-      )
-    }
-    None => (0u8, 0u8, 0u8, 0),
-  };
-  let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-  let days_in_month = match month {
-    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-    4 | 6 | 9 | 11 => 30,
-    2 if leap => 29,
-    2 => 28,
-    _ => return None,
-  };
+impl PdfDate {
+  /// Reads `YYYY-MM-DD[THH:MM:SS[.sss][Z|±HH:MM]]`, or `None` for another form or a date
+  /// that does not exist. A time without a zone is UTC.
+  pub fn parse(value: &str) -> Option<Self> {
+    let (date, time) = match value.split_once('T') {
+      Some((date, time)) => (date, Some(split_offset(time)?)),
+      None => (value, None),
+    };
+    let mut parts = date.splitn(3, '-');
+    let year: u16 = parse_field(parts.next(), 4)?;
+    let month: u8 = parse_field(parts.next(), 2)?;
+    let day: u8 = parse_field(parts.next(), 2)?;
+    let (hour, minute, second, utc_offset_minutes) = match time {
+      Some((time, offset)) => {
+        let mut parts = time.splitn(3, ':');
+        (
+          parse_field(parts.next(), 2)?,
+          parse_field(parts.next(), 2)?,
+          parse_seconds(parts.next())?,
+          offset,
+        )
+      }
+      None => (0u8, 0u8, 0u8, 0),
+    };
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days_in_month = match month {
+      1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+      4 | 6 | 9 | 11 => 30,
+      2 if leap => 29,
+      2 => 28,
+      _ => return None,
+    };
 
-  if day < 1 || day > days_in_month || hour > 23 || minute > 59 || second > 59 {
-    return None;
+    if day < 1 || day > days_in_month || hour > 23 || minute > 59 || second > 59 {
+      return None;
+    }
+    Some(Self {
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+      utc_offset_minutes,
+    })
   }
-  Some(PdfDate {
-    year,
-    month,
-    day,
-    hour,
-    minute,
-    second,
-    utc_offset_minutes,
-  })
 }
 
 #[cfg(test)]
 mod tests {
-  use super::parse_date;
+  use crate::options::PdfDate;
 
   #[test]
   fn parse_date_accepts_documented_formats() {
-    assert!(parse_date("2026-08-06").is_some());
-    assert!(parse_date("2026-08-06T01:02:03").is_some());
-    assert!(parse_date("2026-08-06T01:02:03Z").is_some());
-    assert!(parse_date("2028-02-29").is_some());
+    assert!(PdfDate::parse("2026-08-06").is_some());
+    assert!(PdfDate::parse("2026-08-06T01:02:03").is_some());
+    assert!(PdfDate::parse("2026-08-06T01:02:03Z").is_some());
+    assert!(PdfDate::parse("2028-02-29").is_some());
   }
 
   #[test]
   fn parse_date_rejects_invalid_input() {
-    assert!(parse_date("2026-08-06T01:02:03ZZ").is_none());
-    assert!(parse_date("2026-02-30").is_none());
-    assert!(parse_date("2026-13-01").is_none());
-    assert!(parse_date("26-08-06").is_none());
+    assert!(PdfDate::parse("2026-08-06T01:02:03ZZ").is_none());
+    assert!(PdfDate::parse("2026-02-30").is_none());
+    assert!(PdfDate::parse("2026-13-01").is_none());
+    assert!(PdfDate::parse("26-08-06").is_none());
   }
 
   #[test]
@@ -127,10 +130,10 @@ mod tests {
       "2026-12-26T10:00:00+08:00",
       "2026-12-26T10:00:00.5-03:30",
     ] {
-      assert!(parse_date(value).is_some(), "{value}");
+      assert!(PdfDate::parse(value).is_some(), "{value}");
     }
 
-    let offset = |value| parse_date(value).map(|date| date.utc_offset_minutes);
+    let offset = |value| PdfDate::parse(value).map(|date| date.utc_offset_minutes);
 
     assert_eq!(offset("2026-12-26T10:00:00+05:45"), Some(345));
     assert_eq!(offset("2026-12-26T10:00:00-03:30"), Some(-210));
@@ -144,7 +147,7 @@ mod tests {
       "2026-12-26T10:00:00-00:30",
       "2026-12-26+08:00",
     ] {
-      assert!(parse_date(value).is_none(), "{value}");
+      assert!(PdfDate::parse(value).is_none(), "{value}");
     }
   }
 }
