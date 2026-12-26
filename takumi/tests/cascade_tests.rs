@@ -2979,3 +2979,52 @@ fn a_reverted_border_color_stays_light_on_an_hr() {
   assert_eq!(pixels("border-color: revert"), pixels(""));
   assert_ne!(pixels("border-color: red"), pixels(""));
 }
+
+fn measure_html(html: &str) -> MeasuredNode {
+  let options = FromHtmlOptions::builder()
+    .presets(StylePresets::chromium())
+    .build();
+  let node = Node::from_html(html, options).expect("html should parse");
+
+  measure_with_css(Node::container([node]), "").children[0].clone()
+}
+
+#[test]
+fn wbr_breaks_a_word_that_overflows() {
+  let height = |html: &str| measure_html(html).height;
+  let one = height(r#"<div style="width: 90px">Workspace</div>"#);
+
+  for white_space in ["normal", "nowrap"] {
+    let two = height(&format!(
+      r#"<div style="width: 90px; white-space: {white_space}">Workspace<wbr>Workspace</div>"#
+    ));
+
+    assert!(two > one * 1.5, "{white_space}: {two} {one}");
+  }
+}
+
+#[test]
+fn a_fieldset_grows_to_its_min_content_width() {
+  let width = |style: &str| {
+    measure_html(&format!(
+      r#"<fieldset style="width: 100px; margin: 0; padding: 0; border: 0; {style}"><div style="width: 300px"></div></fieldset>"#
+    ))
+    .width
+  };
+
+  assert_eq!(width(""), 300.0);
+  assert_eq!(width("min-width: 0"), 100.0);
+}
+
+#[test]
+fn a_tall_select_centers_its_label() {
+  let inner_top = |height: u32| {
+    let select = measure_html(&format!(
+      r#"<select style="height: {height}px"><option>All</option></select>"#
+    ));
+
+    select.children[0].transform[5] - select.transform[5]
+  };
+
+  assert_eq!(inner_top(60) - inner_top(40), 10.0);
+}

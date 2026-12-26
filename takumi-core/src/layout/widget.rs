@@ -68,9 +68,11 @@ static OPEN_SUMMARY: Preset =
 const DEFAULT_SUMMARY: &str = "Details";
 
 /// `html.css`'s `select` with the form controls' shared font and colors, as the `input` preset
-/// takes them.
+/// takes them. Blink lays a drop-down box out as a flex box, whose `align-items: center` centers
+/// the inner box. takumi keeps a block, which `align-content` centers.
+/// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/html/forms/html_select_element.cc>
 static SELECT: Preset = Preset::new(
-  "margin:0;font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:13.333333px;font-family:system-ui;color:#000;letter-spacing:0;word-spacing:0;line-height:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;display:inline-block;box-sizing:border-box;white-space:pre;background-color:#fff;border:1px solid #767676;border-radius:0",
+  "margin:0;font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:13.333333px;font-family:system-ui;color:#000;letter-spacing:0;word-spacing:0;line-height:normal;text-transform:none;text-indent:0;text-shadow:none;text-align:start;display:inline-block;align-items:center;align-content:center;box-sizing:border-box;white-space:pre;background-color:#fff;border:1px solid #767676;border-radius:0",
 );
 /// `html.css`'s disabled form control colors, as `button:disabled` has them.
 static DISABLED_SELECT: Preset = Preset::new(
