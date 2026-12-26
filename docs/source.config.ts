@@ -37,6 +37,8 @@ export const blog = defineDocs({
       date: z.coerce.date(),
       authors: z.array(z.enum(["kane"])),
       tags: z.tuple([z.enum(["Product", "Tech"])]),
+      /** The cover, 2400 by 1200. */
+      image: z.string(),
       ...translation,
     }),
     postprocess: {
