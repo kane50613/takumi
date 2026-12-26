@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="takumi-presets" content="chromium" />
+    <title>corner_shape_inset_shadow</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .row {
+        display: flex;
+        gap: 30px;
+        padding: 20px;
+        background: white;
+      }
+
+      .row > div {
+        width: 150px;
+        height: 150px;
+        border-radius: 50px;
+        background: #ffb0d3;
+        box-shadow: inset 0 0 0 14px #1d1b1a;
+      }
+
+      .blurred > div {
+        border: 6px solid #ff6038;
+        box-shadow: inset 8px 8px 12px 6px #1d1b1a;
+      }
+    </style>
+  </head>
+  <body style="width: 740px; height: 390px">
+    <div class="row">
+      <div style="corner-shape: round"></div>
+      <div style="corner-shape: bevel"></div>
+      <div style="corner-shape: scoop"></div>
+      <div style="corner-shape: squircle"></div>
+    </div>
+    <div class="row blurred">
+      <div style="corner-shape: round"></div>
+      <div style="corner-shape: bevel"></div>
+      <div style="corner-shape: scoop"></div>
+      <div style="corner-shape: squircle"></div>
+    </div>
+  </body>
+</html>

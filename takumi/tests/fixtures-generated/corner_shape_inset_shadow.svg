@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="390" viewBox="0 0 740 390">
+  <rect x="0" y="0" width="740" height="190" fill="#fff"/>
+  <rect x="0" y="190" width="740" height="190" fill="#fff"/>
+  <path d="M70 20h50c27.61 0 50 22.39 50 50v50c0 27.61-22.39 50-50 50h-50c-27.61 0-50-22.39-50-50v-50c0-27.61 22.39-50 50-50Z" fill="#ffb0d3"/>
+  <clipPath id="cp0">
+    <path d="M70 20h50c27.61 0 50 22.39 50 50v50c0 27.61-22.39 50-50 50h-50c-27.61 0-50-22.39-50-50v-50c0-27.61 22.39-50 50-50Z"/>
+  </clipPath>
+  <g clip-path="url(#cp0)">
+    <path d="M19 19h152v152h-152v-152Zm51 15h50c19.88 0 36 16.12 36 36v50c0 19.88-16.12 36-36 36h-50c-19.88 0-36-16.12-36-36v-50c0-19.88 16.12-36 36-36Z" fill="#1d1b1a" fill-rule="evenodd"/>
+  </g>
+  <path d="M250 20h50l50 50v50l-50 50h-50l-50-50v-50l50-50Z" fill="#ffb0d3"/>
+  <clipPath id="cp1">
+    <path d="M250 20h50l50 50v50l-50 50h-50l-50-50v-50l50-50Z"/>
+  </clipPath>
+  <g clip-path="url(#cp1)">
+    <path d="M199 19h152v152h-152v-152Zm95.2 15 41.8 41.8v38.4l-41.8 41.8h-38.4l-41.8-41.8v-38.4l41.8-41.8Z" fill="#1d1b1a" fill-rule="evenodd"/>
+  </g>
+  <path d="M430 20h50c0 27.61 22.39 50 50 50v50c-27.61 0-50 22.39-50 50h-50c0-27.61-22.39-50-50-50v-50c27.61 0 50-22.39 50-50Z" fill="#ffb0d3"/>
+  <clipPath id="cp2">
+    <path d="M430 20h50c0 27.61 22.39 50 50 50v50c-27.61 0-50 22.39-50 50h-50c0-27.61-22.39-50-50-50v-50c27.61 0 50-22.39 50-50Z"/>
+  </clipPath>
+  <g clip-path="url(#cp2)">
+    <path d="M379 19h152v152h-152v-152Zm88.54 15c5.38 24.11 24.35 43.08 48.46 48.46v25.08c-24.11 5.38-43.08 24.35-48.46 48.46h-25.08c-5.38-24.11-24.35-43.08-48.46-48.46v-25.08c24.11-5.38 43.08-24.35 48.46-48.46Z" fill="#1d1b1a" fill-rule="evenodd"/>
+  </g>
+  <path d="M610 20h50c22 0 34.02-.07 42.04 7.96 8.03 8.02 7.96 20.04 7.96 42.04v50c0 22 .07 34.02-7.96 42.04-8.02 8.03-20.04 7.96-42.04 7.96h-50c-22 0-34.02.07-42.04-7.96-8.03-8.02-7.96-20.04-7.96-42.04v-50c0-22-.07-34.02 7.96-42.04 8.02-8.03 20.04-7.96 42.04-7.96Z" fill="#ffb0d3"/>
+  <clipPath id="cp3">
+    <path d="M610 20h50c22 0 34.02-.07 42.04 7.96 8.03 8.02 7.96 20.04 7.96 42.04v50c0 22 .07 34.02-7.96 42.04-8.02 8.03-20.04 7.96-42.04 7.96h-50c-22 0-34.02.07-42.04-7.96-8.03-8.02-7.96-20.04-7.96-42.04v-50c0-22-.07-34.02 7.96-42.04 8.02-8.03 20.04-7.96 42.04-7.96Z"/>
+  </clipPath>
+  <g clip-path="url(#cp3)">
+    <path d="M559 19h152v152h-152v-152Zm101 15c15.84 0 24.49-.05 30.27 5.73 5.62 5.62 5.73 13.95 5.73 28.96v51.31c0 15.84.05 24.49-5.73 30.27-5.62 5.62-13.95 5.73-28.96 5.73h-51.31c-15.84 0-24.49.05-30.27-5.73-5.63-5.62-5.73-13.97-5.73-29.03v-51.24c0-15.84-.05-24.49 5.73-30.27 5.62-5.63 13.97-5.73 29.03-5.73Z" fill="#1d1b1a" fill-rule="evenodd"/>
+  </g>
+  <path d="M70 213h50c25.96 0 47 21.04 47 47v50c0 25.96-21.04 47-47 47h-50c-25.96 0-47-21.04-47-47v-50c0-25.96 21.04-47 47-47Z" fill="#ffb0d3"/>
+  <clipPath id="cp4">
+    <path d="M70 216h50c24.3 0 44 19.7 44 44v50c0 24.3-19.7 44-44 44h-50c-24.3 0-44-19.7-44-44v-50c0-24.3 19.7-44 44-44Z"/>
+  </clipPath>
+  <g clip-path="url(#cp4)">
+    <filter id="bl5" filterUnits="userSpaceOnUse" x="-18" y="-18" width="776" height="426">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <g filter="url(#bl5)">
+      <path d="M-6 184h204v204h-204v-204Zm84 46h50c20.99 0 38 17.01 38 38v50c0 20.99-17.01 38-38 38h-50c-20.99 0-38-17.01-38-38v-50c0-20.99 17.01-38 38-38Z" fill="#1d1b1a" fill-rule="evenodd"/>
+    </g>
+  </g>
+  <path d="M70 210h50c27.61 0 50 22.39 50 50v50c0 27.61-22.39 50-50 50h-50c-27.61 0-50-22.39-50-50v-50c0-27.61 22.39-50 50-50Zm0 6h50c24.3 0 44 19.7 44 44v50c0 24.3-19.7 44-44 44h-50c-24.3 0-44-19.7-44-44v-50c0-24.3 19.7-44 44-44Z" fill="#ff6038" fill-rule="evenodd"/>
+  <path d="M298.76 213l48.24 48.24v47.52l-48.24 48.24h-47.52l-48.24-48.24v-47.52l48.24-48.24Z" fill="#ffb0d3" fill-rule="evenodd"/>
+  <clipPath id="cp6">
+    <path d="M297.51 216l46.49 46.49v45.02l-46.49 46.49h-45.02l-46.49-46.49v-45.02l46.49-46.49Z" clip-rule="evenodd"/>
+  </clipPath>
+  <g clip-path="url(#cp6)">
+    <filter id="bl7" filterUnits="userSpaceOnUse" x="-18" y="-18" width="776" height="426">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <g filter="url(#bl7)">
+      <path d="M174 184h204v204h-204v-204Zm129.03 46 42.97 42.97v40.06l-42.97 42.97h-40.06l-42.97-42.97v-40.06l42.97-42.97Z" fill="#1d1b1a" fill-rule="evenodd"/>
+    </g>
+  </g>
+  <clipPath id="cp8">
+    <path d="M250 210h50l50 50v50l-50 50h-50l-50-50v-50l50-50Z"/>
+  </clipPath>
+  <g clip-path="url(#cp8)">
+    <clipPath id="cp9">
+      <path d="M-1000000-1000000H1000000V1000000H-1000000ZM297.51 216l46.49 46.49v45.02l-46.49 46.49h-45.02l-46.49-46.49v-45.02l46.49-46.49Z" clip-rule="evenodd"/>
+    </clipPath>
+    <g clip-path="url(#cp9)">
+      <clipPath id="cp10">
+        <path shape-rendering="crispEdges" d="M-1000000-1000000H1000000V1000000H-1000000ZM204.24 305.76h141.52v50h-141.52Z" clip-rule="evenodd"/>
+      </clipPath>
+      <g clip-path="url(#cp10)">
+        <rect x="200" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+      <clipPath id="cp11">
+        <path shape-rendering="crispEdges" d="M-1000000-1000000H1000000V1000000H-1000000ZM204.24 214.24h141.52v50h-141.52Z" clip-rule="evenodd"/>
+      </clipPath>
+      <g clip-path="url(#cp11)">
+        <rect x="200" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+      <clipPath id="cp12">
+        <path shape-rendering="crispEdges" d="M-1000000-1000000H1000000V1000000H-1000000ZM204.24 214.24h50v141.52h-50Z" clip-rule="evenodd"/>
+      </clipPath>
+      <g clip-path="url(#cp12)">
+        <rect x="200" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+      <clipPath id="cp13">
+        <path shape-rendering="crispEdges" d="M-1000000-1000000H1000000V1000000H-1000000ZM295.76 214.24h50v141.52h-50Z" clip-rule="evenodd"/>
+      </clipPath>
+      <g clip-path="url(#cp13)">
+        <rect x="200" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+    </g>
+  </g>
+  <path d="M477.08 213c1.5 26.88 23.04 48.42 49.92 49.92v44.16c-26.88 1.5-48.42 23.04-49.92 49.92h-44.16c-1.5-26.88-23.04-48.42-49.92-49.92v-44.16c26.88-1.5 48.42-23.04 49.92-49.92Z" fill="#ffb0d3" fill-rule="evenodd"/>
+  <clipPath id="cp14">
+    <path d="M474.32 216c2.78 26.14 23.54 46.9 49.68 49.68v38.64c-26.14 2.78-46.9 23.54-49.68 49.68h-38.64c-2.78-26.14-23.54-46.9-49.68-49.68v-38.64c26.14-2.78 46.9-23.54 49.68-49.68Z" clip-rule="evenodd"/>
+  </clipPath>
+  <g clip-path="url(#cp14)">
+    <filter id="bl15" filterUnits="userSpaceOnUse" x="-18" y="-18" width="776" height="426">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <g filter="url(#bl15)">
+      <path d="M354 184h204v204h-204v-204Zm123.16 46c4.83 24.62 24.22 44.01 48.84 48.84v28.32c-24.62 4.83-44.01 24.22-48.84 48.84h-28.32c-4.83-24.62-24.22-44.01-48.84-48.84v-28.32c24.62-4.83 44.01-24.22 48.84-48.84Z" fill="#1d1b1a" fill-rule="evenodd"/>
+    </g>
+  </g>
+  <clipPath id="cp16">
+    <path d="M430 210h50c0 27.61 22.39 50 50 50v50c-27.61 0-50 22.39-50 50h-50c0-27.61-22.39-50-50-50v-50c27.61 0 50-22.39 50-50Z"/>
+  </clipPath>
+  <g clip-path="url(#cp16)">
+    <clipPath id="cp17">
+      <path d="M-1000000-1000000H1000000V1000000H-1000000ZM474.32 216c2.78 26.14 23.54 46.9 49.68 49.68v38.64c-26.14 2.78-46.9 23.54-49.68 49.68h-38.64c-2.78-26.14-23.54-46.9-49.68-49.68v-38.64c26.14-2.78 46.9-23.54 49.68-49.68Z" clip-rule="evenodd"/>
+    </clipPath>
+    <g clip-path="url(#cp17)">
+      <clipPath id="cp18">
+        <path shape-rendering="crispEdges" d="M-1000000-1000000H1000000V1000000H-1000000ZM380 304h150v56h-150Z" clip-rule="evenodd"/>
+      </clipPath>
+      <g clip-path="url(#cp18)">
+        <rect x="380" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+      <clipPath id="cp19">
+        <path shape-rendering="crispEdges" d="M-1000000-1000000H1000000V1000000H-1000000ZM380 210h150v56h-150Z" clip-rule="evenodd"/>
+      </clipPath>
+      <g clip-path="url(#cp19)">
+        <rect x="380" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+      <clipPath id="cp20">
+        <path shape-rendering="crispEdges" d="M-1000000-1000000H1000000V1000000H-1000000ZM380 210h56v150h-56Z" clip-rule="evenodd"/>
+      </clipPath>
+      <g clip-path="url(#cp20)">
+        <rect x="380" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+      <clipPath id="cp21">
+        <path shape-rendering="crispEdges" d="M-1000000-1000000H1000000V1000000H-1000000ZM474 210h56v150h-56Z" clip-rule="evenodd"/>
+      </clipPath>
+      <g clip-path="url(#cp21)">
+        <rect x="380" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+    </g>
+  </g>
+  <path d="M660 213c20.68 0 31.98-.07 39.52 7.48 7.34 7.33 7.48 18.22 7.48 37.83v51.69c0 20.68.07 31.98-7.48 39.52-7.33 7.34-18.22 7.48-37.83 7.48h-51.69c-20.68 0-31.98.07-39.52-7.48-7.35-7.35-7.48-18.25-7.48-37.92v-51.6c0-20.68-.07-31.98 7.48-39.52 7.35-7.35 18.25-7.48 37.92-7.48Z" fill="#ffb0d3" fill-rule="evenodd"/>
+  <clipPath id="cp22">
+    <path d="M660 216c19.36 0 29.94-.06 37 7 6.86 6.86 7 17.04 7 35.38v51.62c0 19.36.06 29.94-7 37-6.86 6.86-17.04 7-35.38 7h-51.62c-19.36 0-29.94.06-37-7-6.88-6.88-7-17.09-7-35.5v-51.5c0-19.36-.06-29.94 7-37 6.88-6.88 17.09-7 35.5-7Z" clip-rule="evenodd"/>
+  </clipPath>
+  <g clip-path="url(#cp22)">
+    <filter id="bl23" filterUnits="userSpaceOnUse" x="-18" y="-18" width="776" height="426">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <g filter="url(#bl23)">
+      <path d="M534 184h204v204h-204v-204Zm134 46c16.72 0 25.85-.05 31.95 6.05 5.94 5.93 6.05 14.73 6.05 30.58v51.37c0 16.72.05 25.85-6.05 31.95-5.93 5.94-14.73 6.05-30.58 6.05h-51.37c-16.72 0-25.85.05-31.95-6.05-5.94-5.94-6.05-14.75-6.05-30.65v-51.3c0-16.72-.05-25.85 6.05-31.95 5.94-5.94 14.75-6.05 30.65-6.05Z" fill="#1d1b1a" fill-rule="evenodd"/>
+    </g>
+  </g>
+  <clipPath id="cp24">
+    <path d="M610 210h50c22 0 34.02-.07 42.04 7.96 8.03 8.02 7.96 20.04 7.96 42.04v50c0 22 .07 34.02-7.96 42.04-8.02 8.03-20.04 7.96-42.04 7.96h-50c-22 0-34.02.07-42.04-7.96-8.03-8.02-7.96-20.04-7.96-42.04v-50c0-22-.07-34.02 7.96-42.04 8.02-8.03 20.04-7.96 42.04-7.96Z"/>
+  </clipPath>
+  <g clip-path="url(#cp24)">
+    <clipPath id="cp25">
+      <path d="M-1000000-1000000H1000000V1000000H-1000000ZM660 216c19.36 0 29.94-.06 37 7 6.86 6.86 7 17.04 7 35.38v51.62c0 19.36.06 29.94-7 37-6.86 6.86-17.04 7-35.38 7h-51.62c-19.36 0-29.94.06-37-7-6.88-6.88-7-17.09-7-35.5v-51.5c0-19.36-.06-29.94 7-37 6.88-6.88 17.09-7 35.5-7Z" clip-rule="evenodd"/>
+    </clipPath>
+    <g clip-path="url(#cp25)">
+      <clipPath id="cp26">
+        <path shape-rendering="crispEdges" d="M560 210l28 28h94l28-28Z"/>
+      </clipPath>
+      <g clip-path="url(#cp26)">
+        <rect x="560" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+      <clipPath id="cp27">
+        <path shape-rendering="crispEdges" d="M710 360l-28-28h-94l-28 28Z"/>
+      </clipPath>
+      <g clip-path="url(#cp27)">
+        <rect x="560" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+      <clipPath id="cp28">
+        <path shape-rendering="crispEdges" d="M710 210l-28 28v94l28 28Z"/>
+      </clipPath>
+      <g clip-path="url(#cp28)">
+        <rect x="560" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+      <clipPath id="cp29">
+        <path shape-rendering="crispEdges" d="M560 360l28-28v-94l-28-28Z"/>
+      </clipPath>
+      <g clip-path="url(#cp29)">
+        <rect x="560" y="210" width="150" height="150" fill="#ff6038"/>
+      </g>
+    </g>
+  </g>
+</svg>

@@ -57,9 +57,14 @@ impl ShadowShape {
             y: bounds.top,
           },
         );
-        hole
-          .border
-          .append_mask_commands(&mut commands, hole.size, hole.offset);
+
+        if hole.follows_origin() {
+          hole.append_contour(&mut commands);
+        } else {
+          hole
+            .border
+            .append_mask_commands(&mut commands, hole.size, hole.offset);
+        }
 
         FillShape::Path {
           commands,
