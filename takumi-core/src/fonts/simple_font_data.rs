@@ -13,16 +13,20 @@ use harfrust::{
 };
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
-  instance::Size,
+  instance::{Location, Size},
+  outline::DrawSettings,
   raw::{TableProvider, types::F2Dot14},
 };
 
 use crate::{
   fonts::{font_description::FontDescription, font_face::FontMetricsOverride},
+  geometry::Rect,
+  path::PathBuilder,
   resources::{
     font::{MatchedFace, PrimaryFontMetrics, RunSynthesis},
-    glyph::synthesis_embolden_strength,
+    glyph::{draw_outline, synthesis_embolden_strength},
   },
+  style::Affine,
 };
 
 /// Blink's `kSmallCapsFontSizeMultiplier`.
@@ -147,22 +151,55 @@ impl SimpleFontData {
       .collect()
   }
 
+  /// Where the face's variations put it on `font`'s axes.
+  fn location(&self, font: &FontRef<'_>) -> Location {
+    font.axes().location(
+      self
+        .variations
+        .iter()
+        .map(|variation| (variation.tag, variation.value)),
+    )
+  }
+
+  /// The box around the points of `glyph`'s outline in font units, with y up and its synthetic
+  /// bold and italic applied, as Skia measures it.
+  pub(crate) fn outline_bounds(&self, glyph: GlyphId) -> Option<Rect<f32>> {
+    let font = self.font_ref()?;
+    let outline = font.outline_glyphs().get(glyph)?;
+    let mut builder = PathBuilder::new();
+
+    draw_outline(
+      &outline,
+      DrawSettings::unhinted(Size::unscaled(), &self.location(&font)),
+      &mut builder,
+    )
+    .ok()?;
+
+    let Some(mut path) = builder.finish() else {
+      return Some(Rect::default());
+    };
+    let synthesis = self.synthesis();
+
+    if let Some(skew) = synthesis.skew {
+      path = path.transform(Affine {
+        c: -skew.to_radians().tan(),
+        ..Affine::IDENTITY
+      })?;
+    }
+
+    let stroke = synthesis.embolden.unwrap_or_default() / 2.0;
+    let outset = stroke * f32::from(self.units_per_em) / self.size;
+
+    Some(path.bounds().outset(outset, outset))
+  }
+
   /// The face's variation coordinates, normalized.
   pub(crate) fn normalized_coords(&self) -> Vec<F2Dot14> {
     let Some(font) = self.font_ref() else {
       return Vec::new();
     };
 
-    font
-      .axes()
-      .location(
-        self
-          .variations
-          .iter()
-          .map(|variation| (variation.tag, variation.value)),
-      )
-      .coords()
-      .to_vec()
+    self.location(&font).coords().to_vec()
   }
 
   /// Blink's `SpaceWidth`: the space glyph's advance.
@@ -170,12 +207,7 @@ impl SimpleFontData {
     let Some(font) = self.font_ref() else {
       return 0.0;
     };
-    let location = font.axes().location(
-      self
-        .variations
-        .iter()
-        .map(|variation| (variation.tag, variation.value)),
-    );
+    let location = self.location(&font);
 
     font
       .glyph_metrics(Size::new(self.size), &location)
@@ -188,12 +220,7 @@ impl SimpleFontData {
   pub(crate) fn font_metrics(&self) -> Option<PrimaryFontMetrics> {
     *self.font_metrics.get_or_init(|| {
       let font = self.font_ref()?;
-      let location = font.axes().location(
-        self
-          .variations
-          .iter()
-          .map(|variation| (variation.tag, variation.value)),
-      );
+      let location = self.location(&font);
 
       Some(PrimaryFontMetrics::of(
         &font,
