@@ -183,7 +183,7 @@ impl<'a> Surface<'a> {
         // for the sake of simplicity. But the user of the library does not need to know
         // about this.
         ContentTag::Artifact => {
-          self.bd.get_mut().start_marked_content(tag.name());
+          self.bd.get_mut().start_artifact();
 
           Identifier::dummy()
         }
