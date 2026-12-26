@@ -1593,8 +1593,6 @@ css/css-images/image-rendering-mixed-scaled.html
 css/css-images/image-set/image-set-all-options-invalid.html
 css/css-images/image-set/image-set-negative-resolution-rendering-2.html
 css/css-images/image-set/image-set-negative-resolution-rendering.html
-css/css-images/image-set/image-set-resolution-001.html
-css/css-images/image-set/image-set-resolution-002.html
 css/css-images/infinite-radial-gradient-refcrash.html
 css/css-images/linear-gradient-1.html
 css/css-images/linear-gradient-2.html

@@ -634,6 +634,7 @@ mod tests {
         descent: 10.0,
         line_gap: 0.0,
         x_height: None,
+        cap_height: 40.0,
         exact: ExactFontMetrics {
           ascent: 40.0,
           descent: 10.0,

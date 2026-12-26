@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>style_transform_omitted_arguments</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 400px; height: 300px">
+    <div
+      style="
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100%;
+        background-color: rgb(255, 255, 255);
+      "
+    >
+      <div
+        style="width: 80px; height: 60px; margin: 10px; background-color: rgb(120, 120, 120)"
+      ></div>
+      <div
+        style="
+          width: 80px;
+          height: 60px;
+          margin: 10px;
+          background-color: rgb(255, 0, 0);
+          transform: translate(60px);
+        "
+      ></div>
+      <div
+        style="
+          width: 80px;
+          height: 60px;
+          margin: 10px;
+          background-color: rgb(0, 128, 255);
+          translate: 120px;
+        "
+      ></div>
+      <div
+        style="
+          width: 80px;
+          height: 60px;
+          margin: 10px;
+          background-color: rgb(0, 160, 0);
+          transform: skew(20deg);
+        "
+      ></div>
+    </div>
+  </body>
+</html>

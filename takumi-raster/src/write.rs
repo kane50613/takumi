@@ -436,7 +436,6 @@ pub fn write_image<T: Write>(
   Ok(())
 }
 
-/// The error for an image with no pixels to write.
 /// The PNG image data of `pixels`. It is not generic, so the scanline filters that inline into it
 /// are built with this crate, for speed, and not with the one that names the writer.
 #[inline(never)]
@@ -444,6 +443,7 @@ fn png_image_data(encoding: PngEncoding, pixels: Pixels<'_>) -> Result<Vec<u8>> 
   encoding.encode(pixels).map_err(Error::encode)
 }
 
+/// The error for an image with no pixels to write.
 fn empty_image() -> Error {
   Error::encode(io::Error::new(
     io::ErrorKind::InvalidInput,

@@ -21,6 +21,19 @@ A relative URL such as `/logo.png` is left blank, without a warning. Use the ful
   from your server.
 </Callout>
 
+## Responsive images [#responsive-images]
+
+`<img srcset sizes>` and `<picture>` choose a file as Chrome does, from the viewport and the device pixel ratio. Only the chosen one is downloaded.
+
+```tsx
+<img
+  srcSet="https://example.com/photo-800.jpg 800w, https://example.com/photo-1600.jpg 1600w"
+  sizes="600px"
+/>
+```
+
+A render with no `width` has nothing for `100vw` or `vw` sizes to measure against, so it takes the widest candidate.
+
 ## Pre-fetched images
 
 Name your own bytes in `images`, then use the name as a `src` or in `url()`.
@@ -126,7 +139,7 @@ Takumi tries a GET up to three times when the connection fails or the server ans
 
 ### Failed fetches
 
-One failed image rejects the render. With `throwOnError: false`, the image is left out and a [warning](/docs/font-loading#what-a-render-could-not-draw) names its URL.
+One failed image rejects the render with an error that names its URL. With `throwOnError: false`, the image is left out and a [warning](/docs/font-loading#what-a-render-could-not-draw) names its URL.
 
 Two cases never reject. An emoji or `graphemeImages` picture that fails to download is drawn by your fonts, and a file that is not an image is left out with a warning.
 

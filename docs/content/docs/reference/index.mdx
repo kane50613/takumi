@@ -103,12 +103,13 @@ Displays a raster image or SVG.
 
 ## Units
 
-Lengths take `px`, `cm`, `mm`, `q`, `in`, `pt`, `pc`, `em`, `rem`, `ex`, `ch`, `lh`, `rlh`, `%`, the viewport units (`vw`, `vh`, `vi`, `vb`, `vmin`, `vmax`, also with `s`, `l`, `d` prefixes), and the container units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`). Only `0` can omit its unit.
+Lengths take `px`, `cm`, `mm`, `q`, `in`, `pt`, `pc`, `em`, `rem`, `ex`, `cap`, `rcap`, `ch`, `lh`, `rlh`, `%`, the viewport units (`vw`, `vh`, `vi`, `vb`, `vmin`, `vmax`, also with `s`, `l`, `d` prefixes), and the container units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`). Only `0` can omit its unit.
 
-| Unit         | Follows                                                                        |
-| :----------- | :----------------------------------------------------------------------------- |
-| `em`, `lh`   | The element's font size and line height. `em` in `fontSize` follows the parent |
-| `rem`, `rlh` | The `<html>` element. A node tree has none, so `rem` is 16px                   |
+| Unit                 | Follows                                                                        |
+| :------------------- | :----------------------------------------------------------------------------- |
+| `em`, `lh`           | The element's font size and line height. `em` in `fontSize` follows the parent |
+| `ex`, `cap`, `ch`    | The x-height, cap height, and `0` width of the element's font                  |
+| `rem`, `rcap`, `rlh` | The `<html>` element. A node tree has none, so `rem` is 16px                   |
 
 A `fontSize` on your outermost node does not change `rem`, so `text-2xl` there leaves Tailwind spacing alone. A full HTML document keeps `<html>`, so `<html style="font-size: 62.5%">` does change it. In Rust, use `Viewport::with_font_size`. The JS options have no equivalent.
 
@@ -141,7 +142,7 @@ Every property takes `initial`, `inherit`, `unset`, `revert`, `revert-layer`, an
 | `contain`                                                            | `none`, `content` (= `layout style paint`), or a space-separated combination of `layout`, `style`, `paint` in any order, without duplicates <sup>2</sup>                                                                                                                                                                                                  |
 | `container` (`containerName`, `containerType`)                       | `containerType` is `normal`, `size`, or `inline-size`, for `@container`                                                                                                                                                                                                                                                                                   |
 | `colorScheme`                                                        | `normal`, or `light` and `dark` with an optional `only`                                                                                                                                                                                                                                                                                                   |
-| `content`                                                            | Strings, images, `attr()`, `counter()`, and `counters()`                                                                                                                                                                                                                                                                                                  |
+| `content`                                                            | Strings, images, `attr()`, `counter()`, and `counters()`. Tagged PDFs read alternative text after a `/` in place of the content.                                                                                                                                                                                                                          |
 | `counterReset`                                                       | `none`, or counter names, each with an optional integer <sup>3</sup>                                                                                                                                                                                                                                                                                      |
 | `counterIncrement`                                                   | `none`, or counter names, each with an optional integer                                                                                                                                                                                                                                                                                                   |
 | `counterSet`                                                         | `none`, or counter names, each with an optional integer                                                                                                                                                                                                                                                                                                   |

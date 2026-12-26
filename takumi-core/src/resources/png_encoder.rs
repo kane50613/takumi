@@ -62,6 +62,16 @@ impl PngEncoding {
     }
   }
 
+  /// Writes `pixels` as image data in this encoding, as [`write_image_data`] does.
+  pub fn write<W: Write>(
+    self,
+    writer: &mut Writer<W>,
+    pixels: Pixels<'_>,
+    sequence: Option<&mut u32>,
+  ) -> Result<(), EncodingError> {
+    write_image_data(writer, &self.encode(pixels)?, sequence)
+  }
+
   /// The image data of `pixels` in this encoding, a zlib stream for [`write_image_data`].
   ///
   /// The scanline filters inline into the caller, which can be built for speed where this crate is

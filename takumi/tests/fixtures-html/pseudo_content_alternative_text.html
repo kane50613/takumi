@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>pseudo_content_alternative_text</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      p {
+        display: block;
+        margin: 16px;
+        font-size: 32px;
+      }
+      .plain::before {
+        content: "★ ";
+      }
+      .decorative::before {
+        content: "★ " / "";
+      }
+      .named::before {
+        content: "★ " / "Favorite " attr(title);
+      }
+    </style>
+  </head>
+  <body style="width: 480px; height: 192px; margin: 0; background-color: white">
+    <p class="plain">No alternative text</p>
+    <p class="decorative">Empty alternative text</p>
+    <p class="named" title="item">String and attribute</p>
+  </body>
+</html>

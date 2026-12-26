@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>length_cap_units</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .row {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        margin: 16px;
+        font-size: 80px;
+        line-height: 1;
+      }
+      .archivo {
+        font-family: Archivo;
+      }
+      .box {
+        width: 40px;
+        background-color: rgb(59, 130, 246);
+      }
+      .cap {
+        height: 1cap;
+      }
+      .calc {
+        height: calc((1cap + 1ex) / 2);
+      }
+      .rcap {
+        height: 2rcap;
+      }
+    </style>
+  </head>
+  <body style="width: 480px; height: 224px; margin: 0; background-color: white">
+    <div class="row">
+      <span>HE</span>
+      <div class="box cap"></div>
+      <div class="box calc"></div>
+      <div class="box rcap"></div>
+    </div>
+    <div class="row archivo">
+      <span>HE</span>
+      <div class="box cap"></div>
+      <div class="box calc"></div>
+      <div class="box rcap"></div>
+    </div>
+  </body>
+</html>

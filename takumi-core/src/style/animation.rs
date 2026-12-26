@@ -8,6 +8,8 @@ use crate::{
   sort_key::sort_by,
   style::{
     StyleDeclarationBlock,
+    calculation::CalculationNode,
+    math_expression::{Operator, ValueRange},
     selector::{MediaQueryList, StyleSheet},
     *,
   },
@@ -394,24 +396,24 @@ fn tailwind_animation_keyframes(name: &str) -> Option<KeyframesRule> {
       keyframes: vec![
         keyframe(
           0.0,
-          [StyleDeclaration::translate(SpacePair::from_pair(
+          [StyleDeclaration::translate(Some(SpacePair::from_pair(
             Length::Px(0.0),
             Length::Percentage(-25.0),
-          ))],
+          )))],
         ),
         keyframe(
           0.5,
-          [StyleDeclaration::translate(SpacePair::from_pair(
+          [StyleDeclaration::translate(Some(SpacePair::from_pair(
             Length::Px(0.0),
             Length::Percentage(0.0),
-          ))],
+          )))],
         ),
         keyframe(
           1.0,
-          [StyleDeclaration::translate(SpacePair::from_pair(
+          [StyleDeclaration::translate(Some(SpacePair::from_pair(
             Length::Px(0.0),
             Length::Percentage(-25.0),
-          ))],
+          )))],
         ),
       ],
       media_queries: Vec::new(),
@@ -757,6 +759,11 @@ impl_passthrough_animatable!(
 );
 
 impl Animatable for Length {
+  /// `translate: none`, which interpolates as no movement.
+  fn missing_value() -> Option<Self> {
+    Some(Self::zero())
+  }
+
   fn interpolate(
     &mut self,
     from: &Self,
@@ -766,12 +773,7 @@ impl Animatable for Length {
     _current_color: AbsoluteColor,
   ) {
     *self = interpolate_length(from, to, progress)
-      .or_else(|| {
-        resolve_length_with_sizing(from, sizing).and_then(|resolved_from| {
-          resolve_length_with_sizing(to, sizing)
-            .map(|resolved_to| Length::Px(lerp(resolved_from, resolved_to, progress)))
-        })
-      })
+      .or_else(|| interpolate_mixed_length(from, to, progress, sizing))
       .unwrap_or_else(|| discrete(from, to, progress));
   }
 }
@@ -797,15 +799,34 @@ fn interpolate_length(from: &Length, to: &Length, progress: f32) -> Option<Lengt
   )
 }
 
-fn resolve_length_with_sizing(value: &Length, sizing: &SizingContext) -> Option<f32> {
-  if matches!(value, Length::Auto) {
-    return None;
-  }
+/// Blink's `InterpolableLength::Interpolate`: px and percentages blend apart, since what a
+/// percentage is of is known only in layout.
+fn interpolate_mixed_length(
+  from: &Length,
+  to: &Length,
+  progress: f32,
+  sizing: &SizingContext,
+) -> Option<Length> {
+  let weighted = |length: &Length, weight: f32| {
+    Some(CalculationNode::simplified(
+      vec![
+        length.to_calculation_node(sizing)?,
+        CalculationNode::Number(weight),
+      ],
+      Operator::Multiply,
+    ))
+  };
+  let blended = CalculationNode::simplified(
+    vec![weighted(from, 1.0 - progress)?, weighted(to, progress)?],
+    Operator::Add,
+  );
 
-  Some(value.without_range().to_px(
-    sizing,
-    sizing.viewport.size.width.unwrap_or_default() as f32,
-  ))
+  Some(match blended {
+    CalculationNode::PixelsAndPercent(value) if !value.has_explicit_percent => {
+      Length::Px(value.pixels)
+    }
+    blended => Length::Calculated(CalculationValue::new(blended, ValueRange::All)),
+  })
 }
 
 #[cfg(test)]
@@ -1168,33 +1189,49 @@ mod tests {
   }
 
   #[test]
-  fn mixed_unit_length_interpolates_via_sizing() {
-    let mut target: Length = Length::zero();
-    target.interpolate(
-      &Length::Px(0.0),
-      &Length::Percentage(50.0),
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+  fn a_length_blends_into_a_percentage_of_the_box_it_lands_on() {
+    let blend = |from: Length, to: Length| {
+      Length::interpolated(&from, &to, 0.25, &sizing(), current_color().into())
+        .to_px(&sizing(), 80.0)
+    };
 
-    assert_eq!(target, Length::Px(50.0));
+    assert_eq!(blend(Length::Px(8.0), Length::Percentage(50.0)), 16.0);
+    assert_eq!(blend(Length::Percentage(50.0), Length::Em(1.0)), 34.0);
   }
 
   #[test]
-  fn option_length_uses_discrete_fallback() {
-    let mut target: Option<Length> = None;
+  fn units_blend_in_css_pixels() {
+    let sizing = SizingContext::builder()
+      .viewport(Viewport::new((200, 100)).with_device_pixel_ratio(2.0))
+      .font_size(32.0)
+      .build();
+
+    assert_eq!(
+      Length::interpolated(
+        &Length::Px(0.0),
+        &Length::Em(1.0),
+        0.5,
+        &sizing,
+        current_color().into()
+      ),
+      Length::Px(8.0)
+    );
+  }
+
+  #[test]
+  fn an_option_without_a_missing_value_flips_halfway() {
+    let mut target: Option<BorderStyle> = None;
     target.interpolate(
-      &Some(Length::Px(10.0)),
+      &Some(BorderStyle::Dashed),
       &None,
       0.25,
       &sizing(),
       current_color().into(),
     );
-    assert_eq!(target, Some(Length::Px(10.0)));
+    assert_eq!(target, Some(BorderStyle::Dashed));
 
     target.interpolate(
-      &Some(Length::Px(10.0)),
+      &Some(BorderStyle::Dashed),
       &None,
       0.75,
       &sizing(),
@@ -1370,6 +1407,24 @@ mod tests {
       target,
       Transform::Translate(Length::Px(10.0), Length::Px(20.0))
     );
+  }
+
+  #[test]
+  fn translate_interpolates_none_as_no_movement() {
+    let moved = Some(SpacePair::from_pair(Length::Px(100.0), Length::Px(40.0)));
+    let quarter = |from, to| {
+      Option::<SpacePair<Length>>::interpolated(from, to, 0.25, &sizing(), current_color().into())
+    };
+
+    assert_eq!(
+      quarter(&None, &moved),
+      Some(SpacePair::from_pair(Length::Px(25.0), Length::Px(10.0)))
+    );
+    assert_eq!(
+      quarter(&moved, &None),
+      Some(SpacePair::from_pair(Length::Px(75.0), Length::Px(30.0)))
+    );
+    assert_eq!(quarter(&None, &None), None);
   }
 
   #[test]
@@ -1770,10 +1825,12 @@ mod tests {
       style.box_data.padding_left.clone()
     };
 
-    assert_eq!(
-      interpolated(&padding(negative), &padding(Length::Px(100.0)), 0.5),
-      Length::Px(10.0)
-    );
+    let to = padding(Length::Px(100.0));
+    let blended =
+      |progress| interpolated(&padding(negative.clone()), &to, progress).to_px(&sizing(), 200.0);
+
+    assert_eq!(blended(0.5), 10.0);
+    assert_eq!(blended(0.25), 0.0);
     assert_eq!(
       interpolated(&padding(Length::Px(0.0)), &padding(Length::Px(100.0)), -0.5),
       Length::Px(0.0)

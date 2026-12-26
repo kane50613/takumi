@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+  <head>
+    <meta name="takumi-presets" content="chromium" />
+    <link rel="stylesheet" href="../shared.css" />
+    <style>
+      .row {
+        display: flex;
+        align-items: flex-start;
+        gap: 16px;
+        padding: 16px;
+      }
+
+      .row > img,
+      .row > picture > img {
+        display: block;
+        background-color: rgb(203, 213, 225);
+      }
+    </style>
+  </head>
+  <body style="width: 560px; height: 320px; margin: 0; background-color: white">
+    <div class="row">
+      <img src="assets/images/yeecord.png" />
+      <img srcset="assets/images/yeecord.png 2x" />
+      <img
+        srcset="assets/images/luma-cover-0dfbf65d-0f58-4941-947c-d84a5b131dc0.jpeg 525w"
+        sizes="(min-width: 500px) 96px, 200px"
+      />
+      <img
+        style="width: 128px; height: 128px; object-fit: none"
+        srcset="assets/images/yeecord.png 2x"
+      />
+    </div>
+    <div class="row">
+      <picture>
+        <source
+          type="image/avif"
+          srcset="assets/images/luma-cover-0dfbf65d-0f58-4941-947c-d84a5b131dc0.jpeg"
+        />
+        <source media="(max-width: 300px)" srcset="assets/images/luma.svg" />
+        <source
+          media="(min-width: 500px)"
+          type="image/png"
+          srcset="assets/images/yeecord.png"
+          width="112"
+          height="72"
+        />
+        <img src="assets/images/luma.svg" width="32" height="32" />
+      </picture>
+      <picture>
+        <source media="print" srcset="assets/images/luma.svg" />
+        <img srcset="assets/images/luma-cover-0dfbf65d-0f58-4941-947c-d84a5b131dc0.jpeg 5x" />
+      </picture>
+    </div>
+  </body>
+</html>
