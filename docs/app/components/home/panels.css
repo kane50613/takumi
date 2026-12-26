@@ -19,16 +19,16 @@
 }
 
 .dark .panel {
-  --paper: #1d1d1f;
-  --ink: #dcdcdf;
-  --mist: #2d2d30;
-  --pink: #43323a;
+  --paper: #121214;
+  --ink: #d4d4d8;
+  --mist: #222226;
+  --pink: #33262c;
   --rose: #a86e84;
-  --night: #121213;
-  --day: #cfcfd3;
-  --fog: #a9a9b0;
-  --petal: #c9a3b1;
-  --sun: #c25c40;
+  --night: #0c0c0d;
+  --day: #c8c8cc;
+  --fog: #a2a2a9;
+  --petal: #c2a0ad;
+  --sun: #b9583e;
 }
 
 /* Nothing moves but what the reader scrolls: no zoom, no parallax. The light only fades. */
