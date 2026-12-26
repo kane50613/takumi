@@ -17,10 +17,10 @@ const shapes = [
   { width: 1080, height: 1080 },
   { width: 520, height: 1300 },
 ];
-const HOLD = 1100;
-const MOVE = 1300;
+const HOLD = 2600;
+const MOVE = 1800;
 /** How fast the letters flow into new rows, as the frequency of a spring that does not bounce. */
-const FLOW = 0.009;
+const FLOW = 0.006;
 
 const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
 
@@ -194,7 +194,18 @@ export function Stage() {
       }
     };
 
-    tick = requestAnimationFrame(step);
+    // Drawing goes on only in view, so that it takes no time from scrolling the rest of the page.
+    const seen = new IntersectionObserver(([{ isIntersecting }]) => {
+      cancelAnimationFrame(tick);
+
+      if (isIntersecting) {
+        const now = performance.now();
+
+        since += now - before;
+        before = now;
+        tick = requestAnimationFrame(step);
+      }
+    });
 
     const resized = new ResizeObserver(() => {
       if (held.current) {
@@ -209,10 +220,12 @@ export function Stage() {
 
     if (stage.current) {
       resized.observe(stage.current);
+      seen.observe(stage.current);
     }
 
     return () => {
       resized.disconnect();
+      seen.disconnect();
       cancelAnimationFrame(tick);
       made.terminate();
       drawing.current = false;

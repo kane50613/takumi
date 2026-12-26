@@ -79,7 +79,7 @@ function Animations() {
     "--width": "min(88cqw, 80cqh)",
     "--height": "62cqh",
     "--ball": "min(20cqw, 13cqh)",
-    "--beat": "0.62s",
+    "--beat": "0.95s",
   };
 
   return (
@@ -225,10 +225,10 @@ const GLOW: Colors = [
   ["linear-gradient(#2a0a5e, #0b1a6b)", "linear-gradient(100deg, #1f5bff, #5b3bff 50%, #d61fae)"],
   ["linear-gradient(#ff3d14, #ff8a00)", "radial-gradient(#fff36b, #ffb800)"],
   [
-    "repeating-linear-gradient(45deg, #0e0e0e 0 3%, #ffc4dc 3% 6%)",
+    "repeating-linear-gradient(45deg, #ff9db8 0 6%, #ffaec6 6% 12%)",
     "conic-gradient(#ff3d14, #ffc4dc, #ff3d14)",
   ],
-  ["radial-gradient(#ff9db8, #ff3d14)", "repeating-radial-gradient(#0e0e0e 0 4%, #ffffff 4% 8%)"],
+  ["radial-gradient(#ff9db8, #ff3d14)", "repeating-radial-gradient(#0e0e0e 0 8%, #241a1c 8% 16%)"],
   ["linear-gradient(#00d5b0, #006d8f)", "linear-gradient(#ffffff, #8df7e3)"],
   [
     "conic-gradient(#0b1a6b, #ff4fd8, #0b1a6b)",

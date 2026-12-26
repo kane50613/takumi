@@ -45,7 +45,7 @@
   60%,
   100% {
     translate: 0 0;
-    scale: 1.06 0.9;
+    scale: 1.02 0.97;
   }
 
   12%,
@@ -54,8 +54,8 @@
   }
 
   30% {
-    translate: 0 -12%;
-    scale: 0.97 1.04;
+    translate: 0 -5%;
+    scale: 0.99 1.01;
   }
 
   72%,
@@ -66,7 +66,7 @@
 
 @keyframes panel-ball {
   from {
-    translate: 0 -11cqh;
+    translate: 0 -7cqh;
   }
 
   to {
