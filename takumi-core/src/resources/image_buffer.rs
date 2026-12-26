@@ -7,7 +7,7 @@ use png::Encoder;
 use xxhash_rust::xxh3::Xxh3Default;
 
 #[cfg(feature = "png")]
-use crate::resources::png_encoder::{Pixels, PngEncoding};
+use crate::resources::png_encoder::{Pixels, PngEncoding, write_image_data};
 use crate::style::math::mul_div_255;
 
 /// A decoded image as premultiplied, row-major RGBA bytes.
@@ -134,9 +134,9 @@ impl ImageBuffer {
 
     let mut writer = encoder.write_header().ok()?;
 
-    PngEncoding::for_pixels(pixels)
-      .write(&mut writer, pixels, None)
-      .ok()?;
+    let image_data = PngEncoding::for_pixels(pixels).encode(pixels).ok()?;
+
+    write_image_data(&mut writer, &image_data, None).ok()?;
     writer.finish().ok()?;
     Some(out)
   }

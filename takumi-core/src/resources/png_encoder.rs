@@ -62,15 +62,13 @@ impl PngEncoding {
     }
   }
 
-  /// Writes `pixels` as image data in this encoding: `IDAT` chunks, or with `sequence`, an
-  /// animation frame's `fdAT` chunks, each leading with the next sequence number.
-  pub fn write<W: Write>(
-    self,
-    writer: &mut Writer<W>,
-    pixels: Pixels<'_>,
-    sequence: Option<&mut u32>,
-  ) -> Result<(), EncodingError> {
-    write_image_chunks(writer, &self.deflate(pixels.0)?, sequence)
+  /// The image data of `pixels` in this encoding, a zlib stream for [`write_image_data`].
+  ///
+  /// The scanline filters inline into the caller, which can be built for speed where this crate is
+  /// built for size.
+  #[inline]
+  pub fn encode(self, pixels: Pixels<'_>) -> io::Result<Vec<u8>> {
+    self.deflate(pixels.0)
   }
 
   /// Picks the encoding that makes a 1-in-32 row sample of `rgba` smaller, and the segments the
@@ -112,6 +110,7 @@ impl PngEncoding {
   }
 
   /// The zlib stream `pixels` deflate to under this encoding, in its segments at once.
+  #[inline]
   fn deflate(self, pixels: Rows<'_>) -> io::Result<Vec<u8>> {
     let scanlines = Scanlines::new(pixels, matches!(self.filter, Filter::Adaptive));
 
@@ -180,8 +179,9 @@ fn sample_rows(data: &[u8], row_bytes: usize) -> Option<Vec<u8>> {
 /// Longest chunk payload PNG allows.
 const MAX_CHUNK_LEN: usize = i32::MAX as usize;
 
-/// Writes a zlib `stream` as `IDAT` chunks, or with `sequence`, as `fdAT` chunks.
-fn write_image_chunks<W: Write>(
+/// Writes a zlib `stream` as image data: `IDAT` chunks, or with `sequence`, an animation frame's
+/// `fdAT` chunks, each leading with the next sequence number.
+pub fn write_image_data<W: Write>(
   writer: &mut Writer<W>,
   stream: &[u8],
   sequence: Option<&mut u32>,
