@@ -18,10 +18,10 @@ import {
 } from "lucide-react";
 import type { MDXComponents } from "mdx/types";
 import { Accordion, Accordions } from "./accordion";
-import { Fault, Faults, Pair, PairCard } from "./mdx/faults";
 import { Mermaid } from "./mdx/mermaid";
 import { Moved } from "./mdx/moved";
 import { LocalSpace, PaintPipeline, RenderPipeline, StepReplay, TextRuns } from "./mdx/paint";
+import { Shot, Shots } from "./mdx/shots";
 import { TypeTable } from "./type-table";
 import { Video } from "./video";
 
@@ -39,10 +39,8 @@ export default {
   Palette,
   Terminal,
   Type,
-  Fault,
-  Faults,
-  Pair,
-  PairCard,
+  Shot,
+  Shots,
   Mermaid,
   PaintPipeline,
   RenderPipeline,

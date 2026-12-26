@@ -1,122 +1,68 @@
 ---
 title: My agent couldn't see the wrong font
-description: It looked at the broken card and called it clean, ten times out of ten. With a good card beside it, it found the fault every time.
+description: It called a broken card clean, ten times out of ten. One more picture was enough to change that.
 date: 2026-12-26
 authors: [kane]
 tags: [Tech]
 image: /blog/look-at-the-card/cover.webp
 ---
 
-The card on the left is the design. The one on the right is what the script drew, because the font for the title wasn't loaded.
+I asked a coding agent to check the share card on the right. It should look like the one on the left, but the font for the title hadn't loaded.
 
-<Pair>
-  <PairCard
+<Shots>
+  <Shot
     src="/blog/look-at-the-card/good.webp"
-    alt="A travel card titled Tea & Moss in Kyoto, set in a serif font, next to a drawing of a red gate."
-  >
-    The design
-  </PairCard>
-  <PairCard
+    alt="A travel card titled Tea & Moss in Kyoto, in a serif font, beside a drawing of a red gate."
+  />
+  <Shot
     src="/blog/look-at-the-card/font.webp"
-    alt="The same card with the title in a heavy sans-serif font, over three lines."
-  >
-    What came out
-  </PairCard>
-</Pair>
-
-I gave an agent the script and the card on the right, and asked whether it came out as intended.
+    alt="The same card with its title in a heavy sans-serif font, over three lines."
+  />
+</Shots>
 
 > The card rendered cleanly with balanced padding, legible typography, matching accent color, and properly cropped cover and avatar images.
 
-I asked ten times, and it never noticed. That's fair, in a way. The card looks fine if you have never seen the design.
+I asked ten times and got ten answers like that. The agent had the script and the picture, but it had never seen the card on the left. Without it, the heavy title looks like a choice.
 
-## Show it a card that came out right
+So I showed it the card of another post as well.
 
-So I gave it one more picture, the card of another post:
-
-<Pair>
-  <PairCard
+<Shots>
+  <Shot
     src="/blog/look-at-the-card/other.webp"
-    alt="A travel card titled Salt & Wind in Porto, set in the same serif font as the design."
-  >
-    Another post, drawn as designed
-  </PairCard>
-  <PairCard
+    alt="A travel card titled Salt & Wind in Porto, in the serif font of the design."
+  />
+  <Shot
     src="/blog/look-at-the-card/font.webp"
-    alt="The card of the Kyoto post, with its title in the wrong font."
-  >
-    The card to check
-  </PairCard>
-</Pair>
+    alt="The Kyoto card again, with its title in the wrong font."
+  />
+</Shots>
 
-> The title "Tea & Moss in Kyoto" rendered in the fallback sans-serif font instead of the serif display font used on the reference card, which points to an invalid or unloaded value in `titleFont`.
+Now it named the font, ten times out of ten. It didn't matter that the title and the drawing were different.
 
-Now it found the fault ten times out of ten. The good card had a different title, author, and drawing. That was enough for it to know what the title should look like.
+Then I broke the card in eleven more ways.
 
-## Twelve ways to break a card
+<Shots>
+  <Shot src="/blog/look-at-the-card/author.webp" alt="The author is called undefined." />
+  <Shot
+    src="/blog/look-at-the-card/entity.webp"
+    alt="The title reads Tea &amp;amp; Moss in Kyoto."
+  />
+  <Shot
+    src="/blog/look-at-the-card/long.webp"
+    alt="A long title runs off the card and takes the author with it."
+  />
+  <Shot src="/blog/look-at-the-card/cover-empty.webp" alt="The drawing is missing." />
+  <Shot src="/blog/look-at-the-card/size.webp" alt="The title is tiny." />
+  <Shot src="/blog/look-at-the-card/padding.webp" alt="The text sticks to the edges of the card." />
+</Shots>
 
-I broke the same card in eleven more ways. Each time the agent got either the picture alone, or only what the renderer printed.
+With only the picture, the agent noticed ten of the twelve. It missed the font and a letter spacing of `NaN`. The renderer prints a warning for both, but it says nothing about an author called "undefined" or a title that runs off the card, since those are valid. With the picture and the warnings, the agent noticed all twelve.
 
-<Faults>
-  <Fault src="/blog/look-at-the-card/font.webp" by={{ picture: false, warning: true }}>
-    Font not loaded
-  </Fault>
-  <Fault src="/blog/look-at-the-card/tracking.webp" by={{ picture: false, warning: true }}>
-    Letter spacing of NaNem
-  </Fault>
-  <Fault src="/blog/look-at-the-card/author.webp" by={{ picture: true, warning: false }}>
-    No author
-  </Fault>
-  <Fault src="/blog/look-at-the-card/date.webp" by={{ picture: true, warning: false }}>
-    Invalid date
-  </Fault>
-  <Fault src="/blog/look-at-the-card/entity.webp" by={{ picture: true, warning: false }}>
-    Title escaped twice
-  </Fault>
-  <Fault src="/blog/look-at-the-card/long.webp" by={{ picture: true, warning: false }}>
-    Title too long
-  </Fault>
-  <Fault src="/blog/look-at-the-card/cover-empty.webp" by={{ picture: true, warning: false }}>
-    Empty cover URL
-  </Fault>
-  <Fault src="/blog/look-at-the-card/cover-path.webp" by={{ picture: true, warning: true }}>
-    Cover not found
-  </Fault>
-  <Fault src="/blog/look-at-the-card/accent.webp" by={{ picture: true, warning: true }}>
-    Color lacks a digit
-  </Fault>
-  <Fault src="/blog/look-at-the-card/size.webp" by={{ picture: true, warning: true }}>
-    Font size without a unit
-  </Fault>
-  <Fault src="/blog/look-at-the-card/padding.webp" by={{ picture: true, warning: true }}>
-    Padding without a unit
-  </Fault>
-  <Fault src="/blog/look-at-the-card/glyphs.webp" by={{ picture: true, warning: true }}>
-    No font for the name
-  </Fault>
-</Faults>
-
-The picture gave away ten of the twelve, and the warnings seven. With both, the agent noticed all twelve. Every result was the same in all ten tries, and it never complained about a good card.
-
-A warning can only point at something the renderer can't read. An author called "undefined" is perfectly good text, so nothing gets printed. The letter spacing is the opposite. The change is so small that even the good card didn't help, but the warning names it:
-
-```
-takumi: ignored `letter-spacing: NaNem` at line 5, column 111
-of its style sheet or `style` attribute, since takumi cannot
-read the value. Check its spelling.
-```
-
-## Tell your agent
-
-Keep a card that came out right in the repository, and put this into `AGENTS.md` or `CLAUDE.md`:
+So this goes into `AGENTS.md`:
 
 ```md
-After you render a card, read every warning the command printed.
-Then open the card next to good-card.png and list what differs.
-Different text and pictures are fine. Different fonts, colors, sizes,
-and spacing are not.
+After you render a card, read every warning. Then open the card next to
+good-card.png and list each difference in font, color, size, and spacing.
 ```
 
-None of this needs a certain renderer, as long as yours says what it skipped. Mine is [Takumi](/docs), which turns HTML and CSS into images without a browser.
-
-I tested one small model, `gemini-helium`, on one design, and I asked it directly whether the card was right. An agent that is busy with something else may not look at all.
+I tried this with one small model, `gemini-helium`, one design, and [Takumi](/docs), the renderer I maintain. The agent also knew that it was there to check. One that is busy with something else may never open the picture.

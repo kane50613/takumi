@@ -187,7 +187,7 @@ export function BlogTags({ tags, ...language }: PageLanguage & { tags: TagInfo[]
 }
 
 export function BlogPostView({
-  post: { page, date, authors, tags },
+  post: { page, date, authors },
   newer,
   older,
   toc = [],
@@ -233,9 +233,6 @@ export function BlogPostView({
               </a>
             ))}
             {date && <Day date={date} lang={lang} />}
-            {tags.map((tag) => (
-              <TagLink key={tag.tag} tag={tag} />
-            ))}
           </p>
           <DocsBody className="post mt-10">{children}</DocsBody>
           {(newer || older) && (
@@ -245,9 +242,11 @@ export function BlogPostView({
             </nav>
           )}
         </article>
-        <aside className="max-w-[14rem] max-xl:hidden xl:sticky xl:top-10 xl:self-start">
-          <Contents toc={toc} label={words.contents} />
-        </aside>
+        {toc.length > 0 && (
+          <aside className="max-w-[14rem] max-xl:hidden xl:sticky xl:top-10 xl:self-start">
+            <Contents toc={toc} label={words.contents} />
+          </aside>
+        )}
       </div>
     </Site>
   );
