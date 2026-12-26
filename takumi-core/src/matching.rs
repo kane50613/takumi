@@ -1409,6 +1409,7 @@ pub(crate) struct QueryFont {
   pub(crate) root_font_size: Option<f32>,
   pub(crate) line_height: f32,
   pub(crate) root_line_height: Option<f32>,
+  pub(crate) root_cap: Option<f32>,
   pub(crate) units: FontUnits,
 }
 
@@ -1420,22 +1421,27 @@ impl QueryFont {
       root_font_size: sizing.root_font_size,
       line_height: sizing.line_height,
       root_line_height: sizing.root_line_height,
+      root_cap: sizing.root_cap,
       units: FontUnits {
         ch: sizing.ch,
         ex: sizing.ex,
+        cap: sizing.cap,
       },
     }
   }
 
   /// A query's sizing at `viewport` in these metrics.
   fn sizing(self, viewport: Viewport) -> SizingContext {
-    SizingContext::for_media(viewport).with_font_metrics(
+    let mut sizing = SizingContext::for_media(viewport).with_font_metrics(
       self.font_size,
       self.root_font_size,
       self.line_height,
       self.root_line_height,
       self.units,
-    )
+    );
+
+    sizing.root_cap = self.root_cap;
+    sizing
   }
 }
 
@@ -1604,6 +1610,10 @@ fn record_matches<'a>(
     return;
   };
   let layer = rule.layer_order.map(|layer| layer_offset + layer);
+
+  for warning in &rule.normal_declarations.warnings {
+    warning.say();
+  }
 
   for (important, declarations) in [
     (false, &rule.normal_declarations),

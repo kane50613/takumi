@@ -1,4 +1,4 @@
-import type { FetchOptions } from "../fetch";
+import { type FetchOptions, shownUrl } from "../fetch";
 import { fetchBytes } from "../fetch/bytes";
 import type { MemoryStore } from "../fetch/store";
 
@@ -46,7 +46,7 @@ export function loadFontStylesheet(
       const maxBytes = options.maxBytes ?? maxCssBytes;
 
       if (new TextEncoder().encode(css).byteLength > maxBytes) {
-        throw new Error(`Response exceeds ${maxBytes} bytes`);
+        throw new Error(`Response exceeds ${maxBytes} bytes fetching ${shownUrl(url)}`);
       }
 
       return css;

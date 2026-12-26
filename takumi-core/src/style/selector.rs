@@ -12,7 +12,7 @@ use std::{
 use cssparser::*;
 use precomputed_hash::PrecomputedHash;
 use selectors::parser::{
-  NonTSPseudoClass, ParseRelative, PseudoElement as PseudoElementTrait,
+  Component, NonTSPseudoClass, ParseRelative, PseudoElement as PseudoElementTrait,
   SelectorImpl as SelectorImplTrait, SelectorList,
 };
 
@@ -31,10 +31,11 @@ use crate::{
   keyframes::parse_keyframe_prelude,
   matching::RuleIndex,
   style::{
-    BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, FromCssStr,
-    IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, LonghandId,
-    PropertySyntax, RawDeclaration, RawDeclarationParser, Registrations, Stamped, StyleDeclaration,
-    StyleDeclarationBlock, expand_apply, supports::parse_supports_condition,
+    BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, DroppedValues,
+    FromCssStr, IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, LonghandId,
+    PropertyId, PropertyMask, PropertySyntax, RawDeclaration, RawDeclarationParser, Registrations,
+    Stamped, StyleDeclaration, StyleDeclarationBlock, expand_apply, log_unsupported_property,
+    supports::parse_supports_condition,
   },
   viewport::Viewport,
 };
@@ -518,6 +519,19 @@ impl RuleDeclarations {
     self.normal.declarations.is_empty() && self.important.declarations.is_empty()
   }
 
+  /// Whether a rule of these would neither set nor warn of anything.
+  fn is_blank(&self) -> bool {
+    self.is_empty() && self.normal.warnings.is_empty()
+  }
+
+  /// The longhands either block sets.
+  fn longhands(&self) -> PropertyMask {
+    let mut longhands = self.normal.longhands();
+
+    longhands.union(&self.important.longhands());
+    longhands
+  }
+
   /// Moves out the declarations parsing dropped from both blocks.
   fn take_ignored(&mut self) -> impl Iterator<Item = IgnoredDeclaration> {
     take(&mut self.normal.ignored)
@@ -544,21 +558,18 @@ struct NestingContext<'a> {
 }
 
 /// The items a rule or declaration list yields, with the invalid ones dropped
-/// when `lossy`, each dropped declaration added to `ignored`, and their errors
+/// when `lossy`, each dropped declaration held in `dropped`, and their errors
 /// kept otherwise.
 fn recover<'i, T>(
   items: impl Iterator<Item = Result<T, (ParseError<StyleSheetParseError>, &'i str, SourceLocation)>>,
   lossy: bool,
-  ignored: &mut Vec<IgnoredDeclaration>,
+  dropped: &mut DroppedValues,
 ) -> impl Iterator<Item = Result<T, ParseError<StyleSheetParseError>>> {
   items.filter_map(move |item| match item {
     Ok(item) => Some(Ok(item)),
     Err((_, source, location)) if lossy => {
       log_ignored(source, location);
-      ignored.extend(IgnoredDeclaration::invalid_value(
-        source,
-        DeclarationOrigin::StyleSheet,
-      ));
+      dropped.push(source, DeclarationOrigin::StyleSheet, location);
       None
     }
     Err((error, ..)) => Some(Err(error)),
@@ -619,6 +630,10 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
     input: &mut Parser<'i>,
     _state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
+    if PropertyId::from_kebab_case(&name) == PropertyId::Ignored {
+      log_unsupported_property(&name, input.current_source_location());
+    }
+
     if !self.takes_important {
       return StyleDeclarationBlock::parse(&name, input, self.origin).map_err(ParseError::into);
     }
@@ -797,16 +812,20 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
       takes_important: false,
     };
     let mut declarations = StyleDeclarationBlock::default();
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
 
     for block in recover(
       RuleBodyParser::new(input, &mut declaration_parser),
       self.lossy,
-      &mut ignored,
+      &mut dropped,
     ) {
       declarations.append(block?);
     }
-    declarations.ignored.extend(ignored);
+    let set = declarations.longhands();
+
+    for warning in dropped.report(&set, &mut declarations.ignored) {
+      warning.say();
+    }
 
     Ok(KeyframeRule {
       offsets,
@@ -875,12 +894,14 @@ impl RuleParser {
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
     let lossy = self.lossy;
     let mut fragment = StyleSheetFragment::default();
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
 
-    for nested in recover(StyleSheetParser::new(input, self), lossy, &mut ignored) {
+    for nested in recover(StyleSheetParser::new(input, self), lossy, &mut dropped) {
       fragment.extend(nested?);
     }
-    fragment.ignored.extend(ignored);
+    for warning in dropped.report(&PropertyMask::new(), &mut fragment.ignored) {
+      warning.say();
+    }
 
     Ok(fragment)
   }
@@ -1174,22 +1195,23 @@ impl NestingContext<'_> {
     let mut declarations = RuleDeclarations::default();
     let mut fragment = StyleSheetFragment::default();
     let mut parser = ThemeBlockParser { context: self };
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
 
     for item in recover(
       RuleBodyParser::new(input, &mut parser),
       self.lossy,
-      &mut ignored,
+      &mut dropped,
     ) {
       match item? {
         ThemeBodyItem::Declarations(block) => declarations.push(*block),
         ThemeBodyItem::Keyframes(keyframes) => fragment.extend(keyframes),
       }
     }
+    let warnings = dropped.report(&declarations.longhands(), &mut fragment.ignored);
+    declarations.normal.warnings.extend(warnings);
     fragment.ignored.extend(declarations.take_ignored());
-    fragment.ignored.extend(ignored);
 
-    if !declarations.is_empty() {
+    if !declarations.is_blank() {
       fragment.rules.push(self.rule(selectors, declarations));
     }
 
@@ -1203,14 +1225,19 @@ impl NestingContext<'_> {
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
     let mut parser = KeyframeRuleParser { lossy: self.lossy };
     let mut keyframes = Vec::new();
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
 
     for keyframe in recover(
       StyleSheetParser::new(input, &mut parser),
       self.lossy,
-      &mut ignored,
+      &mut dropped,
     ) {
       keyframes.push(keyframe?);
+    }
+    let mut ignored = Vec::new();
+
+    for warning in dropped.report(&PropertyMask::new(), &mut ignored) {
+      warning.say();
     }
     for keyframe in &mut keyframes {
       ignored.extend(take(&mut keyframe.declarations.ignored));
@@ -1273,11 +1300,15 @@ impl NestingContext<'_> {
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
     let mut declarations = RuleDeclarations::default();
     let mut fragment = StyleSheetFragment::default();
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
+    let mut set = PropertyMask::new();
 
-    for item in recover(RuleBodyParser::new(input, parser), self.lossy, &mut ignored) {
+    for item in recover(RuleBodyParser::new(input, parser), self.lossy, &mut dropped) {
       match item? {
-        StyleRuleBodyItem::Declarations(block) => declarations.push(*block),
+        StyleRuleBodyItem::Declarations(block) => {
+          set.union(&block.longhands());
+          declarations.push(*block);
+        }
         StyleRuleBodyItem::Rules(nested_rules) => {
           fragment.ignored.extend(declarations.take_ignored());
           if !declarations.is_empty() {
@@ -1290,9 +1321,10 @@ impl NestingContext<'_> {
       }
     }
     fragment.ignored.extend(declarations.take_ignored());
-    fragment.ignored.extend(ignored);
+    let warnings = dropped.report(&set, &mut fragment.ignored);
+    declarations.normal.warnings.extend(warnings);
 
-    if !declarations.is_empty() {
+    if !declarations.is_blank() {
       fragment.rules.push(self.rule(selectors, declarations));
     }
 
@@ -2133,6 +2165,33 @@ impl StyleSheet {
     &self.ignored
   }
 
+  /// Whether a rule's selector names `class`.
+  pub(crate) fn names_class(&self, class: &str) -> bool {
+    self
+      .rules
+      .iter()
+      .flat_map(|rule| rule.selectors.slice())
+      .any(|selector| {
+        selector.iter_raw_match_order().any(
+          |component| matches!(component, Component::Class(name) if name.as_ref() as &str == class),
+        )
+      })
+  }
+
+  /// Whether a rule or `@property` declares the custom property `name`.
+  pub(crate) fn declares_custom_property(&self, name: &str) -> bool {
+    self.property_rules.iter().any(|rule| rule.name == name)
+      || self.rules.iter().any(|rule| {
+        rule
+          .normal_declarations
+          .iter()
+          .chain(rule.important_declarations.iter())
+          .any(|declaration| {
+            matches!(declaration, StyleDeclaration::CustomProperty(declared, _) if declared == name)
+          })
+      })
+  }
+
   /// Extends the stylesheet with keyframes.
   pub fn extend_keyframes(&mut self, keyframes: Vec<KeyframesRule>) {
     self.keyframes.extend(keyframes);
@@ -2271,6 +2330,7 @@ impl StyleSheet {
     rules.retain(|rule| {
       !rule.normal_declarations.declarations.is_empty()
         || !rule.important_declarations.declarations.is_empty()
+        || !rule.normal_declarations.warnings.is_empty()
     });
 
     Ok(Self {
