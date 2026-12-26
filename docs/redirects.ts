@@ -65,12 +65,28 @@ const markdown = [
   },
 ];
 
+// Public files keep their name across deploys, so they revalidate in the background after a day.
+// Fumapress names its page trees by content.
+const caching = [
+  {
+    src: "^/(?:fonts|home|images|templates|blog/[\\w-]+)/[^/]+(?:/[^/]+)*\\.(?:avif|webp|png|jpg|svg|woff2)$|^/(?:sticker|logo)\\.svg$",
+    headers: { "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800" },
+    continue: true,
+  },
+  {
+    src: "^/_fumapress/.+\\.[0-9a-f]{16}\\.txt$",
+    headers: { "Cache-Control": "public, max-age=31536000, immutable" },
+    continue: true,
+  },
+];
+
 const config = ".vercel/output/config.json";
 
 if (existsSync(config)) {
   const output = JSON.parse(readFileSync(config, "utf8"));
 
-  output.routes = [...redirects.map(route), ...markdown, ...output.routes];
+  output.routes = [...redirects.map(route), ...markdown, ...caching, ...output.routes];
+  output.images = { ...output.images, formats: ["image/avif", "image/webp"] };
   writeFileSync(config, JSON.stringify(output, null, 2));
 } else if (process.env.VERCEL) {
   throw new Error(`${config} is missing, so the docs redirects would not deploy`);
