@@ -6,12 +6,12 @@ date: 2026-12-27
 authors: [kane]
 tags: [Guide]
 image: /blog/stripe-invoice/cover.webp
-source: "c69daf4f7673"
+source: "2b2f2478f7e3"
 ---
 
 客人用 Stripe Checkout 付了錢，過一會兒他們的會計就來要發票。一次性付款的發票，Stripe 要你[另外開啟](https://docs.stripe.com/payments/checkout/receipts)才會產生。開啟後每筆收[金額的 0.4%，最多 2 美元](https://support.stripe.com/questions/pricing-for-post-payment-invoices-for-one-time-purchases-via-checkout-and-payment-links)，客人收到的是一個連結，版面也是 Stripe 的。如果一個月有一千筆 100 美元的訂單，光這項就要 400 美元。
 
-你也可以自己寄。這篇會在 Next.js 專案裡加一個 webhook，用 React 和 Tailwind 排版發票，用 [Takumi](/docs/pdf) 轉成 PDF，再當成附件寄出去。在我的筆電上，產生一份 PDF 大約 30 ms，所以不需要 queue，不需要 Chrome，也不需要另外買 PDF 服務。
+你也可以自己寄。這篇會在 Next.js 專案裡加一個 webhook，用 React 和 Tailwind 排版發票，用 [Takumi](/docs/pdf) 轉成 PDF，再當成附件寄出去。在筆電上，產生一份 PDF 大約 30 ms，所以不需要 queue，不需要 Chrome，也不需要另外買 PDF 服務。
 
 這裡做的是給客人的 PDF 帳單（invoice），不是台灣財政部的電子發票。
 
@@ -56,13 +56,18 @@ export interface Invoice {
   total: number;
 }
 
+// https://docs.stripe.com/currencies#zero-decimal
+const wholeUnits = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf".split(" ");
+
 function money(amount: number, currency: string) {
-  const format = new Intl.NumberFormat("en-US", {
+  const digits = wholeUnits.includes(currency) ? 0 : 2;
+
+  return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
-  });
-  const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
-  return format.format(amount / 10 ** digits);
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(amount / 10 ** digits);
 }
 
 function InvoicePage({ invoice }: { invoice: Invoice }) {
@@ -135,7 +140,7 @@ export async function renderInvoice(invoice: Invoice) {
 }
 ```
 
-Stripe 的金額用的是該幣別的最小單位。美元是分，日圓就是元，所以 `money` 會先問 `Intl` 這個幣別有幾位小數。
+Stripe 的金額大多以百分之一為單位，美元就是分，但日圓和另外 14 種幣別直接用元。這份清單要自己寫在 `money` 裡，因為 Node 的 `Intl` 有 12 種幣別和 Stripe 不同，照它算的話，匈牙利客人的發票金額會變成 100 倍。
 
 調整版面時，先把它放在一個 route 後面，改完重新整理就看得到。
 
@@ -260,13 +265,11 @@ export async function POST(request: Request) {
 }
 ```
 
-event 裡沒有商品明細，所以 `sendInvoice` 會重新讀取 session。把它加在同一個檔案裡。
+event 裡沒有商品明細，所以 `sendInvoice` 會再讀取 session 和它的商品。Stripe 預設只回傳 10 項，這裡要 100 項，也就是一次付款的上限。把它加在同一個檔案裡。
 
 ```ts title="app/api/stripe/route.ts"
 async function sendInvoice(sessionId: string) {
-  const session = await stripe.checkout.sessions.retrieve(sessionId, {
-    expand: ["line_items"],
-  });
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
   const customer = session.customer_details;
 
   if (session.payment_status === "unpaid" || !customer?.email) {
@@ -279,6 +282,7 @@ async function sendInvoice(sessionId: string) {
     return;
   }
 
+  const { data: items } = await stripe.checkout.sessions.listLineItems(sessionId, { limit: 100 });
   const { line1, line2, city, state, postal_code, country } = customer.address ?? {};
   const pdf = await renderInvoice({
     number,
@@ -294,7 +298,7 @@ async function sendInvoice(sessionId: string) {
         country,
       ].flatMap((line) => line || []),
     },
-    items: (session.line_items?.data ?? []).map((item) => ({
+    items: items.map((item) => ({
       description: item.description ?? "",
       quantity: item.quantity ?? 1,
       amount: item.amount_total,
@@ -322,7 +326,7 @@ async function sendInvoice(sessionId: string) {
 }
 ```
 
-寄信失敗時，這個函式會丟出錯誤，Stripe 收到 500，就會[在三天內一直重試](https://docs.stripe.com/webhooks#automatic-retries)。`sent_at` 避免寄第二封，idempotency key 則處理兩個 event 同時送到的情況。
+寄信失敗時，這個函式會丟出錯誤，Stripe 收到 500，就會[在三天內一直重試](https://docs.stripe.com/webhooks#automatic-retries)。`sent_at` 存進去之後，就不會再寄第二封。兩個 event 同時送到，或是信寄出去了、`sent_at` 卻沒存成功，而 Stripe 在 24 小時內重試，就靠 idempotency key 擋下來。
 
 ## 用 Stripe CLI 試跑
 
@@ -332,13 +336,13 @@ async function sendInvoice(sessionId: string) {
 stripe listen --forward-to localhost:3000/api/stripe
 ```
 
-這個指令會印出 `STRIPE_WEBHOOK_SECRET`。然後在 sandbox 用測試卡號 `4242 4242 4242 4242` 和你自己的 email 付一次款，發票就會寄到你的信箱。
+這個指令會印出 `whsec_` 開頭的 signing secret。把它設成 `STRIPE_WEBHOOK_SECRET`，再重新啟動 app，不然每個 event 都會收到 400。然後在 sandbox 用測試卡號 `4242 4242 4242 4242` 和你自己的 email 付一次款，發票就會寄到你的信箱。
 
-上線時，到 Stripe Dashboard 的 Webhooks 加上這個 route 的網址，選 `checkout.session.completed` 和 `checkout.session.async_payment_succeeded`。
+上線時，到 Stripe Dashboard 的 Webhooks 加上這個 route 的網址，選 `checkout.session.completed` 和 `checkout.session.async_payment_succeeded`。這個 endpoint 有自己的 signing secret，正式環境要用那一個。
 
 ## 檢查容易出錯的訂單
 
-我用模擬的 Stripe 和 Resend 跑過這個 webhook，專挑平常容易出錯的訂單。
+下面是平常容易出錯的訂單，都用模擬的 Stripe 和 Resend 跑過。
 
 ![50 項商品的發票，共三頁。每頁都有欄位名稱，總額在最後一頁。](/blog/stripe-invoice/long.webp)
 

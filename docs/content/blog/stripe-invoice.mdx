@@ -53,13 +53,18 @@ export interface Invoice {
   total: number;
 }
 
+// https://docs.stripe.com/currencies#zero-decimal
+const wholeUnits = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf".split(" ");
+
 function money(amount: number, currency: string) {
-  const format = new Intl.NumberFormat("en-US", {
+  const digits = wholeUnits.includes(currency) ? 0 : 2;
+
+  return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
-  });
-  const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
-  return format.format(amount / 10 ** digits);
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(amount / 10 ** digits);
 }
 
 function InvoicePage({ invoice }: { invoice: Invoice }) {
@@ -132,7 +137,7 @@ export async function renderInvoice(invoice: Invoice) {
 }
 ```
 
-Stripe gives amounts in the smallest unit of a currency. That is cents for dollars, but whole yen for yen, so `money` asks `Intl` how many digits the currency has.
+Stripe gives most amounts in hundredths, such as cents, but yen and fourteen other currencies in whole units. `money` keeps that list itself, because `Intl` in Node disagrees with Stripe on twelve currencies. It would print a Hungarian invoice at a hundred times the price.
 
 Put it behind a route while you work on the design, and reload the page to see each change.
 
@@ -257,13 +262,11 @@ export async function POST(request: Request) {
 }
 ```
 
-The event itself has no line items, so `sendInvoice` loads the session again. Add it to the same file.
+The event itself has no line items, so `sendInvoice` loads the session and its items. It asks for 100, the most that one payment can have, because Stripe returns only ten by default. Add it to the same file.
 
 ```ts title="app/api/stripe/route.ts"
 async function sendInvoice(sessionId: string) {
-  const session = await stripe.checkout.sessions.retrieve(sessionId, {
-    expand: ["line_items"],
-  });
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
   const customer = session.customer_details;
 
   if (session.payment_status === "unpaid" || !customer?.email) {
@@ -276,6 +279,7 @@ async function sendInvoice(sessionId: string) {
     return;
   }
 
+  const { data: items } = await stripe.checkout.sessions.listLineItems(sessionId, { limit: 100 });
   const { line1, line2, city, state, postal_code, country } = customer.address ?? {};
   const pdf = await renderInvoice({
     number,
@@ -291,7 +295,7 @@ async function sendInvoice(sessionId: string) {
         country,
       ].flatMap((line) => line || []),
     },
-    items: (session.line_items?.data ?? []).map((item) => ({
+    items: items.map((item) => ({
       description: item.description ?? "",
       quantity: item.quantity ?? 1,
       amount: item.amount_total,
@@ -319,7 +323,7 @@ async function sendInvoice(sessionId: string) {
 }
 ```
 
-When the email fails, the function throws and Stripe gets a 500. It then [retries for up to three days](https://docs.stripe.com/webhooks#automatic-retries). `sent_at` stops a second email, and the idempotency key covers two events that arrive together.
+When the email fails, the function throws and Stripe gets a 500. It then [retries for up to three days](https://docs.stripe.com/webhooks#automatic-retries). Once `sent_at` is saved, no second email goes out. The idempotency key covers two events that arrive together, and a retry within 24 hours when the email went out but `sent_at` wasn't saved.
 
 ## Try it with the Stripe CLI
 
@@ -329,13 +333,13 @@ Set `STRIPE_SECRET_KEY`, `RESEND_API_KEY`, and `DATABASE_URL`. Change the sender
 stripe listen --forward-to localhost:3000/api/stripe
 ```
 
-The command prints the `STRIPE_WEBHOOK_SECRET`. Now pay for something in your sandbox with the card `4242 4242 4242 4242` and your own email address, and the invoice lands in your inbox.
+The command prints a signing secret that starts with `whsec_`. Set it as `STRIPE_WEBHOOK_SECRET` and restart the app, or every event is refused with a 400. Now pay for something in your sandbox with the card `4242 4242 4242 4242` and your own email address, and the invoice lands in your inbox.
 
-For production, add the URL of the route under Webhooks in the Stripe Dashboard, with `checkout.session.completed` and `checkout.session.async_payment_succeeded`.
+For production, add the URL of the route under Webhooks in the Stripe Dashboard, with `checkout.session.completed` and `checkout.session.async_payment_succeeded`. That endpoint has a signing secret of its own, so set that one in production.
 
 ## Check the orders that break invoices
 
-I ran the webhook against stand-ins for Stripe and Resend, with the orders that usually go wrong.
+These are the orders that usually go wrong. The webhook ran against stand-ins for Stripe and Resend.
 
 ![A fifty-line invoice over three pages. Each page repeats the column names, and the total is on the last one.](/blog/stripe-invoice/long.webp)
 
