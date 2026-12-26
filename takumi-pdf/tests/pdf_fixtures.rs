@@ -285,6 +285,44 @@ fn text_ligatures() {
   });
 }
 
+/// Devanagari draws U+093F before the consonant it follows, so the glyphs of such a cluster
+/// read its characters in their own order, under further CIDs where a glyph has two readings.
+#[test]
+fn text_reordered_clusters() {
+  let mut fonts = latin_font();
+  let data = fs::read(
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2"),
+  )
+  .expect("read devanagari font");
+
+  fonts
+    .register(FontResource::new(data))
+    .expect("load devanagari font");
+
+  fn build(fonts: &Fonts) -> PdfOptions<'_> {
+    PdfOptions::builder()
+      .node(column(vec![
+        text("हि कि", 24.0),
+        text("हिन्दी किराया र्कि", 24.0),
+      ]))
+      .viewport(Viewport::new((600, 100)))
+      .fonts(fonts)
+      .build()
+  }
+
+  let pdf = run_pdf_fixture_with("text-reordered-clusters", &fonts, build);
+  let haystack = inflated_text(&pdf);
+
+  // The first glyphs shown are the sign and then the consonant, which read `ह` and `ि`.
+  assert!(haystack.contains("<0001> <0939>\n<0002> <093F>"));
+
+  // PDF/A-2u refuses a glyph without a Unicode mapping, so no CID is left without one.
+  let mut unicode = build(&fonts);
+  unicode.standard = PdfStandard::A2u;
+  render_pinned(unicode);
+}
+
 /// An inline `<span>` with a background paints a rounded fragment under its
 /// text, padding included.
 #[test]
