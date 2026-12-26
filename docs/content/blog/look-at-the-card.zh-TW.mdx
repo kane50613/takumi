@@ -1,14 +1,14 @@
 ---
 title: 字型錯了，我的 agent 看不出來
-description: 卡片壞了，它十次都說沒問題。多給它看一張圖，它就找到了。
+description: 分享卡片壞了，它十次都說沒問題。旁邊放一張正常的卡片，它就找到了。文章裡有一支把兩張放在一起給 agent 看的程式。
 date: 2026-12-26
 authors: [kane]
 tags: [Tech]
 image: /blog/look-at-the-card/cover.webp
-source: "e7a924befefe"
+source: "bbfea727d074"
 ---
 
-我請 coding agent 檢查右邊這張分享卡片。它應該要跟左邊一樣，但標題的字型沒有載入。
+第一張分享卡片是原本的設計。我請 coding agent 檢查第二張，它的標題字型沒有載入。
 
 <Shots>
   <Shot
@@ -23,9 +23,11 @@ source: "e7a924befefe"
 
 > 卡片畫得很乾淨，留白平衡，文字清楚，強調色一致，封面和頭像也裁切得當。（譯自英文）
 
-我問了十次，十次都是這種回答。agent 看得到程式和圖片，但沒看過左邊那張。少了它，粗粗的標題看起來就像本來的設計。
+我問了十次，十次都是這種回答。agent 看得到程式和圖片，但沒看過第一張。少了它，粗粗的標題看起來就像本來的設計。
 
-所以我再給它看另一篇文章的卡片。
+## 給它看一張正常的卡片
+
+所以我多給它一張圖，是另一篇文章的卡片。
 
 <Shots>
   <Shot
@@ -35,9 +37,13 @@ source: "e7a924befefe"
   <Shot src="/blog/look-at-the-card/font.webp" alt="京都那張卡片，標題字型是錯的。" />
 </Shots>
 
-這次它十次都說出是字型錯了。標題和插圖不一樣也沒關係。
+> 標題「Tea & Moss in Kyoto」用了備用的無襯線字型，不是參考卡片上的襯線標題字型。（譯自英文）
 
-接著我又用 11 種方式弄壞這張卡片。
+這次它十次都說出是字型錯了。那張正常的卡片，標題、作者和插圖都不一樣，但沒關係，它已經看得出標題該長什麼樣子。
+
+## 再弄壞 11 次
+
+卡片出錯不只會錯在字型。我又用 11 種方式弄壞同一張卡片，都是 CMS 給錯資料或打錯字會發生的事。
 
 <Shots>
   <Shot src="/blog/look-at-the-card/author.webp" alt="作者的名字是 undefined。" />
@@ -48,13 +54,138 @@ source: "e7a924befefe"
   <Shot src="/blog/look-at-the-card/padding.webp" alt="文字貼在卡片邊緣。" />
 </Shots>
 
-只看圖，12 種錯它發現了 10 種，漏掉字型，還有值是 `NaN` 的字距。這兩種繪圖工具都會印警告。但作者叫「undefined」，或是標題太長超出卡片，工具什麼都不會說，因為這些值都合法。圖和警告都給它，12 種全部發現。
+只看圖，12 種錯它發現了 10 種，漏掉字型，還有值是 `NaN` 的字距。
 
-所以我會在 `AGENTS.md` 加上這段：
+只看繪圖工具印出來的警告，它發現了 7 種。工具看不懂的值，例如 `NaN`，它會講。但它不知道沒有人叫「undefined」，也不知道標題本來應該放得下。
 
-```md translated
-畫完卡片後，先讀每一則警告。再把卡片和 good-card.png 放在一起看，
-列出字型、顏色、大小和間距有哪裡不一樣。
+圖和警告都給它，12 種全部發現，也從來沒有把正常的卡片說成有問題。
+
+## 自己做一個檢查
+
+幾分鐘就能弄好。下面這支程式會從 JSON 檔畫出卡片。程式自己看得出來的錯，它會直接停下來。剩下的放進同一張圖，交給 agent 看。我用的是 [Bun](https://bun.sh) 和 [Takumi CLI](/docs/cli)，不用瀏覽器就能把 HTML 變成圖片。
+
+```bash
+bun add -d @takumi-rs/cli @fontsource/eb-garamond
 ```
 
-我只試了一個小模型 `gemini-helium`、一種設計，用的是我自己維護的繪圖工具 [Takumi](/docs)。agent 也知道自己就是來檢查的。如果它正忙著做別的事，可能根本不會打開圖片。
+```json title="package.json"
+{ "scripts": { "card": "bun card.ts" } }
+```
+
+每篇文章是一個小檔案。
+
+```json title="posts/kyoto.json"
+{
+  "title": "Tea & Moss in Kyoto",
+  "tag": "Travel",
+  "author": "Mina Park",
+  "date": "May 4",
+  "cover": "kyoto.svg"
+}
+```
+
+整支程式就這些。
+
+```ts title="card.ts"
+import { $ } from "bun";
+
+const file = Bun.argv[2];
+const post = await Bun.file(file).json();
+
+function field(name: string) {
+  if (!post[name]) {
+    throw new Error(`${file} has no "${name}"`);
+  }
+  return Bun.escapeHTML(String(post[name]));
+}
+
+const html = `
+<style>
+  body { margin: 0; }
+  .card { display: grid; grid-template-columns: 1fr 500px; height: 630px; background: white; color: #121212; }
+  .text { display: flex; flex-direction: column; padding: 56px; }
+  .tag { align-self: flex-start; padding: 8px 16px; background: #ff6038; color: white; font-size: 26px; }
+  .title { margin: 32px 0 0; font: 500 124px/0.92 "EB Garamond"; letter-spacing: -0.035em; }
+  .by { margin-top: auto; font-size: 28px; }
+  .cover { width: 500px; height: 630px; object-fit: cover; }
+</style>
+<div class="card">
+  <div class="text">
+    <span class="tag">${field("tag")}</span>
+    <h1 class="title">${field("title")}</h1>
+    <div class="by">${field("author")} · ${field("date")}</div>
+  </div>
+  <img class="cover" src="${field("cover")}">
+</div>`;
+
+const compare = `
+<body style="margin: 0; display: grid; gap: 24px">
+  <img src="good-card.png" width="1200">
+  <img src="card.png" width="1200">
+</body>`;
+
+const font = "node_modules/@fontsource/eb-garamond/files/eb-garamond-latin-500-normal.woff2";
+const flags = ["--root", ".", "--deny-warnings", "--font", font];
+await $`takumi image - -o card.png --height 630 ${flags} < ${new Blob([html])}`;
+await $`takumi image - -o compare.png ${flags} < ${new Blob([compare])}`;
+```
+
+先畫一篇文章，自己看過沒問題，就把它留下來當正常的卡片。第二張圖要用到這個檔案，所以第一次執行會在寫出 `card.png` 之後失敗。
+
+```bash
+bun run card posts/porto.json
+cp card.png good-card.png
+git add good-card.png
+```
+
+之後每次執行都會寫出 `card.png` 和 `compare.png`。在我的筆電上，兩張加起來大約 0.15 秒。
+
+### 程式看得出來的，直接停下來
+
+少了哪個值，`field()` 就會丟出錯誤，所以不會有作者叫「undefined」。它也會 escape 文字，標題裡有 `&` 或 `<` 也不會弄壞 HTML。
+
+`--deny-warnings` 會把每一則警告都變成錯誤。我把字型拿掉後，連卡片都不會產生，訊息也講明了原因。
+
+```
+warning: no face is loaded for font-family "EB Garamond", so text falls
+back to the next family that has one. Load the font, or check the name in
+font-family.
+error: `--deny-warnings` is set and the command raised 1 warning, so it
+wrote nothing. Fix each one, or drop the flag to write the output anyway.
+```
+
+### 把兩張卡片放進同一張圖
+
+標題太長的話，上面這些都擋不住。文字合法，字型也對，只能用看的。
+
+![上面是正常的波多卡片，下面是京都卡片，標題太長，超出底部，作者也看不到了。](/blog/look-at-the-card/compare.webp)
+
+這就是 `compare.png`，上面是正常的卡片，下面是新的。我測了合成一張是不是跟分開兩張一樣有用，同樣每種錯問十次。除了字距，其他的它每次都找到了。字距那種錯，`--deny-warnings` 在產生圖片之前就會擋下來。
+
+### 叫 agent 去看
+
+把這段放進 `AGENTS.md` 或 `CLAUDE.md`。
+
+```md translated title="AGENTS.md"
+改完卡片後，執行 `bun run card posts/<post>.json`，再打開 compare.png。
+上面那張是正確的。列出下面那張在字型、顏色、大小和間距上的每一個差異。
+文字和插圖不同沒關係。
+```
+
+有最後那句，它才不會跑來跟你說京都不是波多。
+
+## 每篇文章都跑一次
+
+失敗時指令會回傳 1，所以同一支程式也能放進 CI。下面這行會畫出每一篇文章，遇到第一個有問題的就停下來。
+
+```bash
+for post in posts/*.json; do bun run card "$post" || exit 1; done
+```
+
+少了欄位、圖片或字型，在連結分享出去之前就會發現。標題太長則不會，因為 CI 裡沒有人打開圖片看。如果你的標題長短差很多，可以加上 [`line-clamp`](/docs/typography#truncation)，作者就不會被擠出卡片。
+
+## 我沒測的部分
+
+我只試了一個小模型 `gemini-helium` 和一種設計。agent 也知道自己就是來檢查的。如果它正忙著做別的事，可能根本不會打開圖片，所以我才讓指令自己先擋下能擋的。
+
+這些做法不一定要用 Takumi，那是我自己維護的工具。只要你的繪圖工具跳過東西時會說出來，就能照做。
