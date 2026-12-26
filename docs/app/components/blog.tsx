@@ -1,7 +1,9 @@
 import type { BlogPost, TagInfo } from "@fumapress/blog";
+import type { TOCItemType } from "fumadocs-core/toc";
 import { DocsBody } from "fumadocs-ui/layouts/docs/page";
 import type { ReactNode } from "react";
 import { Link } from "waku";
+import { Contents } from "~/components/contents";
 import { Word } from "~/components/mark";
 import { PostJsonLd, Seo } from "~/components/seo";
 import { Site } from "~/components/site";
@@ -16,14 +18,6 @@ const LINK = "font-medium underline underline-offset-4 hover:text-primary";
 export interface PageLanguage {
   lang?: string;
   translations?: Translation[];
-}
-
-function Banner({ children }: { children: string }) {
-  return (
-    <div aria-hidden className="h-[clamp(5.5rem,24vw,21rem)]">
-      <Word>{children}</Word>
-    </div>
-  );
 }
 
 function Rss({ lang }: { lang?: string }) {
@@ -63,8 +57,12 @@ function Listing({
     <Site {...language}>
       <Seo title={title} description={description} />
       <h1 className="sr-only">{word}</h1>
-      <Banner>{word}</Banner>
-      <div className="px-5 pt-8 pb-16 sm:px-8 sm:pt-10">{children}</div>
+      <div className="px-5 pt-8 pb-16 sm:px-8 sm:pt-10">
+        <div className="mb-12 h-14 sm:mb-16 sm:h-20">
+          <Word>{word}</Word>
+        </div>
+        {children}
+      </div>
       <div className="mt-auto px-5 pb-10 sm:px-8">
         <Rss lang={language.lang} />
       </div>
@@ -107,11 +105,11 @@ function Posts({
             to={post.page.url}
             className={cn(
               "group grid gap-x-10 gap-y-4 outline-offset-4 focus-visible:outline-2",
-              !sameTag && "sm:grid-cols-[15rem_1fr]",
+              !sameTag && "sm:grid-cols-[14rem_1fr]",
             )}
           >
             {!sameTag && (
-              <div aria-hidden className="h-24 w-60">
+              <div className="h-8 sm:pt-1">
                 <Word>{post.tags[0].tag}</Word>
               </div>
             )}
@@ -206,12 +204,14 @@ export function BlogPostView({
   post: { page, date, authors, tags },
   newer,
   older,
+  toc = [],
   children,
   ...language
 }: PageLanguage & {
   post: Post;
   newer?: Post;
   older?: Post;
+  toc?: TOCItemType[];
   children: ReactNode;
 }) {
   const { lang } = language;
@@ -227,10 +227,13 @@ export function BlogPostView({
         authors={authors}
         lang={lang}
       />
-      <article className="pb-28">
-        <Banner>{tags[0].tag}</Banner>
-        <div className="mx-auto w-full max-w-[calc(40rem+2.5rem)] px-5">
-          <h1 className="pt-12 text-[clamp(2.25rem,6vw,3.75rem)] leading-[1.02] font-semibold tracking-[-0.045em] text-balance wrap-break-word sm:pt-16">
+      <div className="mx-auto grid w-full max-w-[80rem] gap-x-16 gap-y-10 px-5 pt-10 pb-28 sm:px-8 sm:pt-14 lg:grid-cols-[13rem_minmax(0,1fr)]">
+        <aside className="lg:sticky lg:top-10 lg:max-h-[calc(100dvh-5rem)] lg:self-start lg:overflow-y-auto">
+          <Tag tag={tags[0]} />
+          <Contents toc={toc} label={words.contents} />
+        </aside>
+        <article className="min-w-0">
+          <h1 className="max-w-[14em] text-[clamp(2.25rem,5vw,4rem)] leading-[1.02] font-semibold tracking-[-0.045em] text-balance wrap-break-word">
             {page.data.title}
           </h1>
           <p className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
@@ -251,14 +254,37 @@ export function BlogPostView({
           </p>
           <DocsBody className="post mt-12">{children}</DocsBody>
           {(newer || older) && (
-            <nav aria-label={words.morePosts} className="mt-16 grid gap-8 sm:grid-cols-2">
+            <nav
+              aria-label={words.morePosts}
+              className="mt-16 grid max-w-[40rem] gap-8 sm:grid-cols-2"
+            >
               {newer && <Neighbor post={newer} />}
               {older && <Neighbor post={older} className="sm:col-start-2 sm:text-end" />}
             </nav>
           )}
-        </div>
-      </article>
+        </article>
+      </div>
     </Site>
+  );
+}
+
+function Tag({ tag: { tag, url } }: { tag: TagInfo }) {
+  const word = (
+    <div className="h-8">
+      <Word>{tag}</Word>
+    </div>
+  );
+
+  return url ? (
+    <Link
+      to={url}
+      aria-label={tag}
+      className="block w-fit outline-offset-4 focus-visible:outline-2"
+    >
+      {word}
+    </Link>
+  ) : (
+    word
   );
 }
 

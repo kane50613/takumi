@@ -106,11 +106,11 @@ const LOGO: Colors = [
   [white, ink],
 ];
 
-/** Every letter goes from light to dark, so it stands out from the end of the one before it. */
+/** The letters of the blog lie on the page itself, in either theme. */
 const LIT: Record<string, Colors> = {
-  Blog: [[ink, "linear-gradient(100deg, #ffffff, #ffb0d3 45%, #ff6038)"]],
-  Product: [[pink, "linear-gradient(100deg, #ff6038, #7a2340 45%, #121212)"]],
-  Tech: [[white, "linear-gradient(100deg, #ff6038, #ff8fc0 50%, #121212)"]],
+  Blog: [["var(--background)", "linear-gradient(100deg, #ffb0d3, #ff6038)"]],
+  Product: [["var(--background)", "linear-gradient(100deg, #ff6038, #d6337c)"]],
+  Tech: [["var(--background)", "linear-gradient(100deg, #ff6038, #ff8fc0)"]],
 };
 
 /** Where a box sits in its tile, so that boxes of one letter share one gradient. */
@@ -206,7 +206,11 @@ export function Mark({ columns }: { columns: number }) {
   return <Tiles word="TAKUMI" colors={LOGO} columns={columns} />;
 }
 
-/** The name of the blog or of a tag, in the letters of the logo mark. */
+/** The name of the blog or of a tag, in the letters of the logo mark. As wide as its height asks for. */
 export function Word({ children }: { children: string }) {
-  return <Tiles word={children.toUpperCase()} colors={LIT[children]} columns={children.length} />;
+  return (
+    <div aria-hidden style={{ height: "100%", aspectRatio: `${children.length} / 1` }}>
+      <Tiles word={children.toUpperCase()} colors={LIT[children]} columns={children.length} />
+    </div>
+  );
 }

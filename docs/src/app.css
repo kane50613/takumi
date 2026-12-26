@@ -282,11 +282,13 @@
     font-size: 1.25rem;
   }
 
-  /* Figures run wider than the text beside them. */
+  /* Figures run wider than the text. */
+  > :not(figure:not(.shiki), p:has(> img:only-child)) {
+    max-width: 40rem;
+  }
+
   > :is(figure:not(.shiki), p:has(> img:only-child)) {
-    width: min(56rem, 100vw - 2.5rem);
     margin-block: 2.5rem;
-    margin-inline: calc((100% - min(56rem, 100vw - 2.5rem)) / 2);
   }
 
   > figure.shiki {

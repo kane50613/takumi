@@ -14,6 +14,7 @@ interface Locale {
   skip: string;
   theme: string;
   morePosts: string;
+  contents: string;
   tags: string;
   blogDescription: string;
   tagsDescription: string;
@@ -31,6 +32,7 @@ const LOCALES = {
     skip: "Skip to content",
     theme: "Switch between light and dark",
     morePosts: "More posts",
+    contents: "On this page",
     tags: "Tags",
     blogDescription:
       "Posts about Takumi, which renders JSX, HTML and CSS to images and PDFs without a browser.",
@@ -49,6 +51,7 @@ const LOCALES = {
     skip: "跳到內容",
     theme: "切換淺色與深色",
     morePosts: "其他文章",
+    contents: "這一頁的內容",
     tags: "標籤",
     blogDescription: "Takumi 的文章。Takumi 不用瀏覽器就能把 JSX、HTML 和 CSS 算成圖片與 PDF。",
     tagsDescription: "Takumi 部落格的所有標籤。",
