@@ -213,10 +213,7 @@ export function BlogPostView({
         authors={authors}
         lang={lang}
       />
-      <div className="mx-auto grid w-full max-w-[80rem] gap-x-16 gap-y-10 px-5 pt-10 pb-28 sm:px-8 sm:pt-14 lg:grid-cols-[13rem_minmax(0,1fr)]">
-        <aside className="max-lg:hidden lg:sticky lg:top-10 lg:max-h-[calc(100dvh-5rem)] lg:self-start lg:overflow-y-auto">
-          <Contents toc={toc} label={words.contents} />
-        </aside>
+      <div className="mx-auto grid w-full max-w-[80rem] gap-x-16 gap-y-10 px-5 pt-10 pb-28 sm:px-8 sm:pt-14 lg:grid-cols-[minmax(0,1fr)_13rem]">
         <article className="min-w-0">
           <h1 className="max-w-[14em] text-[clamp(2.25rem,5vw,4rem)] leading-[1.02] font-semibold tracking-[-0.045em] text-balance wrap-break-word">
             {page.data.title}
@@ -251,6 +248,9 @@ export function BlogPostView({
             </nav>
           )}
         </article>
+        <aside className="max-lg:hidden lg:sticky lg:top-10 lg:self-start">
+          <Contents toc={toc} label={words.contents} />
+        </aside>
       </div>
     </Site>
   );

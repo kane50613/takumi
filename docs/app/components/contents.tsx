@@ -1,25 +1,22 @@
 "use client";
 
-import { AnchorProvider, TOCItem, type TOCItemType } from "fumadocs-core/toc";
+import type { TOCItemType } from "fumadocs-core/toc";
+import { TOCProvider, TOCScrollArea } from "fumadocs-ui/components/toc";
+import { TOCItem, TOCItems } from "fumadocs-ui/components/toc/default";
 
-/** The headings of a post, with the one being read marked. */
+/** The headings of a post, with those on the screen marked. */
 export function Contents({ toc, label }: { toc: TOCItemType[]; label: string }) {
   return (
-    <AnchorProvider toc={toc} single>
-      <nav aria-label={label}>
-        <ul className="grid gap-2.5 text-sm leading-snug text-muted-foreground">
-          {toc.map(({ url, title, depth }) => (
-            <li key={url} className={depth > 2 ? "pl-3" : undefined}>
-              <TOCItem
-                href={url}
-                className="hover:text-foreground data-[active=true]:font-medium data-[active=true]:text-primary"
-              >
-                {title}
-              </TOCItem>
-            </li>
-          ))}
-        </ul>
+    <TOCProvider toc={toc}>
+      <nav aria-label={label} className="flex max-h-[calc(100dvh-5rem)] flex-col">
+        <TOCScrollArea>
+          <TOCItems>
+            {toc.map((item) => (
+              <TOCItem key={item.url} item={item} />
+            ))}
+          </TOCItems>
+        </TOCScrollArea>
       </nav>
-    </AnchorProvider>
+    </TOCProvider>
   );
 }
