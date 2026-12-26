@@ -869,6 +869,20 @@ impl MediaQueryList {
     })
   }
 
+  /// Parses a lone `<media-condition>`, which a `sizes` entry leads with, consuming nothing when
+  /// there is none.
+  pub(crate) fn parse_condition(input: &mut Parser<'_>) -> Option<Self> {
+    let condition = input.try_parse(MediaCondition::parse).ok()?;
+
+    Some(Self {
+      queries: vec![MediaQuery {
+        media_type: MediaType::All,
+        condition: Some(condition),
+        negated: false,
+      }],
+    })
+  }
+
   /// Consumes the rest of a `not all` query, failing on a block or a stray closing delimiter.
   fn skip_malformed_query<'i>(
     input: &mut Parser<'i>,

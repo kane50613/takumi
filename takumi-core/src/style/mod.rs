@@ -40,6 +40,7 @@ pub use css_source::{
 pub use custom_properties::CustomProperties;
 pub(crate) use custom_properties::Registrations;
 pub use ignored::{DeclarationOrigin, IgnoredDeclaration, IgnoredReason};
+pub(crate) use ignored::{DroppedValues, HeldWarning, drop_shows};
 pub(crate) use matched_style_cache::{MatchedStyleCache, MatchedStyleKey};
 pub(crate) use math::lerp;
 pub(crate) use media_query::ContainerQuery;

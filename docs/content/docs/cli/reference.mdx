@@ -56,21 +56,22 @@ PNG, JPEG, and WebP images hold at most 64 megapixels. `--format` is required wi
 
 ## `takumi pdf`
 
-| Flag                     | Default                        | Effect                                                       |
-| ------------------------ | ------------------------------ | ------------------------------------------------------------ |
-| `--page <size>`          | `A4`                           | CSS `size` value, or A0 to A10, B0 to B10. `@page` wins.     |
-| `--margin <margin>`      | `1cm`, grows for header/footer | CSS `margin` value, with units. `@page` wins.                |
-| `--pages <ranges>`       | All                            | Pages to keep, such as `1-3,8` or `5-`. Numbers don't reset. |
-| `--header <file>`        |                                | HTML drawn in every top margin.                              |
-| `--footer <file>`        |                                | HTML drawn in every bottom margin.                           |
-| `--title <title>`        | `<title>`                      | Title shown by PDF viewers.                                  |
-| `--author <name>`        | `<meta>`                       | Author. Repeatable.                                          |
-| `--creation-date <date>` |                                | `2026-08-06` or `2026-08-06T10:00:00Z`.                      |
-| `--standard <standard>`  |                                | PDF/A level, `ua1` or `ua2`. Repeatable.                     |
-| `--attach <file>`        |                                | Attaches a file. Takes `;key=value` fields. Repeatable.      |
-| `--no-tagged`            | tagged                         | Leaves out the tags for screen readers.                      |
-| `--outline`              |                                | Bookmarks from `h1` to `h6`.                                 |
-| `--background <color>`   |                                | CSS color for every page, margins included.                  |
+| Flag                      | Default                        | Effect                                                          |
+| ------------------------- | ------------------------------ | --------------------------------------------------------------- |
+| `--page <size>`           | `A4`                           | CSS `size` value, or A0 to A10, B0 to B10. `@page` wins.        |
+| `--margin <margin>`       | `1cm`, grows for header/footer | CSS `margin` value, with units. `@page` wins.                   |
+| `--pages <ranges>`        | All                            | Pages to keep, such as `1-3,8` or `5-`. Numbers don't reset.    |
+| `--header <file>`         |                                | HTML drawn in every top margin.                                 |
+| `--footer <file>`         |                                | HTML drawn in every bottom margin.                              |
+| `--title <title>`         | `<title>`                      | Title shown by PDF viewers.                                     |
+| `--author <name>`         | `<meta>`                       | Author. Repeatable.                                             |
+| `--creation-date <date>`  |                                | `2026-08-06` or `2026-08-06T10:00:00Z`.                         |
+| `--standard <standard>`   |                                | PDF/A level, `ua1` or `ua2`. Repeatable.                        |
+| `--attach <file>`         |                                | Attaches a file. Takes `;key=value` fields. Repeatable.         |
+| `--no-tagged`             | tagged                         | Leaves out the tags for screen readers.                         |
+| `--outline`               |                                | Bookmarks from `h1` to `h6`.                                    |
+| `--background <color>`    |                                | CSS color for every page, margins included.                     |
+| `--uncovered-text <mode>` | `error`                        | For a character no font draws: `error`, `placeholder`, `blank`. |
 
 In headers and footers, the classes `pageNumber` and `totalPages` show the page number and count.
 

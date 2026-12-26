@@ -7,6 +7,7 @@ use std::{
   sync::Arc,
 };
 
+use clap::ValueEnum;
 use cssparser::{Parser, Token};
 use takumi::prelude::{
   AbsoluteColor, Color, ColorInput, Fonts, FromCssStr, Lang, PageName, RenderNeeds, StyleSheet,
@@ -15,7 +16,8 @@ use takumi::prelude::{
 };
 use takumi_pdf::{
   Attachment, AttachmentRelationship, MeasureOptions, PageOptions, PageRange, PdfDate, PdfError,
-  PdfMetadata, PdfOptions, PdfStandard, Tagging, needs as pdf_needs, render as render_pdf,
+  PdfMetadata, PdfOptions, PdfStandard, Tagging, UncoveredText, needs as pdf_needs,
+  render as render_pdf,
 };
 
 use crate::{
@@ -83,6 +85,10 @@ pub(crate) struct PdfArgs {
   /// Adds bookmarks for the document's `h1` to `h6` headings.
   #[arg(long)]
   outline: bool,
+
+  /// What a character no font draws turns into.
+  #[arg(long, value_name = "MODE", value_enum, default_value_t = UncoveredTextArg::Error)]
+  uncovered_text: UncoveredTextArg,
 
   /// An HTML file drawn in the top margin of every page.
   #[arg(
@@ -158,6 +164,26 @@ struct AttachmentArg {
   attachment: Attachment,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum UncoveredTextArg {
+  /// Fail the render, naming the characters.
+  Error,
+  /// Draw the font's glyph 0, most often an empty box.
+  Placeholder,
+  /// Draw nothing, and keep the character's space.
+  Blank,
+}
+
+impl From<UncoveredTextArg> for UncoveredText {
+  fn from(value: UncoveredTextArg) -> Self {
+    match value {
+      UncoveredTextArg::Error => Self::Error,
+      UncoveredTextArg::Placeholder => Self::Placeholder,
+      UncoveredTextArg::Blank => Self::Blank,
+    }
+  }
+}
+
 /// The `--pages` spans, in a type clap can hold.
 #[derive(Clone)]
 struct PageRanges(Vec<PageRange>);
@@ -176,6 +202,7 @@ pub(crate) struct Pdf {
   tagged: Tagging,
   attachments: Vec<AttachmentArg>,
   outline: bool,
+  uncovered_text: UncoveredText,
 }
 
 impl PdfArgs {
@@ -217,6 +244,7 @@ impl PdfArgs {
       tagged,
       attachments: self.attachments.clone(),
       outline: self.outline,
+      uncovered_text: self.uncovered_text.into(),
     })
   }
 
@@ -624,12 +652,13 @@ impl Product for Pdf {
     options.tagged = self.tagged;
     options.attachments = attachments;
     options.outline = self.outline;
+    options.uncovered_text = self.uncovered_text;
     options.header = header;
     options.footer = footer;
 
     render_pdf(options).map_err(|error| match error {
       PdfError::UncoveredCharacters(characters) => format!(
-        "no font draws {characters}. Pass a font that does with `--font`, or check the `font-family` of that text."
+        "no font draws {characters}. Pass a font that does with `--font`, check the `font-family` of that text, or pass `--uncovered-text placeholder` to render without them."
       )
       .into(),
       error => error.into(),

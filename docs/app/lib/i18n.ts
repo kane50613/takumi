@@ -10,8 +10,8 @@ interface Locale {
   cardFont?: string;
   blog: string;
   search: string;
-  newer: string;
-  older: string;
+  skip: string;
+  theme: string;
   morePosts: string;
   tags: string;
   blogDescription: string;
@@ -26,8 +26,8 @@ const LOCALES = {
     name: "English",
     blog: "Blog",
     search: "Search",
-    newer: "Newer",
-    older: "Older",
+    skip: "Skip to content",
+    theme: "Switch between light and dark",
     morePosts: "More posts",
     tags: "Tags",
     blogDescription:
@@ -43,8 +43,8 @@ const LOCALES = {
     cardFont: "Noto Sans TC",
     blog: "部落格",
     search: "搜尋",
-    newer: "較新",
-    older: "較舊",
+    skip: "跳到內容",
+    theme: "切換淺色與深色",
     morePosts: "其他文章",
     tags: "標籤",
     blogDescription: "Takumi 的文章。Takumi 不用瀏覽器就能把 JSX、HTML 和 CSS 算成圖片與 PDF。",

@@ -4,6 +4,7 @@ import { type PointerEvent, useCallback, useEffect, useRef, useState } from "rea
 import { columnsFor } from "../mark";
 import type { Reply, Request } from "./worker";
 import MarkWorker from "./worker?worker";
+import { isPaused } from "./pause";
 
 type Size = { width: number; height: number };
 
@@ -125,9 +126,13 @@ export function Stage() {
 
     /** Moves the frame toward its next shape, and says whether it moved. */
     const morph = (now: number): boolean => {
+      if (isPaused()) {
+        since += now - before;
+      }
+
       const elapsed = now - since - HOLD;
 
-      if (held.current || still || elapsed < 0) {
+      if (held.current || still || isPaused() || elapsed < 0) {
         return false;
       }
 
@@ -179,10 +184,12 @@ export function Stage() {
 
       const passed = Math.min(now - before, 50);
       const morphed = morph(now);
+      // A paused picture still follows the hand that resizes it.
+      const flowed = (held.current || !isPaused()) && flow(passed);
 
       before = now;
 
-      if (flow(passed) || morphed) {
+      if (flowed || morphed) {
         draw();
       }
     };
@@ -235,7 +242,7 @@ export function Stage() {
   };
 
   return (
-    <div ref={stage} className="relative grid min-h-0 flex-1 place-items-center">
+    <div ref={stage} className="relative grid min-h-0 flex-1 place-items-center overflow-x-clip">
       <div ref={frame} className="relative aspect-[1200/630] w-[min(92%,calc((100svh-16rem)*1.9))]">
         {!live && (
           <img
