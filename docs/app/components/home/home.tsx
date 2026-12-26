@@ -41,11 +41,11 @@ export function Home() {
         </div>
       </section>
 
-      <Panels />
-
       <section aria-labelledby="made">
         <Made projects={showcaseProjects.slice(0, 16)} />
       </section>
+
+      <Panels />
 
       <footer className="px-5 py-10 sm:px-8 sm:py-14">
         <nav

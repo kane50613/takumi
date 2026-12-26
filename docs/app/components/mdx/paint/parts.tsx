@@ -136,7 +136,7 @@ export function Canvas({
       aria-label={label}
       viewBox={`0 0 ${scene.width} ${scene.height}`}
       style={{ maxWidth: scene.width * 1.4 }}
-      className="h-auto w-full rounded-lg bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06),0_12px_32px_-12px_rgba(0,0,0,0.25)] ring-1 ring-black/5"
+      className="h-auto w-full rounded-lg bg-white ring-1 ring-black/5"
     >
       {children}
     </svg>

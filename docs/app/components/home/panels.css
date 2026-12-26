@@ -18,13 +18,6 @@
   container-type: size;
 }
 
-/* A card or a page that lies on others. */
-.sheet {
-  box-shadow:
-    0 0.4cqh 1cqh rgb(0 0 0 / 0.12),
-    0 2.5cqh 7cqh rgb(0 0 0 / 0.28);
-}
-
 .dark .panel {
   --paper: #121214;
   --ink: #f1f1f2;

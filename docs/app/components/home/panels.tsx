@@ -25,7 +25,7 @@ function Card({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("sheet @container relative aspect-[1200/630] overflow-hidden", className)}>
+    <div className={cn("@container relative aspect-[1200/630] overflow-hidden", className)}>
       <p className="absolute top-[8cqw] left-[6cqw] w-[44cqw] text-[8cqw] leading-[0.95] font-semibold tracking-[-0.045em]">
         {title}
       </p>
@@ -121,7 +121,7 @@ function Page({ className, children }: { className?: string; children: ReactNode
   return (
     <div
       className={cn(
-        "sheet @container relative aspect-[210/297] w-[min(78cqw,50cqh)] overflow-hidden",
+        "@container relative aspect-[210/297] w-[min(78cqw,50cqh)] overflow-hidden",
         className,
       )}
     >
