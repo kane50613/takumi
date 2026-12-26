@@ -299,6 +299,16 @@ impl Rect<f32> {
     bottom: 0.0,
   };
 
+  /// The rect grown by `x` on its left and right and `y` on its top and bottom.
+  pub(crate) fn outset(&self, x: f32, y: f32) -> Self {
+    Self {
+      left: self.left - x,
+      right: self.right + x,
+      top: self.top - y,
+      bottom: self.bottom + y,
+    }
+  }
+
   /// The top-left corner as a point.
   pub fn top_left(self) -> Point<f32> {
     Point {
@@ -386,16 +396,6 @@ impl Rect<f32> {
       self.bottom.min(other.bottom),
     )
     .filter(Self::has_area)
-  }
-
-  /// The rect grown by `x` on its left and right and `y` on its top and bottom.
-  pub(crate) fn outset(&self, x: f32, y: f32) -> Self {
-    Self {
-      left: self.left - x,
-      right: self.right + x,
-      top: self.top - y,
-      bottom: self.bottom + y,
-    }
   }
 
   /// The edges as bits, to key a cache by the rect.

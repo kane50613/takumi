@@ -496,3 +496,37 @@ fn fuzzed_morx_fonts_render_promptly() {
     );
   }
 }
+
+/// Without `GPOS` anchors, a mark clears the box of the outline its base is drawn with.
+#[test]
+fn marks_without_anchors_follow_the_drawn_outline() {
+  let mut bytes = read_font("archivo/Archivo-VariableFont_wdth,wght.ttf");
+  let tag = bytes.windows(4).position(|tag| tag == b"GPOS").unwrap();
+
+  bytes[tag..tag + 4].copy_from_slice(b"GPOX");
+
+  let mut fonts = Fonts::default();
+
+  fonts.register(FontResource::new(bytes)).unwrap();
+
+  let rows = ["100", "400", "900", "italic 400"]
+    .map(|font| {
+      format!(
+        r#"<span style="font: {font} 56px/100px Archivo">X&#x301; q&#x323; M&#x308; b&#x327; i&#x30a;</span>"#
+      )
+    })
+    .join("");
+  let html = format!(
+    r#"<div style="display: flex; flex-direction: column; width: 360px; height: 400px; background-color: white; color: black">{rows}</div>"#
+  );
+
+  write_goldens(
+    RenderOptions::builder()
+      .viewport(Viewport::new((360, 400)))
+      .node(Node::from_html(&html, FromHtmlOptions::default()).unwrap())
+      .fonts(&fonts)
+      .build(),
+    "font_marks_without_anchors",
+  )
+  .unwrap();
+}
