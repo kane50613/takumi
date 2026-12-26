@@ -89,7 +89,9 @@ impl Display for PdfError {
       Self::MissingViewport => {
         f.write_str("Single-page output needs a viewport. Pass `viewport` or `size`.")
       }
-      Self::InvalidStandard => f.write_str("The requested archival standard is not available"),
+      Self::InvalidStandard => f.write_str(
+        "These standards cannot be combined. PDF/UA-1 goes with PDF/A-2 and PDF/A-3, and PDF/UA-2 with PDF/A-4.",
+      ),
       Self::InvalidMimeType(mime) => {
         write!(f, "Attachment mime type is not a type/subtype pair: {mime}")
       }
