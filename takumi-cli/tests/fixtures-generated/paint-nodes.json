@@ -39,7 +39,9 @@
         "x": 0.0,
         "y": 0.0
       },
-      "children": [1],
+      "children": [
+        1
+      ],
       "contentBox": {
         "height": 100.0,
         "width": 300.0,
@@ -52,7 +54,14 @@
       },
       "height": 100.0,
       "id": 0,
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
       "type": "box",
       "width": 300.0
     },
@@ -63,7 +72,9 @@
         "x": 0.0,
         "y": 0.0
       },
-      "children": [2],
+      "children": [
+        2
+      ],
       "contentBox": {
         "height": 100.0,
         "width": 300.0,
@@ -71,13 +82,22 @@
         "y": 0.0
       },
       "element": {
-        "path": [0],
+        "path": [
+          0
+        ],
         "tagName": "body"
       },
       "height": 100.0,
       "id": 1,
       "parent": 0,
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
       "type": "box",
       "width": 300.0
     },
@@ -88,7 +108,12 @@
         "x": 0.0,
         "y": 0.0
       },
-      "children": [3, 8, 4, 5],
+      "children": [
+        3,
+        8,
+        4,
+        5
+      ],
       "contentBox": {
         "height": 100.0,
         "width": 300.0,
@@ -97,7 +122,10 @@
       },
       "element": {
         "id": "card",
-        "path": [0, 0],
+        "path": [
+          0,
+          0
+        ],
         "tagName": "div"
       },
       "height": 100.0,
@@ -112,7 +140,14 @@
         "type": "rect"
       },
       "parent": 1,
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
       "type": "box",
       "width": 300.0
     },
@@ -123,7 +158,9 @@
         "x": 0.0,
         "y": 21.4375
       },
-      "children": [6],
+      "children": [
+        6
+      ],
       "contentBox": {
         "height": 41.0,
         "width": 300.0,
@@ -132,13 +169,24 @@
       },
       "element": {
         "className": "title big",
-        "path": [0, 0, 0],
+        "path": [
+          0,
+          0,
+          0
+        ],
         "tagName": "h1"
       },
       "height": 41.0,
       "id": 3,
       "parent": 2,
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 21.4375],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        21.4375
+      ],
       "type": "box",
       "width": 300.0
     },
@@ -157,13 +205,24 @@
         "y": 0.0
       },
       "element": {
-        "path": [0, 0, 2],
+        "path": [
+          0,
+          0,
+          2
+        ],
         "tagName": "p"
       },
       "height": 0.0,
       "id": 4,
       "parent": 2,
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 83.875],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        83.875
+      ],
       "type": "box",
       "width": 300.0
     },
@@ -174,7 +233,10 @@
         "x": 0.0,
         "y": 83.875
       },
-      "children": [7, 9],
+      "children": [
+        7,
+        9
+      ],
       "contentBox": {
         "height": 21.0,
         "width": 300.0,
@@ -184,7 +246,14 @@
       "height": 21.0,
       "id": 5,
       "parent": 2,
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 83.875],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        83.875
+      ],
       "type": "box",
       "width": 300.0
     },
@@ -198,7 +267,11 @@
       "children": [],
       "element": {
         "className": "title big",
-        "path": [0, 0, 0],
+        "path": [
+          0,
+          0,
+          0
+        ],
         "tagName": "h1"
       },
       "height": 41.0,
@@ -220,7 +293,14 @@
         }
       ],
       "textAlign": "left",
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 21.4375],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        21.4375
+      ],
       "type": "text",
       "width": 300.0
     },
@@ -240,7 +320,12 @@
           "ascent": 16.079999923706055,
           "descent": 4.720000267028809,
           "element": {
-            "path": [0, 0, 3, 2],
+            "path": [
+              0,
+              0,
+              3,
+              2
+            ],
             "tagName": "span"
           },
           "font": 1,
@@ -257,7 +342,13 @@
           "ascent": 16.079999923706055,
           "descent": 4.720000267028809,
           "element": {
-            "path": [0, 0, 3, 2, 2],
+            "path": [
+              0,
+              0,
+              3,
+              2,
+              2
+            ],
             "tagName": "i"
           },
           "font": 2,
@@ -272,7 +363,14 @@
         }
       ],
       "textAlign": "left",
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 83.875],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        83.875
+      ],
       "type": "text",
       "width": 300.0
     },
@@ -292,13 +390,24 @@
       },
       "element": {
         "className": "ghost",
-        "path": [0, 0, 1],
+        "path": [
+          0,
+          0,
+          1
+        ],
         "tagName": "div"
       },
       "height": 20.0,
       "id": 8,
       "parent": 2,
-      "transform": [1.0, 0.0, 0.0, 1.0, 900.0, 0.0],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        900.0,
+        0.0
+      ],
       "type": "box",
       "width": 20.0
     },
@@ -309,7 +418,9 @@
         "x": 0.0,
         "y": 0.0
       },
-      "children": [10],
+      "children": [
+        10
+      ],
       "contentBox": {
         "height": 21.0,
         "width": 53.40625,
@@ -318,13 +429,25 @@
       },
       "element": {
         "className": "unseen",
-        "path": [0, 0, 3, 1],
+        "path": [
+          0,
+          0,
+          3,
+          1
+        ],
         "tagName": "p"
       },
       "height": 21.0,
       "id": 9,
       "parent": 5,
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
       "type": "box",
       "width": 53.40625
     },
@@ -338,7 +461,12 @@
       "children": [],
       "element": {
         "className": "unseen",
-        "path": [0, 0, 3, 1],
+        "path": [
+          0,
+          0,
+          3,
+          1
+        ],
         "tagName": "p"
       },
       "height": 21.0,
@@ -360,7 +488,14 @@
         }
       ],
       "textAlign": "left",
-      "transform": [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
       "type": "text",
       "width": 53.40625
     }
@@ -368,14 +503,25 @@
   "unpainted": [
     {
       "element": {
-        "path": [0, 0, 3, 0],
+        "path": [
+          0,
+          0,
+          3,
+          0
+        ],
         "tagName": "section"
       },
       "reason": "opacity-zero"
     },
     {
       "element": {
-        "path": [0, 0, 3, 2, 1],
+        "path": [
+          0,
+          0,
+          3,
+          2,
+          1
+        ],
         "tagName": "em"
       },
       "reason": "opacity-zero"

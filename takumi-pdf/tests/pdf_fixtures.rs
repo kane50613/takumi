@@ -31,8 +31,8 @@ use takumi_core::{
     unicode_range::{UnicodeRange, UnicodeRangeSet},
   },
   style::{
-    BreakBetween, Color, ColorInput, Display, FlexDirection, FontSize, Length::*, LineHeight,
-    ListStyleType, ObjectFit, Style, StyleDeclaration, StyleSheet,
+    AlignItems, BreakBetween, Color, ColorInput, Display, FlexDirection, FontSize, Length::*,
+    LineHeight, ListStyleType, ObjectFit, Style, StyleDeclaration, StyleSheet,
   },
   viewport::Viewport,
 };
@@ -2123,6 +2123,54 @@ fn image_object_fit() {
         ),
       )
       .viewport(Viewport::new((460, 90)))
+      .fonts(fonts)
+      .build()
+  });
+}
+
+/// JPEG, PNG and WebP bytes embed as stored and draw upright, each stored for another EXIF
+/// orientation.
+#[cfg(feature = "images")]
+#[test]
+fn image_orientation_from_exif() {
+  const PICTURES: [&[u8]; 10] = [
+    include_bytes!("../../assets/images/orientation/1.jpg"),
+    include_bytes!("../../assets/images/orientation/2.jpg"),
+    include_bytes!("../../assets/images/orientation/3.jpg"),
+    include_bytes!("../../assets/images/orientation/4.jpg"),
+    include_bytes!("../../assets/images/orientation/5.jpg"),
+    include_bytes!("../../assets/images/orientation/6.jpg"),
+    include_bytes!("../../assets/images/orientation/7.jpg"),
+    include_bytes!("../../assets/images/orientation/8.jpg"),
+    include_bytes!("../../assets/images/orientation/6.png"),
+    include_bytes!("../../assets/images/orientation/6.webp"),
+  ];
+
+  run_pdf_fixture("image-orientation-from-exif", |fonts| {
+    let images: Vec<Node> = PICTURES
+      .iter()
+      .map(|bytes| {
+        Node::image(ImageData {
+          src: ImageSourceInput::Buffer((*bytes).into()),
+          width: None,
+          height: None,
+        })
+        .with_style(Style::default().with(StyleDeclaration::margin_left(Px(12.0))))
+      })
+      .collect();
+
+    PdfOptions::builder()
+      .node(
+        Node::container(images).with_style(
+          Style::default()
+            .with(StyleDeclaration::display(Display::Flex))
+            .with(StyleDeclaration::align_items(AlignItems::FlexStart))
+            .with(StyleDeclaration::width(Percentage(100.0)))
+            .with(StyleDeclaration::height(Percentage(100.0)))
+            .with(StyleDeclaration::padding_top(Px(16.0))),
+        ),
+      )
+      .viewport(Viewport::new((1100, 180)))
       .fonts(fonts)
       .build()
   });

@@ -1,0 +1,172 @@
+//! EXIF orientation, which CSS `image-orientation: from-image` applies to a picture and to its
+//! natural size.
+
+use super::{
+  DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, detect_image_format, png_chunks,
+  webp_chunks,
+};
+use crate::resources::image_buffer::ImageBuffer;
+
+/// How the stored pixels turn into the upright picture: rows and columns swap first, then either
+/// axis mirrors.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Orientation {
+  transpose: bool,
+  mirror_x: bool,
+  mirror_y: bool,
+}
+
+impl Orientation {
+  /// The orientation the EXIF data of a JPEG, PNG or WebP names, read where Blink's decoders
+  /// read it.
+  pub(crate) fn read(bytes: &[u8]) -> Self {
+    let exif = match detect_image_format(bytes) {
+      Some(DetectedImageFormat::Jpeg) => jpeg_exif(bytes),
+      Some(DetectedImageFormat::Png) => png_exif(bytes),
+      Some(DetectedImageFormat::WebP) => webp_exif(bytes),
+      _ => None,
+    };
+
+    exif.and_then(Self::from_exif).unwrap_or_default()
+  }
+
+  /// The `Orientation` tag in the first directory of the TIFF structure `exif`.
+  fn from_exif(exif: &[u8]) -> Option<Self> {
+    let big_endian = match exif.get(..4)? {
+      b"II*\0" => false,
+      b"MM\0*" => true,
+      _ => return None,
+    };
+    let short = |at: usize| {
+      let bytes = *exif.get(at..)?.first_chunk()?;
+      Some(if big_endian {
+        u16::from_be_bytes(bytes)
+      } else {
+        u16::from_le_bytes(bytes)
+      })
+    };
+    let long = |at: usize| {
+      let bytes = *exif.get(at..)?.first_chunk()?;
+      Some(if big_endian {
+        u32::from_be_bytes(bytes)
+      } else {
+        u32::from_le_bytes(bytes)
+      })
+    };
+    let directory = usize::try_from(long(4)?).ok()?;
+    let entry = (0..usize::from(short(directory)?))
+      .map(|index| directory.saturating_add(2 + index * 12))
+      .find(|&entry| short(entry) == Some(0x0112) && short(entry + 2) == Some(3))?;
+    let value = short(entry + 8)?;
+
+    (1..=8).contains(&value).then_some(Self {
+      transpose: value >= 5,
+      mirror_x: matches!(value, 2 | 3 | 6 | 7),
+      mirror_y: matches!(value, 3 | 4 | 7 | 8),
+    })
+  }
+
+  /// The upright size of a picture stored at `size`, or the stored size of an upright one.
+  pub(crate) fn orient(self, (width, height): (u32, u32)) -> (u32, u32) {
+    if self.transpose {
+      (height, width)
+    } else {
+      (width, height)
+    }
+  }
+
+  /// `target`, a size of the upright picture, as a size of the stored one.
+  pub(crate) fn stored_target(self, target: DecodeTarget) -> DecodeTarget {
+    let (width, height) = self.orient((target.width, target.height));
+
+    DecodeTarget {
+      width,
+      height,
+      ..target
+    }
+  }
+
+  /// The stored pixels of `buffer`, upright.
+  pub(crate) fn apply(self, buffer: ImageBuffer) -> DecodeResult<ImageBuffer> {
+    if self == Self::default() {
+      return Ok(buffer);
+    }
+
+    let stored_width = buffer.width() as usize;
+    let (width, height) = self.orient((buffer.width(), buffer.height()));
+    let pixels = buffer.data().as_chunks::<4>().0;
+    let mut data = Vec::with_capacity(buffer.data().len());
+
+    for row in 0..height {
+      let row = if self.mirror_y { height - 1 - row } else { row };
+
+      for column in 0..width {
+        let column = if self.mirror_x {
+          width - 1 - column
+        } else {
+          column
+        };
+        let (x, y) = if self.transpose {
+          (row, column)
+        } else {
+          (column, row)
+        };
+
+        data.extend_from_slice(&pixels[y as usize * stored_width + x as usize]);
+      }
+    }
+
+    ImageBuffer::from_premultiplied_rgba(data, width, height).ok_or(DecodeError::InvalidBuffer)
+  }
+}
+
+/// The payload of the first `APP1` segment that holds EXIF data.
+fn jpeg_exif(bytes: &[u8]) -> Option<&[u8]> {
+  let mut rest = bytes.get(2..)?;
+
+  loop {
+    while rest.starts_with(&[0xFF, 0xFF]) {
+      rest = &rest[1..];
+    }
+
+    let &[0xFF, marker, ref after @ ..] = rest else {
+      return None;
+    };
+
+    rest = match marker {
+      // Start of scan or end of image: the headers are over.
+      0xDA | 0xD9 => return None,
+      0x01 | 0xD0..=0xD7 => after,
+      _ => {
+        let length = usize::from(u16::from_be_bytes(*after.first_chunk()?));
+        let payload = after.get(2..length)?;
+
+        if marker == 0xE1
+          && let Some(exif) = payload.strip_prefix(b"Exif\0\0")
+        {
+          return Some(exif);
+        }
+
+        &after[length..]
+      }
+    };
+  }
+}
+
+/// The `eXIf` chunk, which counts only ahead of the pixels.
+fn png_exif(bytes: &[u8]) -> Option<&[u8]> {
+  png_chunks(bytes)
+    .take_while(|(id, ..)| id != b"IDAT")
+    .find_map(|(id, data, _)| (&id == b"eXIf").then_some(data))
+}
+
+/// The `EXIF` chunk of an extended WebP whose header says it has one.
+fn webp_exif(bytes: &[u8]) -> Option<&[u8]> {
+  let (id, header) = webp_chunks(bytes).next()?;
+
+  if &id != b"VP8X" || header.first()? & 0b0000_1000 == 0 {
+    return None;
+  }
+
+  webp_chunks(bytes).find_map(|(id, payload)| (&id == b"EXIF").then_some(payload))
+}

@@ -32,6 +32,7 @@ use super::header_dimensions;
 use super::{
   DecodeFailure, DetectedImageFormat, Dispose, FrameInfo, MAX_ANIMATION_FRAMES,
   MAX_ANIMATION_TOTAL_PIXELS, check_pixel_budget, covers_canvas, fit_to_target, rgba_buffer,
+  webp_chunks,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
 use crate::resources::animated::AnimatedFormat;
@@ -183,20 +184,6 @@ pub(crate) fn is_animated_webp(bytes: &[u8]) -> bool {
       && payload
         .first()
         .is_some_and(|flags| flags & 0b0000_0010 != 0)
-  })
-}
-
-/// Top-level RIFF chunks of a WebP, as `(id, payload)` pairs.
-#[cfg(feature = "webp")]
-fn webp_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
-  let mut offset = 12;
-  std::iter::from_fn(move || {
-    let header: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
-    let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-    let start = offset.checked_add(8)?;
-    let payload = bytes.get(start..start.checked_add(size)?)?;
-    offset = start.checked_add(size)?.checked_add(size & 1)?;
-    Some(([header[0], header[1], header[2], header[3]], payload))
   })
 }
 

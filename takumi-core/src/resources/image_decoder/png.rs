@@ -1,6 +1,6 @@
 //! PNG stills, streamed downscaling, and APNG timelines.
 
-use std::{io::Cursor, iter::from_fn, sync::Arc};
+use std::{io::Cursor, sync::Arc};
 
 use png::{
   BitDepth, BlendOp, ColorType, Decoder as PngRowDecoder, DecodingError, DisposeOp, FrameControl,
@@ -11,7 +11,7 @@ use zlib_rs::crc32::crc32;
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
   MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, MAX_IMAGE_DIMENSION, PNG_SIGNATURE,
-  check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
+  check_dimensions, covers_canvas, fit_to_target, png_chunks, rgba_buffer,
 };
 use crate::resources::{
   image_buffer::{ImageBuffer, premultiply_rgba_in_place},
@@ -127,25 +127,6 @@ pub(super) fn decode_png_scaled(
 /// Whether the PNG carries an `acTL` animation control chunk.
 pub(crate) fn is_apng(bytes: &[u8]) -> bool {
   bytes.starts_with(&PNG_SIGNATURE) && png_chunks(bytes).any(|(id, ..)| &id == b"acTL")
-}
-
-/// Chunks of a PNG stream, as `(type, data)` pairs.
-fn png_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8], u32)> {
-  let mut offset = PNG_SIGNATURE.len();
-  from_fn(move || {
-    let header: [u8; 8] = bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
-    let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
-    let start = offset + 8;
-    let end = start.checked_add(length)?;
-    let data = bytes.get(start..end)?;
-    let crc: [u8; 4] = bytes.get(end..end.checked_add(4)?)?.try_into().ok()?;
-    offset = end + 4;
-    Some((
-      [header[4], header[5], header[6], header[7]],
-      data,
-      u32::from_be_bytes(crc),
-    ))
-  })
 }
 
 /// The CRC a PNG chunk of type `id` holding `data` carries.

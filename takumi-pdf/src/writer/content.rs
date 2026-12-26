@@ -1023,17 +1023,21 @@ impl ContentBuilder {
     sc: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
   ) {
+    let orientation = image.orientation();
     self.apply_isolated_op(
       |sb, _, _| {
-        // Scale the image from 1x1 to the actual dimensions.
+        // Scale the upright picture from 1x1 to the actual dimensions. The image's unit square
+        // has its first row at the top, y = 1.
         let transform = Affine {
           a: size.width,
-          b: 0.0,
-          c: 0.0,
-          d: -size.height,
-          x: 0.0,
-          y: size.height,
-        };
+          d: size.height,
+          ..Affine::IDENTITY
+        } * orientation.unit_transform()
+          * Affine {
+            d: -1.0,
+            y: 1.0,
+            ..Affine::IDENTITY
+          };
         sb.concat_transform(&transform);
         sb.expand_bbox(UNIT_RECT);
       },
