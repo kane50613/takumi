@@ -86,7 +86,7 @@ async function serializeNode(node: unknown, env: RenderEnv): Promise<string> {
 
   if (Symbol.iterator in node) {
     const children = await Promise.all(
-      Array.from(node as Iterable<unknown>, (child) => serializeNode(child, env)),
+      [...(node as Iterable<unknown>)].map((child) => serializeNode(child, env)),
     );
 
     return children.join("");

@@ -236,7 +236,8 @@ class FetchRequest {
         return { response, url: current };
       }
 
-      await response.body?.cancel().catch(() => {});
+      // Cancelling stays pending while a clone of the body is open.
+      void response.body?.cancel().catch(() => {});
       const next = new URL(location, current);
 
       if (!allowUrl(next.href)) {
@@ -302,7 +303,8 @@ class FetchRequest {
 export async function readBodyLimited(response: Response, maxBytes: number): Promise<ArrayBuffer> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
-    await response.body?.cancel().catch(() => {});
+    // Cancelling stays pending while a clone of the body is open.
+    void response.body?.cancel().catch(() => {});
     throw new Error(`Response exceeds ${maxBytes} bytes (content-length ${declared})`);
   }
 
