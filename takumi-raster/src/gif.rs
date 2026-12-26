@@ -541,6 +541,32 @@ mod tests {
     }
   }
 
+  /// A gradient of a few hundred close colors fills the palette, so no band is wider than one step.
+  #[test]
+  fn a_long_gradient_stays_within_one_step() {
+    let pixels: Vec<u8> = (0..400_u32)
+      .flat_map(|step| {
+        let base = (step / 3) as u8;
+
+        [
+          base,
+          base + u8::from(step % 3 > 0),
+          base + u8::from(step % 3 > 1),
+          u8::MAX,
+        ]
+      })
+      .collect();
+    let gradient = Bitmap::from_raw(400, 1, pixels).unwrap();
+    let (_, shown) = &play(&encode(from_ref(&gradient)))[0];
+
+    for (shown, wanted) in shown.iter().zip(gradient.pixels()) {
+      assert!(
+        shown.iter().zip(wanted).all(|(a, b)| a.abs_diff(*b) <= 1),
+        "{shown:?} for {wanted:?}"
+      );
+    }
+  }
+
   #[test]
   fn more_colors_than_a_palette_holds_stay_close() {
     let image = Bitmap::from_fn(128, 128, |x, y| [(x * 2) as u8, (y * 2) as u8, 160, 255]);
