@@ -152,7 +152,7 @@ pub struct PdfRenderer {
 }
 
 impl PdfRenderer {
-  /// The document `node` describes and its options, with HTML bands parsed and `<style>` CSS appended.
+  /// The document `node` describes and its options, with its bands read and `<style>` CSS appended.
   fn read_document(
     &self,
     node: NodeType,
@@ -165,12 +165,26 @@ impl PdfRenderer {
     let (node, mut document_css) = read_source(node.into(), &self.sources)?;
 
     for band in options.bands_mut() {
-      if let BandInput::Html(html) = band {
-        let (parsed, css) = read_source(JsValue::from_str(html), &self.bands)?;
+      let BandInput::Unread(value) = band else {
+        continue;
+      };
 
-        document_css.extend(css);
-        *band = BandInput::Node(Box::new(parsed));
-      }
+      *band = match value.as_bool() {
+        Some(false) => BandInput::Off,
+        Some(true) => {
+          return Err(js_sys::Error::new(
+            "a band is a node, HTML, or false; true names nothing",
+          ));
+        }
+        None if value.is_string() => {
+          let (parsed, css) = read_source(value.clone(), &self.bands)?;
+
+          document_css.extend(css);
+          BandInput::Node(Box::new(parsed))
+        }
+        // Read anew each time, since a caller may change the object between renders.
+        None => BandInput::Node(Box::new(from_value(value.clone()).map_err(map_error)?)),
+      };
     }
 
     options.css = append_css(options.css.take(), document_css);
