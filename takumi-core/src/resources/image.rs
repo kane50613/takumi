@@ -868,21 +868,34 @@ fn after<'b>(bytes: &'b [u8], end: &[u8]) -> Option<&'b [u8]> {
     .map(|index| &bytes[index + end.len()..])
 }
 
-/// What follows the doctype `bytes` start with, whose internal subset holds declarations of its
-/// own.
-fn after_doctype(bytes: &[u8]) -> Option<&[u8]> {
-  let end = bytes.iter().position(|byte| matches!(byte, b'>' | b'['))?;
-  let rest = &bytes[end + 1..];
+/// What follows the doctype `rest` starts with, past the declarations, quoted values, comments and
+/// instructions of its internal subset.
+fn after_doctype(mut rest: &[u8]) -> Option<&[u8]> {
+  let mut in_subset = false;
 
-  if bytes[end] == b'>' {
-    return Some(rest);
+  loop {
+    if let Some(comment) = rest.strip_prefix(b"<!--") {
+      rest = after(comment, b"-->")?;
+      continue;
+    }
+
+    if let Some(instruction) = rest.strip_prefix(b"<?") {
+      rest = after(instruction, b"?>")?;
+      continue;
+    }
+
+    let (&byte, next) = rest.split_first()?;
+
+    rest = match byte {
+      b'"' | b'\'' => after(next, &[byte])?,
+      b'>' if !in_subset => return Some(next),
+      b'[' | b']' => {
+        in_subset = byte == b'[';
+        next
+      }
+      _ => next,
+    };
   }
-
-  rest
-    .iter()
-    .enumerate()
-    .filter(|&(_, &byte)| byte == b']')
-    .find_map(|(index, _)| rest[index + 1..].trim_ascii_start().strip_prefix(b">"))
 }
 
 /// A decoded `data:` URI body with its `type/subtype` MIME string.
@@ -1768,6 +1781,8 @@ mod tests {
       "<svg:svg xmlns:svg='http://www.w3.org/2000/svg'/>",
       "<?xml version='1.0'?><!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'svg11.dtd'><svg />",
       "<!DOCTYPE svg [ <!ENTITY a '[b]'> ]><svg/>",
+      r#"<!DOCTYPE svg [<!ENTITY a "]>">]><svg/>"#,
+      "<!DOCTYPE svg [<!-- it's ]> --><?p ]> ' ?>]><svg/>",
       long_comment.as_str(),
     ] {
       assert!(is_svg_bytes(markup.as_bytes()), "{markup}");
@@ -1782,6 +1797,16 @@ mod tests {
     ] {
       assert!(!is_svg_bytes(other.as_bytes()), "{other}");
     }
+  }
+
+  #[test]
+  fn the_root_is_not_looked_for_in_a_comment() {
+    let markup = "<!-- <svg> --><svg width='4'/>";
+
+    assert_eq!(
+      svg_root_name_end(markup.as_bytes()).map(|end| &markup[end..]),
+      Some(" width='4'/>")
+    );
   }
 
   #[test]
