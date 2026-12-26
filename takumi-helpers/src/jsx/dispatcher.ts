@@ -78,7 +78,7 @@ function getSlot(): Promise<DispatcherSlot | null> {
   return slotPromise;
 }
 
-export function readContext(env: RenderEnv, context: unknown): unknown {
+function readContext(env: RenderEnv, context: unknown): unknown {
   return env.contexts.has(context)
     ? env.contexts.get(context)
     : getProperty(context, "_currentValue");
