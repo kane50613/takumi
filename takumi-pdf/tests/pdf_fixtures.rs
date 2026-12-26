@@ -8394,15 +8394,19 @@ fn an_alternative_text_is_read_once_however_the_content_draws() {
     1
   );
 
-  let gradient = inflated_text(&render_generated_content(
-    r#"linear-gradient(red, blue) / "Status""#,
-  ));
+  // An inline pseudo-element draws no gradient, so both are blocks.
+  let gradient = |alternative: &str| {
+    let css = format!(
+      "p::before {{ display: block; content: linear-gradient(red, blue) / \"{alternative}\" }}"
+    );
 
-  assert_eq!(reads(&gradient, "/Alt(Status)"), 1);
-  assert!(
-    !inflated_text(&render_generated_content(
-      r#"linear-gradient(red, blue) / """#
+    inflated_text(&render_styled_paragraph(
+      "<p>Body</p>",
+      &css,
+      PageOptions::A4,
     ))
-    .contains("/Figure")
-  );
+  };
+
+  assert_eq!(reads(&gradient("Status"), "/Alt(Status)"), 1);
+  assert!(!gradient("").contains("/Figure"));
 }
