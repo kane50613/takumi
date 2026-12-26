@@ -215,13 +215,37 @@ impl Control {
   }
 }
 
-/// The attribute `name` of `node` as a number, when it is one.
+/// Blink's `ParseHTMLFloatingPointNumber`: the number the attribute `name` of `node` starts with.
 fn number_attribute(node: &Node, name: &str) -> Option<f64> {
   let value = node
     .attribute(name)?
     .trim_start_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+  let bytes = value.as_bytes();
+  let digits = |from: usize| {
+    from
+      + bytes[from..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count()
+  };
+  let sign = |at: usize| usize::from(matches!(bytes.get(at), Some(b'+' | b'-')));
+  let mut end = digits(sign(0));
 
-  is_valid_number(value).then(|| value.parse().ok()).flatten()
+  if bytes.get(end) == Some(&b'.') {
+    end = digits(end + 1);
+  }
+  if matches!(bytes.get(end), Some(b'e' | b'E')) {
+    let exponent = end + 1 + sign(end + 1);
+
+    if digits(exponent) > exponent {
+      end = digits(exponent);
+    }
+  }
+
+  value[..end]
+    .parse()
+    .ok()
+    .filter(|number: &f64| number.abs() <= f64::from(f32::MAX))
 }
 
 /// Blink's `HTMLProgressElement::position`.
@@ -489,6 +513,12 @@ mod tests {
     assert_eq!(position(&[("value", "7"), ("max", "10")]), at(Some(0.7)));
     assert_eq!(position(&[("value", "3"), ("max", "-1")]), at(Some(1.0)));
     assert_eq!(position(&[("value", "half")]), at(Some(0.0)));
+    assert_eq!(position(&[("value", "+0.5")]), at(Some(0.5)));
+    assert_eq!(position(&[("value", " .5 ")]), at(Some(0.5)));
+    assert_eq!(position(&[("value", "5e-1x")]), at(Some(0.5)));
+    assert_eq!(position(&[("value", "0.5e+")]), at(Some(0.5)));
+    assert_eq!(position(&[("value", "1e999")]), at(Some(0.0)));
+    assert_eq!(position(&[("value", "+-1")]), at(Some(0.0)));
   }
 
   #[test]

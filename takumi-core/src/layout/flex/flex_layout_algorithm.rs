@@ -42,6 +42,7 @@ use crate::{
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
     relative_utils::compute_relative_offset,
     tree::LayoutTree,
+    widget::default_checkable_size,
   },
   layout_unit::{BoxStrut, LayoutUnit},
   style::{AlignItems, BoxSizing, Direction, Display, FlexDirection, FlexWrap},
@@ -1314,6 +1315,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     // Blink's `ClampIntrinsicBlockSize`: a block-size-contained box takes none from its lines.
     if self.style.contains_block_size() {
       total_intrinsic_block_size = self.border_padding.block_sum();
+    }
+    if let Some(size) = default_checkable_size(&self.tree.render_node(self.node).context) {
+      total_intrinsic_block_size = size + self.border_padding.block_sum();
     }
 
     (flex_lines, out_of_flow, total_intrinsic_block_size)

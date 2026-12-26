@@ -392,3 +392,140 @@ fn progress_and_meter_hide_their_content() {
     [(160.0, 16.0, 0), (80.0, 16.0, 0)]
   );
 }
+
+const KEYFRAMES: &str =
+  "@keyframes accent { from { accent-color: red } to { accent-color: blue } }";
+
+/// The color at each of `points` of `html` rendered on a white 100px square.
+fn colors<const N: usize>(html: &str, time_ms: u64, points: [(usize, usize); N]) -> [[u8; 3]; N] {
+  let html =
+    format!(r#"<div style="background-color: white; width: 200px; height: 100px">{html}</div>"#);
+  let image = takumi::render(
+    RenderOptions::builder()
+      .viewport(Viewport::new((200, 100)))
+      .node(Node::from_html(&html, FromHtmlOptions::default()).unwrap())
+      .stylesheet(StyleSheet::parse_loosy(KEYFRAMES).into())
+      .time_ms(time_ms)
+      .fonts(&CONTEXT)
+      .build(),
+  )
+  .unwrap();
+  let (pixels, _) = image.as_raw().as_chunks::<4>();
+
+  points.map(|(x, y)| {
+    let [red, green, blue, _] = pixels[y * 200 + x];
+
+    [red, green, blue]
+  })
+}
+
+/// A checkbox or radio button of `attributes` in the top left corner.
+fn corner_control(kind: &str, attributes: &str, style: &str) -> String {
+  format!(
+    r#"<input type="{kind}" {attributes} style="display: block; margin: 0; width: 13px; height: 13px; {style}">"#
+  )
+}
+
+const WHITE: [u8; 3] = [255, 255, 255];
+const ACCENT: [u8; 3] = [0, 117, 255];
+const BORDER: [u8; 3] = [118, 118, 118];
+
+#[test]
+fn a_radio_group_paints_one_dot() {
+  let radio = corner_control("radio", "name=a checked", "");
+  let grouped = format!("{radio}{radio}");
+  let apart = format!("<form>{radio}</form>{radio}");
+  let centers = [(6, 6), (6, 19)];
+
+  assert_eq!(colors(&grouped, 0, centers), [WHITE, ACCENT]);
+  assert_eq!(colors(&apart, 0, centers), [ACCENT, ACCENT]);
+}
+
+/// Blink makes a themed control atomic, and sizes it in a flex or grid container too.
+#[test]
+fn a_themed_control_keeps_its_size_whatever_its_display() {
+  for display in ["inline", "inline-flex", "inline-grid", "table-cell"] {
+    let boxes = inputs(&format!(
+      r#"<input type="checkbox" style="display: {display}">"#
+    ));
+
+    assert_eq!((boxes[0].width, boxes[0].height), (13.0, 13.0), "{display}");
+  }
+
+  let bar = inputs(r#"<progress style="display: inline"></progress>"#);
+
+  assert_eq!((bar[0].width, bar[0].height), (160.0, 16.0));
+}
+
+#[test]
+fn a_checkbox_shadow_stays_square() {
+  let checkbox = corner_control(
+    "checkbox",
+    "",
+    "margin: 10px; border-radius: 50%; box-shadow: 0 0 0 3px red",
+  );
+
+  assert_eq!(colors(&checkbox, 0, [(8, 8)]), [[255, 0, 0]]);
+}
+
+#[test]
+fn a_translucent_accent_color_paints_over_white() {
+  let checkbox = corner_control(
+    "checkbox",
+    "checked",
+    "accent-color: rgb(255 0 0 / 50%); background-color: blue",
+  );
+
+  assert_eq!(colors(&checkbox, 0, [(2, 2)]), [[255, 127, 127]]);
+}
+
+#[test]
+fn an_unchecked_control_keeps_the_light_palette() {
+  for kind in ["checkbox", "radio"] {
+    let control = corner_control(kind, "", "accent-color: yellow");
+
+    assert_eq!(colors(&control, 0, [(6, 6)]), [WHITE], "{kind}");
+  }
+}
+
+#[test]
+fn a_box_of_two_pixels_is_a_square_of_its_border_color() {
+  for kind in ["checkbox", "radio"] {
+    for (attributes, color) in [("", BORDER), ("checked", ACCENT)] {
+      let control = corner_control(kind, attributes, "width: 2px; height: 2px");
+
+      assert_eq!(
+        colors(&control, 0, [(0, 0), (1, 1)]),
+        [color; 2],
+        "{kind} {attributes}"
+      );
+    }
+  }
+}
+
+#[test]
+fn a_value_under_a_pixel_wide_paints_no_bar() {
+  let bar = |value| {
+    let html = format!(r#"<progress value="{value}" style="display: block"></progress>"#);
+
+    colors(&html, 0, [(1, 8)])
+  };
+
+  assert_eq!(bar("0.001"), bar("0"));
+  assert_ne!(bar("0.007"), bar("0"));
+}
+
+#[test]
+fn accent_color_animates_between_colors() {
+  let html = corner_control("checkbox", "checked", "animation: accent 1s linear both");
+
+  assert_eq!(colors(&html, 250, [(2, 2)]), [[191, 0, 64]]);
+}
+
+#[test]
+fn an_arbitrary_auto_restores_the_theme_accent() {
+  let checkbox = corner_control("checkbox", r#"checked tw="accent-[auto]""#, "");
+  let html = format!(r#"<div style="accent-color: red">{checkbox}</div>"#);
+
+  assert_eq!(colors(&html, 0, [(2, 2)]), [ACCENT]);
+}

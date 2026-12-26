@@ -28,7 +28,7 @@ use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
   fonts::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList},
-  form_control::{is_drop_down_select, text_content},
+  form_control::{ControlPart, is_drop_down_select, text_content},
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Rect, Size},
   layout::{
     block_node::LayoutCache,
@@ -3143,7 +3143,13 @@ impl PendingRenderNode {
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
     context.is_rule = is_rule;
-    if let Some(control) = node.metadata.control {
+    if let Some(mut control) = node.metadata.control {
+      if let ControlPart::Radio { checked } = &mut control.part {
+        *checked &= !walk
+          .matched_declarations
+          .get(source_order)
+          .is_some_and(|matched| matched.unchecked_radio);
+      }
       context.control = Some(control);
       adjust_control(&mut context, control);
     }

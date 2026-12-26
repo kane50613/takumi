@@ -3,9 +3,9 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  Animatable, ColorInput, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  impl_css_enum,
-  tw::{Namespace, TailwindPropertyParser},
+  AbsoluteColor, Animatable, ColorInput, FromCss, MakeComputed, ParseMode, ParseResult,
+  SizingContext, ToCss, discrete, impl_css_enum,
+  tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
 };
 
 /// The `appearance` property: whether a control keeps the look its theme paints.
@@ -45,7 +45,27 @@ impl MakeComputed for AccentColor {
   }
 }
 
-impl Animatable for AccentColor {}
+impl Animatable for AccentColor {
+  fn interpolate(
+    &mut self,
+    from: &Self,
+    to: &Self,
+    progress: f32,
+    sizing: &SizingContext,
+    current_color: AbsoluteColor,
+  ) {
+    *self = match (from, to) {
+      (Self::Color(from), Self::Color(to)) => Self::Color(ColorInput::interpolated(
+        from,
+        to,
+        progress,
+        sizing,
+        current_color,
+      )),
+      _ => discrete(from, to, progress),
+    };
+  }
+}
 
 impl<'i> FromCss<'i> for AccentColor {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
@@ -82,7 +102,7 @@ impl TailwindPropertyParser for AccentColor {
   }
 
   fn parse_tw_with_arbitrary(token: &str) -> Option<Self> {
-    match token {
+    match extract_arbitrary_value(token).as_deref().unwrap_or(token) {
       "auto" => Some(Self::Auto),
       _ => ColorInput::parse_tw_with_arbitrary(token).map(Self::Color),
     }

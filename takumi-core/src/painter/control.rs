@@ -56,7 +56,7 @@ impl BoxPainter<'_> {
     let size = self.snapped.size();
     let origin = origin + self.snapped.offset();
     let at = Affine::translation(origin.x, origin.y);
-    let palette = self.palette(control.disabled);
+    let palette = self.palette(control);
 
     match control.part {
       ControlPart::Checkbox { checked } => self.checkbox(checked, size, &palette, at, device),
@@ -142,8 +142,8 @@ impl BoxPainter<'_> {
   }
 
   /// The parts' colors, which `accent-color` and Blink's `GetColorSchemeForAccentColor` decide.
-  fn palette(&self, disabled: bool) -> Palette {
-    if disabled {
+  fn palette(&self, control: Control) -> Palette {
+    if control.disabled {
       return Palette {
         accent: DISABLED_PART,
         border: DISABLED_PART,
@@ -154,9 +154,16 @@ impl BoxPainter<'_> {
 
     let accent = match &self.context.style.misc_inherited_data.accent_color {
       AccentColor::Auto => ACCENT,
-      AccentColor::Color(color) => color.resolve(self.context.current_color).to_rgba8(),
+      AccentColor::Color(color) => {
+        over_canvas(color.resolve(self.context.current_color).to_rgba8())
+      }
     };
-    let is_light = contrast_with_white(accent) < 3.0;
+    // Blink picks the color scheme by the accent color only where the control paints it.
+    let unchecked = matches!(
+      control.part,
+      ControlPart::Checkbox { checked: false } | ControlPart::Radio { checked: false }
+    );
+    let is_light = !unchecked && contrast_with_white(accent) < 3.0;
     let (background, track) = if is_light {
       (DARK_BACKGROUND, DARK_BACKGROUND)
     } else {
@@ -171,6 +178,37 @@ impl BoxPainter<'_> {
     }
   }
 
+  /// Blink's `PaintCheckboxRadioCommon`: a box of 2px or less is one square of its border color.
+  fn paint_tiny_box(
+    &self,
+    checked: bool,
+    side: f32,
+    palette: &Palette,
+    at: Affine,
+    device: &mut dyn PaintDevice,
+  ) -> bool {
+    let tiny = side <= self.context.sizing.to_device(2.0);
+
+    if tiny {
+      let color = if checked {
+        palette.accent
+      } else {
+        palette.border
+      };
+
+      device.fill_shape(
+        &FillShape::Rect(Size {
+          width: side,
+          height: side,
+        }),
+        color,
+        at,
+      );
+    }
+
+    tiny
+  }
+
   fn checkbox(
     &self,
     checked: bool,
@@ -182,6 +220,10 @@ impl BoxPainter<'_> {
     let side = size.width.min(size.height);
     let at = at * Affine::translation((size.width - side) / 2.0, (size.height - side) / 2.0);
     let radius = self.context.sizing.to_device(2.0);
+
+    if self.paint_tiny_box(checked, side, palette, at, device) {
+      return;
+    }
 
     if !checked {
       let line = self.context.sizing.to_device(1.0);
@@ -229,6 +271,11 @@ impl BoxPainter<'_> {
   ) {
     let side = size.width.min(size.height);
     let at = at * Affine::translation((size.width - side) / 2.0, (size.height - side) / 2.0);
+
+    if self.paint_tiny_box(checked, side, palette, at, device) {
+      return;
+    }
+
     let line = self.context.sizing.to_device(1.0);
     let circle = |radius: f32| FillShape::Ellipse {
       center: Point {
@@ -271,11 +318,8 @@ impl BoxPainter<'_> {
     device.fill_shape(&track, palette.track, at);
     match position {
       Some(position) => {
-        let value = if position > 0.0 {
-          (size.width * position).floor().max(2.0)
-        } else {
-          0.0
-        };
+        let value = (size.width * position).floor();
+        let value = if value > 0.0 { value.max(2.0) } else { 0.0 };
         let start = self.value_start(size.width, value);
 
         if value > 0.0 {
@@ -403,6 +447,17 @@ fn solid(color: Color, width: f32) -> StrokeStyle {
     dash: None,
     round_cap: false,
   }
+}
+
+/// Blink's `GetAccentColor`: a translucent accent color composited over `Canvas`, white.
+fn over_canvas(Color([red, green, blue, alpha]): Color) -> Color {
+  let blend = |channel: u8| {
+    let covered = u16::from(channel) * u16::from(alpha) + 255 * u16::from(255 - alpha);
+
+    ((covered + 127) / 255) as u8
+  };
+
+  Color([blend(red), blend(green), blend(blue), 255])
 }
 
 /// The WCAG contrast ratio of `color` against white.

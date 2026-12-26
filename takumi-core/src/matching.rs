@@ -789,6 +789,8 @@ pub(crate) struct NodeMatchedDeclarations<'a> {
   /// Boxed, as few elements have one and every node of the tree holds this.
   before: Option<Box<MatchedDeclarationsView<'a>>>,
   after: Option<Box<MatchedDeclarationsView<'a>>>,
+  /// A radio button whose `checked` a later one of its group overrides or the node lacks.
+  pub(crate) unchecked_radio: bool,
 }
 
 impl<'a> NodeMatchedDeclarations<'a> {
@@ -1114,6 +1116,16 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   let arena = StyleArena::new(root, document_lang, root_kind, tailwind);
   let node_count = arena.nodes.len();
   let mut per_node = vec![NodeMatchedDeclarations::default(); node_count];
+
+  for (index, matched) in per_node.iter_mut().enumerate() {
+    let element = ArenaElement {
+      tree: &arena,
+      index,
+    };
+
+    matched.unchecked_radio =
+      InputType::of(element.node()) == Some(InputType::Radio) && !element.is_checked();
+  }
   let (tw_order, reaching_tw_rules) = tw_rule_order(&arena, tailwind);
   // A sheet rule or a utility reaching past its owner can give any element's pseudo-element
   // `content`.

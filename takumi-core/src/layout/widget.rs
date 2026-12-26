@@ -24,7 +24,8 @@ use crate::{
   layout::node::{HtmlTag, Node, NodeKind},
   layout_unit::LayoutUnit,
   style::{
-    Appearance, BorderStyle, Length, LineHeight, LineWidth, SpacePair, Style, StyleDeclarationBlock,
+    Appearance, BorderStyle, Display, Length, LineHeight, LineWidth, SpacePair, Style,
+    StyleDeclarationBlock,
   },
 };
 
@@ -248,10 +249,31 @@ pub(crate) fn default_checkable_size(context: &RenderContext) -> Option<LayoutUn
     .map(|_| LayoutUnit::from_float(context.sizing.to_device(CHECKABLE_SIZE)))
 }
 
-/// Blink's `LayoutTheme::AdjustStyle` for a checkbox or radio button its theme paints: no padding
-/// or border, and a round radio button, whose shadow and outline follow it.
+/// Blink's `LayoutTheme::AdjustStyle` for a themed control: an atomic box, and for a checkbox or
+/// radio button no padding, border, or radius but the circle a radio button's shadow follows.
 pub(crate) fn adjust_control(context: &mut RenderContext, control: Control) {
-  if default_checkable_size(context).is_none() {
+  if context.style.misc3_data.appearance == Appearance::None {
+    return;
+  }
+
+  // A widget is atomic, whatever inline or table-internal box its style asks for.
+  let display = context.style.base_data.display;
+  context.style_mut().base_data_mut().display = match display {
+    Display::Inline
+    | Display::InlineTable
+    | Display::TableRowGroup
+    | Display::TableHeaderGroup
+    | Display::TableFooterGroup
+    | Display::TableRow
+    | Display::TableColumnGroup
+    | Display::TableColumn
+    | Display::TableCell
+    | Display::TableCaption => Display::InlineBlock,
+    Display::ListItem | Display::Table => Display::Block,
+    display => display,
+  };
+
+  if !control.is_checkable() {
     return;
   }
 
@@ -282,17 +304,19 @@ pub(crate) fn adjust_control(context: &mut RenderContext, control: Control) {
     *width = LineWidth::Length(Length::zero());
   }
 
-  if matches!(control.part, ControlPart::Radio { .. }) {
-    let surround = context.style_mut().surround_data_mut();
+  let corner = match control.part {
+    ControlPart::Radio { .. } => Length::Percentage(50.0),
+    _ => Length::zero(),
+  };
+  let surround = context.style_mut().surround_data_mut();
 
-    for radius in [
-      &mut surround.border_top_left_radius,
-      &mut surround.border_top_right_radius,
-      &mut surround.border_bottom_right_radius,
-      &mut surround.border_bottom_left_radius,
-    ] {
-      *radius = SpacePair::from_single(Length::Percentage(50.0));
-    }
+  for radius in [
+    &mut surround.border_top_left_radius,
+    &mut surround.border_top_right_radius,
+    &mut surround.border_bottom_right_radius,
+    &mut surround.border_bottom_left_radius,
+  ] {
+    *radius = SpacePair::from_single(corner.clone());
   }
 }
 
