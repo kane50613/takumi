@@ -5031,6 +5031,29 @@ fn page_margin_boxes_draw_in_the_margins() {
   assert_eq!(page_count(&pdf), 4);
 }
 
+/// A `width: 100%` box leaves its auto-sized neighbor no width, whose content still overflows it,
+/// as Chromium prints it.
+#[test]
+fn a_page_margin_box_sized_to_nothing_draws_its_overflow() {
+  const CSS: &str = "
+    @page {
+      size: 400px 300px;
+      margin: 60px 30px;
+
+      @top-left { content: 'LEFT HEADER'; width: 100% }
+      @top-right { content: 'Invoice INV-2025' }
+    }
+  ";
+  run_pdf_fixture("page-margin-box-zero-width", |fonts| {
+    PdfOptions::builder()
+      .node(from_html("<p>Body</p>", FromHtmlOptions::default()).expect("parse the document"))
+      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+      .page(PageOptions::A4)
+      .fonts(fonts)
+      .build()
+  });
+}
+
 /// CSS Paged Media §5: the page context's `background` covers the page, its `border` and
 /// `padding` lie inside the margins around the page area, and a `width` narrower than the page
 /// centers the area between `auto` margins, as Chromium prints them.
