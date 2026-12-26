@@ -57,8 +57,8 @@ pub enum PdfError {
   InvalidXmpSchema(String),
   /// The content would lay out on more pages than one render may produce.
   TooManyPages(usize),
-  /// A `filter` function a PDF cannot express, named as a stylesheet writes
-  /// it. It would silently drop the effect, so the render stops instead.
+  /// A `filter` a PDF cannot express, such as an SVG filter in a `url()`, named as a stylesheet
+  /// writes it. The render stops.
   UnsupportedFilter(String),
   /// An image arrived as bytes this build cannot turn into pixels. It would
   /// leave a hole where the page expects a picture, so the render stops.

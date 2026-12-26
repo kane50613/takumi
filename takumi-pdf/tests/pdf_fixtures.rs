@@ -6,6 +6,7 @@
 //! diff` is a real rendering change to review.
 
 use std::{
+  cell::RefCell,
   collections::{HashMap, HashSet},
   fs,
   io::Read,
@@ -6967,25 +6968,83 @@ fn the_producer_carries_the_crate_version() {
   );
 }
 
-/// `blur()` has no PDF equivalent. Dropping it would print a page that quietly
-/// disagrees with the stylesheet, so the render stops and names the function.
-#[test]
-fn an_unsupported_filter_stops_the_render() {
-  let doc =
-    r#"<div style="filter: blur(4px); width: 40px; height: 40px; background: #000;"></div>"#;
-  let error = render(
+/// Keeps this thread's warnings. It is the test binary's only logger.
+struct Warnings;
+
+thread_local! {
+  static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+impl log::Log for Warnings {
+  fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+    metadata.level() <= log::Level::Warn
+  }
+
+  fn log(&self, record: &log::Record<'_>) {
+    if self.enabled(record.metadata()) {
+      WARNINGS.with_borrow_mut(|warnings| warnings.push(record.args().to_string()));
+    }
+  }
+
+  fn flush(&self) {}
+}
+
+fn render_filtered(filter: &str) -> (Vec<u8>, Vec<String>) {
+  log::set_logger(&Warnings).ok();
+  log::set_max_level(log::LevelFilter::Warn);
+  WARNINGS.take();
+
+  let cell = format!(
+    r#"<div style="filter: {filter}; width: 40px; height: 40px; background: #c33;"></div>"#
+  );
+  let doc = format!("<div>{cell}{cell}</div>");
+  let pdf = render_pinned(
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
+      .node(from_html(&doc, FromHtmlOptions::default()).expect("parse the doc"))
       .viewport(Viewport::new((80, 80)))
       .fonts(&fonts())
       .build(),
-  )
-  .expect_err("blur() should stop the render");
-
-  assert!(
-    matches!(&error, PdfError::UnsupportedFilter(filter) if filter == "blur(4px)"),
-    "unexpected error: {error:?}"
   );
+
+  (pdf, WARNINGS.take())
+}
+
+#[test]
+fn blur_and_drop_shadow_are_left_out_with_one_warning_each() {
+  let (plain, warnings) = render_filtered("grayscale(1)");
+  assert_eq!(warnings, Vec::<String>::new());
+
+  let (omitted, warnings) = render_filtered("blur(4px) grayscale(1) drop-shadow(2px 2px red)");
+  assert_eq!(omitted, plain);
+  assert_eq!(warnings.len(), 2, "{warnings:?}");
+  assert_eq!(
+    warnings[0],
+    "left out `blur(4px)` of the `filter` of <div>, since a PDF cannot draw it."
+  );
+  assert!(
+    warnings[1].starts_with("left out `drop-shadow("),
+    "{warnings:?}"
+  );
+
+  let (zero, warnings) = render_filtered("blur(0) grayscale(1)");
+  assert_eq!(zero, plain);
+  assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn omitted_filters_keep_the_element_and_its_color_functions() {
+  let doc = r##"<div style="display: flex; column-gap: 16px; padding: 16px; background: #fff; font-family: Archivo; font-size: 14px; color: #fff; width: 304px; height: 112px;">
+      <div style="filter: blur(4px); width: 80px; height: 80px; background: #c33;">blur</div>
+      <div style="filter: drop-shadow(6px 6px 0 #000); width: 80px; height: 80px; background: #36c;">shadow</div>
+      <div style="filter: grayscale(1) blur(4px); width: 80px; height: 80px; background: #c33;">gray</div>
+    </div>"##;
+  run_pdf_fixture("omitted-filters", |fonts| {
+    PdfOptions::builder()
+      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
+      .viewport(Viewport::new((304, 112)))
+      .fonts(fonts)
+      .build()
+  });
 }
 
 /// An image whose bytes will not decode leaves a hole where the page expects a

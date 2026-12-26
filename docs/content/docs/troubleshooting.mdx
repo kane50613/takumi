@@ -164,9 +164,11 @@ await Bun.write("out.pdf", pdf);
 
 If you already have one, check its `unicodeRange` and add its family to `font-family`. To draw a blank or placeholder instead, set [`uncoveredText`](/docs/pdf/assets#uncovered-text), or pass `--uncovered-text` to `takumi pdf`.
 
-### A PDF cannot draw filter: blur(2px)
+### A PDF cannot draw filter: url(...)
 
-PDF has no blur, so `blur()` and `drop-shadow()` fail. Remove the filter, or render that part to an image and use `<img>`.
+A PDF cannot run an SVG filter from a `url()`. Remove the filter, or render that part to an image and use `<img>`.
+
+`blur()` and `drop-shadow()` do not fail. The element is drawn without them, with a warning.
 
 ### Image could not be decoded [#an-error-occurred-while-decoding-the-image-data]
 
