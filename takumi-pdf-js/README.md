@@ -11,7 +11,7 @@
 
 `takumi-pdf` is Takumi's package for documents such as invoices, reports, tickets, and certificates. Style them with CSS or Tailwind. The output is vector PDF with selectable text and embedded subset fonts.
 
-Takumi's packages share one layout engine, with text and inline layout ported from Chromium. `takumi-pdf` runs it with a PDF writer in WebAssembly, on Node.js, Bun, Deno, Cloudflare Workers, and browsers. It does not start a browser process. For images, use [`takumi-js`](https://www.npmjs.com/package/takumi-js).
+Takumi's packages share one layout engine, with text and inline layout ported from Chromium. `takumi-pdf` runs it with a PDF writer in WebAssembly, on Node.js, Bun, Deno, Cloudflare Workers, and browsers. For images, use [`takumi-js`](https://www.npmjs.com/package/takumi-js).
 
 ## Install
 
