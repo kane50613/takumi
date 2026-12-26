@@ -40,6 +40,7 @@ test("warns about a style object value only where nothing stands in for it", asy
   };
 
   try {
+    // @ts-expect-error: invalid type test
     await renderer.render({ type: "container", style }, { width: 4, height: 4, format: "raw" });
 
     const warnings = warn.mock.calls.map(([message]) => String(message));
