@@ -10,8 +10,7 @@ use std::{
 use clap::ValueEnum;
 use cssparser::{Parser, Token};
 use takumi::prelude::{
-  AbsoluteColor, Color, ColorInput, Fonts, FromCssStr, Lang, PageName, RenderNeeds, StyleSheet,
-  Viewport,
+  AbsoluteColor, Color, ColorInput, Fonts, FromCssStr, PageName, RenderNeeds, StyleSheet, Viewport,
   page_rule::{PageContext, PageKind},
 };
 use takumi_pdf::{
@@ -611,6 +610,7 @@ impl Product for Pdf {
         .stylesheet(Arc::clone(&document.stylesheet))
         .images(images.clone())
         .page(PageOptions::A4)
+        .lang(document.language())
         .build(),
     )?)
   }
@@ -623,11 +623,7 @@ impl Product for Pdf {
     images: Images,
   ) -> Result<Vec<u8>, Box<dyn Error>> {
     let metadata = self.metadata(&document);
-    // A `lang` that is not a language tag was ignored before, and still is.
-    let lang = document
-      .lang
-      .as_deref()
-      .and_then(|tag| Lang::parse(tag).ok());
+    let lang = document.language();
     let attachments = self
       .attachments
       .iter()

@@ -105,7 +105,7 @@ pub(crate) fn run(
   }
   log::info!(target: "takumi::stylesheet", "style sheets loaded: {}", report.loaded.len());
 
-  document.share_style_sheet(&mut bands);
+  document.share_with(&mut bands);
 
   let mut fonts = input.fonts()?;
 
