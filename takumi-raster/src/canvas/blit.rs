@@ -381,6 +381,11 @@ fn blend_run(dst: &mut [[u8; 4]], row: &[[u8; 4]]) {
 /// `row` over `dst` in `mode`, the row compositor's vectorized source-over in normal mode.
 fn blend_row(dst: &mut [[u8; 4]], row: &[[u8; 4]], mode: BlendMode) {
   if mode == BlendMode::Normal {
+    if cfg!(target_arch = "wasm32") {
+      // One pixel at a time it skips clear pixels and copies opaque ones already.
+      composite_premultiplied_over_row(dst, row);
+      return;
+    }
     for (dst, row) in dst.chunks_mut(64).zip(row.chunks(64)) {
       blend_run(dst, row);
     }
