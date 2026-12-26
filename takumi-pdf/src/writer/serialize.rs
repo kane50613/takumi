@@ -715,13 +715,7 @@ impl SerializeContext {
 
         // PDF 2.0 standard structure namespace
         namespaces.item(self.ssn_ref);
-        // TODO: restore `pdf_2_ns()` once pdf-writer > 0.15.0 ships the fix. It
-        // writes `https://www.iso.org/pdf2/ssn`, while ISO 32000-2:2020, 14.8.6
-        // defines the identifier below.
-        // https://github.com/typst/pdf-writer/pull/85
-        sub_chunk
-          .namespace(self.ssn_ref)
-          .ns(TextStr("http://iso.org/pdf2/ssn"));
+        sub_chunk.namespace(self.ssn_ref).pdf_2_ns();
       }
       tree.children().item(document_ref);
 

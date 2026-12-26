@@ -6,5 +6,4 @@
 /build/
 /.waku/
 *.generated.ts
-.source
 .remote-assets
