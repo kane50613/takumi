@@ -72,7 +72,7 @@ const HOPPING = [
   { letter: "K", ink, className: "right-[calc(50cqw+var(--width)*1.5)]", at: 1 },
 ];
 
-/** The ball lands on the T at every beat, and the letters beside it hop in turn. */
+/** The ball lands on the T at every beat and the T gives way, while the letters beside it hop in turn. */
 function Animations() {
   const size: Vars = {
     "--width": "min(88cqw, 80cqh)",
@@ -98,7 +98,7 @@ function Animations() {
           </div>
         );
       })}
-      <div className="absolute bottom-0 left-[calc(50cqw-var(--width)/2)] h-(--height) w-(--width)">
+      <div className="struck absolute bottom-0 left-[calc(50cqw-var(--width)/2)] h-(--height) w-(--width)">
         <Letter paper={paper} ink={ink}>
           T
         </Letter>
