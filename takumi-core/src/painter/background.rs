@@ -295,51 +295,68 @@ impl<'c> BoxBackground<'c> {
   }
 }
 
-/// One fill of the luminance mask that composites mask layers where no Porter-Duff operator
-/// exists: a white or black rectangle over the layer's `mask-clip`, shaped by alpha masks.
+/// What a [`MaskStroke`] paints over the layer's `mask-clip`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaskPaint {
+  /// Black.
+  Black,
+  /// Black through the layer's alpha.
+  BlackThroughLayer,
+  /// White through the layer's alpha.
+  WhiteThroughLayer,
+  /// The layer's alpha as an opaque gray picture, drawn as one isolated group.
+  Gray,
+}
+
+impl MaskPaint {
+  /// The gray level of the fill.
+  pub fn level(self) -> u8 {
+    match self {
+      Self::Black | Self::BlackThroughLayer => 0,
+      Self::WhiteThroughLayer | Self::Gray => 255,
+    }
+  }
+}
+
+/// One fill of the luminance mask that composites mask layers, blended with the mask so far.
 #[derive(Debug, Clone, Copy)]
 pub struct MaskStroke {
-  /// White adds to the mask, black takes from it.
-  pub white: bool,
-  /// Whether the layer's alpha shapes the rectangle.
-  pub layer: bool,
-  /// Whether the mask of the layers below shapes it too.
-  pub below: bool,
-  /// How the rectangle meets the mask so far.
+  /// What the fill paints.
+  pub paint: MaskPaint,
+  /// How it meets the mask so far.
   pub blend_mode: BlendMode,
 }
 
 impl MaskStroke {
-  /// The fills that turn the mask of the layers below into the mask with this layer on them.
+  /// The fills that turn the mask of the layers below, `d`, into the mask with this layer's alpha
+  /// `s` on it. The mask must start opaque black.
   pub fn of(operator: CompositeOperator) -> &'static [Self] {
-    const fn stroke(white: bool, layer: bool, below: bool) -> MaskStroke {
-      MaskStroke {
-        white,
-        layer,
-        below,
-        blend_mode: BlendMode::Normal,
-      }
+    const fn stroke(paint: MaskPaint, blend_mode: BlendMode) -> MaskStroke {
+      MaskStroke { paint, blend_mode }
     }
-    const CLEAR: MaskStroke = stroke(false, false, false);
-    const ADD: MaskStroke = stroke(true, true, false);
-    const KEEP_BELOW: MaskStroke = stroke(true, true, true);
-    const DROP_BELOW: MaskStroke = stroke(false, false, true);
-    const ERASE: MaskStroke = stroke(false, true, false);
+    const CLEAR: MaskStroke = stroke(MaskPaint::Black, BlendMode::Normal);
+    // `s + d - sd`.
+    const ADD: MaskStroke = stroke(MaskPaint::WhiteThroughLayer, BlendMode::Normal);
+    const COPY: MaskStroke = stroke(MaskPaint::Gray, BlendMode::Normal);
+    // `sd`.
+    const INTERSECT: MaskStroke = stroke(MaskPaint::Gray, BlendMode::Multiply);
+    // `|s - d|`, which after `INTERSECT` is `s - sd`.
+    const DIFFERENCE: MaskStroke = stroke(MaskPaint::Gray, BlendMode::Difference);
+    // `d - sd`.
+    const ERASE: MaskStroke = stroke(MaskPaint::BlackThroughLayer, BlendMode::Normal);
+    // `s + d - 2sd`.
+    const XOR: MaskStroke = stroke(MaskPaint::WhiteThroughLayer, BlendMode::Exclusion);
 
     match operator {
       // Approximate: `plus-lighter` sums alphas, and takes source-over here.
       CompositeOperator::SourceOver
       | CompositeOperator::DestinationOver
       | CompositeOperator::PlusLighter => &[ADD],
-      CompositeOperator::Copy | CompositeOperator::DestinationAtop => &[CLEAR, ADD],
-      CompositeOperator::SourceIn | CompositeOperator::DestinationIn => &[CLEAR, KEEP_BELOW],
-      CompositeOperator::SourceOut => &[CLEAR, ADD, DROP_BELOW],
+      CompositeOperator::Copy | CompositeOperator::DestinationAtop => &[COPY],
+      CompositeOperator::SourceIn | CompositeOperator::DestinationIn => &[INTERSECT],
+      CompositeOperator::SourceOut => &[INTERSECT, DIFFERENCE],
       CompositeOperator::DestinationOut => &[ERASE],
-      // `exclusion` of white at alpha `s` over `d` leaves `s + d - 2sd`, which is xor's alpha.
-      CompositeOperator::Xor => &[MaskStroke {
-        blend_mode: BlendMode::Exclusion,
-        ..ADD
-      }],
+      CompositeOperator::Xor => &[XOR],
       CompositeOperator::Clear => &[CLEAR],
       CompositeOperator::SourceAtop => &[],
     }

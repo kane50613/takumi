@@ -34,7 +34,7 @@ use takumi_core::{
   painter::{
     BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
     CellBackground, FillShape, GlyphDevice, GlyphFill, InlineOutlines, LayerBounds, LineItem,
-    MaskStroke, OwnContent, PaintDevice, PaintedInline, PendingOutline, ShadowShape,
+    MaskPaint, MaskStroke, OwnContent, PaintDevice, PaintedInline, PendingOutline, ShadowShape,
     StripBackground, StrokeStyle, TableDecorations, TextClip, UNBOUNDED, paint_collapsed_borders,
   },
   path::{Path, PathBuilder, Stroke as PathStroke},
@@ -856,7 +856,7 @@ impl Emitter<'_> {
           self.mask_layer(layer, node, frame, content);
         }
       } else {
-        self.composite_mask(&mask, &mask.layers, node, frame, content);
+        self.composite_mask(&mask, node, frame, content);
       }
     });
 
@@ -887,12 +887,10 @@ impl Emitter<'_> {
     );
   }
 
-  /// Draws the luminance mask of `layers`, the bottom ones of `mask`, each composited onto those
-  /// before it. PDF has no Porter-Duff operators, so [`MaskStroke`] spells them as soft masks.
+  /// Draws `mask`'s layers as one luminance picture, each blended onto those before it.
   fn composite_mask(
     &self,
     mask: &BoxBackground<'_>,
-    layers: &[BackgroundLayer<'_>],
     node: &RenderNode,
     frame: BoxFrame,
     surface: &mut Surface,
@@ -901,50 +899,52 @@ impl Emitter<'_> {
     let border =
       BorderProperties::from_context(&node.context, frame.layout.size, frame.layout.border);
     let origin = frame.origin + mask.offset;
+    let Some(cover) = shape_path(&FillShape::Rect(mask.size), origin) else {
+      return;
+    };
+    let fill_cover = |surface: &mut Surface, level: u8| {
+      surface.set_fill(Some(Fill {
+        paint: rgb::Color::new(level, level, level).into(),
+        opacity: NormalizedF32::ONE,
+        rule: FillRule::NonZero,
+      }));
+      surface.set_stroke(None);
+      surface.draw_path(&cover);
+    };
 
-    for (index, layer) in layers.iter().enumerate() {
+    fill_cover(surface, 0);
+    for layer in &mask.layers {
       let area = BackgroundClipArea::mask(layer.clip, frame.layout, border, offset);
       let Some(shape) = area.shape(mask.size) else {
         continue;
       };
-      let (Some(clip), Some(cover)) = (
-        shape_path(&shape, origin),
-        shape_path(&FillShape::Rect(mask.size), origin),
-      ) else {
+      let Some(clip) = shape_path(&shape, origin) else {
         continue;
       };
 
       surface.push_clip_path(&clip, &shape.rule());
       for stroke in MaskStroke::of(layer.composite) {
         let blended = stroke.blend_mode != BlendMode::Normal;
+        let gray = stroke.paint == MaskPaint::Gray;
+        let shaped = stroke.paint != MaskPaint::Black;
 
         if blended {
           surface.push_blend_mode(stroke.blend_mode);
         }
-        if stroke.below {
-          let below = draw_stream(surface, |content| {
-            self.composite_mask(mask, &layers[..index], node, frame, content);
-          });
-
-          surface.push_mask(Mask::new(below, MaskType::Luminance));
+        if gray {
+          surface.push_isolated();
+          fill_cover(surface, 0);
         }
-        if stroke.layer {
+        if shaped {
           let alpha = draw_stream(surface, |content| {
             self.mask_layer(layer, node, frame, content);
           });
 
           surface.push_mask(Mask::new(alpha, MaskType::Alpha));
         }
-        let level = if stroke.white { 255 } else { 0 };
 
-        surface.set_fill(Some(Fill {
-          paint: rgb::Color::new(level, level, level).into(),
-          opacity: NormalizedF32::ONE,
-          rule: FillRule::NonZero,
-        }));
-        surface.set_stroke(None);
-        surface.draw_path(&cover);
-        for pushed in [stroke.layer, stroke.below, blended] {
+        fill_cover(surface, stroke.paint.level());
+        for pushed in [shaped, gray, blended] {
           if pushed {
             surface.pop();
           }

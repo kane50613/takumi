@@ -187,3 +187,32 @@ fn a_filter_url_to_a_fragment_emits_no_filter() {
 
   assert_eq!(emit(page("")), emit(page("filter:url(#missing)")));
 }
+
+/// Twice the mask layers must cost at most twice the bytes.
+#[test]
+fn mask_composite_grows_linearly_with_layers() {
+  let fonts = context();
+
+  for operator in ["intersect", "subtract"] {
+    let size = |layers: usize| {
+      let images = vec!["linear-gradient(#000, #0000)"; layers].join(", ");
+      let html = format!(
+        r#"<div style="width: 100px; height: 100px; background: #111; mask-image: {images}; mask-composite: {operator}"></div>"#
+      );
+
+      render(
+        SvgOptions::builder()
+          .node(Node::from_html(&html, FromHtmlOptions::default()).expect("parse masked box"))
+          .viewport(Viewport::new((W, H)))
+          .fonts(&fonts)
+          .build(),
+      )
+      .expect("render svg")
+      .len()
+    };
+
+    let (half, full) = (size(12), size(24));
+
+    assert!(full * 4 <= half * 9, "{operator}: {half} then {full} bytes");
+  }
+}

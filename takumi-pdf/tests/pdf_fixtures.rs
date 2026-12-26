@@ -8543,3 +8543,28 @@ fn an_alternative_text_is_read_once_however_the_content_draws() {
   assert_eq!(reads(&gradient("Status"), "/Alt(Status)"), 1);
   assert!(!gradient("").contains("/Figure"));
 }
+
+/// More mask layers must not stack more soft masks. Bytes cannot tell, since equal streams are
+/// written once.
+#[test]
+fn mask_composite_draws_each_layer_once() {
+  for operator in ["intersect", "subtract"] {
+    let soft_masks = |layers: usize| {
+      let images = vec!["linear-gradient(#000, #0000)"; layers].join(", ");
+      let html = format!(
+        r#"<div style="width: 100px; height: 100px; background: #111; mask-image: {images}; mask-composite: {operator}"></div>"#
+      );
+      let pdf = render_pinned(
+        PdfOptions::builder()
+          .node(from_html(&html, FromHtmlOptions::default()).expect("parse masked box"))
+          .viewport(Viewport::new((100, 100)))
+          .fonts(&fonts())
+          .build(),
+      );
+
+      inflated_text(&pdf).matches("/SMask").count()
+    };
+
+    assert_eq!(soft_masks(12), soft_masks(24), "{operator}");
+  }
+}

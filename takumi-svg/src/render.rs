@@ -21,9 +21,9 @@ use takumi_core::{
   paint_property::EffectKind,
   painter::{
     BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
-    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, MaskStroke, OverflowClip,
-    OwnContent, PaintDevice, ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
-    UNBOUNDED,
+    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, MaskPaint, MaskStroke,
+    OverflowClip, OwnContent, PaintDevice, ShadowShape, StripBackground, StrokeStyle,
+    TableDecorations, TextClip, UNBOUNDED,
   },
   path_data::{edges_path_data, path_data},
   resources::{cache::Cache, image::ImageSource},
@@ -208,7 +208,7 @@ impl<'n> PlacedBox<'n> {
     if !mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
       let (token, reference) = doc.begin_mask(true)?;
 
-      self.emit_composite_mask(&mask, &mask.layers, doc)?;
+      self.emit_composite_mask(&mask, doc)?;
       doc.end_mask(token)?;
       return Ok(Some(doc.begin_masked_group(&reference)?));
     }
@@ -233,17 +233,12 @@ impl<'n> PlacedBox<'n> {
     Ok(Some(doc.begin_masked_group(&reference)?))
   }
 
-  /// Emits the luminance mask of `layers`, the bottom ones of `mask`, each composited onto those
-  /// before it. An SVG `<mask>` has no Porter-Duff operators, so [`MaskStroke`] spells them.
-  fn emit_composite_mask(
-    &self,
-    mask: &BoxBackground<'_>,
-    layers: &[BackgroundLayer<'_>],
-    doc: &mut SvgDocument,
-  ) -> io::Result<()> {
+  /// Emits `mask`'s layers as one luminance picture, each blended onto those before it.
+  fn emit_composite_mask(&self, mask: &BoxBackground<'_>, doc: &mut SvgDocument) -> io::Result<()> {
     let border_box = Frame::border_box(self.frame);
 
-    for (index, layer) in layers.iter().enumerate() {
+    doc.rect(border_box, Rgba([0, 0, 0, 255]))?;
+    for layer in &mask.layers {
       let area = BackgroundClipArea::mask(
         layer.clip,
         self.frame.layout,
@@ -254,40 +249,39 @@ impl<'n> PlacedBox<'n> {
         continue;
       };
       let clip = doc.clip_shape(&shape, self.frame.translation())?;
-      let clipped = doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)?;
 
       for stroke in MaskStroke::of(layer.composite) {
+        // The blend goes outside the clip, since a clipped group may be isolated.
         let blended = if stroke.blend_mode == BlendMode::Normal {
           None
         } else {
           Some(doc.begin_blend_group(&stroke.blend_mode.to_css_string())?)
         };
-        let below = if stroke.below {
-          let (token, reference) = doc.begin_mask(true)?;
+        let clipped = doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)?;
 
-          self.emit_composite_mask(mask, &layers[..index], doc)?;
-          doc.end_mask(token)?;
-          Some(doc.begin_masked_group(&reference)?)
-        } else {
+        if stroke.paint == MaskPaint::Gray {
+          doc.rect(border_box, Rgba([0, 0, 0, 255]))?;
+        }
+        let shaped = if stroke.paint == MaskPaint::Black {
           None
-        };
-        let shaped = if stroke.layer {
+        } else {
           let (token, reference) = doc.begin_mask(false)?;
 
           LayerEmitter::new(&self.node.context, doc).layers(slice::from_ref(layer), border_box)?;
           doc.end_mask(token)?;
           Some(doc.begin_masked_group(&reference)?)
-        } else {
-          None
         };
-        let level = if stroke.white { 255 } else { 0 };
+        let level = stroke.paint.level();
 
         doc.rect(border_box, Rgba([level, level, level, 255]))?;
-        for group in [shaped, below, blended].into_iter().flatten() {
-          doc.end_group(group)?;
+        if let Some(shaped) = shaped {
+          doc.end_group(shaped)?;
+        }
+        doc.end_group(clipped)?;
+        if let Some(blended) = blended {
+          doc.end_group(blended)?;
         }
       }
-      doc.end_group(clipped)?;
     }
     Ok(())
   }
