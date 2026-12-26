@@ -6,22 +6,20 @@ import { Tile } from "../wall";
 import { isPaused } from "./pause";
 import "./made.css";
 
-/** The places in the order they change, so that two neighbors never change in a row. */
-const TURNS = [0, 6, 3, 5, 1, 7, 2, 4];
-const HOLD = 2800;
+const BATCH = 8;
+const HOLD = 6000;
 
-interface Place {
-  now: Project;
-  /** What the place showed until the last change. */
-  before?: Project;
+function batchAt(projects: Project[], turn: number) {
+  const start = (turn * BATCH) % projects.length;
+
+  return projects.slice(start, start + BATCH);
 }
 
-/** Eight projects at a time. One place after another moves on to the next project. */
+/** One batch of projects at a time. The next batch pushes it up and out. */
 export function Made({ projects }: { projects: Project[] }) {
   const wall = useRef<HTMLUListElement>(null);
-  const [places, setPlaces] = useState<Place[]>(() =>
-    TURNS.map((_, place) => ({ now: projects[TURNS.indexOf(place)] })),
-  );
+  const [turn, setTurn] = useState(0);
+  const before = turn > 0 ? batchAt(projects, turn - 1) : [];
 
   useEffect(() => {
     const list = wall.current;
@@ -30,7 +28,6 @@ export function Made({ projects }: { projects: Project[] }) {
       return;
     }
 
-    let turn = 0;
     let timer: ReturnType<typeof setInterval> | undefined;
 
     const change = async () => {
@@ -39,16 +36,12 @@ export function Made({ projects }: { projects: Project[] }) {
         return;
       }
 
-      const place = TURNS[turn % TURNS.length];
-      const next = projects[(TURNS.length + turn) % projects.length];
-      const image = new Image();
-
-      image.src = next.image;
-      turn += 1;
-      await image.decode().catch(() => undefined);
-      setPlaces((places) =>
-        places.map((shown, index) => (index === place ? { now: next, before: shown.now } : shown)),
+      await Promise.allSettled(
+        batchAt(projects, turn + 1).map(({ image }) =>
+          Object.assign(new Image(), { src: image }).decode(),
+        ),
       );
+      setTurn(turn + 1);
     };
 
     const seen = new IntersectionObserver(([{ isIntersecting }]) => {
@@ -62,17 +55,21 @@ export function Made({ projects }: { projects: Project[] }) {
       seen.disconnect();
       clearInterval(timer);
     };
-  }, [projects]);
+  }, [turn, projects]);
 
   return (
     <ul ref={wall} className="made grid grid-cols-2 lg:grid-cols-4">
-      {places.map(({ now, before }, place) => (
-        <li
-          key={place}
-          className="relative bg-cover"
-          style={{ backgroundImage: before && `url(${before.image})` }}
-        >
-          <Tile key={now.url} project={now} className="tile" />
+      {batchAt(projects, turn).map((project, place) => (
+        <li key={place} className="relative overflow-hidden">
+          {before[place] && (
+            <img
+              key={before[place].url}
+              src={before[place].image}
+              alt=""
+              className="leaving absolute inset-0 size-full"
+            />
+          )}
+          <Tile key={project.url} project={project} className={before[place] && "arriving"} />
         </li>
       ))}
     </ul>
