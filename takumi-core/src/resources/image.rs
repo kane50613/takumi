@@ -277,18 +277,9 @@ impl SvgSource {
       return Cow::Borrowed(&self.source);
     }
 
-    let Some(tag_start) = self.source.find("<svg") else {
+    let Some(insert_at) = svg_root_name_end(self.source.as_bytes()) else {
       return Cow::Borrowed(&self.source);
     };
-
-    let insert_at = tag_start + "<svg".len();
-
-    if !matches!(
-      self.source[insert_at..].chars().next(),
-      Some(c) if c == '>' || c == '/' || c.is_whitespace()
-    ) {
-      return Cow::Borrowed(&self.source);
-    }
 
     let mut markup = String::with_capacity(self.source.len() + 32);
 
@@ -831,14 +822,67 @@ impl ImageSource {
   }
 }
 
-/// Check if the string looks like an SVG image.
+/// Whether `src` is SVG markup rather than a URL.
 pub(crate) fn is_svg_like(src: &str) -> bool {
-  src.contains("<svg")
+  svg_root_name_end(src.as_bytes()).is_some()
 }
 
 /// Whether `bytes` hold SVG markup, which [`Cache::decode_image`] reads as an SVG.
 pub fn is_svg_bytes(bytes: &[u8]) -> bool {
-  from_utf8(bytes).is_ok_and(is_svg_like)
+  svg_root_name_end(bytes).is_some() && from_utf8(bytes).is_ok()
+}
+
+/// Where the name of the root element ends when that is an `<svg>`, which a byte order mark, an XML
+/// declaration, comments and a doctype may come before.
+fn svg_root_name_end(markup: &[u8]) -> Option<usize> {
+  let mut rest = markup.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(markup);
+
+  loop {
+    rest = rest.trim_ascii_start();
+
+    rest = if let Some(comment) = rest.strip_prefix(b"<!--") {
+      after(comment, b"-->")?
+    } else if let Some(instruction) = rest.strip_prefix(b"<?") {
+      after(instruction, b"?>")?
+    } else if rest.starts_with(b"<!") {
+      after_doctype(rest)?
+    } else {
+      break;
+    };
+  }
+
+  let tag = rest.strip_prefix(b"<")?;
+  let name = tag
+    .split(|byte| byte.is_ascii_whitespace() || matches!(byte, b'>' | b'/'))
+    .next()?;
+  let is_svg = name == b"svg" || name.ends_with(b":svg");
+
+  is_svg.then(|| markup.len() - tag.len() + name.len())
+}
+
+/// What follows the first `end` in `bytes`.
+fn after<'b>(bytes: &'b [u8], end: &[u8]) -> Option<&'b [u8]> {
+  bytes
+    .windows(end.len())
+    .position(|window| window == end)
+    .map(|index| &bytes[index + end.len()..])
+}
+
+/// What follows the doctype `bytes` start with, whose internal subset holds declarations of its
+/// own.
+fn after_doctype(bytes: &[u8]) -> Option<&[u8]> {
+  let end = bytes.iter().position(|byte| matches!(byte, b'>' | b'['))?;
+  let rest = &bytes[end + 1..];
+
+  if bytes[end] == b'>' {
+    return Some(rest);
+  }
+
+  rest
+    .iter()
+    .enumerate()
+    .filter(|&(_, &byte)| byte == b']')
+    .find_map(|(index, _)| rest[index + 1..].trim_ascii_start().strip_prefix(b">"))
 }
 
 /// A decoded `data:` URI body with its `type/subtype` MIME string.
@@ -895,9 +939,7 @@ pub fn sniff_mime(bytes: &[u8]) -> &'static str {
     return format.mime();
   }
 
-  let head = &bytes[..bytes.len().min(256)];
-
-  if head.starts_with(b"<?xml") || head.windows(4).any(|w| w == b"<svg") {
+  if svg_root_name_end(bytes).is_some() {
     "image/svg+xml"
   } else {
     "application/octet-stream"
@@ -1710,6 +1752,36 @@ mod tests {
     assert_eq!(sniff_mime(b"GIF89a"), "image/gif");
     assert_eq!(sniff_mime(br#"<svg xmlns="...">"#), "image/svg+xml");
     assert_eq!(sniff_mime(b"\0\0"), "application/octet-stream");
+    assert_eq!(
+      sniff_mime(br#"<?xml version="1.0"?><rss/>"#),
+      "application/octet-stream"
+    );
+  }
+
+  #[test]
+  fn svg_is_told_by_its_root_element() {
+    let long_comment = format!("<!-- {} --><svg/>", "x".repeat(400));
+
+    for markup in [
+      "<svg/>",
+      "\u{FEFF}\n <svg>",
+      "<svg:svg xmlns:svg='http://www.w3.org/2000/svg'/>",
+      "<?xml version='1.0'?><!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'svg11.dtd'><svg />",
+      "<!DOCTYPE svg [ <!ENTITY a '[b]'> ]><svg/>",
+      long_comment.as_str(),
+    ] {
+      assert!(is_svg_bytes(markup.as_bytes()), "{markup}");
+    }
+
+    for other in [
+      "https://example.com/icon?q=<svg",
+      "<html><svg/></html>",
+      "<svg-icon/>",
+      "<!-- <svg/> -->",
+      "",
+    ] {
+      assert!(!is_svg_bytes(other.as_bytes()), "{other}");
+    }
   }
 
   #[test]
