@@ -34,9 +34,10 @@ export const blog = defineDocs({
   docs: {
     schema: pageSchema.extend({
       description: z.string(),
+      searchTitle: z.string().optional(),
       date: z.coerce.date(),
       authors: z.array(z.enum(["kane"])),
-      tags: z.tuple([z.enum(["Product", "Tech"])]),
+      tags: z.tuple([z.enum(["Guide", "Product", "Tech"])]),
       /** The cover, 2400 by 1200. */
       image: z.string(),
       ...translation,

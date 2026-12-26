@@ -177,7 +177,7 @@ export default app.config({
     if (page?.type === "blog") {
       return [
         ...markdown,
-        { tag: "title", children: `${page.data.title} · ${SITE_NAME}` },
+        { tag: "title", children: `${page.data.searchTitle ?? page.data.title} · ${SITE_NAME}` },
         {
           tag: "meta",
           attrs: { property: "og:image:alt", content: `${page.data.title} — ${SITE_NAME}` },

@@ -51,14 +51,14 @@ export default function Image() {
 
 ## Render a PDF
 
-Import from `takumi-pdf/next`. It needs no `serverExternalPackages` entry and runs on the Node.js and Edge runtimes.
+Add `takumi-pdf` to `serverExternalPackages` as well. On the Edge runtime, import `takumi-pdf/next` instead.
 
 ```npm
 npm i takumi-pdf
 ```
 
 ```tsx title="app/invoice.pdf/route.tsx"
-import { render } from "takumi-pdf/next";
+import { render } from "takumi-pdf";
 
 export async function GET() {
   const pdf = await render(<h1>Invoice 1042</h1>, { size: "a4" });
@@ -67,4 +67,4 @@ export async function GET() {
 }
 ```
 
-See [Pagination](/docs/pdf/pagination), [Headers & footers](/docs/pdf/headers), and [bundler errors](/docs/troubleshooting#bundler-errors).
+To email one from a webhook, see [Email a PDF invoice after every Stripe payment](/blog/stripe-invoice). See also [Pagination](/docs/pdf/pagination), [Headers & footers](/docs/pdf/headers), and [bundler errors](/docs/troubleshooting#bundler-errors).

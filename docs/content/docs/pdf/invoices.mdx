@@ -15,7 +15,7 @@ const pdf = await render(
   <main tw="flex flex-col text-sm">
     <h1>Invoice 1042</h1>
     {items.map((item) => (
-      <div key={item.name} tw="flex justify-between break-inside-avoid py-2">
+      <div key={item.name} tw="flex justify-between py-2" style={{ breakInside: "avoid" }}>
         <span>{item.name}</span>
         <span>{item.amount}</span>
       </div>
@@ -34,7 +34,9 @@ const pdf = await render(
 await Bun.write("invoice.pdf", pdf);
 ```
 
-`break-inside-avoid` keeps a line item on one page. Use it on the totals block too. For more, see [Pagination](/docs/pdf/pagination), [Headers & footers](/docs/pdf/headers), and the [full templates](https://github.com/kane50613/takumi/tree/master/example/generate-invoice).
+`breakInside` keeps a line item on one page. Use it on the totals block too. For more, see [Pagination](/docs/pdf/pagination), [Headers & footers](/docs/pdf/headers), and the [full templates](https://github.com/kane50613/takumi/tree/master/example/generate-invoice).
+
+To send one after each payment, follow [Email a PDF invoice after every Stripe payment](/blog/stripe-invoice).
 
 ## Electronic invoices
 

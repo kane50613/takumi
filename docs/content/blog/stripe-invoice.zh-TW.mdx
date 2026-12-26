@@ -1,0 +1,356 @@
+---
+title: 用 Stripe 收款後，自動寄出 PDF 發票
+searchTitle: 用 Next.js 接 Stripe webhook，自動產生 PDF 發票
+description: 用 React 排版發票，在 Next.js 的 webhook 裡轉成 PDF，再寄給客人。不用 headless browser，也不用每張發票另外付費。
+date: 2026-12-27
+authors: [kane]
+tags: [Guide]
+image: /blog/stripe-invoice/cover.webp
+source: "c69daf4f7673"
+---
+
+客人用 Stripe Checkout 付了錢，過一會兒他們的會計就來要發票。一次性付款的發票，Stripe 要你[另外開啟](https://docs.stripe.com/payments/checkout/receipts)才會產生。開啟後每筆收[金額的 0.4%，最多 2 美元](https://support.stripe.com/questions/pricing-for-post-payment-invoices-for-one-time-purchases-via-checkout-and-payment-links)，客人收到的是一個連結，版面也是 Stripe 的。如果一個月有一千筆 100 美元的訂單，光這項就要 400 美元。
+
+你也可以自己寄。這篇會在 Next.js 專案裡加一個 webhook，用 React 和 Tailwind 排版發票，用 [Takumi](/docs/pdf) 轉成 PDF，再當成附件寄出去。在我的筆電上，產生一份 PDF 大約 30 ms，所以不需要 queue，不需要 Chrome，也不需要另外買 PDF 服務。
+
+這裡做的是給客人的 PDF 帳單（invoice），不是台灣財政部的電子發票。
+
+![茶葉店 Moss & Co. 的發票，有兩項商品、稅金，總額 108 美元。](/blog/stripe-invoice/invoice.webp)
+
+## 準備專案
+
+你需要一個使用 App Router 的 Next.js 專案、一個 Postgres 資料庫，還有 Stripe 和 [Resend](https://resend.com) 的帳號。Resend 負責寄信。
+
+```npm
+npm i takumi-pdf @takumi-rs/helpers stripe resend postgres
+```
+
+```ts title="next.config.ts"
+import type { NextConfig } from "next";
+
+const config: NextConfig = {
+  serverExternalPackages: ["takumi-pdf"],
+};
+
+export default config;
+```
+
+`serverExternalPackages` 會讓 PDF 的程式留在 bundle 外面。這樣 Next.js 打包這個 route 不到 7 MB。
+
+## 用 React 排版發票
+
+發票就是一個普通的 component。紙張是 A4，四邊留白，頁尾每頁都有，頁碼會自動填。
+
+```tsx title="lib/invoice.tsx"
+import { googleFonts } from "@takumi-rs/helpers";
+import { render } from "takumi-pdf";
+import { PageNumber, TotalPages } from "takumi-pdf/primitives";
+
+export interface Invoice {
+  number: number;
+  issuedAt: Date;
+  currency: string;
+  customer: { name: string; email: string; address: string[] };
+  items: { description: string; quantity: number; amount: number }[];
+  tax: number;
+  total: number;
+}
+
+function money(amount: number, currency: string) {
+  const format = new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+  });
+  const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
+  return format.format(amount / 10 ** digits);
+}
+
+function InvoicePage({ invoice }: { invoice: Invoice }) {
+  const price = (amount: number) => money(amount, invoice.currency);
+  const paid = invoice.issuedAt.toLocaleDateString("en-US", {
+    dateStyle: "long",
+  });
+
+  return (
+    <main tw="flex flex-col text-sm text-[#1c2b24]">
+      <header tw="flex items-center justify-between">
+        <span tw="font-['EB_Garamond'] text-3xl">Moss & Co.</span>
+        <div tw="flex flex-col items-end text-xs text-[#5c6b63]">
+          <span>12 Garden Lane, Bristol BS1 4ND</span>
+          <span>VAT GB 123 4567 89</span>
+        </div>
+      </header>
+
+      <h1 tw="mt-16 mb-0 font-['EB_Garamond'] text-6xl font-normal">Invoice {invoice.number}</h1>
+
+      <section tw="mt-8 flex justify-between">
+        <div tw="flex flex-col gap-0.5">
+          <strong>{invoice.customer.name}</strong>
+          {invoice.customer.address.map((line) => (
+            <span key={line}>{line}</span>
+          ))}
+        </div>
+        <span>Paid {paid}</span>
+      </section>
+
+      <table tw="mt-12 w-full" style={{ borderCollapse: "collapse" }}>
+        <thead>
+          <tr tw="border-b border-[#1c2b24] text-xs">
+            <th tw="px-0 py-2 text-left font-normal">Item</th>
+            <th tw="px-0 py-2 text-right font-normal">Quantity</th>
+            <th tw="px-0 py-2 text-right font-normal">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {invoice.items.map((item) => (
+            <tr key={item.description} tw="border-b border-[#dfe5e1]">
+              <td tw="px-0 py-3">{item.description}</td>
+              <td tw="px-0 py-3 text-right">{item.quantity}</td>
+              <td tw="px-0 py-3 text-right">{price(item.amount)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <section tw="mt-6 flex flex-col items-end gap-1" style={{ breakInside: "avoid" }}>
+        <span>Tax {price(invoice.tax)}</span>
+        <span tw="font-['EB_Garamond'] text-3xl">{price(invoice.total)}</span>
+      </section>
+    </main>
+  );
+}
+
+export async function renderInvoice(invoice: Invoice) {
+  return render(<InvoicePage invoice={invoice} />, {
+    size: "a4",
+    margin: 64,
+    fonts: await googleFonts(["Inter", "EB Garamond", "Noto Sans TC"]),
+    metadata: { title: `Invoice ${invoice.number}` },
+    footer: (
+      <p tw="w-full text-center text-xs text-[#5c6b63]">
+        Page <PageNumber /> of <TotalPages />
+      </p>
+    ),
+  });
+}
+```
+
+Stripe 的金額用的是該幣別的最小單位。美元是分，日圓就是元，所以 `money` 會先問 `Intl` 這個幣別有幾位小數。
+
+調整版面時，先把它放在一個 route 後面，改完重新整理就看得到。
+
+```ts title="app/invoice/preview/route.ts"
+import { renderInvoice } from "@/lib/invoice";
+
+export async function GET() {
+  const pdf = await renderInvoice({
+    number: 1001,
+    issuedAt: new Date("2026-12-27"),
+    currency: "usd",
+    customer: {
+      name: "Mina Park",
+      email: "mina@example.com",
+      address: ["48 Hill Road", "Portland OR 97205", "US"],
+    },
+    items: [
+      { description: "Stoneware teapot", quantity: 1, amount: 6400 },
+      { description: "Sencha, 100 g", quantity: 2, amount: 3600 },
+    ],
+    tax: 0,
+    total: 10000,
+  });
+
+  return new Response(pdf, {
+    headers: { "content-type": "application/pdf" },
+  });
+}
+```
+
+在瀏覽器打開 `/invoice/preview`。上線前記得刪掉這個 route。
+
+## 每張發票只有一個號碼
+
+很多國家規定發票號碼不能跳號，而 Stripe 可能會[把同一個 event 送兩次](https://docs.stripe.com/webhooks#handle-duplicate-events)。一張資料表就能處理這兩件事。
+
+```sql
+create table invoices (
+  session_id text primary key,
+  number integer not null unique,
+  issued_at timestamptz not null default now(),
+  sent_at timestamptz
+);
+```
+
+```ts title="lib/stripe.ts"
+import Stripe from "stripe";
+
+export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY ?? "");
+```
+
+```ts title="lib/db.ts"
+import postgres from "postgres";
+
+export const sql = postgres(process.env.DATABASE_URL ?? "");
+```
+
+```ts title="lib/orders.ts"
+import { sql } from "./db";
+
+interface Row {
+  number: number;
+  issued_at: Date;
+  sent_at: Date | null;
+}
+
+export async function invoiceFor(sessionId: string) {
+  await sql`
+    insert into invoices (session_id, number)
+    select ${sessionId}, coalesce(max(number), 1000) + 1 from invoices
+    on conflict (session_id) do nothing`;
+
+  const [row] = await sql<Row[]>`
+    select number, issued_at, sent_at from invoices
+    where session_id = ${sessionId}`;
+  return row;
+}
+
+export async function markSent(sessionId: string) {
+  await sql`
+    update invoices set sent_at = now()
+    where session_id = ${sessionId}`;
+}
+```
+
+同一個 Checkout session 永遠拿到同一個號碼。如果兩個客人同時付款，兩筆 insert 選到同一個號碼，`unique` 會擋下其中一筆。這次 webhook 會失敗，Stripe 會再送一次，第二次就會拿到下一個號碼。
+
+## 接 Stripe webhook
+
+這個 route 先驗證簽章，再處理兩種代表錢已經進來的 event。第二種是給[銀行扣款這類比較慢的付款方式](https://docs.stripe.com/checkout/fulfillment)用的。
+
+```ts title="app/api/stripe/route.ts"
+import { Resend } from "resend";
+import type Stripe from "stripe";
+import { renderInvoice } from "@/lib/invoice";
+import { invoiceFor, markSent } from "@/lib/orders";
+import { stripe } from "@/lib/stripe";
+
+const resend = new Resend(process.env.RESEND_API_KEY ?? "");
+
+export async function POST(request: Request) {
+  let event: Stripe.Event;
+
+  try {
+    event = stripe.webhooks.constructEvent(
+      await request.text(),
+      request.headers.get("stripe-signature") ?? "",
+      process.env.STRIPE_WEBHOOK_SECRET ?? "",
+    );
+  } catch {
+    return new Response("Bad signature", { status: 400 });
+  }
+
+  if (
+    event.type === "checkout.session.completed" ||
+    event.type === "checkout.session.async_payment_succeeded"
+  ) {
+    await sendInvoice(event.data.object.id);
+  }
+
+  return new Response("ok");
+}
+```
+
+event 裡沒有商品明細，所以 `sendInvoice` 會重新讀取 session。把它加在同一個檔案裡。
+
+```ts title="app/api/stripe/route.ts"
+async function sendInvoice(sessionId: string) {
+  const session = await stripe.checkout.sessions.retrieve(sessionId, {
+    expand: ["line_items"],
+  });
+  const customer = session.customer_details;
+
+  if (session.payment_status === "unpaid" || !customer?.email) {
+    return;
+  }
+
+  const { number, issued_at, sent_at } = await invoiceFor(sessionId);
+
+  if (sent_at) {
+    return;
+  }
+
+  const { line1, line2, city, state, postal_code, country } = customer.address ?? {};
+  const pdf = await renderInvoice({
+    number,
+    issuedAt: issued_at,
+    currency: session.currency ?? "usd",
+    customer: {
+      name: customer.name ?? customer.email,
+      email: customer.email,
+      address: [
+        line1,
+        line2,
+        [city, state, postal_code].filter(Boolean).join(" "),
+        country,
+      ].flatMap((line) => line || []),
+    },
+    items: (session.line_items?.data ?? []).map((item) => ({
+      description: item.description ?? "",
+      quantity: item.quantity ?? 1,
+      amount: item.amount_total,
+    })),
+    tax: session.total_details?.amount_tax ?? 0,
+    total: session.amount_total ?? 0,
+  });
+
+  const { error } = await resend.emails.send(
+    {
+      from: "Moss & Co. <orders@example.com>",
+      to: customer.email,
+      subject: `Your invoice ${number}`,
+      text: "Thank you for your order. Your invoice is attached.",
+      attachments: [{ filename: `invoice-${number}.pdf`, content: Buffer.from(pdf) }],
+    },
+    { idempotencyKey: `invoice/${sessionId}` },
+  );
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  await markSent(sessionId);
+}
+```
+
+寄信失敗時，這個函式會丟出錯誤，Stripe 收到 500，就會[在三天內一直重試](https://docs.stripe.com/webhooks#automatic-retries)。`sent_at` 避免寄第二封，idempotency key 則處理兩個 event 同時送到的情況。
+
+## 用 Stripe CLI 試跑
+
+設定 `STRIPE_SECRET_KEY`、`RESEND_API_KEY` 和 `DATABASE_URL`，寄件人改成你在 Resend 驗證過的網域。接著把 Stripe sandbox 的 event 轉送到你的電腦。
+
+```bash
+stripe listen --forward-to localhost:3000/api/stripe
+```
+
+這個指令會印出 `STRIPE_WEBHOOK_SECRET`。然後在 sandbox 用測試卡號 `4242 4242 4242 4242` 和你自己的 email 付一次款，發票就會寄到你的信箱。
+
+上線時，到 Stripe Dashboard 的 Webhooks 加上這個 route 的網址，選 `checkout.session.completed` 和 `checkout.session.async_payment_succeeded`。
+
+## 檢查容易出錯的訂單
+
+我用模擬的 Stripe 和 Resend 跑過這個 webhook，專挑平常容易出錯的訂單。
+
+![50 項商品的發票，共三頁。每頁都有欄位名稱，總額在最後一頁。](/blog/stripe-invoice/long.webp)
+
+- **50 項商品。** 欄位名稱放在 `thead` 裡，所以表格換頁時會重複表頭。`breakInside: "avoid"` 讓稅金和總額留在同一頁。
+- **王小明或 Łukasz 這樣的姓名。** 字型沒有這些字，就會印出空白方框。這裡的 `googleFonts` 列了三種字型，只會下載發票用到的部分。照你的客人加上需要的字型，例如 Noto Sans JP 或 Noto Sans Arabic。
+- **同一個 event 送兩次。** 只寄一封信，只用一個號碼。
+- **寄信服務掛掉。** webhook 回 500，重試時用原本的號碼寄出發票。
+
+## 什麼時候交給 Stripe
+
+如果你常要開折讓單，就付那 0.4%，因為 Stripe 的折讓單要從它自己的發票開。訂閱制本來就會產生發票。
+
+發票上要有哪些內容，每個國家不一樣，正式使用前先問你的會計。有些國家還要求把資料以 XML 放進 PDF，Takumi 可以[附上 Factur-X 或 ZUGFeRD](/docs/pdf/invoices#electronic-invoices)。
+
+同一個 component 也能拿來做訂單的[出貨單或寄件標籤](/docs/pdf/tickets)，改紙張大小，再送到印表機就好。
