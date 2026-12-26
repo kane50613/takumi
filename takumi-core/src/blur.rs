@@ -615,9 +615,9 @@ fn horizontal<const N: usize>(
         *out_odd = *odd;
       }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     Op::Gauss => lanes::gauss_row(weights, N, row.as_flattened(), out),
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
     Op::Gauss => {
       // The taps run outermost over contiguous channels, so each is one vectorized sweep.
       let radius = weights.len() - 1;
@@ -678,9 +678,9 @@ fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, 
         *out = round(a + times3(*b), fraction + 2);
       }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     Op::Gauss => lanes::gauss_column(weights, GAUSS_FRACTION - fraction, rows, out),
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
     Op::Gauss => {
       let radius = weights.len() - 1;
       let scale = GAUSS_FRACTION - fraction;
@@ -710,11 +710,11 @@ fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, 
 }
 
 /// Channels a vertical Gaussian sums at once.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
 const GAUSS_LANES: usize = 256;
 
 /// `value` times the Q15 `weight`, rounded, as Arm's `vqrdmulh` and x86's `pmulhrsw` compute it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
 #[inline(always)]
 fn mul_q15(value: u16, weight: u16) -> u16 {
   ((u32::from(value) * u32::from(weight) + (1 << 14)) >> 15) as u16
@@ -725,7 +725,7 @@ fn times3(value: u16) -> u16 {
   value + (value << 1)
 }
 
-#[cfg(any(not(target_arch = "wasm32"), test))]
+#[cfg(any(not(all(target_arch = "wasm32", target_feature = "simd128")), test))]
 #[inline(always)]
 fn round(value: u16, bits: u32) -> u8 {
   ((value + ((1 << bits) >> 1)) >> bits).min(255) as u8
@@ -912,7 +912,7 @@ mod words {
 }
 
 /// Both Gaussians on eight channels at a time, for the WASM build. Inlined as [`words`] is.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 mod lanes {
   use std::arch::wasm32::*;
 
