@@ -477,7 +477,7 @@ mod tests {
   #[test]
   fn the_hint_quotes_a_directory_with_a_space() {
     let denied = ResourceError::Denied {
-      url: "file:///home/me/my%20assets/a.png".into(),
+      url: Url::parse("file:///home/me/my%20assets/a.png").unwrap(),
       path: "/home/me/my assets/a.png".into(),
       has_roots: true,
     };
