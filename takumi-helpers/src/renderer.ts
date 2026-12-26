@@ -10,6 +10,7 @@ import { unicodeRangeOf } from "./unicode-range";
 
 export { type FailedImage, fetchImages, fetchImagesSettled } from "./fetch/images";
 export { getEmojiUrl } from "./emoji-set";
+export { shownUrl } from "./fetch";
 export { defaultStore } from "./fetch/store";
 export { type JsonSource, toNativeSource } from "./node-source";
 

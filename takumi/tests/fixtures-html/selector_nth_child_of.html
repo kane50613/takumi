@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>selector_nth_child_of</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .page {
+        height: 56px;
+        box-sizing: border-box;
+        display: flex;
+        gap: 8px;
+        padding: 8px;
+        background: #fff;
+      }
+      i {
+        width: 40px;
+        height: 40px;
+        background: #ccc;
+      }
+      i:nth-child(2n of .k) {
+        background: #e11d48;
+      }
+      i:nth-last-child(1 of .k) {
+        border-radius: 20px;
+      }
+    </style>
+  </head>
+  <body style="width: 350px; height: 56px">
+    <div class="page">
+      <i></i><i class="k"></i><i></i><i class="k"></i><i class="k"></i><i class="k"></i><i></i>
+    </div>
+  </body>
+</html>

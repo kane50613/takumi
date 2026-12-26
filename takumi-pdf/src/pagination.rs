@@ -368,7 +368,7 @@ mod tests {
   use takumi_core::{
     Cache,
     html::{FromHtmlOptions, from_html},
-    layout::inline::GraphemeImages,
+    layout::{inline::GraphemeImages, omissions::Omissions},
     scene::PagedScene,
   };
 
@@ -480,6 +480,7 @@ mod tests {
       cache: Cache::shared(),
       font_families: None,
       lang: None,
+      omissions: Omissions::default(),
     };
     let mut documents = synthetic_documents();
 
@@ -547,6 +548,7 @@ mod tests {
       cache: Cache::shared(),
       font_families: None,
       lang: None,
+      omissions: Omissions::default(),
     };
     let frame = |height| {
       PageFrame::resolve(

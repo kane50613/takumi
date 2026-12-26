@@ -12,7 +12,7 @@ use std::{
 use cssparser::*;
 use precomputed_hash::PrecomputedHash;
 use selectors::parser::{
-  NonTSPseudoClass, ParseRelative, PseudoElement as PseudoElementTrait,
+  Component, NonTSPseudoClass, ParseRelative, PseudoElement as PseudoElementTrait,
   SelectorImpl as SelectorImplTrait, SelectorList,
 };
 
@@ -387,6 +387,10 @@ impl<'i> selectors::Parser<'i> for TakumiSelectorParser {
   }
 
   fn parse_has(&self) -> bool {
+    true
+  }
+
+  fn parse_nth_child_of(&self) -> bool {
     true
   }
 
@@ -2159,6 +2163,33 @@ impl StyleSheet {
   /// The declarations and at-rules parsing dropped, each once.
   pub fn ignored_declarations(&self) -> &[IgnoredDeclaration] {
     &self.ignored
+  }
+
+  /// Whether a rule's selector names `class`.
+  pub(crate) fn names_class(&self, class: &str) -> bool {
+    self
+      .rules
+      .iter()
+      .flat_map(|rule| rule.selectors.slice())
+      .any(|selector| {
+        selector.iter_raw_match_order().any(
+          |component| matches!(component, Component::Class(name) if name.as_ref() as &str == class),
+        )
+      })
+  }
+
+  /// Whether a rule or `@property` declares the custom property `name`.
+  pub(crate) fn declares_custom_property(&self, name: &str) -> bool {
+    self.property_rules.iter().any(|rule| rule.name == name)
+      || self.rules.iter().any(|rule| {
+        rule
+          .normal_declarations
+          .iter()
+          .chain(rule.important_declarations.iter())
+          .any(|declaration| {
+            matches!(declaration, StyleDeclaration::CustomProperty(declared, _) if declared == name)
+          })
+      })
   }
 
   /// Extends the stylesheet with keyframes.

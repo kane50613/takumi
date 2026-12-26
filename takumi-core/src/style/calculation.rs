@@ -38,6 +38,16 @@ impl PixelsAndPercent {
     }
   }
 
+  /// A percentage alone.
+  pub(crate) fn percent(percent: f32) -> Self {
+    Self {
+      pixels: 0.0,
+      percent,
+      has_explicit_pixels: false,
+      has_explicit_percent: true,
+    }
+  }
+
   /// Blink's `operator*=`.
   pub(crate) fn scale(self, factor: f32) -> Self {
     Self {
@@ -363,6 +373,10 @@ impl CalculationValue {
   /// The value clamped to `range` when it evaluates.
   pub(crate) fn in_range(self, range: ValueRange) -> Self {
     Self { range, ..self }
+  }
+
+  pub(crate) fn node(&self) -> &CalculationNode {
+    &self.node
   }
 
   /// px and a percentage, when they make the value up.
