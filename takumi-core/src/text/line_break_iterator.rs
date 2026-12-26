@@ -239,20 +239,7 @@ impl<'a> LineBreakIterator<'a> {
         LineBreakType::Normal | LineBreakType::BreakCharacter => LineBreakWordOption::Normal,
       });
 
-      // Blink asks ICU only where its ASCII table cannot decide, so segment the text once, on the
-      // first such pair.
-      let mut icu_breakable: Option<Vec<bool>> = None;
-      let mut icu_breaks_before = |position: usize| {
-        icu_breakable.get_or_insert_with(|| {
-          let mut icu_breakable = vec![false; text.len() + 1];
-
-          for position in LineSegmenter::new_for_non_complex_scripts(options).segment_str(text) {
-            icu_breakable[position] = true;
-          }
-
-          icu_breakable
-        })[position]
-      };
+      let mut segmented = false;
 
       // Under `word-break: break-all`, Chromium's table allows breaks but no longer prevents them.
       let line_break_override = |before_before, before, after| {
@@ -271,9 +258,21 @@ impl<'a> LineBreakIterator<'a> {
           Some((before, _)) if is_mandatory_break(before) || is_mandatory_break(character) => false,
           Some((SOFT_HYPHEN, _)) if disable_soft_hyphen => false,
           Some((before, before_before)) => {
-            line_break_override(before_before, before, character)
-              .unwrap_or_else(|| icu_breaks_before(position))
-              || after_break_space
+            line_break_override(before_before, before, character).unwrap_or_else(|| {
+              if !segmented {
+                for boundary in
+                  LineSegmenter::new_for_non_complex_scripts(options).segment_str(text)
+                {
+                  // Earlier positions already have Chromium's overrides.
+                  if boundary >= position {
+                    breakable[boundary] = true;
+                  }
+                }
+                segmented = true;
+              }
+
+              breakable[position]
+            }) || after_break_space
           }
           None => false,
         };
@@ -346,6 +345,12 @@ mod tests {
     (1..text.len())
       .filter(|&offset| opportunities[offset])
       .collect()
+  }
+
+  #[test]
+  fn icu_preserves_overrides_before_and_after_the_first_non_ascii_pair() {
+    assert_eq!(breaks("a\nb中c\nd", BreakOptions::default()), [3, 6]);
+    assert_eq!(breaks("a-1中a-1", BreakOptions::default()), [2, 3, 6, 8]);
   }
 
   /// `line-break: strict` keeps a small kana with the character before it, as UAX #14 classes it

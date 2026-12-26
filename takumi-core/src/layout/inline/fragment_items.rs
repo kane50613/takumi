@@ -31,7 +31,10 @@ use crate::{
   context::{BoxId, RenderContext},
   geometry::{ComputedLayout, Point, Size},
   layout::tree::RenderNode,
-  resources::{font::FontError, glyph::ResolvedGlyphs},
+  resources::{
+    font::FontError,
+    glyph::{ResolvedGlyph, ResolvedGlyphs},
+  },
 };
 
 /// The laid-out content of an inline formatting context.
@@ -367,13 +370,13 @@ impl FragmentItems {
     self.layers.shrink_to_fit();
   }
 
-  /// Adds `run` as a text item, first passing it to `ink` with its face's glyphs resolved.
+  /// Adds `run` as a text item, passing `ink` each glyph that draws with what it resolves to.
   fn push_run(
     &mut self,
     context: &RenderContext,
     run: ShapedRun,
     placement: RunPlacement,
-    ink: impl FnOnce(&ShapedRun, &ResolvedGlyphs),
+    mut ink: impl FnMut(&PositionedGlyph, &ResolvedGlyph),
   ) {
     let key = run.face_key();
     let existing = self.face_indices.get(&key).and_then(|indices| {
@@ -395,10 +398,9 @@ impl FragmentItems {
         run.face(),
         font,
         run.glyphs.iter().map(|glyph| glyph.id),
+        |index, resolved| ink(&run.glyphs[index], resolved),
       );
     }
-
-    ink(&run, resolved);
 
     let (mut shaped_face, glyphs) = self.glyphs.push(run);
     let offset = take(&mut shaped_face.offset);

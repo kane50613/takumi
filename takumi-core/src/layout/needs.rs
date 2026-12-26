@@ -141,7 +141,7 @@ struct NeedsCollector {
   /// Each fallback list by address, held so the address stays unique, with what it has looked up.
   /// Identity is the question: two lists of one key built over different fonts reach different
   /// faces.
-  walked: FxHashMap<*const FontFallbackList, WalkedCharacters>,
+  walked: FxHashMap<*const FontFallbackList, (Rc<FontFallbackList>, WalkedCharacters)>,
   files: FontFiles,
   /// The characters `needs.missing_characters` holds.
   missing: FxHashSet<char>,
@@ -160,11 +160,29 @@ struct FontFiles {
   pending: FxHashMap<*const str, Arc<str>>,
 }
 
-/// A fallback list and the characters it has walked, each at a fallback priority.
-type WalkedCharacters = (
-  Rc<FontFallbackList>,
-  FxHashSet<(char, FontFallbackPriority)>,
-);
+/// The characters a fallback list has walked, each at a fallback priority.
+#[derive(Default)]
+struct WalkedCharacters {
+  /// The ASCII characters walked as text, a bit each.
+  ascii: [u64; 2],
+  others: FxHashSet<(char, FontFallbackPriority)>,
+}
+
+impl WalkedCharacters {
+  /// Notes `character`, and whether it is new.
+  fn insert(&mut self, character: char, priority: FontFallbackPriority) -> bool {
+    if !character.is_ascii() || priority != FontFallbackPriority::Text {
+      return self.others.insert((character, priority));
+    }
+
+    let code = character as usize;
+    let word = &mut self.ascii[code / 64];
+    let walked = *word;
+
+    *word |= 1 << (code % 64);
+    *word != walked
+  }
+}
 
 impl RenderNode {
   /// Whether an inline walk passes this box without reading its content, which lays out on its own.
@@ -394,7 +412,7 @@ impl NeedsCollector {
     let (_, walked) = self
       .walked
       .entry(Rc::as_ptr(list))
-      .or_insert_with(|| (Rc::clone(list), FxHashSet::default()));
+      .or_insert_with(|| (Rc::clone(list), WalkedCharacters::default()));
     let mut symbols = SymbolsIterator::new(text);
     let mut start = 0;
     let synthesizes_caps = font.description.variant_caps != FontVariantCaps::Normal;
@@ -455,12 +473,12 @@ fn reach(
   needs: &mut RenderNeeds,
   files: &mut FontFiles,
   missing: &mut FxHashSet<char>,
-  walked: &mut FxHashSet<(char, FontFallbackPriority)>,
+  walked: &mut WalkedCharacters,
   list: &FontFallbackList,
   character: char,
   priority: FontFallbackPriority,
 ) {
-  if !walked.insert((character, priority)) {
+  if !walked.insert(character, priority) {
     return;
   }
 
