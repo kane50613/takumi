@@ -164,9 +164,11 @@ features = ["xxh3"]
 # Lints every crate inherits via `[lints] workspace = true`. Only lints that
 # hold across *all* targets live here; the lib-only `missing_docs`/no-panic
 # denials stay as crate-level `#![deny(...)]` (the table can't scope to lib).
+
 # `cargo fuzz` builds with `--cfg fuzzing`, which opens the internals the fuzz targets reach.
-[workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+[workspace.lints.rust.unexpected_cfgs]
+level = "warn"
+check-cfg = ["cfg(fuzzing)"]
 
 [workspace.lints.clippy]
 redundant_closure_for_method_calls = "deny"
@@ -292,6 +294,9 @@ opt-level = "z"
 [profile.release.package.kurbo]
 opt-level = "z"
 
+[patch.crates-io.png]
+git = "https://github.com/kane50613/image-png"
+rev = "666af62f375c853e3890f8f41075804ca2ee3597"
 
 # skrifa's TrueType hinting interpreter, autohinter, and HarfBuzz-style scaler
 # are dead code for us (every draw is unhinted and FreeType-style) but survive
@@ -299,12 +304,24 @@ opt-level = "z"
 # `hinting`, `harfbuzz_path_style`, and `type1` (in read-fonts), and erases the
 # pen in `OutlineGlyph::draw` so every pen type shares one instantiation of the
 # scalers.
-[patch.crates-io]
-png = { git = "https://github.com/kane50613/image-png", rev = "666af62f375c853e3890f8f41075804ca2ee3597" }
-skrifa = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
-read-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
-font-types = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
-write-fonts = { git = "https://github.com/kane50613/fontations", rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1" }
+[patch.crates-io.skrifa]
+git = "https://github.com/kane50613/fontations"
+rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+
+[patch.crates-io.read-fonts]
+git = "https://github.com/kane50613/fontations"
+rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+
+[patch.crates-io.font-types]
+git = "https://github.com/kane50613/fontations"
+rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+
+[patch.crates-io.write-fonts]
+git = "https://github.com/kane50613/fontations"
+rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
-harfrust = { git = "https://github.com/kane50613/harfrust", rev = "e5154572fcbb7fa7c5e9a47b5393f7c309498b72" }
+[patch.crates-io.harfrust]
+git = "https://github.com/kane50613/harfrust"
+rev = "e5154572fcbb7fa7c5e9a47b5393f7c309498b72"
