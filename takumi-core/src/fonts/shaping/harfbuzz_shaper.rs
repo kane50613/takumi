@@ -29,7 +29,7 @@ use crate::{
   text::{
     character::{
       IDEOGRAPHIC_SPACE, VARIATION_SELECTOR_15, VARIATION_SELECTOR_16, is_8bit,
-      is_common_or_inherited_script, is_unusual_line_break,
+      is_common_or_inherited_script, is_separator,
     },
     variation_sequence::{is_unicode_variation_selector, is_variation_sequence},
   },
@@ -312,7 +312,7 @@ impl FontFuncs for SimpleFontData {
     // Fonts leave these out, and a browser finds a blank glyph for them in a system font.
     glyph(codepoint).or_else(|| {
       char::from_u32(codepoint)
-        .filter(|&character| is_unusual_line_break(character))
+        .filter(|&character| is_separator(character))
         .and_then(|_| glyph(u32::from(' ')))
     })
   }
@@ -1432,7 +1432,7 @@ mod tests {
         .collect::<Vec<_>>()
     };
 
-    for text in ["a\u{B}b", "a\u{85}b", "a\u{2028}b", "a\u{2029}b"] {
+    for text in ["a\u{2028}b", "a\u{2029}b"] {
       assert_eq!(glyphs(text), glyphs("a b"), "{}", text.escape_unicode());
     }
   }
