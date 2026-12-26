@@ -17,6 +17,7 @@ import {
   toNativeSource,
   splitExtras,
   type SourceExtras,
+  warnUnknownOptions,
   WasmModule,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
@@ -31,6 +32,7 @@ import initWasm, {
   type RendererOptions,
   type SyncInitInput,
 } from "../pkg/takumi_pdf_wasm";
+import { measureOptionNames, prepareOptionNames, renderOptionNames } from "./options";
 
 const wasm = new WasmModule(initWasm, initWasmSync);
 
@@ -497,6 +499,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
 
   /** Reads what a document and its bands need under `options`, then loads their font subsets and fetches their images. */
   prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+    warnUnknownOptions("prepare", options, prepareOptionNames);
+
     return this.read(node, options, prepareSource);
   }
 
@@ -510,6 +514,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     node: PreparedSource | NodeInput,
     options: RenderOptions = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
+    warnUnknownOptions("render", options, renderOptionNames);
+
     const { inner, fonts } = await this.ready();
 
     return renderPrepared(
@@ -537,6 +543,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     node: PreparedSource | NodeInput,
     options: MeasureOptions = {},
   ): Promise<MeasuredSize> {
+    warnUnknownOptions("measure", options, measureOptionNames);
+
     const { inner, fonts } = await this.ready();
 
     if (node instanceof Prepared) {
