@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="580" height="160" viewBox="0 0 580 160">
+  <rect x="0" y="0" width="580" height="160" fill="#fff"/>
+  <clipPath id="cp0">
+    <path d="M-1000000-1000000H1000000V1000000H-1000000ZM31 31h98v98h-98v-98Z" clip-rule="evenodd"/>
+  </clipPath>
+  <g clip-path="url(#cp0)">
+    <path d="M40 40h100v100h-100v-100Z" fill="#ff6038"/>
+  </g>
+  <rect x="30" y="30" width="100" height="100" fill="#ffb0d3"/>
+  <clipPath id="cp1">
+    <path d="M-1000000-1000000H1000000V1000000H-1000000ZM171 31h98v98h-98v-98Z" clip-rule="evenodd"/>
+  </clipPath>
+  <g clip-path="url(#cp1)">
+    <filter id="bl2" filterUnits="userSpaceOnUse" x="-18" y="-18" width="616" height="196">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <g filter="url(#bl2)">
+      <path d="M166 26h108v108h-108v-108Z" fill="#ff6038"/>
+    </g>
+  </g>
+  <rect x="170" y="30" width="100" height="100" fill="#ffb0d3"/>
+  <rect x="310" y="30" width="100" height="100" fill="#ffb0d3"/>
+  <clipPath id="cp3">
+    <path d="M310 30h100v100h-100v-100Z"/>
+  </clipPath>
+  <g clip-path="url(#cp3)">
+    <path d="M309 29h102v102h-102v-102Zm11 11h80v80h-80v-80Z" fill="#ff6038" fill-rule="evenodd"/>
+  </g>
+  <clipPath id="cp4">
+    <path d="M-1000000-1000000H1000000V1000000H-1000000ZM451 31h98v98h-98v-98Z" clip-rule="evenodd"/>
+  </clipPath>
+  <g clip-path="url(#cp4)">
+    <path d="M460 40h100v100h-100v-100Z" fill="#1d1b1a"/>
+  </g>
+  <rect x="450" y="30" width="100" height="100" fill="#ffb0d3"/>
+</svg>
