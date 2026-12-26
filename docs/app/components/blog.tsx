@@ -213,9 +213,9 @@ export function BlogPostView({
         authors={authors}
         lang={lang}
       />
-      <div className="mx-auto grid w-full max-w-[80rem] gap-x-16 gap-y-10 px-5 pt-10 pb-28 sm:px-8 sm:pt-14 lg:grid-cols-[minmax(0,1fr)_13rem]">
-        <article className="min-w-0">
-          <h1 className="max-w-[14em] text-[clamp(2.25rem,5vw,4rem)] leading-[1.02] font-semibold tracking-[-0.045em] text-balance wrap-break-word">
+      <div className="grid w-full grid-cols-[minmax(0,40rem)] justify-center gap-x-12 px-5 pt-10 pb-28 sm:px-8 sm:pt-14 xl:grid-cols-[1fr_minmax(0,40rem)_1fr]">
+        <article className="min-w-0 xl:col-start-2">
+          <h1 className="text-3xl leading-[1.15] font-[550] tracking-[-0.025em] sm:text-4xl text-balance wrap-break-word">
             {page.data.title}
           </h1>
           <p className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
@@ -237,18 +237,15 @@ export function BlogPostView({
               <TagLink key={tag.tag} tag={tag} />
             ))}
           </p>
-          <DocsBody className="post mt-12">{children}</DocsBody>
+          <DocsBody className="post mt-10">{children}</DocsBody>
           {(newer || older) && (
-            <nav
-              aria-label={words.morePosts}
-              className="mt-16 grid max-w-[40rem] gap-8 sm:grid-cols-2"
-            >
+            <nav aria-label={words.morePosts} className="mt-16 grid gap-8 sm:grid-cols-2">
               {newer && <Neighbor post={newer} />}
               {older && <Neighbor post={older} className="sm:col-start-2 sm:text-end" />}
             </nav>
           )}
         </article>
-        <aside className="max-lg:hidden lg:sticky lg:top-10 lg:self-start">
+        <aside className="max-w-[14rem] max-xl:hidden xl:sticky xl:top-10 xl:self-start">
           <Contents toc={toc} label={words.contents} />
         </aside>
       </div>
