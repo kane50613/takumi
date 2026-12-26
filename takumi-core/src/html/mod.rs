@@ -65,6 +65,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("noscript", "display:none"),
   ("datalist", "display:none"),
   ("template", "display:none"),
+  ("source", "display:none"),
   ("body", "margin:8px;display:block"),
   ("p", "margin-top:1em;margin-bottom:1em;display:block"),
   (

@@ -36,7 +36,8 @@ use crate::writer::{
   serialize::{MaybeDeviceColorSpace, SerializeContext},
   stream::Stream,
   text::{
-    Font, FontContainer, Glyph, GlyphId, PDF_UNITS_PER_EM, PdfFont,
+    Font, FontContainer, Glyph, GlyphId, PDF_UNITS_PER_EM, PDFGlyph, PdfFont,
+    cid::Cid,
     group::{GlyphGroup, GlyphGrouper, GlyphSpan, GlyphSpanner, use_text_spanner},
     type3::ColoredGlyph,
   },
@@ -131,6 +132,23 @@ impl ContentBuilder {
 
     properties.pairs([(Name(b"MCID"), mcid)]);
     tag.write_properties(properties);
+  }
+
+  pub(crate) fn in_marked_content(&self) -> bool {
+    self.active_marked_content
+  }
+
+  /// Opens a span that reads as `text` in place of its content, which may nest in marked content.
+  pub(crate) fn start_actual_text(&mut self, text: &str) {
+    self
+      .content
+      .begin_marked_content_with_properties(Name(b"Span"))
+      .properties()
+      .actual_text(TextStr(text));
+  }
+
+  pub(crate) fn end_actual_text(&mut self) {
+    self.content.end_marked_content();
   }
 
   #[track_caller]
@@ -554,6 +572,7 @@ impl ContentBuilder {
     size: f32,
     context_color: rgb::Color,
     glyphs: &[impl Glyph],
+    aliases: &[Option<Cid>],
     text: &str,
   ) {
     let font_name = self.rd_builder.register_resource(font_resource);
@@ -579,12 +598,21 @@ impl ContentBuilder {
     // only if `TJ` is used. With `Tj`, it's fine.
     if let [glyph] = glyphs {
       if approx_eq!(f32, glyph.x_offset(1.0), 0.0, epsilon = 0.001) {
-        self.encode_single_glyph(cur_x, pdf_font, size, context_color, glyph);
+        let alias = aliases.first().copied().flatten();
+
+        self.encode_single_glyph(cur_x, pdf_font, size, context_color, glyph, alias);
         return;
       }
     }
 
-    self.encode_glyphs_with_individual_positioning(cur_x, pdf_font, size, context_color, glyphs);
+    self.encode_glyphs_with_individual_positioning(
+      cur_x,
+      pdf_font,
+      size,
+      context_color,
+      glyphs,
+      aliases,
+    );
   }
 
   fn encode_single_glyph(
@@ -594,9 +622,9 @@ impl ContentBuilder {
     size: f32,
     context_color: rgb::Color,
     glyph: &impl Glyph,
+    alias: Option<Cid>,
   ) {
-    let Some(pdf_glyph) = pdf_font.get_gid(ColoredGlyph::new(glyph.glyph_id(), context_color))
-    else {
+    let Some(pdf_glyph) = shown_glyph(pdf_font, glyph.glyph_id(), alias, context_color) else {
       return;
     };
 
@@ -614,6 +642,7 @@ impl ContentBuilder {
     size: f32,
     context_color: rgb::Color,
     glyphs: &[impl Glyph],
+    aliases: &[Option<Cid>],
   ) {
     self.scratch.clear();
     let encoded = &mut self.scratch;
@@ -625,9 +654,11 @@ impl ContentBuilder {
     let pdf_upem = pdf_font.units_per_em();
     let font_upem = font.units_per_em();
 
-    for glyph in glyphs {
+    for (index, glyph) in glyphs.iter().enumerate() {
       let glyph_id = glyph.glyph_id();
-      let Some(pdf_glyph) = pdf_font.get_gid(ColoredGlyph::new(glyph_id, context_color)) else {
+      let alias = aliases.get(index).copied().flatten();
+
+      let Some(pdf_glyph) = shown_glyph(pdf_font, glyph_id, alias, context_color) else {
         continue;
       };
 
@@ -803,8 +834,13 @@ impl ContentBuilder {
 
     // Segment into glyph runs that can be encoded in one go using a PDF
     // text showing operator (i.e. no y shift, same Type3 font, etc.)
-    let mut segmented =
-      GlyphGrouper::new(font_container.clone(), context_color, fragment.glyphs()).peekable();
+    let mut segmented = GlyphGrouper::new(
+      font_container.clone(),
+      context_color,
+      fragment.glyphs(),
+      fragment.aliases(),
+    )
+    .peekable();
 
     while let Some(glyph_group) = segmented.next() {
       let closing = closing.filter(|_| segmented.peek().is_none());
@@ -878,6 +914,10 @@ impl ContentBuilder {
       _ => (glyph_group.glyphs, None),
     };
 
+    let (body_aliases, last_aliases) = glyph_group
+      .aliases
+      .split_at(body.len().min(glyph_group.aliases.len()));
+
     if !body.is_empty() {
       self.encode_consecutive_glyph_run(
         sc,
@@ -888,6 +928,7 @@ impl ContentBuilder {
         font_size,
         context_color,
         body,
+        body_aliases,
         text,
       );
     }
@@ -903,6 +944,7 @@ impl ContentBuilder {
         font_size,
         context_color,
         slice::from_ref(last),
+        last_aliases,
         text,
       );
       self.content.set_char_spacing(0.0);
@@ -1511,6 +1553,18 @@ fn get_glyphs_bbox(glyphs: &[impl Glyph], x: f32, y: f32, size: f32, font: Font)
   }
 
   Rect::from_ltrb(bl, bt, br, bb).unwrap_or(UNIT_RECT)
+}
+
+/// The glyph to show: its alias, or else the one `pdf_font` holds it under.
+fn shown_glyph(
+  pdf_font: &dyn PdfFont,
+  glyph_id: GlyphId,
+  alias: Option<Cid>,
+  context_color: rgb::Color,
+) -> Option<PDFGlyph> {
+  alias
+    .map(PDFGlyph::Cid)
+    .or_else(|| pdf_font.get_gid(ColoredGlyph::new(glyph_id, context_color)))
 }
 
 #[cfg(test)]

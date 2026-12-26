@@ -4,6 +4,7 @@ import { baseOptions } from "~/layout-config";
 import { Wall } from "../wall";
 import { InstallCommand } from "./install";
 import { Panels } from "./panels";
+import { PauseButton } from "./pause";
 import { Stage } from "./stage";
 
 const WALL = new Set([
@@ -30,9 +31,12 @@ export function Home() {
       <section className="flex h-[calc(100svh-3.5rem)] min-h-[34rem] max-sm:h-[calc(88svh-3.5rem)] flex-col">
         <Stage />
         <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-3 px-5 pb-6 sm:px-8 sm:pb-8">
-          <h1 className="max-w-[22rem] text-[1.375rem] leading-[1.25] font-medium tracking-[-0.02em] sm:text-[1.625rem]">
-            JSX and CSS to images and PDFs. No browser.
-          </h1>
+          <div className="flex items-end justify-between gap-4 max-[52rem]:w-full">
+            <h1 className="max-w-[22rem] text-[1.375rem] leading-[1.25] font-medium tracking-[-0.02em] sm:text-[1.625rem]">
+              JSX and CSS to images and PDFs. No browser.
+            </h1>
+            <PauseButton className="-mr-3.5 -mb-1.5 shrink-0" />
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-x-7 gap-y-1 whitespace-nowrap max-[52rem]:w-full">
             <InstallCommand />
             <Link
