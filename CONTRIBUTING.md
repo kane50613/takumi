@@ -167,7 +167,7 @@ bun run lint:fix
 
 ### Focused test commands
 
-Run commands for the affected crate or package. A whole-workspace build is slow and is rarely useful twice.
+Run commands for the affected crate or package. A whole-workspace build is slow.
 
 | Change                                | Command                                               |
 | ------------------------------------- | ----------------------------------------------------- |
@@ -254,7 +254,7 @@ The docs playground reads build output instead of package source.
 
 A change to rendered or serialized output includes its regenerated golden in the same pull request. Inspect every generated golden before committing it.
 
-A pure refactor keeps every golden byte for byte. Put a behavior change in its own pull request. Do not fold one into a refactor.
+A pure refactor keeps every golden byte for byte. Put a behavior change in its own pull request.
 
 Prove a behavior change with a differential run:
 
@@ -345,7 +345,7 @@ Use short, descriptive headings and page-specific descriptions. Keep prerequisit
 
 Add a code block `title` when it identifies the file to edit or clarifies the task. Omit it for self-explanatory commands such as `npm install`, or when it only repeats the nearby heading. Use `twoslash` for complete TypeScript examples and `[!code highlight]` to draw attention to the relevant lines. Keep migration diffs on `[!code ++]` and `[!code --]`. Define sample inputs or explain where they come from. GitHub READMEs should use plain fenced code and nearby file labels because GitHub does not render these annotations.
 
-For discovery, use the terms readers search for naturally in titles, introductions, and links. [Google's SEO guide](https://developers.google.com/search/docs/fundamentals/seo-starter-guide) recommends useful content and descriptive links, and warns against keyword stuffing. [GitHub repository search](https://docs.github.com/en/search-github/searching-on-github/searching-for-repositories) supports searching names, descriptions, topics, and READMEs. Neither source establishes a formula for GitHub Trending placement.
+For discovery, use the terms readers search for naturally in titles, introductions, and links. [Google's SEO guide](https://developers.google.com/search/docs/fundamentals/seo-starter-guide) recommends useful content and descriptive links, and warns against keyword stuffing. [GitHub repository search](https://docs.github.com/en/search-github/searching-on-github/searching-for-repositories) supports searching names, descriptions, topics, and READMEs.
 
 The [Satori README](https://github.com/vercel/satori#readme) introduces its input and output before detailing CSS limitations. The [react-pdf README](https://github.com/diegomura/react-pdf#readme) distinguishes creating PDFs from viewing them, then shows installation and rendering. Use those structural ideas without copying their claims or wording.
 
