@@ -4,7 +4,9 @@ import { useSearchContext } from "fumadocs-ui/contexts/search";
 import { Languages, Moon, Search, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { type ReactNode, useRef } from "react";
+import { preload } from "react-dom";
 import { Link, useRouter } from "waku";
+import geist from "../../src/fonts/geist-latin.woff2?url";
 import { baseOptions } from "~/layout-config";
 import { localeOf, localize, type Translation } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -28,6 +30,7 @@ export function Site({
   lang?: string;
   translations?: Translation[];
 }) {
+  preload(geist, { as: "font", type: "font/woff2", crossOrigin: "anonymous" });
   const words = localeOf(lang);
   const links = [...ENGLISH_LINKS, [words.blog, localize(lang, "/blog")] as const];
   const { path } = useRouter();
