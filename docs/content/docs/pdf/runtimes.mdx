@@ -19,7 +19,7 @@ The same import works on Bun, Node.js, and Cloudflare Workers. `takumi-pdf` is W
 | Where         | Import                                         |
 | ------------- | ---------------------------------------------- |
 | Server        | `takumi-pdf`                                   |
-| Next.js       | `takumi-pdf/next`                              |
+| Next.js, Edge | `takumi-pdf/next`                              |
 | Browser       | `takumi-pdf/no-init` and `takumi-pdf/wasm-url` |
 | Manual set-up | `takumi-pdf/no-init`                           |
 
@@ -27,11 +27,19 @@ Route examples: [Next.js](/docs/frameworks/nextjs#render-a-pdf), [SvelteKit](/do
 
 ## Next.js
 
-`takumi-pdf/next` runs on the Node.js and Edge runtimes. You don't need `serverExternalPackages`.
+Import `takumi-pdf`, and keep it out of the bundle.
 
-```ts title="app/api/pdf/route.ts"
-import { render } from "takumi-pdf/next";
+```ts title="next.config.ts"
+import type { NextConfig } from "next";
+
+const config: NextConfig = {
+  serverExternalPackages: ["takumi-pdf"], // [!code ++]
+};
+
+export default config;
 ```
+
+On the Edge runtime, import `takumi-pdf/next` instead. In a Node.js route, Turbopack packs your whole `node_modules` folder with it.
 
 ## In the browser
 

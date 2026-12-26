@@ -1,0 +1,364 @@
+---
+title: Email a PDF invoice after every Stripe payment
+searchTitle: Generate PDF invoices from a Stripe webhook in Next.js
+description: Build an invoice in React, render it to PDF in a Next.js webhook, and email it to the customer. No headless browser and no fee for each invoice.
+date: 2026-12-27
+authors: [kane]
+tags: [Guide]
+image: /blog/stripe-invoice/cover.webp
+---
+
+A customer pays through Stripe Checkout, and a minute later their accountant wants an invoice. For one-time payments Stripe doesn't make one unless you [turn it on](https://docs.stripe.com/payments/checkout/receipts). Then it costs [0.4% of the payment, up to $2](https://support.stripe.com/questions/pricing-for-post-payment-invoices-for-one-time-purchases-via-checkout-and-payment-links), and it arrives as a link to Stripe's layout. A shop with a thousand $100 orders a month pays $400 for that.
+
+You can send your own instead. This guide adds a webhook to a Next.js app that draws the invoice with React and Tailwind, turns it into a PDF with [Takumi](/docs/pdf), and emails it as an attachment. The PDF takes about 30 ms on my laptop, so it needs no queue, no Chrome, and no PDF service.
+
+![An invoice from a tea shop called Moss & Co., with two items, tax, and a total of $108.](/blog/stripe-invoice/invoice.webp)
+
+## Set up the project
+
+You need a Next.js app with the App Router, a Postgres database, and accounts at Stripe and [Resend](https://resend.com), which sends the email.
+
+```npm
+npm i takumi-pdf @takumi-rs/helpers stripe resend postgres
+```
+
+```ts title="next.config.ts"
+import type { NextConfig } from "next";
+
+const config: NextConfig = {
+  serverExternalPackages: ["takumi-pdf"],
+};
+
+export default config;
+```
+
+`serverExternalPackages` keeps the PDF renderer out of the bundle. Next.js then packs less than 7 MB for this route.
+
+## Draw the invoice in React
+
+The invoice is a normal component. A page is A4 with a margin, and the footer is repeated with the right page number.
+
+```tsx title="lib/invoice.tsx"
+import { googleFonts } from "@takumi-rs/helpers";
+import { render } from "takumi-pdf";
+import { PageNumber, TotalPages } from "takumi-pdf/primitives";
+
+export interface Invoice {
+  number: number;
+  issuedAt: Date;
+  currency: string;
+  customer: { name: string; email: string; address: string[] };
+  items: { description: string; quantity: number; amount: number }[];
+  shipping: number;
+  tax: number;
+  total: number;
+}
+
+// https://docs.stripe.com/currencies#zero-decimal
+const zeroDecimal = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf".split(" ");
+const threeDecimal = "bhd jod kwd omr tnd".split(" ");
+
+function money(amount: number, currency: string) {
+  const digits = zeroDecimal.includes(currency) ? 0 : threeDecimal.includes(currency) ? 3 : 2;
+
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(amount / 10 ** digits);
+}
+
+function InvoicePage({ invoice }: { invoice: Invoice }) {
+  const price = (amount: number) => money(amount, invoice.currency);
+  const paid = invoice.issuedAt.toLocaleDateString("en-US", {
+    dateStyle: "long",
+  });
+
+  return (
+    <main tw="flex flex-col text-sm text-[#1c2b24]">
+      <header tw="flex items-center justify-between">
+        <span tw="font-['EB_Garamond'] text-3xl">Moss & Co.</span>
+        <div tw="flex flex-col items-end text-xs text-[#5c6b63]">
+          <span>12 Garden Lane, Bristol BS1 4ND</span>
+          <span>VAT GB 123 4567 89</span>
+        </div>
+      </header>
+
+      <h1 tw="mt-16 mb-0 font-['EB_Garamond'] text-6xl font-normal">Invoice {invoice.number}</h1>
+
+      <section tw="mt-8 flex justify-between">
+        <div tw="flex flex-col gap-0.5">
+          <strong>{invoice.customer.name}</strong>
+          {invoice.customer.address.map((line) => (
+            <span key={line}>{line}</span>
+          ))}
+        </div>
+        <span>Paid {paid}</span>
+      </section>
+
+      <table tw="mt-12 w-full" style={{ borderCollapse: "collapse" }}>
+        <thead>
+          <tr tw="border-b border-[#1c2b24] text-xs">
+            <th tw="px-0 py-2 text-left font-normal">Item</th>
+            <th tw="px-0 py-2 text-right font-normal">Quantity</th>
+            <th tw="px-0 py-2 text-right font-normal">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {invoice.items.map((item) => (
+            <tr key={item.description} tw="border-b border-[#dfe5e1]">
+              <td tw="px-0 py-3">{item.description}</td>
+              <td tw="px-0 py-3 text-right">{item.quantity}</td>
+              <td tw="px-0 py-3 text-right">{price(item.amount)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <section tw="mt-6 flex flex-col items-end gap-1" style={{ breakInside: "avoid" }}>
+        {invoice.shipping > 0 && <span>Shipping {price(invoice.shipping)}</span>}
+        <span>Tax {price(invoice.tax)}</span>
+        <span tw="font-['EB_Garamond'] text-3xl">{price(invoice.total)}</span>
+      </section>
+    </main>
+  );
+}
+
+export async function renderInvoice(invoice: Invoice) {
+  return render(<InvoicePage invoice={invoice} />, {
+    size: "a4",
+    margin: 64,
+    fonts: await googleFonts(["Inter", "EB Garamond", "Noto Sans TC"]),
+    metadata: { title: `Invoice ${invoice.number}` },
+    footer: (
+      <p tw="w-full text-center text-xs text-[#5c6b63]">
+        Page <PageNumber /> of <TotalPages />
+      </p>
+    ),
+  });
+}
+```
+
+Stripe gives most amounts in hundredths, such as cents. Yen and fourteen other currencies come in whole units, and five, such as the Kuwaiti dinar, in thousandths. `money` keeps those lists itself, because `Intl` in Node disagrees with Stripe on twelve currencies. It would print a Hungarian invoice at a hundred times the price.
+
+Put it behind a route while you work on the design, and reload the page to see each change.
+
+```ts title="app/invoice/preview/route.ts"
+import { renderInvoice } from "@/lib/invoice";
+
+export async function GET() {
+  const pdf = await renderInvoice({
+    number: 1001,
+    issuedAt: new Date("2026-12-27"),
+    currency: "usd",
+    customer: {
+      name: "Mina Park",
+      email: "mina@example.com",
+      address: ["48 Hill Road", "Portland OR 97205", "US"],
+    },
+    items: [
+      { description: "Stoneware teapot", quantity: 1, amount: 6400 },
+      { description: "Sencha, 100 g", quantity: 2, amount: 3600 },
+    ],
+    shipping: 0,
+    tax: 0,
+    total: 10000,
+  });
+
+  return new Response(pdf, {
+    headers: { "content-type": "application/pdf" },
+  });
+}
+```
+
+Open `/invoice/preview` in your browser. Delete the route before you deploy.
+
+## Give each invoice one number
+
+Many countries want invoice numbers without gaps, and Stripe may [send the same event twice](https://docs.stripe.com/webhooks#handle-duplicate-events). One table takes care of both.
+
+```sql
+create table invoices (
+  session_id text primary key,
+  number integer not null unique,
+  issued_at timestamptz not null default now(),
+  sent_at timestamptz
+);
+```
+
+```ts title="lib/stripe.ts"
+import Stripe from "stripe";
+
+export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY ?? "");
+```
+
+```ts title="lib/db.ts"
+import postgres from "postgres";
+
+export const sql = postgres(process.env.DATABASE_URL ?? "");
+```
+
+```ts title="lib/orders.ts"
+import { sql } from "./db";
+
+interface Row {
+  number: number;
+  issued_at: Date;
+  sent_at: Date | null;
+}
+
+export async function invoiceFor(sessionId: string) {
+  await sql`
+    insert into invoices (session_id, number)
+    select ${sessionId}, coalesce(max(number), 1000) + 1 from invoices
+    on conflict (session_id) do nothing`;
+
+  const [row] = await sql<Row[]>`
+    select number, issued_at, sent_at from invoices
+    where session_id = ${sessionId}`;
+  return row;
+}
+
+export async function markSent(sessionId: string) {
+  await sql`
+    update invoices set sent_at = now()
+    where session_id = ${sessionId}`;
+}
+```
+
+The same Checkout session always gets the same number. If two customers pay at the same moment and both inserts pick the same number, the `unique` rule rejects one of them. The webhook fails, Stripe sends the event again, and the second try gets the next number.
+
+## Answer the Stripe webhook
+
+The route checks the signature, then sends the invoice for the two events that mean the money has arrived. The second one is for [bank debits and other slow methods](https://docs.stripe.com/checkout/fulfillment).
+
+```ts title="app/api/stripe/route.ts"
+import { Resend } from "resend";
+import type Stripe from "stripe";
+import { renderInvoice } from "@/lib/invoice";
+import { invoiceFor, markSent } from "@/lib/orders";
+import { stripe } from "@/lib/stripe";
+
+const resend = new Resend(process.env.RESEND_API_KEY ?? "");
+
+export async function POST(request: Request) {
+  let event: Stripe.Event;
+
+  try {
+    event = stripe.webhooks.constructEvent(
+      await request.text(),
+      request.headers.get("stripe-signature") ?? "",
+      process.env.STRIPE_WEBHOOK_SECRET ?? "",
+    );
+  } catch {
+    return new Response("Bad signature", { status: 400 });
+  }
+
+  if (
+    event.type === "checkout.session.completed" ||
+    event.type === "checkout.session.async_payment_succeeded"
+  ) {
+    await sendInvoice(event.data.object.id);
+  }
+
+  return new Response("ok");
+}
+```
+
+The event itself has no line items, so `sendInvoice` loads the session and its items. It asks for 100, the most that one payment can have, because Stripe returns only ten by default. Add it to the same file.
+
+```ts title="app/api/stripe/route.ts"
+async function sendInvoice(sessionId: string) {
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  const { customer_details: customer, shipping_cost: shipping } = session;
+
+  if (session.payment_status === "unpaid" || !customer?.email) {
+    return;
+  }
+
+  const { number, issued_at, sent_at } = await invoiceFor(sessionId);
+
+  if (sent_at) {
+    return;
+  }
+
+  const { data: items } = await stripe.checkout.sessions.listLineItems(sessionId, { limit: 100 });
+  const { line1, line2, city, state, postal_code, country } = customer.address ?? {};
+  const pdf = await renderInvoice({
+    number,
+    issuedAt: issued_at,
+    currency: session.currency ?? "usd",
+    customer: {
+      name: customer.name ?? customer.email,
+      email: customer.email,
+      address: [
+        line1,
+        line2,
+        [city, state, postal_code].filter(Boolean).join(" "),
+        country,
+      ].flatMap((line) => line || []),
+    },
+    items: items.map((item) => ({
+      description: item.description ?? "",
+      quantity: item.quantity ?? 1,
+      amount: item.amount_total - item.amount_tax,
+    })),
+    shipping: shipping ? shipping.amount_total - shipping.amount_tax : 0,
+    tax: session.total_details?.amount_tax ?? 0,
+    total: session.amount_total ?? 0,
+  });
+
+  const { error } = await resend.emails.send(
+    {
+      from: "Moss & Co. <orders@example.com>",
+      to: customer.email,
+      subject: `Your invoice ${number}`,
+      text: "Thank you for your order. Your invoice is attached.",
+      attachments: [{ filename: `invoice-${number}.pdf`, content: Buffer.from(pdf) }],
+    },
+    { idempotencyKey: `invoice/${sessionId}` },
+  );
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  await markSent(sessionId);
+}
+```
+
+Stripe's `amount_total` for an item already contains its tax. The code takes the tax off again, so the items, shipping, and tax add up to the total.
+
+When the email fails, the function throws and Stripe gets a 500. It then [retries for up to three days](https://docs.stripe.com/webhooks#automatic-retries). Once `sent_at` is saved, no second email goes out. The idempotency key covers two events that arrive together, and a retry within 24 hours when the email went out but `sent_at` wasn't saved.
+
+## Try it with the Stripe CLI
+
+Set `STRIPE_SECRET_KEY`, `RESEND_API_KEY`, and `DATABASE_URL`. Change the sender to an address on a domain that you verified at Resend. Then forward the events of your Stripe sandbox to your machine.
+
+```bash
+stripe listen --forward-to localhost:3000/api/stripe
+```
+
+The command prints a signing secret that starts with `whsec_`. Set it as `STRIPE_WEBHOOK_SECRET` and restart the app, or every event is refused with a 400. Now pay for something in your sandbox with the card `4242 4242 4242 4242` and your own email address, and the invoice lands in your inbox.
+
+For production, add the URL of the route under Webhooks in the Stripe Dashboard, with `checkout.session.completed` and `checkout.session.async_payment_succeeded`. That endpoint has a signing secret of its own, so set that one in production.
+
+## Check the orders that break invoices
+
+These are the orders that usually go wrong. The webhook ran against stand-ins for Stripe and Resend.
+
+![A fifty-line invoice over three pages. Each page repeats the column names, and the total is on the last one.](/blog/stripe-invoice/long.webp)
+
+- **Fifty items.** The table goes on to the next page and repeats its header, because the column names are in a `thead`. `breakInside: "avoid"` keeps tax and total together.
+- **A name like 王小明 or Łukasz.** A font without those letters prints empty boxes. `googleFonts` lists three families here and downloads only the parts that the invoice uses. Add the ones your customers need, such as Noto Sans JP or Noto Sans Arabic.
+- **The same event twice.** One email, one number.
+- **A mail server that is down.** The webhook returned 500. The retry sent the invoice with the number it already had.
+
+## When to let Stripe do it
+
+Pay the 0.4% if you issue credit notes, since Stripe makes them from its own invoices. Subscriptions already come with invoices.
+
+What has to be on an invoice depends on the country, so ask your accountant before the first real one. Some countries also want the data as XML inside the PDF, which Takumi can [attach as Factur-X or ZUGFeRD](/docs/pdf/invoices#electronic-invoices).
+
+The same component can make a [packing slip or a shipping label](/docs/pdf/tickets) for the order. Change the page size and send it to the printer instead.
