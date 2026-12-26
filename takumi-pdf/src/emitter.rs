@@ -2,7 +2,7 @@
 
 #[cfg(all(feature = "svg", feature = "images"))]
 use std::collections::hash_map::Entry;
-use std::{cell::RefCell, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -1383,11 +1383,16 @@ impl Emitter<'_> {
     let Some(tags) = self.tags() else {
       return;
     };
-    let Some(path) = path else {
-      return;
-    };
+    // Only a marker is placed by its path, and looking one up walks the tree.
+    let path = (node.origin == NodeOrigin::Marker)
+      .then(|| {
+        path
+          .map(Cow::Borrowed)
+          .or_else(|| self.scene.root.path_to(node).map(Cow::Owned))
+      })
+      .flatten();
 
-    if node.origin == NodeOrigin::Marker
+    if let Some(path) = &path
       && let Some((_, owner_path)) = path.split_last()
     {
       if let Some(owner) = self
@@ -1407,7 +1412,7 @@ impl Emitter<'_> {
   /// Opens the region for a node the paint list never visited, so its content
   /// still reaches the structure tree.
   fn start_tagged_node(&self, node: &RenderNode, surface: &mut Surface) {
-    self.start_node_region(node, self.scene.root.path_to(node).as_deref(), surface);
+    self.start_node_region(node, None, surface);
   }
 
   /// The nearest list item holding the box at `owner_path`, whose `Lbl` holds its marker.
