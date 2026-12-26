@@ -1,3 +1,126 @@
+## takumi-pdf@0.23.0
+
+### A list item's marker stays on the page the item starts on
+
+A list item that continued on another page had its bullet or number beside the first line of its last page. In a long document it could show on the first page and again on the last. It now shows once, beside the first line of the item.
+
+### PDF dates take what `toISOString()` writes, and keep a UTC offset
+
+`metadata.creationDate` and an attachment's `modificationDate` now accept `new Date().toISOString()` and an offset such as `+08:00`. Both failed with `invalid creationDate`. The PDF keeps the offset you give, and drops the fraction of a second.
+
+In Rust, `PdfDate` has a new field, `utc_offset_minutes`. Set it to `0` for UTC.
+
+### Copy and search reordered scripts in logical order
+
+Text that shaping reorders, such as Devanagari हिन्दी, now extracts in the order it was written, also in viewers that ignore `/ActualText`.
+
+### Lossless and transparent WebP images render in a PDF
+
+A WebP image that is lossless or has an alpha channel now renders. Before, most of them failed with `RuntimeError: unreachable`, while opaque lossy ones rendered.
+
+### Keep the center of each conic gradient in a PDF
+
+Two conic gradients with the same colors in the same box could share one center, the first one's. Each now turns about its own.
+
+### A PDF names the weight of a variable font it embeds
+
+The PDF now names the instance of a variable font that each text uses, and gives its stem width and slant. Before, every weight had the name of the font's default instance, so programs that read the weight from the name took all text for the same one.
+
+```diff
+  Noto Sans TC at 400 and 700
+- NotoSansTC-Thin, NotoSansTC-Thin
++ NotoSansTC-Regular, NotoSansTC-Bold
+```
+
+### Smaller WebAssembly downloads for image, PDF, and paint rendering
+
+The WebAssembly packages now use JavaScript's `String` methods and `Intl.Segmenter` for `text-transform`, `line-break: anywhere`, justification, and grapheme images. If your runtime uses older Unicode data than Takumi, case conversion and word or grapheme boundaries may differ for newer characters.
+
+### The Rust crates need Rust 1.101
+
+The minimum was 1.91. Run `rustup update stable` before you upgrade. If you cannot, stay on the Takumi version you use now. The npm packages and the prebuilt CLI binaries need no Rust.
+
+### Make PDF/A, PDF/UA and invoice files from the command line
+
+`takumi pdf` takes `--standard`, `--attach`, `--creation-date` and `--no-tagged`, and reads the title, language and metadata from the document's `<title>`, `<html lang>` and `<meta>` elements.
+
+```sh
+takumi pdf invoice.html -o invoice.pdf --standard 3b --creation-date 2026-08-06 \
+  --attach "invoice.xml;mimeType=text/xml;description=Invoice 1042;relationship=alternative"
+```
+
+### `<hr>`, `hidden`, `<dialog>`, and list `type` draw as in Chrome
+
+HTML and JSX now follow Chrome in these places:
+
+- `<hr>` draws a line. It took up space but drew nothing.
+- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden="until-found"`, which draws as before. An open `<dialog>` is a framed box over the content.
+- `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type="a">`.
+- `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.
+
+An `<hr>` you styled with only `height` and `background` gains a 1px border on each side, as it has in Chrome. Add `border: 0` to remove it.
+
+### `prepare()` in `takumi-pdf` and `takumi-paint` takes `loadFallbacks`
+
+TypeScript now accepts `loadFallbacks` in the options of `prepare()`. It already worked at runtime, so you can draw emoji as images without a color font.
+
+```ts
+import { defaultFallbacks, prepare, render } from "takumi-pdf";
+
+const pdf = await render(await prepare("<p>Launch 🚀</p>", { loadFallbacks: defaultFallbacks() }));
+```
+
+### Tagged PDFs with long tables take less time
+
+Text drawn with an empty alternative, such as `content: "•" / ""`, searched the whole document once per box. A table with 8000 such rows now takes less than half the time.
+
+### Checkboxes, radio buttons, `<progress>`, and `<meter>` draw
+
+These took up no space and drew nothing. They now draw as Chrome's light theme does, as vector shapes, from HTML and JSX. JSX `defaultChecked` checks the box.
+
+- `checked`, `disabled`, and `accent-color` change a checkbox or radio button. `appearance: none` leaves your own CSS box.
+- `<progress>` reads `value` and `max`, and draws an indeterminate bar at its start. `<meter>` also reads `min`, `low`, `high`, and `optimum`.
+- `appearance`, `accent-color`, and the `appearance-none`, `appearance-auto`, and `accent-*` utilities are new.
+- The content inside `<progress>` and `<meter>` is hidden, as in browsers that support them.
+- A translucent stroke, such as a translucent `circle` list marker, keeps its alpha in PDF.
+
+### Gradient borders made with `mask-composite` render
+
+`mask-composite`, `-webkit-mask-composite`, `mask-clip`, and `mask-origin` now work, also inside the `mask` shorthand. Before, a gradient border drawn with two masks and `exclude` came out as a solid block.
+
+### Draw generated content that has alternative text
+
+`content` now accepts alternative text after a `/`. Before, the whole declaration was dropped, so an icon written this way was missing.
+
+```css
+.icon::before {
+  content: "\f015" / "";
+}
+```
+
+In a tagged PDF, the content is read as its alternative text, and an empty alternative makes it decorative. An image in `content` takes it as its alt text. SVG output does not carry it.
+
+### A page-margin box squeezed to no width keeps its content
+
+A page-margin box that its neighbor leaves no room, such as `@top-right` beside `@top-left { width: 100% }`, now draws its content overflowing the box, as Chromium prints it. Before, it disappeared.
+
+### `overflow: auto`, `word-wrap`, and `position: sticky` work
+
+- `overflow: auto` and `scroll` clip like `hidden`. No scrollbar is drawn. They were ignored, so the content spilled out of the box.
+- `word-wrap` is read as `overflow-wrap`, the property it was renamed to.
+- `position: sticky` keeps the box where it lays out and holds the absolute boxes inside it. `top` and the other offsets do nothing.
+- `min-width` and `min-height` accept `min-content`, `max-content`, `fit-content`, and `stretch`, as `width` and `height` do.
+- In a table that names a height, a percentage-height box with `overflow: auto` or `scroll` takes its `min-height` while the rows are sized.
+- A wrapped inline span with `background-clip: text` no longer paints the glyphs of one line with the background of the next.
+
+The Tailwind classes `overflow-auto`, `overflow-scroll`, and `sticky` work too.
+
+A box with a fixed height and `overflow: auto` now cuts off what does not fit. Set `overflow: visible` to keep it.
+
+### PDF/A and PDF/UA errors say which rule failed
+
+A document that breaks a PDF/A or PDF/UA rule used to fail with `validation failed with 1 error`. The error now lists each broken rule with its standard and what to change.
+
 ## takumi-pdf@0.22.2
 
 ### Fractional sizes and times render instead of throwing

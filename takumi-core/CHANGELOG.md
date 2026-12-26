@@ -1,3 +1,283 @@
+## takumi-core@0.41.0
+
+### Spaces around a link or image URL are ignored
+
+`<a href=" https://example.com">` now becomes a link in a PDF, and an `<img>` whose `src` starts or ends with a space or line break is now fetched. Browsers ignore this whitespace too. An image you pass in `images` still matches when its `src` carries the same whitespace.
+
+### Draw blurs, shadows, and photos faster in WebAssembly
+
+The compiler now vectorizes the pixel loops of the WebAssembly module, as it already did for native builds. Blurs take about a third of the time they did, box shadows a bit more than half, and a photo's PNG about three quarters. Pixels are unchanged, and the download grows by about 8 KB compressed.
+
+### A text run's `lineHeight` reports the `line-height` you set
+
+A run's `lineHeight` now gives the line height its box uses, so an exporter that rebuilds text boxes spaces lines as the layout did. Before, it gave the font's ascent plus descent, whatever `line-height` said.
+
+```tsx
+const tree = await paint(<h1 style={{ fontSize: 64, lineHeight: 1.2 }}>Title</h1>, { width: 800 });
+// Before: run.lineHeight === 83, Geist's ascent plus descent at 64px
+// After: run.lineHeight === 76.796875, 64px × 1.2
+```
+
+### A list item's marker stays on the page the item starts on
+
+A list item that continued on another page had its bullet or number beside the first line of its last page. In a long document it could show on the first page and again on the last. It now shows once, beside the first line of the item.
+
+### Georgian text stays readable under `text-transform: uppercase`
+
+Text written only in Georgian capitals (Mtavruli) now draws with the ordinary letters, as mixed text already did. Few fonts have the capitals.
+
+### Draw images, blurs, and filters faster
+
+Drawing an opaque image at its own size takes 85% less time in the native binding, and enlarging a background image takes 35% less. SVG blurs, drop shadows, and rotated images are faster too. Every pixel stays the same.
+
+### Integer attributes are read as a browser reads them
+
+`<ol start="3.">`, `<li value="2px">`, and `<select size="3px">` now count as 3, 2, and 3. They were ignored.
+
+### `translate()` and `skew()` work with one argument
+
+`transform: translate(20px)` and `skew(20deg)` dropped the whole `transform`. The second argument is now zero when you leave it out, as in browsers.
+
+```diff
+  <div style="translate: 20px">
+- moves 20px right and 20px down
++ moves 20px right
+```
+
+`translate: none` works too, and an animation from or to it moves smoothly instead of jumping halfway.
+
+Animating a length into a percentage, such as `left: 0` to `left: 50%`, now ends each step where a browser does. The percentage was read against the viewport, and a device pixel ratio above 1 was applied twice.
+
+### Warn about a `tw` class Takumi does not know
+
+`tw="bg-bleu-600"` vanished without a word. Takumi now warns about it, once per render.
+
+```diff
+  <span tw="bg-bleu-600 text-white">New</span>
++ takumi: ignored the class `bg-bleu-600` in `tw="bg-bleu-600 text-white"` of a <span>, since takumi does not know it. Check its spelling.
+```
+
+It also covers a theme value nothing defines, such as `font-brnd`, and an unknown breakpoint, such as `tablte:flex`.
+
+It stays quiet for `class`, for marker classes such as `group` and `peer`, for a class your style sheet names in a selector or an `@utility`, and for classes that only matter to a live page, such as `hover:underline`, `cursor-pointer`, and `transition`.
+
+`--deny-warnings` now fails on a document with such a class.
+
+### Size boxes by the cap height
+
+`cap` is the height of a capital letter in the element's font, and `rcap` is the same for the root element. Use them to trim a line box or to match an icon to capitals.
+
+```css
+.icon {
+  height: 1cap;
+}
+```
+
+### Warn about a CSS value Takumi cannot read
+
+`display: flexx` or `transform: skeww(3deg)` vanished without a word. Takumi now warns about it, in a style sheet, a `style` attribute, and a style object.
+
+```diff
+  <style>p { display: flexx }</style>
++ takumi: ignored `display: flexx` at line 1, column 5 of its style sheet or `style` attribute, since takumi cannot read the value. Check its spelling.
+```
+
+It stays quiet where the value has a fallback or was written for another engine:
+
+- Another declaration of the property in the same rule or style object was accepted, such as `display: block; display: run-in`.
+- The property or value has a vendor prefix, such as `width: -moz-fit-content`.
+- A style sheet rule matches no element.
+- A style object holds `false`, which `condition && value` leaves behind, or an empty string.
+
+A style object's invalid value already warned, and follows the same rules now. A property name inside an `@supports` condition no longer warns.
+
+`--deny-warnings` now fails on a document with such a value.
+
+### Warn about an image nothing provides
+
+`<img src="covers/friday.png">` with no matching entry in `images` was left blank without a word. So were `background-image: url(/logo.png)` and `<img src="">`. Takumi now warns about each, once per render.
+
+```diff
+  <img src="covers/friday.png">
++ takumi: left out the image "covers/friday.png" of an <img>, since nothing provides it and it is not a full URL. Pass its bytes in `images`, or use a full URL.
+```
+
+The command line tool keeps its own warning for a file it cannot read, and says nothing more.
+
+`--deny-warnings` now fails on `<img src="">`.
+
+### PNG encoding in WebAssembly is as fast as in 2.22 again
+
+In `@takumi-rs/wasm` 2.23, encoding a photo-like image to PNG took about 1.5 times as long. The PNG bytes are the same as before.
+
+### Speed up documents that reuse an embedded font
+
+When collecting resources, Takumi records the URLs of a loaded font file once per pass, even when many elements use that font.
+
+### `<img srcset sizes>` and `<picture>` work
+
+- An `<img>` with `srcset` draws the candidate that fits the viewport and the device pixel ratio, and only that file is downloaded. A `2x` image lays out at half its pixels.
+- `<picture>` takes the first `<source>` whose `media` and `type` apply. Its `width` and `height` size the image.
+- JSX and HTML strings accept an `<img>` with `srcSet` and no `src`.
+
+`Node::image_urls` lists every candidate. `RenderNeeds::images` lists the ones a render draws.
+
+### The Rust crates need Rust 1.101
+
+The minimum was 1.91. Run `rustup update stable` before you upgrade. If you cannot, stay on the Takumi version you use now. The npm packages and the prebuilt CLI binaries need no Rust.
+
+### Faster PDFs when one box spans many pages
+
+A table, list, or section that runs over many pages renders faster. The PDF is unchanged.
+
+### Make PDF/A, PDF/UA and invoice files from the command line
+
+`takumi pdf` takes `--standard`, `--attach`, `--creation-date` and `--no-tagged`, and reads the title, language and metadata from the document's `<title>`, `<html lang>` and `<meta>` elements.
+
+```sh
+takumi pdf invoice.html -o invoice.pdf --standard 3b --creation-date 2026-08-06 \
+  --attach "invoice.xml;mimeType=text/xml;description=Invoice 1042;relationship=alternative"
+```
+
+### `<hr>`, `hidden`, `<dialog>`, and list `type` draw as in Chrome
+
+HTML and JSX now follow Chrome in these places:
+
+- `<hr>` draws a line. It took up space but drew nothing.
+- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden="until-found"`, which draws as before. An open `<dialog>` is a framed box over the content.
+- `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type="a">`.
+- `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.
+
+An `<hr>` you styled with only `height` and `background` gains a 1px border on each side, as it has in Chrome. Add `border: 0` to remove it.
+
+### A tree nested as deep as the limit renders natively
+
+A document nested about 200 levels or deeper crashed the Node.js process, since each level of layout and paint takes about 10 KB of stack and the render threads had 2 MiB. They now have 8 MiB, enough for the 512 levels the nesting limit allows, and a deeper document fails with the limit's error.
+
+Rust callers that render on their own threads can size them with `RENDER_STACK_SIZE`, which `takumi::prelude` exports:
+
+```rust
+use std::thread::Builder;
+use takumi::{prelude::*, render};
+
+let image = Builder::new()
+  .stack_size(RENDER_STACK_SIZE)
+  .spawn(move || {
+    let options = RenderOptions::builder()
+      .viewport(viewport)
+      .fonts(&fonts)
+      .node(node)
+      .build();
+
+    render(options)
+  })?
+  .join();
+```
+
+WebAssembly still runs out of stack at about 300 levels, since its frames run on the JavaScript engine's own stack, which a library cannot enlarge. It fails with an error rather than ending the process.
+
+### `<wbr>` breaks lines, `<fieldset>` fits its content, and `<select>` centers its text
+
+`<wbr>` gave no break opportunity, a `<fieldset>` stayed narrower than content that could not shrink, and a tall drop-down `<select>` drew its text at the top and sat low beside other controls.
+
+### A character no font has no longer hides the ones after it
+
+When no font has a character, the characters after it still draw from the fallback font that has them. Before, fallback stopped at the first character no font has, so the rest of the run drew as empty boxes, and a PDF render failed naming characters its fonts cover.
+
+```diff
+  <p style="font-family: Geist">⃁※</p>
+- ※ draws as an empty box, though Noto Sans TC is registered
++ ※ draws from Noto Sans TC
+```
+
+### Tagged PDFs with long tables take less time
+
+Text drawn with an empty alternative, such as `content: "•" / ""`, searched the whole document once per box. A table with 8000 such rows now takes less than half the time.
+
+### Tables follow their HTML attributes
+
+`cellspacing`, `cellpadding`, `border`, `bgcolor`, `align`, `valign`, `width`, and `height` on tables, rows, and cells now style them as in Chromium, and CSS still wins. HTML emails built with these attributes lay out as they do in a mail client. `text-align` also takes `-webkit-left`, `-webkit-center`, and `-webkit-right`, which place block children too.
+
+### Checkboxes, radio buttons, `<progress>`, and `<meter>` draw
+
+These took up no space and drew nothing. They now draw as Chrome's light theme does, as vector shapes, from HTML and JSX. JSX `defaultChecked` checks the box.
+
+- `checked`, `disabled`, and `accent-color` change a checkbox or radio button. `appearance: none` leaves your own CSS box.
+- `<progress>` reads `value` and `max`, and draws an indeterminate bar at its start. `<meter>` also reads `min`, `low`, `high`, and `optimum`.
+- `appearance`, `accent-color`, and the `appearance-none`, `appearance-auto`, and `accent-*` utilities are new.
+- The content inside `<progress>` and `<meter>` is hidden, as in browsers that support them.
+- A translucent stroke, such as a translucent `circle` list marker, keeps its alpha in PDF.
+
+### Style and lay out documents faster
+
+Matching CSS rules, building the box tree, and shaping text do less repeated work. Pages with many rules and documents with a lot of text render a few percent faster. Every pixel stays the same.
+
+### Page CSS no longer resizes or moves an inner `<svg>`
+
+An `svg` inside another now takes its `x`, `y`, `width`, and `height` from its attributes alone, as Chrome does, so a rule such as `svg { width: 200px }` no longer blows it up.
+
+### `circle()` and `ellipse()` clip paths accept position keywords
+
+A `clip-path` such as `circle(40px at center)` or `ellipse(at left top)` was dropped, so nothing was clipped.
+
+### Tailwind colors take an opacity in brackets
+
+`bg-black/[.5]`, `text-black/[0.5]`, and `bg-pink-500/[71.37%]` now apply, as in Tailwind. These classes were ignored. An opacity over 100, such as `bg-black/150`, is now ignored on every color. `bg-current/50` and `text-current/50` now draw the current color at half opacity. They drew it at full opacity.
+
+### Gradient borders made with `mask-composite` render
+
+`mask-composite`, `-webkit-mask-composite`, `mask-clip`, and `mask-origin` now work, also inside the `mask` shorthand. Before, a gradient border drawn with two masks and `exclude` came out as a solid block.
+
+### A column flex item no longer covers a cloned item that broke across pages
+
+In a column flex container, the item after a `box-decoration-break: clone` item that breaks across pages now starts below that item's last fragment. Before, it started higher by the border and padding the item repeats at each break, and painted over the item's last lines.
+
+```diff
+  <div style="display: flex; flex-direction: column">
+    <div style="padding: 20px; box-decoration-break: clone">…breaks across a page…</div>
+    <div>Next card</div>
+  </div>
+- "Next card" starts 40px too high on the second page, over the first card's last lines
++ "Next card" starts below the first card's bottom padding
+```
+
+### A column flex item no longer covers an item whose overflow continues on the next page
+
+In a column flex container, an item that grows when it breaks across pages now pushes the next item down even when its own content overflows past its end onto a later page. Before, the next item kept its unbroken position and painted over the grown item.
+
+### Draw generated content that has alternative text
+
+`content` now accepts alternative text after a `/`. Before, the whole declaration was dropped, so an icon written this way was missing.
+
+```css
+.icon::before {
+  content: "\f015" / "";
+}
+```
+
+In a tagged PDF, the content is read as its alternative text, and an empty alternative makes it decorative. An image in `content` takes it as its alt text. SVG output does not carry it.
+
+### Draw text and shadows faster in WebAssembly
+
+Blending a translucent color now takes about half as long in WebAssembly. A page of text and a page of shadows each render in about half the time. Pixels and native builds are unchanged.
+
+### `:nth-child(… of S)` and `:nth-last-child(… of S)` rules now apply
+
+A rule whose selector used `of` inside one of these pseudo-classes was dropped without a warning.
+
+### `overflow: auto`, `word-wrap`, and `position: sticky` work
+
+- `overflow: auto` and `scroll` clip like `hidden`. No scrollbar is drawn. They were ignored, so the content spilled out of the box.
+- `word-wrap` is read as `overflow-wrap`, the property it was renamed to.
+- `position: sticky` keeps the box where it lays out and holds the absolute boxes inside it. `top` and the other offsets do nothing.
+- `min-width` and `min-height` accept `min-content`, `max-content`, `fit-content`, and `stretch`, as `width` and `height` do.
+- In a table that names a height, a percentage-height box with `overflow: auto` or `scroll` takes its `min-height` while the rows are sized.
+- A wrapped inline span with `background-clip: text` no longer paints the glyphs of one line with the background of the next.
+
+The Tailwind classes `overflow-auto`, `overflow-scroll`, and `sticky` work too.
+
+A box with a fixed height and `overflow: auto` now cuts off what does not fit. Set `overflow: visible` to keep it.
+
 ## takumi-core@0.40.1
 
 ### Right-aligned lines ending in RTL text and U+3000 reach the edge

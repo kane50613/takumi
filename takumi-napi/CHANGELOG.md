@@ -1,3 +1,75 @@
+## @takumi-rs/core@2.24.0
+
+### Draw linear gradients at an angle faster
+
+A linear gradient that is not horizontal took several times as long to draw in 2.23 as in 2.22. It now takes about a quarter of its 2.23 time in WebAssembly and at most half of it in native builds. In WebAssembly, radial and conic gradients also draw in about half the time. Pixels are unchanged.
+
+### bun build includes the native addon
+
+`bun build --compile` now puts the native addon inside the executable, and `bun build --target=bun` copies it next to the bundle. Before, the output only ran where `node_modules` was present, unless you imported the addon as a file and set `TAKUMI_CORE_TARGET`. You can remove that workaround.
+
+To compile for another platform, install that platform's addon first, such as with `bun install --os=linux --cpu=x64`.
+
+### `<hr>`, `hidden`, `<dialog>`, and list `type` draw as in Chrome
+
+HTML and JSX now follow Chrome in these places:
+
+- `<hr>` draws a line. It took up space but drew nothing.
+- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden="until-found"`, which draws as before. An open `<dialog>` is a framed box over the content.
+- `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type="a">`.
+- `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.
+
+An `<hr>` you styled with only `height` and `background` gains a 1px border on each side, as it has in Chrome. Add `border: 0` to remove it.
+
+### A tree nested as deep as the limit renders natively
+
+A document nested about 200 levels or deeper crashed the Node.js process, since each level of layout and paint takes about 10 KB of stack and the render threads had 2 MiB. They now have 8 MiB, enough for the 512 levels the nesting limit allows, and a deeper document fails with the limit's error.
+
+Rust callers that render on their own threads can size them with `RENDER_STACK_SIZE`, which `takumi::prelude` exports:
+
+```rust
+use std::thread::Builder;
+use takumi::{prelude::*, render};
+
+let image = Builder::new()
+  .stack_size(RENDER_STACK_SIZE)
+  .spawn(move || {
+    let options = RenderOptions::builder()
+      .viewport(viewport)
+      .fonts(&fonts)
+      .node(node)
+      .build();
+
+    render(options)
+  })?
+  .join();
+```
+
+WebAssembly still runs out of stack at about 300 levels, since its frames run on the JavaScript engine's own stack, which a library cannot enlarge. It fails with an error rather than ending the process.
+
+### Checkboxes, radio buttons, `<progress>`, and `<meter>` draw
+
+These took up no space and drew nothing. They now draw as Chrome's light theme does, as vector shapes, from HTML and JSX. JSX `defaultChecked` checks the box.
+
+- `checked`, `disabled`, and `accent-color` change a checkbox or radio button. `appearance: none` leaves your own CSS box.
+- `<progress>` reads `value` and `max`, and draws an indeterminate bar at its start. `<meter>` also reads `min`, `low`, `high`, and `optimum`.
+- `appearance`, `accent-color`, and the `appearance-none`, `appearance-auto`, and `accent-*` utilities are new.
+- The content inside `<progress>` and `<meter>` is hidden, as in browsers that support them.
+- A translucent stroke, such as a translucent `circle` list marker, keeps its alpha in PDF.
+
+### `overflow: auto`, `word-wrap`, and `position: sticky` work
+
+- `overflow: auto` and `scroll` clip like `hidden`. No scrollbar is drawn. They were ignored, so the content spilled out of the box.
+- `word-wrap` is read as `overflow-wrap`, the property it was renamed to.
+- `position: sticky` keeps the box where it lays out and holds the absolute boxes inside it. `top` and the other offsets do nothing.
+- `min-width` and `min-height` accept `min-content`, `max-content`, `fit-content`, and `stretch`, as `width` and `height` do.
+- In a table that names a height, a percentage-height box with `overflow: auto` or `scroll` takes its `min-height` while the rows are sized.
+- A wrapped inline span with `background-clip: text` no longer paints the glyphs of one line with the background of the next.
+
+The Tailwind classes `overflow-auto`, `overflow-scroll`, and `sticky` work too.
+
+A box with a fixed height and `overflow: auto` now cuts off what does not fit. Set `overflow: visible` to keep it.
+
 ## @takumi-rs/core@2.23.2
 
 ### Fractional sizes and times render instead of throwing

@@ -1,3 +1,13 @@
+## takumi-svg@0.6.0
+
+### The Rust crates need Rust 1.101
+
+The minimum was 1.91. Run `rustup update stable` before you upgrade. If you cannot, stay on the Takumi version you use now. The npm packages and the prebuilt CLI binaries need no Rust.
+
+### Gradient borders made with `mask-composite` render
+
+`mask-composite`, `-webkit-mask-composite`, `mask-clip`, and `mask-origin` now work, also inside the `mask` shorthand. Before, a gradient border drawn with two masks and `exclude` came out as a solid block.
+
 ## takumi-svg@0.5.0
 
 ### Inline outlines wrap and paint over the inline-blocks inside them

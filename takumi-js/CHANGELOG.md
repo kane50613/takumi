@@ -1,3 +1,9 @@
+## takumi-js@2.24.0
+
+### A misspelled option prints a warning
+
+`render`, `measure`, `renderSvg`, `renderAnimation` and `ImageResponse` now warn about an option they do not have, such as `heigth`, and suggest the name you likely meant.
+
 ## takumi-js@2.23.1
 
 ### A native-only deployment can leave out `@takumi-rs/wasm`
