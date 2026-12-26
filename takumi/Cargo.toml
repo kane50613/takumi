@@ -31,7 +31,16 @@ default-features = false
 optional = true
 
 [features]
-default = ["raster-backend", "woff2", "woff", "svg-source", "image-decoding", "rayon", "font-face"]
+default = [
+  "raster-backend",
+  "woff2",
+  "woff",
+  "svg-source",
+  "image-decoding",
+  "avif",
+  "rayon",
+  "font-face",
+]
 raster-backend = ["dep:takumi-raster"]
 # Expose the backend crates wholesale under `takumi::unstable`. Everything behind
 # this flag is implementation surface with no semver guarantee.
@@ -45,6 +54,8 @@ png = ["takumi-core/png", "takumi-raster?/png"]
 jpeg = ["takumi-core/jpeg"]
 webp = ["takumi-core/webp", "takumi-raster?/webp"]
 gif = ["takumi-core/gif", "takumi-raster?/gif"]
+# AVIF stills. Apart from `image-decoding`, since it adds about 0.4 MB to a binary.
+avif = ["takumi-core/avif"]
 rayon = ["takumi-raster?/rayon"]
 # Raster rendering across pages, through takumi-core's block fragmentation.
 pages = ["takumi-raster?/pages"]

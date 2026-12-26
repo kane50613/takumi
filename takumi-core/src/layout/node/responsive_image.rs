@@ -657,7 +657,7 @@ mod tests {
       element(
         "picture",
         Node::container([
-          source(&[("srcset", "no.avif"), ("type", "image/avif")]),
+          source(&[("srcset", "no.jxl"), ("type", "image/jxl")]),
           source(&[("srcset", "wide.png"), ("media", "(min-width: 900px)")]),
           source(&[
             ("srcset", "small.png 400w, large.png 800w"),

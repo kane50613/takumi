@@ -15,6 +15,8 @@ use crate::{
   style::ImageScalingAlgorithm,
 };
 
+#[cfg(feature = "avif")]
+mod avif;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 mod frames;
 #[cfg(feature = "gif")]
@@ -47,6 +49,8 @@ mod png {
 }
 mod webp;
 
+#[cfg(feature = "avif")]
+use self::avif::{avif_dimensions, decode_avif};
 #[cfg(any(feature = "png", feature = "webp"))]
 pub(crate) use self::frames::covers_canvas;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
@@ -155,7 +159,7 @@ pub(super) const MAX_IMAGE_DIMENSION: u32 = 8192;
 
 /// Decoded images above this pixel count are rejected (RGBA cost = 4x). 8192 x 8192 — far above any
 /// sane OG-image asset, far below OOM territory.
-#[cfg(feature = "webp")]
+#[cfg(any(feature = "webp", feature = "avif"))]
 const MAX_IMAGE_PIXELS: u64 = MAX_IMAGE_DIMENSION as u64 * MAX_IMAGE_DIMENSION as u64;
 
 /// Rejects decoded images whose pixel count exceeds [`MAX_IMAGE_PIXELS`].
@@ -239,7 +243,9 @@ fn decode_stored(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
     Some(DetectedImageFormat::Png) => decode_png(bytes),
     Some(DetectedImageFormat::Jpeg) => decode_jpeg(bytes),
     Some(DetectedImageFormat::WebP) => decode_webp(bytes),
-    Some(DetectedImageFormat::Gif) | None => Err(DecodeError::Unsupported),
+    #[cfg(feature = "avif")]
+    Some(DetectedImageFormat::Avif) => decode_avif(bytes),
+    _ => Err(DecodeError::Unsupported),
   }
 }
 
@@ -260,7 +266,38 @@ pub(crate) fn detect_image_format(bytes: &[u8]) -> Option<DetectedImageFormat> {
     return Some(DetectedImageFormat::WebP);
   }
 
+  if is_avif(bytes) {
+    return Some(DetectedImageFormat::Avif);
+  }
+
   None
+}
+
+/// Whether the `ftyp` box names the `avif` brand, first or among the compatible ones.
+fn is_avif(bytes: &[u8]) -> bool {
+  let Some((&[a, b, c, d, b'f', b't', b'y', b'p'], brands)) = bytes.split_first_chunk() else {
+    return false;
+  };
+  let (length, brands) = match u32::from_be_bytes([a, b, c, d]) {
+    // The box reaches to the end of the file.
+    0 => (brands.len(), brands),
+    // The size follows in eight bytes.
+    1 => match brands.split_first_chunk() {
+      Some((&size, brands)) => (
+        usize::try_from(u64::from_be_bytes(size).saturating_sub(16)).unwrap_or(usize::MAX),
+        brands,
+      ),
+      None => return false,
+    },
+    size => ((size as usize).saturating_sub(8), brands),
+  };
+  let (brands, _) = brands[..length.min(brands.len())].as_chunks::<4>();
+
+  // The second word is a version.
+  brands
+    .iter()
+    .enumerate()
+    .any(|(index, brand)| index != 1 && brand == b"avif")
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -269,6 +306,7 @@ pub(crate) enum DetectedImageFormat {
   Jpeg,
   Gif,
   WebP,
+  Avif,
 }
 
 impl DetectedImageFormat {
@@ -279,6 +317,7 @@ impl DetectedImageFormat {
       Self::Jpeg => "image/jpeg",
       Self::Gif => "image/gif",
       Self::WebP => "image/webp",
+      Self::Avif => "image/avif",
     }
   }
 
@@ -289,6 +328,7 @@ impl DetectedImageFormat {
       Self::Jpeg => cfg!(feature = "jpeg"),
       Self::Gif => cfg!(feature = "gif"),
       Self::WebP => cfg!(feature = "webp"),
+      Self::Avif => cfg!(feature = "avif"),
     }
   }
 
@@ -298,6 +338,7 @@ impl DetectedImageFormat {
       Self::Jpeg => "JPEG",
       Self::Gif => "GIF",
       Self::WebP => "WebP",
+      Self::Avif => "AVIF",
     }
   }
 }
@@ -322,6 +363,7 @@ pub(crate) fn decodes_mime(mime: &str) -> bool {
     DetectedImageFormat::Jpeg,
     DetectedImageFormat::Gif,
     DetectedImageFormat::WebP,
+    DetectedImageFormat::Avif,
   ]
   .into_iter()
   .filter(|format| format.is_compiled_in())
@@ -367,7 +409,9 @@ pub(crate) fn bitmap_dimensions(bytes: &[u8]) -> Option<DecodeResult<(u32, u32)>
     DetectedImageFormat::Png => png_dimensions(bytes),
     DetectedImageFormat::Jpeg => jpeg_dimensions(bytes),
     DetectedImageFormat::WebP => webp_dimensions(bytes),
-    DetectedImageFormat::Gif => return None,
+    #[cfg(feature = "avif")]
+    DetectedImageFormat::Avif => avif_dimensions(bytes),
+    _ => return None,
   };
 
   // A source that would not decode is rejected before a backend, such as the PDF writer that embeds
@@ -425,7 +469,7 @@ pub(super) fn webp_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])
 }
 
 /// Straight-alpha RGBA `data` of a `width` by `height` image, premultiplied.
-#[cfg(any(feature = "png", feature = "webp", feature = "jpeg"))]
+#[cfg(any(feature = "png", feature = "webp", feature = "jpeg", feature = "avif"))]
 pub(super) fn rgba_buffer(data: Vec<u8>, (width, height): (u32, u32)) -> DecodeResult<ImageBuffer> {
   ImageBuffer::from_rgba_bytes(data, width, height).ok_or(DecodeError::InvalidBuffer)
 }

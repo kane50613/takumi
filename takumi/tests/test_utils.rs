@@ -101,6 +101,18 @@ const IMAGES: &[&str] = &[
   "assets/images/yeecord.png",
   "assets/images/luma.svg",
   "assets/images/luma-cover-0dfbf65d-0f58-4941-947c-d84a5b131dc0.jpeg",
+  "assets/images/avif/grid.avif",
+  "assets/images/avif/logo-alpha.avif",
+  "assets/images/avif/logo-premultiplied.avif",
+  "assets/images/avif/lossless.avif",
+  "assets/images/avif/matrices.avif",
+  "assets/images/avif/photo-420.avif",
+  "assets/images/avif/photo-422-10bit.avif",
+  "assets/images/avif/photo-444-12bit.avif",
+  "assets/images/avif/photo-gray.avif",
+  "assets/images/avif/text.avif",
+  "assets/images/avif/tiles.avif",
+  "assets/images/avif/turned.avif",
 ];
 
 const TEST_VIEWPORT: (u32, u32) = (1200, 630);
