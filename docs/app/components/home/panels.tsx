@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, Fragment, type ReactNode } from "react";
 import { Link } from "waku";
 import { cn } from "~/lib/utils";
 import { type Colors, Letter, Tiles } from "../mark";
@@ -23,7 +23,7 @@ function Card({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("@container relative aspect-[1200/630] overflow-hidden", className)}>
+    <div className={cn("sheet @container relative aspect-[1200/630] overflow-hidden", className)}>
       <p className="absolute top-[8cqw] left-[6cqw] w-[44cqw] text-[8cqw] leading-[0.95] font-semibold tracking-[-0.045em]">
         {title}
       </p>
@@ -113,7 +113,7 @@ function Page({ className, children }: { className?: string; children: ReactNode
   return (
     <div
       className={cn(
-        "@container relative aspect-[210/297] w-[min(78cqw,50cqh)] overflow-hidden",
+        "sheet @container relative aspect-[210/297] w-[min(78cqw,50cqh)] overflow-hidden",
         className,
       )}
     >
@@ -198,8 +198,8 @@ function Charts() {
       {BARS.map(([height, color, share]) => (
         <i
           key={height}
-          className="rounded-t-full"
-          style={{ height: `${height}cqh`, background: color, flex: share }}
+          className="bar -mb-[6cqh] rounded-t-full"
+          style={{ height: `${height + 6}cqh`, background: color, flex: share }}
         />
       ))}
     </div>
@@ -211,7 +211,7 @@ function Scripts() {
     <div
       key={top}
       className={cn(
-        "absolute -inset-x-[100cqw] h-[36.5cqh] mask-center mask-repeat-x mask-size-[auto_100%]",
+        "script absolute -inset-x-[100cqw] h-[36.5cqh] mask-center mask-repeat-x mask-size-[auto_100%]",
         row === 1 ? "bg-(--rose)" : "bg-(--ink)",
         top,
       )}
@@ -222,17 +222,17 @@ function Scripts() {
 
 const DIM: Colors = [["#141414", "#212123"]];
 const GLOW: Colors = [
-  ["linear-gradient(#2a1f5c, #1d2f6b)", "linear-gradient(100deg, #6f9bff, #a98bff 50%, #ff8fd0)"],
-  ["linear-gradient(#ffb25e, #ffd98a)", "radial-gradient(#fff6dc, #ffe2a0)"],
+  ["linear-gradient(#2a0a5e, #0b1a6b)", "linear-gradient(100deg, #1f5bff, #5b3bff 50%, #d61fae)"],
+  ["linear-gradient(#ff7a1a, #ffa51f)", "radial-gradient(#fff36b, #ffc21a)"],
   [
-    "repeating-linear-gradient(45deg, #ffa8c8 0 6%, #ffbcd5 6% 12%)",
-    "conic-gradient(#a34f98, #ffd3e4, #a34f98)",
+    "repeating-linear-gradient(45deg, #ff9dc8 0 6%, #ffb0d3 6% 12%)",
+    "conic-gradient(#b5179e, #ffc4dc, #b5179e)",
   ],
-  ["radial-gradient(#ffe0ea, #ff9dc0)", "repeating-radial-gradient(#121212 0 8%, #33252b 8% 16%)"],
-  ["linear-gradient(#5fd0b8, #1f7384)", "linear-gradient(#f3fffb, #b5f0df)"],
+  ["radial-gradient(#ffb0d3, #ff5fa8)", "repeating-radial-gradient(#121212 0 8%, #33252b 8% 16%)"],
+  ["linear-gradient(#00d5b0, #006d8f)", "linear-gradient(#ffffff, #8df7e3)"],
   [
-    "conic-gradient(#1d2f6b, #ff8fd0, #1d2f6b)",
-    "linear-gradient(100deg, #ffffff, #b4b4c6 40%, #4c4c60 55%, #ffffff)",
+    "conic-gradient(#0b1a6b, #ff4fd8, #0b1a6b)",
+    "linear-gradient(100deg, #ffffff, #b9b9c9 40%, #4a4a5c 55%, #ffffff)",
   ],
 ];
 
@@ -256,6 +256,8 @@ const PANELS: {
   color: string;
   /** Whether the art moves without the page being scrolled. */
   moves?: boolean;
+  /** Whether the panel stays for a while, as its art follows the scrolling sideways. */
+  holds?: boolean;
 }[] = [
   {
     name: "Share images",
@@ -280,12 +282,14 @@ const PANELS: {
     name: "Charts",
     to: "/docs/charts",
     art: <Charts />,
+    moves: true,
     color: "bg-(--pink) text-(--ink)",
   },
   {
     name: "Any script",
     to: "/docs/fonts",
     art: <Scripts />,
+    holds: true,
     color: "bg-(--paper) text-(--ink)",
   },
   { name: "Effects", to: "/docs/effects", art: <Effects />, color: "bg-(--night) text-(--day)" },
@@ -295,19 +299,22 @@ const PANELS: {
 export function Panels() {
   return (
     <Deck>
-      {PANELS.map(({ name, to, art, color, moves }) => (
-        <section key={name} className={cn("panel", color)}>
-          <div aria-hidden>{art}</div>
-          <h2 className="absolute top-5 left-5 text-[clamp(3rem,9cqw,8.5rem)] leading-[0.9] font-semibold tracking-[-0.055em] sm:top-8 sm:left-8">
-            <Link
-              to={to}
-              className="outline-none after:absolute after:-inset-8 after:h-[100svh] after:w-[100vw] focus-visible:underline"
-            >
-              {name}
-            </Link>
-          </h2>
-          {moves && <PauseButton className="absolute top-5 right-3 sm:top-8 sm:right-6" />}
-        </section>
+      {PANELS.map(({ name, to, art, color, moves, holds }) => (
+        <Fragment key={name}>
+          <section className={cn("panel", color)}>
+            <div aria-hidden>{art}</div>
+            <h2 className="absolute top-5 left-5 text-[clamp(3rem,9cqw,8.5rem)] leading-[0.9] font-semibold tracking-[-0.055em] sm:top-8 sm:left-8">
+              <Link
+                to={to}
+                className="outline-none after:absolute after:-inset-8 after:h-[100svh] after:w-[100vw] focus-visible:underline"
+              >
+                {name}
+              </Link>
+            </h2>
+            {moves && <PauseButton className="absolute top-5 right-3 sm:top-8 sm:right-6" />}
+          </section>
+          {holds && <div className="hold" />}
+        </Fragment>
       ))}
     </Deck>
   );

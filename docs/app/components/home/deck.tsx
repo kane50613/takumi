@@ -14,11 +14,16 @@ export function Deck({ children }: { children: ReactNode }) {
       getComputedStyle(panel).position === "sticky"
     ) {
       const top = currentTarget.getBoundingClientRect().top + scrollY;
-      const index = [...currentTarget.children].indexOf(panel);
+      const children = [...currentTarget.children] as HTMLElement[];
+      const before = children.slice(0, children.indexOf(panel));
 
-      scrollTo({ top: top + index * panel.offsetHeight });
+      scrollTo({ top: before.reduce((sum, { offsetHeight }) => sum + offsetHeight, top) });
     }
   };
 
-  return <div onFocus={follow}>{children}</div>;
+  return (
+    <div onFocus={follow} className="deck">
+      {children}
+    </div>
+  );
 }

@@ -1,7 +1,6 @@
-const coral = "#f58168";
+const orange = "#ff6038";
 const ink = "#121212";
-const pink = "#ffc4da";
-const peach = "#ffe3d8";
+const pink = "#ffb0d3";
 const white = "#ffffff";
 const oval = "50%";
 const arch = "50% 50% 0 0 / 60% 60% 0 0";
@@ -99,8 +98,8 @@ const letters: Record<string, Box[]> = {
 };
 
 const LOGO: Colors = [
-  [peach, ink],
-  [white, coral],
+  [orange, ink],
+  [white, orange],
   [ink, pink],
   [pink, ink],
   [ink, white],
@@ -109,9 +108,9 @@ const LOGO: Colors = [
 
 /** Every letter goes from light to dark, so it stands out from the end of the one before it. */
 const LIT: Record<string, Colors> = {
-  Blog: [[ink, "linear-gradient(100deg, #ffe3d8, #ffc4da 45%, #f58168)"]],
-  Product: [[pink, "linear-gradient(100deg, #f58168, #6b3340 45%, #121212)"]],
-  Tech: [[peach, "linear-gradient(100deg, #f58168, #5a332b 45%, #121212)"]],
+  Blog: [[ink, "linear-gradient(100deg, #ffffff, #ffb0d3 45%, #ff6038)"]],
+  Product: [[pink, "linear-gradient(100deg, #ff6038, #7a2340 45%, #121212)"]],
+  Tech: [[white, "linear-gradient(100deg, #ff6038, #ff8fc0 50%, #121212)"]],
 };
 
 /** Where a box sits in its tile, so that boxes of one letter share one gradient. */

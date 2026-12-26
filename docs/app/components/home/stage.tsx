@@ -31,7 +31,10 @@ function fit(shape: Size, room: Size): Size {
   return { width: shape.width * scale, height: shape.height * scale };
 }
 
-/** A frame that changes shape while Takumi draws the mark again for each one, until someone takes hold of it. */
+/**
+ * A frame that changes shape while Takumi draws the mark again for each one, until someone takes hold of it.
+ * The element around it gets `--turn`, which goes from 0 to 1 between two shapes.
+ */
 export function Stage() {
   const stage = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
@@ -116,6 +119,7 @@ export function Stage() {
     size.current = fit(FIRST, room());
     draw();
 
+    const section = stage.current?.parentElement;
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let shape = 0;
     let since = performance.now();
@@ -188,6 +192,10 @@ export function Stage() {
       const flowed = (held.current || !isPaused()) && flow(passed);
 
       before = now;
+      section?.style.setProperty(
+        "--turn",
+        `${held.current ? 0 : Math.min(1, (now - since) / (HOLD + MOVE))}`,
+      );
 
       if (flowed || morphed) {
         draw();
@@ -268,14 +276,14 @@ export function Stage() {
             fetchPriority="high"
             width={1200}
             height={630}
-            className="absolute inset-0 size-full bg-[#ffe3d8] dark:brightness-95"
+            className="absolute inset-0 size-full bg-[#ff6038]"
           />
         )}
         <canvas
           ref={canvas}
           role="img"
           aria-label="The word Takumi in six letters built from CSS boxes"
-          className="absolute inset-0 size-full dark:brightness-95"
+          className="absolute inset-0 size-full"
         />
         <button
           type="button"

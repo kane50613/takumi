@@ -3,14 +3,14 @@
 .panel {
   --paper: #ffffff;
   --ink: #121212;
-  --mist: #ffe3d8;
-  --pink: #ffd0e0;
-  --rose: #f58168;
+  --mist: #ffc2a6;
+  --pink: #ffb0d3;
+  --rose: #ff6038;
   --night: #121212;
   --day: #ffffff;
-  --fog: #ffe3d8;
-  --petal: #ffc4da;
-  --sun: #f58168;
+  --fog: #ffc2a6;
+  --petal: #ffb0d3;
+  --sun: #ff6038;
 
   position: relative;
   height: 100svh;
@@ -18,20 +18,27 @@
   container-type: size;
 }
 
+/* A card or a page that lies on others. */
+.sheet {
+  box-shadow:
+    0 0.4cqh 1cqh rgb(0 0 0 / 0.12),
+    0 2.5cqh 7cqh rgb(0 0 0 / 0.28);
+}
+
 .dark .panel {
   --paper: #121214;
   --ink: #f1f1f2;
-  --mist: #231815;
-  --pink: #40202c;
-  --rose: #ee7c63;
+  --mist: #5e1d10;
+  --pink: #6b1440;
+  --rose: #ff6038;
   --night: #0c0c0d;
   --day: #f1f1f2;
-  --fog: #f6d6ca;
-  --petal: #f7bbd1;
-  --sun: #ee7c63;
+  --fog: #ffc2a6;
+  --petal: #ffb0d3;
+  --sun: #ff6038;
 }
 
-/* Nothing moves but what the reader scrolls: no zoom, no parallax. The light only fades. */
+/* What follows the scrolling moves on one axis: no zoom, no parallax. The light only fades. */
 @supports ((animation-timeline: view()) and (animation-range: entry)) {
   .glow {
     animation: panel-glow linear both;
@@ -51,6 +58,14 @@
     animation: panel-hop calc(var(--beat) * 2) calc(var(--beat) * (var(--at) - 2)) infinite both;
   }
 
+  .bar {
+    animation: panel-bar 2.6s ease-in-out infinite alternate;
+  }
+
+  .bar:nth-child(even) {
+    animation-direction: alternate-reverse;
+  }
+
   .ball {
     transform-origin: bottom;
     animation: panel-ball var(--beat) infinite;
@@ -62,8 +77,52 @@
   }
 }
 
-:root[data-paused] :is(.hop, .ball, .struck) {
+:root[data-paused] :is(.bar, .hop, .ball, .struck) {
   animation-play-state: paused;
+}
+
+/* The rows of scripts run sideways, every other one the other way, while their panel stays. A panel that
+   stays has no scroll position of its own, so the space below it is what they follow. */
+@supports (timeline-scope: --hold) {
+  @media (prefers-reduced-motion: no-preference) {
+    .deck {
+      timeline-scope: --hold;
+    }
+
+    .hold {
+      height: 150svh;
+      view-timeline: --hold;
+    }
+
+    .script {
+      animation: panel-script linear both;
+      animation-timeline: --hold;
+    }
+
+    .script:nth-child(even) {
+      animation-direction: reverse;
+    }
+  }
+}
+
+@keyframes panel-script {
+  from {
+    transform: translateX(50cqw);
+  }
+
+  to {
+    transform: translateX(-50cqw);
+  }
+}
+
+@keyframes panel-bar {
+  from {
+    transform: translateY(5cqh);
+  }
+
+  to {
+    transform: translateY(-5cqh);
+  }
 }
 
 @keyframes panel-glow {

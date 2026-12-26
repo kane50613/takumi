@@ -3,74 +3,70 @@
 import { useEffect, useRef, useState } from "react";
 import type { Project } from "~/data/showcase";
 import { Tile } from "../wall";
-import { isPaused } from "./pause";
+import { PauseButton, Ring } from "./pause";
 import "./made.css";
 
 const BATCH = 8;
-const HOLD = 6000;
 
-function batchAt(projects: Project[], turn: number) {
-  const start = (turn * BATCH) % projects.length;
-
-  return projects.slice(start, start + BATCH);
-}
-
-/** One batch of projects at a time. The next batch pushes it up and out. */
+/** One batch of projects at a time. When the ring beside the heading is full, the next batch pushes it up and out. */
 export function Made({ projects }: { projects: Project[] }) {
-  const wall = useRef<HTMLUListElement>(null);
+  const made = useRef<HTMLDivElement>(null);
   const [turn, setTurn] = useState(0);
-  const before = turn > 0 ? batchAt(projects, turn - 1) : [];
+  const batches = Math.ceil(projects.length / BATCH);
+  const batchAt = (at: number) =>
+    projects.slice((at % batches) * BATCH, ((at % batches) + 1) * BATCH);
+  const now = batchAt(turn);
+  const before = turn > 0 ? batchAt(turn - 1) : [];
 
   useEffect(() => {
-    const list = wall.current;
-
-    if (!list || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!made.current) {
       return;
     }
 
-    let timer: ReturnType<typeof setInterval> | undefined;
+    const seen = new IntersectionObserver(([{ isIntersecting, target }]) =>
+      target.toggleAttribute("data-seen", isIntersecting),
+    );
 
-    const change = async () => {
-      await Promise.allSettled(
-        batchAt(projects, turn + 1).map(({ image }) =>
-          Object.assign(new Image(), { src: image }).decode(),
-        ),
-      );
+    seen.observe(made.current);
 
-      // Nothing changes under a pointer or the keyboard.
-      if (!isPaused() && !document.hidden && !list.matches(":hover, :focus-within")) {
-        setTurn(turn + 1);
-      }
-    };
+    return () => seen.disconnect();
+  }, []);
 
-    const seen = new IntersectionObserver(([{ isIntersecting }]) => {
-      clearInterval(timer);
-      timer = isIntersecting ? setInterval(change, HOLD) : undefined;
-    });
-
-    seen.observe(list);
-
-    return () => {
-      seen.disconnect();
-      clearInterval(timer);
-    };
-  }, [turn, projects]);
+  const change = async () => {
+    await Promise.allSettled(
+      batchAt(turn + 1).map(({ image }) => Object.assign(new Image(), { src: image }).decode()),
+    );
+    setTurn(turn + 1);
+  };
 
   return (
-    <ul ref={wall} className="made grid grid-cols-2 lg:grid-cols-4">
-      {batchAt(projects, turn).map((project, place) => (
-        <li key={place} className="relative overflow-hidden">
-          {before[place] && (
-            <img
-              key={before[place].url}
-              src={before[place].image}
-              alt=""
-              className="leaving absolute inset-0 size-full"
-            />
-          )}
-          <Tile key={project.url} project={project} className={before[place] && "arriving"} />
-        </li>
-      ))}
-    </ul>
+    <div ref={made} className="made">
+      <div className="flex items-center gap-5 px-5 pt-20 pb-8 max-sm:justify-between sm:gap-8 sm:px-8 sm:pt-28 sm:pb-12">
+        <h2
+          id="made"
+          className="text-[clamp(2.5rem,7vw,6rem)] leading-[0.95] font-semibold tracking-[-0.05em]"
+        >
+          Made with Takumi
+        </h2>
+        <PauseButton className="shrink-0">
+          <Ring key={turn} className="fill" onAnimationEnd={change} />
+        </PauseButton>
+      </div>
+      <ul className="grid grid-cols-2 lg:grid-cols-4">
+        {now.map((project, place) => (
+          <li key={place} className="relative overflow-hidden">
+            {before[place] && (
+              <img
+                key={before[place].url}
+                src={before[place].image}
+                alt=""
+                className="leaving absolute inset-0 size-full"
+              />
+            )}
+            <Tile key={project.url} project={project} className={before[place] && "arriving"} />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
