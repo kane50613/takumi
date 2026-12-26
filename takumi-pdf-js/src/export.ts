@@ -17,6 +17,7 @@ import {
   toNativeSource,
   splitExtras,
   type SourceExtras,
+  warnUnknownOptions,
   WasmModule,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
@@ -31,6 +32,7 @@ import initWasm, {
   type RendererOptions,
   type SyncInitInput,
 } from "../pkg/takumi_pdf_wasm";
+import { measureOptionNames, prepareOptionNames, renderOptionNames } from "./options";
 
 const wasm = new WasmModule(initWasm, initWasmSync);
 
@@ -497,6 +499,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
 
   /** Reads what a document and its bands need under `options`, then loads their font subsets and fetches their images. */
   prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+    warnUnknownOptions("prepare", options, prepareOptionNames);
+
     return this.read(node, options, prepareSource);
   }
 
@@ -510,11 +514,16 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     node: PreparedSource | NodeInput,
     options: RenderOptions = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
-    const { inner, fonts } = await this.ready();
+    warnUnknownOptions("render", options, renderOptionNames);
+
+    const [{ inner, fonts }, prepared] = await Promise.all([
+      this.ready(),
+      node instanceof Prepared ? node : this.read(node, options, readSource),
+    ]);
 
     return renderPrepared(
       fonts,
-      node instanceof Prepared ? node : await this.read(node, options, readSource),
+      prepared,
       node instanceof Prepared ? options : { signal: options.signal },
       (native, opts) => inner.render(native, opts),
     );
@@ -537,6 +546,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     node: PreparedSource | NodeInput,
     options: MeasureOptions = {},
   ): Promise<MeasuredSize> {
+    warnUnknownOptions("measure", options, measureOptionNames);
+
     const { inner, fonts } = await this.ready();
 
     if (node instanceof Prepared) {
@@ -564,12 +575,14 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     options: PrepareOptions | RenderOptions,
     collect: typeof prepareSource,
   ): Promise<PreparedSource> {
-    const { inner, fonts } = await this.ready();
     const {
       extras,
       layout: { header, footer, pages, css, ...rest },
     } = splitExtras(options);
-    const document = await resolveLayout(node, { header, footer, pages, css });
+    const [{ inner, fonts }, document] = await Promise.all([
+      this.ready(),
+      resolveLayout(node, { header, footer, pages, css }),
+    ]);
     const layout = { ...rest, ...document.layout };
 
     return collect(fonts, document.node, layout, extras, (request) =>

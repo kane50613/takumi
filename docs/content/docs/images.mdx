@@ -34,6 +34,20 @@ A relative URL such as `/logo.png` is left blank, with a warning. Use the full U
 
 A render with no `width` has nothing for `100vw` or `vw` sizes to measure against, so it takes the widest candidate.
 
+## Inline SVG [#inline-svg]
+
+Write `<svg>` in the markup. `currentColor` takes the text color around it, and a component from an icon library works the same way.
+
+```tsx
+<div style={{ color: "tomato" }}>
+  <svg viewBox="0 0 24 24" width={48} height={48} fill="currentColor">
+    <circle cx="12" cy="12" r="10" />
+  </svg>
+</div>
+```
+
+An SVG file in an `<img>` does not see the text color of the page. `currentColor` in it is black, unless the file sets a `color`.
+
 ## Pre-fetched images
 
 Name your own bytes in `images`, then use the name as a `src` or in `url()`.
@@ -155,7 +169,7 @@ const images = {
 
 ## Decode limits
 
-Each side of an image can be at most 8192 pixels. An animated one can total four times that across its frames, and frames past 1024 are dropped.
+Each side of an image can be at most 8192 pixels. The frames of an animated one can total four times 8192 × 8192 pixels, and frames past 1024 are dropped.
 
 ## Prepare on your own renderer
 

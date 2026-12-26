@@ -197,7 +197,7 @@ fn should_apply_text_indent(
 ) -> bool {
   let text_indent = &context.style.misc_inherited1_data.text_indent;
 
-  if text_indent.amount.to_px(&context.sizing, 1.0) == 0.0 {
+  if !text_indent.amount.may_be_nonzero(&context.sizing) {
     return false;
   }
 
@@ -257,9 +257,9 @@ fn has_unpositioned_floats(item_results: &InlineItemResults<'_, '_>) -> bool {
 }
 
 /// Blink's `ComputeLineMarginsForSelf`.
-fn line_margins(node: &RenderNode) -> LineBoxStrut {
+fn line_margins(node: &RenderNode, containing_block_width: f32) -> LineBoxStrut {
   LineBoxStrut::from_physical(
-    node.margin_px(),
+    node.margin_px(containing_block_width),
     node.context.style.inherited_data.direction,
   )
 }
@@ -273,16 +273,18 @@ fn line_borders(node: &RenderNode) -> LineBoxStrut {
 }
 
 /// Blink's `ComputeLinePadding`.
-fn line_padding(node: &RenderNode) -> LineBoxStrut {
+fn line_padding(node: &RenderNode, containing_block_width: f32) -> LineBoxStrut {
   LineBoxStrut::from_physical(
-    node.padding_px(),
+    node.padding_px(containing_block_width),
     node.context.style.inherited_data.direction,
   )
 }
 
 /// Blink's `ComputeInlineEndSize`.
-fn compute_inline_end_size(node: &RenderNode) -> LayoutUnit {
-  line_margins(node).inline_end + line_borders(node).inline_end + line_padding(node).inline_end
+fn compute_inline_end_size(node: &RenderNode, containing_block_width: f32) -> LayoutUnit {
+  line_margins(node, containing_block_width).inline_end
+    + line_borders(node).inline_end
+    + line_padding(node, containing_block_width).inline_end
 }
 
 /// Blink's `NeedsAccurateEndPosition`: the line's end paints, so it must not be approximate.
@@ -669,7 +671,11 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
         let mut item_result = InlineItemResult::new(item, 0, 0..0, false, false, false);
 
-        Self::compute_open_tag_result(item, &mut item_result);
+        Self::compute_open_tag_result(
+          item,
+          &mut item_result,
+          self.constraint_space.percentage_basis(),
+        );
         self.cloned_box_decorations_initial_size += item_result.inline_size;
         self.cloned_box_decorations_end_size += item_result.margins.inline_end
           + item_result.borders.inline_end
@@ -2455,7 +2461,13 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     // Margins before overflow: negative ones may bring the item back onto the line.
     let result_index = self.add_item(item_index, line_info);
-    let margins = line_margins(object.node());
+    // Blink's `ComputeLineMarginsForVisualContainer`.
+    let margins = LineBoxStrut::from_physical(
+      object
+        .node()
+        .margin_px(self.constraint_space.percentage_basis()),
+      TextDirection::Ltr,
+    );
     let inline_margins = margins.inline_sum();
 
     line_info.results[result_index].margins = margins;
@@ -2623,7 +2635,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     for item in &self.items()[item_index..] {
       if item.item_type == InlineItemType::CloseTag {
         if let Some(object) = item.layout_object {
-          inline_end_size += compute_inline_end_size(object.node());
+          inline_end_size +=
+            compute_inline_end_size(object.node(), self.constraint_space.percentage_basis());
         }
 
         continue;
@@ -2836,6 +2849,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   pub(crate) fn compute_open_tag_result(
     item: &InlineItem<'_>,
     item_result: &mut InlineItemResult<'_, '_>,
+    containing_block_width: f32,
   ) -> bool {
     debug_assert_eq!(item.item_type, InlineItemType::OpenTag);
 
@@ -2849,8 +2863,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     }
 
     let borders = line_borders(node);
-    let padding = line_padding(node);
-    let margins = line_margins(node);
+    let padding = line_padding(node, containing_block_width);
+    let margins = line_margins(node, containing_block_width);
     let has_edge = |strut: &LineBoxStrut| *strut != LineBoxStrut::default();
 
     if !has_edge(&borders) && !has_edge(&padding) && !has_edge(&margins) {
@@ -2875,7 +2889,11 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       return;
     };
 
-    if Self::compute_open_tag_result(item, &mut line_info.results[result_index]) {
+    if Self::compute_open_tag_result(
+      item,
+      &mut line_info.results[result_index],
+      self.constraint_space.percentage_basis(),
+    ) {
       let inline_size = line_info.results[result_index].inline_size;
 
       // A negative margin may bring the position back.
@@ -2935,7 +2953,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     let result_index = self.add_item(item_index, line_info);
 
     if let Some(object) = item.layout_object {
-      let inline_size = compute_inline_end_size(object.node());
+      let inline_size =
+        compute_inline_end_size(object.node(), self.constraint_space.percentage_basis());
       let item_result = &mut line_info.results[result_index];
 
       item_result.inline_size = inline_size;

@@ -50,13 +50,13 @@ describe("class components", () => {
     expect(node).toMatchObject({ type: "text", text: "Hello memo" });
   });
 
-  test("a class component inside an svg serializes as React DOM writes it", () => {
+  test("a class component inside an svg serializes as React DOM writes it", async () => {
     const svg = (
       <svg xmlns="http://www.w3.org/2000/svg">
         <Dot />
       </svg>
     );
 
-    expect(serializeSvg(svg)).toBe(renderToStaticMarkup(svg));
+    expect(await serializeSvg(svg)).toBe(renderToStaticMarkup(svg));
   });
 });

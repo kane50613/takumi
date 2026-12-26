@@ -303,6 +303,7 @@ fn inline_span_decoration(
   node: &RenderNode,
   depth: usize,
   id: usize,
+  containing_block_width: f32,
 ) -> Option<InlineDecoration<'_>> {
   if !is_inline_span(node, depth) {
     return None;
@@ -329,7 +330,7 @@ fn inline_span_decoration(
     font: BoxFont::of(&node.context),
     paints,
     color,
-    padding: node.padding_px(),
+    padding: node.padding_px(containing_block_width),
     border,
     radius: Sides([
       style.surround_data.border_top_left_radius.clone(),
@@ -424,8 +425,12 @@ struct OpenSpan<'c> {
 }
 
 impl<'c> InlineSpans<'c> {
-  /// The spans of the items `block` lays out.
-  pub(crate) fn of(block: &'c RenderNode, items_data: &InlineNodeData<'c>) -> Self {
+  /// The spans of the items `block` lays out in a content box `containing_block_width` wide.
+  pub(crate) fn of(
+    block: &'c RenderNode,
+    items_data: &InlineNodeData<'c>,
+    containing_block_width: f32,
+  ) -> Self {
     let mut spans: Vec<ProcessedInlineSpan<'c>> = Vec::new();
     let mut item_spans = Vec::with_capacity(items_data.items.len());
     let mut ancestors = Vec::new();
@@ -449,14 +454,15 @@ impl<'c> InlineSpans<'c> {
       let span = match item.item_type {
         InlineItemType::OpenTag => {
           let decoration =
-            inline_span_decoration(node, ancestors.len() + 1, next_span).map(|decoration| {
-              next_span += 1;
+            inline_span_decoration(node, ancestors.len() + 1, next_span, containing_block_width)
+              .map(|decoration| {
+                next_span += 1;
 
-              Rc::new(DecorationLink {
-                decoration,
-                parent: current.chain.clone(),
-              })
-            });
+                Rc::new(DecorationLink {
+                  decoration,
+                  parent: current.chain.clone(),
+                })
+              });
 
           if let Some(decoration) = &decoration {
             node_decorations.insert(node.context.box_id(), Rc::clone(decoration));
@@ -528,8 +534,8 @@ impl<'c> InlineSpans<'c> {
             decorations: current.chain.clone(),
             paint_width: 0.0,
             paint_height: 0.0,
-            margin: node.margin_px(),
-            padding: node.padding_px(),
+            margin: node.margin_px(containing_block_width),
+            padding: node.padding_px(containing_block_width),
             border: node.border_px(),
             baseline_offset: None,
           }));

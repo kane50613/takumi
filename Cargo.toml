@@ -39,7 +39,7 @@ log = "0.4"
 napi-build = "2"
 napi-derive = "3"
 pastey = "0.2"
-pdf-writer = "0.15"
+pdf-writer = "0.16"
 precomputed-hash = "0.1"
 pretty_assertions = "1"
 quick-xml = "0.42"
@@ -235,7 +235,7 @@ incremental = true
 # Crates that run at most once per image (parse/decode/encode), never per pixel.
 # Size-optimizing them is perf-neutral (verified via the napi JS bench). Hot
 # raster/shaping and image-webp stay at opt-level 3, as do the exceptions below.
-# takumi-wasm/package.json lowers every dependency with no entry here to "s".
+# The package.json of each WASM package lowers every dependency with no entry here to "s".
 [profile.release.package.imagesize]
 opt-level = "z"
 [profile.release.package.cssparser]

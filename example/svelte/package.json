@@ -17,9 +17,9 @@
   },
   "devDependencies": {
     "@sveltejs/adapter-vercel": "^7.0.5",
-    "@sveltejs/kit": "^3.5.0",
+    "@sveltejs/kit": "^3.5.3",
     "@tailwindcss/vite": "catalog:",
-    "svelte": "^5.60.2",
+    "svelte": "^5.62.0",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:"

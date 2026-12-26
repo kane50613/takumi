@@ -57,7 +57,6 @@ version = "0.41.1"
 default-features = false
 features = ["woff2", "png", "fragmentation"]
 
-
 [lints]
 workspace = true
 

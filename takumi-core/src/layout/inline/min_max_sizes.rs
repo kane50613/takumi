@@ -188,9 +188,9 @@ impl<'c> InlineNode<'c> {
   }
 }
 
-/// The inline sum of `node`'s margins in a container of `direction`.
+/// The inline sum of `node`'s margins in a container of `direction`, whose width is not known yet.
 fn float_inline_margins(node: &RenderNode, direction: TextDirection) -> LayoutUnit {
-  LineBoxStrut::from_physical(node.margin_px(), direction).inline_sum()
+  LineBoxStrut::from_physical(node.margin_px(0.0), direction).inline_sum()
 }
 
 #[cfg(test)]

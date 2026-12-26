@@ -94,7 +94,7 @@ impl RenderNode {
       FragmentItems::from_lines(
         items_data,
         lines,
-        &mut InlineSpans::of(self, items_data),
+        &mut InlineSpans::of(self, items_data, layout.content_box_size().width),
         layout,
         &self.context,
         atomic_inline,
@@ -111,7 +111,7 @@ impl RenderNode {
   /// The spans `items`, this node's fragment items, paint with.
   pub(crate) fn inline_spans(&self, items: &FragmentItems) -> InlineSpans<'_> {
     let items_data = InlineNode::new(self).collect_inlines();
-    let mut spans = InlineSpans::of(self, &items_data);
+    let mut spans = InlineSpans::of(self, &items_data, items.content_box.width());
 
     items.size_box_spans(&mut spans.spans);
     spans
@@ -235,7 +235,7 @@ impl RenderNode {
     {
       Vec::new()
     } else {
-      let spans = InlineSpans::of(self, items_data);
+      let spans = InlineSpans::of(self, items_data, layout.content_box_size().width);
       let fragments = line_span_fragments(lines, &spans, layout.content_box_offset());
 
       containing_blocks(&fragments, self.context.style.inherited_data.direction)

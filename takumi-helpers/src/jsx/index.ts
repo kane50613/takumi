@@ -4,7 +4,13 @@ import { rootResult, type ConvertedNodes } from "../root";
 import type { Node, NodeMetadata, RgbaImage, ReactElementLike } from "../types";
 import { NodeMetadataReader, type HtmlProps } from "./metadata";
 export type { HtmlProps } from "./metadata";
-import { callWithDispatcher, getProperty, readContext, type RenderEnv } from "./dispatcher";
+import {
+  callWithDispatcher,
+  enterContext,
+  getElementChildren,
+  getProperty,
+  type RenderEnv,
+} from "./dispatcher";
 import type { defaultStylePresets } from "./style-presets";
 import { serializeSvg } from "./svg";
 import { fromStaticMarkup } from "../html/markup";
@@ -12,7 +18,6 @@ import { isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
 import {
   isAsciiWhitespace,
   componentRenderer,
-  isFunctionComponent,
   isHtmlElement,
   isUnrenderedElement,
   isReactForwardRef,
@@ -75,10 +80,6 @@ export async function fromJsx(
   return rootResult(await builder.build(element));
 }
 
-const REACT_CONTEXT_TYPE = Symbol.for("react.context");
-const REACT_PROVIDER_TYPE = Symbol.for("react.provider");
-const REACT_CONSUMER_TYPE = Symbol.for("react.consumer");
-
 const MAX_CONCURRENT_ITERABLE_RESOLUTION = 8;
 
 /** The elements whose descendants React DOM's `getChildFormatContext` gives no `<select>` value. */
@@ -117,7 +118,7 @@ class NodeBuilder implements RenderEnv {
   ) {}
 
   async build(element: ReactNode | ReactElementLike): Promise<ConvertedNodes> {
-    if (element === undefined || element === null || element === false) {
+    if (element === undefined || element === null || typeof element === "boolean") {
       return emptyResult();
     }
 
@@ -191,7 +192,11 @@ class NodeBuilder implements RenderEnv {
 
     if (isHtmlElement(element, "svg")) {
       return nodeResult(
-        image({ src: serializeSvg(element), ...pixelDimensions(element.props), ...metadata }),
+        image({
+          src: await serializeSvg(element, this),
+          ...pixelDimensions(element.props),
+          ...metadata,
+        }),
       );
     }
 
@@ -208,31 +213,10 @@ class NodeBuilder implements RenderEnv {
     };
   }
 
-  /**
-   * Resolves context providers and consumers. A `react.context` type is a provider on React 19
-   * and a consumer on 18, told apart by its render-prop children.
-   */
   private tryContext(element: ReactElementLike): Promise<ConvertedNodes> | undefined {
-    const type = element.type;
-    if (typeof type !== "object" || type === null) return;
+    const entered = enterContext(element, this);
 
-    const tag = getProperty(type, "$$typeof");
-
-    if (tag === REACT_PROVIDER_TYPE) {
-      return this.childrenWithContext(element, getProperty(type, "_context"));
-    }
-
-    if (tag === REACT_CONSUMER_TYPE) {
-      return this.consumer(element, getProperty(type, "_context") ?? type);
-    }
-
-    if (tag === REACT_CONTEXT_TYPE) {
-      if (typeof getElementChildren(element) === "function") {
-        return this.consumer(element, type);
-      }
-
-      return this.childrenWithContext(element, type);
-    }
+    return entered && this.withContexts(entered.contexts).build(entered.children);
   }
 
   private tryWrapper(element: ReactElementLike): Promise<ConvertedNodes> | undefined {
@@ -253,20 +237,12 @@ class NodeBuilder implements RenderEnv {
     }
   }
 
-  private childrenWithContext(
-    element: ReactElementLike,
-    context: unknown,
-  ): Promise<ConvertedNodes> {
-    const contexts = new Map(this.contexts);
-    contexts.set(context, getProperty(element.props, "value"));
+  private withContexts(contexts: RenderEnv["contexts"]): NodeBuilder {
+    if (contexts === this.contexts) {
+      return this;
+    }
 
-    return new NodeBuilder(
-      this.metadata,
-      contexts,
-      this.ids,
-      this.selectValue,
-      this.inPicture,
-    ).children(element);
+    return new NodeBuilder(this.metadata, contexts, this.ids, this.selectValue, this.inPicture);
   }
 
   /**
@@ -301,13 +277,6 @@ class NodeBuilder implements RenderEnv {
       : [this.selectValue];
 
     return selectValues.some((selectValue) => String(selectValue) === value);
-  }
-
-  private consumer(element: ReactElementLike, context: unknown): Promise<ConvertedNodes> {
-    const children = getElementChildren(element);
-    if (!isFunctionComponent(children)) return this.children(element);
-
-    return this.build(children(readContext(this, context)));
   }
 
   private async functionComponent(
@@ -395,10 +364,6 @@ function pixelDimensions({
 
 function pixels(value: number | string | undefined): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
-function getElementChildren(element: ReactElementLike): ReactNode | undefined {
-  return getProperty(element.props, "children") as ReactNode | undefined;
 }
 
 /** An `<option>`'s children joined into its value, as React DOM's `flattenOptionChildren` joins them. */

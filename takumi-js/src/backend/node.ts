@@ -5,7 +5,7 @@ import type { LoadBackend } from "./types";
 const loadNative: LoadBackend = () =>
   import("@takumi-rs/core").catch((cause) => {
     throw new Error(
-      "Failed to load the native @takumi-rs/core backend. On a runtime without the native addon, pass a `module` (a WASM binary) to render with the WASM backend instead.",
+      "Failed to load the native @takumi-rs/core backend. Keep @takumi-rs/core out of the bundle and install its package for this platform, see https://takumi.kane.tw/docs/troubleshooting#cannot-find-native-binding. On a runtime without the native addon, pass a `module` (a WASM binary) to render with the WASM backend instead.",
       { cause },
     );
   });

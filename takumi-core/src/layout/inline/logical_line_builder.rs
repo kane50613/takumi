@@ -80,7 +80,11 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
         false,
       );
 
-      LineBreaker::compute_open_tag_result(item, &mut item_result);
+      LineBreaker::compute_open_tag_result(
+        item,
+        &mut item_result,
+        self.constraint_space.percentage_basis(),
+      );
 
       let text_scale = find_text_scale(
         self.should_scale_line_height,

@@ -17,6 +17,7 @@ import {
   toNativeSource,
   splitExtras,
   type SourceExtras,
+  warnUnknownOptions,
   WasmModule,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
@@ -29,6 +30,7 @@ import initWasm, {
   type RendererOptions,
   type SyncInitInput,
 } from "../pkg/takumi_paint_wasm";
+import { optionNames } from "./options";
 import { type PaintTree, PaintTreeView } from "./tree";
 
 export type { FontLoader, ImagesInput, PrepareImagesInput } from "@takumi-rs/bindings-js";
@@ -157,6 +159,8 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
 
   /** Reads what a node tree, JSX, or HTML needs under `options`, then loads its font subsets and fetches its images. */
   async prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+    warnUnknownOptions("prepare", options, optionNames);
+
     const { inner, fonts } = await this.ready();
     const {
       extras,
@@ -174,6 +178,8 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
   paint(document: PreparedSource): Promise<PaintTree>;
   paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
   async paint(node: PreparedSource | NodeInput, options: PaintOptions = {}): Promise<PaintTree> {
+    warnUnknownOptions("paint", options, optionNames);
+
     const { inner, fonts } = await this.ready();
     const prepared = node instanceof Prepared ? node : await this.read(node, options);
     const painted = await renderPrepared(fonts, prepared, {}, (native, opts) =>

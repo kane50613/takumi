@@ -133,7 +133,7 @@ impl<'i> FromCss<'i> for BoxShadow {
     ))?;
 
     Ok(BoxShadow {
-      color: color.unwrap_or(ColorInput::transparent()),
+      color: color.unwrap_or(ColorInput::CurrentColor),
       offset_x: lengths.0,
       offset_y: lengths.1,
       blur_radius: lengths.2,
@@ -255,10 +255,6 @@ mod tests {
     ColorInput::named("red")
   }
 
-  fn transparent() -> ColorInput {
-    ColorInput::from(Color::transparent())
-  }
-
   #[test]
   fn test_parse_box_shadow() {
     let cases: &[(&str, BoxShadow)] = &[
@@ -267,7 +263,7 @@ mod tests {
         BoxShadow {
           offset_x: Px(2.0),
           offset_y: Px(4.0),
-          color: transparent(),
+          color: ColorInput::CurrentColor,
           ..Default::default()
         },
       ),
@@ -277,7 +273,7 @@ mod tests {
           offset_x: Px(2.0),
           offset_y: Px(4.0),
           blur_radius: Px(6.0),
-          color: transparent(),
+          color: ColorInput::CurrentColor,
           ..Default::default()
         },
       ),
@@ -288,7 +284,7 @@ mod tests {
           offset_y: Px(4.0),
           blur_radius: Px(6.0),
           spread_radius: Px(8.0),
-          color: transparent(),
+          color: ColorInput::CurrentColor,
           ..Default::default()
         },
       ),
@@ -306,7 +302,7 @@ mod tests {
         BoxShadow {
           offset_x: Px(2.0),
           offset_y: Px(4.0),
-          color: transparent(),
+          color: ColorInput::CurrentColor,
           inset: true,
           ..Default::default()
         },
@@ -374,7 +370,7 @@ mod tests {
       Ok(BoxShadow {
         offset_x: Px(2.0),
         offset_y: Px(4.0),
-        color: transparent(),
+        color: ColorInput::CurrentColor,
         ..Default::default()
       })
     );
@@ -384,7 +380,7 @@ mod tests {
         offset_x: Px(2.0),
         offset_y: Px(4.0),
         blur_radius: Px(6.0),
-        color: transparent(),
+        color: ColorInput::CurrentColor,
         ..Default::default()
       })
     );

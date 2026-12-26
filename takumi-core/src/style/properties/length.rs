@@ -420,6 +420,14 @@ impl Length {
     }
   }
 
+  /// Whether the length can come to other than zero, as any percentage but `0%` can.
+  pub(crate) fn may_be_nonzero(&self, sizing: &SizingContext) -> bool {
+    match self {
+      Self::Percentage(value) => *value != 0.0,
+      length => length.has_percentage() || length.to_px(sizing, 0.0) != 0.0,
+    }
+  }
+
   /// Returns a zero pixel length unit.
   pub const fn zero() -> Self {
     Self::Px(0.0)

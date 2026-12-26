@@ -7,9 +7,9 @@ runs:
     - name: Install wasm-pack
       shell: bash
       env:
-        VERSION: v0.15.0
+        VERSION: v0.15.2
         TARGET: x86_64-unknown-linux-musl
-        SHA256: c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
+        SHA256: 2de6f571dc0dcaa5e141930310b2ac63be16d93712f74897c110399a16203adf
       run: |
         set -euo pipefail
         archive="wasm-pack-$VERSION-$TARGET.tar.gz"

@@ -15,7 +15,7 @@ const config: UserConfig = defineConfig({
     "helpers/html": "src/helpers/html.ts",
   },
   deps: {
-    neverBundle: ["#backend"],
+    neverBundle: ["#backend", "react"],
   },
   format: ["esm", "cjs"],
   // `require("takumi-js/wasm")` keeps the names it re-exports beside its default.

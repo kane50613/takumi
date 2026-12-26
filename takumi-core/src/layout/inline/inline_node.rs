@@ -764,7 +764,7 @@ mod tests {
     fonts::shaping::testing::GEIST,
     layout::{
       inline::{
-        inline_item::{InlineItem, InlineItemType, LayoutObject},
+        inline_item::{InlineItem, InlineItemType, LayoutObject, inline_box_edges_empty},
         inline_node::InlineNode,
         inline_node_data::InlineNodeData,
         testing::render_root,
@@ -1139,6 +1139,28 @@ mod tests {
     assert!(items[0].should_create_box_fragment);
     assert_eq!(items[2].item_type, InlineItemType::OpenTag);
     assert!(!items[2].should_create_box_fragment);
+  }
+
+  #[test]
+  fn an_inline_edge_of_zero_percent_is_empty() {
+    for (css, empty) in [
+      (".span { padding: 0px; margin: 0px }", true),
+      (".span { padding: 0%; margin: 0% }", true),
+      (".span { padding: 1% }", false),
+      (".span { margin: 1% }", false),
+    ] {
+      let tree = render_tree(
+        block([Node::container([]).with_class_name("span"), span("a")]),
+        css,
+      );
+      let children = tree.children.as_deref().expect("children");
+
+      assert_eq!(
+        inline_box_edges_empty(&children[0]),
+        (empty, empty),
+        "{css}"
+      );
+    }
   }
 
   #[test]
