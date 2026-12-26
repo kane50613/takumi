@@ -254,6 +254,10 @@ const SCORE_BLOCK: usize = 256;
 /// Writes each byte of `current` less what `predict` makes of its left, upper and upper-left
 /// neighbors, and returns the summed magnitude of the result, or `None` once that passes `limit`.
 #[inline]
+#[cfg_attr(
+  not(all(target_arch = "wasm32", target_feature = "simd128")),
+  allow(unused_variables)
+)]
 fn filter_row(
   bpp: usize,
   previous: &[u8],
@@ -288,10 +292,7 @@ fn filter_row(
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     let (done, mut block_cost) = simd128::filter_lanes(filter, out, value, left, up, upper_left);
     #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
-    let (done, mut block_cost) = {
-      let _ = filter;
-      (0, 0)
-    };
+    let (done, mut block_cost) = (0, 0);
 
     for ((((out, &value), &left), &up), &upper_left) in out[done..]
       .iter_mut()
@@ -353,8 +354,10 @@ mod simd128 {
       };
       let filtered = u8x16_sub(load(value), predicted);
 
-      // SAFETY: `out` is 16 bytes long, and the store takes any alignment.
-      unsafe { v128_store(out.as_mut_ptr().cast(), filtered) };
+      let (words, _) = out.as_chunks_mut::<8>();
+
+      words[0] = u64x2_extract_lane::<0>(filtered).to_le_bytes();
+      words[1] = u64x2_extract_lane::<1>(filtered).to_le_bytes();
       cost = u32x4_add(
         cost,
         u32x4_extadd_pairwise_u16x8(u16x8_extadd_pairwise_u8x16(i8x16_abs(filtered))),
@@ -371,8 +374,9 @@ mod simd128 {
   }
 
   fn load(lane: &[u8; 16]) -> v128 {
-    // SAFETY: `lane` is 16 bytes long, and the load takes any alignment.
-    unsafe { v128_load(lane.as_ptr().cast()) }
+    let word = u128::from_le_bytes(*lane);
+
+    u64x2(word as u64, (word >> 64) as u64)
   }
 
   /// [`super::paeth`] on sixteen bytes. The gradient's distance to `upper_left` saturates at 255,
