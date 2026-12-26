@@ -4,7 +4,7 @@
 use std::collections::hash_map::Entry;
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 #[cfg(feature = "images")]
 use takumi_core::resources::image::ImageSource;
@@ -42,8 +42,8 @@ use takumi_core::{
   scene::{NodePaint, SceneView},
   shadow::SizedShadow,
   style::{
-    Affine, BackgroundImage, BlendMode, Color, ComputedStyle, Display, FillRule, Filter, Isolation,
-    Lang, LineJoin, MaskType, PaintPhase, ResolvedGradientStop,
+    Affine, BackgroundImage, BlendMode, Color, ComputedStyle, Display, FillRule, Isolation, Lang,
+    LineJoin, MaskType, PaintPhase, ResolvedGradientStop,
   },
 };
 
@@ -53,7 +53,7 @@ use crate::paint::{RasterizedImages, rasterized_image};
 use crate::writer::image::Image as PdfImage;
 use crate::{
   chunks::{ResolvedChunk, SceneChunks},
-  filter::{ColorFilter, filtered, unsupported_filter},
+  filter::{ColorFilter, filtered, omitted_filters, unsupported_filter},
   glyph::{ColorGlyphs, PdfGlyph, Uncovered, run_glyphs},
   inline::{InlineCache, visit_inline_layout},
   options::{PT_PER_PX, PdfError},
@@ -106,11 +106,13 @@ pub(crate) struct Emitter<'a> {
   pub(crate) color_filter: Option<Rc<ColorFilter>>,
 }
 
-/// Failures a page collects while emitting, raised once the surface is closed.
+/// What a page could not draw. Failures are raised once the surface is closed.
 struct RenderIssues {
   uncovered: Uncovered,
   /// The first failure worth stopping for.
   failure: Option<PdfError>,
+  /// The filter functions already warned about.
+  omitted_filters: FxHashSet<String>,
 }
 
 /// What every page of one document shares while it is emitted.
@@ -152,6 +154,7 @@ impl<'a> DocumentState<'a> {
       issues: RefCell::new(RenderIssues {
         uncovered,
         failure: None,
+        omitted_filters: FxHashSet::default(),
       }),
       lang,
       #[cfg(feature = "images")]
@@ -190,17 +193,45 @@ impl<'a> Emitter<'a> {
 }
 
 impl Emitter<'_> {
-  /// The filter chain as colors, keeping the first function a PDF cannot express.
+  /// `node`'s filter chain as colors, warning about what is left out and keeping the first
+  /// filter that stops the render.
   fn composed_filter(
     &self,
     outer: Option<&ColorFilter>,
-    filters: &[Filter],
+    node: &RenderNode,
   ) -> Option<Rc<ColorFilter>> {
+    let filters = &node.context.style.misc1_data.filter;
+
+    for filter in omitted_filters(filters, &node.context.sizing) {
+      self.warn_omitted_filter(filter, node);
+    }
+
     if let Some(unsupported) = unsupported_filter(filters) {
       self.fail(PdfError::UnsupportedFilter(unsupported));
     }
 
     ColorFilter::compose(outer, filters).map(Rc::new)
+  }
+
+  /// Warns that `filter` is left out, once for the document.
+  fn warn_omitted_filter(&self, filter: String, node: &RenderNode) {
+    let mut issues = self.document.issues.borrow_mut();
+
+    if issues.omitted_filters.contains(&filter) {
+      return;
+    }
+
+    let owner = node
+      .node
+      .as_ref()
+      .and_then(|node| node.tag_name())
+      .map_or_else(|| "an element".to_owned(), |tag| format!("<{tag}>"));
+
+    log::warn!(
+      target: "takumi::style",
+      "left out `{filter}` of the `filter` of {owner}, since a PDF cannot draw it."
+    );
+    issues.omitted_filters.insert(filter);
   }
 
   /// The image to draw, or nothing and a kept failure.
@@ -1393,10 +1424,7 @@ impl Emitter<'_> {
         surface.push_opacity(normalized(opacity));
       }
       let outer_filter = self.color_filter.clone();
-      self.color_filter = self.composed_filter(
-        outer_filter.as_deref(),
-        &node.context.style.misc1_data.filter,
-      );
+      self.color_filter = self.composed_filter(outer_filter.as_deref(), node);
 
       #[cfg(feature = "images")]
       self.emit_inline_replaced(
@@ -1971,9 +1999,7 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
           pushed += transformed + self.emitter.push_mask(node, frame, self.surface);
         }
       } else {
-        self.emitter.color_filter = self
-          .emitter
-          .composed_filter(color_filter.as_deref(), &style.misc1_data.filter);
+        self.emitter.color_filter = self.emitter.composed_filter(color_filter.as_deref(), node);
       }
     }
 

@@ -365,12 +365,18 @@ test("rejects a filter it cannot apply to a JPEG", async () => {
   ).rejects.toThrow("Image could not be decoded");
 });
 
-test("rejects a filter a PDF cannot express", async () => {
-  await expect(
-    renderer.render(`<div style="filter:blur(4px);width:40px;height:40px;background:#000"></div>`, {
-      viewport: { width: 80, height: 80 },
-    }),
-  ).rejects.toThrow("A PDF cannot draw filter: blur(4px)");
+test("warns about a filter a PDF cannot draw", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+
+  try {
+    await renderer.render(
+      `<div style="filter:blur(4px);width:40px;height:40px;background:#000"></div>`,
+      { viewport: { width: 80, height: 80 } },
+    );
+    expect(warn.mock.calls.flat().join("\n")).toContain("left out `blur(4px)`");
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 const uncoveredDoc = container({

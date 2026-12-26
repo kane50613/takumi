@@ -114,8 +114,9 @@
 //! `background-color` for each line separately, as `box-decoration-break: slice` does.
 //! [`InlineBackgroundFragment`] lists where that differs from Chromium.
 //!
-//! A PDF has no operator for `filter: blur()` or `drop-shadow()`, so [`render`] fails with
-//! [`PdfError::UnsupportedFilter`] and names the function. `backdrop-filter` is ignored.
+//! A PDF has no operator for `filter: blur()` or `drop-shadow()`, so [`render`] draws the element
+//! without them and logs a warning. `backdrop-filter` is ignored. A `url(data:image/svg+xml,...)`
+//! filter fails with [`PdfError::UnsupportedFilter`].
 //!
 //! [`InlineBackgroundFragment`]: https://docs.rs/takumi-core/latest/takumi_core/layout/inline/struct.InlineBackgroundFragment.html
 //! [`PdfError::UnsupportedFilter`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/enum.PdfError.html#variant.UnsupportedFilter

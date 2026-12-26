@@ -38,7 +38,7 @@ Use the `style` prop, a stylesheet in `css` or `<style>`, or Tailwind classes in
 | `rem`           | 16px, unless a full HTML document sets a font size on `<html>`.                                                               |
 | `writing-mode`  | Only `horizontal-tb`.                                                                                                         |
 | Unsupported CSS | Unknown properties and invalid values are dropped with a warning, and the [render goes on](/docs/reference#style-properties). |
-| PDF filters     | `filter: blur()` and `drop-shadow()` [stop the render](/docs/troubleshooting).                                                |
+| PDF filters     | `filter: blur()` and `drop-shadow()` are left out with a warning.                                                             |
 
 To see what was dropped, read `ignoredDeclarations` on a [paint tree](/docs/paint), or the `ignored` list from `takumi paint`.
 

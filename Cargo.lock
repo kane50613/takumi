@@ -1950,6 +1950,7 @@ dependencies = [
  "indexmap",
  "itoa",
  "kurbo",
+ "log",
  "pdf-writer",
  "png",
  "pretty_assertions",

@@ -60,7 +60,7 @@ const pdf = await render(document);
 | WebP   | Image                                         |
 | GIF    | Left out, with a warning                      |
 
-CSS color filters work on PNG only. A filtered JPEG or WebP fails the render, and so do `filter: blur()` and `drop-shadow()`.
+CSS color filters work on PNG only. A filtered JPEG or WebP fails the render. `filter: blur()` and `drop-shadow()` are left out with a warning.
 
 ## Emoji
 
