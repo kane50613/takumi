@@ -190,8 +190,19 @@ pub struct Image(Arc<ImageRepr>);
 impl Image {
   /// Create a new bitmap image from a `.png` file.
   pub fn from_png(data: Data, interpolate: bool) -> Result<Image, String> {
+    let orientation = Orientation::read(data.as_ref());
+
+    Self::png(data, orientation, interpolate)
+  }
+
+  /// A font's `.png` glyph, which draws as stored.
+  pub(crate) fn from_png_glyph(data: Data) -> Result<Image, String> {
+    Self::png(data, Orientation::default(), false)
+  }
+
+  fn png(data: Data, orientation: Orientation, interpolate: bool) -> Result<Image, String> {
     let hash = data.as_ref().sip_hash();
-    let metadata = png_metadata(data.as_ref())?;
+    let metadata = png_metadata(data.as_ref(), orientation)?;
 
     Ok(Self(Arc::new(ImageRepr {
       inner: decode_png(data.as_ref()),
@@ -504,7 +515,7 @@ impl Image {
 
 const PNG_TRANSFORMATIONS: Transformations = Transformations::EXPAND;
 
-fn png_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
+fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, String> {
   let cursor = Cursor::new(data);
   let mut decoder = ::png::Decoder::new(cursor);
   decoder.set_transformations(PNG_TRANSFORMATIONS);
@@ -538,7 +549,7 @@ fn png_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
   Ok(ImageMetadata {
     has_alpha,
     size,
-    orientation: Orientation::read(data),
+    orientation,
     bits_per_component,
     color_space: image_color_space,
     icc,

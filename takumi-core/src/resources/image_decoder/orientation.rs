@@ -31,36 +31,45 @@ impl Orientation {
     exif.and_then(Self::from_exif).unwrap_or_default()
   }
 
-  /// The `Orientation` tag in the first directory of the TIFF structure `exif`.
+  /// The `Orientation` tag in the first directory of the TIFF structure `exif`, among the entries
+  /// that are whole, as Skia reads it.
   fn from_exif(exif: &[u8]) -> Option<Self> {
     let big_endian = match exif.get(..4)? {
       b"II*\0" => false,
       b"MM\0*" => true,
       _ => return None,
     };
-    let short = |at: usize| {
-      let bytes = *exif.get(at..)?.first_chunk()?;
+    let short = |bytes: &[u8]| {
+      let bytes = *bytes.first_chunk()?;
       Some(if big_endian {
         u16::from_be_bytes(bytes)
       } else {
         u16::from_le_bytes(bytes)
       })
     };
-    let long = |at: usize| {
-      let bytes = *exif.get(at..)?.first_chunk()?;
+    let long = |bytes: &[u8]| {
+      let bytes = *bytes.first_chunk()?;
       Some(if big_endian {
         u32::from_be_bytes(bytes)
       } else {
         u32::from_le_bytes(bytes)
       })
     };
-    let directory = usize::try_from(long(4)?).ok()?;
-    let entry = (0..usize::from(short(directory)?))
-      .map(|index| directory.saturating_add(2 + index * 12))
-      .find(|&entry| short(entry) == Some(0x0112) && short(entry + 2) == Some(3))?;
-    let value = short(entry + 8)?;
+    let directory = exif.get(usize::try_from(long(&exif[4..])?).ok()?..)?;
+    let count = usize::from(short(directory)?);
+    let value = directory[2..]
+      .as_chunks::<12>()
+      .0
+      .iter()
+      .take(count)
+      .filter(|entry| {
+        short(&entry[..]) == Some(0x0112)
+          && short(&entry[2..]) == Some(3)
+          && long(&entry[4..]) == Some(1)
+      })
+      .find_map(|entry| short(&entry[8..]).filter(|value| (1..=8).contains(value)))?;
 
-    (1..=8).contains(&value).then_some(Self {
+    Some(Self {
       transpose: value >= 5,
       mirror_x: matches!(value, 2 | 3 | 6 | 7),
       mirror_y: matches!(value, 3 | 4 | 7 | 8),
@@ -197,4 +206,32 @@ fn webp_exif(bytes: &[u8]) -> Option<&[u8]> {
   }
 
   webp_chunks(bytes).find_map(|(id, payload)| (&id == b"EXIF").then_some(payload))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::Orientation;
+
+  /// A little-endian TIFF structure whose directory names one entry and holds `entry`.
+  fn exif(entry: &[u8]) -> Vec<u8> {
+    [b"II*\0\x08\0\0\0\x01\0", entry].concat()
+  }
+
+  #[test]
+  fn reads_a_whole_entry_with_one_value() {
+    let turned = Orientation::from_exif(&exif(&[0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0]));
+
+    assert_eq!(turned.map(|turned| turned.orient((4, 3))), Some((3, 4)));
+  }
+
+  #[test]
+  fn ignores_a_malformed_entry() {
+    let no_values = [0x12, 1, 3, 0, 0, 0, 0, 0, 6, 0, 0, 0];
+    let cut_short = [0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0];
+    let out_of_range = [0x12, 1, 3, 0, 1, 0, 0, 0, 9, 0, 0, 0];
+
+    for entry in [&no_values[..], &cut_short, &out_of_range] {
+      assert_eq!(Orientation::from_exif(&exif(entry)), None);
+    }
+  }
 }
