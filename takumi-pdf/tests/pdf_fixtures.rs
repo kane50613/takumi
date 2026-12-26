@@ -8362,6 +8362,18 @@ fn an_alternative_text_is_read_once_however_the_content_draws() {
 
   assert_eq!(reads(&after_space, "/Alt(Logo)"), 1);
 
+  let missing = render_generated_content(r#"url(missing) url(pixel) / "Logo""#);
+  let missing = inflated_text(&missing);
+
+  assert_eq!(reads(&missing, "/Alt(Logo)"), 1);
+
+  let (before_image, _) = missing.split_once(" Do").expect("draws the image");
+
+  assert!(
+    before_image.rfind("BDC") > before_image.rfind("BMC"),
+    "the image is no artifact"
+  );
+
   let paged = render_styled_paragraph(
     "<p>Body</p>",
     r#"p { orphans: 1; widows: 1 }

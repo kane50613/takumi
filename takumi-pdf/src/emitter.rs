@@ -6,10 +6,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+#[cfg(feature = "images")]
+use takumi_core::resources::image::ImageSource;
 #[cfg(all(feature = "svg", feature = "images"))]
-use takumi_core::resources::image::SvgPicture;
-#[cfg(all(feature = "images", feature = "svg"))]
-use takumi_core::resources::image::{ImageSource, SvgSource};
+use takumi_core::resources::image::{SvgPicture, SvgSource};
 #[cfg(feature = "images")]
 use takumi_core::{
   blur::{blur_alpha, image_filter_sigma},
@@ -992,14 +992,9 @@ impl Emitter<'_> {
     if w <= 0.0 || h <= 0.0 {
       return;
     }
-    let Ok(source) = image.src.resolve(context) else {
+    let Some((source, (iw, ih))) = drawn_source(image, context) else {
       return;
     };
-    let (iw, ih) = source.size(&context.sizing);
-
-    if iw <= 0.0 || ih <= 0.0 {
-      return;
-    }
     let replaced = BoxPainter::new(context, layout).replaced_content(Size {
       width: iw,
       height: ih,
@@ -1374,7 +1369,9 @@ impl Emitter<'_> {
   fn start_node_region(&self, node: &RenderNode, path: Option<&[usize]>, surface: &mut Surface) {
     // An image in `content` is one box of it, and another may have read the alternative.
     let reads_nothing = match &node.alternative_text {
-      Some(alternative) if is_image(node) => self.read_alternative(alternative) == Some(""),
+      Some(alternative) if is_image(node) => {
+        !image_draws(node) || self.read_alternative(alternative) == Some("")
+      }
       _ => decorative_image(node),
     };
     if reads_nothing {
@@ -3018,6 +3015,31 @@ fn image_label(src: &ImageSourceInput) -> &str {
     ImageSourceInput::Url(url) => url,
     _ => "inline image bytes",
   }
+}
+
+/// The source of `image` and its size, `None` when it is not loaded or has no size.
+#[cfg(feature = "images")]
+fn drawn_source(image: &ImageData, context: &RenderContext) -> Option<(ImageSource, (f32, f32))> {
+  let source = image.src.resolve(context).ok()?;
+  let (width, height) = source.size(&context.sizing);
+
+  (width > 0.0 && height > 0.0).then_some((source, (width, height)))
+}
+
+/// Whether the image of a node draws, so that one which is not loaded leaves the alternative text to
+/// the next.
+#[cfg(feature = "images")]
+fn image_draws(node: &RenderNode) -> bool {
+  if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|source| &source.kind) {
+    return drawn_source(image, &node.image_context(&node.context)).is_some();
+  }
+
+  true
+}
+
+#[cfg(not(feature = "images"))]
+fn image_draws(_node: &RenderNode) -> bool {
+  true
 }
 
 /// Whether the node is an image explicitly marked decorative by an empty alternate text, so its
