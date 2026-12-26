@@ -1,3 +1,64 @@
+## takumi-cli@0.4.0
+
+### A list item's marker stays on the page the item starts on
+
+A list item that continued on another page had its bullet or number beside the first line of its last page. In a long document it could show on the first page and again on the last. It now shows once, beside the first line of the item.
+
+### The Rust crates need Rust 1.101
+
+The minimum was 1.91. Run `rustup update stable` before you upgrade. If you cannot, stay on the Takumi version you use now. The npm packages and the prebuilt CLI binaries need no Rust.
+
+### Make PDF/A, PDF/UA and invoice files from the command line
+
+`takumi pdf` takes `--standard`, `--attach`, `--creation-date` and `--no-tagged`, and reads the title, language and metadata from the document's `<title>`, `<html lang>` and `<meta>` elements.
+
+```sh
+takumi pdf invoice.html -o invoice.pdf --standard 3b --creation-date 2026-08-06 \
+  --attach "invoice.xml;mimeType=text/xml;description=Invoice 1042;relationship=alternative"
+```
+
+### `<hr>`, `hidden`, `<dialog>`, and list `type` draw as in Chrome
+
+HTML and JSX now follow Chrome in these places:
+
+- `<hr>` draws a line. It took up space but drew nothing.
+- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden="until-found"`, which draws as before. An open `<dialog>` is a framed box over the content.
+- `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type="a">`.
+- `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.
+
+An `<hr>` you styled with only `height` and `background` gains a 1px border on each side, as it has in Chrome. Add `border: 0` to remove it.
+
+### Checkboxes, radio buttons, `<progress>`, and `<meter>` draw
+
+These took up no space and drew nothing. They now draw as Chrome's light theme does, as vector shapes, from HTML and JSX. JSX `defaultChecked` checks the box.
+
+- `checked`, `disabled`, and `accent-color` change a checkbox or radio button. `appearance: none` leaves your own CSS box.
+- `<progress>` reads `value` and `max`, and draws an indeterminate bar at its start. `<meter>` also reads `min`, `low`, `high`, and `optimum`.
+- `appearance`, `accent-color`, and the `appearance-none`, `appearance-auto`, and `accent-*` utilities are new.
+- The content inside `<progress>` and `<meter>` is hidden, as in browsers that support them.
+- A translucent stroke, such as a translucent `circle` list marker, keeps its alpha in PDF.
+
+### Render a PDF past the characters no font draws
+
+`takumi pdf --uncovered-text placeholder` draws the font's placeholder glyph, most often an empty box, for a character no font draws, and `blank` leaves its space empty. The default, `error`, still fails the render and names the characters.
+
+```sh
+takumi pdf comment.html -o comment.pdf --uncovered-text placeholder
+```
+
+### `overflow: auto`, `word-wrap`, and `position: sticky` work
+
+- `overflow: auto` and `scroll` clip like `hidden`. No scrollbar is drawn. They were ignored, so the content spilled out of the box.
+- `word-wrap` is read as `overflow-wrap`, the property it was renamed to.
+- `position: sticky` keeps the box where it lays out and holds the absolute boxes inside it. `top` and the other offsets do nothing.
+- `min-width` and `min-height` accept `min-content`, `max-content`, `fit-content`, and `stretch`, as `width` and `height` do.
+- In a table that names a height, a percentage-height box with `overflow: auto` or `scroll` takes its `min-height` while the rows are sized.
+- A wrapped inline span with `background-clip: text` no longer paints the glyphs of one line with the background of the next.
+
+The Tailwind classes `overflow-auto`, `overflow-scroll`, and `sticky` work too.
+
+A box with a fixed height and `overflow: auto` now cuts off what does not fit. Set `overflow: visible` to keep it.
+
 ## takumi-cli@0.3.0
 
 ### `takumi pdf --page` takes every ISO A and B size

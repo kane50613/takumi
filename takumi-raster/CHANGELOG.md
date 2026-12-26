@@ -1,3 +1,49 @@
+## takumi-raster@0.11.0
+
+### Draw blurs, shadows, and photos faster in WebAssembly
+
+The compiler now vectorizes the pixel loops of the WebAssembly module, as it already did for native builds. Blurs take about a third of the time they did, box shadows a bit more than half, and a photo's PNG about three quarters. Pixels are unchanged, and the download grows by about 8 KB compressed.
+
+### Draw images, blurs, and filters faster
+
+Drawing an opaque image at its own size takes 85% less time in the native binding, and enlarging a background image takes 35% less. SVG blurs, drop shadows, and rotated images are faster too. Every pixel stays the same.
+
+### Draw linear gradients at an angle faster
+
+A linear gradient that is not horizontal took several times as long to draw in 2.23 as in 2.22. It now takes about a quarter of its 2.23 time in WebAssembly and at most half of it in native builds. In WebAssembly, radial and conic gradients also draw in about half the time. Pixels are unchanged.
+
+### PNG encoding in WebAssembly is as fast as in 2.22 again
+
+In `@takumi-rs/wasm` 2.23, encoding a photo-like image to PNG took about 1.5 times as long. The PNG bytes are the same as before.
+
+### A GIF plays at the speed you set
+
+A GIF at 30 fps now lasts as long as the same animation in WebP. GIF counts time in hundredths of a second, and each frame was rounded up on its own, so one second at 30 fps played for 1.2 seconds.
+
+### The Rust crates need Rust 1.101
+
+The minimum was 1.91. Run `rustup update stable` before you upgrade. If you cannot, stay on the Takumi version you use now. The npm packages and the prebuilt CLI binaries need no Rust.
+
+### Preserve long WebP frame durations
+
+WebP stores up to 16,777,215 ms in one frame. If a still image or a run of identical frames lasts longer, the encoder splits the delay across frames so the next image appears on time.
+
+```rust
+let frame = AnimationFrame::new(image, 18_000_000);
+
+// Before, a five-hour hold lost about twenty minutes.
+// The exported animation now shows the image for all five hours.
+write_animated_webp(Cow::Owned(vec![frame]), &mut bytes, options)?;
+```
+
+### Gradient borders made with `mask-composite` render
+
+`mask-composite`, `-webkit-mask-composite`, `mask-clip`, and `mask-origin` now work, also inside the `mask` shorthand. Before, a gradient border drawn with two masks and `exclude` came out as a solid block.
+
+### Draw text and shadows faster in WebAssembly
+
+Blending a translucent color now takes about half as long in WebAssembly. A page of text and a page of shadows each render in about half the time. Pixels and native builds are unchanged.
+
 ## takumi-raster@0.10.0
 
 ### Downscaled images and bitmap glyphs render closer to Chrome

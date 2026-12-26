@@ -1,3 +1,52 @@
+## @takumi-rs/helpers@2.24.0
+
+### Spaces around a link or image URL are ignored
+
+`<a href=" https://example.com">` now becomes a link in a PDF, and an `<img>` whose `src` starts or ends with a space or line break is now fetched. Browsers ignore this whitespace too. An image you pass in `images` still matches when its `src` carries the same whitespace.
+
+### `<img srcset sizes>` and `<picture>` work
+
+- An `<img>` with `srcset` draws the candidate that fits the viewport and the device pixel ratio, and only that file is downloaded. A `2x` image lays out at half its pixels.
+- `<picture>` takes the first `<source>` whose `media` and `type` apply. Its `width` and `height` size the image.
+- JSX and HTML strings accept an `<img>` with `srcSet` and no `src`.
+
+`Node::image_urls` lists every candidate. `RenderNeeds::images` lists the ones a render draws.
+
+### `<hr>`, `hidden`, `<dialog>`, and list `type` draw as in Chrome
+
+HTML and JSX now follow Chrome in these places:
+
+- `<hr>` draws a line. It took up space but drew nothing.
+- An element with `hidden` and a `<dialog>` without `open` draw nothing, except `hidden="until-found"`, which draws as before. An open `<dialog>` is a framed box over the content.
+- `type` on `<ol>`, `<ul>`, and `<li>` picks the marker, such as `<ol type="a">`.
+- `<var>` is italic. In HTML, `<strike>`, `<tt>`, and `<nobr>` have their styles too.
+
+An `<hr>` you styled with only `height` and `background` gains a 1px border on each side, as it has in Chrome. Add `border: 0` to remove it.
+
+### Table cells in JSX center vertically, as in a browser
+
+A cell inside `<thead>`, `<tbody>`, or `<tfoot>` now centers its content when another cell makes the row taller. HTML strings already did this. In JSX, such cells lined up on their first line of text, near the top of the row. Set `verticalAlign: "baseline"` on the cells to keep that.
+
+### Checkboxes, radio buttons, `<progress>`, and `<meter>` draw
+
+These took up no space and drew nothing. They now draw as Chrome's light theme does, as vector shapes, from HTML and JSX. JSX `defaultChecked` checks the box.
+
+- `checked`, `disabled`, and `accent-color` change a checkbox or radio button. `appearance: none` leaves your own CSS box.
+- `<progress>` reads `value` and `max`, and draws an indeterminate bar at its start. `<meter>` also reads `min`, `low`, `high`, and `optimum`.
+- `appearance`, `accent-color`, and the `appearance-none`, `appearance-auto`, and `accent-*` utilities are new.
+- The content inside `<progress>` and `<meter>` is hidden, as in browsers that support them.
+- A translucent stroke, such as a translucent `circle` list marker, keeps its alpha in PDF.
+
+### A failed download says which URL it was
+
+An error such as `fetch failed` now ends with `fetching <url>`, and `error.cause` holds the original error. The cause is not redacted, so it can still carry credentials. This covers images, fonts and font stylesheets. Errors and warnings leave out the credentials in a URL and cut a `data:` URL short.
+
+### Inline SVG in JSX keeps `xlinkHref` and custom properties
+
+`<use xlinkHref="#a" />` in an inline `<svg>` now draws what it points at. It was written as `xlinkHref`, which SVG does not read. Every prop React DOM renames is now named the same way, including `xmlSpace`, `xmlLang`, `xmlnsXlink`, `tabIndex`, and `maskType`.
+
+A custom property such as `--themeColor` in a `style` object now keeps its name. It was renamed to `--theme-color`, so `var(--themeColor)` did not resolve.
+
 ## @takumi-rs/helpers@2.23.2
 
 ### An SVG style leaves out empty values as React does
