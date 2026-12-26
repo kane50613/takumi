@@ -4,11 +4,10 @@ use std::{
   borrow::{Borrow, Cow},
   io::{self, Write},
   iter::once,
+  ops::Range,
   slice::ChunksExact,
 };
 
-use color_quant::NeuQuant;
-use gif::{Encoder as GifEncoder, Frame as GifFrame, Repeat};
 use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
 use png::chunk::{acTL, fcTL};
 use takumi_core::resources::{
@@ -24,7 +23,8 @@ use crate::webp::write_webp_lossy;
 use crate::{
   Result,
   error::Error,
-  palette::{Palette, leaves_an_entry},
+  gif::write_gif,
+  palette::Palette,
   render::{FrameSpan, SequentialScene, frame_spans, prepare_scenes, render_frame},
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
 };
@@ -192,6 +192,10 @@ impl Bitmap {
     self.data.as_chunks().0
   }
 
+  pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
+    self.data.as_chunks_mut::<4>().0
+  }
+
   /// The pixels with their coordinates, row-major.
   #[cfg(test)]
   pub(crate) fn enumerate_pixels(&self) -> impl Iterator<Item = (u32, u32, &[u8; 4])> {
@@ -231,15 +235,13 @@ impl Bitmap {
 
   /// [`Self::crop`] of a region known to fit.
   pub(crate) fn crop_inside(&self, x: u32, y: u32, width: u32, height: u32) -> Self {
-    let row_bytes = width as usize * 4;
-    let data = (y..y + height)
-      .flat_map(|row| {
-        let start = self.index(x, row) * 4;
+    let mut data = Vec::with_capacity(width as usize * height as usize * 4);
 
-        &self.data[start..start + row_bytes]
-      })
-      .copied()
-      .collect();
+    for row in y..y + height {
+      let start = self.index(x, row) * 4;
+
+      data.extend_from_slice(&self.data[start..start + width as usize * 4]);
+    }
 
     Self {
       width,
@@ -491,11 +493,7 @@ pub fn write_animated_gif<W: Write>(
   options: AnimatedGifOptions,
 ) -> Result<()> {
   ensure_uniform_frame_dimensions(&frames)?;
-  encode_animated_gif(
-    frames.into_owned().into_iter().map(Ok),
-    destination,
-    options,
-  )
+  encode_animated_gif(frames.iter().map(Ok), destination, options)
 }
 
 /// Rejects mismatched frame dimensions up front, so a slice-based encoder writes
@@ -513,23 +511,27 @@ fn ensure_uniform_frame_dimensions(frames: &[AnimationFrame]) -> Result<()> {
   Ok(())
 }
 
-/// Streams frames into an animated GIF, encoding each as it arrives so only one
-/// raw frame is held at a time.
-fn encode_animated_gif<W, I>(
+/// Streams frames into an animated GIF, holding only a batch of them and the ones on either side.
+fn encode_animated_gif<W, F, I>(
   mut frames: I,
   destination: &mut W,
   options: AnimatedGifOptions,
 ) -> Result<()>
 where
   W: Write,
-  I: Iterator<Item = Result<AnimationFrame>>,
+  F: Borrow<AnimationFrame> + Sync,
+  I: Iterator<Item = Result<F>>,
 {
   let Some(first) = frames.next().transpose()? else {
     return Err(Error::EmptyAnimationFrames);
   };
 
-  let width = first.image.width();
-  let height = first.image.height();
+  let (width, height) = first.borrow().image.dimensions();
+
+  if width == 0 || height == 0 {
+    return Err(empty_image());
+  }
+
   if width > u16::MAX as u32 || height > u16::MAX as u32 {
     return Err(Error::GifFrameDimensionsTooLarge {
       width,
@@ -538,102 +540,13 @@ where
     });
   }
 
-  let width = width as u16;
-  let height = height as u16;
-  let mut encoder = GifEncoder::new(destination, width, height, &[]).map_err(Error::encode)?;
-  encoder
-    .set_repeat(options.loop_count.map_or(Repeat::Infinite, Repeat::Finite))
-    .map_err(Error::encode)?;
-
-  let quantize = |frame: Result<(AnimationFrame, u16)>| -> Result<GifFrame<'static>> {
-    let (frame, delay) = frame?;
-
-    if frame.image.width() != u32::from(width) || frame.image.height() != u32::from(height) {
-      return Err(Error::MixedAnimationFrameDimensions);
-    }
-
-    let mut gif_frame = quantize_gif(width, height, frame.image.into_raw());
-
-    gif_frame.delay = delay;
-    gif_frame.make_lzw_pre_encoded();
-    Ok(gif_frame)
-  };
   let frames = HeldFrames {
     frames: once(Ok(first)).chain(frames),
     clock: GifClock::default(),
     held: None,
   };
 
-  // Each frame quantizes to its own palette, so a batch quantizes at once and is written in order.
-  #[cfg(feature = "rayon")]
-  {
-    use rayon::prelude::*;
-
-    let mut frames = frames;
-
-    loop {
-      let batch: Vec<_> = frames.by_ref().take(frame_batch_len()).collect();
-
-      if batch.is_empty() {
-        return Ok(());
-      }
-
-      let quantized: Vec<_> = batch.into_par_iter().map(quantize).collect();
-
-      for gif_frame in quantized {
-        encoder
-          .write_lzw_pre_encoded_frame(&gif_frame?)
-          .map_err(Error::encode)?;
-      }
-    }
-  }
-
-  #[cfg(not(feature = "rayon"))]
-  {
-    for frame in frames {
-      encoder
-        .write_lzw_pre_encoded_frame(&quantize(frame)?)
-        .map_err(Error::encode)?;
-    }
-    Ok(())
-  }
-}
-
-/// NeuQuant's sampling factor, from 1 for quality to 30 for speed.
-const GIF_QUANTIZE_SPEED: i32 = 28;
-
-/// Straight-alpha RGBA `pixels` as a frame with its own palette, where any alpha above zero is
-/// opaque.
-///
-/// `GifFrame::from_rgba_speed` reduces too many colors to 256 and then picks the transparent index
-/// among them, which opaque pixels share. Such a frame reduces its opaque colors to 255 here and
-/// keeps the last index for transparency.
-fn quantize_gif(width: u16, height: u16, mut pixels: Vec<u8>) -> GifFrame<'static> {
-  let colors = pixels.as_chunks::<4>().0;
-  let opaque = || colors.iter().filter(|color| color[3] != 0);
-
-  if opaque().count() == colors.len() || leaves_an_entry(opaque()) {
-    return GifFrame::from_rgba_speed(width, height, &mut pixels, GIF_QUANTIZE_SPEED);
-  }
-
-  let samples: Vec<u8> = opaque()
-    .flat_map(|&[red, green, blue, _]| [red, green, blue, u8::MAX])
-    .collect();
-  let quantizer = NeuQuant::new(GIF_QUANTIZE_SPEED, usize::from(u8::MAX), &samples);
-  let indices: Vec<u8> = colors
-    .iter()
-    .map(|&[red, green, blue, alpha]| {
-      if alpha == 0 {
-        u8::MAX
-      } else {
-        quantizer.index_of(&[red, green, blue, u8::MAX]) as u8
-      }
-    })
-    .collect();
-  let mut palette = quantizer.color_map_rgb();
-
-  palette.extend_from_slice(&[0; 3]);
-  GifFrame::from_palette_pixels(width, height, indices, palette, Some(u8::MAX))
+  write_gif(frames, (width as u16, height as u16), destination, options)
 }
 
 /// The longest GIF delay, in hundredths of a second, that browsers raise to 100ms.
@@ -644,15 +557,19 @@ const BROWSER_RAISED_GIF_DELAY: u16 = 1;
 /// A run splits where the sum would pass `u16::MAX`. A frame of 10ms or less ends the run, since
 /// browsers raise such a delay to 100ms and the merged frame would play shorter than the frames
 /// would one by one.
-struct HeldFrames<I> {
+struct HeldFrames<I, F> {
   frames: I,
   clock: GifClock,
   /// The frame shown and its delay so far, in hundredths of a second.
-  held: Option<(AnimationFrame, u16)>,
+  held: Option<(F, u16)>,
 }
 
-impl<I: Iterator<Item = Result<AnimationFrame>>> Iterator for HeldFrames<I> {
-  type Item = Result<(AnimationFrame, u16)>;
+impl<I, F> Iterator for HeldFrames<I, F>
+where
+  I: Iterator<Item = Result<F>>,
+  F: Borrow<AnimationFrame>,
+{
+  type Item = Result<(F, u16)>;
 
   fn next(&mut self) -> Option<Self::Item> {
     loop {
@@ -661,15 +578,14 @@ impl<I: Iterator<Item = Result<AnimationFrame>>> Iterator for HeldFrames<I> {
         Some(Err(error)) => return Some(Err(error)),
         None => return self.held.take().map(Ok),
       };
-      let delay = self.clock.delay(frame.duration_ms);
+      let delay = self.clock.delay(frame.borrow().duration_ms);
 
       match &mut self.held {
         Some((held, held_delay))
           if *held_delay > BROWSER_RAISED_GIF_DELAY
             && delay > BROWSER_RAISED_GIF_DELAY
-            && held.image.dimensions() == frame.image.dimensions()
             && held_delay.checked_add(delay).is_some()
-            && held.image.as_raw() == frame.image.as_raw() =>
+            && shows_same_image(held, &frame) =>
         {
           *held_delay += delay;
         }
@@ -681,6 +597,12 @@ impl<I: Iterator<Item = Result<AnimationFrame>>> Iterator for HeldFrames<I> {
       }
     }
   }
+}
+
+fn shows_same_image<F: Borrow<AnimationFrame>>(a: &F, b: &F) -> bool {
+  let (a, b) = (&a.borrow().image, &b.borrow().image);
+
+  a.dimensions() == b.dimensions() && a.as_raw() == b.as_raw()
 }
 
 /// Encode a sequence of RGBA frames into an animated PNG and write to `destination`.
@@ -804,7 +726,7 @@ pub(crate) struct FrameRegion {
 
 impl FrameRegion {
   /// The one pixel a frame that changes nothing writes again.
-  const ORIGIN: Self = Self {
+  pub(crate) const ORIGIN: Self = Self {
     x: 0,
     y: 0,
     width: 1,
@@ -819,6 +741,30 @@ impl FrameRegion {
       width,
       height,
     }
+  }
+
+  /// The smallest region that holds both.
+  pub(crate) fn union(self, other: Self) -> Self {
+    let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+
+    Self {
+      x,
+      y,
+      width: (self.x + self.width).max(other.x + other.width) - x,
+      height: (self.y + self.height).max(other.y + other.height) - y,
+    }
+  }
+
+  /// The columns of `outer`, counted from its left edge, that this region covers in `row`.
+  pub(crate) fn columns_within(self, outer: Self, row: u32) -> Range<usize> {
+    if !(self.y..self.y + self.height).contains(&row) {
+      return 0..0;
+    }
+
+    let start = self.x.max(outer.x);
+    let end = (self.x + self.width).min(outer.x + outer.width).max(start);
+
+    (start - outer.x) as usize..(end - outer.x) as usize
   }
 
   /// The smallest region outside which every pixel of `current` is `same` as in `previous`, both the
@@ -984,7 +930,7 @@ fn encode_frames<W: Write>(
 
 /// Frames rendered or quantized at once: one for each `rayon` thread.
 #[cfg(feature = "rayon")]
-fn frame_batch_len() -> usize {
+pub(crate) fn frame_batch_len() -> usize {
   rayon::current_num_threads().max(1)
 }
 
@@ -1196,9 +1142,14 @@ mod tests {
 
     let mut decoder = decoder_options.read_info(Cursor::new(&bytes)).unwrap();
     let mut shown = Vec::new();
+    let mut corner = Vec::new();
 
     while let Some(frame) = decoder.read_next_frame().unwrap() {
-      shown.push((frame.delay, frame.buffer[..4].to_vec()));
+      // A transparent pixel leaves the one before it on the canvas.
+      if frame.buffer[3] != 0 {
+        corner = frame.buffer[..4].to_vec();
+      }
+      shown.push((frame.delay, corner.clone()));
     }
 
     assert_eq!(
@@ -1377,6 +1328,21 @@ mod tests {
 
       assert!(write_image(&image, &mut Vec::new(), OutputFormat::Png).is_err());
     }
+  }
+
+  #[test]
+  fn write_animated_gif_rejects_frames_without_pixels() {
+    let empty = Bitmap::from_raw(0, 0, Vec::new()).unwrap();
+    let frames = vec![AnimationFrame::new(empty, 10); 2];
+
+    assert!(
+      write_animated_gif(
+        Cow::Owned(frames),
+        &mut Vec::new(),
+        AnimatedGifOptions::default()
+      )
+      .is_err()
+    );
   }
 
   #[test]
