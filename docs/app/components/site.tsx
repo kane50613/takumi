@@ -16,7 +16,7 @@ const ENGLISH_LINKS = [
 ] as const;
 /** A link or button drawn as an icon in the bar, and with its name in the phone menu. */
 const ACTION =
-  "flex h-11 cursor-pointer items-center gap-2 hover:text-primary max-sm:text-[1.0625rem] max-sm:hover:text-inherit sm:w-11 sm:justify-center [&>svg]:size-5 sm:[&>svg]:size-[1.125rem]";
+  "flex h-11 cursor-pointer items-center gap-2 hover:text-primary max-sm:text-[1.0625rem] sm:w-11 sm:justify-center [&>svg]:size-5 sm:[&>svg]:size-[1.125rem]";
 
 /** Every page but the docs: a line of links, and nothing around them. */
 export function Site({
@@ -60,7 +60,7 @@ export function Site({
             id="menu"
             popover="auto"
             onClick={() => menu.current?.hidePopover()}
-            className="items-center max-sm:fixed max-sm:inset-x-0 max-sm:top-14 max-sm:bottom-0 max-sm:h-auto max-sm:w-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-10 max-sm:overflow-y-auto max-sm:overscroll-contain max-sm:bg-[#ff3d14] max-sm:px-5 max-sm:pt-8 max-sm:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-sm:text-[#0e0e0e] max-sm:opacity-0 max-sm:transition-[opacity,display,overlay] max-sm:transition-discrete max-sm:duration-150 max-sm:ease-out max-sm:open:flex max-sm:open:opacity-100 max-sm:starting:open:opacity-0 sm:static sm:flex sm:size-auto sm:overflow-visible sm:bg-transparent sm:text-inherit"
+            className="items-center max-sm:fixed max-sm:inset-x-0 max-sm:top-14 max-sm:bottom-0 max-sm:h-auto max-sm:w-auto max-sm:flex-col max-sm:items-stretch max-sm:gap-10 max-sm:overflow-y-auto max-sm:overscroll-contain max-sm:bg-background max-sm:px-5 max-sm:pt-8 max-sm:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-sm:text-foreground max-sm:opacity-0 max-sm:transition-[opacity,display,overlay] max-sm:transition-discrete max-sm:duration-150 max-sm:ease-out max-sm:open:flex max-sm:open:opacity-100 max-sm:starting:open:opacity-0 sm:static sm:flex sm:size-auto sm:overflow-visible sm:bg-transparent sm:text-inherit"
           >
             <ul className="flex max-sm:flex-col sm:mr-5 sm:gap-7">
               {links.map(([name, to], index) => (
@@ -72,7 +72,7 @@ export function Site({
                   <Link
                     to={to}
                     aria-current={path === to || path.startsWith(`${to}/`) ? "page" : undefined}
-                    className="block hover:text-primary aria-[current=page]:text-primary max-sm:py-1 max-sm:text-[clamp(3rem,15.5vw,6rem)] max-sm:leading-[1.08] max-sm:font-semibold max-sm:tracking-[-0.055em] max-sm:hover:text-inherit max-sm:active:text-white max-sm:aria-[current=page]:text-white"
+                    className="block hover:text-primary aria-[current=page]:text-primary max-sm:py-1 max-sm:text-[clamp(3rem,15.5vw,6rem)] max-sm:leading-[1.08] max-sm:font-semibold max-sm:tracking-[-0.055em]"
                   >
                     {name}
                   </Link>

@@ -6,10 +6,9 @@ import { Deck } from "./deck";
 import { PauseButton } from "./pause";
 import "./panels.css";
 
-const red = "#ff3d14";
-const ink = "#0e0e0e";
-const pink = "#ffc4dc";
-const white = "#ffffff";
+const paper = "var(--paper)";
+const ink = "var(--ink)";
+const pink = "var(--pink)";
 
 type Vars = CSSProperties & Record<`--${string}`, string | number>;
 
@@ -39,27 +38,27 @@ function ShareImages() {
   return (
     <>
       <div className="absolute top-[15cqh] -right-[24cqw] sm:-right-[12cqw]">
-        <Card title="Release 2.0" className={cn(CARD, "bg-[#0e0e0e] text-white")}>
+        <Card title="Release 2.0" className={cn(CARD, "bg-(--night) text-(--day)")}>
           <div className="absolute inset-y-0 right-0 grid aspect-square grid-cols-2">
-            <i className="rounded-tl-full bg-white" />
-            <i className="rounded-br-full bg-[#ffc4dc]" />
-            <i className="rounded-tr-full bg-[#ffc4dc]" />
-            <i className="rounded-bl-full bg-white" />
+            <i className="rounded-tl-full bg-(--day)" />
+            <i className="rounded-br-full bg-(--petal)" />
+            <i className="rounded-tr-full bg-(--petal)" />
+            <i className="rounded-bl-full bg-(--day)" />
           </div>
         </Card>
       </div>
       <div className="absolute top-[68cqh] left-0 sm:top-[60cqh]">
-        <Card title="Kyoto in May" className={cn(CARD, "bg-white text-[#0e0e0e]")}>
-          <i className="absolute top-[11cqw] right-[7cqw] size-[34cqw] rounded-full bg-[#ff3d14]" />
-          <i className="absolute right-0 bottom-0 h-[14cqw] w-[52cqw] rounded-tl-full bg-[#0e0e0e]" />
-          <i className="absolute right-0 bottom-0 h-[7cqw] w-[36cqw] rounded-tl-full bg-[#ffc4dc]" />
+        <Card title="Kyoto in May" className={cn(CARD, "bg-(--day) text-(--night)")}>
+          <i className="absolute top-[11cqw] right-[7cqw] size-[34cqw] rounded-full bg-(--sun)" />
+          <i className="absolute right-0 bottom-0 h-[14cqw] w-[52cqw] rounded-tl-full bg-(--night)" />
+          <i className="absolute right-0 bottom-0 h-[7cqw] w-[36cqw] rounded-tl-full bg-(--petal)" />
         </Card>
       </div>
       <div className="absolute top-[41cqh] left-[6cqw] sm:top-[36cqh] sm:left-[18cqw]">
-        <Card title="The slow web, quickly" className={cn(CARD, "bg-[#ffc4dc] text-[#0e0e0e]")}>
-          <i className="absolute right-0 bottom-0 h-[50cqw] w-[46cqw] rounded-t-full bg-[#0e0e0e]" />
-          <i className="absolute right-[7cqw] bottom-0 h-[36cqw] w-[32cqw] rounded-t-full bg-white" />
-          <i className="absolute right-[14cqw] bottom-0 h-[22cqw] w-[18cqw] rounded-t-full bg-[#ff3d14]" />
+        <Card title="The slow web, quickly" className={cn(CARD, "bg-(--petal) text-(--night)")}>
+          <i className="absolute right-0 bottom-0 h-[50cqw] w-[46cqw] rounded-t-full bg-(--night)" />
+          <i className="absolute right-[7cqw] bottom-0 h-[36cqw] w-[32cqw] rounded-t-full bg-(--day)" />
+          <i className="absolute right-[14cqw] bottom-0 h-[22cqw] w-[18cqw] rounded-t-full bg-(--petal)" />
         </Card>
       </div>
     </>
@@ -69,7 +68,7 @@ function ShareImages() {
 const HOPPING = [
   { letter: "I", ink: pink, className: "right-[calc(50cqw+var(--width)/2)]", at: 0 },
   { letter: "A", ink: pink, className: "left-[calc(50cqw+var(--width)/2)]", at: 1 },
-  { letter: "U", ink: red, className: "left-[calc(50cqw+var(--width)*1.5)]", at: 0 },
+  { letter: "U", ink, className: "left-[calc(50cqw+var(--width)*1.5)]", at: 0 },
   { letter: "K", ink, className: "right-[calc(50cqw+var(--width)*1.5)]", at: 1 },
 ];
 
@@ -93,18 +92,18 @@ function Animations() {
             className={cn("hop absolute bottom-0 h-(--height) w-(--width)", className)}
             style={beat}
           >
-            <Letter paper={white} ink={fill}>
+            <Letter paper={paper} ink={fill}>
               {letter}
             </Letter>
           </div>
         );
       })}
       <div className="absolute bottom-0 left-[calc(50cqw-var(--width)/2)] h-(--height) w-(--width)">
-        <Letter paper={white} ink={ink}>
+        <Letter paper={paper} ink={ink}>
           T
         </Letter>
       </div>
-      <i className="ball absolute bottom-(--height) left-[calc(50cqw-var(--ball)/2)] size-(--ball) rounded-full bg-[#ff3d14]" />
+      <i className="ball absolute bottom-(--height) left-[calc(50cqw-var(--ball)/2)] size-(--ball) rounded-full bg-(--sun)" />
     </div>
   );
 }
@@ -134,16 +133,16 @@ function Pdfs() {
   return (
     <>
       <div className="absolute top-[30cqh] -left-[24cqw] sm:left-[calc(50cqw-74cqh)]">
-        <Page className="bg-[#ff3d14] text-[#0e0e0e]">
+        <Page className="bg-(--fog) text-(--night)">
           <p className="absolute top-[9cqw] left-[8cqw] text-[17cqw] leading-[0.9] font-semibold tracking-[-0.05em]">
             Annual report
           </p>
-          <i className="absolute bottom-0 left-0 h-[64cqw] w-[50cqw] rounded-t-full bg-white" />
-          <i className="absolute right-0 bottom-0 h-[86cqw] w-[50cqw] rounded-t-full bg-[#ffc4dc]" />
+          <i className="absolute bottom-0 left-0 h-[64cqw] w-[50cqw] rounded-t-full bg-(--day)" />
+          <i className="absolute right-0 bottom-0 h-[86cqw] w-[50cqw] rounded-t-full bg-(--petal)" />
         </Page>
       </div>
       <div className="absolute top-[64cqh] right-[2cqw] max-sm:z-10 sm:top-[34cqh] sm:right-[calc(50cqw-74cqh)]">
-        <Page className="bg-[#ffc4dc] text-[#0e0e0e]">
+        <Page className="bg-(--petal) text-(--night)">
           <ol className="absolute inset-x-[8cqw] top-[7cqw] text-[11cqw] leading-[1.25] font-semibold tracking-[-0.04em]">
             {[
               ["Type", 4],
@@ -159,9 +158,9 @@ function Pdfs() {
         </Page>
       </div>
       <div className="absolute top-[13cqh] left-[calc(50cqw-min(39cqw,25cqh))] sm:top-[26cqh]">
-        <Page className="bg-white text-[#0e0e0e]">
-          <div className="absolute top-[8cqw] left-[8cqw] size-[17cqw] overflow-hidden bg-[#ff3d14]">
-            <Letter paper={red} ink={ink}>
+        <Page className="bg-(--day) text-(--night)">
+          <div className="absolute top-[8cqw] left-[8cqw] size-[17cqw] overflow-hidden bg-(--night)">
+            <Letter paper="var(--night)" ink="var(--petal)">
               K
             </Letter>
           </div>
@@ -175,8 +174,8 @@ function Pdfs() {
               </li>
             ))}
           </ul>
-          <i className="absolute bottom-0 left-0 h-[18cqw] w-1/2 rounded-tr-full bg-[#ff3d14]" />
-          <i className="absolute right-0 bottom-0 h-[18cqw] w-1/2 rounded-tl-full bg-[#ffc4dc]" />
+          <i className="absolute bottom-0 left-0 h-[18cqw] w-1/2 rounded-tr-full bg-(--night)" />
+          <i className="absolute right-0 bottom-0 h-[18cqw] w-1/2 rounded-tl-full bg-(--petal)" />
         </Page>
       </div>
     </>
@@ -184,12 +183,12 @@ function Pdfs() {
 }
 
 const BARS: [height: number, color: string, share: number][] = [
-  [26, white, 1],
+  [26, paper, 1],
   [38, ink, 1],
-  [33, white, 1],
+  [33, paper, 1],
   [58, ink, 1],
-  [82, white, 2],
-  [70, red, 1],
+  [82, paper, 2],
+  [70, "var(--rose)", 1],
   [46, ink, 1],
 ];
 
@@ -212,27 +211,28 @@ function Scripts() {
     <div
       key={top}
       className={cn(
-        "absolute -inset-x-[100cqw] h-[36.5cqh] bg-[length:auto_100%] bg-center bg-repeat-x",
+        "absolute -inset-x-[100cqw] h-[36.5cqh] mask-center mask-repeat-x mask-size-[auto_100%]",
+        row === 1 ? "bg-(--rose)" : "bg-(--ink)",
         top,
       )}
-      style={{ backgroundImage: `url(/home/scripts-${row + 1}.svg)` }}
+      style={{ maskImage: `url(/home/scripts-${row + 1}.svg)` }}
     />
   ));
 }
 
-const DIM: Colors = [["#0e0e0e", "#1d1d1d"]];
+const DIM: Colors = [["#141414", "#212123"]];
 const GLOW: Colors = [
-  ["linear-gradient(#2a0a5e, #0b1a6b)", "linear-gradient(100deg, #1f5bff, #5b3bff 50%, #d61fae)"],
-  ["linear-gradient(#ff3d14, #ff8a00)", "radial-gradient(#fff36b, #ffb800)"],
+  ["linear-gradient(#232038, #1f2a44)", "linear-gradient(100deg, #6f86c9, #8f7fc4 50%, #b783b4)"],
+  ["linear-gradient(#b98a4a, #d6b27a)", "radial-gradient(#f3ead2, #e6d3a3)"],
   [
-    "repeating-linear-gradient(45deg, #ff9db8 0 6%, #ffaec6 6% 12%)",
-    "conic-gradient(#ff3d14, #ffc4dc, #ff3d14)",
+    "repeating-linear-gradient(45deg, #d9a5b8 0 6%, #dfb1c2 6% 12%)",
+    "conic-gradient(#8a4f7d, #f0d3de, #8a4f7d)",
   ],
-  ["radial-gradient(#ff9db8, #ff3d14)", "repeating-radial-gradient(#0e0e0e 0 8%, #241a1c 8% 16%)"],
-  ["linear-gradient(#00d5b0, #006d8f)", "linear-gradient(#ffffff, #8df7e3)"],
+  ["radial-gradient(#ecd3dc, #cf94aa)", "repeating-radial-gradient(#141414 0 8%, #2a2326 8% 16%)"],
+  ["linear-gradient(#6faea2, #2f5f6b)", "linear-gradient(#eef3f1, #bcded6)"],
   [
-    "conic-gradient(#0b1a6b, #ff4fd8, #0b1a6b)",
-    "linear-gradient(100deg, #ffffff, #b9b9c9 40%, #4a4a5c 55%, #ffffff)",
+    "conic-gradient(#1f2a44, #b783b4, #1f2a44)",
+    "linear-gradient(100deg, #e9e9ec, #a9a9b5 40%, #50505e 55%, #e9e9ec)",
   ],
 ];
 
@@ -261,34 +261,34 @@ const PANELS: {
     name: "Share images",
     to: "/docs/templates",
     art: <ShareImages />,
-    color: "bg-[#ff3d14] text-[#0e0e0e]",
+    color: "bg-(--mist) text-(--ink)",
   },
   {
     name: "Animations",
     to: "/docs/animation",
     art: <Animations />,
     moves: true,
-    color: "bg-white text-[#0e0e0e]",
+    color: "bg-(--paper) text-(--ink)",
   },
   {
     name: "PDFs",
     to: "/docs/pdf",
     art: <Pdfs />,
-    color: "bg-[#0e0e0e] text-white",
+    color: "bg-(--night) text-(--day)",
   },
   {
     name: "Charts",
     to: "/docs/charts",
     art: <Charts />,
-    color: "bg-[#ffc4dc] text-[#0e0e0e]",
+    color: "bg-(--pink) text-(--ink)",
   },
   {
     name: "Any script",
     to: "/docs/fonts",
     art: <Scripts />,
-    color: "bg-white text-[#0e0e0e]",
+    color: "bg-(--paper) text-(--ink)",
   },
-  { name: "Effects", to: "/docs/effects", art: <Effects />, color: "bg-[#0e0e0e] text-white" },
+  { name: "Effects", to: "/docs/effects", art: <Effects />, color: "bg-(--night) text-(--day)" },
 ];
 
 /** What Takumi makes, one screen each. A panel stays where it is while the next one covers it. */

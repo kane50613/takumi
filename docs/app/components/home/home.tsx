@@ -41,7 +41,7 @@ export function Home() {
             <InstallCommand />
             <Link
               to="/docs"
-              className="inline-flex h-11 items-center bg-foreground px-5 font-medium text-background outline-offset-4 hover:bg-primary hover:text-primary-foreground focus-visible:outline-2"
+              className="inline-flex h-11 items-center bg-foreground px-5 font-medium text-background outline-offset-4 transition-opacity duration-150 hover:opacity-80 focus-visible:outline-2"
             >
               Get started
             </Link>

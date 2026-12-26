@@ -1,8 +1,34 @@
+/* The grounds and letters follow the theme. The cards and pages lying on them stay light things in a
+   dark room: dimmed, not inverted. */
 .panel {
+  --paper: #f7f7f8;
+  --ink: #161616;
+  --mist: #e4e4e8;
+  --pink: #f0d3dd;
+  --rose: #c47e97;
+  --night: #161616;
+  --day: #f7f7f8;
+  --fog: #dcdce1;
+  --petal: #eecbd7;
+  --sun: #d4603f;
+
   position: relative;
   height: 100svh;
   overflow: clip;
   container-type: size;
+}
+
+.dark .panel {
+  --paper: #1d1d1f;
+  --ink: #dcdcdf;
+  --mist: #2d2d30;
+  --pink: #43323a;
+  --rose: #a86e84;
+  --night: #121213;
+  --day: #cfcfd3;
+  --fog: #a9a9b0;
+  --petal: #c9a3b1;
+  --sun: #c25c40;
 }
 
 /* Nothing moves but what the reader scrolls: no zoom, no parallax. The light only fades. */
