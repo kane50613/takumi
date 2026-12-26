@@ -17,16 +17,20 @@ use crate::resources::image_buffer::ImageBuffer;
 
 pub(super) const JPEG_SIGNATURE: [u8; 3] = [0xFF, 0xD8, 0xFF];
 
-/// A decoder that writes RGBA straight from any JPEG color space, within the dimension limit.
+/// Decoder options that write `output` pixels, within the dimension limit.
 #[cfg(feature = "jpeg")]
-fn decoder(bytes: &[u8]) -> JpegDecoder<ZCursor<&[u8]>> {
-  let options = DecoderOptions::default()
+fn options(output: ColorSpace) -> DecoderOptions {
+  DecoderOptions::default()
     .set_strict_mode(false)
     .set_max_width(MAX_IMAGE_DIMENSION as usize)
     .set_max_height(MAX_IMAGE_DIMENSION as usize)
-    .jpeg_set_out_colorspace(ColorSpace::RGBA);
+    .jpeg_set_out_colorspace(output)
+}
 
-  JpegDecoder::new_with_options(ZCursor::new(bytes), options)
+/// A decoder that writes `output` pixels from `bytes`.
+#[cfg(feature = "jpeg")]
+fn decoder(bytes: &[u8], output: ColorSpace) -> JpegDecoder<ZCursor<&[u8]>> {
+  JpegDecoder::new_with_options(ZCursor::new(bytes), options(output))
 }
 
 /// `zune-jpeg`'s error for `bytes` as a decode error.
@@ -85,10 +89,38 @@ fn segments_cut_short(bytes: &[u8]) -> bool {
   }
 }
 
+/// [`decoder`] with the headers read.
+#[cfg(feature = "jpeg")]
+fn decoder_for(bytes: &[u8], output: ColorSpace) -> DecodeResult<JpegDecoder<ZCursor<&[u8]>>> {
+  let mut decoder = decoder(bytes, output);
+
+  decoder.decode_headers().map_err(jpeg_error(bytes))?;
+  Ok(decoder)
+}
+
 #[cfg(feature = "jpeg")]
 pub(super) fn decode_jpeg(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
-  let mut decoder = decoder(bytes);
-  let pixels = decoder.decode().map_err(jpeg_error(bytes))?;
+  let mut decoder = decoder_for(bytes, ColorSpace::RGBA)?;
+  // CMYK and YCCK convert as Blink converts them, the samples read as Adobe's inverted ink.
+  // `zune-jpeg` does that into RGB; asked for RGBA, some versions misplace the channels. It takes
+  // the output format before it reads the headers, so these read them again.
+  let four_components = matches!(
+    decoder.input_colorspace(),
+    Some(ColorSpace::CMYK | ColorSpace::YCCK)
+  );
+  if four_components {
+    decoder = decoder_for(bytes, ColorSpace::RGB)?;
+  }
+
+  let mut pixels = decoder.decode().map_err(jpeg_error(bytes))?;
+  if four_components {
+    pixels = pixels
+      .as_chunks::<3>()
+      .0
+      .iter()
+      .flat_map(|&[red, green, blue]| [red, green, blue, u8::MAX])
+      .collect();
+  }
   let (width, height) = decoder.dimensions().ok_or(DecodeError::InvalidBuffer)?;
 
   rgba_buffer(pixels, (width as u32, height as u32))
@@ -101,10 +133,7 @@ pub(super) fn decode_jpeg(_bytes: &[u8]) -> DecodeResult<ImageBuffer> {
 
 #[cfg(feature = "jpeg")]
 pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  let mut decoder = decoder(bytes);
-
-  decoder.decode_headers().map_err(jpeg_error(bytes))?;
-
+  let decoder = decoder_for(bytes, ColorSpace::RGBA)?;
   let (width, height) = decoder.dimensions().ok_or(DecodeError::InvalidBuffer)?;
   let (width, height) = (width as u32, height as u32);
 
