@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use crate::layout::node::{HtmlTag, Node, NodeKind};
+use crate::layout::node::{HtmlTag, Node, NodeKind, html_integer::parse_non_negative_integer};
 
 /// The state of an `<input>` element's `type` attribute.
 /// <https://html.spec.whatwg.org/multipage/input.html#attr-input-type>
@@ -163,7 +163,7 @@ pub(crate) fn has_attribute(node: &Node, name: &str) -> bool {
 pub(crate) fn select_display_size(select: &Node) -> u32 {
   select
     .attribute("size")
-    .and_then(|size| size.trim().parse::<u32>().ok())
+    .and_then(parse_non_negative_integer)
     .filter(|&size| size > 0)
     .unwrap_or(1)
 }
@@ -776,5 +776,12 @@ mod tests {
     );
 
     assert_eq!(matching_ids(&root, ":placeholder-shown"), ["empty"]);
+  }
+
+  #[test]
+  fn a_select_size_takes_the_integer_html_reads() {
+    let select = element("select", "a", &[("size", "3px")], Vec::new());
+
+    assert_eq!(select_display_size(&select), 3);
   }
 }

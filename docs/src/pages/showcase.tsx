@@ -13,7 +13,7 @@ const LINK = "font-medium underline underline-offset-4 hover:text-primary";
 export default function Showcase() {
   return (
     <Site>
-      <Seo title={TITLE} description={DESCRIPTION} path="/showcase" />
+      <Seo title={TITLE} description={DESCRIPTION} />
 
       <div className="flex flex-wrap items-end justify-between gap-6 px-5 pt-16 pb-10 sm:px-8 sm:pt-24">
         <h1 className={HEADING}>Showcase</h1>
@@ -56,5 +56,6 @@ export default function Showcase() {
 export async function getConfig() {
   return {
     render: "static" as const,
+    autoI18n: false,
   };
 }

@@ -1,6 +1,6 @@
 import { SITE_NAME } from "~/layout-config";
 import sticker from "../../public/sticker.svg?raw";
-import { DATE } from "./blog";
+import { formatDate, localeOf } from "~/lib/i18n";
 import { Mark } from "./mark";
 
 const DIM = "#b3adab";
@@ -12,22 +12,27 @@ export function BlogCard({
   authors,
   date,
   tags,
+  lang,
 }: {
   title: string;
   description: string;
   authors: string[];
   date: Date;
   tags: string[];
+  lang?: string;
 }) {
+  const { cardFont } = localeOf(lang);
+
   return (
     <div
+      lang={lang}
       style={{
         display: "flex",
         width: "100%",
         height: "100%",
         backgroundColor: "#0e0e0e",
         color: "white",
-        fontFamily: "Geist",
+        fontFamily: cardFont ? `Geist, ${cardFont}` : "Geist",
       }}
     >
       <div style={{ width: 420, height: 630, flexShrink: 0 }}>
@@ -50,6 +55,8 @@ export function BlogCard({
             lineHeight: 1,
             letterSpacing: "-0.045em",
             textWrap: "balance",
+            wordBreak: "keep-all",
+            overflowWrap: "break-word",
             lineClamp: 5,
           }}
         >
@@ -81,7 +88,7 @@ export function BlogCard({
           <div>
             <div style={{ fontWeight: 600 }}>{authors.join(", ")}</div>
             <div style={{ color: DIM }}>
-              {DATE.format(date)} · {tags.join(", ")}
+              {formatDate(lang, date)} · {tags.join(", ")}
             </div>
           </div>
           <img src={sticker} alt={SITE_NAME} style={{ height: 60 }} />

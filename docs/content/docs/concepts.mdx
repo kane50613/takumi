@@ -5,6 +5,8 @@ description: One layout engine draws JSX, HTML, and CSS to three kinds of output
 
 Takumi takes JSX, an HTML string, or a [node tree](/docs/reference/helpers#parsing-templates), lays it out, and draws it. Its text and inline layout follow Chromium's.
 
+Escape user text that goes into an HTML string, since a tag in it can load any URL. JSX and [`text()`](/docs/reference/helpers#building-nodes) need no escaping.
+
 <RenderPipeline />
 
 | Package        | Output                                                                   |
@@ -12,6 +14,7 @@ Takumi takes JSX, an HTML string, or a [node tree](/docs/reference/helpers#parsi
 | `takumi-js`    | PNG, JPEG, WebP, ICO, raw pixels, SVG, and animated WebP, APNG, or GIF   |
 | `takumi-pdf`   | Paged [PDF](/docs/pdf) with selectable text                              |
 | `takumi-paint` | A [paint tree](/docs/paint) to draw with Canvas, slides, or a native API |
+| `takumi`       | The image engine as a [Rust crate](https://docs.rs/takumi)               |
 
 ## Styling [#styles]
 
@@ -26,16 +29,16 @@ Use the `style` prop, a stylesheet in `css` or `<style>`, or Tailwind classes in
 
 ## Where it differs from a browser
 
-| Topic           | In Takumi                                                                                                      |
-| :-------------- | :------------------------------------------------------------------------------------------------------------- |
-| Fonts           | No system fonts. The built-in Geist covers Western European text only. [Load fonts](/docs/fonts) for the rest. |
-| Interaction     | `:hover` and `:focus` never match.                                                                             |
-| `@media`        | Images are `screen` and PDFs are `print`. Unknown features never match.                                        |
-| Preflight       | Off by default, so elements keep their margins. See [Preflight](/docs/tailwind#preflight).                     |
-| `rem`           | 16px, unless a full HTML document sets a font size on `<html>`.                                                |
-| `writing-mode`  | Only `horizontal-tb`.                                                                                          |
-| Unsupported CSS | Unknown properties and invalid values are dropped with a warning, not an error.                                            |
-| PDF filters     | `filter: blur()` and `drop-shadow()` [stop the render](/docs/troubleshooting).                                 |
+| Topic           | In Takumi                                                                                                                     |
+| :-------------- | :---------------------------------------------------------------------------------------------------------------------------- |
+| Fonts           | No system fonts. The built-in Geist covers Western European text only. [Load fonts](/docs/fonts) for the rest.                |
+| Interaction     | `:hover` and `:focus` never match.                                                                                            |
+| `@media`        | Images are `screen` and PDFs are `print`. Unknown features never match.                                                       |
+| Preflight       | Off by default, so elements keep their margins. See [Preflight](/docs/tailwind#preflight).                                    |
+| `rem`           | 16px, unless a full HTML document sets a font size on `<html>`.                                                               |
+| `writing-mode`  | Only `horizontal-tb`.                                                                                                         |
+| Unsupported CSS | Unknown properties and invalid values are dropped with a warning, and the [render goes on](/docs/reference#style-properties). |
+| PDF filters     | `filter: blur()` and `drop-shadow()` [stop the render](/docs/troubleshooting).                                                |
 
 To see what was dropped, read `ignoredDeclarations` on a [paint tree](/docs/paint), or the `ignored` list from `takumi paint`.
 

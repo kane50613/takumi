@@ -22,7 +22,7 @@ import "monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js";
 import * as monaco from "monaco-editor/editor/editor.api.js";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import TypeScriptWorker from "monaco-editor/language/typescript/ts.worker.js?worker";
-import { createHighlighterCore } from "shiki/core";
+import { createHighlighterCore, type ThemeRegistration } from "shiki/core";
 import { createOnigurumaEngine } from "shiki/engine-oniguruma.mjs";
 
 globalThis.MonacoEnvironment = {
@@ -35,10 +35,20 @@ globalThis.MonacoEnvironment = {
 monaco.languages.register({ id: "typescript", extensions: [".ts", ".tsx"] });
 monaco.languages.setLanguageConfiguration("typescript", typescriptConfiguration);
 
+/** GitHub's own line numbers are too pale to read. */
+async function theme(module: Promise<{ default: ThemeRegistration }>, lineNumber: string) {
+  const { default: registration } = await module;
+
+  return {
+    ...registration,
+    colors: { ...registration.colors, "editorLineNumber.foreground": lineNumber },
+  };
+}
+
 const highlighter = await createHighlighterCore({
   themes: [
-    import("shiki/themes/github-dark-default.mjs"),
-    import("shiki/themes/github-light-default.mjs"),
+    theme(import("shiki/themes/github-dark-default.mjs"), "#8b949e"),
+    theme(import("shiki/themes/github-light-default.mjs"), "#59636e"),
   ],
   langs: [import("shiki/langs/tsx.mjs")],
   engine: createOnigurumaEngine(import("shiki/wasm")),

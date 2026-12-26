@@ -1,0 +1,133 @@
+/*
+ * Each panel stays while the next one slides over it. Its timeline runs from the moment it enters
+ * to the moment it is covered, so halfway it fills the screen and every part is in its place.
+ */
+.panel {
+  position: relative;
+  height: 200svh;
+  view-timeline: --panel;
+
+  &:not(:last-child) {
+    margin-bottom: -100svh;
+  }
+
+  > div {
+    position: sticky;
+    top: 0;
+    height: 100svh;
+    overflow: clip;
+    container-type: size;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    /* Comes in from --x, --y, and --turn, and goes a third as far beyond its place. */
+    .drift {
+      animation: panel-drift linear both;
+      animation-timeline: --panel;
+      animation-range: entry 0% exit 0%;
+    }
+
+    .grow {
+      transform-origin: bottom;
+      animation: panel-grow cubic-bezier(0.2, 0.7, 0.2, 1) both;
+      animation-timeline: --panel;
+      animation-range: entry var(--from) entry calc(var(--from) + 70%);
+    }
+
+    .lens {
+      animation: panel-lens linear both;
+      animation-timeline: --panel;
+      animation-range: entry 30% exit 0%;
+    }
+  }
+
+  .conveyor {
+    animation: panel-conveyor calc(var(--beat) * 6) linear infinite;
+  }
+
+  .land {
+    transform-origin: bottom;
+    animation: panel-land calc(var(--beat) * 6) calc(var(--beat) * var(--at)) infinite both;
+  }
+
+  .ball {
+    animation: panel-ball calc(var(--beat) / 2) calc(var(--beat) / -2)
+      cubic-bezier(0.33, 0, 0.67, 0.33) infinite alternate;
+  }
+}
+
+.lens {
+  clip-path: circle(38cqmin at 62cqw 56cqh);
+}
+
+@keyframes panel-drift {
+  from {
+    translate: calc(var(--x, 0) * 1cqw) calc(var(--y, 0) * 1cqh);
+    rotate: calc(var(--turn, 0) * 1deg);
+    animation-timing-function: cubic-bezier(0.3, 0.5, 0.6, 0.9);
+  }
+
+  50% {
+    translate: 0 0;
+    rotate: 0deg;
+  }
+
+  to {
+    translate: calc(var(--x, 0) * -0.33cqw) calc(var(--y, 0) * -0.33cqh);
+    rotate: calc(var(--turn, 0) * -0.33deg);
+  }
+}
+
+@keyframes panel-grow {
+  from {
+    scale: 1 0;
+  }
+}
+
+@keyframes panel-lens {
+  from {
+    clip-path: circle(38cqmin at -10cqw 80cqh);
+  }
+
+  to {
+    clip-path: circle(38cqmin at 110cqw 30cqh);
+  }
+}
+
+@keyframes panel-conveyor {
+  to {
+    translate: calc(-100% / 3) 0;
+  }
+}
+
+@keyframes panel-land {
+  0% {
+    scale: 1.08 0.84;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+
+  4% {
+    scale: 0.97 1.05;
+  }
+
+  8%,
+  97% {
+    scale: 1;
+  }
+
+  100% {
+    scale: 1.08 0.84;
+  }
+}
+
+@keyframes panel-ball {
+  from {
+    translate: 0 calc(var(--rise) * -1);
+  }
+
+  to {
+    translate: 0 0;
+  }
+}

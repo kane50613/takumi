@@ -51,6 +51,9 @@ jobs:
 
       - run: bun knip
 
+      - name: Check docs translations
+        run: bun docs/scripts/translations.ts
+
   test-rust:
     name: Rust Test
     runs-on: ubuntu-latest

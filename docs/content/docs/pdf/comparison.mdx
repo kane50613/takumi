@@ -4,7 +4,7 @@ searchTitle: takumi-pdf vs react-pdf vs Puppeteer
 description: Start time, render time, file size, and install size on the same 80-line invoice, and what takumi-pdf cannot do.
 ---
 
-|                         | takumi-pdf 0.4                              | @react-pdf/renderer 4.5.1        | Puppeteer + Chrome              |
+| 80-line invoice         | takumi-pdf 0.4                              | @react-pdf/renderer 4.5.1        | Puppeteer + Chrome              |
 | :---------------------- | :------------------------------------------ | :------------------------------- | :------------------------------ |
 | Cold start to first PDF | 176 ms                                      | 495 ms                           | 0.7–2.8 s                       |
 | Warm render (median)    | 26 ms                                       | 236 ms                           | 198 ms                          |
@@ -23,7 +23,7 @@ The test renders an 80-line invoice with Inter. Warm times are the median of 20 
 
 ## Bundle and install size
 
-|                           | JS (min+gzip) | wasm (gzip)              | `node_modules`                  |
+| Package                   | JS (min+gzip) | wasm (gzip)              | `node_modules`                  |
 | :------------------------ | :------------ | :----------------------- | :------------------------------ |
 | takumi-pdf 0.4            | 10 KB         | 1.52 MB (1.16 MB brotli) | 4.2 MB, 45 files                |
 | @react-pdf/renderer 4.5.1 | 493 KB        | —                        | 32 MB, 1998 files               |
@@ -38,3 +38,6 @@ The test renders an 80-line invoice with Inter. Warm times are the median of 20 
 - `backdrop-filter` is ignored.
 - Blurred shadows are approximate.
 - Page scripts do not run.
+- Text is horizontal only, with no ruby or CSS columns.
+- CSS colors are RGB, and there is no bleed or crop marks.
+- There is no encryption, digital signing, or form fields, and no editing of existing PDFs.

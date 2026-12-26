@@ -8,6 +8,9 @@ import { createFileSystemTypesCache } from "fumadocs-twoslash/cache-fs";
 import type { ShikiTransformer } from "shiki";
 import * as z from "zod";
 
+/** A translation records the English text it was made from, see `scripts/translations.ts`. */
+const translation = { source: z.string().optional() };
+
 export const docs = defineDocs({
   dir: "content/docs",
   docs: {
@@ -15,6 +18,7 @@ export const docs = defineDocs({
       index: z.boolean().optional(),
       /** What the browser tab and search results show, where `title` alone would not say enough. */
       searchTitle: z.string().optional(),
+      ...translation,
     }),
     postprocess: {
       includeProcessedMarkdown: true,
@@ -33,6 +37,7 @@ export const blog = defineDocs({
       date: z.coerce.date(),
       authors: z.array(z.enum(["kane"])),
       tags: z.tuple([z.enum(["Product", "Tech"])]),
+      ...translation,
     }),
     postprocess: {
       includeProcessedMarkdown: true,
@@ -50,8 +55,12 @@ export default defineConfig({
     },
     rehypeCodeOptions: {
       themes: {
-        light: "github-light",
-        dark: "github-dark",
+        light: "github-light-default",
+        dark: "github-dark-default",
+      },
+      // GitHub's gray and purple are too pale on the gray of a code block.
+      colorReplacements: {
+        "github-light-default": { "#6e7781": "#59636e", "#8250df": "#6639ba" },
       },
       langs: ["ts", "tsx", "js", "svelte", "astro"],
       transformers: [

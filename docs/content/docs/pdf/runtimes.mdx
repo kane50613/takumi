@@ -14,7 +14,7 @@ export async function GET() {
 }
 ```
 
-The same import works on Bun, Node.js, and Cloudflare Workers.
+The same import works on Bun, Node.js, and Cloudflare Workers. `takumi-pdf` is WebAssembly on all of them, so one thread renders one document at a time.
 
 | Where         | Import                                         |
 | ------------- | ---------------------------------------------- |

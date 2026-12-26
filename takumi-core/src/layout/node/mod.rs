@@ -2,6 +2,7 @@ mod container;
 mod directionality;
 mod element_hints;
 mod html_dimension;
+pub(crate) mod html_integer;
 mod image;
 mod input;
 mod table_cell;
@@ -192,6 +193,18 @@ impl TryFrom<RgbaImageData> for RgbaImage {
 }
 
 impl ImageSourceInput {
+  /// The source a `src` attribute names, without the ASCII whitespace around it, which is no part
+  /// of a URL.
+  pub(crate) fn from_src(src: Arc<str>) -> Self {
+    let url = src.trim_ascii();
+
+    Self::Url(if url.len() == src.len() {
+      src
+    } else {
+      url.into()
+    })
+  }
+
   /// Resolve this input to image bytes using the render context.
   pub fn resolve(&self, context: &RenderContext) -> ImageResult {
     match self {
@@ -316,7 +329,7 @@ impl From<(String, Option<f32>, Option<f32>)> for ImageData {
 impl From<(Arc<str>, Option<f32>, Option<f32>)> for ImageData {
   fn from((src, width, height): (Arc<str>, Option<f32>, Option<f32>)) -> Self {
     Self {
-      src: ImageSourceInput::Url(src),
+      src: ImageSourceInput::from_src(src),
       width,
       height,
     }
@@ -819,9 +832,13 @@ impl Node {
     matches!(self.kind, NodeKind::Image(_))
   }
 
-  /// The element's `href` attribute, when present and non-empty.
+  /// The element's `href` attribute without the ASCII whitespace around it, when present and
+  /// non-empty.
   pub fn href(&self) -> Option<&str> {
-    self.attribute("href").filter(|href| !href.is_empty())
+    self
+      .attribute("href")
+      .map(str::trim_ascii)
+      .filter(|href| !href.is_empty())
   }
 
   /// The element's `alt` attribute, when present. An explicitly empty value
@@ -1614,5 +1631,33 @@ mod matching_tests {
     assert_eq!(matched.len(), 1);
     assert!(matched[0].before().is_none());
     assert!(matched[0].after().is_none());
+  }
+
+  #[test]
+  fn link_and_image_urls_lose_surrounding_ascii_whitespace() {
+    use crate::layout::node::{ImageSourceInput, NodeKind};
+
+    let link = Node::container([]).with_attributes(BTreeMap::from([(
+      "href".into(),
+      " \t\nhttps://example.com\r\n\x0C".into(),
+    )]));
+
+    assert_eq!(link.href(), Some("https://example.com"));
+
+    let blank =
+      Node::container([]).with_attributes(BTreeMap::from([("href".into(), " \n".into())]));
+
+    assert_eq!(blank.href(), None);
+
+    let typed: ImageSourceInput =
+      serde_json::from_value(serde_json::json!(" https://example.com/a.png\n")).unwrap();
+    let node = Node::image(" https://example.com/a.png\n");
+    let NodeKind::Image(built) = &node.kind else {
+      panic!("an image node");
+    };
+
+    for src in [&typed, &built.src] {
+      assert!(matches!(src, ImageSourceInput::Url(url) if &**url == "https://example.com/a.png"));
+    }
   }
 }
