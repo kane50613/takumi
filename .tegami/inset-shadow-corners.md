@@ -2,6 +2,8 @@
 packages:
   takumi-core: patch
   takumi-raster: patch
+  takumi-svg: patch
+  takumi-pdf: patch
 ---
 
 # Inset shadows follow `corner-shape`
