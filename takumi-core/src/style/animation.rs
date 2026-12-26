@@ -831,6 +831,8 @@ fn interpolate_mixed_length(
 
 #[cfg(test)]
 mod tests {
+  use std::assert_matches;
+
   use std::rc::Rc;
 
   use crate::{
@@ -1323,17 +1325,21 @@ mod tests {
   }
 
   #[test]
-  fn aspect_ratio_interpolates_ratio_values() {
-    let mut target = AspectRatio::Auto;
-    target.interpolate(
-      &AspectRatio::Ratio(1.0),
-      &AspectRatio::Ratio(2.0),
-      0.25,
-      &sizing(),
-      current_color().into(),
-    );
+  fn aspect_ratio_interpolates_the_logarithms_of_its_ratios() {
+    let halfway = |from, to| {
+      let mut target = AspectRatio::Auto;
+      target.interpolate(&from, &to, 0.5, &sizing(), current_color().into());
+      target
+    };
 
-    assert_eq!(target, AspectRatio::Ratio(1.25));
+    assert_matches!(
+      halfway(AspectRatio::Ratio(1.0), AspectRatio::Ratio(4.0)),
+      AspectRatio::Ratio(ratio) if (ratio - 2.0).abs() < 1e-6
+    );
+    assert_matches!(
+      halfway(AspectRatio::AutoRatio(1.0), AspectRatio::AutoRatio(4.0)),
+      AspectRatio::AutoRatio(ratio) if (ratio - 2.0).abs() < 1e-6
+    );
   }
 
   #[test]

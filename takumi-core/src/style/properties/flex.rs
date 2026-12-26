@@ -413,6 +413,14 @@ impl<'i> FromCss<'i> for Flex {
       break;
     }
 
+    if [grow, shrink]
+      .into_iter()
+      .flatten()
+      .any(|factor| factor < 0.0)
+    {
+      return Err(ValueError::invalid("a negative flex factor is invalid"));
+    }
+
     Ok(Flex {
       grow: grow.unwrap_or(1.0),
       shrink: shrink.unwrap_or(1.0),
@@ -471,6 +479,13 @@ mod tests {
         basis: Length::Px(30.0).into()
       })
     );
+  }
+
+  #[test]
+  fn flex_rejects_negative_factors() {
+    for css in ["-1", "-1 1 0px", "1 -1", "0px 1 -1"] {
+      assert!(Flex::from_css_str(css).is_err(), "{css}");
+    }
   }
 
   #[test]

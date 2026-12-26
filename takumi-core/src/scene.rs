@@ -790,7 +790,31 @@ fn build_layers(
         .or_insert_with(|| FragmentChildren::of(layout_results, visit.node_id, layout_children))
         .in_fragment(visit.fragment_index)
     });
-    let positions: Box<dyn Iterator<Item = usize>> = match &held {
+    // Flex and grid items paint in order-modified document order, where an out-of-flow child
+    // counts as `order: 0`.
+    let display = current.context.style.base_data.display;
+    let order_of = |position: usize| {
+      let index = layout_children[position].render_index;
+
+      current
+        .children
+        .as_deref()
+        .and_then(|children| children.get(index))
+        .filter(|child| !child.context.style.base_data.position.is_out_of_flow())
+        .map_or(0, |child| child.context.style.misc3_data.order.0)
+    };
+    let reordered = ((display.is_flex() || display.is_grid())
+      && (0..layout_children.len()).any(|position| order_of(position) != 0))
+    .then(|| {
+      let mut positions: Vec<usize> = match &held {
+        Some(positions) => positions.to_vec(),
+        None => (0..layout_children.len()).collect(),
+      };
+
+      sort_by_key(&mut positions, |&position| order_of(position));
+      positions
+    });
+    let positions: Box<dyn Iterator<Item = usize>> = match reordered.as_ref().or(held.as_ref()) {
       Some(positions) => Box::new(positions.iter().rev().copied()),
       None => Box::new((0..layout_children.len()).rev()),
     };

@@ -4,7 +4,7 @@ use cssparser::Parser;
 
 use crate::style::{
   AbsoluteColor, Animatable, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  lerp, parse_calc_number_expression, tw::TailwindPropertyParser,
+  ValueError, lerp, parse_calc_number_expression, tw::TailwindPropertyParser,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,17 +22,25 @@ impl Animatable for FlexGrow {
     _sizing: &SizingContext,
     _current_color: AbsoluteColor,
   ) {
-    self.0 = lerp(from.0, to.0, progress);
+    self.0 = lerp(from.0, to.0, progress).max(0.0);
+  }
+}
+
+impl FlexGrow {
+  /// The factor a literal `value` gives, none when negative.
+  pub(crate) fn from_literal(value: f32) -> Option<Self> {
+    (value >= 0.0).then_some(Self(value))
   }
 }
 
 impl<'i> FromCss<'i> for FlexGrow {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     if let Ok(number) = input.try_parse(Parser::expect_number) {
-      return Ok(FlexGrow(number));
+      return FlexGrow::from_literal(number)
+        .ok_or_else(|| ValueError::invalid("a negative flex factor is invalid"));
     }
 
-    // A calculation out of range clamps to it, where a negative literal stays as written.
+    // A calculation out of range clamps to it, where a negative literal is invalid.
     Ok(FlexGrow(parse_calc_number_expression(input)?.max(0.0)))
   }
 
@@ -41,7 +49,7 @@ impl<'i> FromCss<'i> for FlexGrow {
 
 impl TailwindPropertyParser for FlexGrow {
   fn parse_tw(token: &str) -> Option<Self> {
-    token.parse().ok().map(FlexGrow)
+    token.parse().ok().and_then(FlexGrow::from_literal)
   }
 }
 
@@ -58,11 +66,7 @@ mod tests {
 
   #[test]
   fn test_parse_flex_grow() {
-    for (css, expected) in [
-      ("0", FlexGrow(0.0)),
-      ("1.5", FlexGrow(1.5)),
-      ("-2", FlexGrow(-2.0)),
-    ] {
+    for (css, expected) in [("0", FlexGrow(0.0)), ("1.5", FlexGrow(1.5))] {
       assert_eq!(
         FlexGrow::from_css_str(css),
         Ok(expected),
@@ -73,7 +77,7 @@ mod tests {
 
   #[test]
   fn test_flex_grow_round_trip() {
-    for css in ["0", "1.5", "-2"] {
+    for css in ["0", "1.5"] {
       let parsed = FlexGrow::from_css_str(css).unwrap();
       let reparsed = FlexGrow::from_css_str(&parsed.to_css_string()).unwrap();
       assert_eq!(parsed, reparsed, "failed for {css}");
@@ -84,5 +88,6 @@ mod tests {
   fn test_parse_flex_grow_invalid() {
     assert!(FlexGrow::from_css_str("auto").is_err());
     assert!(FlexGrow::from_css_str("\"foo\"").is_err());
+    assert!(FlexGrow::from_css_str("-2").is_err());
   }
 }

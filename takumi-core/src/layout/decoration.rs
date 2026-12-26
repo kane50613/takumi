@@ -44,12 +44,8 @@ impl ClipBox {
     size: Size<f32>,
     insets: Rect<f32>,
   ) -> Self {
-    let mut inner = border;
-    inner.radius = border.scaled_corner_radii(size);
-    inner.expand_by(insets.map(|inset| -inset));
-
     Self {
-      border: inner,
+      border: border.inset_corners(size, insets),
       size: Size {
         width: (size.width - insets.left - insets.right).max(0.0),
         height: (size.height - insets.top - insets.bottom).max(0.0),
@@ -69,11 +65,8 @@ impl ClipBox {
   /// The padding box: the border box inset by the border widths, with inner
   /// radii.
   pub fn padding_box(border: BorderProperties, layout: Layout) -> Self {
-    let mut inner = border;
-    inner.inset_by_border_width();
-
     Self {
-      border: inner,
+      border: border.inset_corners(layout.size, border.width),
       size: Size {
         width: layout.padding_box_width().max(0.0),
         height: layout.padding_box_height().max(0.0),
@@ -90,12 +83,15 @@ impl ClipBox {
   /// The content box: the padding box further inset by padding, with inner
   /// radii.
   pub fn content_box(border: BorderProperties, layout: Layout) -> Self {
-    let mut inner = border;
-    inner.inset_by_border_width();
-    inner.expand_by(layout.padding.map(|size| -size));
+    let insets = Rect {
+      top: border.width.top + layout.padding.top,
+      right: border.width.right + layout.padding.right,
+      bottom: border.width.bottom + layout.padding.bottom,
+      left: border.width.left + layout.padding.left,
+    };
 
     Self {
-      border: inner,
+      border: border.inset_corners(layout.size, insets),
       size: layout.content_box_size(),
       offset: layout.content_box_offset(),
       origin: Some(ContourOrigin {
