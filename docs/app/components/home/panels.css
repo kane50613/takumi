@@ -52,11 +52,17 @@
   }
 
   .ball {
-    animation: panel-ball calc(var(--beat) / 2) cubic-bezier(0.33, 0, 0.67, 0.33) infinite alternate;
+    transform-origin: bottom;
+    animation: panel-ball var(--beat) infinite;
+  }
+
+  .struck {
+    transform-origin: bottom;
+    animation: panel-struck var(--beat) infinite;
   }
 }
 
-:root[data-paused] :is(.hop, .ball) {
+:root[data-paused] :is(.hop, .ball, .struck) {
   animation-play-state: paused;
 }
 
@@ -90,12 +96,47 @@
   }
 }
 
+/* The ball keeps its area as it stretches and squashes, and rides the letter down where it lands. */
 @keyframes panel-ball {
-  from {
+  0%,
+  100% {
     translate: 0 -7cqh;
+    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 0.33);
   }
 
-  to {
+  44% {
     translate: 0 0;
+    scale: 0.94 1.06;
+    animation-timing-function: ease-out;
+  }
+
+  51% {
+    translate: 0 calc(var(--height) * 0.015);
+    scale: 1.12 0.89;
+    animation-timing-function: ease-in-out;
+  }
+
+  58% {
+    translate: 0 0;
+    scale: 0.96 1.04;
+    animation-timing-function: cubic-bezier(0.33, 0.67, 0.67, 1);
+  }
+}
+
+@keyframes panel-struck {
+  0%,
+  44%,
+  100% {
+    scale: 1;
+    animation-timing-function: ease-out;
+  }
+
+  51% {
+    scale: 1.006 0.985;
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  75% {
+    scale: 1;
   }
 }
