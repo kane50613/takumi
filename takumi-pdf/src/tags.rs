@@ -6,7 +6,7 @@ use std::{
   rc::Rc,
 };
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use takumi_core::{
   context::BoxId,
   layout::{node::NodeKind, tree::RenderNode},
@@ -22,8 +22,9 @@ use crate::writer::tagging::{
 #[derive(Default)]
 pub(crate) struct TagCollector {
   records: Vec<Record>,
-  /// The alternative texts already read, by the address of the string their boxes share.
-  read: FxHashSet<usize>,
+  /// The alternative texts already read, by the address of the string their boxes share. Holding
+  /// the string keeps its address from being given to another.
+  read: FxHashMap<usize, Rc<str>>,
 }
 
 /// One identifier a source node recorded, `None` once the structure tree took it.
@@ -55,10 +56,9 @@ impl TagCollector {
   /// What a box of generated content reads as where it draws now: `alternative` the first time
   /// any box sharing it draws, on any page, and nothing after.
   pub(crate) fn read<'a>(&mut self, alternative: &'a Rc<str>) -> &'a str {
-    if self
-      .read
-      .insert(Rc::as_ptr(alternative).cast::<u8>().addr())
-    {
+    let address = Rc::as_ptr(alternative).cast::<u8>().addr();
+
+    if self.read.insert(address, Rc::clone(alternative)).is_none() {
       alternative
     } else {
       ""
