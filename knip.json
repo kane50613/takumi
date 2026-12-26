@@ -27,6 +27,7 @@
         "src/app.css"
       ],
       "ignoreDependencies": [
+        "@fontsource/geist-mono",
         "@takumi-rs/core",
         "@takumi-rs/helpers",
         "@takumi-rs/wasm",
