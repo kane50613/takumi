@@ -1,0 +1,90 @@
+---
+title: A card full of empty boxes, and exit code 0
+description: I gave coding agents a goal and no hints. Some of their mistakes only show in the picture.
+date: 2026-12-26
+authors: [kane]
+tags: [Tech]
+---
+
+In November I gave a few coding agents a goal, `takumi --help`, and no hints. One of them drew a card with Chinese text. Every character came out as an empty box, and the command exited with `0`.
+
+![A dark share card. Every Chinese character in the title and the author's name is an empty box.](/blog/look-at-the-card/boxes.webp)
+
+I maintain Takumi, which turns HTML and CSS into images without a browser. The command line tool started with [an issue](https://github.com/kane50613/takumi/issues/2229) from someone who was tired of writing a small program every time a shell script needed an image. I thought agents would want it too, and I wasn't sure, so I told Claude to have some small models play new users. "Don't give them any clues, only tell them the goal."
+
+## What the exit code hid
+
+The agent with the boxes had assumed that Takumi would find the fonts on a Mac. It doesn't read system fonts. The command printed a warning, but a script that only checks the exit code never sees one. Another agent misspelled two CSS properties and got no message at all.
+
+So an unsupported property now prints a warning too, and `--deny-warnings` makes any warning fail the command:
+
+```sh
+takumi image card.html -o card.png \
+  --width 1200 --height 630 --deny-warnings
+```
+
+```
+warning: no font draws 四 (U+56DB), 千 (U+5343), 萬 (U+842C), …, so each
+shows as an empty box. Pass a font that does with `--font`, or check the
+`font-family` of that text.
+error: `--deny-warnings` is set and the command raised 1 warning, so it
+wrote nothing. Fix each one, or drop the flag to write the output anyway.
+```
+
+It writes no file and exits with `1`. Adding `--font NotoSansTC.woff2` fixes this one.
+
+## What no warning catches
+
+This card has no missing font and no misspelled property. Press Longest.
+
+<LongerTitle />
+
+The title pushes the author and the reading time off the card. Your browser drew that, and Takumi lays it out the same way. It exits with `0` even with `--deny-warnings`, because the CSS is valid.
+
+Somebody has to look. This week an agent was animating a scene for me, and a scarf jumped between two shots. I ended up telling it, "There are too many for me to list. Find them yourself. You're not really looking."
+
+Most coding agents can open an image file, so looking costs one more step. The render itself has to be quick enough to repeat. On a busy Linux machine with a Ryzen AI Max+ PRO 395, version 0.3.4 of the command drew this card in 19 ms. Headless Chrome 161 took 303 ms to start, take the screenshot, and quit. Both are the median of 40 runs. A browser that stays open skips the start, so the gap there is smaller.
+
+An agent that can't open images can read the layout as text. `takumi paint` says what fell off the card:
+
+```
+$ takumi paint card.html -o - --width 1200 --height 630
+…
+text span 72,659.97 168.23x41 "Lin Yi-Chun" … offscreen past the bottom edge
+```
+
+## Fix the rule, not the title
+
+Smaller type would save this title and lose the next one. I let the title give up lines when it runs out of room instead:
+
+```css
+h1 {
+  flex: 1;
+  min-height: 0;
+  line-clamp: auto;
+}
+```
+
+![The same card with the longest title. It ends in an ellipsis, above the author and the reading time.](/blog/look-at-the-card/fixed.webp)
+
+In Takumi, `line-clamp: auto` cuts at the last line that fits, so the row below keeps its place. Browsers don't support that value by default yet. If the page also has to work in one, count the lines yourself with `-webkit-line-clamp`. The [typography docs](/docs/typography) cover both, and `text-fit` for a headline that must stay on one line.
+
+## Put it in your agent's instructions
+
+Paste this into `AGENTS.md` or `CLAUDE.md`:
+
+```md
+After you change an HTML card, render it with the longest title we have
+and look at it:
+
+bunx @takumi-rs/cli@latest image card.html -o /tmp/card.png \
+--width 1200 --height 630 --deny-warnings
+
+Open /tmp/card.png. Check that every part of the card is there, that
+nothing overlaps, and that every line is easy to read. A long title may
+end in an ellipsis. Fix what is wrong and render again.
+```
+
+This works for a card whose final form is the picture. It doesn't show how a mail client or another browser will lay out the same HTML, and Takumi runs no JavaScript.
+
+I'm still not sure a command line tool is what agents want. They often seem quicker at writing a few lines of code than at learning someone's flags, and [the same render is a function](/docs). Either way, make them open the picture.
