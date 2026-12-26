@@ -112,18 +112,64 @@ describe("a failed download names its URL", () => {
   test("but a body that breaks off after an abort rejects with the reason", async () => {
     const controller = new AbortController();
     const reason = new Error("stopped");
-    const fetch: FetchLike = async () =>
-      new Response(
-        new ReadableStream({
-          pull(stream) {
-            controller.abort(reason);
-            stream.error(new Error("socket closed"));
-          },
-        }),
-      );
+    const body = new ReadableStream(
+      {
+        pull(stream) {
+          controller.abort(reason);
+          stream.error(new Error("socket closed"));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const fetch: FetchLike = async () => new Response(body);
 
     expect(await rejection(fetchImages({ urls: [url], fetch, signal: controller.signal }))).toBe(
       reason,
     );
+  });
+
+  test("when it times out waiting for another request's download", async () => {
+    const fetch: FetchLike = () => new Promise(() => {});
+    const fetchCache = new Map<string, Promise<ArrayBuffer>>();
+
+    void fetchImages({ urls: [url], fetch, fetchCache, timeout: 0 });
+
+    const error = await rejection(fetchImages({ urls: [url], fetch, fetchCache, timeout: 5 }));
+
+    expect(error.name).toBe("TimeoutError");
+    expect(error.message).toEndWith(` fetching ${url}`);
+  });
+
+  test("without credentials written with backslashes", async () => {
+    const secret = "https:\\user:hunter2@example.com/a.png";
+    const error = await rejection(fetchOk(secret, { fetch: throwing(new Error("no")) }));
+
+    expect(error.message).toBe(`no fetching ${url}`);
+  });
+
+  test("when fetch throws a value with no text form", async () => {
+    const cause: unknown = Object.create(null);
+    const error = await rejection(fetchOk(url, { fetch: () => Promise.reject(cause) }));
+
+    expect(error.message).toBe(`Unknown error fetching ${url}`);
+    expect(error.cause).toBe(cause);
+  });
+
+  test("with `$` in the URL kept as written", async () => {
+    const dollars = "https://example.com/$&.png";
+    const error = await rejection(
+      fetchOk(dollars, { fetch: throwing(new Error(`cannot reach ${dollars}`)) }),
+    );
+
+    expect(error.message).toBe(`cannot reach ${dollars} fetching ${dollars}`);
+  });
+
+  test("when a redirect Location does not parse", async () => {
+    const fetch: FetchLike = async () =>
+      new Response(null, { status: 302, headers: { location: "http://[" } });
+    const error = await rejection(fetchOk(url, { fetch, allowUrl: () => true }));
+
+    expect(error).toBeInstanceOf(TypeError);
+    expect(error.message).toEndWith(` fetching ${url}`);
   });
 });

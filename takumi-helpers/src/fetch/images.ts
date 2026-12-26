@@ -1,4 +1,4 @@
-import { defaultMaxFetchBytes, fetchBody, type FetchOptions, shownUrl } from "../fetch";
+import { defaultMaxFetchBytes, fetchBody, type FetchOptions, namingUrl, shownUrl } from "../fetch";
 import { isEmojiImageUrl } from "../emoji-set";
 import type { FetchedImage, ImageFetchCache, PrepareImagesOptions } from "../images";
 import { fetchBytes } from "./bytes";
@@ -48,7 +48,7 @@ async function fetchCached(
   const cached = fetchCache.get(url);
 
   if (cached) {
-    const data = await new FetchDeadline(options).waitFor(cached);
+    const data = await namingUrl(url, options, () => new FetchDeadline(options).waitFor(cached));
 
     if (options.allowUrl && !options.allowUrl(finalUrls.get(cached) ?? url)) {
       return fetchBytes(url, options);

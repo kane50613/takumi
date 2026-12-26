@@ -34,31 +34,56 @@ export function shownUrl(url: string): string {
     return `${url.slice(0, shownDataUrlLength)}…`;
   }
 
-  return url.replace(/^([^/?#]*\/\/)[^/?#]*@/, "$1");
+  try {
+    const parsed = new URL(url);
+
+    if (parsed.username || parsed.password) {
+      parsed.username = parsed.password = "";
+
+      return parsed.href;
+    }
+  } catch {
+    return url.replace(/^([^/\\?#]*[/\\]{2})[^/\\?#]*@/, "$1");
+  }
+
+  return url;
 }
 
 /**
- * Rejects a failed download of `url`: with the reason of the caller's abort, or else with `cause`,
- * its message naming the URL and its name kept.
+ * Runs a download of `url`. A caller's abort rejects with its reason, and any other error names
+ * the URL, keeping its name.
+ *
+ * @internal
  */
-function failDownload(
+export async function namingUrl<T>(
   url: string,
-  cause: unknown,
   options: FetchOptions & { init?: RequestInit },
-): never {
-  options.signal?.throwIfAborted();
-  options.init?.signal?.throwIfAborted();
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (cause) {
+    options.signal?.throwIfAborted();
+    options.init?.signal?.throwIfAborted();
 
-  const shown = shownUrl(url);
-  const reason = cause instanceof Error ? cause.message : String(cause);
-  const Kind = cause instanceof TypeError ? TypeError : Error;
-  const error = new Kind(`${reason.replaceAll(url, shown)} fetching ${shown}`, { cause });
+    const shown = shownUrl(url);
+    const suffix = ` fetching ${shown}`;
+    const thrown = cause instanceof Error ? cause.message : cause;
+    const reason = typeof thrown === "string" ? thrown : "Unknown error";
 
-  if (cause instanceof Error) {
-    error.name = cause.name;
+    if (cause instanceof Error && reason.endsWith(suffix)) {
+      throw cause;
+    }
+
+    const Kind = cause instanceof TypeError ? TypeError : Error;
+    const error = new Kind(reason.replaceAll(url, () => shown) + suffix, { cause });
+
+    if (cause instanceof Error) {
+      error.name = cause.name;
+    }
+
+    throw error;
   }
-
-  throw error;
 }
 
 /** Fetches a URL, applying a timeout signal and throwing on a non-OK status. */
@@ -66,22 +91,26 @@ export async function fetchOk(
   url: string,
   options: FetchOptions & { init?: RequestInit } = {},
 ): Promise<Response> {
-  return (await fetchFollowed(url, options)).response;
+  return download(url, options, async ({ response }) => response);
 }
 
 /** A response, with the URL it came from after redirects. */
 type FollowedResponse = { response: Response; url: string };
 
-/** Fetches a URL as {@link fetchOk} does, with the URL it ended at after redirects. */
-async function fetchFollowed(
+/** Fetches a URL and reads its response with `read`, as one download. */
+async function download<T>(
   url: string,
   options: FetchOptions & { init?: RequestInit },
-): Promise<FollowedResponse> {
-  return new FetchRequest(url, options).send();
+  read: (followed: FollowedResponse) => Promise<T>,
+): Promise<T> {
+  const request = new FetchRequest(url, options);
+
+  return namingUrl(url, options, async () => read(await request.send()));
 }
 
 /**
- * Fetches a URL's body as {@link fetchFollowed} does, rejecting past `maxBytes`.
+ * Fetches a URL's body as {@link fetchOk} does, rejecting past `maxBytes`, with the URL it ended
+ * at after redirects.
  *
  * @internal
  */
@@ -90,13 +119,10 @@ export async function fetchBody(
   options: FetchOptions & { init?: RequestInit },
   maxBytes: number,
 ): Promise<{ bytes: ArrayBuffer; url: string }> {
-  const followed = await fetchFollowed(url, options);
-
-  try {
-    return { bytes: await readBodyLimited(followed.response, maxBytes), url: followed.url };
-  } catch (error) {
-    failDownload(url, error, options);
-  }
+  return download(url, options, async (followed) => ({
+    bytes: await readBodyLimited(followed.response, maxBytes),
+    url: followed.url,
+  }));
 }
 
 class FetchRequest {
@@ -104,7 +130,6 @@ class FetchRequest {
   private readonly allowUrl: FetchOptions["allowUrl"];
   private readonly fetchImpl: FetchLike;
   private readonly init: RequestInit;
-  private readonly options: FetchOptions & { init?: RequestInit };
 
   constructor(url: string, options: FetchOptions & { init?: RequestInit }) {
     if (options.allowUrl && !options.allowUrl(url)) {
@@ -113,7 +138,6 @@ class FetchRequest {
     this.url = url;
     this.allowUrl = options.allowUrl;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
-    this.options = options;
     this.init = {
       ...options.init,
       signal: new FetchDeadline(options, options.init?.signal).signal,
@@ -136,14 +160,6 @@ class FetchRequest {
   }
 
   private async attempt(url: string, init: RequestInit): Promise<Response> {
-    try {
-      return await this.retry(url, init);
-    } catch (error) {
-      failDownload(this.url, error, this.options);
-    }
-  }
-
-  private async retry(url: string, init: RequestInit): Promise<Response> {
     const method = init.method?.toUpperCase() ?? "GET";
     const canRetry = method === "GET" || method === "HEAD";
     for (let attempt = 0; ; attempt++) {
