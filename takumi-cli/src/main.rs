@@ -11,6 +11,7 @@ mod pdf;
 mod product;
 mod sandbox;
 mod selector;
+mod shell;
 mod stylesheet;
 mod upgrade;
 

@@ -19,6 +19,8 @@ use cap_std::{
 use data_url::DataUrl;
 use url::Url;
 
+use crate::shell::Shell;
+
 /// The most bytes one resource may hold.
 const MAX_RESOURCE_BYTES: u64 = 32 << 20;
 
@@ -104,7 +106,7 @@ impl fmt::Display for ResourceError {
         path,
         has_roots,
       } => {
-        let directory = path.parent().unwrap_or(path).display();
+        let directory = Shell::NATIVE.quote(&path.parent().unwrap_or(path).to_string_lossy());
 
         if *has_roots {
           write!(
@@ -469,6 +471,22 @@ mod tests {
     let url = directory_url(&root).unwrap().join("a.css").unwrap();
 
     assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn the_hint_quotes_a_directory_with_a_space() {
+    let denied = ResourceError::Denied {
+      url: "file:///home/me/my%20assets/a.png".into(),
+      path: "/home/me/my assets/a.png".into(),
+      has_roots: true,
+    };
+
+    assert!(
+      denied
+        .to_string()
+        .contains("`--allow-read '/home/me/my assets'`")
+    );
   }
 
   #[test]
