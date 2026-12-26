@@ -55,6 +55,7 @@ mod line_height;
 mod linear_easing;
 pub(crate) mod linear_gradient;
 mod list_style;
+mod mask;
 mod max_size;
 mod offset_path;
 mod order;
@@ -150,6 +151,7 @@ pub use linear_gradient::{
   VerticalKeyword,
 };
 pub use list_style::*;
+pub use mask::*;
 pub use max_size::*;
 pub use offset_path::*;
 pub use order::*;

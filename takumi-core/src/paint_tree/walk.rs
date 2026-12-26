@@ -1213,7 +1213,7 @@ fn effects(painter: &BoxPainter<'_>, layout: ComputedLayout) -> Effects {
     .map(|images| {
       let layers = FillLayers::mask(style).resolve(
         images,
-        &BoxBackgroundPaintContext::mask(size, context.box_paint_offset(layout)),
+        &BoxBackgroundPaintContext::mask(layout, context.box_paint_offset(layout)),
         context,
       );
 

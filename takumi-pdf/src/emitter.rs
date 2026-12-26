@@ -22,7 +22,7 @@ use takumi_core::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout as Layout, NodeId, PathCommand, Point, Rect, Size},
   layout::{
-    background_image_geometry::{BoxBackgroundPaintContext, FillLayers, ImageTiling},
+    background_image_geometry::{BackgroundLayer, ImageTiling},
     border::BorderProperties,
     inline::{ImageGlyph, InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
     inline_box::resolve_inline_box,
@@ -32,10 +32,10 @@ use takumi_core::{
   paint_chunk::{ChunkPart, ConversionContext, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{
-    BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea, CellBackground, FillShape,
-    GlyphDevice, GlyphFill, InlineOutlines, LayerBounds, LineItem, OwnContent, PaintDevice,
-    PaintedInline, PendingOutline, ShadowShape, StripBackground, StrokeStyle, TableDecorations,
-    TextClip, UNBOUNDED, paint_collapsed_borders,
+    BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
+    CellBackground, FillShape, GlyphDevice, GlyphFill, InlineOutlines, LayerBounds, LineItem,
+    MaskPaint, MaskStroke, OwnContent, PaintDevice, PaintedInline, PendingOutline, ShadowShape,
+    StripBackground, StrokeStyle, TableDecorations, TextClip, UNBOUNDED, paint_collapsed_borders,
   },
   path::{Path, PathBuilder, Stroke as PathStroke},
   resources::image_buffer::demultiplied,
@@ -67,6 +67,7 @@ use crate::{
   window::{LineFrame, Window},
   writer::{
     Data,
+    color::rgb,
     geom::rotation_at,
     mask::Mask,
     num::NormalizedF32,
@@ -834,33 +835,124 @@ impl Emitter<'_> {
 
   /// Builds the soft mask for `mask-image`, drawing its layers into their own stream.
   fn mask(&mut self, node: &RenderNode, frame: BoxFrame, surface: &mut Surface) -> Option<Mask> {
-    let size = frame.layout.size;
     let images = node.context.style.misc2_data.mask_image.as_deref()?;
 
     if !images.iter().any(BackgroundImage::paints) {
       return None;
     }
     let filter = self.color_filter.take();
-    let layers = FillLayers::mask(&node.context.style).resolve(
-      images,
-      &BoxBackgroundPaintContext::mask(size, node.context.box_paint_offset(frame.layout)),
+    let border =
+      BorderProperties::from_context(&node.context, frame.layout.size, frame.layout.border);
+    let mask = BoxBackground::mask(
       &node.context,
+      frame.layout,
+      border,
+      node.context.box_paint_offset(frame.layout),
     );
+    let plain = mask.layers.iter().all(BackgroundLayer::is_plain_mask);
     let stream = draw_stream(surface, |content| {
-      for layer in &layers {
-        self.layer(
-          layer.image,
-          node,
-          &layer.tiling,
-          frame.origin,
-          content,
-          Affine::IDENTITY,
-        );
+      if plain {
+        for layer in &mask.layers {
+          self.mask_layer(layer, node, frame, content);
+        }
+      } else {
+        self.composite_mask(&mask, node, frame, content);
       }
     });
 
     self.color_filter = filter;
-    Some(Mask::new(stream, MaskType::Alpha))
+    let kind = if plain {
+      MaskType::Alpha
+    } else {
+      MaskType::Luminance
+    };
+
+    Some(Mask::new(stream, kind))
+  }
+
+  fn mask_layer(
+    &self,
+    layer: &BackgroundLayer<'_>,
+    node: &RenderNode,
+    frame: BoxFrame,
+    surface: &mut Surface,
+  ) {
+    self.layer(
+      layer.image,
+      node,
+      &layer.tiling,
+      frame.origin,
+      surface,
+      Affine::IDENTITY,
+    );
+  }
+
+  /// Draws `mask`'s layers as one luminance picture, each blended onto those before it.
+  fn composite_mask(
+    &self,
+    mask: &BoxBackground<'_>,
+    node: &RenderNode,
+    frame: BoxFrame,
+    surface: &mut Surface,
+  ) {
+    let offset = node.context.box_paint_offset(frame.layout);
+    let border =
+      BorderProperties::from_context(&node.context, frame.layout.size, frame.layout.border);
+    let origin = frame.origin + mask.offset;
+    let Some(cover) = shape_path(&FillShape::Rect(mask.size), origin) else {
+      return;
+    };
+    let fill_cover = |surface: &mut Surface, level: u8| {
+      surface.set_fill(Some(Fill {
+        paint: rgb::Color::new(level, level, level).into(),
+        opacity: NormalizedF32::ONE,
+        rule: FillRule::NonZero,
+      }));
+      surface.set_stroke(None);
+      surface.draw_path(&cover);
+    };
+
+    fill_cover(surface, 0);
+    for layer in &mask.layers {
+      let area = BackgroundClipArea::mask(layer.clip, frame.layout, border, offset);
+      let Some(shape) = area.shape(mask.size) else {
+        continue;
+      };
+      let Some(clip) = shape_path(&shape, origin) else {
+        continue;
+      };
+
+      surface.push_clip_path(&clip, &shape.rule());
+      for stroke in MaskStroke::of(layer.composite) {
+        let blended = stroke.blend_mode != BlendMode::Normal;
+        let gray = stroke.paint == MaskPaint::Gray;
+        let shaped = stroke.paint != MaskPaint::Black;
+
+        if blended {
+          surface.push_blend_mode(stroke.blend_mode);
+        }
+        if gray {
+          surface.push_isolated();
+          fill_cover(surface, 0);
+        }
+        if shaped {
+          let alpha = draw_stream(surface, |content| {
+            self.mask_layer(layer, node, frame, content);
+          });
+
+          surface.push_mask(Mask::new(alpha, MaskType::Alpha));
+        }
+
+        fill_cover(surface, stroke.paint.level());
+        for pushed in [shaped, gray, blended] {
+          if pushed {
+            surface.pop();
+          }
+        }
+      }
+      surface.pop();
+    }
+    surface.set_fill(None);
   }
 
   /// A color as this subtree's `filter` leaves it.

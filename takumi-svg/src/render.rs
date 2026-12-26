@@ -1,6 +1,6 @@
 //! End-to-end SVG rendering: run takumi-core layout, walk the tree, emit SVG.
 
-use std::{collections::HashMap, io, rc::Rc, sync::Arc};
+use std::{collections::HashMap, io, rc::Rc, slice, sync::Arc};
 
 use takumi_core::{
   Fonts,
@@ -9,7 +9,7 @@ use takumi_core::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
-    background_image_geometry::{BoxBackgroundPaintContext, FillLayers},
+    background_image_geometry::BackgroundLayer,
     border::BorderProperties,
     inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
@@ -21,8 +21,9 @@ use takumi_core::{
   paint_property::EffectKind,
   painter::{
     BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
-    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, OverflowClip, OwnContent,
-    PaintDevice, ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip, UNBOUNDED,
+    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, MaskPaint, MaskStroke,
+    OverflowClip, OwnContent, PaintDevice, ShadowShape, StripBackground, StrokeStyle,
+    TableDecorations, TextClip, UNBOUNDED,
   },
   path_data::{edges_path_data, path_data},
   resources::{cache::Cache, image::ImageSource},
@@ -196,9 +197,24 @@ impl<'n> PlacedBox<'n> {
       return Ok(None);
     }
 
+    let border = *self.painter.border();
+    let mask = BoxBackground::mask(
+      &self.node.context,
+      self.frame.layout,
+      border,
+      self.node.context.box_paint_offset(self.frame.layout),
+    );
+
+    if !mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
+      let (token, reference) = doc.begin_mask(true)?;
+
+      self.emit_composite_mask(&mask, doc)?;
+      doc.end_mask(token)?;
+      return Ok(Some(doc.begin_masked_group(&reference)?));
+    }
+
     let (token, reference) = doc.begin_mask(false)?;
     let border_box = Frame::border_box(self.frame);
-    let border = *self.painter.border();
     let clip = if border.is_zero() {
       None
     } else if let Some(shape) = BackgroundClipArea::BorderBox(border).shape(size) {
@@ -209,18 +225,65 @@ impl<'n> PlacedBox<'n> {
       None
     };
 
-    let layers = FillLayers::mask(style).resolve(
-      images,
-      &BoxBackgroundPaintContext::mask(size, self.node.context.box_paint_offset(self.frame.layout)),
-      &self.node.context,
-    );
-
-    LayerEmitter::new(&self.node.context, doc).layers(&layers, border_box)?;
+    LayerEmitter::new(&self.node.context, doc).layers(&mask.layers, border_box)?;
     if let Some(clip) = clip {
       doc.end_group(clip)?;
     }
     doc.end_mask(token)?;
     Ok(Some(doc.begin_masked_group(&reference)?))
+  }
+
+  /// Emits `mask`'s layers as one luminance picture, each blended onto those before it.
+  fn emit_composite_mask(&self, mask: &BoxBackground<'_>, doc: &mut SvgDocument) -> io::Result<()> {
+    let border_box = Frame::border_box(self.frame);
+
+    doc.rect(border_box, Rgba([0, 0, 0, 255]))?;
+    for layer in &mask.layers {
+      let area = BackgroundClipArea::mask(
+        layer.clip,
+        self.frame.layout,
+        *self.painter.border(),
+        self.node.context.box_paint_offset(self.frame.layout),
+      );
+      let Some(shape) = area.shape(mask.size) else {
+        continue;
+      };
+      let clip = doc.clip_shape(&shape, self.frame.translation())?;
+
+      for stroke in MaskStroke::of(layer.composite) {
+        // The blend goes outside the clip, since a clipped group may be isolated.
+        let blended = if stroke.blend_mode == BlendMode::Normal {
+          None
+        } else {
+          Some(doc.begin_blend_group(&stroke.blend_mode.to_css_string())?)
+        };
+        let clipped = doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)?;
+
+        if stroke.paint == MaskPaint::Gray {
+          doc.rect(border_box, Rgba([0, 0, 0, 255]))?;
+        }
+        let shaped = if stroke.paint == MaskPaint::Black {
+          None
+        } else {
+          let (token, reference) = doc.begin_mask(false)?;
+
+          LayerEmitter::new(&self.node.context, doc).layers(slice::from_ref(layer), border_box)?;
+          doc.end_mask(token)?;
+          Some(doc.begin_masked_group(&reference)?)
+        };
+        let level = stroke.paint.level();
+
+        doc.rect(border_box, Rgba([level, level, level, 255]))?;
+        if let Some(shaped) = shaped {
+          doc.end_group(shaped)?;
+        }
+        doc.end_group(clipped)?;
+        if let Some(blended) = blended {
+          doc.end_group(blended)?;
+        }
+      }
+    }
+    Ok(())
   }
 
   /// Opens a group clipping the element and its descendants to its `clip-path`.

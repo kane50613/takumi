@@ -178,7 +178,7 @@ fn within_cell(
 }
 
 /// Runs `paint` with the canvas masked to `shape`, placed under `transform`.
-fn within_shape(
+pub(crate) fn within_shape(
   canvas: &mut Canvas,
   transform: Affine,
   shape: FillShape,
@@ -1232,7 +1232,7 @@ pub(crate) fn draw_border_box_layers(
 /// through whatever clip the canvas holds, as Blink's `PaintFillLayer` clips each layer on its own.
 /// A layer whose copies cannot blit draws them as one pattern over the part of the frame the canvas
 /// shows, so their shared edges stay opaque.
-fn draw_frame_layers(
+pub(crate) fn draw_frame_layers(
   layers: TileLayers,
   background: &BoxBackground<'_>,
   frame_transform: Affine,

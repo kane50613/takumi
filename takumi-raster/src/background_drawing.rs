@@ -535,7 +535,7 @@ fn render_tile(
 }
 
 /// Renders each layer's tile and places its copies over `paint`, a rectangle in border-box space.
-fn tile_layers(
+pub(crate) fn tile_layers(
   layers: &[BackgroundLayer<'_>],
   paint: Rect<f32>,
   visible: Rect<f32>,
