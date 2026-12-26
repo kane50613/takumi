@@ -41,6 +41,16 @@ Create a feature branch before making changes. Keep the branch focused on one lo
 
 ## Code style
 
+### Browser behavior
+
+Takumi renders HTML and CSS the way Chrome does. Chrome's behavior comes first, ahead of the specification and of what seems mathematically right.
+
+- Before changing layout, text, paint, or CSS parsing, read the Blink, Skia, or HarfBuzz function that decides the result at [Chromium Code Search](https://source.chromium.org/chromium/chromium/src/).
+- Name that function, a specification section, or a result measured in Chrome in the pull request.
+- Fix the rule that produced the wrong output. Do not add a case for one fixture.
+- Apply a fix to every output it concerns: raster, SVG, and PDF, and both writing directions.
+- State where an approximation differs from Chrome.
+
 ### Rust comments and documentation
 
 Code has no comment by default. Add a comment only for one of these reasons:
@@ -366,7 +376,12 @@ bun run tegami
 
 Select the affected packages and the `patch`, `minor`, or `major` release type.
 
-Write the heading as one imperative sentence that names the user-visible change. Under it, describe the new behavior in a short paragraph when the heading alone does not explain it. Put the reasoning for the change in the commit body or pull request.
+Write the heading as what the user gets, such as "`registerFont` rejects data that is not a font". Under it, say who is affected and what they see. Leave out internal modules, private types, and algorithms, and put the reasoning for the change in the commit body or pull request.
+
+- List every package whose output, API, or errors change.
+- Show a change to what a user writes or gets back in a code block, with `// Before` and `// After`. A rendering fix may go without one.
+- Give a deprecation or breaking change of a released API a `#### Migration` section with the replacement as a `diff` block.
+- Leave out refactors, tests, CI, and docs.
 
 The frontmatter lists the affected packages under `packages`. A bare `takumi` names the `takumi` crate, which bumps the whole release group:
 
@@ -376,12 +391,18 @@ packages:
   "takumi": patch
 ---
 
-# Clip overflow at the padding box
+# `overflow: hidden` clips at the padding box
 
 `overflow: hidden` clips children at the padding box instead of the border box.
 ```
 
 See the [changelog format docs](https://tegami.fuma-nama.dev/changelog) for the frontmatter and headings.
+
+### Agent skills
+
+The skills in `.agents/skills` are for people who use Takumi. They install them with `npx skills add kane50613/takumi`, so a skill holds nothing about working on this repository. Rules for contributors, and for agents that work here, belong in this file.
+
+`bun run lint` checks each skill's front matter, links, and package names.
 
 ### Rust crate READMEs
 

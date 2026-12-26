@@ -298,6 +298,15 @@ export async function readSource<TFamily extends RegisteredFamilyLike, TSource, 
   return createPrepared(await collect(registry, source, layout, extras, needs, false));
 }
 
+/** Whether `data` starts with `<`, after a byte order mark and white space, as every SVG does. */
+function mayBeSvg(data: ImageSource["data"]): boolean {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  const start = bytes[0] === 0xef ? 3 : 0;
+  const first = bytes.subarray(start).find((byte) => byte > 0x20);
+
+  return first === 0x3c;
+}
+
 /** The `items` not `seen` yet, which join them. */
 function unseen<T>(items: T[], seen: Set<T>): T[] {
   const fresh = items.filter((item) => !seen.has(item));
@@ -423,9 +432,13 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   };
   const loaded = fetchMissing ? await loadImages((await read()).images) : provided;
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
-  // The images go into the read, so text and `@font-face` files inside a downloaded SVG count.
-  const readWithImages = () =>
-    entries.length > 0 ? needs({ ...request, images: entries }) : read();
+  // An SVG goes into the read, so its text and `@font-face` files count. A bitmap changes no read.
+  const svgs = () => entries.filter(({ data }) => mayBeSvg(data));
+  const readWithImages = () => {
+    const images = svgs();
+
+    return images.length > 0 ? needs({ ...request, images }) : read();
+  };
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
   /**
    * Hands the graphemes `coverage` finds no font for to `loadFallbacks` and fetches the images it
@@ -479,7 +492,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     needs({
       ...request,
       fonts: listedWithout(listed, failed),
-      images: entries,
+      images: svgs(),
       fontScope: fontScope(listedKeys, failed),
     });
   /** Loads every font of `fonts` as the render does, then calls `use` with the families it falls back through. */
@@ -511,7 +524,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       families,
       (resolved, keys) =>
         needs({
-          images: entries,
+          images: svgs(),
           fontFamilies: resolved,
           fontScope: fontScope(keys, failedFontFiles),
           graphemeImages: request.graphemeImages,

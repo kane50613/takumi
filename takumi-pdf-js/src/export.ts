@@ -516,11 +516,14 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
   ): Promise<Uint8Array<ArrayBuffer>> {
     warnUnknownOptions("render", options, renderOptionNames);
 
-    const { inner, fonts } = await this.ready();
+    const [{ inner, fonts }, prepared] = await Promise.all([
+      this.ready(),
+      node instanceof Prepared ? node : this.read(node, options, readSource),
+    ]);
 
     return renderPrepared(
       fonts,
-      node instanceof Prepared ? node : await this.read(node, options, readSource),
+      prepared,
       node instanceof Prepared ? options : { signal: options.signal },
       (native, opts) => inner.render(native, opts),
     );
@@ -572,12 +575,14 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     options: PrepareOptions | RenderOptions,
     collect: typeof prepareSource,
   ): Promise<PreparedSource> {
-    const { inner, fonts } = await this.ready();
     const {
       extras,
       layout: { header, footer, pages, css, ...rest },
     } = splitExtras(options);
-    const document = await resolveLayout(node, { header, footer, pages, css });
+    const [{ inner, fonts }, document] = await Promise.all([
+      this.ready(),
+      resolveLayout(node, { header, footer, pages, css }),
+    ]);
     const layout = { ...rest, ...document.layout };
 
     return collect(fonts, document.node, layout, extras, (request) =>

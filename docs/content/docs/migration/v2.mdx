@@ -26,9 +26,9 @@ const image = await render(node, options); // [!code ++]
 
 `encodeFrames` is removed. Use `renderAnimation`, or `render` each frame for raw output. In v2.0 to v2.14, `measure` was only a `Renderer` method. It is a top-level export since v2.15.
 
-### The `Renderer` constructor takes no arguments
+### The `Renderer` constructor takes only cache options
 
-It no longer takes fonts or a context. It still takes [cache options](/docs/caching#set-a-renderers-cache-size).
+It no longer takes fonts or a context. The [cache options](/docs/caching#set-a-renderers-cache-size) stay.
 
 ```ts
 const renderer = new Renderer({ fonts: [archivo] }); // [!code --]

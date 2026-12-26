@@ -25,7 +25,15 @@ const nonAttributeProps = new Set([
 ]);
 
 /** The props React DOM writes `true` and `false` for, as it does any `aria-*` or `data-*` prop. */
-const booleanishProps = new Set(["contentEditable", "draggable", "spellCheck"]);
+const booleanishProps = new Set([
+  "contentEditable",
+  "draggable",
+  "spellCheck",
+  "autoReverse",
+  "externalResourcesRequired",
+  "focusable",
+  "preserveAlpha",
+]);
 
 /** The attribute names React DOM writes for props that spell them otherwise. */
 const attributeNames: Record<string, string> = {
@@ -114,7 +122,7 @@ export class NodeMetadataReader {
 }
 
 /** The text React DOM writes for a prop `name` of `value`, `undefined` when it writes none. */
-function attributeText(name: string, value: unknown): string | undefined {
+export function attributeText(name: string, value: unknown): string | undefined {
   if (typeof value !== "boolean") {
     return textValue(value);
   }
