@@ -2887,27 +2887,16 @@ impl RenderNode {
     )
   }
 
-  /// Padding in pixels, with a percentage resolving to zero.
-  pub(crate) fn padding_px(&self) -> Rect<f32> {
-    self.padding_px_against(0.0)
-  }
-
   /// The padding, its percentages of `containing_block_width`.
-  fn padding_px_against(&self, containing_block_width: f32) -> Rect<f32> {
-    let style = &self.context.style;
-
-    Rect {
-      top: style.box_data.padding_top.clone(),
-      right: style.box_data.padding_right.clone(),
-      bottom: style.box_data.padding_bottom.clone(),
-      left: style.box_data.padding_left.clone(),
-    }
-    // Blink's `MinimumValueForLength`.
-    .map(|length| {
-      length
-        .to_px(&self.context.sizing, containing_block_width)
-        .max(0.0)
-    })
+  pub(crate) fn padding_px(&self, containing_block_width: f32) -> Rect<f32> {
+    self
+      .padding()
+      // Blink's `MinimumValueForLength`.
+      .map(|length| {
+        length
+          .to_px(&self.context.sizing, containing_block_width)
+          .max(0.0)
+      })
   }
 
   /// The child-index path to `node` in this tree, `self` included.
@@ -2961,8 +2950,41 @@ impl RenderNode {
     .map(|width| width.to_used_px(&self.context.sizing))
   }
 
-  /// Margins in pixels, with a percentage resolving to zero.
-  pub(super) fn margin_px(&self) -> Rect<f32> {
+  /// The margins, their percentages of `containing_block_width`.
+  pub(super) fn margin_px(&self, containing_block_width: f32) -> Rect<f32> {
+    self
+      .margin()
+      .map(|length| length.to_px(&self.context.sizing, containing_block_width))
+  }
+
+  /// The sides Blink's `MayHavePadding` finds a padding on.
+  pub(super) fn may_have_padding(&self) -> Rect<bool> {
+    self
+      .padding()
+      .map(|length| length.may_be_nonzero(&self.context.sizing))
+  }
+
+  /// The sides Blink's `MayHaveMargin` finds a margin on.
+  pub(super) fn may_have_margin(&self) -> Rect<bool> {
+    self
+      .margin()
+      .map(|length| length.may_be_nonzero(&self.context.sizing))
+  }
+
+  /// The specified padding.
+  fn padding(&self) -> Rect<Length> {
+    let style = &self.context.style;
+
+    Rect {
+      top: style.box_data.padding_top.clone(),
+      right: style.box_data.padding_right.clone(),
+      bottom: style.box_data.padding_bottom.clone(),
+      left: style.box_data.padding_left.clone(),
+    }
+  }
+
+  /// The specified margins.
+  fn margin(&self) -> Rect<Length> {
     let style = &self.context.style;
 
     Rect {
@@ -2971,7 +2993,6 @@ impl RenderNode {
       bottom: style.box_data.margin_bottom.clone(),
       left: style.box_data.margin_left.clone(),
     }
-    .map(|length| length.to_px(&self.context.sizing, 0.0))
   }
 
   /// Whether it measures as its inline content, as CSS 2.2 §9.2.1.1's anonymous block would.

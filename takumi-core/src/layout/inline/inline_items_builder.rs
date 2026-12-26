@@ -94,7 +94,7 @@ impl<'c> BoxInfo<'c> {
     child: &BoxInfo<'_>,
     child_node: &RenderNode,
   ) -> bool {
-    child_node.may_have_margin()
+    child_node.may_have_margin() != Rect::default()
       || child.style.base_data.vertical_align != VerticalAlign::default()
       || self.text_metrics != child.text_metrics
   }
@@ -108,22 +108,12 @@ impl RenderNode {
     let style = &self.context.style;
 
     self.has_box_decoration_background()
-      || self.may_have_padding()
-      || self.may_have_margin()
+      || self.may_have_padding() != Rect::default()
+      || self.may_have_margin() != Rect::default()
       || InlineOutline::of(&self.context).is_some()
       || style.base_data.position.is_positioned()
       || style.creates_stacking_context(false)
       || style.contains_fixed_descendants()
-  }
-
-  /// Blink's `MayHaveMargin`.
-  fn may_have_margin(&self) -> bool {
-    self.margin_px() != Rect::ZERO
-  }
-
-  /// Blink's `MayHavePadding`.
-  fn may_have_padding(&self) -> bool {
-    self.padding_px() != Rect::ZERO
   }
 
   /// Whether a side of the border shows, without resolving its colours and corners.
