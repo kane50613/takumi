@@ -177,10 +177,9 @@ impl NodeMask {
 
     let border = BorderProperties::from_context(context, layout.size, layout.border);
     let mask = BoxBackground::mask(context, layout, border, context.box_paint_offset(layout));
-    let layers = background_image_layers(&mask, mask.border_box(), context)?;
 
-    if layers.is_empty() {
-      return Ok((!mask.layers.is_empty()).then_some(Self::Hidden));
+    if mask.layers.is_empty() {
+      return Ok(None);
     }
 
     let viewport = canvas.viewport();
@@ -192,6 +191,12 @@ impl NodeMask {
       return Ok(Some(Self::Hidden));
     };
     let alpha = if mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
+      let layers = background_image_layers(&mask, mask.border_box(), context)?;
+
+      if layers.is_empty() {
+        return Ok(Some(Self::Hidden));
+      }
+
       alpha_of(placement, canvas, |canvas| {
         draw_border_box_layers(&mask, layers, border, false, context, canvas)
       })?
