@@ -141,6 +141,13 @@
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+/* The page stays where it is behind the open phone menu. */
+@media (width < 40rem) {
+  html:has(#menu:popover-open) {
+    overflow: hidden;
+  }
+}
+
 /* Tables and code use the whole column. Text stops where a line gets too long to follow. */
 #nd-page .prose:not(.post) > :is(p, ul, ol, blockquote) {
   max-width: 44rem;
