@@ -501,6 +501,40 @@ describe("fromJsx", () => {
     });
   });
 
+  test("keeps a sourceless img directly in a picture, for a source to give it", async () => {
+    const Fallback = () => <img alt="A" />;
+    const expected = {
+      children: [
+        { tagName: "source", attributes: { srcset: "a.png" } },
+        { type: "image", src: "", tagName: "img" },
+      ],
+    };
+
+    const { node } = await fromJsx(
+      <picture>
+        <source srcSet="a.png" />
+        <Fallback />
+      </picture>,
+    );
+    expect(node).toMatchObject(expected);
+    expect(fromHtml('<picture><source srcset="a.png"><img alt="A"></picture>').node).toMatchObject(
+      expected,
+    );
+
+    await expect(
+      fromJsx(
+        <picture>
+          <div>
+            <img />
+          </div>
+        </picture>,
+      ),
+    ).rejects.toThrowError("Image element must have");
+    expect(() => fromHtml("<picture><div><img></div></picture>")).toThrowError(
+      "Image element must have",
+    );
+  });
+
   test("handles external lucide-react icon", async () => {
     const { node } = await fromJsx(<User2 />);
     expect(node.type).toBe("image");

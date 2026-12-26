@@ -1,7 +1,7 @@
 //! Which candidate of `srcset` and `<picture>` an `<img>` draws, chosen once before the cascade so
 //! that layout, painting and `RenderNeeds` read one URL.
 
-use std::{mem::replace, sync::Arc};
+use std::{cmp::Ordering, mem::replace, sync::Arc};
 
 use cssparser::Parser;
 
@@ -146,7 +146,9 @@ impl Node {
 
     self.metadata.selection = Some(Box::new(Selection {
       authored_src,
-      density,
+      // A `0x` candidate draws as large as a size can be. The floor keeps that size finite, as
+      // Blink's saturated `LayoutUnit` does.
+      density: density.max(f32::EPSILON),
       dimensions,
     }));
   }
@@ -349,7 +351,12 @@ fn pick_best(
   };
 
   // Stable, so the first written of equal densities stays, and `src` comes after all of them.
-  candidates.sort_by(|a, b| density(a).total_cmp(&density(b)));
+  // Densities are never NaN, and `partial_cmp` holds `-0x` and `0x` equal, as `dedup_by` does.
+  candidates.sort_by(|a, b| {
+    density(a)
+      .partial_cmp(&density(b))
+      .unwrap_or(Ordering::Equal)
+  });
   candidates.dedup_by(|later, kept| density(later) == density(kept));
 
   if has_widths {
@@ -370,8 +377,12 @@ mod tests {
 
   use super::{Candidate, parse_srcset, pick_best, source_size};
   use crate::{
-    Fonts, context::RenderContext, layout::node::Node, layout::tree::RenderNode,
-    style::SizingContext, viewport::Viewport,
+    Fonts,
+    context::RenderContext,
+    geometry::Size,
+    layout::{node::Node, replaced::ReplacedPlacement, tree::RenderNode},
+    style::{ObjectFit, SizingContext},
+    viewport::Viewport,
   };
 
   /// Cases of Blink's `html_srcset_parser_test.cc`: DPR, source size, `src`, `srcset`, the URL
@@ -390,6 +401,14 @@ mod tests {
       (2.0, -1.0, "", "1x.gif 1x, 2x.gif -2x", "1x.gif", 1.0),
       (2.0, -1.0, "", "0x.gif 0x", "0x.gif", 0.0),
       (2.0, -1.0, "", "0x.gif -0x", "0x.gif", 0.0),
+      (
+        2.0,
+        -1.0,
+        "",
+        "first.gif 0x, second.gif -0x",
+        "first.gif",
+        0.0,
+      ),
       (2.0, -1.0, "", "neg.gif -2x", "", 1.0),
       (2.0, -1.0, "", "1x.gif  , 2x.gif 2q", "1x.gif", 1.0),
       (
@@ -677,6 +696,30 @@ mod tests {
       picture.image_urls().collect::<BTreeSet<_>>(),
       BTreeSet::from(["a.png", "b.png", "c.png", "d.png"])
     );
+  }
+
+  #[test]
+  fn a_zero_density_image_still_fits_its_box() {
+    let mut node = element("img", Node::image(""), &[("srcset", "b.png 0x")]);
+
+    super::select_image_sources(&mut node, Viewport::new((800, 600)));
+
+    let mut context = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::new((800, 600)))
+          .build(),
+      )
+      .build();
+
+    context.image_density = node.image_density();
+    context.style_mut().misc_data_mut().object_fit = ObjectFit::Contain;
+
+    let side = |width, height| Size { width, height };
+    let placement = ReplacedPlacement::new(&context, side(100.0, 50.0), side(20.0, 10.0));
+
+    assert_eq!(placement.size, side(100.0, 50.0));
   }
 
   #[test]

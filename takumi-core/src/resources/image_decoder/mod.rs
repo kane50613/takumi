@@ -317,8 +317,8 @@ pub(crate) fn decodes_mime(mime: &str) -> bool {
   .any(|format| {
     is(format.mime())
       || match format {
-        DetectedImageFormat::Png => is("image/apng"),
-        DetectedImageFormat::Jpeg => is("image/jpg"),
+        DetectedImageFormat::Png => is("image/apng") || is("image/x-png"),
+        DetectedImageFormat::Jpeg => is("image/jpg") || is("image/pjpeg"),
         _ => false,
       }
   })
@@ -393,6 +393,14 @@ pub(super) fn rgba_buffer(data: Vec<u8>, (width, height): (u32, u32)) -> DecodeR
 mod tests {
   use super::*;
   use crate::resources::image::ImageError;
+
+  #[cfg(all(feature = "png", feature = "jpeg"))]
+  #[test]
+  fn mime_aliases_blink_decodes_are_taken() {
+    for mime in ["image/x-png", "image/PJPEG", "image/apng", "image/jpg"] {
+      assert!(decodes_mime(mime), "{mime}");
+    }
+  }
 
   #[test]
   fn decode_failure_is_reachable_from_the_public_error() {
