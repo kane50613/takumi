@@ -234,6 +234,40 @@ fn media_print_applies_to_pdf_output() {
 }
 
 #[test]
+fn text_fallback_after_uncovered() {
+  let mut fonts = Fonts::default();
+
+  for path in [
+    "../assets/fonts/geist/Geist[wght].woff2",
+    "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
+    "../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2",
+  ] {
+    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
+
+    fonts
+      .register(FontResource::new(data))
+      .expect("load test font");
+  }
+
+  run_pdf_fixture_with("text-fallback-after-uncovered", &fonts, |fonts| {
+    PdfOptions::builder()
+      .node(column(vec![
+        text("\u{20C1}\u{203B} first", 24.0),
+        text("\u{203B}\u{20C1} last", 24.0),
+        text("\u{915}\u{20C1}\u{4E2D} between scripts", 24.0),
+        text(
+          "\u{20C1}\u{20C2}\u{0378}\u{203B}\u{20C1}\u{3012} several",
+          24.0,
+        ),
+      ]))
+      .viewport(Viewport::new((420, 160)))
+      .fonts(fonts)
+      .uncovered_text(UncoveredText::Placeholder)
+      .build()
+  });
+}
+
+#[test]
 fn text_ligatures() {
   run_pdf_fixture("text-ligatures", |fonts| {
     PdfOptions::builder()
