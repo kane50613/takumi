@@ -5218,6 +5218,29 @@ fn page_fill_heights(pdf: &[u8]) -> Vec<f32> {
     .collect()
 }
 
+#[test]
+fn a_nonconforming_document_names_each_rule_it_breaks() {
+  let fonts = fonts();
+  let result = render(
+    PdfOptions::builder()
+      .node(Node::container([text("Untitled", 16.0)]))
+      .fonts(&fonts)
+      .page(PageOptions::A4)
+      .tagged(Tagging::Ua1)
+      .build(),
+  );
+  let message = result.expect_err("breaks PDF/UA-1").to_string();
+
+  assert!(
+    message.contains("- PDF/UA-1: the document has no title."),
+    "{message}"
+  );
+  assert!(
+    message.contains("- PDF/UA-1: the document has no heading to bookmark."),
+    "{message}"
+  );
+}
+
 /// The report renders tagged under PDF/UA-1 and PDF/A-2a: heading structure,
 /// link alt text, document language, title and date all satisfy the
 /// validators, and the structure tree serializes.
