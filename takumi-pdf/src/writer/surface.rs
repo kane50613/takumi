@@ -210,6 +210,21 @@ impl<'a> Surface<'a> {
     }
   }
 
+  /// Whether this stream has a tagged section or artifact open.
+  pub(crate) fn in_marked_content(&self) -> bool {
+    self.bd.get().in_marked_content()
+  }
+
+  /// Opens a span that reads as `text` in place of what it draws.
+  pub(crate) fn start_actual_text(&mut self, text: &str) {
+    self.bd.get_mut().start_actual_text(text);
+  }
+
+  /// Ends the span [`Self::start_actual_text`] opened.
+  pub(crate) fn end_actual_text(&mut self) {
+    self.bd.get_mut().end_actual_text();
+  }
+
   fn outline_glyphs(
     &mut self,
     glyphs: &[impl Glyph],
@@ -586,6 +601,10 @@ impl Builders {
       root_builder,
       sub_builders: vec![],
     }
+  }
+
+  fn get(&self) -> &ContentBuilder {
+    self.sub_builders.last().unwrap_or(&self.root_builder)
   }
 
   fn get_mut(&mut self) -> &mut ContentBuilder {

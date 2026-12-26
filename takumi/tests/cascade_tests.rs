@@ -3009,6 +3009,37 @@ fn a_reverted_border_color_stays_light_on_an_hr() {
   assert_ne!(pixels("border-color: red"), pixels(""));
 }
 
+#[test]
+fn nth_child_counts_the_siblings_its_selector_list_matches() {
+  let item = |class: &str| Node::container([]).with_class_name(class);
+  let widths = |css: &str| {
+    let root = Node::container([item("i"), item("i k"), item("i"), item("i k")]);
+    let result = measure_with_css(
+      root,
+      &format!(".i {{ display: block; width: 10px; height: 10px }} {css}"),
+    );
+
+    result
+      .children
+      .iter()
+      .map(|child| child.width)
+      .collect::<Vec<_>>()
+  };
+
+  assert_eq!(
+    widths(".i:nth-child(1 of .k) { width: 20px }"),
+    [10.0, 20.0, 10.0, 10.0]
+  );
+  assert_eq!(
+    widths(".i:nth-last-child(1 of .k) { width: 20px }"),
+    [10.0, 10.0, 10.0, 20.0]
+  );
+  assert_eq!(
+    widths(".i:nth-child(2n of .k) { width: 20px }"),
+    [10.0, 10.0, 10.0, 20.0]
+  );
+}
+
 /// The widths of the `div`s in `body`, each its own `style`, under a 20px Geist root.
 fn cap_widths(styles: &[&str]) -> Vec<f32> {
   let divs: String = styles

@@ -182,11 +182,11 @@ A percentage height has nothing to resolve against in a paged render. Set a fixe
 
 ### TypeError: fetch failed
 
-The download of a remote image failed. Node.js's `fetch` can drop some connections ([#349](https://github.com/kane50613/takumi/issues/349)). [Pass the bytes](/docs/images#pre-fetched-images) instead.
+A download failed. The message ends with the URL, and `error.cause` holds what `fetch` threw. Node.js's `fetch` can drop some connections ([#349](https://github.com/kane50613/takumi/issues/349)). For an image, [pass the bytes](/docs/images#pre-fetched-images) instead.
 
 ## An image is blank
 
-A relative `src` such as `/logo.png` is not downloaded and prints no warning. Use the full URL, or [pass the bytes](/docs/images#pre-fetched-images).
+A relative `src` such as `/logo.png` is not downloaded, and Takumi warns that it left the image out. Use the full URL, or [pass the bytes](/docs/images#pre-fetched-images).
 
 ## Handle warnings
 

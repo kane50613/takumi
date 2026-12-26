@@ -8,7 +8,9 @@ use crate::{
   layout_unit::LayoutUnit,
   style::{
     AspectRatio, CalculationValue, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode,
-    ParseResult, SizingContext, ToCss, ValueError, is_math_function,
+    ParseResult, SizingContext, ToCss, ValueError,
+    calculation::{CalculationNode, PixelsAndPercent},
+    is_math_function,
     math_expression::{Unit, ValueRange},
     number::NumericLiteral,
     parse_length,
@@ -593,6 +595,24 @@ impl Length {
         f64::from(sizing.viewport.effective_dpr()),
       ),
       Length::Math(ref expr) => expr.to_px(sizing, percentage_full_px),
+    }
+  }
+
+  /// CSS px and what depends on a percentage, `None` for `auto`.
+  pub(crate) fn to_calculation_node(&self, sizing: &SizingContext) -> Option<CalculationNode> {
+    let mut length = self.without_range();
+
+    length.make_computed(sizing);
+
+    match length {
+      Self::Auto | Self::Math(_) => None,
+      Self::Percentage(percent) => Some(CalculationNode::PixelsAndPercent(
+        PixelsAndPercent::percent(percent),
+      )),
+      Self::Calculated(value) => Some(value.node().clone()),
+      length => Some(CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(
+        sizing.to_css(length.to_px(sizing, 0.0)),
+      ))),
     }
   }
 

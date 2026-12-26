@@ -14,7 +14,7 @@ Use a URL anywhere a browser would take one. Takumi downloads it before it draws
 </div>
 ```
 
-A relative URL such as `/logo.png` is left blank, without a warning. Use the full URL, or pass the bytes yourself.
+A relative URL such as `/logo.png` is left blank, with a warning. Use the full URL, or pass the bytes yourself.
 
 <Callout type="warn">
   If users can put URLs in the markup, set [`allowUrl`](#urls-from-user-input). The downloads come
@@ -139,7 +139,7 @@ Takumi tries a GET up to three times when the connection fails or the server ans
 
 ### Failed fetches
 
-One failed image rejects the render. With `throwOnError: false`, the image is left out and a [warning](/docs/font-loading#what-a-render-could-not-draw) names its URL.
+One failed image rejects the render with an error that names its URL. With `throwOnError: false`, the image is left out and a [warning](/docs/font-loading#what-a-render-could-not-draw) names its URL.
 
 Two cases never reject. An emoji or `graphemeImages` picture that fails to download is drawn by your fonts, and a file that is not an image is left out with a warning.
 
