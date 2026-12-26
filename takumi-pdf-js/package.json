@@ -110,6 +110,9 @@
     },
     "./next": {
       "types": "./bundlers/node.d.ts",
+      "edge-light": "./bundlers/next.mjs",
+      "webpack": "./bundlers/next.mjs",
+      "node": "./bundlers/node.mjs",
       "default": "./bundlers/next.mjs"
     },
     "./primitives": {
