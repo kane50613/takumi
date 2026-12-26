@@ -28,17 +28,17 @@ class NodeBuilder {
     return { nodes: this.nodes(document.children), css: this.css };
   }
 
-  private nodes(children: UltraHtmlNode[]): Node[] {
+  private nodes(children: UltraHtmlNode[], parent?: string): Node[] {
     const nodes: Node[] = [];
 
     for (const child of children) {
-      this.append(child, nodes);
+      this.append(child, nodes, parent);
     }
 
     return nodes;
   }
 
-  private append(node: UltraHtmlNode, nodes: Node[]): void {
+  private append(node: UltraHtmlNode, nodes: Node[], parent?: string): void {
     if (node.type === COMMENT_NODE) {
       return;
     }
@@ -91,11 +91,12 @@ class NodeBuilder {
 
     if (element.name === "img") {
       const src = element.attributes?.src;
-      if (!src) {
-        throw new Error("Image element must have a 'src' prop.");
+      // In a `<picture>`, a preceding `<source>` can give the image.
+      if (!src && !element.attributes?.srcset && parent !== "picture") {
+        throw new Error("Image element must have a 'src' or 'srcset' attribute.");
       }
 
-      nodes.push(image({ src: decodeHtmlEntities(src), ...metadata }));
+      nodes.push(image({ src: decodeHtmlEntities(src ?? ""), ...metadata }));
       return;
     }
 
@@ -131,7 +132,7 @@ class NodeBuilder {
       return;
     }
 
-    nodes.push(container({ children: this.nodes(element.children), ...metadata }));
+    nodes.push(container({ children: this.nodes(element.children, element.name), ...metadata }));
   }
 
   private elementMetadata(element: UltraHtmlElementNode) {

@@ -157,6 +157,37 @@ impl FontContainer {
     }
   }
 
+  /// The CID under which `glyph_id` reads as `text`, where its own CID does not: `None` when
+  /// the glyph's own CID serves, or when the glyph is not in the CID font.
+  pub(crate) fn alias(
+    &mut self,
+    glyph_id: GlyphId,
+    text: &str,
+    location: Option<crate::writer::surface::Location>,
+  ) -> Option<Cid> {
+    if glyph_id.to_u32() == 0 || !should_outline(&self.font, glyph_id) {
+      return None;
+    }
+
+    let own = self.cid_font.get_cid(glyph_id);
+
+    match own.and_then(|cid| self.cid_font.get_codepoints(cid)) {
+      Some(read) if read == text => return None,
+      // Only the character the font's `cmap` gives the glyph may claim its own CID.
+      None
+        if self
+          .font
+          .codepoint(glyph_id)
+          .is_some_and(|character| text.chars().eq([character])) =>
+      {
+        return None;
+      }
+      _ => {}
+    }
+
+    self.cid_font.alias(glyph_id, text, location)
+  }
+
   #[inline]
   pub(crate) fn add_glyph_slot(&mut self, glyph: ColoredGlyph) -> (FontSlot, PDFGlyph) {
     let raw_id = glyph.glyph_id.to_u32();

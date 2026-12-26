@@ -32,15 +32,16 @@
 
   --background: #ffffff;
   --foreground: #111111;
-  --primary: #d92d0a;
+  --primary: #bf2306;
   --primary-foreground: white;
   --border: rgba(0, 0, 0, 0.08);
-  --ring: rgba(217, 45, 10, 0.5);
+  --ring: rgba(191, 35, 6, 0.5);
   --muted: #f4f4f5;
-  --muted-foreground: #71717a;
+  --muted-foreground: #60606a;
 
   --color-fd-primary: var(--primary);
   --color-fd-background: #ffffff;
+  --color-fd-muted-foreground: var(--muted-foreground);
 
   --font-sans:
     "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell,
@@ -79,6 +80,11 @@
   --color-fd-background: var(--background);
   --color-fd-foreground: var(--foreground);
   --color-fd-popover: var(--background);
+
+  /* The black of the logo mark has to stand out from the page. */
+  &:has(.site) {
+    --background: #242424;
+  }
 }
 
 @theme inline {
@@ -133,6 +139,11 @@
   --default-font-family: "Noto Serif", serif;
   --font-mono: "Geist Mono", monospace;
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Tables and code use the whole column. Text stops where a line gets too long to follow. */
+#nd-page .prose:not(.post) > :is(p, ul, ol, blockquote) {
+  max-width: 44rem;
 }
 
 /* ─── Blog posts ─── */
