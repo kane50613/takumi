@@ -3,6 +3,7 @@ import { showcaseProjects } from "~/data/showcase";
 import { baseOptions } from "~/layout-config";
 import { Wall } from "../wall";
 import { InstallCommand } from "./install";
+import { Panels } from "./panels";
 import { Stage } from "./stage";
 
 const WALL = new Set([
@@ -44,8 +45,13 @@ export function Home() {
         </div>
       </section>
 
-      <section>
-        <h2 className="px-5 pt-20 pb-8 text-[clamp(2.5rem,7vw,6rem)] leading-[0.95] font-semibold tracking-[-0.05em] sm:px-8 sm:pt-28 sm:pb-12">
+      <Panels />
+
+      <section aria-labelledby="made">
+        <h2
+          id="made"
+          className="px-5 pt-20 pb-8 text-[clamp(2.5rem,7vw,6rem)] leading-[0.95] font-semibold tracking-[-0.05em] sm:px-8 sm:pt-28 sm:pb-12"
+        >
           Made with Takumi
         </h2>
         <Wall projects={showcaseProjects.filter(({ url }) => WALL.has(url))} />
