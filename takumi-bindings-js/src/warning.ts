@@ -1,10 +1,61 @@
-import type { FailedImage } from "@takumi-rs/helpers/renderer";
+import { type FailedImage, shownUrl } from "@takumi-rs/helpers/renderer";
 
 const shownCharacters = 20;
 
 /** Prints `message` with `console.warn` in the form takumi's Rust warnings take. */
 function warn(message: string): void {
   console.warn(`takumi: ${message}`);
+}
+
+/** Whether `a` is `b` but for letter case or one typo, a swap of two neighbors included. */
+function isNear(a: string, b: string): boolean {
+  const from = a.toLowerCase();
+  const to = b.toLowerCase();
+  let at = 0;
+
+  while (at < from.length && from[at] === to[at]) {
+    at++;
+  }
+
+  const rest = from.slice(at + 1);
+  const other = to.slice(at + 1);
+
+  return (
+    from === to ||
+    rest === other ||
+    rest === to.slice(at) ||
+    from.slice(at) === other ||
+    (from[at] === to[at + 1] && from[at + 1] === to[at] && from.slice(at + 2) === to.slice(at + 2))
+  );
+}
+
+const warnedOptions = new Set<string>();
+
+/**
+ * Warns once per process for each option of `options` that `caller` has no option of the name of,
+ * `known` holding the names it has.
+ *
+ * @internal
+ */
+export function warnUnknownOptions(
+  caller: string,
+  options: object | undefined,
+  known: Record<string, true>,
+): void {
+  for (const [name, value] of Object.entries(options ?? {})) {
+    const key = `${caller} ${name}`;
+
+    if (value === undefined || Object.hasOwn(known, name) || warnedOptions.has(key)) {
+      continue;
+    }
+
+    warnedOptions.add(key);
+
+    const near = Object.keys(known).find((candidate) => isNear(name, candidate));
+    const hint = near ? ` Did you mean \`${near}\`?` : "";
+
+    warn(`ignored the option \`${name}\`, since \`${caller}\` has no option of that name.${hint}`);
+  }
 }
 
 /** The message of `cause`, which can be any thrown value. */
@@ -27,7 +78,7 @@ function messageOf(cause: unknown): string {
  * @internal
  */
 export function warnFontLoadFailed(source: string, error: unknown): void {
-  warn(`Failed to load the font ${source}: ${messageOf(error)}`);
+  warn(`Failed to load the font ${shownUrl(source)}: ${messageOf(error)}`);
 }
 
 /**
@@ -58,6 +109,6 @@ export function warnUndrawn(
   }
 
   for (const { src, error } of failedImages) {
-    warn(`Failed to load the image ${src}: ${messageOf(error)}`);
+    warn(`Failed to load the image ${shownUrl(src)}: ${messageOf(error)}`);
   }
 }

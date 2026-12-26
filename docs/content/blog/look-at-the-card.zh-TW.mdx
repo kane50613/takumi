@@ -1,0 +1,89 @@
+---
+title: 整張卡片都是空框，指令卻說成功
+description: 我只給 coding agent 目標，不給線索。有些錯要打開圖才看得到。
+date: 2026-12-26
+authors: [kane]
+tags: [Tech]
+source: "513d66787658"
+---
+
+十一月時，我找了幾個 coding agent，只給目標和 `takumi --help`，其他線索都不給。其中一個做了一張中文卡片，結果每個中文字都變成空框，指令還是回傳 `0`。
+
+![深色的分享卡片，標題和作者名字裡的中文字全都是空框。](/blog/look-at-the-card/boxes.webp)
+
+我在維護 Takumi，它不用瀏覽器就能把 HTML 和 CSS 變成圖片。會有這個指令，是因為有人開了一個 [issue](https://github.com/kane50613/takumi/issues/2229)，說每次在 shell script 裡要產圖，都得另外寫一支小程式，很煩。我猜 agent 也會需要，但不確定，就叫 Claude 找幾個小模型來當新使用者，「不要告訴他任何線索，只告訴他目標」。
+
+## 指令回傳 0，不代表圖是對的
+
+畫出空框的那個 agent，以為 Takumi 會自己去找 Mac 裡的字型，但它不讀系統字型。指令其實有印警告，只是 script 如果只看 exit code，就不會發現。另一個 agent 拼錯兩個 CSS 屬性，連警告都沒有。
+
+所以現在遇到不支援的屬性也會印警告。加上 `--deny-warnings`，只要有警告，指令就算失敗：
+
+```sh
+takumi image card.html -o card.png \
+  --width 1200 --height 630 --deny-warnings
+```
+
+```
+warning: no font draws 四 (U+56DB), 千 (U+5343), 萬 (U+842C), …, so each
+shows as an empty box. Pass a font that does with `--font`, or check the
+`font-family` of that text.
+error: `--deny-warnings` is set and the command raised 1 warning, so it
+wrote nothing. Fix each one, or drop the flag to write the output anyway.
+```
+
+這時它不會產生檔案，並且回傳 `1`。這個例子加上 `--font NotoSansTC.woff2` 就好了。
+
+## 有些錯，警告也抓不到
+
+下面這張卡片沒有缺字，屬性也沒有拼錯。按 Longest 換成最長的標題看看。
+
+<LongerTitle />
+
+標題一長，作者和閱讀時間就被擠出卡片了。這是你的瀏覽器畫的，Takumi 排出來也一樣。就算加了 `--deny-warnings`，它還是回傳 `0`，因為 CSS 本身沒有錯。
+
+所以還是要有人看。這週有個 agent 在幫我做動畫，兩個鏡頭之間圍巾的位置接不起來。我最後跟它說：「太多了我說不完，你自己想辦法發現這些問題，你都沒在認真看。」
+
+大部分的 coding agent 都能打開圖片，多看一眼只是多一個步驟。不過算圖要夠快，它才會願意一直重試。我在一台 Ryzen AI Max+ PRO 395 的 Linux 機器上測，當時機器還在跑別的工作。0.3.4 版畫這張卡片要 19 ms，headless Chrome 161 從啟動、截圖到關閉要 303 ms，兩個都是跑 40 次的中位數。如果瀏覽器一直開著，省掉啟動時間，差距會小一點。
+
+看不了圖片的 agent，可以改讀文字版的排版結果。`takumi paint` 會告訴你什麼東西掉出卡片了：
+
+```
+$ takumi paint card.html -o - --width 1200 --height 630
+…
+text span 72,659.97 168.23x41 "Lin Yi-Chun" … offscreen past the bottom edge
+```
+
+## 要改的是規則，不是這個標題
+
+把字縮小可以救這個標題，但下一個更長的還是會出事。我改成空間不夠時，讓標題自己少顯示幾行：
+
+```css
+h1 {
+  flex: 1;
+  min-height: 0;
+  line-clamp: auto;
+}
+```
+
+![同一張卡片放上最長的標題，結尾變成刪節號，作者和閱讀時間都還在。](/blog/look-at-the-card/fixed.webp)
+
+在 Takumi 裡，`line-clamp: auto` 會切在放得下的最後一行，下面那排就不會被擠走。瀏覽器目前預設還不支援這個值。如果同一份 HTML 也要放在網頁上，就得用 `-webkit-line-clamp` 自己算行數。兩種寫法[排版文件](/docs/typography)裡都有。標題一定要維持一行的話，可以用裡面的 `text-fit`。
+
+## 寫進 agent 的規則裡
+
+把這段貼進 `AGENTS.md` 或 `CLAUDE.md`：
+
+```md translated
+改完 HTML 卡片後，用我們最長的標題產一張圖，然後打開來看：
+
+bunx @takumi-rs/cli@latest image card.html -o /tmp/card.png \
+--width 1200 --height 630 --deny-warnings
+
+打開 /tmp/card.png，確認卡片上該有的都在、沒有東西疊在一起、
+每一行都看得清楚。標題太長可以用刪節號結尾。有問題就改，改完再產一次。
+```
+
+這個做法適合最後就是一張圖的卡片。同一份 HTML 在信箱或其他瀏覽器裡會長怎樣，它看不出來。Takumi 也不會執行 JavaScript。
+
+我到現在還是不確定 agent 想不想要一個指令工具。它們自己寫幾行程式，常常比學別人的參數還快，而[同樣的功能也可以直接在程式裡呼叫](/docs)。不管用哪一種，記得叫它把圖打開來看。

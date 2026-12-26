@@ -83,16 +83,25 @@ where
   /// if it already has been remapped, and assigning a new number if it
   /// has not been remapped.
   pub fn remap(&mut self, old: T) -> T {
-    *self.forward.entry(old).or_insert_with(|| {
-      let value = self.counter;
-      self.backward.push(old);
-      // A font holds at most 65,535 glyphs, so only ids it cannot have reach the end and share
-      // the last number.
-      if let Some(next) = self.counter.checked_add(&C::from(1)) {
-        self.counter = next;
-      }
-      value.into()
-    })
+    if let Some(new) = self.get(old) {
+      return new;
+    }
+
+    let new = self.duplicate(old);
+    self.forward.insert(old, new);
+    new
+  }
+
+  /// Assigns `old` one more number, leaving [`Self::get`] with its first.
+  pub fn duplicate(&mut self, old: T) -> T {
+    let value = self.counter;
+    self.backward.push(old);
+    // A font holds at most 65,535 glyphs, so only ids it cannot have reach the end and share
+    // the last number.
+    if let Some(next) = self.counter.checked_add(&C::from(1)) {
+      self.counter = next;
+    }
+    value.into()
   }
 
   /// Get the number of elements that have been remapped. Assumes that
@@ -150,6 +159,11 @@ impl GlyphRemapper {
   #[inline]
   pub fn remap(&mut self, old: u16) -> u16 {
     self.0.remap(old)
+  }
+
+  /// A second new glyph that copies `old`, for text that reads it another way.
+  pub(crate) fn duplicate(&mut self, old: u16) -> u16 {
+    self.0.duplicate(old)
   }
 
   /// Get the mapping of a glyph ID, if it has been remapped before.

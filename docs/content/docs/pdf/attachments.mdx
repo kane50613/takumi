@@ -19,14 +19,14 @@ const pdf = await render(<h1>Invoice 1042</h1>, {
 });
 ```
 
-| Field              | Value                                                                          |
-| ------------------ | ------------------------------------------------------------------------------ |
-| `name`             | File name in the PDF. Must be unique                                           |
-| `data`             | A `Uint8Array`, or a string saved as UTF-8                                     |
-| `mimeType`         | Media type, such as `"application/xml"`                                        |
-| `description`      | A short description                                                            |
-| `relationship`     | The file's role. Default `"unspecified"`                                       |
-| `modificationDate` | UTC `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`. Defaults to `metadata.creationDate` |
+| Field              | Value                                                       |
+| ------------------ | ----------------------------------------------------------- |
+| `name`             | File name in the PDF. Must be unique                        |
+| `data`             | A `Uint8Array`, or a string saved as UTF-8                  |
+| `mimeType`         | Media type, such as `"text/xml"`                            |
+| `description`      | A short description                                         |
+| `relationship`     | The file's role. Default `"unspecified"`                    |
+| `modificationDate` | Same forms as `metadata.creationDate`, which it defaults to |
 
 | `relationship`  | Use it when                              |
 | --------------- | ---------------------------------------- |

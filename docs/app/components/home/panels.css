@@ -1,0 +1,183 @@
+.panel {
+  position: relative;
+  height: 100svh;
+  overflow: clip;
+  container-type: size;
+}
+
+.lens {
+  clip-path: circle(38cqmin at 62cqw 56cqh);
+}
+
+/*
+ * One picture, always coming closer. A panel holds the next one in a small window, and grows until
+ * that window fills the screen. Without scroll timelines, or with reduced motion, they stack.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .dive {
+      height: calc((var(--length) + 1) * 100svh);
+      view-timeline: --dive;
+    }
+
+    .stage {
+      position: sticky;
+      top: 0;
+      height: 100svh;
+      overflow: clip;
+      container-type: size;
+    }
+
+    .world,
+    .window,
+    .stage .panel {
+      position: absolute;
+      inset: 0;
+      height: auto;
+    }
+
+    .zoom {
+      --cx: var(--phone-x);
+      --cy: var(--phone-y);
+      /* The one point that stays where it is while the window grows to the whole screen. */
+      transform-origin: calc(50% + var(--cx) / (1 - var(--size)))
+        calc(50% + var(--cy) / (1 - var(--size)));
+      animation: dive-zoom var(--pace) both;
+      animation-timeline: --dive;
+      animation-range: var(--out);
+
+      @media (width >= 40rem) {
+        --cx: var(--wide-x);
+        --cy: var(--wide-y);
+      }
+
+      > .panel {
+        animation: dive-leave linear both;
+        animation-timeline: --dive;
+        animation-range: var(--out);
+      }
+    }
+
+    .window {
+      overflow: clip;
+      translate: var(--cx) var(--cy);
+      scale: var(--size);
+    }
+
+    /* Parts settle as their panel comes up, and spread as it is passed. */
+    .drift {
+      animation:
+        panel-settle cubic-bezier(0.3, 0, 0.3, 1) both,
+        panel-spread cubic-bezier(0.6, 0, 1, 1) forwards;
+      animation-composition: add;
+      animation-timeline: --dive;
+      animation-range: var(--in), var(--out);
+    }
+
+    .rise {
+      transform-origin: bottom;
+      animation: panel-rise cubic-bezier(0.3, 0, 0.3, 1) both;
+      animation-timeline: --dive;
+      animation-range: var(--in);
+    }
+
+    .lens {
+      animation: panel-lens linear both;
+      animation-timeline: --dive;
+      animation-range: contain 78% exit 60%;
+    }
+  }
+
+  .hop {
+    transform-origin: bottom;
+    animation: panel-hop calc(var(--beat) * 2) calc(var(--beat) * (var(--at) - 2)) infinite both;
+  }
+
+  .ball {
+    animation: panel-ball calc(var(--beat) / 2) cubic-bezier(0.33, 0, 0.67, 0.33) infinite alternate;
+  }
+}
+
+:root[data-paused] :is(.hop, .ball) {
+  animation-play-state: paused;
+}
+
+@keyframes dive-zoom {
+  to {
+    scale: calc(1 / var(--size));
+  }
+}
+
+@keyframes dive-leave {
+  99.9% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes panel-settle {
+  from {
+    translate: calc(var(--x, 0) * 0.3cqw) calc(var(--y, 0) * 0.3cqh);
+    rotate: calc(var(--turn, 0) * 0.5deg);
+  }
+}
+
+@keyframes panel-spread {
+  to {
+    translate: calc(var(--x, 0) * 0.4cqw) calc(var(--y, 0) * -0.08cqh);
+    rotate: calc(var(--turn, 0) * 0.4deg);
+  }
+}
+
+@keyframes panel-rise {
+  from {
+    scale: 1 0.6;
+  }
+}
+
+@keyframes panel-lens {
+  from {
+    clip-path: circle(38cqmin at 10cqw 90cqh);
+  }
+
+  to {
+    clip-path: circle(38cqmin at 96cqw 24cqh);
+  }
+}
+
+@keyframes panel-hop {
+  0%,
+  60%,
+  100% {
+    translate: 0 0;
+    scale: 1.06 0.9;
+  }
+
+  12%,
+  50% {
+    scale: 1;
+  }
+
+  30% {
+    translate: 0 -12%;
+    scale: 0.97 1.04;
+  }
+
+  72%,
+  88% {
+    scale: 1;
+  }
+}
+
+@keyframes panel-ball {
+  from {
+    translate: 0 -11cqh;
+  }
+
+  to {
+    translate: 0 0;
+  }
+}

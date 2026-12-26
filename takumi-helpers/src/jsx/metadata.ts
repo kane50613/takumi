@@ -33,6 +33,7 @@ const attributeNames: Record<string, string> = {
   defaultChecked: "checked",
   htmlFor: "for",
   httpEquiv: "http-equiv",
+  srcSet: "srcset",
 };
 
 /** Reads node metadata from element props under one set of {@link FromJsxOptions}. */

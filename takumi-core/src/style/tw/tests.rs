@@ -727,7 +727,7 @@ fn test_transform_utilities_resolve_to_standard_longhands() {
 
   assert_eq!(
     style.misc4_data.translate,
-    SpacePair::from_pair(Length::Rem(1.0), Length::Rem(2.0))
+    Some(SpacePair::from_pair(Length::Rem(1.0), Length::Rem(2.0)))
   );
   assert_eq!(
     style.misc3_data.scale,
@@ -1963,8 +1963,10 @@ fn test_translate_composes_through_variables() {
     Style::from(values.into_declaration_block(Viewport::new((100, 100)), &Default::default()))
       .inherit(&ComputedStyle::default());
 
-  assert_eq!(computed.misc4_data.translate.x, Length::Rem(1.0));
-  assert_eq!(computed.misc4_data.translate.y, Length::Rem(-0.5));
+  assert_eq!(
+    computed.misc4_data.translate,
+    Some(SpacePair::from_pair(Length::Rem(1.0), Length::Rem(-0.5)))
+  );
 }
 
 #[test]
@@ -2459,4 +2461,62 @@ fn an_em_breakpoint_resolves_in_css_px() {
   assert!(!matches("min-[40em]"));
   assert!(matches("max-[40em]"));
   assert!(matches("min-[20em]"));
+}
+
+#[test]
+fn arbitrary_opacity_modifiers_match_the_bare_percentage() {
+  let block = |class: &str| {
+    format!(
+      "{:?}",
+      TailwindValues::from_str(class)
+        .expect("tailwind values should parse")
+        .into_declaration_block(Viewport::new((100, 100)), &Default::default())
+    )
+  };
+  let dropped = block("unknown-utility");
+
+  for prefix in [
+    "bg",
+    "text",
+    "border",
+    "border-t",
+    "border-r",
+    "border-b",
+    "border-l",
+    "border-x",
+    "border-y",
+    "outline",
+    "decoration",
+    "shadow",
+    "inset-shadow",
+    "ring",
+    "ring-offset",
+    "inset-ring",
+    "text-shadow",
+    "from",
+    "via",
+    "to",
+  ] {
+    for color in ["black", "pink-500", "brand-500", "current"] {
+      for (arbitrary, bare) in [("[.5]", "50"), ("[0.5]", "50"), ("[71.37%]", "71.37")] {
+        let expected = block(&format!("{prefix}-{color}/{bare}"));
+
+        assert_eq!(
+          block(&format!("{prefix}-{color}/{arbitrary}")),
+          expected,
+          "{prefix}-{color}/{arbitrary}"
+        );
+      }
+
+      for modifier in ["150", "[1.5]", "[50]", "[-0.1]", "[%]"] {
+        assert_eq!(
+          block(&format!("{prefix}-{color}/{modifier}")),
+          dropped,
+          "{prefix}-{color}/{modifier}"
+        );
+      }
+    }
+  }
+
+  assert_ne!(block("bg-black/[.5]"), dropped);
 }

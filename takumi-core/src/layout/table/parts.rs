@@ -5,7 +5,7 @@ use std::mem::take;
 use crate::{
   context::RenderContext,
   layout::{
-    node::HtmlTag,
+    node::{HtmlTag, html_integer::parse_clamped_non_negative_integer},
     tree::{NodeOrigin, RenderNode},
   },
   style::{BorderCollapse, ComputedStyle, Display},
@@ -281,31 +281,13 @@ impl RenderNode {
       return None;
     }
 
-    parse_non_negative_integer(node.attribute(name)?).map(|parsed| parsed.clamp(min, max))
+    parse_clamped_non_negative_integer(node.attribute(name)?, min, max)
   }
 
   /// Blink's `IsEmptyTableSection`: a row group without rows.
   pub(super) fn is_empty_table_section(&self) -> bool {
     self.children.as_deref().is_none_or(<[_]>::is_empty)
   }
-}
-
-/// HTML's [non-negative integers](https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-non-negative-integers),
-/// saturating as Blink's `ParseHTMLClampedNonNegativeInteger`.
-fn parse_non_negative_integer(value: &str) -> Option<u32> {
-  let value = value.trim_start_matches(['\t', '\n', '\x0C', '\r', ' ']);
-  let value = value.strip_prefix('+').unwrap_or(value);
-  let digits = value.len() - value.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-
-  if digits == 0 {
-    return None;
-  }
-
-  Some(value[..digits].bytes().fold(0u32, |total, digit| {
-    total
-      .saturating_mul(10)
-      .saturating_add(u32::from(digit - b'0'))
-  }))
 }
 
 /// The role a row group plays in its table's layout.
@@ -360,19 +342,5 @@ impl TableGroupedChildren {
       .into_iter()
       .chain(self.bodies.iter().map(|&body| (body, true)))
       .chain(self.footer.map(|footer| (footer, false)))
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use super::parse_non_negative_integer;
-
-  #[test]
-  fn spans_parse_as_html_reads_non_negative_integers() {
-    assert_eq!(parse_non_negative_integer(" 3px"), Some(3));
-    assert_eq!(parse_non_negative_integer("+2"), Some(2));
-    assert_eq!(parse_non_negative_integer("-2"), None);
-    assert_eq!(parse_non_negative_integer("x"), None);
-    assert_eq!(parse_non_negative_integer("99999999999999"), Some(u32::MAX));
   }
 }

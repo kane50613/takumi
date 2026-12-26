@@ -23,6 +23,7 @@ use crate::{
   layout::{
     inline::GraphemeImages,
     node::Node,
+    omissions::Omissions,
     tree::{LayoutResults, RenderNode},
   },
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
@@ -193,7 +194,12 @@ pub fn needs(mut options: RenderOptions<'_>) -> RenderNeeds {
 pub fn render<'g>(mut options: RenderOptions<'g>) -> Result<Bitmap> {
   let render_context = options.take_render_context();
 
-  render_with_context(render_context, options.node, options.viewport)
+  render_with_context(
+    render_context,
+    options.node,
+    options.viewport,
+    &Omissions::default(),
+  )
 }
 
 /// Paints a laid-out scene to an image the size of `scene.size`.
@@ -242,6 +248,9 @@ pub(crate) fn render_pages_settling<'g>(
 ) -> Result<()> {
   let render_context = options.take_render_context();
   let root = RenderNode::from_node(&render_context, options.node);
+
+  Omissions::default().report(&root);
+
   let mut stream = PageStream::new(&root, pages, max_pages);
 
   loop {
@@ -270,8 +279,13 @@ fn render_with_context(
   render_context: RenderContext,
   node: Node,
   viewport: Viewport,
+  omissions: &Omissions,
 ) -> Result<Bitmap> {
-  let scene = Scene::lay_out(RenderNode::from_node(&render_context, node), viewport, true)?;
+  let root = RenderNode::from_node(&render_context, node);
+
+  omissions.report(&root);
+
+  let scene = Scene::lay_out(root, viewport, true)?;
 
   render_scene(&scene)
 }
@@ -281,11 +295,13 @@ pub(crate) struct PreparedScene<'a, 'g> {
   scene: &'a SequentialScene<'g>,
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
+  omissions: Omissions,
 }
 
 impl<'a, 'g> PreparedScene<'a, 'g> {
-  fn new(scene: &'a SequentialScene<'g>) -> Self {
+  fn new(scene: &'a SequentialScene<'g>, omissions: Omissions) -> Self {
     Self {
+      omissions,
       fonts: scene.options.fonts_snapshot(),
       images: Rc::new(scene.options.images.clone()),
       scene,
@@ -296,7 +312,12 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
     let options = &self.scene.options;
     let render_context = options.render_context(self.fonts.clone(), self.images.clone(), time_ms);
 
-    render_with_context(render_context, options.node.clone(), options.viewport)
+    render_with_context(
+      render_context,
+      options.node.clone(),
+      options.viewport,
+      &self.omissions,
+    )
   }
 }
 
@@ -304,7 +325,12 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
 pub(crate) fn prepare_scenes<'a, 'g>(
   scenes: &'a [SequentialScene<'g>],
 ) -> Vec<PreparedScene<'a, 'g>> {
-  scenes.iter().map(PreparedScene::new).collect()
+  let omissions = Omissions::default();
+
+  scenes
+    .iter()
+    .map(|scene| PreparedScene::new(scene, omissions.clone()))
+    .collect()
 }
 
 fn resolve_prepared_at_time<'p, 'a, 'g>(

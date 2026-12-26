@@ -1,5 +1,6 @@
 ---
 title: Cloudflare Workers
+searchTitle: OG images and PDFs in Cloudflare Workers
 description: Render images or PDFs in a Worker.
 ---
 
@@ -29,10 +30,7 @@ export default {
 
 Run `bunx wrangler dev`, then open `/?title=Hello`.
 
-<Callout type="warn">
-  Never put request text into an HTML string unescaped. A tag in it can load any URL. `text()` is
-  safe.
-</Callout>
+Build from request text with `text()` or JSX, not an [unescaped HTML string](/docs/concepts).
 
 ## Render a PDF
 

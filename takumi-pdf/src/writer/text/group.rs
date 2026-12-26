@@ -4,7 +4,7 @@ use icu_normalizer::DecomposingNormalizerBorrowed;
 
 use crate::writer::{
   color::rgb,
-  text::{Font, FontContainer, FontSlot, Glyph, type3::ColoredGlyph},
+  text::{Font, FontContainer, FontSlot, Glyph, cid::Cid, type3::ColoredGlyph},
 };
 
 pub(crate) enum GlyphSpan<'a, T>
@@ -12,7 +12,8 @@ where
   T: Glyph,
 {
   Unspanned(&'a [T]),
-  Spanned(&'a [T], &'a str),
+  /// Glyphs that read as one text, with the [`GlyphSpanner::aliases`] of each.
+  Spanned(&'a [T], &'a str, Vec<Option<Cid>>),
 }
 
 impl<T> GlyphSpan<'_, T>
@@ -22,14 +23,23 @@ where
   pub(crate) fn glyphs(&self) -> &[T] {
     match self {
       GlyphSpan::Unspanned(glyphs) => glyphs,
-      GlyphSpan::Spanned(glyphs, _) => glyphs,
+      GlyphSpan::Spanned(glyphs, ..) => glyphs,
     }
   }
 
   pub(crate) fn actual_text(&self) -> Option<&str> {
     match self {
       GlyphSpan::Unspanned(_) => None,
-      GlyphSpan::Spanned(_, text) => Some(text),
+      GlyphSpan::Spanned(_, text, _) => Some(text),
+    }
+  }
+
+  /// The CID each glyph shows under in place of its own, or nothing when all show under
+  /// their own.
+  pub(crate) fn aliases(&self) -> &[Option<Cid>] {
+    match self {
+      GlyphSpan::Unspanned(_) => &[],
+      GlyphSpan::Spanned(.., aliases) => aliases,
     }
   }
 }
@@ -63,6 +73,8 @@ where
   text: &'a str,
   /// The [`cluster_unicode`] of the whole run.
   unicode: Vec<Option<String>>,
+  /// The CIDs of [`cluster_aliases`], one per glyph of the run.
+  aliases: Vec<Option<Cid>>,
   /// How many glyphs of the run earlier fragments took.
   offset: usize,
 }
@@ -79,7 +91,14 @@ where
     context_color: rgb::Color,
     font_container: Rc<RefCell<FontContainer>>,
   ) -> Self {
-    let unicode = cluster_unicode(slice, text, font_container.borrow().cid_font().font());
+    let (unicode, reordered) =
+      cluster_unicode(slice, text, font_container.borrow().cid_font().font());
+    let aliases = cluster_aliases(
+      slice,
+      &unicode,
+      &reordered,
+      &mut font_container.borrow_mut(),
+    );
 
     Self {
       slice,
@@ -89,6 +108,7 @@ where
       text,
       font_container,
       unicode,
+      aliases,
       offset: 0,
     }
   }
@@ -147,6 +167,8 @@ where
     let mut font_container = self.font_container.borrow_mut();
     let mut use_span = None;
     let mut count = 1;
+    let aliases = self.aliases.get(self.offset..).unwrap_or_default();
+    let aliased = |index: usize| aliases.get(index).is_some_and(Option::is_some);
 
     let unicode = if self.unicode.is_empty() {
       &[][..]
@@ -156,28 +178,37 @@ where
 
     // Get the range of the first glyph, as well as whether it's
     // incompatible.
-    let (first_range, first_incompatible) = func(
-      first_glyph,
-      self.context_color,
-      None,
-      unicode.first().and_then(Option::as_deref),
-      self.forbid_invalid_codepoints,
-      &mut font_container,
-      self.text,
-    );
+    // An aliased glyph has its text already, and its own CID stays untouched.
+    let (first_range, first_incompatible) = if aliased(0) {
+      (first_glyph.text_range(), false)
+    } else {
+      func(
+        first_glyph,
+        self.context_color,
+        None,
+        unicode.first().and_then(Option::as_deref),
+        self.forbid_invalid_codepoints,
+        &mut font_container,
+        self.text,
+      )
+    };
 
     let mut prev_range = first_range.clone();
 
     for (index, next) in self.slice.iter().enumerate().skip(1) {
-      let (next_range, next_incompatible) = func(
-        next,
-        self.context_color,
-        Some(&prev_range),
-        unicode.get(index).and_then(Option::as_deref),
-        self.forbid_invalid_codepoints,
-        &mut font_container,
-        self.text,
-      );
+      let (next_range, next_incompatible) = if aliased(index) {
+        (next.text_range(), false)
+      } else {
+        func(
+          next,
+          self.context_color,
+          Some(&prev_range),
+          unicode.get(index).and_then(Option::as_deref),
+          self.forbid_invalid_codepoints,
+          &mut font_container,
+          self.text,
+        )
+      };
 
       match use_span {
         // In this case, we just started and we are looking at the first two glyphs.
@@ -253,11 +284,15 @@ where
     }
 
     let (head, tail) = self.slice.split_at(count);
+    let aliases = self
+      .aliases
+      .get(self.offset..self.offset + count)
+      .unwrap_or_default();
     self.slice = tail;
     self.offset += count;
 
     let fragment = match use_span.unwrap_or(false) {
-      true => GlyphSpan::Spanned(head, &self.text[first_range]),
+      true => GlyphSpan::Spanned(head, &self.text[first_range], aliases.to_vec()),
       false => GlyphSpan::Unspanned(head),
     };
 
@@ -266,23 +301,31 @@ where
 }
 
 /// What each glyph of a multi-glyph cluster maps to in ToUnicode, so a viewer that ignores
-/// `/ActualText` reads each of the cluster's characters once.
+/// `/ActualText` reads each of the cluster's characters once, in order.
 ///
 /// A glyph takes its own `cmap` codepoint, as Skia's PDF backend writes it. The glyphs without
-/// one split what those leave of the cluster's decomposed text evenly, in glyph order, which
-/// for a reordered cluster such as a Devanagari pre-base matra is visual rather than logical.
+/// one split what those leave of the cluster's decomposed text evenly, in glyph order.
 /// `None` leaves a glyph to the cluster's whole text: one outside a cluster, or one the leftover
 /// characters run out before.
-fn cluster_unicode(glyphs: &[impl Glyph], text: &str, font: &Font) -> Vec<Option<String>> {
+///
+/// Where that does not read as the cluster's text, the shaper reordered it, as it does a
+/// Devanagari pre-base matra. Such a cluster's text is split over its glyphs as they are shown,
+/// whichever draws which character, and the second return value marks them.
+fn cluster_unicode(
+  glyphs: &[impl Glyph],
+  text: &str,
+  font: &Font,
+) -> (Vec<Option<String>>, Vec<bool>) {
   if !glyphs
     .windows(2)
     .any(|pair| pair[0].text_range() == pair[1].text_range())
   {
-    return Vec::new();
+    return (Vec::new(), Vec::new());
   }
 
   let nfd = DecomposingNormalizerBorrowed::new_nfd();
   let mut unicode = vec![None; glyphs.len()];
+  let mut reordered = Vec::new();
   let mut start = 0;
 
   while let Some(first) = glyphs.get(start) {
@@ -294,7 +337,8 @@ fn cluster_unicode(glyphs: &[impl Glyph], text: &str, font: &Font) -> Vec<Option
         .count();
 
     if end - start > 1 {
-      let mut rest = nfd.normalize(&text[range]).chars().collect::<Vec<_>>();
+      let cluster = &text[range];
+      let mut rest = nfd.normalize(cluster).chars().collect::<Vec<_>>();
       let mut uncovered = Vec::new();
 
       for (index, glyph) in (start..end).zip(&glyphs[start..end]) {
@@ -320,12 +364,82 @@ fn cluster_unicode(glyphs: &[impl Glyph], text: &str, font: &Font) -> Vec<Option
           unicode[index] = Some(rest[from..to].iter().collect());
         }
       }
+
+      let shown = &unicode[start..end];
+      let read = shown
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<String>();
+      // A glyph left to the whole cluster's text reads it a second time.
+      let reads_as_cluster =
+        shown.iter().all(Option::is_some) && nfd.normalize(&read) == nfd.normalize(cluster);
+
+      // A right-to-left cluster shows its glyphs backwards, which a viewer undoes itself.
+      if !reads_as_cluster && !cluster.chars().any(is_right_to_left) {
+        split_over(cluster, &mut unicode[start..end]);
+        reordered.resize(glyphs.len(), false);
+        reordered[start..end].fill(true);
+      }
     }
 
     start = end;
   }
 
-  unicode
+  (unicode, reordered)
+}
+
+/// Gives each of `glyphs` its share of `text`, so that in order they read as `text`. With more
+/// glyphs than characters the text is taken decomposed, as for a vowel sign drawn on both sides
+/// of its base, and a glyph still left without one reads as a word joiner: ToUnicode has no
+/// empty entry.
+fn split_over(text: &str, glyphs: &mut [Option<String>]) {
+  let mut characters = text.chars().collect::<Vec<_>>();
+
+  if characters.len() < glyphs.len() {
+    characters = DecomposingNormalizerBorrowed::new_nfd()
+      .normalize(text)
+      .chars()
+      .collect();
+  }
+
+  let shares = characters.len().min(glyphs.len());
+
+  for (index, unicode) in glyphs.iter_mut().enumerate() {
+    *unicode = Some(if index < shares {
+      let from = index * characters.len() / shares;
+      let to = (index + 1) * characters.len() / shares;
+
+      characters[from..to].iter().collect()
+    } else {
+      "\u{2060}".to_string()
+    });
+  }
+}
+
+/// Whether `character` belongs to a script written from right to left.
+fn is_right_to_left(character: char) -> bool {
+  matches!(character, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}' | '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}')
+}
+
+/// The CID each glyph of a reordered cluster shows under, where its share of the cluster's text
+/// is not what the glyph's own CID reads as. Empty when no cluster was reordered.
+fn cluster_aliases(
+  glyphs: &[impl Glyph],
+  unicode: &[Option<String>],
+  reordered: &[bool],
+  font_container: &mut FontContainer,
+) -> Vec<Option<Cid>> {
+  glyphs
+    .iter()
+    .zip(unicode)
+    .zip(reordered)
+    .map(|((glyph, text), &reordered)| {
+      let text = text.as_deref().filter(|_| reordered)?;
+
+      font_container.alias(glyph.glyph_id(), text, glyph.location())
+    })
+    .collect()
 }
 
 pub(crate) struct GlyphGroup<'a, T>
@@ -334,6 +448,8 @@ where
 {
   pub(crate) font_slot: FontSlot,
   pub(crate) glyphs: &'a [T],
+  /// The [`GlyphSpan::aliases`] of these glyphs.
+  pub(crate) aliases: &'a [Option<Cid>],
   // This will be stored in normalized form (i.e. at a font size of 1).
   pub(crate) y_offset: f32,
   // This will be stored in normalized form (i.e. at a font size of 1).
@@ -344,8 +460,9 @@ impl<'a, T> GlyphGroup<'a, T>
 where
   T: Glyph,
 {
-  pub fn from_props(glyphs: &'a [T], props: GlyphProps) -> Self {
+  pub fn from_props(glyphs: &'a [T], aliases: &'a [Option<Cid>], props: GlyphProps) -> Self {
     GlyphGroup {
+      aliases,
       font_slot: props.font_slot,
       glyphs,
       y_offset: props.y_offset,
@@ -369,6 +486,7 @@ where
   font_container: Rc<RefCell<FontContainer>>,
   context_color: rgb::Color,
   slice: &'a [T],
+  aliases: &'a [Option<Cid>],
 }
 
 impl<'a, T> GlyphGrouper<'a, T>
@@ -379,11 +497,13 @@ where
     font_container: Rc<RefCell<FontContainer>>,
     context_color: rgb::Color,
     slice: &'a [T],
+    aliases: &'a [Option<Cid>],
   ) -> Self {
     Self {
       font_container,
       context_color,
       slice,
+      aliases,
     }
   }
 }
@@ -404,16 +524,22 @@ where
       let mut font_container = self.font_container.borrow_mut();
       let mut count = 1;
 
-      let first = get_glyph_props(first_glyph, self.context_color, &mut font_container);
+      let aliased = |index: usize| self.aliases.get(index).is_some_and(Option::is_some);
+      let first = get_glyph_props(
+        first_glyph,
+        aliased(0),
+        self.context_color,
+        &mut font_container,
+      );
 
       if !font_container.has_type3() && first.font_slot == FontSlot::Cid && first.y_advance == 0.0 {
-        for next in iter {
+        for (index, next) in iter.enumerate() {
           let y_offset = next.y_offset(1.0);
           let y_advance = next.y_advance(1.0);
           if first.y_offset != y_offset || y_advance != 0.0 {
             break;
           }
-          if !font_container.is_cached_cid(next.glyph_id()) {
+          if !aliased(index + 1) && !font_container.is_cached_cid(next.glyph_id()) {
             let temp_slot = font_container
               .add_glyph_slot(ColoredGlyph::new(next.glyph_id(), self.context_color))
               .0;
@@ -424,8 +550,13 @@ where
           count += 1;
         }
       } else {
-        for next in iter {
-          let temp_glyph = get_glyph_props(next, self.context_color, &mut font_container);
+        for (index, next) in iter.enumerate() {
+          let temp_glyph = get_glyph_props(
+            next,
+            aliased(index + 1),
+            self.context_color,
+            &mut font_container,
+          );
 
           // If either of those is different, we need to start a new subrun.
           if first.font_slot != temp_glyph.font_slot
@@ -446,7 +577,10 @@ where
 
     self.slice = tail;
 
-    let glyph_group = GlyphGroup::from_props(head, props);
+    let (aliases, rest) = self.aliases.split_at(head.len().min(self.aliases.len()));
+    self.aliases = rest;
+
+    let glyph_group = GlyphGroup::from_props(head, aliases, props);
 
     Some(glyph_group)
   }
@@ -462,16 +596,22 @@ pub(crate) struct GlyphProps {
 #[inline]
 fn get_glyph_props<U>(
   g: &U,
+  aliased: bool,
   context_color: rgb::Color,
   font_container: &mut FontContainer,
 ) -> GlyphProps
 where
   U: Glyph,
 {
-  // The text spanner already added every glyph, so this only looks the glyph up.
-  let font_slot = font_container
-    .add_glyph_slot(ColoredGlyph::new(g.glyph_id(), context_color))
-    .0;
+  // The text spanner already added every glyph, so this only looks the glyph up. An alias is
+  // in the CID font, and adding its glyph here would subset a CID that reads as nothing.
+  let font_slot = if aliased {
+    FontSlot::Cid
+  } else {
+    font_container
+      .add_glyph_slot(ColoredGlyph::new(g.glyph_id(), context_color))
+      .0
+  };
 
   GlyphProps {
     font_slot,

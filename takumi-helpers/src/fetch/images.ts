@@ -1,4 +1,4 @@
-import { defaultMaxFetchBytes, fetchFollowed, type FetchOptions, readBodyLimited } from "../fetch";
+import { defaultMaxFetchBytes, fetchBody, type FetchOptions, namingUrl, shownUrl } from "../fetch";
 import { isEmojiImageUrl } from "../emoji-set";
 import type { FetchedImage, ImageFetchCache, PrepareImagesOptions } from "../images";
 import { fetchBytes } from "./bytes";
@@ -8,6 +8,23 @@ import { defaultStore, type MemoryStore } from "./store";
 /** Whether `value` is an `http:` or `https:` URL, the only kind fetched without a custom `fetch`. */
 export function isRemoteUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
+}
+
+const asciiWhitespace = "\t\n\f\r ";
+
+/** `url` without the ASCII whitespace around it, which the URL standard does not read. */
+export function stripAsciiWhitespace(url: string): string {
+  let start = 0;
+  let end = url.length;
+
+  while (start < end && asciiWhitespace.includes(url.charAt(start))) {
+    start++;
+  }
+  while (end > start && asciiWhitespace.includes(url.charAt(end - 1))) {
+    end--;
+  }
+
+  return url.slice(start, end);
 }
 
 /** The URL each download a `fetchCache` keeps came from after redirects. */
@@ -24,30 +41,30 @@ async function fetchCached(
   fetchCache: ImageFetchCache,
 ): Promise<ArrayBuffer> {
   if (options.allowUrl && !options.allowUrl(url)) {
-    throw new Error(`URL blocked by allowUrl policy: ${url}`);
+    throw new Error(`URL blocked by allowUrl policy: ${shownUrl(url)}`);
   }
 
   const maxBytes = options.maxBytes ?? defaultMaxFetchBytes;
   const cached = fetchCache.get(url);
 
   if (cached) {
-    const data = await new FetchDeadline(options).waitFor(cached);
+    const data = await namingUrl(url, options, () => new FetchDeadline(options).waitFor(cached));
 
     if (options.allowUrl && !options.allowUrl(finalUrls.get(cached) ?? url)) {
       return fetchBytes(url, options);
     }
 
     if (data.byteLength > maxBytes) {
-      throw new Error(`Response exceeds ${maxBytes} bytes`);
+      throw new Error(`Response exceeds ${maxBytes} bytes fetching ${shownUrl(url)}`);
     }
 
     return data;
   }
 
-  const download: Promise<ArrayBuffer> = fetchFollowed(url, options).then((followed) => {
-    finalUrls.set(download, followed.url);
+  const download: Promise<ArrayBuffer> = fetchBody(url, options, maxBytes).then((body) => {
+    finalUrls.set(download, body.url);
 
-    return readBodyLimited(followed.response, maxBytes);
+    return body.bytes;
   });
 
   fetchCache.set(url, download);
@@ -190,8 +207,10 @@ function startFetches<T extends { src: string }>({
   tasks: ImageFetch[];
 } {
   const provided = new Map(sources.map((image) => [image.src, image]));
+  const registered = new Set(sources.map((image) => stripAsciiWhitespace(image.src)));
   const missing = [...new Set(urls)].filter(
-    (url) => !provided.has(url) && (fetch !== undefined || isRemoteUrl(url)),
+    (url) =>
+      !registered.has(stripAsciiWhitespace(url)) && (fetch !== undefined || isRemoteUrl(url)),
   );
   const fetchOptions: FetchOptions = { fetch, timeout, signal, maxBytes, allowUrl };
 

@@ -1,5 +1,6 @@
 ---
 title: Invoices
+searchTitle: Generate PDF invoices in JavaScript
 description: Render a PDF invoice with page numbers, and attach Factur-X or ZUGFeRD XML.
 ---
 
@@ -50,10 +51,19 @@ Factur-X and ZUGFeRD are PDF invoices with XML inside. Takumi does not build the
 This example uses the MINIMUM profile and passes PDF/UA-1 too.
 
 ```tsx twoslash
-import type { XmpSchema } from "takumi-pdf";
-declare const facturXmp: XmpSchema;
-// ---cut---
-import { render } from "takumi-pdf";
+import { render, type XmpSchema } from "takumi-pdf";
+
+const facturXmp: XmpSchema = {
+  name: "Factur-X PDF/A Extension",
+  prefix: "fx",
+  namespace: "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#",
+  properties: [
+    { name: "DocumentType", value: "INVOICE", description: "type of the embedded document" },
+    { name: "DocumentFileName", value: "factur-x.xml", description: "name of the embedded file" },
+    { name: "Version", value: "1.0", description: "Factur-X version" },
+    { name: "ConformanceLevel", value: "MINIMUM", description: "profile of the XML" },
+  ],
+};
 
 const pdf = await render(<h1>Invoice 1042</h1>, {
   pdfa: "3b",
@@ -72,7 +82,7 @@ const pdf = await render(<h1>Invoice 1042</h1>, {
 });
 ```
 
-The [e-invoice example](https://github.com/kane50613/takumi/tree/master/example/e-invoice) has the `facturXmp` schema and the XML. Check your profile's specification for its values.
+The [e-invoice example](https://github.com/kane50613/takumi/tree/master/example/e-invoice) has the XML. Check your profile's specification for the XMP values.
 
 <Callout type="warn">
   Takumi checks the PDF only. It does not check the XML, tax rules, or whether the receiver accepts

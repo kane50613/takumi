@@ -8,7 +8,9 @@ use crate::{
   layout_unit::LayoutUnit,
   style::{
     AspectRatio, CalculationValue, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode,
-    ParseResult, SizingContext, ToCss, ValueError, is_math_function,
+    ParseResult, SizingContext, ToCss, ValueError,
+    calculation::{CalculationNode, PixelsAndPercent},
+    is_math_function,
     math_expression::{Unit, ValueRange},
     number::NumericLiteral,
     parse_length,
@@ -73,6 +75,10 @@ pub enum Length {
   Ch(f32),
   /// Ex value relative to the x-height of the element's font
   Ex(f32),
+  /// Cap value relative to the cap height of the element's font
+  Cap(f32),
+  /// Rcap value relative to the cap height of the root element's font
+  Rcap(f32),
   /// Vh value relative to the viewport height (0-100)
   Vh(f32),
   /// Vw value relative to the viewport width (0-100)
@@ -292,6 +298,8 @@ impl Length {
       Self::Rlh(value) => (value, Unit::Rlh),
       Self::Ch(value) => (value, Unit::Ch),
       Self::Ex(value) => (value, Unit::Ex),
+      Self::Cap(value) => (value, Unit::Cap),
+      Self::Rcap(value) => (value, Unit::Rcap),
       Self::Vh(value) => (value, Unit::Vh),
       Self::Vw(value) => (value, Unit::Vw),
       Self::CqH(value) => (value, Unit::Cqh),
@@ -347,6 +355,8 @@ impl Length {
       Unit::Em => Self::Em(value),
       Unit::Rem => Self::Rem(value),
       Unit::Ex => Self::Ex(value),
+      Unit::Cap => Self::Cap(value),
+      Unit::Rcap => Self::Rcap(value),
       Unit::Ch => Self::Ch(value),
       Unit::Lh => Self::Lh(value),
       Unit::Rlh => Self::Rlh(value),
@@ -521,6 +531,8 @@ impl Length {
       Length::Rlh(value) => value * sizing.root_line_height_basis(),
       Length::Ch(value) => value * sizing.ch_basis(),
       Length::Ex(value) => value * sizing.ex_basis(),
+      Length::Cap(value) => value * sizing.cap_basis(),
+      Length::Rcap(value) => value * sizing.root_cap_basis(),
       // A render has no retractable UA chrome, so Blink's small, large and dynamic viewports are
       // one size, and horizontal-tb, the only writing mode takumi lays out, puts the inline axis
       // across.
@@ -586,6 +598,24 @@ impl Length {
     }
   }
 
+  /// CSS px and what depends on a percentage, `None` for `auto`.
+  pub(crate) fn to_calculation_node(&self, sizing: &SizingContext) -> Option<CalculationNode> {
+    let mut length = self.without_range();
+
+    length.make_computed(sizing);
+
+    match length {
+      Self::Auto | Self::Math(_) => None,
+      Self::Percentage(percent) => Some(CalculationNode::PixelsAndPercent(
+        PixelsAndPercent::percent(percent),
+      )),
+      Self::Calculated(value) => Some(value.node().clone()),
+      length => Some(CalculationNode::PixelsAndPercent(PixelsAndPercent::pixels(
+        sizing.to_css(length.to_px(sizing, 0.0)),
+      ))),
+    }
+  }
+
   /// Resolves to a layout length, keeping percent and calc unresolved.
   pub(crate) fn to_layout_length(&self, sizing: &SizingContext) -> LayoutLength {
     match *self {
@@ -598,6 +628,8 @@ impl Length {
       | Length::Rlh(_)
       | Length::Ch(_)
       | Length::Ex(_)
+      | Length::Cap(_)
+      | Length::Rcap(_)
       | Length::Vh(_)
       | Length::Vw(_)
       | Length::CqH(_)
@@ -714,6 +746,16 @@ impl MakeComputed for Length {
 
     if let Self::Ex(ex) = *self {
       *self = Self::Px(ex * sizing.to_css(sizing.ex_basis()));
+      return;
+    }
+
+    if let Self::Cap(cap) = *self {
+      *self = Self::Px(cap * sizing.to_css(sizing.cap_basis()));
+      return;
+    }
+
+    if let Self::Rcap(rcap) = *self {
+      *self = Self::Px(rcap * sizing.to_css(sizing.root_cap_basis()));
       return;
     }
 
@@ -924,6 +966,26 @@ mod tests {
     sizing.ex = 6.0;
 
     assert_near(Length::Ex(2.0).to_px(&sizing, 0.0), 12.0);
+  }
+
+  #[test]
+  fn cap_is_the_cap_height_of_the_font_and_rcap_the_roots() {
+    assert_eq!(Length::from_css_str("4cap"), Ok(Length::Cap(4.0)));
+    assert_eq!(Length::from_css_str("1rcap"), Ok(Length::Rcap(1.0)));
+
+    let mut sizing = sizing();
+
+    sizing.cap = 7.0;
+    sizing.root_cap = Some(10.0);
+
+    assert_near(Length::Cap(2.0).to_px(&sizing, 0.0), 14.0);
+    assert_near(Length::Rcap(2.0).to_px(&sizing, 0.0), 20.0);
+    assert_near(
+      Length::from_css_str("calc((2cap - 1rcap) / 2)")
+        .unwrap()
+        .to_px(&sizing, 0.0),
+      2.0,
+    );
   }
 
   /// Each unit stays a term of its own, sorted by name as Chromium serializes them.

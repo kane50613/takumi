@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 // The first match wins. A trailing `*` matches the rest of the path and carries it to a `*` target.
 const redirects: [from: string, to: string][] = [
+  ["/rss.xml", "/blog/rss.xml"],
   ["/docs/integration/rust", "https://docs.rs/takumi"],
   ["/docs/integration", "/docs/frameworks"],
   ["/docs/integration/*", "/docs/frameworks/*"],
@@ -53,12 +54,23 @@ function route([from, to]: [string, string]) {
   return { src: `^${escape(from)}/?$`, status: 301, headers: { Location: to } };
 }
 
+// A page and its Markdown share one URL. Prerendered files never reach the server that would choose.
+const PAGE = "^(/docs(?:/[\\w/-]+?)?|(?:/[\\w-]+)?/blog/(?!tags(?:/|$))[\\w-]+)/?$";
+const markdown = [
+  { src: PAGE, headers: { Vary: "Accept" }, continue: true },
+  {
+    src: PAGE,
+    has: [{ type: "header", key: "accept", value: ".*text/markdown.*" }],
+    dest: "$1.md",
+  },
+];
+
 const config = ".vercel/output/config.json";
 
 if (existsSync(config)) {
   const output = JSON.parse(readFileSync(config, "utf8"));
 
-  output.routes = [...redirects.map(route), ...output.routes];
+  output.routes = [...redirects.map(route), ...markdown, ...output.routes];
   writeFileSync(config, JSON.stringify(output, null, 2));
 } else if (process.env.VERCEL) {
   throw new Error(`${config} is missing, so the docs redirects would not deploy`);

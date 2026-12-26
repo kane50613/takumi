@@ -53,6 +53,16 @@ Repeat `--author` for more. `--outline` adds a bookmark for each `h1` to `h6`.
 
 `--background "#fafafa"` fills every page, margins included.
 
+## Characters no font draws
+
+A render fails on a character no font draws. For text you do not control, draw a placeholder or leave the space blank:
+
+```sh
+takumi pdf comment.html -o comment.pdf --uncovered-text placeholder
+```
+
+See [Uncovered text](/docs/pdf/assets#uncovered-text) for the three values.
+
 ## Poster [#make-a-poster]
 
 Use `--page A1 --margin 0` and set `body { margin: 0; height: 100vh }`.
