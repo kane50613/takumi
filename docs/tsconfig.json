@@ -1,5 +1,5 @@
 {
-  "include": ["**/*", "**/.server/**/*", "**/.client/**/*", ".source/**/*"],
+  "include": ["**/*", "**/.server/**/*", "**/.client/**/*"],
   // Registry sources ship to other projects, where the CLI rewrites their
   // imports to that project's alias. They never resolve here.
   "exclude": ["app/registry/image/og-route.tsx"],

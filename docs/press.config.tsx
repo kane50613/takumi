@@ -10,7 +10,6 @@ import { Newspaper, Shovel, Sparkles } from "lucide-react";
 import { googleFonts } from "takumi-js/helpers";
 import serif from "@fontsource-variable/noto-serif/files/noto-serif-latin-wght-normal.woff2?url";
 import wasmModule from "takumi-js/wasm";
-import { blog, docs } from "./.source/server";
 import sticker from "./public/sticker.svg?raw";
 import { baseOptions, SITE_NAME, SITE_URL } from "./app/layout-config";
 import { SearchDialog } from "./app/components/search/dialog";
@@ -18,6 +17,7 @@ import { BlogCard } from "./app/components/blog-card";
 import { BlogIndex, BlogPostView, BlogTag, BlogTags } from "./app/components/blog";
 import { OutdatedNotice } from "./app/components/outdated";
 import { i18n, localeOf, localize, type Translation } from "./app/lib/i18n";
+import { blog, docs } from "./app/lib/source";
 import { sourceHash } from "./app/lib/translation";
 
 const SITE_HEAD: HeadTag[] = [
