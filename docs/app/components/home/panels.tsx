@@ -1,8 +1,7 @@
-import { type CSSProperties, Fragment, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Link } from "waku";
 import { cn } from "~/lib/utils";
 import { type Colors, Letter, Tiles } from "../mark";
-import { Deck } from "./deck";
 import { PauseButton } from "./pause";
 import "./panels.css";
 
@@ -11,6 +10,9 @@ const ink = "var(--ink)";
 const pink = "var(--pink)";
 
 type Vars = CSSProperties & Record<`--${string}`, string | number>;
+
+/** Where something slides in from as its panel scrolls into view. */
+const from = (x: string | number, y: string | number): Vars => ({ "--x": x, "--y": y });
 
 /** A share image, 1200 by 630. */
 function Card({
@@ -37,7 +39,10 @@ const CARD = "w-[min(88cqw,80cqh)]";
 function ShareImages() {
   return (
     <>
-      <div className="absolute top-[15cqh] -right-[24cqw] sm:-right-[12cqw]">
+      <div
+        className="slide absolute top-[15cqh] -right-[24cqw] sm:-right-[12cqw]"
+        style={from("45cqw", 0)}
+      >
         <Card title="Release 2.0" className={cn(CARD, "bg-(--night) text-(--day)")}>
           <div className="absolute inset-y-0 right-0 grid aspect-square grid-cols-2">
             <i className="rounded-tl-full bg-(--day)" />
@@ -47,14 +52,17 @@ function ShareImages() {
           </div>
         </Card>
       </div>
-      <div className="absolute top-[68cqh] left-0 sm:top-[60cqh]">
+      <div className="slide absolute top-[68cqh] left-0 sm:top-[60cqh]" style={from("-45cqw", 0)}>
         <Card title="Kyoto in May" className={cn(CARD, "bg-(--day) text-(--night)")}>
           <i className="absolute top-[11cqw] right-[7cqw] size-[34cqw] rounded-full bg-(--sun)" />
           <i className="absolute right-0 bottom-0 h-[14cqw] w-[52cqw] rounded-tl-full bg-(--night)" />
           <i className="absolute right-0 bottom-0 h-[7cqw] w-[36cqw] rounded-tl-full bg-(--petal)" />
         </Card>
       </div>
-      <div className="absolute top-[41cqh] left-[6cqw] sm:top-[36cqh] sm:left-[18cqw]">
+      <div
+        className="slide absolute top-[41cqh] left-[6cqw] sm:top-[36cqh] sm:left-[18cqw]"
+        style={from("-20cqw", 0)}
+      >
         <Card title="The slow web, quickly" className={cn(CARD, "bg-(--petal) text-(--night)")}>
           <i className="absolute right-0 bottom-0 h-[50cqw] w-[46cqw] rounded-t-full bg-(--night)" />
           <i className="absolute right-[7cqw] bottom-0 h-[36cqw] w-[32cqw] rounded-t-full bg-(--day)" />
@@ -132,7 +140,10 @@ const ROWS = [
 function Pdfs() {
   return (
     <>
-      <div className="absolute top-[30cqh] -left-[24cqw] sm:left-[calc(50cqw-74cqh)]">
+      <div
+        className="slide absolute top-[30cqh] -left-[24cqw] sm:left-[calc(50cqw-74cqh)]"
+        style={from(0, "45cqh")}
+      >
         <Page className="bg-(--fog) text-(--night)">
           <p className="absolute top-[9cqw] left-[8cqw] text-[17cqw] leading-[0.9] font-semibold tracking-[-0.05em]">
             Annual report
@@ -141,7 +152,10 @@ function Pdfs() {
           <i className="absolute right-0 bottom-0 h-[86cqw] w-[50cqw] rounded-t-full bg-(--petal)" />
         </Page>
       </div>
-      <div className="absolute top-[64cqh] right-[2cqw] max-sm:z-10 sm:top-[34cqh] sm:right-[calc(50cqw-74cqh)]">
+      <div
+        className="slide absolute top-[64cqh] right-[2cqw] max-sm:z-10 sm:top-[34cqh] sm:right-[calc(50cqw-74cqh)]"
+        style={from(0, "70cqh")}
+      >
         <Page className="bg-(--petal) text-(--night)">
           <ol className="absolute inset-x-[8cqw] top-[7cqw] text-[11cqw] leading-[1.25] font-semibold tracking-[-0.04em]">
             {[
@@ -157,7 +171,10 @@ function Pdfs() {
           </ol>
         </Page>
       </div>
-      <div className="absolute top-[13cqh] left-[calc(50cqw-min(39cqw,25cqh))] sm:top-[26cqh]">
+      <div
+        className="slide absolute top-[13cqh] left-[calc(50cqw-min(39cqw,25cqh))] sm:top-[26cqh]"
+        style={from(0, "20cqh")}
+      >
         <Page className="bg-(--day) text-(--night)">
           <div className="absolute top-[8cqw] left-[8cqw] size-[17cqw] overflow-hidden bg-(--night)">
             <Letter paper="var(--night)" ink="var(--petal)">
@@ -249,73 +266,63 @@ function Effects() {
   ));
 }
 
-const PANELS: {
+/** One thing Takumi makes, a screen high. */
+function Panel({
+  name,
+  to,
+  color,
+  children,
+  moves,
+}: {
   name: string;
   to: string;
-  art: ReactNode;
   color: string;
+  children: ReactNode;
   /** Whether the art moves without the page being scrolled. */
   moves?: boolean;
-  /** Whether the panel stays for a while, as its art follows the scrolling sideways. */
-  holds?: boolean;
-}[] = [
-  {
-    name: "Share images",
-    to: "/docs/templates",
-    art: <ShareImages />,
-    color: "bg-(--mist) text-(--ink)",
-  },
-  {
-    name: "Animations",
-    to: "/docs/animation",
-    art: <Animations />,
-    moves: true,
-    color: "bg-(--paper) text-(--ink)",
-  },
-  {
-    name: "PDFs",
-    to: "/docs/pdf",
-    art: <Pdfs />,
-    color: "bg-(--night) text-(--day)",
-  },
-  {
-    name: "Charts",
-    to: "/docs/charts",
-    art: <Charts />,
-    moves: true,
-    color: "bg-(--pink) text-(--ink)",
-  },
-  {
-    name: "Any script",
-    to: "/docs/fonts",
-    art: <Scripts />,
-    holds: true,
-    color: "bg-(--paper) text-(--ink)",
-  },
-  { name: "Effects", to: "/docs/effects", art: <Effects />, color: "bg-(--night) text-(--day)" },
-];
+}) {
+  return (
+    <section className={cn("panel", color)}>
+      <div aria-hidden>{children}</div>
+      <h2 className="absolute top-5 left-5 text-[clamp(3rem,9cqw,8.5rem)] leading-[0.9] font-semibold tracking-[-0.055em] sm:top-8 sm:left-8">
+        <Link
+          to={to}
+          className="outline-none after:absolute after:-inset-8 after:h-[100svh] after:w-[100vw] focus-visible:underline"
+        >
+          {name}
+        </Link>
+      </h2>
+      {moves && <PauseButton className="absolute top-5 right-3 sm:top-8 sm:right-6" />}
+    </section>
+  );
+}
 
-/** What Takumi makes, one screen each. A panel stays where it is while the next one covers it. */
+/** What Takumi makes. Each panel moves in its own way. */
 export function Panels() {
   return (
-    <Deck>
-      {PANELS.map(({ name, to, art, color, moves, holds }) => (
-        <Fragment key={name}>
-          <section className={cn("panel", color)}>
-            <div aria-hidden>{art}</div>
-            <h2 className="absolute top-5 left-5 text-[clamp(3rem,9cqw,8.5rem)] leading-[0.9] font-semibold tracking-[-0.055em] sm:top-8 sm:left-8">
-              <Link
-                to={to}
-                className="outline-none after:absolute after:-inset-8 after:h-[100svh] after:w-[100vw] focus-visible:underline"
-              >
-                {name}
-              </Link>
-            </h2>
-            {moves && <PauseButton className="absolute top-5 right-3 sm:top-8 sm:right-6" />}
-          </section>
-          {holds && <div className="hold" />}
-        </Fragment>
-      ))}
-    </Deck>
+    <>
+      <Panel name="Share images" to="/docs/templates" color="bg-(--mist) text-(--ink)">
+        <ShareImages />
+      </Panel>
+      <div className="grid lg:grid-cols-2">
+        <Panel name="Animations" to="/docs/animation" color="bg-(--paper) text-(--ink)" moves>
+          <Animations />
+        </Panel>
+        <Panel name="Charts" to="/docs/charts" color="bg-(--pink) text-(--ink)" moves>
+          <Charts />
+        </Panel>
+      </div>
+      <Panel name="PDFs" to="/docs/pdf" color="bg-(--night) text-(--day)">
+        <Pdfs />
+      </Panel>
+      <div className="run">
+        <Panel name="Any script" to="/docs/fonts" color="bg-(--paper) text-(--ink)">
+          <Scripts />
+        </Panel>
+      </div>
+      <Panel name="Effects" to="/docs/effects" color="bg-(--night) text-(--day)">
+        <Effects />
+      </Panel>
+    </>
   );
 }

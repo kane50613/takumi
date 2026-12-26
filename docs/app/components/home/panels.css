@@ -38,7 +38,7 @@
   --sun: #ff6038;
 }
 
-/* What follows the scrolling moves on one axis: no zoom, no parallax. The light only fades. */
+/* What follows the scrolling moves on one axis, and nothing zooms. The light only fades. */
 @supports ((animation-timeline: view()) and (animation-range: entry)) {
   .glow {
     animation: panel-glow linear both;
@@ -48,11 +48,6 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .panel {
-    position: sticky;
-    top: 0;
-  }
-
   .hop {
     transform-origin: bottom;
     animation: panel-hop calc(var(--beat) * 2) calc(var(--beat) * (var(--at) - 2)) infinite both;
@@ -81,37 +76,53 @@
   animation-play-state: paused;
 }
 
-/* The rows of scripts run sideways, every other one the other way, while their panel stays. A panel that
-   stays has no scroll position of its own, so the space below it is what they follow. */
-@supports (timeline-scope: --hold) {
+/* The rows of scripts run sideways, every other one the other way, while their panel stays in place. */
+@supports (animation-timeline: view()) {
   @media (prefers-reduced-motion: no-preference) {
-    .deck {
-      timeline-scope: --hold;
+    .run {
+      height: 250svh;
+      view-timeline: --run;
     }
 
-    .hold {
-      height: 150svh;
-      view-timeline: --hold;
+    .run > .panel {
+      position: sticky;
+      top: 0;
     }
 
     .script {
       animation: panel-script linear both;
-      animation-timeline: --hold;
+      animation-timeline: --run;
     }
 
     .script:nth-child(even) {
       animation-direction: reverse;
     }
+
+    .panel {
+      view-timeline: --panel;
+    }
+
+    .slide {
+      animation: panel-slide cubic-bezier(0.33, 1, 0.68, 1) both;
+      animation-timeline: --panel;
+      animation-range: entry 10% entry 100%;
+    }
+  }
+}
+
+@keyframes panel-slide {
+  from {
+    transform: translate(var(--x), var(--y));
   }
 }
 
 @keyframes panel-script {
   from {
-    transform: translateX(50cqw);
+    transform: translateX(75cqw);
   }
 
   to {
-    transform: translateX(-50cqw);
+    transform: translateX(-75cqw);
   }
 }
 
