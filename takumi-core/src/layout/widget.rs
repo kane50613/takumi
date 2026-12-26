@@ -1,10 +1,11 @@
 //! HTML's rendering of the widgets a static frame shows: a `<details>` as its summary, with the
-//! rest of its content when it is open, and a drop-down `<select>` as the option it has selected.
+//! rest of its content when it is open, a drop-down `<select>` as the option it has selected, and
+//! the box of a checkbox, radio button, `<progress>`, or `<meter>`, which the painter fills.
 //! <https://html.spec.whatwg.org/multipage/rendering.html#widgets>
 //!
-//! Blink draws both from a shadow tree and its theme. takumi has neither, so it sets up the same
-//! boxes on the node tree before the cascade, as presets the author's styles still override, and
-//! the render tree leaves out what a closed `<details>` hides, and a drop-down box's options,
+//! Blink draws these from a shadow tree and its theme. takumi sets up the same boxes on the node
+//! tree before the cascade, as presets the author's styles still override, and the render tree
+//! leaves out what a closed `<details>`, a drop-down box, a `<progress>`, or a `<meter>` hides,
 //! whatever the author's styles say.
 //! Building them as ordinary boxes keeps them in reach of both the HTML and the JSX entry points,
 //! and of every renderer, without a painter of its own.
@@ -17,10 +18,15 @@ use std::{
 use crate::{
   context::RenderContext,
   form_control::{
-    has_attribute, is_drop_down_select, select_display_size, selected_option, text_content,
+    Control, ControlPart, has_attribute, is_drop_down_select, select_display_size, selected_option,
+    text_content,
   },
   layout::node::{HtmlTag, Node, NodeKind},
-  style::{Length, LineHeight, Style, StyleDeclarationBlock},
+  layout_unit::LayoutUnit,
+  style::{
+    Appearance, BorderStyle, Display, Length, LineHeight, LineWidth, SpacePair, Style,
+    StyleDeclarationBlock,
+  },
 };
 
 /// A preset parsed once from `html.css`-style declarations.
@@ -102,6 +108,21 @@ static ARROW: Preset = Preset::new(
   "grid-row:1;grid-column:2;justify-self:center;align-self:center;box-sizing:border-box;width:6.657px;height:6.657px;border-right:2px solid currentcolor;border-bottom:2px solid currentcolor;transform:translateY(-0.828px) rotate(45deg)",
 );
 
+/// `html.css` for `input[type=checkbox]`, `input[type=radio]`, `progress`, and `meter`.
+static CHECKBOX: Preset =
+  Preset::new("display:inline-block;box-sizing:border-box;margin:3px 3px 3px 4px;appearance:auto");
+static RADIO: Preset =
+  Preset::new("display:inline-block;box-sizing:border-box;margin:3px 3px 0 5px;appearance:auto");
+static PROGRESS: Preset = Preset::new(
+  "display:inline-block;box-sizing:border-box;width:10em;height:1em;vertical-align:-0.2em;appearance:auto",
+);
+static METER: Preset = Preset::new(
+  "display:inline-block;box-sizing:border-box;width:5em;height:1em;vertical-align:-0.2em;appearance:auto",
+);
+
+/// Blink's theme size of a checkbox or radio button, in CSS px.
+const CHECKABLE_SIZE: f32 = 13.0;
+
 /// Sets up the widgets under `root` as HTML renders them, before the cascade reads its tree.
 pub(crate) fn render_widgets(root: &mut Node) {
   let mut stack = vec![(root, false)];
@@ -111,6 +132,8 @@ pub(crate) fn render_widgets(root: &mut Node) {
       render_details(node);
     } else if is_drop_down_select(node) {
       render_drop_down(node, in_disabled_fieldset);
+    } else {
+      render_control(node, in_disabled_fieldset);
     }
 
     let disables = node.is_element(HtmlTag::Fieldset) && has_attribute(node, "disabled");
@@ -131,7 +154,12 @@ pub(crate) fn render_widgets(root: &mut Node) {
 
 /// The one child of `node` that gets a box, when it shows one alone: a closed `<details>`'s
 /// summary, or the inner box [`render_widgets`] gives a drop-down `<select>`, its last child.
+/// A `<progress>` or `<meter>` shows none, which an index past its last child says.
 pub(crate) fn shown_child(node: &Node, children: &[Node]) -> Option<usize> {
+  if matches!(node.html_tag(), Some(HtmlTag::Progress | HtmlTag::Meter)) {
+    return Some(children.len());
+  }
+
   if is_drop_down_select(node) {
     return children.len().checked_sub(1);
   }
@@ -149,22 +177,7 @@ pub(crate) fn shown_child(node: &Node, children: &[Node]) -> Option<usize> {
 /// one when it has none.
 fn render_details(details: &mut Node) {
   let open = has_attribute(details, "open");
-  // A `<details>` holding only text is a text node, whose text becomes its content beside the
-  // summary.
-  let content = match replace(
-    &mut details.kind,
-    NodeKind::Container {
-      children: Vec::new(),
-    },
-  ) {
-    NodeKind::Container { children } => children,
-    NodeKind::Text(text) => vec![Node::text(text.text)],
-    NodeKind::Image(image) => vec![Node::image(image)],
-  };
-
-  details.kind = NodeKind::Container { children: content };
-
-  let NodeKind::Container { children } = &mut details.kind else {
+  let Some(children) = wrap_content(details) else {
     return;
   };
   let index = match children
@@ -182,6 +195,128 @@ fn render_details(details: &mut Node) {
     OPEN_SUMMARY.push_to(&mut children[index]);
   } else {
     CLOSED_SUMMARY.push_to(&mut children[index]);
+  }
+}
+
+/// Turns `node` into a container, its own text or image becoming a child, so the render tree can
+/// put boxes beside its content or leave the content out. A node holding only text is a text node.
+fn wrap_content(node: &mut Node) -> Option<&mut Vec<Node>> {
+  let empty = NodeKind::Container {
+    children: Vec::new(),
+  };
+  let content = match replace(&mut node.kind, empty) {
+    NodeKind::Container { children } => children,
+    NodeKind::Text(text) => vec![Node::text(text.text)],
+    NodeKind::Image(image) => vec![Node::image(image)],
+  };
+
+  node.kind = NodeKind::Container { children: content };
+
+  match &mut node.kind {
+    NodeKind::Container { children } => Some(children),
+    NodeKind::Text(_) | NodeKind::Image(_) => None,
+  }
+}
+
+/// Gives a checkbox, radio button, `<progress>`, or `<meter>` its box and the state it shows.
+fn render_control(node: &mut Node, in_disabled_fieldset: bool) {
+  let disabled = in_disabled_fieldset || has_attribute(node, "disabled");
+  let Some(control) = Control::of(node, disabled) else {
+    return;
+  };
+  let preset = match control.part {
+    ControlPart::Checkbox { .. } => &CHECKBOX,
+    ControlPart::Radio { .. } => &RADIO,
+    ControlPart::Progress { .. } => &PROGRESS,
+    ControlPart::Meter { .. } => &METER,
+  };
+
+  preset.push_to(node);
+  if !control.is_checkable() {
+    wrap_content(node);
+  }
+  node.metadata.control = Some(control);
+}
+
+/// Blink's `ThemePartIntrinsicSize`: the content size of a checkbox or radio button its theme
+/// paints, in both axes.
+pub(crate) fn default_checkable_size(context: &RenderContext) -> Option<LayoutUnit> {
+  context
+    .control
+    .filter(|control| {
+      control.is_checkable() && context.style.misc3_data.appearance != Appearance::None
+    })
+    .map(|_| LayoutUnit::from_float(context.sizing.to_device(CHECKABLE_SIZE)))
+}
+
+/// Blink's `LayoutTheme::AdjustStyle` for a themed control: an atomic box, and for a checkbox or
+/// radio button no padding, border, or radius but the circle a radio button's shadow follows.
+pub(crate) fn adjust_control(context: &mut RenderContext, control: Control) {
+  if context.style.misc3_data.appearance == Appearance::None {
+    return;
+  }
+
+  // A widget is atomic, whatever inline or table-internal box its style asks for.
+  let display = context.style.base_data.display;
+  context.style_mut().base_data_mut().display = match display {
+    Display::Inline
+    | Display::InlineTable
+    | Display::TableRowGroup
+    | Display::TableHeaderGroup
+    | Display::TableFooterGroup
+    | Display::TableRow
+    | Display::TableColumnGroup
+    | Display::TableColumn
+    | Display::TableCell
+    | Display::TableCaption => Display::InlineBlock,
+    Display::ListItem | Display::Table => Display::Block,
+    display => display,
+  };
+
+  if !control.is_checkable() {
+    return;
+  }
+
+  let box_data = context.style_mut().box_data_mut();
+
+  for padding in [
+    &mut box_data.padding_top,
+    &mut box_data.padding_right,
+    &mut box_data.padding_bottom,
+    &mut box_data.padding_left,
+  ] {
+    *padding = Length::zero();
+  }
+  for style in [
+    &mut box_data.border_top_style,
+    &mut box_data.border_right_style,
+    &mut box_data.border_bottom_style,
+    &mut box_data.border_left_style,
+  ] {
+    *style = BorderStyle::None;
+  }
+  for width in [
+    &mut box_data.border_top_width,
+    &mut box_data.border_right_width,
+    &mut box_data.border_bottom_width,
+    &mut box_data.border_left_width,
+  ] {
+    *width = LineWidth::Length(Length::zero());
+  }
+
+  let corner = match control.part {
+    ControlPart::Radio { .. } => Length::Percentage(50.0),
+    _ => Length::zero(),
+  };
+  let surround = context.style_mut().surround_data_mut();
+
+  for radius in [
+    &mut surround.border_top_left_radius,
+    &mut surround.border_top_right_radius,
+    &mut surround.border_bottom_right_radius,
+    &mut surround.border_bottom_left_radius,
+  ] {
+    *radius = SpacePair::from_single(corner.clone());
   }
 }
 

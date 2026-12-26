@@ -59,6 +59,7 @@ use crate::{
     out_of_flow::ContainingBlock,
     relative_utils::compute_relative_offset,
     tree::LayoutTree,
+    widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
   style::{Direction, Display, Position},
@@ -2704,6 +2705,10 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// Blink's `CalculateIntrinsicBlockSize` in `ComputeGridGeometry`: the block size `rows` take, or
   /// without the items when the grid contains its block size.
   fn calculate_intrinsic_block_size(&mut self, rows: &GridTrackCollection) -> LayoutUnit {
+    if let Some(size) = default_checkable_size(&self.tree.render_node(self.node).context) {
+      return size + self.border_padding.block_sum();
+    }
+
     let rows_block_size = if self.style.contains_block_size() {
       self.rows_block_size_ignoring_children()
     } else {

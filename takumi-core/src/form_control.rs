@@ -153,6 +153,151 @@ impl InputType {
   }
 }
 
+/// A control Blink's theme paints, and the state it shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Control {
+  pub(crate) part: ControlPart,
+  pub(crate) disabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ControlPart {
+  Checkbox {
+    checked: bool,
+  },
+  Radio {
+    checked: bool,
+  },
+  /// The share of the bar its value fills, none when it has no `value` and so is indeterminate.
+  Progress {
+    position: Option<f32>,
+  },
+  /// The share of the gauge its value fills.
+  Meter {
+    ratio: f32,
+    region: GaugeRegion,
+  },
+}
+
+/// How good a `<meter>`'s value is, by where it lies from its `optimum`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GaugeRegion {
+  Optimum,
+  Suboptimum,
+  EvenLessGood,
+}
+
+impl Control {
+  /// The control `node` is, none for any other element.
+  pub(crate) fn of(node: &Node, disabled: bool) -> Option<Self> {
+    let checked = has_attribute(node, "checked");
+    let part = match node.html_tag()? {
+      HtmlTag::Input => match InputType::of(node)? {
+        InputType::Checkbox => ControlPart::Checkbox { checked },
+        InputType::Radio => ControlPart::Radio { checked },
+        _ => return None,
+      },
+      HtmlTag::Progress => ControlPart::Progress {
+        position: progress_position(node),
+      },
+      HtmlTag::Meter => meter_gauge(node),
+      _ => return None,
+    };
+
+    Some(Self { part, disabled })
+  }
+
+  pub(crate) fn is_checkable(self) -> bool {
+    matches!(
+      self.part,
+      ControlPart::Checkbox { .. } | ControlPart::Radio { .. }
+    )
+  }
+}
+
+/// Blink's `ParseHTMLFloatingPointNumber`: the number the attribute `name` of `node` starts with.
+fn number_attribute(node: &Node, name: &str) -> Option<f64> {
+  let value = node
+    .attribute(name)?
+    .trim_start_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+  let bytes = value.as_bytes();
+  let digits = |from: usize| {
+    from
+      + bytes[from..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count()
+  };
+  let sign = |at: usize| usize::from(matches!(bytes.get(at), Some(b'+' | b'-')));
+  let mut end = digits(sign(0));
+
+  if bytes.get(end) == Some(&b'.') {
+    end = digits(end + 1);
+  }
+  if matches!(bytes.get(end), Some(b'e' | b'E')) {
+    let exponent = end + 1 + sign(end + 1);
+
+    if digits(exponent) > exponent {
+      end = digits(exponent);
+    }
+  }
+
+  value[..end]
+    .parse()
+    .ok()
+    .filter(|number: &f64| number.is_finite())
+}
+
+/// Blink's `HTMLProgressElement::position`.
+fn progress_position(node: &Node) -> Option<f32> {
+  node.attribute("value")?;
+
+  let max = number_attribute(node, "max")
+    .filter(|&max| max > 0.0)
+    .unwrap_or(1.0);
+  let value = number_attribute(node, "value").unwrap_or(0.0);
+
+  Some((value.clamp(0.0, max) / max) as f32)
+}
+
+/// Blink's `HTMLMeterElement::ValueRatio` and `GetGaugeRegion`.
+fn meter_gauge(node: &Node) -> ControlPart {
+  let number = |name| number_attribute(node, name);
+  let min = number("min").unwrap_or(0.0);
+  let max = number("max").unwrap_or(min.max(1.0)).max(min);
+  let value = number("value").unwrap_or(0.0).clamp(min, max);
+  let low = number("low").unwrap_or(min).clamp(min, max);
+  let high = number("high").unwrap_or(max).clamp(low, max);
+  let optimum = number("optimum")
+    .unwrap_or((max + min) / 2.0)
+    .clamp(min, max);
+  let region = if optimum < low {
+    match value {
+      value if value <= low => GaugeRegion::Optimum,
+      value if value <= high => GaugeRegion::Suboptimum,
+      _ => GaugeRegion::EvenLessGood,
+    }
+  } else if high < optimum {
+    match value {
+      value if high <= value => GaugeRegion::Optimum,
+      value if low <= value => GaugeRegion::Suboptimum,
+      _ => GaugeRegion::EvenLessGood,
+    }
+  } else if (low..=high).contains(&value) {
+    GaugeRegion::Optimum
+  } else {
+    GaugeRegion::Suboptimum
+  };
+  let range = max - min;
+  let ratio = if range > 0.0 && range.is_finite() {
+    ((value - min) / range) as f32
+  } else {
+    0.0
+  };
+
+  ControlPart::Meter { ratio, region }
+}
+
 /// Whether `node` has the boolean attribute `name`.
 pub(crate) fn has_attribute(node: &Node, name: &str) -> bool {
   node.attribute(name).is_some()
@@ -351,6 +496,67 @@ mod tests {
       .filter(|(_, matched)| !matched.element().normal().is_empty())
       .filter_map(|(node, _)| node.id().map(str::to_owned))
       .collect()
+  }
+
+  fn part(tag: &str, attributes: &[(&str, &str)]) -> ControlPart {
+    Control::of(&element(tag, "", attributes, vec![]), false)
+      .unwrap()
+      .part
+  }
+
+  #[test]
+  fn progress_clamps_its_value_to_max() {
+    let position = |attributes| part("progress", attributes);
+    let at = |position| ControlPart::Progress { position };
+
+    assert_eq!(position(&[]), at(None));
+    assert_eq!(position(&[("value", "0.25")]), at(Some(0.25)));
+    assert_eq!(position(&[("value", "7"), ("max", "10")]), at(Some(0.7)));
+    assert_eq!(position(&[("value", "3"), ("max", "-1")]), at(Some(1.0)));
+    assert_eq!(position(&[("value", "half")]), at(Some(0.0)));
+    assert_eq!(position(&[("value", "+0.5")]), at(Some(0.5)));
+    assert_eq!(position(&[("value", " .5 ")]), at(Some(0.5)));
+    assert_eq!(position(&[("value", "5e-1x")]), at(Some(0.5)));
+    assert_eq!(position(&[("value", "0.5e+")]), at(Some(0.5)));
+    assert_eq!(position(&[("value", "1e999")]), at(Some(0.0)));
+    assert_eq!(
+      position(&[("value", "5e39"), ("max", "1e40")]),
+      at(Some(0.5))
+    );
+    assert_eq!(position(&[("value", "+-1")]), at(Some(0.0)));
+  }
+
+  #[test]
+  fn meter_regions_follow_the_optimum() {
+    use GaugeRegion::{EvenLessGood, Optimum, Suboptimum};
+
+    let region = |value, optimum| {
+      let attributes = [
+        ("value", value),
+        ("max", "10"),
+        ("low", "3"),
+        ("high", "7"),
+        ("optimum", optimum),
+      ];
+      let ControlPart::Meter { region, .. } = part("meter", &attributes) else {
+        panic!("not a meter");
+      };
+
+      region
+    };
+
+    assert_eq!(
+      ["2", "5", "9"].map(|value| region(value, "1")),
+      [Optimum, Suboptimum, EvenLessGood]
+    );
+    assert_eq!(
+      ["2", "5", "9"].map(|value| region(value, "9")),
+      [EvenLessGood, Suboptimum, Optimum]
+    );
+    assert_eq!(
+      ["2", "5", "9"].map(|value| region(value, "5")),
+      [Suboptimum, Optimum, Suboptimum]
+    );
   }
 
   #[test]

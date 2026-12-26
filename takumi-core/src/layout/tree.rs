@@ -19,14 +19,16 @@ use crate::layout::{
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::counters::PageObject;
-use crate::layout::widget::{adjust_menu_list_inner, render_widgets, shown_child};
+use crate::layout::widget::{
+  adjust_control, adjust_menu_list_inner, default_checkable_size, render_widgets, shown_child,
+};
 #[cfg(feature = "fragmentation")]
 use crate::style::page_rule::PageContext;
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
   fonts::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList},
-  form_control::{is_drop_down_select, text_content},
+  form_control::{ControlPart, is_drop_down_select, text_content},
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Rect, Size},
   layout::{
     block_node::LayoutCache,
@@ -1882,6 +1884,7 @@ impl RenderNode {
 
     style.ignores_overflow_for_inline_block_baseline =
       matches!(self.text_control, Some(TextControlBox::InnerEditor(_)));
+    style.takes_border_box_baseline = default_checkable_size(&self.context).is_some();
     if self.is_flex_or_grid_item {
       style.float = LayoutFloat::None;
     }
@@ -3140,6 +3143,16 @@ impl PendingRenderNode {
     let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
 
     context.is_rule = is_rule;
+    if let Some(mut control) = node.metadata.control {
+      if let ControlPart::Radio { checked } = &mut control.part {
+        *checked &= !walk
+          .matched_declarations
+          .get(source_order)
+          .is_some_and(|matched| matched.unchecked_radio);
+      }
+      context.control = Some(control);
+      adjust_control(&mut context, control);
+    }
     if node.is_element(HtmlTag::Table) {
       context.table_cell_style = node.table_cell_style();
     }
