@@ -32,7 +32,7 @@ description: Use when the user wants a finished PDF file made from Markdown, suc
     break-inside: avoid;
   }
   ```
-- `break-before: page` starts a page. For one page per row use `@page { margin: 0 }` and `section { height: 100vh; break-after: page; }`.
+- `break-before: page` starts a page. For one page per row use `@page { margin: 0 }`, `body { margin: 0 }` and `section { height: 100vh; break-after: page; }`.
 - `text-fit: shrink` with `white-space: nowrap` fits a long name into its box.
 
 ## Steps
