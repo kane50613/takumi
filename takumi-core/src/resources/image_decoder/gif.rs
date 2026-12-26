@@ -29,7 +29,7 @@ fn gif_decode_error(error: DecodingError) -> DecodeError {
 
 fn gif_decoder(bytes: &[u8]) -> DecodeResult<GifDecoder<Cursor<&[u8]>>> {
   let mut options = DecodeOptions::new();
-  options.set_color_output(ColorOutput::RGBA);
+  options.set_color_output(ColorOutput::Indexed);
 
   read_gif(options, bytes)
 }
@@ -133,18 +133,42 @@ fn clamped_span(rect: Rect<u32>, canvas_width: u32, canvas_height: u32) -> (u32,
   (rows, cols, stride)
 }
 
-/// Overwrites the canvas rect with the frame's non-transparent pixels (straight-alpha RGBA; GIF
-/// alpha is 0 or 255).
-fn blit_frame(canvas: &mut [u8], canvas_size: (u32, u32), rect: Rect<u32>, pixels: &[u8]) {
-  let (rows, cols, stride) = clamped_span(rect, canvas_size.0, canvas_size.1);
-  for row in 0..rows {
-    let src_row = row as usize * stride * 4;
-    let dst_row = ((rect.top + row) * canvas_size.0 + rect.left) as usize * 4;
-    for col in 0..cols {
-      let src = src_row + col * 4;
-      if pixels[src + 3] != 0 {
-        let dst = dst_row + col * 4;
-        canvas[dst..dst + 4].copy_from_slice(&pixels[src..src + 4]);
+/// The straight-alpha color of each index a frame can hold.
+struct FrameColors([[u8; 4]; 256]);
+
+impl FrameColors {
+  /// Opaque black past the end of the color table, as Wuffs decodes a GIF for Chromium.
+  /// <https://github.com/google/wuffs/blob/main/std/gif/decode_gif.wuffs>
+  fn new(frame: &Frame, global_palette: Option<&[u8]>) -> Self {
+    let mut colors = [[0, 0, 0, u8::MAX]; 256];
+    let palette = frame.palette.as_deref().or(global_palette);
+
+    for (color, &[red, green, blue]) in colors
+      .iter_mut()
+      .zip(palette.unwrap_or_default().as_chunks().0)
+    {
+      *color = [red, green, blue, u8::MAX];
+    }
+    if let Some(transparent) = frame.transparent {
+      colors[usize::from(transparent)] = [0; 4];
+    }
+
+    Self(colors)
+  }
+
+  /// Overwrites the canvas rect with the colors of the frame's `indices`, but for the transparent
+  /// one.
+  fn blit(&self, canvas: &mut [u8], canvas_size: (u32, u32), rect: Rect<u32>, indices: &[u8]) {
+    let (rows, cols, stride) = clamped_span(rect, canvas_size.0, canvas_size.1);
+    for row in 0..rows {
+      let dst_row = ((rect.top + row) * canvas_size.0 + rect.left) as usize * 4;
+      let target = canvas[dst_row..][..cols * 4].as_chunks_mut::<4>().0;
+      let source = &indices[row as usize * stride..][..cols];
+
+      for (pixel, &index) in target.iter_mut().zip(source) {
+        let color = self.0[usize::from(index)];
+
+        *pixel = if color[3] == 0 { *pixel } else { color };
       }
     }
   }
@@ -171,6 +195,7 @@ pub(crate) fn decode_gif_frames(
   let (width, height) = (decoder.width() as u32, decoder.height() as u32);
   let target = target.filter(|target| target.shrinks(width, height));
 
+  let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
   // GIF alpha is 0 or 255, so the canvas is already premultiplied.
   let mut canvas = vec![0_u8; width as usize * height as usize * 4];
   let mut scratch = Vec::new();
@@ -211,6 +236,7 @@ pub(crate) fn decode_gif_frames(
 
     let rect = frame_rect(frame);
     let dispose = frame.dispose;
+    let colors = FrameColors::new(frame, global_palette.as_deref());
 
     scratch.resize(decoder.buffer_size(), 0);
     if let Err(error) = decoder.read_into_buffer(&mut scratch) {
@@ -226,7 +252,7 @@ pub(crate) fn decode_gif_frames(
     let last_needed = keep && limit.is_some_and(|limit| pushed + 1 >= limit);
     let buffer = match dispose {
       DisposalMethod::Any | DisposalMethod::Keep => {
-        blit_frame(&mut canvas, (width, height), rect, &scratch);
+        colors.blit(&mut canvas, (width, height), rect, &scratch);
         if !keep {
           None
         } else if let Some(target) = target {
@@ -249,7 +275,7 @@ pub(crate) fn decode_gif_frames(
       DisposalMethod::Background | DisposalMethod::Previous => {
         let buffer = keep.then(|| {
           let mut out = canvas.clone();
-          blit_frame(&mut out, (width, height), rect, &scratch);
+          colors.blit(&mut out, (width, height), rect, &scratch);
           match target {
             Some(target) => target.resample(&out, (width, height)),
             None => ImageBuffer::from_premultiplied_rgba(out, width, height),
@@ -283,6 +309,7 @@ pub(crate) fn decode_gif_frame_alone(
 ) -> Option<ImageBuffer> {
   let mut decoder = gif_decoder(bytes).ok()?;
   let (canvas_width, canvas_height) = (decoder.width() as u32, decoder.height() as u32);
+  let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
 
   for _ in 0..index {
     decoder.next_frame_info().ok()??;
@@ -292,23 +319,14 @@ pub(crate) fn decode_gif_frame_alone(
   check_frame_size(frame).ok()?;
 
   let rect = frame_rect(frame);
+  let colors = FrameColors::new(frame, global_palette.as_deref());
+  let mut indices = vec![0; decoder.buffer_size()];
+  decoder.read_into_buffer(&mut indices).ok()?;
 
-  let mut pixels = vec![0; decoder.buffer_size()];
-  decoder.read_into_buffer(&mut pixels).ok()?;
-
-  // GIF alpha is 0 or 255, so a frame over a cleared canvas is already valid
-  // premultiplied RGBA.
-  let buffer = if rect.left == 0
-    && rect.top == 0
-    && rect.right == canvas_width
-    && rect.bottom == canvas_height
-  {
-    ImageBuffer::from_premultiplied_rgba(pixels, canvas_width, canvas_height)?
-  } else {
-    let mut canvas = vec![0; canvas_width as usize * canvas_height as usize * 4];
-    blit_frame(&mut canvas, (canvas_width, canvas_height), rect, &pixels);
-    ImageBuffer::from_premultiplied_rgba(canvas, canvas_width, canvas_height)?
-  };
+  // GIF alpha is 0 or 255, so the canvas is already premultiplied.
+  let mut canvas = vec![0; canvas_width as usize * canvas_height as usize * 4];
+  colors.blit(&mut canvas, (canvas_width, canvas_height), rect, &indices);
+  let buffer = ImageBuffer::from_premultiplied_rgba(canvas, canvas_width, canvas_height)?;
 
   fit_to_target(buffer, target).ok()
 }
@@ -328,7 +346,7 @@ mod tests {
     };
 
     clear_rect(&mut canvas, (4, 4), rect);
-    blit_frame(&mut canvas, (4, 4), rect, &[0; 2 * 2 * 4]);
+    FrameColors([[u8::MAX; 4]; 256]).blit(&mut canvas, (4, 4), rect, &[0; 2 * 2]);
     assert!(canvas.iter().all(|byte| *byte == 255));
   }
 
@@ -623,6 +641,31 @@ mod tests {
       ],
     );
     assert_matches_reference(&bytes);
+  }
+
+  /// Pillow writes the transparent index one past the color table.
+  #[test]
+  fn an_index_past_the_color_table_is_transparent_or_black() {
+    let frame = |indices: &[u8], transparent| gif::Frame {
+      width: 3,
+      height: 1,
+      buffer: indices.to_vec().into(),
+      palette: Some(vec![255, 0, 0, 0, 255, 0]),
+      transparent,
+      dispose: DisposalMethod::Keep,
+      ..Default::default()
+    };
+    let bytes = encode_test_gif(3, 1, &[frame(&[0, 1, 0], None), frame(&[2, 0, 3], Some(2))]);
+    let (red, green, black) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 0, 255]);
+    let frames: Vec<_> = our_frames(&bytes, 0)
+      .into_iter()
+      .map(|(pixels, _)| pixels)
+      .collect();
+
+    assert_eq!(
+      frames,
+      [[red, green, red].concat(), [red, red, black].concat()]
+    );
   }
 
   #[test]
