@@ -14,7 +14,7 @@ use std::array::from_fn;
 use crate::{
   blend::unorm_to_byte,
   mul_div_255,
-  pipeline::{F, LANES, Rgba, lanes, seed_and_map},
+  pipeline::{F, LANES, Rgba, lanes, seed_and_map, store_pixels, truncate_byte},
   shader::ShadedPixel,
 };
 use color_space::XformSteps;
@@ -512,24 +512,18 @@ impl Gradient {
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
       // Only the `highp` conical stages leave a lane undefined.
       let (color, _) = self.colors_at(x + (chunk * LANES) as i32, y);
-      // `round_F_to_U16`, which takes the alpha to be in range already.
-      let alpha = lanes(|lane| unorm_to_byte(color.a[lane]));
-      let mut rgb = [[0; LANES]; 3];
+      // `round_F_to_U16`, which clamps a color channel and takes the alpha to be in range.
+      let [mut red, mut green, mut blue, alpha] = [&color.r, &color.g, &color.b, &color.a]
+        .map(|channel| lanes(|lane| truncate_byte(channel[lane] * 255.0 + 0.5)));
 
-      for (bytes, channel) in rgb.iter_mut().zip([&color.r, &color.g, &color.b]) {
-        *bytes = lanes(|lane| unorm_to_byte(channel[lane].clamp(0.0, 1.0)));
-
-        if premul {
-          // `lowp`'s `premul`.
-          *bytes = lanes(|lane| mul_div_255(bytes[lane], alpha[lane]));
+      if premul {
+        // `lowp`'s `premul`.
+        for channel in [&mut red, &mut green, &mut blue] {
+          *channel = lanes(|lane| u32::from(mul_div_255(channel[lane] as u8, alpha[lane] as u8)));
         }
       }
 
-      let [red, green, blue] = rgb;
-
-      for (lane, pixel) in pixels.iter_mut().enumerate() {
-        *pixel = [red[lane], green[lane], blue[lane], alpha[lane]];
-      }
+      store_pixels([red, green, blue, alpha], pixels);
     }
   }
 
@@ -875,9 +869,7 @@ impl Fill {
   #[inline(always)]
   fn colors(&self, t: &F) -> Rgba {
     match self {
-      Self::TwoStops { factor, bias } => {
-        Rgba::from_channels(|channel| lanes(|lane| t[lane] * factor[channel] + bias[channel]))
-      }
+      Self::TwoStops { factor, bias } => equation(t, factor, bias),
       Self::EvenlySpaced { factors, biases } => {
         let last = (factors.len() - 1) as u32;
         // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
@@ -961,9 +953,26 @@ impl Intervals {
   }
 }
 
+/// Each lane's color on the one equation `factor * t + bias`.
+#[inline(always)]
+fn equation(t: &F, factor: &[f32; 4], bias: &[f32; 4]) -> Rgba {
+  Rgba::from_channels(|channel| lanes(|lane| t[lane] * factor[channel] + bias[channel]))
+}
+
 /// `gradient_lookup`: each lane's color on the equation `factors[index] * t + biases[index]`.
 #[inline(always)]
 fn lookup(t: &F, index: &[u32; LANES], factors: &[[f32; 4]], biases: &[[f32; 4]]) -> Rgba {
+  let first = index[0];
+
+  // Neighboring pixels mostly share an interval, whose equation then loads once for all lanes.
+  if index
+    .iter()
+    .fold(0, |differing, &index| differing | (index ^ first))
+    == 0
+  {
+    return equation(t, &factors[first as usize], &biases[first as usize]);
+  }
+
   Rgba::from_channels(|channel| {
     let factor: F = lanes(|lane| factors[index[lane] as usize][channel]);
     let bias: F = lanes(|lane| biases[index[lane] as usize][channel]);
