@@ -16,6 +16,7 @@ mod object_stream;
 mod resource;
 mod serialize;
 mod util;
+mod xref;
 
 pub(crate) mod content;
 pub(crate) mod data;
