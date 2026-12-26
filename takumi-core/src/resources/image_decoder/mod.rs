@@ -1,9 +1,12 @@
 //! Bitmap decoding behind one format sniff: still images, animation timelines, and scaled decodes
 //! that never hold a full-size frame.
 
-use std::fmt::{self, Display, Formatter};
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 use std::io::ErrorKind;
+use std::{
+  fmt::{self, Display, Formatter},
+  iter::from_fn,
+};
 
 use thiserror::Error;
 
@@ -17,6 +20,7 @@ mod frames;
 #[cfg(feature = "gif")]
 mod gif;
 mod jpeg;
+mod orientation;
 #[cfg(feature = "png")]
 mod png;
 #[cfg(not(feature = "png"))]
@@ -53,6 +57,7 @@ pub(crate) use self::frames::{
 pub(crate) use self::gif::{
   decode_gif_frame_alone, decode_gif_frames, gif_dimensions, gif_frame_infos, is_gif,
 };
+pub use self::orientation::Orientation;
 #[cfg(feature = "png")]
 pub(crate) use self::png::{
   apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frames, is_apng,
@@ -223,7 +228,13 @@ pub(crate) fn fit_to_target(
     .ok_or(DecodeError::InvalidBuffer)
 }
 
+/// The bitmap `bytes` hold, turned as their EXIF orientation says.
 pub(crate) fn decode_image(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
+  Orientation::read(bytes).apply(decode_stored(bytes)?)
+}
+
+/// The pixels in the order the file stores them.
+fn decode_stored(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   match detect_image_format(bytes) {
     Some(DetectedImageFormat::Png) => decode_png(bytes),
     Some(DetectedImageFormat::Jpeg) => decode_jpeg(bytes),
@@ -350,7 +361,7 @@ pub(super) fn header_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   Ok((width, height))
 }
 
-/// Bitmap dimensions from the format header; decodes no pixels.
+/// Dimensions of the oriented bitmap, from the format header; decodes no pixels.
 pub(crate) fn bitmap_dimensions(bytes: &[u8]) -> Option<DecodeResult<(u32, u32)>> {
   let dimensions = match detect_image_format(bytes)? {
     DetectedImageFormat::Png => png_dimensions(bytes),
@@ -363,7 +374,7 @@ pub(crate) fn bitmap_dimensions(bytes: &[u8]) -> Option<DecodeResult<(u32, u32)>
   // the encoded bytes, sizes a buffer from its header.
   Some(dimensions.and_then(|(width, height)| {
     check_dimensions(width, height)?;
-    Ok((width, height))
+    Ok(Orientation::read(bytes).orient((width, height)))
   }))
 }
 
@@ -372,15 +383,45 @@ pub(crate) fn decode_bitmap_scaled(
   bytes: &[u8],
   target: DecodeTarget,
 ) -> DecodeResult<ImageBuffer> {
-  if let Some(streamed) = decode_png_scaled(bytes, target) {
-    return streamed;
-  }
+  let orientation = Orientation::read(bytes);
+  let target = orientation.stored_target(target);
+  let stored = decode_png_scaled(bytes, target)
+    .or_else(|| decode_webp_scaled(bytes, target))
+    .unwrap_or_else(|| fit_to_target(decode_stored(bytes)?, Some(target)));
 
-  if let Some(scaled) = decode_webp_scaled(bytes, target) {
-    return scaled;
-  }
+  orientation.apply(stored?)
+}
 
-  fit_to_target(decode_image(bytes)?, Some(target))
+/// Chunks of a PNG stream, as `(type, data)` pairs.
+pub(super) fn png_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8], u32)> {
+  let mut offset = PNG_SIGNATURE.len();
+  from_fn(move || {
+    let header: [u8; 8] = bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
+    let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+    let start = offset + 8;
+    let end = start.checked_add(length)?;
+    let data = bytes.get(start..end)?;
+    let crc: [u8; 4] = bytes.get(end..end.checked_add(4)?)?.try_into().ok()?;
+    offset = end + 4;
+    Some((
+      [header[4], header[5], header[6], header[7]],
+      data,
+      u32::from_be_bytes(crc),
+    ))
+  })
+}
+
+/// Top-level RIFF chunks of a WebP, as `(id, payload)` pairs.
+pub(super) fn webp_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+  let mut offset = 12;
+  from_fn(move || {
+    let header: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
+    let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+    let start = offset.checked_add(8)?;
+    let payload = bytes.get(start..start.checked_add(size)?)?;
+    offset = start.checked_add(size)?.checked_add(size & 1)?;
+    Some(([header[0], header[1], header[2], header[3]], payload))
+  })
 }
 
 /// Straight-alpha RGBA `data` of a `width` by `height` image, premultiplied.

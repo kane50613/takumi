@@ -22,9 +22,9 @@ use crate::geometry::Point;
 use crate::geometry::Size;
 #[cfg(feature = "svg")]
 use crate::layout::node::Node;
-pub use crate::resources::image_decoder::DecodeFailure;
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 use crate::resources::image_decoder::decoder_compiled_out;
+pub use crate::resources::image_decoder::{DecodeFailure, Orientation};
 #[cfg(all(feature = "svg-sizing", any(test, not(feature = "svg"))))]
 use crate::resources::svg_size::SvgSize;
 #[cfg(feature = "svg-raster")]

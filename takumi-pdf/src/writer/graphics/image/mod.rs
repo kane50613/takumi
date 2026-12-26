@@ -13,6 +13,7 @@ use std::{
 
 use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Finish, Name, Ref, Str};
+use takumi_core::resources::image::Orientation;
 use zune_jpeg::{JpegDecoder, zune_core::colorspace::ColorSpace};
 
 use crate::writer::{
@@ -130,7 +131,9 @@ impl Repr {
 }
 
 struct ImageMetadata {
+  /// The size the file stores, which the XObject takes.
   size: (u32, u32),
+  orientation: Orientation,
   color_space: ImageColorspace,
   has_alpha: bool,
   bits_per_component: BitsPerComponent,
@@ -187,8 +190,19 @@ pub struct Image(Arc<ImageRepr>);
 impl Image {
   /// Create a new bitmap image from a `.png` file.
   pub fn from_png(data: Data, interpolate: bool) -> Result<Image, String> {
+    let orientation = Orientation::read(data.as_ref());
+
+    Self::png(data, orientation, interpolate)
+  }
+
+  /// A font's `.png` glyph, which draws as stored.
+  pub(crate) fn from_png_glyph(data: Data) -> Result<Image, String> {
+    Self::png(data, Orientation::default(), false)
+  }
+
+  fn png(data: Data, orientation: Orientation, interpolate: bool) -> Result<Image, String> {
     let hash = data.as_ref().sip_hash();
-    let metadata = png_metadata(data.as_ref())?;
+    let metadata = png_metadata(data.as_ref(), orientation)?;
 
     Ok(Self(Arc::new(ImageRepr {
       inner: decode_png(data.as_ref()),
@@ -242,6 +256,7 @@ impl Image {
     let metadata = ImageMetadata {
       has_alpha: true,
       size: (width, height),
+      orientation: Orientation::default(),
       bits_per_component: BitsPerComponent::Eight,
       color_space: ImageColorspace::Rgb,
       icc: None,
@@ -265,6 +280,7 @@ impl Image {
     let metadata = ImageMetadata {
       has_alpha: true,
       size: (width, height),
+      orientation: Orientation::default(),
       bits_per_component: BitsPerComponent::Eight,
       color_space: ImageColorspace::Rgb,
       icc: None,
@@ -304,6 +320,11 @@ impl Image {
   /// Return the size of the image.
   pub fn size(&self) -> (u32, u32) {
     self.0.size()
+  }
+
+  /// Where the stored pixels go in the upright picture.
+  pub(crate) fn orientation(&self) -> Orientation {
+    self.0.metadata.orientation
   }
 
   fn icc(&self) -> Option<GenericICCProfile> {
@@ -494,7 +515,7 @@ impl Image {
 
 const PNG_TRANSFORMATIONS: Transformations = Transformations::EXPAND;
 
-fn png_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
+fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, String> {
   let cursor = Cursor::new(data);
   let mut decoder = ::png::Decoder::new(cursor);
   decoder.set_transformations(PNG_TRANSFORMATIONS);
@@ -528,6 +549,7 @@ fn png_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
   Ok(ImageMetadata {
     has_alpha,
     size,
+    orientation,
     bits_per_component,
     color_space: image_color_space,
     icc,
@@ -635,6 +657,7 @@ fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
     ImageMetadata {
       has_alpha: false,
       size,
+      orientation: Orientation::read(data),
       bits_per_component: BitsPerComponent::Eight,
       color_space: image_color_space,
       icc,
@@ -655,6 +678,7 @@ fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
 
   Ok(ImageMetadata {
     has_alpha: decoder.has_alpha(),
+    orientation: Orientation::read(data),
     bits_per_component: BitsPerComponent::Eight,
     size,
     color_space,

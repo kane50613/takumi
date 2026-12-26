@@ -14,6 +14,8 @@ pub mod html_byte_order_mark;
 pub mod html_parser_recovery;
 #[path = "fixtures/image_glyphs.rs"]
 pub mod image_glyphs;
+#[path = "fixtures/image_orientation.rs"]
+pub mod image_orientation;
 #[path = "fixtures/jpeg_output.rs"]
 pub mod jpeg_output;
 #[path = "fixtures/page_rules.rs"]
