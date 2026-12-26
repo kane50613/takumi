@@ -40,7 +40,7 @@ function Cover({ post, isLatest }: { post: Post; isLatest?: boolean }) {
       width={2400}
       height={1200}
       loading={isLatest ? "eager" : "lazy"}
-      className={cn("aspect-2/1 w-full object-cover", isLatest && "lg:aspect-5/2")}
+      className="aspect-2/1 w-full object-cover"
     />
   );
 }
@@ -60,11 +60,9 @@ function Listing({
   return (
     <Site {...language}>
       <Seo title={title} description={description} />
-      <div className="px-5 pt-8 pb-20 sm:px-8 sm:pt-12">
-        <div className="mb-8 flex items-baseline justify-between sm:mb-10">
-          <h1 className="text-[clamp(2.5rem,7vw,6rem)] leading-[0.95] font-semibold tracking-[-0.05em]">
-            {heading}
-          </h1>
+      <div className="mx-auto w-full max-w-[80rem] px-5 pt-6 pb-20 sm:px-8 sm:pt-8">
+        <div className="mb-6 flex items-baseline justify-between">
+          <h1 className="text-3xl font-semibold tracking-[-0.035em]">{heading}</h1>
           <a href={localize(language.lang, "/blog/rss.xml")} className={LINK}>
             RSS
           </a>
@@ -135,19 +133,17 @@ export function BlogIndex({ posts, ...language }: PageLanguage & { posts: Post[]
       {latest && (
         <Link
           to={latest.page.url}
-          className="group mb-20 block outline-offset-4 focus-visible:outline-2 sm:mb-28"
+          className="group mb-14 grid gap-x-10 gap-y-5 outline-offset-4 focus-visible:outline-2 md:grid-cols-[3fr_2fr]"
         >
           <Cover post={latest} isLatest />
-          <div className="mt-6 grid gap-x-16 gap-y-4 sm:mt-8 lg:grid-cols-[2fr_1fr]">
-            <h2 className="text-[clamp(2rem,4.5vw,4rem)] leading-none font-semibold tracking-[-0.045em] text-balance group-hover:text-primary">
+          <div>
+            <h2 className="text-3xl leading-[1.05] font-semibold tracking-[-0.04em] text-balance group-hover:text-primary lg:text-[2.5rem]">
               {latest.page.data.title}
             </h2>
-            <div>
-              <p className="max-w-[45ch] text-lg leading-normal text-pretty">
-                {latest.page.data.description}
-              </p>
-              <Byline post={latest} lang={lang} />
-            </div>
+            <p className="mt-4 max-w-[45ch] leading-normal text-pretty">
+              {latest.page.data.description}
+            </p>
+            <Byline post={latest} lang={lang} />
           </div>
         </Link>
       )}
