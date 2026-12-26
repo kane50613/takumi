@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { Link } from "waku";
 import { cn } from "~/lib/utils";
 import { type Colors, Letter, Tiles } from "../mark";
+import { Dive } from "./dive";
 import "./panels.css";
 
 const red = "#ff3d14";
@@ -82,36 +83,46 @@ function ShareImages() {
   );
 }
 
-const LETTERS = [..."TAKUMI"];
-const INKS = [ink, pink];
+const HOPPING = [
+  { letter: "I", ink: pink, className: "right-[calc(50cqw+var(--width)/2)]", at: 0 },
+  { letter: "A", ink: pink, className: "left-[calc(50cqw+var(--width)/2)]", at: 1 },
+  { letter: "U", ink: red, className: "left-[calc(50cqw+var(--width)*1.5)]", at: 0 },
+  { letter: "K", ink, className: "right-[calc(50cqw+var(--width)*1.5)]", at: 1 },
+];
 
-/** The ball lands on a letter at every beat, while three rounds of the name pass under it. */
+/** The ball lands on the T at every beat, and the letters beside it hop in turn. */
 function Animations() {
   const size: Vars = {
-    "--size": "min(74cqw, 52cqh)",
+    "--width": "min(88cqw, 80cqh)",
+    "--height": "66cqh",
+    "--ball": "min(24cqw, 19cqh)",
     "--beat": "0.62s",
-    "--rise": "calc(var(--size) * 0.62)",
   };
 
   return (
-    <Drift y={14} className="inset-0">
-      <div style={size}>
-        <div className="conveyor absolute bottom-0 left-[calc(50cqw-var(--size)*6.5)] flex">
-          {[...LETTERS, ...LETTERS, ...LETTERS].map((letter, index) => {
-            const at: Vars = { "--at": (index % 6) - 6 };
+    <div style={size}>
+      {HOPPING.map(({ letter, ink: fill, className, at }) => {
+        const beat: Vars = { "--at": at };
 
-            return (
-              <div key={index} className="land relative size-(--size)" style={at}>
-                <Letter paper={white} ink={INKS[index % 2]}>
-                  {letter}
-                </Letter>
-              </div>
-            );
-          })}
-        </div>
-        <i className="ball absolute bottom-[calc(var(--size)*0.84)] left-[calc(50cqw-var(--size)*0.14)] size-[calc(var(--size)*0.28)] rounded-full bg-[#ff3d14]" />
+        return (
+          <div
+            key={letter}
+            className={cn("hop absolute bottom-0 h-(--height) w-(--width)", className)}
+            style={beat}
+          >
+            <Letter paper={white} ink={fill}>
+              {letter}
+            </Letter>
+          </div>
+        );
+      })}
+      <div className="absolute bottom-0 left-[calc(50cqw-var(--width)/2)] h-(--height) w-(--width)">
+        <Letter paper={white} ink={ink}>
+          T
+        </Letter>
       </div>
-    </Drift>
+      <i className="ball absolute bottom-(--height) left-[calc(50cqw-var(--ball)/2)] size-(--ball) rounded-full bg-[#ff3d14]" />
+    </div>
   );
 }
 
@@ -160,7 +171,7 @@ function Pdfs() {
         className="top-[34cqh] -right-[24cqw] sm:right-[calc(50cqw-74cqh)]"
       >
         <Page className="bg-[#ffc4dc] text-[#0e0e0e]">
-          <ol className="absolute inset-x-[8cqw] top-[8cqw] text-[13cqw] leading-[1.3] font-semibold tracking-[-0.04em]">
+          <ol className="absolute inset-x-[8cqw] top-[7cqw] text-[11cqw] leading-[1.25] font-semibold tracking-[-0.04em]">
             {[
               ["Type", 4],
               ["Color", 18],
@@ -172,7 +183,6 @@ function Pdfs() {
               </li>
             ))}
           </ol>
-          <i className="absolute bottom-0 left-0 h-[50cqw] w-full rounded-t-full bg-[#ff3d14]" />
         </Page>
       </Drift>
       <Drift y={64} className="top-[26cqh] left-[calc(50cqw-min(39cqw,25cqh))]">
@@ -200,24 +210,26 @@ function Pdfs() {
   );
 }
 
-const BARS: [height: number, color: string][] = [
-  [26, white],
-  [38, ink],
-  [33, white],
-  [52, ink],
-  [74, red],
-  [46, white],
-  [60, ink],
+const BARS: [height: number, color: string, share: number][] = [
+  [26, white, 1],
+  [38, ink, 1],
+  [33, white, 1],
+  [58, ink, 1],
+  [82, white, 2],
+  [70, red, 1],
+  [46, ink, 1],
 ];
 
 function Charts() {
   return (
     <div className="absolute inset-0 flex items-end">
-      {BARS.map(([height, color], index) => {
-        const bar: Vars = { "--from": `${index * 5}%`, height: `${height}cqh`, background: color };
-
-        return <i key={height} className="grow flex-1 rounded-t-full" style={bar} />;
-      })}
+      {BARS.map(([height, color, share]) => (
+        <i
+          key={height}
+          className="rise rounded-t-full"
+          style={{ height: `${height}cqh`, background: color, flex: share }}
+        />
+      ))}
     </div>
   );
 }
@@ -269,44 +281,120 @@ function Effects() {
   ));
 }
 
-const PANELS = [
+/** Where the next panel lies inside this one: its center from the middle, and its size. */
+type Window = { x: string; y: string; phone?: { x: string; y: string }; size: number };
+
+const PANELS: { name: string; to: string; art: ReactNode; color: string; next?: Window }[] = [
   {
     name: "Share images",
     to: "/docs/templates",
     art: <ShareImages />,
     color: "bg-[#ff3d14] text-[#0e0e0e]",
+    next: { x: "20cqw", y: "17cqh", phone: { x: "14cqw", y: "26cqh" }, size: 0.3 },
   },
   {
     name: "Animations",
     to: "/docs/animation",
     art: <Animations />,
     color: "bg-white text-[#0e0e0e]",
+    next: { x: "0cqw", y: "28cqh", size: 0.19 },
   },
-  { name: "PDFs", to: "/docs/pdf", art: <Pdfs />, color: "bg-[#0e0e0e] text-white" },
-  { name: "Charts", to: "/docs/charts", art: <Charts />, color: "bg-[#ffc4dc] text-[#0e0e0e]" },
-  { name: "Any script", to: "/docs/fonts", art: <Scripts />, color: "bg-white text-[#0e0e0e]" },
+  {
+    name: "PDFs",
+    to: "/docs/pdf",
+    art: <Pdfs />,
+    color: "bg-[#0e0e0e] text-white",
+    next: { x: "49cqh", y: "32cqh", phone: { x: "23cqw", y: "26cqh" }, size: 0.25 },
+  },
+  {
+    name: "Charts",
+    to: "/docs/charts",
+    art: <Charts />,
+    color: "bg-[#ffc4dc] text-[#0e0e0e]",
+    next: { x: "12.5cqw", y: "20cqh", size: 0.18 },
+  },
+  {
+    name: "Any script",
+    to: "/docs/fonts",
+    art: <Scripts />,
+    color: "bg-white text-[#0e0e0e]",
+    next: { x: "0cqw", y: "10cqh", size: 0.26 },
+  },
   { name: "Effects", to: "/docs/effects", art: <Effects />, color: "bg-[#0e0e0e] text-white" },
 ];
 
-/** What Takumi makes, one screen each, in the shapes of the mark. */
-export function Panels() {
+/** How far the page scrolls, in screens, for a panel to come up and for it to rest. */
+const ZOOM = 0.8;
+const REST = 0.4;
+const LENGTH = (PANELS.length - 1) * (ZOOM + REST) + REST;
+
+/** Growing to 1 / size at an even pace to the eye, slow at both ends. */
+function easing(size: number) {
+  const steps = Array.from({ length: 25 }, (_, step) => {
+    const time = step / 24;
+    const pace = time * time * (3 - 2 * time);
+
+    return ((1 / size) ** pace - 1) / (1 / size - 1);
+  });
+
+  return `linear(${steps.map((step) => step.toFixed(4)).join(", ")})`;
+}
+
+/** The part of the scroll in which the panel at `index` makes way for the next. */
+function range(index: number) {
+  const start = REST + index * (ZOOM + REST);
+  const percent = (screens: number) => `contain ${((screens / LENGTH) * 100).toFixed(2)}%`;
+
+  return `${percent(start)} ${percent(start + ZOOM)}`;
+}
+
+/** A panel, and the ones after it in its window. */
+function Panel({ index }: { index: number }) {
+  const { name, to, art, color, next } = PANELS[index];
+  const style: Vars = {
+    "--in": index === 0 ? "entry 0% entry 100%" : range(index - 1),
+    "--out": range(index),
+    ...(next && {
+      "--wide-x": next.x,
+      "--wide-y": next.y,
+      "--phone-x": next.phone?.x ?? next.x,
+      "--phone-y": next.phone?.y ?? next.y,
+      "--size": next.size,
+      "--pace": easing(next.size),
+    }),
+  };
+
   return (
-    <div>
-      {PANELS.map(({ name, to, art, color }) => (
-        <section key={name} className="panel">
-          <div className={color}>
-            <div aria-hidden>{art}</div>
-            <h2 className="absolute top-5 left-5 text-[clamp(3rem,9cqw,8.5rem)] leading-[0.9] font-semibold tracking-[-0.055em] sm:top-8 sm:left-8">
-              <Link
-                to={to}
-                className="outline-none after:absolute after:-inset-8 after:h-[100svh] after:w-[100vw] focus-visible:underline"
-              >
-                {name}
-              </Link>
-            </h2>
-          </div>
-        </section>
-      ))}
+    <div className={cn("world", next && "zoom")} style={style}>
+      <section className={cn("panel", color)} data-panel={index}>
+        <div aria-hidden>{art}</div>
+        <h2 className="absolute top-5 left-5 text-[clamp(3rem,9cqw,8.5rem)] leading-[0.9] font-semibold tracking-[-0.055em] sm:top-8 sm:left-8">
+          <Link
+            to={to}
+            className="outline-none after:absolute after:-inset-8 after:h-[100svh] after:w-[100vw] focus-visible:underline"
+          >
+            {name}
+          </Link>
+        </h2>
+      </section>
+      {next && (
+        <div className="window">
+          <Panel index={index + 1} />
+        </div>
+      )}
     </div>
+  );
+}
+
+/** What Takumi makes, one screen each. Every panel lies inside the one before it. */
+export function Panels() {
+  const style: Vars = { "--length": LENGTH };
+
+  return (
+    <Dive className="dive" style={style} zoom={ZOOM + REST}>
+      <div className="stage">
+        <Panel index={0} />
+      </div>
+    </Dive>
   );
 }
