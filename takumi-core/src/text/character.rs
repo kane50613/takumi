@@ -155,10 +155,12 @@ pub(crate) fn script(c: char) -> Script {
 }
 
 pub(crate) fn is_mandatory_break(c: char) -> bool {
-  matches!(
-    c,
-    '\u{A}' | '\u{B}' | '\u{C}' | '\u{D}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-  )
+  matches!(c, '\u{A}' | '\u{C}' | '\u{D}') || is_unusual_line_break(c)
+}
+
+/// A mandatory break HTML gives no meaning, which layout keeps in the text it shapes.
+pub(crate) fn is_unusual_line_break(c: char) -> bool {
+  matches!(c, '\u{B}' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
 /// Blink's `HasLikelyScript`.
