@@ -64,6 +64,7 @@ write_image(&image, &mut png, OutputFormat::Png)?;
 - `image-decoding` (default) enables `png`, `jpeg`, `webp` and `gif` together.
 - `png`, `jpeg`, `webp`, and `gif` each enable one image source format. A source whose
   decoder is off still lays out from its header size.
+- `avif` (default) enables AVIF stills as image sources. A build without it refuses them.
 - `rayon` (default) adds parallelism in the raster backend. It needs `raster-backend`.
 - `unstable` re-exports the backend crates with no semver guarantee.
 
