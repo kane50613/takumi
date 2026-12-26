@@ -142,6 +142,8 @@ A hyphenated date after Arabic text reorders. Wrap it in `<bdi>`.
 
 ## Language [#language-aware-text]
 
+[HarfRust](https://github.com/harfbuzz/harfrust), a port of HarfBuzz, shapes the text, so Arabic and Indic scripts join correctly. Load a font that covers them. Lines are always horizontal, with no `<ruby>` layout or `text-emphasis`.
+
 Set `lang` to pick the right Chinese, Japanese, or Korean glyphs. It also drives `text-transform` and `:lang()`.
 
 ```tsx twoslash

@@ -1,4 +1,4 @@
 {
   "title": "Reference",
-  "pages": ["index", "css", "render", "image-response", "helpers", "measure"]
+  "pages": ["index", "css", "render", "renderer", "image-response", "helpers", "measure"]
 }

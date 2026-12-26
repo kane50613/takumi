@@ -11,7 +11,7 @@ Search this page for your error message.
 | ------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Node.js, Bun, Deno, Workers     | `takumi-js` / `takumi-pdf`                                                                        |
 | Node.js or Bun, no native addon | `takumi-js` with a [`module`](/docs/runtimes#use-webassembly-in-nodejs) from `takumi-js/wasm-url` |
-| Next.js route                   | `takumi-js` / `takumi-pdf/next`                                                                   |
+| Next.js route                   | `takumi-js/response` / `takumi-pdf/next`                                                          |
 | Browser, images                 | `takumi-js/wasm/no-init` and `takumi-js/wasm-url`                                                 |
 | Browser or web worker, PDF      | `takumi-pdf/no-init` and `takumi-pdf/wasm-url`                                                    |
 
@@ -174,7 +174,7 @@ The rest of the message names the image. In a PDF, use PNG, JPEG, or WebP. An im
 
 ### Invalid viewport dimensions: a canvas holds 1 to 64 megapixels
 
-The width or height is zero, or the canvas is too large. Content with no size of its own, such as one image that did not load, gives zero. 8192 × 8192 is the largest square. For more, render tiles and join them.
+The width or height is zero, or the canvas is too large. Content with no size of its own, such as one image that did not load, gives zero. 8192 × 8192 is the largest square. For more, split the content across several images.
 
 ### The content spans more than 20000 pages
 
@@ -182,7 +182,7 @@ A percentage height has nothing to resolve against in a paged render. Set a fixe
 
 ### TypeError: fetch failed
 
-The download of a remote image failed. Node.js's `fetch` can drop some connections ([#349](https://github.com/kane50613/takumi/issues/349)). Pass the image as a base64 data URL.
+The download of a remote image failed. Node.js's `fetch` can drop some connections ([#349](https://github.com/kane50613/takumi/issues/349)). [Pass the bytes](/docs/images#pre-fetched-images) instead.
 
 ## An image is blank
 
@@ -208,7 +208,7 @@ console.warn = (...data: unknown[]) => {
 
 ## The layout is not what I expected
 
-Outline every node with `drawDebugBorder`:
+Takumi may have [skipped some CSS](/docs/reference#style-properties). To check the boxes, outline every node with `drawDebugBorder`:
 
 ```tsx twoslash
 import { render } from "takumi-js";
