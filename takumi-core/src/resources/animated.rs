@@ -148,10 +148,10 @@ struct AnimationTiming {
 
 impl AnimationTiming {
   /// Stream index of the frame shown at the given playback time, looping over
-  /// the total duration.
-  fn frame_index_at(&self, time_ms: u64) -> usize {
+  /// the total duration, and the playback time the next frame replaces it.
+  fn frame_at(&self, time_ms: u64) -> (usize, u64) {
     if self.total_ms == 0 || self.frames.len() <= 1 {
-      return 0;
+      return (0, u64::MAX);
     }
 
     let target_time = time_ms % self.total_ms;
@@ -159,11 +159,11 @@ impl AnimationTiming {
     for (index, frame) in self.frames.iter().enumerate() {
       elapsed_ms += frame.duration_ms as u64;
       if target_time < elapsed_ms {
-        return index;
+        return (index, time_ms.saturating_add(elapsed_ms - target_time));
       }
     }
 
-    self.frames.len() - 1
+    (self.frames.len() - 1, 0)
   }
 }
 
@@ -244,7 +244,18 @@ impl AnimatedSource {
     height: u32,
     algorithm: ImageScalingAlgorithm,
   ) -> Arc<ImageBuffer> {
-    let index = self.timing().frame_index_at(time_ms);
+    self.sample(time_ms, width, height, algorithm).0
+  }
+
+  /// [`Self::frame_at_time_covering`] with the playback time the next frame replaces it.
+  pub(crate) fn sample(
+    &self,
+    time_ms: u64,
+    width: u32,
+    height: u32,
+    algorithm: ImageScalingAlgorithm,
+  ) -> (Arc<ImageBuffer>, u64) {
+    let (index, until) = self.timing().frame_at(time_ms);
     let orientation = self.inner.orientation;
     let target = orientation.stored_target(DecodeTarget::covering(
       self.dimensions(),
@@ -252,7 +263,7 @@ impl AnimatedSource {
       algorithm,
     ));
 
-    self
+    let image = self
       .decode_frame(index, target)
       .or_else(|| self.decode_frame(0, target))
       .and_then(|frame| {
@@ -267,7 +278,9 @@ impl AnimatedSource {
       .unwrap_or_else(|| {
         log::warn!(target: "takumi::image", "Failed to decode any frame of an animated image, drawing nothing.");
         Arc::new(ImageBuffer::transparent_pixel())
-      })
+      });
+
+    (image, until)
   }
 
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.
