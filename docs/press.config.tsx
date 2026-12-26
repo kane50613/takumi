@@ -8,6 +8,7 @@ import { rssPlugin } from "fumapress/plugins/rss";
 import { oramaSearchPlugin } from "fumapress/plugins/orama-search";
 import { Newspaper, Shovel, Sparkles } from "lucide-react";
 import { googleFonts } from "takumi-js/helpers";
+import serif from "@fontsource-variable/noto-serif/files/noto-serif-latin-wght-normal.woff2?url";
 import wasmModule from "takumi-js/wasm";
 import { blog, docs } from "./.source/server";
 import sticker from "./public/sticker.svg?raw";
@@ -28,18 +29,6 @@ const SITE_HEAD: HeadTag[] = [
   { tag: "meta", attrs: { property: "og:site_name", content: SITE_NAME } },
   { tag: "meta", attrs: { property: "og:type", content: "website" } },
   { tag: "link", attrs: { rel: "icon", type: "image/svg+xml", href: "/logo.svg" } },
-  { tag: "link", attrs: { rel: "preconnect", href: "https://fonts.googleapis.com" } },
-  {
-    tag: "link",
-    attrs: { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "anonymous" },
-  },
-  {
-    tag: "link",
-    attrs: {
-      rel: "stylesheet",
-      href: "https://fonts.googleapis.com/css2?family=Noto+Serif:ital,wght@0,400..800;1,400..800&family=Geist+Mono:wght@400&display=swap",
-    },
-  },
 ];
 
 /** The share image fonts of each language: the card's own, then the glyphs it lacks. */
@@ -212,6 +201,17 @@ export default app.config({
     if (page) {
       return [
         ...markdown,
+        // Docs text is set in the serif. Every other page preloads its own in `Site`.
+        {
+          tag: "link",
+          attrs: {
+            rel: "preload",
+            as: "font",
+            type: "font/woff2",
+            href: serif,
+            crossorigin: "anonymous",
+          },
+        },
         { tag: "title", children: `${page.data.searchTitle ?? page.data.title} · ${SITE_NAME}` },
         {
           tag: "meta",
