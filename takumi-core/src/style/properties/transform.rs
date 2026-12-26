@@ -116,11 +116,12 @@ pub struct Affine {
 
 impl PartialEq for Affine {
   fn eq(&self, other: &Self) -> bool {
-    self
-      .to_cols_array()
-      .into_iter()
-      .zip(other.to_cols_array())
-      .all(|(a, b)| eq_f32(a, b))
+    eq_f32(self.a, other.a)
+      && eq_f32(self.b, other.b)
+      && eq_f32(self.c, other.c)
+      && eq_f32(self.d, other.d)
+      && eq_f32(self.x, other.x)
+      && eq_f32(self.y, other.y)
   }
 }
 
