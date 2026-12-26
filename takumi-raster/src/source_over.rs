@@ -6,9 +6,7 @@
 use std::{array, slice};
 
 use crate::{
-  canvas::MASK_RUN,
-  mul_div_255,
-  resources::image_buffer::{PixelWord, composite_premultiplied_over_row},
+  canvas::MASK_RUN, mul_div_255, resources::image_buffer::composite_premultiplied_over_row,
   style::math::div_255,
 };
 
@@ -27,6 +25,7 @@ pub(crate) fn composite_premultiplied_over(dst: &mut [u8; 4], src: [u8; 4]) {
 }
 
 /// `color` over every pixel of `dst`, a fill when it is opaque.
+#[optimize(speed)]
 pub(crate) fn composite_premultiplied_over_color(dst: &mut [[u8; 4]], color: [u8; 4]) {
   match color[3] {
     0 => {}
@@ -66,17 +65,6 @@ pub(crate) fn composite_scaled_color_over_run(
   mask: &[u8; MASK_RUN],
   color: [u8; 4],
 ) {
-  if cfg!(target_arch = "wasm32") {
-    let color = PixelWord::new(color);
-
-    for (dst, &alpha) in dst.iter_mut().zip(mask) {
-      if alpha != 0 {
-        *dst = color.scaled(alpha).over(*dst);
-      }
-    }
-    return;
-  }
-
   let div = |v: u16| u16::from(div_255(v));
   let below: [[u16; MASK_RUN]; 4] =
     array::from_fn(|channel| array::from_fn(|pixel| u16::from(dst[pixel][channel])));

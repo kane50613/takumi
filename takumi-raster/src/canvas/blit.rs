@@ -211,6 +211,7 @@ pub(crate) trait RowBlend {
 impl RowBlend for BlendMode {
   type Pixel = [u8; 4];
 
+  #[optimize(speed)]
   fn blend_row(&self, dst: &mut [[u8; 4]], row: &[[u8; 4]]) {
     blend_row(dst, row, *self);
   }
@@ -231,6 +232,7 @@ pub(crate) struct HighpBlend {
 impl RowBlend for HighpBlend {
   type Pixel = [f32; 4];
 
+  #[optimize(speed)]
   fn blend_row(&self, dst: &mut [[u8; 4]], row: &[[f32; 4]]) {
     if self.mode == BlendMode::Normal {
       for (dst, &src) in dst.iter_mut().zip(row) {
@@ -337,6 +339,7 @@ pub(super) fn blend_row_masked(
   blend_masked(dst_tail, row_tail, alpha_tail, mode);
 }
 
+#[optimize(speed)]
 fn blend_masked(dst: &mut [[u8; 4]], row: &[[u8; 4]], alphas: &[u8], mode: BlendMode) {
   if mode == BlendMode::Normal {
     composite_premultiplied_over_run(
@@ -379,13 +382,9 @@ fn blend_run(dst: &mut [[u8; 4]], row: &[[u8; 4]]) {
 }
 
 /// `row` over `dst` in `mode`, the row compositor's vectorized source-over in normal mode.
+#[optimize(speed)]
 fn blend_row(dst: &mut [[u8; 4]], row: &[[u8; 4]], mode: BlendMode) {
   if mode == BlendMode::Normal {
-    if cfg!(target_arch = "wasm32") {
-      // One pixel at a time it skips clear pixels and copies opaque ones already.
-      composite_premultiplied_over_row(dst, row);
-      return;
-    }
     for (dst, row) in dst.chunks_mut(64).zip(row.chunks(64)) {
       blend_run(dst, row);
     }
@@ -397,6 +396,7 @@ fn blend_row(dst: &mut [[u8; 4]], row: &[[u8; 4]], mode: BlendMode) {
   }
 }
 
+#[optimize(speed)]
 pub(crate) fn blit_paint_source_translation(
   pixmap: &mut PixmapMut<'_>,
   source: PaintSource<'_>,
@@ -461,6 +461,7 @@ pub(crate) fn blit_paint_source_translation(
 
 /// Composites `layer` with its top left at `offset` in `mode`, at `opacity` and through `clip`, as
 /// Skia's `restore` draws a layer: `scale_1_float`, then the blend under the clip's coverage.
+#[optimize(speed)]
 pub(crate) fn composite_layer(
   pixmap: &mut PixmapMut<'_>,
   layer: &mut Pixmap,
@@ -499,6 +500,7 @@ pub(crate) fn composite_layer(
 /// Composites `source` at `offset` and `opacity` as Skia's 8-bit pipeline draws an image under a
 /// paint alpha: `scale_1_float`, then `srcover`. Approximate: `div255` rounds to nearest on every
 /// target, as Skia does only on NEON, where elsewhere Skia's `(v + 255) / 256` can come out one higher.
+#[optimize(speed)]
 fn blit_translucent_translation(
   pixmap: &mut PixmapMut<'_>,
   source: PixmapRef<'_>,
@@ -535,6 +537,7 @@ fn blit_translucent_translation(
   }
 }
 
+#[optimize(speed)]
 fn blit_solid_translation(
   pixmap: &mut PixmapMut<'_>,
   source_width: u32,
@@ -585,6 +588,7 @@ fn blit_solid_translation(
   );
 }
 
+#[optimize(speed)]
 pub(crate) fn draw_mask(
   pixmap: &mut PixmapMut<'_>,
   mask: &[u8],

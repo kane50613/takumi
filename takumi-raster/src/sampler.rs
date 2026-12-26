@@ -98,6 +98,7 @@ impl<'a> BilinearColumns<'a> {
   }
 
   /// [`BilinearAxis::mix`] of each column at source rows `row` into `out`.
+  #[optimize(speed)]
   pub(crate) fn fill(&self, row: BilinearAxis, out: &mut [[u8; 4]]) {
     if !row.lowp {
       let rows = row.rows(self.source);
@@ -352,6 +353,7 @@ impl<'a> ScaledRows<'a> {
     })
   }
 
+  #[optimize(speed)]
   pub(crate) fn fill(&self, y: f32, out: &mut [[u8; 4]]) {
     let (_, sample_y) = self.transform.transform_point(self.x_start, y);
 
@@ -501,6 +503,7 @@ impl<'a> BilinearRows<'a> {
     }
   }
 
+  #[optimize(speed)]
   pub(crate) fn fill(&self, y: u32, dst: &mut [[u8; 4]]) {
     let source_height = self.columns.source.height();
 
@@ -570,6 +573,7 @@ impl<'a> ImageShader<'a> {
       && self.bilerp == Bilerp::Highp
   }
 
+  #[optimize(speed)]
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     let alpha = unorm_to_byte(self.opacity);
     let scaled = |pixel| scale_premultiplied_pixel(pixel, alpha);

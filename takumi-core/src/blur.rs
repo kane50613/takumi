@@ -163,6 +163,7 @@ impl<'a, const N: usize> Image<'a, N> {
   }
 
   /// Row `y`, if the image has it.
+  #[optimize(speed)]
   fn row(&self, y: i64) -> Option<&'a [[u8; N]]> {
     let [x, rows] = self.spans;
 
@@ -313,6 +314,7 @@ struct Pass {
 
 impl Pass {
   /// Writes the pass over `input` to `out`, the pixels of `rect`, transparent outside its spans.
+  #[optimize(speed)]
   fn fill<const N: usize>(
     &self,
     input: Image<'_, N>,
@@ -475,6 +477,7 @@ impl<'a, const N: usize> Rows<'a, N> {
   }
 
   /// Computes output row `y` into `out`.
+  #[optimize(speed)]
   fn row(&mut self, y: i64, out: &mut [[u8; N]]) {
     let (top, count) = self.ops[1].rows(y, self.weights[1]);
     let next_slot = |slot: usize| if slot + 1 == count { 0 } else { slot + 1 };
@@ -511,6 +514,7 @@ impl<'a, const N: usize> Rows<'a, N> {
   }
 
   /// Writes the horizontal result for input row `y` to the head of the ring.
+  #[optimize(speed)]
   fn horizontal(&mut self, y: i64) {
     let Self {
       input,
@@ -550,6 +554,7 @@ impl<'a, const N: usize> Rows<'a, N> {
 
 /// The horizontal step of `row`, the pixels the outputs read, into the pixels of `out`.
 #[inline(always)]
+#[optimize(speed)]
 fn horizontal<const N: usize>(
   op: Op,
   weights: &[u16],
@@ -636,6 +641,7 @@ struct Split<const N: usize> {
 
 /// The vertical step into `out` from horizontal results with `fraction` fractional bits.
 #[inline(always)]
+#[optimize(speed)]
 fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, out: &mut [u8]) {
   match op {
     Op::Copy => {

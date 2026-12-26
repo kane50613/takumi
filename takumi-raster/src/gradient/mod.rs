@@ -514,6 +514,7 @@ impl Gradient {
   /// The premultiplied colors of the `out.len()` pixels that start at device pixel `(x, y)` along
   /// a row, as a draw onto transparent pixels stores them: rounded by the `lowp` stages, or by
   /// `store_8888` after the `highp` ones.
+  #[optimize(speed)]
   pub(crate) fn shade_row(&self, x: i32, y: i32, out: &mut [[u8; 4]]) {
     if self.needs_highp() {
       self.shade_row_highp(x, y, out);
@@ -616,6 +617,7 @@ impl Gradient {
 
   /// The `out.len()` pixels from device pixel `(x, y)` along a row as the `highp` stages hand them
   /// to `P`.
+  #[optimize(speed)]
   pub(crate) fn shade_row_highp<P: ShadedPixel>(&self, x: i32, y: i32, out: &mut [P]) {
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
       let first = x + (chunk * LANES) as i32;
