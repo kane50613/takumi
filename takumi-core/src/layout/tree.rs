@@ -50,7 +50,7 @@ use crate::{
     },
     node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData, select_image_sources},
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
-    table::{ColumnConstraints, HiddenParts, TableFragment, TableStructure},
+    table::{ColumnConstraints, HiddenParts, TABLE_CELL_TAGS, TableFragment, TableStructure},
     text_control::{TextControl, TextControlBox},
   },
   layout_unit::{BoxStrut, LayoutUnit},
@@ -66,8 +66,8 @@ use crate::{
     CascadeSource, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem,
     ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
     LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position, PropertyMask, Registrations,
-    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, UnicodeBidi,
-    WhiteSpaceCollapse,
+    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, TextAlign,
+    UnicodeBidi, WhiteSpaceCollapse,
   },
   viewport::ColorScheme,
 };
@@ -886,11 +886,22 @@ thread_local! {
     .map(|direction| Rc::new(LayoutStyle { direction, ..LayoutStyle::default() }));
 }
 
-/// The layout of an anonymous block box in `context`, whose direction it inherits.
+/// The layout of an anonymous block box in `context`, whose direction it inherits, with a
+/// `text-align` that moves the blocks it holds.
 fn block_style(context: &RenderContext) -> Rc<LayoutStyle> {
-  let index = usize::from(context.style.inherited_data.direction == Direction::Rtl);
+  let inherited = &context.style.inherited_data;
+  let index = usize::from(inherited.direction == Direction::Rtl);
+  let shared = BLOCK_STYLES.with(|styles| Rc::clone(&styles[index]));
 
-  BLOCK_STYLES.with(|styles| Rc::clone(&styles[index]))
+  match inherited.text_align {
+    text_align @ (TextAlign::WebkitLeft | TextAlign::WebkitCenter | TextAlign::WebkitRight) => {
+      Rc::new(LayoutStyle {
+        text_align,
+        ..(*shared).clone()
+      })
+    }
+    _ => shared,
+  }
 }
 
 fn registered_custom_property_parent_style<'a>(
@@ -3136,6 +3147,9 @@ impl PendingRenderNode {
       context.control = Some(control);
       adjust_control(&mut context, control);
     }
+    if node.is_element(HtmlTag::Table) {
+      context.table_cell_style = node.table_cell_style();
+    }
     context.image_density = node.image_density();
     if context.style.base_data.display == Display::Contents && !node.unboxes() {
       context.style_mut().base_data_mut().display = Display::None;
@@ -3561,7 +3575,19 @@ impl RenderContext {
     // `rem` resolves against the viewport in a tree built in code, and the `<html>` element in a
     // parsed document.
     let is_document_root = source_order == 0 && node.is_element(HtmlTag::Html);
-    let layers = node.take_style_layers();
+    let mut layers = node.take_style_layers();
+
+    if let Some(cell_style) = &self.table_cell_style
+      && node
+        .html_tag()
+        .is_some_and(|tag| TABLE_CELL_TAGS.contains(&tag))
+    {
+      layers
+        .presentation
+        .get_or_insert_default()
+        .append_block(cell_style.declarations.clone());
+    }
+
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
     let key =

@@ -19,7 +19,8 @@ A product gets its own subcommand when its options differ from every other produ
 - The input is the one positional argument. Everything else is a flag, and every flag has a long form. Only `-o`, `-q`, `-h`, and `-V` have short ones.
 - `-` means standard input for the input and standard output for `-o`. Writing to standard output needs `--format`, since there is no extension to read, unless the product has a text format to default to, as `takumi paint` does. A binary format is never written to a terminal.
 - Flags shared by products come from one clap group each, flattened into every product that takes them: the input and its permissions (`--font`, `--root`, `--allow-read`), the output (`-o`, `--list-resources`), and the viewport (`--width`, `--height`, `--dpr`) for the products that lay the document out on a canvas, `takumi image` and `takumi paint`.
-- A value that CSS can express is written in CSS and parsed by takumi's own parser: `--page "A4 landscape"`, `--margin "20mm 15mm"`, `--background "#fafafa"`. A flag that sets what the document can also set is a default, and the document wins, as the document's `@page` rule wins over Chrome's print dialog.
+- A value that CSS can express is written in CSS and parsed by takumi's own parser: `--page "A4 landscape"`, `--margin "20mm 15mm"`, `--background "#fafafa"`. A flag that sets what the document's CSS can also set is a default, and the document wins, as the document's `@page` rule wins over Chrome's print dialog.
+- A file's metadata comes from the document's head: `<title>`, `<html lang>`, and `<meta>`. A flag for it, such as `--title` or `--creation-date`, names this one file and wins over the document. A flag is added only for what a head often lacks.
 - A flag name says what it sets, in the words CSS or the output format uses: `--page` for the page size, `--pages` for the pages kept.
 
 ## Output and errors
@@ -41,7 +42,6 @@ New behavior arrives as a new flag or subcommand. Changing what an existing flag
 
 ## Planned
 
-- `takumi pdf`: `--standard` for PDF/A, `--attach`, and `--no-tagged`.
 - `takumi animation`: animated WebP, PNG, and GIF, with `--duration` and `--fps`.
 - `--json` on `--list-resources`, once a consumer needs more than the tab-separated fields.
 - `--allow-net`, with the address checks the README's network section will describe.

@@ -43,11 +43,39 @@ To skip the header on the cover, use [margin boxes](/docs/pdf/headers#page-margi
 
 ## Title and bookmarks [#add-a-title-authors-and-bookmarks]
 
+The PDF takes its details from the document's head.
+
+| HTML                            | PDF           |
+| ------------------------------- | ------------- |
+| `<title>`                       | Title         |
+| `<html lang>`                   | Language      |
+| `<meta name="author">`          | Author        |
+| `<meta name="description">`     | Description   |
+| `<meta name="keywords">`        | Keywords      |
+| `<meta name="generator">`       | Creator       |
+| `<meta name="dcterms.created">` | Creation date |
+
+`--title`, `--author` and `--creation-date` win over the document. Repeat `--author` for more. `--outline` adds a bookmark for each `h1` to `h6`.
+
+## Archival, accessible and electronic invoices [#conformance]
+
+This script writes a PDF/A-3b invoice with its XML attached.
+
 ```sh
-takumi pdf report.html -o report.pdf --title "Q3 report" --author "Finance" --outline
+#!/bin/sh
+takumi pdf invoice.html -o invoice.pdf \
+  --standard 3b \
+  --creation-date "$(date -u +%Y-%m-%d)" \
+  --attach "invoice.xml;mimeType=text/xml;description=Invoice 1042;relationship=alternative"
 ```
 
-Repeat `--author` for more. `--outline` adds a bookmark for each `h1` to `h6`.
+`--standard` takes a [PDF/A level](/docs/pdf/conformance#levels), `ua1` or `ua2`. Repeat it to pair the two. PDF/UA needs a `<title>`, a heading and `alt` on every image. `ua2` also needs `<html lang>`.
+
+`--attach` takes the file, then any [attachment field](/docs/pdf/attachments) but `data` after `;`. A value cannot hold `;`.
+
+Factur-X and ZUGFeRD also need an XMP block that the CLI cannot write. Make those with the [JavaScript package](/docs/pdf/invoices#electronic-invoices).
+
+PDFs carry tags for screen readers. `--no-tagged` leaves them out.
 
 ## Page background [#set-a-page-background]
 

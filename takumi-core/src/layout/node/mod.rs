@@ -1,12 +1,13 @@
 mod container;
 mod directionality;
 mod element_hints;
+mod html_color;
 mod html_dimension;
 pub(crate) mod html_integer;
 mod image;
 mod input;
 mod responsive_image;
-mod table_cell;
+mod table_presentation;
 mod tag;
 
 pub(crate) use directionality::DirectionStyle;
@@ -753,7 +754,7 @@ impl Node {
     let mut presentation = self.metadata.presentation.take();
 
     self.push_element_presentation(&mut presentation);
-    self.push_table_cell_presentation(&mut presentation);
+    self.push_table_presentation(&mut presentation);
 
     let mut inline = self.metadata.style.take();
 

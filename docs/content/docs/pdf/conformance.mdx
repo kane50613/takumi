@@ -15,7 +15,12 @@ const pdf = await render(<h1>Invoice 1042</h1>, {
 });
 ```
 
-A document that cannot conform fails with `validation failed with 1 error`. The message does not say which rule, so check the tables below.
+A document that cannot conform fails the render. The error lists each rule it breaks and what to change.
+
+```txt
+Writing the PDF failed: the document does not conform.
+- PDF/UA-1: the document has no title. Set `metadata.title`, or `<title>` or `--title` with the CLI.
+```
 
 ## Levels
 
