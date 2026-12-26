@@ -35,6 +35,9 @@ In JSX, wrap the rows in `<tbody>`. Without it, cells line up on their first lin
 | `thead`, `tfoot`                         | Drawn first and last.                                               |
 | `colSpan`, `rowSpan`                     | `colspan` and `rowspan` in HTML. `rowspan` stops at its row group.  |
 | `width`, `height`, `nowrap` on `td`/`th` | HTML attributes. CSS wins.                                          |
+| `align`, `valign`, `bgcolor`, `height`   | HTML attributes on tables, rows, and cells. CSS wins.               |
+| `cellspacing`, `cellpadding`, `border`   | HTML attributes on `table`. CSS wins.                               |
+| `width` on `table`, `col`                | HTML attribute. CSS wins.                                           |
 | `table-layout: fixed`                    | Needs a `width`. Columns follow the first row.                      |
 | `border-collapse: collapse`              | The wider border wins.                                              |
 | `border-spacing`                         | `2px` by default. Cells have `1px` padding.                         |

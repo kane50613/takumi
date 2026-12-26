@@ -26,7 +26,7 @@ use crate::{
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
     AbsoluteColor, Affine, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext,
-    StyleSheet,
+    Style, StyleSheet,
   },
 };
 
@@ -113,6 +113,7 @@ impl From<RenderContextInit> for RenderContext {
       style: init.style,
       text_decorations: AppliedTextDecorations::default(),
       collapsed_borders: init.collapsed_borders,
+      table_cell_style: None,
       is_rule: false,
       #[cfg(feature = "svg")]
       svg_element: false,
@@ -165,6 +166,8 @@ pub struct RenderContext {
   pub(crate) text_decorations: AppliedTextDecorations,
   /// Whether this box is a table that collapses its borders, or one of its cells.
   pub(crate) collapsed_borders: bool,
+  /// What the nearest enclosing `<table>`'s attributes give its cells.
+  pub(crate) table_cell_style: Option<Rc<Style>>,
   /// Whether this box is an `<hr>` with its preset.
   pub(crate) is_rule: bool,
   /// Whether an SVG drawn in this context is an `svg` element's content, which inherits the box's
@@ -306,6 +309,7 @@ impl RenderContext {
       style: Rc::new(ComputedStyle::for_anonymous(&parent.style, &parent.sizing)),
       text_decorations: parent.text_decorations.clone(),
       collapsed_borders: parent.collapsed_borders,
+      table_cell_style: parent.table_cell_style.clone(),
       is_rule: false,
       #[cfg(feature = "svg")]
       svg_element: false,
@@ -336,6 +340,7 @@ impl RenderContext {
       current_color,
       style,
       collapsed_borders: false,
+      table_cell_style: parent.table_cell_style.clone(),
       is_rule: false,
       #[cfg(feature = "svg")]
       svg_element: false,
