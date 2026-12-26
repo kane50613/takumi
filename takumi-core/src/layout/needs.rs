@@ -231,7 +231,6 @@ impl RenderNode {
     while let Some((node, walked)) = stack.pop() {
       needs.add_style(&node.context);
       needs.add_primary_face(&node.context);
-      needs.add_keyframes(&node.context);
 
       if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|node| &node.kind) {
         if let Some(url) = image.url() {
@@ -272,30 +271,15 @@ impl RenderNode {
 }
 
 impl NeedsCollector {
+  /// Adds the images the box's style draws.
   fn add_style(&mut self, context: &RenderContext) {
-    let style = &context.style;
-    let images = [
-      style.background_data.background_image.as_ref(),
-      style.misc2_data.mask_image.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    .flat_map(|images| images.iter())
-    .chain(
-      (style.base_data.display == Display::ListItem)
-        .then(|| style.misc_inherited1_data.list_style_image.image())
-        .flatten(),
-    );
-
-    for image in images {
-      if let BackgroundImage::Url(url) = image {
-        if is_image_reference(url) {
-          self.needs.images.insert(url.to_string());
-        }
-
-        self.add_svg_text(|| svg_url(url, context), context);
+    for_each_style_image(context, |_, url| {
+      if is_image_reference(url) {
+        self.needs.images.insert(url.to_owned());
       }
-    }
+
+      self.add_svg_text(|| svg_url(url, context), context);
+    });
   }
 
   /// Adds the loaded `@font-face` file whose metrics size the box's font-relative lengths and lines,
@@ -312,27 +296,6 @@ impl NeedsCollector {
 
     if let Some(id) = font.fallback_list.primary_face() {
       self.files.insert_loaded(&mut self.needs, id);
-    }
-  }
-
-  /// Adds the images the box's `@keyframes` switch to.
-  fn add_keyframes(&mut self, context: &RenderContext) {
-    for name in context.style.misc1_data.animation_name.iter().flatten() {
-      let Some(rule) = find_keyframes(context.stylesheet(), name, context.sizing.viewport) else {
-        continue;
-      };
-
-      for url in rule
-        .keyframes
-        .iter()
-        .flat_map(|keyframe| keyframe.declarations.image_urls())
-      {
-        if is_image_reference(url) {
-          self.needs.images.insert(url.to_owned());
-        }
-
-        self.add_svg_text(|| svg_url(url, context), context);
-      }
     }
   }
 
@@ -538,6 +501,46 @@ fn is_invisible(character: char) -> bool {
 /// Whether `character` picks a glyph variant of the one before it.
 fn is_variation_selector(character: char) -> bool {
   matches!(character, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// Hands `visit` each URL the box's backgrounds, mask, list marker, and `@keyframes` draw an image
+/// from, with what names it.
+pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMut(&str, &str)) {
+  let style = &context.style;
+
+  for (property, images) in [
+    (
+      "background-image",
+      style.background_data.background_image.as_ref(),
+    ),
+    ("mask-image", style.misc2_data.mask_image.as_ref()),
+  ] {
+    for image in images.into_iter().flat_map(|images| images.iter()) {
+      if let BackgroundImage::Url(url) = image {
+        visit(property, url);
+      }
+    }
+  }
+
+  if style.base_data.display == Display::ListItem
+    && let Some(BackgroundImage::Url(url)) = style.misc_inherited1_data.list_style_image.image()
+  {
+    visit("list-style-image", url);
+  }
+
+  for name in style.misc1_data.animation_name.iter().flatten() {
+    let Some(rule) = find_keyframes(context.stylesheet(), name, context.sizing.viewport) else {
+      continue;
+    };
+
+    for url in rule
+      .keyframes
+      .iter()
+      .flat_map(|keyframe| keyframe.declarations.image_urls())
+    {
+      visit("@keyframes", url);
+    }
+  }
 }
 
 /// The SVG `src` names when the render can read it without fetching.
