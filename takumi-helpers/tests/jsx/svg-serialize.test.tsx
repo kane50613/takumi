@@ -290,8 +290,10 @@ test("an async component inside an svg renders", async () => {
 
 test("ids made inside and outside an svg differ", async () => {
   const Named = () => <title id={useId()} />;
+  const Outside = () => <p id={useId()}>a</p>;
   const { node } = await fromJsx(
     <div>
+      <Outside />
       <svg>
         <Named />
       </svg>
@@ -302,5 +304,5 @@ test("ids made inside and outside an svg differ", async () => {
   );
   const ids = JSON.stringify(node).match(/:t\d+-\d+:/g);
 
-  expect(new Set(ids).size).toBe(2);
+  expect(new Set(ids).size).toBe(3);
 });
