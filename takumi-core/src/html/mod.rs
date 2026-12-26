@@ -751,7 +751,7 @@ impl NodeBuilder<'_> {
     out: &mut Vec<Node>,
   ) -> Result<(), HtmlError> {
     match handle.data() {
-      NodeData::Comment(_) | NodeData::Doctype { .. } => {}
+      NodeData::Comment | NodeData::Doctype => {}
       NodeData::Document => {
         for child in handle.children() {
           self.build_nodes(child, depth, out)?;
@@ -986,7 +986,7 @@ impl NodeBuilder<'_> {
   /// or its markup when the nodes do not form a document.
   #[cfg(feature = "html-svg-nodes")]
   fn inline_svg(&self, handle: NodeRef<'_>, depth: usize) -> Result<ImageSourceInput, HtmlError> {
-    let markup = handle.outer_html();
+    let markup = handle.outer_xml();
     let root = self.svg_node(handle, depth)?;
     let source = str::from_utf8(&markup)
       .ok()
@@ -1001,7 +1001,7 @@ impl NodeBuilder<'_> {
 
   #[cfg(not(feature = "html-svg-nodes"))]
   fn inline_svg(&self, handle: NodeRef<'_>, _depth: usize) -> Result<ImageSourceInput, HtmlError> {
-    Ok(ImageSourceInput::Buffer(handle.outer_html()))
+    Ok(ImageSourceInput::Buffer(handle.outer_xml()))
   }
 
   /// An inline `<svg>` element with its attributes under their qualified names, or a text.
@@ -1054,7 +1054,7 @@ fn text_only_contents(handle: NodeRef<'_>) -> Option<String> {
 
   for child in handle.children() {
     match child.data() {
-      NodeData::Comment(_) => continue,
+      NodeData::Comment => continue,
       NodeData::Text(contents) => text.push_str(contents),
       _ => return None,
     }
