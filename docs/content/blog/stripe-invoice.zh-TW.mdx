@@ -6,7 +6,7 @@ date: 2026-12-27
 authors: [kane]
 tags: [Guide]
 image: /blog/stripe-invoice/cover.webp
-source: "abc5a16dfbbf"
+source: "b3ce3d804728"
 ---
 
 客人用 Stripe Checkout 付了錢，過一會兒他們的會計就來要發票。一次性付款的發票，Stripe 要你[另外開啟](https://docs.stripe.com/payments/checkout/receipts)才會產生。開啟後每筆收[金額的 0.4%，最多 2 美元](https://support.stripe.com/questions/pricing-for-post-payment-invoices-for-one-time-purchases-via-checkout-and-payment-links)，客人收到的是一個連結，版面也是 Stripe 的。如果一個月有一千筆 100 美元的訂單，光這項就要 400 美元。
@@ -52,6 +52,7 @@ export interface Invoice {
   currency: string;
   customer: { name: string; email: string; address: string[] };
   items: { description: string; quantity: number; amount: number }[];
+  shipping: number;
   tax: number;
   total: number;
 }
@@ -119,6 +120,7 @@ function InvoicePage({ invoice }: { invoice: Invoice }) {
       </table>
 
       <section tw="mt-6 flex flex-col items-end gap-1" style={{ breakInside: "avoid" }}>
+        {invoice.shipping > 0 && <span>Shipping {price(invoice.shipping)}</span>}
         <span>Tax {price(invoice.tax)}</span>
         <span tw="font-['EB_Garamond'] text-3xl">{price(invoice.total)}</span>
       </section>
@@ -162,6 +164,7 @@ export async function GET() {
       { description: "Stoneware teapot", quantity: 1, amount: 6400 },
       { description: "Sencha, 100 g", quantity: 2, amount: 3600 },
     ],
+    shipping: 0,
     tax: 0,
     total: 10000,
   });
@@ -271,7 +274,7 @@ event 裡沒有商品明細，所以 `sendInvoice` 會再讀取 session 和它�
 ```ts title="app/api/stripe/route.ts"
 async function sendInvoice(sessionId: string) {
   const session = await stripe.checkout.sessions.retrieve(sessionId);
-  const customer = session.customer_details;
+  const { customer_details: customer, shipping_cost: shipping } = session;
 
   if (session.payment_status === "unpaid" || !customer?.email) {
     return;
@@ -302,8 +305,9 @@ async function sendInvoice(sessionId: string) {
     items: items.map((item) => ({
       description: item.description ?? "",
       quantity: item.quantity ?? 1,
-      amount: item.amount_total,
+      amount: item.amount_total - item.amount_tax,
     })),
+    shipping: shipping ? shipping.amount_total - shipping.amount_tax : 0,
     tax: session.total_details?.amount_tax ?? 0,
     total: session.amount_total ?? 0,
   });
@@ -326,6 +330,8 @@ async function sendInvoice(sessionId: string) {
   await markSent(sessionId);
 }
 ```
+
+Stripe 給的商品 `amount_total` 已經含稅，所以程式會先把稅扣掉，這樣商品、運費和稅加起來才會等於總額。
 
 寄信失敗時，這個函式會丟出錯誤，Stripe 收到 500，就會[在三天內一直重試](https://docs.stripe.com/webhooks#automatic-retries)。`sent_at` 存進去之後，就不會再寄第二封。兩個 event 同時送到，或是信寄出去了、`sent_at` 卻沒存成功，而 Stripe 在 24 小時內重試，就靠 idempotency key 擋下來。
 
