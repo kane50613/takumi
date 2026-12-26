@@ -689,7 +689,12 @@ impl Gradient {
   #[inline(always)]
   fn tile(&self, t: &mut F) {
     match self.spread {
-      SpreadMethod::Pad if !self.clamps => {}
+      // An infinite `t` times an outer interval's zero factor would lose the end color.
+      SpreadMethod::Pad if !self.clamps => {
+        for t in t {
+          *t = t.max(f32::MIN).min(f32::MAX);
+        }
+      }
       SpreadMethod::Pad => {
         for t in t {
           *t = t.clamp(0.0, 1.0);
@@ -1457,6 +1462,45 @@ pub(crate) mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn an_overflowing_t_keeps_the_end_color() -> Result<(), Option<[u8; 4]>> {
+    let stops = [
+      stop(0.0, [1.0, 0.0, 0.0, 1.0]),
+      stop(0.3, [0.0, 1.0, 0.0, 1.0]),
+      stop(1.0, [0.0, 0.0, 1.0, 1.0]),
+    ];
+    let center = Point::new(-1e20, 0.0);
+    let shape = GradientShape::Conical {
+      start: center,
+      start_radius: 0.0,
+      end: center,
+      end_radius: 1.0,
+    };
+    let gradient = Gradient::new(
+      shape,
+      &stops,
+      SpreadMethod::Pad,
+      SVG,
+      Affine::IDENTITY,
+      false,
+    )?;
+    let mut row = [[0; 4]; 40];
+
+    gradient.shade_row(0, 0, &mut row);
+    assert_eq!(row, [[0, 0, 255, 255]; 40]);
+
+    assert!(
+      gradient
+        .runs
+        .set(ColorRuns::new(&gradient, u16::MAX))
+        .is_ok()
+    );
+    gradient.shaded.store(usize::MAX, Ordering::Relaxed);
+    gradient.shade_row(0, 0, &mut row);
+    assert_eq!(row, [[0, 0, 255, 255]; 40]);
+    Ok(())
   }
 
   /// A row the stages shade and one filled or looked up from the runs hold the same pixels,
