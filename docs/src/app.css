@@ -100,7 +100,6 @@
 }
 
 :root {
-  --radius: 0.625rem;
   --destructive: oklch(0.577 0.245 27.325);
   --input: oklch(0.922 0 0);
   --chart-1: oklch(0.646 0.222 41.116);
@@ -173,6 +172,25 @@
   --color-fd-muted: var(--muted);
 }
 
+/* Square and flat, also in the components of Fumadocs. */
+@theme {
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+  --radius-4xl: 0px;
+  --shadow-2xs: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
+  --shadow-md: 0 0 #0000;
+  --shadow-lg: 0 0 #0000;
+  --shadow-xl: 0 0 #0000;
+  --shadow-2xl: 0 0 #0000;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -198,10 +216,6 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -268,11 +282,13 @@
     font-size: 1.25rem;
   }
 
-  /* Figures run wider than the text beside them. */
+  /* Figures run wider than the text. */
+  > :not(figure:not(.shiki), p:has(> img:only-child)) {
+    max-width: 40rem;
+  }
+
   > :is(figure:not(.shiki), p:has(> img:only-child)) {
-    width: min(56rem, 100vw - 2.5rem);
     margin-block: 2.5rem;
-    margin-inline: calc((100% - min(56rem, 100vw - 2.5rem)) / 2);
   }
 
   > figure.shiki {
@@ -381,4 +397,8 @@
   .paint-reveal {
     animation: none;
   }
+}
+
+.prose :where(code) {
+  border-radius: 0;
 }

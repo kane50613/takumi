@@ -1,14 +1,14 @@
 import { PROJECT_LINK_REL, type Project } from "~/data/showcase";
 import { cn } from "~/lib/utils";
 
-/** A project's picture, with its name over it on hover. */
+/** A project's picture, with its name in the corner on hover. */
 export function Tile({ project, className }: { project: Project; className?: string }) {
   return (
     <a
       href={project.url}
       target="_blank"
       rel={PROJECT_LINK_REL}
-      className={cn("group block outline-none", className)}
+      className={cn("group block -outline-offset-2 focus-visible:outline-2", className)}
     >
       <img
         src={project.image}
@@ -21,7 +21,7 @@ export function Tile({ project, className }: { project: Project; className?: str
       />
       <span
         aria-hidden
-        className="absolute inset-0 flex items-end bg-[#161616] p-4 text-lg font-semibold text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+        className="absolute bottom-0 left-0 bg-background px-3 py-1.5 text-sm font-medium text-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
       >
         {project.title}
       </span>

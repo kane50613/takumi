@@ -297,7 +297,13 @@ export default app.config({
           });
         case "blog":
           return (
-            <BlogPostView {...language} post={props.post} newer={props.newer} older={props.older}>
+            <BlogPostView
+              {...language}
+              post={props.post}
+              newer={props.newer}
+              older={props.older}
+              toc={await this.getPageToc(props.page)}
+            >
               {props.body}
             </BlogPostView>
           );

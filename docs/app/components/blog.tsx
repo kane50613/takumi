@@ -1,14 +1,15 @@
 import type { BlogPost, TagInfo } from "@fumapress/blog";
+import type { TOCItemType } from "fumadocs-core/toc";
 import { DocsBody } from "fumadocs-ui/layouts/docs/page";
 import type { ReactNode } from "react";
 import { Link } from "waku";
-import { Word } from "~/components/mark";
+import { Contents } from "~/components/contents";
 import { PostJsonLd, Seo } from "~/components/seo";
 import { Site } from "~/components/site";
 import { formatDate, localeOf, localize, type Translation } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 
-type Post = BlogPost<{ url: string; data: { title: string; description?: string } }>;
+type Post = BlogPost<{ url: string; data: { title: string; description?: string; image: string } }>;
 
 const LINK = "font-medium underline underline-offset-4 hover:text-primary";
 
@@ -16,22 +17,6 @@ const LINK = "font-medium underline underline-offset-4 hover:text-primary";
 export interface PageLanguage {
   lang?: string;
   translations?: Translation[];
-}
-
-function Banner({ children }: { children: string }) {
-  return (
-    <div aria-hidden className="h-[clamp(5.5rem,24vw,21rem)]">
-      <Word>{children}</Word>
-    </div>
-  );
-}
-
-function Rss({ lang }: { lang?: string }) {
-  return (
-    <a href={localize(lang, "/blog/rss.xml")} className={LINK}>
-      RSS
-    </a>
-  );
 }
 
 function Day({ date, lang }: { date: Date; lang?: string }) {
@@ -47,26 +32,42 @@ function Byline({ post: { authors, date }, lang }: { post: Post; lang?: string }
   );
 }
 
+function Cover({ post, isLatest }: { post: Post; isLatest?: boolean }) {
+  return (
+    <img
+      src={post.page.data.image}
+      alt=""
+      width={2400}
+      height={1200}
+      loading={isLatest ? "eager" : "lazy"}
+      className="aspect-2/1 w-full object-cover"
+    />
+  );
+}
+
 function Listing({
   title,
   description,
-  word,
+  heading,
   children,
   ...language
 }: PageLanguage & {
   title: string;
   description: string;
-  word: string;
+  heading: string;
   children: ReactNode;
 }) {
   return (
     <Site {...language}>
       <Seo title={title} description={description} />
-      <h1 className="sr-only">{word}</h1>
-      <Banner>{word}</Banner>
-      <div className="px-5 pt-8 pb-16 sm:px-8 sm:pt-10">{children}</div>
-      <div className="mt-auto px-5 pb-10 sm:px-8">
-        <Rss lang={language.lang} />
+      <div className="mx-auto w-full max-w-[80rem] px-5 pt-6 pb-20 sm:px-8 sm:pt-8">
+        <div className="mb-6 flex items-baseline justify-between">
+          <h1 className="text-3xl font-semibold tracking-[-0.035em]">{heading}</h1>
+          <a href={localize(language.lang, "/blog/rss.xml")} className={LINK}>
+            RSS
+          </a>
+        </div>
+        {children}
       </div>
     </Site>
   );
@@ -76,54 +77,36 @@ function Tags({ tags, lang }: { tags: TagInfo[]; lang?: string }) {
   return (
     <nav
       aria-label={localeOf(lang).tags}
-      className="mb-10 flex flex-wrap gap-x-6 gap-y-2 text-lg font-medium sm:mb-14"
+      className="mb-10 flex flex-wrap gap-x-6 gap-y-2 text-lg font-medium"
     >
-      {tags.map(
-        ({ tag, url }) =>
-          url && (
-            <Link key={tag} to={url} className="hover:text-primary">
-              {tag}
-            </Link>
-          ),
-      )}
+      {tags.map((tag) => (
+        <TagLink key={tag.tag} tag={tag} />
+      ))}
     </nav>
   );
 }
 
-function Posts({
-  posts,
-  sameTag = false,
-  lang,
-}: {
-  posts: Post[];
-  sameTag?: boolean;
-  lang?: string;
-}) {
+function TagLink({ tag: { tag, url } }: { tag: TagInfo }) {
   return (
-    <ul className="grid gap-y-12 sm:gap-y-14">
+    url && (
+      <Link to={url} className="hover:text-primary">
+        {tag}
+      </Link>
+    )
+  );
+}
+
+function Posts({ posts, lang }: { posts: Post[]; lang?: string }) {
+  return (
+    <ul className="grid gap-x-6 gap-y-14 sm:grid-cols-2 lg:grid-cols-3">
       {posts.map((post) => (
         <li key={post.page.url}>
-          <Link
-            to={post.page.url}
-            className={cn(
-              "group grid gap-x-10 gap-y-4 outline-offset-4 focus-visible:outline-2",
-              !sameTag && "sm:grid-cols-[15rem_1fr]",
-            )}
-          >
-            {!sameTag && (
-              <div aria-hidden className="h-24 w-60">
-                <Word>{post.tags[0].tag}</Word>
-              </div>
-            )}
-            <div>
-              <h2 className="text-3xl leading-[1.1] font-semibold tracking-[-0.035em] text-balance group-hover:text-primary">
-                {post.page.data.title}
-              </h2>
-              <p className="mt-2 max-w-[60ch] text-pretty text-muted-foreground">
-                {post.page.data.description}
-              </p>
-              <Byline post={post} lang={lang} />
-            </div>
+          <Link to={post.page.url} className="group block outline-offset-4 focus-visible:outline-2">
+            <Cover post={post} />
+            <h2 className="mt-5 text-2xl leading-[1.1] font-semibold tracking-[-0.03em] text-balance group-hover:text-primary">
+              {post.page.data.title}
+            </h2>
+            <Byline post={post} lang={lang} />
           </Link>
         </li>
       ))}
@@ -144,19 +127,20 @@ export function BlogIndex({ posts, ...language }: PageLanguage & { posts: Post[]
       {...language}
       title={`${words.blog} · Takumi`}
       description={words.blogDescription}
-      word="Blog"
+      heading={words.blog}
     >
       {tags.length > 1 && <Tags tags={tags} lang={lang} />}
       {latest && (
         <Link
           to={latest.page.url}
-          className="group mb-20 grid gap-x-16 gap-y-5 outline-offset-4 focus-visible:outline-2 sm:mb-28 lg:grid-cols-[2fr_1fr]"
+          className="group mb-14 grid gap-x-10 gap-y-5 outline-offset-4 focus-visible:outline-2 md:grid-cols-[3fr_2fr]"
         >
-          <h2 className="text-[clamp(2.25rem,6vw,5.5rem)] leading-[0.98] font-semibold tracking-[-0.05em] text-balance group-hover:text-primary">
-            {latest.page.data.title}
-          </h2>
-          <div className="lg:pt-3">
-            <p className="max-w-[45ch] text-lg leading-normal text-pretty">
+          <Cover post={latest} isLatest />
+          <div>
+            <h2 className="text-3xl leading-[1.05] font-semibold tracking-[-0.04em] text-balance group-hover:text-primary lg:text-[2.5rem]">
+              {latest.page.data.title}
+            </h2>
+            <p className="mt-4 max-w-[45ch] leading-normal text-pretty">
               {latest.page.data.description}
             </p>
             <Byline post={latest} lang={lang} />
@@ -180,9 +164,9 @@ export function BlogTag({
       {...language}
       title={`${tag.tag} · Takumi ${words.blog}`}
       description={words.taggedDescription(tag.tag)}
-      word={tag.tag}
+      heading={tag.tag}
     >
-      <Posts posts={posts} lang={language.lang} sameTag />
+      <Posts posts={posts} lang={language.lang} />
     </Listing>
   );
 }
@@ -195,7 +179,7 @@ export function BlogTags({ tags, ...language }: PageLanguage & { tags: TagInfo[]
       {...language}
       title={`${words.tags} · Takumi ${words.blog}`}
       description={words.tagsDescription}
-      word="Blog"
+      heading={words.tags}
     >
       <Tags tags={tags} lang={language.lang} />
     </Listing>
@@ -206,12 +190,14 @@ export function BlogPostView({
   post: { page, date, authors, tags },
   newer,
   older,
+  toc = [],
   children,
   ...language
 }: PageLanguage & {
   post: Post;
   newer?: Post;
   older?: Post;
+  toc?: TOCItemType[];
   children: ReactNode;
 }) {
   const { lang } = language;
@@ -227,10 +213,9 @@ export function BlogPostView({
         authors={authors}
         lang={lang}
       />
-      <article className="pb-28">
-        <Banner>{tags[0].tag}</Banner>
-        <div className="mx-auto w-full max-w-[calc(40rem+2.5rem)] px-5">
-          <h1 className="pt-12 text-[clamp(2.25rem,6vw,3.75rem)] leading-[1.02] font-semibold tracking-[-0.045em] text-balance wrap-break-word sm:pt-16">
+      <div className="mx-auto grid w-full max-w-[80rem] gap-x-16 gap-y-10 px-5 pt-10 pb-28 sm:px-8 sm:pt-14 lg:grid-cols-[minmax(0,1fr)_13rem]">
+        <article className="min-w-0">
+          <h1 className="max-w-[14em] text-[clamp(2.25rem,5vw,4rem)] leading-[1.02] font-semibold tracking-[-0.045em] text-balance wrap-break-word">
             {page.data.title}
           </h1>
           <p className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
@@ -248,16 +233,25 @@ export function BlogPostView({
               </a>
             ))}
             {date && <Day date={date} lang={lang} />}
+            {tags.map((tag) => (
+              <TagLink key={tag.tag} tag={tag} />
+            ))}
           </p>
           <DocsBody className="post mt-12">{children}</DocsBody>
           {(newer || older) && (
-            <nav aria-label={words.morePosts} className="mt-16 grid gap-8 sm:grid-cols-2">
+            <nav
+              aria-label={words.morePosts}
+              className="mt-16 grid max-w-[40rem] gap-8 sm:grid-cols-2"
+            >
               {newer && <Neighbor post={newer} />}
               {older && <Neighbor post={older} className="sm:col-start-2 sm:text-end" />}
             </nav>
           )}
-        </div>
-      </article>
+        </article>
+        <aside className="max-lg:hidden lg:sticky lg:top-10 lg:self-start">
+          <Contents toc={toc} label={words.contents} />
+        </aside>
+      </div>
     </Site>
   );
 }

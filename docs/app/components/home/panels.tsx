@@ -2,7 +2,6 @@ import type { CSSProperties, ReactNode } from "react";
 import { Link } from "waku";
 import { cn } from "~/lib/utils";
 import { type Colors, Letter, Tiles } from "../mark";
-import { Deck } from "./deck";
 import { PauseButton } from "./pause";
 import "./panels.css";
 
@@ -11,6 +10,9 @@ const ink = "var(--ink)";
 const pink = "var(--pink)";
 
 type Vars = CSSProperties & Record<`--${string}`, string | number>;
+
+/** Where something slides in from as its panel scrolls into view. */
+const from = (x: string | number, y: string | number): Vars => ({ "--x": x, "--y": y });
 
 /** A share image, 1200 by 630. */
 function Card({
@@ -37,7 +39,10 @@ const CARD = "w-[min(88cqw,80cqh)]";
 function ShareImages() {
   return (
     <>
-      <div className="absolute top-[15cqh] -right-[24cqw] sm:-right-[12cqw]">
+      <div
+        className="slide absolute top-[15cqh] -right-[24cqw] sm:-right-[12cqw]"
+        style={from("45cqw", 0)}
+      >
         <Card title="Release 2.0" className={cn(CARD, "bg-(--night) text-(--day)")}>
           <div className="absolute inset-y-0 right-0 grid aspect-square grid-cols-2">
             <i className="rounded-tl-full bg-(--day)" />
@@ -47,14 +52,17 @@ function ShareImages() {
           </div>
         </Card>
       </div>
-      <div className="absolute top-[68cqh] left-0 sm:top-[60cqh]">
+      <div className="slide absolute top-[68cqh] left-0 sm:top-[60cqh]" style={from("-45cqw", 0)}>
         <Card title="Kyoto in May" className={cn(CARD, "bg-(--day) text-(--night)")}>
           <i className="absolute top-[11cqw] right-[7cqw] size-[34cqw] rounded-full bg-(--sun)" />
           <i className="absolute right-0 bottom-0 h-[14cqw] w-[52cqw] rounded-tl-full bg-(--night)" />
           <i className="absolute right-0 bottom-0 h-[7cqw] w-[36cqw] rounded-tl-full bg-(--petal)" />
         </Card>
       </div>
-      <div className="absolute top-[41cqh] left-[6cqw] sm:top-[36cqh] sm:left-[18cqw]">
+      <div
+        className="slide absolute top-[41cqh] left-[6cqw] sm:top-[36cqh] sm:left-[18cqw]"
+        style={from("-20cqw", 0)}
+      >
         <Card title="The slow web, quickly" className={cn(CARD, "bg-(--petal) text-(--night)")}>
           <i className="absolute right-0 bottom-0 h-[50cqw] w-[46cqw] rounded-t-full bg-(--night)" />
           <i className="absolute right-[7cqw] bottom-0 h-[36cqw] w-[32cqw] rounded-t-full bg-(--day)" />
@@ -132,7 +140,10 @@ const ROWS = [
 function Pdfs() {
   return (
     <>
-      <div className="absolute top-[30cqh] -left-[24cqw] sm:left-[calc(50cqw-74cqh)]">
+      <div
+        className="slide absolute top-[30cqh] -left-[24cqw] sm:left-[calc(50cqw-74cqh)]"
+        style={from(0, "45cqh")}
+      >
         <Page className="bg-(--fog) text-(--night)">
           <p className="absolute top-[9cqw] left-[8cqw] text-[17cqw] leading-[0.9] font-semibold tracking-[-0.05em]">
             Annual report
@@ -141,7 +152,10 @@ function Pdfs() {
           <i className="absolute right-0 bottom-0 h-[86cqw] w-[50cqw] rounded-t-full bg-(--petal)" />
         </Page>
       </div>
-      <div className="absolute top-[64cqh] right-[2cqw] max-sm:z-10 sm:top-[34cqh] sm:right-[calc(50cqw-74cqh)]">
+      <div
+        className="slide absolute top-[64cqh] right-[2cqw] max-sm:z-10 sm:top-[34cqh] sm:right-[calc(50cqw-74cqh)]"
+        style={from(0, "70cqh")}
+      >
         <Page className="bg-(--petal) text-(--night)">
           <ol className="absolute inset-x-[8cqw] top-[7cqw] text-[11cqw] leading-[1.25] font-semibold tracking-[-0.04em]">
             {[
@@ -157,7 +171,10 @@ function Pdfs() {
           </ol>
         </Page>
       </div>
-      <div className="absolute top-[13cqh] left-[calc(50cqw-min(39cqw,25cqh))] sm:top-[26cqh]">
+      <div
+        className="slide absolute top-[13cqh] left-[calc(50cqw-min(39cqw,25cqh))] sm:top-[26cqh]"
+        style={from(0, "20cqh")}
+      >
         <Page className="bg-(--day) text-(--night)">
           <div className="absolute top-[8cqw] left-[8cqw] size-[17cqw] overflow-hidden bg-(--night)">
             <Letter paper="var(--night)" ink="var(--petal)">
@@ -198,8 +215,8 @@ function Charts() {
       {BARS.map(([height, color, share]) => (
         <i
           key={height}
-          className="rounded-t-full"
-          style={{ height: `${height}cqh`, background: color, flex: share }}
+          className="bar -mb-[6cqh] rounded-t-full"
+          style={{ height: `${height + 6}cqh`, background: color, flex: share }}
         />
       ))}
     </div>
@@ -211,7 +228,7 @@ function Scripts() {
     <div
       key={top}
       className={cn(
-        "absolute -inset-x-[100cqw] h-[36.5cqh] mask-center mask-repeat-x mask-size-[auto_100%]",
+        "script absolute -inset-x-[100cqw] h-[36.5cqh] mask-center mask-repeat-x mask-size-[auto_100%]",
         row === 1 ? "bg-(--rose)" : "bg-(--ink)",
         top,
       )}
@@ -222,17 +239,17 @@ function Scripts() {
 
 const DIM: Colors = [["#141414", "#212123"]];
 const GLOW: Colors = [
-  ["linear-gradient(#2a1f5c, #1d2f6b)", "linear-gradient(100deg, #6f9bff, #a98bff 50%, #ff8fd0)"],
-  ["linear-gradient(#ffb25e, #ffd98a)", "radial-gradient(#fff6dc, #ffe2a0)"],
+  ["linear-gradient(#2a0a5e, #0b1a6b)", "linear-gradient(100deg, #1f5bff, #5b3bff 50%, #d61fae)"],
+  ["linear-gradient(#ff7a1a, #ffa51f)", "radial-gradient(#fff36b, #ffc21a)"],
   [
-    "repeating-linear-gradient(45deg, #ffa8c8 0 6%, #ffbcd5 6% 12%)",
-    "conic-gradient(#a34f98, #ffd3e4, #a34f98)",
+    "repeating-linear-gradient(45deg, #ff9dc8 0 6%, #ffb0d3 6% 12%)",
+    "conic-gradient(#b5179e, #ffc4dc, #b5179e)",
   ],
-  ["radial-gradient(#ffe0ea, #ff9dc0)", "repeating-radial-gradient(#121212 0 8%, #33252b 8% 16%)"],
-  ["linear-gradient(#5fd0b8, #1f7384)", "linear-gradient(#f3fffb, #b5f0df)"],
+  ["radial-gradient(#ffb0d3, #ff5fa8)", "repeating-radial-gradient(#121212 0 8%, #33252b 8% 16%)"],
+  ["linear-gradient(#00d5b0, #006d8f)", "linear-gradient(#ffffff, #8df7e3)"],
   [
-    "conic-gradient(#1d2f6b, #ff8fd0, #1d2f6b)",
-    "linear-gradient(100deg, #ffffff, #b4b4c6 40%, #4c4c60 55%, #ffffff)",
+    "conic-gradient(#0b1a6b, #ff4fd8, #0b1a6b)",
+    "linear-gradient(100deg, #ffffff, #b9b9c9 40%, #4a4a5c 55%, #ffffff)",
   ],
 ];
 
@@ -249,66 +266,63 @@ function Effects() {
   ));
 }
 
-const PANELS: {
+/** One thing Takumi makes, a screen high. */
+function Panel({
+  name,
+  to,
+  color,
+  children,
+  moves,
+}: {
   name: string;
   to: string;
-  art: ReactNode;
   color: string;
+  children: ReactNode;
   /** Whether the art moves without the page being scrolled. */
   moves?: boolean;
-}[] = [
-  {
-    name: "Share images",
-    to: "/docs/templates",
-    art: <ShareImages />,
-    color: "bg-(--mist) text-(--ink)",
-  },
-  {
-    name: "Animations",
-    to: "/docs/animation",
-    art: <Animations />,
-    moves: true,
-    color: "bg-(--paper) text-(--ink)",
-  },
-  {
-    name: "PDFs",
-    to: "/docs/pdf",
-    art: <Pdfs />,
-    color: "bg-(--night) text-(--day)",
-  },
-  {
-    name: "Charts",
-    to: "/docs/charts",
-    art: <Charts />,
-    color: "bg-(--pink) text-(--ink)",
-  },
-  {
-    name: "Any script",
-    to: "/docs/fonts",
-    art: <Scripts />,
-    color: "bg-(--paper) text-(--ink)",
-  },
-  { name: "Effects", to: "/docs/effects", art: <Effects />, color: "bg-(--night) text-(--day)" },
-];
+}) {
+  return (
+    <section className={cn("panel", color)}>
+      <div aria-hidden>{children}</div>
+      <h2 className="absolute top-5 left-5 text-[clamp(3rem,9cqw,8.5rem)] leading-[0.9] font-semibold tracking-[-0.055em] sm:top-8 sm:left-8">
+        <Link
+          to={to}
+          className="outline-none after:absolute after:-inset-8 after:h-[100svh] after:w-[100vw] focus-visible:underline"
+        >
+          {name}
+        </Link>
+      </h2>
+      {moves && <PauseButton className="absolute top-5 right-3 sm:top-8 sm:right-6" />}
+    </section>
+  );
+}
 
-/** What Takumi makes, one screen each. A panel stays where it is while the next one covers it. */
+/** What Takumi makes. Each panel moves in its own way. */
 export function Panels() {
   return (
-    <Deck>
-      {PANELS.map(({ name, to, art, color, moves }) => (
-        <section key={name} className={cn("panel", color)}>
-          <div aria-hidden>{art}</div>
-          <h2 className="absolute top-5 left-5 text-[clamp(3rem,9cqw,8.5rem)] leading-[0.9] font-semibold tracking-[-0.055em] sm:top-8 sm:left-8">
-            <Link
-              to={to}
-              className="outline-none after:absolute after:-inset-8 after:h-[100svh] after:w-[100vw] focus-visible:underline"
-            >
-              {name}
-            </Link>
-          </h2>
-          {moves && <PauseButton className="absolute top-5 right-3 sm:top-8 sm:right-6" />}
-        </section>
-      ))}
-    </Deck>
+    <>
+      <Panel name="Share images" to="/docs/templates" color="bg-(--mist) text-(--ink)">
+        <ShareImages />
+      </Panel>
+      <div className="grid lg:grid-cols-2">
+        <Panel name="Animations" to="/docs/animation" color="bg-(--paper) text-(--ink)" moves>
+          <Animations />
+        </Panel>
+        <Panel name="Charts" to="/docs/charts" color="bg-(--pink) text-(--ink)" moves>
+          <Charts />
+        </Panel>
+      </div>
+      <Panel name="PDFs" to="/docs/pdf" color="bg-(--night) text-(--day)">
+        <Pdfs />
+      </Panel>
+      <div className="run">
+        <Panel name="Any script" to="/docs/fonts" color="bg-(--paper) text-(--ink)">
+          <Scripts />
+        </Panel>
+      </div>
+      <Panel name="Effects" to="/docs/effects" color="bg-(--night) text-(--day)">
+        <Effects />
+      </Panel>
+    </>
   );
 }

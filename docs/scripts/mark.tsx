@@ -22,19 +22,27 @@ await Bun.write(
 /** The name in other scripts, for the panel on the home page. */
 const SCRIPTS: { words: string; color: string; fonts: GoogleFontFamily[] }[] = [
   {
-    words: "匠 たくみ 타쿠미",
+    words: "匠 たくみ 타쿠미 טאקומי ტაკუმი ታኩሚ",
     color: "#0e0e0e",
-    fonts: ["Noto Sans JP", "Noto Sans KR"].map(heavy),
+    fonts: [
+      "Noto Sans JP",
+      "Noto Sans KR",
+      "Heebo",
+      "Noto Sans Georgian",
+      "Noto Sans Ethiopic",
+    ].map(heavy),
   },
   {
-    words: "تاكومي ताकुमी Такуми",
+    words: "تاكومي ताकुमी Такуми তাকুমি టకుమి",
     color: "#0e0e0e",
-    fonts: ["Cairo", "Poppins", "Geologica"].map(heavy),
+    fonts: ["Cairo", "Poppins", "Geologica", "Noto Sans Bengali", "Noto Sans Telugu"].map(heavy),
   },
   {
-    words: "ทาคุมิ Τακούμι 匠人",
+    words: "ทาคุมิ Τακούμι 匠人 Տակումի તાકુમી",
     color: "#0e0e0e",
-    fonts: ["Kanit", "Geologica", "Noto Sans TC"].map(heavy),
+    fonts: ["Kanit", "Geologica", "Noto Sans TC", "Noto Sans Armenian", "Noto Sans Gujarati"].map(
+      heavy,
+    ),
   },
 ];
 
