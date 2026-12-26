@@ -180,9 +180,9 @@ The width or height is zero, or the canvas is too large. Content with no size of
 
 A percentage height has nothing to resolve against in a paged render. Set a fixed height.
 
-### TypeError: fetch failed
+### TypeError: fetch failed fetching a URL
 
-The download of a remote image failed. Node.js's `fetch` can drop some connections ([#349](https://github.com/kane50613/takumi/issues/349)). [Pass the bytes](/docs/images#pre-fetched-images) instead.
+A download failed. The message ends with the URL, and `error.cause` holds what `fetch` threw. Node.js's `fetch` can drop some connections ([#349](https://github.com/kane50613/takumi/issues/349)). For an image, [pass the bytes](/docs/images#pre-fetched-images) instead.
 
 ## An image is blank
 

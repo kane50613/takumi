@@ -1,4 +1,4 @@
-import type { FailedImage } from "@takumi-rs/helpers/renderer";
+import { type FailedImage, shownUrl } from "@takumi-rs/helpers/renderer";
 
 const shownCharacters = 20;
 
@@ -27,7 +27,7 @@ function messageOf(cause: unknown): string {
  * @internal
  */
 export function warnFontLoadFailed(source: string, error: unknown): void {
-  warn(`Failed to load the font ${source}: ${messageOf(error)}`);
+  warn(`Failed to load the font ${shownUrl(source)}: ${messageOf(error)}`);
 }
 
 /**
@@ -58,6 +58,6 @@ export function warnUndrawn(
   }
 
   for (const { src, error } of failedImages) {
-    warn(`Failed to load the image ${src}: ${messageOf(error)}`);
+    warn(`Failed to load the image ${shownUrl(src)}: ${messageOf(error)}`);
   }
 }

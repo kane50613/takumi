@@ -22,6 +22,45 @@ export type FetchOptions = {
   allowUrl?: (url: string) => boolean;
 };
 
+const shownDataUrlLength = 64;
+
+/**
+ * `url` as an error prints it, without credentials and with a `data:` URL cut short.
+ *
+ * @internal
+ */
+export function shownUrl(url: string): string {
+  if (/^\s*data:/i.test(url) && url.length > shownDataUrlLength) {
+    return `${url.slice(0, shownDataUrlLength)}…`;
+  }
+
+  return url.replace(/^([^/?#]*\/\/)[^/?#]*@/, "$1");
+}
+
+/**
+ * Rejects a failed download of `url`: with the reason of the caller's abort, or else with `cause`,
+ * its message naming the URL and its name kept.
+ */
+function failDownload(
+  url: string,
+  cause: unknown,
+  options: FetchOptions & { init?: RequestInit },
+): never {
+  options.signal?.throwIfAborted();
+  options.init?.signal?.throwIfAborted();
+
+  const shown = shownUrl(url);
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  const Kind = cause instanceof TypeError ? TypeError : Error;
+  const error = new Kind(`${reason.replaceAll(url, shown)} fetching ${shown}`, { cause });
+
+  if (cause instanceof Error) {
+    error.name = cause.name;
+  }
+
+  throw error;
+}
+
 /** Fetches a URL, applying a timeout signal and throwing on a non-OK status. */
 export async function fetchOk(
   url: string,
@@ -34,11 +73,30 @@ export async function fetchOk(
 type FollowedResponse = { response: Response; url: string };
 
 /** Fetches a URL as {@link fetchOk} does, with the URL it ended at after redirects. */
-export async function fetchFollowed(
+async function fetchFollowed(
   url: string,
   options: FetchOptions & { init?: RequestInit },
 ): Promise<FollowedResponse> {
   return new FetchRequest(url, options).send();
+}
+
+/**
+ * Fetches a URL's body as {@link fetchFollowed} does, rejecting past `maxBytes`.
+ *
+ * @internal
+ */
+export async function fetchBody(
+  url: string,
+  options: FetchOptions & { init?: RequestInit },
+  maxBytes: number,
+): Promise<{ bytes: ArrayBuffer; url: string }> {
+  const followed = await fetchFollowed(url, options);
+
+  try {
+    return { bytes: await readBodyLimited(followed.response, maxBytes), url: followed.url };
+  } catch (error) {
+    failDownload(url, error, options);
+  }
 }
 
 class FetchRequest {
@@ -46,14 +104,16 @@ class FetchRequest {
   private readonly allowUrl: FetchOptions["allowUrl"];
   private readonly fetchImpl: FetchLike;
   private readonly init: RequestInit;
+  private readonly options: FetchOptions & { init?: RequestInit };
 
   constructor(url: string, options: FetchOptions & { init?: RequestInit }) {
     if (options.allowUrl && !options.allowUrl(url)) {
-      throw new Error(`URL blocked by allowUrl policy: ${url}`);
+      throw new Error(`URL blocked by allowUrl policy: ${shownUrl(url)}`);
     }
     this.url = url;
     this.allowUrl = options.allowUrl;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
+    this.options = options;
     this.init = {
       ...options.init,
       signal: new FetchDeadline(options, options.init?.signal).signal,
@@ -70,12 +130,20 @@ class FetchRequest {
     if (!followed.response.ok) {
       const { status, statusText } = followed.response;
 
-      throw new Error(`HTTP ${status} ${statusText} fetching ${this.url}`);
+      throw new Error(`HTTP ${status} ${statusText} fetching ${shownUrl(this.url)}`);
     }
     return followed;
   }
 
   private async attempt(url: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.retry(url, init);
+    } catch (error) {
+      failDownload(this.url, error, this.options);
+    }
+  }
+
+  private async retry(url: string, init: RequestInit): Promise<Response> {
     const method = init.method?.toUpperCase() ?? "GET";
     const canRetry = method === "GET" || method === "HEAD";
     for (let attempt = 0; ; attempt++) {
@@ -156,19 +224,19 @@ class FetchRequest {
       const next = new URL(location, current);
 
       if (!allowUrl(next.href)) {
-        throw new Error(`URL blocked by allowUrl policy: ${next.href}`);
+        throw new Error(`URL blocked by allowUrl policy: ${shownUrl(next.href)}`);
       }
       if (
         (next.protocol !== "https:" && next.protocol !== "http:") ||
         next.username ||
         next.password
       ) {
-        throw new Error(`Invalid redirect URL: ${next.href}`);
+        throw new Error(`Invalid redirect URL: ${shownUrl(next.href)}`);
       }
       init = FetchRequest.redirectInit(init, response.status, current, next);
       current = next.href;
     }
-    throw new Error(`Too many redirects fetching ${this.url}`);
+    throw new Error(`Too many redirects fetching ${shownUrl(this.url)}`);
   }
 
   // https://fetch.spec.whatwg.org/#http-redirect-fetch
