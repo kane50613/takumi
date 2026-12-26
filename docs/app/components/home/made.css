@@ -1,10 +1,35 @@
-/* The next picture covers the one before it from below. The first ones are there from the start. */
-.made [style*="url"] > .tile {
-  animation: made-cover 700ms cubic-bezier(0.23, 1, 0.32, 1);
+/* Both move by one tile at once, so the next picture pushes the last one out. */
+.made > li > .leaving {
+  animation: made-leave 900ms cubic-bezier(0.65, 0, 0.35, 1) both;
 }
 
-@keyframes made-cover {
+.made > li > .arriving {
+  animation: made-arrive 900ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+.made > li:nth-child(even) > * {
+  animation-delay: 70ms;
+}
+
+/* The four columns of `lg:grid-cols-4`. */
+@media (width >= 64rem) {
+  .made > li:nth-child(4n + 3) > * {
+    animation-delay: 140ms;
+  }
+
+  .made > li:nth-child(4n) > * {
+    animation-delay: 210ms;
+  }
+}
+
+@keyframes made-leave {
+  to {
+    transform: translateY(-100%);
+  }
+}
+
+@keyframes made-arrive {
   from {
-    clip-path: inset(100% 0 0);
+    transform: translateY(100%);
   }
 }
