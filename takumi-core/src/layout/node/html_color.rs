@@ -88,7 +88,7 @@ mod tests {
       ("ffcc88", [0xff, 0xcc, 0x88]),
       ("fc8", [0x0f, 0x0c, 0x08]),
       ("chucknorris", [0xc0, 0, 0]),
-      ("#ffcc8800", [0xff, 0x88, 0]),
+      ("#ffcc8800", [0xff, 0xc8, 0]),
       ("z", [0, 0, 0]),
     ] {
       let [red, green, blue] = rgb;
