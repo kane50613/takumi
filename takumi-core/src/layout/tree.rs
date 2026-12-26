@@ -64,8 +64,8 @@ use crate::{
     CascadeSource, ColorInput, ComputedStyle, ContainerName, ContainerType, ContentItem,
     ContentValue, Direction, Display, ElementAnimations, Float, FontUnits, LangAttribute, Length,
     LineHeight, LonghandId, MakeComputed, MatchedStyleKey, Position, PropertyMask, Registrations,
-    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, UnicodeBidi,
-    WhiteSpaceCollapse,
+    SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock, TextAlign,
+    UnicodeBidi, WhiteSpaceCollapse,
   },
   viewport::ColorScheme,
 };
@@ -881,11 +881,22 @@ thread_local! {
     .map(|direction| Rc::new(LayoutStyle { direction, ..LayoutStyle::default() }));
 }
 
-/// The layout of an anonymous block box in `context`, whose direction it inherits.
+/// The layout of an anonymous block box in `context`, whose direction it inherits, with a
+/// `text-align` that moves the blocks it holds.
 fn block_style(context: &RenderContext) -> Rc<LayoutStyle> {
-  let index = usize::from(context.style.inherited_data.direction == Direction::Rtl);
+  let inherited = &context.style.inherited_data;
+  let index = usize::from(inherited.direction == Direction::Rtl);
+  let shared = BLOCK_STYLES.with(|styles| Rc::clone(&styles[index]));
 
-  BLOCK_STYLES.with(|styles| Rc::clone(&styles[index]))
+  match inherited.text_align {
+    text_align @ (TextAlign::WebkitLeft | TextAlign::WebkitCenter | TextAlign::WebkitRight) => {
+      Rc::new(LayoutStyle {
+        text_align,
+        ..(*shared).clone()
+      })
+    }
+    _ => shared,
+  }
 }
 
 fn registered_custom_property_parent_style<'a>(

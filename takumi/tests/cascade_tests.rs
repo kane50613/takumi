@@ -2580,6 +2580,35 @@ fn measured_html(html: &str) -> MeasuredNode {
   measure_with_css(Node::container([node]), "body { margin: 0 }")
 }
 
+/// The offset of the first box `width` wide under `node`.
+fn x_of_width(node: &MeasuredNode, width: f32) -> Option<f32> {
+  if node.width == width {
+    return Some(node.transform[4]);
+  }
+
+  node
+    .children
+    .iter()
+    .find_map(|child| x_of_width(child, width))
+}
+
+/// `align` centers a block inside an inline box as it does the cell's own block, since the
+/// anonymous block around it inherits `text-align`.
+#[test]
+fn a_cell_align_centers_a_block_inside_an_inline_box() {
+  let x = |content: &str| {
+    let html = format!(
+      r#"<table width="300" cellspacing="0" cellpadding="0"><tr><td align="center">{content}</td></tr></table>"#
+    );
+
+    x_of_width(&measured_html(&html), 100.0)
+  };
+  let block = r#"<div style="width: 100px; height: 10px"></div>"#;
+
+  assert_eq!(x(block), Some(100.0));
+  assert_eq!(x(&format!("<span>{block}</span>")), Some(100.0));
+}
+
 /// HTML renders a closed `<details>` as its summary alone, an open one whole, and a `<details>`
 /// without a summary under the default one. https://github.com/kane50613/takumi/issues/2958
 #[test]
