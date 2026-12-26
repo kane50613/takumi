@@ -14,3 +14,5 @@ packages:
 ```
 
 `translate: none` works too, and an animation from or to it moves smoothly instead of jumping halfway.
+
+Animating a length into a percentage, such as `left: 0` to `left: 50%`, now ends each step where a browser does. The percentage was read against the viewport, and a device pixel ratio above 1 was applied twice.
