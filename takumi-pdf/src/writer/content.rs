@@ -1,6 +1,6 @@
 //! A low-level abstraction over a single content stream.
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc, slice, sync::Arc};
+use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc, slice, sync::Arc};
 
 use float_cmp::approx_eq;
 use pdf_writer::{Content, Finish, Name, Str, TextStr, types::TextRenderingMode};
@@ -60,6 +60,11 @@ pub(crate) struct ContentBuilder {
   /// A temporary buffer that's reused across the builder.
   scratch: Vec<u8>,
   pub(crate) active_marked_content: bool,
+  in_artifact: bool,
+  /// Where the operator that ended the last artifact is.
+  artifact_end: Option<Range<usize>>,
+  /// The operators between two adjacent artifacts, left out so that the two are one.
+  artifact_joins: Vec<Range<usize>>,
 }
 
 /// Stores either a device-specific color space,
@@ -68,6 +73,24 @@ pub(crate) struct ContentBuilder {
 enum ContentColorSpace {
   Device,
   Named(ResourceName),
+}
+
+/// `bytes` without the ascending, separate `ranges`.
+fn without_ranges(bytes: Vec<u8>, ranges: &[Range<usize>]) -> Vec<u8> {
+  if ranges.is_empty() {
+    return bytes;
+  }
+
+  let mut kept = Vec::with_capacity(bytes.len());
+  let mut from = 0;
+
+  for range in ranges {
+    kept.extend_from_slice(&bytes[from..range.start]);
+    from = range.end;
+  }
+
+  kept.extend_from_slice(&bytes[from..]);
+  kept
 }
 
 impl ContentBuilder {
@@ -83,6 +106,9 @@ impl ContentBuilder {
       bbox: None,
       scratch: Vec::new(),
       active_marked_content: false,
+      in_artifact: false,
+      artifact_end: None,
+      artifact_joins: Vec::new(),
     }
   }
 
@@ -101,7 +127,7 @@ impl ContentBuilder {
     sc.register_limits(buf.limits());
 
     Stream::new(
-      buf.into_vec(),
+      without_ranges(buf.into_vec(), &self.artifact_joins),
       self.bbox.unwrap_or(UNIT_RECT),
       self.validation_errors.into_iter().collect(),
       self.rd_builder.finish(),
@@ -116,9 +142,19 @@ impl ContentBuilder {
   }
 
   #[track_caller]
-  pub(crate) fn start_marked_content(&mut self, name: Name) {
+  pub(crate) fn start_artifact(&mut self) {
     self.start_marked_content_prelude();
-    self.content.begin_marked_content(name);
+    self.in_artifact = true;
+
+    let start = self.content.len();
+
+    self
+      .content
+      .begin_marked_content(ContentTag::Artifact.name());
+
+    if let Some(end) = self.artifact_end.take().filter(|end| end.end == start) {
+      self.artifact_joins.push(end.start..self.content.len());
+    }
   }
 
   #[track_caller]
@@ -158,8 +194,14 @@ impl ContentBuilder {
       return;
     }
 
+    let start = self.content.len();
+
     self.content.end_marked_content();
     self.active_marked_content = false;
+
+    if std::mem::take(&mut self.in_artifact) {
+      self.artifact_end = Some(start..self.content.len());
+    }
   }
 
   pub(crate) fn concat_transform(&mut self, transform: &Affine) {

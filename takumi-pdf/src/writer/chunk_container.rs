@@ -159,25 +159,34 @@ impl ChunkContainer {
       pdf.set_binary_marker(b"AAAA")
     }
 
-    // The structure tree's dictionaries compress well together and are the
-    // bulk of a tagged document, so they move into object streams, which
-    // exist from PDF 1.5 onwards like the cross-reference stream that has to
-    // point at them.
+    // The structure tree is the bulk of a tagged document and compresses well,
+    // so it moves into object streams, which exist from PDF 1.5 onwards like
+    // the cross-reference stream that has to point at them.
     let object_stream = if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf15 {
-      self.non_stream.struct_elements.take().and_then(|chunk| {
-        let renumbered = chunk.renumber(|old| remapper.get(old));
-        let packed = object_stream::pack(&renumbered, &mut remapped_ref, &mut pdf);
+      let mut tree = sc.new_chunk();
+      let root = self.non_stream.struct_tree_root.as_ref();
 
-        // Put the chunk back for the visit below to write as it stands.
-        if packed.is_none() {
-          self.non_stream.struct_elements = Some(chunk);
-        }
+      for chunk in self
+        .non_stream
+        .struct_elements
+        .iter()
+        .chain(root.map(|(_, chunk)| chunk))
+      {
+        chunk.renumber_into(&mut tree, |old| remapper.get(old));
+      }
 
-        packed
-      })
+      object_stream::pack(&tree, &mut remapped_ref, &mut pdf)
     } else {
       None
     };
+
+    if object_stream.is_some() {
+      self.non_stream.struct_elements = None;
+
+      if let Some((_, chunk)) = &mut self.non_stream.struct_tree_root {
+        *chunk = sc.new_chunk();
+      }
+    }
 
     // Write the chunks in all the fields.
     self.visit(sc, &mut |chunk| {

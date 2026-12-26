@@ -2620,31 +2620,15 @@ fn color_filters() {
 
 /// Collects the `rg` fill colors from the deflated page content streams.
 fn fill_colors(pdf: &[u8]) -> Vec<String> {
-  let mut colors = Vec::new();
-  let mut rest = pdf;
-
-  while let Some(start) = find(rest, b"stream\n") {
-    let body = &rest[start + 7..];
-    let Some(end) = find(body, b"endstream") else {
-      break;
-    };
-    let mut decoded = Vec::new();
-
-    if ZlibDecoder::new(&body[..end])
-      .read_to_end(&mut decoded)
-      .is_ok()
-    {
-      let text = String::from_utf8_lossy(&decoded).into_owned();
-
-      colors.extend(
-        text
-          .lines()
-          .filter_map(|line| line.split_once(" rg").map(|(color, _)| color.to_string())),
-      );
-    }
-    rest = &body[end..];
-  }
-  colors
+  content_streams(pdf)
+    .iter()
+    .flat_map(|stream| {
+      String::from_utf8_lossy(stream)
+        .lines()
+        .filter_map(|line| line.split_once(" rg").map(|(color, _)| color.to_string()))
+        .collect::<Vec<_>>()
+    })
+    .collect()
 }
 
 /// A gradient is built in pixels, and the shading pattern that carries it is
@@ -2862,8 +2846,44 @@ fn text_show_operators(pdf: &[u8]) -> usize {
     .count()
 }
 
-/// Every deflated content stream in the document, in file order.
+/// Tagging a long table costs what its cells need, not what their object numbers spell out.
+#[test]
+fn tagging_a_long_table_stays_small() {
+  let rows: String = (0..500)
+    .map(|row| {
+      format!(
+        "<tr><td>{row}</td><td>Item {row}</td><td>{}</td></tr>",
+        row * 7
+      )
+    })
+    .collect();
+  let html = format!("<table>{rows}</table>");
+  let size = |tagging| {
+    render(
+      PdfOptions::builder()
+        .node(from_html(&html, FromHtmlOptions::default()).expect("parse the table"))
+        .page(PageOptions::A4)
+        .fonts(&fonts())
+        .tagged(tagging)
+        .build(),
+    )
+    .expect("render the table")
+    .len()
+  };
+  let bytes_per_cell = (size(Tagging::On) - size(Tagging::Off)) / 1500;
+
+  assert!(bytes_per_cell < 22, "{bytes_per_cell} bytes for each cell");
+}
+
+/// Every deflated stream in the document that draws, in file order.
 fn content_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
+  inflated_streams(pdf, |dict| {
+    find(dict, b"/ObjStm").is_none() && find(dict, b"/XRef").is_none()
+  })
+}
+
+/// The deflated streams whose dictionary `keep` accepts, in file order.
+fn inflated_streams(pdf: &[u8], keep: impl Fn(&[u8]) -> bool) -> Vec<Vec<u8>> {
   let mut streams = Vec::new();
   let mut rest = pdf;
 
@@ -2874,9 +2894,10 @@ fn content_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
     };
     let mut decoded = Vec::new();
 
-    if ZlibDecoder::new(&body[..end])
-      .read_to_end(&mut decoded)
-      .is_ok()
+    if keep(&rest[..start])
+      && ZlibDecoder::new(&body[..end])
+        .read_to_end(&mut decoded)
+        .is_ok()
     {
       streams.push(decoded);
     }
@@ -2900,9 +2921,9 @@ fn content_lines(pdf: &[u8]) -> impl Iterator<Item = Vec<u8>> {
 fn inflated_text(pdf: &[u8]) -> String {
   let mut text = String::from_utf8_lossy(pdf).into_owned();
 
-  for line in content_lines(pdf) {
+  for stream in inflated_streams(pdf, |_| true) {
     text.push('\n');
-    text.push_str(&String::from_utf8_lossy(&line));
+    text.push_str(&String::from_utf8_lossy(&stream));
   }
 
   text
