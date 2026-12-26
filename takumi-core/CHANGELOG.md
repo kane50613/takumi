@@ -1,3 +1,76 @@
+## takumi-core@0.41.1
+
+### Render a still stretch of an animation once
+
+`write_animation` and `render_animation` now reuse a rendered frame until the scene can change. A scene with no animation renders once, and an animated image renders again when its next frame is due. The output is unchanged.
+
+### Keep text around a `<br>` in one flex or grid item
+
+Text with a `<br>` directly inside a flex or grid container split into separate items, which sat side by side instead of on two lines. It is now one item, as in browsers.
+
+### Read animated PNGs faster
+
+An animated PNG whose frames build on each other decodes in 16% to 20% less time.
+
+### Read `aspect-ratio: auto <ratio>`
+
+takumi dropped `aspect-ratio: auto 16 / 9` as invalid. It now reads it as browsers do: replaced content keeps its natural ratio, anything else takes the ratio, and the ratio sizes the content box even under `box-sizing: border-box`.
+
+```css
+img {
+  aspect-ratio: auto 4 / 3;
+} /* 4 / 3 until the image has a size of its own */
+```
+
+An animated `aspect-ratio` now moves by the logarithm of the ratio, as CSS defines, so it is halfway at `2` between `1` and `4`.
+
+### Drop negative `flex-grow` and `flex-shrink`
+
+A negative flex factor is invalid CSS. takumi now drops the declaration with a warning, as browsers do, in `flex-grow`, `flex-shrink`, the `flex` shorthand and the `grow-*` and `shrink-*` utilities. Before, it laid the item out with the negative value.
+
+### Inline SVG with a filter now shows in SVG output
+
+When SVG output embeds an inline `<svg>` as a `data:` image, the markup now declares its namespaces and is valid XML. Before, it had no `xmlns`, so browsers drew nothing.
+
+### Place fallback accents from the drawn outline
+
+When a font has no anchor data for an accent, Takumi now places the accent by measuring the same outline it draws. In a variable font, such an accent can move by a few font units.
+
+### Round inner corners from the used `border-radius`
+
+A `border-radius` too large for its box is scaled down to fit. takumi shrank the padding and content box corners from the radius as written, so when the corners differ, `background-clip`, border edges and content clipping could round them far more than the outer edge.
+
+```css
+/* On an 80px box the content box's top-left corner was 8px round, and is now 1px, as in browsers. */
+.leaf {
+  padding: 20px;
+  border-radius: 50px 110px 80px 40px;
+  background-clip: content-box;
+}
+```
+
+### Phone photos are no longer drawn sideways
+
+Takumi now applies the EXIF orientation of a JPEG, PNG or WebP image, as browsers do with the initial `image-orientation: from-image`. Before, it drew the pixels in the order the file stored them.
+
+The natural size of a rotated image changes with it. A photo stored as 4032×3024 with a quarter-turn orientation now measures 3024×4032, so a box sized from the image lays out differently.
+
+### CMYK and YCCK JPEGs draw in their own colors
+
+A CMYK or YCCK JPEG now converts to RGB as Chrome converts it. Before, its black channel was read as alpha, so black turned transparent and other colors came out wrong.
+
+### Read animated GIFs with colors past their color table
+
+Some GIF writers mark transparent pixels with a color number their color table does not have. Every frame after the first of such a GIF came out broken. takumi now reads them as browsers do, and decodes GIFs faster.
+
+### Paint flex and grid items in `order`
+
+`order` moved flex and grid items but they still painted in document order, so an overlapping item could cover one that comes after it. Images, SVG and PDF now paint them in order-modified document order, as browsers do.
+
+### Lay out text faster
+
+Pages with a lot of text render faster in WebAssembly, most of all those with `text-align: justify` or `text-transform: capitalize`. The output is unchanged.
+
 ## takumi-core@0.41.0
 
 ### Spaces around a link or image URL are ignored

@@ -1,3 +1,17 @@
+## @takumi-rs/wasm@2.24.1
+
+### `tabular-nums` works with the built-in font
+
+Columns of numbers now line up without loading a font. The built-in Geist had lost its tabular digits when it was cut down to Latin, so `font-variant-numeric: tabular-nums` changed nothing.
+
+### Place fallback accents from the drawn outline
+
+When a font has no anchor data for an accent, Takumi now places the accent by measuring the same outline it draws. In a variable font, such an accent can move by a few font units.
+
+### Lay out text faster
+
+Pages with a lot of text render faster in WebAssembly, most of all those with `text-align: justify` or `text-transform: capitalize`. The output is unchanged.
+
 ## @takumi-rs/wasm@2.24.0
 
 ### Draw blurs, shadows, and photos faster in WebAssembly

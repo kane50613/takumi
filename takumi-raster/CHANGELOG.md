@@ -1,3 +1,23 @@
+## takumi-raster@0.11.1
+
+### Render a still stretch of an animation once
+
+`write_animation` and `render_animation` now reuse a rendered frame until the scene can change. A scene with no animation renders once, and an animated image renders again when its next frame is due. The output is unchanged.
+
+### Render `backdrop-filter` faster
+
+The pixels behind an element that is not rotated or skewed are now copied before they are filtered, instead of sampled one by one. The output is unchanged.
+
+### GIF frames keep their opaque pixels beside transparent ones
+
+In an animated GIF, a frame with more than 256 colors and any transparent pixel now keeps one palette index for transparency. Before, some opaque pixels got the same index and showed as holes.
+
+### Animated GIFs encode several times faster and lose fewer colors
+
+Each frame now writes only the pixels that changed, and a new color reduction replaces the slower one. On one thread, 24 frames of 800×420 encode about 57 times faster when a progress bar moves, and about 5 times faster when a gradient changes everywhere. Frames with more than 256 colors stay closer to the source, and most files get smaller.
+
+A shape that moves over a transparent background no longer leaves a trail.
+
 ## takumi-raster@0.11.0
 
 ### Draw blurs, shadows, and photos faster in WebAssembly
