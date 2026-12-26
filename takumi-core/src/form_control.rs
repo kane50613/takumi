@@ -245,7 +245,7 @@ fn number_attribute(node: &Node, name: &str) -> Option<f64> {
   value[..end]
     .parse()
     .ok()
-    .filter(|number: &f64| number.abs() <= f64::from(f32::MAX))
+    .filter(|number: &f64| number.is_finite())
 }
 
 /// Blink's `HTMLProgressElement::position`.
@@ -288,8 +288,9 @@ fn meter_gauge(node: &Node) -> ControlPart {
   } else {
     GaugeRegion::Suboptimum
   };
-  let ratio = if max > min {
-    ((value - min) / (max - min)) as f32
+  let range = max - min;
+  let ratio = if range > 0.0 && range.is_finite() {
+    ((value - min) / range) as f32
   } else {
     0.0
   };
@@ -518,6 +519,10 @@ mod tests {
     assert_eq!(position(&[("value", "5e-1x")]), at(Some(0.5)));
     assert_eq!(position(&[("value", "0.5e+")]), at(Some(0.5)));
     assert_eq!(position(&[("value", "1e999")]), at(Some(0.0)));
+    assert_eq!(
+      position(&[("value", "5e39"), ("max", "1e40")]),
+      at(Some(0.5))
+    );
     assert_eq!(position(&[("value", "+-1")]), at(Some(0.0)));
   }
 
