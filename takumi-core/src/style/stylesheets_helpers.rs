@@ -54,12 +54,12 @@ impl<'de> CssInputParseError<'de> {
     }
   }
 
-  /// Whether the input was a boolean.
-  pub(crate) fn is_boolean(&self) -> bool {
+  /// Whether the input was `false`.
+  pub(crate) fn is_false(&self) -> bool {
     matches!(
       self,
       Self::UnexpectedType {
-        unexpected: CssUnexpected::Bool(_),
+        unexpected: CssUnexpected::Bool(false),
         ..
       }
     )

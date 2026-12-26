@@ -3297,8 +3297,8 @@ impl StyleDeclarationBlock {
             DeclarationOrigin::StyleObject,
           ));
 
-          // React writes nothing for a boolean or an empty string.
-          if !(error.is_boolean()
+          // `condition && value` gives `false`, and React writes nothing for it or an empty string.
+          if !(error.is_false()
             || matches!(error, CssInputParseError::Value { .. }) && value.is_empty())
           {
             return Some(DroppedObjectValue {

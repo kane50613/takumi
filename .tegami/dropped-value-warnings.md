@@ -17,6 +17,7 @@ It stays quiet where the value has a fallback or was written for another engine:
 - Another declaration of the property in the same rule or style object was accepted, such as `display: block; display: run-in`.
 - The property or value has a vendor prefix, such as `width: -moz-fit-content`.
 - A style sheet rule matches no element.
+- A style object holds `false`, which `condition && value` leaves behind, or an empty string.
 
 A style object's invalid value already warned, and follows the same rules now. A property name inside an `@supports` condition no longer warns.
 
