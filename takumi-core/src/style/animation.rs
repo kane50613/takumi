@@ -394,24 +394,24 @@ fn tailwind_animation_keyframes(name: &str) -> Option<KeyframesRule> {
       keyframes: vec![
         keyframe(
           0.0,
-          [StyleDeclaration::translate(SpacePair::from_pair(
+          [StyleDeclaration::translate(Some(SpacePair::from_pair(
             Length::Px(0.0),
             Length::Percentage(-25.0),
-          ))],
+          )))],
         ),
         keyframe(
           0.5,
-          [StyleDeclaration::translate(SpacePair::from_pair(
+          [StyleDeclaration::translate(Some(SpacePair::from_pair(
             Length::Px(0.0),
             Length::Percentage(0.0),
-          ))],
+          )))],
         ),
         keyframe(
           1.0,
-          [StyleDeclaration::translate(SpacePair::from_pair(
+          [StyleDeclaration::translate(Some(SpacePair::from_pair(
             Length::Px(0.0),
             Length::Percentage(-25.0),
-          ))],
+          )))],
         ),
       ],
       media_queries: Vec::new(),
@@ -757,6 +757,11 @@ impl_passthrough_animatable!(
 );
 
 impl Animatable for Length {
+  /// `translate: none`, which interpolates as no movement.
+  fn missing_value() -> Option<Self> {
+    Some(Self::zero())
+  }
+
   fn interpolate(
     &mut self,
     from: &Self,
@@ -1370,6 +1375,24 @@ mod tests {
       target,
       Transform::Translate(Length::Px(10.0), Length::Px(20.0))
     );
+  }
+
+  #[test]
+  fn translate_interpolates_none_as_no_movement() {
+    let moved = Some(SpacePair::from_pair(Length::Px(100.0), Length::Px(40.0)));
+    let quarter = |from, to| {
+      Option::<SpacePair<Length>>::interpolated(from, to, 0.25, &sizing(), current_color().into())
+    };
+
+    assert_eq!(
+      quarter(&None, &moved),
+      Some(SpacePair::from_pair(Length::Px(25.0), Length::Px(10.0)))
+    );
+    assert_eq!(
+      quarter(&moved, &None),
+      Some(SpacePair::from_pair(Length::Px(75.0), Length::Px(30.0)))
+    );
+    assert_eq!(quarter(&None, &None), None);
   }
 
   #[test]

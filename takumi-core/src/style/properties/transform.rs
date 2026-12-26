@@ -799,12 +799,12 @@ impl Transform {
 pub(crate) fn parse_translate_property<'i>(
   input: &mut Parser<'i>,
   mode: ParseMode,
-) -> ParseResult<'i, SpacePair<Length>> {
+) -> ParseResult<'i, Option<SpacePair<Length>>> {
   if input
     .try_parse(|input| input.expect_ident_matching("none"))
     .is_ok()
   {
-    return Ok(SpacePair::default());
+    return Ok(None);
   }
 
   let x = Length::from_css_in(input, mode)?;
@@ -812,7 +812,7 @@ pub(crate) fn parse_translate_property<'i>(
     .try_parse(|input| Length::from_css_in(input, mode))
     .unwrap_or_else(|_| Length::zero());
 
-  Ok(SpacePair::from_pair(x, y))
+  Ok(Some(SpacePair::from_pair(x, y)))
 }
 
 impl<'i> FromCss<'i> for Transform {

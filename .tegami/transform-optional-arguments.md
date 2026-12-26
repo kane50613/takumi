@@ -13,4 +13,4 @@ packages:
 + moves 20px right
 ```
 
-`translate: none` works too.
+`translate: none` works too, and an animation from or to it moves smoothly instead of jumping halfway.
