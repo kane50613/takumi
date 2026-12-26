@@ -31,17 +31,16 @@ export function Made({ projects }: { projects: Project[] }) {
     let timer: ReturnType<typeof setInterval> | undefined;
 
     const change = async () => {
-      // Nothing changes under a pointer or the keyboard.
-      if (isPaused() || document.hidden || list.matches(":hover, :focus-within")) {
-        return;
-      }
-
       await Promise.allSettled(
         batchAt(projects, turn + 1).map(({ image }) =>
           Object.assign(new Image(), { src: image }).decode(),
         ),
       );
-      setTurn(turn + 1);
+
+      // Nothing changes under a pointer or the keyboard.
+      if (!isPaused() && !document.hidden && !list.matches(":hover, :focus-within")) {
+        setTurn(turn + 1);
+      }
     };
 
     const seen = new IntersectionObserver(([{ isIntersecting }]) => {
