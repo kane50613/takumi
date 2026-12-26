@@ -1,3 +1,28 @@
+## takumi-pdf@0.23.1
+
+### A PDF render no longer fails on `blur()` or `drop-shadow()`
+
+An element with `filter: blur()` or `drop-shadow()` used to fail the whole PDF render. PDF output now draws the element without that function and warns once for each such function. Color functions in the same `filter` still apply.
+
+```diff
+- A PDF cannot draw filter: blur(4px)
++ takumi: left out `blur(4px)` of the `filter` of <div>, since a PDF cannot draw it.
+```
+
+### Tagged PDFs with long tables are smaller
+
+A tagged PDF now stores its structure tree and its object table more compactly, and marks neighboring decorations, such as the borders of a table's cells, as one artifact. The pages and tags are the same.
+
+### `tabular-nums` works with the built-in font
+
+Columns of numbers now line up without loading a font. The built-in Geist had lost its tabular digits when it was cut down to Latin, so `font-variant-numeric: tabular-nums` changed nothing.
+
+### Phone photos are no longer drawn sideways
+
+Takumi now applies the EXIF orientation of a JPEG, PNG or WebP image, as browsers do with the initial `image-orientation: from-image`. Before, it drew the pixels in the order the file stored them.
+
+The natural size of a rotated image changes with it. A photo stored as 4032×3024 with a quarter-turn orientation now measures 3024×4032, so a box sized from the image lays out differently.
+
 ## takumi-pdf@0.23.0
 
 ### A list item's marker stays on the page the item starts on

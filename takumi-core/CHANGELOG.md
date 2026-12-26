@@ -1,3 +1,19 @@
+## takumi-core@0.41.1
+
+### CMYK and YCCK JPEGs draw in their own colors
+
+A CMYK or YCCK JPEG now converts to RGB as Chrome converts it. Before, its black channel was read as alpha, so black turned transparent and other colors came out wrong.
+
+### Inline SVG with a filter now shows in SVG output
+
+When SVG output embeds an inline `<svg>` as a `data:` image, the markup now declares its namespaces and is valid XML. Before, it had no `xmlns`, so browsers drew nothing.
+
+### Phone photos are no longer drawn sideways
+
+Takumi now applies the EXIF orientation of a JPEG, PNG or WebP image, as browsers do with the initial `image-orientation: from-image`. Before, it drew the pixels in the order the file stored them.
+
+The natural size of a rotated image changes with it. A photo stored as 4032×3024 with a quarter-turn orientation now measures 3024×4032, so a box sized from the image lays out differently.
+
 ## takumi-core@0.41.0
 
 ### Spaces around a link or image URL are ignored
