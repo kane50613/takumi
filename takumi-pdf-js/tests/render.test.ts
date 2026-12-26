@@ -494,3 +494,22 @@ test("a header's invalid style value warns and the PDF still renders", async () 
     warn.mockRestore();
   }
 });
+
+test("warns about an option it does not have", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const mistaken = { heder: container({ children: [text("Header")] }), stylesheets: ["p {}"] };
+  const loading = { loadFallbacks: () => [], signal: AbortSignal.timeout(60_000) };
+
+  try {
+    await renderer.render(container({ children: [text("Body")] }), { ...mistaken, ...loading });
+
+    expect(warn.mock.calls).toEqual([
+      [
+        "takumi: ignored the option `heder`, since `render` has no option of that name. Did you mean `header`?",
+      ],
+      ["takumi: ignored the option `stylesheets`, since `render` has no option of that name."],
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
