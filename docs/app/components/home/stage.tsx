@@ -255,8 +255,12 @@ export function Stage() {
   };
 
   return (
-    <div ref={stage} className="relative grid min-h-0 flex-1 place-items-center overflow-x-clip">
-      <div ref={frame} className="relative aspect-[1200/630] w-[min(92%,calc((100svh-16rem)*1.9))]">
+    <div ref={stage} className="relative min-h-0 flex-1 overflow-x-clip">
+      {/* Centered by a transform, so a frame that changes shape counts as no layout shift. */}
+      <div
+        ref={frame}
+        className="absolute top-1/2 left-1/2 aspect-[1200/630] w-[min(92%,calc((100svh-16rem)*1.9))] -translate-x-1/2 -translate-y-1/2"
+      >
         {!live && (
           <img
             src="/home/mark.webp"
