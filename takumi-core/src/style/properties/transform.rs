@@ -10,7 +10,7 @@ use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_c
 
 use crate::style::{
   AbsoluteColor, Angle, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed,
-  ParseMode, ParseResult, PercentageNumber, SizingContext, ToCss, discrete, lerp,
+  ParseMode, ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, discrete, lerp,
   parse_nested_block, unexpected_token,
 };
 
@@ -704,15 +704,16 @@ impl Transform {
     let parse: fn(&mut Parser<'i>, ParseMode) -> ParseResult<'i, Self> = match_ignore_ascii_case! {&function,
       "translate" => |input, mode| {
         let x = mode.length(input)?;
-
-        mode.skip_separator(input)?;
-
-        let y = if mode == ParseMode::SvgAttribute {
-          input
-            .try_parse(|input| mode.length(input))
-            .unwrap_or_else(|_| Length::zero())
+        let has_comma = input.try_parse(Parser::expect_comma).is_ok();
+        let has_y = if mode == ParseMode::SvgAttribute {
+          !input.is_exhausted()
         } else {
+          has_comma
+        };
+        let y = if has_y {
           mode.length(input)?
+        } else {
+          Length::zero()
         };
 
         Ok(Self::Translate(x, y))
@@ -751,8 +752,12 @@ impl Transform {
       )),
       "skew" => |input, mode| {
         let x = mode.angle(input)?;
-        mode.skip_separator(input)?;
-        let y = mode.angle(input)?;
+        let has_comma = input.try_parse(Parser::expect_comma).is_ok();
+        let y = if has_comma || mode == ParseMode::SvgAttribute {
+          mode.angle(input)?
+        } else {
+          Angle::zero()
+        };
 
         Ok(Self::Skew(x, y))
       },
@@ -788,6 +793,26 @@ impl Transform {
 
     parse_nested_block(parser, |input| parse(input, mode))
   }
+}
+
+/// The `translate` property: `none`, or an x with an optional y, which is zero when left out.
+pub(crate) fn parse_translate_property<'i>(
+  input: &mut Parser<'i>,
+  mode: ParseMode,
+) -> ParseResult<'i, Option<SpacePair<Length>>> {
+  if input
+    .try_parse(|input| input.expect_ident_matching("none"))
+    .is_ok()
+  {
+    return Ok(None);
+  }
+
+  let x = Length::from_css_in(input, mode)?;
+  let y = input
+    .try_parse(|input| Length::from_css_in(input, mode))
+    .unwrap_or_else(|_| Length::zero());
+
+  Ok(Some(SpacePair::from_pair(x, y)))
 }
 
 impl<'i> FromCss<'i> for Transform {
@@ -1005,9 +1030,31 @@ mod tests {
 
   #[test]
   fn transform_errors_reject_missing_trailing_and_unknown_tokens() {
-    assert!(Transform::from_css_str("translate(1px)").is_err());
     assert!(Transforms::from_css_str("translateX(1px) trailing").is_err());
     assert!(Transforms::from_css_str("spin(1deg)").is_err());
+  }
+
+  #[test]
+  fn an_omitted_second_argument_is_zero_for_translate_and_skew() {
+    assert_eq!(
+      Transform::from_css_str("translate(1px)"),
+      Ok(Transform::Translate(Length::Px(1.0), Length::zero()))
+    );
+    assert_eq!(
+      Transform::from_css_str("skew(20deg)"),
+      Ok(Transform::Skew(Angle::new(20.0), Angle::zero()))
+    );
+    assert_eq!(
+      Transform::from_css_str("skew(0, 0)"),
+      Ok(Transform::Skew(Angle::zero(), Angle::zero()))
+    );
+  }
+
+  #[test]
+  fn transform_arguments_need_their_commas() {
+    for css in ["translate(1px,)", "translate()", "skew(20deg 10deg)"] {
+      assert!(Transform::from_css_str(css).is_err(), "{css}");
+    }
   }
 
   #[test]
