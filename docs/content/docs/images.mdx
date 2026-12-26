@@ -46,7 +46,7 @@ Write `<svg>` in the markup. `currentColor` takes the text color around it, and 
 </div>
 ```
 
-An SVG file in an `<img>` is drawn on its own, so `currentColor` in it is black.
+An SVG file in an `<img>` does not see the text color of the page. `currentColor` in it is black, unless the file sets a `color`.
 
 ## Pre-fetched images
 
