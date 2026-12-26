@@ -67,12 +67,10 @@ impl Container<'_> {
       height,
       is_premultiplied,
     };
-    Ok(
-      item
-        .turns
-        .iter()
-        .fold(picture, |picture, turn| picture.turn(*turn)),
-    )
+    item
+      .turns
+      .iter()
+      .try_fold(picture, |picture, turn| picture.turn(*turn))
   }
 
   /// One picture, put together when the file stores it in parts.
@@ -372,7 +370,7 @@ impl Plane {
 }
 
 impl Rgba {
-  fn turn(self, turn: Turn) -> Self {
+  pub(super) fn turn(self, turn: Turn) -> Result<Self, Error> {
     let (width, height) = (self.width, self.height);
     let pixels = self.data.as_chunks::<4>().0;
     let at = |x: usize, y: usize| pixels[y * width + x];
@@ -381,6 +379,9 @@ impl Rgba {
         // The file gave its own size, which the picture may not have.
         let (left, top) = (left.min(width), top.min(height));
         let (w, h) = (w.min(width - left), h.min(height - top));
+        if w == 0 || h == 0 {
+          return Err(Error::Malformed);
+        }
         (
           (w, h),
           (0..h)
@@ -404,7 +405,7 @@ impl Rgba {
           .copied()
           .collect(),
       ),
-      Turn::Rotate(0) => return self,
+      Turn::Rotate(0) => return Ok(self),
       Turn::Rotate(2) => ((width, height), pixels.iter().rev().copied().collect()),
       Turn::Rotate(quarters) => {
         let is_left = quarters == 1;
@@ -420,11 +421,11 @@ impl Rgba {
         ((height, width), turned.collect())
       }
     };
-    Self {
+    Ok(Self {
       data: data.into_flattened(),
       width: new.0,
       height: new.1,
       ..self
-    }
+    })
   }
 }

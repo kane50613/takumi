@@ -1,4 +1,4 @@
-use super::{Container, avif_dimensions, decode, decode_avif};
+use super::{Container, Error, Turn, avif_dimensions, decode, decode_avif, rgba::Rgba};
 use crate::resources::image_decoder::detect_image_format;
 
 /// Each picture, with the FNV-1a sum of its samples as `dav1d` 1.5.5 decodes them.
@@ -94,6 +94,33 @@ fn an_avif_sequence_without_a_still_brand_is_not_detected() {
   assert!(detect_image_format(&brands(b"mif1\0\0\0\0miafavif")).is_some());
   assert!(detect_image_format(&brands(b"avis\0\0\0\0msf1")).is_none());
   assert!(detect_image_format(&brands(b"mif1avif")).is_none());
+}
+
+#[test]
+fn every_way_to_write_the_size_of_the_first_box_is_detected() {
+  let brands = b"mif1\0\0\0\0avif";
+  let to_the_end = [&[0; 4][..], b"ftyp", brands].concat();
+  let long = [&[0, 0, 0, 1][..], b"ftyp", &28u64.to_be_bytes(), brands].concat();
+  let too_short = [&[0, 0, 0, 1][..], b"ftyp", &24u64.to_be_bytes(), brands].concat();
+  assert!(detect_image_format(&to_the_end).is_some());
+  assert!(detect_image_format(&long).is_some());
+  assert!(detect_image_format(&too_short).is_none());
+}
+
+#[test]
+fn a_crop_outside_the_picture_is_an_error() {
+  let turn = |rectangle| {
+    let picture = Rgba {
+      data: vec![0; 8],
+      width: 2,
+      height: 1,
+      is_premultiplied: false,
+    };
+    picture.turn(Turn::Crop(rectangle))
+  };
+  assert!(turn([1, 0, 4, 1]).is_ok_and(|picture| picture.width == 1));
+  assert!(matches!(turn([2, 0, 2, 1]), Err(Error::Malformed)));
+  assert!(matches!(turn([0, 1, 2, 1]), Err(Error::Malformed)));
 }
 
 #[derive(Default)]

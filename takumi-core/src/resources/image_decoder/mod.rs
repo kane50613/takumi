@@ -278,7 +278,19 @@ fn is_avif(bytes: &[u8]) -> bool {
   let Some((&[a, b, c, d, b'f', b't', b'y', b'p'], brands)) = bytes.split_first_chunk() else {
     return false;
   };
-  let length = (u32::from_be_bytes([a, b, c, d]) as usize).saturating_sub(8);
+  let (length, brands) = match u32::from_be_bytes([a, b, c, d]) {
+    // The box reaches to the end of the file.
+    0 => (brands.len(), brands),
+    // The size follows in eight bytes.
+    1 => match brands.split_first_chunk() {
+      Some((&size, brands)) => (
+        usize::try_from(u64::from_be_bytes(size).saturating_sub(16)).unwrap_or(usize::MAX),
+        brands,
+      ),
+      None => return false,
+    },
+    size => ((size as usize).saturating_sub(8), brands),
+  };
   let (brands, _) = brands[..length.min(brands.len())].as_chunks::<4>();
 
   // The second word is a version.
