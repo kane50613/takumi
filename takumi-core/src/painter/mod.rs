@@ -14,7 +14,7 @@ mod text;
 mod text_clip;
 
 pub use self::{
-  background::{BackgroundClipArea, BoxBackground},
+  background::{BackgroundClipArea, BoxBackground, MaskStroke},
   border::BoxBorderPainter,
   content::{OwnContent, PaintedInline},
   outline::{InlineOutlines, PendingOutline},

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{slice, sync::Arc};
 
 use crate::pixmap::{Mask, Pixmap};
 use takumi_core::{
@@ -6,19 +6,23 @@ use takumi_core::{
     ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size,
     transformed_rect_extents,
   },
+  layout::background_image_geometry::BackgroundLayer,
   paint_property::{ClipKind, ClipNode},
-  painter::BoxBackground,
+  painter::{BackgroundClipArea, BoxBackground},
   resources::glyph_cache::GlyphCache,
   scene::SceneBounds,
 };
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
-  BorderProperties, Canvas, Placement, RenderContext, Result, Style, background_image_layers,
-  checked_area, coverage, draw_border_box_layers,
+  BorderProperties, Canvas, Placement, RenderContext, Result, Style,
+  background_drawing::{BackgroundTile, ColorTile, TileLayer, tile_layers},
+  background_image_layers, checked_area, coverage, draw_border_box_layers,
   matrix::{map_rect, resolution_scale},
-  mul_div_255, placement_overlap,
-  style::Affine,
+  mul_div_255,
+  node_paint::{draw_frame_layers, within_shape},
+  placement_overlap,
+  style::{Affine, BlendMode, Color},
 };
 
 /// What a node's `mask-image` does to the box and its descendants.
@@ -187,16 +191,90 @@ impl NodeMask {
     .and_then(|bounds| viewport.clamp_bounds(bounds)) else {
       return Ok(Some(Self::Hidden));
     };
-    let layer = canvas.begin_effect_subcanvas(placement)?;
-    let painted = draw_border_box_layers(&mask, layers, border, false, context, canvas);
-    let alpha = alpha_mask(canvas.take_subcanvas(layer).data());
-
-    painted?;
+    let alpha = if mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
+      alpha_of(placement, canvas, |canvas| {
+        draw_border_box_layers(&mask, layers, border, false, context, canvas)
+      })?
+    } else {
+      composite_layers(&mask, layout, border, placement, context, canvas)?
+    };
 
     Ok(Some(
       PlacedMask::of_coverage(CoverageMask { alpha, placement }).map_or(Self::Hidden, Self::Masked),
     ))
   }
+}
+
+/// The alpha of `mask`'s layers, each composited onto those under it by its `mask-composite`
+/// inside its `mask-clip`, as Skia does a draw with an operator under a clip.
+fn composite_layers(
+  mask: &BoxBackground<'_>,
+  layout: Layout,
+  border: BorderProperties,
+  placement: Placement,
+  context: &RenderContext,
+  canvas: &mut Canvas,
+) -> Result<Vec<u8>> {
+  let offset = context.box_paint_offset(layout);
+  let transform = context.transform * Affine::translation(mask.offset.x, mask.offset.y);
+  let mut below = Vec::new();
+
+  for layer in &mask.layers {
+    let area = BackgroundClipArea::mask(layer.clip, layout, border, offset);
+    let Some(shape) = area.shape(mask.size) else {
+      continue;
+    };
+    let tiles = tile_layers(
+      slice::from_ref(layer),
+      mask.border_box(),
+      mask.border_box(),
+      context,
+    )?;
+    let source = alpha_of(placement, canvas, |canvas| {
+      let square = BorderProperties::default();
+
+      draw_border_box_layers(mask, tiles, square, false, context, canvas)
+    })?;
+    let coverage = alpha_of(placement, canvas, |canvas| {
+      within_shape(canvas, transform, shape, |canvas| {
+        let white = TileLayer::whole(
+          BackgroundTile::Color(ColorTile::new(
+            Color::white(),
+            mask.size.width as u32,
+            mask.size.height as u32,
+          )),
+          mask.offset,
+          BlendMode::Normal,
+        );
+
+        draw_frame_layers(vec![white].into(), mask, transform, context, canvas)
+      })
+    })?;
+
+    below.resize(source.len(), 0);
+    for ((destination, &source), &coverage) in below.iter_mut().zip(&source).zip(&coverage) {
+      let composited = layer.composite.alpha(source, *destination);
+
+      *destination = mul_div_255(composited.into(), coverage.into())
+        + mul_div_255((*destination).into(), (255 - coverage).into());
+    }
+  }
+
+  Ok(below)
+}
+
+/// The alpha `draw` leaves on a transparent layer at `placement`.
+fn alpha_of(
+  placement: Placement,
+  canvas: &mut Canvas,
+  draw: impl FnOnce(&mut Canvas) -> Result<()>,
+) -> Result<Vec<u8>> {
+  let layer = canvas.begin_effect_subcanvas(placement)?;
+  let drawn = draw(canvas);
+  let alpha = alpha_mask(canvas.take_subcanvas(layer).data());
+
+  drawn?;
+  Ok(alpha)
 }
 
 /// A mask over part of the canvas: `mask`'s pixels from `origin`, in the coordinates of the

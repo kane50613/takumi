@@ -11,7 +11,10 @@ use crate::{
     tree::StitchedFragment,
   },
   painter::{FillShape, SnappedBox},
-  style::{AbsoluteColor, BackgroundClip, BackgroundImage, BorderStyle, Color, Sides},
+  style::{
+    AbsoluteColor, BackgroundClip, BackgroundImage, BackgroundOrigin, BlendMode, BorderStyle,
+    Color, CompositeOperator, Sides,
+  },
 };
 
 /// The area a background paints into, from `background-clip`.
@@ -36,32 +39,48 @@ impl BackgroundClipArea {
     border: BorderProperties,
     snapped: &SnappedBox,
   ) -> Self {
-    let inner = |clip: ClipBox, insets: Rect<f32>| {
-      let (offset, size) = if border.is_zero() {
-        snapped.inset(insets)
-      } else {
-        snapped.contoured_inset(insets, true)
-      };
-
-      Self::Inner(ClipBox {
-        offset,
-        size,
-        origin: clip.origin.map(|origin| ContourOrigin {
-          size: snapped.size(),
-          ..origin
-        }),
-        ..clip
-      })
-    };
-
     match context.style.background_data.background_clip {
       // Blink insets the pixel-snapped border box without snapping the inset again.
       BackgroundClip::BorderBox => match border.background_bleed_inset() {
         Some(insets) => Self::Inner(ClipBox::inset_border_box(border, snapped.size(), insets)),
         None => Self::BorderBox(border),
       },
-      BackgroundClip::PaddingBox => inner(ClipBox::padding_box(border, layout), layout.border),
-      BackgroundClip::ContentBox => inner(
+      BackgroundClip::PaddingBox => {
+        Self::inset(BackgroundOrigin::PaddingBox, layout, border, snapped)
+      }
+      BackgroundClip::ContentBox => {
+        Self::inset(BackgroundOrigin::ContentBox, layout, border, snapped)
+      }
+      BackgroundClip::BorderArea => Self::BorderArea(border),
+      BackgroundClip::Text => Self::Text,
+    }
+  }
+
+  /// The region a mask layer of `mask-clip: clip` paints in.
+  pub fn mask(
+    clip: BackgroundOrigin,
+    layout: ComputedLayout,
+    border: BorderProperties,
+    paint_offset: Point<f32>,
+  ) -> Self {
+    Self::inset(
+      clip,
+      layout,
+      border,
+      &SnappedBox::new(paint_offset, layout.size),
+    )
+  }
+
+  fn inset(
+    to: BackgroundOrigin,
+    layout: ComputedLayout,
+    border: BorderProperties,
+    snapped: &SnappedBox,
+  ) -> Self {
+    let (clip, insets) = match to {
+      BackgroundOrigin::BorderBox => return Self::BorderBox(border),
+      BackgroundOrigin::PaddingBox => (ClipBox::padding_box(border, layout), layout.border),
+      BackgroundOrigin::ContentBox => (
         ClipBox::content_box(border, layout),
         Rect {
           top: layout.border.top + layout.padding.top,
@@ -70,9 +89,22 @@ impl BackgroundClipArea {
           left: layout.border.left + layout.padding.left,
         },
       ),
-      BackgroundClip::BorderArea => Self::BorderArea(border),
-      BackgroundClip::Text => Self::Text,
-    }
+    };
+    let (offset, size) = if border.is_zero() {
+      snapped.inset(insets)
+    } else {
+      snapped.contoured_inset(insets, true)
+    };
+
+    Self::Inner(ClipBox {
+      offset,
+      size,
+      origin: clip.origin.map(|origin| ContourOrigin {
+        size: snapped.size(),
+        ..origin
+      }),
+      ..clip
+    })
   }
 
   /// The mask of a `border-area` background whose border leaves gaps, after Blink's
@@ -246,7 +278,7 @@ impl<'c> BoxBackground<'c> {
       clips_in_layer: false,
       layers: FillLayers::mask(style).resolve(
         style.misc2_data.mask_image.as_deref().unwrap_or_default(),
-        &BoxBackgroundPaintContext::mask(layout.size, paint_offset),
+        &BoxBackgroundPaintContext::mask(layout, paint_offset),
         context,
       ),
     }
@@ -260,5 +292,63 @@ impl<'c> BoxBackground<'c> {
       right: self.offset.x + self.size.width,
       bottom: self.offset.y + self.size.height,
     }
+  }
+}
+
+/// One fill of the luminance mask that composites mask layers where no Porter-Duff operator
+/// exists: a white or black rectangle over the layer's `mask-clip`, shaped by alpha masks.
+#[derive(Debug, Clone, Copy)]
+pub struct MaskStroke {
+  /// White adds to the mask, black takes from it.
+  pub white: bool,
+  /// Whether the layer's alpha shapes the rectangle.
+  pub layer: bool,
+  /// Whether the mask of the layers below shapes it too.
+  pub below: bool,
+  /// How the rectangle meets the mask so far.
+  pub blend_mode: BlendMode,
+}
+
+impl MaskStroke {
+  /// The fills that turn the mask of the layers below into the mask with this layer on them.
+  pub fn of(operator: CompositeOperator) -> &'static [Self] {
+    const fn stroke(white: bool, layer: bool, below: bool) -> MaskStroke {
+      MaskStroke {
+        white,
+        layer,
+        below,
+        blend_mode: BlendMode::Normal,
+      }
+    }
+    const CLEAR: MaskStroke = stroke(false, false, false);
+    const ADD: MaskStroke = stroke(true, true, false);
+    const KEEP_BELOW: MaskStroke = stroke(true, true, true);
+    const DROP_BELOW: MaskStroke = stroke(false, false, true);
+    const ERASE: MaskStroke = stroke(false, true, false);
+
+    match operator {
+      // Approximate: `plus-lighter` sums alphas, and takes source-over here.
+      CompositeOperator::SourceOver
+      | CompositeOperator::DestinationOver
+      | CompositeOperator::PlusLighter => &[ADD],
+      CompositeOperator::Copy | CompositeOperator::DestinationAtop => &[CLEAR, ADD],
+      CompositeOperator::SourceIn | CompositeOperator::DestinationIn => &[CLEAR, KEEP_BELOW],
+      CompositeOperator::SourceOut => &[CLEAR, ADD, DROP_BELOW],
+      CompositeOperator::DestinationOut => &[ERASE],
+      // `exclusion` of white at alpha `s` over `d` leaves `s + d - 2sd`, which is xor's alpha.
+      CompositeOperator::Xor => &[MaskStroke {
+        blend_mode: BlendMode::Exclusion,
+        ..ADD
+      }],
+      CompositeOperator::Clear => &[CLEAR],
+      CompositeOperator::SourceAtop => &[],
+    }
+  }
+}
+
+impl BackgroundLayer<'_> {
+  /// Whether a mask layer needs nothing but drawing over the ones below, across the border box.
+  pub fn is_plain_mask(&self) -> bool {
+    self.composite == CompositeOperator::SourceOver && self.clip == BackgroundOrigin::BorderBox
   }
 }

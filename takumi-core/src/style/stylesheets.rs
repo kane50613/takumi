@@ -1958,7 +1958,10 @@ define_style! {
       grid_template_areas: Option<GridTemplateAreas>,
       grid_template_columns: Option<GridTemplateComponents>,
       grid_template_rows: Option<GridTemplateComponents>,
+      mask_clip: BackgroundOrigins,
+      mask_composite: CompositeOperators,
       mask_image: Option<BackgroundImages>,
+      mask_origin: BackgroundOrigins,
       mask_position: PositionValues,
       mask_repeat: BackgroundRepeats,
       mask_size: BackgroundSizes,
@@ -2233,7 +2236,16 @@ define_style! {
     max_block_size: MaxSize => [MaxHeight] |value, target| {
       target.push(StyleDeclaration::max_height(value));
     },
-    mask: Backgrounds => [MaskImage, MaskPosition, MaskSize, MaskRepeat] |value, target| {
+    mask: MaskLayers => [MaskImage, MaskPosition, MaskSize, MaskRepeat, MaskClip, MaskOrigin, MaskComposite] |value, target| {
+      target.push(StyleDeclaration::mask_clip(
+        value.iter().map(|layer| layer.clip).collect(),
+      ));
+      target.push(StyleDeclaration::mask_origin(
+        value.iter().map(|layer| layer.origin).collect(),
+      ));
+      target.push(StyleDeclaration::mask_composite(
+        value.iter().map(|layer| layer.composite).collect(),
+      ));
       target.push(StyleDeclaration::mask_position(
         value.iter().map(|background| background.position.clone()).collect(),
       ));

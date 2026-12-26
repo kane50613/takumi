@@ -17,8 +17,8 @@ use crate::{
   style::{
     AbsoluteColor, BackgroundClip, BackgroundImage, BackgroundOrigin, BackgroundRepeat,
     BackgroundRepeatStyle, BackgroundSize, BlendMode, BorderCollapse, BorderStyle,
-    BoxDecorationBreak, ComputedStyle, IntrinsicSizing, Length, PositionComponent, PositionValue,
-    SizingContext,
+    BoxDecorationBreak, CompositeOperator, ComputedStyle, IntrinsicSizing, Length,
+    PositionComponent, PositionValue, SizingContext,
   },
 };
 
@@ -38,6 +38,19 @@ pub struct BackgroundLayer<'i> {
   pub tiling: ImageTiling,
   /// Its `background-blend-mode`.
   pub blend_mode: BlendMode,
+  /// A mask layer's `mask-composite`, source-over for the bottom layer as Blink's
+  /// `ShouldApplyBlendOperation` leaves it.
+  pub composite: CompositeOperator,
+  /// A mask layer's `mask-clip`.
+  pub clip: BackgroundOrigin,
+}
+
+/// The box `values` names for the mask layer at `index`, the border box where they name none.
+fn mask_box(values: &[BackgroundOrigin], index: usize) -> BackgroundOrigin {
+  if values.is_empty() {
+    return BackgroundOrigin::BorderBox;
+  }
+  values[index % values.len()]
 }
 
 /// Blink's `EFillLayerType`: whether a layer paints a background or a mask.
@@ -89,6 +102,9 @@ pub struct FillLayers<'s> {
   blend_modes: &'s [BlendMode],
   clip: FillBox,
   origin: FillBox,
+  mask_clips: &'s [BackgroundOrigin],
+  mask_origins: &'s [BackgroundOrigin],
+  composites: &'s [CompositeOperator],
 }
 
 impl<'s> FillLayers<'s> {
@@ -102,10 +118,13 @@ impl<'s> FillLayers<'s> {
       blend_modes: &style.background_data.background_blend_mode,
       clip: style.background_data.background_clip.into(),
       origin: style.background_data.background_origin.into(),
+      mask_clips: &[],
+      mask_origins: &[],
+      composites: &[],
     }
   }
 
-  /// The `mask-*` lists, which blend nothing and clip to and position against the border box.
+  /// The `mask-*` lists, which blend nothing.
   pub fn mask(style: &'s ComputedStyle) -> Self {
     Self {
       kind: FillLayerType::Mask,
@@ -115,6 +134,9 @@ impl<'s> FillLayers<'s> {
       blend_modes: &[],
       clip: FillBox::Border,
       origin: FillBox::Border,
+      mask_clips: &style.misc2_data.mask_clip,
+      mask_origins: &style.misc2_data.mask_origin,
+      composites: &style.misc2_data.mask_composite,
     }
   }
 
@@ -146,6 +168,12 @@ impl<'s> FillLayers<'s> {
             y: -paint_context.paint_offset.y,
           }),
           blend_mode: cycled(self.blend_modes, index),
+          composite: if index + 1 == images.len() {
+            CompositeOperator::SourceOver
+          } else {
+            cycled(self.composites, index)
+          },
+          clip: mask_box(self.mask_clips, index),
         })
       })
       .collect()
@@ -173,14 +201,22 @@ impl<'s> FillLayers<'s> {
   }
 
   fn layer(&self, index: usize, image: &BackgroundImage, context: &RenderContext) -> FillLayer {
+    let (clip, origin) = match self.kind {
+      FillLayerType::Background => (self.clip, self.origin),
+      FillLayerType::Mask => (
+        mask_box(self.mask_clips, index).into(),
+        mask_box(self.mask_origins, index).into(),
+      ),
+    };
+
     FillLayer {
       kind: self.kind,
       image: LayerImage::of(image, context),
       size: cycled(self.sizes, index),
       position: cycled(self.positions, index),
       repeat: cycled(self.repeats, index),
-      clip: self.clip,
-      origin: self.origin,
+      clip,
+      origin,
     }
   }
 }
@@ -396,14 +432,20 @@ impl BoxBackgroundPaintContext {
     }
   }
 
-  /// The context a mask layer of the box of `size` at `paint_offset` sees: its border box alone,
-  /// as `mask-clip` and `mask-origin` both default to it.
-  pub fn mask(size: Size<f32>, paint_offset: Point<f32>) -> Self {
+  /// The context a mask layer of the box of `layout` at `paint_offset` sees.
+  pub fn mask(layout: ComputedLayout, paint_offset: Point<f32>) -> Self {
+    let strut = |sides: Rect<f32>| BoxStrut {
+      top: LayoutUnit::from_float(sides.top),
+      right: LayoutUnit::from_float(sides.right),
+      bottom: LayoutUnit::from_float(sides.bottom),
+      left: LayoutUnit::from_float(sides.left),
+    };
+
     Self {
       paint_offset,
-      border_box: UnitRect::nearest(paint_offset, size),
-      border: BoxStrut::default(),
-      padding: BoxStrut::default(),
+      border_box: UnitRect::nearest(paint_offset, layout.size),
+      border: strut(layout.border),
+      padding: strut(layout.padding),
       obscuring: Rect {
         top: false,
         right: false,
@@ -1239,7 +1281,13 @@ mod tests {
   fn calculate(fill_layer: &FillLayer, size: Size<f32>) -> BackgroundImageGeometry {
     calculate_in(
       fill_layer,
-      &BoxBackgroundPaintContext::mask(size, Point::ZERO),
+      &BoxBackgroundPaintContext::mask(
+        ComputedLayout {
+          size,
+          ..Default::default()
+        },
+        Point::ZERO,
+      ),
     )
   }
 
