@@ -229,3 +229,17 @@ fn an_inline_svg_scales_with_the_device_pixel_ratio() {
     }
   }
 }
+
+/// Chrome sizes and places an inner `svg` by its attributes, whatever the page's CSS says.
+#[test]
+fn page_css_leaves_an_inner_svg_at_its_attributes() {
+  let html = r#"<svg width="10" height="10" style="display:block"><svg width="4" height="4" style="width:10px;height:10px"><rect width="10" height="10"/></svg></svg>"#;
+
+  assert_eq!(
+    center(
+      html,
+      "svg { width: 10px; height: 10px; x: 5px; y: 5px } rect { fill: red }"
+    ),
+    [0, 0, 0, 0]
+  );
+}
