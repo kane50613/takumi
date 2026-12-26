@@ -427,6 +427,16 @@ impl TailwindPropertyParser for TextDecorationThickness {
   }
 }
 
+impl TailwindPropertyParser for TextUnderlineOffset {
+  fn parse_tw(token: &str) -> Option<Self> {
+    if let Ok(number) = token.parse::<f32>() {
+      return Some(Self::Length(Length::Px(number)));
+    }
+
+    Self::from_css_str(token).ok()
+  }
+}
+
 impl ToCss for TextDecorationLines {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     write_keywords(

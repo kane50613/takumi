@@ -2520,3 +2520,74 @@ fn arbitrary_opacity_modifiers_match_the_bare_percentage() {
 
   assert_ne!(block("bg-black/[.5]"), dropped);
 }
+
+#[test]
+fn test_utilities_that_set_a_single_property() {
+  for (token, declaration) in [
+    ("-z-10", StyleDeclaration::z_index(ZIndex::Integer(-10))),
+    ("order-first", StyleDeclaration::order(Order(-9999))),
+    ("-order-2", StyleDeclaration::order(Order(-2))),
+    ("float-start", StyleDeclaration::float(Float::InlineStart)),
+    (
+      "break-inside-avoid",
+      StyleDeclaration::break_inside(BreakInside::Avoid),
+    ),
+    (
+      "break-after-page",
+      StyleDeclaration::break_after(BreakBetween::Page),
+    ),
+    (
+      "-underline-offset-2",
+      StyleDeclaration::text_underline_offset(TextUnderlineOffset::Length(Length::Px(-2.0))),
+    ),
+    (
+      "-outline-offset-2",
+      StyleDeclaration::outline_offset(Length::Px(-2.0)),
+    ),
+    (
+      "items-center-safe",
+      StyleDeclaration::align_items(AlignItems::SafeCenter),
+    ),
+    (
+      "max-w-prose",
+      StyleDeclaration::max_width(Length::Ch(65.0).into()),
+    ),
+    ("table-row", StyleDeclaration::display(Display::TableRow)),
+  ] {
+    assert_eq!(parse_property(token), expect([declaration]), "{token}");
+  }
+
+  assert_eq!(
+    parse_property("bg-gradient-to-r"),
+    parse_property("bg-linear-to-r")
+  );
+  assert_eq!(parse_property("bg-gradient-45"), None);
+  assert_eq!(parse_property("-z-auto"), None);
+}
+
+/// `space-*` and `divide-*` style the children, so a child's own margin wins over them, and
+/// `@apply` cannot write them on the element.
+#[test]
+fn test_space_and_divide_style_the_children() {
+  for token in [
+    "space-x-2",
+    "-space-x-2",
+    "space-y-reverse",
+    "divide-x",
+    "divide-y-2",
+    "divide-dashed",
+    "divide-gray-200",
+  ] {
+    let rule = TwRule::parse(token).unwrap();
+    let TwSelector::Nested { owned, list } = &rule.selector else {
+      panic!("{token} styles the element");
+    };
+
+    assert!(!owned, "{token}");
+    assert_eq!(rule.specificity(list.slice().first()), 0, "{token}");
+    assert_eq!(expand_apply(token), None, "{token}");
+  }
+
+  assert!(TwRule::parse("[&_ul]:space-y-2").is_some());
+  assert!(TwRule::parse("before:space-y-2").is_none());
+}

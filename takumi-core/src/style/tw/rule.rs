@@ -173,7 +173,7 @@ impl TwRule {
   /// The rule a class compiles to: its variants, then the utility, `!` marking it important at
   /// either end, as Tailwind's `parseCandidate` reads one.
   pub(super) fn parse(source: &str) -> Option<Self> {
-    let (variants, token) = Variants::parse(source)?;
+    let (mut variants, token) = Variants::parse(source)?;
     let (token, important) = match token.strip_prefix('!').or_else(|| token.strip_suffix('!')) {
       Some(stripped) => (stripped, true),
       None => (token, false),
@@ -191,6 +191,10 @@ impl TwRule {
     let variant_declarations = builder.declarations.len();
 
     utility::emit(token, &mut builder)?;
+
+    if builder.between_children {
+      variants.push_between_children()?;
+    }
 
     let sort = builder.sort;
 

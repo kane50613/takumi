@@ -1,0 +1,15 @@
+---
+packages:
+  takumi-core: patch
+---
+
+# More Tailwind classes work
+
+These classes were ignored with a warning and now do what Tailwind does.
+
+- **Spacing between children:** `space-x-*`, `space-y-*`, `divide-x-*`, `divide-y-*`, `divide-dashed`, `divide-gray-200` and their `-reverse` forms.
+- **Position and alignment:** `z-*`, `order-*`, `start-*`, `end-*`, `float-*`, `clear-*`, `place-content-*`, `place-items-*`, `place-self-*`, and `-safe` alignments such as `items-center-safe`.
+- **Tables and page breaks:** `table`, `table-row`, `table-cell`, `table-fixed`, `border-collapse`, `border-separate`, `border-spacing-*`, `caption-*`, `break-before-*`, `break-after-*`, `break-inside-*` and `box-decoration-*`.
+- **Text:** `tabular-nums` and the other number styles, `indent-*`, `underline-offset-*`, `break-words`, `hyphens-*` and `max-w-prose`.
+- **Shape:** `skew-*`, `bg-gradient-to-*`, `border-s-*`, `border-e-*`, `rounded-s-*`, `rounded-ss-*` and the other corners by text direction, and negative `outline-offset-*`.
+- **Visibility:** `sr-only` and `not-sr-only`.

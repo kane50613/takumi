@@ -19,6 +19,10 @@ const GRADIENT_VIA_STOPS: &str = "var(--tw-gradient-from, transparent) var(--tw-
 const TRANSLATE_PAIR: &str = "var(--tw-translate-x, 0px) var(--tw-translate-y, 0px)";
 const SCALE_PAIR: &str = "var(--tw-scale-x, 100%) var(--tw-scale-y, 100%)";
 
+const SKEW_PAIR: &str = "var(--tw-skew-x,) var(--tw-skew-y,)";
+const BORDER_SPACING_PAIR: &str = "var(--tw-border-spacing-x, 0px) var(--tw-border-spacing-y, 0px)";
+const NUMERIC_CHAIN: &str = "var(--tw-ordinal,) var(--tw-slashed-zero,) var(--tw-numeric-figure,) var(--tw-numeric-spacing,) var(--tw-numeric-fraction,)";
+
 const HAIRLINE: LineWidth = LineWidth::Length(Length::Px(1.0));
 
 /// The `@property` initial value of each `--tw-*` shadow layer.
@@ -56,6 +60,8 @@ pub(super) struct Utility {
   theme: &'static [(Namespace, &'static [LonghandId])],
   /// The property every value sorts as, Tailwind's `--tw-sort`.
   sort: Option<&'static str>,
+  /// Whether the utility styles every child but the last, as `space-x-2` does.
+  between_children: bool,
 }
 
 /// One value form of a root.
@@ -82,6 +88,39 @@ trait Negate: Sized {
 impl Negate for Length {
   fn negate(self) -> Option<Self> {
     (!matches!(self, Length::Auto)).then(|| self.negative())
+  }
+}
+
+impl Negate for LineWidth {
+  fn negate(self) -> Option<Self> {
+    match self {
+      LineWidth::Length(length) => length.negate().map(LineWidth::Length),
+      LineWidth::Keyword(_) => None,
+    }
+  }
+}
+
+impl Negate for TextUnderlineOffset {
+  fn negate(self) -> Option<Self> {
+    match self {
+      TextUnderlineOffset::Length(length) => length.negate().map(TextUnderlineOffset::Length),
+      TextUnderlineOffset::Auto => None,
+    }
+  }
+}
+
+impl Negate for ZIndex {
+  fn negate(self) -> Option<Self> {
+    match self {
+      ZIndex::Integer(level) => level.checked_neg().map(ZIndex::Integer),
+      ZIndex::Auto => None,
+    }
+  }
+}
+
+impl Negate for Order {
+  fn negate(self) -> Option<Self> {
+    self.0.checked_neg().map(Order)
   }
 }
 
@@ -120,6 +159,7 @@ impl Utility {
       values: &[],
       theme: &[],
       sort: None,
+      between_children: false,
     }
   }
 
@@ -130,6 +170,7 @@ impl Utility {
       values,
       theme: &[],
       sort: None,
+      between_children: false,
     }
   }
 
@@ -153,6 +194,11 @@ impl Utility {
 
   const fn sort(mut self, property: &'static str) -> Self {
     self.sort = Some(property);
+    self
+  }
+
+  const fn between_children(mut self) -> Self {
+    self.between_children = true;
     self
   }
 
@@ -228,8 +274,12 @@ pub(super) fn emit(token: &str, builder: &mut TailwindDeclarationBuilder) -> Opt
     return emit_container(container, builder);
   }
 
-  if let Some(emit) = UTILITIES.get(token).and_then(|utility| utility.bare) {
+  if let Some(utility) = UTILITIES.get(token)
+    && let Some(emit) = utility.bare
+  {
     emit(builder);
+    builder.sort = builder.sort.or(utility.sort);
+    builder.between_children = utility.between_children;
     return Some(());
   }
 
@@ -258,6 +308,7 @@ pub(super) fn emit(token: &str, builder: &mut TailwindDeclarationBuilder) -> Opt
     }
 
     builder.sort = value.sort.or(utility.sort);
+    builder.between_children = utility.between_children;
     builder.declarations.append(value.declarations);
     return Some(());
   }
@@ -466,6 +517,8 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   "mask" => Utility::functional(&[value!(BackgroundImage, |image, builder| builder
     .push(StyleDeclaration::mask_image(Some([image].into()))))]),
   "bg-linear" => Utility::functional(&[Value { namespaces: &[], emit: linear_gradient }]),
+  // Tailwind 3's name, which Tailwind 4 still reads.
+  "bg-gradient" => Utility::functional(&[Value { namespaces: &[], emit: legacy_linear_gradient }]),
   "bg-radial" => Utility::functional(&[Value { namespaces: &[], emit: radial_gradient }])
     .bare(|builder| push_gradient(builder, "radial-gradient", DEFAULT_INTERPOLATION))
     .modified(|modifier, builder| {
@@ -577,6 +630,16 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   "self" => Utility::functional(&[value!(AlignItems: align_self)]),
   "justify-self" => Utility::functional(&[value!(AlignItems: justify_self)]),
   "justify-items" => Utility::functional(&[value!(AlignItems: justify_items)]),
+  "place-content" => Utility::functional(&[value!(JustifyContent: align_content, justify_content)]),
+  "place-items" => Utility::functional(&[value!(AlignItems: align_items, justify_items)]),
+  "place-self" => Utility::functional(&[value!(AlignItems: align_self, justify_self)]),
+  "order" => Utility::functional(&[value!(-Order: order)]),
+  "order-first" => fixed!(order(Order(-9999))),
+  "order-last" => fixed!(order(Order(9999))),
+  "order-none" => fixed!(order(Order(0))),
+  "z" => Utility::functional(&[value!(-ZIndex: z_index)]),
+  "float" => Utility::functional(&[value!(Float: float)]),
+  "clear" => Utility::functional(&[value!(Clear: clear)]),
   "overflow" => Utility::functional(&[value!(Overflow: overflow_x, overflow_y)]),
   "overflow-x" => Utility::functional(&[value!(Overflow: overflow_x)]),
   "overflow-y" => Utility::functional(&[value!(Overflow: overflow_y)]),
@@ -654,7 +717,87 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   .theme(&[(Namespace::Color, &[LonghandId::OutlineColor])]),
   "accent" => Utility::functional(&[value!(AccentColor: accent_color)])
     .theme(&[(Namespace::Color, &[LonghandId::AccentColor])]),
-  "outline-offset" => Utility::functional(&[value!(LineWidth, |offset, builder| builder
+  "border-s" => Utility::functional(&[
+    value!(ColorInput: border_inline_start_color),
+    value!(LineWidth, |width, builder| {
+      inline_border_width(LonghandId::BorderInlineStartStyle, builder);
+      builder.push(StyleDeclaration::border_inline_start_width(width));
+    }),
+  ])
+  .bare(|builder| {
+    inline_border_width(LonghandId::BorderInlineStartStyle, builder);
+    builder.push(StyleDeclaration::border_inline_start_width(HAIRLINE));
+  })
+  .theme(&[(Namespace::Color, &[LonghandId::BorderInlineStartColor])]),
+  "border-e" => Utility::functional(&[
+    value!(ColorInput: border_inline_end_color),
+    value!(LineWidth, |width, builder| {
+      inline_border_width(LonghandId::BorderInlineEndStyle, builder);
+      builder.push(StyleDeclaration::border_inline_end_width(width));
+    }),
+  ])
+  .bare(|builder| {
+    inline_border_width(LonghandId::BorderInlineEndStyle, builder);
+    builder.push(StyleDeclaration::border_inline_end_width(HAIRLINE));
+  })
+  .theme(&[(Namespace::Color, &[LonghandId::BorderInlineEndColor])]),
+  "divide" => Utility::functional(&[
+    value!(ColorInput, |color, builder| {
+      builder.sort = Some("divide-color");
+      builder.push(StyleDeclaration::border_top_color(color.clone()));
+      builder.push(StyleDeclaration::border_right_color(color.clone()));
+      builder.push(StyleDeclaration::border_bottom_color(color.clone()));
+      builder.push(StyleDeclaration::border_left_color(color));
+    }),
+    value!(BorderStyle, |style, builder| {
+      builder.sort = Some("divide-style");
+      border_style(style, builder);
+    }),
+  ])
+  .theme(&[(
+    Namespace::Color,
+    &[
+      LonghandId::BorderTopColor,
+      LonghandId::BorderRightColor,
+      LonghandId::BorderBottomColor,
+      LonghandId::BorderLeftColor,
+    ],
+  )])
+  .between_children(),
+  "divide-x" => Utility::functional(&[value!(LineWidth, divide_x)])
+    .bare(|builder| divide_x(HAIRLINE, builder))
+    .sort("divide-x-width")
+    .between_children(),
+  "divide-y" => Utility::functional(&[value!(LineWidth, divide_y)])
+    .bare(|builder| divide_y(HAIRLINE, builder))
+    .sort("divide-y-width")
+    .between_children(),
+  "divide-x-reverse" => Utility::fixed(|builder| builder.push_custom("--tw-divide-x-reverse", "1"))
+    .between_children(),
+  "divide-y-reverse" => Utility::fixed(|builder| builder.push_custom("--tw-divide-y-reverse", "1"))
+    .between_children(),
+  // Tailwind sorts each by the other axis's gap.
+  "space-x" => Utility::functional(&[value!(-Length, |length, builder| push_between(
+    builder,
+    "--tw-space-x-reverse",
+    &length.to_css_string(),
+    [LonghandId::MarginInlineStart, LonghandId::MarginInlineEnd],
+  ))])
+  .sort("row-gap")
+  .between_children(),
+  "space-y" => Utility::functional(&[value!(-Length, |length, builder| push_between(
+    builder,
+    "--tw-space-y-reverse",
+    &length.to_css_string(),
+    [LonghandId::MarginTop, LonghandId::MarginBottom],
+  ))])
+  .sort("column-gap")
+  .between_children(),
+  "space-x-reverse" => Utility::fixed(|builder| builder.push_custom("--tw-space-x-reverse", "1"))
+    .between_children(),
+  "space-y-reverse" => Utility::fixed(|builder| builder.push_custom("--tw-space-y-reverse", "1"))
+    .between_children(),
+  "outline-offset" => Utility::functional(&[value!(-LineWidth, |offset, builder| builder
     .push(StyleDeclaration::outline_offset(Length::from(offset))))]),
   "shadow" => Utility::functional(&[
     value!(TwVarColor, |color, builder| builder.push_custom(SHADOW.color, &color.0)),
@@ -744,6 +887,7 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     value!(TextDecorationThickness: text_decoration_thickness),
   ])
   .theme(&[(Namespace::Color, &[LonghandId::TextDecorationColor])]),
+  "underline-offset" => Utility::functional(&[value!(-TextUnderlineOffset: text_underline_offset)]),
   "decoration-solid" => fixed!(text_decoration_style(TextDecorationStyle::Solid)),
   "decoration-double" => fixed!(text_decoration_style(TextDecorationStyle::Double)),
   "decoration-dotted" => fixed!(text_decoration_style(TextDecorationStyle::Dotted)),
@@ -770,6 +914,25 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   "whitespace" => Utility::functional(&[value!(WhiteSpace, |white_space, builder| builder
     .push_all(StyleDeclaration::expand_white_space(white_space)))]),
   "wrap" => Utility::functional(&[value!(OverflowWrap: overflow_wrap)]),
+  "break-words" => fixed!(overflow_wrap(OverflowWrap::BreakWord)),
+  "break-before" => Utility::functional(&[value!(BreakBetween: break_before)]),
+  "break-after" => Utility::functional(&[value!(BreakBetween: break_after)]),
+  "break-inside" => Utility::functional(&[value!(BreakInside: break_inside)]),
+  "box-decoration" => Utility::functional(&[value!(BoxDecorationBreak: box_decoration_break)]),
+  "hyphens" => Utility::functional(&[value!(Hyphens: hyphens)]),
+  "indent" => Utility::functional(&[value!(-Length, |length, builder| builder
+    .push(StyleDeclaration::text_indent(TextIndent::new(length))))])
+  .theme(&[(Namespace::Spacing, &[LonghandId::TextIndent])]),
+  "normal-nums" => Utility::fixed(|builder| builder
+    .push_deferred(LonghandId::FontVariantNumeric, "normal".to_owned())),
+  "ordinal" => Utility::fixed(|builder| push_numeric(builder, "--tw-ordinal", "ordinal")),
+  "slashed-zero" => Utility::fixed(|builder| push_numeric(builder, "--tw-slashed-zero", "slashed-zero")),
+  "lining-nums" => Utility::fixed(|builder| push_numeric(builder, "--tw-numeric-figure", "lining-nums")),
+  "oldstyle-nums" => Utility::fixed(|builder| push_numeric(builder, "--tw-numeric-figure", "oldstyle-nums")),
+  "proportional-nums" => Utility::fixed(|builder| push_numeric(builder, "--tw-numeric-spacing", "proportional-nums")),
+  "tabular-nums" => Utility::fixed(|builder| push_numeric(builder, "--tw-numeric-spacing", "tabular-nums")),
+  "diagonal-fractions" => Utility::fixed(|builder| push_numeric(builder, "--tw-numeric-fraction", "diagonal-fractions")),
+  "stacked-fractions" => Utility::fixed(|builder| push_numeric(builder, "--tw-numeric-fraction", "stacked-fractions")),
   "break-normal" => fixed!(word_break(WordBreak::Normal)),
   "break-all" => fixed!(word_break(WordBreak::BreakAll)),
   "break-keep" => fixed!(word_break(WordBreak::KeepAll)),
@@ -801,6 +964,22 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     .push_axes(&["--tw-scale-x"], &scale.to_css_string(), LonghandId::Scale, SCALE_PAIR))]),
   "scale-y" => Utility::functional(&[value!(-PercentageNumber, |scale, builder| builder
     .push_axes(&["--tw-scale-y"], &scale.to_css_string(), LonghandId::Scale, SCALE_PAIR))]),
+  "skew" => Utility::functional(&[value!(-Angle, |angle, builder| {
+    push_skew(builder, "--tw-skew-x", "skewX", angle);
+    push_skew(builder, "--tw-skew-y", "skewY", angle);
+  })]),
+  "skew-x" => Utility::functional(&[value!(-Angle, |angle, builder| push_skew(
+    builder,
+    "--tw-skew-x",
+    "skewX",
+    angle,
+  ))]),
+  "skew-y" => Utility::functional(&[value!(-Angle, |angle, builder| push_skew(
+    builder,
+    "--tw-skew-y",
+    "skewY",
+    angle,
+  ))]),
   "m" => Utility::functional(&[value!(-Length: margin_top, margin_right, margin_bottom, margin_left)])
     .theme(&[(
       Namespace::Spacing,
@@ -875,6 +1054,10 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     .theme(&[(Namespace::Spacing, &[LonghandId::Bottom])]),
   "left" => Utility::functional(&[value!(-Length: left)])
     .theme(&[(Namespace::Spacing, &[LonghandId::Left])]),
+  "start" => Utility::functional(&[value!(-Length: inset_inline_start)])
+    .theme(&[(Namespace::Spacing, &[LonghandId::InsetInlineStart])]),
+  "end" => Utility::functional(&[value!(-Length: inset_inline_end)])
+    .theme(&[(Namespace::Spacing, &[LonghandId::InsetInlineEnd])]),
   "rounded" => Utility::functional(&[rounded!(
     border_top_left_radius,
     border_top_right_radius,
@@ -914,6 +1097,18 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
     .theme(&[(Namespace::Radius, &[LonghandId::BorderBottomRightRadius])]),
   "rounded-bl" => Utility::functional(&[rounded!(border_bottom_left_radius)])
     .theme(&[(Namespace::Radius, &[LonghandId::BorderBottomLeftRadius])]),
+  "rounded-s" => Utility::functional(&[rounded!(border_start_start_radius, border_end_start_radius)])
+    .theme(&[(Namespace::Radius, &[LonghandId::BorderStartStartRadius, LonghandId::BorderEndStartRadius])]),
+  "rounded-e" => Utility::functional(&[rounded!(border_start_end_radius, border_end_end_radius)])
+    .theme(&[(Namespace::Radius, &[LonghandId::BorderStartEndRadius, LonghandId::BorderEndEndRadius])]),
+  "rounded-ss" => Utility::functional(&[rounded!(border_start_start_radius)])
+    .theme(&[(Namespace::Radius, &[LonghandId::BorderStartStartRadius])]),
+  "rounded-se" => Utility::functional(&[rounded!(border_start_end_radius)])
+    .theme(&[(Namespace::Radius, &[LonghandId::BorderStartEndRadius])]),
+  "rounded-es" => Utility::functional(&[rounded!(border_end_start_radius)])
+    .theme(&[(Namespace::Radius, &[LonghandId::BorderEndStartRadius])]),
+  "rounded-ee" => Utility::functional(&[rounded!(border_end_end_radius)])
+    .theme(&[(Namespace::Radius, &[LonghandId::BorderEndEndRadius])]),
   "grid-cols" => Utility::functional(&[value!(TwGridTemplate, |template, builder| builder
     .push(StyleDeclaration::grid_template_columns(Some(template.0))))]),
   "grid-rows" => Utility::functional(&[value!(TwGridTemplate, |template, builder| builder
@@ -1051,6 +1246,31 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   "block" => fixed!(display(Display::Block)),
   "flow-root" => fixed!(display(Display::FlowRoot)),
   "contents" => fixed!(display(Display::Contents)),
+  "table" => fixed!(display(Display::Table)),
+  "inline-table" => fixed!(display(Display::InlineTable)),
+  "table-caption" => fixed!(display(Display::TableCaption)),
+  "table-cell" => fixed!(display(Display::TableCell)),
+  "table-column" => fixed!(display(Display::TableColumn)),
+  "table-column-group" => fixed!(display(Display::TableColumnGroup)),
+  "table-footer-group" => fixed!(display(Display::TableFooterGroup)),
+  "table-header-group" => fixed!(display(Display::TableHeaderGroup)),
+  "table-row-group" => fixed!(display(Display::TableRowGroup)),
+  "table-row" => fixed!(display(Display::TableRow)),
+  "table-auto" => fixed!(table_layout(TableLayout::Auto)),
+  "table-fixed" => fixed!(table_layout(TableLayout::Fixed)),
+  "caption" => Utility::functional(&[value!(CaptionSide: caption_side)]),
+  "border-collapse" => fixed!(border_collapse(BorderCollapse::Collapse)),
+  "border-separate" => fixed!(border_collapse(BorderCollapse::Separate)),
+  "border-spacing" => Utility::functional(&[value!(Length, |length, builder| builder.push_axes(
+    &["--tw-border-spacing-x", "--tw-border-spacing-y"],
+    &length.to_css_string(),
+    LonghandId::BorderSpacing,
+    BORDER_SPACING_PAIR,
+  ))]),
+  "border-spacing-x" => Utility::functional(&[value!(Length, |length, builder| builder
+    .push_axes(&["--tw-border-spacing-x"], &length.to_css_string(), LonghandId::BorderSpacing, BORDER_SPACING_PAIR))]),
+  "border-spacing-y" => Utility::functional(&[value!(Length, |length, builder| builder
+    .push_axes(&["--tw-border-spacing-y"], &length.to_css_string(), LonghandId::BorderSpacing, BORDER_SPACING_PAIR))]),
   "grid" => fixed!(display(Display::Grid)),
   "hidden" => fixed!(display(Display::None)),
   "list-item" => fixed!(display(Display::ListItem)),
@@ -1068,9 +1288,95 @@ pub(super) static UTILITIES: phf::Map<&str, Utility> = phf_map! {
   "isolation-auto" => fixed!(isolation(Isolation::Auto)),
   "visible" => fixed!(visibility(Visibility::Visible)),
   "invisible" => fixed!(visibility(Visibility::Hidden)),
+  "sr-only" => Utility::fixed(|builder| {
+    push_box(builder, Position::Absolute, Length::Px(1.0), Length::Px(-1.0), Overflow::Hidden);
+    builder.push_deferred(LonghandId::ClipPath, "inset(50%)".to_owned());
+    builder.push(StyleDeclaration::text_wrap_mode(TextWrapMode::NoWrap));
+    builder.push(StyleDeclaration::border_top_width(LineWidth::Length(Length::zero())));
+    builder.push(StyleDeclaration::border_right_width(LineWidth::Length(Length::zero())));
+    builder.push(StyleDeclaration::border_bottom_width(LineWidth::Length(Length::zero())));
+    builder.push(StyleDeclaration::border_left_width(LineWidth::Length(Length::zero())));
+  }),
+  "not-sr-only" => Utility::fixed(|builder| {
+    push_box(builder, Position::Static, Length::Auto, Length::zero(), Overflow::Visible);
+    builder.push_deferred(LonghandId::ClipPath, "none".to_owned());
+    builder.push(StyleDeclaration::text_wrap_mode(TextWrapMode::Wrap));
+  }),
   "appearance-none" => fixed!(appearance(Appearance::None)),
   "appearance-auto" => fixed!(appearance(Appearance::Auto)),
 };
+
+/// The position, size, margin and overflow `sr-only` and `not-sr-only` set, without padding.
+fn push_box(
+  builder: &mut TailwindDeclarationBuilder,
+  position: Position,
+  size: Length,
+  margin: Length,
+  overflow: Overflow,
+) {
+  builder.push(StyleDeclaration::position(position));
+  builder.push(StyleDeclaration::width(Size::Length(size.clone())));
+  builder.push(StyleDeclaration::height(Size::Length(size)));
+  builder.push(StyleDeclaration::padding_top(Length::zero()));
+  builder.push(StyleDeclaration::padding_right(Length::zero()));
+  builder.push(StyleDeclaration::padding_bottom(Length::zero()));
+  builder.push(StyleDeclaration::padding_left(Length::zero()));
+  builder.push(StyleDeclaration::margin_top(margin.clone()));
+  builder.push(StyleDeclaration::margin_right(margin.clone()));
+  builder.push(StyleDeclaration::margin_bottom(margin.clone()));
+  builder.push(StyleDeclaration::margin_left(margin));
+  builder.push(StyleDeclaration::overflow_x(overflow));
+  builder.push(StyleDeclaration::overflow_y(overflow));
+}
+
+fn push_skew(builder: &mut TailwindDeclarationBuilder, name: &str, function: &str, angle: Angle) {
+  builder.push_custom(name, &format!("{function}({})", angle.to_css_string()));
+  builder.push_deferred(LonghandId::Transform, SKEW_PAIR.to_owned());
+}
+
+/// Sets one `--tw-*` numeric variable and the chain that reads them all.
+fn push_numeric(builder: &mut TailwindDeclarationBuilder, name: &str, value: &str) {
+  builder.push_custom(name, value);
+  builder.push_deferred(LonghandId::FontVariantNumeric, NUMERIC_CHAIN.to_owned());
+}
+
+/// `length` at a child's end side, or at its start side once `reverse` is `1`.
+fn push_between(
+  builder: &mut TailwindDeclarationBuilder,
+  reverse: &str,
+  length: &str,
+  [start, end]: [LonghandId; 2],
+) {
+  builder.push_deferred(start, format!("calc({length} * var({reverse}, 0))"));
+  builder.push_deferred(end, format!("calc({length} * (1 - var({reverse}, 0)))"));
+}
+
+fn inline_border_width(style: LonghandId, builder: &mut TailwindDeclarationBuilder) {
+  builder.push_deferred(style, "var(--tw-border-style, solid)".to_owned());
+}
+
+fn divide_x(width: LineWidth, builder: &mut TailwindDeclarationBuilder) {
+  inline_border_width(LonghandId::BorderInlineStartStyle, builder);
+  inline_border_width(LonghandId::BorderInlineEndStyle, builder);
+  push_between(
+    builder,
+    "--tw-divide-x-reverse",
+    &Length::from(width).to_css_string(),
+    [
+      LonghandId::BorderInlineStartWidth,
+      LonghandId::BorderInlineEndWidth,
+    ],
+  );
+}
+
+fn divide_y(width: LineWidth, builder: &mut TailwindDeclarationBuilder) {
+  push_between(
+    builder,
+    "--tw-divide-y-reverse",
+    &Length::from(width).to_css_string(),
+    [LonghandId::BorderTopWidth, LonghandId::BorderBottomWidth],
+  );
+}
 
 fn background_image(image: BackgroundImage, builder: &mut TailwindDeclarationBuilder) {
   builder.push(StyleDeclaration::background_image(Some([image].into())));
@@ -1172,6 +1478,20 @@ fn linear_gradient(
 
     Ok(direction.to_css_string())
   })
+}
+
+/// `bg-gradient-to-r`, a side or corner only.
+fn legacy_linear_gradient(
+  suffix: &str,
+  negative: bool,
+  builder: &mut TailwindDeclarationBuilder,
+) -> ValueMatch {
+  match suffix.strip_prefix("to-") {
+    Some("t" | "tr" | "r" | "br" | "b" | "bl" | "l" | "tl") => {
+      linear_gradient(suffix, negative, builder)
+    }
+    _ => ValueMatch::Miss,
+  }
 }
 
 /// Tailwind's `handleBgConic`: the angle it starts from, which a `-` negates, or an arbitrary

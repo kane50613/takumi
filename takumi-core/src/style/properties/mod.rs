@@ -267,8 +267,46 @@ impl TailwindPropertyParser for ListStylePosition {}
 impl TailwindPropertyParser for ListStyleImage {}
 impl TailwindPropertyParser for TextAlign {}
 impl TailwindPropertyParser for LineJoin {}
-impl TailwindPropertyParser for AlignItems {}
 impl TailwindPropertyParser for BorderStyle {}
+impl TailwindPropertyParser for ZIndex {}
+impl TailwindPropertyParser for Order {}
+impl TailwindPropertyParser for Clear {
+  fn parse_tw(token: &str) -> Option<Self> {
+    match token {
+      "start" => Some(Clear::InlineStart),
+      "end" => Some(Clear::InlineEnd),
+      _ => Self::from_css_str(token).ok(),
+    }
+  }
+}
+impl TailwindPropertyParser for Float {
+  fn parse_tw(token: &str) -> Option<Self> {
+    match token {
+      "start" => Some(Float::InlineStart),
+      "end" => Some(Float::InlineEnd),
+      _ => Self::from_css_str(token).ok(),
+    }
+  }
+}
+impl TailwindPropertyParser for CaptionSide {}
+impl TailwindPropertyParser for BreakBetween {}
+impl TailwindPropertyParser for BreakInside {}
+impl TailwindPropertyParser for BoxDecorationBreak {}
+impl TailwindPropertyParser for Hyphens {}
+
+impl TailwindPropertyParser for AlignItems {
+  fn parse_tw(token: &str) -> Option<Self> {
+    parse_alignment(token)
+  }
+}
+
+/// Reads an alignment keyword, whose `center-safe` is CSS's `safe center`.
+fn parse_alignment<T: for<'i> FromCss<'i>>(token: &str) -> Option<T> {
+  match token.strip_suffix("-safe") {
+    Some(position) => T::from_css_str(&format!("safe {position}")).ok(),
+    None => T::from_css_str(token).ok(),
+  }
+}
 
 macro_rules! unexpected_token {
   ($token:expr $(,)?) => {
@@ -1016,7 +1054,7 @@ impl TailwindPropertyParser for JustifyContent {
       "between" => Some(JustifyContent::SpaceBetween),
       "around" => Some(JustifyContent::SpaceAround),
       "evenly" => Some(JustifyContent::SpaceEvenly),
-      _ => Self::from_css_str(token).ok(),
+      _ => parse_alignment(token),
     }
   }
 }

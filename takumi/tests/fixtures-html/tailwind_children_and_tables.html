@@ -1,0 +1,68 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="takumi-presets" content="chromium" />
+    <title>tailwind_children_and_tables</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+  </head>
+  <body style="width: 800px; height: 600px">
+    <div tw="flex flex-col gap-4 p-4 font-sans text-base bg-white">
+      <div tw="flex space-x-4">
+        <div tw="w-16 h-10 bg-sky-500"></div>
+        <div tw="w-16 h-10 bg-sky-500 mr-12"></div>
+        <div tw="w-16 h-10 bg-sky-500"></div>
+      </div>
+      <div dir="rtl" tw="flex -space-x-4">
+        <div tw="w-16 h-10 bg-rose-500"></div>
+        <div tw="w-16 h-10 bg-amber-500"></div>
+        <div tw="w-16 h-10 bg-emerald-500"></div>
+      </div>
+      <div tw="flex flex-row-reverse space-x-4 space-x-reverse">
+        <div tw="w-16 h-10 bg-sky-500"></div>
+        <div tw="w-16 h-10 bg-sky-700"></div>
+      </div>
+      <div tw="flex gap-4">
+        <div tw="w-48 divide-y-2 divide-dashed divide-gray-400 border border-gray-400">
+          <div tw="p-1">One</div>
+          <div tw="p-1">Two</div>
+          <div tw="p-1">Three</div>
+        </div>
+        <div tw="flex h-10 divide-x divide-rose-500">
+          <div tw="px-3">One</div>
+          <div tw="px-3">Two</div>
+          <div tw="px-3">Three</div>
+        </div>
+        <div
+          tw="grid w-24 h-24 place-items-center bg-gradient-to-br from-sky-500 to-rose-500 rounded-s-2xl"
+        >
+          <div tw="w-10 h-10 bg-white -skew-x-12"></div>
+        </div>
+        <div tw="relative w-32 h-24 bg-gray-100">
+          <div tw="absolute start-2 top-2 w-12 h-12 z-10 bg-sky-500"></div>
+          <div tw="absolute start-6 top-6 w-12 h-12 bg-rose-500"></div>
+          <div tw="absolute end-0 bottom-0 w-8 h-8 bg-emerald-500 rounded-ss-xl"></div>
+        </div>
+      </div>
+      <div tw="flex">
+        <div tw="w-12 h-8 bg-gray-300 order-last"></div>
+        <div tw="w-12 h-8 bg-gray-500"></div>
+        <div tw="w-12 h-8 bg-gray-700 order-first"></div>
+      </div>
+      <div
+        tw="table table-fixed w-96 border-separate border-spacing-2 border-spacing-y-1 bg-gray-100"
+      >
+        <div tw="table-row">
+          <div tw="table-cell bg-white">Table cell</div>
+          <div tw="table-cell bg-white tabular-nums">111.11</div>
+        </div>
+        <div tw="table-row">
+          <div tw="table-cell bg-white border-s-4 border-sky-500 indent-4">Indented</div>
+          <div tw="table-cell bg-white underline underline-offset-4">Underlined</div>
+        </div>
+      </div>
+      <span tw="sr-only">Not drawn</span>
+    </div>
+  </body>
+</html>
