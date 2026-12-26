@@ -550,6 +550,7 @@ impl<'a, const N: usize> Rows<'a, N> {
 
 /// The horizontal step of `row`, the pixels the outputs read, into the pixels of `out`.
 #[inline(always)]
+#[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
 fn horizontal<const N: usize>(
   op: Op,
   weights: &[u16],
@@ -558,11 +559,19 @@ fn horizontal<const N: usize>(
   split: &mut Split<N>,
 ) {
   match op {
+    #[cfg(target_arch = "wasm32")]
+    Op::Copy => words::copy_row(row.as_flattened(), out),
+    #[cfg(target_arch = "wasm32")]
+    Op::Halve => words::halve_row::<N>(row.as_flattened(), out),
+    #[cfg(target_arch = "wasm32")]
+    Op::Double => words::double_row::<N>(row.as_flattened(), out),
+    #[cfg(not(target_arch = "wasm32"))]
     Op::Copy => {
       for (out, channel) in out.iter_mut().zip(row.as_flattened()) {
         *out = u16::from(*channel);
       }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     Op::Halve => {
       // The even and odd pixels apart, so the taps of every output lie at the same offsets.
       let Split { even, odd, .. } = split;
@@ -582,6 +591,7 @@ fn horizontal<const N: usize>(
         *out = u16::from(*a) + u16::from(*d) + times3(u16::from(*b) + u16::from(*c));
       }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     Op::Double => {
       // The even and odd outputs apart, then interleaved.
       let Split { halves, .. } = split;
@@ -605,6 +615,9 @@ fn horizontal<const N: usize>(
         *out_odd = *odd;
       }
     }
+    #[cfg(target_arch = "wasm32")]
+    Op::Gauss => lanes::gauss_row(weights, N, row.as_flattened(), out),
+    #[cfg(not(target_arch = "wasm32"))]
     Op::Gauss => {
       // The taps run outermost over contiguous channels, so each is one vectorized sweep.
       let radius = weights.len() - 1;
@@ -627,6 +640,7 @@ fn horizontal<const N: usize>(
 }
 
 /// Scratch rows that resampling splits a row into.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Default)]
 struct Split<const N: usize> {
   even: Vec<[u8; N]>,
@@ -638,11 +652,15 @@ struct Split<const N: usize> {
 #[inline(always)]
 fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, out: &mut [u8]) {
   match op {
+    #[cfg(target_arch = "wasm32")]
+    Op::Copy | Op::Halve | Op::Double => words::vertical(op, fraction, rows, odd, out),
+    #[cfg(not(target_arch = "wasm32"))]
     Op::Copy => {
       for (out, a) in out.iter_mut().zip(rows[0]) {
         *out = round(*a, fraction);
       }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     Op::Halve => {
       let taps = rows[0].iter().zip(rows[1]).zip(rows[2].iter().zip(rows[3]));
 
@@ -650,6 +668,7 @@ fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, 
         *out = round(a + d + times3(b + c), fraction + 3);
       }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     Op::Double => {
       // An even row is a quarter of the row above and three quarters of the one below it, an odd
       // row three quarters of that one and a quarter of the next.
@@ -659,6 +678,9 @@ fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, 
         *out = round(a + times3(*b), fraction + 2);
       }
     }
+    #[cfg(target_arch = "wasm32")]
+    Op::Gauss => lanes::gauss_column(weights, GAUSS_FRACTION - fraction, rows, out),
+    #[cfg(not(target_arch = "wasm32"))]
     Op::Gauss => {
       let radius = weights.len() - 1;
       let scale = GAUSS_FRACTION - fraction;
@@ -688,9 +710,11 @@ fn vertical(op: Op, weights: &[u16], fraction: u32, rows: &[&[u16]], odd: bool, 
 }
 
 /// Channels a vertical Gaussian sums at once.
+#[cfg(not(target_arch = "wasm32"))]
 const GAUSS_LANES: usize = 256;
 
 /// `value` times the Q15 `weight`, rounded, as Arm's `vqrdmulh` and x86's `pmulhrsw` compute it.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(always)]
 fn mul_q15(value: u16, weight: u16) -> u16 {
   ((u32::from(value) * u32::from(weight) + (1 << 14)) >> 15) as u16
@@ -701,9 +725,272 @@ fn times3(value: u16) -> u16 {
   value + (value << 1)
 }
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 #[inline(always)]
 fn round(value: u16, bits: u32) -> u8 {
   ((value + ((1 << bits) >> 1)) >> bits).min(255) as u8
+}
+
+/// The Copy, Halve and Double steps on four 16-bit lanes of a word at a time, for the WASM build,
+/// whose opt-level leaves their loops scalar. Inlined so they compile at the caller's opt-level.
+#[cfg(any(target_arch = "wasm32", test))]
+mod words {
+  use super::{Op, times3};
+
+  /// One in every lane.
+  const LANES: u64 = 0x0001_0001_0001_0001;
+
+  /// The low byte of every lane.
+  const BYTES: u64 = 0x00ff * LANES;
+
+  #[inline(always)]
+  pub(super) fn copy_row(row: &[u8], out: &mut [u16]) {
+    let (words, tail) = out.as_chunks_mut::<4>();
+    let (bytes, rest) = row.as_chunks::<4>();
+
+    for (out, bytes) in words.iter_mut().zip(bytes) {
+      *out = split(widen(*bytes));
+    }
+    for (out, byte) in tail.iter_mut().zip(rest) {
+      *out = u16::from(*byte);
+    }
+  }
+
+  /// The horizontal halving of `row`, two pixels of `N` channels for each output and two more.
+  #[inline(always)]
+  pub(super) fn halve_row<const N: usize>(row: &[u8], out: &mut [u16]) {
+    let words = row.as_chunks::<8>().0;
+    let mut done = 0;
+
+    for (out, (word, next)) in out
+      .as_chunks_mut::<4>()
+      .0
+      .iter_mut()
+      .zip(words.iter().zip(words.iter().skip(1)))
+    {
+      let (word, next) = (u64::from_le_bytes(*word), u64::from_le_bytes(*next));
+      let [a, b, c, d] = if N == 1 {
+        let (even, odd) = (word & BYTES, word >> 8 & BYTES);
+
+        [
+          even,
+          odd,
+          even >> 16 | (next & 0xff) << 48,
+          odd >> 16 | (next >> 8 & 0xff) << 48,
+        ]
+      } else {
+        [word, word >> 32, next, next >> 32].map(|pixel| widen((pixel as u32).to_le_bytes()))
+      };
+
+      *out = split(a + d + times3_lanes(b + c));
+      done += 4;
+    }
+    for (index, out) in out.iter_mut().enumerate().skip(done) {
+      let start = 2 * (index - index % N) + index % N;
+      let tap = |pixel: usize| u16::from(row[start + pixel * N]);
+
+      *out = tap(0) + tap(3) + times3(tap(1) + tap(2));
+    }
+  }
+
+  /// The horizontal doubling of `row`, one pixel of `N` channels for every two outputs and two
+  /// more.
+  #[inline(always)]
+  pub(super) fn double_row<const N: usize>(row: &[u8], out: &mut [u16]) {
+    let load = |start: usize| {
+      let mut bytes = [0; 4];
+
+      bytes.copy_from_slice(&row[start..start + 4]);
+      widen(bytes)
+    };
+    let mut done = 0;
+
+    for out in out.as_chunks_mut::<8>().0 {
+      let centre = times3_lanes(load(done + N));
+      let even = split(load(done) + centre);
+      let odd = split(load(done + 2 * N) + centre);
+
+      *out = if N == 1 {
+        [
+          even[0], odd[0], even[1], odd[1], even[2], odd[2], even[3], odd[3],
+        ]
+      } else {
+        [
+          even[0], even[1], even[2], even[3], odd[0], odd[1], odd[2], odd[3],
+        ]
+      };
+      done += 4;
+    }
+    // Only a single channel leaves outputs past the last whole word.
+    for (index, out) in (done..).zip(out[2 * done..].as_chunks_mut::<2>().0) {
+      let centre = times3(u16::from(row[index + 1]));
+
+      *out = [
+        u16::from(row[index]) + centre,
+        u16::from(row[index + 2]) + centre,
+      ];
+    }
+  }
+
+  /// [`super::vertical`] for the steps with integer weights.
+  #[inline(always)]
+  pub(super) fn vertical(op: Op, fraction: u32, rows: &[&[u16]], odd: bool, out: &mut [u8]) {
+    match op {
+      Op::Halve => narrow_sums(
+        [rows[0], rows[1], rows[2], rows[3]],
+        fraction + 3,
+        out,
+        |[a, b, c, d]| a + d + times3_lanes(b + c),
+      ),
+      Op::Double => narrow_sums(
+        [if odd { rows[2] } else { rows[0] }, rows[1]],
+        fraction + 2,
+        out,
+        |[a, b]| a + times3_lanes(b),
+      ),
+      _ => narrow_sums([rows[0]], fraction, out, |[a]| a),
+    }
+  }
+
+  /// Rounds `sum` of the lanes of `rows` down by `bits` into `out`. No sum exceeds 255 after that.
+  #[inline(always)]
+  fn narrow_sums<const K: usize>(
+    rows: [&[u16]; K],
+    bits: u32,
+    out: &mut [u8],
+    sum: impl Fn([u64; K]) -> u64,
+  ) {
+    let half = u64::from((1u16 << bits) >> 1) * LANES;
+    let round = |lanes: [u64; K]| narrow((sum(lanes) + half) >> bits & BYTES);
+    let len = out.len();
+    let rows = rows.map(|row| &row[..len]);
+    let words = rows.map(|row| row.as_chunks::<4>().0);
+    let (chunks, tail) = out.as_chunks_mut::<4>();
+
+    for (index, out) in chunks.iter_mut().enumerate() {
+      *out = round(words.map(|words| join(words[index])));
+    }
+    for (index, out) in (len - tail.len()..).zip(tail) {
+      *out = round(rows.map(|row| u64::from(row[index])))[0];
+    }
+  }
+
+  #[inline(always)]
+  fn widen(bytes: [u8; 4]) -> u64 {
+    let word = u64::from(u32::from_le_bytes(bytes));
+    let word = (word | word << 16) & 0x0000_ffff_0000_ffff;
+
+    (word | word << 8) & BYTES
+  }
+
+  #[inline(always)]
+  fn narrow(word: u64) -> [u8; 4] {
+    let word = (word | word >> 8) & 0x0000_ffff_0000_ffff;
+
+    ((word | word >> 16) as u32).to_le_bytes()
+  }
+
+  #[inline(always)]
+  fn join([a, b, c, d]: [u16; 4]) -> u64 {
+    u64::from(a) | u64::from(b) << 16 | u64::from(c) << 32 | u64::from(d) << 48
+  }
+
+  #[inline(always)]
+  pub(super) fn split(word: u64) -> [u16; 4] {
+    [
+      word as u16,
+      (word >> 16) as u16,
+      (word >> 32) as u16,
+      (word >> 48) as u16,
+    ]
+  }
+
+  #[inline(always)]
+  fn times3_lanes(word: u64) -> u64 {
+    word + (word << 1)
+  }
+}
+
+/// Both Gaussians on eight channels at a time, for the WASM build. Inlined as [`words`] is.
+#[cfg(target_arch = "wasm32")]
+mod lanes {
+  use std::arch::wasm32::*;
+
+  use super::{GAUSS_FRACTION, words::split};
+
+  /// The horizontal Gaussian of `row`, pixels of `channels` channels, into `out`.
+  #[inline(always)]
+  pub(super) fn gauss_row(weights: &[u16], channels: usize, row: &[u8], out: &mut [u16]) {
+    for (index, out) in out.chunks_mut(8).enumerate() {
+      let sum = gauss(weights, GAUSS_FRACTION, |tap| {
+        let bytes = load(row, 8 * index + tap * channels);
+
+        u16x8_extend_low_u8x16(u64x2(u64::from_le_bytes(bytes), 0))
+      });
+      let [a, b, c, d] = split(u64x2_extract_lane::<0>(sum));
+      let [e, f, g, h] = split(u64x2_extract_lane::<1>(sum));
+      let lanes = [a, b, c, d, e, f, g, h];
+
+      match out.first_chunk_mut::<8>() {
+        Some(out) => *out = lanes,
+        None => out.copy_from_slice(&lanes[..out.len()]),
+      }
+    }
+  }
+
+  /// The vertical Gaussian of `rows` into `out`, `scale` bits short of the horizontal one.
+  #[inline(always)]
+  pub(super) fn gauss_column(weights: &[u16], scale: u32, rows: &[&[u16]], out: &mut [u8]) {
+    let half = u16x8_splat(1 << (GAUSS_FRACTION - 1));
+
+    for (index, out) in out.chunks_mut(8).enumerate() {
+      let sum = gauss(weights, scale, |tap| {
+        let v: [u16; 8] = load(rows[tap], 8 * index);
+
+        u16x8(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7])
+      });
+      let rounded = u16x8_shr(u16x8_add(sum, half), GAUSS_FRACTION);
+      let bytes = u64x2_extract_lane::<0>(u8x16_narrow_i16x8(rounded, rounded)).to_le_bytes();
+
+      match out.first_chunk_mut::<8>() {
+        Some(out) => *out = bytes,
+        None => out.copy_from_slice(&bytes[..out.len()]),
+      }
+    }
+  }
+
+  /// Eight sums of the Gaussian over the lanes of each tap, `scale` bits up. Every term stays
+  /// below 2^15, where `i16x8_q15mulr_sat` is `mul_q15`.
+  #[inline(always)]
+  fn gauss(weights: &[u16], scale: u32, tap: impl Fn(usize) -> v128) -> v128 {
+    let radius = weights.len() - 1;
+    let weigh =
+      |lanes, weight: u16| i16x8_q15mulr_sat(u16x8_shl(lanes, scale), i16x8_splat(weight as i16));
+    let mut sum = weigh(tap(radius), weights[0]);
+
+    for (distance, &weight) in weights.iter().enumerate().skip(1) {
+      let pair = u16x8_add(tap(radius - distance), tap(radius + distance));
+
+      sum = u16x8_add(sum, weigh(pair, weight));
+    }
+    sum
+  }
+
+  /// The eight values of `row` from `at`, zero past its end.
+  #[inline(always)]
+  fn load<T: Copy + Default>(row: &[T], at: usize) -> [T; 8] {
+    match row.get(at..).and_then(<[T]>::first_chunk::<8>) {
+      Some(values) => *values,
+      None => {
+        let mut values = [T::default(); 8];
+
+        for (value, from) in values.iter_mut().zip(row.iter().skip(at)) {
+          *value = *from;
+        }
+        values
+      }
+    }
+  }
 }
 
 /// Columns or rows from `.0` inclusive to `.1` exclusive.
@@ -885,9 +1172,67 @@ impl Layout {
 #[cfg(test)]
 mod tests {
   use super::{
-    Axis, Image, Layout, Op, Placement, Point, Rows, Size, Span, blur_alpha, blur_alpha_region,
-    blur_rgba_axes, reach, spans,
+    Axis, Image, Layout, Op, Placement, Point, Rows, Size, Span, Split, blur_alpha,
+    blur_alpha_region, blur_rgba_axes, horizontal, reach, spans, vertical, words,
   };
+
+  /// The word forms the WASM build runs match the loops the native build runs, at every length.
+  #[test]
+  fn word_steps_match_the_channel_loops() {
+    fn check<const N: usize>(len: usize, value: impl Fn(usize) -> u8) {
+      let pixels = |count: usize| -> Vec<[u8; N]> {
+        (0..count)
+          .map(|i| std::array::from_fn(|c| value(i * N + c)))
+          .collect()
+      };
+      let mut split = Split::default();
+
+      for (op, reads, outputs) in [
+        (Op::Copy, len, len),
+        (Op::Halve, 2 * len + 2, len),
+        (Op::Double, len + 2, 2 * len),
+      ] {
+        let row = pixels(reads);
+        let mut expected = vec![0; outputs * N];
+        let mut actual = vec![0; outputs * N];
+
+        horizontal(op, &[], &row, &mut expected, &mut split);
+        match op {
+          Op::Halve => words::halve_row::<N>(row.as_flattened(), &mut actual),
+          Op::Double => words::double_row::<N>(row.as_flattened(), &mut actual),
+          _ => words::copy_row(row.as_flattened(), &mut actual),
+        }
+        assert_eq!(actual, expected, "{op:?} across {len} pixels of {N}");
+      }
+
+      for (op, fraction) in [(Op::Copy, 0), (Op::Halve, 3), (Op::Double, 2)] {
+        for fraction in [0, fraction] {
+          let rows: [Vec<u16>; 4] = std::array::from_fn(|row| {
+            (0..len)
+              .map(|i| u16::from(value(i * 4 + row)) << fraction)
+              .collect()
+          });
+          let rows = rows.each_ref().map(Vec::as_slice);
+
+          for odd in [false, true] {
+            let mut expected = vec![0; len];
+            let mut actual = vec![0; len];
+
+            vertical(op, &[], fraction, &rows, odd, &mut expected);
+            words::vertical(op, fraction, &rows, odd, &mut actual);
+            assert_eq!(actual, expected, "{op:?} down {len} channels");
+          }
+        }
+      }
+    }
+
+    for len in 1..40 {
+      for value in [(|i| (i * 151 + i / 7) as u8) as fn(usize) -> u8, |_| 255] {
+        check::<1>(len, value);
+        check::<4>(len, value);
+      }
+    }
+  }
 
   #[test]
   fn reused_blur_rows_match_fresh_rows_across_band_boundaries_and_jumps() {
