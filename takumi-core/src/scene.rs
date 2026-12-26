@@ -2059,7 +2059,7 @@ fn inline_layer_visits(
           rect.origin,
           rect.size,
           owner.border_px(),
-          owner.padding_px(),
+          owner.padding_px(items.content_box.width()),
         ),
         block: layout,
       };

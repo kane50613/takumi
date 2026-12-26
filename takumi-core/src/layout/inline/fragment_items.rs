@@ -148,6 +148,10 @@ impl ContentBox {
       size: layout.content_box_size(),
     }
   }
+
+  pub(crate) fn width(&self) -> f32 {
+    self.size.width
+  }
 }
 
 /// A glyph run on its line: Blink's `FragmentItem` of type `kText`.

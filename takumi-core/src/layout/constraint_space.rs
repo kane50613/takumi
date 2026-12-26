@@ -317,6 +317,12 @@ impl ConstraintSpace {
         && self.percentage_resolution_block_size != other.percentage_resolution_block_size)
   }
 
+  /// The width the percentages of margins and paddings on the lines laid out in it resolve
+  /// against, zero while computing intrinsic sizes.
+  pub(crate) fn percentage_basis(&self) -> f32 {
+    self.available_inline_size.map_or(0.0, LayoutUnit::to_float)
+  }
+
   /// Blink's `AvailableSize` and `PercentageResolutionSize`.
   pub(crate) fn available_and_percentage_sizes(
     &self,

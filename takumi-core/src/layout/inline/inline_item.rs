@@ -400,11 +400,12 @@ pub(crate) fn update_index(items: &mut InlineItems<'_>) {
 /// has no border, padding, or margin.
 pub(crate) fn inline_box_edges_empty(node: &RenderNode) -> (bool, bool) {
   let direction = node.context.style.inherited_data.direction;
-  let sides = [node.border_px(), node.padding_px(), node.margin_px()]
+  let border = node.border_px().map(|width| width != 0.0);
+  let sides = [border, node.may_have_padding(), node.may_have_margin()]
     .map(|edges| direction.inline_sides(edges.left, edges.right));
 
   (
-    sides.iter().all(|&(start, _)| start == 0.0),
-    sides.iter().all(|&(_, end)| end == 0.0),
+    !sides.iter().any(|&(start, _)| start),
+    !sides.iter().any(|&(_, end)| end),
   )
 }

@@ -1,0 +1,78 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>inline_percentage_edges</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .page {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        width: 440px;
+        height: 380px;
+        padding: 20px;
+        background: white;
+        font-size: 20px;
+      }
+
+      .page > div {
+        display: flow-root;
+        width: 400px;
+        background: #eeeeee;
+      }
+
+      .a {
+        background: #ffb0d3;
+      }
+
+      .b {
+        background: #ff6038;
+      }
+
+      .float {
+        float: left;
+        width: 40%;
+      }
+
+      .atomic {
+        display: inline-block;
+        width: 40%;
+      }
+
+      .gap {
+        margin-right: 10%;
+      }
+
+      .padded {
+        padding: 0 5%;
+        margin-left: 10%;
+        background: linear-gradient(90deg, #ffb0d3, #ff6038);
+      }
+
+      .wide {
+        padding: 2.5% 0;
+      }
+
+      .narrow {
+        width: 200px !important;
+        margin-left: 200px;
+        text-indent: calc(1px - 100%);
+      }
+    </style>
+  </head>
+  <body style="width: 440px; height: 380px">
+    <div class="page">
+      <div><div class="float a gap">Left</div><div class="float b">Right</div></div>
+      <div><span class="atomic a gap">Left</span><span class="atomic b">Right</span></div>
+      <div>One <span class="padded">two</span> three</div>
+      <div dir="rtl" style="direction: rtl">
+        <span class="atomic a" style="margin-left: 40px">Left</span
+        ><span class="atomic b">Right</span>
+      </div>
+      <div class="narrow">Outdent</div>
+      <div><span class="atomic a wide">Top</span></div>
+    </div>
+  </body>
+</html>
