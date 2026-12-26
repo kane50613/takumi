@@ -6,4 +6,14 @@ packages:
 
 # An option with a wrong name is reported
 
-`takumi-pdf` and `takumi-paint` now print a warning for an option they do not have, and name the closest one. Before, a typo such as `heder` was left out without a word.
+`takumi-pdf` and `takumi-paint` now print a warning for an option they do not have, and suggest one whose name is close. The option is still ignored.
+
+```ts
+await render(html, { heder: "Draft" });
+
+// Before
+// Nothing was printed, and the PDF had no header.
+
+// After
+// ignored the option `heder`, since `render` has no option of that name. Did you mean `header`?
+```
