@@ -56,6 +56,10 @@ use crate::{
   style::{ImageScalingAlgorithm, IntrinsicSizing, SizingContext},
 };
 
+/// The log target of the warning that nothing provides an image a box names.
+#[doc(hidden)]
+pub const MISSING_IMAGE_LOG_TARGET: &str = "takumi::image::missing";
+
 /// The most pixels an SVG raster or one of its filter buffers may hold.
 #[cfg(feature = "svg-raster")]
 pub const MAX_RASTER_PIXELS: u64 = 64 << 20;

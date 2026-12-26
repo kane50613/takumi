@@ -231,3 +231,15 @@ fn a_form_control_raises_no_warning() {
     String::from_utf8_lossy(&output.stderr)
   );
 }
+
+#[test]
+fn an_image_it_cannot_read_warns_once() {
+  let page = r#"<style>div { width: 10px; height: 10px; background-image: url(logo.png) }</style>
+<img src="covers/friday.png"><div></div>"#;
+  let (output, _dir) = render("missing-image", page, &[]);
+  let messages = String::from_utf8(output.stderr).unwrap();
+
+  assert!(output.status.success(), "{messages}");
+  assert_eq!(messages.lines().count(), 2, "{messages}");
+  assert!(!messages.contains("left out the image"), "{messages}");
+}

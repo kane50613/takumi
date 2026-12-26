@@ -13,7 +13,7 @@ use std::{
 };
 
 use log::{Level, LevelFilter, Log, Metadata, Record, SetLoggerError};
-use takumi_core::resources::font::MISSING_FAMILY_LOG_TARGET;
+use takumi_core::resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET};
 
 /// The prefix of every target takumi logs under, which the stage name follows.
 const TARGET_PREFIX: &str = "takumi::";
@@ -103,10 +103,15 @@ impl Logger {
 
 impl Log for Logger {
   fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-    metadata.target().starts_with(TARGET_PREFIX)
+    // The command loads every file a document names, and warns of each it cannot.
+    metadata.target().starts_with(TARGET_PREFIX) && metadata.target() != MISSING_IMAGE_LOG_TARGET
   }
 
   fn log(&self, record: &Record<'_>) {
+    if !self.enabled(record.metadata()) {
+      return;
+    }
+
     let Some(stage) = record.target().strip_prefix(TARGET_PREFIX) else {
       return;
     };
