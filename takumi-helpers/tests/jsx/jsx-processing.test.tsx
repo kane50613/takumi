@@ -946,6 +946,17 @@ describe("fromJsx", () => {
     } satisfies ContainerNode);
   });
 
+  test("draws nothing for a boolean child", async () => {
+    const { node } = await fromJsx(
+      <div>
+        {true}
+        {false}
+      </div>,
+    );
+
+    expect(node).toMatchObject({ type: "container", children: [] });
+  });
+
   test("ignores boolean children while extracting style text", async () => {
     const { css } = await fromJsx(
       <style>
