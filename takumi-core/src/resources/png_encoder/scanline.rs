@@ -238,12 +238,12 @@ impl RowFilter {
     limit: u64,
   ) -> Option<u64> {
     match self {
-      Self::Sub => filter_row(bpp, previous, current, out, limit, |left, _, _| left),
-      Self::Up => filter_row(bpp, previous, current, out, limit, |_, up, _| up),
-      Self::Average => filter_row(bpp, previous, current, out, limit, |left, up, _| {
+      Self::Sub => filter_row(bpp, previous, current, out, limit, self, |left, _, _| left),
+      Self::Up => filter_row(bpp, previous, current, out, limit, self, |_, up, _| up),
+      Self::Average => filter_row(bpp, previous, current, out, limit, self, |left, up, _| {
         ((u16::from(left) + u16::from(up)) >> 1) as u8
       }),
-      Self::Paeth => filter_row(bpp, previous, current, out, limit, paeth),
+      Self::Paeth => filter_row(bpp, previous, current, out, limit, self, paeth),
     }
   }
 }
@@ -260,6 +260,7 @@ fn filter_row(
   current: &[u8],
   out: &mut [u8],
   limit: u64,
+  filter: RowFilter,
   predict: impl Fn(u8, u8, u8) -> u8,
 ) -> Option<u64> {
   let head = bpp.min(current.len());
@@ -283,10 +284,21 @@ fn filter_row(
     .zip(previous.chunks(SCORE_BLOCK));
 
   for ((((out, value), left), up), upper_left) in blocks {
-    let mut block_cost = 0;
+    // WASM builds without LLVM's vectorizers, so whole lanes are filtered by hand there.
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    let (done, mut block_cost) = simd128::filter_lanes(filter, out, value, left, up, upper_left);
+    #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
+    let (done, mut block_cost) = {
+      let _ = filter;
+      (0, 0)
+    };
 
-    for ((((out, &value), &left), &up), &upper_left) in
-      out.iter_mut().zip(value).zip(left).zip(up).zip(upper_left)
+    for ((((out, &value), &left), &up), &upper_left) in out[done..]
+      .iter_mut()
+      .zip(&value[done..])
+      .zip(&left[done..])
+      .zip(&up[done..])
+      .zip(&upper_left[done..])
     {
       *out = value.wrapping_sub(predict(left, up, upper_left));
       block_cost += magnitude(*out);
@@ -297,6 +309,90 @@ fn filter_row(
     }
   }
   (cost <= limit).then_some(cost)
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+mod simd128 {
+  use std::arch::wasm32::*;
+
+  use super::RowFilter;
+
+  /// Filters the whole 16-byte lanes of `out`, and returns how many bytes those are and their
+  /// summed magnitude. The other slices are at least as long as `out`.
+  #[inline]
+  pub(super) fn filter_lanes(
+    filter: RowFilter,
+    out: &mut [u8],
+    value: &[u8],
+    left: &[u8],
+    up: &[u8],
+    upper_left: &[u8],
+  ) -> (usize, u32) {
+    let lanes = out
+      .as_chunks_mut::<16>()
+      .0
+      .iter_mut()
+      .zip(value.as_chunks::<16>().0)
+      .zip(left.as_chunks::<16>().0)
+      .zip(up.as_chunks::<16>().0)
+      .zip(upper_left.as_chunks::<16>().0);
+    let mut cost = u32x4_splat(0);
+    let mut done = 0;
+
+    for ((((out, value), left), up), upper_left) in lanes {
+      let (left, up, upper_left) = (load(left), load(up), load(upper_left));
+      let predicted = match filter {
+        RowFilter::Sub => left,
+        RowFilter::Up => up,
+        // `avgr` rounds up, one over PNG's floor where the two differ in their low bit.
+        RowFilter::Average => u8x16_sub(
+          u8x16_avgr(left, up),
+          v128_and(v128_xor(left, up), u8x16_splat(1)),
+        ),
+        RowFilter::Paeth => paeth(left, up, upper_left),
+      };
+      let filtered = u8x16_sub(load(value), predicted);
+
+      // SAFETY: `out` is 16 bytes long, and the store takes any alignment.
+      unsafe { v128_store(out.as_mut_ptr().cast(), filtered) };
+      cost = u32x4_add(
+        cost,
+        u32x4_extadd_pairwise_u16x8(u16x8_extadd_pairwise_u8x16(i8x16_abs(filtered))),
+      );
+      done += 16;
+    }
+
+    let cost = u32x4_extract_lane::<0>(cost)
+      + u32x4_extract_lane::<1>(cost)
+      + u32x4_extract_lane::<2>(cost)
+      + u32x4_extract_lane::<3>(cost);
+
+    (done, cost)
+  }
+
+  fn load(lane: &[u8; 16]) -> v128 {
+    // SAFETY: `lane` is 16 bytes long, and the load takes any alignment.
+    unsafe { v128_load(lane.as_ptr().cast()) }
+  }
+
+  /// [`super::paeth`] on sixteen bytes. The gradient's distance to `upper_left` saturates at 255,
+  /// which no other distance exceeds.
+  #[inline]
+  fn paeth(left: v128, up: v128, upper_left: v128) -> v128 {
+    let distance = |a, b| v128_or(u8x16_sub_sat(a, b), u8x16_sub_sat(b, a));
+    let to_left = distance(up, upper_left);
+    let to_up = distance(left, upper_left);
+    let opposed = v128_xor(u8x16_ge(up, upper_left), u8x16_ge(left, upper_left));
+    let to_upper_left = v128_bitselect(
+      distance(to_left, to_up),
+      u8x16_add_sat(to_left, to_up),
+      opposed,
+    );
+    let takes_left = v128_and(u8x16_le(to_left, to_up), u8x16_le(to_left, to_upper_left));
+    let else_up = v128_bitselect(up, upper_left, u8x16_le(to_up, to_upper_left));
+
+    v128_bitselect(left, else_up, takes_left)
+  }
 }
 
 /// A filtered byte's distance from zero, read as signed.
