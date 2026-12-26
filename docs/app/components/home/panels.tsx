@@ -182,7 +182,6 @@ function Pdfs() {
               K
             </Letter>
           </div>
-          <p className="absolute top-[8cqw] right-[8cqw] text-[6cqw] font-medium">Invoice 031</p>
           <p className="absolute top-[36cqw] left-[8cqw] text-[19cqw] leading-none font-semibold tracking-[-0.055em]">
             €10,140
           </p>
@@ -201,31 +200,23 @@ function Pdfs() {
   );
 }
 
-const DAYS: [day: string, height: number, color: string][] = [
-  ["Mon", 26, white],
-  ["Tue", 38, ink],
-  ["Wed", 33, white],
-  ["Thu", 52, ink],
-  ["Fri", 74, red],
-  ["Sat", 46, white],
-  ["Sun", 60, ink],
+const BARS: [height: number, color: string][] = [
+  [26, white],
+  [38, ink],
+  [33, white],
+  [52, ink],
+  [74, red],
+  [46, white],
+  [60, ink],
 ];
 
 function Charts() {
   return (
     <div className="absolute inset-0 flex items-end">
-      {DAYS.map(([day, height, color], index) => {
+      {BARS.map(([height, color], index) => {
         const bar: Vars = { "--from": `${index * 5}%`, height: `${height}cqh`, background: color };
 
-        return (
-          <div
-            key={day}
-            className="grow flex flex-1 items-end justify-center rounded-t-full pb-[3cqh] text-[min(3.4cqw,1.75rem)] font-medium"
-            style={{ ...bar, color: color === ink ? white : ink }}
-          >
-            {day}
-          </div>
-        );
+        return <i key={height} className="grow flex-1 rounded-t-full" style={bar} />;
       })}
     </div>
   );
