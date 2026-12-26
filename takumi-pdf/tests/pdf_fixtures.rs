@@ -31,8 +31,8 @@ use takumi_core::{
     unicode_range::{UnicodeRange, UnicodeRangeSet},
   },
   style::{
-    AlignItems, BreakBetween, Color, ColorInput, Display, FlexDirection, FontSize, Length::*,
-    LineHeight, ListStyleType, ObjectFit, Style, StyleDeclaration, StyleSheet,
+    BreakBetween, Color, ColorInput, Display, FlexDirection, FontSize, Length::*, LineHeight,
+    ListStyleType, ObjectFit, Style, StyleDeclaration, StyleSheet,
   },
   viewport::Viewport,
 };
@@ -2164,7 +2164,9 @@ fn image_orientation_from_exif() {
         Node::container(images).with_style(
           Style::default()
             .with(StyleDeclaration::display(Display::Flex))
-            .with(StyleDeclaration::align_items(AlignItems::FlexStart))
+            .with(StyleDeclaration::align_items(
+              takumi_core::style::AlignItems::FlexStart,
+            ))
             .with(StyleDeclaration::width(Percentage(100.0)))
             .with(StyleDeclaration::height(Percentage(100.0)))
             .with(StyleDeclaration::padding_top(Px(16.0))),

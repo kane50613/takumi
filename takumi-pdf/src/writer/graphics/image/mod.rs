@@ -1,7 +1,6 @@
 //! Bitmap images: JPEG bytes embedded as they came, the IDAT data of a non-interlaced
 //! grayscale, RGB, or indexed PNG passed through, other PNGs and WebP decoded, and raw RGBA.
 
-mod orientation;
 mod png;
 
 use std::{
@@ -14,9 +13,8 @@ use std::{
 
 use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Finish, Name, Ref, Str};
+use takumi_core::resources::image::Orientation;
 use zune_jpeg::{JpegDecoder, zune_core::colorspace::ColorSpace};
-
-use self::orientation::Orientation;
 
 use crate::writer::{
   Data,
@@ -247,7 +245,7 @@ impl Image {
     let metadata = ImageMetadata {
       has_alpha: true,
       size: (width, height),
-      orientation: Orientation::UPRIGHT,
+      orientation: Orientation::default(),
       bits_per_component: BitsPerComponent::Eight,
       color_space: ImageColorspace::Rgb,
       icc: None,
@@ -271,7 +269,7 @@ impl Image {
     let metadata = ImageMetadata {
       has_alpha: true,
       size: (width, height),
-      orientation: Orientation::UPRIGHT,
+      orientation: Orientation::default(),
       bits_per_component: BitsPerComponent::Eight,
       color_space: ImageColorspace::Rgb,
       icc: None,
@@ -540,7 +538,7 @@ fn png_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
   Ok(ImageMetadata {
     has_alpha,
     size,
-    orientation: Orientation::from_exif(info.exif_metadata.as_deref()),
+    orientation: Orientation::read(data),
     bits_per_component,
     color_space: image_color_space,
     icc,
@@ -648,7 +646,7 @@ fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
     ImageMetadata {
       has_alpha: false,
       size,
-      orientation: Orientation::from_exif(decoder.exif().map(Vec::as_slice)),
+      orientation: Orientation::read(data),
       bits_per_component: BitsPerComponent::Eight,
       color_space: image_color_space,
       icc,
@@ -666,13 +664,10 @@ fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
     .icc_profile()
     .map_err(|e| e.to_string().to_ascii_lowercase())?
     .and_then(|d| get_icc_profile_type(&d, color_space));
-  let exif = decoder
-    .exif_metadata()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
 
   Ok(ImageMetadata {
     has_alpha: decoder.has_alpha(),
-    orientation: Orientation::from_exif(exif.as_deref()),
+    orientation: Orientation::read(data),
     bits_per_component: BitsPerComponent::Eight,
     size,
     color_space,

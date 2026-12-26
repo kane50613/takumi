@@ -5,12 +5,13 @@ use super::{
   DecodeError, DecodeResult, DecodeTarget, DetectedImageFormat, detect_image_format, png_chunks,
   webp_chunks,
 };
-use crate::resources::image_buffer::ImageBuffer;
+use crate::{resources::image_buffer::ImageBuffer, style::Affine};
 
 /// How the stored pixels turn into the upright picture: rows and columns swap first, then either
 /// axis mirrors.
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Orientation {
+pub struct Orientation {
   transpose: bool,
   mirror_x: bool,
   mirror_y: bool,
@@ -19,7 +20,7 @@ pub(crate) struct Orientation {
 impl Orientation {
   /// The orientation the EXIF data of a JPEG, PNG or WebP names, read where Blink's decoders
   /// read it.
-  pub(crate) fn read(bytes: &[u8]) -> Self {
+  pub fn read(bytes: &[u8]) -> Self {
     let exif = match detect_image_format(bytes) {
       Some(DetectedImageFormat::Jpeg) => jpeg_exif(bytes),
       Some(DetectedImageFormat::Png) => png_exif(bytes),
@@ -72,6 +73,33 @@ impl Orientation {
       (height, width)
     } else {
       (width, height)
+    }
+  }
+
+  /// Maps the stored picture's unit square onto the upright one's, both with the first row at
+  /// y = 0.
+  pub fn unit_transform(self) -> Affine {
+    let flip = |mirrored: bool| if mirrored { (-1.0, 1.0) } else { (1.0, 0.0) };
+    let ((scale_x, x), (scale_y, y)) = (flip(self.mirror_x), flip(self.mirror_y));
+
+    if self.transpose {
+      Affine {
+        a: 0.0,
+        b: scale_y,
+        c: scale_x,
+        d: 0.0,
+        x,
+        y,
+      }
+    } else {
+      Affine {
+        a: scale_x,
+        b: 0.0,
+        c: 0.0,
+        d: scale_y,
+        x,
+        y,
+      }
     }
   }
 

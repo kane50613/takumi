@@ -57,6 +57,7 @@ pub(crate) use self::frames::{
 pub(crate) use self::gif::{
   decode_gif_frame_alone, decode_gif_frames, gif_dimensions, gif_frame_infos, is_gif,
 };
+pub use self::orientation::Orientation;
 #[cfg(feature = "png")]
 pub(crate) use self::png::{
   apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frames, is_apng,
@@ -70,7 +71,7 @@ use self::{
   png::{decode_png_scaled, png_dimensions},
   webp::{decode_webp, decode_webp_scaled},
 };
-pub(crate) use self::{orientation::Orientation, png::decode_png, webp::webp_dimensions};
+pub(crate) use self::{png::decode_png, webp::webp_dimensions};
 
 pub(super) const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
