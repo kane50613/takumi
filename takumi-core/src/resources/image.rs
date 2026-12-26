@@ -1243,8 +1243,8 @@ mod tests {
     let mut encoder = Encoder::new(&mut bytes, 4, 4, &[]).unwrap();
 
     for &(color, delay_ms) in frames {
-      let mut pixels = FRAME_COLORS[color].repeat(16);
-      let mut frame = Frame::from_rgba_speed(4, 4, &mut pixels, 10);
+      let [r, g, b, _] = FRAME_COLORS[color];
+      let mut frame = Frame::from_palette_pixels(4, 4, [0; 16], [r, g, b], None);
 
       frame.delay = (delay_ms / 10) as u16;
       frame.dispose = DisposalMethod::Background;

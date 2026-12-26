@@ -43,6 +43,7 @@ mod debug_drawing;
 mod dithering;
 /// Filter rasterization (blur, drop-shadow, backdrop, color filters)
 mod filter;
+mod gif;
 mod gradient;
 /// Image drawing functions
 mod image_drawing;

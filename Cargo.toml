@@ -29,8 +29,6 @@ cssparser = "0.38"
 data-url = "0.3"
 fdeflate = "0.3"
 float-cmp = "0.10"
-color_quant = "1.1"
-gif = "0.14"
 image-webp = "0.2"
 indexmap = "2.14"
 jpeg-encoder = "0.7"
@@ -62,6 +60,11 @@ xmp-writer = "0.3"
 yoke = "0.8"
 zune-core = "0.5"
 zune-jpeg = "0.5"
+
+[workspace.dependencies.gif]
+version = "0.14"
+default-features = false
+features = ["std"]
 
 [workspace.dependencies.quick_cache]
 version = "0.7"

@@ -363,11 +363,28 @@ mod tests {
     width: u16,
     height: u16,
     (left, top): (u16, u16),
-    mut pixels: Vec<u8>,
+    pixels: Vec<u8>,
     dispose: DisposalMethod,
     delay: u16,
   ) -> gif::Frame<'static> {
-    let mut frame = gif::Frame::from_rgba_speed(width, height, &mut pixels, 10);
+    let pixels = pixels.as_chunks::<4>().0;
+    let mut colors = pixels.to_vec();
+    colors.sort_unstable();
+    colors.dedup();
+
+    let indices: Vec<u8> = pixels
+      .iter()
+      .map(|pixel| colors.binary_search(pixel).unwrap() as u8)
+      .collect();
+    let palette: Vec<u8> = colors.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
+    let transparent = colors.iter().position(|color| color[3] == 0);
+    let mut frame = gif::Frame::from_palette_pixels(
+      width,
+      height,
+      indices,
+      palette,
+      transparent.map(|index| index as u8),
+    );
     frame.left = left;
     frame.top = top;
     frame.dispose = dispose;
