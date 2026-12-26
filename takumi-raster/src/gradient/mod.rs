@@ -6,18 +6,26 @@
 mod color_space;
 mod css;
 mod interpolation;
+mod runs;
 
 pub(crate) use interpolation::Interpolation;
 
-use std::array::from_fn;
+use std::{
+  array::from_fn,
+  sync::{
+    OnceLock,
+    atomic::{AtomicUsize, Ordering},
+  },
+};
 
 use crate::{
   blend::unorm_to_byte,
   mul_div_255,
-  pipeline::{F, LANES, Rgba, lanes, seed_and_map, store_pixels, truncate_byte},
+  pipeline::{F, LANES, Rgba, lanes, seed_and_map, store_pixels},
   shader::ShadedPixel,
 };
 use color_space::XformSteps;
+use runs::{ColorRuns, lowp_byte};
 use takumi_core::{
   geometry::Point,
   math::{NEARLY_ZERO, nearly_zero, xy_to_unit_angle},
@@ -90,6 +98,9 @@ pub(crate) struct Gradient {
   opaque: bool,
   /// Whether the `dither` stage follows the shader, as Blink's `Gradient::ApplyToFlags` asks.
   dither: bool,
+  /// How many pixels were shaded before the `runs`.
+  shaded: AtomicUsize,
+  runs: OnceLock<Option<ColorRuns>>,
 }
 
 /// The stage `AppendGradientFillStages` appends for a gradient's stops.
@@ -461,6 +472,8 @@ impl Gradient {
       colors_are_opaque,
       opaque: colors_are_opaque,
       dither,
+      shaded: AtomicUsize::new(0),
+      runs: OnceLock::new(),
     }
   }
 
@@ -507,24 +520,87 @@ impl Gradient {
       return;
     }
 
-    let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
+    let runs = self.runs(out.len());
+
+    if let Some(runs) = runs
+      && runs.len() <= usize::from(self.most_runs_to_fill())
+    {
+      self.fill_row(runs, x, y, out);
+      return;
+    }
 
     for (chunk, pixels) in out.chunks_mut(LANES).enumerate() {
       // Only the `highp` conical stages leave a lane undefined.
-      let (color, _) = self.colors_at(x + (chunk * LANES) as i32, y);
-      // `round_F_to_U16`, which clamps a color channel and takes the alpha to be in range.
-      let [mut red, mut green, mut blue, alpha] = [&color.r, &color.g, &color.b, &color.a]
-        .map(|channel| lanes(|lane| truncate_byte(channel[lane] * 255.0 + 0.5)));
+      let (t, _) = self.t_at(x + (chunk * LANES) as i32, y);
 
-      if premul {
-        // `lowp`'s `premul`.
-        for channel in [&mut red, &mut green, &mut blue] {
-          *channel = lanes(|lane| u32::from(mul_div_255(channel[lane] as u8, alpha[lane] as u8)));
-        }
+      match runs {
+        Some(runs) => pixels.copy_from_slice(&runs.colors(&t)[..pixels.len()]),
+        None => self.shade_lowp(&t, pixels),
       }
-
-      store_pixels([red, green, blue, alpha], pixels);
     }
+  }
+
+  /// The most runs of one color that filling them is worth it for: none unless `t` changes evenly
+  /// along a row and `Pad` alone tiles it.
+  fn most_runs_to_fill(&self) -> u16 {
+    match (&self.kind, self.spread) {
+      (Kind::Linear, SpreadMethod::Pad) => ColorRuns::most_to_fill(self.device_to_unit.a),
+      _ => 0,
+    }
+  }
+
+  fn fill_row(&self, runs: &ColorRuns, x: i32, y: i32, out: &mut [[u8; 4]]) {
+    let matrix = &self.device_to_unit;
+    // As `seed_and_map` has it.
+    let row_x = (y as f32 + 0.5) * matrix.c + matrix.x;
+    // Below the infinity the last run ends at, even where `t` overflows.
+    let t =
+      |pixel: usize| ((x as f32 + pixel as i32 as f32 + 0.5) * matrix.a + row_x).min(f32::MAX);
+
+    runs.fill(t, matrix.a, out);
+  }
+
+  /// The runs of one color, once the gradient has shaded about as many pixels as finding them
+  /// costs. A lookup beats the stages only in WebAssembly, where they run one lane at a time.
+  fn runs(&self, pixels: usize) -> Option<&ColorRuns> {
+    const WORTH: usize = 1 << 14;
+
+    if self.shaded.load(Ordering::Relaxed) < WORTH {
+      self.shaded.fetch_add(pixels, Ordering::Relaxed);
+      return None;
+    }
+
+    self
+      .runs
+      .get_or_init(|| {
+        let most = if cfg!(target_arch = "wasm32") {
+          u16::MAX
+        } else {
+          self.most_runs_to_fill()
+        };
+
+        ColorRuns::new(self, most)
+      })
+      .as_ref()
+  }
+
+  /// The `lowp` stages from the `gradient` stage on: the pixels of the first `pixels.len()` lanes'
+  /// `t`.
+  #[inline(always)]
+  fn shade_lowp(&self, t: &F, pixels: &mut [[u8; 4]]) {
+    let premul = !self.interpolation.premultiplied && !self.colors_are_opaque;
+    let color = self.fill.colors(t);
+    let [mut red, mut green, mut blue, alpha] = [&color.r, &color.g, &color.b, &color.a]
+      .map(|channel| lanes(|lane| lowp_byte(channel[lane])));
+
+    if premul {
+      // `lowp`'s `premul`.
+      for channel in [&mut red, &mut green, &mut blue] {
+        *channel = lanes(|lane| u32::from(mul_div_255(channel[lane] as u8, alpha[lane] as u8)));
+      }
+    }
+
+    store_pixels([red, green, blue, alpha], pixels);
   }
 
   /// The `out.len()` pixels from device pixel `(x, y)` along a row as the `highp` stages hand them
@@ -560,12 +636,21 @@ impl Gradient {
   /// and the lanes where a conical gradient is defined.
   #[inline(always)]
   fn colors_at(&self, x: i32, y: i32) -> (Rgba, [bool; LANES]) {
+    let (t, defined) = self.t_at(x, y);
+
+    (self.fill.colors(&t), defined)
+  }
+
+  /// The tiled `t` of the [`LANES`] pixels from device pixel `(x, y)` on, and the lanes where a
+  /// conical gradient is defined.
+  #[inline(always)]
+  fn t_at(&self, x: i32, y: i32) -> (F, [bool; LANES]) {
     let (ux, uy) = seed_and_map(&self.device_to_unit, x, y);
     let mut defined = [true; LANES];
     let mut t = self.t(ux, uy, &mut defined);
 
     self.tile(&mut t);
-    (self.fill.colors(&t), defined)
+    (t, defined)
   }
 
   /// The gradient's `t` at each lane's `(x, y)` of its unit space, clearing `defined` where a
@@ -865,19 +950,39 @@ impl Fill {
     Self::EvenlySpaced { factors, biases }
   }
 
+  /// The interval each lane's `t` falls in.
+  #[inline(always)]
+  fn intervals(&self, t: &F) -> [u32; LANES] {
+    match self {
+      Self::TwoStops { .. } => [0; LANES],
+      Self::EvenlySpaced { factors, .. } => {
+        let last = (factors.len() - 1) as u32;
+        // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
+        lanes(|lane| ((t[lane] * last as f32) as u32).min(last))
+      }
+      Self::Stops(intervals) => {
+        let mut index = [0u32; LANES];
+
+        // Interval 0 holds the color before the first stop.
+        for &start in &intervals.starts[1..] {
+          for (index, &t) in index.iter_mut().zip(t) {
+            *index += u32::from(t >= start);
+          }
+        }
+        index
+      }
+    }
+  }
+
   /// The stage's colors at each lane's `t`.
   #[inline(always)]
   fn colors(&self, t: &F) -> Rgba {
     match self {
       Self::TwoStops { factor, bias } => equation(t, factor, bias),
-      Self::EvenlySpaced { factors, biases } => {
-        let last = (factors.len() - 1) as u32;
-        // `t` lies in [0, 1], which `clamp_x_1` or a tiling stage pins it to.
-        let index = lanes(|lane| ((t[lane] * last as f32) as u32).min(last));
-
-        lookup(t, &index, factors, biases)
-      }
-      Self::Stops(intervals) => intervals.colors(t),
+      Self::EvenlySpaced { factors, biases }
+      | Self::Stops(Intervals {
+        factors, biases, ..
+      }) => lookup(t, &self.intervals(t), factors, biases),
     }
   }
 }
@@ -934,22 +1039,6 @@ impl Intervals {
       factors,
       biases,
     }
-  }
-
-  /// The `gradient` stage: the colors of the intervals the lanes' `t` fall
-  /// in.
-  #[inline(always)]
-  fn colors(&self, t: &F) -> Rgba {
-    let mut index = [0u32; LANES];
-
-    // Interval 0 holds the color before the first stop.
-    for &start in &self.starts[1..] {
-      for (index, &t) in index.iter_mut().zip(t) {
-        *index += u32::from(t >= start);
-      }
-    }
-
-    lookup(t, &index, &self.factors, &self.biases)
   }
 }
 
@@ -1148,7 +1237,7 @@ pub(crate) mod tests {
     assert!(pixels[4][0] > pixels[0][0]);
   }
 
-  /// Skia's 8x8 ordered pattern, `1/64 x [0 48 12 60 3 51 15 63]` along the first row, rounds a
+  /// Skia's 8x8 ordered pattern, `1/64 x [0 48 12 60 3 51 15 63]` along the build x2, rounds a
   /// value halfway between two bytes up at half the pixels.
   #[test]
   fn dithering_follows_skias_pattern() {
@@ -1368,5 +1457,77 @@ pub(crate) mod tests {
         }
       }
     }
+  }
+
+  /// A row the stages shade and one filled or looked up from the runs hold the same pixels,
+  /// whichever way the gradient runs.
+  #[test]
+  fn color_runs_match_the_stages() -> Result<(), Option<[u8; 4]>> {
+    let near = [
+      stop(0.0, [0.06, 0.09, 0.16, 1.0]),
+      stop(1.0, [0.19, 0.18, 0.5, 1.0]),
+    ];
+    let even = [
+      stop(0.0, [1.0, 0.0, 0.0, 1.0]),
+      stop(0.5, [0.0, 1.0, 0.0, 1.0]),
+      stop(1.0, [0.0, 0.0, 1.0, 1.0]),
+    ];
+    let hard = [
+      stop(0.0, [0.0, 1.0, 1.0, 1.0]),
+      stop(0.0, [1.0, 0.0, 0.0, 1.0]),
+      stop(0.5, [0.0, 1.0, 0.0, 0.2]),
+      stop(0.5, [0.0, 0.0, 1.0, 1.0]),
+      stop(0.75, [1.0, 1.0, 1.0, 0.0]),
+    ];
+    let shapes = [
+      ((0.0, 0.0), (1200.0, 630.0)),
+      ((900.0, 20.0), (-300.0, 400.0)),
+      ((100.0, 0.0), (100.5, 3.0)),
+      ((400.0, -50.0), (401.0, 90_000.0)),
+    ]
+    .map(
+      |(start, end): ((f32, f32), (f32, f32))| GradientShape::Linear {
+        start: Point::new(start.0, start.1),
+        end: Point::new(end.0, end.1),
+      },
+    );
+    let radial = GradientShape::Conical {
+      start: Point::new(600.0, 300.0),
+      start_radius: 0.0,
+      end: Point::new(600.0, 300.0),
+      end_radius: 500.0,
+    };
+
+    for stops in [&near[..], &even, &hard] {
+      for spread in [
+        SpreadMethod::Pad,
+        SpreadMethod::Repeat,
+        SpreadMethod::Reflect,
+      ] {
+        for shape in shapes.into_iter().chain([radial]) {
+          let gradient = Gradient::new(shape, stops, spread, SVG, Affine::IDENTITY, false)?;
+          let row = |y| {
+            let mut row = vec![[0; 4]; 1203];
+
+            gradient.shade_row(-1, y, &mut row);
+            row
+          };
+          let rows = || (0..630).step_by(63).map(row).collect::<Vec<_>>();
+          let stages = rows();
+
+          assert!(
+            gradient
+              .runs
+              .set(ColorRuns::new(&gradient, u16::MAX))
+              .is_ok()
+          );
+          gradient.shaded.store(usize::MAX, Ordering::Relaxed);
+          assert!(gradient.runs(0).is_some());
+          assert!(rows() == stages, "{shape:?} {spread:?}");
+        }
+      }
+    }
+
+    Ok(())
   }
 }
