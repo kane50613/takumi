@@ -43,6 +43,8 @@ struct RenderShared {
   inline_cache: InlineLayoutCache,
   matched_styles: MatchedStyleCache,
   time_ms: u64,
+  /// What [`RenderContext::valid_until_ms`] returns.
+  valid_until_ms: Rc<Cell<u64>>,
   draw_debug_border: bool,
   dither_gradients: bool,
 }
@@ -124,6 +126,7 @@ impl From<RenderContextInit> for RenderContext {
         inline_cache: InlineLayoutCache::default(),
         matched_styles: MatchedStyleCache::default(),
         time_ms: init.time_ms,
+        valid_until_ms: Rc::new(Cell::new(u64::MAX)),
         draw_debug_border: init.draw_debug_border,
         dither_gradients: init.dither_gradients,
       }),
@@ -266,7 +269,32 @@ impl RenderContext {
 
   /// The active time for animation sampling.
   pub fn time_ms(&self) -> u64 {
-    self.shared.time_ms
+    self.sample_time(|time_ms| (time_ms, 0))
+  }
+
+  /// Samples the time, which holds the render until the time the sample says it changes.
+  pub(crate) fn sample_time<T>(&self, sample: impl FnOnce(u64) -> (T, u64)) -> T {
+    let (value, until) = sample(self.shared.time_ms);
+    let valid_until = &self.shared.valid_until_ms;
+
+    valid_until.set(valid_until.get().min(until));
+    value
+  }
+
+  /// The first later time the render can paint differently: `u64::MAX` for never, 0 once anything
+  /// read [`Self::time_ms`], which holds for that time alone.
+  #[doc(hidden)]
+  pub fn valid_until_ms(&self) -> u64 {
+    self.shared.valid_until_ms.get()
+  }
+
+  /// Takes the time of `host`, so what reads it here ends the host's hold too.
+  #[cfg(feature = "svg")]
+  pub(crate) fn share_clock(&mut self, host: &Self) {
+    if let Some(shared) = Rc::get_mut(&mut self.shared) {
+      shared.time_ms = host.shared.time_ms;
+      shared.valid_until_ms = Rc::clone(&host.shared.valid_until_ms);
+    }
   }
 
   /// Whether to draw debug borders.

@@ -513,13 +513,7 @@ fn render_tile(
             .ok()
             .map(|pixmap| BackgroundTile::Pixmap(Arc::new(pixmap)))
         }
-        _ => match source.render_for_layout(
-          tile_w,
-          tile_h,
-          context.style.misc_inherited_data.image_rendering,
-          context.time_ms(),
-          context,
-        )? {
+        _ => match source.render_in_context(tile_w, tile_h, context)? {
           RenderedImage::Sampled { source, .. } => Some(BackgroundTile::SampledBitmap {
             source,
             width: tile_w,

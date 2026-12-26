@@ -98,7 +98,7 @@ impl<'a> StyleResolver<'a> {
       }
       SvgHost::Inline(host) => {
         let page = host.stylesheet();
-        let root_context = RenderContext::builder()
+        let mut root_context = RenderContext::builder()
           .fonts(host.fonts().clone())
           .sizing(
             host
@@ -111,8 +111,9 @@ impl<'a> StyleResolver<'a> {
           .style(Rc::clone(&host.style))
           .cache(host.cache().clone())
           .stylesheet(Arc::clone(page))
-          .time_ms(host.time_ms())
           .build();
+
+        root_context.share_clock(host);
 
         let matched = match_stylesheets_in_containers(
           &document.root,

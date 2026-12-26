@@ -60,7 +60,7 @@ gif.workspace = true
 [dev-dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["html", "png"]
+features = ["html-svg-nodes", "png"]
 
 [lints]
 workspace = true

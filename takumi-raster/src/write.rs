@@ -16,6 +16,10 @@ use takumi_core::resources::{
 };
 use typed_builder::TypedBuilder;
 
+#[cfg(not(feature = "rayon"))]
+use crate::render::sequential_frames;
+#[cfg(feature = "rayon")]
+use crate::render::{HeldSample, prepare_scenes, render_span};
 /// Encode a sequence of RGBA frames into an animated WebP and write to `destination`.
 pub use crate::webp::write_animated_webp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,7 +29,7 @@ use crate::{
   error::Error,
   gif::write_gif,
   palette::Palette,
-  render::{FrameSpan, SequentialScene, frame_spans, prepare_scenes, render_frame},
+  render::{FrameSpan, SequentialScene, frame_spans},
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
 };
 
@@ -903,9 +907,8 @@ pub fn write_animation<W: Write>(
   }
   #[cfg(not(feature = "rayon"))]
   {
-    let prepared = prepare_scenes(scenes);
     encode_frames(
-      spans.iter().map(|&span| render_frame(&prepared, span)),
+      sequential_frames(scenes, &spans),
       &spans,
       format,
       destination,
@@ -934,13 +937,15 @@ pub(crate) fn frame_batch_len() -> usize {
   rayon::current_num_threads().max(1)
 }
 
-/// Frames rendered a chunk at a time in parallel, `next()` rendering a chunk once the last is used.
+/// Frames rendered a chunk at a time in parallel, `next()` rendering a chunk once the last is used
+/// and the last painted one paints no more.
 #[cfg(feature = "rayon")]
 struct ChunkedFrames<'a, 'g> {
   scenes: &'a [SequentialScene<'g>],
   spans: &'a [FrameSpan],
   next: usize,
   ready: VecDeque<Result<AnimationFrame>>,
+  held: HeldSample,
 }
 
 #[cfg(feature = "rayon")]
@@ -951,6 +956,7 @@ impl<'a, 'g> ChunkedFrames<'a, 'g> {
       spans,
       next: 0,
       ready: VecDeque::new(),
+      held: HeldSample::default(),
     }
   }
 }
@@ -962,20 +968,48 @@ impl Iterator for ChunkedFrames<'_, '_> {
   fn next(&mut self) -> Option<Self::Item> {
     use rayon::prelude::*;
 
-    if self.ready.is_empty() && self.next < self.spans.len() {
-      let chunk = &self.spans[self.next..(self.next + frame_batch_len()).min(self.spans.len())];
-      self.next += chunk.len();
-
-      // `PreparedScene` is not `Send`: each worker prepares and reuses its own copy.
-      self.ready = chunk
-        .par_iter()
-        .map_init(
-          || prepare_scenes(self.scenes),
-          |prepared, &span| render_frame(prepared, span),
-        )
-        .collect();
+    if let Some(frame) = self.ready.pop_front() {
+      return Some(frame);
     }
 
+    let &span = self.spans.get(self.next)?;
+
+    if let Some(frame) = self.held.frame(span) {
+      self.next += 1;
+
+      return Some(Ok(frame));
+    }
+
+    let chunk = &self.spans[self.next..(self.next + frame_batch_len()).min(self.spans.len())];
+    self.next += chunk.len();
+
+    // `PreparedScene` is not `Send`: each worker prepares and reuses its own copy.
+    let samples: Vec<_> = chunk
+      .par_iter()
+      .map_init(
+        || prepare_scenes(self.scenes),
+        |prepared, &span| render_span(prepared, span),
+      )
+      .collect();
+
+    // Only the last sample of a chunk can paint a span not yet rendered.
+    let next = self.spans.get(self.next);
+
+    self.ready.extend(
+      chunk
+        .iter()
+        .zip(samples)
+        .enumerate()
+        .map(|(index, (&span, sample))| {
+          let sample = sample?;
+
+          Ok(if index + 1 == chunk.len() {
+            self.held.keep(span, sample, next)
+          } else {
+            sample.into_frame(span)
+          })
+        }),
+    );
     self.ready.pop_front()
   }
 }
