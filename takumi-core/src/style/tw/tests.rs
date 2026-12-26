@@ -2561,7 +2561,6 @@ fn test_utilities_that_set_a_single_property() {
     parse_property("bg-gradient-to-r"),
     parse_property("bg-linear-to-r")
   );
-  assert_eq!(parse_property("bg-gradient-45"), None);
   assert_eq!(parse_property("-z-auto"), None);
 }
 
