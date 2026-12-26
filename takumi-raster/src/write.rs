@@ -2,7 +2,6 @@
 use std::collections::VecDeque;
 use std::{
   borrow::{Borrow, Cow},
-  collections::BTreeSet,
   io::{self, Write},
   iter::once,
   slice::ChunksExact,
@@ -25,7 +24,7 @@ use crate::webp::write_webp_lossy;
 use crate::{
   Result,
   error::Error,
-  palette::Palette,
+  palette::{Palette, leaves_an_entry},
   render::{FrameSpan, SequentialScene, frame_spans, prepare_scenes, render_frame},
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
 };
@@ -613,7 +612,7 @@ fn quantize_gif(width: u16, height: u16, mut pixels: Vec<u8>) -> GifFrame<'stati
   let colors = pixels.as_chunks::<4>().0;
   let opaque = || colors.iter().filter(|color| color[3] != 0);
 
-  if opaque().count() == colors.len() || fits_palette(opaque(), usize::from(u8::MAX)) {
+  if opaque().count() == colors.len() || leaves_an_entry(opaque()) {
     return GifFrame::from_rgba_speed(width, height, &mut pixels, GIF_QUANTIZE_SPEED);
   }
 
@@ -635,18 +634,6 @@ fn quantize_gif(width: u16, height: u16, mut pixels: Vec<u8>) -> GifFrame<'stati
 
   palette.extend_from_slice(&[0; 3]);
   GifFrame::from_palette_pixels(width, height, indices, palette, Some(u8::MAX))
-}
-
-/// Whether `colors` hold at most `limit` distinct RGB values.
-fn fits_palette<'a>(colors: impl Iterator<Item = &'a [u8; 4]>, limit: usize) -> bool {
-  let mut seen = BTreeSet::new();
-
-  for &[red, green, blue, _] in colors {
-    if seen.insert([red, green, blue]) && seen.len() > limit {
-      return false;
-    }
-  }
-  true
 }
 
 /// The longest GIF delay, in hundredths of a second, that browsers raise to 100ms.

@@ -66,6 +66,18 @@ impl Palette {
   }
 }
 
+/// Whether a palette of `pixels`' colors, their alpha ignored, has an entry to spare.
+pub(crate) fn leaves_an_entry<'a>(mut pixels: impl Iterator<Item = &'a [u8; 4]>) -> bool {
+  let mut table = ColorTable::default();
+  let mut colors = Vec::with_capacity(MAX_COLORS);
+
+  pixels.all(|&[red, green, blue, _]| {
+    table
+      .index([red, green, blue, u8::MAX], &mut colors)
+      .is_some_and(|index| index < u8::MAX)
+  })
+}
+
 /// Slots in a [`ColorTable`]: four per color, so a probe rarely runs past one.
 const SLOTS: usize = MAX_COLORS * 4;
 
