@@ -20,7 +20,7 @@ use crate::{
   background_image_layers, checked_area, coverage, draw_border_box_layers,
   matrix::{map_rect, resolution_scale},
   mul_div_255,
-  node_paint::{draw_frame_layers, within_shape},
+  node_paint::{draw_frame_layers, visible_box, within_shape},
   placement_overlap,
   style::{Affine, BlendMode, Color},
 };
@@ -191,7 +191,7 @@ impl NodeMask {
       return Ok(Some(Self::Hidden));
     };
     let alpha = if mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
-      let layers = background_image_layers(&mask, mask.border_box(), context)?;
+      let layers = background_image_layers(&mask, visible_box(&mask, context, canvas), context)?;
 
       if layers.is_empty() {
         return Ok(Some(Self::Hidden));
@@ -232,7 +232,7 @@ fn composite_layers(
     let tiles = tile_layers(
       slice::from_ref(layer),
       mask.border_box(),
-      mask.border_box(),
+      visible_box(mask, context, canvas),
       context,
     )?;
     let source = alpha_of(placement, canvas, |canvas| {

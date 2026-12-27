@@ -589,27 +589,19 @@ impl Emitter<'_> {
     .map(Path::from_rect) else {
       return;
     };
-    let (xs, ys) = tiling.origins();
 
-    if let ([x], [y]) = (xs.as_slice(), ys.as_slice()) {
+    if let Some(at) = tiling.lone_origin() {
       let clipped = !tiling.covers(Rect {
-        left: *x,
-        top: *y,
-        right: x + tiling.tile.width,
-        bottom: y + tiling.tile.height,
+        left: at.x,
+        top: at.y,
+        right: at.x + tiling.tile.width,
+        bottom: at.y + tiling.tile.height,
       });
 
       if clipped {
         surface.push_clip_path(&dest_path, &FillRule::NonZero);
       }
-      self.background_layer(
-        image,
-        node,
-        tiling,
-        origin + Point { x: *x, y: *y },
-        surface,
-        Affine::IDENTITY,
-      );
+      self.background_layer(image, node, tiling, origin + at, surface, Affine::IDENTITY);
       if clipped {
         surface.pop();
       }

@@ -4,6 +4,8 @@
 //! `DrawTiledBackground` (`box_painter_base.cc`) derives from it. Follows Blink under the notice in
 //! LICENSE-CHROMIUM.
 
+use std::ops::RangeInclusive;
+
 use smallvec::SmallVec;
 
 use crate::resources::image::ImageSource;
@@ -1222,37 +1224,76 @@ impl ImageTiling {
 
   /// The tile origins on each axis whose tiles meet `dest`.
   pub fn origins(&self) -> (SmallVec<[f32; 1]>, SmallVec<[f32; 1]>) {
+    self.origins_within(self.dest)
+  }
+
+  /// The tile origins on each axis whose tiles meet the part of `dest` inside `area`.
+  pub fn origins_within(&self, area: Rect<f32>) -> (SmallVec<[f32; 1]>, SmallVec<[f32; 1]>) {
+    let (columns, rows) = self.tiles_within(area);
     let step = self.step();
 
     (
-      axis_origins(
+      axis_origins(self.phase.x, step.width, columns),
+      axis_origins(self.phase.y, step.height, rows),
+    )
+  }
+
+  /// The origin of the only tile that meets `dest`, or `None` when several do or none does.
+  pub fn lone_origin(&self) -> Option<Point<f32>> {
+    let (columns, rows) = self.tiles_within(self.dest);
+
+    if columns.start() != columns.end() || rows.start() != rows.end() {
+      return None;
+    }
+
+    let step = self.step();
+
+    Some(Point {
+      x: axis_origin(self.phase.x, step.width, *columns.start()),
+      y: axis_origin(self.phase.y, step.height, *rows.start()),
+    })
+  }
+
+  /// The columns and rows of tiles, counted from `phase`, that meet the part of `dest` inside
+  /// `area`.
+  fn tiles_within(&self, area: Rect<f32>) -> (RangeInclusive<i64>, RangeInclusive<i64>) {
+    let step = self.step();
+
+    (
+      axis_tiles(
         self.phase.x,
         self.tile.width,
         step.width,
-        self.dest.left,
-        self.dest.right,
+        self.dest.left.max(area.left),
+        self.dest.right.min(area.right),
       ),
-      axis_origins(
+      axis_tiles(
         self.phase.y,
         self.tile.height,
         step.height,
-        self.dest.top,
-        self.dest.bottom,
+        self.dest.top.max(area.top),
+        self.dest.bottom.min(area.bottom),
       ),
     )
   }
 }
 
-/// Origins `phase + k * step` whose tiles of `tile` meet `start..end`.
-fn axis_origins(phase: f32, tile: f32, step: f32, start: f32, end: f32) -> SmallVec<[f32; 1]> {
+/// Each `index` whose tile of `tile` at `phase + index * step` meets `start..end`.
+fn axis_tiles(phase: f32, tile: f32, step: f32, start: f32, end: f32) -> RangeInclusive<i64> {
   let phase = f64::from(phase);
   let step = f64::from(step);
   let first = ((f64::from(start) - f64::from(tile) - phase) / step).floor() as i64 + 1;
   let last = ((f64::from(end) - phase) / step).ceil() as i64 - 1;
 
-  (first..=last)
-    .map(|index| (phase + index as f64 * step) as f32)
-    .collect()
+  first..=last
+}
+
+fn axis_origins(phase: f32, step: f32, tiles: RangeInclusive<i64>) -> SmallVec<[f32; 1]> {
+  tiles.map(|index| axis_origin(phase, step, index)).collect()
+}
+
+fn axis_origin(phase: f32, step: f32, index: i64) -> f32 {
+  (f64::from(phase) + index as f64 * f64::from(step)) as f32
 }
 
 #[cfg(test)]
@@ -1472,5 +1513,48 @@ mod tests {
     );
 
     assert_eq!(geometry.tiling(&fill_layer.image), None);
+  }
+
+  fn tiling(dest_height: f32, spacing: f32) -> ImageTiling {
+    ImageTiling {
+      dest: Rect {
+        left: 0.0,
+        top: 0.0,
+        right: 10.0,
+        bottom: dest_height,
+      },
+      phase: Point { x: 0.0, y: -5.0 },
+      tile: Size::new(10.0, 10.0),
+      image_size: Size::new(10.0, 10.0),
+      spacing: Size::new(0.0, spacing),
+    }
+  }
+
+  #[test]
+  fn origins_within_keeps_the_tiles_that_meet_the_area() {
+    let area = Rect {
+      left: -4.0,
+      top: 30.0,
+      right: 4.0,
+      bottom: 50.0,
+    };
+    let (xs, ys) = tiling(1000.0, 0.0).origins_within(area);
+
+    assert_eq!(xs.as_slice(), [0.0]);
+    assert_eq!(ys.as_slice(), [25.0, 35.0, 45.0]);
+    assert!(tiling(20.0, 0.0).origins_within(area).1.is_empty());
+  }
+
+  #[test]
+  fn lone_origin_counts_every_tile_in_dest() {
+    assert_eq!(
+      tiling(5.0, 0.0).lone_origin(),
+      Some(Point { x: 0.0, y: -5.0 })
+    );
+    assert_eq!(tiling(6.0, 0.0).lone_origin(), None);
+    assert_eq!(
+      tiling(6.0, 1.0).lone_origin(),
+      Some(Point { x: 0.0, y: -5.0 })
+    );
   }
 }

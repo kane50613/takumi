@@ -1063,6 +1063,7 @@ fn draw_background(
 ) -> Result<()> {
   let context = painter.context();
   let background = painter.background();
+  let visible = visible_box(&background, context, canvas);
   let mut device = CanvasDevice::of(canvas, context);
 
   // A blending layer mixes with the layers and color beneath it and nothing behind the box, so
@@ -1082,9 +1083,9 @@ fn draw_background(
 
   let layers = || {
     if isolated || background.clips_in_layer {
-      collect_background_layers(&background, context)
+      collect_background_layers(&background, visible, context)
     } else {
-      background_image_layers(&background, background.border_box(), context)
+      background_image_layers(&background, visible, context)
     }
   };
 
@@ -1105,7 +1106,7 @@ fn draw_background(
     BackgroundClipArea::Inner(clip) => {
       let offset = background.offset;
       let frame_transform = context.transform * Affine::translation(offset.x, offset.y);
-      let layers = background_image_layers(&background, background.border_box(), context)?;
+      let layers = background_image_layers(&background, visible, context)?;
 
       within_shape(canvas, frame_transform, clip.into(), |canvas| {
         draw_frame_layers(layers, &background, frame_transform, context, canvas)
@@ -1115,7 +1116,7 @@ fn draw_background(
       let offset = background.offset;
       let into_frame = Affine::translation(-offset.x, -offset.y);
       let tile = rasterize_layers(
-        collect_background_layers(&background, context)?,
+        collect_background_layers(&background, visible, context)?,
         background.size.map(|size| size as u32),
         context,
         BorderProperties::default(),
@@ -1280,6 +1281,27 @@ pub(crate) fn draw_frame_layers(
   }
 
   Ok(())
+}
+
+/// The part of `background`'s border box that shows on `canvas`, empty when none does.
+pub(crate) fn visible_box(
+  background: &BoxBackground<'_>,
+  context: &RenderContext,
+  canvas: &Canvas,
+) -> Rect<f32> {
+  let offset = background.offset;
+
+  visible_frame(
+    background.size.map(|size| size as u32),
+    context.transform * Affine::translation(offset.x, offset.y),
+    canvas.viewport(),
+  )
+  .map_or(Rect::default(), |frame| Rect {
+    left: offset.x + frame.left as f32,
+    top: offset.y + frame.top as f32,
+    right: offset.x + frame.right as f32,
+    bottom: offset.y + frame.bottom as f32,
+  })
 }
 
 /// The pixels of a frame `size` large that land on `viewport` under `frame_transform`, with one

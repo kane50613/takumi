@@ -528,7 +528,8 @@ fn render_tile(
   })
 }
 
-/// Renders each layer's tile and places its copies over `paint`, a rectangle in border-box space.
+/// Renders each layer's tile and places its copies over `paint`, a rectangle in border-box space,
+/// where they meet `visible`.
 pub(crate) fn tile_layers(
   layers: &[BackgroundLayer<'_>],
   paint: Rect<f32>,
@@ -536,12 +537,19 @@ pub(crate) fn tile_layers(
   context: &RenderContext,
 ) -> Result<TileLayers> {
   let mut resolved = Vec::with_capacity(layers.len());
+  // Bilinear taps at the edge of `visible` read one pixel past it.
+  let sampled = Rect {
+    left: visible.left - 1.0,
+    top: visible.top - 1.0,
+    right: visible.right + 1.0,
+    bottom: visible.bottom + 1.0,
+  };
 
   for layer in layers {
     let tiling = layer.tiling;
 
     if !lands_on_pixels(&tiling) {
-      let Some(pixels) = visible_pixels(tiling.dest, visible) else {
+      let Some(pixels) = visible_pixels(tiling.dest, sampled) else {
         continue;
       };
 
@@ -558,16 +566,15 @@ pub(crate) fn tile_layers(
       continue;
     }
 
-    let (xs, ys) = tiling.origins();
+    let lone = tiling.lone_origin();
     // A tile drawn once shades on the device's pixels, and a repeated one on its own, as Skia's
     // picture shader rasterizes it.
-    let origin = match (xs.as_slice(), ys.as_slice()) {
-      (&[x], &[y]) => device_pixel(
+    let origin = lone.and_then(|Point { x, y }| {
+      device_pixel(
         context.transform * Affine::translation(x, y),
         Size::new(tiling.tile.width as u32, tiling.tile.height as u32),
-      ),
-      _ => None,
-    };
+      )
+    });
     let Some(tile) = render_tile(
       layer.image,
       tiling.image_size,
@@ -579,11 +586,13 @@ pub(crate) fn tile_layers(
     else {
       continue;
     };
-    let tile = if xs.len().saturating_mul(ys.len()) > 1 && tile.needs_sampling() {
+    let tile = if lone.is_none() && tile.needs_sampling() {
       tile.into_raster()
     } else {
       tile
     };
+    let (xs, ys) = tiling.origins_within(sampled);
+
     resolved.push(TileLayer {
       tile,
       xs,
@@ -762,12 +771,14 @@ pub(crate) fn background_image_layers(
   )
 }
 
-/// The `background-image` layers under a `background-color` layer.
+/// The `background-image` layers under a `background-color` layer, rendered where they cover
+/// `visible`.
 pub(crate) fn collect_background_layers(
   background: &BoxBackground<'_>,
+  visible: Rect<f32>,
   context: &RenderContext,
 ) -> Result<TileLayers> {
-  let mut layers = background_image_layers(background, background.border_box(), context)?;
+  let mut layers = background_image_layers(background, visible, context)?;
 
   if let Some(color) = background.color {
     layers.insert(
