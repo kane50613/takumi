@@ -31,6 +31,6 @@
     "provenance": true
   },
   "scripts": {
-    "prepublishOnly": "bun ../../scripts/stage.ts aarch64-pc-windows-msvc"
+    "prepublishOnly": "bun ../../scripts/stage.ts aarch64-pc-windows-msvc && bun ../../../../scripts/license.mts"
   }
 }

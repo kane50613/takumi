@@ -825,6 +825,12 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Fails when a crate ships no license text, which would otherwise stop a release halfway.
+      - name: Write the licenses
+        run: >
+          bun scripts/license.mts takumi-js takumi-helpers takumi-image-response takumi-napi
+          takumi-wasm takumi-pdf-js takumi-paint takumi-cli/npm takumi-cli/npm/platforms/linux-x64
+
       - name: Check exports with attw and publint
         run: bun publish-lint
 
