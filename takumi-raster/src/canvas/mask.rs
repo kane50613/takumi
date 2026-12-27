@@ -362,6 +362,8 @@ impl AlphaOverlap {
   }
 }
 
+#[inline(never)]
+#[optimize(speed)]
 pub(crate) fn intersect_alpha_masks(
   lhs: &[u8],
   lhs_placement: Placement,
@@ -448,6 +450,8 @@ pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Optio
   })
 }
 
+#[inline(never)]
+#[optimize(speed)]
 pub(crate) fn attenuate_alpha_by_mask(
   dst: &mut [u8],
   dst_placement: Placement,

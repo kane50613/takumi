@@ -121,6 +121,8 @@ impl OverlayBounds {
   }
 }
 
+#[inline(never)]
+#[optimize(speed)]
 fn blit_sampled_paint_source_translation(
   pixmap: &mut PixmapMut<'_>,
   source: PaintSource<'_>,
@@ -318,6 +320,7 @@ pub(super) fn blit_rows<'source, B: RowBlend>(
 
 /// `row` blended over `dst` in `mode` under `alphas`, a [`MASK_RUN`] at a time: a clear run
 /// skips, an opaque run blends unscaled, and only the rest scale by their alphas.
+#[optimize(speed)]
 pub(super) fn blend_row_masked(
   dst: &mut [[u8; 4]],
   row: &[[u8; 4]],

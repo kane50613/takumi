@@ -221,6 +221,7 @@ pub(crate) fn blend_premultiplied_pixel(dst: &mut [u8; 4], src: [u8; 4], mode: B
 // Outlined so per-pixel loops only inline the normal-mode fast path; keeps one
 // copy of the non-normal blend machinery in the binary (wasm size).
 #[inline(never)]
+#[optimize(speed)]
 fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMode) {
   // Blink paints `plus-lighter` as Skia's `kPlus`, a premultiplied sum.
   if mode == BlendMode::PlusLighter {
@@ -255,6 +256,7 @@ const TWO: Lane = Wrapping(2);
 /// `div255_accurate` is NEON's `div255`. A color past its alpha wraps its lanes and saturates in
 /// `store_8888`, as in Skia.
 /// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
+#[optimize(speed)]
 fn lowp_blend(dst: [u8; 4], src: [u8; 4], coverage: u8, mode: BlendMode) -> Option<[u8; 4]> {
   let channel: fn(Lane, Lane, Lane, Lane) -> Lane = match mode {
     BlendMode::Multiply => |s, d, sa, da| lowp_div(s * inv(da) + d * inv(sa) + s * d),
@@ -448,6 +450,7 @@ pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8;
 /// estimates the reciprocal and fuses the add on CPUs that can, and a half rounds to even, as
 /// Skia's SIMD `round` does, where its scalar `round` rounds it up. An 8-bit source in a mode
 /// `lowp` has blends with [`lowp_blend`] instead.
+#[optimize(speed)]
 fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
   let [r, g, b, a] = src;
   let [dr, dg, db, da] = dst;
