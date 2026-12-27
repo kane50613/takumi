@@ -31,6 +31,6 @@
     "provenance": true
   },
   "scripts": {
-    "prepublishOnly": "bun ../../scripts/stage.ts aarch64-apple-darwin"
+    "prepublishOnly": "bun ../../scripts/stage.ts aarch64-apple-darwin && bun ../../../../scripts/license.mts"
   }
 }

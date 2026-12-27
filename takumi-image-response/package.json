@@ -32,6 +32,7 @@
   },
   "scripts": {
     "build": "tsdown",
+    "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "tsc --noEmit"
   },

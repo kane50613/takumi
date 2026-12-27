@@ -67,7 +67,7 @@
   "scripts": {
     "build": "napi build --release --no-const-enum --platform --esm --strip",
     "build:js": "tsdown",
-    "prepublishOnly": "bun artifacts && napi prepublish -t npm --no-gh-release",
+    "prepublishOnly": "bun artifacts && bun ../scripts/license.mts && napi prepublish -t npm --no-gh-release",
     "artifacts": "napi create-npm-dirs && napi artifacts && napi version",
     "bench": "bun tests/bench/index.tsx",
     "publish-lint": "attw --pack . && publint --strict .",
