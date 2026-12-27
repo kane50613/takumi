@@ -328,7 +328,8 @@ git = "https://github.com/kane50613/fontations"
 rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
-# and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
+# synthesized legacy Arabic lookups behind `arabic_fallback`, and the formats with 24-bit glyph IDs
+# behind `wide_glyph_ids`, all off in takumi.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "f9273dfe51234bdc00fb2c5c7fbaf6212e69c0cf"
+rev = "2492964295bd0607d17ec8153e3e445ff91748ba"
