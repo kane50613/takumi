@@ -117,14 +117,7 @@ fn justify_results(
       let text_start_offset = item_result.start_offset() as i32 - shape_result.start_index as i32;
 
       last_glyph_spacing = shape_result.apply_expansion(method, spacing, text_start_offset);
-      item_result.inline_size = shape_result.snapped_width();
-
-      if item_result.is_hyphenated
-        && let Some(hyphen) = &item_result.hyphen
-      {
-        item_result.inline_size += hyphen.inline_size();
-      }
-
+      item_result.inline_size = shape_result.snapped_width() + item_result.hyphen_inline_size();
       item_result.shape_result = Some(Rc::new(ShapeResultView::create_from_result(&Rc::new(
         shape_result,
       ))));

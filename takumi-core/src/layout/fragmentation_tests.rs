@@ -2457,6 +2457,26 @@ fn a_named_table_row_starts_its_page_once() {
   assert_eq!(names, [None, Some("wide")]);
 }
 
+#[test]
+fn a_table_in_a_fitted_paragraph_breaks_as_any_other() {
+  let boxes = |text_fit: &str| {
+    let inline_box = Node::container([table(ten_rows())]);
+    let paragraph = Node::container([inline_box])
+      .with_class_name("block fitted")
+      .with_id("paragraph");
+
+    pages(
+      &render(
+        root([paragraph]),
+        &format!("{TABLE_CSS} .fitted {{ text-fit: {text_fit} }}"),
+      ),
+      200.0,
+    )
+  };
+
+  assert_eq!(boxes("grow"), boxes("none"));
+}
+
 /// A flexbox that breaks lays an item out provisionally, and a monolithic box under the item lays
 /// out again for its page, so what it holds ends there and frees its layouts.
 #[test]
