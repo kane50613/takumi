@@ -96,6 +96,13 @@ jobs:
       - name: Run Clippy for PDF images without SVG
         run: cargo clippy --locked -p takumi-pdf --all-targets --no-default-features --features images -- -D warnings
 
+      # crates.io ignores `[patch]`, so a Rust project gets the released crates in place of our forks.
+      - name: Check the build without our forks
+        run: |
+          sed -i '/^\[patch\./,/^$/d' Cargo.toml
+          cargo check -p takumi -p takumi-pdf -p takumi-cli
+          git checkout Cargo.toml Cargo.lock
+
       - name: Test README.md is up to date
         run: |
           fail=0
