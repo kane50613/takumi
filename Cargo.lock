@@ -613,8 +613,8 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "font-types"
-version = "0.12.6"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+version = "0.12.7"
+source = "git+https://github.com/kane50613/fontations?rev=49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 dependencies = [
  "bytemuck",
 ]
@@ -766,13 +766,14 @@ dependencies = [
 
 [[package]]
 name = "harfrust"
-version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=e5154572fcbb7fa7c5e9a47b5393f7c309498b72#e5154572fcbb7fa7c5e9a47b5393f7c309498b72"
+version = "0.16.2"
+source = "git+https://github.com/kane50613/harfrust?rev=74b8ee2a8b86f958228667b863b1936e08a07b4b#74b8ee2a8b86f958228667b863b1936e08a07b4b"
 dependencies = [
  "bitflags",
  "bytemuck",
  "read-fonts",
  "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -1380,12 +1381,11 @@ dependencies = [
 [[package]]
 name = "png"
 version = "0.18.1"
-source = "git+https://github.com/kane50613/image-png?rev=666af62f375c853e3890f8f41075804ca2ee3597#666af62f375c853e3890f8f41075804ca2ee3597"
+source = "git+https://github.com/kane50613/image-png?rev=ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a#ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a"
 dependencies = [
  "bitflags",
  "fdeflate",
  "flate2",
- "miniz_oxide",
 ]
 
 [[package]]
@@ -1495,12 +1495,14 @@ dependencies = [
 
 [[package]]
 name = "read-fonts"
-version = "0.45.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+version = "0.47.0"
+source = "git+https://github.com/kane50613/fontations?rev=49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 dependencies = [
  "bytemuck",
+ "foldhash",
  "font-types",
  "once_cell",
+ "smallvec",
  "yoke",
 ]
 
@@ -1730,11 +1732,14 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "skrifa"
-version = "0.48.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+version = "0.50.0"
+source = "git+https://github.com/kane50613/fontations?rev=49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 dependencies = [
  "bytemuck",
+ "once_cell",
  "read-fonts",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -2329,8 +2334,8 @@ dependencies = [
 
 [[package]]
 name = "write-fonts"
-version = "0.54.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+version = "0.56.0"
+source = "git+https://github.com/kane50613/fontations?rev=49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 dependencies = [
  "font-types",
  "indexmap",

@@ -55,7 +55,7 @@ thin-vec = "0.2"
 thiserror = "2.0"
 typed-builder = "0.23"
 wasm-bindgen = "0.2"
-write-fonts = "0.54"
+write-fonts = "0.56"
 xmp-writer = "0.3"
 yoke = "0.8"
 zune-core = "0.5"
@@ -140,12 +140,12 @@ version = "1"
 features = ["derive"]
 
 [workspace.dependencies.harfrust]
-version = "0.14"
+version = "0.16"
 default-features = false
 features = ["std"]
 
 [workspace.dependencies.skrifa]
-version = "0.48"
+version = "0.50"
 default-features = false
 features = ["std"]
 
@@ -301,32 +301,31 @@ opt-level = "z"
 
 [patch.crates-io.png]
 git = "https://github.com/kane50613/image-png"
-rev = "666af62f375c853e3890f8f41075804ca2ee3597"
+rev = "ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a"
 
-# skrifa's TrueType hinting interpreter, autohinter, and HarfBuzz-style scaler
-# are dead code for us (every draw is unhinted and FreeType-style) but survive
-# dead-code elimination through runtime branches. The fork gates them behind
-# `hinting`, `harfbuzz_path_style`, and `type1` (in read-fonts), and erases the
-# pen in `OutlineGlyph::draw` so every pen type shares one instantiation of the
-# scalers.
+# These forks only make parts takumi never runs optional, and add no API. crates.io ignores them, so
+# the workspace has to build and pass its tests without this section too.
+#
+# skrifa's hinting interpreter and autohinter are dead code for us, since every draw is unhinted, but
+# survive dead-code elimination through runtime branches. The fork gates them behind `hinting`.
 [patch.crates-io.skrifa]
 git = "https://github.com/kane50613/fontations"
-rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+rev = "49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 
 [patch.crates-io.read-fonts]
 git = "https://github.com/kane50613/fontations"
-rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+rev = "49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 
 [patch.crates-io.font-types]
 git = "https://github.com/kane50613/fontations"
-rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+rev = "49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 
 [patch.crates-io.write-fonts]
 git = "https://github.com/kane50613/fontations"
-rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+rev = "49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "e5154572fcbb7fa7c5e9a47b5393f7c309498b72"
+rev = "74b8ee2a8b86f958228667b863b1936e08a07b4b"
