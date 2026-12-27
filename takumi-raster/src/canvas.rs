@@ -640,6 +640,7 @@ impl Canvas {
 }
 
 /// Undoes premultiplication in place, skipping runs whose alpha is uniform.
+#[inline(never)]
 #[optimize(speed)]
 fn demultiply_rgba_in_place(data: &mut [u8]) {
   for run in data.as_chunks_mut::<4>().0.chunks_mut(16) {

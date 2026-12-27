@@ -679,6 +679,7 @@ impl Run<'_> {
     Some(Image::new(pixmap, input.color_space))
   }
 
+  #[optimize(speed)]
   fn convolve_matrix(
     &self,
     fe: &ConvolveMatrix,
@@ -776,6 +777,7 @@ impl Run<'_> {
 
   /// Lights `input`, clamping its samples to the edges Skia's `SkLightingImageFilter` picks: the
   /// window's edge where the input ends there, and one pixel past the window elsewhere.
+  #[optimize(speed)]
   fn lighting(
     &self,
     lighting: &dyn Fn(LightSource, Color, f32) -> Lighting,

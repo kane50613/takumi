@@ -212,7 +212,8 @@ codegen-units = 1
 
 # Fat LTO links with the leaf crate's level, and LLVM vectorizes loops only at 2 and 3, so this one
 # is at 3. Its package.json puts the other crates at "s" or "z", and `#[optimize(speed)]` keeps the
-# pixel loops fast.
+# pixel loops fast. A function inlined into an unmarked caller loses the attribute, so such a loop
+# also takes `#[inline(never)]`.
 [profile.release.package."takumi-wasm"]
 strip = "debuginfo"
 opt-level = 3
