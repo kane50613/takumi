@@ -1280,6 +1280,10 @@ impl ImageTiling {
 
 /// Each `index` whose tile of `tile` at `phase + index * step` meets `start..end`.
 fn axis_tiles(phase: f32, tile: f32, step: f32, start: f32, end: f32) -> RangeInclusive<i64> {
+  if start >= end {
+    return RangeInclusive::new(1, 0);
+  }
+
   let phase = f64::from(phase);
   let step = f64::from(step);
   let first = ((f64::from(start) - f64::from(tile) - phase) / step).floor() as i64 + 1;
@@ -1543,6 +1547,14 @@ mod tests {
     assert_eq!(xs.as_slice(), [0.0]);
     assert_eq!(ys.as_slice(), [25.0, 35.0, 45.0]);
     assert!(tiling(20.0, 0.0).origins_within(area).1.is_empty());
+
+    let below = Rect {
+      top: 21.0,
+      bottom: 22.0,
+      ..area
+    };
+
+    assert!(tiling(20.0, 0.0).origins_within(below).1.is_empty());
   }
 
   #[test]
