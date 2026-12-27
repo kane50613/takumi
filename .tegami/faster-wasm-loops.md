@@ -1,7 +1,6 @@
 ---
 packages:
   "@takumi-rs/wasm": patch
-  takumi-paint: patch
 ---
 
 # Faster borders, blend modes and SVG filters in WebAssembly
