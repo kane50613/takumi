@@ -186,22 +186,18 @@ for (const directory of process.argv.length > 2 ? process.argv.slice(2) : ["."])
   );
   const product = name.startsWith("@takumi-rs/cli-") ? "@takumi-rs/cli" : name;
   const crate = compiledCrates[product];
-  const full = async () => [
-    ...own,
-    ...notices(product),
-    ...(crate ? await crateNotices(crate) : []),
-  ];
+  const full = [...own, ...notices(product), ...(crate ? await crateNotices(crate) : [])];
 
   // These two hold no binary: it is in the package of each platform, which napi creates in `npm`.
   if (name === "@takumi-rs/cli" || name === "@takumi-rs/core") {
     write(directory, own);
-
-    for (const manifest of name === "@takumi-rs/core"
-      ? globSync("npm/*/package.json", { cwd: directory })
-      : []) {
-      write(join(directory, dirname(manifest)), await full());
-    }
   } else {
-    write(directory, await full());
+    write(directory, full);
+  }
+
+  if (name === "@takumi-rs/core") {
+    for (const manifest of globSync("npm/*/package.json", { cwd: directory })) {
+      write(join(directory, dirname(manifest)), full);
+    }
   }
 }
