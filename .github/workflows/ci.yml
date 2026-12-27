@@ -818,6 +818,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # The runner's own cargo is older than the manifest allows.
+      - name: Update Rust
+        run: rustup toolchain install stable --profile minimal
+
       # Fails when a crate ships no license text, which would otherwise stop a release halfway.
       - name: Write the licenses
         run: >
