@@ -14,13 +14,6 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   MACOSX_DEPLOYMENT_TARGET: "10.13"
-  # Remove file paths to reduce binary size
-  RUSTFLAGS: >-
-    --remap-path-prefix=/home/runner=~
-    --remap-path-prefix=/Users/runner=~
-    --remap-path-prefix=/root=~
-    --remap-path-prefix=$HOME/.cargo/registry=~/.cargo/registry
-    --remap-path-prefix=$HOME/.rustup=~/.rustup
   # A Cloudflare Worker's uncompressed size limit, the one host limit a WASM build meets. Cloudflare
   # dropped its compressed limits: https://developers.cloudflare.com/changelog/post/2026-09-04-increased-worker-size-limit/
   CEILING_BYTES: 67108864
@@ -314,7 +307,7 @@ jobs:
           CARGO_PROFILE_RELEASE_PANIC: unwind
           # Panic messages keep their text but drop the source file, line, and column, which cost
           # a static and a relocation per panic site.
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zlocation-detail=none
+          RUSTFLAGS: -Zunstable-options -Zlocation-detail=none
         run: ${{ matrix.settings.build }} -- --locked && bun build:js
 
       - name: Upload artifact
@@ -415,7 +408,7 @@ jobs:
 
       - name: Build
         env:
-          RUSTFLAGS: ${{ env.RUSTFLAGS }}${{ contains(matrix.settings.target, 'windows') && ' -C target-feature=+crt-static' || '' }}
+          RUSTFLAGS: ${{ contains(matrix.settings.target, 'windows') && '-C target-feature=+crt-static' || '' }}
         run: cargo ${{ contains(matrix.settings.target, 'musl') && 'zigbuild' || 'build' }} --locked --release -p takumi-cli --target ${{ matrix.settings.target }}
 
       - name: Package
@@ -887,7 +880,7 @@ jobs:
           CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size
           # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
           # +simd128 must be repeated here or the published wasm loses SIMD
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
+          RUSTFLAGS: -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
           WASM_NAMES_OUT: pkg/takumi_wasm_names.wasm
         run: bun run build
 
@@ -977,7 +970,7 @@ jobs:
           CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size
           # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
           # +simd128 must be repeated here or the published wasm loses SIMD
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
+          RUSTFLAGS: -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
           WASM_NAMES_OUT: pkg/takumi_pdf_wasm_names.wasm
         run: bun run build
 
@@ -1065,7 +1058,7 @@ jobs:
           CARGO_UNSTABLE_BUILD_STD_FEATURES: optimize_for_size
           # setting RUSTFLAGS overrides .cargo/config.toml target rustflags, so
           # +simd128 must be repeated here or the published wasm loses SIMD
-          RUSTFLAGS: ${{ env.RUSTFLAGS }} -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
+          RUSTFLAGS: -Zunstable-options -Zfmt-debug=none -Zmir-opt-level=1 -Cpanic=immediate-abort -Ctarget-feature=+simd128
         run: bun run build
 
       - name: Test takumi-paint
