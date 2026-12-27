@@ -2162,6 +2162,17 @@ mod tests {
 
   #[cfg(feature = "gif")]
   #[test]
+  fn gif_source_rejects_a_canvas_without_pixels() {
+    for edge in [6..8, 8..10] {
+      let mut gif = encoded_gif(&[(0, 10)]);
+
+      gif[edge].fill(0);
+      assert_matches!(ImageSource::from_bytes(&gif), Err(_));
+    }
+  }
+
+  #[cfg(feature = "gif")]
+  #[test]
   fn gif_source_frame_selection_follows_frame_durations() {
     let gif = gif_source(&[(0, 10), (1, 20), (2, 30)]);
     let samples = [

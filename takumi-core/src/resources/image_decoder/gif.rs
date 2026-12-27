@@ -8,8 +8,8 @@ use gif::{
 
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
-  MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, check_dimensions, detect_image_format,
-  fit_to_target,
+  MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, check_dimensions, check_max_dimensions,
+  detect_image_format, fit_to_target,
 };
 use crate::{geometry::Rect, resources::image_buffer::ImageBuffer};
 
@@ -34,7 +34,8 @@ fn gif_decoder(bytes: &[u8]) -> DecodeResult<GifDecoder<Cursor<&[u8]>>> {
   read_gif(options, bytes)
 }
 
-/// Reads the GIF header under `options`, rejecting a logical screen over the dimension limit.
+/// Reads the GIF header under `options`, rejecting a logical screen that is empty or over the
+/// dimension limit.
 fn read_gif(options: DecodeOptions, bytes: &[u8]) -> DecodeResult<GifDecoder<Cursor<&[u8]>>> {
   let decoder = options
     .read_info(Cursor::new(bytes))
@@ -45,7 +46,7 @@ fn read_gif(options: DecodeOptions, bytes: &[u8]) -> DecodeResult<GifDecoder<Cur
 
 /// Rejects a frame over the dimension limit, which the logical screen's check does not cover.
 fn check_frame_size(frame: &Frame) -> DecodeResult<()> {
-  check_dimensions(u32::from(frame.width), u32::from(frame.height))
+  check_max_dimensions(u32::from(frame.width), u32::from(frame.height))
 }
 
 /// The frame's rectangle within the logical screen.

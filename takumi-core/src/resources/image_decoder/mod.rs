@@ -87,6 +87,9 @@ pub(crate) enum DecodeError {
   /// The image is larger than the decode budget.
   #[error("image dimensions {0}x{1} exceed the decode budget")]
   OverBudget(u32, u32),
+  /// The image has no width or no height.
+  #[error("image dimensions {0}x{1} hold no pixels")]
+  Empty(u32, u32),
   /// This build has no decoder for the format.
   #[error("the image format is not supported")]
   Unsupported,
@@ -109,6 +112,7 @@ impl DecodeError {
     match self {
       Self::Format { cause, .. } => Some(*cause),
       Self::OverBudget(..) => Some(DecodeFailure::TooLarge),
+      Self::Empty(..) => Some(DecodeFailure::Malformed),
       Self::Unsupported => Some(DecodeFailure::Unsupported),
       Self::InvalidBuffer => None,
     }
@@ -168,8 +172,17 @@ pub(super) fn check_pixel_budget(width: u32, height: u32) -> DecodeResult<()> {
   Ok(())
 }
 
-/// Rejects an image with an edge over [`MAX_IMAGE_DIMENSION`].
+/// Rejects an image without pixels or with an edge over [`MAX_IMAGE_DIMENSION`].
 pub(super) fn check_dimensions(width: u32, height: u32) -> DecodeResult<()> {
+  if width == 0 || height == 0 {
+    return Err(DecodeError::Empty(width, height));
+  }
+
+  check_max_dimensions(width, height)
+}
+
+/// Rejects an edge over [`MAX_IMAGE_DIMENSION`].
+pub(super) fn check_max_dimensions(width: u32, height: u32) -> DecodeResult<()> {
   if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
     return Err(DecodeError::OverBudget(width, height));
   }
