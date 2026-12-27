@@ -314,7 +314,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "font-types"
 version = "0.12.7"
-source = "git+https://github.com/kane50613/fontations?rev=49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
+source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 dependencies = [
  "bytemuck",
 ]
@@ -348,7 +348,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 [[package]]
 name = "harfrust"
 version = "0.16.2"
-source = "git+https://github.com/kane50613/harfrust?rev=74b8ee2a8b86f958228667b863b1936e08a07b4b#74b8ee2a8b86f958228667b863b1936e08a07b4b"
+source = "git+https://github.com/kane50613/harfrust?rev=f9273dfe51234bdc00fb2c5c7fbaf6212e69c0cf#74b8ee2a8b86f958228667b863b1936e08a07b4b"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -831,7 +831,7 @@ dependencies = [
 [[package]]
 name = "read-fonts"
 version = "0.47.0"
-source = "git+https://github.com/kane50613/fontations?rev=49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
+source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 dependencies = [
  "bytemuck",
  "foldhash",
@@ -956,7 +956,7 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 [[package]]
 name = "skrifa"
 version = "0.50.0"
-source = "git+https://github.com/kane50613/fontations?rev=49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
+source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 dependencies = [
  "bytemuck",
  "once_cell",
@@ -1247,7 +1247,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 [[package]]
 name = "write-fonts"
 version = "0.56.0"
-source = "git+https://github.com/kane50613/fontations?rev=49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
+source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
 dependencies = [
  "font-types",
  "indexmap",

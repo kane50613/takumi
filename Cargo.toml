@@ -303,29 +303,32 @@ opt-level = "z"
 git = "https://github.com/kane50613/image-png"
 rev = "ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a"
 
-# These forks only make parts takumi never runs optional, and add no API. crates.io ignores them, so
-# the workspace has to build and pass its tests without this section too.
+# These forks add no API and make parts takumi does not need optional. crates.io ignores them, so the
+# workspace has to build and pass its tests without this section too.
 #
 # skrifa's hinting interpreter and autohinter are dead code for us, since every draw is unhinted, but
-# survive dead-code elimination through runtime branches. The fork gates them behind `hinting`.
+# survive dead-code elimination through runtime branches. The fork gates them behind `hinting`, and
+# HarfBuzz's way of drawing behind `harfbuzz_path_style`. read-fonts measures glyphs from bitmap,
+# `COLR` and `VARC` tables only with `layered_extents`. Without it a mark that the font does not
+# position itself is placed by the outlines.
 [patch.crates-io.skrifa]
 git = "https://github.com/kane50613/fontations"
-rev = "49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
+rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
 [patch.crates-io.read-fonts]
 git = "https://github.com/kane50613/fontations"
-rev = "49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
+rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
 [patch.crates-io.font-types]
 git = "https://github.com/kane50613/fontations"
-rev = "49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
+rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
 [patch.crates-io.write-fonts]
 git = "https://github.com/kane50613/fontations"
-rev = "49bc7d0d1e87e036d5fd0397224dbc2dcae69b8c"
+rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "74b8ee2a8b86f958228667b863b1936e08a07b4b"
+rev = "f9273dfe51234bdc00fb2c5c7fbaf6212e69c0cf"
