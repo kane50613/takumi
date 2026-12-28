@@ -398,6 +398,10 @@ pub(crate) fn decode_bitmap_scaled(
 ) -> DecodeResult<ImageBuffer> {
   let orientation = Orientation::read(bytes);
   let target = orientation.stored_target(target);
+  #[cfg(feature = "jpeg")]
+  if bytes.starts_with(&JPEG_SIGNATURE) {
+    return orientation.apply(jpeg::decode_to(bytes, Some(target))?);
+  }
   let stored = decode_png_scaled(bytes, target)
     .or_else(|| decode_webp_scaled(bytes, target))
     .unwrap_or_else(|| fit_to_target(decode_stored(bytes)?, Some(target)));

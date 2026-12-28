@@ -3,7 +3,7 @@
 use super::{
   header::{Component, Frame, Header, Scan, ZIGZAG},
   huffman::{BitReader, HuffmanTable},
-  idct::write_block,
+  idct::{write_block, write_reduced},
 };
 use crate::resources::image_decoder::DecodeFailure;
 
@@ -13,17 +13,22 @@ type Block = [i16; 64];
 pub(super) struct Plane {
   pub samples: Vec<u8>,
   pub stride: usize,
+  side: usize,
 }
 
 impl Plane {
   /// Writes the block at `(x, y)`, counted in blocks.
   #[inline(always)]
   fn write(&mut self, (x, y): (usize, usize), block: &Block, quant: &[u16; 64], last: usize) {
-    let start = (y * self.stride + x) * 8;
-    let end = start + self.stride * 7 + 8;
+    let start = (y * self.stride + x) * self.side;
+    let end = start + self.stride * (self.side - 1) + self.side;
 
     if let Some(out) = self.samples.get_mut(start..end) {
-      write_block(block, quant, out, self.stride, last);
+      if self.side == 8 {
+        write_block(block, quant, out, self.stride, last);
+      } else {
+        write_reduced(block, quant, out, self.stride, self.side);
+      }
     }
   }
 }
@@ -37,6 +42,7 @@ struct Coefficients {
 /// What the scans read so far hold.
 pub(super) struct Picture {
   planes: Vec<Plane>,
+  spectral_end: usize,
   /// Empty for a sequential JPEG, whose blocks each come whole.
   coefficients: Vec<Coefficients>,
 }
@@ -51,7 +57,7 @@ struct Carry {
 }
 
 impl Picture {
-  pub(super) fn new(frame: &Frame) -> Self {
+  pub(super) fn new(frame: &Frame, side: usize) -> Self {
     let (mcu_columns, mcu_rows) = frame.mcu_size();
     let sizes = frame
       .components
@@ -59,11 +65,16 @@ impl Picture {
       .map(|c| (mcu_columns * c.horizontal, mcu_rows * c.vertical));
 
     Self {
+      spectral_end: ZIGZAG[..64]
+        .iter()
+        .rposition(|&p| usize::from(p / 8) < side && usize::from(p % 8) < side)
+        .unwrap_or(0),
       planes: sizes
         .clone()
         .map(|(columns, rows)| Plane {
-          samples: vec![128; columns * rows * 64],
-          stride: columns * 8,
+          samples: vec![128; columns * rows * side * side],
+          stride: columns * side,
+          side,
         })
         .collect(),
       coefficients: sizes
@@ -117,7 +128,14 @@ impl Picture {
         let index = scan.components[slot].index;
         let mut block = [0; 64];
 
-        let last = read_block(bits, dc, ac, &mut carry.dc[slot], &mut block);
+        let last = read_block(
+          bits,
+          dc,
+          ac,
+          &mut carry.dc[slot],
+          &mut block,
+          self.spectral_end,
+        );
 
         if let Some(quant) = &frame.components[index].quant {
           planes[index].write(at, &block, quant, last);
@@ -265,6 +283,7 @@ fn read_block(
   ac_table: &HuffmanTable,
   dc: &mut i32,
   block: &mut Block,
+  spectral_end: usize,
 ) -> usize {
   let (_, difference) = bits.symbol_and_value(dc_table);
 
@@ -274,13 +293,13 @@ fn read_block(
   let mut last = 0;
   let mut index = 1;
 
-  while index < 64 {
+  while index <= spectral_end {
     let (symbol, value) = bits.ac_value(ac_table);
     let run = usize::from(symbol >> 4);
 
     if symbol & 15 == 0 {
       if run < 15 {
-        break;
+        return last;
       }
       index += 16;
       continue;
@@ -289,6 +308,13 @@ fn read_block(
     block[place(index)] = value as i16;
     last = index;
     index += 1;
+  }
+  while index < 64 {
+    let symbol = bits.skip_ac(ac_table);
+    if symbol & 15 == 0 && symbol != 0xf0 {
+      break;
+    }
+    index += usize::from(symbol >> 4) + 1;
   }
   last
 }

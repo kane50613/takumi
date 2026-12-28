@@ -20,7 +20,9 @@ use self::{
 };
 use super::DecodeResult;
 #[cfg(feature = "jpeg")]
-use super::{DecodeError, DecodeFailure, DetectedImageFormat, check_dimensions};
+use super::{
+  DecodeError, DecodeFailure, DecodeTarget, DetectedImageFormat, check_dimensions, fit_to_target,
+};
 #[cfg(not(feature = "jpeg"))]
 use super::{DecodeError, header_dimensions};
 use crate::resources::image_buffer::ImageBuffer;
@@ -48,6 +50,11 @@ fn frame_size(frame: &Frame) -> DecodeResult<(u32, u32)> {
 /// Decodes `bytes` as far as they go: once a scan is read, what breaks after it keeps the picture.
 #[cfg(feature = "jpeg")]
 pub(super) fn decode_jpeg(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
+  decode_to(bytes, None)
+}
+
+#[cfg(feature = "jpeg")]
+pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
   let mut header = Header::default();
   let mut position = 0;
   let mut stop = header.read(bytes, &mut position).map_err(jpeg_error)?;
@@ -55,8 +62,17 @@ pub(super) fn decode_jpeg(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
     .frame
     .as_ref()
     .ok_or(jpeg_error(DecodeFailure::Malformed))?;
-  let size = frame_size(frame)?;
-  let mut picture = Picture::new(frame);
+  frame_size(frame)?;
+  let mut reduction = 1;
+  if let Some(target) = target {
+    while reduction < 8
+      && frame.width / (4 * reduction) >= target.width as usize
+      && frame.height / (4 * reduction) >= target.height as usize
+    {
+      reduction *= 2;
+    }
+  }
+  let mut picture = Picture::new(frame, 8 / reduction);
   let mut scans = 0;
 
   while let Stop::Scan(segment) = stop {
@@ -87,13 +103,20 @@ pub(super) fn decode_jpeg(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   }
 
   let color = header.color();
-  let Some(frame) = header.frame.filter(|_| scans > 0) else {
+  let Some(mut frame) = header.frame.filter(|_| scans > 0) else {
     return Err(jpeg_error(DecodeFailure::Malformed));
   };
   let planes = picture.into_planes(&frame.components);
 
-  ImageBuffer::from_premultiplied_rgba(into_rgba(&planes, &frame, color), size.0, size.1)
-    .ok_or(DecodeError::InvalidBuffer)
+  frame.width = frame.width.div_ceil(reduction);
+  frame.height = frame.height.div_ceil(reduction);
+  let buffer = ImageBuffer::from_premultiplied_rgba(
+    into_rgba(&planes, &frame, color),
+    frame.width as u32,
+    frame.height as u32,
+  )
+  .ok_or(DecodeError::InvalidBuffer)?;
+  fit_to_target(buffer, target)
 }
 
 #[cfg(not(feature = "jpeg"))]
@@ -117,6 +140,26 @@ pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
 #[cfg(all(test, feature = "jpeg"))]
 mod tests {
   use super::*;
+  #[test]
+  fn scaled_scans_agree_after_rotation() {
+    for (width, height) in [(5, 8), (2, 4), (1, 2)] {
+      let target = DecodeTarget {
+        width,
+        height,
+        algorithm: crate::style::ImageScalingAlgorithm::Auto,
+      };
+      let decode = |bytes: &[u8]| {
+        let exif=b"\xff\xe1\x00\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let oriented = [&bytes[..2], exif, &bytes[2..]].concat();
+        let result = super::super::decode_bitmap_scaled(&oriented, target).unwrap();
+        assert_eq!((result.width(), result.height()), (width, height));
+        result
+      };
+      let baseline = decode(include_bytes!("../../../../tests/jpeg/420.jpg"));
+      let progressive = decode(include_bytes!("../../../../tests/jpeg/progressive.jpg"));
+      assert_eq!(baseline.data(), progressive.data());
+    }
+  }
 
   const CHECKER: &[u8] = include_bytes!("../../../../../takumi-pdf/tests/images/checker.jpg");
 
