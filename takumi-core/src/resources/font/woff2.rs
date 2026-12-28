@@ -889,7 +889,7 @@ impl<'a> Stream<'a> {
     Self {
       input,
       input_offset: 0,
-      state: BrotliState::new(
+      state: BrotliState::new_strict(
         StandardAlloc::default(),
         StandardAlloc::default(),
         StandardAlloc::default(),
@@ -954,6 +954,14 @@ mod tests {
         .join(path),
     )
     .unwrap()
+  }
+
+  /// An empty stream with a 2^30 window, which only Brotli's large window extension has.
+  #[test]
+  fn a_window_brotli_does_not_have_is_refused() {
+    let result = Stream::new(&[0x11, 0xde]).step(&mut [], &mut 0);
+
+    assert!(matches!(result, BrotliResult::ResultFailure));
   }
 
   fn decode(woff2: &[u8]) -> Result<Vec<u8>, Woff2Error> {
