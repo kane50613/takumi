@@ -290,7 +290,7 @@ impl Tokens {
 }
 
 // https://chromium.googlesource.com/webm/libwebp/+/main/src/dsp/enc.c#FTransform_C
-#[cfg_attr(target_arch = "wasm32", optimize(size))]
+#[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
 fn forward(mut values: [i32; 16]) -> [i32; 16] {
   for row in values.as_chunks_mut::<4>().0 {
     let [a, b, c, d] = *row;
@@ -311,7 +311,7 @@ fn forward(mut values: [i32; 16]) -> [i32; 16] {
   values
 }
 
-#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+#[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
 fn quantize(values: [i32; 16], steps: [i32; 2]) -> ([i16; 16], [i16; 16]) {
   let mut levels = [0; 16];
   let reconstructed = array::from_fn(|i| {
@@ -330,7 +330,7 @@ struct Samples {
 }
 
 impl Samples {
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn new(pixels: &[[u8; 4]], width: usize, height: usize, (x, y): (usize, usize)) -> Self {
     let mut samples = Self {
       y: [0; 256],
@@ -407,7 +407,7 @@ impl Samples {
 
 type Position = (usize, usize);
 
-#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+#[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
 fn predict<const N: usize>(
   planes: &mut [Plane],
   sources: &[[u8; N]],
@@ -415,7 +415,7 @@ fn predict<const N: usize>(
   flat: bool,
 ) -> (u8, bool) {
   let mut best = (u32::MAX, DC);
-  for mode in [DC, VERTICAL, HORIZONTAL, GRADIENT] {
+  'modes: for mode in [DC, VERTICAL, HORIZONTAL, GRADIENT] {
     let mut error = 0;
     for (plane, source) in planes.iter_mut().zip(sources) {
       let size = plane.size;
@@ -427,6 +427,9 @@ fn predict<const N: usize>(
       {
         for (&a, &b) in row.iter().zip(prediction) {
           error += u32::from(a.abs_diff(b));
+        }
+        if error >= best.0 || (flat && mode != DC && error > 0) {
+          continue 'modes;
         }
       }
     }

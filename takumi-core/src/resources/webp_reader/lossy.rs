@@ -814,6 +814,7 @@ impl<'a> Frame<'a> {
     Ok(frame)
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   fn read_header(&mut self, rest: &'a [u8]) -> Result<(), DecodeFailure> {
     let bits = &mut self.bits;
     let mut has_absolute_segments = self.has_segments;
@@ -902,6 +903,7 @@ impl<'a> Frame<'a> {
   }
 
   /// Converts the rows no later edge can reach before reusing their plane storage.
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   fn read(
     &mut self,
     (width, height): (usize, usize),
@@ -1089,6 +1091,7 @@ impl<'a> Frame<'a> {
   }
 
   /// Smooths the current row, including its shared edge with the preceding row.
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   fn smooth(&mut self, y: usize) {
     if self.filter_level == 0 {
       return;
@@ -1155,6 +1158,7 @@ impl<'a> Frame<'a> {
 }
 
 /// Reads the mode of a unit in one piece, past the first choice.
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn read_unit_mode(bits: &mut Bits<'_>, [first, low, high]: [u8; 3]) -> u8 {
   if bits.is_set(first) {
     if bits.is_set(high) {
@@ -1170,6 +1174,7 @@ fn read_unit_mode(bits: &mut Bits<'_>, [first, low, high]: [u8; 3]) -> u8 {
 }
 
 /// Reads the mode of a small block.
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn read_mode(bits: &mut Bits<'_>, probabilities: &[u8; 9]) -> u8 {
   /// Two for each choice. Those from 16 on are modes, the others the next choice.
   const CHOICES: [[u8; 2]; 9] = [
@@ -1196,6 +1201,7 @@ fn read_mode(bits: &mut Bits<'_>, probabilities: &[u8; 9]) -> u8 {
 /// Reads the coefficients of a unit and turns them into what its blocks add. The flags around say
 /// which blocks above and to the left have coefficients, first luma's averages, then the edges of
 /// luma and of both chroma.
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn read_residue(
   bits: &mut Bits<'_>,
   probabilities: &Probabilities,
@@ -1471,6 +1477,7 @@ impl Plane {
   }
 
   /// Predicts each small block of a unit from those before it, and adds its residue.
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn read_small_blocks(
     &mut self,
     (x, y): (usize, usize),
@@ -1506,6 +1513,7 @@ impl Plane {
 
   /// The samples around a small block, from the lowest to the left, which comes three times, over
   /// the corner to the last of eight above, which comes twice.
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn edge(&self, start: usize, beyond: Option<[u8; 4]>) -> [u8; 16] {
     let above = start - self.stride;
     let mut edge = [0; 16];
@@ -1524,6 +1532,7 @@ impl Plane {
     edge
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn predict_small_block(&mut self, start: usize, mode: u8, edge: &[u8; 16]) {
     let sample = |index: u8| u32::from(edge[usize::from(index)]);
 
@@ -1557,6 +1566,7 @@ impl Plane {
   }
 
   /// Adds the residue of the small blocks of a unit, `count` across and down.
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn add_blocks(&mut self, (x, y): (usize, usize), count: usize, residue: &[Residue]) {
     let start = self.at(x * count * 4, y * count * 4);
 
@@ -1678,7 +1688,8 @@ impl Filter {
     all(target_arch = "aarch64", target_feature = "neon"),
     all(target_arch = "wasm32", target_feature = "simd128")
   ))]
-  #[inline]
+  #[cfg_attr(target_arch = "wasm32", inline(never), optimize(speed))]
+  #[cfg_attr(not(target_arch = "wasm32"), inline)]
   fn packed_edge(&self, planes: &mut [Plane], start: usize, vertical: bool) {
     let Some((first, rest)) = planes.split_first_mut() else {
       return;
@@ -1771,6 +1782,7 @@ impl Filter {
   }
 
   /// Transposes vertical edges so both directions use the same filter.
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   fn edge(&self, planes: &mut [Plane], start: usize, vertical: bool) {
     #[cfg(any(
       all(target_arch = "x86_64", target_feature = "sse2"),
@@ -1844,6 +1856,7 @@ fn transpose(rows: [[u8; 8]; 8]) -> [[u8; 8]; 8] {
 
 /// Writes two samples for each of a row, blended with those beside it and in the row `far`.
 #[optimize(speed)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
   for ((sum, &near), &far) in sums.iter_mut().zip(near).zip(far) {
     *sum = 3 * u16::from(near) + u16::from(far);
@@ -1862,6 +1875,7 @@ fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
 }
 
 #[optimize(speed)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn convert(luma: &[u8], [blue, red]: &[Vec<u8>; 2], pixels: &mut [Pixel]) {
   for (pixel, ((&luma, &blue), &red)) in pixels.iter_mut().zip(luma.iter().zip(blue).zip(red)) {
     *pixel = color(luma, blue, red);

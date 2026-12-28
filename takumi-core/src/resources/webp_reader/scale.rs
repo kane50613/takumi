@@ -10,6 +10,7 @@ fn rounded(product: u64) -> u64 {
   (product + ONE / 2) >> 32
 }
 
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn horizontal(source: &[u8], row: &mut [u32]) {
   let width = row.len();
   if source.len() < width {
@@ -54,6 +55,7 @@ pub(super) struct Scaler {
 }
 
 impl Scaler {
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   pub(super) fn new((stride, rows): (usize, usize), (width, height): (usize, usize)) -> Self {
     let span = if stride < width { width - 1 } else { stride };
     let scale = if rows < height {
@@ -72,6 +74,7 @@ impl Scaler {
     }
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   pub(super) fn push(&mut self, source: &[u8], mut put: impl FnMut(usize, u8)) {
     let width = self.row.len();
     let input = self.input;
@@ -119,6 +122,7 @@ impl Scaler {
   }
 }
 
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 pub(super) fn plane(source: &[u8], stride: usize, target: (usize, usize)) -> Vec<u8> {
   let mut scaler = Scaler::new((stride, source.len() / stride), target);
   let mut output = vec![0; target.0 * target.1];
@@ -128,6 +132,7 @@ pub(super) fn plane(source: &[u8], stride: usize, target: (usize, usize)) -> Vec
   output
 }
 
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 pub(super) fn rgba(source: &[Pixel], width: usize, target: (usize, usize)) -> Vec<Pixel> {
   let mut result = vec![[0; 4]; target.0 * target.1];
   for channel in 0..4 {

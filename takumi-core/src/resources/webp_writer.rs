@@ -114,6 +114,7 @@ pub fn encode_webp_lossless(
 }
 
 /// A byte per palette index. Smaller palettes require packing several indices per pixel.
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn palette(pixels: &[Pixel], width: usize, header: &Bits) -> Option<Bits> {
   let mut indices = HashMap::new();
   let mut colors = Vec::new();
@@ -529,6 +530,7 @@ impl Code {
   }
 
   /// Limits the lengths, longest for the rarest symbols.
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   fn shorten(&mut self, branches: &[[usize; 2]], symbols: usize, limit: usize) {
     let mut with_length = [0_u32; MAX_CODE_LENGTH + 1];
 
@@ -654,7 +656,14 @@ impl Matches {
 
       let mut length = 0;
 
-      while length < limit && pixels[at + length] == pixels[at + length - offset] {
+      let (a, b) = (
+        &pixels[at..at + limit],
+        &pixels[at - offset..at - offset + limit],
+      );
+      while length + 4 <= limit && a[length..length + 4] == b[length..length + 4] {
+        length += 4;
+      }
+      while length < limit && a[length] == b[length] {
         length += 1;
       }
 
@@ -1199,6 +1208,7 @@ impl Bits {
   }
 
   /// Writes a short code directly or run-length encodes the symbol lengths.
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   fn write_code(&mut self, counts: &[u32]) -> Code {
     let code = Code::new(counts, MAX_CODE_LENGTH);
     let mut header_lengths = code.lengths;

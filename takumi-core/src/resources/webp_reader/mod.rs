@@ -49,6 +49,7 @@ struct Frame<'a> {
 }
 
 impl<'a> Frame<'a> {
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   fn anmf(data: &'a [u8]) -> Result<Self, DecodeFailure> {
     let Some((
       &[
@@ -107,6 +108,7 @@ impl<'a> Frame<'a> {
 
 impl<'a> WebpReader<'a> {
   /// Reads the canvas size, color profile and frame headers.
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   pub fn new(input: &'a [u8]) -> Result<Self, DecodeFailure> {
     let header = input.first_chunk::<12>().ok_or(Truncated)?;
 
@@ -268,6 +270,7 @@ impl<'a> WebpReader<'a> {
     Ok(self.canvas.pixels.into_flattened())
   }
 
+  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
   fn draw(&mut self, frame: Frame<'a>) -> Result<(), DecodeFailure> {
     if frame.x + frame.width > self.width || frame.y + frame.height > self.height {
       return Err(Malformed);
@@ -347,6 +350,7 @@ fn number([a, b, c]: [u8; 3]) -> usize {
 }
 
 /// Reads the picture among `chunks`, with the alpha that may come before it.
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn read_picture(
   chunks: &[u8],
   size: (usize, usize),
@@ -392,6 +396,7 @@ fn read_picture(
 }
 
 /// Fills in the alpha that an `ALPH` chunk holds.
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
 fn read_alpha(
   data: &[u8],
   (width, height): (usize, usize),
