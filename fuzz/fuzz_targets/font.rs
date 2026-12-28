@@ -1,28 +1,23 @@
-//! Registers arbitrary bytes as a font and draws the same text twice, the second time from the
-//! glyph masks the first cached, which must give the same pixels.
+//! Registers arbitrary bytes as a font and draws text with it twice. The second time reads the
+//! glyphs the first cached, and must give the same pixels and the same PDF.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use takumi::prelude::*;
-use takumi_fuzz::render::register_font;
+use takumi_fuzz::render::render;
 
 fuzz_target!(|data: &[u8]| {
-  let Some((fonts, style)) = register_font(data) else {
+  let mut fonts = Fonts::default();
+  let Ok(families) = fonts.register(FontResource::new(data.to_vec())) else {
     return;
   };
-  let node = Node::text("Fuzz 字 é ﬁ ‍👍🏽😀🎉").with_style(style);
-  let render = || {
-    takumi::render(
-      RenderOptions::builder()
-        .viewport(Viewport::new((96, 64)))
-        .node(node.clone())
-        .fonts(&fonts)
-        .build(),
-    )
-    .map(|bitmap| bitmap.as_raw().to_vec())
+  let Some(family) = families.first() else {
+    return;
   };
+  let node = Node::text("Fuzz 字 é ﬁ ‍👍🏽😀🎉").with_style(Style::default().with(
+    StyleDeclaration::font_family(FontFamily::from_names([family.name.to_string()])),
+  ));
+  let draw = || render(node.clone(), StyleSheet::default(), &fonts, 0);
 
-  if let (Ok(first), Ok(second)) = (render(), render()) {
-    assert_eq!(first, second, "a cached glyph drew other pixels");
-  }
+  assert!(draw() == draw(), "the same text drew differently twice");
 });

@@ -3,7 +3,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use takumi::prelude::*;
-use takumi_fuzz::render::FONTS;
+use takumi_fuzz::render::render;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -48,12 +48,11 @@ fuzz_target!(|data: &[u8]| {
       .with(StyleDeclaration::width(Length::Px(width.into())))
       .with(StyleDeclaration::height(Length::Px(height.into()))),
   );
-  let options = RenderOptions::builder()
-    .viewport(Viewport::new((96, 64)))
-    .node(node)
-    .fonts(&FONTS)
-    .time_ms(u64::from(time) * 40)
-    .build();
 
-  let _ = takumi::render(options);
+  render(
+    node,
+    StyleSheet::default(),
+    &Fonts::default(),
+    u64::from(time) * 40,
+  );
 });

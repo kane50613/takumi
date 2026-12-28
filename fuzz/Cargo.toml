@@ -33,8 +33,8 @@ path = "../takumi-pdf"
 members = ["."]
 
 [[bin]]
-name = "html_render"
-path = "fuzz_targets/html_render.rs"
+name = "html"
+path = "fuzz_targets/html.rs"
 test = false
 doc = false
 bench = false
@@ -47,8 +47,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "pdf"
-path = "fuzz_targets/pdf.rs"
+name = "image"
+path = "fuzz_targets/image.rs"
 test = false
 doc = false
 bench = false
@@ -63,27 +63,6 @@ bench = false
 [[bin]]
 name = "stroke"
 path = "fuzz_targets/stroke.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "curve_geometry"
-path = "fuzz_targets/curve_geometry.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "image"
-path = "fuzz_targets/image.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pdf_font"
-path = "fuzz_targets/pdf_font.rs"
 test = false
 doc = false
 bench = false
