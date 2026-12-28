@@ -627,12 +627,15 @@ fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
     .decode_headers()
     .map_err(|e| e.to_string().to_ascii_lowercase())?;
 
-  let size = {
-    let dimensions = decoder
-      .dimensions()
-      .ok_or("failed to read image dimensions".to_string())?;
-    (dimensions.0 as u32, dimensions.1 as u32)
-  };
+  let info = decoder
+    .info()
+    .ok_or("failed to read image dimensions".to_string())?;
+  let size = (info.width.into(), info.height.into());
+
+  // The file is embedded as it is, and `DCTDecode` reads neither lossless nor 12-bit frames.
+  if info.sof.is_lossless() || info.pixel_density != 8 || info.width == 0 || info.height == 0 {
+    return Err("image is not an 8-bit JPEG with a size".to_string());
+  }
 
   let input_color_space = decoder
     .input_colorspace()
@@ -815,5 +818,26 @@ mod tests {
   fn invalid_jpeg_image() {
     let e = Image::from_jpeg(Arc::new(b"dfngiudfg".to_vec()).into(), false);
     assert!(e.is_err());
+  }
+
+  /// A viewer draws an embedded JPEG by itself, so one it cannot read stays out of the document.
+  #[test]
+  fn only_a_jpeg_a_viewer_reads_is_embedded() {
+    let checker = include_bytes!("../../../../tests/images/checker.jpg").to_vec();
+    let frame = checker
+      .windows(2)
+      .position(|marker| marker == [0xFF, 0xC0])
+      .unwrap();
+    let embeds = |offset: usize, bytes: &[u8]| {
+      let mut jpeg = checker.clone();
+
+      jpeg[frame + offset..frame + offset + bytes.len()].copy_from_slice(bytes);
+      Image::from_jpeg(jpeg.into(), false).is_ok()
+    };
+
+    assert!(embeds(0, &[]));
+    assert!(!embeds(5, &[0, 0]), "no height");
+    assert!(!embeds(1, &[0xC3]), "lossless");
+    assert!(!embeds(1, &[0xC1, 0, 17, 12]), "12-bit");
   }
 }

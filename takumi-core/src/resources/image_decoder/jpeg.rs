@@ -89,12 +89,21 @@ fn segments_cut_short(bytes: &[u8]) -> bool {
   }
 }
 
-/// [`decoder`] with the headers read.
+/// [`decoder`] with the headers read, for a JPEG a browser draws: one with a size, not lossless.
 #[cfg(feature = "jpeg")]
 fn decoder_for(bytes: &[u8], output: ColorSpace) -> DecodeResult<JpegDecoder<ZCursor<&[u8]>>> {
   let mut decoder = decoder(bytes, output);
 
   decoder.decode_headers().map_err(jpeg_error(bytes))?;
+  let info = decoder.info().ok_or(DecodeError::InvalidBuffer)?;
+
+  if info.sof.is_lossless() {
+    return Err(DecodeError::format(
+      DetectedImageFormat::Jpeg,
+      DecodeFailure::Unsupported,
+    ));
+  }
+  check_dimensions(info.width.into(), info.height.into())?;
   Ok(decoder)
 }
 
@@ -135,10 +144,8 @@ pub(super) fn decode_jpeg(_bytes: &[u8]) -> DecodeResult<ImageBuffer> {
 pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   let decoder = decoder_for(bytes, ColorSpace::RGBA)?;
   let (width, height) = decoder.dimensions().ok_or(DecodeError::InvalidBuffer)?;
-  let (width, height) = (width as u32, height as u32);
 
-  check_dimensions(width, height)?;
-  Ok((width, height))
+  Ok((width as u32, height as u32))
 }
 
 #[cfg(not(feature = "jpeg"))]
@@ -174,6 +181,31 @@ mod tests {
     assert!(!segments_cut_short(&[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01]));
     assert!(!segments_cut_short(&[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x00]));
     assert!(segments_cut_short(&[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x10]));
+  }
+
+  /// [`CHECKER`] with the bytes of its frame header from `offset` on replaced by `bytes`.
+  fn with_frame_header(offset: usize, bytes: &[u8]) -> Vec<u8> {
+    let mut jpeg = CHECKER.to_vec();
+    let start = jpeg
+      .windows(2)
+      .position(|marker| matches!(marker, [0xFF, 0xC0..=0xC2]))
+      .unwrap()
+      + offset;
+
+    jpeg[start..start + bytes.len()].copy_from_slice(bytes);
+    jpeg
+  }
+
+  #[test]
+  fn frames_a_browser_does_not_draw_fail_to_load() {
+    let without_height = with_frame_header(5, &[0, 0]);
+    let lossless = with_frame_header(1, &[0xC3]);
+    let twelve_bit = with_frame_header(1, &[0xC1, 0, 17, 12]);
+
+    assert_eq!(failure(&without_height), Some(DecodeFailure::Malformed));
+    assert!(jpeg_dimensions(&without_height).is_err());
+    assert!(decode_jpeg(&lossless).is_err());
+    assert!(decode_jpeg(&twelve_bit).is_err());
   }
 
   #[test]
