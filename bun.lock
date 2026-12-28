@@ -233,7 +233,6 @@
         "@icons-pack/react-simple-icons": "^13.16.0",
         "lucide-react": "catalog:",
         "react": "catalog:",
-        "shiki": "catalog:",
         "takumi-js": "workspace:*",
         "takumi-pdf": "workspace:*",
       },
@@ -274,7 +273,7 @@
     },
     "takumi-cli/npm": {
       "name": "@takumi-rs/cli",
-      "version": "0.4.2",
+      "version": "0.4.3",
       "bin": {
         "takumi": "bin/takumi.js",
       },
@@ -292,27 +291,27 @@
     },
     "takumi-cli/npm/platforms/darwin-arm64": {
       "name": "@takumi-rs/cli-darwin-arm64",
-      "version": "0.4.2",
+      "version": "0.4.3",
     },
     "takumi-cli/npm/platforms/darwin-x64": {
       "name": "@takumi-rs/cli-darwin-x64",
-      "version": "0.4.2",
+      "version": "0.4.3",
     },
     "takumi-cli/npm/platforms/linux-arm64": {
       "name": "@takumi-rs/cli-linux-arm64",
-      "version": "0.4.2",
+      "version": "0.4.3",
     },
     "takumi-cli/npm/platforms/linux-x64": {
       "name": "@takumi-rs/cli-linux-x64",
-      "version": "0.4.2",
+      "version": "0.4.3",
     },
     "takumi-cli/npm/platforms/win32-arm64": {
       "name": "@takumi-rs/cli-win32-arm64",
-      "version": "0.4.2",
+      "version": "0.4.3",
     },
     "takumi-cli/npm/platforms/win32-x64": {
       "name": "@takumi-rs/cli-win32-x64",
-      "version": "0.4.2",
+      "version": "0.4.3",
     },
     "takumi-helpers": {
       "name": "@takumi-rs/helpers",
@@ -395,7 +394,7 @@
     },
     "takumi-paint": {
       "name": "takumi-paint",
-      "version": "0.9.2",
+      "version": "0.9.3",
       "dependencies": {
         "@takumi-rs/helpers": "workspace:*",
       },
@@ -414,7 +413,7 @@
     },
     "takumi-pdf-js": {
       "name": "takumi-pdf",
-      "version": "0.23.2",
+      "version": "0.23.3",
       "dependencies": {
         "@takumi-rs/helpers": "workspace:*",
       },

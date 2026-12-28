@@ -1,3 +1,9 @@
+## takumi-paint@0.9.3
+
+### Keep Next.js routes small
+
+A Node.js route that imports `takumi-pdf/next` no longer packs the whole project when Next.js builds it with Turbopack. Such a route could pass the size limit of the host and fail to deploy.
+
 ## takumi-paint@0.9.2
 
 ### Every package ships its license

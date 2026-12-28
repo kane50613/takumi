@@ -1,6 +1,6 @@
 {
   "name": "takumi-pdf",
-  "version": "0.23.2",
+  "version": "0.23.3",
   "description": "Render paged PDFs from JSX, HTML, and CSS. No headless browser.",
   "keywords": [
     "chromium-free",
@@ -110,6 +110,9 @@
     },
     "./next": {
       "types": "./bundlers/node.d.ts",
+      "edge-light": "./bundlers/next.mjs",
+      "webpack": "./bundlers/next.mjs",
+      "node": "./bundlers/node.mjs",
       "default": "./bundlers/next.mjs"
     },
     "./primitives": {

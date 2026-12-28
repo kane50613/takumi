@@ -25,7 +25,12 @@ function Card({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("@container relative aspect-[1200/630] overflow-hidden", className)}>
+    <div
+      className={cn(
+        "@container relative aspect-[1200/630] overflow-hidden rounded-[4cqw]",
+        className,
+      )}
+    >
       <p className="absolute top-[8cqw] left-[6cqw] w-[44cqw] text-[8cqw] leading-[0.95] font-semibold tracking-[-0.045em]">
         {title}
       </p>
@@ -121,7 +126,7 @@ function Page({ className, children }: { className?: string; children: ReactNode
   return (
     <div
       className={cn(
-        "@container relative aspect-[210/297] w-[min(78cqw,50cqh)] overflow-hidden",
+        "@container relative aspect-[210/297] w-[min(78cqw,50cqh)] overflow-hidden rounded-[2.5cqh]",
         className,
       )}
     >
@@ -176,7 +181,7 @@ function Pdfs() {
         style={from(0, "20cqh")}
       >
         <Page className="bg-(--day) text-(--night)">
-          <div className="absolute top-[8cqw] left-[8cqw] size-[17cqw] overflow-hidden bg-(--night)">
+          <div className="absolute top-[8cqw] left-[8cqw] size-[17cqw] overflow-hidden rounded-[4cqw] bg-(--night)">
             <Letter paper="var(--night)" ink="var(--petal)">
               K
             </Letter>
@@ -300,11 +305,11 @@ function Panel({
 /** What Takumi makes. Each panel moves in its own way. */
 export function Panels() {
   return (
-    <>
+    <div className="flex flex-col gap-3 px-3 pt-16 pb-3 sm:pt-24">
       <Panel name="Share images" to="/docs/templates" color="bg-(--mist) text-(--ink)">
         <ShareImages />
       </Panel>
-      <div className="grid lg:grid-cols-2">
+      <div className="grid gap-3 lg:grid-cols-2">
         <Panel name="Animations" to="/docs/animation" color="bg-(--paper) text-(--ink)" moves>
           <Animations />
         </Panel>
@@ -323,6 +328,6 @@ export function Panels() {
       <Panel name="Effects" to="/docs/effects" color="bg-(--night) text-(--day)">
         <Effects />
       </Panel>
-    </>
+    </div>
   );
 }

@@ -15,6 +15,17 @@ const NEXT = [
   ["GitHub", baseOptions.githubUrl],
 ] as const;
 
+function GetStarted() {
+  return (
+    <Link
+      to="/docs"
+      className="inline-flex h-12 items-center justify-center rounded-full bg-foreground px-7 font-medium text-background outline-offset-4 transition-opacity duration-150 hover:opacity-80 focus-visible:outline-2"
+    >
+      Get started
+    </Link>
+  );
+}
+
 export function Home() {
   return (
     <>
@@ -29,14 +40,9 @@ export function Home() {
               <Ring style={{ strokeDashoffset: "calc(1 - var(--turn, 0))" }} />
             </PauseButton>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-x-7 gap-y-1 whitespace-nowrap max-[52rem]:w-full">
-            <InstallCommand />
-            <Link
-              to="/docs"
-              className="inline-flex h-11 items-center bg-foreground px-5 font-medium text-background outline-offset-4 transition-opacity duration-150 hover:opacity-80 focus-visible:outline-2"
-            >
-              Get started
-            </Link>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 whitespace-nowrap max-[52rem]:w-full">
+            <InstallCommand className="bg-muted hover:bg-foreground/10" />
+            <GetStarted />
           </div>
         </div>
       </section>
@@ -46,6 +52,26 @@ export function Home() {
       </section>
 
       <Panels />
+
+      <section aria-labelledby="start" className="start panel text-(--ink)">
+        <div aria-hidden>
+          <i className="absolute bottom-0 left-1/2 aspect-[2/1] w-[min(96cqw,96cqh)] -translate-x-1/2 rounded-t-full bg-(--sun)" />
+          <i className="absolute bottom-0 left-1/2 aspect-[2/1] w-[min(64cqw,64cqh)] -translate-x-1/2 rounded-t-full bg-(--day)" />
+          <i className="absolute bottom-0 left-1/2 aspect-[2/1] w-[min(32cqw,32cqh)] -translate-x-1/2 rounded-t-full bg-(--night)" />
+        </div>
+        <div className="relative flex flex-col items-center gap-8 px-5 pt-[12cqh] text-center sm:gap-10">
+          <h2
+            id="start"
+            className="text-[clamp(3rem,9cqw,8.5rem)] leading-[0.9] font-semibold tracking-[-0.055em] text-balance"
+          >
+            Make your first image
+          </h2>
+          <div className="flex flex-wrap justify-center gap-3 whitespace-nowrap">
+            <InstallCommand className="bg-(--paper) hover:text-primary" />
+            <GetStarted />
+          </div>
+        </div>
+      </section>
 
       <footer className="px-5 py-10 sm:px-8 sm:py-14">
         <nav

@@ -57,6 +57,15 @@ pub struct RenderNeeds {
 
 impl Extend<RenderNeeds> for RenderNeeds {
   fn extend<I: IntoIterator<Item = RenderNeeds>>(&mut self, reads: I) {
+    let mut characters: FxHashSet<_> = self.missing_characters.iter().copied().collect();
+    let mut fallbacks: FxHashSet<_> = self.fallbacks.iter().cloned().collect();
+    let mut declarations: FxHashSet<_> = self.ignored_declarations.iter().cloned().collect();
+    let mut families: FxHashSet<_> = self
+      .unresolved_families
+      .iter()
+      .map(|family| fold_family_name(family))
+      .collect();
+
     for read in reads {
       self.images.extend(read.images);
       self.faces.extend(read.faces);
@@ -64,31 +73,25 @@ impl Extend<RenderNeeds> for RenderNeeds {
       self.loaded_font_files.extend(read.loaded_font_files);
 
       for character in read.missing_characters {
-        if !self.missing_characters.contains(&character) {
+        if characters.insert(character) {
           self.missing_characters.push(character);
         }
       }
 
       for fallback in read.fallbacks {
-        if !self.fallbacks.contains(&fallback) {
+        if fallbacks.insert(fallback.clone()) {
           self.fallbacks.push(fallback);
         }
       }
 
       for declaration in read.ignored_declarations {
-        if !self.ignored_declarations.contains(&declaration) {
+        if declarations.insert(declaration.clone()) {
           self.ignored_declarations.push(declaration);
         }
       }
 
       for family in read.unresolved_families {
-        let folded = fold_family_name(&family);
-
-        if !self
-          .unresolved_families
-          .iter()
-          .any(|known| fold_family_name(known) == folded)
-        {
+        if families.insert(fold_family_name(&family)) {
           self.unresolved_families.push(family);
         }
       }

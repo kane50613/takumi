@@ -1,6 +1,5 @@
 import { blogPlugin } from "@fumapress/blog";
 import { Analytics } from "@vercel/analytics/react";
-import { generate as generateOgNode } from "fumadocs-ui/og/takumi";
 import { createPress, recommendedPreset, selectTreeRoot, type HeadTag } from "fumapress";
 import { lucideIconsPlugin } from "fumadocs-core/source/plugins/lucide-icons";
 import { linkValidationPlugin } from "fumapress/plugins/link-validation";
@@ -10,10 +9,9 @@ import { Newspaper, Shovel, Sparkles } from "lucide-react";
 import { googleFonts } from "takumi-js/helpers";
 import serif from "@fontsource-variable/noto-serif/files/noto-serif-latin-wght-normal.woff2?url";
 import wasmModule from "takumi-js/wasm";
-import sticker from "./public/sticker.svg?raw";
 import { baseOptions, SITE_NAME, SITE_URL } from "./app/layout-config";
 import { SearchDialog } from "./app/components/search/dialog";
-import { BlogCard } from "./app/components/blog-card";
+import { BlogCard, DocsCard } from "./app/components/share-card";
 import { BlogIndex, BlogPostView, BlogTag, BlogTags } from "./app/components/blog";
 import { OutdatedNotice } from "./app/components/outdated";
 import { i18n, localeOf, localize, type Translation } from "./app/lib/i18n";
@@ -43,8 +41,7 @@ function cardFonts(family: { name: string; weight: number[] }) {
   );
 }
 
-const OG_FONTS = cardFonts({ name: "Noto Serif", weight: [600, 800] });
-const BLOG_OG_FONTS = cardFonts({ name: "Geist", weight: [400, 600] });
+const CARD_FONTS = cardFonts({ name: "Geist", weight: [400, 600] });
 
 const AUTHORS = {
   kane: {
@@ -131,19 +128,19 @@ export default app.config({
                 lang={page.locale}
               />
             ),
-            options: { fonts: BLOG_OG_FONTS[page.locale ?? i18n.defaultLanguage] },
+            options: { fonts: CARD_FONTS[page.locale ?? i18n.defaultLanguage] },
           };
         }
 
         return {
-          node: generateOgNode({
-            title: page.data.title,
-            description: page.data.description,
-            primaryColor: "hsla(354, 90%, 54%, 0.3)",
-            primaryTextColor: "#ff3535",
-            icon: <img src={sticker} alt="Takumi" style={{ height: "4rem" }} />,
-          }),
-          options: { fonts: OG_FONTS[page.locale ?? i18n.defaultLanguage] },
+          node: (
+            <DocsCard
+              title={page.data.title ?? SITE_NAME}
+              description={page.data.description}
+              lang={page.locale}
+            />
+          ),
+          options: { fonts: CARD_FONTS[page.locale ?? i18n.defaultLanguage] },
         };
       },
       options: {

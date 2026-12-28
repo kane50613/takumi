@@ -152,8 +152,9 @@ class FetchRequest {
           url: response.url || this.url,
         }));
     if (!followed.response.ok) {
-      const { status, statusText } = followed.response;
+      const { body, status, statusText } = followed.response;
 
+      void body?.cancel().catch(() => {});
       throw new Error(`HTTP ${status} ${statusText} fetching ${shownUrl(this.url)}`);
     }
     return followed;
@@ -314,7 +315,7 @@ export async function readBodyLimited(response: Response, maxBytes: number): Pro
   }
 
   const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
+  let bytes = new Uint8Array(Number.isFinite(declared) && declared > 0 ? declared : 65_536);
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
@@ -322,19 +323,19 @@ export async function readBodyLimited(response: Response, maxBytes: number): Pro
       break;
     }
 
+    const offset = total;
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel().catch(() => {});
       throw new Error(`Response exceeds ${maxBytes} bytes`);
     }
-    chunks.push(value);
+    if (total > bytes.length) {
+      const grown = new Uint8Array(Math.max(total, bytes.length * 2));
+      grown.set(bytes.subarray(0, offset));
+      bytes = grown;
+    }
+    bytes.set(value, offset);
   }
 
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out.buffer;
+  return total === bytes.length ? bytes.buffer : bytes.buffer.slice(0, total);
 }

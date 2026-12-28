@@ -1,4 +1,4 @@
-//! Baseline JPEG, the bytes `cjpeg -optimize -sample 1x1` writes for the same pixels, ITU T.81.
+//! Baseline JPEG with adaptive AC quantization and optimized Huffman tables, ITU T.81.
 //! <https://www.w3.org/Graphics/JPEG/itu-t81.pdf>
 
 use std::io::{self, Write};
@@ -125,6 +125,7 @@ struct QuantTable {
   reciprocals: [u16; 64],
   corrections: [u16; 64],
   scales: [u16; 64],
+  zero_limits: [[u16; 64]; 4],
 }
 
 impl QuantTable {
@@ -141,6 +142,7 @@ impl QuantTable {
       reciprocals: [0; 64],
       corrections: [0; 64],
       scales: [0; 64],
+      zero_limits: [[0; 64]; 4],
     };
 
     for (index, step) in steps.into_iter().enumerate() {
@@ -162,6 +164,11 @@ impl QuantTable {
       table.reciprocals[index] = reciprocal as u16;
       table.corrections[index] = correction as u16;
       table.scales[index] = (1u32 << (32 - shift)) as u16;
+      if index != 0 {
+        for (class, limits) in table.zero_limits.iter_mut().enumerate() {
+          limits[index] = (divisor / 2 + divisor * class as u32 / 24) as u16;
+        }
+      }
     }
 
     table
@@ -169,19 +176,31 @@ impl QuantTable {
 
   #[inline(always)]
   fn quantize(&self, block: &mut Block) {
+    let activity = block[1..8]
+      .iter()
+      .chain([&block[8], &block[16]])
+      .map(|v| u32::from(v.unsigned_abs()))
+      .sum::<u32>();
+    let limits = &self.zero_limits[(activity / 128).min(3) as usize];
     let factors = self
       .reciprocals
       .iter()
       .zip(&self.corrections)
       .zip(&self.scales);
 
-    for (value, ((&reciprocal, &correction), &scale)) in block.iter_mut().zip(factors) {
+    for ((value, ((&reciprocal, &correction), &scale)), &limit) in
+      block.iter_mut().zip(factors).zip(limits)
+    {
       let high = |a: u16, b: u16| ((u32::from(a) * u32::from(b)) >> 16) as u16;
       let size = value.unsigned_abs().wrapping_add(correction);
       let quotient = high(high(size, reciprocal), scale) as i16;
       let sign = *value >> 15;
 
-      *value = (quotient ^ sign).wrapping_sub(sign);
+      *value = if value.unsigned_abs() < limit {
+        0
+      } else {
+        (quotient ^ sign).wrapping_sub(sign)
+      };
     }
   }
 }
@@ -703,10 +722,9 @@ mod tests {
     bytes
   }
 
-  /// `cjpeg -sample 1x1 -optimize -dct int -quality 75 444.ppm`
   #[test]
-  fn a_file_equals_what_cjpeg_writes() {
-    assert!(write(usize::MAX) == include_bytes!("../../takumi-core/tests/jpeg/optimized.jpg"));
+  fn adaptive_quantization_matches_reference() {
+    assert!(write(usize::MAX) == include_bytes!("../../takumi-core/tests/jpeg/adaptive.jpg"));
   }
 
   #[test]

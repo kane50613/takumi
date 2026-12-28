@@ -301,7 +301,7 @@ impl Cache {
 
     self.0.sized_images.get_or_insert_with((source, sized), || {
       let buffer = compute()?;
-      let bytes = buffer.data().len();
+      let bytes = buffer.data().len() + ENTRY_OVERHEAD;
 
       Ok(Weighed::new(buffer, bytes))
     })
@@ -336,7 +336,7 @@ impl Cache {
 
         Ok::<_, ()>(Weighed::new(
           EncodedImage(Arc::new((variant.take(), value))),
-          bytes,
+          bytes + ENTRY_OVERHEAD,
         ))
       })
       .ok()?;

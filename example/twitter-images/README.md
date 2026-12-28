@@ -26,11 +26,19 @@ The script renders each template in [`index.tsx`](./index.tsx) as a PNG and a 2Ã
 ### Animations and videos
 
 ```bash
-bun animation.tsx readme-banner
+bun animation.tsx home-demo-card-motion
 bun video.tsx dither-og
 ```
 
 `animation.tsx` writes an animated WebP for a template that exports an `animation` config. `video.tsx` writes an MP4 for a template that exports a `video` config. It pipes frames to [FFmpeg](https://ffmpeg.org), which must be installed.
+
+### Animated SVG
+
+```bash
+bun readme-banner.tsx
+```
+
+The script draws each part of the banner at the top of the repository's README with `renderSvg` and moves the parts with CSS keyframes inside the SVG.
 
 ### PDFs
 

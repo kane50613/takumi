@@ -10,6 +10,16 @@ const ok = (url: string) => new Response(new TextEncoder().encode(url).buffer);
 const notFound = () => new Response(null, { status: 404 });
 
 describe("prepareImages", () => {
+  test("lets go of the body of a failed response", async () => {
+    const cancel = mock(() => {});
+    const fetch = () =>
+      Promise.resolve(new Response(new ReadableStream({ cancel }), { status: 404 }));
+    const node = image({ src: "https://example.com/a.png" });
+
+    await expect(prepareImages({ node, fetch })).rejects.toThrow("HTTP 404");
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   test("leaves out an emoji image that fails to fetch", async () => {
     const fetchMock = mock(() => Promise.resolve(notFound()));
     const node = extractEmojis(text("launch 🚀"), "twemoji");

@@ -276,14 +276,14 @@ export function Stage() {
             fetchPriority="high"
             width={1200}
             height={630}
-            className="absolute inset-0 size-full bg-[#ff6038]"
+            className="absolute inset-0 size-full rounded-4xl bg-[#ff6038]"
           />
         )}
         <canvas
           ref={canvas}
           role="img"
           aria-label="The word Takumi in six letters built from CSS boxes"
-          className="absolute inset-0 size-full"
+          className="absolute inset-0 size-full rounded-4xl"
         />
         <button
           type="button"
@@ -305,7 +305,7 @@ export function Stage() {
           }}
           className="absolute -right-5 -bottom-5 grid size-10 cursor-nwse-resize touch-none place-items-center outline-none"
         >
-          <span className="size-4 border-2 border-foreground bg-background transition-transform duration-150 [button:hover>&]:scale-150 [button:focus-visible>&]:scale-150 [button:focus-visible>&]:bg-foreground" />
+          <span className="size-4 rounded-full border-2 border-foreground bg-background transition-transform duration-150 [button:hover>&]:scale-150 [button:focus-visible>&]:scale-150 [button:focus-visible>&]:bg-foreground" />
         </button>
       </div>
     </div>

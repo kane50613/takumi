@@ -172,16 +172,16 @@
   --color-fd-muted: var(--muted);
 }
 
-/* Square and flat, also in the components of Fumadocs. */
+/* Round and flat, also in the components of Fumadocs. */
 @theme {
-  --radius-xs: 0px;
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
-  --radius-2xl: 0px;
-  --radius-3xl: 0px;
-  --radius-4xl: 0px;
+  --radius-xs: 0.375rem;
+  --radius-sm: 0.625rem;
+  --radius-md: 0.875rem;
+  --radius-lg: 1.125rem;
+  --radius-xl: 1.375rem;
+  --radius-2xl: 1.625rem;
+  --radius-3xl: 2rem;
+  --radius-4xl: clamp(1.5rem, 3.5vw, 3.5rem);
   --shadow-2xs: 0 0 #0000;
   --shadow-xs: 0 0 #0000;
   --shadow-sm: 0 0 #0000;
@@ -296,7 +296,7 @@
   }
 
   img {
-    border-radius: 0;
+    border-radius: var(--radius-2xl);
   }
 }
 
@@ -400,5 +400,5 @@
 }
 
 .prose :where(code) {
-  border-radius: 0;
+  border-radius: var(--radius-xs);
 }
