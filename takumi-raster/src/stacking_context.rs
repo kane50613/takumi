@@ -209,6 +209,10 @@ impl ScenePainter<'_, '_> {
 
   /// Opens the group's source layer inside its output clips and masks.
   fn open_effect(&mut self, paint: &NodePaint, effect: &EffectNode) -> Result<OpenEffect> {
+    if self.error.is_some() {
+      return Ok(OpenEffect::Hidden);
+    }
+
     // The masks read the owner's paint offset, which differs between its fragments.
     let (_, layout, context) = placed(self.scene, paint, self.space)?;
     let bounds = effect.bounds.and_then(|bounds| self.in_space(bounds));

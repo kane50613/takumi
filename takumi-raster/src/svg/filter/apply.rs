@@ -380,14 +380,18 @@ impl Run<'_> {
     let space = primitive.color_space;
     // The part of the result that the subregion keeps, which is all that pointwise primitives run on.
     let window = self.window(subregion);
-    // A merge resolves its inputs one at a time, since it can name any number of them.
     let deferred = matches!(
       primitive.kind,
-      Kind::ColorMatrix { .. } | Kind::ComponentTransfer { .. } | Kind::Merge { .. }
+      Kind::ColorMatrix { .. } | Kind::ComponentTransfer { .. }
     );
-    let mut inputs = primitive
-      .kind
-      .inputs()
+    // A merge can name any number of inputs, so it reads one at a time from the kept results.
+    let merge = matches!(primitive.kind, Kind::Merge { .. });
+    let names = if merge {
+      Vec::new()
+    } else {
+      primitive.kind.inputs()
+    };
+    let mut inputs = names
       .into_iter()
       .map(|input| {
         let image = self.input(input)?;
@@ -397,7 +401,9 @@ impl Run<'_> {
       .collect::<Option<Vec<_>>>()?
       .into_iter();
 
-    self.release(false);
+    if !merge {
+      self.release(false);
+    }
 
     let mut next = || inputs.next();
 
@@ -497,14 +503,10 @@ impl Run<'_> {
       Kind::Merge { .. } => {
         let mut pixmap = self.blank()?;
 
-        while let Some(input) = next() {
-          draw(
-            &mut pixmap,
-            input.resolved().into_color_space(space).view(),
-            0,
-            0,
-            Layer::OVER,
-          );
+        for input in primitive.kind.inputs() {
+          let input = self.input(input)?.resolved().into_color_space(space);
+
+          draw(&mut pixmap, input.view(), 0, 0, Layer::OVER);
         }
         Some(Image::new(pixmap, space))
       }
