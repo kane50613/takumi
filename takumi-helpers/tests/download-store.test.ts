@@ -30,6 +30,19 @@ describe("MemoryStore", () => {
   });
 });
 
+describe("a render's downloads", () => {
+  test("fetch a file once for all its fragments", async () => {
+    const fetch = mock(async (_url: string) => ok("icons"));
+    const urls = ["https://example.com/i.svg#home", "https://example.com/i.svg#search"];
+    const images = await fetchImages({ urls, fetch });
+
+    expect(images.map(({ src, data }) => [src, text(data)])).toEqual(
+      urls.map((url) => [url, "icons"]),
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("download store", () => {
   const url = "https://example.com/a.png";
   const urls = [url];

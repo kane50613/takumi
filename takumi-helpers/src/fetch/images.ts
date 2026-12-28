@@ -27,6 +27,11 @@ export function stripAsciiWhitespace(url: string): string {
   return url.slice(start, end);
 }
 
+/** A remote `url` without its fragment, which no request sends. */
+function withoutFragment(url: string): string {
+  return isRemoteUrl(url) ? url.replace(/#.*$/s, "") : url;
+}
+
 /** The URL each download a `fetchCache` keeps came from after redirects. */
 const finalUrls = new WeakMap<Promise<ArrayBuffer>, string>();
 
@@ -213,15 +218,29 @@ function startFetches<T extends { src: string }>({
       !registered.has(stripAsciiWhitespace(url)) && (fetch !== undefined || isRemoteUrl(url)),
   );
   const fetchOptions: FetchOptions = { fetch, timeout, signal, maxBytes, allowUrl };
+  const downloads = new Map<string, Promise<ArrayBuffer>>();
+  const download = (src: string): Promise<ArrayBuffer> => {
+    const resource = withoutFragment(src);
+    const started = downloads.get(resource);
+
+    if (started) {
+      return started;
+    }
+
+    const data = fetchCache
+      ? fetchCached(src, fetchOptions, fetchCache)
+      : fetchBytes(src, { ...fetchOptions, store: storeFor(src, { store, fetch }) });
+
+    downloads.set(resource, data);
+
+    return data;
+  };
 
   return {
     provided: [...provided.values()],
     tasks: missing.map((src) => ({
       src,
-      fetched: (fetchCache
-        ? fetchCached(src, fetchOptions, fetchCache)
-        : fetchBytes(src, { ...fetchOptions, store: storeFor(src, { store, fetch }) })
-      ).then((data) => ({ src, data })),
+      fetched: download(src).then((data) => ({ src, data })),
     })),
   };
 }
