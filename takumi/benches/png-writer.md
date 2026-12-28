@@ -151,3 +151,85 @@ These tables count one full write per decodable input. The machine was shared, a
 | Bytes | 1086092925 | 1038271077 | 876 |
 | Native ms | 96938.64 / 5.72 / 90.41 | 49093.11 / 2.85 / 46.93 | 1105 |
 | WASM ms | 96676.05 / 5.01 / 90.13 | 61492.07 / 3.77 / 59.56 | 1396 |
+
+### Paired public check
+
+The public totals above used a single write per image. To check for changes in machine load, I reran the four smaller collections in master, candidate, candidate, master order, using the same core for both writers on each platform. Each process wrote each image twice. The table sums the median of the four writes per file. The QOI collection was excluded from this repeat.
+
+| Collection | master native ms | P = 1 native ms | Change | master WASM ms | P = 1 WASM ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| pngsuite | 5.74 | 15.07 | 162.48% | 18.17 | 29.36 | 61.59% |
+| webp | 2709.82 | 2692.53 | -0.64% | 3597.70 | 3510.79 | -2.42% |
+| jpeg | 16.62 | 10.63 | -36.03% | 23.42 | 13.61 | -41.90% |
+| kodak | 770.34 | 626.99 | -18.61% | 1033.85 | 778.09 | -24.74% |
+
+## Skipping repeated pixels
+
+Neither trial met the stop rule. Both increased card bytes, neither reached 1.5× the branch speed on real cards, and both slowed Kodak by more than 3%. The product keeps the P = 1 writer without either experiment.
+
+The baseline already checks offsets of one byte, one pixel and one row before walking its hash chains. A separate native profile of the branch counted the bytes that already used 258-byte copies at those offsets. They covered 61.1% of the community streams, 54.0% of the project streams, 82.2% of fixtures and 0.28% of Kodak. On community cards, sampling took 110 ms and encoding took 1,329 ms in that pass. Removing the sampler alone could not reach the target.
+
+DEFLATE copies filtered bytes. Equal source pixels can produce different residuals, especially where the filter changes. Both trials checked the filtered stream and respected the start of each independent segment and the DEFLATE window. An identical 1200-pixel RGB row still needs at least 14 length tokens because the longest copy spans 258 bytes.
+
+- Trial A packed equality at pixel and row distances into two masks per 64 bytes. It counted leading matches with `trailing_ones` and copied runs of at least eight bytes without inserting them. In sampling, the fraction of pixels differing from both neighbours scaled the 1% search threshold. This trial paid to build masks even on bytes the previous writer skipped.
+- Trial B kept the original sampler. It compared eight lanes of eight bytes on demand after the first eight bytes matched. It bypassed search and insertion only for runs of 64 bytes or longer. Community native time fell 1.5%, but WASM time grew 23.2%. The change also added 0.58% to community bytes.
+
+These runs timed compression from the prepared inputs. Each trial ran alongside master and the committed writer in a single executable per platform. Order rotated per image and repetition. Each image contributed the median of three timings. Both trials matched the source pixels or palette indices on all 782 inputs after independent decompression and PNG unfiltering. Native and WASM sizes agreed. Times from this harness exclude the complete writer’s palette detection and framing.
+
+### Trial A
+
+| Set | Platform | Writer | Bytes | Total ms | Median ms | p90 ms |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| community | native | master | 15324766 | 1471.029 | 6.130 | 12.191 |
+| community | native | P = 1 | 15144438 | 1494.162 | 4.183 | 15.267 |
+| community | native | Trial A | 15442805 | 1803.931 | 5.774 | 23.261 |
+| community | wasm | master | 15324766 | 1953.496 | 8.578 | 18.203 |
+| community | wasm | P = 1 | 15144438 | 1902.065 | 5.573 | 19.799 |
+| community | wasm | Trial A | 15442805 | 2603.321 | 9.328 | 30.751 |
+| takumi | native | master | 1409662 | 151.962 | 8.292 | 14.298 |
+| takumi | native | P = 1 | 1387252 | 120.581 | 5.479 | 14.372 |
+| takumi | native | Trial A | 1405169 | 158.027 | 7.220 | 17.039 |
+| takumi | wasm | master | 1409662 | 188.541 | 10.162 | 16.888 |
+| takumi | wasm | P = 1 | 1387252 | 146.292 | 6.449 | 17.461 |
+| takumi | wasm | Trial A | 1405169 | 219.696 | 10.362 | 22.198 |
+| fixtures | native | master | 11744588 | 1577.147 | 1.976 | 6.369 |
+| fixtures | native | P = 1 | 10935200 | 1079.704 | 0.969 | 4.593 |
+| fixtures | native | Trial A | 11028685 | 1734.288 | 1.778 | 6.710 |
+| fixtures | wasm | master | 11744588 | 2054.839 | 2.589 | 8.388 |
+| fixtures | wasm | P = 1 | 10935200 | 1690.593 | 1.577 | 6.957 |
+| fixtures | wasm | Trial A | 11028685 | 2876.951 | 3.096 | 11.950 |
+| kodak | native | master | 16010748 | 484.194 | 19.719 | 23.609 |
+| kodak | native | P = 1 | 15963570 | 652.697 | 29.804 | 37.195 |
+| kodak | native | Trial A | 15937275 | 771.637 | 33.286 | 41.458 |
+| kodak | wasm | master | 16010748 | 592.496 | 24.475 | 28.166 |
+| kodak | wasm | P = 1 | 15963570 | 774.737 | 34.744 | 42.633 |
+| kodak | wasm | Trial A | 15937275 | 943.594 | 40.510 | 51.587 |
+
+### Trial B
+
+| Set | Platform | Writer | Bytes | Total ms | Median ms | p90 ms |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| community | native | master | 15324766 | 1411.495 | 5.858 | 12.264 |
+| community | native | P = 1 | 15144438 | 1449.085 | 4.181 | 16.491 |
+| community | native | Trial B | 15232807 | 1427.942 | 4.052 | 14.853 |
+| community | wasm | master | 15324766 | 1838.846 | 7.995 | 16.391 |
+| community | wasm | P = 1 | 15144438 | 1777.297 | 5.249 | 18.609 |
+| community | wasm | Trial B | 15232807 | 2189.243 | 7.494 | 22.464 |
+| takumi | native | master | 1409662 | 149.876 | 8.122 | 13.520 |
+| takumi | native | P = 1 | 1387252 | 118.065 | 5.535 | 14.221 |
+| takumi | native | Trial B | 1392659 | 118.033 | 4.771 | 14.333 |
+| takumi | wasm | master | 1409662 | 196.922 | 9.996 | 18.720 |
+| takumi | wasm | P = 1 | 1387252 | 146.867 | 6.265 | 16.531 |
+| takumi | wasm | Trial B | 1392659 | 192.929 | 8.878 | 19.851 |
+| fixtures | native | master | 11744588 | 1510.928 | 1.868 | 6.122 |
+| fixtures | native | P = 1 | 10935200 | 1039.053 | 0.945 | 4.275 |
+| fixtures | native | Trial B | 10955191 | 1038.240 | 0.949 | 4.278 |
+| fixtures | wasm | master | 11744588 | 2169.552 | 2.656 | 8.956 |
+| fixtures | wasm | P = 1 | 10935200 | 1733.502 | 1.636 | 7.196 |
+| fixtures | wasm | Trial B | 10955191 | 2433.283 | 2.619 | 9.890 |
+| kodak | native | master | 16010748 | 476.767 | 19.530 | 23.150 |
+| kodak | native | P = 1 | 15963570 | 624.278 | 28.715 | 35.326 |
+| kodak | native | Trial B | 15963349 | 700.088 | 31.381 | 39.887 |
+| kodak | wasm | master | 16010748 | 601.292 | 24.625 | 28.852 |
+| kodak | wasm | P = 1 | 15963570 | 777.569 | 35.135 | 43.948 |
+| kodak | wasm | Trial B | 15963349 | 864.946 | 38.837 | 48.988 |
