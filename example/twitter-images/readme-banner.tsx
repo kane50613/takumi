@@ -5,7 +5,7 @@ import { googleFonts } from "takumi-js/helpers";
 import { Letter } from "../../docs/app/components/mark";
 
 const TILE = { width: 160, height: 240 };
-const LOOP = 20;
+const LOOP = 13;
 
 const night = "#121212";
 const orange = "#ff6038";
@@ -15,9 +15,13 @@ const white = "#ffffff";
 
 /** When the first and the second scene stand still, in percent of the loop. */
 const HOLDS = [
-  [19, 52],
-  [56, 91],
+  [10, 44],
+  [50, 82],
 ] as const;
+/** How long a slide takes, in percent of the loop. */
+const SLIDE = 6;
+/** Seconds between two letters. The motion starts with one of them and passes through the word. */
+const STAGGER = 0.2;
 
 /** A drawing that Takumi turns into SVG. It rises into its scene as number `rise`, or moves as the CSS `animation` says. */
 type Layer = { node: ReactNode; rise?: number; animation?: string };
@@ -49,7 +53,7 @@ const turns = (scene: number, items: string[], color: string, fontSize: number):
         {item}
       </div>
     ),
-    animation: `turn-${scene}-${index} ${LOOP}s step-end infinite`,
+    animation: `turn-${scene}-${index} ${LOOP}s var(--delay) step-end both infinite`,
   }));
 
 const invoice = (
@@ -449,12 +453,14 @@ async function draw(node: ReactNode): Promise<string> {
 
 const ground = (fill: string) => `<rect width="161" height="240" fill="${fill}"/>`;
 
-const drawScene = async ({ ground: fill, layers }: Scene, scene: number) => {
+const drawScene = async ({ ground: fill, layers }: Scene, scene: number, delay: number) => {
   const drawn = await Promise.all(
     layers.map(async ({ node, rise, animation }) => {
       const layer = await draw(node);
       const move =
-        rise === undefined ? animation : `rise-${scene} ${LOOP}s ${rise * 0.12}s both infinite`;
+        rise === undefined
+          ? animation
+          : `rise-${scene} ${LOOP}s ${(delay + rise * 0.12).toFixed(2)}s both infinite`;
 
       return move ? `<g style="animation:${move}">${layer}</g>` : layer;
     }),
@@ -470,7 +476,9 @@ const columns = await Promise.all(
         {letter}
       </Letter>,
     );
-    const drawn = await Promise.all(scenes.map(drawScene));
+    const drawn = await Promise.all(
+      scenes.map((scene, at) => drawScene(scene, at, index * STAGGER)),
+    );
     // Neighbours pass each other: one column goes up, the next one down.
     const [move, step] = index % 2 ? ["down", -TILE.height] : ["up", TILE.height];
     const frames = [`${ground(paper)}${front}`, ...drawn].map(
@@ -478,7 +486,7 @@ const columns = await Promise.all(
         `<svg${at ? "" : ` id="${letter}"`} y="${at * step}" width="161" height="240">${frame}</svg>`,
     );
 
-    return `<g transform="translate(${index * TILE.width})"><g class="${move}" style="animation-delay:${index * 90}ms">${frames.join("")}<use href="#${letter}" y="${frames.length * step}"/></g></g>`;
+    return `<g transform="translate(${index * TILE.width})"><g class="${move}" style="--delay:${(index * STAGGER).toFixed(2)}s">${frames.join("")}<use href="#${letter}" y="${frames.length * step}"/></g></g>`;
   }),
 );
 
@@ -486,12 +494,12 @@ const columns = await Promise.all(
 const slide = (name: string, step: number) => {
   const [[from, to], [next, end]] = HOLDS;
 
-  return `@keyframes ${name}{0%,${from - 4}%{transform:none}${from}%,${to}%{transform:translateY(${step}px)}${next}%,${end}%{transform:translateY(${2 * step}px)}${end + 4}%,to{transform:translateY(${3 * step}px)}}.${name}{animation:${name} ${LOOP}s cubic-bezier(.7,0,.2,1) infinite}`;
+  return `@keyframes ${name}{0%,${from - SLIDE}%{transform:none}${from}%,${to}%{transform:translateY(${step}px)}${next}%,${end}%{transform:translateY(${2 * step}px)}${end + SLIDE}%,to{transform:translateY(${3 * step}px)}}.${name}{animation:${name} ${LOOP}s cubic-bezier(.6,0,.3,1) var(--delay) infinite}`;
 };
 
 const rises = HOLDS.map(
   ([from], scene) =>
-    `@keyframes rise-${scene}{0%,${from - 3}%{transform:translateY(240px);animation-timing-function:cubic-bezier(.2,.8,.2,1)}${from + 5}%,to{transform:none}}`,
+    `@keyframes rise-${scene}{0%,${from - SLIDE / 2}%{transform:translateY(240px);animation-timing-function:cubic-bezier(.2,.8,.2,1)}${from + 5}%,to{transform:none}}`,
 );
 
 /** The first item is there when its scene slides in, and the last until it has left. */
