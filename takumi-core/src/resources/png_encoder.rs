@@ -50,12 +50,23 @@ impl PngEncoding {
     let mut sample = Vec::new();
     let rows = pixels.0.sample(&mut sample);
     let mut bytes = Vec::new();
-    let [sparse, narrow, filtered] = prices(
+    let [sparse, narrow] = prices(
       rows,
       &mut bytes,
       Filter::Adaptive,
-      [Search::Sparse, Search::Narrow, Search::Full],
+      [Search::Sparse, Search::Narrow],
     );
+    // Above one byte per pixel even with a chain, filtered rows have little repetition.
+    if narrow.0 * rows.bytes_per_pixel() as u64 > bytes.len() as u64 {
+      if sparse.0 < narrow.0 {
+        return sparse.1;
+      }
+      return Self {
+        filter: Filter::Adaptive,
+        search: Search::Photo,
+      };
+    }
+    let [filtered] = prices(rows, &mut bytes, Filter::Adaptive, [Search::Full]);
     let [greedy, plain] = prices(
       rows,
       &mut bytes,
@@ -179,7 +190,13 @@ mod tests {
       let pixels = Pixels::indexed(&indices, width).unwrap();
       let mut expected = Vec::new();
       Scanlines::new(pixels.0, false).append(0..height, &mut expected);
-      for search in [Search::Full, Search::Sparse, Search::Narrow, Search::Greedy] {
+      for search in [
+        Search::Full,
+        Search::Sparse,
+        Search::Narrow,
+        Search::Greedy,
+        Search::Photo,
+      ] {
         let stream = PngEncoding {
           filter: Filter::NoFilter,
           search,
