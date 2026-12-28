@@ -94,6 +94,7 @@ impl PngEncoding {
 
   /// Writes `pixels` as image data in this encoding, as [`write_image_data`] does.
   #[deprecated(note = "write `encode`'s stream with `PngWriter`")]
+  #[allow(deprecated)]
   pub fn write<W: Write>(
     self,
     writer: &mut Writer<W>,
