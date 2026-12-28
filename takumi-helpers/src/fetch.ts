@@ -152,8 +152,9 @@ class FetchRequest {
           url: response.url || this.url,
         }));
     if (!followed.response.ok) {
-      const { status, statusText } = followed.response;
+      const { body, status, statusText } = followed.response;
 
+      void body?.cancel().catch(() => {});
       throw new Error(`HTTP ${status} ${statusText} fetching ${shownUrl(this.url)}`);
     }
     return followed;
