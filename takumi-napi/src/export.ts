@@ -13,6 +13,13 @@ import { Renderer as RendererInternal } from "../index";
 
 export { setGlyphCacheMaxBytes } from "../index";
 
+/**
+ * The renderer without its JavaScript side, for `takumi-pdf`.
+ *
+ * @internal
+ */
+export { Renderer as NativeRenderer } from "../index";
+
 import {
   FontRegistry,
   Prepared,

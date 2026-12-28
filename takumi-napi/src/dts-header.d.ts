@@ -281,3 +281,10 @@ export interface SvgRenderOptions {
    */
   colorScheme?: "light" | "dark";
 }
+
+/**
+ * The options of `takumi-pdf`, which checks them before they get here.
+ *
+ * @internal
+ */
+export type PdfOptions = Record<string, unknown>;

@@ -1,11 +1,13 @@
-import { readFileSync } from "node:fs";
+import { Glob } from "bun";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { join } from "node:path";
 
 const SERVER_TIMEOUT_MS = 60_000;
 
 export interface Served {
   status: number;
-  type: string | null;
+  headers: Headers;
   body: Buffer;
 }
 
@@ -15,6 +17,29 @@ export function run(command: string[], cwd: string): void {
   if (exitCode !== 0) {
     throw new Error(`${command.join(" ")} exited with ${exitCode}`);
   }
+}
+
+/** Packs the local `.node` of `takumi-napi` as the per-platform package the published `@takumi-rs/core` loads it from. */
+export function packPlatformPackage(repo: string, packs: string): string {
+  const [binary] = [...new Glob("core.*.node").scanSync(join(repo, "takumi-napi"))];
+
+  if (!binary) {
+    throw new Error("takumi-napi has no built core.*.node binary");
+  }
+
+  const name = `@takumi-rs/core-${binary.slice("core.".length, -".node".length)}`;
+  const directory = join(packs, "platform");
+  const packed = join(packs, "platform.tgz");
+
+  mkdirSync(directory, { recursive: true });
+  cpSync(join(repo, "takumi-napi", binary), join(directory, binary));
+  writeFileSync(
+    join(directory, "package.json"),
+    JSON.stringify({ name, version: "0.0.0", main: binary }),
+  );
+  run(["bun", "pm", "pack", "--quiet", "--filename", packed], directory);
+
+  return packed;
 }
 
 export async function runLogged(
@@ -80,7 +105,7 @@ export async function serve(
         const body = Buffer.from(await response.arrayBuffer());
 
         if (response.status !== 503) {
-          return { status: response.status, type: response.headers.get("content-type"), body };
+          return { status: response.status, headers: response.headers, body };
         }
       } catch {
         // Not listening yet.

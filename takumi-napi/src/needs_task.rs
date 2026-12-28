@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// `fonts` with each font `listed` still loading registered as a pending face.
-fn with_listed(fonts: Arc<Fonts>, listed: Option<&ListedFonts>) -> Arc<Fonts> {
+pub(crate) fn with_listed(fonts: Arc<Fonts>, listed: Option<&ListedFonts>) -> Arc<Fonts> {
   match listed {
     Some(listed) => Arc::new(listed.fonts(&fonts)),
     None => fonts,

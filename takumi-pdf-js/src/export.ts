@@ -18,35 +18,18 @@ import {
   splitExtras,
   type SourceExtras,
   warnUnknownOptions,
-  WasmModule,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
-import initWasm, {
-  type InitInput,
-  type InitOutput,
-  initSync as initWasmSync,
-  type PageOverride,
-  type PageRules,
-  PdfRenderer as PdfRendererInternal,
-  type RegisteredFamily,
-  type RendererOptions,
-  type SyncInitInput,
+import type {
+  PageOverride,
+  PageRules,
+  RegisteredFamily,
+  RendererOptions,
 } from "../pkg/takumi_pdf_wasm";
+import { binding, type PdfBinding } from "./binding";
 import { measureOptionNames, prepareOptionNames, renderOptionNames } from "./options";
 
-const wasm = new WasmModule(initWasm, initWasmSync);
-
-/** Loads the wasm module for `takumi-pdf/no-init`. The other entries load it automatically. */
-export default function init(
-  source?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>,
-): Promise<InitOutput> {
-  return wasm.init(source);
-}
-
-/** Loads the wasm module from its bytes or a compiled `WebAssembly.Module`. */
-export function initSync(source: { module: SyncInitInput } | SyncInitInput): InitOutput {
-  return wasm.initSync(source);
-}
+export { default, initSync } from "./binding";
 export type {
   CacheMode,
   CacheOptions,
@@ -449,7 +432,7 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
   return resolved;
 }
 
-/** What the wasm side reads a document as: HTML as written, a tree as JSON when it can, or JSX rendered. */
+/** What a binding reads a document as: HTML as written, a tree as JSON when it can, or JSX rendered. */
 async function resolveNode(
   input: NodeInput,
 ): Promise<{ node: Node | string | JsonSource; css: string[] }> {
@@ -458,7 +441,7 @@ async function resolveNode(
   return { node: toNativeSource(node), css };
 }
 
-/** A document's main tree as the wasm side reads it, and the layout options that carry its bands and the CSS they bring. */
+/** A document's main tree as a binding reads it, and the layout options that carry its bands and the CSS they bring. */
 async function resolveLayout(
   node: NodeInput,
   {
@@ -492,9 +475,9 @@ async function resolveLayout(
 }
 
 /** A PDF renderer holding registered fonts. Reuse one instance across renders. */
-export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInternal> {
+export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
   constructor(options?: RendererOptions) {
-    super(wasm, () => new PdfRendererInternal(options));
+    super(binding, () => binding.create(options));
   }
 
   /** Reads what a document and its bands need under `options`, then loads their font subsets and fetches their images. */
@@ -525,7 +508,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
       fonts,
       prepared,
       node instanceof Prepared ? options : { signal: options.signal },
-      (native, opts) => inner.render(native, opts),
+      (native, opts, signal) => inner.renderPdf(native, opts, signal),
     );
   }
 
@@ -551,7 +534,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     const { inner, fonts } = await this.ready();
 
     if (node instanceof Prepared) {
-      return renderPrepared(fonts, node, {}, (native, opts) => inner.measure(native, opts));
+      return renderPrepared(fonts, node, {}, (native, opts) => inner.measurePdf(native, opts));
     }
 
     const {
@@ -563,10 +546,10 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
 
     // The tree measured may itself be a band, so its counters are always in play.
     const prepared = await readSource(fonts, main.node, layout, extras, (request) =>
-      inner.needs(main.node, ...needsArgs(layout, request)),
+      inner.pdfNeeds(main.node, ...needsArgs(layout, request)),
     );
 
-    return renderPrepared(fonts, prepared, {}, (native, opts) => inner.measure(native, opts));
+    return renderPrepared(fonts, prepared, {}, (native, opts) => inner.measurePdf(native, opts));
   }
 
   /** A document and its bands read under `options` with `collect`, which fetches their images when it prepares them. */
@@ -586,7 +569,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfRendererInter
     const layout = { ...rest, ...document.layout };
 
     return collect(fonts, document.node, layout, extras, (request) =>
-      inner.needs(document.node, ...needsArgs(layout, request)),
+      inner.pdfNeeds(document.node, ...needsArgs(layout, request), extras.signal),
     );
   }
 }

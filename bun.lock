@@ -415,6 +415,7 @@
       "name": "takumi-pdf",
       "version": "0.23.3",
       "dependencies": {
+        "@takumi-rs/core": "workspace:*",
         "@takumi-rs/helpers": "workspace:*",
       },
       "devDependencies": {

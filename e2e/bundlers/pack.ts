@@ -1,7 +1,6 @@
-import { Glob } from "bun";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { run } from "../harness";
+import { packPlatformPackage, run } from "../harness";
 
 const root = import.meta.dir;
 const repo = join(root, "..", "..");
@@ -12,28 +11,6 @@ const packages = {
   wasm: "takumi-wasm",
   helpers: "takumi-helpers",
 };
-
-// The published core package loads its binary from a per-platform package, so build one from the local `.node`.
-function packPlatformPackage(): string {
-  const [binary] = [...new Glob("core.*.node").scanSync(join(repo, "takumi-napi"))];
-
-  if (!binary) {
-    throw new Error("takumi-napi has no built core.*.node binary");
-  }
-
-  const name = `@takumi-rs/core-${binary.slice("core.".length, -".node".length)}`;
-  const directory = join(packs, "platform");
-
-  mkdirSync(directory, { recursive: true });
-  cpSync(join(repo, "takumi-napi", binary), join(directory, binary));
-  writeFileSync(
-    join(directory, "package.json"),
-    JSON.stringify({ name, version: "0.0.0", main: binary }),
-  );
-  run(["bun", "pm", "pack", "--quiet", "--filename", join(packs, "platform.tgz")], directory);
-
-  return join(packs, "platform.tgz");
-}
 
 rmSync(packs, { recursive: true, force: true });
 rmSync(join(root, "node_modules"), { recursive: true, force: true });
@@ -47,7 +24,7 @@ for (const [name, directory] of Object.entries(packages)) {
   );
 }
 
-const platformPackage = packPlatformPackage();
+const platformPackage = packPlatformPackage(repo, packs);
 
 run(["bun", "install"], root);
 run(["bun", "add", "--no-save", platformPackage], root);

@@ -1,12 +1,13 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { run } from "../harness";
+import { packPlatformPackage, run } from "../harness";
 
 const root = import.meta.dir;
 const repo = join(root, "..", "..");
 const packs = join(root, ".packs");
 const packages = {
   "takumi-pdf": "takumi-pdf-js",
+  core: "takumi-napi",
   helpers: "takumi-helpers",
 };
 
@@ -22,4 +23,7 @@ for (const [name, directory] of Object.entries(packages)) {
   );
 }
 
+const platformPackage = packPlatformPackage(repo, packs);
+
 run(["bun", "install"], root);
+run(["bun", "add", "--no-save", platformPackage], root);
