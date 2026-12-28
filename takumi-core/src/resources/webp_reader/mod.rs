@@ -27,8 +27,8 @@ pub struct WebpReader<'a> {
   /// The embedded ICC profile, if present.
   pub icc_profile: Option<&'a [u8]>,
   plays: Option<u16>,
-  frames: Vec<Frame<'a>>,
-  next_frame: usize,
+  frames: Frames<'a>,
+  cursor: Frames<'a>,
   canvas: Canvas,
 }
 
@@ -48,7 +48,46 @@ struct Frame<'a> {
   picture: &'a [u8],
 }
 
-impl Frame<'_> {
+impl<'a> Frame<'a> {
+  fn anmf(data: &'a [u8]) -> Result<Self, DecodeFailure> {
+    let Some((
+      &[
+        x0,
+        x1,
+        x2,
+        y0,
+        y1,
+        y2,
+        w0,
+        w1,
+        w2,
+        h0,
+        h1,
+        h2,
+        _d0,
+        _d1,
+        _d2,
+        flags,
+      ],
+      picture,
+    )) = data.split_first_chunk()
+    else {
+      return Err(Truncated);
+    };
+
+    Ok(Self {
+      x: number([x0, x1, x2]) * 2,
+      y: number([y0, y1, y2]) * 2,
+      width: number([w0, w1, w2]) + 1,
+      height: number([h0, h1, h2]) + 1,
+      blends: flags & 2 == 0,
+      clears: flags & 1 != 0,
+      #[cfg(feature = "webp")]
+      duration_ms: number([_d0, _d1, _d2]) as u32,
+      picture,
+    })
+  }
+
   fn area(&self) -> (u32, u32, u32, u32) {
     (
       self.x as u32,
@@ -83,13 +122,14 @@ impl<'a> WebpReader<'a> {
       has_alpha: false,
       icc_profile: None,
       plays: None,
-      frames: Vec::new(),
-      next_frame: 0,
+      frames: Frames::default(),
+      cursor: Frames::default(),
       canvas: Canvas::default(),
     };
     let mut is_animated = false;
 
-    for (id, data) in Chunks(input) {
+    let mut chunks = Chunks(input);
+    while let Some((id, data)) = chunks.next() {
       match &id {
         b"VP8X" => {
           let &[flags, _, _, _, w0, w1, w2, h0, h1, h2] = data.first_chunk().ok_or(Truncated)?;
@@ -111,46 +151,16 @@ impl<'a> WebpReader<'a> {
           if reader.plays.is_none() {
             return Err(Malformed);
           }
-          let Some((
-            &[
-              x0,
-              x1,
-              x2,
-              y0,
-              y1,
-              y2,
-              w0,
-              w1,
-              w2,
-              h0,
-              h1,
-              h2,
-              _d0,
-              _d1,
-              _d2,
-              flags,
-            ],
-            picture,
-          )) = data.split_first_chunk()
-          else {
-            return Err(Truncated);
-          };
-
-          let frame = Frame {
-            x: number([x0, x1, x2]) * 2,
-            y: number([y0, y1, y2]) * 2,
-            width: number([w0, w1, w2]) + 1,
-            height: number([h0, h1, h2]) + 1,
-            blends: flags & 2 == 0,
-            clears: flags & 1 != 0,
-            #[cfg(feature = "webp")]
-            duration_ms: number([_d0, _d1, _d2]) as u32,
-            picture,
-          };
+          let frame = Frame::anmf(data)?;
           if frame.x + frame.width > reader.width || frame.y + frame.height > reader.height {
             return Err(Malformed);
           }
-          reader.frames.push(frame);
+          if reader.frames.first.is_none() {
+            reader.frames = Frames {
+              first: Some(frame),
+              rest: chunks,
+            };
+          }
         }
         b"VP8 " | b"VP8L" if !is_animated => {
           let (width, height) = if &id == b"VP8 " {
@@ -164,8 +174,10 @@ impl<'a> WebpReader<'a> {
 
           if reader.width == 0 {
             (reader.width, reader.height) = (width, height);
+          } else if (width, height) != (reader.width, reader.height) {
+            return Err(Malformed);
           }
-          reader.frames.push(Frame {
+          reader.frames.first = Some(Frame {
             x: 0,
             y: 0,
             width,
@@ -183,7 +195,7 @@ impl<'a> WebpReader<'a> {
       }
     }
 
-    if reader.frames.is_empty() {
+    if reader.frames.first.is_none() {
       return Err(Malformed);
     }
     if reader
@@ -193,6 +205,7 @@ impl<'a> WebpReader<'a> {
     {
       return Err(TooLarge);
     }
+    reader.cursor = reader.frames;
     Ok(reader)
   }
 
@@ -201,7 +214,6 @@ impl<'a> WebpReader<'a> {
     let limit = MAX_ANIMATION_TOTAL_PIXELS / (self.width as u64 * self.height as u64);
     let frames = self
       .frames
-      .iter()
       .take(MAX_ANIMATION_FRAMES.min(limit as usize))
       .map(|frame| FrameInfo {
         rect: frame.area(),
@@ -223,11 +235,12 @@ impl<'a> WebpReader<'a> {
 
   /// Reads the next frame and returns the canvas with it as RGBA, `None` after the last.
   pub fn next_frame(&mut self) -> Option<Result<&[u8], DecodeFailure>> {
-    let frame = *self.frames.get(self.next_frame)?;
+    let mut cursor = self.cursor;
+    let frame = cursor.next()?;
 
     Some(match self.draw(frame) {
       Ok(()) => {
-        self.next_frame += 1;
+        self.cursor = cursor;
         Ok(self.canvas.pixels.as_flattened())
       }
       Err(failure) => Err(failure),
@@ -241,7 +254,7 @@ impl<'a> WebpReader<'a> {
 
   #[cfg(feature = "webp")]
   pub(crate) fn scaled(&self, target: (usize, usize)) -> Result<Vec<u8>, DecodeFailure> {
-    let frame = self.frames[0];
+    let frame = self.frames.first.ok_or(Malformed)?;
     if (frame.width, frame.height) != (self.width, self.height) {
       return Err(Malformed);
     }
@@ -249,9 +262,8 @@ impl<'a> WebpReader<'a> {
   }
 
   pub(crate) fn read_frame_alone(mut self, index: usize) -> Result<Vec<u8>, DecodeFailure> {
-    let frame = *self.frames.get(index).ok_or(Malformed)?;
+    let frame = self.frames.nth(index).ok_or(Malformed)?;
     self.canvas = Canvas::default();
-    self.next_frame = 0;
     self.draw(frame)?;
     Ok(self.canvas.pixels.into_flattened())
   }
@@ -292,7 +304,25 @@ impl<'a> WebpReader<'a> {
   }
 }
 
+/// Only the first frame and a slice of the validated remaining chunks are retained.
+#[derive(Clone, Copy, Default)]
+struct Frames<'a> {
+  first: Option<Frame<'a>>,
+  rest: Chunks<'a>,
+}
+impl<'a> Iterator for Frames<'a> {
+  type Item = Frame<'a>;
+  fn next(&mut self) -> Option<Self::Item> {
+    if let Some(frame) = self.first.take() {
+      return Some(frame);
+    }
+    let (_, data) = self.rest.find(|(id, _)| id == b"ANMF")?;
+    Frame::anmf(data).ok()
+  }
+}
+
 /// The identifier and data of each chunk of a file. The last may be cut short.
+#[derive(Clone, Copy, Default)]
 struct Chunks<'a>(&'a [u8]);
 
 impl<'a> Iterator for Chunks<'a> {
@@ -472,6 +502,18 @@ mod tests {
     let rgba = pixels(SIZE, |x, y| (x * 31 + y * 7) as u8);
     let file = encode_webp_lossy(&rgba, (45, 38), 75).unwrap();
     assert_eq!(file, include_bytes!("../../../tests/webp/encoded-vp8.webp"));
+  }
+
+  #[test]
+  fn extended_still_dimensions_must_match_the_picture() {
+    let one = encoded(&[1, 2, 3, 255], (1, 1), |config| config.lossless = 1);
+    let mut body = b"WEBP".to_vec();
+    body.extend(chunk(b"VP8X", &[0, 0, 0, 0, 44, 0, 0, 37, 0, 0]));
+    body.extend_from_slice(&one[12..]);
+    assert!(matches!(
+      WebpReader::new(&chunk(b"RIFF", &body)),
+      Err(DecodeFailure::Malformed)
+    ));
   }
 
   #[test]
