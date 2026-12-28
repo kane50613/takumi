@@ -26,6 +26,9 @@ const CASES: &[&str] = &[
   "rgb2",
   "rgb3",
   "rgb4",
+  "narrow-radial",
+  "narrow-diagonal",
+  "narrow-three-stop",
 ];
 
 fn image(kind: &str, n: usize, alpha: bool) -> Vec<u8> {
@@ -47,6 +50,14 @@ fn image(kind: &str, n: usize, alpha: bool) -> Vec<u8> {
         "card" => wide,
         "linear" => ramp(u),
         "narrow" => ramp(x % 256),
+        "narrow-radial" => {
+          ramp((x.abs_diff(n / 2).pow(2) + y.abs_diff(n / 2).pow(2)).isqrt() % 256)
+        }
+        "narrow-diagonal" => ramp((x + y) % 256),
+        "narrow-three-stop" => {
+          let t = (x % 256) as u8;
+          [t, t.min(255 - t) * 2, 255 - t]
+        }
         "radial" => ramp(
           ((u.abs_diff(128).pow(2) + v.abs_diff(128).pow(2)) * 2)
             .isqrt()
@@ -112,11 +123,25 @@ fn png_corpus() {
         assert!(
           output
             .chunks_exact(channels)
-            .zip(rgba.chunks_exact(4))
+            .zip(rgba.as_chunks::<4>().0)
             .all(|(actual, expected)| actual == &expected[..channels]),
           "{kind} {n} {alpha}"
         );
       }
     }
+  }
+}
+
+// Compressed 600×600 RGB scanlines from the same corpus on master (b8c26bb06).
+#[test]
+fn png_wide_steps_and_shared_grain() {
+  for (kind, baseline) in [("card", 2924), ("grain3", 259232)] {
+    let rgba = image(kind, 600, false);
+    let pixels = Pixels::rgb(&rgba, 600).unwrap();
+    let size = PngEncoding::for_pixels(pixels)
+      .encode(pixels)
+      .unwrap()
+      .len();
+    assert!(size * 10 <= baseline * 11, "{kind} grew to {size} bytes");
   }
 }
