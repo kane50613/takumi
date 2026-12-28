@@ -626,9 +626,8 @@ impl TableLayoutAlgorithm<'_, '_> {
       );
     }
 
-    let mut result = LayoutResult::new(Default::default());
+    let mut result = LayoutResult::failed(status);
 
-    result.status = status;
     result.break_info.early_break = early_break;
     result
   }
@@ -840,9 +839,6 @@ impl TableLayoutAlgorithm<'_, '_> {
   pub(super) fn finish_break_info(&mut self, _result: &mut LayoutResult) {}
 
   pub(super) fn relayout_and_break_earlier(self, status: LayoutStatus) -> LayoutResult {
-    let mut result = LayoutResult::new(Default::default());
-
-    result.status = status;
-    result
+    LayoutResult::failed(status)
   }
 }

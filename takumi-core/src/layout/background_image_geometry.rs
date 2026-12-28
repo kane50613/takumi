@@ -20,17 +20,9 @@ use crate::{
     AbsoluteColor, BackgroundClip, BackgroundImage, BackgroundOrigin, BackgroundRepeat,
     BackgroundRepeatStyle, BackgroundSize, BlendMode, BorderCollapse, BorderStyle,
     BoxDecorationBreak, CompositeOperator, ComputedStyle, IntrinsicSizing, Length, MaskBox,
-    PositionComponent, PositionValue, SizingContext,
+    PositionComponent, PositionValue, SizingContext, repeated_list_value,
   },
 };
-
-/// The value for one layer: CSS cycles the shorter list over the layers.
-fn cycled<T: Clone + Default>(values: &[T], index: usize) -> T {
-  if values.is_empty() {
-    return T::default();
-  }
-  values[index % values.len()].clone()
-}
 
 /// One `background-image` or `mask-image` layer, resolved.
 pub struct BackgroundLayer<'i> {
@@ -169,11 +161,11 @@ impl<'s> FillLayers<'s> {
             x: -paint_context.paint_offset.x,
             y: -paint_context.paint_offset.y,
           }),
-          blend_mode: cycled(self.blend_modes, index),
+          blend_mode: repeated_list_value(self.blend_modes, index),
           composite: if index + 1 == images.len() {
             CompositeOperator::SourceOver
           } else {
-            cycled(self.composites, index)
+            repeated_list_value(self.composites, index)
           },
           clip: mask_box(self.mask_clips, index),
         })
@@ -194,9 +186,9 @@ impl<'s> FillLayers<'s> {
         BackgroundRepeatStyle::Repeat | BackgroundRepeatStyle::Round
       )
     };
-    let BackgroundRepeat(x, y) = cycled(self.repeats, index);
+    let BackgroundRepeat(x, y) = repeated_list_value(self.repeats, index);
 
-    cycled(self.blend_modes, index) == BlendMode::Normal
+    repeated_list_value(self.blend_modes, index) == BlendMode::Normal
       && tiles(x)
       && tiles(y)
       && image_is_opaque(image, context)
@@ -214,9 +206,9 @@ impl<'s> FillLayers<'s> {
     FillLayer {
       kind: self.kind,
       image: LayerImage::of(image, context),
-      size: cycled(self.sizes, index),
-      position: cycled(self.positions, index),
-      repeat: cycled(self.repeats, index),
+      size: repeated_list_value(self.sizes, index),
+      position: repeated_list_value(self.positions, index),
+      repeat: repeated_list_value(self.repeats, index),
       clip,
       origin,
     }

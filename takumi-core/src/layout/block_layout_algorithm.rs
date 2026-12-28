@@ -1197,12 +1197,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     offset: LogicalOffset,
     child_inline_size: LayoutUnit,
   ) -> Point<LayoutUnit> {
-    let x = match self.direction() {
-      Direction::Ltr => offset.inline_offset,
-      Direction::Rtl => self.inline_size - offset.inline_offset - child_inline_size,
-    };
-
-    Point::new(x, offset.block_offset)
+    offset.to_physical(self.direction(), self.inline_size, child_inline_size)
   }
 
   /// Blink's `BoxFragmentBuilder::AddResult`: the child moved by `position: relative`, its

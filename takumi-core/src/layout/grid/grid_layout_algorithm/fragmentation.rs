@@ -22,7 +22,7 @@ use crate::{
     },
     grid::{grid_item::GridItemData, grid_track_collection::TrackSpanProperties},
     layout_result::{LayoutResult, LayoutStatus, OutOfFlowCandidate},
-    logical_rect::{LogicalBoxStrut, LogicalOffset, LogicalSize},
+    logical_rect::{LogicalBoxStrut, LogicalOffset},
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, BreakBetween},
@@ -640,10 +640,7 @@ impl GridLayoutAlgorithm<'_, '_> {
       return GridLayoutAlgorithm::new(self.tree, self.node, &space, false, &input).layout();
     }
 
-    let mut result = LayoutResult::new(LogicalSize::default());
-
-    result.status = status;
-    result
+    LayoutResult::failed(status)
   }
 
   /// The intrinsic block size of this fragment, or of the grid in one piece.
