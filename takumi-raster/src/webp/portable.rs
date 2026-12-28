@@ -290,6 +290,152 @@ mod tests {
   use super::*;
   use crate::write::Bitmap;
 
+  #[test]
+  fn write_animated_webp_respects_blend_dispose_and_loop_count() {
+    let frame_a = AnimationFrame::new(
+      Bitmap::from_fn(2, 2, |x, y| {
+        if x == 0 && y == 0 {
+          [255, 0, 0, 255]
+        } else {
+          [0, 0, 0, 0]
+        }
+      }),
+      120,
+    );
+    let frame_b = AnimationFrame::new(
+      Bitmap::from_fn(2, 2, |x, y| {
+        if x == 1 && y == 1 {
+          [0, 255, 0, 255]
+        } else {
+          [0, 0, 0, 0]
+        }
+      }),
+      240,
+    );
+
+    let mut bytes = Vec::new();
+    let encode_result = write_animated_webp(
+      Cow::Owned(vec![frame_a, frame_b]),
+      &mut bytes,
+      AnimatedWebpOptions {
+        blend: true,
+        dispose: true,
+        loop_count: Some(7),
+        lossless: true,
+        quality: 75,
+        speed: None,
+      },
+    );
+    assert!(encode_result.is_ok(), "failed to encode animated webp");
+
+    assert_eq!(u16::from_le_bytes(bytes[42..44].try_into().unwrap()), 7);
+    assert_eq!(anmf_headers(&bytes)[0][15], 1);
+  }
+
+  #[test]
+  fn write_animated_webp_lossy_produces_valid_animation() {
+    let frame = AnimationFrame::new(Bitmap::from_fn(2, 2, |_, _| [20, 80, 220, 255]), 100);
+
+    let mut bytes = Vec::new();
+    let encode_result = write_animated_webp(
+      Cow::Owned(vec![frame]),
+      &mut bytes,
+      AnimatedWebpOptions {
+        lossless: false,
+        quality: 70,
+        ..Default::default()
+      },
+    );
+    assert!(
+      encode_result.is_ok(),
+      "failed to encode lossy animated webp"
+    );
+
+    assert!(
+      bytes
+        .windows(4)
+        .any(|chunk| chunk == b"VP8 " || chunk == b"VP8L"),
+      "animation should contain a VP8 or VP8L bitstream chunk"
+    );
+
+    assert_eq!(decode_animation(&bytes).len(), 1);
+  }
+
+  #[test]
+  fn write_animated_webp_merges_consecutive_identical_frames() {
+    let image_a = Bitmap::from_fn(2, 2, |_, _| [120, 30, 10, 255]);
+    let image_b = Bitmap::from_fn(2, 2, |_, _| [5, 200, 20, 255]);
+    let frame_a = AnimationFrame::new(image_a.clone(), 50);
+    let frame_b = AnimationFrame::new(image_a, 70);
+    let frame_c = AnimationFrame::new(image_b, 30);
+
+    let mut bytes = Vec::new();
+    let encode_result = write_animated_webp(
+      Cow::Owned(vec![frame_a, frame_b, frame_c]),
+      &mut bytes,
+      AnimatedWebpOptions::default(),
+    );
+    assert!(
+      encode_result.is_ok(),
+      "failed to encode animated webp with repeated frames"
+    );
+
+    assert_eq!(anmf_durations(&bytes), [120, 30]);
+  }
+
+  #[test]
+  fn write_animated_webp_rejects_zero_sized_frames() {
+    let invalid = AnimationFrame::new(Bitmap::new(0, 1), 10);
+
+    let mut bytes = Vec::new();
+    let result = write_animated_webp(
+      Cow::Owned(vec![invalid]),
+      &mut bytes,
+      AnimatedWebpOptions::default(),
+    );
+    let err = result.err();
+    assert!(err.is_some(), "zero-sized frame should be rejected");
+    let Some(err) = err else {
+      return;
+    };
+    assert!(
+      err
+        .to_string()
+        .contains("WebP animation frame dimensions must be in 1..=16777216"),
+      "unexpected error message: {err}"
+    );
+  }
+
+  #[test]
+  fn write_animated_webp_preserves_parallel_frame_order() {
+    let frames = vec![
+      AnimationFrame::new(Bitmap::from_pixel(2, 2, [255, 0, 0, 255]), 10),
+      AnimationFrame::new(Bitmap::from_pixel(2, 2, [0, 255, 0, 255]), 20),
+      AnimationFrame::new(Bitmap::from_pixel(2, 2, [0, 0, 255, 255]), 30),
+      AnimationFrame::new(Bitmap::from_pixel(2, 2, [255, 255, 0, 255]), 40),
+    ];
+
+    let mut bytes = Vec::new();
+    let encode_result = write_animated_webp(
+      Cow::Borrowed(&frames),
+      &mut bytes,
+      AnimatedWebpOptions::default(),
+    );
+    assert!(
+      encode_result.is_ok(),
+      "failed to encode animated webp in parallel"
+    );
+
+    assert_eq!(anmf_durations(&bytes), [10, 20, 30, 40]);
+    assert_eq!(
+      decoded_pixels(&bytes),
+      frames
+        .iter()
+        .map(|frame| frame.image.as_raw())
+        .collect::<Vec<_>>()
+    );
+  }
+
   fn decode_rgba(encoded: &[u8]) -> Bitmap {
     let reader = WebpReader::new(encoded).unwrap();
     let (w, h) = reader.size();

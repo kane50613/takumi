@@ -35,9 +35,8 @@ rustc-hash.workspace = true
 workspace = true
 optional = true
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies.libwebp-sys]
-workspace = true
-optional = true
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+libwebp-sys.workspace = true
 
 [dependencies.serde]
 workspace = true
@@ -103,7 +102,7 @@ image-decoding = ["png", "jpeg", "webp", "gif"]
 png = ["dep:png", "dep:simd-adler32", "dep:zlib-rs"]
 jpeg = []
 webp-reader = []
-webp = ["webp-reader", "dep:libwebp-sys"]
+webp = ["webp-reader"]
 gif = ["dep:gif"]
 # Parsing HTML markup into a node tree, as `html::from_html` does.
 html = []

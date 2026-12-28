@@ -457,14 +457,10 @@ fn blend(pixel: Pixel, below: Pixel) -> Pixel {
 #[cfg(all(test, feature = "webp", not(target_arch = "wasm32")))]
 mod tests {
   mod flat;
-  use std::{mem::MaybeUninit, ptr, slice};
+  mod reference;
 
-  use libwebp_sys::{
-    WebPAnimDecoderDelete, WebPAnimDecoderGetNext, WebPAnimDecoderHasMoreFrames,
-    WebPAnimDecoderNew, WebPConfig, WebPData, WebPDecodeRGBA, WebPEncode, WebPFree,
-    WebPMemoryWrite, WebPMemoryWriter, WebPMemoryWriterClear, WebPMemoryWriterInit, WebPPicture,
-    WebPPictureFree, WebPPictureImportRGBA,
-  };
+  use libwebp_sys::WebPConfig;
+  use reference::{animate_by_libwebp, encode_picture, read_by_libwebp};
 
   use super::{Chunks, Frame, WebpReader};
   use crate::resources::{image_decoder::DecodeFailure, webp_writer::encode_webp_lossy};
@@ -476,6 +472,22 @@ mod tests {
     let rgba = pixels(SIZE, |x, y| (x * 31 + y * 7) as u8);
     let file = encode_webp_lossy(&rgba, (45, 38), 75).unwrap();
     assert_eq!(file, include_bytes!("../../../tests/webp/encoded-vp8.webp"));
+  }
+
+  #[test]
+  fn scaled_planes_match_libwebp() {
+    let rgba = pixels(SIZE, |x, y| (x * 31 + y * 7) as u8);
+    for lossless in [0, 1] {
+      let bytes = encoded(&rgba, SIZE, |config| config.lossless = lossless);
+      let reader = WebpReader::new(&bytes).unwrap();
+      for size in [(1, 1), (13, 9), (22, 19), (31, 12), (40, 37)] {
+        let expected = reference::scaled(&bytes, size);
+        assert!(
+          reader.scaled(size).unwrap() == expected,
+          "{size:?}, lossless={lossless}"
+        );
+      }
+    }
   }
 
   #[test]
@@ -557,87 +569,8 @@ mod tests {
     encode_picture(rgba, (width, height), true, set)
   }
 
-  fn encode_picture(
-    rgba: &[u8],
-    (width, height): (usize, usize),
-    argb: bool,
-    set: impl Fn(&mut WebPConfig),
-  ) -> Vec<u8> {
-    let mut config = WebPConfig::new().unwrap();
-    let mut picture = WebPPicture::new().unwrap();
-    let mut writer = MaybeUninit::<WebPMemoryWriter>::uninit();
-
-    config.quality = 60.0;
-    set(&mut config);
-    assert_eq!(rgba.len(), width * height * 4);
-    picture.width = width as i32;
-    picture.height = height as i32;
-    picture.use_argb = i32::from(argb);
-    // SAFETY: `rgba` holds the picture's rows, `writer` is initialized before use and outlives the
-    // encoder, and its bytes are copied before they are freed.
-    unsafe {
-      WebPMemoryWriterInit(writer.as_mut_ptr());
-      picture.writer = Some(WebPMemoryWrite);
-      picture.custom_ptr = writer.as_mut_ptr().cast();
-      assert_ne!(
-        WebPPictureImportRGBA(&mut picture, rgba.as_ptr(), width as i32 * 4),
-        0
-      );
-      assert_ne!(WebPEncode(&config, &mut picture), 0);
-
-      let mut writer = writer.assume_init();
-      let bytes = slice::from_raw_parts(writer.mem, writer.size).to_vec();
-
-      WebPMemoryWriterClear(&mut writer);
-      WebPPictureFree(&mut picture);
-      bytes
-    }
-  }
-
   fn read(bytes: &[u8]) -> Result<Vec<u8>, DecodeFailure> {
     WebpReader::new(bytes)?.read_rgba()
-  }
-
-  /// The pixels libwebp reads.
-  fn read_by_libwebp(bytes: &[u8]) -> Vec<u8> {
-    let (mut width, mut height) = (0, 0);
-
-    // SAFETY: libwebp reads within `bytes`, and its buffer of the size it gives is copied before it
-    // is freed.
-    unsafe {
-      let pixels = WebPDecodeRGBA(bytes.as_ptr(), bytes.len(), &mut width, &mut height);
-
-      assert!(!pixels.is_null());
-
-      let copy = slice::from_raw_parts(pixels, width as usize * height as usize * 4).to_vec();
-
-      WebPFree(pixels.cast());
-      copy
-    }
-  }
-
-  /// The canvas after each frame, as libwebp draws it.
-  fn animate_by_libwebp(bytes: &[u8]) -> Vec<Vec<u8>> {
-    let data = WebPData {
-      bytes: bytes.as_ptr(),
-      size: bytes.len(),
-    };
-    let mut frames = Vec::new();
-
-    // SAFETY: `bytes` outlives the decoder, and each canvas is copied before the next is drawn.
-    unsafe {
-      let decoder = WebPAnimDecoderNew(&data, ptr::null());
-
-      assert!(!decoder.is_null());
-      while WebPAnimDecoderHasMoreFrames(decoder) != 0 {
-        let (mut canvas, mut time) = (ptr::null_mut(), 0);
-
-        assert_ne!(WebPAnimDecoderGetNext(decoder, &mut canvas, &mut time), 0);
-        frames.push(slice::from_raw_parts(canvas, SIZE.0 * SIZE.1 * 4).to_vec());
-      }
-      WebPAnimDecoderDelete(decoder);
-    }
-    frames
   }
 
   #[track_caller]
