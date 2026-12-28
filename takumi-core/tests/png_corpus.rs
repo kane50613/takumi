@@ -3,8 +3,8 @@
 
 use std::io::Cursor;
 
-use png::{Decoder, Encoder};
-use takumi_core::resources::png_encoder::{Pixels, PngEncoding};
+use png::Decoder;
+use takumi_core::resources::png_encoder::{Pixels, PngEncoding, PngWriter};
 
 const CASES: &[&str] = &[
   "card",
@@ -107,12 +107,9 @@ fn png_corpus() {
         }
         .unwrap();
         let mut bytes = Vec::new();
-        let mut encoder = Encoder::new(&mut bytes, n as u32, n as u32);
-        encoder.set_color(pixels.color_type());
-        let mut writer = encoder.write_header().unwrap();
-        PngEncoding::for_pixels(pixels)
-          .write(&mut writer, pixels, None)
-          .unwrap();
+        let mut writer = PngWriter::new(&mut bytes, n as u32, n as u32, pixels).unwrap();
+        let image_data = PngEncoding::for_pixels(pixels).encode(pixels).unwrap();
+        writer.image_data(&image_data, None).unwrap();
         writer.finish().unwrap();
         println!("{kind} {n} {alpha} {}", bytes.len());
         let mut reader = Decoder::new(Cursor::new(bytes)).read_info().unwrap();

@@ -6,15 +6,17 @@ mod scanline;
 use std::io::{self, Write};
 
 use png::{
-  EncodingError, Filter, Writer,
-  chunk::{IDAT, fdAT},
+  BitDepth, EncodingError, Filter, Writer,
+  chunk::{ChunkType, IDAT, IEND, IHDR, PLTE, fdAT, tRNS},
 };
+use zlib_rs::crc32::crc32;
 
 pub use self::scanline::Pixels;
 use self::{
   deflate::{Search, compress},
   scanline::Scanlines,
 };
+use crate::resources::image_decoder::PNG_SIGNATURE;
 
 /// The scanline filter chosen on the first frame of an image.
 #[derive(Clone, Copy)]
@@ -91,6 +93,7 @@ impl PngEncoding {
   }
 
   /// Writes `pixels` as image data in this encoding, as [`write_image_data`] does.
+  #[deprecated(note = "write `encode`'s stream with `PngWriter`")]
   pub fn write<W: Write>(
     self,
     writer: &mut Writer<W>,
@@ -100,7 +103,8 @@ impl PngEncoding {
     write_image_data(writer, &self.encode(pixels)?, sequence)
   }
 
-  /// The image data of `pixels` in this encoding, a zlib stream for [`write_image_data`].
+  /// The image data of `pixels` in this encoding, a zlib stream for
+  /// [`PngWriter::image_data`].
   #[inline]
   pub fn encode(self, pixels: Pixels<'_>) -> io::Result<Vec<u8>> {
     Ok(self.compressed(pixels))
@@ -121,8 +125,74 @@ impl PngEncoding {
 /// Longest chunk payload PNG allows.
 const MAX_CHUNK_LEN: usize = i32::MAX as usize;
 
-/// Writes a zlib `stream` as image data: `IDAT` chunks, or with `sequence`, an animation frame's
-/// `fdAT` chunks, each leading with the next sequence number.
+/// Writes a PNG file chunk by chunk.
+///
+/// `png`'s own writer can compress a color profile, which links a second DEFLATE encoder.
+pub struct PngWriter<W>(W);
+
+impl<W: Write> PngWriter<W> {
+  /// Starts a file of `width` by `height` pixels of the color type of `pixels`.
+  pub fn new(mut destination: W, width: u32, height: u32, pixels: Pixels<'_>) -> io::Result<Self> {
+    destination.write_all(&PNG_SIGNATURE)?;
+
+    let mut header = [0; 13];
+    header[..4].copy_from_slice(&width.to_be_bytes());
+    header[4..8].copy_from_slice(&height.to_be_bytes());
+    header[8] = BitDepth::Eight as u8;
+    header[9] = pixels.color_type() as u8;
+
+    let mut writer = Self(destination);
+    writer.chunk(IHDR, &header)?;
+    Ok(writer)
+  }
+
+  /// Writes the RGB `colors` of a palette, and the alpha of its first ones.
+  pub fn palette(&mut self, colors: &[u8], alphas: Option<&[u8]>) -> io::Result<()> {
+    self.chunk(PLTE, colors)?;
+    alphas.map_or(Ok(()), |alphas| self.chunk(tRNS, alphas))
+  }
+
+  /// Writes one chunk.
+  pub fn chunk(&mut self, name: ChunkType, data: &[u8]) -> io::Result<()> {
+    self.prefixed_chunk(name, &[], data)
+  }
+
+  /// Writes a zlib `stream` as image data: `IDAT` chunks, or with `sequence`, an animation frame's
+  /// `fdAT` chunks, each leading with the next sequence number.
+  pub fn image_data(&mut self, stream: &[u8], sequence: Option<&mut u32>) -> io::Result<()> {
+    let Some(sequence) = sequence else {
+      return stream
+        .chunks(MAX_CHUNK_LEN)
+        .try_for_each(|data| self.chunk(IDAT, data));
+    };
+
+    for data in stream.chunks(MAX_CHUNK_LEN - 4) {
+      self.prefixed_chunk(fdAT, &sequence.to_be_bytes(), data)?;
+      *sequence += 1;
+    }
+    Ok(())
+  }
+
+  /// Ends the file.
+  pub fn finish(mut self) -> io::Result<()> {
+    self.chunk(IEND, &[])?;
+    self.0.flush()
+  }
+
+  fn prefixed_chunk(&mut self, name: ChunkType, prefix: &[u8], data: &[u8]) -> io::Result<()> {
+    let length = (prefix.len() + data.len()) as u32;
+    let crc = crc32(crc32(crc32(0, &name.0), prefix), data);
+
+    self.0.write_all(&length.to_be_bytes())?;
+    self.0.write_all(&name.0)?;
+    self.0.write_all(prefix)?;
+    self.0.write_all(data)?;
+    self.0.write_all(&crc.to_be_bytes())
+  }
+}
+
+/// Writes a zlib `stream` as image data, as [`PngWriter::image_data`] does.
+#[deprecated(note = "use `PngWriter::image_data`")]
 pub fn write_image_data<W: Write>(
   writer: &mut Writer<W>,
   stream: &[u8],
@@ -150,15 +220,49 @@ pub fn write_image_data<W: Write>(
 mod tests {
   use std::io::Cursor;
 
-  use png::{ColorType, Decoder, Filter};
+  use png::{
+    ColorType, Decoder, Encoder, Filter,
+    chunk::{IDAT, fdAT},
+  };
   #[cfg(feature = "rayon")]
   use rayon::ThreadPoolBuilder;
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
-  use super::{Pixels, PngEncoding, Scanlines, Search};
+  use super::{Pixels, PngEncoding, PngWriter, Scanlines, Search};
   use crate::resources::image_buffer::ImageBuffer;
 
   #[cfg(feature = "rayon")]
+  #[test]
+  fn writer_matches_the_png_crate() {
+    let indices = [0, 1, 1, 0, 2, 1];
+    let (colors, alphas) = ([255, 0, 0, 0, 255, 0, 0, 0, 255], [255, 128]);
+    let pixels = Pixels::indexed(&indices, 3).unwrap();
+    let stream = PngEncoding::for_pixels(pixels).encode(pixels).unwrap();
+
+    let mut expected = Vec::new();
+    let mut encoder = Encoder::new(&mut expected, 3, 2);
+    encoder.set_color(pixels.color_type());
+    encoder.set_palette(&colors[..]);
+    encoder.set_trns(&alphas[..]);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_chunk(IDAT, &stream).unwrap();
+    writer
+      .write_chunk(fdAT, &[&[0, 0, 0, 7], &stream[..]].concat())
+      .unwrap();
+    writer.finish().unwrap();
+
+    let mut written = Vec::new();
+    let mut sequence = 7;
+    let mut writer = PngWriter::new(&mut written, 3, 2, pixels).unwrap();
+    writer.palette(&colors, Some(&alphas)).unwrap();
+    writer.image_data(&stream, None).unwrap();
+    writer.image_data(&stream, Some(&mut sequence)).unwrap();
+    writer.finish().unwrap();
+
+    assert_eq!(written, expected);
+    assert_eq!(sequence, 8);
+  }
+
   #[test]
   fn parallel_segments_keep_the_previous_row_and_one_checksum() {
     let rgba = band(1024, 2049, |x, y| [x as u8, (y / 4) as u8, 123, 255]);

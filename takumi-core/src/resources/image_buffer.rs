@@ -2,12 +2,10 @@
 
 use std::{array, sync::OnceLock};
 
-#[cfg(feature = "png")]
-use png::Encoder;
 use xxhash_rust::xxh3::Xxh3Default;
 
 #[cfg(feature = "png")]
-use crate::resources::png_encoder::{Pixels, PngEncoding};
+use crate::resources::png_encoder::{Pixels, PngEncoding, PngWriter};
 use crate::style::math::mul_div_255;
 
 /// A decoded image as premultiplied, row-major RGBA bytes.
@@ -131,15 +129,10 @@ impl ImageBuffer {
       Pixels::rgba(&straight, self.width as usize)?
     };
     let mut out = Vec::new();
-    let mut encoder = Encoder::new(&mut out, self.width, self.height);
+    let mut writer = PngWriter::new(&mut out, self.width, self.height, pixels).ok()?;
+    let image_data = PngEncoding::for_pixels(pixels).encode(pixels).ok()?;
 
-    encoder.set_color(pixels.color_type());
-
-    let mut writer = encoder.write_header().ok()?;
-
-    PngEncoding::for_pixels(pixels)
-      .write(&mut writer, pixels, None)
-      .ok()?;
+    writer.image_data(&image_data, None).ok()?;
     writer.finish().ok()?;
     Some(out)
   }

@@ -12,7 +12,7 @@ use std::{
 use png::chunk::{acTL, fcTL};
 use takumi_core::resources::{
   image_buffer::rgba_len,
-  png_encoder::{Pixels, PngEncoding, write_image_data},
+  png_encoder::{Pixels, PngEncoding, PngWriter},
 };
 use typed_builder::TypedBuilder;
 
@@ -401,28 +401,28 @@ pub fn write_image<T: Write>(
       )?;
     }
     OutputFormat::Png => {
-      let mut encoder = png::Encoder::new(destination, image.width(), image.height());
       let palette = Palette::of(image);
       let pixels = match &palette {
-        Some(palette) => {
-          encoder.set_palette(palette.rgb());
-          if let Some(alphas) = palette.alphas() {
-            encoder.set_trns(alphas);
-          }
-          Pixels::indexed(&palette.indices, image.width() as usize)
-        }
+        Some(palette) => Pixels::indexed(&palette.indices, image.width() as usize),
         None if has_any_alpha_pixel(image) => Pixels::rgba(image.as_raw(), image.width() as usize),
         None => Pixels::rgb(image.as_raw(), image.width() as usize),
       }
       .ok_or_else(empty_image)?;
 
-      encoder.set_color(pixels.color_type());
+      let mut writer = PngWriter::new(destination, image.width(), image.height(), pixels)
+        .map_err(Error::encode)?;
 
-      let mut writer = encoder.write_header().map_err(Error::encode)?;
+      if let Some(palette) = &palette {
+        writer
+          .palette(&palette.rgb(), palette.alphas().as_deref())
+          .map_err(Error::encode)?;
+      }
 
       let image_data = png_image_data(PngEncoding::for_pixels(pixels), pixels)?;
 
-      write_image_data(&mut writer, &image_data, None).map_err(Error::encode)?;
+      writer
+        .image_data(&image_data, None)
+        .map_err(Error::encode)?;
       writer.finish().map_err(Error::encode)?;
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -641,17 +641,14 @@ where
   let (width, height) = (first_image.width(), first_image.height());
   let first_pixels = Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?;
   let encoding = PngEncoding::for_pixels(first_pixels);
-  let mut encoder = png::Encoder::new(destination, width, height);
-
-  encoder.set_color(first_pixels.color_type());
-
-  let mut writer = encoder.write_header().map_err(Error::encode)?;
+  let mut writer =
+    PngWriter::new(destination, width, height, first_pixels).map_err(Error::encode)?;
   let mut animation_control = [0; 8];
 
   animation_control[..4].copy_from_slice(&frame_count.to_be_bytes());
   animation_control[4..].copy_from_slice(&u32::from(options.loop_count.unwrap_or(0)).to_be_bytes());
   writer
-    .write_chunk(acTL, &animation_control)
+    .chunk(acTL, &animation_control)
     .map_err(Error::encode)?;
 
   let mut sequence = 0_u32;
@@ -679,7 +676,7 @@ where
     };
 
     writer
-      .write_chunk(fcTL, &frame_control(sequence, region, *duration_ms))
+      .chunk(fcTL, &frame_control(sequence, region, *duration_ms))
       .map_err(Error::encode)?;
     sequence += 1;
 
@@ -695,12 +692,9 @@ where
 
     let image_data = png_image_data(encoding, frame_pixels)?;
 
-    write_image_data(
-      &mut writer,
-      &image_data,
-      (written > 0).then_some(&mut sequence),
-    )
-    .map_err(Error::encode)?;
+    writer
+      .image_data(&image_data, (written > 0).then_some(&mut sequence))
+      .map_err(Error::encode)?;
     written += 1;
     previous = Some(frame);
   }
