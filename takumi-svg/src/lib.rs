@@ -48,7 +48,7 @@ mod scene_emit;
 mod svg_image;
 mod text;
 
-use std::{borrow::Cow, io, mem, rc::Rc, str, sync::Arc};
+use std::{borrow::Cow, fmt::NumBuffer, io, mem, rc::Rc, str, sync::Arc};
 
 pub use render::{SvgOptions, render};
 use rustc_hash::FxHashMap;
@@ -308,7 +308,7 @@ impl SvgDocument {
   }
 
   fn push_u32(&mut self, value: u32) {
-    self.out.push_str(itoa::Buffer::new().format(value));
+    self.out.push_str(value.format_into(&mut NumBuffer::new()));
   }
 
   /// Writes ` key="`, which the caller follows with the value and a closing `"`.

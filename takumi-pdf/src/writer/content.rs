@@ -2,7 +2,6 @@
 
 use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc, slice, sync::Arc};
 
-use float_cmp::approx_eq;
 use pdf_writer::{Content, Finish, Name, Str, TextStr, types::TextRenderingMode};
 use smallvec::SmallVec;
 #[cfg(feature = "images")]
@@ -639,7 +638,7 @@ impl ContentBuilder {
     // Acrobat's copy-paste is a bit buggy if `/ActualText` is used at the end of a line, but
     // only if `TJ` is used. With `Tj`, it's fine.
     if let [glyph] = glyphs {
-      if approx_eq!(f32, glyph.x_offset(1.0), 0.0, epsilon = 0.001) {
+      if glyph.x_offset(1.0).abs() <= 0.001 {
         let alias = aliases.first().copied().flatten();
 
         self.encode_single_glyph(cur_x, pdf_font, size, context_color, glyph, alias);
@@ -713,7 +712,7 @@ impl ContentBuilder {
       adjustment += x_offset;
 
       // Make sure we don't write miniscule adjustments
-      if !approx_eq!(f32, adjustment, 0.0, epsilon = 0.001) {
+      if adjustment.abs() > 0.001 {
         if !encoded.is_empty() {
           items.show(Str(encoded));
           encoded.clear();

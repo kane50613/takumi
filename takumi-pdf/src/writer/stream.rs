@@ -26,11 +26,11 @@
 
 use std::{borrow::Cow, ops::DerefMut};
 
-use flate2::{Compression, write::ZlibEncoder};
 use pdf_writer::{Array, Dict, Name};
 #[cfg(feature = "images")]
 use pdf_writer::{Finish, Null};
 use takumi_core::{geometry::Rect, style::Affine};
+use zlib_rs::{DeflateConfig, compress_bound, compress_slice};
 
 use crate::writer::{
   SerializeSettings,
@@ -425,13 +425,14 @@ impl FilterStream<'_> {
 }
 
 pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {
-  use std::io::Write;
+  let mut encoded = vec![0; compress_bound(data.len())];
+  // The bound leaves room for any input.
+  let (written, _) = compress_slice(&mut encoded, data, DeflateConfig::new(6));
+  let len = written.len();
 
-  const COMPRESSION_LEVEL: u8 = 6;
-  let mut e = ZlibEncoder::new(Vec::new(), Compression::new(COMPRESSION_LEVEL as u32));
-  // Writing into a `Vec` cannot fail.
-  let _ = e.write_all(data);
-  e.finish().unwrap_or_default()
+  encoded.truncate(len);
+  encoded.shrink_to_fit();
+  encoded
 }
 
 fn hex_encode(data: &[u8]) -> Vec<u8> {

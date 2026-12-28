@@ -18,14 +18,6 @@ xxhash-rust.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libwebp-sys.workspace = true
 
-[target.'cfg(target_arch = "wasm32")'.dependencies.bytemuck]
-workspace = true
-features = ["wasm_simd"]
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies.bytemuck]
-workspace = true
-features = ["aarch64_simd", "avx512_simd"]
-
 [dependencies.takumi-core]
 path = "../takumi-core"
 version = "0.41.2"
