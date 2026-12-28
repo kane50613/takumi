@@ -14,7 +14,7 @@
     "@types/node": "^26.6.12",
     "@types/react": "19.3.4",
     "esbuild": "0.28.2",
-    "miniflare": "4.20260730.0",
+    "miniflare": "5.20261217.1",
     "next": "16.5.3",
     "nitro": "3.0.260903-beta",
     "react": "^19.3.1",
