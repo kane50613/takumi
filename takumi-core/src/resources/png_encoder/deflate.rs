@@ -296,19 +296,34 @@ pub(super) enum Search {
 }
 
 struct Policy {
+  /// Maximum number of hash chain entries visited at one position.
   depth: usize,
+  /// A match this long ends the chain search.
   stop: usize,
-  fixed: bool,
+  /// Try the previous byte, pixel, row and last distance before the chain.
+  probe_neighbors: bool,
+  /// Look one byte ahead for a longer match.
   lazy: bool,
+  /// Mix the next four bytes into the hash for filtered gradients.
   wide: bool,
+  /// Number of buckets in the match table.
   heads: usize,
 }
 
 impl Search {
+  #[inline(always)]
   fn policy(self, pixel: usize, filtered: bool) -> Policy {
-    let wide = pixel != 1 && filtered && !matches!(self, Self::Photo | Self::Narrow);
     let depth = match self {
-      Self::Photo => 6,
+      Self::Photo => {
+        return Policy {
+          depth: 6,
+          stop: 16,
+          probe_neighbors: false,
+          lazy: false,
+          wide: false,
+          heads: 2 * WINDOW,
+        };
+      }
       Self::Narrow => 16,
       Self::Greedy if pixel == 1 => 8,
       Self::Greedy => 4,
@@ -316,15 +331,16 @@ impl Search {
       Self::Full => 48,
       Self::Sparse => 1,
     };
-    let photo = self == Self::Photo;
+
+    let wide = pixel != 1 && filtered && self != Self::Narrow;
     Policy {
       depth,
-      stop: if photo { 16 } else { LONGEST },
-      fixed: !photo,
+      stop: LONGEST,
+      probe_neighbors: true,
       lazy: matches!(self, Self::Full | Self::Greedy)
         && (pixel == 1 || (self == Self::Full && !wide)),
       wide,
-      heads: if photo { 2 * WINDOW } else { WINDOW },
+      heads: WINDOW,
     }
   }
 }
@@ -355,6 +371,7 @@ impl Matches<'_> {
     if self.wide && self.data.len() - at >= 8 {
       value ^= word(self.data, at + 4).rotate_left(15);
     }
+
     if self.heads.len() > WINDOW {
       (value.wrapping_mul(0x9e37_79b1) >> 16) as usize
     } else {
@@ -373,6 +390,7 @@ impl Matches<'_> {
     {
       return (0, 0);
     }
+
     let length = common(
       &self.data[at..(at + LONGEST).min(self.data.len())],
       &self.data[at - distance..],
@@ -393,73 +411,86 @@ impl Matches<'_> {
     *slot = at as u16;
   }
 
-  #[inline]
+  #[inline(always)]
   #[optimize(speed)]
-  fn find<const FIXED: bool>(&self, at: usize, policy: &Policy) -> (usize, usize) {
+  fn find<const PROBE_NEIGHBORS: bool>(&self, at: usize, policy: &Policy) -> (usize, usize) {
     let data = self.data;
     let rest = &data[at..(at + LONGEST).min(data.len())];
     let Some(prefix) = rest.first_chunk::<4>() else {
       return (0, 0);
     };
-    let head = if FIXED {
+
+    let head = if PROBE_NEIGHBORS {
       0
     } else {
       let Some(chunk) = rest.first_chunk::<8>() else {
         return (0, 0);
       };
+
       u64::from_le_bytes(*chunk)
     };
+
     let mut position = self.heads[self.key(at)];
-    let mut best = if FIXED {
+    let mut best = if PROBE_NEIGHBORS {
       self.nearby(at, rest, u32::from_le_bytes(*prefix))
     } else {
       (0, 0)
     };
+
     if best.0 == rest.len() || (best.0 >= 64 && best.1 <= self.pixel) {
       return best;
     }
 
     // Positions wrap every two windows. Only follow links farther into this window.
     let mut previous = 0;
+    let stop = policy.stop.min(rest.len());
     for _ in 0..policy.depth {
       let distance = (at as u16).wrapping_sub(position) as usize;
       if distance <= previous || distance > WINDOW || distance > at {
         break;
       }
+
       let candidate = at - distance;
       position = self.previous[candidate % WINDOW];
       previous = distance;
       let other = &data[candidate..];
-      let length = if FIXED {
+      let length = if PROBE_NEIGHBORS {
         let end = best.0.saturating_sub(3);
         if word(other, end) != word(rest, end) || word(other, 0) != u32::from_le_bytes(*prefix) {
           continue;
         }
+
         common(rest, other)
       } else {
         let Some(chunk) = other.first_chunk::<8>() else {
           break;
         };
+
         let diff = head ^ u64::from_le_bytes(*chunk);
         if diff as u32 != 0 {
           continue;
         }
+
         if diff == 0 {
           8 + common(&rest[8..], &other[8..])
         } else {
           diff.trailing_zeros() as usize / 8
         }
       };
-      if length >= 4 && length > best.0 {
+
+      if length > best.0 {
         best = (length, distance);
-        if length >= policy.stop || length == rest.len() {
+        if length >= stop {
           break;
         }
       }
     }
+
     best
   }
 
+  #[inline]
+  #[optimize(speed)]
   fn nearby(&self, at: usize, rest: &[u8], prefix: u32) -> (usize, usize) {
     let data = self.data;
     let mut best = (0, 0);
@@ -468,6 +499,7 @@ impl Matches<'_> {
       {
         continue;
       }
+
       let length = common(rest, &data[at - distance..]);
       if length > best.0 {
         best = (length, distance);
@@ -522,6 +554,7 @@ pub(super) fn segmented(
     b = (b + u64::from(checksum >> 16) + (a + MOD - 1) * (len as u64 % MOD)) % MOD;
     a = (a + MOD - 1 + u64::from(checksum & 0xffff)) % MOD;
   }
+
   bytes.extend_from_slice(&((b << 16 | a) as u32).to_be_bytes());
   bytes
 }
@@ -536,15 +569,16 @@ fn segment(
   last: bool,
 ) -> (Vec<u8>, u32) {
   let policy = search.policy(pixel, data.first().is_some_and(|&f| f != 0));
-  if policy.fixed {
+  if policy.probe_neighbors {
     encode::<true>(data, stride, pixel, search, prefix, last, policy)
   } else {
     encode::<false>(data, stride, pixel, search, prefix, last, policy)
   }
 }
 
+#[inline(always)]
 #[optimize(speed)]
-fn encode<const FIXED: bool>(
+fn encode<const PROBE_NEIGHBORS: bool>(
   data: &[u8],
   stride: usize,
   pixel: usize,
@@ -553,11 +587,12 @@ fn encode<const FIXED: bool>(
   last: bool,
   policy: Policy,
 ) -> (Vec<u8>, u32) {
-  let sparse = FIXED && search == Search::Sparse;
+  let sparse = PROBE_NEIGHBORS && search == Search::Sparse;
   let mut stream = Stream::default();
   if prefix == 0 {
     stream.bytes.extend_from_slice(&[0x78, 0x9c]);
   }
+
   let mut block = Block::new();
   let mut matches = Matches {
     data,
@@ -568,6 +603,7 @@ fn encode<const FIXED: bool>(
     heads: vec![0; policy.heads],
     previous: if sparse { Vec::new() } else { vec![0; WINDOW] },
   };
+
   // The prefix is already in the stream. Index every fourth byte in the preceding window.
   for at in (prefix.saturating_sub(WINDOW)..prefix.min(data.len().saturating_sub(3))).step_by(4) {
     if sparse {
@@ -577,6 +613,7 @@ fn encode<const FIXED: bool>(
       matches.insert(at);
     }
   }
+
   let mut at = prefix;
   let mut next = None;
   let mut misses = 0usize;
@@ -586,36 +623,42 @@ fn encode<const FIXED: bool>(
     } else {
       let found = next
         .take()
-        .unwrap_or_else(|| matches.find::<FIXED>(at, &policy));
+        .unwrap_or_else(|| matches.find::<PROBE_NEIGHBORS>(at, &policy));
       if found.0 != LONGEST || found.1 > pixel {
         matches.insert(at);
       }
+
       found
     };
-    if FIXED && policy.lazy && (4..12).contains(&length) {
-      let alternative = matches.find::<FIXED>(at + 1, &policy);
+
+    if PROBE_NEIGHBORS && policy.lazy && (4..12).contains(&length) {
+      let alternative = matches.find::<PROBE_NEIGHBORS>(at + 1, &policy);
       if alternative.0 > length {
         next = Some(alternative);
         length = 0;
       }
     }
+
     if length == 0 {
       let mut count = 1;
       if sparse {
         misses += 1;
         count = (1 + misses / 4).min(8).min(data.len() - at);
       }
+
       for &byte in &data[at..at + count] {
         block.literal(byte);
       }
+
       at += count;
     } else {
       misses = 0;
       block.repeat(length, distance);
-      if !sparse && (!FIXED || distance > pixel) {
+      if !sparse && (!PROBE_NEIGHBORS || distance > pixel) {
         if distance != stride {
           matches.last = distance;
         }
+
         if length < LONGEST || (distance != stride && search == Search::Full) {
           let end = (at + length).min(data.len() - 3);
           let start = if (search != Search::Full && length > 16) || length >= 64 {
@@ -623,20 +666,25 @@ fn encode<const FIXED: bool>(
           } else {
             at + 1
           };
+
           for i in start..end {
             matches.insert(i);
           }
         }
       }
+
       at += length;
     }
+
     if block.tokens.len() >= BLOCK_TOKENS && at < data.len() {
       block.write(&mut stream, false);
     }
   }
+
   for &byte in &data[at..] {
     block.literal(byte);
   }
+
   block.write(&mut stream, last);
   let mut checksum = Adler32::new();
   checksum.write(&data[prefix..]);
