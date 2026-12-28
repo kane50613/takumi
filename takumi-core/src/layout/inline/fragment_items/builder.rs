@@ -479,7 +479,7 @@ impl FragmentItems {
     let image_glyph = child
       .inline_item
       .is_some_and(InlineItem::is_image_glyph)
-      .then(|| ImageGlyph::of(&self.text[child.text_offset.clone()], object.context()))
+      .then(|| ImageGlyph::of(child.text_slice(&self.text), object.context()))
       .flatten()
       .map(Rc::new);
     let index_offset = match &child.text_content {
