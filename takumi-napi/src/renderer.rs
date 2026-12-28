@@ -418,11 +418,7 @@ impl Renderer {
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<SvgRenderTask>> {
     Ok(AsyncTask::with_optional_signal(
-      SvgRenderTask::new(
-        NodeSource::from_js(source)?,
-        read_options(options)?,
-        Arc::clone(&self.state),
-      ),
+      SvgRenderTask(self.job(source, options)?),
       signal,
     ))
   }

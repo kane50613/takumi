@@ -215,13 +215,14 @@ impl FontFace {
         .is_some_and(|typeface| typeface.id == source.id)
   }
 
-  /// The capabilities of an `auto` descriptor: the face's own, or Blink's `normal` while pending.
+  /// The capabilities of an `auto` descriptor: the face's own when it was registered from script,
+  /// and Blink's `normal` for an `@font-face` rule or a pending face.
   fn auto_font_selection_capabilities(&self) -> FontSelectionCapabilities {
     match &self.source {
-      FontFaceSource::Binary(custom_platform_data) => {
+      FontFaceSource::Binary(custom_platform_data) if !self.css_connected => {
         custom_platform_data.auto_font_selection_capabilities()
       }
-      FontFaceSource::Pending(_) => FontSelectionCapabilities::new(
+      _ => FontSelectionCapabilities::new(
         FontSelectionRange::single(NORMAL_WIDTH_VALUE),
         FontSelectionRange::single(NORMAL_SLOPE_VALUE),
         FontSelectionRange::single(NORMAL_WEIGHT_VALUE),

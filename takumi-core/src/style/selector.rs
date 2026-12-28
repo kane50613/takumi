@@ -3,6 +3,7 @@ use std::{
   fmt::{self, Write},
   mem::take,
   ops::Deref,
+  slice::from_ref,
   sync::{
     Arc, LazyLock,
     atomic::{AtomicUsize, Ordering},
@@ -12,7 +13,7 @@ use std::{
 use cssparser::*;
 use precomputed_hash::PrecomputedHash;
 use selectors::parser::{
-  Component, NonTSPseudoClass, ParseRelative, PseudoElement as PseudoElementTrait,
+  Component, NonTSPseudoClass, ParseRelative, PseudoElement as PseudoElementTrait, Selector,
   SelectorImpl as SelectorImplTrait, SelectorList,
 };
 
@@ -650,6 +651,59 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
 
 impl_parser_traits!(StyleDeclarationParser, StyleDeclarationBlock);
 
+/// The most simple selectors and combinators one selector of a nested rule has once expanded.
+/// Matching walks every copy of the parent, so two `&` in each rule double the work a level.
+const MAX_NESTED_SELECTOR_SIZE: usize = 1 << 14;
+
+/// `nested` with each `&` standing for `parent`, or an error past [`MAX_NESTED_SELECTOR_SIZE`].
+fn expand_nested_selector(
+  nested: &SelectorList<SelectorImpl>,
+  parent: &SelectorList<SelectorImpl>,
+) -> Result<SelectorList<SelectorImpl>, ParseError<StyleSheetParseError>> {
+  let fits = selector_room(parent.slice(), 1, MAX_NESTED_SELECTOR_SIZE).is_some_and(|left| {
+    // `&` becomes an `:is()` around the parent.
+    let parent = MAX_NESTED_SELECTOR_SIZE - left + 1;
+
+    nested
+      .slice()
+      .iter()
+      .all(|selector| selector_room(from_ref(selector), parent, MAX_NESTED_SELECTOR_SIZE).is_some())
+  });
+
+  if !fits {
+    return Err(ParseError::custom(
+      StyleSheetParseErrorKind::InvalidStyleSheet("nested selector is too large".to_owned()),
+    ));
+  }
+  Ok(nested.replace_parent_selector(parent))
+}
+
+/// What `selectors` leave of `room`, each `&` in them taking `parent`, or `None` when they do not
+/// fit.
+fn selector_room(
+  selectors: &[Selector<SelectorImpl>],
+  parent: usize,
+  room: usize,
+) -> Option<usize> {
+  selectors
+    .iter()
+    .flat_map(Selector::iter_raw_match_order)
+    .try_fold(room, |room, component| match component {
+      Component::ParentSelector => room.checked_sub(parent),
+      Component::Is(list) | Component::Where(list) | Component::Negation(list) => {
+        selector_room(list.slice(), parent, room.checked_sub(1)?)
+      }
+      Component::NthOf(nth) => selector_room(nth.selectors(), parent, room.checked_sub(1)?),
+      Component::Host(Some(host)) => selector_room(from_ref(host), parent, room.checked_sub(1)?),
+      Component::Has(relatives) => relatives
+        .iter()
+        .try_fold(room.checked_sub(1)?, |room, relative| {
+          selector_room(from_ref(&relative.selector), parent, room)
+        }),
+      _ => room.checked_sub(1),
+    })
+}
+
 struct NestedStyleRuleParser<'a> {
   parent_selectors: SelectorList<SelectorImpl>,
   context: NestingContext<'a>,
@@ -711,7 +765,7 @@ impl<'i> QualifiedRuleParser<'i> for NestedStyleRuleParser<'_> {
     _location: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
-    let selectors = nested_selectors.replace_parent_selector(&self.parent_selectors);
+    let selectors = expand_nested_selector(&nested_selectors, &self.parent_selectors)?;
 
     NestingContext {
       scope_body: false,
@@ -1384,7 +1438,8 @@ impl NestingContext<'_> {
         let scope = Arc::new(Scope {
           start: scope
             .start
-            .map(|start| start.replace_parent_selector(parent_selectors)),
+            .map(|start| expand_nested_selector(&start, parent_selectors))
+            .transpose()?,
           end: scope.end,
           owner,
           parent: self.scope.cloned(),
@@ -3326,6 +3381,35 @@ mod tests {
 
     assert_eq!(sheet.rules.len(), 1);
     assert_eq!(selector_text(&sheet.rules[0]), ":is(.card, .panel) + .item");
+  }
+
+  #[test]
+  fn nested_rules_stop_where_their_selector_grows_too_large() {
+    let nested = |levels: usize| {
+      let css = format!(
+        ".a{{{}color:red{}}}",
+        "& &{".repeat(levels),
+        "}".repeat(levels)
+      );
+
+      StyleSheet::parse(&css)
+    };
+
+    assert!(nested(8).is_ok());
+    assert!(nested(40).is_err());
+  }
+
+  #[test]
+  fn a_long_list_nests_in_a_long_list() {
+    let list = |name: &str| {
+      (0..100)
+        .map(|i| format!("{name}{i} b"))
+        .collect::<Vec<_>>()
+        .join(",")
+    };
+    let sheet = parse_stylesheet(&format!("{}{{{}{{color:red}}}}", list(".a"), list(".c")));
+
+    assert_eq!(sheet.rules.len(), 1);
   }
 
   #[test]

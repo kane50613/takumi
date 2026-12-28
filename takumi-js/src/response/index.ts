@@ -37,10 +37,17 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
   // that never await `ready` crash the process with an unhandledRejection.
   ready.catch(() => {});
 
+  const cancellation = new AbortController();
+  const signal = options?.signal
+    ? AbortSignal.any([options.signal, cancellation.signal])
+    : cancellation.signal;
+
   const stream = new ReadableStream({
     async start(controller) {
       try {
-        const image = await renderImage(element, options);
+        const image = await renderImage(element, { ...options, signal });
+
+        signal.throwIfAborted();
         controller.enqueue(image);
         controller.close();
         resolveReady();
@@ -48,9 +55,19 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
         controller.error(error);
 
         rejectReady(error);
+
+        if (cancellation.signal.aborted) {
+          return;
+        }
+
         const errorHandler = options?.onError ?? defaultErrorHandler;
 
         await errorHandler(error);
+      }
+    },
+    cancel(reason) {
+      if (!signal.aborted) {
+        cancellation.abort(reason);
       }
     },
   });

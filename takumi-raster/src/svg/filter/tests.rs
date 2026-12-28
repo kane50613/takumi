@@ -1,4 +1,4 @@
-use crate::pixmap::Pixmap;
+use crate::{pixel_budget::PixelBudget, pixmap::Pixmap, svg::drawing::LayerRoom};
 use takumi_core::{
   geometry::Size,
   resources::image::{ImageError, parse_svg_filter},
@@ -21,7 +21,14 @@ fn apply_svg_filter(
     return Ok(());
   };
 
-  apply_to_layer(&filter, layer, width, height, (0, 0)).ok_or(ImageError::InvalidPixmapSize)
+  apply_to_layer(
+    &filter,
+    layer,
+    width,
+    height,
+    (0, 0),
+    &PixelBudget::default(),
+  )
 }
 
 fn filtered_layer(filter: &str, size: u32) -> Vec<u8> {
@@ -29,6 +36,44 @@ fn filtered_layer(filter: &str, size: u32) -> Vec<u8> {
 
   apply_svg_filter(&mut layer, size, size, filter, "f").expect("the filter runs");
   layer
+}
+
+/// Whether `primitives` run over a layer of 4 by 4 with `pixels` left.
+fn runs_within(primitives: &str, pixels: u64) -> bool {
+  let markup =
+    format!(r#"<filter id="f" x="0" y="0" width="100%" height="100%">{primitives}</filter>"#);
+  let filter = parse_svg_filter(&markup, "f", 4, 4).unwrap().unwrap();
+
+  apply_to_layer(
+    &filter,
+    &mut [255; 64],
+    4,
+    4,
+    (0, 0),
+    &PixelBudget::new(pixels),
+  )
+  .is_ok()
+}
+
+#[test]
+fn a_primitive_spends_its_inputs_cells_and_octaves() {
+  let merge = format!("<feMerge>{}</feMerge>", "<feMergeNode/>".repeat(5));
+  let convolve = format!(
+    r#"<feConvolveMatrix order="5" kernelMatrix="{}"/>"#,
+    "1 ".repeat(25)
+  );
+
+  for (primitive, passes) in [
+    ("<feOffset/>", 1),
+    (merge.as_str(), 5),
+    (convolve.as_str(), 4),
+    (r#"<feTurbulence baseFrequency=".1" numOctaves="9"/>"#, 9),
+  ] {
+    let pixels = 16 * (1 + passes);
+
+    assert!(runs_within(primitive, pixels), "{primitive}");
+    assert!(!runs_within(primitive, pixels - 1), "{primitive}");
+  }
 }
 
 #[test]
@@ -50,7 +95,12 @@ fn lighting_a_layer_larger_than_the_filter_region_stays_in_bounds() {
     let mut layer = Pixmap::new(Size::new(12, 12)).expect("a pixmap");
 
     layer.pixels_mut().fill([0, 0, 0, 255]);
-    apply(&filter, Affine::IDENTITY, &mut layer);
+    apply(
+      &filter,
+      Affine::IDENTITY,
+      &mut layer,
+      LayerRoom::new(&PixelBudget::default()),
+    );
   }
 }
 

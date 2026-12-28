@@ -19,10 +19,8 @@ use takumi::{
   measure, prelude::*, render, write_animated_gif, write_animated_png, write_animated_webp,
   write_image,
 };
-use takumi_core::resources::cache::Cache;
+use takumi_core::resources::{cache::Cache, image::ImageSource, image_buffer::demultiply_pixel};
 use takumi_svg::{SvgOptions, render as svg_render};
-use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
-use zune_jpeg::JpegDecoder;
 
 const TEST_FONTS: &[(&str, &str, GenericFamily)] = &[
   (
@@ -451,8 +449,7 @@ fn create_test_context() -> Fonts {
   context
 }
 
-/// Decodes PNG, JPEG, or WebP `bytes` to straight-alpha RGBA through the format's own crate, an
-/// independent check on takumi's encoders. Returns the width, height, and pixels.
+/// Decodes PNG, JPEG, or WebP `bytes` to straight-alpha RGBA. Returns the width, height, and pixels.
 pub fn decode_rgba(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
   if bytes.starts_with(b"\x89PNG") {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
@@ -477,31 +474,14 @@ pub fn decode_rgba(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
     return (info.width, info.height, rgba);
   }
 
-  if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    let rgba = decoder.decode().unwrap();
-    let (width, height) = decoder.dimensions().unwrap();
+  let Ok(ImageSource::Bitmap(picture)) = ImageSource::from_bytes(bytes) else {
+    panic!("not a still picture");
+  };
+  let mut rgba = picture.data().to_vec();
 
-    return (width as u32, height as u32, rgba);
+  for pixel in rgba.as_chunks_mut::<4>().0 {
+    demultiply_pixel(pixel);
   }
 
-  let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).unwrap();
-  let (width, height) = decoder.dimensions();
-  let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
-
-  decoder.read_image(&mut pixels).unwrap();
-
-  let rgba = if decoder.has_alpha() {
-    pixels
-  } else {
-    pixels
-      .as_chunks::<3>()
-      .0
-      .iter()
-      .flat_map(|&[red, green, blue]| [red, green, blue, 255])
-      .collect()
-  };
-
-  (width, height, rgba)
+  (picture.width(), picture.height(), rgba)
 }

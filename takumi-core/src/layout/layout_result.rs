@@ -414,6 +414,14 @@ impl LayoutResult {
     return false;
   }
 
+  /// A layout that ended with `status` before it had a size.
+  pub(crate) fn failed(status: LayoutStatus) -> Self {
+    Self {
+      status,
+      ..Self::new(LogicalSize::default())
+    }
+  }
+
   /// A successful layout of a border box `size`.
   pub(crate) fn new(size: LogicalSize) -> Self {
     Self {

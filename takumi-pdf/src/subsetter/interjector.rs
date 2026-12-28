@@ -91,12 +91,13 @@ pub(crate) mod skrifa {
         return Some((advance, lsb, vec![]));
       }
 
-      maxp_data.max_points = maxp_data
-        .max_points
-        .max(simple_glyph.contours.iter().map(|c| c.len() as u16).sum());
-      maxp_data.max_contours = maxp_data
-        .max_contours
-        .max(simple_glyph.contours.len() as u16);
+      // `glyf` stores the number of contours as an `i16` and the index of a point as a `u16`.
+      // <https://learn.microsoft.com/en-us/typography/opentype/spec/glyf>
+      let contours = i16::try_from(simple_glyph.contours.len()).ok()?;
+      let points: usize = simple_glyph.contours.iter().map(|c| c.len()).sum();
+
+      maxp_data.max_points = maxp_data.max_points.max(u16::try_from(points).ok()?);
+      maxp_data.max_contours = maxp_data.max_contours.max(contours.unsigned_abs());
 
       let data = dump_table(&simple_glyph).ok()?;
 

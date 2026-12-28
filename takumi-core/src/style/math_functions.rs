@@ -433,16 +433,6 @@ pub(crate) fn clamp_angle(degrees: f64) -> f64 {
   }
 }
 
-/// Blink's `CSSValueClampingUtils::ClampLength` of a float: NaN as 0, and an infinity as the
-/// largest float.
-pub(crate) fn clamp_length(value: f32) -> f32 {
-  if value.is_nan() {
-    0.0
-  } else {
-    value.clamp(f32::MIN, f32::MAX)
-  }
-}
-
 /// gfx's [`SinCosDegrees`](https://source.chromium.org/chromium/chromium/src/+/main:ui/gfx/geometry/sin_cos_degrees.h):
 /// the sine and cosine of `degrees`, exact at multiples of 45deg, range-reduced to the first octant.
 pub(crate) fn sin_cos_degrees(mut degrees: f64) -> (f64, f64) {
