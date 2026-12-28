@@ -338,7 +338,7 @@ pub(super) struct GradientPaint {
   pub(super) units: Units,
   pub(super) transform: Affine,
   pub(super) spread: SpreadMethod,
-  pub(super) stops: Vec<SvgGradientStop>,
+  pub(super) stops: Rc<[SvgGradientStop]>,
 }
 
 #[derive(Clone, Copy)]
@@ -360,7 +360,7 @@ impl GradientPaint {
     let gradient = SvgGradient {
       transform: self.transform,
       spread: self.spread,
-      stops: self.stops.clone(),
+      stops: self.stops.to_vec(),
     };
 
     match self.geometry {
