@@ -1,0 +1,387 @@
+//! The scans of a JPEG, ITU T.81 Annexes F and G, into the samples of each component.
+
+use super::{
+  header::{Component, Frame, Header, Scan, ZIGZAG},
+  huffman::{BitReader, HuffmanTable},
+  idct::write_block,
+};
+use crate::resources::image_decoder::DecodeFailure;
+
+type Block = [i16; 64];
+
+/// The samples of one component, in whole blocks.
+pub(super) struct Plane {
+  pub samples: Vec<u8>,
+  pub stride: usize,
+}
+
+impl Plane {
+  /// Writes the block at `(x, y)`, counted in blocks.
+  #[inline(always)]
+  fn write(&mut self, (x, y): (usize, usize), block: &Block, quant: &[u16; 64]) {
+    let start = (y * self.stride + x) * 8;
+    let end = start + self.stride * 7 + 8;
+
+    if let Some(out) = self.samples.get_mut(start..end) {
+      write_block(block, quant, out, self.stride);
+    }
+  }
+}
+
+/// The coefficients of one component, which a progressive JPEG refines over its scans.
+struct Coefficients {
+  blocks: Vec<Block>,
+  columns: usize,
+}
+
+/// What the scans read so far hold.
+pub(super) struct Picture {
+  planes: Vec<Plane>,
+  /// Empty for a sequential JPEG, whose blocks each come whole.
+  coefficients: Vec<Coefficients>,
+}
+
+/// What one block of a scan leaves for the next, until a restart marker.
+#[derive(Default)]
+struct Carry {
+  /// The last DC coefficient of each component of the scan.
+  dc: [i32; 4],
+  /// The blocks left that the band ends in before their first new coefficient.
+  end_of_band_run: u32,
+}
+
+impl Picture {
+  pub(super) fn new(frame: &Frame) -> Self {
+    let (mcu_columns, mcu_rows) = frame.mcu_size();
+    let sizes = frame
+      .components
+      .iter()
+      .map(|c| (mcu_columns * c.horizontal, mcu_rows * c.vertical));
+
+    Self {
+      planes: sizes
+        .clone()
+        .map(|(columns, rows)| Plane {
+          samples: vec![128; columns * rows * 64],
+          stride: columns * 8,
+        })
+        .collect(),
+      coefficients: sizes
+        .filter(|_| frame.progressive)
+        .map(|(columns, rows)| Coefficients {
+          blocks: vec![[0; 64]; columns * rows],
+          columns,
+        })
+        .collect(),
+    }
+  }
+
+  /// Decodes `scan` from `bits`, as far as its data goes.
+  #[optimize(speed)]
+  pub(super) fn read(
+    &mut self,
+    header: &Header,
+    scan: &Scan,
+    bits: &mut BitReader<'_>,
+  ) -> Result<(), DecodeFailure> {
+    let Some(frame) = &header.frame else {
+      return Err(DecodeFailure::Malformed);
+    };
+    let mut dc_tables = [None; 4];
+    let mut ac_tables = [None; 4];
+
+    for (slot, component) in scan.components.iter().enumerate() {
+      dc_tables[slot] = header.dc_tables[component.dc_table]
+        .as_ref()
+        .filter(|table| table.is_within(15));
+      ac_tables[slot] = header.ac_tables[component.ac_table].as_ref();
+    }
+
+    let count = scan.components.len();
+    let has_all = |tables: &[Option<&HuffmanTable>; 4]| tables.iter().flatten().count() == count;
+    let needs_dc = scan.start == 0 && scan.high == 0;
+
+    if (needs_dc && !has_all(&dc_tables)) || (scan.end > 0 && !has_all(&ac_tables)) {
+      return Err(DecodeFailure::Malformed);
+    }
+
+    let interval = header.restart_interval;
+
+    if !frame.progressive {
+      let planes = &mut self.planes;
+
+      walk(frame, scan, interval, bits, |bits, carry, slot, at| {
+        let (Some(dc), Some(ac)) = (dc_tables[slot], ac_tables[slot]) else {
+          return;
+        };
+        let index = scan.components[slot].index;
+        let mut block = [0; 64];
+
+        read_block(bits, dc, ac, &mut carry.dc[slot], &mut block);
+
+        if let Some(quant) = &frame.components[index].quant {
+          planes[index].write(at, &block, quant);
+        }
+      });
+      return Ok(());
+    }
+
+    let coefficients = &mut self.coefficients;
+
+    walk(frame, scan, interval, bits, |bits, carry, slot, (x, y)| {
+      let component = &mut coefficients[scan.components[slot].index];
+      let Some(block) = component.blocks.get_mut(y * component.columns + x) else {
+        return;
+      };
+
+      match (scan.start, scan.high) {
+        (0, 0) => {
+          if let Some(table) = dc_tables[slot] {
+            let (_, difference) = bits.symbol_and_value(table);
+
+            carry.dc[slot] = carry.dc[slot].wrapping_add(difference);
+            block[0] = (carry.dc[slot] << scan.low) as i16;
+          }
+        }
+        (0, _) => block[0] |= i16::from(bits.bit()) << scan.low,
+        (_, high) => {
+          if let Some(table) = ac_tables[slot] {
+            let run = &mut carry.end_of_band_run;
+
+            if high == 0 {
+              read_band(bits, table, scan, run, block);
+            } else {
+              refine_band(bits, table, scan, run, block);
+            }
+          }
+        }
+      }
+    });
+    Ok(())
+  }
+
+  /// The samples of each component, once every scan is read.
+  pub(super) fn into_planes(mut self, components: &[Component]) -> Vec<Plane> {
+    for ((plane, coefficients), component) in self
+      .planes
+      .iter_mut()
+      .zip(self.coefficients)
+      .zip(components)
+    {
+      let Some(quant) = &component.quant else {
+        continue;
+      };
+
+      for (y, row) in coefficients
+        .blocks
+        .chunks_exact(coefficients.columns)
+        .enumerate()
+      {
+        for (x, block) in row.iter().enumerate() {
+          plane.write((x, y), block, quant);
+        }
+      }
+    }
+
+    self.planes
+  }
+}
+
+/// Calls `read` for every block of `scan` in the order its data has them, with the index of the
+/// block's component in the scan and its place in that component, until the data ends.
+#[inline(always)]
+fn walk<'a>(
+  frame: &Frame,
+  scan: &Scan,
+  restart_interval: usize,
+  bits: &mut BitReader<'a>,
+  mut read: impl FnMut(&mut BitReader<'a>, &mut Carry, usize, (usize, usize)),
+) {
+  let sampling: Vec<(usize, usize)> = scan
+    .components
+    .iter()
+    .map(|c| &frame.components[c.index])
+    .map(|c| (c.horizontal, c.vertical))
+    .collect();
+  // A scan of one component holds only the blocks that show, in rows of their own.
+  let (sampling, (columns, rows)) = match scan.components.as_slice() {
+    [only] => {
+      let (width, height) = frame.sample_size(&frame.components[only.index]);
+
+      (vec![(1, 1)], (width.div_ceil(8), height.div_ceil(8)))
+    }
+    _ => (sampling, frame.mcu_size()),
+  };
+  let mut carry = Carry::default();
+  let mut until_restart = restart_interval;
+
+  for row in 0..rows {
+    for column in 0..columns {
+      if restart_interval > 0 {
+        if until_restart == 0 {
+          if !bits.restart() {
+            return;
+          }
+          carry = Carry::default();
+          until_restart = restart_interval;
+        }
+        until_restart -= 1;
+      }
+      if bits.exhausted {
+        if restart_interval == 0 {
+          return;
+        }
+        continue;
+      }
+
+      for (slot, &(horizontal, vertical)) in sampling.iter().enumerate() {
+        for y in 0..vertical {
+          for x in 0..horizontal {
+            let at = (column * horizontal + x, row * vertical + y);
+
+            read(bits, &mut carry, slot, at);
+          }
+        }
+      }
+    }
+  }
+}
+
+/// The place in its block of the `index`th coefficient of a zigzag scan.
+#[inline(always)]
+fn place(index: usize) -> usize {
+  usize::from(ZIGZAG[index] & 63)
+}
+
+/// Reads a whole block.
+#[inline(always)]
+fn read_block(
+  bits: &mut BitReader<'_>,
+  dc_table: &HuffmanTable,
+  ac_table: &HuffmanTable,
+  dc: &mut i32,
+  block: &mut Block,
+) {
+  let (_, difference) = bits.symbol_and_value(dc_table);
+
+  *dc = dc.wrapping_add(difference);
+  block[0] = *dc as i16;
+
+  let mut index = 1;
+
+  while index < 64 {
+    let (symbol, value) = bits.symbol_and_value(ac_table);
+    let run = usize::from(symbol >> 4);
+
+    if symbol & 15 == 0 {
+      if run < 15 {
+        break;
+      }
+      index += 16;
+      continue;
+    }
+    index += run;
+    block[place(index)] = value as i16;
+    index += 1;
+  }
+}
+
+/// The first pass over a band, T.81 G.1.2.2.
+#[inline(always)]
+fn read_band(
+  bits: &mut BitReader<'_>,
+  table: &HuffmanTable,
+  scan: &Scan,
+  end_of_band_run: &mut u32,
+  block: &mut Block,
+) {
+  if *end_of_band_run > 0 {
+    *end_of_band_run -= 1;
+    return;
+  }
+
+  let mut index = scan.start;
+
+  while index <= scan.end {
+    let (symbol, value) = bits.symbol_and_value(table);
+    let run = symbol >> 4;
+
+    if symbol & 15 == 0 {
+      if run < 15 {
+        *end_of_band_run = read_run(bits, run) - 1;
+        break;
+      }
+      index += 16;
+      continue;
+    }
+    index += usize::from(run);
+    block[place(index)] = (value << scan.low) as i16;
+    index += 1;
+  }
+}
+
+/// The blocks an end-of-band symbol with `run` covers, this one included.
+#[inline(always)]
+fn read_run(bits: &mut BitReader<'_>, run: u8) -> u32 {
+  let extra = if run == 0 { 0 } else { bits.bits(run.into()) };
+
+  (1 << run) + extra as u32
+}
+
+/// A later pass over a band, T.81 G.1.2.3, which adds one bit to each coefficient.
+#[inline(always)]
+fn refine_band(
+  bits: &mut BitReader<'_>,
+  table: &HuffmanTable,
+  scan: &Scan,
+  end_of_band_run: &mut u32,
+  block: &mut Block,
+) {
+  let bit = 1i16 << scan.low;
+  let refine = |bits: &mut BitReader<'_>, coefficient: &mut i16| {
+    if bits.bit() && *coefficient & bit == 0 {
+      *coefficient = coefficient.wrapping_add(if *coefficient < 0 { -bit } else { bit });
+    }
+  };
+  let mut index = scan.start;
+
+  while *end_of_band_run == 0 && index <= scan.end {
+    // The value of a new coefficient is one bit, its sign.
+    let (symbol, value) = bits.symbol_and_value(table);
+    let (mut run, size) = (symbol >> 4, symbol & 15);
+
+    if size == 0 && run < 15 {
+      *end_of_band_run = read_run(bits, run);
+      break;
+    }
+
+    let new = (value.signum() as i16) << scan.low;
+
+    // Steps over `run` places that are still zero, refining the others on the way.
+    while index <= scan.end {
+      let coefficient = &mut block[place(index)];
+
+      if *coefficient != 0 {
+        refine(bits, coefficient);
+      } else if run == 0 {
+        *coefficient = new;
+        break;
+      } else {
+        run -= 1;
+      }
+      index += 1;
+    }
+    index += 1;
+  }
+
+  if *end_of_band_run > 0 {
+    for index in index..=scan.end {
+      let coefficient = &mut block[place(index)];
+
+      if *coefficient != 0 {
+        refine(bits, coefficient);
+      }
+    }
+    *end_of_band_run -= 1;
+  }
+}
