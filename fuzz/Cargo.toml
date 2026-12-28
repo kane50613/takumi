@@ -9,8 +9,6 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-tiny-skia = "0.12"
-tiny-skia-path = "0.12"
 
 [dependencies.arbitrary]
 version = "1"
