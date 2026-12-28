@@ -200,7 +200,7 @@ impl<'a> BitReader<'a> {
     self.bits(1) != 0
   }
 
-  /// A sequential AC code can use the buffered prefix before refilling for a longer code.
+  /// [`Self::symbol_and_value`], refilling only when the buffered bits may not hold the whole code.
   #[inline(always)]
   pub(super) fn ac_value(&mut self, table: &HuffmanTable) -> (u8, i32) {
     if self.available >= LOOKUP_BITS {
