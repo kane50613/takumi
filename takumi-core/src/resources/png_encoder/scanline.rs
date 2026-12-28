@@ -121,6 +121,15 @@ impl<'a> Scanlines<'a> {
     for row in rows {
       current.clear();
       self.pixels.extend_row(row, &mut current);
+      if current.len() >= 16
+        && current[..16] == previous[..16]
+        && current[row_len - 16..] == previous[row_len - 16..]
+        && current == previous
+      {
+        out.push(RowFilter::Up as u8);
+        out.resize(out.len() + row_len, 0);
+        continue;
+      }
       out.push(adaptive_filter(bpp, &previous, &current, &mut best, &mut trial) as u8);
       out.extend_from_slice(&best);
       swap(&mut previous, &mut current);

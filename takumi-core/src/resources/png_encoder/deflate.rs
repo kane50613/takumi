@@ -9,7 +9,7 @@ use simd_adler32::Adler32;
 use super::Scanlines;
 
 const WINDOW: usize = 1 << 15;
-pub(super) const SEGMENT_BYTES: usize = 1 << 20;
+pub(super) const SEGMENT_BYTES: usize = 1 << 17;
 const BLOCK_TOKENS: usize = 1 << 14;
 const LONGEST: usize = 258;
 const ORDER: [usize; 19] = [
@@ -402,7 +402,7 @@ impl Matches<'_> {
 }
 
 pub(super) fn compress(data: &[u8], stride: usize, pixel: usize, search: Search) -> Vec<u8> {
-  let (mut bytes, adler) = segment(data, stride, pixel, search, true, true);
+  let (mut bytes, adler) = segment(data, stride, pixel, search, 0, true);
   bytes.extend_from_slice(&adler.to_be_bytes());
   bytes
 }
@@ -424,10 +424,13 @@ pub(super) fn segmented(
     .map(|index| {
       let start = index * per_segment;
       let end = (start + per_segment).min(rows);
-      let mut data = Vec::with_capacity((end - start) * lines.len());
-      lines.append(start..end, &mut data);
-      let (body, checksum) = segment(&data, lines.len(), pixel, search, start == 0, end == rows);
-      (body, checksum, data.len())
+      let back = start.min(WINDOW.div_ceil(lines.len()));
+      let prefix = back * lines.len();
+      let len = (end - start) * lines.len();
+      let mut data = Vec::with_capacity(prefix + len);
+      lines.append(start - back..end, &mut data);
+      let (body, checksum) = segment(&data, lines.len(), pixel, search, prefix, end == rows);
+      (body, checksum, len)
     })
     .collect();
   let mut bytes = Vec::with_capacity(parts.iter().map(|p| p.0.len()).sum::<usize>() + 4);
@@ -448,11 +451,11 @@ fn segment(
   stride: usize,
   pixel: usize,
   search: Search,
-  first: bool,
+  prefix: usize,
   last: bool,
 ) -> (Vec<u8>, u32) {
   let mut stream = Stream::default();
-  if first {
+  if prefix == 0 {
     stream.bytes.extend_from_slice(&[0x78, 0x9c]);
   }
   let mut block = Block::new();
@@ -479,7 +482,16 @@ fn segment(
     Search::Full => 48,
   };
   let lazy = search != Search::Narrow && (pixel == 1 || (search == Search::Full && !wide));
-  let mut at = 0;
+  // The prefix is already in the stream. Index every fourth byte in the preceding window.
+  for at in (prefix.saturating_sub(WINDOW)..prefix.min(data.len().saturating_sub(3))).step_by(4) {
+    if search == Search::Sparse {
+      let key = hash(word(data, at));
+      matches.heads[key] = at as u16;
+    } else {
+      matches.insert(at);
+    }
+  }
+  let mut at = prefix;
   let mut next = None;
   let mut misses = 0usize;
   while data.len() - at >= 8 {
@@ -518,7 +530,7 @@ fn segment(
         }
         if length < LONGEST || (distance != stride && search == Search::Full) {
           let end = (at + length).min(data.len() - 3);
-          let start = if search != Search::Full && length > 16 {
+          let start = if (search != Search::Full && length > 16) || length >= 64 {
             end - 5
           } else {
             at + 1
@@ -539,7 +551,7 @@ fn segment(
   }
   block.write(&mut stream, last);
   let mut checksum = Adler32::new();
-  checksum.write(data);
+  checksum.write(&data[prefix..]);
   (stream.finish(last), checksum.finish())
 }
 

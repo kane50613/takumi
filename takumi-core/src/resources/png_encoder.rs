@@ -24,7 +24,7 @@ pub struct PngEncoding {
 }
 
 impl PngEncoding {
-  /// The fastest encoding within 1% of the smallest, going by pairs of rows from across the image.
+  /// Uses unfiltered indices for palette images and samples row pairs for RGB and RGBA.
   pub fn for_pixels(pixels: Pixels<'_>) -> Self {
     fn prices<const N: usize>(
       rows: scanline::Rows<'_>,
@@ -41,6 +41,12 @@ impl PngEncoding {
       })
     }
 
+    if pixels.0.bytes_per_pixel() == 1 {
+      return Self {
+        filter: Filter::NoFilter,
+        search: Search::Full,
+      };
+    }
     let mut sample = Vec::new();
     let rows = pixels.0.sample(&mut sample);
     let mut bytes = Vec::new();
@@ -90,7 +96,7 @@ impl PngEncoding {
   fn compressed(self, pixels: Pixels<'_>) -> Vec<u8> {
     let rows = pixels.0;
     let scanlines = Scanlines::new(rows, matches!(self.filter, Filter::Adaptive));
-    if rows.rows() * scanlines.len() >= 8 * deflate::SEGMENT_BYTES {
+    if rows.rows() * scanlines.len() > deflate::SEGMENT_BYTES {
       return deflate::segmented(&scanlines, rows.rows(), rows.bytes_per_pixel(), self.search);
     }
     let mut bytes = Vec::with_capacity(rows.rows() * scanlines.len());
@@ -155,7 +161,7 @@ mod tests {
         .unwrap()
         .install(|| encoding.encode(pixels).unwrap())
     };
-    let stream = encode(2);
+    let stream = encode(1);
     assert_eq!(stream, encode(4));
     let mut expected = Vec::new();
     Scanlines::new(pixels.0, true).append(0..2049, &mut expected);
@@ -163,6 +169,28 @@ mod tests {
     let (decoded, status) = decompress_slice(&mut raw, &stream, InflateConfig::default());
     assert_eq!(status, ReturnCode::Ok);
     assert!(decoded == expected);
+  }
+
+  #[test]
+  fn dictionary_is_not_part_of_the_scanlines() {
+    for width in [31, 32767, 32768, 65536] {
+      let height = (super::deflate::SEGMENT_BYTES / (width + 1)) + 1;
+      let indices: Vec<u8> = (0..width * height).map(|i| (i % width) as u8).collect();
+      let pixels = Pixels::indexed(&indices, width).unwrap();
+      let mut expected = Vec::new();
+      Scanlines::new(pixels.0, false).append(0..height, &mut expected);
+      for search in [Search::Full, Search::Sparse, Search::Narrow, Search::Greedy] {
+        let stream = PngEncoding {
+          filter: Filter::NoFilter,
+          search,
+        }
+        .compressed(pixels);
+        let mut raw = vec![0; expected.len()];
+        let (decoded, status) = decompress_slice(&mut raw, &stream, InflateConfig::default());
+        assert_eq!(status, ReturnCode::Ok);
+        assert_eq!(decoded, expected);
+      }
+    }
   }
 
   #[test]
