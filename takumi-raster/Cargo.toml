@@ -52,12 +52,11 @@ pages = ["takumi-core/fragmentation"]
 [dev-dependencies]
 serde_json.workspace = true
 gif.workspace = true
-zune-jpeg.workspace = true
 
 [dev-dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["html-svg-nodes", "png"]
+features = ["html-svg-nodes", "jpeg", "png"]
 
 [lints]
 workspace = true

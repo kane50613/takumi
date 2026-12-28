@@ -701,7 +701,7 @@ fn huffman_code(counts: &[u32]) -> ([u8; 16], Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
-  use zune_jpeg::{JpegDecoder, zune_core::bytestream::ZCursor};
+  use takumi_core::resources::image::ImageSource;
 
   use super::write_holding;
 
@@ -729,7 +729,13 @@ mod tests {
 
   #[test]
   fn tables_settled_early_keep_every_pixel() {
-    let pixels = |bytes: Vec<u8>| JpegDecoder::new(ZCursor::new(bytes)).decode().unwrap();
+    let pixels = |bytes: Vec<u8>| {
+      let Ok(ImageSource::Bitmap(picture)) = ImageSource::from_bytes(&bytes) else {
+        panic!("not a still picture");
+      };
+
+      picture.data().to_vec()
+    };
 
     for held in [0, 500] {
       assert!(pixels(write(held)) == pixels(write(usize::MAX)));

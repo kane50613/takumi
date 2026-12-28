@@ -1099,15 +1099,7 @@ mod tests {
         .build(),
     )
     .expect("renders");
-    let mut reader = quick_xml::Reader::from_str(&svg);
-
-    loop {
-      match reader.read_event() {
-        Ok(quick_xml::events::Event::Eof) => break,
-        Ok(_) => {}
-        Err(error) => panic!("{error} at {}: {svg}", reader.buffer_position()),
-      }
-    }
+    assert!(ImageSource::from_bytes(svg.as_bytes()).is_ok(), "{svg}");
     assert!(
       svg
         .chars()

@@ -34,7 +34,6 @@ use std::{
 };
 
 use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
-use roxmltree::{Document, Node as XmlNode};
 use takumi::{
   prelude::{
     Bitmap, FontOverride, FontResource, Fonts, FromHtml, FromHtmlOptions, ImageCacheMode,
@@ -302,7 +301,7 @@ fn style_blocks(source: &str, is_xhtml: bool) -> Vec<(usize, String)> {
       let (_, inner) = source[start..].split_once('>')?;
       let (sheet, _) = inner.split_once("</style>")?;
       let sheet = is_xhtml
-        .then(|| xml_text(&format!("<style>{sheet}</style>")))
+        .then(|| xml_text(sheet))
         .flatten()
         .unwrap_or_else(|| sheet.to_owned());
 
@@ -311,18 +310,48 @@ fn style_blocks(source: &str, is_xhtml: bool) -> Vec<(usize, String)> {
     .collect()
 }
 
-/// The text an XML parser reads in `element`; none when it is not well-formed.
-fn xml_text(element: &str) -> Option<String> {
-  let document = Document::parse(element).ok()?;
+/// The text an XML parser reads in `markup`, which holds no elements; none when it is not
+/// well-formed.
+fn xml_text(markup: &str) -> Option<String> {
+  let mut text = String::new();
+  let mut rest = markup;
 
-  Some(
-    document
-      .root_element()
-      .descendants()
-      .filter(XmlNode::is_text)
-      .filter_map(|node| node.text())
-      .collect(),
-  )
+  while let Some(at) = rest.find(['<', '&']) {
+    text.push_str(&rest[..at]);
+    rest = &rest[at..];
+
+    if let Some(section) = rest.strip_prefix("<![CDATA[") {
+      let (inner, after) = section.split_once("]]>")?;
+
+      text.push_str(inner);
+      rest = after;
+    } else if let Some(comment) = rest.strip_prefix("<!--") {
+      rest = comment.split_once("-->")?.1;
+    } else {
+      let (entity, after) = rest.strip_prefix('&')?.split_once(';')?;
+
+      text.push(match entity {
+        "lt" => '<',
+        "gt" => '>',
+        "amp" => '&',
+        "quot" => '"',
+        "apos" => '\'',
+        _ => {
+          let number = entity.strip_prefix('#')?;
+          let code = match number.strip_prefix('x') {
+            Some(hex) => u32::from_str_radix(hex, 16),
+            None => number.parse(),
+          };
+
+          char::from_u32(code.ok()?)?
+        }
+      });
+      rest = after;
+    }
+  }
+  text.push_str(rest);
+
+  Some(text)
 }
 
 /// The rules `tests/wpt-reftests.txt` lists: `path` expects one test to pass and `dir/` every test

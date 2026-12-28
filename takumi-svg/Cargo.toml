@@ -20,9 +20,6 @@ version = "0.41.2"
 default-features = false
 features = ["svg", "png"]
 
-[dev-dependencies]
-quick-xml.workspace = true
-
 [dev-dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false

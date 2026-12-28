@@ -65,7 +65,3 @@ raster = ["dep:takumi-raster", "dep:takumi-svg"]
 
 [dev-dependencies.serde_json]
 workspace = true
-
-[dev-dependencies.wuff]
-workspace = true
-features = ["brotli"]

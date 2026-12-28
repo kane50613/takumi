@@ -236,9 +236,9 @@ fn read_u16(bytes: &[u8], at: usize) -> Result<u16, WoffError> {
 
 #[cfg(test)]
 mod tests {
-  use std::{fs, io::Write, path::Path};
+  use std::{fs, path::Path};
 
-  use flate2::{Compression, write::ZlibEncoder};
+  use fdeflate::compress_to_vec;
   use skrifa::FontRef;
 
   use super::*;
@@ -262,11 +262,7 @@ mod tests {
 
     for record in records {
       let original = font.table_data(record.tag()).unwrap().as_bytes();
-      let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-
-      encoder.write_all(original).unwrap();
-
-      let compressed = encoder.finish().unwrap();
+      let compressed = compress_to_vec(original);
       let stored = if compress && compressed.len() < original.len() {
         compressed.as_slice()
       } else {
