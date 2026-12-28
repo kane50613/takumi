@@ -615,26 +615,29 @@ impl<'a> Bits<'a> {
     self.read(probability)
   }
 
-  /// [`Self::is_set`] for the loop over coefficients.
   #[inline(always)]
-  fn read(&mut self, probability: u8) -> bool {
+  fn refill(&mut self) {
     if self.count < 0 {
-      if let Some((&bytes, rest)) = self.input.split_first_chunk() {
-        self.value = self.value << 32 | u64::from(u32::from_be_bytes(bytes));
-        self.count += 32;
-        self.input = rest;
+      if let Some(&bytes) = self.input.first_chunk() {
+        self.value = self.value << 56 | (u64::from_be_bytes(bytes) >> 8);
+        self.count += 56;
+        self.input = &self.input[7..];
       } else {
         *self = self.last_byte();
       }
     }
+  }
 
+  /// [`Self::is_set`] for the loop over coefficients.
+  #[inline(always)]
+  fn read(&mut self, probability: u8) -> bool {
+    self.refill();
     let split = 1 + (((self.range - 1) * u32::from(probability)) >> 8);
-    let scaled = u64::from(split) << self.count;
-    let is_set = self.value >= scaled;
+    let is_set = (self.value >> self.count) as u32 >= split;
 
     if is_set {
       self.range -= split;
-      self.value -= scaled;
+      self.value -= u64::from(split) << self.count;
     } else {
       self.range = split;
     }
@@ -644,6 +647,21 @@ impl<'a> Bits<'a> {
     self.range <<= shift;
     self.count -= shift as i32;
     is_set
+  }
+
+  /// libwebp's VP8GetSigned always consumes one bit, even outside the coder's range.
+  #[inline(always)]
+  fn coefficient(&mut self, magnitude: i32) -> i32 {
+    self.refill();
+    let midpoint = (self.range - 1) >> 1;
+    let value = (self.value >> self.count) as u32;
+    let negative = midpoint.wrapping_sub(value).cast_signed() < 0;
+    if negative {
+      self.value -= u64::from(midpoint + 1) << self.count;
+    }
+    self.range = (self.range + u32::from(!negative)) & !1;
+    self.count -= 1;
+    if negative { -magnitude } else { magnitude }
   }
 
   fn flag(&mut self) -> bool {
@@ -1104,15 +1122,15 @@ fn read_residue(
 ) -> bool {
   let mut has_residue = false;
   let mut kind = 3;
+  let mut dc = [0_i16; 16];
 
   if !has_small_blocks {
-    let mut averages = [0; 16];
     let around = usize::from(above[0] + left[0]);
-    let has_any = read_coefficients(bits, &probabilities[1], around, 0, steps[1], &mut averages);
+    let has_any = read_coefficients(bits, &probabilities[1], around, 0, steps[1], &mut dc);
 
     above[0] = u8::from(has_any);
     left[0] = above[0];
-    add_averages(&averages, residue);
+    dc = block_averages(dc);
     kind = 0;
   }
 
@@ -1127,7 +1145,11 @@ fn read_residue(
     for y in 0..size {
       for x in 0..size {
         let (above, left) = (&mut above[first_flag + x], &mut left[first_flag + y]);
-        let block = &mut residue[first_block + y * size + x];
+        let index = y * size + x;
+        let mut coefficients = [0_i16; 16];
+        if kind == 0 {
+          coefficients[0] = dc[index];
+        }
         let around = usize::from(*above + *left);
         let has_any = read_coefficients(
           bits,
@@ -1135,13 +1157,15 @@ fn read_residue(
           around,
           usize::from(kind == 0),
           steps,
-          block,
+          &mut coefficients,
         );
 
         *above = u8::from(has_any);
         *left = *above;
-        if has_any || block[0] != 0 {
+        if has_any || coefficients[0] != 0 {
           has_residue = true;
+          let block = &mut residue[first_block + index];
+          *block = coefficients.map(i32::from);
           transform(block);
         }
       }
@@ -1158,7 +1182,7 @@ fn read_coefficients(
   around: usize,
   mut place: usize,
   steps: [i32; 2],
-  block: &mut [i32; 16],
+  block: &mut [i16; 16],
 ) -> bool {
   let mut bits = *reader;
   let of = |place: usize, last: usize| &probabilities[usize::from(BANDS[place])][last];
@@ -1182,10 +1206,8 @@ fn read_coefficients(
       last = 2;
       value = read_above_one(&mut bits, next);
     }
-    if bits.read(128) {
-      value = -value;
-    }
-    block[usize::from(ZIGZAG[place])] = value * steps[usize::from(place > 0)];
+    block[usize::from(ZIGZAG[place])] =
+      (bits.coefficient(value) * steps[usize::from(place > 0)]) as i16;
     place += 1;
     next = of(place, last);
   }
@@ -1222,8 +1244,8 @@ fn read_above_one(bits: &mut Bits<'_>, probabilities: &[u8; 11]) -> i32 {
 }
 
 /// Spreads the averages of a unit's blocks over their first coefficients.
-fn add_averages(averages: &[i32; 16], residue: &mut [[i32; 16]; 24]) {
-  let mut values = *averages;
+fn block_averages(averages: [i16; 16]) -> [i16; 16] {
+  let mut values = averages.map(i32::from);
 
   for (step, others) in [(4, 1), (1, 4)] {
     for start in (0..4).map(|index| index * others) {
@@ -1236,9 +1258,7 @@ fn add_averages(averages: &[i32; 16], residue: &mut [[i32; 16]; 24]) {
       values[start + 3 * step] = difference - b + c;
     }
   }
-  for (block, value) in residue.iter_mut().zip(values) {
-    block[0] = (value + 3) >> 3;
-  }
+  values.map(|value| ((value + 3) >> 3) as i16)
 }
 
 /// Turns a block's coefficients into the samples they add.
