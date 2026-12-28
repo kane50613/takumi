@@ -143,7 +143,9 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
     let mut out_of_flow = Vec::new();
 
     for cell in &placed.cells {
-      self.place_cell(cell);
+      if self.space.cache_slot == CacheSlot::Layout {
+        self.place_cell(cell);
+      }
       out_of_flow.extend(cell.result.out_of_flow_moved_by(cell.location));
     }
 
@@ -203,7 +205,7 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
         Some(block_size),
         is_initial_block_size_indefinite,
         data.inline_size,
-        CacheSlot::Layout,
+        self.space.cache_slot,
       );
 
       space.table_cell_alignment_baseline = row_baseline;

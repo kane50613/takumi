@@ -122,7 +122,7 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
         row: index,
       };
       #[cfg_attr(not(feature = "fragmentation"), allow(unused_mut))]
-      let mut space = data.space(self.space, part, CacheSlot::Layout);
+      let mut space = data.space(self.space, part);
 
       self.setup_row_space_for_fragmentation(row.node, &mut space, offset);
 
@@ -325,13 +325,15 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
     location: Point<LayoutUnit>,
     result: &LayoutResult,
   ) {
-    self.tree.place_child(
-      row,
-      fragment_index(token.as_deref()),
-      fragment_index(self.input.break_token.as_deref()),
-      location,
-      result,
-    );
+    if self.space.cache_slot == CacheSlot::Layout {
+      self.tree.place_child(
+        row,
+        fragment_index(token.as_deref()),
+        fragment_index(self.input.break_token.as_deref()),
+        location,
+        result,
+      );
+    }
     let style = Rc::clone(self.tree.layout_style_rc(row));
 
     self
@@ -450,7 +452,9 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
     location: Point<LayoutUnit>,
     result: &LayoutResult,
   ) {
-    self.tree.place_child(row, 0, 0, location, result);
+    if self.space.cache_slot == CacheSlot::Layout {
+      self.tree.place_child(row, 0, 0, location, result);
+    }
   }
 
   fn resumes_past_block_end(_token: &ChildBreakToken) -> bool {
