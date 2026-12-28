@@ -295,6 +295,40 @@ pub(super) enum Search {
   Sparse,
 }
 
+struct Policy {
+  depth: usize,
+  stop: usize,
+  fixed: bool,
+  lazy: bool,
+  wide: bool,
+  heads: usize,
+}
+
+impl Search {
+  fn policy(self, pixel: usize, filtered: bool) -> Policy {
+    let wide = pixel != 1 && filtered && !matches!(self, Self::Photo | Self::Narrow);
+    let depth = match self {
+      Self::Photo => 6,
+      Self::Narrow => 16,
+      Self::Greedy if pixel == 1 => 8,
+      Self::Greedy => 4,
+      Self::Full if pixel == 1 => 128,
+      Self::Full => 48,
+      Self::Sparse => 1,
+    };
+    let photo = self == Self::Photo;
+    Policy {
+      depth,
+      stop: if photo { 16 } else { LONGEST },
+      fixed: !photo,
+      lazy: matches!(self, Self::Full | Self::Greedy)
+        && (pixel == 1 || (self == Self::Full && !wide)),
+      wide,
+      heads: if photo { 2 * WINDOW } else { WINDOW },
+    }
+  }
+}
+
 fn word(data: &[u8], at: usize) -> u32 {
   u32::from_le_bytes(data[at..].first_chunk().copied().unwrap_or_default())
 }
@@ -361,39 +395,33 @@ impl Matches<'_> {
 
   #[inline]
   #[optimize(speed)]
-  fn find<const PHOTO: bool>(&self, at: usize, depth: usize) -> (usize, usize) {
+  fn find<const FIXED: bool>(&self, at: usize, policy: &Policy) -> (usize, usize) {
     let data = self.data;
     let rest = &data[at..(at + LONGEST).min(data.len())];
-    let prefix = word(rest, 0);
+    let Some(prefix) = rest.first_chunk::<4>() else {
+      return (0, 0);
+    };
+    let head = if FIXED {
+      0
+    } else {
+      let Some(chunk) = rest.first_chunk::<8>() else {
+        return (0, 0);
+      };
+      u64::from_le_bytes(*chunk)
+    };
     let mut position = self.heads[self.key(at)];
-    let mut best = (0, 0);
-    if !PHOTO {
-      for distance in [1, self.pixel, self.stride, self.last] {
-        if distance == 0
-          || distance > WINDOW
-          || distance > at
-          || word(data, at - distance) != prefix
-        {
-          continue;
-        }
-        let length = common(rest, &data[at - distance..]);
-        if length > best.0 {
-          best = (length, distance);
-          if length == rest.len() {
-            return best;
-          }
-        }
-      }
-    }
-    if best.0 >= 64 && best.1 <= self.pixel {
+    let mut best = if FIXED {
+      self.nearby(at, rest, u32::from_le_bytes(*prefix))
+    } else {
+      (0, 0)
+    };
+    if best.0 == rest.len() || (best.0 >= 64 && best.1 <= self.pixel) {
       return best;
     }
 
     // Positions wrap every two windows. Only follow links farther into this window.
     let mut previous = 0;
-    let mut end = best.0.saturating_sub(3);
-    let mut suffix = word(rest, end);
-    for _ in 0..depth {
+    for _ in 0..policy.depth {
       let distance = (at as u16).wrapping_sub(position) as usize;
       if distance <= previous || distance > WINDOW || distance > at {
         break;
@@ -401,37 +429,54 @@ impl Matches<'_> {
       let candidate = at - distance;
       position = self.previous[candidate % WINDOW];
       previous = distance;
-      if PHOTO {
-        let diff = u64::from_le_bytes(rest.first_chunk().copied().unwrap_or_default())
-          ^ u64::from_le_bytes(data[candidate..].first_chunk().copied().unwrap_or_default());
+      let other = &data[candidate..];
+      let length = if FIXED {
+        let end = best.0.saturating_sub(3);
+        if word(other, end) != word(rest, end) || word(other, 0) != u32::from_le_bytes(*prefix) {
+          continue;
+        }
+        common(rest, other)
+      } else {
+        let Some(chunk) = other.first_chunk::<8>() else {
+          break;
+        };
+        let diff = head ^ u64::from_le_bytes(*chunk);
         if diff as u32 != 0 {
           continue;
         }
-        let length = if diff == 0 {
-          8 + common(&rest[8..], &data[candidate + 8..])
+        if diff == 0 {
+          8 + common(&rest[8..], &other[8..])
         } else {
           diff.trailing_zeros() as usize / 8
-        };
-        if length > best.0 {
-          best = (length, distance);
-          if length >= 16 {
-            break;
-          }
         }
-        continue;
-      }
-      if word(data, candidate + end) == suffix && word(data, candidate) == prefix {
-        let length = common(rest, &data[candidate..]);
-        if length > best.0 {
-          best = (length, distance);
-          if length == rest.len() {
-            break;
-          }
-          end = length - 3;
-          suffix = word(rest, end);
+      };
+      if length >= 4 && length > best.0 {
+        best = (length, distance);
+        if length >= policy.stop || length == rest.len() {
+          break;
         }
       }
     }
+    best
+  }
+
+  fn nearby(&self, at: usize, rest: &[u8], prefix: u32) -> (usize, usize) {
+    let data = self.data;
+    let mut best = (0, 0);
+    for distance in [1, self.pixel, self.stride, self.last] {
+      if distance == 0 || distance > WINDOW || distance > at || word(data, at - distance) != prefix
+      {
+        continue;
+      }
+      let length = common(rest, &data[at - distance..]);
+      if length > best.0 {
+        best = (length, distance);
+        if length == rest.len() {
+          return best;
+        }
+      }
+    }
+
     best
   }
 }
@@ -490,56 +535,42 @@ fn segment(
   prefix: usize,
   last: bool,
 ) -> (Vec<u8>, u32) {
-  if search == Search::Photo {
-    encode::<true>(data, stride, pixel, search, prefix, last)
+  let policy = search.policy(pixel, data.first().is_some_and(|&f| f != 0));
+  if policy.fixed {
+    encode::<true>(data, stride, pixel, search, prefix, last, policy)
   } else {
-    encode::<false>(data, stride, pixel, search, prefix, last)
+    encode::<false>(data, stride, pixel, search, prefix, last, policy)
   }
 }
+
 #[optimize(speed)]
-fn encode<const PHOTO: bool>(
+fn encode<const FIXED: bool>(
   data: &[u8],
   stride: usize,
   pixel: usize,
   search: Search,
   prefix: usize,
   last: bool,
+  policy: Policy,
 ) -> (Vec<u8>, u32) {
-  let search = if PHOTO { Search::Photo } else { search };
+  let sparse = FIXED && search == Search::Sparse;
   let mut stream = Stream::default();
   if prefix == 0 {
     stream.bytes.extend_from_slice(&[0x78, 0x9c]);
   }
   let mut block = Block::new();
-  let wide =
-    !PHOTO && pixel != 1 && search != Search::Narrow && data.first().is_some_and(|&f| f != 0);
   let mut matches = Matches {
     data,
     stride,
     pixel,
     last: 0,
-    wide,
-    heads: vec![0; if PHOTO { 2 * WINDOW } else { WINDOW }],
-    previous: if search == Search::Sparse {
-      Vec::new()
-    } else {
-      vec![0; WINDOW]
-    },
+    wide: policy.wide,
+    heads: vec![0; policy.heads],
+    previous: if sparse { Vec::new() } else { vec![0; WINDOW] },
   };
-  let depth = match search {
-    Search::Sparse => 1,
-    Search::Greedy if pixel == 1 => 8,
-    Search::Greedy => 4,
-    Search::Narrow => 16,
-    Search::Photo => 6,
-    Search::Full if pixel == 1 => 128,
-    Search::Full => 48,
-  };
-  let lazy =
-    !PHOTO && search != Search::Narrow && (pixel == 1 || (search == Search::Full && !wide));
   // The prefix is already in the stream. Index every fourth byte in the preceding window.
   for at in (prefix.saturating_sub(WINDOW)..prefix.min(data.len().saturating_sub(3))).step_by(4) {
-    if search == Search::Sparse {
+    if sparse {
       let key = hash(word(data, at));
       matches.heads[key] = at as u16;
     } else {
@@ -550,19 +581,19 @@ fn encode<const PHOTO: bool>(
   let mut next = None;
   let mut misses = 0usize;
   while data.len() - at >= 8 {
-    let (mut length, distance) = if search == Search::Sparse {
+    let (mut length, distance) = if sparse {
       matches.single(at)
     } else {
       let found = next
         .take()
-        .unwrap_or_else(|| matches.find::<PHOTO>(at, depth));
+        .unwrap_or_else(|| matches.find::<FIXED>(at, &policy));
       if found.0 != LONGEST || found.1 > pixel {
         matches.insert(at);
       }
       found
     };
-    if lazy && search != Search::Sparse && (4..12).contains(&length) {
-      let alternative = matches.find::<PHOTO>(at + 1, depth);
+    if FIXED && policy.lazy && (4..12).contains(&length) {
+      let alternative = matches.find::<FIXED>(at + 1, &policy);
       if alternative.0 > length {
         next = Some(alternative);
         length = 0;
@@ -570,7 +601,7 @@ fn encode<const PHOTO: bool>(
     }
     if length == 0 {
       let mut count = 1;
-      if search == Search::Sparse {
+      if sparse {
         misses += 1;
         count = (1 + misses / 4).min(8).min(data.len() - at);
       }
@@ -581,7 +612,7 @@ fn encode<const PHOTO: bool>(
     } else {
       misses = 0;
       block.repeat(length, distance);
-      if search != Search::Sparse && (PHOTO || distance > pixel) {
+      if !sparse && (!FIXED || distance > pixel) {
         if distance != stride {
           matches.last = distance;
         }
@@ -617,6 +648,63 @@ mod tests {
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
   use super::{BLOCK_TOKENS, LONGEST, Search, WINDOW, compress, tree};
+
+  fn assert_searches(bytes: &[u8]) {
+    for search in [
+      Search::Full,
+      Search::Greedy,
+      Search::Sparse,
+      Search::Photo,
+      Search::Narrow,
+    ] {
+      let encoded = compress(bytes, bytes.len(), 1, search);
+      let mut buffer = vec![0; bytes.len()];
+      let (decoded, status) = decompress_slice(&mut buffer, &encoded, InflateConfig::default());
+      assert_eq!(status, ReturnCode::Ok);
+      assert_eq!(decoded, bytes);
+    }
+  }
+
+  #[test]
+  fn short_tail_round_trips() {
+    let mut seed = 1_u32;
+    for tail in 0..=16 {
+      for mask in [0, 7] {
+        let mut data = vec![0; 256 + tail];
+        for byte in &mut data {
+          seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+          if seed & mask == 0 {
+            *byte = (seed >> 24) as u8;
+          }
+        }
+        assert_searches(&data);
+      }
+    }
+  }
+
+  #[test]
+  fn short_tail_hash_collision() {
+    let value = 112_044_u32;
+    assert_eq!(value.wrapping_mul(0x9e37_79b1) >> 16, 0);
+    for tail in 4..8 {
+      let mut data = vec![0; 256 + tail];
+      data[256..260].copy_from_slice(&value.to_le_bytes());
+      assert_searches(&data);
+      let matches = super::Matches {
+        data: &data,
+        stride: 16,
+        pixel: 1,
+        last: 0,
+        heads: vec![0; 2 * WINDOW],
+        wide: false,
+        previous: vec![0; WINDOW],
+      };
+      assert_eq!(
+        matches.find::<false>(256, &Search::Photo.policy(1, false)),
+        (0, 0)
+      );
+    }
+  }
 
   fn round_trip(bytes: &[u8], stride: usize, pixel: usize) {
     let encoded = compress(bytes, stride, pixel, Search::Full);

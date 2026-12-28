@@ -66,19 +66,7 @@ impl PngEncoding {
         search: Search::Photo,
       };
     }
-    let filtered = (
-      compress(
-        &bytes,
-        Scanlines::new(rows, true).len(),
-        rows.bytes_per_pixel(),
-        Search::Full,
-      )
-      .len() as u64,
-      Self {
-        filter: Filter::Adaptive,
-        search: Search::Full,
-      },
-    );
+    let [filtered] = prices(rows, &mut bytes, Filter::Adaptive, [Search::Full]);
     let [greedy, plain] = prices(
       rows,
       &mut bytes,
