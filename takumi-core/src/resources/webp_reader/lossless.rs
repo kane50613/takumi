@@ -537,6 +537,9 @@ impl<'a> Decoder<'a> {
       if has_two {
         *lengths.get_mut(self.bits.take(8)).ok_or(Malformed)? = 1;
       }
+      if self.bits.has_overrun() {
+        return Err(Truncated);
+      }
       return Code::new(&lengths, pool);
     }
 
@@ -859,6 +862,14 @@ mod tests {
       read_bare(&data, (3, 1)).unwrap(),
       [[0, 0, 0, 255], [0; 4], [0; 4]]
     );
+  }
+
+  #[test]
+  fn a_picture_of_one_color_ends_with_its_last_code() {
+    let data = [232, 127, 255, 251, 223, 255, 0];
+
+    assert_eq!(read_bare(&data, (1, 1)).unwrap(), [[255; 4]]);
+    assert!(read_bare(&data[..6], (1, 1)).is_err());
   }
 
   #[test]
