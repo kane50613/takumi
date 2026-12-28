@@ -39,20 +39,27 @@ export default function ReadmeBanner({ columns = 6 }: { columns?: number }) {
       style={{
         display: "flex",
         alignItems: "center",
-        gap: 36,
         width: "100%",
         height: "100%",
-        padding: 16,
-        borderRadius: 56,
+        overflow: "hidden",
+        borderRadius: 48,
         backgroundColor: "#ffc2a6",
         color: "#121212",
         fontFamily: "Geist",
       }}
     >
-      <div style={{ width: 500, height: 208, overflow: "hidden", borderRadius: 40 }}>
+      <div style={{ width: 540, height: 240, flexShrink: 0 }}>
         <Mark columns={columns} />
       </div>
-      <div style={{ fontSize: 46, fontWeight: 600, lineHeight: 1, letterSpacing: "-0.045em" }}>
+      <div
+        style={{
+          marginLeft: 36,
+          fontSize: 45,
+          fontWeight: 600,
+          lineHeight: 1,
+          letterSpacing: "-0.045em",
+        }}
+      >
         JSX and CSS to
         <br />
         images and PDFs.

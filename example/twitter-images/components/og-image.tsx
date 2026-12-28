@@ -15,13 +15,12 @@ export default function OgImage() {
         flexDirection: "column",
         width: "100%",
         height: "100%",
-        padding: 28,
-        backgroundColor: "#ffc2a6",
+        backgroundColor: "#ffb0d3",
         color: "#121212",
         fontFamily: "Geist",
       }}
     >
-      <div style={{ height: "60%", flexShrink: 0, overflow: "hidden", borderRadius: 72 }}>
+      <div style={{ height: "60%", flexShrink: 0 }}>
         <Mark columns={6} />
       </div>
       <div
@@ -29,8 +28,8 @@ export default function OgImage() {
           display: "flex",
           flex: 1,
           alignItems: "center",
-          padding: "20px 20px 0",
-          fontSize: 100,
+          padding: "0 44px",
+          fontSize: 104,
           fontWeight: 600,
           lineHeight: 1,
           letterSpacing: "-0.045em",

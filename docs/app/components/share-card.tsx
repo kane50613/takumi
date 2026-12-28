@@ -4,11 +4,10 @@ import sticker from "../../public/sticker.svg?raw";
 import { formatDate, localeOf } from "~/lib/i18n";
 import { Mark } from "./mark";
 
-const GAP = 28;
-
-/** A picture in a round frame, and the page's words beside it. A long title takes its room from the description. */
+/** A picture over the whole height, and the page's words beside it. A long title takes its room from the description. */
 function ShareCard({
   title,
+  titleSize,
   description,
   lang,
   art,
@@ -16,6 +15,7 @@ function ShareCard({
   children,
 }: {
   title: string;
+  titleSize: number;
   description?: string;
   lang?: string;
   art: ReactNode;
@@ -31,7 +31,6 @@ function ShareCard({
         display: "flex",
         width: "100%",
         height: "100%",
-        padding: GAP,
         backgroundColor: ground,
         color: ink,
         fontFamily: cardFont ? `Geist, ${cardFont}` : "Geist",
@@ -40,11 +39,10 @@ function ShareCard({
       <div
         style={{
           position: "relative",
-          width: 383,
-          height: 574,
+          width: 420,
+          height: 630,
           flexShrink: 0,
           overflow: "hidden",
-          borderRadius: 64,
         }}
       >
         {art}
@@ -55,13 +53,13 @@ function ShareCard({
           flex: 1,
           minWidth: 0,
           flexDirection: "column",
-          padding: "24px 28px 16px 48px",
+          padding: "48px 52px 44px",
         }}
       >
         <div
           style={{
             flexShrink: 0,
-            fontSize: 76,
+            fontSize: titleSize,
             fontWeight: 600,
             lineHeight: 1,
             letterSpacing: "-0.045em",
@@ -104,7 +102,7 @@ function ShareCard({
   );
 }
 
-const PEACH = { ground: "#ffc2a6", ink: "#121212", dim: "#63341f" };
+const NIGHT = { ground: "#0e0e0e", ink: "#ffffff", dim: "#b3adab" };
 const PINK = { ground: "#ffb0d3", ink: "#121212", dim: "#5c2a41" };
 
 /** The share image of a post. */
@@ -126,13 +124,14 @@ export function BlogCard({
   return (
     <ShareCard
       title={title}
+      titleSize={76}
       description={description}
       lang={lang}
-      colors={PEACH}
+      colors={NIGHT}
       art={<Mark columns={2} />}
     >
       <div style={{ fontWeight: 600 }}>{authors.join(", ")}</div>
-      <div style={{ color: PEACH.dim }}>
+      <div style={{ color: NIGHT.dim }}>
         {formatDate(lang, date)} · {tags.join(", ")}
       </div>
     </ShareCard>
@@ -140,9 +139,9 @@ export function BlogCard({
 }
 
 const ARCHES = [
-  ["#ff6038", 383],
-  ["#ffffff", 255],
-  ["#121212", 127],
+  ["#ff6038", 420],
+  ["#ffffff", 280],
+  ["#121212", 140],
 ] as const;
 
 /** The share image of a page in the docs. */
@@ -158,6 +157,7 @@ export function DocsCard({
   return (
     <ShareCard
       title={title}
+      titleSize={88}
       description={description}
       lang={lang}
       colors={PINK}
@@ -169,7 +169,7 @@ export function DocsCard({
               style={{
                 position: "absolute",
                 bottom: 0,
-                left: (383 - width) / 2,
+                left: (420 - width) / 2,
                 width,
                 height: width * 1.15,
                 borderRadius: "999px 999px 0 0",
