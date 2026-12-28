@@ -608,15 +608,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libz-rs-sys"
-version = "0.6.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae1ae09f984d016f5437f7520c3b3f74347b5999396fd4aac1f6a64924b4eaea"
-dependencies = [
- "zlib-rs",
-]
-
-[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1045,7 +1036,6 @@ dependencies = [
  "image-webp",
  "imagesize",
  "libwebp-sys",
- "libz-rs-sys",
  "log",
  "pastey",
  "phf",
@@ -1057,6 +1047,7 @@ dependencies = [
  "selectors",
  "serde",
  "serde_bytes",
+ "simd-adler32",
  "skrifa",
  "smallvec",
  "thin-vec",

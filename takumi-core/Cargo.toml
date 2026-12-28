@@ -55,7 +55,7 @@ optional = true
 workspace = true
 optional = true
 
-[dependencies.libz-rs-sys]
+[dependencies.simd-adler32]
 workspace = true
 optional = true
 
@@ -100,7 +100,7 @@ optional = true
 [features]
 default = ["woff2", "woff", "svg-raster", "image-decoding"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
-png = ["dep:png", "dep:libz-rs-sys", "dep:zlib-rs"]
+png = ["dep:png", "dep:simd-adler32", "dep:zlib-rs"]
 jpeg = []
 webp-reader = []
 webp = ["webp-reader", "dep:libwebp-sys"]

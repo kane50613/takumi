@@ -4,7 +4,7 @@ use takumi::{prelude::*, render, write_image};
 
 use crate::test_utils::{CONTEXT, create_test_viewport, decode_rgba, generated_path};
 
-/// Flat art large enough to deflate in segments, read back pixel for pixel.
+/// A gradient behind opaque text, read back pixel for pixel.
 #[test]
 fn png_output() {
   let node = Node::container([

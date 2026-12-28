@@ -122,11 +122,14 @@ impl ImageBuffer {
   /// `<image>` data URL. Returns `None` if encoding fails.
   #[cfg(feature = "png")]
   pub fn encode_png(&self) -> Option<Vec<u8>> {
-    let mut straight = self.data.clone();
-
-    demultiply_truncating_in_place(&mut straight);
-
-    let pixels = Pixels::rgba(&straight, self.width as usize)?;
+    let mut straight;
+    let pixels = if self.is_opaque() {
+      Pixels::rgb(&self.data, self.width as usize)?
+    } else {
+      straight = self.data.clone();
+      demultiply_truncating_in_place(&mut straight);
+      Pixels::rgba(&straight, self.width as usize)?
+    };
     let mut out = Vec::new();
     let mut encoder = Encoder::new(&mut out, self.width, self.height);
 

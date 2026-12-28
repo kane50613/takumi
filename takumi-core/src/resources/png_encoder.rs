@@ -1,8 +1,7 @@
-//! PNG image data as takumi writes it, with scanlines filtered as the content calls for and
-//! deflated by zlib-rs a segment at a time.
+//! PNG image data with one filter policy for all frames.
 
+mod deflate;
 mod scanline;
-mod zlib;
 
 use std::io::{self, Write};
 
@@ -13,52 +12,87 @@ use png::{
 
 pub use self::scanline::Pixels;
 use self::{
-  scanline::{Rows, Scanlines},
-  zlib::compress_segmented,
+  deflate::{Search, compress},
+  scanline::Scanlines,
 };
 
-/// The zlib level, scanline filter, and segments an image's data deflates with, chosen once and
-/// reused for every frame of an animation.
+/// The scanline filter chosen on the first frame of an image.
 #[derive(Clone, Copy)]
 pub struct PngEncoding {
-  level: u8,
   filter: Filter,
-  /// Segments the image data deflates in at once.
-  segments: usize,
+  search: Search,
 }
 
-/// Flat art deflates best unfiltered, where long runs repeat across rows.
-const FLAT_PNG: PngEncoding = PngEncoding {
-  level: 7,
-  filter: Filter::NoFilter,
-  segments: 1,
-};
-
-/// Photographs deflate best filtered, and level 3 already captures most of it.
-const PHOTO_PNG: PngEncoding = PngEncoding {
-  level: 3,
-  filter: Filter::Adaptive,
-  segments: 1,
-};
-
-/// Compressed bytes each segment should come to, so the block header and flush a segment adds stay
-/// a small share of it.
-const SEGMENT_OUTPUT: usize = 2048;
-
-/// Most segments an image splits into. It does not follow the machine's cores, so every machine
-/// writes the same bytes.
-const MAX_SEGMENTS: usize = 8;
-
-/// Rows between the ones a [`PngEncoding`] samples.
-const ROW_STRIDE: usize = 32;
-
 impl PngEncoding {
-  /// The encoding that suits `pixels`: flat art's for palette indices, and for RGBA whichever of
-  /// flat art's and a photograph's makes a 1-in-32 row sample smaller.
+  /// Samples adjacent rows so that Up and Paeth see the same pixels as in the full image.
   pub fn for_pixels(pixels: Pixels<'_>) -> Self {
-    match pixels.0 {
-      Rows::Rgba { rgba, width, .. } => Self::pick(rgba, width),
-      Rows::Indexed { indices, width } => Self::indexed(indices, width),
+    let rows = pixels.0;
+    let pixel = rows.bytes_per_pixel();
+    if let scanline::Rows::Rgba { rgba, width, .. } = rows {
+      let mut smooth = 0;
+      let mut edges = 0;
+      let mut pairs = 0;
+      for (y, row) in rgba.chunks_exact(width * 4).enumerate().step_by(32) {
+        let above = &rgba[y.saturating_sub(1) * width * 4..];
+        for (pair, up) in row.as_chunks::<8>().0.iter().zip(above.as_chunks::<8>().0) {
+          let delta = pair[0]
+            .abs_diff(pair[4])
+            .max(pair[1].abs_diff(pair[5]))
+            .max(pair[2].abs_diff(pair[6]))
+            .max(pair[3].abs_diff(pair[7]));
+          smooth += usize::from((1..=4).contains(&delta));
+          edges += usize::from(delta > 4);
+          smooth += usize::from((1..=4).contains(&pair[0].abs_diff(up[0])));
+          pairs += 1;
+        }
+      }
+      if edges * 3 > pairs {
+        return Self {
+          filter: Filter::Adaptive,
+          search: Search::Sparse,
+        };
+      }
+      if smooth * 32 < pairs {
+        return Self {
+          filter: Filter::NoFilter,
+          search: Search::Greedy,
+        };
+      }
+    }
+    let mut bytes = Vec::new();
+    let mut price = |adaptive| {
+      bytes.clear();
+      let lines = Scanlines::new(rows, adaptive);
+      for start in (0..rows.rows()).step_by(if pixel == 1 { 128 } else { 64 }) {
+        lines.append(start..(start + 4).min(rows.rows()), &mut bytes);
+      }
+      compress(&bytes, lines.len(), pixel, Search::Sample).len() as u64
+    };
+    let plain = price(false);
+    let adaptive = price(true);
+    let size = bytes.len() as u64;
+    let filtered = if pixel == 1 {
+      adaptive * 4 < plain * 3
+    } else {
+      adaptive * 16 < plain * 15
+    };
+    let search = if adaptive * 16 > size * 3 && adaptive < plain {
+      Search::Sparse
+    } else if plain.min(adaptive) * 8 > size
+      || (filtered && adaptive * 20 > size)
+      || (!filtered && pixel != 1 && (plain * 64 < size || pixel == 4))
+    {
+      Search::Greedy
+    } else {
+      Search::Full
+    };
+    Self {
+      filter: if filtered {
+        Filter::Adaptive
+      } else {
+        Filter::NoFilter
+      },
+      search,
     }
   }
 
@@ -73,118 +107,22 @@ impl PngEncoding {
   }
 
   /// The image data of `pixels` in this encoding, a zlib stream for [`write_image_data`].
-  ///
-  /// The scanline filters inline into the caller, which can be built for speed where this crate is
-  /// built for size.
   #[inline]
   pub fn encode(self, pixels: Pixels<'_>) -> io::Result<Vec<u8>> {
-    self.deflate(pixels.0)
+    Ok(self.compressed(pixels))
   }
 
-  /// Picks the encoding that makes a 1-in-32 row sample of `rgba` smaller, and the segments the
-  /// sample's size says the whole image deflates in.
-  fn pick(rgba: &[u8], width: usize) -> Self {
-    let Some(band) = RowSample::rgba(rgba, width) else {
-      return FLAT_PNG;
-    };
+  fn compressed(self, pixels: Pixels<'_>) -> Vec<u8> {
+    let rows = pixels.0;
+    let scanlines = Scanlines::new(rows, matches!(self.filter, Filter::Adaptive));
     #[cfg(feature = "rayon")]
-    let lens = rayon::join(
-      || band.encoded_len(FLAT_PNG),
-      || band.encoded_len(PHOTO_PNG),
-    );
-    #[cfg(not(feature = "rayon"))]
-    let lens = (band.encoded_len(FLAT_PNG), band.encoded_len(PHOTO_PNG));
-    let (encoding, sample) = match lens {
-      (Some(flat), Some(photo)) if photo < flat => (PHOTO_PNG, photo),
-      (Some(flat), _) => (FLAT_PNG, flat),
-      _ => return FLAT_PNG,
-    };
-
-    encoding.with_segments(sample)
-  }
-
-  /// Flat art's encoding for palette `indices`, which deflate best unfiltered too, with the
-  /// segments a 1-in-32 row sample of them says the image deflates in.
-  fn indexed(indices: &[u8], width: usize) -> Self {
-    RowSample::indexed(indices, width)
-      .and_then(|band| band.encoded_len(FLAT_PNG))
-      .map_or(FLAT_PNG, |sample| FLAT_PNG.with_segments(sample))
-  }
-
-  /// This encoding in the segments a 1-in-32 row sample deflating to `sample` bytes calls for.
-  fn with_segments(self, sample: usize) -> Self {
-    PngEncoding {
-      segments: (sample * ROW_STRIDE / SEGMENT_OUTPUT).clamp(1, MAX_SEGMENTS),
-      ..self
+    if rows.rows() * scanlines.len() >= 8 * deflate::SEGMENT_BYTES {
+      return deflate::parallel(&scanlines, rows.rows(), rows.bytes_per_pixel(), self.search);
     }
+    let mut bytes = Vec::with_capacity(rows.rows() * scanlines.len());
+    scanlines.append(0..rows.rows(), &mut bytes);
+    compress(&bytes, scanlines.len(), rows.bytes_per_pixel(), self.search)
   }
-
-  /// The zlib stream `pixels` deflate to under this encoding, in its segments at once.
-  #[inline]
-  #[optimize(speed)]
-  fn deflate(self, pixels: Rows<'_>) -> io::Result<Vec<u8>> {
-    let scanlines = Scanlines::new(pixels, matches!(self.filter, Filter::Adaptive));
-
-    compress_segmented(
-      pixels.rows(),
-      scanlines.len(),
-      u32::from(self.level),
-      self.segments,
-      |rows, out| scanlines.append(rows, out),
-    )
-  }
-}
-
-/// Every 32nd row of an image, stacked into a band for an encoding to be tried on.
-enum RowSample {
-  Rgba { rgba: Vec<u8>, width: usize },
-  Indexed { indices: Vec<u8>, width: usize },
-}
-
-impl RowSample {
-  /// The sample of RGBA `rgba` rows `width` pixels wide, or `None` when it has under two rows.
-  fn rgba(rgba: &[u8], width: usize) -> Option<Self> {
-    sample_rows(rgba, width * 4).map(|rgba| Self::Rgba { rgba, width })
-  }
-
-  /// The sample of palette `indices` rows `width` pixels wide, or `None` when it has under two
-  /// rows.
-  fn indexed(indices: &[u8], width: usize) -> Option<Self> {
-    sample_rows(indices, width).map(|indices| Self::Indexed { indices, width })
-  }
-
-  /// The bytes the sample's image data deflates to under `encoding`, as `write_image` writes it.
-  fn encoded_len(&self, encoding: PngEncoding) -> Option<usize> {
-    let pixels = match self {
-      Self::Rgba { rgba, width } => Rows::Rgba {
-        rgba,
-        width: *width,
-        keep_alpha: true,
-      },
-      Self::Indexed { indices, width } => Rows::Indexed {
-        indices,
-        width: *width,
-      },
-    };
-
-    encoding.deflate(pixels).ok().map(|stream| stream.len())
-  }
-}
-
-/// Every [`ROW_STRIDE`]th row of `data`, rows `row_bytes` long, or `None` under two rows.
-fn sample_rows(data: &[u8], row_bytes: usize) -> Option<Vec<u8>> {
-  if row_bytes == 0 {
-    return None;
-  }
-
-  let band: Vec<u8> = data
-    .chunks_exact(row_bytes)
-    .step_by(ROW_STRIDE)
-    .flatten()
-    .copied()
-    .collect();
-
-  (band.len() >= 2 * row_bytes).then_some(band)
 }
 
 /// Longest chunk payload PNG allows.
@@ -217,9 +155,82 @@ pub fn write_image_data<W: Write>(
 
 #[cfg(test)]
 mod tests {
-  use png::Filter;
+  use std::io::Cursor;
 
-  use super::{MAX_SEGMENTS, PngEncoding};
+  use png::{ColorType, Decoder, Filter};
+  #[cfg(feature = "rayon")]
+  use rayon::ThreadPoolBuilder;
+  use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
+
+  #[cfg(feature = "rayon")]
+  use super::Search;
+  use super::{Pixels, PngEncoding, Scanlines};
+  use crate::resources::image_buffer::ImageBuffer;
+
+  #[cfg(feature = "rayon")]
+  #[test]
+  fn parallel_segments_keep_the_previous_row_and_one_checksum() {
+    let rgba = band(1024, 2049, |x, y| [x as u8, (y / 4) as u8, 123, 255]);
+    let pixels = Pixels::rgba(&rgba, 1024).unwrap();
+    let encoding = PngEncoding {
+      filter: Filter::Adaptive,
+      search: Search::Greedy,
+    };
+    let encode = |threads| {
+      ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap()
+        .install(|| encoding.encode(pixels).unwrap())
+    };
+    let stream = encode(2);
+    assert_eq!(stream, encode(4));
+    let mut expected = Vec::new();
+    Scanlines::new(pixels.0, true).append(0..2049, &mut expected);
+    let mut raw = vec![0; expected.len()];
+    let (decoded, status) = decompress_slice(&mut raw, &stream, InflateConfig::default());
+    assert_eq!(status, ReturnCode::Ok);
+    assert!(decoded == expected);
+  }
+
+  #[test]
+  fn opaque_buffers_drop_only_the_alpha_channel() {
+    let mut buffer =
+      ImageBuffer::from_rgba_bytes(vec![1, 2, 3, 255, 255, 0, 0, 255], 2, 1).unwrap();
+    for (alpha, color, expected) in [
+      (255, ColorType::Rgb, &[1, 2, 3, 255, 0, 0][..]),
+      (128, ColorType::Rgba, &[1, 2, 3, 255, 255, 0, 0, 128][..]),
+    ] {
+      buffer.data_mut()[4..].copy_from_slice(&[alpha, 0, 0, alpha]);
+      let png = buffer.encode_png().unwrap();
+      let mut reader = Decoder::new(Cursor::new(png)).read_info().unwrap();
+      assert_eq!(reader.info().color_type, color);
+      let mut decoded = [0; 8];
+      let frame = reader.next_frame(&mut decoded).unwrap();
+      assert_eq!(&decoded[..frame.buffer_size()], expected);
+    }
+  }
+
+  #[test]
+  fn noisy_rgb_round_trips_across_blocks() {
+    let mut seed = 17_u32;
+    let rgba: Vec<u8> = (0..45 * 159 * 4)
+      .map(|_| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 24) as u8
+      })
+      .collect();
+    let pixels = Pixels::rgb(&rgba, 45).unwrap();
+    let encoding = PngEncoding::for_pixels(pixels);
+    let stream = encoding.encode(pixels).unwrap();
+    let mut expected = Vec::new();
+    Scanlines::new(pixels.0, matches!(encoding.filter, Filter::Adaptive))
+      .append(0..159, &mut expected);
+    let mut raw = vec![0; 159 * (1 + 45 * 3)];
+    let (decoded, status) = decompress_slice(&mut raw, &stream, InflateConfig::default());
+    assert_eq!(status, ReturnCode::Ok);
+    assert_eq!(decoded, expected);
+  }
 
   fn band(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
     let pixel = &pixel;
@@ -239,38 +250,9 @@ mod tests {
     });
 
     assert!(matches!(
-      PngEncoding::pick(&rgba, 256).filter,
+      PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).filter,
       Filter::NoFilter
     ));
-  }
-
-  #[test]
-  fn small_flat_art_deflates_in_one_segment() {
-    let rgba = band(256, 64, |x, _| {
-      if x < 128 {
-        [20, 40, 60, 255]
-      } else {
-        [200, 40, 60, 255]
-      }
-    });
-
-    assert_eq!(PngEncoding::pick(&rgba, 256).segments, 1);
-  }
-
-  #[test]
-  fn detailed_flat_art_deflates_in_segments() {
-    // Dark marks scattered over white, like a page of text.
-    let rgba = band(1200, 630, |x, y| {
-      if ((x / 2).wrapping_mul(2654435761) ^ (y / 3).wrapping_mul(97)) % 7 == 0 {
-        [20, 40, 60, 255]
-      } else {
-        [255, 255, 255, 255]
-      }
-    });
-    let encoding = PngEncoding::pick(&rgba, 1200);
-
-    assert!(matches!(encoding.filter, Filter::NoFilter));
-    assert_eq!(encoding.segments, MAX_SEGMENTS);
   }
 
   #[test]
@@ -286,7 +268,7 @@ mod tests {
     });
 
     assert!(matches!(
-      PngEncoding::pick(&rgba, 256).filter,
+      PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).filter,
       Filter::Adaptive
     ));
   }

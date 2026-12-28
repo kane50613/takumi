@@ -130,7 +130,7 @@ impl<'a> Scanlines<'a> {
 
 impl Rows<'_> {
   /// Bytes each pixel takes in a scanline.
-  fn bytes_per_pixel(self) -> usize {
+  pub(super) fn bytes_per_pixel(self) -> usize {
     match self {
       Self::Rgba { keep_alpha, .. } => {
         if keep_alpha {

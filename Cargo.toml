@@ -19,6 +19,7 @@ members = [
 exclude = ["**/node_modules/**", "fuzz"]
 
 [workspace.dependencies]
+simd-adler32 = "0.3"
 itoa = "1"
 arc-swap = "1"
 bitflags = "2.13"
@@ -68,11 +69,6 @@ features = ["std"]
 [workspace.dependencies.quick_cache]
 version = "0.7"
 default-features = false
-
-[workspace.dependencies.libz-rs-sys]
-version = "0.6.9"
-default-features = false
-features = ["rust-allocator"]
 
 [workspace.dependencies.flate2]
 version = "1.1"
