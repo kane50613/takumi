@@ -1,6 +1,5 @@
 //! Draws an SVG's flattened ops onto pixels and runs its filters.
 
-mod budget;
 mod drawing;
 mod filter;
 

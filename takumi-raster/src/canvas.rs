@@ -36,8 +36,8 @@ use takumi_core::{
 use crate::{
   BackgroundTile, Bitmap, BorderProperties, Placement, Result,
   error::Error,
-  filter::FilterBudget,
   mul_div_255,
+  pixel_budget::PixelBudget,
   source_over::scale_premultiplied_pixel,
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
 };
@@ -183,8 +183,8 @@ pub(crate) struct Canvas {
   constraint_mask_stack: Vec<MaskStackEntry>,
   /// The cache of the render painting it, which keeps its glyph and shape masks.
   cache: Cache,
-  /// What the filters painted onto it may still process.
-  pub(crate) filter_budget: FilterBudget,
+  /// What the filters painted onto it may still draw.
+  pub(crate) budget: PixelBudget,
 }
 
 pub(crate) struct CanvasSubcanvas {
@@ -213,7 +213,7 @@ impl Canvas {
       origin: Point { x: 0, y: 0 },
       constraint_mask_stack: Vec::new(),
       cache,
-      filter_budget: FilterBudget::default(),
+      budget: PixelBudget::default(),
     })
   }
 
@@ -623,8 +623,8 @@ impl Canvas {
 
   fn localize_placement(&self, placement: Placement) -> Placement {
     Placement {
-      left: placement.left.saturating_sub(self.origin.x),
-      top: placement.top.saturating_sub(self.origin.y),
+      left: placement.left - self.origin.x,
+      top: placement.top - self.origin.y,
       ..placement
     }
   }

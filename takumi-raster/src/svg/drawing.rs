@@ -15,15 +15,13 @@ use takumi_core::{
   path::{Path, Stroke},
 };
 
-use super::{
-  budget::{Budget, Reservation},
-  filter::apply as apply_filter,
-};
+use super::filter::apply as apply_filter;
 use crate::{
   MASK_RUN,
   canvas::{HighpBlend, MaskView, RowBlend, composite_layer},
   coverage,
   gradient::{Gradient, GradientShape, GradientStop, Interpolation},
+  pixel_budget::{PixelBudget, area},
   sampler::{ImageFilter, ImageShader},
   shader::{ShadedPixel, Shader},
   source_over::scale_premultiplied_pixel,
@@ -33,13 +31,50 @@ use takumi_core::{
   paint::SpreadMethod,
   resources::{
     image::{
-      SvgFill, SvgFilters, SvgGradient, SvgImageData, SvgOp, SvgOpPaint, SvgRasterizer,
-      SvgStrokeStyle, within_raster_pixel_budget,
+      MAX_RASTER_PIXELS, SvgFill, SvgFilters, SvgGradient, SvgImageData, SvgOp, SvgOpPaint,
+      SvgRasterizer, SvgStrokeStyle, within_raster_pixel_budget,
     },
     image_buffer::{ImageBuffer, premultiply_pixel},
   },
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm, math::mul_div_255},
 };
+
+/// The pixels nested layers may hold at once, takumi's own limit.
+const MAX_HELD_PIXELS: u64 = 4 * MAX_RASTER_PIXELS;
+/// How many pixels of a path's bounds cost as much as one of a layer.
+const PATH_PIXELS: u64 = 16;
+
+/// The room for the layers inside the one being drawn.
+#[derive(Clone, Copy)]
+pub(super) struct LayerRoom<'a> {
+  budget: &'a PixelBudget,
+  pixels: u64,
+}
+
+impl<'a> LayerRoom<'a> {
+  pub(super) fn new(budget: &'a PixelBudget) -> Self {
+    Self {
+      budget,
+      pixels: MAX_HELD_PIXELS,
+    }
+  }
+
+  pub(super) fn spend(self, pixels: u64) -> Option<()> {
+    self.budget.spend(pixels).ok()
+  }
+
+  /// The room inside a layer of `size`.
+  fn nested(self, size: Size<u32>) -> Option<Self> {
+    // A layer that does not fit ends the drawing, since the picture would lack it.
+    let Some(pixels) = self.pixels.checked_sub(area(size)) else {
+      self.spend(u64::MAX)?;
+      return None;
+    };
+
+    self.spend(area(size))?;
+    Some(Self { pixels, ..self })
+  }
+}
 
 /// A pixmap being drawn on, with the transform and clip that apply to what is drawn.
 struct Target<'a, 'b> {
@@ -48,11 +83,11 @@ struct Target<'a, 'b> {
   clip: Option<Mask>,
   /// The root pixmap grown by twice its size on each side, in this pixmap's pixels, as resvg's `max_bbox`.
   limit: IntRect,
-  budget: &'a Budget,
+  room: LayerRoom<'a>,
 }
 
 impl<'a, 'b> Target<'a, 'b> {
-  fn root(pixmap: &'a mut PixmapMut<'b>, transform: Affine, budget: &'a Budget) -> Option<Self> {
+  fn root(pixmap: &'a mut PixmapMut<'b>, transform: Affine, room: LayerRoom<'a>) -> Option<Self> {
     let width = pixmap.width();
     let height = pixmap.height();
     let limit = IntRect::checked_from_size(
@@ -67,12 +102,8 @@ impl<'a, 'b> Target<'a, 'b> {
       transform,
       clip: None,
       limit,
-      budget,
+      room,
     })
-  }
-
-  fn size(&self) -> Size<u32> {
-    Size::new(self.pixmap.width(), self.pixmap.height())
   }
 
   /// Where a layer sits, from its paint bounds or a filter region within `limit` and the raster budget.
@@ -112,7 +143,8 @@ impl<'a, 'b> Target<'a, 'b> {
   /// Draws ops up to the `Pop` closing the scope they are in, or the end of `ops`.
   fn run(&mut self, ops: &mut Iter<'_, SvgOp>) {
     while let Some(op) = ops.next() {
-      if self.budget.is_exhausted() {
+      // Nothing is left once the picture asked for too much.
+      if self.room.spend(0).is_none() {
         return;
       }
 
@@ -136,14 +168,17 @@ impl<'a, 'b> Target<'a, 'b> {
           {
             continue;
           }
-          let Some(_reserved) = self.budget.reserve(self.size()) else {
+          let outer_room = self.room;
+          let Some(room) = outer_room.nested(self.pixmap.size()) else {
             return;
           };
           let outer = self.clip.take();
 
+          self.room = room;
           self.clip = clipped(outer.as_ref(), path, *evenodd, self);
           self.run(ops);
           self.clip = outer;
+          self.room = outer_room;
         }
         SvgOp::PushOpacity { opacity, bounds } => self.layer(
           ops,
@@ -207,7 +242,7 @@ impl<'a, 'b> Target<'a, 'b> {
       skip_scope(ops);
       return;
     };
-    let Some(_reserved) = self.budget.reserve(bounds.size()) else {
+    let Some(room) = self.room.nested(bounds.size()) else {
       return;
     };
     let Some(mut layer) = Pixmap::new(bounds.size()) else {
@@ -226,13 +261,13 @@ impl<'a, 'b> Target<'a, 'b> {
       transform,
       clip: None,
       limit,
-      budget: self.budget,
+      room,
     }
     .run(ops);
 
     if let Some(filters) = composite.filters {
       for filter in filters.filters() {
-        apply_filter(filter, transform, &mut layer, self.budget);
+        apply_filter(filter, transform, &mut layer, room);
       }
     }
     if let Some(mask) = &composite.mask {
@@ -272,11 +307,7 @@ impl<'a, 'b> Target<'a, 'b> {
     if !within_raster_pixel_budget(scope.width(), scope.height()) {
       return false;
     }
-    // Held for the layer and the clip it is cut by.
-    let (Some(_layer), Some(_clip)) = (
-      self.budget.reserve(scope.size()),
-      self.budget.reserve(scope.size()),
-    ) else {
+    let Some(room) = self.room.nested(scope.size()) else {
       return true;
     };
     let Some(mut layer) = self.pixmap.as_ref().clone_rect(scope) else {
@@ -292,7 +323,7 @@ impl<'a, 'b> Target<'a, 'b> {
       transform,
       clip: None,
       limit,
-      budget: self.budget,
+      room,
     };
     let Some(clip) = clipped(None, path, evenodd, &target) else {
       return false;
@@ -307,11 +338,12 @@ impl<'a, 'b> Target<'a, 'b> {
   /// The mask `ops` draw, which cuts the layer it is pushed with: their alpha, or the luminance of
   /// their unpremultiplied color times their alpha, rounded up.
   fn mask(&self, ops: &[SvgOp], luminance: bool) -> Option<Mask> {
-    let size = self.size();
-    let _reserved = self.budget.reserve(size)?;
-    let mut drawn = Pixmap::new(size)?;
+    let width = self.pixmap.width();
+    let height = self.pixmap.height();
+    let room = self.room.nested(self.pixmap.size())?;
+    let mut drawn = Pixmap::new(Size::new(width, height))?;
 
-    draw(ops, self.transform, &mut drawn.as_mut(), self.budget);
+    draw(ops, self.transform, &mut drawn.as_mut(), room);
 
     let coverage = drawn
       .pixels()
@@ -334,7 +366,7 @@ impl<'a, 'b> Target<'a, 'b> {
       })
       .collect();
 
-    Mask::from_vec(coverage, Pixmap::checked_size(size.width, size.height)?)
+    Mask::from_vec(coverage, Pixmap::checked_size(width, height)?)
   }
 
   fn scope_bounds(&self, scope: Rect<f32>) -> Option<IntRect> {
@@ -371,7 +403,7 @@ impl<'a, 'b> Target<'a, 'b> {
           &fill.paint,
           fill.opacity,
           self.transform,
-          self.budget,
+          self.room,
           &mut tile,
         ) {
           if rect && anti_alias {
@@ -392,7 +424,7 @@ impl<'a, 'b> Target<'a, 'b> {
           &stroke.paint,
           stroke.opacity,
           self.transform,
-          self.budget,
+          self.room,
           &mut tile,
         )
       {
@@ -414,10 +446,6 @@ impl<'a, 'b> Target<'a, 'b> {
     else {
       return;
     };
-
-    if !self.budget.spend_path(bounds.size()) {
-      return;
-    }
 
     let coverage = if anti_alias {
       coverage::fill_path(&local, rule, bounds.size())
@@ -446,10 +474,6 @@ impl<'a, 'b> Target<'a, 'b> {
     else {
       return;
     };
-
-    if !self.budget.spend_path(bounds.size()) {
-      return;
-    }
 
     let origin = Point::new(bounds.left as f32, bounds.top as f32);
 
@@ -484,6 +508,10 @@ impl<'a, 'b> Target<'a, 'b> {
   /// Composites `shader` over the target where `coverage`, a mask over `bounds`, covers it, through
   /// the target's clip.
   fn blit(&mut self, coverage: &[u8], bounds: IntRect, shader: &Shader) {
+    if self.room.spend(area(bounds.size()) / PATH_PIXELS).is_none() {
+      return;
+    }
+
     if shader.draws_in_highp(BlendMode::Normal) {
       let blend = HighpBlend {
         mode: BlendMode::Normal,
@@ -545,24 +573,27 @@ impl<'a, 'b> Target<'a, 'b> {
     height: f32,
     rendering: ImageScalingAlgorithm,
   ) {
-    let decoded;
-    let buffer = match data {
-      SvgImageData::Encoded(bytes) => {
-        let Some(image) = self.budget.decode(bytes) else {
-          return;
-        };
+    // Bytes that do not decode cost their reading.
+    if let SvgImageData::Encoded(bytes) = data
+      && self.room.spend(bytes.len() as u64).is_none()
+    {
+      return;
+    }
 
-        decoded = image;
-        &*decoded
-      }
-      SvgImageData::Bitmap(buffer) => buffer,
+    let Some(buffer) = data.decode() else {
+      return;
     };
     let Some(rect) = Rect::from_xywh(0.0, 0.0, width, height) else {
       return;
     };
-    let Ok(image) = PixmapRef::try_from(buffer) else {
+    let Ok(image) = PixmapRef::try_from(&buffer) else {
       return;
     };
+
+    if self.room.spend(area(image.size())).is_none() {
+      return;
+    }
+
     let transform = self.transform;
     let to_device = |pixmap: PixmapRef<'_>| {
       transform
@@ -573,14 +604,8 @@ impl<'a, 'b> Target<'a, 'b> {
     };
     // Blink paints an SVG `<image>` through `GraphicsContext::DrawImage`, which cc decodes as it
     // decodes an HTML image.
-    let scaled = DecodedImage::new(image, image.bounds(), to_device(image), rendering);
-
-    if matches!(scaled, DecodedImage::MipLevel { .. }) && !self.budget.spend(image.bounds().size())
-    {
-      return;
-    }
-
-    let Some(source) = scaled.pixmap(image) else {
+    let decoded = DecodedImage::new(image, image.bounds(), to_device(image), rendering);
+    let Some(source) = decoded.pixmap(image) else {
       return;
     };
     let Some(image) = ImageShader::new(
@@ -607,17 +632,14 @@ impl<'a, 'b> Target<'a, 'b> {
   }
 }
 
-/// A pattern's tile, with the pixels it holds out of the budget.
-type Tile<'b> = (Pixmap, Reservation<'b>);
-
 /// The shader `paint` at `opacity` draws with under `transform`, rasterizing a pattern's tile into
 /// `tile` at `transform`'s scale. `None` where it paints nothing.
-fn shader_of<'t, 'b>(
+fn shader_of<'t>(
   paint: &SvgOpPaint,
   opacity: f32,
   transform: Affine,
-  budget: &'b Budget,
-  tile: &'t mut Option<Tile<'b>>,
+  room: LayerRoom,
+  tile: &'t mut Option<Pixmap>,
 ) -> Option<Shader<'t>> {
   let gradient = |shape, gradient: &SvgGradient| match Gradient::new(
     shape,
@@ -683,17 +705,17 @@ fn shader_of<'t, 'b>(
       }
 
       let size = Size::new(tile_width, tile_height);
-      let reserved = budget.reserve(size)?;
+      let room = room.nested(size)?;
       let mut pixmap = Pixmap::new(size)?;
 
       draw(
         ops,
         Affine::scale(scale_x, scale_y),
         &mut pixmap.as_mut(),
-        budget,
+        room,
       );
 
-      let (tile, _) = tile.insert((pixmap, reserved));
+      let tile = tile.insert(pixmap);
       let tile_to_device =
         transform * pattern_transform * Affine::scale(1.0 / scale_x, 1.0 / scale_y);
 
@@ -732,21 +754,18 @@ impl SvgRasterizer for SvgPixmapRasterizer {
   ) -> Option<ImageBuffer> {
     let mut pixmap = Pixmap::new(Size::new(width, height))?;
 
-    let budget = Budget::default();
+    let budget = PixelBudget::default();
+    let room = LayerRoom::new(&budget);
 
-    draw(ops, transform, &mut pixmap.as_mut(), &budget);
-
-    if budget.is_exhausted() {
-      return None;
-    }
-
+    draw(ops, transform, &mut pixmap.as_mut(), room);
+    room.spend(0)?;
     ImageBuffer::from_premultiplied_rgba(pixmap.take(), width, height)
   }
 }
 
 /// Draws `ops` onto `pixmap` with `transform` as the canvas transform.
-pub(super) fn draw(ops: &[SvgOp], transform: Affine, pixmap: &mut PixmapMut, budget: &Budget) {
-  if let Some(mut target) = Target::root(pixmap, transform, budget) {
+pub(super) fn draw(ops: &[SvgOp], transform: Affine, pixmap: &mut PixmapMut, room: LayerRoom) {
+  if let Some(mut target) = Target::root(pixmap, transform, room) {
     target.run(&mut ops.iter());
   }
 }
@@ -895,7 +914,7 @@ mod tests {
   use crate::{int_rect::IntRect, pixmap::Pixmap};
   use takumi_core::{geometry::Rect, style::Affine};
 
-  use super::{Budget, SvgPixmapRasterizer, Target};
+  use super::{LayerRoom, PixelBudget, SvgPixmapRasterizer, Target};
   use takumi_core::{
     Fonts,
     context::RenderContext,
@@ -954,15 +973,14 @@ mod tests {
     )
   }
 
-  /// Draws `body` over `size` pixels each way, which it is too much work for.
-  fn is_too_complex(body: &str, size: u32) -> bool {
+  fn draws_too_much(body: &str, size: u32) -> bool {
     matches!(
       try_rasterize(
         &format!(r#"<svg {NS} width="{size}" height="{size}">{body}</svg>"#),
         size,
         Color::black(),
       ),
-      Err(ImageError::SvgTooComplex)
+      Err(ImageError::TooManyPixels)
     )
   }
 
@@ -976,8 +994,8 @@ mod tests {
       )
     };
 
-    assert!(is_too_complex(&nested(8), 8000));
-    assert!(!is_too_complex(&nested(100), 200));
+    assert!(draws_too_much(&nested(8), 8000));
+    assert!(!draws_too_much(&nested(100), 200));
   }
 
   #[test]
@@ -989,8 +1007,8 @@ mod tests {
       )
     };
 
-    assert!(is_too_complex(&filled(40), 100));
-    assert!(!is_too_complex(&filled(4), 100));
+    assert!(draws_too_much(&filled(40), 100));
+    assert!(!draws_too_much(&filled(4), 100));
   }
 
   #[test]
@@ -1159,8 +1177,9 @@ mod tests {
     };
     let mut root = Pixmap::new(Size::new(10, 10)).unwrap();
     let mut root_view = root.as_mut();
-    let budget = Budget::default();
-    let root_target = Target::root(&mut root_view, Affine::IDENTITY, &budget).unwrap();
+    let budget = PixelBudget::default();
+    let root_target =
+      Target::root(&mut root_view, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
     let bounds = root_target.layer_bounds(None, Some(filters)).unwrap();
 
     assert_eq!(
@@ -1175,7 +1194,7 @@ mod tests {
       transform: Affine::translation(20.0, 20.0),
       clip: None,
       limit: root_target.limit.checked_translated(20, 20).unwrap(),
-      budget: &budget,
+      room: LayerRoom::new(&budget),
     };
 
     assert_eq!(
@@ -1188,8 +1207,8 @@ mod tests {
   fn an_isolation_layer_covers_its_paint_bounds() {
     let mut pixmap = Pixmap::new(Size::new(100, 100)).unwrap();
     let mut view = pixmap.as_mut();
-    let budget = Budget::default();
-    let target = Target::root(&mut view, Affine::IDENTITY, &budget).unwrap();
+    let budget = PixelBudget::default();
+    let target = Target::root(&mut view, Affine::IDENTITY, LayerRoom::new(&budget)).unwrap();
 
     assert_eq!(
       target.scope_bounds(Rect {

@@ -171,7 +171,7 @@ impl SvgPicture {
     rasterizer
       .rasterize(&self.ops, transform, width, height)
       .map(Arc::new)
-      .ok_or(ImageError::SvgTooComplex)
+      .ok_or(ImageError::TooManyPixels)
   }
 
   /// The bytes the picture retains, for cache budgeting.
@@ -1007,15 +1007,15 @@ pub enum ImageError {
   /// The operation, or this build, does not render SVG images
   #[error("SVG rendering is not supported by this operation or build")]
   SvgParseNotSupported,
-  /// The SVG draws more pixels than one image may
-  #[error("The SVG draws more pixels than one image may")]
-  SvgTooComplex,
   /// The image source is unknown
   #[error("The image source is unknown")]
   Unknown,
   /// The pixmap size is invalid
   #[error("The pixmap size is invalid")]
   InvalidPixmapSize,
+  /// The layers, patterns and filters of a picture draw more pixels than takumi allows
+  #[error("The picture draws too many pixels")]
+  TooManyPixels,
   /// The buffer size does not match the target image size
   #[error("The buffer size does not match the target image size")]
   MismatchedBufferSize,

@@ -107,11 +107,6 @@ pub enum Error {
   #[error("Invalid viewport dimensions: a canvas holds 1 to 64 megapixels")]
   InvalidViewport,
 
-  /// The filters of one render, nested filtered elements included, passed over more pixels than
-  /// a render processes.
-  #[error("Filters process more than {0} pixels in one render")]
-  TooMuchFiltering(u64),
-
   /// A page size that is not finite or not larger than zero, or a page `f32` cannot end below its top.
   #[error("Page size must be finite and larger than zero")]
   InvalidPageSize,

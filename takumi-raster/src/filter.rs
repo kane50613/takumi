@@ -1,8 +1,12 @@
 use std::mem;
 
-use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
+use crate::{
+  pixel_budget::{PixelBudget, area},
+  pixmap::{Pixmap, PixmapMut, PixmapRef},
+};
+#[cfg(feature = "svg")]
+use takumi_core::Error;
 use takumi_core::{
-  Error,
   filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
   paint::SpreadMethod,
@@ -26,8 +30,6 @@ use crate::{
   },
   within_pixmap_pixel_budget,
 };
-#[cfg(feature = "svg")]
-use takumi_core::resources::image::ImageError;
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
 /// `under_alpha`, as source-over does.
@@ -94,82 +96,10 @@ fn padding_of(reach: f32) -> i32 {
   (reach.ceil() as i32).clamp(0, MAX_FILTER_PADDING)
 }
 
-/// The most pixels the filters of one render process, counting each pass over one, a resource
-/// limit: a chain of filters or a nest of filtered elements multiplies the work of its pixels.
-const MAX_FILTERED_PIXELS: u64 = 1 << 30;
-
-/// The passes a backdrop's mask, upright copy, and composite cost, by their time next to a blur's.
-const BACKDROP_PASSES: u64 = 8;
-
-/// The passes over itself every page of a document may filter, whatever the pages before it spent.
-#[cfg(feature = "pages")]
-const PAGE_PASSES: u64 = 32;
-
-/// The pixels the filters of a render may still process.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct FilterBudget(u64);
-
-impl Default for FilterBudget {
-  fn default() -> Self {
-    Self(MAX_FILTERED_PIXELS)
-  }
-}
-
-impl FilterBudget {
-  /// Counts a pass over `width` by `height` pixels. A pass that does not fit fails, as does every
-  /// one after it.
-  pub(crate) fn charge(&mut self, width: u32, height: u32) -> Result<()> {
-    self.charge_passes(1, width, height)
-  }
-
-  /// Why an SVG filter that drew from this budget failed.
-  #[cfg(feature = "svg")]
-  fn svg_error(&self) -> Error {
-    if self.0 == 0 {
-      Error::TooMuchFiltering(MAX_FILTERED_PIXELS)
-    } else {
-      Error::ImageResolveError(ImageError::InvalidPixmapSize)
-    }
-  }
-
-  /// This budget for the next page of `size`, with at least [`PAGE_PASSES`] passes over it, so a
-  /// long document of filtered pages renders.
-  #[cfg(feature = "pages")]
-  pub(crate) fn for_page(self, size: Size<u32>) -> Self {
-    Self(
-      self
-        .0
-        .max(PAGE_PASSES * u64::from(size.width) * u64::from(size.height)),
-    )
-  }
-
-  fn charge_passes(&mut self, passes: u64, width: u32, height: u32) -> Result<()> {
-    match self
-      .0
-      .checked_sub(passes * u64::from(width) * u64::from(height))
-    {
-      Some(left) => {
-        self.0 = left;
-        Ok(())
-      }
-      None => {
-        self.0 = 0;
-        Err(Error::TooMuchFiltering(MAX_FILTERED_PIXELS))
-      }
-    }
-  }
-}
-
-fn apply_color_filters(
-  pixmap: &mut PixmapMut<'_>,
-  filters: &mut ColorFilters,
-  budget: &mut FilterBudget,
-) -> Result<()> {
+fn apply_color_filters(pixmap: &mut PixmapMut<'_>, filters: &mut ColorFilters) {
   if !filters.is_empty() {
-    budget.charge(pixmap.width(), pixmap.height())?;
     mem::take(filters).apply(pixmap.data_mut().as_chunks_mut::<4>().0);
   }
-  Ok(())
 }
 
 impl CanvasViewport {
@@ -239,7 +169,7 @@ impl Backdrop {
   /// canvas's when the element only scales and moves, and upright at its scale otherwise.
   /// <https://source.chromium.org/chromium/chromium/src/+/main:components/viz/service/display/skia_renderer.cc>
   pub(crate) fn new(
-    canvas: &mut Canvas,
+    canvas: &Canvas,
     border: BorderProperties,
     layout_size: Size<f32>,
     transform: Affine,
@@ -277,10 +207,6 @@ impl Backdrop {
     else {
       return Ok(None);
     };
-    canvas
-      .filter_budget
-      .charge_passes(BACKDROP_PASSES, visible.size.width, visible.size.height)?;
-
     let mut paths = Vec::new();
 
     border.append_mask_commands(&mut paths, layout_size, Point::ZERO);
@@ -329,7 +255,7 @@ impl Backdrop {
       context.current_color,
       reference_box,
       desired,
-      &mut canvas.filter_budget,
+      &canvas.budget,
     )?
     else {
       return Ok(None);
@@ -509,7 +435,7 @@ pub(crate) fn filter_image(
   current_color: AbsoluteColor,
   reference_box: SceneBounds,
   desired: SceneBounds,
-  budget: &mut FilterBudget,
+  budget: &PixelBudget,
 ) -> Result<Option<FilterImage>> {
   // A scale past `f32` spreads nothing it could bound.
   let scale = scale.map(|axis| if axis.is_finite() { axis } else { 0.0 });
@@ -532,6 +458,8 @@ pub(crate) fn filter_image(
   }
 
   for (index, filter) in filters.iter().enumerate() {
+    budget.spend(area(image.pixmap.size()))?;
+
     if let Some(tables) = filter.transfer_tables() {
       color_filters.push_tables(tables);
       continue;
@@ -544,7 +472,7 @@ pub(crate) fn filter_image(
       continue;
     }
 
-    apply_color_filters(&mut image.pixmap.as_mut(), &mut color_filters, budget)?;
+    apply_color_filters(&mut image.pixmap.as_mut(), &mut color_filters);
 
     let wanted = wanted_after[index];
 
@@ -571,7 +499,7 @@ pub(crate) fn filter_image(
 
         let (width, height) = (image.pixmap.width(), image.pixmap.height());
 
-        budget.charge(width, height)?;
+        budget.spend(area(image.pixmap.size()))?;
         apply_blur_rgba_bytes(
           image.pixmap.data_mut(),
           width,
@@ -589,10 +517,7 @@ pub(crate) fn filter_image(
           height: image.pixmap.height() as f32,
         };
         let shadow = SizedShadow::from_text_shadow(drop_shadow, sizing, current_color, size);
-
-        budget.charge(image.pixmap.width(), image.pixmap.height())?;
-
-        let Some(mask) = ShadowMask::of(image.pixmap.as_ref(), &shadow, scale)? else {
+        let Some(mask) = ShadowMask::of(image.pixmap.as_ref(), &shadow, scale, budget)? else {
           continue;
         };
         let written = mask
@@ -610,7 +535,7 @@ pub(crate) fn filter_image(
         );
 
         image = next;
-        budget.charge(image.pixmap.width(), image.pixmap.height())?;
+        budget.spend(area(image.pixmap.size()))?;
         mask.composite_under(&mut image.pixmap.as_mut(), at, shadow.color);
       }
       #[cfg(feature = "svg")]
@@ -644,21 +569,13 @@ pub(crate) fn filter_image(
           reference_box.top - image.origin.y,
         );
 
-        apply_to_layer(
-          &svg,
-          image.pixmap.data_mut(),
-          width,
-          height,
-          at,
-          &mut budget.0,
-        )
-        .ok_or_else(|| budget.svg_error())?;
+        apply_to_layer(&svg, image.pixmap.data_mut(), width, height, at, budget)?;
       }
       _ => {}
     }
   }
 
-  apply_color_filters(&mut image.pixmap.as_mut(), &mut color_filters, budget)?;
+  apply_color_filters(&mut image.pixmap.as_mut(), &mut color_filters);
 
   Ok(Some(image))
 }
@@ -675,7 +592,12 @@ struct ShadowMask {
 
 impl ShadowMask {
   /// The shadow `source`, a layer drawn at `scale`, casts, or none where it casts nothing.
-  fn of(source: PixmapRef<'_>, shadow: &SizedShadow, scale: Point<f32>) -> Result<Option<Self>> {
+  fn of(
+    source: PixmapRef<'_>,
+    shadow: &SizedShadow,
+    scale: Point<f32>,
+    budget: &PixelBudget,
+  ) -> Result<Option<Self>> {
     let (source_width, source_height) = (source.width(), source.height());
     let shadow_alpha = shadow.color.0[3];
 
@@ -703,6 +625,9 @@ impl ShadowMask {
     let Some(area) = checked_area(width, height, 1) else {
       return Ok(None);
     };
+
+    budget.spend(area as u64)?;
+
     let mut alpha = vec![0; area];
 
     for y in 0..bounds.height {
@@ -876,42 +801,35 @@ mod tests {
       AbsoluteColor::BLACK,
       bounds,
       bounds,
-      &mut FilterBudget::default(),
+      &PixelBudget::default(),
     )
     .unwrap()
     .map_or([0; 4], |image| image.pixmap.as_ref().pixels()[0])
   }
 
   #[test]
-  fn filtering_stops_at_what_a_render_may_process() {
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((4, 4)))
-      .build();
-    // Room for two passes over the image, spent over two filtered elements.
-    let mut budget = FilterBudget(40);
-    let mut blur = || {
-      let image = FilterImage {
-        pixmap: Pixmap::new(Size::new(4, 4)).unwrap(),
-        origin: Point { x: 0, y: 0 },
-      };
-      let bounds = image.bounds();
+  fn a_shadow_spends_the_room_its_blur_needs() {
+    let mut pixmap = Pixmap::new(Size::new(4, 4)).unwrap();
 
-      filter_image(
-        image,
-        &[Filter::Blur(Length::Px(0.0))],
-        &sizing,
-        UNSCALED,
-        AbsoluteColor::BLACK,
-        bounds,
-        bounds,
-        &mut budget,
-      )
-      .map(|_| ())
+    pixmap.data_mut().fill(255);
+
+    let shadow = SizedShadow {
+      offset_x: 0.0,
+      offset_y: 0.0,
+      blur_radius: 100.0,
+      spread_radius: 0.0,
+      color: Color::black(),
     };
 
-    assert!(blur().is_ok());
-    assert!(blur().is_ok());
-    assert!(matches!(blur(), Err(Error::TooMuchFiltering(_))));
+    assert!(
+      ShadowMask::of(
+        pixmap.as_ref(),
+        &shadow,
+        UNSCALED,
+        &PixelBudget::new(10_000)
+      )
+      .is_err()
+    );
   }
 
   /// A square of red, `blur` run over it in a layer drawn at `scale`.
@@ -940,7 +858,7 @@ mod tests {
       AbsoluteColor::BLACK,
       bounds,
       bounds,
-      &mut FilterBudget::default(),
+      &PixelBudget::default(),
     )
     .unwrap()
     .unwrap();
@@ -1053,6 +971,7 @@ mod tests {
       PixmapRef::from_bytes(image.as_raw(), Size::new(16, 16)).unwrap(),
       &shadow,
       UNSCALED,
+      &PixelBudget::default(),
     )?;
 
     Ok(())
