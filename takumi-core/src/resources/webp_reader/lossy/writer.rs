@@ -20,6 +20,7 @@ struct Partition {
 }
 
 impl Partition {
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn new() -> Self {
     Self {
       bytes: Vec::new(),
@@ -29,7 +30,8 @@ impl Partition {
     }
   }
 
-  #[inline]
+  #[cfg_attr(not(target_arch = "wasm32"), inline)]
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn bit(&mut self, one: bool, probability: u8) {
     let split = 1 + (((self.range - 1) * u32::from(probability)) >> 8);
     if one {
@@ -58,6 +60,7 @@ impl Partition {
     }
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn number(&mut self, value: u32, length: u32) {
     for i in (0..length).rev() {
       self.bit(value & (1 << i) != 0, 128);
@@ -77,6 +80,7 @@ impl Partition {
   }
 
   // https://www.rfc-editor.org/rfc/rfc6386#section-9.3
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn frame(segments: &[Segment; 3], counts: [u32; 3], probabilities: &[u8]) -> (Self, [u8; 2]) {
     let [detail, flat, smooth] = counts;
     let mut header = Self::new();
@@ -125,6 +129,7 @@ impl Partition {
     (header, map)
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size))]
   fn luma(&mut self, y: u8) {
     self.bit(true, 145);
     let high = matches!(y, HORIZONTAL | GRADIENT);
@@ -135,6 +140,7 @@ impl Partition {
     );
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size))]
   fn chroma(&mut self, uv: u8) {
     for (mode, probability) in [(DC, 142), (VERTICAL, 114), (HORIZONTAL, 183)] {
       self.bit(uv != mode, probability);
@@ -155,6 +161,7 @@ struct Tokens {
 }
 
 impl Tokens {
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn new() -> Self {
     Self {
       bits: Partition::new(),
@@ -164,6 +171,7 @@ impl Tokens {
     }
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn bit(&mut self, one: bool, index: usize) {
     if self.probabilities.is_empty() {
       if index < NODES {
@@ -175,10 +183,12 @@ impl Tokens {
     }
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size))]
   fn fixed(&mut self, one: bool, probability: u8) {
     self.bit(one, NODES + usize::from(probability));
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size))]
   fn train(&mut self) {
     if !self.probabilities.is_empty() {
       return;
@@ -215,6 +225,7 @@ impl Tokens {
     }
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size))]
   fn block(&mut self, block: &[i16; 16], kind: usize, above: &mut u8, left: &mut u8) {
     let mut context = usize::from(*above + *left);
     let first = usize::from(kind == 0);
@@ -247,6 +258,7 @@ impl Tokens {
     }
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size))]
   fn magnitude(&mut self, n: u16, p: usize) {
     self.bit(n > 4, p + 3);
     if n <= 4 {
@@ -278,6 +290,7 @@ impl Tokens {
 }
 
 // https://chromium.googlesource.com/webm/libwebp/+/main/src/dsp/enc.c#FTransform_C
+#[cfg_attr(target_arch="wasm32", optimize(size))]
 fn forward(mut values: [i32; 16]) -> [i32; 16] {
   for row in values.as_chunks_mut::<4>().0 {
     let [a, b, c, d] = *row;
@@ -298,6 +311,7 @@ fn forward(mut values: [i32; 16]) -> [i32; 16] {
   values
 }
 
+#[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
 fn quantize(values: [i32; 16], steps: [i32; 2]) -> ([i16; 16], [i16; 16]) {
   let mut levels = [0; 16];
   let reconstructed = array::from_fn(|i| {
@@ -316,6 +330,7 @@ struct Samples {
 }
 
 impl Samples {
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn new(pixels: &[[u8; 4]], width: usize, height: usize, (x, y): (usize, usize)) -> Self {
     let mut samples = Self {
       y: [0; 256],
@@ -356,6 +371,7 @@ impl Samples {
     samples
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn segment(&self, step: i32) -> usize {
     if self.y == [self.y[0]; 256] && self.uv.iter().all(|plane| *plane == [plane[0]; 64]) {
       return FLAT;
@@ -391,6 +407,7 @@ impl Samples {
 
 type Position = (usize, usize);
 
+#[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
 fn predict<const N: usize>(
   planes: &mut [Plane],
   sources: &[[u8; N]],
@@ -427,6 +444,7 @@ fn predict<const N: usize>(
   (best.1, false)
 }
 
+#[cfg_attr(target_arch="wasm32", optimize(size))]
 fn coefficient_cost(block: &[i16; 16]) -> u32 {
   let mut cost = 0;
   let mut end = 0;
@@ -441,6 +459,7 @@ fn coefficient_cost(block: &[i16; 16]) -> u32 {
 }
 
 impl Plane {
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn try_small(
     &mut self,
     pos: Position,
@@ -502,6 +521,7 @@ impl Plane {
     Some(mask)
   }
 
+  #[cfg_attr(target_arch="wasm32", optimize(size), inline(never))]
   fn encode(
     &mut self,
     pos: Position,
@@ -546,6 +566,7 @@ impl Plane {
   }
 }
 
+#[cfg_attr(target_arch="wasm32", optimize(size))]
 fn chunk(file: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
   file.extend(tag);
   file.extend((data.len() as u32).to_le_bytes());
@@ -554,6 +575,7 @@ fn chunk(file: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
 }
 
 /// Encodes an RGBA picture as a VP8 key frame with a lossless alpha plane.
+#[cfg_attr(target_arch="wasm32", optimize(size))]
 pub fn encode_webp_lossy(rgba: &[u8], (width, height): (u32, u32), quality: u8) -> Option<Vec<u8>> {
   if !(1..16384).contains(&width)
     || !(1..16384).contains(&height)
