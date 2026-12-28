@@ -1903,7 +1903,6 @@ dependencies = [
  "smallvec",
  "takumi-core",
  "typed-builder",
- "write-fonts",
  "xmp-writer",
  "yoke",
 ]
@@ -2269,18 +2268,6 @@ checksum = "18e241e21bf0690cf99541caedf959c02c24f36f0bafec8f142ed4e6505ba774"
 dependencies = [
  "bitflags",
  "windows-sys",
-]
-
-[[package]]
-name = "write-fonts"
-version = "0.56.0"
-source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#d493ee3fdfbe7704892c65c8452f826cc57fd44d"
-dependencies = [
- "font-types",
- "indexmap",
- "kurbo",
- "log",
- "read-fonts",
 ]
 
 [[package]]

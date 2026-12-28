@@ -51,7 +51,6 @@ thin-vec = "0.2"
 thiserror = "2.0"
 typed-builder = "0.23"
 wasm-bindgen = "0.2"
-write-fonts = "0.56"
 xmp-writer = "0.3"
 yoke = "0.8"
 
@@ -270,8 +269,6 @@ opt-level = "z"
 [profile.release.package.takumi-paint-wasm]
 strip = "debuginfo"
 opt-level = "z"
-[profile.release.package.write-fonts]
-opt-level = "z"
 [profile.release.package.pdf-writer]
 opt-level = "z"
 [profile.release.package.xmp-writer]
@@ -307,10 +304,6 @@ git = "https://github.com/kane50613/fontations"
 rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
 [patch.crates-io.font-types]
-git = "https://github.com/kane50613/fontations"
-rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
-
-[patch.crates-io.write-fonts]
 git = "https://github.com/kane50613/fontations"
 rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
