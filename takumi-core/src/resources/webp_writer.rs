@@ -8,11 +8,11 @@ type Pixel = [u8; 4];
 
 /// The symbols of green are 256 levels, then 24 lengths of runs.
 const LEVELS: usize = 256;
-const CACHE_BITS: u32 = 9;
+/// Limits cache trials to a byte of index per color.
+const CACHE_BITS: u32 = u8::BITS;
 const SYMBOLS: usize = CACHE_BASE + (1 << CACHE_BITS);
 const CACHE_BASE: usize = LEVELS + 24;
 const BLOCK: usize = 32;
-const HISTORY: usize = 1 << 17;
 const MAX_DISTANCE: usize = (1 << 20) - 120;
 
 /// The longest run one length stands for.
@@ -46,164 +46,179 @@ pub fn encode_webp_lossless(
     return None;
   }
 
-  let pixels = rgba.as_chunks::<4>().0;
+  let mut pixels = rgba.as_chunks::<4>().0.to_vec();
+
+  for [red, green, blue, _] in &mut pixels {
+    *red = red.wrapping_sub(*green);
+    *blue = blue.wrapping_sub(*green);
+  }
+
   let width = width as usize;
-  let mut edges = 0_usize;
-  let mut gray = 0_usize;
-  let mut seen = [false; 2048];
-  for pair in pixels.as_chunks::<16>().0 {
-    let [red, green, blue, _] = pair[0];
-    seen[color_hash(pair[0])] = true;
-    gray += usize::from(red == green && green == blue);
-    edges += usize::from(pair[0] != pair[1]);
+  let mut bits = Bits::new(b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0".to_vec());
+
+  bits.write(0x2F, 8);
+  bits.write(width as u32 - 1, 14);
+  bits.write(height - 1, 14);
+  bits.write(has_alpha as u32, 4);
+  bits.write(0b101, 3);
+
+  let modes = predictors(&pixels, width);
+
+  if !modes.is_empty() {
+    bits.write(1 | ((BLOCK.ilog2() - 2) << 3), 6);
+    bits.stream(&modes, width.div_ceil(BLOCK), false);
+    subtract_predictions(&mut pixels, width, &modes);
   }
-  let samples = pixels.len().div_ceil(16);
-  let plans: &[Plan] = if edges * 8 < samples {
-    if gray * 2 > samples {
-      &[Plan::Gray]
-    } else {
-      &[Plan::Direct]
-    }
-  } else if edges * 2 > samples && seen.iter().filter(|&&used| used).count() > seen.len() / 2 {
-    &[Plan::Adaptive]
-  } else {
-    &[Plan::Direct, Plan::Left, Plan::Above, Plan::Adaptive]
-  };
-  plans
-    .iter()
-    .map(|plan| plan.encode(pixels, width, has_alpha))
-    .min_by_key(Vec::len)
+
+  bits.write(0, 1);
+  bits.stream(&pixels, width, true);
+
+  let mut file = bits.finish();
+  let data = file.len() - 20;
+
+  if data % 2 == 1 {
+    file.push(0);
+  }
+
+  let size = file.len() - 8;
+
+  file[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+  file[16..20].copy_from_slice(&(data as u32).to_le_bytes());
+  Some(file)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Plan {
-  Direct,
-  Gray,
-  Left,
-  Above,
-  Adaptive,
-  Metadata,
-}
+/// Subtracts each prediction before its neighbors are changed.
+#[optimize(speed)]
+fn subtract_predictions(pixels: &mut [Pixel], width: usize, modes: &[Pixel]) {
+  let stride = width.div_ceil(BLOCK);
 
-impl Plan {
-  fn encode(self, pixels: &[Pixel], width: usize, has_alpha: bool) -> Vec<u8> {
-    let height = pixels.len() / width;
-    let mut bits = Bits::new(b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0".to_vec());
-    bits.write(0x2F, 8);
-    bits.write(width as u32 - 1, 14);
-    bits.write(height as u32 - 1, 14);
-    bits.write(has_alpha as u32, 4);
-    bits.write(0b101, 3);
-    let mut residual = pixels.to_vec();
-    for pixel in &mut residual {
-      pixel[0] = pixel[0].wrapping_sub(pixel[1]);
-      pixel[2] = pixel[2].wrapping_sub(pixel[1]);
-    }
-    if matches!(self, Self::Left | Self::Above | Self::Adaptive) {
-      let modes = if self == Self::Adaptive {
-        bits.write(1 | 3 << 3, 6);
-        let modes = predictors(&residual, width);
-        bits.stream(&modes, width.div_ceil(BLOCK), Self::Metadata);
-        modes
+  for row in (0..pixels.len() / width).rev() {
+    let start = row * width;
+
+    for column in (0..width).rev() {
+      let index = start + column;
+      let prediction = if index == 0 {
+        [0, 0, 0, 255]
+      } else if row == 0 {
+        pixels[index - 1]
+      } else if column == 0 {
+        pixels[index - width]
       } else {
-        bits.write(0b11_1001, 6);
-        bits.write(0, 1);
-        for symbol in [if self == Self::Left { 1 } else { 2 }, 0, 0, 0, 0] {
-          bits.write_lone_symbol(symbol);
+        let left = pixels[index - 1];
+        let above = pixels[index - width];
+        let corner = pixels[index - width - 1];
+
+        match modes[row / BLOCK * stride + column / BLOCK][1] {
+          1 => left,
+          2 => above,
+          7 => array::from_fn(|channel| average(left[channel], above[channel])),
+          11 => select(left, above, corner),
+          _ => array::from_fn(|channel| gradient(left[channel], above[channel], corner[channel])),
         }
-        Vec::new()
       };
-      for i in (0..residual.len()).rev() {
-        let prediction = if i == 0 {
-          [0, 0, 0, 255]
-        } else if i < width {
-          residual[i - 1]
-        } else if i % width == 0 || self == Self::Above {
-          residual[i - width]
-        } else if self == Self::Left {
-          residual[i - 1]
-        } else {
-          let mode = modes[i / width / BLOCK * width.div_ceil(BLOCK) + i % width / BLOCK][1];
-          let left = residual[i - 1];
-          let above = residual[i - width];
-          let corner = residual[i - width - 1];
-          match mode {
-            1 => left,
-            2 => above,
-            7 => array::from_fn(|j| average(left[j], above[j])),
-            11 => select(left, above, corner),
-            _ => array::from_fn(|j| gradient(left[j], above[j], corner[j])),
-          }
-        };
-        residual[i] = array::from_fn(|j| residual[i][j].wrapping_sub(prediction[j]));
-      }
+
+      pixels[index] =
+        array::from_fn(|channel| pixels[index][channel].wrapping_sub(prediction[channel]));
     }
-    bits.write(0, 1);
-    bits.stream(&residual, width, self);
-    let mut file = bits.finish();
-    let data = file.len() - 20;
-
-    if data % 2 == 1 {
-      file.push(0);
-    }
-
-    let size = file.len() - 8;
-
-    file[4..8].copy_from_slice(&(size as u32).to_le_bytes());
-    file[16..20].copy_from_slice(&(data as u32).to_le_bytes());
-    file
   }
 }
 
+/// The mean rounded down, per the lossless format.
 fn average(left: u8, above: u8) -> u8 {
   ((u16::from(left) + u16::from(above)) / 2) as u8
 }
 
+/// Extrapolates the change from the upper left to both neighbors.
 fn gradient(left: u8, above: u8, corner: u8) -> u8 {
   (i16::from(left) + i16::from(above) - i16::from(corner)).clamp(0, 255) as u8
 }
 
+/// Chooses a predictor per block and compares its residuals with untransformed literals.
+/// Runs shared with the left or the preceding row can be copied for either plan.
 #[optimize(speed)]
 fn predictors(pixels: &[Pixel], width: usize) -> Vec<Pixel> {
   let height = pixels.len() / width;
   let mut modes = Vec::new();
-  for y in (0..height).step_by(BLOCK) {
-    for x in (0..width).step_by(BLOCK) {
-      let mut scores = [0u32; 5];
-      for row in y.max(1)..(y + BLOCK).min(height) {
-        for col in x.max(1)..(x + BLOCK).min(width) {
-          let i = row * width + col;
-          let left = pixels[i - 1];
-          let above = pixels[i - width];
-          let corner = pixels[i - width - 1];
+  let mut direct = Histogram::new();
+  let mut horizontal = Histogram::new();
+  let mut vertical = Histogram::new();
+
+  const MAX_TRIAL_ROWS_PER_BLOCK: usize = 4;
+
+  for row in (1..height).step_by(BLOCK / MAX_TRIAL_ROWS_PER_BLOCK) {
+    for column in 1..width {
+      let index = row * width + column;
+      let pixel = pixels[index];
+      let left = pixels[index - 1];
+      let above = pixels[index - width];
+
+      if pixel != left {
+        horizontal.add(Token::Literal(array::from_fn(|channel| {
+          pixel[channel].wrapping_sub(left[channel])
+        })));
+
+        if pixel != above {
+          direct.add(Token::Literal(pixel));
+        }
+      }
+
+      if pixel != above {
+        vertical.add(Token::Literal(array::from_fn(|channel| {
+          pixel[channel].wrapping_sub(above[channel])
+        })));
+      }
+    }
+  }
+
+  if horizontal.bits().min(vertical.bits()) + 6.0 >= direct.bits() {
+    return modes;
+  }
+
+  for top in (0..height).step_by(BLOCK) {
+    for start in (0..width).step_by(BLOCK) {
+      let mut scores = [0_u32; 5];
+
+      for row in top.max(1)..(top + BLOCK).min(height) {
+        for column in start.max(1)..(start + BLOCK).min(width) {
+          let index = row * width + column;
+          let pixel = pixels[index];
+          let left = pixels[index - 1];
+          let above = pixels[index - width];
+          let corner = pixels[index - width - 1];
+
           let selected = select(left, above, corner);
-          for j in 0..3 {
-            let l = left[j];
-            let u = above[j];
-            for (score, predicted) in
-              scores
-                .iter_mut()
-                .zip([l, u, average(l, u), selected[j], gradient(l, u, corner[j])])
-            {
-              let error = pixels[i][j].wrapping_sub(predicted) as i8;
-              *score += (u32::from(error.unsigned_abs()) * 2 + 1).ilog2();
+
+          for channel in 0..4 {
+            let horizontal = left[channel];
+            let vertical = above[channel];
+            let estimates = [
+              horizontal,
+              vertical,
+              average(horizontal, vertical),
+              selected[channel],
+              gradient(horizontal, vertical, corner[channel]),
+            ];
+
+            for (mode, estimate) in estimates.into_iter().enumerate() {
+              let error = pixel[channel].wrapping_sub(estimate);
+
+              scores[mode] += (u32::from((error as i8).unsigned_abs()) * 2 + 1).ilog2();
             }
           }
         }
       }
-      let best = (1..scores.len()).fold(0, |best, index| {
-        if scores[index] < scores[best] {
-          index
-        } else {
-          best
-        }
-      });
-      let mode = [1, 2, 7, 11, 12][best];
-      modes.push([0, mode, 0, 255]);
+
+      let best = (0..scores.len())
+        .min_by_key(|&mode| scores[mode])
+        .unwrap_or_default();
+
+      modes.push([0, [1, 2, 7, 11, 12][best], 0, 255]);
     }
   }
+
   modes
 }
+
 /// The symbol of a run's length, with the number of extra bits and their value.
 #[inline]
 fn run_symbol(length: usize) -> (usize, u32, u32) {
@@ -309,6 +324,7 @@ impl Code {
       }
       next = next.wrapping_shl(1);
     }
+
     code
   }
 
@@ -342,6 +358,7 @@ impl Code {
     let mut length = limit;
 
     symbols.sort_by_key(|&symbol| counts[symbol]);
+
     for symbol in symbols {
       while with_length[length] == 0 {
         length -= 1;
@@ -350,6 +367,414 @@ impl Code {
       self.lengths[symbol] = length as u8;
     }
   }
+}
+
+/// Chooses the closer neighbor in the format’s Manhattan distance.
+fn select(left: Pixel, above: Pixel, corner: Pixel) -> Pixel {
+  let delta = (0..4)
+    .map(|channel| {
+      i32::from(above[channel].abs_diff(corner[channel]))
+        - i32::from(left[channel].abs_diff(corner[channel]))
+    })
+    .sum::<i32>();
+
+  if delta < 0 { left } else { above }
+}
+
+/// The earlier strings starting with the same pixels, newest first.
+struct Matches {
+  table: Vec<[u32; 2]>,
+}
+
+impl Matches {
+  /// Bounds the work spent indexing the interior of one copy.
+  const MAX_INSERTIONS: usize = 512;
+  const MAX_BUCKETS: usize = 1 << 16;
+  const PREFIX: usize = 3;
+
+  fn new(length: usize) -> Self {
+    let capacity = length.next_power_of_two();
+
+    Self {
+      table: vec![[0; 2]; capacity.min(Self::MAX_BUCKETS)],
+    }
+  }
+
+  /// Only positions with a complete prefix participate in either lookup or insertion.
+  fn key(&self, pixels: &[Pixel], at: usize) -> Option<usize> {
+    let [first, second, third] = pixels[at..].first_chunk::<{ Self::PREFIX }>()?;
+    let hash = u32::from_le_bytes(*first)
+      .wrapping_mul(0x1E35_A7BD)
+      .wrapping_add(u32::from_le_bytes(*second).wrapping_mul(0x9E37_79B9))
+      .wrapping_add(u32::from_le_bytes(*third).rotate_left(13));
+
+    Some((hash ^ (hash >> 16)) as usize & (self.table.len() - 1))
+  }
+
+  fn insert(&mut self, key: usize, at: usize) {
+    self.table[key] = [at as u32 + 1, self.table[key][0]];
+  }
+
+  /// Finds the longest copy, preferring a neighbor on ties.
+  #[optimize(speed)]
+  fn longest(
+    &self,
+    pixels: &[Pixel],
+    at: usize,
+    width: usize,
+    key: usize,
+    mut best: usize,
+  ) -> Option<(usize, usize)> {
+    let [recent, earlier] = self.table[key];
+    let mut distance = 0;
+    let limit = (pixels.len() - at).min(MAX_RUN);
+
+    for offset in [
+      width,
+      1,
+      at + 1 - recent as usize,
+      at + 1 - earlier as usize,
+    ] {
+      if best >= limit {
+        break;
+      }
+
+      if offset > at || offset > MAX_DISTANCE || pixels[at + best] != pixels[at + best - offset] {
+        continue;
+      }
+
+      let mut length = 0;
+
+      while length < limit && pixels[at + length] == pixels[at + length - offset] {
+        length += 1;
+      }
+
+      if length > best {
+        best = length;
+        distance = offset;
+      }
+    }
+
+    (distance != 0).then_some((best, distance))
+  }
+
+  /// Compares a copy with a literal and the next copy, allowing a bit per channel.
+  fn find(&mut self, pixels: &[Pixel], at: usize, width: usize) -> Option<(usize, usize)> {
+    let key = self.key(pixels, at)?;
+    let found = self.longest(pixels, at, width, key, Self::PREFIX - 1);
+
+    self.insert(key, at);
+
+    let (length, distance) = found?;
+
+    if length < MAX_RUN
+      && let Some(next) = self.key(pixels, at + 1)
+      && let Some((longer, offset)) = self.longest(pixels, at + 1, width, next, length)
+      && copy_cost(longer, offset, width)
+        < copy_cost(length, distance, width) + (longer - length) * size_of::<Pixel>()
+    {
+      return None;
+    }
+
+    if distance != 1
+      && distance != width
+      && copy_cost(length, distance, width) >= length * size_of::<Pixel>()
+    {
+      return None;
+    }
+
+    if length < Self::MAX_INSERTIONS {
+      for index in at + 1..at + length {
+        if let Some(key) = self.key(pixels, index) {
+          self.insert(key, index);
+        }
+      }
+    }
+
+    Some((length, distance))
+  }
+}
+
+/// A literal, a reference to a recent color or a copy of earlier pixels.
+#[derive(Clone, Copy)]
+enum Token {
+  Literal(Pixel),
+  Cached(u16),
+  Copy { length: u16, distance: u32 },
+}
+
+/// Extra bits plus the bits for a length and a distance from their alphabets.
+fn copy_cost(length: usize, distance: usize, width: usize) -> usize {
+  let (length_symbol, length_bits, _) = run_symbol(length);
+  let (distance_symbol, distance_bits, _) = run_symbol(distance_code(distance, width));
+
+  (length_bits + distance_bits + (length_symbol + 1).ilog2() + (distance_symbol + 1).ilog2())
+    as usize
+}
+
+/// Gives adjacent pixels the short distances reserved for them.
+fn distance_code(distance: usize, width: usize) -> usize {
+  if distance == width {
+    1
+  } else if distance == 1 {
+    2
+  } else if distance == width + 1 {
+    3
+  } else if distance + 1 == width {
+    4
+  } else if distance == 2 * width {
+    5
+  } else if distance == 2 {
+    6
+  } else {
+    distance + 120
+  }
+}
+
+/// Frequencies of green, red, blue, alpha and distance symbols.
+#[derive(Clone)]
+struct Histogram {
+  counts: [u32; SYMBOLS + 3 * LEVELS + 40],
+}
+
+impl Histogram {
+  fn new() -> Self {
+    Self {
+      counts: [0; SYMBOLS + 3 * LEVELS + 40],
+    }
+  }
+
+  fn add(&mut self, token: Token) {
+    match token {
+      Token::Literal([red, green, blue, alpha]) => {
+        self.counts[usize::from(green)] += 1;
+        self.counts[SYMBOLS + usize::from(red)] += 1;
+        self.counts[SYMBOLS + LEVELS + usize::from(blue)] += 1;
+        self.counts[SYMBOLS + 2 * LEVELS + usize::from(alpha)] += 1;
+      }
+      Token::Cached(index) => self.counts[CACHE_BASE + usize::from(index)] += 1,
+      Token::Copy { length, distance } => {
+        self.counts[LEVELS + run_symbol(usize::from(length)).0] += 1;
+        self.counts[SYMBOLS + 3 * LEVELS + run_symbol(distance as usize).0] += 1;
+      }
+    }
+  }
+
+  fn channels(&self) -> [&[u32]; 5] {
+    let (green, rest) = self.counts.split_at(SYMBOLS);
+    let (red, rest) = rest.split_at(LEVELS);
+    let (blue, rest) = rest.split_at(LEVELS);
+    let (alpha, distance) = rest.split_at(LEVELS);
+
+    [green, red, blue, alpha, distance]
+  }
+
+  /// Entropy of the symbols plus an allowance for the lengths in the code header.
+  fn bits(&self) -> f64 {
+    let mut bits = 0.0;
+
+    for channel in self.channels() {
+      let mut total = 0.0;
+      let mut used = 0;
+
+      for &count in channel {
+        if count != 0 {
+          let frequency = f64::from(count);
+
+          used += 1;
+          total += frequency;
+          bits += 3.0 - frequency * frequency.log2();
+        }
+      }
+
+      bits += if used > 2 {
+        (4 + 3 * LENGTH_ORDER.len()) as f64
+      } else {
+        4.0
+      };
+
+      if total > 0.0 {
+        bits += total * total.log2();
+      }
+    }
+
+    bits
+  }
+}
+
+/// The cache size minimizing the entropy of the same sequence of copies and literals.
+#[optimize(speed)]
+fn cache_size(tokens: &[Token], pixels: &[Pixel]) -> u32 {
+  const MAX_TRIAL_TOKENS: usize = 1 << 12;
+
+  let mut best = 0;
+  let mut cost = f64::INFINITY;
+
+  for bits in 0..=CACHE_BITS {
+    let mut colors = [[0; 4]; 1 << CACHE_BITS];
+    let mut frequencies = Histogram::new();
+    let mut start = 0;
+
+    for &token in tokens.iter().take(MAX_TRIAL_TOKENS) {
+      let end = start + token.length();
+
+      frequencies.add(token.cached(&mut colors, bits, &pixels[start..end]));
+      start = end;
+    }
+
+    let estimate = frequencies.bits() + if bits == 0 { 0.0 } else { 4.0 };
+
+    if estimate < cost {
+      best = bits;
+      cost = estimate;
+    }
+  }
+
+  best
+}
+
+impl Token {
+  fn length(self) -> usize {
+    match self {
+      Self::Copy { length, .. } => usize::from(length),
+      _ => 1,
+    }
+  }
+
+  /// Copies update the cache just as if the pixels were written one by one.
+  fn cached(self, colors: &mut [Pixel], bits: u32, pixels: &[Pixel]) -> Self {
+    if bits == 0 {
+      return self;
+    }
+
+    if let Self::Literal(pixel) = self {
+      let index = color_hash(pixel, bits);
+
+      if colors[index] == pixel {
+        return Self::Cached(index as u16);
+      }
+
+      colors[index] = pixel;
+    } else if let Self::Copy { distance: 2, .. } = self {
+      colors[color_hash(pixels[0], bits)] = pixels[0];
+    } else {
+      for &pixel in pixels {
+        colors[color_hash(pixel, bits)] = pixel;
+      }
+    }
+
+    self
+  }
+}
+
+/// The lossless format takes the upper bits of the product in ARGB order.
+fn color_hash([red, green, blue, alpha]: Pixel, bits: u32) -> usize {
+  (u32::from_be_bytes([alpha, red, green, blue]).wrapping_mul(0x1E35_A7BD) >> (32 - bits)) as usize
+}
+
+/// Splits blocks by their estimated bits per pixel while the saved bits pay for the map.
+#[optimize(speed)]
+fn groups(
+  tokens: &[Token],
+  width: usize,
+  height: usize,
+  main: bool,
+) -> (Vec<Pixel>, Vec<Histogram>) {
+  const MAX_GROUPS: usize = 4;
+  let stride = width.div_ceil(BLOCK);
+  let mut map = vec![[0, 0, 0, 255]; stride * height.div_ceil(BLOCK)];
+  let mut whole = Histogram::new();
+
+  for &token in tokens {
+    whole.add(token);
+  }
+
+  if !main || map.len() == 1 {
+    return (map, vec![whole]);
+  }
+
+  let mut prices = [0_u8; SYMBOLS + 3 * LEVELS + 40];
+  let mut offset = 0;
+
+  for channel in whole.channels() {
+    let total = channel.iter().sum::<u32>();
+
+    for &count in channel {
+      if count > 0 {
+        prices[offset] = (total.div_ceil(count)).ilog2() as u8;
+      }
+
+      offset += 1;
+    }
+  }
+
+  let mut costs = vec![0_u32; map.len()];
+  let mut at = 0;
+
+  for &token in tokens {
+    let cost = match token {
+      Token::Literal([red, green, blue, alpha]) => {
+        prices[usize::from(green)]
+          + prices[SYMBOLS + usize::from(red)]
+          + prices[SYMBOLS + LEVELS + usize::from(blue)]
+          + prices[SYMBOLS + 2 * LEVELS + usize::from(alpha)]
+      }
+      Token::Cached(index) => prices[CACHE_BASE + usize::from(index)],
+      Token::Copy { length, distance } => {
+        let (length, length_bits, _) = run_symbol(usize::from(length));
+        let (distance, distance_bits, _) = run_symbol(distance as usize);
+        prices[LEVELS + length]
+          + prices[SYMBOLS + 3 * LEVELS + distance]
+          + (length_bits + distance_bits) as u8
+      }
+    };
+
+    costs[at / width / BLOCK * stride + at % width / BLOCK] += u32::from(cost);
+    at += token.length();
+  }
+
+  let mut best = whole.bits();
+  let mut histograms = vec![whole];
+
+  while histograms.len() < MAX_GROUPS {
+    let mut sums = [(0_u64, 0_u64); MAX_GROUPS];
+
+    for (pixel, &cost) in map.iter().zip(&costs) {
+      let (sum, count) = &mut sums[usize::from(pixel[1])];
+
+      *sum += u64::from(cost);
+      *count += 1;
+    }
+
+    let mut split = map.clone();
+
+    for (pixel, &cost) in split.iter_mut().zip(&costs) {
+      let (sum, count) = sums[usize::from(pixel[1])];
+      pixel[1] = 2 * pixel[1] + u8::from(u64::from(cost) * count > sum);
+    }
+
+    let mut trial = vec![Histogram::new(); histograms.len() * 2];
+    let mut at = 0;
+
+    for &token in tokens {
+      let block = at / width / BLOCK * stride + at % width / BLOCK;
+      trial[usize::from(split[block][1])].add(token);
+      at += token.length();
+    }
+
+    let estimate = trial.iter().map(Histogram::bits).sum::<f64>()
+      + (split.len() * trial.len().ilog2() as usize) as f64;
+
+    if estimate >= best {
+      break;
+    }
+
+    best = estimate;
+    histograms = trial;
+    map = split;
+  }
+
+  (map, histograms)
 }
 
 /// Bits written after the bytes of `output`, lowest first.
@@ -374,6 +799,7 @@ impl Bits {
   fn write(&mut self, bits: u32, count: u32) {
     self.pending |= u64::from(bits) << self.count;
     self.count += count;
+
     if self.count >= 32 {
       self
         .output
@@ -395,282 +821,100 @@ impl Bits {
   /// Writes a code of one symbol below 256.
   fn write_lone_symbol(&mut self, symbol: usize) {
     self.write(1, 2);
+
     if symbol <= 1 {
       self.write((symbol as u32) << 1, 2);
     } else {
       self.write((symbol as u32) << 1 | 1, 9);
     }
   }
-}
 
-fn select(left: Pixel, above: Pixel, corner: Pixel) -> Pixel {
-  let delta = (0..4)
-    .map(|i| i32::from(above[i].abs_diff(corner[i])) - i32::from(left[i].abs_diff(corner[i])))
-    .sum::<i32>();
-  if delta < 0 { left } else { above }
-}
-
-fn key(pixels: &[Pixel], i: usize) -> usize {
-  let x = u32::from_le_bytes(pixels[i]);
-  let y = u32::from_le_bytes(pixels[i + 1]);
-  (x.wrapping_mul(0x1E35_A7BD)
-    .wrapping_add(y.wrapping_mul(0x9E37_79B9))
-    >> 16) as usize
-}
-
-struct Matches {
-  table: Vec<u32>,
-  chain: Vec<u32>,
-}
-
-impl Matches {
-  fn new() -> Self {
-    Self {
-      table: vec![0; 1 << 16],
-      chain: vec![0; HISTORY],
-    }
-  }
-
-  fn insert(&mut self, pixels: &[Pixel], at: usize) {
-    let hash = key(pixels, at);
-    self.chain[at % HISTORY] = self.table[hash];
-    self.table[hash] = at as u32;
-  }
-
-  fn find(
-    &mut self,
-    pixels: &[Pixel],
-    at: usize,
-    width: usize,
-    plan: Plan,
-  ) -> Option<(usize, usize)> {
-    if at + 2 >= pixels.len() {
-      return None;
-    }
-    let mut best = 2;
-    let mut distance = 0;
-
-    let k = key(pixels, at);
-    let mut previous = self.table[k] as usize;
-    let recent = at - previous;
-    let max = (pixels.len() - at).min(MAX_RUN);
-    let attempts = match plan {
-      Plan::Gray => 32,
-      Plan::Adaptive => 3,
-      _ => 20,
-    };
-    for step in 0..attempts {
-      let offset = match step {
-        0 => 1,
-        1 => width,
-        2 => recent,
-        _ => {
-          if previous == 0 {
-            break;
-          }
-          let next = self.chain[previous % HISTORY] as usize;
-          if next >= previous {
-            break;
-          }
-          previous = next;
-          at - previous
-        }
-      };
-      if best >= max {
-        break;
-      }
-      if offset > at || offset > MAX_DISTANCE || pixels[at + best] != pixels[at + best - offset] {
-        continue;
-      }
-      let mut n = 0;
-      while n < max && pixels[at + n] == pixels[at + n - offset] {
-        n += 1;
-      }
-      if n > best
-        && (offset <= 1 || offset == width || n >= if plan == Plan::Adaptive { 6 } else { 3 })
-      {
-        best = n;
-        distance = offset;
-      }
-    }
-    self.insert(pixels, at);
-    if plan == Plan::Gray && distance != 0 && best < 64 && at + best + 2 < pixels.len() {
-      let next = at + 1;
-      let mut candidate = self.table[key(pixels, next)] as usize;
-      for _ in 0..16 {
-        if next - candidate > MAX_DISTANCE {
-          break;
-        }
-        if pixels[candidate + best] == pixels[next + best]
-          && pixels[candidate..candidate + best + 1] == pixels[next..next + best + 1]
-        {
-          return None;
-        }
-        let v = self.chain[candidate % HISTORY] as usize;
-        if v >= candidate {
-          break;
-        }
-        candidate = v;
-      }
-    }
-
-    if distance == 0 {
-      return None;
-    }
-    if best < 512 {
-      for j in at + 1..(at + best).min(pixels.len() - 1) {
-        self.insert(pixels, j);
-      }
-    }
-    Some((best, distance))
-  }
-}
-
-#[derive(Clone, Copy)]
-enum Token {
-  Literal(Pixel),
-  Cached(u16),
-  Copy { length: u16, distance: u32 },
-}
-
-fn distance_code(dist: usize, w: usize) -> usize {
-  if dist == w {
-    1
-  } else if dist == 1 {
-    2
-  } else if dist == w + 1 {
-    3
-  } else if dist + 1 == w {
-    4
-  } else if dist == 2 * w {
-    5
-  } else if dist == 2 {
-    6
-  } else {
-    dist + 120
-  }
-}
-
-impl Bits {
-  fn stream(&mut self, pixels: &[Pixel], width: usize, plan: Plan) {
-    let main = plan != Plan::Metadata;
-    let cache_bits = match plan {
-      Plan::Metadata => 0,
-      Plan::Gray => 2,
-      Plan::Adaptive => 6,
-      _ => CACHE_BITS,
-    };
-    let cache = cache_bits > 0;
-    let mut colors = [[0; 4]; 1 << CACHE_BITS];
-    self.write(cache as u32, 1);
-    if cache {
-      self.write(cache_bits, 4);
-    }
-    let groups = main && pixels.len() > 4096 && matches!(plan, Plan::Gray | Plan::Adaptive);
-    let stride = width.div_ceil(BLOCK);
-    let mut map = vec![[0, 0, 0, 255]; stride * (pixels.len() / width).div_ceil(BLOCK)];
-    if groups {
-      for (idx, m) in map.iter_mut().enumerate() {
-        let x = idx % stride * BLOCK;
-        let y = idx / stride * BLOCK;
-        let mut total = 0;
-        let mut chroma = false;
-        for yy in y..(y + BLOCK).min(pixels.len() / width) {
-          for v in &pixels[yy * width + x..yy * width + (x + BLOCK).min(width)] {
-            chroma |= v[0] != 0 || v[2] != 0;
-            total += (v[1] as i8).unsigned_abs() as u32;
-          }
-        }
-        m[1] = if plan != Plan::Adaptive {
-          chroma as u8
-        } else if total < 1024 {
-          0
-        } else if total < 4096 {
-          1
-        } else if total < 12288 {
-          2
-        } else {
-          3
-        };
-      }
-    }
-    if main {
-      self.write(groups as u32, 1);
-      if groups {
-        self.write(3, 3);
-        self.stream(&map, stride, Plan::Metadata);
-      }
-    }
-    let group_count = map
-      .iter()
-      .fold(1, |count, pixel| count.max(1 + usize::from(pixel[1])));
-    let mut histograms = vec![[[0; SYMBOLS]; 5]; group_count];
-    let mut matches = Matches::new();
+  /// Writes the tokens with the selected cache and one set of codes per group.
+  #[optimize(speed)]
+  fn stream(&mut self, pixels: &[Pixel], width: usize, main: bool) {
+    let mut matches = Matches::new(pixels.len());
     let mut tokens = Vec::new();
-    let mut i = 0;
-    while i < pixels.len() {
-      let group = if groups {
-        map[i / width / BLOCK * stride + i % width / BLOCK][1] as usize
-      } else {
-        0
-      };
-      let counts = &mut histograms[group];
-      let start = i;
-      let mut repeated = false;
-      let token = if let Some((length, dist)) = matches.find(pixels, i, width, plan) {
-        repeated = dist == 1;
-        let distance = distance_code(dist, width);
-        counts[1][LEVELS + run_symbol(length).0] += 1;
-        counts[4][run_symbol(distance).0] += 1;
-        i += length;
+    let mut at = 0;
+
+    while at < pixels.len() {
+      let token = if let Some((length, distance)) = matches.find(pixels, at, width) {
         Token::Copy {
           length: length as u16,
-          distance: distance as u32,
+          distance: distance_code(distance, width) as u32,
         }
       } else {
-        let pixel = pixels[i];
-        i += 1;
-        let idx = color_hash(pixel) >> (11 - cache_bits);
-        if cache && colors[idx] == pixel {
-          counts[1][CACHE_BASE + idx] += 1;
-          Token::Cached(idx as u16)
-        } else {
-          for (channel, value) in counts.iter_mut().zip(pixel) {
-            channel[value as usize] += 1;
-          }
-          Token::Literal(pixel)
-        }
+        Token::Literal(pixels[at])
       };
-      tokens.push((group as u8, token));
-      if cache {
-        for &v in &pixels[start..if repeated { start + 1 } else { i }] {
-          colors[color_hash(v) >> (11 - cache_bits)] = v;
-        }
+
+      at += token.length();
+      tokens.push(token);
+    }
+
+    let cache_bits = if main { cache_size(&tokens, pixels) } else { 0 };
+    let mut symbols = CACHE_BASE;
+
+    self.write(u32::from(cache_bits != 0), 1);
+
+    if cache_bits != 0 {
+      self.write(cache_bits, 4);
+      symbols += 1 << cache_bits;
+
+      let mut colors = [[0; 4]; 1 << CACHE_BITS];
+      let mut start = 0;
+
+      for token in &mut tokens {
+        let end = start + token.length();
+
+        *token = token.cached(&mut colors, cache_bits, &pixels[start..end]);
+        start = end;
       }
     }
-    let codes: Vec<_> = histograms
-      .iter()
-      .map(|counts| {
-        let g = self.write_code(
-          &counts[1][..if cache {
-            CACHE_BASE + (1 << cache_bits)
-          } else {
-            CACHE_BASE
-          }],
-        );
-        let r = self.write_code(&counts[0][..LEVELS]);
-        let b = self.write_code(&counts[2][..LEVELS]);
-        let alpha = self.write_code(&counts[3][..LEVELS]);
-        let d = self.write_code(&counts[4][..40]);
-        [g, r, b, alpha, d]
-      })
-      .collect();
-    for (group, token) in tokens {
-      let [green, red, blue, alpha, distances] = &codes[usize::from(group)];
+
+    let (map, histograms) = groups(&tokens, width, pixels.len() / width, main);
+    let stride = width.div_ceil(BLOCK);
+
+    if main {
+      self.write(u32::from(histograms.len() > 1), 1);
+
+      if histograms.len() > 1 {
+        self.write(BLOCK.ilog2() - 2, 3);
+        self.stream(&map, stride, false);
+      }
+    }
+
+    let mut codes = Vec::new();
+
+    for histogram in histograms {
+      let [green, red, blue, alpha, distances] = histogram.channels();
+
+      codes.push([
+        self.write_code(&green[..symbols]),
+        self.write_code(red),
+        self.write_code(blue),
+        self.write_code(alpha),
+        self.write_code(distances),
+      ]);
+    }
+
+    let mut at = 0;
+
+    for token in tokens {
+      let group = if codes.len() == 1 {
+        0
+      } else {
+        usize::from(map[at / width / BLOCK * stride + at % width / BLOCK][1])
+      };
+      let [green, red, blue, alpha, distances] = &codes[group];
+
+      at += token.length();
+
       match token {
         Token::Cached(index) => self.symbol(green, CACHE_BASE + usize::from(index)),
-        Token::Literal([r, g, b, a]) => {
-          for (code, value) in [(green, g), (red, r), (blue, b), (alpha, a)] {
+        Token::Literal(pixel) => {
+          for (code, value) in [green, red, blue, alpha]
+            .into_iter()
+            .zip([pixel[1], pixel[0], pixel[2], pixel[3]])
+          {
             self.symbol(code, usize::from(value));
           }
         }
@@ -680,6 +924,7 @@ impl Bits {
             (distances, distance as usize, 0),
           ] {
             let (symbol, bits, value) = run_symbol(number);
+
             self.symbol(code, symbol + offset);
             self.write(value, bits);
           }
@@ -688,87 +933,100 @@ impl Bits {
     }
   }
 
-  fn symbol(&mut self, c: &Code, s: usize) {
-    self.write(c.codes[s] as u32, c.lengths[s] as u32);
+  /// Writes one symbol of an already declared code.
+  fn symbol(&mut self, code: &Code, symbol: usize) {
+    self.write(
+      u32::from(code.codes[symbol]),
+      u32::from(code.lengths[symbol]),
+    );
   }
-}
 
-fn color_hash([r, g, b, a]: Pixel) -> usize {
-  (u32::from_be_bytes([a, r, g, b]).wrapping_mul(0x1E35_A7BD) >> 21) as usize
-}
-
-impl Bits {
+  /// Writes a short code directly or run-length encodes the symbol lengths.
   fn write_code(&mut self, counts: &[u32]) -> Code {
     let code = Code::new(counts, MAX_CODE_LENGTH);
     let mut header_lengths = code.lengths;
-    let mut ids = counts
+    let mut symbols = counts
       .iter()
       .enumerate()
-      .filter(|&(_, &v)| v > 0)
-      .map(|(i, _)| i);
-    let first = ids.next().unwrap_or(0);
-    let second = ids.next();
+      .filter(|&(_, &length)| length > 0)
+      .map(|(index, _)| index);
+    let first = symbols.next().unwrap_or(0);
+    let second = symbols.next();
+
     if first < 256 && second.is_none() {
       self.write_lone_symbol(first);
       return code;
     }
+
     if second.is_none() {
       header_lengths[first] = 1;
     }
+
     let lengths = &header_lengths[..counts.len()];
-    if let Some(b) = second
-      && b < 256
-      && ids.next().is_none()
+
+    if let Some(other) = second
+      && other < 256
+      && symbols.next().is_none()
     {
       self.write(3, 2);
       self.write((first > 1) as u32, 1);
       self.write(first as u32, if first > 1 { 8 } else { 1 });
-      self.write(b as u32, 8);
+      self.write(other as u32, 8);
       return code;
     }
-    let mut freq = [0; 19];
-    let mut seq = Vec::new();
-    let mut i = 0;
-    while i < lengths.len() {
-      let v = lengths[i] as usize;
-      let n = lengths[i..]
+
+    let mut frequencies = [0; 19];
+    let mut sequence = Vec::new();
+    let mut index = 0;
+
+    while index < lengths.len() {
+      let length = lengths[index] as usize;
+      let run = lengths[index..]
         .iter()
-        .take(if v == 0 { 138 } else { 7 })
-        .take_while(|&&x| x as usize == v)
+        .take(if length == 0 { 138 } else { 7 })
+        .take_while(|&&next| next as usize == length)
         .count();
-      let (sym, bits, val, len) = if v == 0 && n >= 11 {
-        (18, 7, n - 11, n)
-      } else if v == 0 && n >= 3 {
-        (17, 3, n - 3, n)
-      } else if v != 0 && n >= 4 {
-        freq[v] += 1;
-        seq.push((v, 0, 0));
-        (16, 2, n - 4, n)
+      let (symbol, bits, value, consumed) = if length == 0 && run >= 11 {
+        (18, 7, run - 11, run)
+      } else if length == 0 && run >= 3 {
+        (17, 3, run - 3, run)
+      } else if length != 0 && run >= 4 {
+        frequencies[length] += 1;
+        sequence.push((length, 0, 0));
+        (16, 2, run - 4, run)
       } else {
-        (v, 0, 0, 1)
+        (length, 0, 0, 1)
       };
-      seq.push((sym, bits, val));
-      freq[sym] += 1;
-      i += len;
+      sequence.push((symbol, bits, value));
+      frequencies[symbol] += 1;
+      index += consumed;
     }
-    let lc = Code::new(&freq, MAX_LENGTH_CODE_LENGTH);
+
+    let length_code = Code::new(&frequencies, MAX_LENGTH_CODE_LENGTH);
     let size = LENGTH_ORDER
       .iter()
-      .rposition(|&v| freq[v as usize] > 0)
+      .rposition(|&length| frequencies[length as usize] > 0)
       .unwrap_or_default()
       .max(3)
       + 1;
     self.write(0, 1);
     self.write(size as u32 - 4, 4);
-    for &s in &LENGTH_ORDER[..size] {
-      let i = s as usize;
-      self.write(lc.lengths[i].max((freq[i] > 0) as u8) as u32, 3);
+
+    for &symbol in &LENGTH_ORDER[..size] {
+      let index = symbol as usize;
+      self.write(
+        length_code.lengths[index].max((frequencies[index] > 0) as u8) as u32,
+        3,
+      );
     }
+
     self.write(0, 1);
-    for (sym, bits, val) in seq {
-      self.symbol(&lc, sym);
-      self.write(val as u32, bits);
+
+    for (symbol, bits, value) in sequence {
+      self.symbol(&length_code, symbol);
+      self.write(value as u32, bits);
     }
+
     code
   }
 }
