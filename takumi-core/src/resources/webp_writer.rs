@@ -4,6 +4,8 @@
 
 use std::{array, cmp::Ordering, collections::BinaryHeap};
 
+use super::pixel_runs::equal;
+
 type Pixel = [u8; 4];
 
 /// The symbols of green are 256 levels, then 24 lengths of runs.
@@ -106,6 +108,7 @@ fn subtract_predictions(pixels: &mut [Pixel], width: usize, modes: &[Pixel]) {
 
   let from_above = modes.len() == 1 && modes[0][1] == 2;
 
+  let mut output = vec![[0; 4]; if from_above { 0 } else { width }];
   for row in (1..pixels.len() / width).rev() {
     let start = row * width;
 
@@ -120,30 +123,69 @@ fn subtract_predictions(pixels: &mut [Pixel], width: usize, modes: &[Pixel]) {
       continue;
     }
 
-    for column in (0..width).rev() {
-      let index = start + column;
-      let prediction = if column == 0 {
-        pixels[index - width]
-      } else {
-        let left = pixels[index - 1];
-        let above = pixels[index - width];
-        let corner = pixels[index - width - 1];
+    let (before, current) = pixels.split_at_mut(start);
+    let above = &before[start - width..];
+    let source = &current[..width];
+    let modes = &modes[row / BLOCK * stride..];
 
-        match modes[row / BLOCK * stride + column / BLOCK][1] {
-          1 => left,
-          2 => above,
-          // At the right edge VP8L uses the first pixel of the current row.
-          3 => pixels[index - width + 1],
-          4 => corner,
-          7 => array::from_fn(|channel| average(left[channel], above[channel])),
-          11 => select(left, above, corner),
-          _ => array::from_fn(|channel| gradient(left[channel], above[channel], corner[channel])),
+    output[0] = array::from_fn(|i| source[0][i].wrapping_sub(above[0][i]));
+
+    for (block, mode) in modes[..stride].iter().enumerate() {
+      let from = (block * BLOCK).max(1);
+      let end = ((block + 1) * BLOCK).min(width);
+      let here = &source[from..end];
+      let left = &source[from - 1..end - 1];
+      let up = &above[from..end];
+      let residual = &mut output[from..end];
+
+      match mode[1] {
+        1 | 2 => {
+          let prediction = if mode[1] == 1 { left } else { up };
+
+          if here == prediction {
+            residual.fill([0; 4]);
+          } else {
+            for ((output, &value), &estimate) in residual
+              .as_flattened_mut()
+              .iter_mut()
+              .zip(here.as_flattened())
+              .zip(prediction.as_flattened())
+            {
+              *output = value.wrapping_sub(estimate);
+            }
+          }
         }
-      };
+        7 => {
+          for (((output, &value), &horizontal), &vertical) in residual
+            .as_flattened_mut()
+            .iter_mut()
+            .zip(here.as_flattened())
+            .zip(left.as_flattened())
+            .zip(up.as_flattened())
+          {
+            *output = value.wrapping_sub(average(horizontal, vertical));
+          }
+        }
+        other => {
+          for (column, output) in (from..end).zip(residual) {
+            let left = source[column - 1];
+            let corner = above[column - 1];
+            let top = above[column];
+            let prediction = match other {
+              // VP8L wraps the upper right neighbor to the start of this row.
+              3 => above.get(column + 1).copied().unwrap_or(source[0]),
+              4 => corner,
+              11 => select(left, top, corner),
+              _ => array::from_fn(|i| gradient(left[i], top[i], corner[i])),
+            };
 
-      pixels[index] =
-        array::from_fn(|channel| pixels[index][channel].wrapping_sub(prediction[channel]));
+            *output = array::from_fn(|i| source[column][i].wrapping_sub(prediction[i]));
+          }
+        }
+      }
     }
+
+    current[..width].copy_from_slice(&output);
   }
 
   for column in (1..width).rev() {
@@ -187,6 +229,7 @@ fn predictors(pixels: &[Pixel], width: usize) -> (Vec<Pixel>, Stream) {
   const MAX_TRIAL_ROWS_PER_BLOCK: usize = 4;
   const ROW_STEP: usize = BLOCK / MAX_TRIAL_ROWS_PER_BLOCK;
   const SAMPLE_STEP: usize = 2;
+  const SAMPLE_MASK: u32 = u32::MAX / ((1 << SAMPLE_STEP) - 1);
   const MODES: [u8; 7] = [1, 2, 7, 11, 12, 3, 4];
 
   let sampled = (height - 1).div_ceil(ROW_STEP) * (width - 1);
@@ -246,8 +289,20 @@ fn predictors(pixels: &[Pixel], width: usize) -> (Vec<Pixel>, Stream) {
       for row in (top.max(1)..(top + BLOCK).min(height)).step_by(SAMPLE_STEP) {
         let first = start + (row / SAMPLE_STEP) % SAMPLE_STEP;
 
-        for column in (first.max(1)..(start + BLOCK).min(width)).step_by(SAMPLE_STEP) {
-          let index = row * width + column;
+        let from = first.max(1);
+        let end = (start + BLOCK).min(width);
+        let index = row * width + from;
+        let mut changed = if from < end {
+          let (left, above) = equal(pixels, index, width);
+          !(left & above) & (u32::MAX >> (BLOCK - (end - from))) & SAMPLE_MASK
+        } else {
+          0
+        };
+
+        while changed != 0 {
+          let index = index + changed.trailing_zeros() as usize;
+          changed &= changed - 1;
+
           let pixel = pixels[index];
           let left = pixels[index - 1];
           let above = pixels[index - width];
@@ -275,6 +330,16 @@ fn predictors(pixels: &[Pixel], width: usize) -> (Vec<Pixel>, Stream) {
             }
           }
         }
+      }
+
+      if scores == [0; MODES.len()] {
+        let previous = if start == 0 { width.div_ceil(BLOCK) } else { 1 };
+        modes.push(if modes.is_empty() {
+          [0, 1, 0, 255]
+        } else {
+          modes[modes.len() - previous]
+        });
+        continue;
       }
 
       let best = (0..scores.len())
@@ -535,7 +600,42 @@ impl Matches {
   }
 
   /// Compares a copy with a literal and the next copy, allowing a bit per channel.
+  #[optimize(speed)]
   fn find(&mut self, pixels: &[Pixel], at: usize, width: usize) -> Option<(usize, usize)> {
+    if at >= width
+      && at + BLOCK <= pixels.len()
+      && (pixels[at..at + Self::PREFIX] == pixels[at - 1..at - 1 + Self::PREFIX]
+        || pixels[at..at + Self::PREFIX] == pixels[at - width..at - width + Self::PREFIX])
+    {
+      let (left, above) = equal(pixels, at, width);
+      let mut length = left.trailing_ones().max(above.trailing_ones()) as usize;
+
+      // Two matching prefixes already cover both starts considered by lazy matching.
+      if length >= Self::PREFIX * 2 {
+        let distance = if above.trailing_ones() > left.trailing_ones() {
+          width
+        } else {
+          1
+        };
+        let limit = (pixels.len() - at).min(MAX_RUN);
+
+        while length.is_multiple_of(BLOCK) && length + BLOCK <= limit {
+          let (left, above) = equal(pixels, at + length, width);
+          let same = if distance == 1 { left } else { above };
+          length += same.trailing_ones() as usize;
+
+          if same != u32::MAX {
+            return Some((length, distance));
+          }
+        }
+
+        while length < limit && pixels[at + length] == pixels[at + length - distance] {
+          length += 1;
+        }
+        return Some((length, distance));
+      }
+    }
+
     let key = self.key(pixels, at)?;
     let found = self.longest(pixels, at, width, key, Self::PREFIX - 1);
 
@@ -559,7 +659,7 @@ impl Matches {
       return None;
     }
 
-    if length < Self::MAX_INSERTIONS {
+    if distance != 1 && distance != width && length < Self::MAX_INSERTIONS {
       for index in at + 1..at + length {
         if let Some(key) = self.key(pixels, index) {
           self.insert(key, index);
@@ -956,12 +1056,13 @@ impl Bits {
         let end = start + token.length();
 
         if let Token::Copy { distance, .. } = *token {
-          // Distance code 2 repeats a single pixel. One insertion has the same effect.
-          let copied = if distance == 2 {
-            &pixels[start..start + 1]
-          } else {
-            &pixels[start..end]
+          // Replaying the final period leaves exactly the same colors in the cache.
+          let period = match distance {
+            2 => 1,
+            1 => width,
+            _ => end - start,
           };
+          let copied = &pixels[end.saturating_sub(period).max(start)..end];
 
           for &pixel in copied {
             colors[color_hash(pixel, cache_bits)] = pixel;
