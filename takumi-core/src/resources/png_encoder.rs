@@ -47,25 +47,26 @@ impl PngEncoding {
         search: Search::Full,
       };
     }
+
     let mut sample = Vec::new();
     let rows = pixels.0.sample(&mut sample);
     let mut bytes = Vec::new();
-    let [sparse, narrow] = prices(
+    let [sparse, short] = prices(
       rows,
       &mut bytes,
       Filter::Adaptive,
-      [Search::Sparse, Search::Narrow],
+      [Search::Sparse, Search::ShortChain],
     );
+
     // Above one byte per pixel even with a chain, filtered rows have little repetition.
-    if narrow.0 * rows.bytes_per_pixel() as u64 > bytes.len() as u64 {
-      if sparse.0 < narrow.0 {
-        return sparse.1;
-      }
-      return Self {
-        filter: Filter::Adaptive,
-        search: Search::Photo,
+    if short.0 * rows.bytes_per_pixel() as u64 > bytes.len() as u64 {
+      return if sparse.0 < short.0 {
+        sparse.1
+      } else {
+        short.1
       };
     }
+
     let [filtered] = prices(rows, &mut bytes, Filter::Adaptive, [Search::Full]);
     let [greedy, plain] = prices(
       rows,
@@ -78,13 +79,14 @@ impl PngEncoding {
     } else {
       filtered
     };
-    let smallest = sparse.0.min(greedy.0).min(narrow.0).min(full.0);
+    let smallest = sparse.0.min(greedy.0).min(short.0).min(full.0);
     // Fastest first.
-    for (size, encoding) in [sparse, greedy, narrow] {
+    for (size, encoding) in [sparse, greedy, short] {
       if smallest * 100 > size * 99 {
         return encoding;
       }
     }
+
     full.1
   }
 
@@ -193,9 +195,8 @@ mod tests {
       for search in [
         Search::Full,
         Search::Sparse,
-        Search::Narrow,
         Search::Greedy,
-        Search::Photo,
+        Search::ShortChain,
       ] {
         let stream = PngEncoding {
           filter: Filter::NoFilter,

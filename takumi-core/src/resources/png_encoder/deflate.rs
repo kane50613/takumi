@@ -288,8 +288,7 @@ fn common(a: &[u8], b: &[u8]) -> usize {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Search {
-  Photo,
-  Narrow,
+  ShortChain,
   Greedy,
   Full,
   Sparse,
@@ -300,8 +299,6 @@ struct Policy {
   depth: usize,
   /// A match this long ends the chain search.
   stop: usize,
-  /// Try the previous byte, pixel, row and last distance before the chain.
-  probe_neighbors: bool,
   /// Look one byte ahead for a longer match.
   lazy: bool,
   /// Mix the next four bytes into the hash for filtered gradients.
@@ -314,17 +311,15 @@ impl Search {
   #[inline(always)]
   fn policy(self, pixel: usize, filtered: bool) -> Policy {
     let depth = match self {
-      Self::Photo => {
+      Self::ShortChain => {
         return Policy {
           depth: 6,
           stop: 16,
-          probe_neighbors: false,
           lazy: false,
           wide: false,
           heads: 2 * WINDOW,
         };
       }
-      Self::Narrow => 16,
       Self::Greedy if pixel == 1 => 8,
       Self::Greedy => 4,
       Self::Full if pixel == 1 => 128,
@@ -332,11 +327,10 @@ impl Search {
       Self::Sparse => 1,
     };
 
-    let wide = pixel != 1 && filtered && self != Self::Narrow;
+    let wide = pixel != 1 && filtered;
     Policy {
       depth,
       stop: LONGEST,
-      probe_neighbors: true,
       lazy: matches!(self, Self::Full | Self::Greedy)
         && (pixel == 1 || (self == Self::Full && !wide)),
       wide,
@@ -569,7 +563,7 @@ fn segment(
   last: bool,
 ) -> (Vec<u8>, u32) {
   let policy = search.policy(pixel, data.first().is_some_and(|&f| f != 0));
-  if policy.probe_neighbors {
+  if search != Search::ShortChain {
     encode::<true>(data, stride, pixel, search, prefix, last, policy)
   } else {
     encode::<false>(data, stride, pixel, search, prefix, last, policy)
@@ -587,7 +581,7 @@ fn encode<const PROBE_NEIGHBORS: bool>(
   last: bool,
   policy: Policy,
 ) -> (Vec<u8>, u32) {
-  let sparse = PROBE_NEIGHBORS && search == Search::Sparse;
+  let sparse = search == Search::Sparse;
   let mut stream = Stream::default();
   if prefix == 0 {
     stream.bytes.extend_from_slice(&[0x78, 0x9c]);
@@ -631,7 +625,7 @@ fn encode<const PROBE_NEIGHBORS: bool>(
       found
     };
 
-    if PROBE_NEIGHBORS && policy.lazy && (4..12).contains(&length) {
+    if policy.lazy && (4..12).contains(&length) {
       let alternative = matches.find::<PROBE_NEIGHBORS>(at + 1, &policy);
       if alternative.0 > length {
         next = Some(alternative);
@@ -702,8 +696,7 @@ mod tests {
       Search::Full,
       Search::Greedy,
       Search::Sparse,
-      Search::Photo,
-      Search::Narrow,
+      Search::ShortChain,
     ] {
       let encoded = compress(bytes, bytes.len(), 1, search);
       let mut buffer = vec![0; bytes.len()];
@@ -748,7 +741,7 @@ mod tests {
         previous: vec![0; WINDOW],
       };
       assert_eq!(
-        matches.find::<false>(256, &Search::Photo.policy(1, false)),
+        matches.find::<false>(256, &Search::ShortChain.policy(1, false)),
         (0, 0)
       );
     }
