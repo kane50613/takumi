@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
-  ToCss,
+  AbsoluteColor, Animatable, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
+  impl_length_variant,
 };
 use cssparser::Parser;
 
@@ -16,13 +16,7 @@ pub enum Gap {
   Length(Length),
 }
 
-impl MakeComputed for Gap {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(MakeComputed for Gap);
 
 impl Animatable for Gap {
   fn interpolate(

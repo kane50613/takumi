@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
-  SizingContext, ToCss, impl_css_enum, unexpected_token,
+  AbsoluteColor, Animatable, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
+  impl_css_enum, impl_length_variant, unexpected_token,
 };
 
 /// Absolute `font-size` keywords.
@@ -130,20 +130,7 @@ impl FontSize {
   }
 }
 
-impl NonNegative for FontSize {
-  fn non_negative(self) -> Option<Self> {
-    match self {
-      Self::Length(length) => length.non_negative().map(Self::Length),
-      value => Some(value),
-    }
-  }
-
-  fn clamp_interpolated(&mut self) {
-    if let Self::Length(length) = self {
-      length.clamp_interpolated();
-    }
-  }
-}
+impl_length_variant!(NonNegative for FontSize);
 
 impl Default for FontSize {
   fn default() -> Self {
@@ -187,13 +174,7 @@ impl<'i> FromCss<'i> for FontSize {
   ];
 }
 
-impl MakeComputed for FontSize {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(MakeComputed for FontSize);
 
 impl Animatable for FontSize {
   fn interpolate(

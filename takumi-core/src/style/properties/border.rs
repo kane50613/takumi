@@ -3,9 +3,9 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, BorderStyle, ColorInput, FromCss, Length, MakeComputed, NonNegative,
-  ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, tw::TailwindPropertyParser,
-  unexpected_token,
+  AbsoluteColor, Animatable, BorderStyle, ColorInput, FromCss, Length, MakeComputed, ParseMode,
+  ParseResult, SizingContext, ToCss, impl_css_enum, impl_length_variant,
+  tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// CSSWG `<line-width>` keyword (`thin | medium | thick`).
@@ -102,28 +102,8 @@ impl LineWidth {
   }
 }
 
-impl NonNegative for LineWidth {
-  fn non_negative(self) -> Option<Self> {
-    match self {
-      Self::Length(length) => length.non_negative().map(Self::Length),
-      value => Some(value),
-    }
-  }
-
-  fn clamp_interpolated(&mut self) {
-    if let Self::Length(length) = self {
-      length.clamp_interpolated();
-    }
-  }
-}
-
-impl MakeComputed for LineWidth {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(NonNegative for LineWidth);
+impl_length_variant!(MakeComputed for LineWidth);
 
 impl Animatable for LineWidth {
   fn interpolate(
