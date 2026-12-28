@@ -140,6 +140,7 @@ pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
 #[cfg(all(test, feature = "jpeg"))]
 mod tests {
   use super::*;
+
   #[test]
   fn scaled_scans_agree_after_rotation() {
     for (width, height) in [(5, 8), (2, 4), (1, 2)] {
@@ -149,7 +150,7 @@ mod tests {
         algorithm: crate::style::ImageScalingAlgorithm::Auto,
       };
       let decode = |bytes: &[u8]| {
-        let exif=b"\xff\xe1\x00\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let exif = b"\xff\xe1\x00\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
         let oriented = [&bytes[..2], exif, &bytes[2..]].concat();
         let result = super::super::decode_bitmap_scaled(&oriented, target).unwrap();
         assert_eq!((result.width(), result.height()), (width, height));
