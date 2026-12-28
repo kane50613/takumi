@@ -42,50 +42,88 @@ fn horizontal(source: &[u8], row: &mut [u32]) {
   }
 }
 
-pub(super) fn plane(source: &[u8], stride: usize, (width, height): (usize, usize)) -> Vec<u8> {
-  let rows = source.len() / stride;
-  let span = if stride < width { width - 1 } else { stride };
-  let mut output = vec![0; width * height];
-  let mut row = vec![0u32; width];
-  let mut sums = vec![0u32; width];
-  if rows < height {
-    let scale = ONE / span as u64;
-    let mut last = 0;
-    horizontal(&source[..stride], &mut row);
-    for (y, dest) in output.chunks_exact_mut(width).enumerate() {
-      let position = y * (rows - 1);
-      let next = position.div_ceil(height - 1);
-      if next != last {
-        mem::swap(&mut sums, &mut row);
-        horizontal(&source[next * stride..][..stride], &mut row);
-        last = next;
-      }
-      let weight = (next * (height - 1) - position) as u64 * ONE / (height - 1) as u64;
-      for ((out, &a), &b) in dest.iter_mut().zip(&sums).zip(&row) {
-        let value = rounded(u64::from(a) * weight + u64::from(b) * (ONE - weight));
-        *out = rounded(value * scale).min(255) as u8;
-      }
+/// Fixed-point vertical resampling with one pending row and its accumulated weights.
+pub(super) struct Scaler {
+  rows: usize,
+  height: usize,
+  scale: u64,
+  input: usize,
+  output: usize,
+  row: Vec<u32>,
+  sums: Vec<u32>,
+}
+
+impl Scaler {
+  pub(super) fn new((stride, rows): (usize, usize), (width, height): (usize, usize)) -> Self {
+    let span = if stride < width { width - 1 } else { stride };
+    let scale = if rows < height {
+      ONE / span as u64
+    } else {
+      ONE * height as u64 / (span as u64 * rows as u64)
+    };
+    Self {
+      rows,
+      height,
+      scale,
+      input: 0,
+      output: 0,
+      row: vec![0; width],
+      sums: vec![0; width],
     }
-  } else {
-    let scale = ONE * height as u64 / (span * rows) as u64;
-    let mut used = 0;
-    for (y, dest) in output.chunks_exact_mut(width).enumerate() {
-      let end = (y + 1) * rows;
-      let next = end.div_ceil(height);
-      for line in source[used * stride..next * stride].chunks_exact(stride) {
-        horizontal(line, &mut row);
-        for (sum, &value) in sums.iter_mut().zip(&row) {
+  }
+
+  pub(super) fn push(&mut self, source: &[u8], mut put: impl FnMut(usize, u8)) {
+    let width = self.row.len();
+    let input = self.input;
+    self.input += 1;
+    if self.rows < self.height {
+      mem::swap(&mut self.sums, &mut self.row);
+      horizontal(source, &mut self.row);
+      while self.output < self.height {
+        let position = self.output * (self.rows - 1);
+        let span = self.height - 1;
+        if position.div_ceil(span) != input {
+          break;
+        }
+        let weight = (input * span - position) as u64 * ONE / span as u64;
+        for (x, (&a, &b)) in self.sums.iter().zip(&self.row).enumerate() {
+          let value = rounded(u64::from(a) * weight + u64::from(b) * (ONE - weight));
+          put(
+            self.output * width + x,
+            rounded(value * self.scale).min(255) as u8,
+          );
+        }
+        self.output += 1;
+      }
+    } else {
+      horizontal(source, &mut self.row);
+      let end = (self.output + 1) * self.rows;
+      if self.input * self.height < end {
+        for (sum, &value) in self.sums.iter_mut().zip(&self.row) {
           *sum = sum.wrapping_add(value);
         }
+        return;
       }
-      let weight = (ONE / height as u64) * (next * height - end) as u64;
-      for ((out, sum), &value) in dest.iter_mut().zip(&mut sums).zip(&row) {
+      let weight = (ONE / self.height as u64) * (self.input * self.height - end) as u64;
+      for (x, (sum, &value)) in self.sums.iter_mut().zip(&self.row).enumerate() {
         let rest = ((u64::from(value) * weight) >> 32) as u32;
-        *out = rounded(u64::from(sum.wrapping_sub(rest)) * scale).min(255) as u8;
+        let used = sum.wrapping_add(value).wrapping_sub(rest);
+        put(
+          self.output * width + x,
+          rounded(u64::from(used) * self.scale).min(255) as u8,
+        );
         *sum = rest;
       }
-      used = next;
+      self.output += 1;
     }
+  }
+}
+
+pub(super) fn plane(source: &[u8], stride: usize, target: (usize, usize)) -> Vec<u8> {
+  let mut scaler = Scaler::new((stride, source.len() / stride), target);
+  let mut output = vec![0; target.0 * target.1];
+  for line in source.chunks_exact(stride) {
+    scaler.push(line, |i, value| output[i] = value);
   }
   output
 }

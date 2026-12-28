@@ -897,8 +897,16 @@ impl<'a> Frame<'a> {
   ) -> Result<Vec<Pixel>, DecodeFailure> {
     let (w, h) = target.unwrap_or((width, height));
     let mut pixels = vec![[0; 4]; w * h];
-    let mut planes = [Vec::new(), Vec::new(), Vec::new()];
+
     let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
+    let mut scalers = target.map(|target| {
+      [
+        (width, height),
+        (chroma_width, chroma_height),
+        (chroma_width, chroma_height),
+      ]
+      .map(|size| scale::Scaler::new(size, target))
+    });
     let mut lines = [vec![0; chroma_width * 2], vec![0; chroma_width * 2]];
     let mut sums = vec![0; chroma_width];
 
@@ -1015,12 +1023,19 @@ impl<'a> Frame<'a> {
       let end = if y + 1 == down { height } else { y * 16 + 8 };
 
       for row_index in written..end {
-        if target.is_some() {
-          planes[0].extend_from_slice(&luma.samples[luma.at(0, row_index)..][..width]);
-          if row_index % 2 == 0 {
-            for (out, plane) in planes[1..].iter_mut().zip([blue, red]) {
-              out.extend_from_slice(&plane.samples[plane.at(0, row_index / 2)..][..chroma_width]);
+        if let Some(scalers) = &mut scalers {
+          for (channel, (scaler, plane)) in scalers.iter_mut().zip(&self.planes).enumerate() {
+            if channel != 0 && row_index % 2 != 0 {
+              continue;
             }
+            let (y, n) = if channel == 0 {
+              (row_index, width)
+            } else {
+              (row_index / 2, chroma_width)
+            };
+            scaler.push(&plane.samples[plane.at(0, y)..][..n], |i, value| {
+              pixels[i][channel] = value
+            });
           }
           continue;
         }
@@ -1053,11 +1068,10 @@ impl<'a> Frame<'a> {
       }
     }
 
-    if let Some(target) = target {
-      let [y, u, v] = planes;
-      let luma = scale::plane(&y, width, target);
-      let chroma = [u, v].map(|plane| scale::plane(&plane, chroma_width, target));
-      convert(&luma, &chroma, &mut pixels);
+    if target.is_some() {
+      for pixel in &mut pixels {
+        *pixel = color(pixel[0], pixel[1], pixel[2]);
+      }
     }
     Ok(pixels)
   }
@@ -1635,41 +1649,36 @@ impl Filter {
       let stride = plane.stride;
 
       for offset in (0..count).step_by(8) {
-        let mut rows = [[0; 8]; 8];
         let start = if vertical {
           start + offset * stride - 4
         } else {
           start + offset - 4 * stride
         };
 
-        for y in 0..8 {
-          let row = &plane.samples[start + y * stride..][..8];
-
-          if vertical {
-            for x in 0..8 {
-              rows[x][y] = row[x];
-            }
-          } else {
-            rows[y].copy_from_slice(row);
-          }
+        let samples = &mut plane.samples[start..][..7 * stride + 8];
+        let mut rows: [[u8; 8]; 8] = array::from_fn(|y| {
+          let mut bytes = [0; 8];
+          bytes.copy_from_slice(&samples[y * stride..][..8]);
+          bytes
+        });
+        if vertical {
+          rows = transpose(rows);
         }
-
         self.apply(&mut rows);
-
-        for y in 0..8 {
-          let row = &mut plane.samples[start + y * stride..][..8];
-
-          if vertical {
-            for x in 0..8 {
-              row[x] = rows[x][y];
-            }
-          } else {
-            row.copy_from_slice(&rows[y]);
-          }
+        if vertical {
+          rows = transpose(rows);
+        }
+        for (row, bytes) in samples.chunks_mut(stride).zip(rows) {
+          row[..8].copy_from_slice(&bytes);
         }
       }
     }
   }
+}
+
+#[inline(always)]
+fn transpose(rows: [[u8; 8]; 8]) -> [[u8; 8]; 8] {
+  array::from_fn(|x| array::from_fn(|y| rows[y][x]))
 }
 
 /// Writes two samples for each of a row, blended with those beside it and in the row `far`.
@@ -1693,17 +1702,22 @@ fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
 
 #[optimize(speed)]
 fn convert(luma: &[u8], [blue, red]: &[Vec<u8>; 2], pixels: &mut [Pixel]) {
+  for (pixel, ((&luma, &blue), &red)) in pixels.iter_mut().zip(luma.iter().zip(blue).zip(red)) {
+    *pixel = color(luma, blue, red);
+  }
+}
+
+#[inline]
+fn color(luma: u8, blue: u8, red: u8) -> Pixel {
   let scaled = |value: u8, by: i32| (i32::from(value) * by) >> 8;
   let channel = |value: i32| (value >> 6).clamp(0, 255) as u8;
 
-  for (pixel, ((&luma, &blue), &red)) in pixels.iter_mut().zip(luma.iter().zip(blue).zip(red)) {
-    let luma = scaled(luma, 19077);
+  let luma = scaled(luma, 19077);
 
-    *pixel = [
-      channel(luma + scaled(red, 26149) - 14234),
-      channel(luma - scaled(blue, 6419) - scaled(red, 13320) + 8708),
-      channel(luma + scaled(blue, 33050) - 17685),
-      255,
-    ];
-  }
+  [
+    channel(luma + scaled(red, 26149) - 14234),
+    channel(luma - scaled(blue, 6419) - scaled(red, 13320) + 8708),
+    channel(luma + scaled(blue, 33050) - 17685),
+    255,
+  ]
 }
