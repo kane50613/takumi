@@ -436,6 +436,37 @@ impl<T: Animatable + Clone> Animatable for Option<T> {
   }
 }
 
+/// Implements a trait for an enum whose `Length` variant is the only one it touches.
+macro_rules! impl_length_variant {
+  (MakeComputed for $type:ty) => {
+    impl $crate::style::MakeComputed for $type {
+      fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
+        if let Self::Length(length) = self {
+          length.make_computed(sizing);
+        }
+      }
+    }
+  };
+  (NonNegative for $type:ty) => {
+    impl $crate::style::NonNegative for $type {
+      fn non_negative(self) -> Option<Self> {
+        match self {
+          Self::Length(length) => length.non_negative().map(Self::Length),
+          value => Some(value),
+        }
+      }
+
+      fn clamp_interpolated(&mut self) {
+        if let Self::Length(length) = self {
+          length.clamp_interpolated();
+        }
+      }
+    }
+  };
+}
+
+pub(crate) use impl_length_variant;
+
 macro_rules! impl_list_animatable {
   ($($list:ty),+) => {$(
     impl<T: Animatable + Clone> Animatable for $list {

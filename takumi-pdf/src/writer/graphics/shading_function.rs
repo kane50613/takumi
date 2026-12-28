@@ -430,20 +430,21 @@ fn select_axial_radial_function(
 fn separate_coincident_stops(stops: &mut Vec<Stop>) {
   const NUDGE: f32 = 0.00001;
 
-  let mut index = 1;
+  let mut kept: Vec<Stop> = Vec::with_capacity(stops.len());
 
-  while index + 1 < stops.len() {
-    if stops[index - 1].offset > stops[index].offset {
-      stops[index].offset = stops[index - 1].offset;
+  for mut stop in stops.drain(..) {
+    if let Some(previous) = kept.last() {
+      stop.offset = stop.offset.max(previous.offset);
     }
-    if stops[index - 1].offset == stops[index].offset
-      && stops[index].offset == stops[index + 1].offset
+    if let [.., first, second] = kept.as_slice()
+      && first.offset == second.offset
+      && second.offset == stop.offset
     {
-      stops.remove(index);
-    } else {
-      index += 1;
+      kept.pop();
     }
+    kept.push(stop);
   }
+  *stops = kept;
 
   let nudged = |offset: NormalizedF32, neighbour: NormalizedF32| {
     let gap = neighbour.get() - offset.get();

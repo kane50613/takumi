@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
-  SizingContext, ToCss, discrete,
+  AbsoluteColor, Animatable, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
+  discrete, impl_length_variant,
   tw::{Namespace, TailwindPropertyParser},
   unexpected_token,
 };
@@ -56,20 +56,7 @@ impl Size {
   }
 }
 
-impl NonNegative for Size {
-  fn non_negative(self) -> Option<Self> {
-    match self {
-      Self::Length(length) => length.non_negative().map(Self::Length),
-      value => Some(value),
-    }
-  }
-
-  fn clamp_interpolated(&mut self) {
-    if let Self::Length(length) = self {
-      length.clamp_interpolated();
-    }
-  }
-}
+impl_length_variant!(NonNegative for Size);
 
 impl From<Length> for Size {
   fn from(length: Length) -> Self {
@@ -77,13 +64,7 @@ impl From<Length> for Size {
   }
 }
 
-impl MakeComputed for Size {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(MakeComputed for Size);
 
 impl Animatable for Size {
   fn interpolate(

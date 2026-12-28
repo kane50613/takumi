@@ -9,8 +9,8 @@ use crate::{
   path_data::PathData,
   style::{
     AbsoluteColor, Animatable, ColorInput, FromCss, Length, MakeComputed, NonNegative, ParseMode,
-    ParseResult, SizingContext, ToCss, ValueError, discrete, impl_css_enum, lerp,
-    parse_nested_block, properties::interpolate_repeated_list, unexpected_token,
+    ParseResult, SizingContext, ToCss, ValueError, discrete, impl_css_enum, impl_length_variant,
+    lerp, parse_nested_block, properties::interpolate_repeated_list, unexpected_token,
   },
 };
 
@@ -708,13 +708,7 @@ impl Default for BaselineShift {
   }
 }
 
-impl MakeComputed for BaselineShift {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(MakeComputed for BaselineShift);
 
 impl Animatable for BaselineShift {
   fn interpolate(
