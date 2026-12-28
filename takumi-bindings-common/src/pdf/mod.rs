@@ -165,7 +165,7 @@ impl<B> Document<B> {
         cache: main.cache.clone(),
         page: main.page,
         font_families: main.font_families.clone(),
-        lang: main.lang.clone(),
+        lang: main.lang,
       })
       .collect::<Vec<_>>();
 
