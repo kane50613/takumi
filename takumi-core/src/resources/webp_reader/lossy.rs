@@ -537,11 +537,7 @@ pub(super) fn read(data: &[u8], size: (usize, usize)) -> Result<Vec<Pixel>, Deco
     return Err(Malformed);
   }
 
-  let mut frame = Frame::new(data, size)?;
-
-  frame.read()?;
-  frame.smooth();
-  Ok(frame.pixels(size))
+  Frame::new(data, size)?.read(size)
 }
 
 /// The size a `VP8 ` chunk starts with.
@@ -711,10 +707,14 @@ struct Unit {
   has_residue: bool,
 }
 
-/// The samples of one component, with a column before them and a row above.
+/// A row of units and the overlap still needed by filtering and chroma interpolation.
 struct Plane {
   samples: Vec<u8>,
   stride: usize,
+  size: usize,
+  top: usize,
+  /// The last line before filtering, needed for prediction of the next row.
+  above: Vec<u8>,
 }
 
 struct Frame<'a> {
@@ -764,11 +764,11 @@ impl<'a> Frame<'a> {
       filter_moves: [0; 2],
       probabilities: Box::new(DEFAULT_PROBABILITIES),
       skip_probability: None,
-      read_units: Vec::with_capacity(units.0 * units.1),
+      read_units: Vec::with_capacity(units.0),
       planes: [
-        Plane::new(units, 16),
-        Plane::new(units, 8),
-        Plane::new(units, 8),
+        Plane::new(units.0, 16),
+        Plane::new(units.0, 8),
+        Plane::new(units.0, 8),
       ],
     };
 
@@ -871,7 +871,14 @@ impl<'a> Frame<'a> {
     bits.check()
   }
 
-  fn read(&mut self) -> Result<(), DecodeFailure> {
+  /// Converts the rows no later edge can reach before reusing their plane storage.
+  fn read(&mut self, (width, height): (usize, usize)) -> Result<Vec<Pixel>, DecodeFailure> {
+    let mut pixels = vec![[0; 4]; width * height];
+    let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
+    let mut lines = [vec![0; chroma_width * 2], vec![0; chroma_width * 2]];
+    let mut sums = vec![0; chroma_width];
+
+    let mut written = 0;
     let (across, down) = self.units;
     let mut modes_above = vec![[DC; 4]; across];
     let mut has_coefficients_above = vec![[0; 9]; across];
@@ -883,7 +890,7 @@ impl<'a> Frame<'a> {
 
       for x in 0..across {
         let mut unit = Unit::default();
-        let mut residue = [[0; 16]; 24];
+        let mut residue = [None; 24];
         let mut modes = [DC; 16];
         let bits = &mut self.bits;
 
@@ -969,20 +976,58 @@ impl<'a> Frame<'a> {
         }
         self.read_units.push(unit);
       }
+
+      for plane in &mut self.planes {
+        plane.prepare_filter();
+      }
+
+      self.smooth(y);
+      self.read_units.clear();
+
+      // The next edge can change three chroma samples. Interpolation needs one more.
+      let [luma, blue, red] = &self.planes;
+      let end = if y + 1 == down { height } else { y * 16 + 8 };
+
+      for row_index in written..end {
+        let pixels = &mut pixels[row_index * width..][..width];
+        let near = row_index / 2;
+        let far = if row_index % 2 == 0 {
+          near.saturating_sub(1)
+        } else {
+          (near + 1).min(chroma_height - 1)
+        };
+
+        for (line, plane) in lines.iter_mut().zip([blue, red]) {
+          let row = |y| &plane.samples[plane.at(0, y)..][..chroma_width];
+
+          widen(row(near), row(far), &mut sums, line);
+        }
+        convert(
+          &luma.samples[luma.at(0, row_index)..][..width],
+          &lines,
+          pixels,
+        );
+      }
+
+      written = end;
+
+      if y + 1 < down {
+        for plane in &mut self.planes {
+          plane.advance();
+        }
+      }
     }
-    Ok(())
+
+    Ok(pixels)
   }
 
-  /// Smooths the edges between blocks, a unit at a time.
-  fn smooth(&mut self) {
-    let (across, _) = self.units;
-
+  /// Smooths the current row, including its shared edge with the preceding row.
+  fn smooth(&mut self, y: usize) {
     if self.filter_level == 0 {
       return;
     }
 
-    for (index, unit) in self.read_units.iter().enumerate() {
-      let (x, y) = (index % across, index / across);
+    for (x, unit) in self.read_units.iter().enumerate() {
       let segment = &self.segments[usize::from(unit.segment)];
       let mut level = segment.filter_level + self.filter_moves[0];
 
@@ -1021,52 +1066,24 @@ impl<'a> Frame<'a> {
         ..filter
       };
       let has_block_edges = unit.has_small_blocks || unit.has_residue;
-      let planes = if self.has_simple_filter { 1 } else { 3 };
+      let groups = if self.has_simple_filter { 1 } else { 2 };
 
-      for (index, plane) in self.planes[..planes].iter_mut().enumerate() {
-        let size = if index == 0 { 16 } else { 8 };
-        let stride = plane.stride;
-        let start = plane.at(x * size, y * size);
-        let samples = &mut plane.samples[..];
-
-        for (has_edge, over, along) in [(x > 0, 1, stride), (y > 0, stride, 1)] {
-          if has_edge {
-            unit_filter.smooth(samples, start, over, along, size);
+      let (luma, chroma) = self.planes.split_at_mut(1);
+      for group in [luma, chroma].into_iter().take(groups) {
+        let size = 16 / group.len();
+        let start = group[0].at(x * size, y * size);
+        for (exists, vertical, step) in [(x > 0, true, 1), (y > 0, false, group[0].stride)] {
+          if exists {
+            unit_filter.edge(group, start, vertical);
           }
           if has_block_edges {
-            for edge in (4..size).step_by(4) {
-              block_filter.smooth(samples, start + edge * over, over, along, size);
+            for offset in (4..size).step_by(4) {
+              block_filter.edge(group, start + offset * step, vertical);
             }
           }
         }
       }
     }
-  }
-
-  /// The frame's pixels, with chroma blended to twice its size.
-  fn pixels(&self, (width, height): (usize, usize)) -> Vec<Pixel> {
-    let [luma, blue, red] = &self.planes;
-    let mut pixels = vec![[0; 4]; width * height];
-    let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
-    let mut lines = [vec![0; chroma_width * 2], vec![0; chroma_width * 2]];
-    let mut sums = vec![0; chroma_width];
-
-    for (y, pixels) in pixels.chunks_exact_mut(width).enumerate() {
-      let near = y / 2;
-      let far = if y % 2 == 0 {
-        near.saturating_sub(1)
-      } else {
-        (near + 1).min(chroma_height - 1)
-      };
-
-      for (line, plane) in lines.iter_mut().zip([blue, red]) {
-        let row = |y| &plane.samples[plane.at(0, y)..][..chroma_width];
-
-        widen(row(near), row(far), &mut sums, line);
-      }
-      convert(&luma.samples[luma.at(0, y)..][..width], &lines, pixels);
-    }
-    pixels
   }
 }
 
@@ -1118,7 +1135,7 @@ fn read_residue(
   steps: &[[i32; 2]; 3],
   has_small_blocks: bool,
   (above, left): (&mut [u8; 9], &mut [u8; 9]),
-  residue: &mut [[i32; 16]; 24],
+  residue: &mut [Option<[i32; 16]>; 24],
 ) -> bool {
   let mut has_residue = false;
   let mut kind = 3;
@@ -1126,9 +1143,9 @@ fn read_residue(
 
   if !has_small_blocks {
     let around = usize::from(above[0] + left[0]);
-    let has_any = read_coefficients(bits, &probabilities[1], around, 0, steps[1], &mut dc);
+    let end = read_coefficients(bits, &probabilities[1], around, 0, steps[1], &mut dc);
 
-    above[0] = u8::from(has_any);
+    above[0] = u8::from(end != 0);
     left[0] = above[0];
     dc = block_averages(dc);
     kind = 0;
@@ -1151,7 +1168,7 @@ fn read_residue(
           coefficients[0] = dc[index];
         }
         let around = usize::from(*above + *left);
-        let has_any = read_coefficients(
+        let end = read_coefficients(
           bits,
           &probabilities[kind],
           around,
@@ -1160,13 +1177,19 @@ fn read_residue(
           &mut coefficients,
         );
 
-        *above = u8::from(has_any);
+        *above = u8::from(end != 0);
         *left = *above;
-        if has_any || coefficients[0] != 0 {
+
+        if end != 0 || coefficients[0] != 0 {
           has_residue = true;
-          let block = &mut residue[first_block + index];
-          *block = coefficients.map(i32::from);
-          transform(block);
+          residue[first_block + index] = Some(if end <= 1 {
+            [(i32::from(coefficients[0]) + 4) >> 3; 16]
+          } else {
+            let mut block = coefficients.map(i32::from);
+
+            transform(&mut block);
+            block
+          });
         }
       }
     }
@@ -1174,7 +1197,7 @@ fn read_residue(
   has_residue
 }
 
-/// Reads a block's coefficients from `place` on, and returns whether there are any.
+/// Reads a block's coefficients from `place` on, and returns their end, or zero for none.
 #[optimize(speed)]
 fn read_coefficients(
   reader: &mut Bits<'_>,
@@ -1183,7 +1206,7 @@ fn read_coefficients(
   mut place: usize,
   steps: [i32; 2],
   block: &mut [i16; 16],
-) -> bool {
+) -> usize {
   let mut bits = *reader;
   let of = |place: usize, last: usize| &probabilities[usize::from(BANDS[place])][last];
   let mut next = of(place, around);
@@ -1194,7 +1217,7 @@ fn read_coefficients(
       place += 1;
       if place == 16 {
         *reader = bits;
-        return true;
+        return 16;
       }
       next = of(place, 0);
     }
@@ -1212,7 +1235,7 @@ fn read_coefficients(
     next = of(place, last);
   }
   *reader = bits;
-  place > first
+  if place > first { place } else { 0 }
 }
 
 #[inline(never)]
@@ -1284,20 +1307,45 @@ fn transform(block: &mut [i32; 16]) {
 }
 
 impl Plane {
-  /// A plane of `units` of `size` samples across and down.
-  fn new((across, down): (usize, usize), size: usize) -> Self {
+  /// Keeps half a unit above the current row plus a line for the chroma blend.
+  fn new(across: usize, size: usize) -> Self {
     let stride = across * size + 1;
-    let mut samples = vec![0; stride * (down * size + 1)];
+    let mut samples = vec![0; stride * (size + size / 2 + 1)];
 
-    samples[..stride].fill(ABOVE);
-    for row in samples[stride..].chunks_exact_mut(stride) {
+    for row in samples.chunks_exact_mut(stride) {
       row[0] = LEFT;
     }
-    Self { samples, stride }
+
+    samples[size / 2 * stride..][..stride].fill(ABOVE);
+    Self {
+      samples,
+      stride,
+      size,
+      top: 0,
+      above: vec![ABOVE; stride],
+    }
   }
 
   fn at(&self, x: usize, y: usize) -> usize {
-    (y + 1) * self.stride + x + 1
+    (y + self.size / 2 + 1 - self.top) * self.stride + x + 1
+  }
+
+  /// Restores the filtered edge and saves this row's last line for prediction.
+  fn prepare_filter(&mut self) {
+    let start = self.size / 2 * self.stride;
+    let last = self.samples.len() - self.stride;
+
+    self.samples[start..][..self.stride].copy_from_slice(&self.above);
+    self.above.copy_from_slice(&self.samples[last..]);
+  }
+
+  /// Brings the overlap forward and exposes the unfiltered line to the predictor.
+  fn advance(&mut self) {
+    let start = self.size / 2 * self.stride;
+
+    self.samples.copy_within(self.size * self.stride.., 0);
+    self.samples[start..][..self.stride].swap_with_slice(&mut self.above);
+    self.top += self.size;
   }
 
   /// Predicts a unit of `size` samples across and down from those around.
@@ -1357,7 +1405,7 @@ impl Plane {
     (x, y): (usize, usize),
     across: usize,
     modes: &[u8; 16],
-    residue: &[[i32; 16]; 24],
+    residue: &[Option<[i32; 16]>; 24],
   ) {
     let start = self.at(x * 16, y * 16);
     let above = start - self.stride + 16;
@@ -1438,7 +1486,7 @@ impl Plane {
   }
 
   /// Adds the residue of the small blocks of a unit, `count` across and down.
-  fn add_blocks(&mut self, (x, y): (usize, usize), count: usize, residue: &[[i32; 16]]) {
+  fn add_blocks(&mut self, (x, y): (usize, usize), count: usize, residue: &[Option<[i32; 16]>]) {
     let start = self.at(x * count * 4, y * count * 4);
 
     for (index, residue) in residue.iter().take(count * count).enumerate() {
@@ -1450,10 +1498,11 @@ impl Plane {
   }
 
   #[optimize(speed)]
-  fn add(&mut self, start: usize, residue: &[i32; 16]) {
-    if *residue == [0; 16] {
+  fn add(&mut self, start: usize, residue: &Option<[i32; 16]>) {
+    let Some(residue) = residue else {
       return;
-    }
+    };
+
     for (row, residue) in self.samples[start..]
       .chunks_mut(self.stride)
       .zip(residue.as_chunks::<4>().0)
@@ -1479,63 +1528,104 @@ struct Filter {
 }
 
 impl Filter {
-  /// Smooths `count` lines over an edge, which starts at `start`. `over` leads to the next sample
-  /// of a line and `along` to the next line.
+  /// Widens eight samples at a time so the filter fits a single vector of i16 lanes.
+  #[inline(never)]
   #[optimize(speed)]
-  fn smooth(&self, samples: &mut [u8], start: usize, over: usize, along: usize, count: usize) {
-    let limit = |value: i32| value.clamp(-128, 127);
+  fn apply(&self, rows: &mut [[u8; 8]; 8]) {
+    let [p3, p2, p1, p0, q0, q1, q2, q3] = rows;
 
-    for start in (0..count).map(|line| start + line * along) {
-      let line = &mut samples[start - 4 * over..=start + 3 * over];
-      let [p3, p2, p1, p0, q0, q1, q2, q3]: [i32; 8] =
-        array::from_fn(|index| i32::from(line[index * over]));
-      let difference = |a: i32, b: i32| (a - b).abs();
+    if p0 == q0 && p1 == q1 {
+      return;
+    }
 
-      if difference(p0, q0) * 2 + difference(p1, q1) / 2 > self.outer {
-        continue;
-      }
-      if !self.is_simple
-        && [(p3, p2), (p2, p1), (p1, p0), (q3, q2), (q2, q1), (q1, q0)]
-          .iter()
-          .any(|&(a, b)| difference(a, b) > self.inner)
-      {
-        continue;
-      }
+    for lane in 0..8 {
+      let left3 = i16::from(p3[lane]);
+      let left2 = i16::from(p2[lane]);
+      let left1 = i16::from(p1[lane]);
+      let left = i16::from(p0[lane]);
+      let right = i16::from(q0[lane]);
+      let right1 = i16::from(q1[lane]);
+      let right2 = i16::from(q2[lane]);
+      let right3 = i16::from(q3[lane]);
+      let inner = (left3 - left2)
+        .abs()
+        .max((left2 - left1).abs())
+        .max((left1 - left).abs())
+        .max((right - right1).abs())
+        .max((right1 - right2).abs())
+        .max((right2 - right3).abs());
+      let enabled = (2 * (left - right).abs() + (left1 - right1).abs() / 2 <= self.outer as i16)
+        & (self.is_simple | (inner <= self.inner as i16));
+      let steep =
+        self.is_simple | ((left1 - left).abs().max((right1 - right).abs()) > self.steep as i16);
+      let wide = self.is_wide & !steep;
+      let limit = |x: i16| x.clamp(-128, 127);
+      let slope = limit(
+        (if steep | wide {
+          limit(left1 - right1)
+        } else {
+          0
+        }) + 3 * (right - left),
+      );
+      let slope = if enabled { slope } else { 0 };
+      let half = limit(slope + 4) >> 3;
+      let narrow = if steep { 0 } else { (half + 1) >> 1 };
+      let outer = if wide { (slope * 9 + 63) >> 7 } else { 0 };
+      let mid = if wide { (slope * 18 + 63) >> 7 } else { narrow };
+      let center = (slope * 27 + 63) >> 7;
+      let plus = if wide { center } else { limit(slope + 3) >> 3 };
+      let minus = if wide { center } else { half };
+      let pixel = |v: i16| v.clamp(0, 255) as u8;
 
-      let is_steep =
-        self.is_simple || difference(p1, p0) > self.steep || difference(q1, q0) > self.steep;
-      // Moves the sample `by`, in the signed numbers that the limits hold for.
-      let mut set = |index: usize, value: i32, by: i32| {
-        line[index * over] = (limit(value - 128 + by) + 128) as u8;
-      };
+      p2[lane] = pixel(left2 + outer);
+      p1[lane] = pixel(left1 + mid);
+      p0[lane] = pixel(left + plus);
+      q0[lane] = pixel(right - minus);
+      q1[lane] = pixel(right1 - mid);
+      q2[lane] = pixel(right2 - outer);
+    }
+  }
 
-      if self.is_wide && !is_steep {
-        let slope = limit(limit(p1 - q1) + 3 * (q0 - p0));
+  /// Transposes vertical edges so both directions use the same filter.
+  fn edge(&self, planes: &mut [Plane], start: usize, vertical: bool) {
+    let count = 16 / planes.len();
 
-        for (weight, before, after) in [
-          (27, (3, p0), (4, q0)),
-          (18, (2, p1), (5, q1)),
-          (9, (1, p2), (6, q2)),
-        ] {
-          let by = limit((weight * slope + 63) >> 7);
+    for plane in planes {
+      let stride = plane.stride;
 
-          set(before.0, before.1, by);
-          set(after.0, after.1, -by);
+      for offset in (0..count).step_by(8) {
+        let mut rows = [[0; 8]; 8];
+        let start = if vertical {
+          start + offset * stride - 4
+        } else {
+          start + offset - 4 * stride
+        };
+
+        for y in 0..8 {
+          let row = &plane.samples[start + y * stride..][..8];
+
+          if vertical {
+            for x in 0..8 {
+              rows[x][y] = row[x];
+            }
+          } else {
+            rows[y].copy_from_slice(row);
+          }
         }
-        continue;
-      }
 
-      let outer = if is_steep { limit(p1 - q1) } else { 0 };
-      let slope = limit(outer + 3 * (q0 - p0));
-      let after = limit(slope + 4) >> 3;
+        self.apply(&mut rows);
 
-      set(3, p0, limit(slope + 3) >> 3);
-      set(4, q0, -after);
-      if !is_steep {
-        let by = (after + 1) >> 1;
+        for y in 0..8 {
+          let row = &mut plane.samples[start + y * stride..][..8];
 
-        set(2, p1, by);
-        set(5, q1, -by);
+          if vertical {
+            for x in 0..8 {
+              row[x] = rows[x][y];
+            }
+          } else {
+            row.copy_from_slice(&rows[y]);
+          }
+        }
       }
     }
   }
