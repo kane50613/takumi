@@ -17,7 +17,6 @@ pub mod image;
 pub mod image_buffer;
 pub(crate) mod image_decoder;
 mod image_resampler;
-#[cfg(any(target_arch = "wasm32", test))]
 mod pixel_runs;
 /// PNG image data as takumi writes it, shared by `ImageBuffer::encode_png` and the raster backend.
 #[cfg(feature = "png")]
@@ -28,5 +27,4 @@ pub(crate) mod svg_size;
 pub mod unicode_range;
 #[cfg(feature = "webp-reader")]
 pub mod webp_reader;
-#[cfg(any(target_arch = "wasm32", test))]
 pub mod webp_writer;

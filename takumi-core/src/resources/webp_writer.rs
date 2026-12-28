@@ -2,7 +2,11 @@
 //! [data](https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification)
 //! uses predictors, color caches and backward references.
 
-use std::{array, cmp::Ordering, collections::BinaryHeap};
+use std::{
+  array,
+  cmp::Ordering,
+  collections::{BinaryHeap, HashMap},
+};
 
 use super::pixel_runs::equal;
 
@@ -74,6 +78,10 @@ pub fn encode_webp_lossless(
 
   let (modes, stream) = predictors(&pixels, width);
 
+  let indexed = modes
+    .is_empty()
+    .then(|| palette(&pixels, width, &bits))
+    .flatten();
   if !modes.is_empty() {
     bits.write(1 | ((BLOCK.ilog2() - 2) << 3), 6);
     bits.stream(
@@ -88,6 +96,12 @@ pub fn encode_webp_lossless(
   bits.stream(&pixels, width, stream);
 
   let mut file = bits.finish();
+  if let Some(indexed) = indexed {
+    let candidate = indexed.finish();
+    if candidate.len() < file.len() {
+      file = candidate;
+    }
+  }
   let data = file.len() - 20;
 
   if data % 2 == 1 {
@@ -99,6 +113,52 @@ pub fn encode_webp_lossless(
   file[4..8].copy_from_slice(&(size as u32).to_le_bytes());
   file[16..20].copy_from_slice(&(data as u32).to_le_bytes());
   Some(file)
+}
+
+/// A byte per palette index. Smaller palettes require packing several indices per pixel.
+fn palette(pixels: &[Pixel], width: usize, header: &Bits) -> Option<Bits> {
+  let mut indices = HashMap::new();
+  let mut colors = Vec::new();
+  let mut previous = None;
+  for &pixel in pixels {
+    if previous == Some(pixel) {
+      continue;
+    }
+    previous = Some(pixel);
+    if indices.insert(pixel, 0).is_none() {
+      if colors.len() == LEVELS {
+        return None;
+      }
+      colors.push(pixel);
+    }
+  }
+  if colors.len() <= 16 {
+    return None;
+  }
+  colors.sort_unstable_by_key(|&color| (color[1], color));
+  for (index, &color) in colors.iter().enumerate() {
+    indices.insert(color, index as u8);
+  }
+  let mut indexed = Vec::with_capacity(pixels.len());
+  let mut last = pixels[0];
+  let mut index = indices[&last];
+  for &pixel in pixels {
+    if pixel != last {
+      last = pixel;
+      index = indices[&pixel];
+    }
+    indexed.push([0, index, 0, 255]);
+  }
+  for i in (1..colors.len()).rev() {
+    colors[i] = array::from_fn(|channel| colors[i][channel].wrapping_sub(colors[i - 1][channel]));
+  }
+  let mut bits = header.clone();
+  bits.write(7, 3);
+  bits.write(colors.len() as u32 - 1, 8);
+  bits.stream(&colors, colors.len(), Stream::Metadata);
+  bits.write(0, 1);
+  bits.stream(&indexed, width, Stream::Image);
+  Some(bits)
 }
 
 /// Subtracts each prediction before its neighbors are changed.
@@ -236,8 +296,10 @@ fn predictors(pixels: &[Pixel], width: usize) -> (Vec<Pixel>, Stream) {
   let mut matches = Matches::new(sampled);
   let mut prefixes = 0;
   let mut misses = 0;
+  let mut vertical_runs = 0;
 
   for row in (1..height).step_by(ROW_STEP) {
+    let mut previous = [0; 4];
     for column in 1..width {
       let index = row * width + column;
       let pixel = pixels[index];
@@ -260,12 +322,18 @@ fn predictors(pixels: &[Pixel], width: usize) -> (Vec<Pixel>, Stream) {
         }
       }
 
+      let residual = array::from_fn(|channel| pixel[channel].wrapping_sub(above[channel]));
+      vertical_runs += usize::from(residual == previous && pixel != above);
+      previous = residual;
       if pixel != above {
-        vertical.add(Token::Literal(array::from_fn(|channel| {
-          pixel[channel].wrapping_sub(above[channel])
-        })));
+        vertical.add(Token::Literal(residual));
       }
     }
+  }
+
+  // A single predictor keeps repeated differences in one run across block boundaries.
+  if vertical_runs > sampled - vertical_runs {
+    return (vec![[0, 2, 0, 255]], Stream::Image);
   }
 
   let cost = horizontal.bits().min(vertical.bits());
@@ -606,40 +674,6 @@ impl Matches {
   fn find(&mut self, pixels: &[Pixel], at: usize, width: usize) -> Option<(usize, usize)> {
     let lookahead = self.lookahead.take();
 
-    if at >= width
-      && at + BLOCK <= pixels.len()
-      && (pixels[at..at + Self::PREFIX] == pixels[at - 1..at - 1 + Self::PREFIX]
-        || pixels[at..at + Self::PREFIX] == pixels[at - width..at - width + Self::PREFIX])
-    {
-      let (left, above) = equal(pixels, at, width);
-      let mut length = left.trailing_ones().max(above.trailing_ones()) as usize;
-
-      // Two matching prefixes already cover both starts considered by lazy matching.
-      if length >= Self::PREFIX * 2 {
-        let distance = if above.trailing_ones() > left.trailing_ones() {
-          width
-        } else {
-          1
-        };
-        let limit = (pixels.len() - at).min(MAX_RUN);
-
-        while length.is_multiple_of(BLOCK) && length + BLOCK <= limit {
-          let (left, above) = equal(pixels, at + length, width);
-          let same = if distance == 1 { left } else { above };
-          length += same.trailing_ones() as usize;
-
-          if same != u32::MAX {
-            return Some((length, distance));
-          }
-        }
-
-        while length < limit && pixels[at + length] == pixels[at + length - distance] {
-          length += 1;
-        }
-        return Some((length, distance));
-      }
-    }
-
     let (key, found) = if let Some((key, length, distance)) = lookahead {
       (key, Some((length, distance)))
     } else {
@@ -669,7 +703,7 @@ impl Matches {
       return None;
     }
 
-    if distance != 1 && distance != width && length < Self::MAX_INSERTIONS {
+    if length < Self::MAX_INSERTIONS {
       for index in at + 1..at + length {
         if let Some(key) = self.key(pixels, index) {
           self.insert(key, index);
@@ -956,6 +990,7 @@ fn groups(
 }
 
 /// Bits written after the bytes of `output`, lowest first.
+#[derive(Clone)]
 struct Bits {
   output: Vec<u8>,
   pending: u64,

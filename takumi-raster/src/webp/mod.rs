@@ -43,7 +43,6 @@ fn changed_region(previous: &Bitmap, current: &Bitmap) -> Option<FrameRegion> {
   })
 }
 
-#[cfg(target_arch = "wasm32")]
 impl FrameRegion {
   pub(super) fn covers(&self, image: &Bitmap) -> bool {
     self.x == 0 && self.y == 0 && self.width == image.width() && self.height == image.height()

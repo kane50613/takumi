@@ -1,6 +1,6 @@
 //! Lossy WebP data, which is a key frame of [VP8](https://www.rfc-editor.org/rfc/rfc6386).
 
-#[cfg(all(feature = "webp", any(target_arch = "wasm32", test)))]
+#[cfg(feature = "webp")]
 pub(crate) mod writer;
 
 use std::array;

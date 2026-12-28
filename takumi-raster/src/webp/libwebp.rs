@@ -8,11 +8,12 @@ use std::{
 use libwebp_sys::*;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
+use takumi_core::resources::webp_writer::encode_webp_lossless;
 
 use crate::{
   Result,
   error::WebPError,
-  webp::{EncodedFrame, U24_MAX, UniqueFrame, write_riff_container},
+  webp::{EncodedFrame, U24_MAX, UniqueFrame, has_any_alpha_pixel, write_riff_container},
   write::{AnimatedWebpOptions, AnimationFrame, Bitmap, FrameRegion, Quality},
 };
 
@@ -191,8 +192,21 @@ fn encode_picture(
 fn encode_single_frame<T: Borrow<Bitmap>>(
   frame: &UniqueFrame<T>,
   config: &WebPConfig,
-) -> Result<EncodedFrame<WebPMemoryBuffer>> {
-  let encoded = encode_picture(frame.image.borrow(), &frame.placement.region, config)?;
+) -> Result<EncodedFrame<Vec<u8>>> {
+  let image = frame.image.borrow();
+  let region = frame.placement.region;
+  let encoded = if config.lossless != 0 {
+    let cropped;
+    let source = if region.covers(image) {
+      image
+    } else {
+      cropped = region.crop(image);
+      &cropped
+    };
+    lossless(source)?
+  } else {
+    encode_picture(image, &region, config)?.as_ref().to_vec()
+  };
 
   EncodedFrame::new(encoded, frame.placement, frame.duration_ms)
     .ok_or_else(|| WebPError::InvalidEncodedData.into())
@@ -215,7 +229,17 @@ pub(crate) fn write_webp_lossless(
   image: Cow<'_, Bitmap>,
   destination: &mut impl Write,
 ) -> Result<()> {
-  write_webp(image, destination, webp_config(true, 0, 1)?)
+  destination.write_all(&lossless(&image)?)?;
+  Ok(())
+}
+
+fn lossless(image: &Bitmap) -> Result<Vec<u8>> {
+  encode_webp_lossless(
+    image.as_raw(),
+    image.dimensions(),
+    has_any_alpha_pixel(image),
+  )
+  .ok_or_else(|| WebPError::EncodeFailed.into())
 }
 
 fn write_webp(
@@ -263,7 +287,7 @@ fn collect_unique_frames<'a>(
 fn encode_frames(
   unique_frames: &[UniqueFrame<&Bitmap>],
   config: &WebPConfig,
-) -> Result<Vec<EncodedFrame<WebPMemoryBuffer>>> {
+) -> Result<Vec<EncodedFrame<Vec<u8>>>> {
   #[cfg(feature = "rayon")]
   const MIN_PARALLEL_FRAMES: usize = 4;
 
@@ -346,7 +370,7 @@ fn frames_per_chunk(width: u32, height: u32) -> usize {
 fn encode_frame_chunk(
   chunk: &mut Vec<UniqueFrame<Bitmap>>,
   config: &WebPConfig,
-  encoded: &mut Vec<EncodedFrame<WebPMemoryBuffer>>,
+  encoded: &mut Vec<EncodedFrame<Vec<u8>>>,
 ) -> Result<()> {
   #[cfg(feature = "rayon")]
   let frames = chunk.par_iter();
