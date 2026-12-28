@@ -299,6 +299,62 @@ fn a_mask_referenced_a_hundred_thousand_times_paints_within_the_budget() {
 }
 
 #[test]
+fn a_gradient_of_five_hundred_stops_filled_ten_thousand_times_ends_within_the_budget() {
+  let stops: String = (0..500)
+    .map(|index| {
+      format!(
+        r#"<stop offset="{}" stop-color="red"/>"#,
+        index as f32 / 500.0
+      )
+    })
+    .collect();
+  let defs = format!(r#"<linearGradient id="g">{stops}</linearGradient>"#);
+  let leaf = r#"<rect width="1" height="1" fill="url(#g)"/>"#;
+
+  assert_eq!(draw_count(&ops(&use_pyramid(&defs, leaf, 2, 10))), 100);
+  // The stops outgrow what a document may paint, so it paints nothing.
+  assert!(ops(&use_pyramid(&defs, leaf, 2, 100)).is_empty());
+}
+
+#[test]
+fn gradients_that_share_stops_paint_the_same_ones() {
+  let painted = ops(
+    r##"<linearGradient id="a"><stop offset="0.2" stop-color="red"/><stop offset="0.2" stop-color="lime"/><stop offset="0.2" stop-color="blue"/><stop offset="1"/></linearGradient>
+       <linearGradient id="b" xlink:href="#a"/>
+       <radialGradient id="c" xlink:href="#a"/>
+       <rect width="10" height="10" fill="url(#a)"/>
+       <rect width="10" height="10" fill="url(#b)"/>
+       <rect width="10" height="10" fill="url(#c)"/>"##,
+  );
+  let stops: Vec<Vec<(f32, Color)>> = painted
+    .iter()
+    .filter_map(|op| match op {
+      SvgOp::Draw {
+        fill:
+          Some(SvgFill {
+            paint: SvgOpPaint::Linear { gradient, .. } | SvgOpPaint::Radial { gradient, .. },
+            ..
+          }),
+        ..
+      } => Some(
+        gradient
+          .stops
+          .iter()
+          .map(|stop| (stop.offset, stop.color))
+          .collect(),
+      ),
+      _ => None,
+    })
+    .collect();
+
+  assert_eq!(stops.len(), 3);
+  assert_eq!(stops[0].len(), 3);
+  assert_eq!([Some(stops[0][0].1), Some(stops[0][1].1)], [red(), blue()]);
+  assert_eq!(stops[1], stops[0]);
+  assert_eq!(stops[2], stops[0]);
+}
+
+#[test]
 fn an_image_used_ten_thousand_times_is_decoded_once() {
   let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
   let image = format!(r#"<image width="1" height="1" xlink:href="data:image/png;base64,{png}"/>"#);
