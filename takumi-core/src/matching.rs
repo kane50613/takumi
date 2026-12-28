@@ -1018,7 +1018,11 @@ impl RuleIndex {
       out.extend_from_slice(rules);
     }
 
-    for class in node.classes() {
+    let mut classes: SmallVec<[&str; 16]> = node.classes().collect();
+    classes.sort_unstable();
+    classes.dedup();
+
+    for class in classes {
       if let Some(rules) = self.by_class.get(class) {
         out.extend_from_slice(rules);
       }

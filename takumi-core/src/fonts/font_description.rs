@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use harfrust::{Feature, Language, Tag, font::Variation};
+use rustc_hash::FxHashSet;
 
 use super::font_selection_types::FontSelectionRequest;
 use crate::{
@@ -136,22 +137,18 @@ impl FontSelectionDescription {
   /// Blink's `MergeFontVariationSettingsWithDescriptor`: the descriptor's axes the description
   /// leaves unset join its own, ordered by tag.
   pub(crate) fn merge_font_variation_settings_with_descriptor(&mut self, descriptor: &[Variation]) {
-    let mut merged = self.variation_settings.clone();
+    let own: FxHashSet<_> = self
+      .variation_settings
+      .iter()
+      .map(|axis| axis.tag)
+      .collect();
 
-    for axis in descriptor {
-      if !self
-        .variation_settings
-        .iter()
-        .any(|existing| existing.tag == axis.tag)
-      {
-        merged.push(*axis);
-      }
-    }
-
-    sort_by_key(&mut merged, |axis| {
+    self
+      .variation_settings
+      .extend(descriptor.iter().filter(|axis| !own.contains(&axis.tag)));
+    sort_by_key(&mut self.variation_settings, |axis| {
       u32::from_be_bytes(axis.tag.to_be_bytes())
     });
-    self.variation_settings = merged;
   }
 
   /// A 16px description of `request` that allows synthesis and leaves `opsz` alone.
