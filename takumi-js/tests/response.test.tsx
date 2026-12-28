@@ -47,6 +47,57 @@ describe("ImageResponse", () => {
     expect(await response.arrayBuffer()).toBeDefined();
   });
 
+  test("stops the render when the body is cancelled, without reporting an error", async () => {
+    let signal: AbortSignal | undefined;
+    const renderer = {
+      prepare: mock(async () => ({})),
+      render: mock((_prepared: unknown, options: { signal: AbortSignal }) => {
+        signal = options.signal;
+
+        return new Promise((_, reject) => {
+          options.signal.addEventListener("abort", () => reject(options.signal.reason));
+        });
+      }),
+    } as any;
+    const onError = mock(() => {});
+    const response = new ImageResponse(<div>Hello</div>, { renderer, onError });
+
+    while (!signal) {
+      await Bun.sleep(1);
+    }
+
+    const left = new Error("The client left");
+
+    await response.body?.cancel(left);
+
+    await expect(response.ready).rejects.toBe(left);
+    expect(signal.aborted).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  test("reports an abort of the given signal that a cancel follows", async () => {
+    const onError = mock(() => {});
+    const controller = new AbortController();
+    const response = new ImageResponse(<div>Hello</div>, { signal: controller.signal, onError });
+
+    controller.abort(new Error("Too slow"));
+    await response.body?.cancel();
+
+    await expect(response.ready).rejects.toThrow("Too slow");
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  test("still reports an error when the given signal aborts", async () => {
+    const onError = mock(() => {});
+    const response = new ImageResponse(<div>Hello</div>, {
+      signal: AbortSignal.abort(new Error("Too slow")),
+      onError,
+    });
+
+    await expect(response.ready).rejects.toThrow("Too slow");
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
   test("prints what the render could not draw, and resolves ready", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     const response = new ImageResponse(<div style={{ fontFamily: "Missing" }}>Hello 中</div>, {
