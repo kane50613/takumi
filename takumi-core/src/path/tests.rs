@@ -432,3 +432,20 @@ fn curve_roots_compare_only_the_roots_they_hold() {
   assert_eq!(*linear, [0.5]);
   assert_eq!(linear, double);
 }
+
+#[test]
+fn a_curve_past_the_recursion_limit_stops_splitting() {
+  let mut builder = PathBuilder::new();
+
+  builder.move_to(-344.0, 32815.0);
+  builder.cubic_to(47.984375, 48.0, 32815.0, -230.54688, 372.0, 48.0);
+
+  let stroke = Stroke {
+    width: f32::MAX,
+    line_cap: LineCap::Round,
+    ..Stroke::default()
+  };
+  let outline = builder.finish().unwrap().stroke(&stroke, 1.0);
+
+  assert!(outline.is_none_or(|outline| outline.points().len() < 10_000));
+}
