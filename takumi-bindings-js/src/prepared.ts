@@ -196,13 +196,14 @@ function withoutUnloaded(
   requested: string[],
   loaded: { src: string }[],
 ): Record<string, string> | undefined {
+  const unloaded = new Set(requested);
+  for (const { src } of loaded) {
+    unloaded.delete(src);
+  }
+
   return (
     graphemeImages &&
-    Object.fromEntries(
-      Object.entries(graphemeImages).filter(
-        ([, src]) => !requested.includes(src) || loaded.some((image) => image.src === src),
-      ),
-    )
+    Object.fromEntries(Object.entries(graphemeImages).filter(([, src]) => !unloaded.has(src)))
   );
 }
 
@@ -466,15 +467,15 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     request.graphemeImages = { ...request.graphemeImages, ...graphemeImages };
 
     const mapped = await read();
-    const fresh = mapped.images.filter(
-      (src) => sources.has(src) && !entries.some((entry) => entry.src === src),
-    );
+    const known = new Set(entries.map((entry) => entry.src));
+    const fresh = mapped.images.filter((src) => sources.has(src) && !known.has(src));
 
     if (!fetchMissing || fresh.length === 0) {
       return { coverage: mapped, fonts };
     }
 
-    const fetched = (await loadImages(fresh)).filter((image) => fresh.includes(image.src));
+    const wanted = new Set(fresh);
+    const fetched = (await loadImages(fresh)).filter((image) => wanted.has(image.src));
 
     entries.push(...fetched.map((image) => ({ cache, ...image })));
 
