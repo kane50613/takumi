@@ -15,8 +15,11 @@ impl Interjector<'_> {
 }
 
 pub(crate) mod skrifa {
-  use crate::subsetter::{MaxpData, Tag};
-  use kurbo::{BezPath, CubicBez};
+  use crate::subsetter::{
+    MaxpData, Tag,
+    simple_glyph::{OutlinePoint, SimpleGlyph},
+  };
+  use kurbo::{CubicBez, Point};
   use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{Location, LocationRef},
@@ -24,7 +27,6 @@ pub(crate) mod skrifa {
     prelude::Size,
   };
   use takumi_core::resources::glyph::draw_outline;
-  use write_fonts::{dump_table, tables::glyf::SimpleGlyph};
 
   pub(crate) struct SkrifaInterjector<'a> {
     font_ref: FontRef<'a>,
@@ -58,7 +60,7 @@ pub(crate) mod skrifa {
         .font_ref
         .glyph_metrics(Size::unscaled(), &self.location);
 
-      let mut outline_builder = OutlinePath::new();
+      let mut outline_builder = OutlinePath::default();
       let glyph_id = GlyphId::new(glyph as u32);
 
       if let Some(outline_glyph) = outlines.get(glyph_id) {
@@ -70,9 +72,7 @@ pub(crate) mod skrifa {
         .ok()?;
       }
 
-      let path = outline_builder.path;
-
-      let simple_glyph = SimpleGlyph::from_bezpath(&path).ok()?;
+      let glyph = SimpleGlyph::new(&outline_builder.contours);
       let advance = metrics.advance_width(glyph_id)?.round() as u16;
 
       // We derive the LSB from the resulting bounding box rather than
@@ -85,71 +85,64 @@ pub(crate) mod skrifa {
       //
       // If `LSB != xMin`, glyphs get repositioned by PDF readers and the
       // kerning gets very wonky.
-      let lsb = simple_glyph.bbox.x_min;
+      let lsb = glyph.x_min();
 
-      if path.is_empty() {
+      if outline_builder.contours.is_empty() {
         return Some((advance, lsb, vec![]));
       }
 
       // `glyf` stores the number of contours as an `i16` and the index of a point as a `u16`.
       // <https://learn.microsoft.com/en-us/typography/opentype/spec/glyf>
-      let contours = i16::try_from(simple_glyph.contours.len()).ok()?;
-      let points: usize = simple_glyph.contours.iter().map(|c| c.len()).sum();
+      let contours = i16::try_from(glyph.contours()).ok()?;
+      let points = u16::try_from(glyph.points()).ok()?;
 
-      maxp_data.max_points = maxp_data.max_points.max(u16::try_from(points).ok()?);
+      maxp_data.max_points = maxp_data.max_points.max(points);
       maxp_data.max_contours = maxp_data.max_contours.max(contours.unsigned_abs());
 
-      let data = dump_table(&simple_glyph).ok()?;
-
-      Some((advance, lsb, data))
+      Some((advance, lsb, glyph.to_bytes()))
     }
   }
 
+  #[derive(Default)]
   struct OutlinePath {
-    last_move_to: (f32, f32),
-    last_point: (f32, f32),
-    path: BezPath,
+    contours: Vec<Vec<OutlinePoint>>,
+    last_point: Point,
   }
 
   impl OutlinePath {
-    fn new() -> Self {
-      Self {
-        last_move_to: (0.0, 0.0),
-        last_point: (0.0, 0.0),
-        path: BezPath::new(),
+    fn push(&mut self, x: f32, y: f32, on_curve: bool) {
+      let point = Point::new(x.into(), y.into());
+
+      if let Some(contour) = self.contours.last_mut() {
+        contour.push(OutlinePoint { point, on_curve });
       }
+      self.last_point = point;
     }
   }
 
   impl OutlinePen for OutlinePath {
-    #[inline]
     fn move_to(&mut self, x: f32, y: f32) {
-      self.path.move_to((x, y));
-      self.last_move_to = (x, y);
-      self.last_point = (x, y);
+      self.contours.push(Vec::new());
+      self.push(x, y, true);
     }
 
-    #[inline]
     fn line_to(&mut self, x: f32, y: f32) {
-      self.path.line_to((x, y));
-      self.last_point = (x, y);
+      self.push(x, y, true);
     }
 
-    #[inline]
     fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
       // Only called by TrueType fonts.
-      self.path.quad_to((cx, cy), (x, y));
-      self.last_point = (x, y);
+      self.push(cx, cy, false);
+      self.push(x, y, true);
     }
 
-    #[inline]
     fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
       // Only called by CFF2 fonts.
       let cubic = CubicBez::new(
-        (self.last_point.0 as f64, self.last_point.1 as f64),
-        (cx0 as f64, cy0 as f64),
-        (cx1 as f64, cy1 as f64),
-        (x as f64, y as f64),
+        self.last_point,
+        Point::new(cx0.into(), cy0.into()),
+        Point::new(cx1.into(), cy1.into()),
+        Point::new(x.into(), y.into()),
       );
 
       // It is not entirely clear how small the `accuracy` parameter needs to be
@@ -167,10 +160,14 @@ pub(crate) mod skrifa {
       }
     }
 
-    #[inline]
     fn close(&mut self) {
-      self.path.close_path();
-      self.last_point = self.last_move_to;
+      // A `glyf` contour closes itself, so a last point on the first one is not written.
+      if let Some(contour) = self.contours.last_mut()
+        && contour.len() > 1
+        && contour.first() == contour.last()
+      {
+        contour.pop();
+      }
     }
   }
 }
