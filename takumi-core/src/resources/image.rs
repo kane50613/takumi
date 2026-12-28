@@ -60,12 +60,10 @@ use crate::{
 #[doc(hidden)]
 pub const MISSING_IMAGE_LOG_TARGET: &str = "takumi::image::missing";
 
-/// The most pixels an SVG raster or one of its filter buffers may hold.
-#[cfg(feature = "svg-raster")]
+/// The most pixels an image, a canvas or a filter buffer may hold, 256 MiB at 4 bytes per pixel.
 pub const MAX_RASTER_PIXELS: u64 = 64 << 20;
 
-/// Whether a `width` by `height` SVG raster fits [`MAX_RASTER_PIXELS`].
-#[cfg(feature = "svg-raster")]
+/// Whether `width` by `height` pixels fit [`MAX_RASTER_PIXELS`].
 pub fn within_raster_pixel_budget(width: u32, height: u32) -> bool {
   u64::from(width) * u64::from(height) <= MAX_RASTER_PIXELS
 }
@@ -171,7 +169,7 @@ impl SvgPicture {
     rasterizer
       .rasterize(&self.ops, transform, width, height)
       .map(Arc::new)
-      .ok_or(ImageError::InvalidPixmapSize)
+      .ok_or(ImageError::TooManyPixels)
   }
 
   /// The bytes the picture retains, for cache budgeting.
@@ -1013,6 +1011,9 @@ pub enum ImageError {
   /// The pixmap size is invalid
   #[error("The pixmap size is invalid")]
   InvalidPixmapSize,
+  /// The layers, patterns and filters of a picture draw more pixels than takumi allows
+  #[error("The picture draws too many pixels")]
+  TooManyPixels,
   /// The buffer size does not match the target image size
   #[error("The buffer size does not match the target image size")]
   MismatchedBufferSize,
