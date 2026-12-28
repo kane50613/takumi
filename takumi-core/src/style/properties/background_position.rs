@@ -6,7 +6,7 @@ use crate::{
   context::RenderContext,
   style::{
     AbsoluteColor, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed, MathExpr,
-    ParseMode, ParseResult, SizingContext, SpacePair, ToCss, parse_comma_list,
+    ParseMode, ParseResult, SizingContext, SpacePair, ToCss, impl_length_variant, parse_comma_list,
     tw::TailwindPropertyParser, unexpected_token,
   },
 };
@@ -54,13 +54,7 @@ impl PositionComponent {
   }
 }
 
-impl MakeComputed for PositionComponent {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(MakeComputed for PositionComponent);
 
 impl Animatable for PositionComponent {
   fn interpolate(

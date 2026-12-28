@@ -7,7 +7,7 @@ use typed_builder::TypedBuilder;
 use crate::style::{
   AbsoluteColor, Animatable, BoxDecorationBreak, Color, ColorInput, ComputedStyle, Float, FromCss,
   FromCssStr, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, discrete,
-  impl_css_enum, tw::TailwindPropertyParser, unexpected_token, write_keywords,
+  impl_css_enum, impl_length_variant, tw::TailwindPropertyParser, unexpected_token, write_keywords,
 };
 
 bitflags! {
@@ -83,13 +83,7 @@ impl Default for TextDecorationThickness {
   }
 }
 
-impl MakeComputed for TextDecorationThickness {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(MakeComputed for TextDecorationThickness);
 
 impl Animatable for TextDecorationThickness {
   fn interpolate(
@@ -471,13 +465,7 @@ impl TextUnderlineOffset {
   }
 }
 
-impl MakeComputed for TextUnderlineOffset {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(MakeComputed for TextUnderlineOffset);
 
 impl Animatable for TextUnderlineOffset {
   fn interpolate(

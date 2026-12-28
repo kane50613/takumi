@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
-  SizingContext, ToCss, discrete,
+  AbsoluteColor, Animatable, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
+  discrete, impl_length_variant,
 };
 use cssparser::Parser;
 
@@ -26,28 +26,8 @@ impl MaxSize {
   }
 }
 
-impl NonNegative for MaxSize {
-  fn non_negative(self) -> Option<Self> {
-    match self {
-      Self::Length(length) => length.non_negative().map(Self::Length),
-      value => Some(value),
-    }
-  }
-
-  fn clamp_interpolated(&mut self) {
-    if let Self::Length(length) = self {
-      length.clamp_interpolated();
-    }
-  }
-}
-
-impl MakeComputed for MaxSize {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(NonNegative for MaxSize);
+impl_length_variant!(MakeComputed for MaxSize);
 
 impl Animatable for MaxSize {
   fn interpolate(

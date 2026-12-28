@@ -113,13 +113,7 @@ impl VerticalAlign {
   }
 }
 
-impl MakeComputed for VerticalAlign {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl_length_variant!(MakeComputed for VerticalAlign);
 
 impl TailwindPropertyParser for VerticalAlign {
   fn parse_tw(token: &str) -> Option<Self> {
