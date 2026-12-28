@@ -1,0 +1,149 @@
+---
+title: 64 KB 的 README 動畫橫幅
+description: 我們的 README 橫幅原本是 800 KB 的 WebP，現在是一個裝了十二張小圖的 SVG，用 JSX 和幾段 CSS keyframes 做成。這篇教你做一個自己的。
+date: 2026-12-28
+authors: [kane]
+tags: [Tech]
+image: /blog/animated-readme/cover.webp
+source: "52309ca24ed3"
+---
+
+![六個方格拼成 TAKUMI。每一格會滑開，露出發票、圖表、票券等小圖。](/blog/animated-readme/banner.svg)
+
+我們 README 最上面的橫幅，原本是一個 800 KB 的 WebP 動畫。我問 Claude 能不能設計得更多元，檔案又更小。「不一定要是 WebP，GIF 也可以？Be creative.」
+
+結果它做了一個 SVG。檔案 64 KB，GitHub 用 gzip 傳出去只有 18 KB。動畫一輪 13 秒，每個字母後面藏了兩張圖，放多大都清楚。裡面的圖是 Takumi 用 JSX 畫的，再由檔案裡的 CSS 讓它們動起來。
+
+你也可以替自己的專案做一個，大約 60 行程式就夠。
+
+## README 裡能放什麼
+
+GitHub 會拿掉 README 裡的 script 和樣式，但圖片可以放。SVG 檔案也算圖片，裡面的 CSS 動畫照樣會跑。
+
+不過 `<img>` 裡的 SVG 限制很多，瀏覽器[不執行 script，也不載入其他檔案](https://developer.mozilla.org/en-US/docs/Web/SVG/Guides/SVG_as_an_image)。網頁字型就是另一個檔案，所以 SVG 裡的文字只能用讀者電腦上有的字型。
+
+`renderSvg` 會把每個字都轉成形狀，所以檔案不需要字型，每個人看到的都一樣。
+
+## 用 JSX 畫出每個場景
+
+這個橫幅有三個場景，各放一行字。你可以換成圖表、最新版本或價格，想放什麼都行。
+
+```sh
+bun add takumi-js
+```
+
+```tsx title="banner.tsx"
+import { renderSvg } from "takumi-js";
+
+const width = 960;
+const height = 240;
+
+const scenes = [
+  { text: "Invoices", color: "#121212", background: "#ffb0d3" },
+  { text: "Tickets", color: "#ffffff", background: "#121212" },
+  { text: "Share cards", color: "#121212", background: "#ff6038" },
+];
+
+type Scene = (typeof scenes)[number];
+
+async function draw({ text, color, background }: Scene, index: number) {
+  const svg = await renderSvg(
+    <div
+      style={{
+        display: "flex",
+        width: "100%",
+        height: "100%",
+        alignItems: "center",
+        padding: "0 64px",
+        fontSize: 120,
+        fontWeight: 700,
+        letterSpacing: "-0.05em",
+        color,
+        background,
+      }}
+    >
+      {text}
+    </div>,
+    { width, height },
+  );
+
+  return svg
+    .replace("<svg", `<svg y="${index * height}"`)
+    .replace(/(id="|href="#|url\(#)/g, `$1s${index}-`);
+}
+```
+
+最後的兩個取代，是為了把幾張圖放進同一個檔案。第一個把每個場景排到前一個的下面，第二個替 id 改名。每張圖都把自己的第一個字形叫做 `g0`，不改名的話，三個場景都會顯示第一張圖的字。
+
+## 用 keyframes 讓它動起來
+
+現在三個場景上下排成一長條。橫幅就像一扇窗，一次只露出一個場景，動畫則把整條往上拉。
+
+```tsx title="banner.tsx"
+// The first scene again at the end, so the loop has no jump.
+const frames = await Promise.all([...scenes, scenes[0]].map(draw));
+
+const part = 100 / scenes.length;
+const stops = scenes.map(
+  (_, index) =>
+    `${index * part}%,${(index + 0.8) * part}%{transform:translateY(${-index * height}px)}`,
+);
+
+const css = `
+@keyframes slide{${stops.join("")}to{transform:translateY(${-scenes.length * height}px)}}
+.strip{animation:slide ${scenes.length * 2.5}s cubic-bezier(.6,0,.3,1) infinite}
+@media(prefers-reduced-motion:reduce){.strip{animation:none}}`;
+
+await Bun.write(
+  "banner.svg",
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"><style>${css}</style><g class="strip">${frames.join("")}</g></svg>`,
+);
+```
+
+執行 `bun banner.tsx`，就會得到這個：
+
+![橫幅從 Invoices 滑到 Tickets，再滑到 Share cards，最後回到 Invoices。](/blog/animated-readme/example.svg)
+
+這個檔案 13 KB，用 gzip 傳是 3 KB。放進 README 的方法跟一般圖片一樣：
+
+```md
+![發票、票券和分享圖](./banner.svg)
+```
+
+替代文字要好好寫，用螢幕報讀器的人只聽得到這一句。
+
+## 循環時不要跳一下
+
+動畫重播時，會從最後一格直接回到第一格。兩格不一樣的話，讀者就會看到畫面跳一下。
+
+所以那一長條的最後面，又放了一次第一個場景。動畫從頭開始時，畫面上剛好是同一張圖。
+
+## 從一小塊開始動
+
+第一版先靜止三秒，然後六格幾乎同時滑動。我問：「要不要一開始就在 animate，不然可能會嚇到人嗎？我不確定。」
+
+現在半秒後先動一個字母，其他字母每隔 0.2 秒一個接一個跟上。替每個部分設一點 `animation-delay` 就行：
+
+```css
+.strip {
+  animation: slide 13s cubic-bezier(0.6, 0, 0.3, 1) var(--delay) infinite;
+}
+```
+
+一輪的時間也從 20 秒縮短到 13 秒，因為要等太久才看得到第二張圖。
+
+有些人會在系統裡設定減少動態效果。範例裡的 `prefers-reduced-motion` 會讓他們只看到第一個場景，所以最重要的內容要放在那裡。
+
+## 兩個小細節
+
+**方格之間有細線。** 兩個形狀的邊剛好貼齊時，背景可能會從中間透出來，我們就遇到了。現在方格每 160 像素放一個，寬度做成 161，讓它們稍微重疊。
+
+**動畫超出自己的方格。** 會滑動或彈跳的東西，可能會跑到隔壁那格。把每個場景放進各自的 `<svg>`，並設定寬高，超出的部分就會被裁掉。
+
+## 什麼時候該用 GIF 或 WebP
+
+- **照片。** SVG 得把整張照片包進去，檔案很大，又沒有好處。
+- **連結預覽和 email。** 大多不顯示 SVG。請用 PNG，一定要動的話用 GIF。
+- **會改變排版的動畫。** CSS 可以讓圖移動、旋轉、淡入淡出。如果文字要邊動邊重新換行，就[直接輸出動畫](/docs/animation)，由 Takumi 替每一格排版。
+
+我們的橫幅是[一個腳本](https://github.com/kane50613/takumi/blob/master/example/twitter-images/readme-banner.tsx)，大約 540 行，大部分都在畫那十二張圖。需要什麼就拿去用。
