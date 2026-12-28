@@ -8,6 +8,12 @@ pub(crate) mod writer;
   all(target_arch = "aarch64", target_feature = "neon"),
   all(target_arch = "wasm32", target_feature = "simd128")
 ))]
+mod edges;
+#[cfg(any(
+  all(target_arch = "x86_64", target_feature = "sse2"),
+  all(target_arch = "aarch64", target_feature = "neon"),
+  all(target_arch = "wasm32", target_feature = "simd128")
+))]
 mod inverse;
 use std::array;
 
@@ -1609,17 +1615,17 @@ struct Filter {
 }
 
 impl Filter {
-  /// Widens eight samples at a time so the filter fits a single vector of i16 lanes.
+  /// The simple and macroblock filters use signed intermediates up to 16 bits.
   #[inline(never)]
   #[optimize(speed)]
-  fn apply<const WIDE: bool>(&self, rows: &mut [[u8; 8]; 8]) {
+  fn apply<const N: usize>(&self, rows: &mut [[u8; N]; 8]) {
     let [p3, p2, p1, p0, q0, q1, q2, q3] = rows;
 
     if p0 == q0 && p1 == q1 {
       return;
     }
 
-    for lane in 0..8 {
+    for lane in 0..N {
       let left3 = i16::from(p3[lane]);
       let left2 = i16::from(p2[lane]);
       let left1 = i16::from(p1[lane]);
@@ -1639,7 +1645,7 @@ impl Filter {
         & (self.is_simple | (inner <= self.inner as i16));
       let steep =
         self.is_simple | ((left1 - left).abs().max((right1 - right).abs()) > self.steep as i16);
-      let wide = (WIDE || (cfg!(target_arch = "wasm32") && self.is_wide)) & !steep;
+      let wide = self.is_wide & !steep;
       let limit = |x: i16| x.clamp(-128, 127);
       let slope = limit(
         (if steep | wide {
@@ -1667,8 +1673,129 @@ impl Filter {
     }
   }
 
+  #[cfg(any(
+    all(target_arch = "x86_64", target_feature = "sse2"),
+    all(target_arch = "aarch64", target_feature = "neon"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+  ))]
+  #[inline]
+  fn packed_edge(&self, planes: &mut [Plane], start: usize, vertical: bool) {
+    let Some((first, rest)) = planes.split_first_mut() else {
+      return;
+    };
+    let stride = first.stride;
+    let origin = start - if vertical { 4 } else { 4 * stride };
+    let first = &mut first.samples[origin..];
+    let second = rest.first_mut().map(|p| &mut p.samples[origin..]);
+    // Vertical luma spans two sets of eight rows. Chroma pairs U and V instead.
+    let (first, mut second) = if vertical && second.is_none() {
+      let (a, b) = first.split_at_mut(8 * stride);
+      (a, Some(b))
+    } else {
+      (first, second)
+    };
+    let mut rows = [[0u8; 16]; 8];
+    for (i, row) in rows.iter_mut().enumerate() {
+      let at = i * stride;
+      if let Some(plane) = second.as_ref() {
+        row[..8].copy_from_slice(&first[at..][..8]);
+        row[8..].copy_from_slice(&plane[at..][..8]);
+      } else {
+        row.copy_from_slice(&first[at..][..16]);
+      }
+    }
+    if vertical {
+      rows = edges::transpose(rows);
+    }
+    if self.is_wide || self.is_simple {
+      self.apply(&mut rows);
+    } else {
+      let [a, b, c, d, e, f, g, h] = &mut rows;
+      for i in 0..16 {
+        let close = b[i].abs_diff(c[i]).max(f[i].abs_diff(g[i]));
+        let steep = c[i].abs_diff(d[i]).max(e[i].abs_diff(f[i]));
+        let inner = steep
+          .max(close)
+          .max(a[i].abs_diff(b[i]))
+          .max(g[i].abs_diff(h[i]));
+        let delta = d[i].abs_diff(e[i]);
+        let outer = delta
+          .saturating_add(delta)
+          .saturating_add(c[i].abs_diff(f[i]) >> 1);
+        let enabled = (inner <= self.inner as u8) & (outer <= self.outer as u8);
+        let high = steep > self.steep as u8;
+        let sign = |x: u8| (x ^ 128) as i8;
+        let step = sign(e[i]).saturating_sub(sign(d[i]));
+        let extra = if high {
+          sign(c[i]).saturating_sub(sign(f[i]))
+        } else {
+          0
+        };
+        let slope = extra
+          .saturating_add(step)
+          .saturating_add(step)
+          .saturating_add(step);
+        let slope = if enabled { slope } else { 0 };
+        let plus = slope.saturating_add(3) >> 3;
+        let minus = slope.saturating_add(4) >> 3;
+        let mid = if high { 0 } else { (minus + 1) >> 1 };
+        let add = |x, y| sign(x).saturating_add(y) as u8 ^ 128;
+        let sub = |x, y| sign(x).saturating_sub(y) as u8 ^ 128;
+        c[i] = add(c[i], mid);
+        d[i] = add(d[i], plus);
+        e[i] = sub(e[i], minus);
+        f[i] = sub(f[i], mid);
+      }
+    }
+
+    if vertical {
+      rows = edges::transpose(rows);
+    }
+    let range = if vertical {
+      0..8
+    } else if self.is_wide {
+      1..7
+    } else {
+      2..6
+    };
+    for i in range {
+      let row = &rows[i];
+      let at = i * stride;
+      if let Some(plane) = second.as_mut() {
+        first[at..][..8].copy_from_slice(&row[..8]);
+        plane[at..][..8].copy_from_slice(&row[8..]);
+      } else {
+        first[at..][..16].copy_from_slice(row);
+      }
+    }
+  }
+
   /// Transposes vertical edges so both directions use the same filter.
   fn edge(&self, planes: &mut [Plane], start: usize, vertical: bool) {
+    #[cfg(any(
+      all(target_arch = "x86_64", target_feature = "sse2"),
+      all(target_arch = "aarch64", target_feature = "neon"),
+      all(target_arch = "wasm32", target_feature = "simd128")
+    ))]
+    {
+      self.packed_edge(planes, start, vertical);
+    }
+    #[cfg(not(any(
+      all(target_arch = "x86_64", target_feature = "sse2"),
+      all(target_arch = "aarch64", target_feature = "neon"),
+      all(target_arch = "wasm32", target_feature = "simd128")
+    )))]
+    self.reference_edge(planes, start, vertical);
+  }
+  #[cfg(any(
+    test,
+    not(any(
+      all(target_arch = "x86_64", target_feature = "sse2"),
+      all(target_arch = "aarch64", target_feature = "neon"),
+      all(target_arch = "wasm32", target_feature = "simd128")
+    ))
+  ))]
+  fn reference_edge(&self, planes: &mut [Plane], start: usize, vertical: bool) {
     let count = 16 / planes.len();
 
     for plane in planes {
@@ -1690,11 +1817,7 @@ impl Filter {
         if vertical {
           rows = transpose(rows);
         }
-        if !cfg!(target_arch = "wasm32") && self.is_wide {
-          self.apply::<true>(&mut rows);
-        } else {
-          self.apply::<false>(&mut rows);
-        }
+        self.apply(&mut rows);
         if vertical {
           rows = transpose(rows);
         }
@@ -1706,6 +1829,14 @@ impl Filter {
   }
 }
 
+#[cfg(any(
+  test,
+  not(any(
+    all(target_arch = "x86_64", target_feature = "sse2"),
+    all(target_arch = "aarch64", target_feature = "neon"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+  ))
+))]
 #[inline(always)]
 fn transpose(rows: [[u8; 8]; 8]) -> [[u8; 8]; 8] {
   array::from_fn(|x| array::from_fn(|y| rows[y][x]))
@@ -1794,5 +1925,49 @@ fn inverse_matches_scalar() {
     std::mem::swap(&mut p.samples, &mut expected);
     p.add(start, &Residue::Ac(block));
     assert_eq!(p.samples, expected, "case {case}");
+  }
+}
+#[cfg(any(
+  all(target_arch = "x86_64", target_feature = "sse2"),
+  all(target_arch = "aarch64", target_feature = "neon"),
+  all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[cfg(test)]
+#[test]
+fn edges_match_scalar() {
+  let mut seed = 123u32;
+  for n in [1, 2] {
+    let mut planes = (0..n).map(|_| Plane::new(3, 16 / n)).collect::<Vec<_>>();
+    for i in 0..2048 {
+      let mut sample = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as u8
+      };
+      let level = i % 63 + 1;
+      let filter = Filter {
+        is_simple: i % 5 == 0,
+        is_wide: i % 3 == 0,
+        outer: 3 * level,
+        inner: level,
+        steep: i % 3,
+      };
+      for plane in &mut planes {
+        for x in &mut plane.samples {
+          *x = sample() >> (i / 2 % 8);
+        }
+      }
+      let start = planes[0].at(8, if i % 2 == 0 { 0 } else { 4 });
+      let mut original = planes.iter().map(|p| p.samples.clone()).collect::<Vec<_>>();
+      filter.reference_edge(&mut planes, start, i % 2 == 0);
+      for (p, values) in planes.iter_mut().zip(&mut original) {
+        std::mem::swap(&mut p.samples, values);
+      }
+      filter.edge(&mut planes, start, i % 2 == 0);
+      for (p, values) in planes.iter().zip(original) {
+        assert_eq!(p.samples, values, "case {i}");
+      }
+    }
   }
 }
