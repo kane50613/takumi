@@ -72,8 +72,7 @@ pub enum OutputFormat {
     quality: Quality,
   },
 
-  /// Lossy WebP (VP8). Native-only — the wasm `image-webp` backend cannot encode
-  /// lossy WebP; use [`WebPLossless`](OutputFormat::WebPLossless) there.
+  /// Lossy WebP (VP8). On WASM use [`WebPLossless`](OutputFormat::WebPLossless).
   #[cfg(not(target_arch = "wasm32"))]
   WebP {
     /// Encoding quality.
