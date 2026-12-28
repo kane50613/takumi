@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>font_face_omitted_descriptors</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      @font-face {
+        font-family: "Weighted";
+        src: url("assets/fonts/inter/inter-latin-opsz-wght-normal.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Wide";
+        src: url("assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf") format("truetype");
+      }
+      @font-face {
+        font-family: "Paired";
+        src: url("assets/fonts/inter/inter-latin-opsz-wght-normal.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Paired";
+        src: url("assets/fonts/google-sans-code/GoogleSansCode-VariableFont_wght.woff2")
+          format("woff2");
+        unicode-range: U+30-39;
+      }
+      .root {
+        display: block;
+        width: 100%;
+        height: 100%;
+        padding: 16px;
+        background-color: rgb(255, 255, 255);
+        color: rgb(15, 23, 42);
+        font-family: Weighted;
+        font-size: 28px;
+        line-height: 40px;
+      }
+      .root > div {
+        display: block;
+      }
+    </style>
+  </head>
+  <body style="width: 420px; height: 320px">
+    <div class="root">
+      <div style="font-weight: 200">Workshop at 200</div>
+      <div>Workshop at 400</div>
+      <div style="font-weight: 700">Workshop at 700</div>
+      <div style="font-weight: 900">Workshop at 900</div>
+      <div style="font-family: Wide; font-stretch: 62%">Workshop at 62%</div>
+      <div style="font-family: Wide; font-stretch: 125%">Workshop at 125%</div>
+      <div style="font-family: Paired; font-weight: 700">Digits 0123 at 700</div>
+    </div>
+  </body>
+</html>
