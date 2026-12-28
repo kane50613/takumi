@@ -77,8 +77,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "font_cached"
-path = "fuzz_targets/font_cached.rs"
+name = "image"
+path = "fuzz_targets/image.rs"
 test = false
 doc = false
 bench = false

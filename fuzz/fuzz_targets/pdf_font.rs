@@ -4,30 +4,20 @@
 
 use libfuzzer_sys::fuzz_target;
 use takumi::prelude::*;
+use takumi_fuzz::render::register_font;
 use takumi_pdf::{PageMargins, PageOptions, PdfOptions};
 
 fuzz_target!(|data: &[u8]| {
-  let mut fonts = Fonts::default();
-  let Ok(families) = fonts.register(FontResource::new(data.to_vec())) else {
+  let Some((fonts, style)) = register_font(data) else {
     return;
   };
-  let Some(family) = families.first() else {
-    return;
-  };
-  let family = family.name.to_string();
-  let document = || {
-    Node::container((0..24).map(|line| {
-      Node::text(format!("{line} Fuzz 字 é ﬁ ‍👍🏽 {family}")).with_style(
-        Style::default().with(StyleDeclaration::font_family(FontFamily::from_names([
-          family.clone(),
-        ]))),
-      )
-    }).collect::<Vec<_>>())
-  };
+  let lines: Vec<_> = (0..24)
+    .map(|line| Node::text(format!("{line} Fuzz 字 é ﬁ ‍👍🏽")).with_style(style.clone()))
+    .collect();
   let render = || {
     takumi_pdf::render(
       PdfOptions::builder()
-        .node(document())
+        .node(Node::container(lines.clone()))
         .page(PageOptions {
           width: 200.0,
           height: 120.0,

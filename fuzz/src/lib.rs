@@ -1,5 +1,7 @@
 //! Structured inputs the Skia port targets share: coordinates, paths, and transforms.
 
+pub mod render;
+
 use arbitrary::{Arbitrary, Unstructured};
 use takumi_core::{
   geometry::Rect,
