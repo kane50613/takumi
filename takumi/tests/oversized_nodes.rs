@@ -95,3 +95,14 @@ fn a_shifted_tile_on_an_oversized_node_paints_the_viewport() {
 
   assert_eq!(opaque_pixels(&image), 200 * 200);
 }
+
+/// An image covering its box is cut to the part in view, however large the box is.
+#[test]
+fn a_cut_tile_on_an_oversized_node_paints_the_viewport() {
+  let image = render_with_css(
+    ".box { width: 1000000px; height: 4000000px; background-size: cover; background-image: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4z8AARAAI/gH/xp559wAAAABJRU5ErkJggg==); }",
+  )
+  .unwrap();
+
+  assert_eq!(opaque_pixels(&image), 200 * 200);
+}

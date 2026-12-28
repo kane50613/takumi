@@ -1242,21 +1242,21 @@ pub(crate) fn draw_frame_layers(
 ) -> Result<()> {
   let algorithm = context.style.misc_inherited_data.image_rendering;
   let border_box = background.border_box();
-  let visible = visible_frame(
+  let Some(visible) = visible_frame(
     background.size.map(|size| size as u32),
     frame_transform,
     canvas.viewport(),
-  );
+  ) else {
+    return Ok(());
+  };
+  let visible_box = placed_frame(visible, background.offset);
 
   for mut layer in layers {
     if layer.blits(context.transform) {
-      blit_background_tiles(&layer, border_box, context, canvas);
+      blit_background_tiles(&layer, border_box, visible_box, context, canvas);
       continue;
     }
 
-    let Some(visible) = visible else {
-      continue;
-    };
     let blend_mode = layer.blend_mode;
 
     layer.blend_mode = BlendMode::Normal;
@@ -1296,12 +1296,17 @@ pub(crate) fn visible_box(
     context.transform * Affine::translation(offset.x, offset.y),
     canvas.viewport(),
   )
-  .map_or(Rect::default(), |frame| Rect {
+  .map_or(Rect::default(), |frame| placed_frame(frame, offset))
+}
+
+/// `frame`, a part of a background's frame, where the frame sits at `offset`.
+fn placed_frame(frame: IntRect, offset: Point<f32>) -> Rect<f32> {
+  Rect {
     left: offset.x + frame.left as f32,
     top: offset.y + frame.top as f32,
     right: offset.x + frame.right as f32,
     bottom: offset.y + frame.bottom as f32,
-  })
+  }
 }
 
 /// The pixels of a frame `size` large that land on `viewport` under `frame_transform`, with one
@@ -1328,10 +1333,12 @@ fn visible_frame(
   .intersection(&IntRect::from_size(0, 0, size.width, size.height))
 }
 
-/// Blits each tile of `layer`, cutting the ones that cross the edge of `border_box` to it.
+/// Blits each tile of `layer`, cutting the ones that cross the edge of `border_box` to what shows
+/// of them in `visible_box`.
 fn blit_background_tiles(
   layer: &TileLayer,
   border_box: Rect<f32>,
+  visible_box: Rect<f32>,
   context: &RenderContext,
   canvas: &mut Canvas,
 ) {
@@ -1347,6 +1354,17 @@ fn blit_background_tiles(
       let transform = layer.tile_transform(context.transform, *x, *y);
 
       if part.width() != width || part.height() != height {
+        let visible = Rect {
+          left: visible_box.left - x,
+          top: visible_box.top - y,
+          right: visible_box.right - x,
+          bottom: visible_box.bottom - y,
+        };
+        let Some(part) =
+          IntRect::round_out(visible).and_then(|visible| visible.intersection(&part))
+        else {
+          continue;
+        };
         let cut = match cuts.iter().position(|(cut, _)| *cut == part) {
           Some(index) => &cuts[index].1,
           None => {
