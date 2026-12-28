@@ -10,6 +10,8 @@ use std::{
 
 use thiserror::Error;
 
+#[cfg(feature = "webp")]
+use crate::resources::image::within_raster_pixel_budget;
 use crate::{
   resources::{image_buffer::ImageBuffer, image_resampler::resample_premultiplied},
   style::ImageScalingAlgorithm,
@@ -157,21 +159,16 @@ pub(crate) type DecodeResult<T> = Result<T, DecodeError>;
 /// Maximum decoded image edge length.
 pub(super) const MAX_IMAGE_DIMENSION: u32 = 8192;
 
-/// Decoded images above this pixel count are rejected (RGBA cost = 4x). 8192 x 8192 — far above any
-/// sane OG-image asset, far below OOM territory.
-#[cfg(feature = "webp")]
-const MAX_IMAGE_PIXELS: u64 = MAX_IMAGE_DIMENSION as u64 * MAX_IMAGE_DIMENSION as u64;
-
 /// The longest edge of a picture in a WebP file. An extended header can declare a longer canvas.
 /// <https://developers.google.com/speed/webp/docs/riff_container>
 #[cfg(feature = "webp")]
 const MAX_WEBP_EDGE: u32 = 1 << 14;
 
-/// Rejects decoded images with more pixels than [`MAX_IMAGE_PIXELS`] or an edge over
+/// Rejects decoded images with more pixels than a raster may hold or an edge over
 /// [`MAX_WEBP_EDGE`].
 #[cfg(feature = "webp")]
 pub(super) fn check_pixel_budget(width: u32, height: u32) -> DecodeResult<()> {
-  if width.max(height) > MAX_WEBP_EDGE || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+  if width.max(height) > MAX_WEBP_EDGE || !within_raster_pixel_budget(width, height) {
     return Err(DecodeError::OverBudget(width, height));
   }
 

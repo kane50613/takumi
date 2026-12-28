@@ -12,7 +12,10 @@ use takumi::{
   render, render_svg, uncovered_characters, write_image,
 };
 
-use takumi_core::paint_tree::{PaintTreeOptions, paint_tree};
+use takumi_core::{
+  paint_tree::{PaintTreeOptions, paint_tree},
+  resources::image::MAX_RASTER_PIXELS,
+};
 
 use crate::{
   document::Document,
@@ -51,9 +54,6 @@ pub(crate) struct ImageArgs {
   #[arg(long, value_name = "SELECTOR", value_parser = ElementSelector::parse)]
   selector: Option<ElementSelector>,
 }
-
-/// The most pixels an image holds, takumi-raster's canvas limit.
-const MAX_IMAGE_PIXELS: u64 = 64 << 20;
 
 /// The viewport a product lays the document out in.
 #[derive(clap::Args)]
@@ -280,7 +280,7 @@ impl Product for Image {
           let device_width = self.viewport.size.width.unwrap_or(1).max(1);
           let dpr = self.viewport.device_pixel_ratio;
           let width = (device_width as f32 / dpr).round();
-          let max_height = ((MAX_IMAGE_PIXELS / u64::from(device_width)) as f32 / dpr).floor();
+          let max_height = ((MAX_RASTER_PIXELS / u64::from(device_width)) as f32 / dpr).floor();
 
           format!(
             "the image would be 0px tall or over 64 megapixels at the content's height, which at {width}px wide and `--dpr {dpr}` allows at most {max_height}px. Pass `--height`."
