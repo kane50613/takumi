@@ -518,6 +518,7 @@ fn select(left: Pixel, above: Pixel, corner: Pixel) -> Pixel {
 /// The earlier strings starting with the same pixels, newest first.
 struct Matches {
   table: Vec<[u32; 2]>,
+  lookahead: Option<(usize, usize, usize)>,
 }
 
 impl Matches {
@@ -530,6 +531,7 @@ impl Matches {
     let capacity = length.next_power_of_two();
 
     Self {
+      lookahead: None,
       table: vec![[0; 2]; capacity.min(Self::MAX_BUCKETS)],
     }
   }
@@ -602,6 +604,8 @@ impl Matches {
   /// Compares a copy with a literal and the next copy, allowing a bit per channel.
   #[optimize(speed)]
   fn find(&mut self, pixels: &[Pixel], at: usize, width: usize) -> Option<(usize, usize)> {
+    let lookahead = self.lookahead.take();
+
     if at >= width
       && at + BLOCK <= pixels.len()
       && (pixels[at..at + Self::PREFIX] == pixels[at - 1..at - 1 + Self::PREFIX]
@@ -636,8 +640,13 @@ impl Matches {
       }
     }
 
-    let key = self.key(pixels, at)?;
-    let found = self.longest(pixels, at, width, key, Self::PREFIX - 1);
+    let (key, found) = if let Some((key, length, distance)) = lookahead {
+      (key, Some((length, distance)))
+    } else {
+      let key = self.key(pixels, at)?;
+
+      (key, self.longest(pixels, at, width, key, Self::PREFIX - 1))
+    };
 
     self.insert(key, at);
 
@@ -649,6 +658,7 @@ impl Matches {
       && copy_cost(longer, offset, width)
         < copy_cost(length, distance, width) + (longer - length) * LITERAL_BITS
     {
+      self.lookahead = Some((next, longer, offset));
       return None;
     }
 
