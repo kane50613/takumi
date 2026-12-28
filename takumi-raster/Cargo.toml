@@ -10,7 +10,6 @@ rust-version = "1.101"
 
 [dependencies]
 png.workspace = true
-jpeg-encoder.workspace = true
 typed-builder.workspace = true
 smallvec.workspace = true
 skrifa.workspace = true
@@ -56,6 +55,7 @@ pages = ["takumi-core/fragmentation"]
 [dev-dependencies]
 serde_json.workspace = true
 gif.workspace = true
+zune-jpeg.workspace = true
 
 [dev-dependencies.takumi-core]
 path = "../takumi-core"
