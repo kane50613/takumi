@@ -1,6 +1,6 @@
 <div align="center">
-  <a href="./example/twitter-images/components/readme-banner.tsx">
-    <img src="./example/twitter-images/output/readme-banner.webp" alt="Takumi. JSX and CSS to images and PDFs. No browser." />
+  <a href="./example/twitter-images/readme-banner.tsx">
+    <img src="./example/twitter-images/output/readme-banner.svg" alt="Takumi. JSX and CSS to images and PDFs. No browser." />
   </a>
 
 **Render JSX, HTML, and CSS to images, SVG, PDFs, or a paint tree without a headless browser.**
