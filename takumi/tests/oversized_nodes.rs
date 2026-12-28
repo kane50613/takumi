@@ -106,3 +106,28 @@ fn a_cut_tile_on_an_oversized_node_paints_the_viewport() {
 
   assert_eq!(opaque_pixels(&image), 200 * 200);
 }
+
+/// A box reaching past where floats hold every whole pixel still paints the edge of the viewport.
+#[test]
+fn a_cut_tile_far_along_an_oversized_node_reaches_the_viewport_edge() {
+  for (left, size) in [(16_777_216, "512px"), (16_777_220, "100000000px")] {
+    let image = render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((201, 200)))
+        .node(Node::container([]).with_class_name("box"))
+        .stylesheet(
+          StyleSheet::parse_loosy(&format!(
+            ".box {{ width: {}px; height: 300px; transform: translateX(-{left}px); \
+             background: linear-gradient(red, red) 0 0 / {size} 512px; }}",
+            left + 204
+          ))
+          .into(),
+        )
+        .fonts(&CONTEXT)
+        .build(),
+    )
+    .unwrap();
+
+    assert_eq!(opaque_pixels(&image), 201 * 200, "at {left}");
+  }
+}
