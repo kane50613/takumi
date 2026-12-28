@@ -216,6 +216,39 @@ fn a_curve_strokes_in_few_pieces_at_any_size() {
   }
 }
 
+/// How far out one part of a path runs leaves the rest of its outline as it is.
+#[test]
+fn a_far_point_leaves_near_lines_and_curves_as_they_are() {
+  let points = |far: bool| {
+    let mut path = PathBuilder::new();
+
+    path.move_to(0.0, 0.0);
+    path.line_to(20.0, 0.0);
+    path.cubic_to(40.0, 20.0, 40.0, -20.0, 60.0, 0.0);
+
+    if far {
+      path.move_to(1e12, 0.0);
+      path.line_to(2e12, 0.0);
+    }
+
+    let stroke = Stroke {
+      width: 4.0,
+      ..Stroke::default()
+    };
+
+    path
+      .finish()
+      .unwrap()
+      .stroke(&stroke, 1.0)
+      .unwrap()
+      .points()
+      .to_vec()
+  };
+  let near = points(false);
+
+  assert_eq!(points(true)[..near.len()], near);
+}
+
 #[test]
 fn appending_a_builder_replaces_a_pending_move_and_continues_its_contour() {
   let mut builder = PathBuilder::new();

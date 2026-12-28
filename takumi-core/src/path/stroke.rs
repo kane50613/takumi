@@ -414,7 +414,8 @@ struct Stroker {
   inv_miter_limit: f32,
   res_scale: f32,
   inv_res_scale: f32,
-  inv_res_scale_squared: f32,
+  /// How far the quads of the curve being stroked may lie from its outline.
+  curve_tolerance: f32,
   /// How finely caps, joins, and cusps split their conics, a quarter of a device pixel.
   conic_tolerance: f32,
   first_normal: Point<f32>,
@@ -451,14 +452,7 @@ impl Stroker {
       }
     }
 
-    // Skia asks for a quarter of a device pixel however far out the outline runs, and halves a curve
-    // to its limit where floats are coarser than that.
-    let bounds = source.bounds();
-    let extent = [bounds.left, bounds.top, bounds.right, bounds.bottom]
-      .into_iter()
-      .fold(0.0_f32, |extent, edge| extent.max(edge.abs()))
-      + radius;
-    let inv_res_scale = (1.0 / (res_scale * 4.0)).max(extent * FLOAT_ERROR);
+    let inv_res_scale = 1.0 / (res_scale * 4.0);
     let mut outer = PathBuilder::new();
     let mut inner = PathBuilder::new();
 
@@ -470,7 +464,7 @@ impl Stroker {
       inv_miter_limit,
       res_scale,
       inv_res_scale,
-      inv_res_scale_squared: inv_res_scale * inv_res_scale,
+      curve_tolerance: inv_res_scale,
       conic_tolerance: CONIC_TOLERANCE / res_scale,
       first_normal: Point::ZERO,
       prev_normal: Point::ZERO,
@@ -632,6 +626,16 @@ impl Stroker {
     self.join = join;
   }
 
+  /// Skia asks for a quarter of a device pixel however far out a curve runs, and halves it to its
+  /// limit where floats are coarser than that.
+  fn fit_curve_tolerance(&mut self, curve: &[Point<f32>]) {
+    let extent = curve.iter().fold(0.0_f32, |extent, point| {
+      extent.max(point.x.abs()).max(point.y.abs())
+    });
+
+    self.curve_tolerance = self.inv_res_scale.max((extent + self.radius) * FLOAT_ERROR);
+  }
+
   fn quad_to(&mut self, control: Point<f32>, to: Point<f32>) {
     let quad = [self.prev_point, control, to];
     let (reduction, reduced) = check_quad_linear(&quad);
@@ -655,6 +659,7 @@ impl Stroker {
     };
     let mut quad_points = QuadConstruct::default();
 
+    self.fit_curve_tolerance(&quad);
     self.init(StrokeType::Outer, &mut quad_points, 0.0, 1.0);
     self.quad_stroke(&quad, &mut quad_points);
     self.init(StrokeType::Inner, &mut quad_points, 0.0, 1.0);
@@ -700,6 +705,8 @@ impl Stroker {
     };
     let inflections = find_cubic_inflections(&cubic);
     let mut last_t = 0.0;
+
+    self.fit_curve_tolerance(&cubic);
 
     for next_t in inflections.iter().copied().chain([1.0]) {
       let mut quad_points = QuadConstruct::default();
@@ -866,7 +873,7 @@ impl Stroker {
       let dist1 = pt_to_tangent_line(start, end, quad_points.tangent_end);
       let dist2 = pt_to_tangent_line(end, start, quad_points.tangent_start);
 
-      return if dist1.max(dist2) <= self.inv_res_scale_squared {
+      return if dist1.max(dist2) <= self.curve_tolerance * self.curve_tolerance {
         ResultType::Degenerate
       } else {
         ResultType::Split
@@ -893,10 +900,10 @@ impl Stroker {
     let min_y = quad[0].y.min(quad[1].y).min(quad[2].y);
     let max_y = quad[0].y.max(quad[1].y).max(quad[2].y);
 
-    !(point.x + self.inv_res_scale < min_x
-      || point.x - self.inv_res_scale > max_x
-      || point.y + self.inv_res_scale < min_y
-      || point.y - self.inv_res_scale > max_y)
+    !(point.x + self.curve_tolerance < min_x
+      || point.x - self.curve_tolerance > max_x
+      || point.y + self.curve_tolerance < min_y
+      || point.y - self.curve_tolerance > max_y)
   }
 
   /// `strokeCloseEnough`: whether the quad stroke stays within the resolution of the ray from the
@@ -909,7 +916,7 @@ impl Stroker {
   ) -> ResultType {
     let stroke_mid = eval_quad_at(stroke, 0.5);
 
-    if points_within_dist(ray[0], stroke_mid, self.inv_res_scale) {
+    if points_within_dist(ray[0], stroke_mid, self.curve_tolerance) {
       return if sharp_angle(&quad_points.quad) {
         ResultType::Split
       } else {
@@ -928,7 +935,7 @@ impl Stroker {
     }
 
     let quad_point = eval_quad_at(stroke, roots[0]);
-    let error = self.inv_res_scale * (1.0 - (roots[0] - 0.5).abs() * 2.0);
+    let error = self.curve_tolerance * (1.0 - (roots[0] - 0.5).abs() * 2.0);
 
     if points_within_dist(ray[0], quad_point, error) {
       return if sharp_angle(&quad_points.quad) {
@@ -994,7 +1001,8 @@ impl Stroker {
   fn cubic_mid_on_line(&self, cubic: &[Point<f32>; 4], quad_points: &QuadConstruct) -> bool {
     let (_, mid, _) = self.cubic_perp_ray(cubic, quad_points.mid_t);
 
-    pt_to_line(mid, quad_points.quad[0], quad_points.quad[2]) < self.inv_res_scale_squared
+    pt_to_line(mid, quad_points.quad[0], quad_points.quad[2])
+      < self.curve_tolerance * self.curve_tolerance
   }
 
   /// Splits the span of `quad_points` in two and strokes each with `stroke_half`, false where one
@@ -1044,7 +1052,11 @@ impl Stroker {
       let result = self.intersect_ray(quad_points, RayType::Result);
 
       if result != ResultType::Quad {
-        let near = points_within_dist(quad_points.quad[0], quad_points.quad[2], self.inv_res_scale);
+        let near = points_within_dist(
+          quad_points.quad[0],
+          quad_points.quad[2],
+          self.curve_tolerance,
+        );
 
         if (result == ResultType::Degenerate || near) && self.cubic_mid_on_line(cubic, quad_points)
         {
