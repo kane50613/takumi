@@ -162,10 +162,16 @@ pub(super) const MAX_IMAGE_DIMENSION: u32 = 8192;
 #[cfg(feature = "webp")]
 const MAX_IMAGE_PIXELS: u64 = MAX_IMAGE_DIMENSION as u64 * MAX_IMAGE_DIMENSION as u64;
 
-/// Rejects decoded images whose pixel count exceeds [`MAX_IMAGE_PIXELS`].
+/// The longest edge of a picture in a WebP file. An extended header can declare a longer canvas.
+/// <https://developers.google.com/speed/webp/docs/riff_container>
+#[cfg(feature = "webp")]
+const MAX_WEBP_EDGE: u32 = 1 << 14;
+
+/// Rejects decoded images with more pixels than [`MAX_IMAGE_PIXELS`] or an edge over
+/// [`MAX_WEBP_EDGE`].
 #[cfg(feature = "webp")]
 pub(super) fn check_pixel_budget(width: u32, height: u32) -> DecodeResult<()> {
-  if width as u64 * height as u64 > MAX_IMAGE_PIXELS {
+  if width.max(height) > MAX_WEBP_EDGE || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
     return Err(DecodeError::OverBudget(width, height));
   }
 
@@ -493,6 +499,7 @@ mod tests {
   fn check_pixel_budget_accepts_budget_edge() {
     assert!(check_pixel_budget(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION).is_ok());
     assert!(check_pixel_budget(1, 1).is_ok());
+    assert!(check_pixel_budget(MAX_WEBP_EDGE, 1).is_ok());
   }
 
   #[cfg(feature = "webp")]
@@ -500,6 +507,7 @@ mod tests {
   fn check_pixel_budget_rejects_oversized() {
     assert!(check_pixel_budget(MAX_IMAGE_DIMENSION + 1, MAX_IMAGE_DIMENSION + 1).is_err());
     assert!(check_pixel_budget(100_000, 100_000).is_err());
+    assert!(check_pixel_budget(MAX_WEBP_EDGE + 1, 1).is_err());
   }
 
   #[cfg(feature = "png")]
