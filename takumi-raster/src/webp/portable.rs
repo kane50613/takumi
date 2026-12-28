@@ -59,8 +59,10 @@ pub fn write_animated_webp<W: Write>(
   destination: &mut W,
   options: AnimatedWebpOptions,
 ) -> Result<()> {
-  encode_animated_webp(
-    frames.into_owned().into_iter().map(Ok),
+  encode_frames(
+    &mut frames
+      .iter()
+      .map(|frame| Ok((Cow::Borrowed(&frame.image), frame.duration_ms))),
     destination,
     options,
   )
@@ -69,7 +71,7 @@ pub fn write_animated_webp<W: Write>(
 /// Encodes frames into an animated WebP as they arrive, holding the pending and next raw frames
 /// and every encoded frame until the container is written.
 pub(crate) fn encode_animated_webp<W, I>(
-  mut frames: I,
+  frames: I,
   destination: &mut W,
   options: AnimatedWebpOptions,
 ) -> Result<()>
@@ -77,12 +79,24 @@ where
   W: Write,
   I: Iterator<Item = Result<AnimationFrame>>,
 {
-  let Some(first) = frames.next().transpose()? else {
+  encode_frames(
+    &mut frames.map(|item| item.map(|frame| (Cow::Owned(frame.image), frame.duration_ms))),
+    destination,
+    options,
+  )
+}
+
+fn encode_frames<'a, W: Write>(
+  frames: &mut dyn Iterator<Item = Result<(Cow<'a, Bitmap>, u32)>>,
+  destination: &mut W,
+  options: AnimatedWebpOptions,
+) -> Result<()> {
+  let Some((first, duration)) = frames.next().transpose()? else {
     return Err(WebPError::EmptyAnimation.into());
   };
 
-  let canvas_width = first.image.width();
-  let canvas_height = first.image.height();
+  let canvas_width = first.width();
+  let canvas_height = first.height();
   validate_u24_dimension("WebP canvas width", canvas_width)?;
   validate_u24_dimension("WebP canvas height", canvas_height)?;
 
@@ -106,7 +120,7 @@ where
     Ok(())
   };
 
-  let encode_frame = |frame: UniqueFrame<Bitmap>| -> Result<EncodedFrame<Vec<u8>>> {
+  let encode_frame = |frame: UniqueFrame<Cow<'_, Bitmap>>| -> Result<EncodedFrame<Vec<u8>>> {
     let region = frame.placement.region;
     let cropped;
     let source = if region.covers(&frame.image) {
@@ -122,21 +136,15 @@ where
 
   // Merge runs of identical frames, matching the native encoder, so a static
   // stretch encodes and stores once.
-  validate_frame(&first.image, 0)?;
+  validate_frame(&first, 0)?;
   let mut encoded = Vec::new();
-  let mut pending = UniqueFrame::first(first.image, first.duration_ms, &options);
+  let mut pending = UniqueFrame::first(first, duration, &options);
 
   for (offset, frame) in frames.enumerate() {
-    let frame = frame?;
-    validate_frame(&frame.image, offset + 1)?;
+    let (image, duration) = frame?;
+    validate_frame(&image, offset + 1)?;
 
-    if let Some(finished) = pending.push(
-      frame.image,
-      frame.duration_ms,
-      canvas_width,
-      canvas_height,
-      &options,
-    ) {
+    if let Some(finished) = pending.push(image, duration, canvas_width, canvas_height, &options) {
       encoded.push(encode_frame(finished)?);
     }
   }

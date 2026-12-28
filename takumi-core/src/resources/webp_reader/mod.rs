@@ -400,7 +400,7 @@ mod tests {
   };
 
   use super::{Chunks, Frame, WebpReader};
-  use crate::resources::{image_decoder::DecodeFailure, webp_writer::encode_webp_lossless};
+  use crate::resources::image_decoder::DecodeFailure;
 
   const SIZE: (usize, usize) = (45, 38);
 
@@ -509,6 +509,14 @@ mod tests {
   }
 
   #[test]
+  fn lossy_dequantization_keeps_the_low_sixteen_bits() {
+    let bytes = include_bytes!("../../../tests/webp/vp8-coefficients.webp");
+    let pixels = read(bytes).unwrap();
+
+    assert_eq!(&pixels[79 * 4..80 * 4], &[127, 114, 191, 255]);
+  }
+
+  #[test]
   fn lossy_pictures_read_as_libwebp_reads_them() {
     let opaque = pixels(SIZE, |_, _| 255);
 
@@ -526,7 +534,16 @@ mod tests {
         }));
       }
     }
-    for size in [(1, 1), (2, 3), (16, 16), (17, 1), (1, 33)] {
+    for size in [
+      (1, 1),
+      (2, 3),
+      (16, 16),
+      (17, 1),
+      (1, 33),
+      (31, 17),
+      (33, 49),
+      (65, 63),
+    ] {
       assert_reads_as_libwebp(&encoded(&pixels(size, |_, _| 255), size, |_| {}));
     }
   }
@@ -549,9 +566,12 @@ mod tests {
   }
 
   #[test]
-  fn lossless_round_trip_keeps_rgb_under_transparent_pixels() {
+  fn lossless_reader_keeps_rgb_under_transparent_pixels() {
     let rgba = pixels(SIZE, |x, y| (x * y) as u8);
-    let bytes = encode_webp_lossless(&rgba, (SIZE.0 as u32, SIZE.1 as u32), true).unwrap();
+    let bytes = encoded(&rgba, SIZE, |config| {
+      config.lossless = 1;
+      config.exact = 1;
+    });
 
     assert_eq!(read_by_libwebp(&bytes), rgba);
     assert_eq!(read(&bytes).unwrap(), rgba);
