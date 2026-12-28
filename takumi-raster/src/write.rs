@@ -8,7 +8,6 @@ use std::{
   slice::ChunksExact,
 };
 
-use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
 use png::chunk::{acTL, fcTL};
 use takumi_core::resources::{
   image_buffer::rgba_len,
@@ -28,6 +27,7 @@ use crate::{
   Result,
   error::Error,
   gif::write_gif,
+  jpeg::write_jpeg,
   palette::Palette,
   render::{FrameSpan, SequentialScene, frame_spans},
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
@@ -371,10 +371,6 @@ impl GifClock {
   }
 }
 
-/// Most pixels a JPEG gets optimized Huffman tables for. jpeg-encoder keeps every block of the
-/// image to count its symbols first, about 9 bytes a pixel at 4:4:4, where standard tables stream.
-const OPTIMIZED_JPEG_MAX_PIXELS: u64 = 1 << 22;
-
 /// Clamps a frame duration to the 16-bit APNG delay numerator, in milliseconds.
 fn duration_ms_to_apng_delay(duration_ms: u32) -> u16 {
   duration_ms.min(u16::MAX as u32) as u16
@@ -388,22 +384,15 @@ pub fn write_image<T: Write>(
 ) -> Result<()> {
   match format {
     OutputFormat::Jpeg { quality } => {
-      let mut encoder = JpegEncoder::new(destination, quality.get());
-
-      // 4:2:0 blurs colored text edges, and zune-jpeg 0.5 misreads the
-      // optimized Huffman tables jpeg-encoder writes alongside it.
-      encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
-      encoder.set_optimized_huffman_tables(
-        u64::from(image.width()) * u64::from(image.height()) <= OPTIMIZED_JPEG_MAX_PIXELS,
-      );
-      encoder
-        .encode(
-          image.as_raw(),
+      write_jpeg(
+        image.as_raw(),
+        (
           u16::try_from(image.width()).map_err(Error::encode)?,
           u16::try_from(image.height()).map_err(Error::encode)?,
-          JpegColorType::Rgba,
-        )
-        .map_err(Error::encode)?;
+        ),
+        quality.get(),
+        destination,
+      )?;
     }
     OutputFormat::Png => {
       let mut encoder = png::Encoder::new(destination, image.width(), image.height());
@@ -1019,7 +1008,6 @@ mod tests {
   use std::{assert_matches, borrow::Cow, io::Cursor, mem::MaybeUninit, slice::from_raw_parts};
 
   use gif::{ColorOutput, DecodeOptions};
-  use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
   use libwebp_sys::{WEBP_CSP_MODE::MODE_RGBA, *};
   use takumi_core::Error;
 
@@ -1329,38 +1317,18 @@ mod tests {
   }
 
   #[test]
-  fn a_large_jpeg_streams_with_standard_huffman_tables() {
-    let (width, height) = (2048_u16, 2049_u16);
-    let data: Vec<u8> = (0..u32::from(width) * u32::from(height) * 4)
-      .map(|index| (index.wrapping_mul(2_654_435_761) >> 24) as u8 | 0x80)
-      .collect();
-    let image = Bitmap::from_raw(width.into(), height.into(), data.clone()).unwrap();
-    let mut written = Vec::new();
-    let mut standard = Vec::new();
-    let mut encoder = JpegEncoder::new(&mut standard, Quality::default().get());
-
-    write_image(
-      &image,
-      &mut written,
-      OutputFormat::Jpeg {
-        quality: Quality::default(),
-      },
-    )
-    .unwrap();
-    encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
-    encoder
-      .encode(&data, width, height, JpegColorType::Rgba)
-      .unwrap();
-
-    assert!(written == standard);
-  }
-
-  #[test]
-  fn write_png_rejects_an_empty_image() {
+  fn write_image_rejects_an_empty_image() {
     for (width, height) in [(0, 1), (1, 0), (0, 0)] {
       let image = Bitmap::from_raw(width, height, Vec::new()).unwrap();
 
-      assert!(write_image(&image, &mut Vec::new(), OutputFormat::Png).is_err());
+      for format in [
+        OutputFormat::Png,
+        OutputFormat::Jpeg {
+          quality: Quality::default(),
+        },
+      ] {
+        assert!(write_image(&image, &mut Vec::new(), format).is_err());
+      }
     }
   }
 
