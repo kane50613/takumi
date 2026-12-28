@@ -81,6 +81,19 @@ describe("render", () => {
     expect(result).toBeInstanceOf(Uint8Array);
   });
 
+  test("WebP quality and lossless use the same defaults as native", async () => {
+    const webp = (options: { quality?: number; lossless?: boolean }) =>
+      renderer.render(node, { width: 128, height: 64, format: "webp", ...options });
+    const exact = await webp({});
+    const lossy = await webp({ quality: 75 });
+
+    expect(Buffer.from(exact).includes("VP8L")).toBe(true);
+    expect(Buffer.from(lossy).includes("VP8 ")).toBe(true);
+    expect(await webp({ lossless: false })).toEqual(lossy);
+    expect(await webp({ quality: 50 })).not.toEqual(lossy);
+    expect(await webp({ quality: 50, lossless: true })).toEqual(exact);
+  });
+
   test("png", async () => {
     const result = await renderer.render(node, {
       width: 1200,
@@ -338,6 +351,25 @@ describe("renderAsDataUrl", () => {
       });
 
       expect(result).toBeInstanceOf(Uint8Array);
+    });
+
+    test("lossy WebP preserves alpha in the frame", async () => {
+      const result = await renderer.renderAnimation({
+        scenes: [
+          {
+            node: container({ style: { backgroundColor: "rgba(0,0,255,0.5)" } }),
+            durationMs: 1000,
+          },
+        ],
+        width: 32,
+        height: 32,
+        format: "webp",
+        fps: 1,
+        quality: 75,
+      });
+      const bytes = Buffer.from(result);
+      expect(bytes.subarray(68, 72).toString()).toBe("ALPH");
+      expect(bytes.includes("VP8 ")).toBe(true);
     });
 
     test("apng", async () => {

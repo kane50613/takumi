@@ -1,3 +1,5 @@
+#[cfg(any(target_arch = "wasm32", test))]
+use std::borrow::Cow;
 use std::{borrow::Borrow, io::Write, mem, ops::Range};
 
 use crate::{
@@ -18,7 +20,7 @@ pub(crate) use libwebp::{encode_animated_webp, write_webp_lossless, write_webp_l
 #[cfg(target_arch = "wasm32")]
 pub use portable::write_animated_webp;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use portable::{encode_animated_webp, write_webp_lossless};
+pub(crate) use portable::{encode_animated_webp, write_webp_lossless, write_webp_lossy};
 
 pub(super) const U24_MAX: u32 = 0xffffff;
 
@@ -67,6 +69,45 @@ impl FramePlacement {
     }
   }
 
+  fn can_diff(
+    previous: &Bitmap,
+    current: &Bitmap,
+    canvas: (u32, u32),
+    options: &AnimatedWebpOptions,
+  ) -> bool {
+    !options.dispose && previous.dimensions() == canvas && current.dimensions() == canvas
+  }
+
+  #[cfg(any(target_arch = "wasm32", test))]
+  fn preserve_unchanged(&mut self, previous: &Bitmap, source: &mut Cow<'_, Bitmap>) {
+    let region = self.region;
+    let width = previous.width() as usize;
+    let above = || {
+      previous
+        .pixels()
+        .chunks_exact(width)
+        .skip(region.y as usize)
+        .flat_map(|row| &row[region.x as usize..][..region.width as usize])
+    };
+    let mut unchanged = false;
+    for (before, after) in above().zip(source.pixels()) {
+      if pixels_visibly_equal(before, after) {
+        unchanged = true;
+      } else if after[3] != 255 {
+        // Blending cannot replace a pixel with a more transparent one.
+        return;
+      }
+    }
+    if unchanged {
+      for (before, after) in above().zip(source.to_mut().pixels_mut()) {
+        if pixels_visibly_equal(before, after) {
+          after[3] = 0;
+        }
+      }
+      self.blend = true;
+    }
+  }
+
   /// Placement for `current` relative to `previous`, or `None` when the frames
   /// are identical and should merge into one longer frame.
   pub(super) fn next(
@@ -76,13 +117,7 @@ impl FramePlacement {
     canvas_height: u32,
     options: &AnimatedWebpOptions,
   ) -> Option<Self> {
-    let same_dimensions = previous.dimensions() == current.dimensions();
-    // Diffing needs the canvas to keep holding the previous frame: dispose clears
-    // the rectangle, and a sub-canvas frame never wrote the pixels around it.
-    let diffable =
-      same_dimensions && current.dimensions() == (canvas_width, canvas_height) && !options.dispose;
-
-    if diffable {
+    if Self::can_diff(previous, current, (canvas_width, canvas_height), options) {
       let region = changed_region(previous, current)?;
 
       // No-blend so the rectangle replaces the canvas; blending would compose the
@@ -93,7 +128,7 @@ impl FramePlacement {
       });
     }
 
-    if same_dimensions && previous.as_raw() == current.as_raw() {
+    if previous.dimensions() == current.dimensions() && previous.as_raw() == current.as_raw() {
       return None;
     }
 
@@ -158,13 +193,11 @@ impl<T: Borrow<Bitmap>> UniqueFrame<T> {
 pub(super) struct EncodedFrame<B> {
   encoded: B,
   payload_range: Range<usize>,
-  tag: [u8; 4],
   placement: FramePlacement,
   duration_ms: u64,
 }
 
 struct FrameChunk<'a> {
-  tag: [u8; 4],
   payload: &'a [u8],
   placement: FramePlacement,
   duration_ms: u32,
@@ -173,12 +206,11 @@ struct FrameChunk<'a> {
 impl<B: AsRef<[u8]>> EncodedFrame<B> {
   /// `None` when `encoded` holds no VP8 or VP8L chunk.
   pub(super) fn new(encoded: B, placement: FramePlacement, duration_ms: u64) -> Option<Self> {
-    let (tag, payload_range) = vp8_chunk(encoded.as_ref())?;
+    let payload_range = picture_chunks(encoded.as_ref())?;
 
     Some(Self {
       encoded,
       payload_range,
-      tag,
       placement,
       duration_ms,
     })
@@ -195,7 +227,6 @@ impl<B: AsRef<[u8]>> EncodedFrame<B> {
 
       if index == 0 || dispose {
         FrameChunk {
-          tag: self.tag,
           payload: &self.encoded.as_ref()[self.payload_range.clone()],
           placement: self.placement,
           duration_ms,
@@ -204,8 +235,7 @@ impl<B: AsRef<[u8]>> EncodedFrame<B> {
         // A transparent pixel holds the canvas without applying the source alpha again.
         // https://github.com/webmproject/libwebp/blob/5beb026c077b220c619f3942036370460e9a7fd6/src/mux/anim_encode.c#L1143-L1190
         FrameChunk {
-          tag: *b"VP8L",
-          payload: &[0x2f, 0, 0, 0, 0x10, 0x88, 0x88, 0x08],
+          payload: b"VP8L\x08\0\0\0\x2f\0\0\0\x10\x88\x88\x08",
           placement: FramePlacement {
             region: FrameRegion::full(1, 1),
             blend: true,
@@ -217,32 +247,24 @@ impl<B: AsRef<[u8]>> EncodedFrame<B> {
   }
 }
 
-/// Finds the VP8 or VP8L chunk of a single-image WebP file.
-fn vp8_chunk(buf: &[u8]) -> Option<([u8; 4], Range<usize>)> {
-  const RIFF_HEADER_SIZE: usize = 12;
-
-  if buf.len() < RIFF_HEADER_SIZE {
-    return None;
-  }
-
-  let mut offset = RIFF_HEADER_SIZE;
-  while offset + 8 <= buf.len() {
-    let tag: [u8; 4] = buf[offset..offset + 4].try_into().ok()?;
-    let len = u32::from_le_bytes(buf[offset + 4..offset + 8].try_into().ok()?) as usize;
-    if &tag == b"VP8 " || &tag == b"VP8L" {
-      let payload_start = offset + 8;
-      let payload_end = payload_start.checked_add(len)?;
-      if payload_end > buf.len() {
-        return None;
-      }
-
-      return Some((tag, payload_start..payload_end));
+/// The complete image chunks, including ALPH and RIFF padding, for an ANMF payload.
+fn picture_chunks(buf: &[u8]) -> Option<Range<usize>> {
+  let mut offset = 12;
+  let mut alpha = None;
+  while let Some(header) = buf.get(offset..)?.first_chunk::<8>() {
+    let len = u32::from_le_bytes(header[4..].try_into().ok()?) as usize;
+    let end = (offset + 8).checked_add(len)?.checked_add(len & 1)?;
+    if end > buf.len() {
+      return None;
     }
-
-    let padding = len & 1;
-    offset = (offset + 8).checked_add(len + padding)?;
+    match &header[..4] {
+      b"ALPH" => alpha = Some(offset),
+      b"VP8 " => return Some(alpha.unwrap_or(offset)..end),
+      b"VP8L" => return Some(offset..end),
+      _ => alpha = None,
+    }
+    offset = end;
   }
-
   None
 }
 
@@ -252,9 +274,7 @@ const ANIM_CHUNK_BYTES: usize = 14;
 fn anmf_chunk_bytes(vp8_len: usize) -> Result<usize> {
   8usize
     .checked_add(16)
-    .and_then(|v| v.checked_add(8))
     .and_then(|v| v.checked_add(vp8_len))
-    .and_then(|v| v.checked_add(vp8_len & 1))
     .ok_or(WebPError::ContainerSizeOverflow.into())
 }
 
@@ -322,13 +342,7 @@ pub(super) fn write_riff_container<W: Write, B: AsRef<[u8]>>(
     write_le24(destination, region.height - 1)?;
     write_le24(destination, frame.duration_ms)?;
     destination.write_all(&[frame_flags])?;
-    destination.write_all(&frame.tag)?;
-    let vp8_len_u32 = u32::try_from(vp8_len).map_err(|_| WebPError::ContainerSizeOverflow)?;
-    destination.write_all(&vp8_len_u32.to_le_bytes())?;
     destination.write_all(frame.payload)?;
-    if vp8_len & 1 == 1 {
-      destination.write_all(&[0u8])?;
-    }
   }
 
   Ok(())
@@ -370,13 +384,40 @@ mod tests {
   }
 
   #[test]
-  fn vp8_chunk_reads_chunk_tag_not_chunk_size() {
+  fn picture_includes_chunk_header() {
     let encoded = [
       b'R', b'I', b'F', b'F', 16, 0, 0, 0, b'W', b'E', b'B', b'P', b'V', b'P', b'8', b' ', 4, 0, 0,
       0, 1, 2, 3, 4,
     ];
 
-    assert_eq!(vp8_chunk(&encoded), Some((*b"VP8 ", 20..24)));
+    assert_eq!(picture_chunks(&encoded), Some(12..24));
+  }
+
+  #[test]
+  fn lossy_animation_preserves_static_pixels_inside_the_crop() {
+    let previous = Bitmap::from_pixel(8, 8, [40, 60, 80, 255]);
+    let mut source: Cow<'_, Bitmap> = Cow::Owned(Bitmap::from_pixel(3, 1, [40, 60, 80, 255]));
+    let mut placement = FramePlacement {
+      region: FrameRegion {
+        x: 2,
+        y: 4,
+        width: 3,
+        height: 1,
+      },
+      blend: false,
+    };
+    source.to_mut().put_pixel(0, 0, [255, 0, 0, 255]);
+    source.to_mut().put_pixel(2, 0, [0, 0, 255, 128]);
+    placement.preserve_unchanged(&previous, &mut source);
+    assert!(!placement.blend);
+    assert_eq!(source.get_pixel(1, 0)[3], 255);
+    source.to_mut().put_pixel(2, 0, [0, 0, 255, 255]);
+    placement.preserve_unchanged(&previous, &mut source);
+    assert!(placement.blend);
+    assert_eq!(
+      source.pixels(),
+      &[[255, 0, 0, 255], [40, 60, 80, 0], [0, 0, 255, 255]]
+    );
   }
 
   #[test]

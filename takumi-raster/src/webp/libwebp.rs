@@ -843,8 +843,6 @@ mod tests {
     }
   }
 
-  /// An opaque variant of the moving box, since the animated container carries
-  /// only the VP8 chunk and lossy alpha would not survive either way.
   fn opaque_box_frames() -> Vec<AnimationFrame> {
     (0..6)
       .map(|frame_index| {

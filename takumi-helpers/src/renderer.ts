@@ -137,10 +137,8 @@ export type ImagesInput =
 
 /**
  * Output format. Format-specific options live on the variant that supports them, so `quality`
- * cannot be paired with PNG/ICO/raw, and `lossless` is WebP-only. On native (`@takumi-rs/core`),
- * WebP honors both — `lossless` takes precedence over `quality`, and omitting both encodes
- * losslessly. On wasm (`@takumi-rs/wasm`) WebP is always lossless: `lossless` is effectively always
- * on and `quality` is ignored for WebP (lossy WebP is native-only).
+ * cannot be paired with PNG/ICO/raw, and `lossless` is WebP-only. For WebP,
+ * `lossless` takes precedence over `quality`. Omitting both encodes losslessly.
  *
  * @internal
  * @deprecated Will be removed in v3.
@@ -153,9 +151,8 @@ export type OutputFormatOptions =
   | { format: "raw" };
 
 /**
- * Animation output format. `quality` and `lossless` are WebP-only. On native, `lossless` takes
- * precedence over `quality` and omitting both encodes losslessly; on wasm animated WebP is always
- * lossless and `quality` is ignored.
+ * Animation output format. `quality` and `lossless` are WebP-only. `lossless` takes
+ * precedence over `quality`. Omitting both encodes losslessly.
  *
  * @internal
  * @deprecated Will be removed in v3.
