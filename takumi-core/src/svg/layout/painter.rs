@@ -12,7 +12,7 @@ use super::{
 use crate::resources::image::SvgFilters;
 use crate::{
   geometry::{PathCommand, Point, Rect},
-  resources::image::{SvgFill, SvgImageData, SvgOp, SvgStrokeStyle},
+  resources::image::{SvgFill, SvgImageData, SvgOp, SvgOpPaint, SvgStrokeStyle},
   style::{Affine, BlendMode, LineCap},
 };
 
@@ -58,13 +58,21 @@ impl<'b> SvgPainter<'b> {
   fn push(&mut self, op: SvgOp) {
     let weight = match &op {
       SvgOp::PushClip { path, .. } => 1 + path.len(),
-      SvgOp::Draw { path, stroke, .. } => {
+      SvgOp::Draw {
+        path, fill, stroke, ..
+      } => {
         let dashes = stroke
           .as_ref()
           .and_then(|stroke| stroke.dash.as_ref())
           .map_or(0, |(dashes, _)| dashes.len());
 
-        1 + path.len() + dashes
+        let paints = [
+          fill.as_ref().map(|fill| &fill.paint),
+          stroke.as_ref().map(|stroke| &stroke.paint),
+        ];
+        let stops: usize = paints.into_iter().flatten().map(stop_count).sum();
+
+        1 + path.len() + dashes + stops
       }
       SvgOp::Image {
         data: SvgImageData::Bitmap(buffer),
@@ -522,6 +530,16 @@ fn draw_bounds(path: &[PathCommand], stroke: Option<&SvgStrokeStyle>) -> ScopeBo
   };
 
   bounds.map_or(ScopeBounds::Unknown, ScopeBounds::Known)
+}
+
+/// How many gradient stops `paint` copies into its op.
+fn stop_count(paint: &SvgOpPaint) -> usize {
+  match paint {
+    SvgOpPaint::Linear { gradient, .. } | SvgOpPaint::Radial { gradient, .. } => {
+      gradient.stops.len()
+    }
+    SvgOpPaint::Color(_) | SvgOpPaint::Pattern { .. } => 0,
+  }
 }
 
 impl Container {

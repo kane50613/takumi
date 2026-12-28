@@ -174,7 +174,9 @@ impl QuantTable {
     table
   }
 
-  #[inline(always)]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+  #[optimize(speed)]
   fn quantize(&self, block: &mut Block) {
     let activity = block[1..8]
       .iter()
@@ -361,19 +363,23 @@ impl BlockCoder {
 /// A bit for each coefficient that is not zero, the first of the zigzag scan lowest.
 #[inline(always)]
 fn nonzero_in_zigzag(block: &Block) -> u64 {
-  let mut rest = 0;
-
-  for &value in &block[1..] {
-    rest |= value;
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    let mut rest = 0;
+    for &value in &block[1..] {
+      rest |= value;
+    }
+    if rest == 0 {
+      return u64::from(block[0] != 0);
+    }
   }
-  if rest == 0 {
-    return u64::from(block[0] != 0);
-  }
-
-  let mut bits = 0;
-
-  for (index, &place) in (0..).zip(&ZIGZAG) {
-    bits |= u64::from(block[usize::from(place & 63)] != 0) << index;
+  let mut bits = 0u64;
+  for (i, positions) in ZIGZAG.as_chunks::<8>().0.iter().enumerate() {
+    let mut byte = 0u8;
+    for j in 0..8 {
+      byte |= u8::from(block[(positions[j] as usize) & 63] != 0) << j;
+    }
+    bits |= u64::from(byte) << (8 * i);
   }
   bits
 }

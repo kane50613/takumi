@@ -73,6 +73,7 @@ pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRes
     }
   }
   let mut picture = Picture::new(frame, 8 / reduction);
+  let required = picture.required_scans(frame, bytes);
   let mut scans = 0;
 
   while let Stop::Scan(segment) = stop {
@@ -82,7 +83,7 @@ pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRes
       let mut bits = BitReader::new(bytes, position);
 
       header.latch_quant_tables(&scan)?;
-      picture.read(&header, &scan, &mut bits)?;
+      picture.read(&header, &scan, &mut bits, required & (1u128 << scans) != 0)?;
       position = bits.position();
       Ok(())
     };
@@ -140,6 +141,44 @@ pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
 #[cfg(all(test, feature = "jpeg"))]
 mod tests {
   use super::*;
+
+  #[test]
+  fn skipped_ac_scans_stop_at_the_next_marker_or_eof() {
+    let jpeg = include_bytes!("../../../../tests/jpeg/progressive.jpg");
+    let target = DecodeTarget {
+      width: 2,
+      height: 1,
+      algorithm: crate::style::ImageScalingAlgorithm::Auto,
+    };
+    let mut header = Header::default();
+    let mut pos = 0;
+    let mut checked = 0;
+    while let Ok(Stop::Scan(segment)) = header.read(jpeg, &mut pos) {
+      let scan = Scan::parse(header.frame.as_ref().unwrap(), segment).unwrap();
+      if scan.start == 0 {
+        continue;
+      }
+      let before = decode_to(&jpeg[..pos], Some(target)).unwrap();
+      let end = jpeg[pos..]
+        .windows(2)
+        .position(|b| b[0] == 0xff && b[1] != 0)
+        .unwrap()
+        + pos;
+      for cut in pos..=end + 1 {
+        let decoded = decode_to(&jpeg[..cut], Some(target)).unwrap();
+        assert_eq!(decoded.data(), before.data());
+      }
+      let mut stuffed = jpeg[..pos].to_vec();
+      stuffed.extend([0xff, 0, 0xff, 0xd0, 0xff, 0xff]);
+      stuffed.extend_from_slice(&jpeg[end..]);
+      assert_eq!(
+        decode_to(&stuffed, Some(target)).unwrap().data(),
+        decode_to(jpeg, Some(target)).unwrap().data()
+      );
+      checked += 1;
+    }
+    assert!(checked > 0);
+  }
 
   #[test]
   fn scaled_scans_agree_after_rotation() {

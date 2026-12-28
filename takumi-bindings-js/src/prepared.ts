@@ -2,6 +2,7 @@ import type { FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
 import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
 import type { Fallback, FallbacksLoader } from "./fallbacks";
 import {
+  type Awaitable,
   downloadStore,
   type FontDetails,
   type FontFetch,
@@ -19,8 +20,6 @@ import {
   type WrapperOptions,
 } from "./renderer";
 import { warnUndrawn } from "./warning";
-
-type Awaitable<T> = T | Promise<T>;
 
 /** The binding options that only change how a laid-out page is encoded. */
 type OutputOnly = "format" | "quality" | "lossless" | "dithering" | "drawDebugBorder";

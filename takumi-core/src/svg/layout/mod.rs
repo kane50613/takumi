@@ -42,7 +42,11 @@ use crate::{
   context::RenderContext,
   geometry::{Rect, Size},
   math::approx_eq,
-  resources::{font::FontsSnapshot, image::SvgOp, svg_size::ViewBox},
+  resources::{
+    font::FontsSnapshot,
+    image::{SvgGradientStop, SvgOp},
+    svg_size::ViewBox,
+  },
   style::{
     Affine, BackgroundImage, BasicShape, BlendMode, Color, ColorInput, ComputedStyle, Display,
     Isolation, Length, SizingContext, SvgResource,
@@ -98,6 +102,8 @@ pub(super) struct SvgLayout<'a> {
   bounding_box_units: FxHashMap<(clip_mask::Resource, usize), bool>,
   /// The paint servers laid out, by element and the viewport their percentages resolved against.
   paint_servers: FxHashMap<(usize, [u32; 4]), Paint>,
+  /// The stops of the gradients laid out so far, by the element that holds them.
+  gradient_stops: FxHashMap<usize, Rc<[SvgGradientStop]>>,
   /// The images decoded so far by the element that names them.
   images: FxHashMap<usize, Option<(ImageContent, Size<f32>)>>,
   /// The `use` elements and resources being laid out, which may not contain themselves.
@@ -152,6 +158,7 @@ impl<'a> SvgLayout<'a> {
       filters: FxHashMap::default(),
       bounding_box_units: FxHashMap::default(),
       paint_servers: FxHashMap::default(),
+      gradient_stops: FxHashMap::default(),
       images: FxHashMap::default(),
       text_paths: FxHashMap::default(),
       position_lists: FxHashMap::default(),

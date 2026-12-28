@@ -2,9 +2,22 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
 import { container, text } from "@takumi-rs/helpers";
-import { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import init, { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
 
+const native = await import("@takumi-rs/core").then(
+  () => true,
+  () => false,
+);
 const renderer = new PdfRenderer();
+
+// CI sets this where it built the addon, so one that fails to load cannot pass as WebAssembly.
+test.if(process.env.TAKUMI_PDF_EXPECT_NATIVE === "1")("loads the native binding", () => {
+  expect(native).toBe(true);
+});
+
+test("init resolves without a source", async () => {
+  await expect(init()).resolves.toBeDefined();
+});
 
 const decoder = new TextDecoder("latin1");
 
@@ -352,17 +365,21 @@ test.each(["gradient-lossless.webp", "gradient-alpha.webp"])("embeds %s", async 
   expect(decoder.decode(pdf)).toContain("/Subtype/Image");
 });
 
-test("rejects a filter it cannot apply to a JPEG", async () => {
+// The wasm build has no JPEG decoder, so it cannot read the pixels a filter changes.
+test("filters a JPEG where the binding decodes one", async () => {
   const jpeg = new Uint8Array(
     readFileSync(new URL("../../takumi-pdf/tests/images/checker.jpg", import.meta.url)),
   );
+  const rendering = renderer.render(
+    `<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`,
+    { viewport: { width: 48, height: 48 }, images: [{ src: "photo", data: jpeg }] },
+  );
 
-  await expect(
-    renderer.render(`<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`, {
-      viewport: { width: 48, height: 48 },
-      images: [{ src: "photo", data: jpeg }],
-    }),
-  ).rejects.toThrow("Image could not be decoded");
+  if (native) {
+    expect(pdfHeader(await rendering)).toBe("%PDF-");
+  } else {
+    await expect(rendering).rejects.toThrow("Image could not be decoded");
+  }
 });
 
 test("warns about a filter a PDF cannot draw", async () => {

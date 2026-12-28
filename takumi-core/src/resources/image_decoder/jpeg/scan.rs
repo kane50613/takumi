@@ -35,8 +35,50 @@ impl Plane {
 
 /// The coefficients of one component, which a progressive JPEG refines over its scans.
 struct Coefficients {
-  blocks: Vec<Block>,
+  values: Vec<i16>,
+  nonzero: Vec<u64>,
+  side: usize,
   columns: usize,
+}
+
+// Outside the reduced IDCT, only the zero/nonzero state affects refinement bits.
+struct Band<'a> {
+  values: &'a mut [i16],
+  side: usize,
+  nonzero: &'a mut u64,
+}
+
+impl Band<'_> {
+  #[inline(always)]
+  fn offset(&self, index: usize) -> Option<usize> {
+    let at = place(index);
+    if self.side == 8 {
+      return Some(at);
+    }
+    let (x, y) = (at % 8, at / 8);
+    (x < self.side && y < self.side).then_some(y * self.side + x)
+  }
+
+  #[inline(always)]
+  fn set(&mut self, index: usize, value: i16) {
+    if let Some(i) = self.offset(index) {
+      self.values[i] = value;
+    }
+    let bit = 1u64 << index.min(63);
+    *self.nonzero = (*self.nonzero & !bit) | (u64::from(value != 0) * bit);
+  }
+
+  #[inline(always)]
+  fn refine(&mut self, index: usize, bits: &mut BitReader<'_>, bit: i16) {
+    if bits.bit()
+      && let Some(i) = self.offset(index)
+    {
+      let coefficient = &mut self.values[i];
+      if *coefficient & bit == 0 {
+        *coefficient = coefficient.wrapping_add(if *coefficient < 0 { -bit } else { bit });
+      }
+    }
+  }
 }
 
 /// What the scans read so far hold.
@@ -80,11 +122,51 @@ impl Picture {
       coefficients: sizes
         .filter(|_| frame.progressive)
         .map(|(columns, rows)| Coefficients {
-          blocks: vec![[0; 64]; columns * rows],
+          values: vec![0; columns * rows * side * side],
+          nonzero: if side > 1 {
+            vec![0; columns * rows]
+          } else {
+            Vec::new()
+          },
+          side,
           columns,
         })
         .collect(),
     }
+  }
+
+  // A refinement consumes a bit for each nonzero coefficient, including ones
+  // outside the reduced transform. Trace those dependencies back to earlier scans.
+  pub(super) fn required_scans(&self, frame: &Frame, bytes: &[u8]) -> u128 {
+    if !frame.progressive || self.spectral_end == 63 {
+      return u128::MAX;
+    }
+    if self.spectral_end == 0 {
+      return 0;
+    }
+    let mut header = Header::default();
+    let mut position = 0;
+    let mut bands = Vec::new();
+    while bands.len() < super::MAX_SCANS {
+      let Ok(super::Stop::Scan(segment)) = header.read(bytes, &mut position) else {
+        break;
+      };
+      let Ok(scan) = Scan::parse(frame, segment) else {
+        break;
+      };
+      bands.push((scan.components[0].index, scan.start, scan.end, scan.high));
+    }
+    let mut needed = [self.spectral_end; 4];
+    let mut keep = 0;
+    for (i, (component, start, end, high)) in bands.into_iter().enumerate().rev() {
+      if start <= needed[component] {
+        keep |= 1u128 << i;
+        if high != 0 {
+          needed[component] = needed[component].max(end);
+        }
+      }
+    }
+    keep
   }
 
   /// Decodes `scan` from `bits`, as far as its data goes.
@@ -94,6 +176,7 @@ impl Picture {
     header: &Header,
     scan: &Scan,
     bits: &mut BitReader<'_>,
+    required: bool,
   ) -> Result<(), DecodeFailure> {
     let Some(frame) = &header.frame else {
       return Err(DecodeFailure::Malformed);
@@ -116,6 +199,10 @@ impl Picture {
       return Err(DecodeFailure::Malformed);
     }
 
+    // Header::read skips stuffed bytes and restart markers up to the next marker.
+    if !required && scan.start > self.spectral_end {
+      return Ok(());
+    }
     let interval = header.restart_interval;
 
     if !frame.progressive {
@@ -148,7 +235,10 @@ impl Picture {
 
     walk(frame, scan, interval, bits, |bits, carry, slot, (x, y)| {
       let component = &mut coefficients[scan.components[slot].index];
-      let Some(block) = component.blocks.get_mut(y * component.columns + x) else {
+      let index = y * component.columns + x;
+      let side = component.side;
+      let len = side * side;
+      let Some(values) = component.values.get_mut(index * len..(index + 1) * len) else {
         return;
       };
 
@@ -158,14 +248,19 @@ impl Picture {
             let (_, difference) = bits.symbol_and_value(table);
 
             carry.dc[slot] = carry.dc[slot].wrapping_add(difference);
-            block[0] = (carry.dc[slot] << scan.low) as i16;
+            values[0] = (carry.dc[slot] << scan.low) as i16;
           }
         }
-        (0, _) => block[0] |= i16::from(bits.bit()) << scan.low,
+        (0, _) => values[0] |= i16::from(bits.bit()) << scan.low,
         (_, high) => {
           if let Some(table) = ac_tables[slot] {
             let run = &mut carry.end_of_band_run;
 
+            let block = &mut Band {
+              values,
+              side,
+              nonzero: &mut component.nonzero[index],
+            };
             if high == 0 {
               read_band(bits, table, scan, run, block);
             } else {
@@ -191,15 +286,32 @@ impl Picture {
       };
 
       for (y, row) in coefficients
-        .blocks
-        .chunks_exact(coefficients.columns)
+        .values
+        .chunks_exact(coefficients.columns * plane.side * plane.side)
         .enumerate()
       {
-        for (x, block) in row.iter().enumerate() {
-          let last = ZIGZAG[..64]
-            .iter()
-            .rposition(|&at| block[usize::from(at)] != 0)
-            .unwrap_or(0);
+        for (x, values) in row.chunks_exact(plane.side * plane.side).enumerate() {
+          let mut tmp = [0; 64];
+          let block = if let Some(full) = values.first_chunk::<64>() {
+            full
+          } else {
+            for (out, row) in tmp
+              .as_chunks_mut::<8>()
+              .0
+              .iter_mut()
+              .zip(values.chunks_exact(plane.side))
+            {
+              out[..plane.side].copy_from_slice(row);
+            }
+            &tmp
+          };
+          let last = if plane.side == 8 {
+            63 - coefficients.nonzero[y * coefficients.columns + x]
+              .max(1)
+              .leading_zeros() as usize
+          } else {
+            0
+          };
           plane.write((x, y), block, quant, last);
         }
       }
@@ -326,7 +438,7 @@ fn read_band(
   table: &HuffmanTable,
   scan: &Scan,
   end_of_band_run: &mut u32,
-  block: &mut Block,
+  block: &mut Band<'_>,
 ) {
   if *end_of_band_run > 0 {
     *end_of_band_run -= 1;
@@ -348,7 +460,7 @@ fn read_band(
       continue;
     }
     index += usize::from(run);
-    block[place(index)] = (value << scan.low) as i16;
+    block.set(index, (value << scan.low) as i16);
     index += 1;
   }
 }
@@ -368,20 +480,17 @@ fn refine_band(
   table: &HuffmanTable,
   scan: &Scan,
   end_of_band_run: &mut u32,
-  block: &mut Block,
+  block: &mut Band<'_>,
 ) {
   let bit = 1i16 << scan.low;
-  let refine = |bits: &mut BitReader<'_>, coefficient: &mut i16| {
-    if bits.bit() && *coefficient & bit == 0 {
-      *coefficient = coefficient.wrapping_add(if *coefficient < 0 { -bit } else { bit });
-    }
-  };
+  let mut remaining = *block.nonzero & (u64::MAX << scan.start) & (u64::MAX >> (63 - scan.end));
+
   let mut index = scan.start;
 
   while *end_of_band_run == 0 && index <= scan.end {
     // The value of a new coefficient is one bit, its sign.
     let (symbol, value) = bits.symbol_and_value(table);
-    let (mut run, size) = (symbol >> 4, symbol & 15);
+    let (run, size) = (symbol >> 4, symbol & 15);
 
     if size == 0 && run < 15 {
       *end_of_band_run = read_run(bits, run);
@@ -390,30 +499,23 @@ fn refine_band(
 
     let new = (value.signum() as i16) << scan.low;
 
-    // Steps over `run` places that are still zero, refining the others on the way.
-    while index <= scan.end {
-      let coefficient = &mut block[place(index)];
-
-      if *coefficient != 0 {
-        refine(bits, coefficient);
-      } else if run == 0 {
-        *coefficient = new;
-        break;
-      } else {
-        run -= 1;
-      }
+    // Each occupied position consumes a refinement bit but does not count toward the run.
+    index += usize::from(run);
+    while remaining != 0 && remaining.trailing_zeros() as usize <= index {
+      block.refine(remaining.trailing_zeros() as usize, bits, bit);
+      remaining &= remaining - 1;
       index += 1;
+    }
+    if index <= scan.end {
+      block.set(index, new);
     }
     index += 1;
   }
 
   if *end_of_band_run > 0 {
-    for index in index..=scan.end {
-      let coefficient = &mut block[place(index)];
-
-      if *coefficient != 0 {
-        refine(bits, coefficient);
-      }
+    while remaining != 0 {
+      block.refine(remaining.trailing_zeros() as usize, bits, bit);
+      remaining &= remaining - 1;
     }
     *end_of_band_run -= 1;
   }
