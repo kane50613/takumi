@@ -5,7 +5,7 @@ pub(crate) mod writer;
 
 use std::array;
 
-use super::lossless::Pixel;
+use super::{lossless::Pixel, scale};
 use crate::resources::image_decoder::DecodeFailure::{self, Malformed, Truncated, Unsupported};
 
 /// The step of the first coefficient of a block, by quantizer index.
@@ -535,12 +535,16 @@ const LEFT: u8 = 129;
 const ABOVE: u8 = 127;
 
 /// Reads the pixels of a `VP8 ` chunk, opaque.
-pub(super) fn read(data: &[u8], size: (usize, usize)) -> Result<Vec<Pixel>, DecodeFailure> {
+pub(super) fn read(
+  data: &[u8],
+  size: (usize, usize),
+  target: Option<(usize, usize)>,
+) -> Result<Vec<Pixel>, DecodeFailure> {
   if self::size(data)? != size {
     return Err(Malformed);
   }
 
-  Frame::new(data, size)?.read(size)
+  Frame::new(data, size)?.read(size, target)
 }
 
 /// The size a `VP8 ` chunk starts with.
@@ -882,8 +886,14 @@ impl<'a> Frame<'a> {
   }
 
   /// Converts the rows no later edge can reach before reusing their plane storage.
-  fn read(&mut self, (width, height): (usize, usize)) -> Result<Vec<Pixel>, DecodeFailure> {
-    let mut pixels = vec![[0; 4]; width * height];
+  fn read(
+    &mut self,
+    (width, height): (usize, usize),
+    target: Option<(usize, usize)>,
+  ) -> Result<Vec<Pixel>, DecodeFailure> {
+    let (w, h) = target.unwrap_or((width, height));
+    let mut pixels = vec![[0; 4]; w * h];
+    let mut planes = [Vec::new(), Vec::new(), Vec::new()];
     let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
     let mut lines = [vec![0; chroma_width * 2], vec![0; chroma_width * 2]];
     let mut sums = vec![0; chroma_width];
@@ -991,7 +1001,9 @@ impl<'a> Frame<'a> {
         plane.prepare_filter();
       }
 
-      self.smooth(y);
+      if w >= width * 3 / 4 || h >= height * 3 / 4 {
+        self.smooth(y);
+      }
       self.read_units.clear();
 
       // The next edge can change three chroma samples. Interpolation needs one more.
@@ -999,6 +1011,15 @@ impl<'a> Frame<'a> {
       let end = if y + 1 == down { height } else { y * 16 + 8 };
 
       for row_index in written..end {
+        if target.is_some() {
+          planes[0].extend_from_slice(&luma.samples[luma.at(0, row_index)..][..width]);
+          if row_index % 2 == 0 {
+            for (out, plane) in planes[1..].iter_mut().zip([blue, red]) {
+              out.extend_from_slice(&plane.samples[plane.at(0, row_index / 2)..][..chroma_width]);
+            }
+          }
+          continue;
+        }
         let pixels = &mut pixels[row_index * width..][..width];
         let near = row_index / 2;
         let far = if row_index % 2 == 0 {
@@ -1028,6 +1049,12 @@ impl<'a> Frame<'a> {
       }
     }
 
+    if let Some(target) = target {
+      let [y, u, v] = planes;
+      let luma = scale::plane(&y, width, target);
+      let chroma = [u, v].map(|plane| scale::plane(&plane, chroma_width, target));
+      convert(&luma, &chroma, &mut pixels);
+    }
     Ok(pixels)
   }
 
@@ -1217,7 +1244,7 @@ fn read_coefficients(
   steps: [i32; 2],
   block: &mut [i16; 16],
 ) -> usize {
-  let mut bits = *reader;
+  let bits = reader;
   let of = |place: usize, last: usize| &probabilities[usize::from(BANDS[place])][last];
   let mut next = of(place, around);
   let first = place;
@@ -1226,7 +1253,6 @@ fn read_coefficients(
     while !bits.read(next[1]) {
       place += 1;
       if place == 16 {
-        *reader = bits;
         return 16;
       }
       next = of(place, 0);
@@ -1237,14 +1263,13 @@ fn read_coefficients(
 
     if bits.read(next[2]) {
       last = 2;
-      value = read_above_one(&mut bits, next);
+      value = read_above_one(bits, next);
     }
     block[usize::from(ZIGZAG[place])] =
       (bits.coefficient(value) * steps[usize::from(place > 0)]) as i16;
     place += 1;
     next = of(place, last);
   }
-  *reader = bits;
   if place > first { place } else { 0 }
 }
 
@@ -1540,20 +1565,25 @@ struct Filter {
 }
 
 impl Filter {
-  /// Filters sixteen lines at once, with the two chroma planes sharing the lanes.
+  /// Widens eight samples at a time so the filter fits a single vector of i16 lanes.
   #[inline(never)]
-  fn apply(&self, rows: &mut [[u8; 16]; 8]) {
+  #[optimize(speed)]
+  fn apply(&self, rows: &mut [[u8; 8]; 8]) {
     let [p3, p2, p1, p0, q0, q1, q2, q3] = rows;
 
     if p0 == q0 && p1 == q1 {
       return;
     }
 
-    for lane in 0..16 {
-      let [left3, left2, left1, left, right, right1, right2, right3] = [
-        p3[lane], p2[lane], p1[lane], p0[lane], q0[lane], q1[lane], q2[lane], q3[lane],
-      ]
-      .map(i16::from);
+    for lane in 0..8 {
+      let left3 = i16::from(p3[lane]);
+      let left2 = i16::from(p2[lane]);
+      let left1 = i16::from(p1[lane]);
+      let left = i16::from(p0[lane]);
+      let right = i16::from(q0[lane]);
+      let right1 = i16::from(q1[lane]);
+      let right2 = i16::from(q2[lane]);
+      let right3 = i16::from(q3[lane]);
       let inner = (left3 - left2)
         .abs()
         .max((left2 - left1).abs())
@@ -1595,45 +1625,43 @@ impl Filter {
 
   /// Transposes vertical edges so both directions use the same filter.
   fn edge(&self, planes: &mut [Plane], start: usize, vertical: bool) {
-    let mut rows = [[0u8; 16]; 8];
-    let lines = 16 / planes.len();
+    let count = 16 / planes.len();
 
-    for (index, plane) in planes.iter().enumerate() {
+    for plane in planes {
       let stride = plane.stride;
 
-      if vertical {
-        for y in 0..lines {
-          let row = &plane.samples[start + y * stride - 4..][..8];
+      for offset in (0..count).step_by(8) {
+        let mut rows = [[0; 8]; 8];
+        let start = if vertical {
+          start + offset * stride - 4
+        } else {
+          start + offset - 4 * stride
+        };
 
-          for x in 0..8 {
-            rows[x][index * lines + y] = row[x];
+        for y in 0..8 {
+          let row = &plane.samples[start + y * stride..][..8];
+
+          if vertical {
+            for x in 0..8 {
+              rows[x][y] = row[x];
+            }
+          } else {
+            rows[y].copy_from_slice(row);
           }
         }
-      } else {
-        for (y, row) in rows.iter_mut().enumerate() {
-          row[index * lines..][..lines]
-            .copy_from_slice(&plane.samples[start - 4 * stride + y * stride..][..lines]);
-        }
-      }
-    }
 
-    self.apply(&mut rows);
+        self.apply(&mut rows);
 
-    for (index, plane) in planes.iter_mut().enumerate() {
-      let stride = plane.stride;
+        for y in 0..8 {
+          let row = &mut plane.samples[start + y * stride..][..8];
 
-      if vertical {
-        for y in 0..lines {
-          let row = &mut plane.samples[start + y * stride - 4..][..8];
-
-          for x in 0..8 {
-            row[x] = rows[x][index * lines + y];
+          if vertical {
+            for x in 0..8 {
+              row[x] = rows[x][y];
+            }
+          } else {
+            row.copy_from_slice(&rows[y]);
           }
-        }
-      } else {
-        for (y, row) in rows.iter().enumerate().take(7).skip(1) {
-          plane.samples[start - 4 * stride + y * stride..][..lines]
-            .copy_from_slice(&row[index * lines..][..lines]);
         }
       }
     }

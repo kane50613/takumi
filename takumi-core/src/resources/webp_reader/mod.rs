@@ -3,6 +3,7 @@
 
 mod lossless;
 pub(crate) mod lossy;
+mod scale;
 
 use lossless::Pixel;
 
@@ -172,11 +173,25 @@ impl<'a> WebpReader<'a> {
   }
 
   /// Reads the first frame as rows of RGBA.
-  pub fn read_rgba(mut self) -> Result<Vec<u8>, DecodeFailure> {
+  pub fn read_rgba(self) -> Result<Vec<u8>, DecodeFailure> {
+    self.read_frame_alone(0)
+  }
+
+  #[cfg(feature = "webp")]
+  pub(crate) fn scaled(&self, target: (usize, usize)) -> Result<Vec<u8>, DecodeFailure> {
+    let frame = self.frames[0];
+    if (frame.width, frame.height) != (self.width, self.height) {
+      return Err(Malformed);
+    }
+    Ok(read_picture(frame.picture, (self.width, self.height), Some(target))?.into_flattened())
+  }
+
+  pub(crate) fn read_frame_alone(mut self, index: usize) -> Result<Vec<u8>, DecodeFailure> {
+    let frame = *self.frames.get(index).ok_or(Malformed)?;
     self.canvas.clear();
     self.is_blank = true;
     self.next_frame = 0;
-    self.draw(self.frames[0])?;
+    self.draw(frame)?;
     Ok(self.canvas.into_flattened())
   }
 
@@ -185,7 +200,7 @@ impl<'a> WebpReader<'a> {
       return Err(Malformed);
     }
 
-    let pixels = read_picture(frame.picture, (frame.width, frame.height))?;
+    let pixels = read_picture(frame.picture, (frame.width, frame.height), None)?;
     let covers = (frame.width, frame.height) == (self.width, self.height);
 
     // Over nothing, blending would only round the colors.
@@ -274,18 +289,41 @@ fn number([a, b, c]: [u8; 3]) -> usize {
 }
 
 /// Reads the picture among `chunks`, with the alpha that may come before it.
-fn read_picture(chunks: &[u8], size: (usize, usize)) -> Result<Vec<Pixel>, DecodeFailure> {
+fn read_picture(
+  chunks: &[u8],
+  size: (usize, usize),
+  target: Option<(usize, usize)>,
+) -> Result<Vec<Pixel>, DecodeFailure> {
   let mut alpha = None;
 
   for (id, data) in Chunks(chunks) {
     match &id {
       b"ALPH" => alpha = Some(data),
-      b"VP8L" => return lossless::read(data, size),
+      b"VP8L" => {
+        let pixels = lossless::read(data, size)?;
+        return Ok(if let Some(target) = target {
+          scale::rgba(&pixels, size.0, target)
+        } else {
+          pixels
+        });
+      }
       b"VP8 " => {
-        let mut pixels = lossy::read(data, size)?;
+        let mut pixels = lossy::read(data, size, target)?;
 
         if let Some(alpha) = alpha {
-          read_alpha(alpha, size, &mut pixels)?;
+          if let Some(target) = target {
+            let mut mask = vec![[0; 4]; size.0 * size.1];
+            read_alpha(alpha, size, &mut mask)?;
+            let samples: Vec<_> = mask.iter().map(|pixel| pixel[3]).collect();
+            for (pixel, a) in pixels
+              .iter_mut()
+              .zip(scale::plane(&samples, size.0, target))
+            {
+              pixel[3] = a;
+            }
+          } else {
+            read_alpha(alpha, size, &mut pixels)?;
+          }
         }
         return Ok(pixels);
       }
