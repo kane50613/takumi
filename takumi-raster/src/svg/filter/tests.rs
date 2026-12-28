@@ -69,8 +69,10 @@ fn a_primitive_spends_its_inputs_cells_and_octaves() {
     (convolve.as_str(), 4),
     (r#"<feTurbulence baseFrequency=".1" numOctaves="9"/>"#, 9),
   ] {
-    assert!(runs_within(primitive, 16 * passes), "{primitive}");
-    assert!(!runs_within(primitive, 16 * passes - 1), "{primitive}");
+    let pixels = 16 * (1 + passes);
+
+    assert!(runs_within(primitive, pixels), "{primitive}");
+    assert!(!runs_within(primitive, pixels - 1), "{primitive}");
   }
 }
 

@@ -10,6 +10,7 @@ use takumi_core::{
   filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
   paint::SpreadMethod,
+  resources::image::within_raster_pixel_budget,
   scene::SceneBounds,
 };
 
@@ -28,7 +29,6 @@ use crate::{
     AbsoluteColor, Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
     SizingContext, map_filter_bounds_in_layer,
   },
-  within_pixmap_pixel_budget,
 };
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
@@ -376,7 +376,7 @@ impl FilterImage {
     let target = CanvasViewport::covering(bounds)?.clamp_bounds(bounds)?;
     // Bounds past the pixmap budget keep to the max texture size from their corner, as cc clamps a
     // render surface.
-    let target = if within_pixmap_pixel_budget(Size::new(target.width, target.height)) {
+    let target = if within_raster_pixel_budget(target.width, target.height) {
       target
     } else {
       clamp_to_max_texture_size(target)

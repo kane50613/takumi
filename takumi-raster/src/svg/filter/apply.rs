@@ -180,6 +180,11 @@ struct Run<'a> {
 pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap, room: LayerRoom) {
   let width = layer.width();
   let height = layer.height();
+
+  if room.spend(area(layer.size())).is_none() {
+    return;
+  }
+
   let Some(blank) = Pixmap::new(Size::new(width, height)) else {
     return;
   };

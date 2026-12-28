@@ -29,7 +29,11 @@ pub(crate) use paint_source::{PaddedTile, PaintSource, ResolvedSource};
 use takumi_core::{
   Cache,
   geometry::{Point, Size},
-  resources::{glyph_cache::GlyphCache, image_buffer::demultiply_pixel},
+  resources::{
+    glyph_cache::GlyphCache,
+    image::{MAX_RASTER_PIXELS, within_raster_pixel_budget},
+    image_buffer::demultiply_pixel,
+  },
   scene::SceneBounds,
 };
 
@@ -55,16 +59,10 @@ pub(crate) fn checked_area(width: u32, height: u32, bytes_per_pixel: u32) -> Opt
 }
 
 /// cc's max texture size, the most a render surface spans on each side. takumi sets it to the side
-/// of its pixmap budget, so a clamped surface always fits.
+/// of the largest square a raster may be, so a clamped surface always fits.
 const MAX_TEXTURE_SIZE: u32 = 8192;
 
-/// Root and offscreen canvases above this pixel count are refused: [`MAX_TEXTURE_SIZE`] squared,
-/// or 256 MiB at 4 bytes per pixel.
-const MAX_PIXMAP_PIXELS: u64 = MAX_TEXTURE_SIZE as u64 * MAX_TEXTURE_SIZE as u64;
-
-pub(crate) fn within_pixmap_pixel_budget(size: Size<u32>) -> bool {
-  u64::from(size.width) * u64::from(size.height) <= MAX_PIXMAP_PIXELS
-}
+const _: () = assert!(MAX_TEXTURE_SIZE as u64 * MAX_TEXTURE_SIZE as u64 <= MAX_RASTER_PIXELS);
 
 /// cc's `RenderSurfaceImpl::CalculateContentRectFromAccumulatedContentRect`: `placement` with its
 /// width and height each clamped to [`MAX_TEXTURE_SIZE`], keeping its origin.
@@ -100,15 +98,12 @@ pub(crate) fn fit_to_max_texture_size(wanted: SceneBounds, around: SceneBounds) 
     bottom: around.bottom.min(wanted.bottom.saturating_add(y)),
   };
   let fitted = fit(x, y);
-  let size = |bounds: SceneBounds| {
-    Size::new(
-      bounds.right.abs_diff(bounds.left),
-      bounds.bottom.abs_diff(bounds.top),
-    )
-  };
 
   // Room on each side can still pass the pixmap budget together, so the reach gives way whole.
-  if within_pixmap_pixel_budget(size(fitted)) {
+  if within_raster_pixel_budget(
+    fitted.right.abs_diff(fitted.left),
+    fitted.bottom.abs_diff(fitted.top),
+  ) {
     fitted
   } else {
     fit(0, 0)
@@ -203,7 +198,7 @@ impl Canvas {
   /// A canvas of `size` keeping its masks in `cache`, or `None` when the pixmap cannot be
   /// allocated.
   pub(crate) fn try_new(size: Size<u32>, cache: Cache) -> Option<Self> {
-    if !within_pixmap_pixel_budget(size) {
+    if !within_raster_pixel_budget(size.width, size.height) {
       return None;
     }
 
@@ -245,7 +240,7 @@ impl Canvas {
   }
 
   fn acquire_offscreen(size: Size<u32>) -> Result<Pixmap> {
-    if !within_pixmap_pixel_budget(size) {
+    if !within_raster_pixel_budget(size.width, size.height) {
       return Err(Error::InvalidViewport);
     }
 
@@ -712,10 +707,10 @@ mod tests {
     };
     let fitted = fit_to_max_texture_size(wanted, around);
 
-    assert!(within_pixmap_pixel_budget(Size::new(
+    assert!(within_raster_pixel_budget(
       fitted.right.abs_diff(fitted.left),
       fitted.bottom.abs_diff(fitted.top),
-    )));
+    ));
     assert!(fitted.left <= 0 && fitted.right >= 9000 && fitted.top <= 0 && fitted.bottom >= 100);
   }
 
