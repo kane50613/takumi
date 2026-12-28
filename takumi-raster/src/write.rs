@@ -771,6 +771,10 @@ impl FrameRegion {
     current: &Bitmap,
     same: impl Fn(&[u8; 4], &[u8; 4]) -> bool,
   ) -> Option<Self> {
+    if Arc::ptr_eq(&previous.data, &current.data) {
+      return None;
+    }
+
     let mut rows: Option<(u32, u32)> = None;
     let (mut left, mut right) = (current.width(), 0);
 
