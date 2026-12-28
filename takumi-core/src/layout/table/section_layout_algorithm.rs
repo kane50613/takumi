@@ -397,9 +397,8 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
       .layout();
     }
 
-    let mut result = LayoutResult::new(LogicalSize::default());
+    let mut result = LayoutResult::failed(status);
 
-    result.status = status;
     result.break_info.early_break = self.builder.early_break.clone();
     result
   }
@@ -482,9 +481,6 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
   fn finish_break_info(&mut self, _result: &mut LayoutResult) {}
 
   fn relayout_and_break_earlier(self, status: LayoutStatus) -> LayoutResult {
-    let mut result = LayoutResult::new(LogicalSize::default());
-
-    result.status = status;
-    result
+    LayoutResult::failed(status)
   }
 }

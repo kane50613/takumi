@@ -428,7 +428,7 @@ impl Canvas {
     color: Color,
     mode: BlendMode,
   ) {
-    let placement = self.localize_placement(placement);
+    let placement = self.viewport().to_local(placement);
     self.with_overlay_state(|target| {
       blit::draw_mask(
         target.pixmap,
@@ -449,7 +449,7 @@ impl Canvas {
     sampling: MaskSamplingOptions,
     mode: BlendMode,
   ) {
-    let placement = self.localize_placement(placement);
+    let placement = self.viewport().to_local(placement);
     let sampling = self.localize_mask_sampling(sampling);
     self.with_overlay_state(|target| {
       composite::source(
@@ -614,14 +614,6 @@ impl Canvas {
       canvas_to_source: sampling.canvas_to_source
         * Affine::translation(self.origin.x as f32, self.origin.y as f32),
       ..sampling
-    }
-  }
-
-  fn localize_placement(&self, placement: Placement) -> Placement {
-    Placement {
-      left: placement.left - self.origin.x,
-      top: placement.top - self.origin.y,
-      ..placement
     }
   }
 
