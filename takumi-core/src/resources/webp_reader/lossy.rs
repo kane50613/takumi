@@ -572,6 +572,7 @@ pub(super) fn size(data: &[u8]) -> Result<(usize, usize), DecodeFailure> {
 struct Bits<'a> {
   input: &'a [u8],
   value: u64,
+  /// The interval width minus one, as in libwebp's VP8GetBit.
   range: u32,
   /// The bits of `value` below the range's.
   count: i32,
@@ -585,7 +586,7 @@ impl<'a> Bits<'a> {
     Self {
       input,
       value: 0,
-      range: 255,
+      range: 254,
       count: -8,
       has_padding: false,
       is_past_end: false,
@@ -634,37 +635,40 @@ impl<'a> Bits<'a> {
   /// [`Self::is_set`] for the loop over coefficients.
   #[inline(always)]
   fn read(&mut self, probability: u8) -> bool {
+    const SHIFT: [u8; 256] = {
+      let mut shifts = [0; 256];
+      let mut i = 1;
+      while i < shifts.len() {
+        shifts[i] = (i as u8).leading_zeros() as u8;
+        i += 1;
+      }
+      shifts
+    };
+
+    let range = self.range;
     self.refill();
-    let split = 1 + (((self.range - 1) * u32::from(probability)) >> 8);
-    let is_set = (self.value >> self.count) as u32 >= split;
-
-    if is_set {
-      self.range -= split;
-      self.value -= u64::from(split) << self.count;
-    } else {
-      self.range = split;
-    }
-
-    let shift = self.range.leading_zeros() - 24;
-
-    self.range <<= shift;
-    self.count -= shift as i32;
-    is_set
+    let split = (range * u32::from(probability)) >> 8;
+    let bit = (self.value >> self.count) as u32 > split;
+    let mask = 0_u32.wrapping_sub(u32::from(bit));
+    let width = if bit { range - split } else { split + 1 };
+    self.value -= u64::from((split + 1) & mask) << self.count;
+    let shift = SHIFT[width as u8 as usize];
+    self.range = (width << shift) - 1;
+    self.count -= i32::from(shift);
+    bit
   }
 
   /// libwebp's VP8GetSigned always consumes one bit, even outside the coder's range.
   #[inline(always)]
   fn coefficient(&mut self, magnitude: i32) -> i32 {
     self.refill();
-    let midpoint = (self.range - 1) >> 1;
+    let split = self.range >> 1;
     let value = (self.value >> self.count) as u32;
-    let negative = midpoint.wrapping_sub(value).cast_signed() < 0;
-    if negative {
-      self.value -= u64::from(midpoint + 1) << self.count;
-    }
-    self.range = (self.range + u32::from(!negative)) & !1;
+    let mask = split.wrapping_sub(value).cast_signed() >> 31;
+    self.value -= u64::from((split + 1) & mask.cast_unsigned()) << self.count;
+    self.range = self.range.wrapping_add_signed(mask) | 1;
     self.count -= 1;
-    if negative { -magnitude } else { magnitude }
+    (magnitude ^ mask) - mask
   }
 
   fn flag(&mut self) -> bool {
