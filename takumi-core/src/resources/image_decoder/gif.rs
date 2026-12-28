@@ -348,7 +348,7 @@ mod tests {
       bytes.extend_from_slice(b"\x2c\x00\x00\x00\x00\x00\x20\x00\x20\x00\x02\x02\x44\x01\x00");
     }
     bytes.push(b'\x3b');
-    assert_eq!(gif_frame_infos(&bytes).unwrap().len(), 4);
+    assert_eq!(gif_frame_infos(&bytes).unwrap().frames.len(), 4);
   }
 
   #[test]
