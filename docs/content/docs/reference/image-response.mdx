@@ -90,5 +90,5 @@ On WebAssembly runtimes, use `takumi-js/wasm` and call `init` first.
 import wasm, { init, Renderer } from "takumi-js/wasm";
 
 await init({ module_or_path: wasm });
-const renderer = new Renderer({ cache: { maxBytes: 128 * 1024 * 1024 } });
+const renderer = new Renderer({ cache: { maxBytes: 32 * 1024 * 1024 } });
 ```

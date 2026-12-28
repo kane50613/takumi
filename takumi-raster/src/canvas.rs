@@ -37,7 +37,6 @@ use crate::{
   BackgroundTile, Bitmap, BorderProperties, Placement, Result,
   error::Error,
   mul_div_255,
-  simd::Simd,
   source_over::scale_premultiplied_pixel,
   style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
 };
@@ -429,7 +428,7 @@ impl Canvas {
     color: Color,
     mode: BlendMode,
   ) {
-    let placement = self.localize_placement(placement);
+    let placement = self.viewport().to_local(placement);
     self.with_overlay_state(|target| {
       blit::draw_mask(
         target.pixmap,
@@ -450,7 +449,7 @@ impl Canvas {
     sampling: MaskSamplingOptions,
     mode: BlendMode,
   ) {
-    let placement = self.localize_placement(placement);
+    let placement = self.viewport().to_local(placement);
     let sampling = self.localize_mask_sampling(sampling);
     self.with_overlay_state(|target| {
       composite::source(
@@ -618,14 +617,6 @@ impl Canvas {
     }
   }
 
-  fn localize_placement(&self, placement: Placement) -> Placement {
-    Placement {
-      left: placement.left - self.origin.x,
-      top: placement.top - self.origin.y,
-      ..placement
-    }
-  }
-
   fn restore_subcanvas_state(
     &mut self,
     origin: Option<Point<i32>>,
@@ -641,10 +632,20 @@ impl Canvas {
 }
 
 /// Undoes premultiplication in place, skipping runs whose alpha is uniform.
+#[inline(never)]
+#[optimize(speed)]
 fn demultiply_rgba_in_place(data: &mut [u8]) {
-  Simd::detect().edit_mixed_alpha_runs(data, |pixels| {
-    pixels.iter_mut().for_each(demultiply_pixel);
-  });
+  for run in data.as_chunks_mut::<4>().0.chunks_mut(16) {
+    let (all, any) = run.iter().fold((u32::MAX, 0), |(all, any), &pixel| {
+      let word = u32::from_le_bytes(pixel);
+
+      (all & word, any | word)
+    });
+
+    if all >> 24 != 0xFF && any >> 24 != 0 {
+      run.iter_mut().for_each(demultiply_pixel);
+    }
+  }
 }
 
 /// Bytes from a fixed hash of `index`, so every test run sees the same noise.

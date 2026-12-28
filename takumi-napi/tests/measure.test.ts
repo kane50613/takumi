@@ -103,4 +103,21 @@ describe("Renderer.measure", () => {
       runs: [],
     });
   });
+
+  it("gives every digit of the built-in font one width with tabular-nums", async () => {
+    const width = async (digits: string) =>
+      (
+        await renderer.measure(
+          container({
+            style: { display: "flex" },
+            children: [text({ text: digits, style: { fontVariantNumeric: "tabular-nums" } })],
+          }),
+        )
+      ).children[0]?.width;
+
+    const ones = await width("1111");
+
+    expect(ones).toBeGreaterThan(0);
+    expect(ones).toBe(await width("8888"));
+  });
 });

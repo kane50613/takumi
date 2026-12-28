@@ -1,4 +1,4 @@
-import { fetchFollowed, type FetchLike, type FetchOptions, readBodyLimited } from "../fetch";
+import { fetchBody, type FetchLike, type FetchOptions, shownUrl } from "../fetch";
 
 /** Bytes a store keeps for the URL they were requested at. */
 type StoredDownload = {
@@ -97,7 +97,7 @@ export async function fetchStored(
   maxBytes: number,
 ): Promise<ArrayBuffer> {
   if (options.allowUrl && !options.allowUrl(url)) {
-    throw new Error(`URL blocked by allowUrl policy: ${url}`);
+    throw new Error(`URL blocked by allowUrl policy: ${shownUrl(url)}`);
   }
 
   options.signal?.throwIfAborted();
@@ -106,16 +106,15 @@ export async function fetchStored(
 
   if (stored && (!options.allowUrl || options.allowUrl(stored.url))) {
     if (stored.bytes.byteLength > maxBytes) {
-      throw new Error(`Response exceeds ${maxBytes} bytes`);
+      throw new Error(`Response exceeds ${maxBytes} bytes fetching ${shownUrl(url)}`);
     }
 
     return stored.bytes;
   }
 
-  const followed = await fetchFollowed(url, options);
-  const bytes = await readBodyLimited(followed.response, maxBytes);
+  const download = await fetchBody(url, options, maxBytes);
 
-  store.set(url, { bytes, url: followed.url });
+  store.set(url, download);
 
-  return bytes;
+  return download.bytes;
 }

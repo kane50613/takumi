@@ -12,16 +12,17 @@
 
 use std::fmt::Display;
 
-use serde_wasm_bindgen::{from_value, to_value};
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde_wasm_bindgen::{from_value, preserve, to_value};
 use takumi_bindings_common::{
   FontStore, NeedsOutput,
-  pdf::{Document, options::PdfRenderOptions},
+  pdf::{Band, Document, PdfRenderOptions},
   registrations::Retention,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
   warning::WarningLog,
 };
-use takumi_core::resources::cache::Cache;
+use takumi_core::{layout::node::Node, resources::cache::Cache};
 use wasm_bindgen::prelude::*;
 
 /// The heap, grown a part of the memory at a time.
@@ -85,6 +86,16 @@ struct MeasuredSizeOutput {
   height: f32,
 }
 
+/// A band as the caller writes it, left in JavaScript until its document is read.
+#[derive(Default)]
+struct BandInput(JsValue);
+
+impl<'de> Deserialize<'de> for BandInput {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    preserve::deserialize(deserializer).map(Self)
+  }
+}
+
 /// A PDF renderer holding registered fonts and a decoded-resource cache.
 ///
 /// Every method takes `&self` and the fonts are copy-on-write, mirroring the
@@ -98,27 +109,46 @@ pub struct PdfRenderer {
   bands: JsSourceCache,
 }
 
-/// The options `options` describes, their defaults when it is absent.
-fn read_options(options: Option<JsValue>) -> Result<PdfRenderOptions, js_sys::Error> {
-  Ok(
-    options
-      .map(|options| from_value(options).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default(),
-  )
-}
-
 impl PdfRenderer {
-  /// The document `node` describes under `options`, with HTML bands parsed and `<style>` CSS appended.
   fn read_document(
     &self,
     node: NodeType,
-    options: PdfRenderOptions,
-  ) -> Result<Document, js_sys::Error> {
-    Document::read(read_source(node.into(), &self.sources)?, options, |html| {
-      read_source(JsValue::from_str(html), &self.bands)
+    options: PdfRenderOptions<BandInput>,
+  ) -> Result<Document<BandInput>, js_sys::Error> {
+    let source = read_source(node.into(), &self.sources)?;
+
+    Document::read(source, options, |BandInput(value)| {
+      match value.as_bool() {
+        Some(false) => Ok((Band::Off, Vec::new())),
+        Some(true) => Err(js_sys::Error::new(
+          "a band is a node, HTML, or false; true names nothing",
+        )),
+        None if value.is_string() => {
+          let (node, css) = read_source(value.clone(), &self.bands)?;
+
+          Ok((node.into(), css))
+        }
+        // Read anew each time, since a caller may change the object between renders.
+        None => {
+          let node: Node = from_value(value.clone()).map_err(map_error)?;
+
+          Ok((node.into(), Vec::new()))
+        }
+      }
     })
   }
+}
+
+/// The options `options` describes, their defaults when it is absent.
+fn read_options<T: DeserializeOwned + Default>(
+  options: Option<impl Into<JsValue>>,
+) -> Result<T, js_sys::Error> {
+  Ok(
+    options
+      .map(|options| from_value(options.into()).map_err(map_error))
+      .transpose()?
+      .unwrap_or_default(),
+  )
 }
 
 #[wasm_bindgen]
@@ -128,11 +158,7 @@ impl PdfRenderer {
   pub fn new(options: Option<RendererOptionsType>) -> Result<PdfRenderer, js_sys::Error> {
     WarningLog::print_to_console();
 
-    let options: RendererOptions = options
-      .map(|options| from_value(options.into()).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default();
-
+    let options: RendererOptions = read_options(options)?;
     let cache = options.cache();
 
     Ok(PdfRenderer {
@@ -246,14 +272,14 @@ impl PdfRenderer {
 
   /// Renders a node tree to PDF bytes. Without options the output is paged A4;
   /// `viewport` renders a single fixed page instead.
-  #[wasm_bindgen(unchecked_return_type = "Uint8Array<ArrayBuffer>")]
+  #[wasm_bindgen(js_name = renderPdf, unchecked_return_type = "Uint8Array<ArrayBuffer>")]
   pub fn render(
     &self,
     node: NodeType,
     options: Option<PdfRenderOptionsType>,
   ) -> Result<Vec<u8>, js_sys::Error> {
-    let options = read_options(options.map(Into::into))?;
-    let fonts = options.render_fonts(&self.fonts);
+    let options: PdfRenderOptions<_> = read_options(options)?;
+    let fonts = self.fonts.for_render(&options.font_scope);
 
     self
       .read_document(node, options)?
@@ -264,17 +290,17 @@ impl PdfRenderer {
   /// Lays out a node tree without rendering and returns its size in CSS px.
   /// Page options lay out at the full page width, like a header/footer band;
   /// `pageNumber` / `totalPages` hooks are filled with three-digit counters.
-  #[wasm_bindgen]
+  #[wasm_bindgen(js_name = measurePdf)]
   pub fn measure(
     &self,
     node: NodeType,
     options: Option<MeasureOptionsType>,
   ) -> Result<MeasuredSizeType, js_sys::Error> {
-    let options = read_options(options.map(Into::into))?;
-    let fonts = options.render_fonts(&self.fonts);
+    let options: PdfRenderOptions<_> = read_options(options)?;
+    let fonts = self.fonts.for_render(&options.font_scope);
     let measured = self
       .read_document(node, options)?
-      .measure(fonts, &self.cache)
+      .measure(&fonts, &self.cache)
       .map_err(map_error)?;
 
     Ok(
@@ -288,6 +314,7 @@ impl PdfRenderer {
   }
 
   /// Reads the images a document and its bands look up and the pending fonts their text loads.
+  #[wasm_bindgen(js_name = pdfNeeds)]
   pub fn needs(
     &self,
     node: NodeType,
@@ -295,11 +322,15 @@ impl PdfRenderer {
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, js_sys::Error> {
     let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let mut options = read_options(options.map(Into::into))?;
-    let fonts = options.needs_fonts(&self.fonts, listed.as_ref());
+    let mut options: PdfRenderOptions<_> = read_options(options)?;
+    let fonts = self.fonts.for_needs(
+      &mut options.font_families,
+      listed.as_ref(),
+      &options.font_scope,
+    );
     let needs = self
       .read_document(node, options)?
-      .needs(fonts, &self.cache)
+      .needs(&fonts, &self.cache)
       .map_err(map_error)?;
 
     Ok(

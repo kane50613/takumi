@@ -3,7 +3,7 @@
 use std::sync::Once;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
-use takumi_core::resources::font::MISSING_FAMILY_LOG_TARGET;
+use takumi_core::resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET};
 #[cfg(feature = "wasm")]
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 
@@ -52,7 +52,14 @@ impl Log for WarningLog {
 
   fn log(&self, record: &Record<'_>) {
     if self.enabled(record.metadata()) {
-      (self.0)(format!("takumi: {}", record.args()));
+      // Only a binding has the `images` option.
+      let hint = if record.target() == MISSING_IMAGE_LOG_TARGET {
+        " Pass its bytes in `images`, or use a full URL."
+      } else {
+        ""
+      };
+
+      (self.0)(format!("takumi: {}{hint}", record.args()));
     }
   }
 

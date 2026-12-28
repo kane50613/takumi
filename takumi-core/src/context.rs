@@ -21,12 +21,13 @@ use crate::{
     font_fallback_list::FontFallbackList,
     font_fallback_map::FontFallbackMap,
   },
+  form_control::Control,
   geometry::{ComputedLayout, Point},
   layout::inline::{GraphemeImages, InlineLayoutCache},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
     AbsoluteColor, Affine, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext,
-    StyleSheet,
+    Style, StyleSheet,
   },
 };
 
@@ -42,6 +43,8 @@ struct RenderShared {
   inline_cache: InlineLayoutCache,
   matched_styles: MatchedStyleCache,
   time_ms: u64,
+  /// What [`RenderContext::valid_until_ms`] returns.
+  valid_until_ms: Rc<Cell<u64>>,
   draw_debug_border: bool,
   dither_gradients: bool,
 }
@@ -81,6 +84,27 @@ pub struct RenderContextInit {
   stylesheet: Arc<StyleSheet>,
 }
 
+/// `images` with each key also under the URL it names, which has no ASCII whitespace around it.
+fn keyed_by_url(
+  mut images: Rc<HashMap<Arc<str>, ImageSource>>,
+) -> Rc<HashMap<Arc<str>, ImageSource>> {
+  let padded: Vec<_> = images
+    .iter()
+    .filter(|(src, _)| src.trim_ascii().len() != src.len())
+    .map(|(src, image)| (Arc::from(src.trim_ascii()), image.clone()))
+    .collect();
+
+  if !padded.is_empty() {
+    let images = Rc::make_mut(&mut images);
+
+    for (url, image) in padded {
+      images.entry(url).or_insert(image);
+    }
+  }
+
+  images
+}
+
 impl From<RenderContextInit> for RenderContext {
   fn from(init: RenderContextInit) -> Self {
     Self {
@@ -93,7 +117,7 @@ impl From<RenderContextInit> for RenderContext {
         ),
         #[cfg(not(feature = "font-face"))]
         fonts: init.fonts,
-        images: init.images,
+        images: keyed_by_url(init.images),
         grapheme_images: init.grapheme_images,
         cache: init.cache,
         stylesheet: init.stylesheet,
@@ -102,6 +126,7 @@ impl From<RenderContextInit> for RenderContext {
         inline_cache: InlineLayoutCache::default(),
         matched_styles: MatchedStyleCache::default(),
         time_ms: init.time_ms,
+        valid_until_ms: Rc::new(Cell::new(u64::MAX)),
         draw_debug_border: init.draw_debug_border,
         dither_gradients: init.dither_gradients,
       }),
@@ -113,7 +138,10 @@ impl From<RenderContextInit> for RenderContext {
       style: init.style,
       text_decorations: AppliedTextDecorations::default(),
       collapsed_borders: init.collapsed_borders,
+      table_cell_style: None,
       is_rule: false,
+      control: None,
+      image_density: 1.0,
       #[cfg(feature = "svg")]
       svg_element: false,
       identity: BoxIdentity::new(),
@@ -165,8 +193,14 @@ pub struct RenderContext {
   pub(crate) text_decorations: AppliedTextDecorations,
   /// Whether this box is a table that collapses its borders, or one of its cells.
   pub(crate) collapsed_borders: bool,
+  /// What the nearest enclosing `<table>`'s attributes give its cells.
+  pub(crate) table_cell_style: Option<Rc<Style>>,
   /// Whether this box is an `<hr>` with its preset.
   pub(crate) is_rule: bool,
+  /// The control this box is, which the painter fills.
+  pub(crate) control: Option<Control>,
+  /// The pixel density of the image the box draws, which divides its natural size.
+  pub(crate) image_density: f32,
   /// Whether an SVG drawn in this context is an `svg` element's content, which inherits the box's
   /// `color` as an inline `svg` does.
   #[cfg(feature = "svg")]
@@ -235,7 +269,32 @@ impl RenderContext {
 
   /// The active time for animation sampling.
   pub fn time_ms(&self) -> u64 {
-    self.shared.time_ms
+    self.sample_time(|time_ms| (time_ms, 0))
+  }
+
+  /// Samples the time, which holds the render until the time the sample says it changes.
+  pub(crate) fn sample_time<T>(&self, sample: impl FnOnce(u64) -> (T, u64)) -> T {
+    let (value, until) = sample(self.shared.time_ms);
+    let valid_until = &self.shared.valid_until_ms;
+
+    valid_until.set(valid_until.get().min(until));
+    value
+  }
+
+  /// The first later time the render can paint differently: `u64::MAX` for never, 0 once anything
+  /// read [`Self::time_ms`], which holds for that time alone.
+  #[doc(hidden)]
+  pub fn valid_until_ms(&self) -> u64 {
+    self.shared.valid_until_ms.get()
+  }
+
+  /// Takes the time of `host`, so what reads it here ends the host's hold too.
+  #[cfg(feature = "svg")]
+  pub(crate) fn share_clock(&mut self, host: &Self) {
+    if let Some(shared) = Rc::get_mut(&mut self.shared) {
+      shared.time_ms = host.shared.time_ms;
+      shared.valid_until_ms = Rc::clone(&host.shared.valid_until_ms);
+    }
   }
 
   /// Whether to draw debug borders.
@@ -306,7 +365,10 @@ impl RenderContext {
       style: Rc::new(ComputedStyle::for_anonymous(&parent.style, &parent.sizing)),
       text_decorations: parent.text_decorations.clone(),
       collapsed_borders: parent.collapsed_borders,
+      table_cell_style: parent.table_cell_style.clone(),
       is_rule: false,
+      control: None,
+      image_density: 1.0,
       #[cfg(feature = "svg")]
       svg_element: false,
       identity: BoxIdentity::new(),
@@ -336,7 +398,10 @@ impl RenderContext {
       current_color,
       style,
       collapsed_borders: false,
+      table_cell_style: parent.table_cell_style.clone(),
       is_rule: false,
+      control: None,
+      image_density: 1.0,
       #[cfg(feature = "svg")]
       svg_element: false,
       identity: BoxIdentity::new(),

@@ -4,11 +4,9 @@
 use serde::Deserialize;
 use serde_bytes::ByteBuf;
 use takumi_pdf::{
-  Attachment, AttachmentRelationship, PdfMetadata, PdfStandard, Tagging, XmpProperty, XmpSchema,
+  Attachment, AttachmentRelationship, PdfDate, PdfMetadata, PdfStandard, Tagging, XmpProperty,
+  XmpSchema,
 };
-
-use super::Error;
-use super::date::parse_date;
 
 /// A file attached to the document.
 #[derive(Deserialize)]
@@ -19,13 +17,13 @@ pub(super) struct AttachmentInput {
   mime_type: Option<String>,
   description: Option<String>,
   relationship: Option<RelationshipInput>,
-  /// UTC modification date as `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`.
+  /// Modification date as `YYYY-MM-DD[THH:MM:SS[.sss][Z|±HH:MM]]`.
   modification_date: Option<String>,
 }
 
 /// Attachment bytes, or a string encoded as UTF-8.
 #[derive(Deserialize)]
-#[serde(untagged, expecting = "attachment `data` must be bytes or a string")]
+#[serde(untagged)]
 enum AttachmentData {
   Bytes(ByteBuf),
   Text(String),
@@ -55,15 +53,16 @@ impl From<RelationshipInput> for AttachmentRelationship {
 }
 
 impl TryFrom<AttachmentInput> for Attachment {
-  type Error = Error;
+  type Error = String;
 
   fn try_from(input: AttachmentInput) -> Result<Self, Self::Error> {
     let modification_date = input
       .modification_date
       .as_deref()
       .map(|value| {
-        parse_date(value).ok_or_else(|| {
-          Error::new("invalid modificationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS")
+        PdfDate::parse(value).ok_or_else(|| {
+          "invalid modificationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss][Z|±HH:MM]"
+            .to_owned()
         })
       })
       .transpose()?;
@@ -84,10 +83,7 @@ impl TryFrom<AttachmentInput> for Attachment {
 
 /// `tagged` values accepted from JS.
 #[derive(Deserialize, Clone, Copy)]
-#[serde(
-  untagged,
-  expecting = "`tagged` must be a boolean, `\"ua1\"`, or `\"ua2\"`"
-)]
+#[serde(untagged)]
 pub(super) enum TaggedInput {
   Enabled(bool),
   Accessibility(AccessibilityInput),
@@ -157,7 +153,7 @@ pub(super) struct MetadataInput {
   authors: Option<Vec<String>>,
   keywords: Option<Vec<String>>,
   creator: Option<String>,
-  /// UTC creation date as `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`.
+  /// Creation date as `YYYY-MM-DD[THH:MM:SS[.sss][Z|±HH:MM]]`.
   creation_date: Option<String>,
   /// Custom XMP schemas written into the packet.
   xmp: Option<Vec<XmpSchemaInput>>,
@@ -202,15 +198,16 @@ impl From<XmpPropertyInput> for XmpProperty {
 }
 
 impl TryFrom<MetadataInput> for PdfMetadata {
-  type Error = Error;
+  type Error = String;
 
   fn try_from(input: MetadataInput) -> Result<Self, Self::Error> {
     let creation_date = input
       .creation_date
       .as_deref()
       .map(|value| {
-        parse_date(value).ok_or_else(|| {
-          Error::new("invalid creationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS")
+        PdfDate::parse(value).ok_or_else(|| {
+          "invalid creationDate: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss][Z|±HH:MM]"
+            .to_owned()
         })
       })
       .transpose()?;

@@ -2,7 +2,7 @@
 
 use takumi_core::{
   filter::{ColorMatrix, ColorMatrixChain},
-  style::{Color, Filter, ToCss},
+  style::{Color, Filter, SizingContext, ToCss},
 };
 
 /// The filter list as written, applied in order. CSS clamps each function's
@@ -12,12 +12,33 @@ pub(crate) struct ColorFilter {
   functions: ColorMatrixChain,
 }
 
-/// The first filter function that does not fold into a color matrix, written back as CSS.
-/// A `url()` to a fragment names no filter outside an SVG document, so it is skipped.
+/// The first filter that stops the render, written back as CSS. A `url()` to a fragment names no
+/// filter outside an SVG document, so it is skipped.
 pub(crate) fn unsupported_filter(filters: &[Filter]) -> Option<String> {
   filters
     .iter()
-    .find(|filter| !matches!(filter, Filter::Url(_)) && ColorMatrix::from_filter(filter).is_none())
+    .find(|filter| {
+      !matches!(
+        filter,
+        Filter::Url(_) | Filter::Blur(_) | Filter::DropShadow(_)
+      ) && ColorMatrix::from_filter(filter).is_none()
+    })
+    .map(ToCss::to_css_string)
+}
+
+/// The `blur()` and `drop-shadow()` functions that would change the page, which it is drawn
+/// without, written back as CSS.
+pub(crate) fn omitted_filters<'a>(
+  filters: &'a [Filter],
+  sizing: &'a SizingContext,
+) -> impl Iterator<Item = String> + 'a {
+  filters
+    .iter()
+    .filter(|filter| match filter {
+      Filter::Blur(radius) => radius.to_px(sizing, 1.0) > 0.0,
+      Filter::DropShadow(_) => true,
+      _ => false,
+    })
     .map(ToCss::to_css_string)
 }
 

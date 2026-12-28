@@ -25,8 +25,8 @@ impl ImageData {
     }
   }
 
-  /// The natural size and ratio its source states, per css-images-3 5, in device pixels. A source
-  /// that fails to load has a natural size of zero.
+  /// The natural size and ratio its source states, per css-images-3 5, in device pixels at the
+  /// image's density. A source that fails to load has a natural size of zero.
   pub(crate) fn natural_size(&self, context: &RenderContext) -> NaturalSize {
     let Ok(image_source) = self.src.resolve(context) else {
       return NaturalSize {
@@ -36,7 +36,8 @@ impl ImageData {
       };
     };
     let intrinsic_sizing = image_source.intrinsic_sizing();
-    let to_device = |size: f32| LayoutUnit::from_float(context.sizing.to_device(size));
+    let to_device =
+      |size: f32| LayoutUnit::from_float(context.sizing.to_device(size / context.image_density));
 
     NaturalSize {
       inline_size: intrinsic_sizing.width.map(to_device),
@@ -59,21 +60,30 @@ impl Node {
       return;
     };
 
-    for (name, pixels, declaration) in [
-      (
-        "width",
-        image.width,
-        StyleDeclaration::width as fn(Length) -> StyleDeclaration,
-      ),
-      ("height", image.height, StyleDeclaration::height),
-    ] {
-      let length = pixels.map(Length::Px).or_else(|| {
+    let own = |name: &str, pixels: Option<f32>| {
+      pixels.map(Length::Px).or_else(|| {
         self
           .tag_name()
           .zip(self.attribute(name))
           .and_then(|(tag, value)| size_attribute(tag, value))
-      });
+      })
+    };
+    // Blink's `HTMLImageElement::CollectExtraStyleForPresentationAttribute`: the chosen
+    // `<source>`'s dimensions stand in for the `<img>`'s.
+    let [width, height] = self
+      .metadata
+      .selection
+      .as_ref()
+      .and_then(|selection| selection.dimensions.clone())
+      .unwrap_or_else(|| [own("width", image.width), own("height", image.height)]);
 
+    for (length, declaration) in [
+      (
+        width,
+        StyleDeclaration::width as fn(Length) -> StyleDeclaration,
+      ),
+      (height, StyleDeclaration::height),
+    ] {
       if let Some(length) = length {
         Arc::make_mut(preset.get_or_insert_default()).push(declaration(length), false);
       }
@@ -242,6 +252,28 @@ mod tests {
       (first, second),
       (ImageSource::Svg(first), ImageSource::Svg(second)) if Arc::ptr_eq(&first, &second)
     );
+  }
+
+  #[cfg(feature = "svg")]
+  #[test]
+  fn an_image_key_with_whitespace_around_it_matches_with_and_without_it() {
+    use std::{collections::HashMap, rc::Rc};
+
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>";
+    let source = resolve_image(svg, &context()).unwrap();
+    let context = RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::new((1200, 630)))
+          .build(),
+      )
+      .cache(Cache::default())
+      .images(Rc::new(HashMap::from([(" a.svg\n".into(), source)])))
+      .build();
+
+    assert!(resolve_image("a.svg", &context).is_ok());
+    assert!(resolve_image(" a.svg\n", &context).is_ok());
   }
 
   #[test]

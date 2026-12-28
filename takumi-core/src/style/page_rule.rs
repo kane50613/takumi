@@ -670,7 +670,7 @@ pub struct PageStyles {
 
 enum PageBodyItem<'i> {
   Declaration(RawDeclaration<'i>),
-  Margin(PageMarginRule),
+  Margin(Box<PageMarginRule>),
 }
 
 /// Reads an `@page` rule's body: declarations and page-margin rules.
@@ -713,7 +713,10 @@ impl<'i> AtRuleParser<'i> for PageBodyParser {
   ) -> Result<Self::AtRule, ParseError<Self::Error>> {
     let declarations = PageDeclarations::parse(input);
 
-    Ok(PageBodyItem::Margin(PageMarginRule { kind, declarations }))
+    Ok(PageBodyItem::Margin(Box::new(PageMarginRule {
+      kind,
+      declarations,
+    })))
   }
 }
 
@@ -766,7 +769,7 @@ impl PageRule {
       let declaration = match item {
         PageBodyItem::Declaration(declaration) => declaration,
         PageBodyItem::Margin(margin) => {
-          rule.margins.push(margin);
+          rule.margins.push(*margin);
 
           continue;
         }

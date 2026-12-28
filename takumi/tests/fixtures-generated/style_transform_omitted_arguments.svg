@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
+  <rect x="0" y="0" width="400" height="300" fill="#fff"/>
+  <rect x="10" y="10" width="80" height="55" fill="#787878"/>
+  <rect x="70" y="85" width="80" height="55" fill="#f00"/>
+  <rect x="130" y="160" width="80" height="55" fill="#0080ff"/>
+  <g transform="matrix(1 0 .364 1 -.009 235)">
+    <rect x="0" y="0" width="80" height="55" fill="#00a000"/>
+  </g>
+  <g transform="matrix(1 0 .364 1 -.009 235)">
+  </g>
+</svg>

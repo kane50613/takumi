@@ -80,7 +80,11 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
         false,
       );
 
-      LineBreaker::compute_open_tag_result(item, &mut item_result);
+      LineBreaker::compute_open_tag_result(
+        item,
+        &mut item_result,
+        self.constraint_space.percentage_basis(),
+      );
 
       let text_scale = find_text_scale(
         self.should_scale_line_height,
@@ -555,7 +559,7 @@ mod tests {
           Some(LineFragment::BlockInInline { .. }) => "block".to_owned(),
           Some(LineFragment::Float { .. }) => "float".to_owned(),
           None if item.inline_item.is_some() => {
-            format!("{:?}", &data.text_content[item.text_offset.clone()])
+            format!("{:?}", item.text_slice(&data.text_content))
           }
           None => "placeholder".to_owned(),
         };

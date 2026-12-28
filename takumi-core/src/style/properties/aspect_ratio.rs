@@ -17,6 +17,8 @@ pub enum AspectRatio {
   Auto,
   /// The aspect ratio is a fixed ratio.
   Ratio(f32),
+  /// `auto && <ratio>`: the natural ratio of replaced content, else this one, on the content box.
+  AutoRatio(f32),
 }
 
 impl AspectRatio {
@@ -27,6 +29,28 @@ impl AspectRatio {
     } else {
       Self::Auto
     }
+  }
+
+  /// Ratios [interpolate by their logarithms](https://drafts.csswg.org/css-values-4/#combine-ratio).
+  fn mix(from: f32, to: f32, progress: f32) -> f32 {
+    lerp(from.ln(), to.ln(), progress).exp()
+  }
+
+  /// A `<ratio>`, `auto` when degenerate.
+  fn parse_ratio<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self> {
+    let first_ratio = input.expect_number()?;
+
+    if input.try_parse(|input| input.expect_delim('/')).is_err() {
+      return Ok(Self::ratio(first_ratio));
+    }
+
+    let second_ratio = input.expect_number()?;
+
+    if first_ratio < 0.0 || second_ratio < 0.0 {
+      return Ok(Self::Auto);
+    }
+
+    Ok(Self::ratio(first_ratio / second_ratio))
   }
 }
 
@@ -43,7 +67,10 @@ impl Animatable for AspectRatio {
   ) {
     *self = match (*from, *to) {
       (AspectRatio::Ratio(lhs), AspectRatio::Ratio(rhs)) => {
-        AspectRatio::Ratio(lerp(lhs, rhs, progress))
+        AspectRatio::Ratio(Self::mix(lhs, rhs, progress))
+      }
+      (AspectRatio::AutoRatio(lhs), AspectRatio::AutoRatio(rhs)) => {
+        AspectRatio::AutoRatio(Self::mix(lhs, rhs, progress))
       }
       _ => discrete(from, to, progress),
     };
@@ -70,33 +97,29 @@ impl From<AspectRatio> for Option<f32> {
   fn from(value: AspectRatio) -> Self {
     match value {
       AspectRatio::Auto => None,
-      AspectRatio::Ratio(ratio) => Some(ratio),
+      AspectRatio::Ratio(ratio) | AspectRatio::AutoRatio(ratio) => Some(ratio),
     }
   }
 }
 
 impl<'i> FromCss<'i> for AspectRatio {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("auto"))
-      .is_ok()
-    {
-      return Ok(AspectRatio::Auto);
+    let auto = |input: &mut Parser<'i>| input.expect_ident_matching("auto");
+    let leading_auto = input.try_parse(auto).is_ok();
+    let ratio = match input.try_parse(Self::parse_ratio) {
+      Ok(ratio) => ratio,
+      Err(_) if leading_auto => return Ok(AspectRatio::Auto),
+      Err(error) => return Err(error),
+    };
+
+    if leading_auto || input.try_parse(auto).is_ok() {
+      return Ok(match ratio {
+        Self::Ratio(ratio) => Self::AutoRatio(ratio),
+        other => other,
+      });
     }
 
-    let first_ratio = input.expect_number()?;
-
-    if input.try_parse(|input| input.expect_delim('/')).is_err() {
-      return Ok(AspectRatio::ratio(first_ratio));
-    }
-
-    let second_ratio = input.expect_number()?;
-
-    if first_ratio < 0.0 || second_ratio < 0.0 {
-      return Ok(AspectRatio::Auto);
-    }
-
-    Ok(AspectRatio::ratio(first_ratio / second_ratio))
+    Ok(ratio)
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["auto", "<number>"];
@@ -107,6 +130,7 @@ impl ToCss for AspectRatio {
     match self {
       Self::Auto => dest.write_str("auto"),
       Self::Ratio(v) => write!(dest, "{v}"),
+      Self::AutoRatio(v) => write!(dest, "auto {v}"),
     }
   }
 }
@@ -151,6 +175,18 @@ mod tests {
       AspectRatio::from_css_str("1.777/1"),
       Ok(AspectRatio::Ratio(1.777))
     );
+  }
+
+  #[test]
+  fn parses_auto_with_a_ratio_in_either_order() {
+    for css in ["auto 2/1", "2 / 1 auto"] {
+      assert_eq!(
+        AspectRatio::from_css_str(css),
+        Ok(AspectRatio::AutoRatio(2.0)),
+        "{css}"
+      );
+    }
+    assert_eq!(AspectRatio::from_css_str("auto 1/0"), Ok(AspectRatio::Auto));
   }
 
   #[test]

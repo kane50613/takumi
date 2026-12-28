@@ -1,6 +1,6 @@
 //! A low-level abstraction over a single content stream.
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc, slice, sync::Arc};
+use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc, slice, sync::Arc};
 
 use float_cmp::approx_eq;
 use pdf_writer::{Content, Finish, Name, Str, TextStr, types::TextRenderingMode};
@@ -36,7 +36,8 @@ use crate::writer::{
   serialize::{MaybeDeviceColorSpace, SerializeContext},
   stream::Stream,
   text::{
-    Font, FontContainer, Glyph, GlyphId, PDF_UNITS_PER_EM, PdfFont,
+    Font, FontContainer, Glyph, GlyphId, PDF_UNITS_PER_EM, PDFGlyph, PdfFont,
+    cid::Cid,
     group::{GlyphGroup, GlyphGrouper, GlyphSpan, GlyphSpanner, use_text_spanner},
     type3::ColoredGlyph,
   },
@@ -59,6 +60,11 @@ pub(crate) struct ContentBuilder {
   /// A temporary buffer that's reused across the builder.
   scratch: Vec<u8>,
   pub(crate) active_marked_content: bool,
+  in_artifact: bool,
+  /// Where the operator that ended the last artifact is.
+  artifact_end: Option<Range<usize>>,
+  /// The operators between two adjacent artifacts, left out so that the two are one.
+  artifact_joins: Vec<Range<usize>>,
 }
 
 /// Stores either a device-specific color space,
@@ -67,6 +73,24 @@ pub(crate) struct ContentBuilder {
 enum ContentColorSpace {
   Device,
   Named(ResourceName),
+}
+
+/// `bytes` without the ascending, separate `ranges`.
+fn without_ranges(bytes: Vec<u8>, ranges: &[Range<usize>]) -> Vec<u8> {
+  if ranges.is_empty() {
+    return bytes;
+  }
+
+  let mut kept = Vec::with_capacity(bytes.len());
+  let mut from = 0;
+
+  for range in ranges {
+    kept.extend_from_slice(&bytes[from..range.start]);
+    from = range.end;
+  }
+
+  kept.extend_from_slice(&bytes[from..]);
+  kept
 }
 
 impl ContentBuilder {
@@ -82,6 +106,9 @@ impl ContentBuilder {
       bbox: None,
       scratch: Vec::new(),
       active_marked_content: false,
+      in_artifact: false,
+      artifact_end: None,
+      artifact_joins: Vec::new(),
     }
   }
 
@@ -100,7 +127,7 @@ impl ContentBuilder {
     sc.register_limits(buf.limits());
 
     Stream::new(
-      buf.into_vec(),
+      without_ranges(buf.into_vec(), &self.artifact_joins),
       self.bbox.unwrap_or(UNIT_RECT),
       self.validation_errors.into_iter().collect(),
       self.rd_builder.finish(),
@@ -115,9 +142,19 @@ impl ContentBuilder {
   }
 
   #[track_caller]
-  pub(crate) fn start_marked_content(&mut self, name: Name) {
+  pub(crate) fn start_artifact(&mut self) {
     self.start_marked_content_prelude();
-    self.content.begin_marked_content(name);
+    self.in_artifact = true;
+
+    let start = self.content.len();
+
+    self
+      .content
+      .begin_marked_content(ContentTag::Artifact.name());
+
+    if let Some(end) = self.artifact_end.take().filter(|end| end.end == start) {
+      self.artifact_joins.push(end.start..self.content.len());
+    }
   }
 
   #[track_caller]
@@ -133,6 +170,23 @@ impl ContentBuilder {
     tag.write_properties(properties);
   }
 
+  pub(crate) fn in_marked_content(&self) -> bool {
+    self.active_marked_content
+  }
+
+  /// Opens a span that reads as `text` in place of its content, which may nest in marked content.
+  pub(crate) fn start_actual_text(&mut self, text: &str) {
+    self
+      .content
+      .begin_marked_content_with_properties(Name(b"Span"))
+      .properties()
+      .actual_text(TextStr(text));
+  }
+
+  pub(crate) fn end_actual_text(&mut self) {
+    self.content.end_marked_content();
+  }
+
   #[track_caller]
   pub(crate) fn end_marked_content(&mut self) {
     if !self.active_marked_content {
@@ -140,8 +194,14 @@ impl ContentBuilder {
       return;
     }
 
+    let start = self.content.len();
+
     self.content.end_marked_content();
     self.active_marked_content = false;
+
+    if std::mem::take(&mut self.in_artifact) {
+      self.artifact_end = Some(start..self.content.len());
+    }
   }
 
   pub(crate) fn concat_transform(&mut self, transform: &Affine) {
@@ -554,6 +614,7 @@ impl ContentBuilder {
     size: f32,
     context_color: rgb::Color,
     glyphs: &[impl Glyph],
+    aliases: &[Option<Cid>],
     text: &str,
   ) {
     let font_name = self.rd_builder.register_resource(font_resource);
@@ -579,12 +640,21 @@ impl ContentBuilder {
     // only if `TJ` is used. With `Tj`, it's fine.
     if let [glyph] = glyphs {
       if approx_eq!(f32, glyph.x_offset(1.0), 0.0, epsilon = 0.001) {
-        self.encode_single_glyph(cur_x, pdf_font, size, context_color, glyph);
+        let alias = aliases.first().copied().flatten();
+
+        self.encode_single_glyph(cur_x, pdf_font, size, context_color, glyph, alias);
         return;
       }
     }
 
-    self.encode_glyphs_with_individual_positioning(cur_x, pdf_font, size, context_color, glyphs);
+    self.encode_glyphs_with_individual_positioning(
+      cur_x,
+      pdf_font,
+      size,
+      context_color,
+      glyphs,
+      aliases,
+    );
   }
 
   fn encode_single_glyph(
@@ -594,9 +664,9 @@ impl ContentBuilder {
     size: f32,
     context_color: rgb::Color,
     glyph: &impl Glyph,
+    alias: Option<Cid>,
   ) {
-    let Some(pdf_glyph) = pdf_font.get_gid(ColoredGlyph::new(glyph.glyph_id(), context_color))
-    else {
+    let Some(pdf_glyph) = shown_glyph(pdf_font, glyph.glyph_id(), alias, context_color) else {
       return;
     };
 
@@ -614,6 +684,7 @@ impl ContentBuilder {
     size: f32,
     context_color: rgb::Color,
     glyphs: &[impl Glyph],
+    aliases: &[Option<Cid>],
   ) {
     self.scratch.clear();
     let encoded = &mut self.scratch;
@@ -625,9 +696,11 @@ impl ContentBuilder {
     let pdf_upem = pdf_font.units_per_em();
     let font_upem = font.units_per_em();
 
-    for glyph in glyphs {
+    for (index, glyph) in glyphs.iter().enumerate() {
       let glyph_id = glyph.glyph_id();
-      let Some(pdf_glyph) = pdf_font.get_gid(ColoredGlyph::new(glyph_id, context_color)) else {
+      let alias = aliases.get(index).copied().flatten();
+
+      let Some(pdf_glyph) = shown_glyph(pdf_font, glyph_id, alias, context_color) else {
         continue;
       };
 
@@ -803,8 +876,13 @@ impl ContentBuilder {
 
     // Segment into glyph runs that can be encoded in one go using a PDF
     // text showing operator (i.e. no y shift, same Type3 font, etc.)
-    let mut segmented =
-      GlyphGrouper::new(font_container.clone(), context_color, fragment.glyphs()).peekable();
+    let mut segmented = GlyphGrouper::new(
+      font_container.clone(),
+      context_color,
+      fragment.glyphs(),
+      fragment.aliases(),
+    )
+    .peekable();
 
     while let Some(glyph_group) = segmented.next() {
       let closing = closing.filter(|_| segmented.peek().is_none());
@@ -878,6 +956,10 @@ impl ContentBuilder {
       _ => (glyph_group.glyphs, None),
     };
 
+    let (body_aliases, last_aliases) = glyph_group
+      .aliases
+      .split_at(body.len().min(glyph_group.aliases.len()));
+
     if !body.is_empty() {
       self.encode_consecutive_glyph_run(
         sc,
@@ -888,6 +970,7 @@ impl ContentBuilder {
         font_size,
         context_color,
         body,
+        body_aliases,
         text,
       );
     }
@@ -903,6 +986,7 @@ impl ContentBuilder {
         font_size,
         context_color,
         slice::from_ref(last),
+        last_aliases,
         text,
       );
       self.content.set_char_spacing(0.0);
@@ -981,17 +1065,21 @@ impl ContentBuilder {
     sc: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
   ) {
+    let orientation = image.orientation();
     self.apply_isolated_op(
       |sb, _, _| {
-        // Scale the image from 1x1 to the actual dimensions.
+        // Scale the upright picture from 1x1 to the actual dimensions. The image's unit square
+        // has its first row at the top, y = 1.
         let transform = Affine {
           a: size.width,
-          b: 0.0,
-          c: 0.0,
-          d: -size.height,
-          x: 0.0,
-          y: size.height,
-        };
+          d: size.height,
+          ..Affine::IDENTITY
+        } * orientation.unit_transform()
+          * Affine {
+            d: -1.0,
+            y: 1.0,
+            ..Affine::IDENTITY
+          };
         sb.concat_transform(&transform);
         sb.expand_bbox(UNIT_RECT);
       },
@@ -1511,6 +1599,18 @@ fn get_glyphs_bbox(glyphs: &[impl Glyph], x: f32, y: f32, size: f32, font: Font)
   }
 
   Rect::from_ltrb(bl, bt, br, bb).unwrap_or(UNIT_RECT)
+}
+
+/// The glyph to show: its alias, or else the one `pdf_font` holds it under.
+fn shown_glyph(
+  pdf_font: &dyn PdfFont,
+  glyph_id: GlyphId,
+  alias: Option<Cid>,
+  context_color: rgb::Color,
+) -> Option<PDFGlyph> {
+  alias
+    .map(PDFGlyph::Cid)
+    .or_else(|| pdf_font.get_gid(ColoredGlyph::new(glyph_id, context_color)))
 }
 
 #[cfg(test)]

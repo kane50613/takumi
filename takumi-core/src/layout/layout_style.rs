@@ -13,9 +13,9 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   style::{
-    AlignItems, BaselineSource, BoxSizing, CalculationValue, ComputedStyle, Contain, ContainerType,
-    Direction, Display, FlexBasis, FlexDirection, FlexWrap, Gap, JustifyContent, Length, MaxSize,
-    Overflow, Position, Size as SizeValue, SizingContext,
+    AlignItems, AspectRatio, BaselineSource, BoxSizing, CalculationValue, ComputedStyle, Contain,
+    ContainerType, Direction, Display, FlexBasis, FlexDirection, FlexWrap, Gap, JustifyContent,
+    Length, MaxSize, Overflow, Position, Size as SizeValue, SizingContext, TextAlign,
   },
 };
 
@@ -120,6 +120,8 @@ pub(crate) struct LayoutStyle {
   /// `auto` stands for `none`.
   pub(crate) max_size: Size<LayoutLength>,
   pub(crate) aspect_ratio: Option<f32>,
+  /// Whether `aspect_ratio` came with `auto`, which yields to a natural ratio.
+  pub(crate) aspect_ratio_auto: bool,
   pub(crate) box_sizing: BoxSizing,
   pub(crate) baseline_source: BaselineSource,
   pub(crate) margin: Rect<LayoutLength>,
@@ -136,11 +138,14 @@ pub(crate) struct LayoutStyle {
   pub(crate) container_type: ContainerType,
   /// `Normal` stands for `auto`.
   pub(crate) justify_self: AlignItems,
+  pub(crate) text_align: TextAlign,
   /// `Normal` stands for `auto`.
   pub(crate) align_self: AlignItems,
   pub(crate) is_replaced: bool,
   /// Blink's `ShouldIgnoreOverflowPropertyForInlineBlockBaseline`.
   pub(crate) ignores_overflow_for_inline_block_baseline: bool,
+  /// Blink's `InlineBlockBaselineEdge::kBorderBox`, which a checkbox the theme paints takes.
+  pub(crate) takes_border_box_baseline: bool,
   /// The direction `-webkit-box-orient` resolves to for a `-webkit-box`.
   pub(crate) flex_direction: FlexDirection,
   pub(crate) flex_wrap: FlexWrap,
@@ -189,6 +194,7 @@ impl Default for LayoutStyle {
       min_size: Size::all(LayoutLength::Auto),
       max_size: Size::all(LayoutLength::Auto),
       aspect_ratio: None,
+      aspect_ratio_auto: false,
       box_sizing: BoxSizing::ContentBox,
       baseline_source: BaselineSource::Auto,
       margin: Rect::all(LayoutLength::Fixed(0.0)),
@@ -201,9 +207,11 @@ impl Default for LayoutStyle {
       contain: Contain::NONE,
       container_type: ContainerType::Normal,
       justify_self: AlignItems::Normal,
+      text_align: TextAlign::Start,
       align_self: AlignItems::Normal,
       is_replaced: false,
       ignores_overflow_for_inline_block_baseline: false,
+      takes_border_box_baseline: false,
       flex_direction: FlexDirection::Row,
       flex_wrap: FlexWrap::NoWrap,
       flex_line_count: 1,
@@ -294,6 +302,7 @@ impl LayoutStyle {
         height: LayoutLength::from_max_size(&box_data.max_height, sizing),
       },
       aspect_ratio: style.surround_data.aspect_ratio.into(),
+      aspect_ratio_auto: matches!(style.surround_data.aspect_ratio, AspectRatio::AutoRatio(_)),
       box_sizing: box_data.box_sizing,
       baseline_source: box_data.baseline_source,
       margin: Rect {
@@ -325,9 +334,11 @@ impl LayoutStyle {
       contain: style.misc_data.contain,
       container_type: style.misc_data.container_type,
       justify_self: style.misc_data.justify_self,
+      text_align: style.inherited_data.text_align,
       align_self: style.misc_data.align_self,
       is_replaced,
       ignores_overflow_for_inline_block_baseline: false,
+      takes_border_box_baseline: false,
       flex_direction: style.resolved_flex_direction(),
       flex_wrap: style.misc_data.flex_wrap,
       flex_line_count: usize::from(style.misc2_data.flex_line_count.get()),
@@ -363,9 +374,9 @@ impl LayoutStyle {
     }
   }
 
-  /// Blink's `BoxSizingForAspectRatio`: a natural aspect ratio applies to the content box.
+  /// Blink's `BoxSizingForAspectRatio`: a natural or `auto` ratio applies to the content box.
   pub(crate) fn box_sizing_for_aspect_ratio(&self) -> BoxSizing {
-    if self.aspect_ratio.is_some() {
+    if self.aspect_ratio.is_some() && !self.aspect_ratio_auto {
       return self.box_sizing;
     }
 

@@ -2,6 +2,7 @@ use std::{array::from_fn, num::Wrapping};
 
 use crate::{
   div_255, mul_div_255,
+  pipeline::round_byte,
   resources::image_buffer::premultiply_pixel,
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::BlendMode,
@@ -220,6 +221,7 @@ pub(crate) fn blend_premultiplied_pixel(dst: &mut [u8; 4], src: [u8; 4], mode: B
 // Outlined so per-pixel loops only inline the normal-mode fast path; keeps one
 // copy of the non-normal blend machinery in the binary (wasm size).
 #[inline(never)]
+#[optimize(speed)]
 fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMode) {
   // Blink paints `plus-lighter` as Skia's `kPlus`, a premultiplied sum.
   if mode == BlendMode::PlusLighter {
@@ -254,6 +256,7 @@ const TWO: Lane = Wrapping(2);
 /// `div255_accurate` is NEON's `div255`. A color past its alpha wraps its lanes and saturates in
 /// `store_8888`, as in Skia.
 /// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
+#[optimize(speed)]
 fn lowp_blend(dst: [u8; 4], src: [u8; 4], coverage: u8, mode: BlendMode) -> Option<[u8; 4]> {
   let channel: fn(Lane, Lane, Lane, Lane) -> Lane = match mode {
     BlendMode::Multiply => |s, d, sa, da| lowp_div(s * inv(da) + d * inv(sa) + s * d),
@@ -366,7 +369,7 @@ pub(crate) fn unit_pixel(pixel: [u8; 4]) -> [f32; 4] {
 /// clamps, as it takes a value below 0 or NaN to 0 and one above 255 to 255.
 #[inline(always)]
 pub(crate) fn store_unorm(pixel: [f32; 4]) -> [u8; 4] {
-  pixel.map(|value| (value * 255.0).round_ties_even() as u8)
+  pixel.map(|value| round_byte(value * 255.0) as u8)
 }
 
 /// Skia's `highp` blit of `src`, a premultiplied float color from a shader's color pipeline, which
@@ -447,6 +450,7 @@ pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8;
 /// estimates the reciprocal and fuses the add on CPUs that can, and a half rounds to even, as
 /// Skia's SIMD `round` does, where its scalar `round` rounds it up. An 8-bit source in a mode
 /// `lowp` has blends with [`lowp_blend`] instead.
+#[optimize(speed)]
 fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
   let [r, g, b, a] = src;
   let [dr, dg, db, da] = dst;

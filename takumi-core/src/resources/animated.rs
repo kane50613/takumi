@@ -19,7 +19,7 @@ use super::{
   image::ImageError,
   image_buffer::ImageBuffer,
   image_decoder::{
-    DecodeError, DecodeTarget, FrameInfo, MAX_ANIMATION_FRAMES, needs_previous_frame,
+    DecodeError, DecodeTarget, FrameInfo, MAX_ANIMATION_FRAMES, Orientation, needs_previous_frame,
   },
 };
 use crate::style::ImageScalingAlgorithm;
@@ -130,8 +130,10 @@ impl AnimatedFormat {
 struct AnimatedInner {
   format: AnimatedFormat,
   bytes: Box<[u8]>,
+  /// The canvas as the file stores it, which frames decode and composite in.
   width: u32,
   height: u32,
+  orientation: Orientation,
   timing: OnceLock<AnimationTiming>,
 }
 
@@ -146,10 +148,10 @@ struct AnimationTiming {
 
 impl AnimationTiming {
   /// Stream index of the frame shown at the given playback time, looping over
-  /// the total duration.
-  fn frame_index_at(&self, time_ms: u64) -> usize {
+  /// the total duration, and the playback time the next frame replaces it.
+  fn frame_at(&self, time_ms: u64) -> (usize, u64) {
     if self.total_ms == 0 || self.frames.len() <= 1 {
-      return 0;
+      return (0, u64::MAX);
     }
 
     let target_time = time_ms % self.total_ms;
@@ -157,11 +159,11 @@ impl AnimationTiming {
     for (index, frame) in self.frames.iter().enumerate() {
       elapsed_ms += frame.duration_ms as u64;
       if target_time < elapsed_ms {
-        return index;
+        return (index, time_ms.saturating_add(elapsed_ms - target_time));
       }
     }
 
-    self.frames.len() - 1
+    (self.frames.len() - 1, 0)
   }
 }
 
@@ -184,14 +186,18 @@ impl AnimatedSource {
         bytes: bytes.into(),
         width,
         height,
+        orientation: Orientation::read(bytes),
         timing: OnceLock::new(),
       }),
     })
   }
 
-  /// The animation canvas dimensions in pixels.
+  /// The animation canvas dimensions in pixels, upright.
   pub fn dimensions(&self) -> (u32, u32) {
-    (self.inner.width, self.inner.height)
+    self
+      .inner
+      .orientation
+      .orient((self.inner.width, self.inner.height))
   }
 
   /// Per-frame timing, read once (pixel-free) and memoized. Falls back to a
@@ -225,12 +231,8 @@ impl AnimatedSource {
   /// Frame shown at the given playback time, looping over total duration.
   #[cfg(test)]
   pub(crate) fn frame_at_time(&self, time_ms: u64) -> Arc<ImageBuffer> {
-    self.frame_at_time_covering(
-      time_ms,
-      self.inner.width,
-      self.inner.height,
-      ImageScalingAlgorithm::Auto,
-    )
+    let (width, height) = self.dimensions();
+    self.frame_at_time_covering(time_ms, width, height, ImageScalingAlgorithm::Auto)
   }
 
   /// Frame shown at the given playback time, looping over total duration,
@@ -242,20 +244,43 @@ impl AnimatedSource {
     height: u32,
     algorithm: ImageScalingAlgorithm,
   ) -> Arc<ImageBuffer> {
-    let index = self.timing().frame_index_at(time_ms);
-    let target = DecodeTarget::covering(
-      (self.inner.width, self.inner.height),
+    self.sample(time_ms, width, height, algorithm).0
+  }
+
+  /// [`Self::frame_at_time_covering`] with the playback time the next frame replaces it.
+  pub(crate) fn sample(
+    &self,
+    time_ms: u64,
+    width: u32,
+    height: u32,
+    algorithm: ImageScalingAlgorithm,
+  ) -> (Arc<ImageBuffer>, u64) {
+    let (index, until) = self.timing().frame_at(time_ms);
+    let orientation = self.inner.orientation;
+    let target = orientation.stored_target(DecodeTarget::covering(
+      self.dimensions(),
       (width, height),
       algorithm,
-    );
+    ));
 
-    self
+    let image = self
       .decode_frame(index, target)
       .or_else(|| self.decode_frame(0, target))
+      .and_then(|frame| {
+        if orientation == Orientation::default() {
+          return Some(frame);
+        }
+        orientation
+          .apply(Arc::unwrap_or_clone(frame))
+          .ok()
+          .map(Arc::new)
+      })
       .unwrap_or_else(|| {
         log::warn!(target: "takumi::image", "Failed to decode any frame of an animated image, drawing nothing.");
         Arc::new(ImageBuffer::transparent_pixel())
-      })
+      });
+
+    (image, until)
   }
 
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.

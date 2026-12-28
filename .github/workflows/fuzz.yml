@@ -39,7 +39,7 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           # The toolchain the wasm builds pin, since `cargo fuzz` needs a nightly.
-          toolchain: nightly-2026-08-05
+          toolchain: nightly-2026-12-25
           binstall: cargo-fuzz
           stage: test
 

@@ -57,6 +57,15 @@ pub struct RenderNeeds {
 
 impl Extend<RenderNeeds> for RenderNeeds {
   fn extend<I: IntoIterator<Item = RenderNeeds>>(&mut self, reads: I) {
+    let mut characters: FxHashSet<_> = self.missing_characters.iter().copied().collect();
+    let mut fallbacks: FxHashSet<_> = self.fallbacks.iter().cloned().collect();
+    let mut declarations: FxHashSet<_> = self.ignored_declarations.iter().cloned().collect();
+    let mut families: FxHashSet<_> = self
+      .unresolved_families
+      .iter()
+      .map(|family| fold_family_name(family))
+      .collect();
+
     for read in reads {
       self.images.extend(read.images);
       self.faces.extend(read.faces);
@@ -64,31 +73,25 @@ impl Extend<RenderNeeds> for RenderNeeds {
       self.loaded_font_files.extend(read.loaded_font_files);
 
       for character in read.missing_characters {
-        if !self.missing_characters.contains(&character) {
+        if characters.insert(character) {
           self.missing_characters.push(character);
         }
       }
 
       for fallback in read.fallbacks {
-        if !self.fallbacks.contains(&fallback) {
+        if fallbacks.insert(fallback.clone()) {
           self.fallbacks.push(fallback);
         }
       }
 
       for declaration in read.ignored_declarations {
-        if !self.ignored_declarations.contains(&declaration) {
+        if declarations.insert(declaration.clone()) {
           self.ignored_declarations.push(declaration);
         }
       }
 
       for family in read.unresolved_families {
-        let folded = fold_family_name(&family);
-
-        if !self
-          .unresolved_families
-          .iter()
-          .any(|known| fold_family_name(known) == folded)
-        {
+        if families.insert(fold_family_name(&family)) {
           self.unresolved_families.push(family);
         }
       }
@@ -141,7 +144,7 @@ struct NeedsCollector {
   /// Each fallback list by address, held so the address stays unique, with what it has looked up.
   /// Identity is the question: two lists of one key built over different fonts reach different
   /// faces.
-  walked: FxHashMap<*const FontFallbackList, WalkedCharacters>,
+  walked: FxHashMap<*const FontFallbackList, (Rc<FontFallbackList>, WalkedCharacters)>,
   files: FontFiles,
   /// The characters `needs.missing_characters` holds.
   missing: FxHashSet<char>,
@@ -160,11 +163,29 @@ struct FontFiles {
   pending: FxHashMap<*const str, Arc<str>>,
 }
 
-/// A fallback list and the characters it has walked, each at a fallback priority.
-type WalkedCharacters = (
-  Rc<FontFallbackList>,
-  FxHashSet<(char, FontFallbackPriority)>,
-);
+/// The characters a fallback list has walked, each at a fallback priority.
+#[derive(Default)]
+struct WalkedCharacters {
+  /// The ASCII characters walked as text, a bit each.
+  ascii: [u64; 2],
+  others: FxHashSet<(char, FontFallbackPriority)>,
+}
+
+impl WalkedCharacters {
+  /// Notes `character`, and whether it is new.
+  fn insert(&mut self, character: char, priority: FontFallbackPriority) -> bool {
+    if !character.is_ascii() || priority != FontFallbackPriority::Text {
+      return self.others.insert((character, priority));
+    }
+
+    let code = character as usize;
+    let word = &mut self.ascii[code / 64];
+    let walked = *word;
+
+    *word |= 1 << (code % 64);
+    *word != walked
+  }
+}
 
 impl RenderNode {
   /// Whether an inline walk passes this box without reading its content, which lays out on its own.
@@ -231,7 +252,6 @@ impl RenderNode {
     while let Some((node, walked)) = stack.pop() {
       needs.add_style(&node.context);
       needs.add_primary_face(&node.context);
-      needs.add_keyframes(&node.context);
 
       if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|node| &node.kind) {
         if let Some(url) = image.url() {
@@ -272,30 +292,15 @@ impl RenderNode {
 }
 
 impl NeedsCollector {
+  /// Adds the images the box's style draws.
   fn add_style(&mut self, context: &RenderContext) {
-    let style = &context.style;
-    let images = [
-      style.background_data.background_image.as_ref(),
-      style.misc2_data.mask_image.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    .flat_map(|images| images.iter())
-    .chain(
-      (style.base_data.display == Display::ListItem)
-        .then(|| style.misc_inherited1_data.list_style_image.image())
-        .flatten(),
-    );
-
-    for image in images {
-      if let BackgroundImage::Url(url) = image {
-        if is_image_reference(url) {
-          self.needs.images.insert(url.to_string());
-        }
-
-        self.add_svg_text(|| svg_url(url, context), context);
+    for_each_style_image(context, |_, url| {
+      if is_image_reference(url) {
+        self.needs.images.insert(url.to_owned());
       }
-    }
+
+      self.add_svg_text(|| svg_url(url, context), context);
+    });
   }
 
   /// Adds the loaded `@font-face` file whose metrics size the box's font-relative lengths and lines,
@@ -312,27 +317,6 @@ impl NeedsCollector {
 
     if let Some(id) = font.fallback_list.primary_face() {
       self.files.insert_loaded(&mut self.needs, id);
-    }
-  }
-
-  /// Adds the images the box's `@keyframes` switch to.
-  fn add_keyframes(&mut self, context: &RenderContext) {
-    for name in context.style.misc1_data.animation_name.iter().flatten() {
-      let Some(rule) = find_keyframes(context.stylesheet(), name, context.sizing.viewport) else {
-        continue;
-      };
-
-      for url in rule
-        .keyframes
-        .iter()
-        .flat_map(|keyframe| keyframe.declarations.image_urls())
-      {
-        if is_image_reference(url) {
-          self.needs.images.insert(url.to_owned());
-        }
-
-        self.add_svg_text(|| svg_url(url, context), context);
-      }
     }
   }
 
@@ -431,7 +415,7 @@ impl NeedsCollector {
     let (_, walked) = self
       .walked
       .entry(Rc::as_ptr(list))
-      .or_insert_with(|| (Rc::clone(list), FxHashSet::default()));
+      .or_insert_with(|| (Rc::clone(list), WalkedCharacters::default()));
     let mut symbols = SymbolsIterator::new(text);
     let mut start = 0;
     let synthesizes_caps = font.description.variant_caps != FontVariantCaps::Normal;
@@ -492,12 +476,12 @@ fn reach(
   needs: &mut RenderNeeds,
   files: &mut FontFiles,
   missing: &mut FxHashSet<char>,
-  walked: &mut FxHashSet<(char, FontFallbackPriority)>,
+  walked: &mut WalkedCharacters,
   list: &FontFallbackList,
   character: char,
   priority: FontFallbackPriority,
 ) {
-  if !walked.insert((character, priority)) {
+  if !walked.insert(character, priority) {
     return;
   }
 
@@ -538,6 +522,46 @@ fn is_invisible(character: char) -> bool {
 /// Whether `character` picks a glyph variant of the one before it.
 fn is_variation_selector(character: char) -> bool {
   matches!(character, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// Hands `visit` each URL the box's backgrounds, mask, list marker, and `@keyframes` draw an image
+/// from, with what names it.
+pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMut(&str, &str)) {
+  let style = &context.style;
+
+  for (property, images) in [
+    (
+      "background-image",
+      style.background_data.background_image.as_ref(),
+    ),
+    ("mask-image", style.misc2_data.mask_image.as_ref()),
+  ] {
+    for image in images.into_iter().flat_map(|images| images.iter()) {
+      if let BackgroundImage::Url(url) = image {
+        visit(property, url);
+      }
+    }
+  }
+
+  if style.base_data.display == Display::ListItem
+    && let Some(BackgroundImage::Url(url)) = style.misc_inherited1_data.list_style_image.image()
+  {
+    visit("list-style-image", url);
+  }
+
+  for name in style.misc1_data.animation_name.iter().flatten() {
+    let Some(rule) = find_keyframes(context.stylesheet(), name, context.sizing.viewport) else {
+      continue;
+    };
+
+    for url in rule
+      .keyframes
+      .iter()
+      .flat_map(|keyframe| keyframe.declarations.image_urls())
+    {
+      visit("@keyframes", url);
+    }
+  }
 }
 
 /// The SVG `src` names when the render can read it without fetching.

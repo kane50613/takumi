@@ -117,6 +117,8 @@ pub(crate) struct CIDFont {
   cmap_entries: Vec<Option<(String, Option<Location>)>>,
   /// The widths of the glyphs, _indexed by their CID_.
   widths: Vec<f32>,
+  /// The further CIDs of a glyph, by the glyph and the text each reads as.
+  aliases: FxHashMap<(u16, String), Cid>,
   is_empty: bool,
 }
 
@@ -131,6 +133,7 @@ impl CIDFont {
       glyph_remapper: GlyphRemapper::new(),
       cmap_entries: Vec::new(),
       widths,
+      aliases: FxHashMap::default(),
       font,
       is_empty: true,
     }
@@ -165,14 +168,48 @@ impl CIDFont {
       // OpenType glyph ids fit in a `u16`, so a larger one can only be `.notdef`.
       .remap(u16::try_from(glyph_id.to_u32()).unwrap_or(0));
 
-    // This means that the glyph ID has been newly assigned, and thus we need to add its width.
-    if new_id as usize >= self.widths.len() {
+    self.add_width(new_id, glyph_id);
+
+    new_id
+  }
+
+  /// Records the width of `cid`, if it has just been assigned.
+  fn add_width(&mut self, cid: Cid, glyph_id: GlyphId) {
+    if cid as usize >= self.widths.len() {
       self
         .widths
         .push(self.font.advance_width(glyph_id).unwrap_or(0.0));
     }
+  }
 
-    new_id
+  /// The CID that draws `glyph_id` again and reads as `text`, `None` when the subset has no room.
+  pub(crate) fn alias(
+    &mut self,
+    glyph_id: GlyphId,
+    text: &str,
+    location: Option<Location>,
+  ) -> Option<Cid> {
+    self.is_empty = false;
+
+    let old = u16::try_from(glyph_id.to_u32()).unwrap_or(0);
+
+    if let Some(&cid) = self.aliases.get(&(old, text.to_string())) {
+      return Some(cid);
+    }
+
+    // Every glyph of the font may still join the subset, those only a composite uses included.
+    if self.font.num_glyphs() as usize + self.aliases.len() >= usize::from(u16::MAX) {
+      return None;
+    }
+
+    let cid = self.glyph_remapper.duplicate(old);
+
+    self.add_width(cid, glyph_id);
+
+    self.aliases.insert((old, text.to_string()), cid);
+    self.set_codepoints(cid, text.to_string(), location);
+
+    Some(cid)
   }
 
   #[inline]
@@ -339,7 +376,7 @@ impl CIDFont {
     let ascender = to_pdf_units(self.font.ascent());
     let descender = to_pdf_units(self.font.descent());
     let cap_height = self.font.cap_height().map(to_pdf_units).unwrap_or(ascender);
-    let stem_v = 10.0 + 0.244 * (self.font.weight() - 50.0);
+    let stem_v = (10.0 + 0.244 * (self.font.weight() - 50.0)).max(0.0);
 
     let mut font_descriptor = chunk.font_descriptor(descriptor_ref);
     font_descriptor

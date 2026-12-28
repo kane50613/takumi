@@ -35,6 +35,9 @@ export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CS
   template: {
     display: "none",
   },
+  source: {
+    display: "none",
+  },
   // Generic block-level elements
   body: {
     margin: 8,

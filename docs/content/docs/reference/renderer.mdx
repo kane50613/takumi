@@ -1,0 +1,35 @@
+---
+title: Renderer
+description: Reuse fonts, fetch assets ahead, and keep them apart.
+---
+
+```ts twoslash
+import { Renderer } from "takumi-js/node";
+
+const renderer = new Renderer();
+await renderer.registerFont({ name: "Brand", data: await Bun.file("Brand.woff2").bytes() });
+
+const prepared = await renderer.prepare("<h1 style='font-family: Brand'>Hello</h1>", {
+  width: 1200,
+  height: 630,
+});
+const png = await renderer.render(prepared);
+await Bun.write("out.png", png);
+```
+
+`render()` and `ImageResponse` share one renderer. Create your own to keep fonts apart, such as one per tenant. On WebAssembly, import from `takumi-js/wasm` and [call `init` first](/docs/reference/image-response#bring-your-own-renderer).
+
+| Method                       | Effect                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `render(input, options?)`    | Returns image bytes. [Options](/docs/reference/render)                                           |
+| `prepare(input, options?)`   | Loads fonts and images, returns a [prepared document](/docs/images#prepare-on-your-own-renderer) |
+| `renderSvg(input, options?)` | Returns an SVG string                                                                            |
+| `measure(input, options?)`   | Returns [the layout](/docs/reference/measure)                                                    |
+| `prepareAnimation(options)`  | Loads what the scenes need                                                                       |
+| `renderAnimation(input)`     | Returns an [animated file](/docs/animation)                                                      |
+| `registerFont(font)`         | Keeps a font and resolves to its families                                                        |
+| `unregisterFont({ name })`   | Removes a family, and returns whether it had any                                                 |
+| `clearFonts()`               | Removes all fonts except the built-in one                                                        |
+| `cacheStats()`               | [Reports cache use](/docs/caching#see-what-the-cache-holds)                                      |
+
+`registerFont` takes a URL, bytes, or `{ name, data, weight, style }`, where `data` can be a function that loads the bytes. `new Renderer({ cache })` sets the [cache size](/docs/caching).

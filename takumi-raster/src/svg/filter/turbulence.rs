@@ -37,6 +37,8 @@ struct Noise {
 const COLUMN_CHUNK: usize = 1024;
 
 /// Blink's `FETurbulence` as Skia's `perlin_noise` runs it, stitching at `tile`.
+#[inline(never)]
+#[optimize(speed)]
 pub(super) fn apply(
   turbulence: &Turbulence,
   canvas: &Canvas,

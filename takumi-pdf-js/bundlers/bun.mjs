@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { setWasmReader } from "../dist/native-backend.mjs";
+import { useNative } from "../dist/binding.mjs";
 import wasmPath from "../pkg/takumi_pdf_wasm_bg.wasm";
+import { core } from "./core.mjs";
 
-setWasmReader(() => readFile(new URL(wasmPath, import.meta.url)));
+useNative({ core, wasm: () => readFile(new URL(wasmPath, import.meta.url)) });
 
-export * from "../dist/native.mjs";
-export { default } from "../dist/native.mjs";
+export * from "../dist/export.mjs";
+export { default } from "../dist/export.mjs";

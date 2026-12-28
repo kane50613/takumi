@@ -66,12 +66,8 @@ wasm = [
 json = ["dep:serde_json"]
 # Options for the bindings that render images.
 raster = ["dep:takumi-raster", "dep:takumi-svg"]
-# Options and document reading for the bindings that render PDFs.
+# Options and documents for the bindings that render PDFs.
 pdf = ["dep:takumi-pdf"]
 
 [dev-dependencies.serde_json]
 workspace = true
-
-[dev-dependencies.wuff]
-workspace = true
-features = ["brotli"]

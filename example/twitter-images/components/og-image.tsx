@@ -1,123 +1,44 @@
-import { Zap, Globe, Sparkles } from "lucide-react";
+import { Mark } from "../../../docs/app/components/mark";
 
 export const name = "og-image";
 
-export const width = 1280;
-export const height = 640;
+export const width = 1200;
+export const height = 630;
 
 export const fonts = ["geist/Geist[wght].woff2"];
-
-export const images = [{ src: "takumi.svg", path: "takumi.svg" }];
 
 export default function OgImage() {
   return (
     <div
       style={{
-        backgroundColor: "#fcfcfc",
-        backgroundImage: "radial-gradient(#e5e5e5 1px, transparent 1px)",
-        backgroundSize: "32px 32px",
+        display: "flex",
+        flexDirection: "column",
         width: "100%",
         height: "100%",
-        fontFamily: "Geist, sans-serif",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        color: "#171717",
-        position: "relative",
-        padding: "4rem",
+        backgroundColor: "#ffb0d3",
+        color: "#121212",
+        fontFamily: "Geist",
       }}
     >
-      <img
-        src="takumi.svg"
-        alt=""
-        style={{
-          position: "absolute",
-          width: "1200px",
-          height: "1200px",
-          opacity: 0.02,
-          right: "-300px",
-          top: "-300px",
-          transform: "rotate(-15deg)",
-          pointerEvents: "none",
-        }}
-      />
-
+      <div style={{ height: "60%", flexShrink: 0 }}>
+        <Mark columns={6} />
+      </div>
       <div
         style={{
           display: "flex",
-          flexDirection: "column",
-          justifyContent: "center",
-          alignItems: "flex-start",
-          width: "100%",
-          maxWidth: "1000px",
-          position: "relative",
-          zIndex: 1,
+          flex: 1,
+          alignItems: "center",
+          padding: "0 44px",
+          fontSize: 104,
+          fontWeight: 600,
+          lineHeight: 1,
+          letterSpacing: "-0.045em",
         }}
       >
-        <div
-          style={{ display: "flex", alignItems: "center", gap: "1.5rem", marginBottom: "2.5rem" }}
-        >
-          <img
-            src="takumi.svg"
-            alt="Takumi"
-            style={{
-              width: "5.5rem",
-              height: "5.5rem",
-            }}
-          />
-          <h1
-            style={{
-              fontSize: "6.5rem",
-              fontWeight: 800,
-              margin: 0,
-              letterSpacing: "-0.04em",
-              lineHeight: 1,
-              color: "#111111",
-            }}
-          >
-            Takumi
-          </h1>
-        </div>
-
-        <p
-          style={{
-            fontSize: "2.5rem",
-            fontWeight: 400,
-            color: "#4a4a4a",
-            maxWidth: "920px",
-            margin: 0,
-            marginBottom: "4rem",
-            lineHeight: 1.35,
-            letterSpacing: "-0.015em",
-          }}
-        >
-          A Rust rendering engine for turning templates into images, with next/og-compatible APIs.
-        </p>
-
-        <div
-          style={{
-            display: "flex",
-            gap: "2.5rem",
-            alignItems: "center",
-            color: "#555555",
-            fontSize: "1.25rem",
-            fontWeight: 600,
-            letterSpacing: "0.06em",
-            textTransform: "uppercase",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-            <Zap size={22} color="#ff3535" strokeWidth={2.5} />
-            <span>Native Speed</span>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-            <Globe size={22} color="#ff3535" strokeWidth={2.5} />
-            <span>Runs Everywhere</span>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-            <Sparkles size={22} color="#ff3535" strokeWidth={2.5} />
-            <span>Multiple Formats</span>
-          </div>
+        <div>
+          JSX and CSS to images
+          <br />
+          and PDFs. No browser.
         </div>
       </div>
     </div>

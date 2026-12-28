@@ -33,7 +33,7 @@ use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 use std::iter::once;
 
 #[cfg(feature = "svg")]
-use crate::{fonts::font_baseline::FontBaseline, resources::glyph::ResolvedGlyph};
+use crate::fonts::font_baseline::FontBaseline;
 use crate::{
   fonts::{
     css_font_selector::CssFontSelector,
@@ -46,7 +46,7 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   resources::{
-    glyph::{GlyphResolveContext, ResolvedGlyphs},
+    glyph::{GlyphResolveContext, ResolvedGlyph, ResolvedGlyphs},
     glyph_cache::GlyphCache,
     unicode_range::UnicodeRangeSet,
   },
@@ -322,12 +322,18 @@ pub(crate) struct MatchedFace {
 }
 
 impl MatchedFace {
-  /// The glyph `font`, the face's data, maps `character` to within its `unicode-range`.
-  pub(crate) fn glyph(&self, font: &FontRef, character: char) -> Option<GlyphId> {
+  /// Whether the face's `unicode-range` holds `codepoint`.
+  pub(crate) fn covers(&self, codepoint: u32) -> bool {
     self
       .unicode_range
       .as_ref()
-      .is_none_or(|range| range.contains(u32::from(character)))
+      .is_none_or(|range| range.contains(codepoint))
+  }
+
+  /// The glyph `font`, the face's data, maps `character` to within its `unicode-range`.
+  pub(crate) fn glyph(&self, font: &FontRef, character: char) -> Option<GlyphId> {
+    self
+      .covers(u32::from(character))
       .then(|| font.charmap().map(character))
       .flatten()
   }
@@ -858,6 +864,8 @@ pub(crate) struct PrimaryFontMetrics {
   pub(crate) line_gap: f32,
   /// Unrounded, as Blink's `FontMetrics::XHeight`.
   pub(crate) x_height: Option<f32>,
+  /// Blink's `FontMetrics::CapHeight`, as [`cap_height`] synthesizes it.
+  pub(crate) cap_height: f32,
   /// The ascent, descent and line gap before rounding, which a scaled font rounds anew.
   pub(crate) exact: ExactFontMetrics,
   /// The `post` table's underline, when the font has one.
@@ -882,6 +890,33 @@ pub(crate) struct FontUnderline {
   /// How far below the baseline its top sits.
   pub(crate) position: f32,
   pub(crate) thickness: f32,
+}
+
+/// Blink's `FontMetrics::CapHeight` as Skia's FreeType port synthesizes it: the `OS/2` cap height
+/// from version 2 on, else the top of the `H` outline, else the ascent.
+/// <https://github.com/google/skia/blob/main/src/ports/SkFontHost_FreeType.cpp>
+pub(crate) fn cap_height(
+  font: &FontRef,
+  font_size: f32,
+  location: LocationRef<'_>,
+  ascent: f32,
+) -> f32 {
+  let size = Size::new(font_size);
+
+  font
+    .metrics(size, location)
+    .cap_height
+    .filter(|&height| height != 0.0)
+    .or_else(|| {
+      let glyph = font.charmap().map('H')?;
+
+      font
+        .glyph_metrics(size, location)
+        .bounds(glyph)
+        .map(|bounds| bounds.y_max)
+    })
+    .filter(|&height| height != 0.0)
+    .unwrap_or(ascent)
 }
 
 /// Blink's `SimpleFontData::ZeroInlineSize`, the [`ch`](https://drafts.csswg.org/css-values-4/#ch) unit.
@@ -958,6 +993,7 @@ impl PrimaryFontMetrics {
       descent: descent.round(),
       line_gap: line_gap.round(),
       x_height: metrics.x_height,
+      cap_height: cap_height(font_ref, font_size, location, metrics.ascent),
       exact: ExactFontMetrics { ascent, descent },
       underline: metrics.underline.map(|underline| FontUnderline {
         position: -underline.offset,
@@ -1479,17 +1515,19 @@ impl GlyphCache {
   ) -> Option<Arc<ResolvedGlyph>> {
     let mut resolved = ResolvedGlyphs::default();
 
-    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id));
+    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id), |_, _| {});
     resolved.remove(&glyph_id)
   }
 
-  /// Adds the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`.
+  /// Adds the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`, and passes each one
+  /// that draws to `visit` with its place among them.
   pub(crate) fn resolve_into(
     &self,
     resolved: &mut ResolvedGlyphs,
     face: RunFace<'_>,
     font_ref: FontRef,
     glyph_ids: impl Iterator<Item = u32>,
+    mut visit: impl FnMut(usize, &ResolvedGlyph),
   ) {
     let RunFace {
       font_id,
@@ -1521,13 +1559,20 @@ impl GlyphCache {
       embolden,
       skew,
     );
-    for glyph_id in glyph_ids {
-      if let Entry::Vacant(slot) = resolved.entry(glyph_id) {
-        let key = resolved_glyph_cache_key(key_prefix, glyph_id);
-        if let Some(glyph) = self.resolved_glyph(key, || resolver().resolve_glyph(glyph_id)) {
-          slot.insert(glyph);
+    for (index, glyph_id) in glyph_ids.enumerate() {
+      let glyph = match resolved.entry(glyph_id) {
+        Entry::Occupied(slot) => slot.into_mut(),
+        Entry::Vacant(slot) => {
+          let key = resolved_glyph_cache_key(key_prefix, glyph_id);
+          let Some(glyph) = self.resolved_glyph(key, || resolver().resolve_glyph(glyph_id)) else {
+            continue;
+          };
+
+          slot.insert(glyph)
         }
-      }
+      };
+
+      visit(index, glyph);
     }
   }
 }

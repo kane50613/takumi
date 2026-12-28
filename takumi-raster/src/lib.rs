@@ -43,11 +43,13 @@ mod debug_drawing;
 mod dithering;
 /// Filter rasterization (blur, drop-shadow, backdrop, color filters)
 mod filter;
+mod gif;
 mod gradient;
 /// Image drawing functions
 mod image_drawing;
 pub(crate) mod inline_drawing;
 mod int_rect;
+mod jpeg;
 mod matrix;
 mod mipmap;
 mod node_paint;
@@ -61,7 +63,6 @@ mod render;
 mod render_pages_tests;
 mod sampler;
 mod shader;
-mod simd;
 mod source_over;
 mod stacking_context;
 #[cfg(feature = "svg")]

@@ -1,4 +1,6 @@
 import type { ComponentProps, ReactElement } from "react";
+import { callWithDispatcher, enterContext, getProperty, type RenderEnv } from "./dispatcher";
+import { attributeText } from "./metadata";
 import {
   camelToKebab,
   componentRenderer,
@@ -29,144 +31,137 @@ const unitlessNumbers = new Set(
   ),
 );
 
-const propertiesToKebabCase = new Set([
-  "stopColor",
-  "stopOpacity",
-  "strokeWidth",
-  "strokeDasharray",
-  "strokeDashoffset",
-  "strokeLinecap",
-  "strokeLinejoin",
-  "fillRule",
-  "clipRule",
-  "colorInterpolationFilters",
-  "floodColor",
-  "floodOpacity",
-  "accentHeight",
-  "alignmentBaseline",
-  "arabicForm",
-  "baselineShift",
-  "capHeight",
-  "clipPath",
-  "colorInterpolation",
-  "colorProfile",
-  "colorRendering",
-  "dominantBaseline",
-  "enableBackground",
-  "fillOpacity",
-  "fontFamily",
-  "fontSize",
-  "fontSizeAdjust",
-  "fontStretch",
-  "fontStyle",
-  "fontVariant",
-  "fontWeight",
-  "glyphName",
-  "glyphOrientationHorizontal",
-  "glyphOrientationVertical",
-  "horizAdvX",
-  "horizOriginX",
-  "imageRendering",
-  "letterSpacing",
-  "lightingColor",
-  "markerEnd",
-  "markerMid",
-  "markerStart",
-  "overlinePosition",
-  "overlineThickness",
-  "paintOrder",
-  "pointerEvents",
-  "renderingIntent",
-  "shapeRendering",
-  "strikethroughPosition",
-  "strikethroughThickness",
-  "strokeMiterlimit",
-  "strokeOpacity",
-  "textAnchor",
-  "textDecoration",
-  "textRendering",
-  "transformOrigin",
-  "underlinePosition",
-  "underlineThickness",
-  "unicodeBidi",
-  "unicodeRange",
-  "unitsPerEm",
-  "vectorEffect",
-  "vertAdvY",
-  "vertOriginX",
-  "vertOriginY",
-  "vAlphabetic",
-  "vHanging",
-  "vIdeographic",
-  "vMathematical",
-  "wordSpacing",
-  "writingMode",
-  "xHeight",
+// The props React DOM renames: `getAttributeAlias` and the namespaced cases of `pushAttribute`.
+// https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/shared/getAttributeAlias.js
+// https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/server/ReactFizzConfigDOM.js
+const kebabCaseProps = new Set(
+  "acceptCharset httpEquiv accentHeight alignmentBaseline arabicForm baselineShift capHeight clipPath clipRule colorInterpolation colorInterpolationFilters colorProfile colorRendering dominantBaseline enableBackground fillOpacity fillRule floodColor floodOpacity fontFamily fontSize fontSizeAdjust fontStretch fontStyle fontVariant fontWeight glyphName glyphOrientationHorizontal glyphOrientationVertical horizAdvX horizOriginX imageRendering letterSpacing lightingColor markerEnd markerMid markerStart maskType overlinePosition overlineThickness paintOrder pointerEvents renderingIntent shapeRendering stopColor stopOpacity strikethroughPosition strikethroughThickness strokeDasharray strokeDashoffset strokeLinecap strokeLinejoin strokeMiterlimit strokeOpacity strokeWidth textAnchor textDecoration textRendering transformOrigin underlinePosition underlineThickness unicodeBidi unicodeRange unitsPerEm vAlphabetic vHanging vIdeographic vMathematical vectorEffect vertAdvY vertOriginX vertOriginY wordSpacing writingMode xHeight".split(
+    " ",
+  ),
+);
+const namespacedProps = new Set(
+  "xlinkActuate xlinkArcrole xlinkHref xlinkRole xlinkShow xlinkTitle xlinkType xmlBase xmlLang xmlSpace xmlnsXlink".split(
+    " ",
+  ),
+);
+const renamedProps = new Map([
+  ["className", "class"],
+  ["crossOrigin", "crossorigin"],
+  ["htmlFor", "for"],
+  ["tabIndex", "tabindex"],
 ]);
 
-export function serializeSvg(element: ReactElement<ComponentProps<"svg">, "svg">): string {
+/** The props React DOM writes no attribute for. */
+const nonAttributeProps = new Set([
+  "children",
+  "dangerouslySetInnerHTML",
+  "key",
+  "ref",
+  "suppressContentEditableWarning",
+  "suppressHydrationWarning",
+]);
+
+export function serializeSvg(
+  element: ReactElement<ComponentProps<"svg">, "svg">,
+  env: RenderEnv = { contexts: new Map(), ids: { current: 0 } },
+): Promise<string> {
   const { xmlns, ...props } = element.props;
 
-  if (xmlns != null) return serializeNode(element);
+  if (xmlns != null) return serializeElement(element, env);
 
-  return serializeNode({ ...element, props: { ...props, xmlns: "http://www.w3.org/2000/svg" } });
+  return serializeElement(
+    { ...element, props: { ...props, xmlns: "http://www.w3.org/2000/svg" } },
+    env,
+  );
 }
 
-function serializeNode(node: unknown): string {
-  if (typeof node === "string" || typeof node === "number") return escapeXml(String(node));
+async function serializeNode(node: unknown, env: RenderEnv): Promise<string> {
+  if (typeof node === "string" || typeof node === "number" || typeof node === "bigint") {
+    return escapeXml(String(node));
+  }
 
-  if (Array.isArray(node)) return node.map((child) => serializeNode(child)).join("");
+  if (typeof node !== "object" || node === null) return "";
 
-  return isValidElement(node) ? serializeElement(node) : "";
+  if (node instanceof Promise) return serializeNode(await node, env);
+
+  if (Symbol.iterator in node) {
+    const children = await Promise.all(
+      [...(node as Iterable<unknown>)].map((child) => serializeNode(child, env)),
+    );
+
+    return children.join("");
+  }
+
+  return isValidElement(node) ? serializeElement(node, env) : "";
 }
 
-function serializeElement(element: ReactElementLike): string {
+async function serializeElement(element: ReactElementLike, env: RenderEnv): Promise<string> {
   const { type } = element;
+  const entered = enterContext(element, env);
+
+  if (entered) return serializeNode(entered.children, { ...env, contexts: entered.contexts });
+
+  const render = isReactForwardRef(type)
+    ? (props: unknown) => type.render(props, null)
+    : componentRenderer(type);
+
+  if (render) {
+    return serializeNode(await callWithDispatcher(render, element.props, env), env);
+  }
+
+  if (isReactMemo(type)) return serializeElement({ ...element, type: type.type }, env);
+
   const props = (element.props as Record<string, unknown>) || {};
 
-  const render = componentRenderer(type);
-
-  if (render) return serializeNode(render(element.props));
-
   // Fragments and other symbol types have no tag of their own; emit their children in place.
-  if (typeof type === "symbol") return serializeNode(props.children);
-
-  if (isReactForwardRef(type)) return serializeNode(type.render(element.props, null));
-
-  if (isReactMemo(type)) return serializeElement({ ...element, type: type.type });
+  if (typeof type === "symbol") return serializeNode(props.children, env);
 
   if (typeof type !== "string") return "";
 
   assertXmlName(type, "element");
 
-  return `<${type}${serializeAttributes(props)}>${serializeNode(props.children)}</${type}>`;
+  const html = getProperty(props.dangerouslySetInnerHTML, "__html");
+  const content = html == null ? await serializeNode(props.children, env) : String(html);
+
+  return `<${type}${serializeAttributes(props)}>${content}</${type}>`;
 }
 
 function serializeAttributes(props: Record<string, unknown>): string {
   let attributes = "";
 
   for (const [key, value] of Object.entries(props)) {
-    if (key === "children" || value == null) continue;
+    if (value == null || nonAttributeProps.has(key)) continue;
+
+    const text = svgAttributeText(key, value);
+    if (text === undefined) continue;
 
     const name = attributeName(key);
 
     assertXmlName(name, "attribute");
-
-    const text =
-      key === "style" && typeof value === "object" ? serializeStyle(value) : String(value);
-
-    if (key === "style" && text === "") continue;
-
     attributes += ` ${name}="${escapeXml(text)}"`;
   }
 
   return attributes;
 }
 
-function attributeName(prop: string): string {
-  if (prop === "className") return "class";
+/** The text React DOM writes for a prop of an SVG element, `undefined` when it writes none. */
+function svgAttributeText(key: string, value: unknown): string | undefined {
+  if (key === "style" && typeof value === "object" && value !== null) {
+    return serializeStyle(value) || undefined;
+  }
 
-  return propertiesToKebabCase.has(prop) ? camelToKebab(prop) : prop;
+  if (typeof value === "function" || typeof value === "symbol") return;
+
+  return typeof value === "boolean" ? attributeText(key, value) : String(value);
+}
+
+function attributeName(prop: string): string {
+  if (kebabCaseProps.has(prop)) return camelToKebab(prop);
+
+  // `xlinkHref` is `xlink:href`.
+  if (namespacedProps.has(prop)) return prop.replace(/[A-Z]/, ":$&").toLowerCase();
+
+  return renamedProps.get(prop) ?? prop;
 }
 
 // Skips the values React DOM's `pushStyleAttribute` skips:
@@ -175,12 +170,10 @@ function serializeStyle(style: object): string {
   return Object.entries(style)
     .filter(([, value]) => value != null && typeof value !== "boolean" && value !== "")
     .map(([key, value]) => {
-      const property = camelToKebab(key);
+      const isCustom = key.startsWith("--");
+      const property = isCustom ? key : camelToKebab(key);
       const text =
-        typeof value === "number" &&
-        value !== 0 &&
-        !key.startsWith("--") &&
-        !unitlessNumbers.has(key)
+        typeof value === "number" && value !== 0 && !isCustom && !unitlessNumbers.has(key)
           ? `${value}px`
           : String(value).trim();
 

@@ -247,7 +247,7 @@ impl ComputedStyle {
       .is_some_and(|t| !t.0.is_empty())
       || self.misc3_data.offset_path.is_some()
       || self.misc3_data.rotate.is_some()
-      || self.misc4_data.translate != SpacePair::default()
+      || self.misc4_data.translate.is_some()
       || self.misc3_data.scale.is_some()
   }
 
@@ -335,10 +335,10 @@ impl ComputedStyle {
       .to_point(sizing, width, height);
     let mut local = Affine::translation(origin_x, origin_y);
 
-    if self.misc4_data.translate != SpacePair::default() {
+    if let Some(translate) = &self.misc4_data.translate {
       local *= Affine::translation(
-        self.misc4_data.translate.x.to_px(sizing, width),
-        self.misc4_data.translate.y.to_px(sizing, height),
+        translate.x.to_px(sizing, width),
+        translate.y.to_px(sizing, height),
       );
     }
     if let Some(rotate) = self.misc3_data.rotate {

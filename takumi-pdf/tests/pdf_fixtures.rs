@@ -6,6 +6,7 @@
 //! diff` is a real rendering change to review.
 
 use std::{
+  cell::RefCell,
   collections::{HashMap, HashSet},
   fs,
   io::Read,
@@ -234,6 +235,40 @@ fn media_print_applies_to_pdf_output() {
 }
 
 #[test]
+fn text_fallback_after_uncovered() {
+  let mut fonts = Fonts::default();
+
+  for path in [
+    "../assets/fonts/geist/Geist[wght].woff2",
+    "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
+    "../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2",
+  ] {
+    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
+
+    fonts
+      .register(FontResource::new(data))
+      .expect("load test font");
+  }
+
+  run_pdf_fixture_with("text-fallback-after-uncovered", &fonts, |fonts| {
+    PdfOptions::builder()
+      .node(column(vec![
+        text("\u{20C1}\u{203B} first", 24.0),
+        text("\u{203B}\u{20C1} last", 24.0),
+        text("\u{915}\u{20C1}\u{4E2D} between scripts", 24.0),
+        text(
+          "\u{20C1}\u{20C2}\u{0378}\u{203B}\u{20C1}\u{3012} several",
+          24.0,
+        ),
+      ]))
+      .viewport(Viewport::new((420, 160)))
+      .fonts(fonts)
+      .uncovered_text(UncoveredText::Placeholder)
+      .build()
+  });
+}
+
+#[test]
 fn text_ligatures() {
   run_pdf_fixture("text-ligatures", |fonts| {
     PdfOptions::builder()
@@ -249,6 +284,44 @@ fn text_ligatures() {
       .fonts(fonts)
       .build()
   });
+}
+
+/// Devanagari draws U+093F before the consonant it follows, so the glyphs of such a cluster
+/// read its characters in their own order, under further CIDs where a glyph has two readings.
+#[test]
+fn text_reordered_clusters() {
+  let mut fonts = latin_font();
+  let data = fs::read(
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2"),
+  )
+  .expect("read devanagari font");
+
+  fonts
+    .register(FontResource::new(data))
+    .expect("load devanagari font");
+
+  fn build(fonts: &Fonts) -> PdfOptions<'_> {
+    PdfOptions::builder()
+      .node(column(vec![
+        text("हि कि", 24.0),
+        text("हिन्दी किराया र्कि", 24.0),
+      ]))
+      .viewport(Viewport::new((600, 100)))
+      .fonts(fonts)
+      .build()
+  }
+
+  let pdf = run_pdf_fixture_with("text-reordered-clusters", &fonts, build);
+  let haystack = inflated_text(&pdf);
+
+  // The first glyphs shown are the sign and then the consonant, which read `ह` and `ि`.
+  assert!(haystack.contains("<0001> <0939>\n<0002> <093F>"));
+
+  // PDF/A-2u refuses a glyph without a Unicode mapping, so no CID is left without one.
+  let mut unicode = build(&fonts);
+  unicode.standard = PdfStandard::A2u;
+  render_pinned(unicode);
 }
 
 /// An inline `<span>` with a background paints a rounded fragment under its
@@ -2055,6 +2128,56 @@ fn image_object_fit() {
   });
 }
 
+/// JPEG, PNG and WebP bytes embed as stored and draw upright, each stored for another EXIF
+/// orientation.
+#[cfg(feature = "images")]
+#[test]
+fn image_orientation_from_exif() {
+  const PICTURES: [&[u8]; 10] = [
+    include_bytes!("../../assets/images/orientation/1.jpg"),
+    include_bytes!("../../assets/images/orientation/2.jpg"),
+    include_bytes!("../../assets/images/orientation/3.jpg"),
+    include_bytes!("../../assets/images/orientation/4.jpg"),
+    include_bytes!("../../assets/images/orientation/5.jpg"),
+    include_bytes!("../../assets/images/orientation/6.jpg"),
+    include_bytes!("../../assets/images/orientation/7.jpg"),
+    include_bytes!("../../assets/images/orientation/8.jpg"),
+    include_bytes!("../../assets/images/orientation/6.png"),
+    include_bytes!("../../assets/images/orientation/6.webp"),
+  ];
+
+  run_pdf_fixture("image-orientation-from-exif", |fonts| {
+    let images: Vec<Node> = PICTURES
+      .iter()
+      .map(|bytes| {
+        Node::image(ImageData {
+          src: ImageSourceInput::Buffer((*bytes).into()),
+          width: None,
+          height: None,
+        })
+        .with_style(Style::default().with(StyleDeclaration::margin_left(Px(12.0))))
+      })
+      .collect();
+
+    PdfOptions::builder()
+      .node(
+        Node::container(images).with_style(
+          Style::default()
+            .with(StyleDeclaration::display(Display::Flex))
+            .with(StyleDeclaration::align_items(
+              takumi_core::style::AlignItems::FlexStart,
+            ))
+            .with(StyleDeclaration::width(Percentage(100.0)))
+            .with(StyleDeclaration::height(Percentage(100.0)))
+            .with(StyleDeclaration::padding_top(Px(16.0))),
+        ),
+      )
+      .viewport(Viewport::new((1100, 180)))
+      .fonts(fonts)
+      .build()
+  });
+}
+
 /// A zero-length line with round caps draws a dot, as in Chromium.
 #[cfg(feature = "svg")]
 #[test]
@@ -2547,31 +2670,15 @@ fn color_filters() {
 
 /// Collects the `rg` fill colors from the deflated page content streams.
 fn fill_colors(pdf: &[u8]) -> Vec<String> {
-  let mut colors = Vec::new();
-  let mut rest = pdf;
-
-  while let Some(start) = find(rest, b"stream\n") {
-    let body = &rest[start + 7..];
-    let Some(end) = find(body, b"endstream") else {
-      break;
-    };
-    let mut decoded = Vec::new();
-
-    if ZlibDecoder::new(&body[..end])
-      .read_to_end(&mut decoded)
-      .is_ok()
-    {
-      let text = String::from_utf8_lossy(&decoded).into_owned();
-
-      colors.extend(
-        text
-          .lines()
-          .filter_map(|line| line.split_once(" rg").map(|(color, _)| color.to_string())),
-      );
-    }
-    rest = &body[end..];
-  }
-  colors
+  content_streams(pdf)
+    .iter()
+    .flat_map(|stream| {
+      String::from_utf8_lossy(stream)
+        .lines()
+        .filter_map(|line| line.split_once(" rg").map(|(color, _)| color.to_string()))
+        .collect::<Vec<_>>()
+    })
+    .collect()
 }
 
 /// A gradient is built in pixels, and the shading pattern that carries it is
@@ -2789,8 +2896,44 @@ fn text_show_operators(pdf: &[u8]) -> usize {
     .count()
 }
 
-/// Every deflated content stream in the document, in file order.
+/// Tagging a long table costs what its cells need, not what their object numbers spell out.
+#[test]
+fn tagging_a_long_table_stays_small() {
+  let rows: String = (0..500)
+    .map(|row| {
+      format!(
+        "<tr><td>{row}</td><td>Item {row}</td><td>{}</td></tr>",
+        row * 7
+      )
+    })
+    .collect();
+  let html = format!("<table>{rows}</table>");
+  let size = |tagging| {
+    render(
+      PdfOptions::builder()
+        .node(from_html(&html, FromHtmlOptions::default()).expect("parse the table"))
+        .page(PageOptions::A4)
+        .fonts(&fonts())
+        .tagged(tagging)
+        .build(),
+    )
+    .expect("render the table")
+    .len()
+  };
+  let bytes_per_cell = (size(Tagging::On) - size(Tagging::Off)) / 1500;
+
+  assert!(bytes_per_cell < 22, "{bytes_per_cell} bytes for each cell");
+}
+
+/// Every deflated stream in the document that draws, in file order.
 fn content_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
+  inflated_streams(pdf, |dict| {
+    find(dict, b"/ObjStm").is_none() && find(dict, b"/XRef").is_none()
+  })
+}
+
+/// The deflated streams whose dictionary `keep` accepts, in file order.
+fn inflated_streams(pdf: &[u8], keep: impl Fn(&[u8]) -> bool) -> Vec<Vec<u8>> {
   let mut streams = Vec::new();
   let mut rest = pdf;
 
@@ -2801,9 +2944,10 @@ fn content_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
     };
     let mut decoded = Vec::new();
 
-    if ZlibDecoder::new(&body[..end])
-      .read_to_end(&mut decoded)
-      .is_ok()
+    if keep(&rest[..start])
+      && ZlibDecoder::new(&body[..end])
+        .read_to_end(&mut decoded)
+        .is_ok()
     {
       streams.push(decoded);
     }
@@ -2827,9 +2971,9 @@ fn content_lines(pdf: &[u8]) -> impl Iterator<Item = Vec<u8>> {
 fn inflated_text(pdf: &[u8]) -> String {
   let mut text = String::from_utf8_lossy(pdf).into_owned();
 
-  for line in content_lines(pdf) {
+  for stream in inflated_streams(pdf, |_| true) {
     text.push('\n');
-    text.push_str(&String::from_utf8_lossy(&line));
+    text.push_str(&String::from_utf8_lossy(&stream));
   }
 
   text
@@ -4034,6 +4178,7 @@ fn a_link_target_without_meaning_still_gets_an_element() {
             hour: 0,
             minute: 0,
             second: 0,
+            utc_offset_minutes: 0,
           }),
           ..Default::default()
         })
@@ -4624,6 +4769,7 @@ fn attachments() {
       hour: 0,
       minute: 0,
       second: 0,
+      utc_offset_minutes: 0,
     }),
     xmp: vec![factur_x_schema()],
     ..PdfMetadata::default()
@@ -5029,6 +5175,29 @@ fn page_margin_boxes_draw_in_the_margins() {
   assert_eq!(page_count(&pdf), 4);
 }
 
+/// A `width: 100%` box leaves its auto-sized neighbor no width, whose content still overflows it,
+/// as Chromium prints it.
+#[test]
+fn a_page_margin_box_sized_to_nothing_draws_its_overflow() {
+  const CSS: &str = "
+    @page {
+      size: 400px 300px;
+      margin: 60px 30px;
+
+      @top-left { content: 'LEFT HEADER'; width: 100% }
+      @top-right { content: 'Invoice INV-2025' }
+    }
+  ";
+  run_pdf_fixture("page-margin-box-zero-width", |fonts| {
+    PdfOptions::builder()
+      .node(from_html("<p>Body</p>", FromHtmlOptions::default()).expect("parse the document"))
+      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+      .page(PageOptions::A4)
+      .fonts(fonts)
+      .build()
+  });
+}
+
 /// CSS Paged Media §5: the page context's `background` covers the page, its `border` and
 /// `padding` lie inside the margins around the page area, and a `width` narrower than the page
 /// centers the area between `auto` margins, as Chromium prints them.
@@ -5121,6 +5290,29 @@ fn page_fill_heights(pdf: &[u8]) -> Vec<f32> {
     .collect()
 }
 
+#[test]
+fn a_nonconforming_document_names_each_rule_it_breaks() {
+  let fonts = fonts();
+  let result = render(
+    PdfOptions::builder()
+      .node(Node::container([text("Untitled", 16.0)]))
+      .fonts(&fonts)
+      .page(PageOptions::A4)
+      .tagged(Tagging::Ua1)
+      .build(),
+  );
+  let message = result.expect_err("breaks PDF/UA-1").to_string();
+
+  assert!(
+    message.contains("- PDF/UA-1: the document has no title."),
+    "{message}"
+  );
+  assert!(
+    message.contains("- PDF/UA-1: the document has no heading to bookmark."),
+    "{message}"
+  );
+}
+
 /// The report renders tagged under PDF/UA-1 and PDF/A-2a: heading structure,
 /// link alt text, document language, title and date all satisfy the
 /// validators, and the structure tree serializes.
@@ -5135,6 +5327,7 @@ fn tagged_standards() {
       hour: 0,
       minute: 0,
       second: 0,
+      utc_offset_minutes: 0,
     }),
     ..Default::default()
   };
@@ -5274,6 +5467,7 @@ fn structure_types_pdf20() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -5336,6 +5530,7 @@ fn table_structure_tags() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -5405,6 +5600,7 @@ fn a_link_on_a_table_row_or_row_group_joins_the_structure_tree() {
               hour: 0,
               minute: 0,
               second: 0,
+              utc_offset_minutes: 0,
             }),
             ..Default::default()
           })
@@ -5459,6 +5655,7 @@ fn tagged_ua2() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -5503,6 +5700,7 @@ fn tagged_borders_are_artifacts() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -5553,6 +5751,7 @@ fn tagged_ua2_needs_lang() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -6035,6 +6234,7 @@ fn font_format_standards() {
       hour: 0,
       minute: 0,
       second: 0,
+      utc_offset_minutes: 0,
     }),
     ..Default::default()
   };
@@ -6109,6 +6309,7 @@ fn inline_box_language() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -6159,6 +6360,7 @@ fn heading_levels_and_orphan_list_item() {
           hour: 0,
           minute: 0,
           second: 0,
+          utc_offset_minutes: 0,
         }),
         ..Default::default()
       })
@@ -6314,6 +6516,49 @@ fn font_variation_settings() {
     embedded_subsets(&inflated_text(&pdf), "Archivo"),
     3,
     "variation settings not embedded once per instance"
+  );
+}
+
+/// A variable font's name, `StemV` and `ItalicAngle` are those of the instance it is embedded at.
+#[test]
+fn variable_font_instance_names() {
+  let doc = r#"<main style="display:flex;flex-direction:column;font-family:Archivo;font-size:32px;color:#141414;">
+      <p>Regular</p>
+      <p style="font-weight:700;">Bold</p>
+      <p style="font-weight:450;">Between instances</p>
+      <p style="font-weight:700;font-stretch:62.5%;">Condensed bold</p>
+    </main>"#;
+  let pdf = run_pdf_fixture_with("variable-font-instance-names", &latin_font(), |fonts| {
+    PdfOptions::builder()
+      .node(from_html(doc, FromHtmlOptions::default()).expect("parse instance doc"))
+      .page(PageOptions::A4)
+      .fonts(fonts)
+      .build()
+  });
+  let text = inflated_text(&pdf);
+  let mut descriptors: Vec<_> = text
+    .split("/FontName/")
+    .skip(1)
+    .map(|rest| {
+      let name = rest.split(['/', '\n']).next().unwrap_or_default();
+      let stem = rest
+        .split_once("/StemV ")
+        .and_then(|(_, stem)| stem.split(['/', '\n', '>']).next())
+        .unwrap_or_default();
+
+      (name.split_once('+').map_or(name, |(_, name)| name), stem)
+    })
+    .collect();
+
+  descriptors.sort_unstable();
+  assert_eq!(
+    descriptors,
+    [
+      ("ArchivoRoman-Bold", "168.6"),
+      ("ArchivoRoman-Regular", "95.4"),
+      ("ArchivoRoman_450wght", "107.6"),
+      ("ArchivoRoman_700wght_62.5wdth", "168.6"),
+    ]
   );
 }
 
@@ -6794,25 +7039,83 @@ fn the_producer_carries_the_crate_version() {
   );
 }
 
-/// `blur()` has no PDF equivalent. Dropping it would print a page that quietly
-/// disagrees with the stylesheet, so the render stops and names the function.
-#[test]
-fn an_unsupported_filter_stops_the_render() {
-  let doc =
-    r#"<div style="filter: blur(4px); width: 40px; height: 40px; background: #000;"></div>"#;
-  let error = render(
+/// Keeps this thread's warnings. It is the test binary's only logger.
+struct Warnings;
+
+thread_local! {
+  static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+impl log::Log for Warnings {
+  fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+    metadata.level() <= log::Level::Warn
+  }
+
+  fn log(&self, record: &log::Record<'_>) {
+    if self.enabled(record.metadata()) {
+      WARNINGS.with_borrow_mut(|warnings| warnings.push(record.args().to_string()));
+    }
+  }
+
+  fn flush(&self) {}
+}
+
+fn render_filtered(filter: &str) -> (Vec<u8>, Vec<String>) {
+  log::set_logger(&Warnings).ok();
+  log::set_max_level(log::LevelFilter::Warn);
+  WARNINGS.take();
+
+  let cell = format!(
+    r#"<div style="filter: {filter}; width: 40px; height: 40px; background: #c33;"></div>"#
+  );
+  let doc = format!("<div>{cell}{cell}</div>");
+  let pdf = render_pinned(
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
+      .node(from_html(&doc, FromHtmlOptions::default()).expect("parse the doc"))
       .viewport(Viewport::new((80, 80)))
       .fonts(&fonts())
       .build(),
-  )
-  .expect_err("blur() should stop the render");
-
-  assert!(
-    matches!(&error, PdfError::UnsupportedFilter(filter) if filter == "blur(4px)"),
-    "unexpected error: {error:?}"
   );
+
+  (pdf, WARNINGS.take())
+}
+
+#[test]
+fn blur_and_drop_shadow_are_left_out_with_one_warning_each() {
+  let (plain, warnings) = render_filtered("grayscale(1)");
+  assert_eq!(warnings, Vec::<String>::new());
+
+  let (omitted, warnings) = render_filtered("blur(4px) grayscale(1) drop-shadow(2px 2px red)");
+  assert_eq!(omitted, plain);
+  assert_eq!(warnings.len(), 2, "{warnings:?}");
+  assert_eq!(
+    warnings[0],
+    "left out `blur(4px)` of the `filter` of <div>, since a PDF cannot draw it."
+  );
+  assert!(
+    warnings[1].starts_with("left out `drop-shadow("),
+    "{warnings:?}"
+  );
+
+  let (zero, warnings) = render_filtered("blur(0) grayscale(1)");
+  assert_eq!(zero, plain);
+  assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn omitted_filters_keep_the_element_and_its_color_functions() {
+  let doc = r##"<div style="display: flex; column-gap: 16px; padding: 16px; background: #fff; font-family: Archivo; font-size: 14px; color: #fff; width: 304px; height: 112px;">
+      <div style="filter: blur(4px); width: 80px; height: 80px; background: #c33;">blur</div>
+      <div style="filter: drop-shadow(6px 6px 0 #000); width: 80px; height: 80px; background: #36c;">shadow</div>
+      <div style="filter: grayscale(1) blur(4px); width: 80px; height: 80px; background: #c33;">gray</div>
+    </div>"##;
+  run_pdf_fixture("omitted-filters", |fonts| {
+    PdfOptions::builder()
+      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
+      .viewport(Viewport::new((304, 112)))
+      .fonts(fonts)
+      .build()
+  });
 }
 
 /// An image whose bytes will not decode leaves a hole where the page expects a
@@ -8213,5 +8516,208 @@ fn hostile_paged_backgrounds_render_bounded() {
     );
 
     assert!(pdf.len() < 8 << 20, "{} bytes for {source}", pdf.len());
+  }
+}
+
+/// PDF has no Porter-Duff operators, so `mask-composite` becomes a luminance soft mask.
+#[test]
+fn mask_composite() {
+  let html = r##"<div style="display: flex; flex-wrap: wrap; gap: 10px; padding: 10px; width: 100%; height: 100%">
+  <div style="width: 250px; height: 120px; box-sizing: border-box; border-radius: 24px; padding: 8px; background: linear-gradient(90deg, #e11d48, #2563eb); mask: linear-gradient(#fff 0 0) content-box exclude, linear-gradient(#fff 0 0)"></div>
+  <div style="width: 120px; height: 80px; background: #111; mask-image: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.6)), linear-gradient(#000, #000); mask-size: 70px 50px, 80px 80px; mask-position: 50px 15px, 0 0; mask-repeat: no-repeat; mask-composite: add"></div>
+  <div style="width: 120px; height: 80px; background: #111; mask-image: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.6)), linear-gradient(#000, #000); mask-size: 70px 50px, 80px 80px; mask-position: 50px 15px, 0 0; mask-repeat: no-repeat; mask-composite: subtract"></div>
+  <div style="width: 120px; height: 80px; background: #111; mask-image: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.6)), linear-gradient(#000, #000); mask-size: 70px 50px, 80px 80px; mask-position: 50px 15px, 0 0; mask-repeat: no-repeat; mask-composite: intersect"></div>
+  <div style="width: 120px; height: 80px; background: #111; mask-image: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.6)), linear-gradient(#000, #000); mask-size: 70px 50px, 80px 80px; mask-position: 50px 15px, 0 0; mask-repeat: no-repeat; mask-composite: exclude"></div>
+  <div style="width: 120px; height: 80px; background: #111; mask-image: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.6)), linear-gradient(#000, #000); mask-size: 70px 50px, 80px 80px; mask-position: 50px 15px, 0 0; mask-repeat: no-repeat; -webkit-mask-composite: destination-out"></div>
+  <div style="width: 120px; height: 80px; background: #111; mask-image: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.6)), linear-gradient(#000, #000); mask-size: 70px 50px, 80px 80px; mask-position: 50px 15px, 0 0; mask-repeat: no-repeat; -webkit-mask-composite: destination-in"></div>
+</div>"##;
+  let pdf = run_pdf_fixture("mask-composite", |fonts| {
+    PdfOptions::builder()
+      .node(from_html(html, FromHtmlOptions::default()).expect("parse mask composite fixture"))
+      .viewport(Viewport::new((540, 320)))
+      .fonts(fonts)
+      .build()
+  });
+
+  assert!(
+    inflated_text(&pdf).contains("/Luminosity"),
+    "the composite lost its luminance mask"
+  );
+}
+
+/// Renders a tagged paragraph whose `::before` has `content`.
+fn render_generated_content(content: &str) -> Vec<u8> {
+  let css = format!("p::before {{ content: {content} }}");
+
+  render_styled_paragraph(r#"<p data-n="7">Body</p>"#, &css, PageOptions::A4)
+}
+
+/// Renders `html` tagged and styled by `css`, with a `pixel` image that `*` also draws.
+fn render_styled_paragraph(html: &str, css: &str, page: PageOptions) -> Vec<u8> {
+  let buffer = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
+
+  render(
+    PdfOptions::builder()
+      .node(from_html(html, FromHtmlOptions::default()).expect("parse paragraph"))
+      .stylesheet(Arc::new(
+        StyleSheet::parse(css).expect("parse the stylesheet"),
+      ))
+      .images(HashMap::from([(
+        "pixel".into(),
+        ImageSource::Bitmap(Arc::new(buffer)),
+      )]))
+      .grapheme_images(GraphemeImages::from_iter([("*", "pixel")]))
+      // The test fonts have no Hebrew, which only has to reorder.
+      .uncovered_text(UncoveredText::Placeholder)
+      .page(page)
+      .tagged(Tagging::On)
+      .fonts(&fonts())
+      .build(),
+  )
+  .expect("render generated content")
+}
+
+/// How many text-show operators sit in an artifact.
+fn artifact_text_shows(pdf: &[u8]) -> usize {
+  content_lines(pdf)
+    .fold((0, false), |(count, artifact), line| {
+      let artifact = if find(&line, b"BMC").is_some() {
+        true
+      } else {
+        artifact && !line.starts_with(b"EMC")
+      };
+      let shows = line.ends_with(b"TJ") || line.ends_with(b"Tj");
+
+      (count + usize::from(artifact && shows), artifact)
+    })
+    .0
+}
+
+#[test]
+fn generated_content_without_alternative_text_reads_as_drawn() {
+  let pdf = render_generated_content(r#""+""#);
+
+  assert!(!inflated_text(&pdf).contains("/ActualText"));
+  assert_eq!(artifact_text_shows(&pdf), 0);
+}
+
+#[test]
+fn generated_content_with_empty_alternative_text_is_an_artifact() {
+  let pdf = render_generated_content(r#""+" / """#);
+
+  assert!(!inflated_text(&pdf).contains("/ActualText"));
+  assert_eq!(artifact_text_shows(&pdf), 1);
+}
+
+#[test]
+fn generated_content_reads_as_its_alternative_text() {
+  let pdf = render_generated_content(r#""+" / "Item " attr(data-n)"#);
+
+  assert!(inflated_text(&pdf).contains("/ActualText(Item 7)"));
+  assert_eq!(artifact_text_shows(&pdf), 0);
+}
+
+#[test]
+fn a_generated_image_takes_its_alternative_text() {
+  let named = inflated_text(&render_generated_content(r#"url(pixel) / "Logo""#));
+
+  assert!(named.contains("/Figure"));
+  assert!(named.contains("/Alt(Logo)"));
+  assert!(!inflated_text(&render_generated_content(r#"url(pixel) / """#)).contains("/Figure"));
+}
+
+/// The alternative text belongs to the content, however its boxes draw: it is read once when
+/// white space collapses before an image, across pages, between the runs of another, through an
+/// image glyph and on a gradient.
+#[test]
+fn an_alternative_text_is_read_once_however_the_content_draws() {
+  let reads = |pdf: &str, alternative: &str| pdf.matches(alternative).count();
+  let after_space = inflated_text(&render_generated_content(r#"" " url(pixel) / "Logo""#));
+
+  assert_eq!(reads(&after_space, "/Alt(Logo)"), 1);
+
+  let missing = render_generated_content(r#"url(missing) url(pixel) / "Logo""#);
+  let missing = inflated_text(&missing);
+
+  assert_eq!(reads(&missing, "/Alt(Logo)"), 1);
+
+  let (before_image, _) = missing.split_once(" Do").expect("draws the image");
+
+  assert!(
+    before_image.rfind("BDC") > before_image.rfind("BMC"),
+    "the image is no artifact"
+  );
+
+  let paged = render_styled_paragraph(
+    "<p>Body</p>",
+    r#"p { orphans: 1; widows: 1 }
+       p::before { content: "a\A b\A c\A d" / "Label"; white-space: pre }"#,
+    PageOptions {
+      height: 120.0,
+      ..PageOptions::A4
+    },
+  );
+
+  assert!(page_count(&paged) > 1);
+  assert_eq!(reads(&inflated_text(&paged), "/ActualText(Label)"), 1);
+
+  // Visual order puts the second content's Hebrew between the two runs of the first.
+  let interleaved = inflated_text(&render_styled_paragraph(
+    "<p></p>",
+    "p::before { content: 'x \u{5d0}\u{5d1}' / 'First' }
+     p::after { content: '\u{5d2}\u{5d3}' / 'Second' }",
+    PageOptions::A4,
+  ));
+
+  assert_eq!(reads(&interleaved, "/ActualText(First)"), 1);
+  assert_eq!(reads(&interleaved, "/ActualText(Second)"), 1);
+
+  let glyph = render_generated_content(r#""*" / "Icon""#);
+
+  assert_eq!(reads(&inflated_text(&glyph), "/ActualText(Icon)"), 1);
+  assert_eq!(
+    artifact_text_shows(&render_generated_content(r#""*" / """#)),
+    1
+  );
+
+  // An inline pseudo-element draws no gradient, so both are blocks.
+  let gradient = |alternative: &str| {
+    let css = format!(
+      "p::before {{ display: block; content: linear-gradient(red, blue) / \"{alternative}\" }}"
+    );
+
+    inflated_text(&render_styled_paragraph(
+      "<p>Body</p>",
+      &css,
+      PageOptions::A4,
+    ))
+  };
+
+  assert_eq!(reads(&gradient("Status"), "/Alt(Status)"), 1);
+  assert!(!gradient("").contains("/Figure"));
+}
+
+/// More mask layers must not stack more soft masks. Bytes cannot tell, since equal streams are
+/// written once.
+#[test]
+fn mask_composite_draws_each_layer_once() {
+  for operator in ["intersect", "subtract"] {
+    let soft_masks = |layers: usize| {
+      let images = vec!["linear-gradient(#000, #0000)"; layers].join(", ");
+      let html = format!(
+        r#"<div style="width: 100px; height: 100px; background: #111; mask-image: {images}; mask-composite: {operator}"></div>"#
+      );
+      let pdf = render_pinned(
+        PdfOptions::builder()
+          .node(from_html(&html, FromHtmlOptions::default()).expect("parse masked box"))
+          .viewport(Viewport::new((100, 100)))
+          .fonts(&fonts())
+          .build(),
+      );
+
+      inflated_text(&pdf).matches("/SMask").count()
+    };
+
+    assert_eq!(soft_masks(12), soft_masks(24), "{operator}");
   }
 }

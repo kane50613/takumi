@@ -65,6 +65,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("noscript", "display:none"),
   ("datalist", "display:none"),
   ("template", "display:none"),
+  ("source", "display:none"),
   ("body", "margin:8px;display:block"),
   ("p", "margin-top:1em;margin-bottom:1em;display:block"),
   (
@@ -109,7 +110,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("form", "display:block"),
   (
     "fieldset",
-    "margin-left:2px;margin-right:2px;padding-top:0.35em;padding-right:0.75em;padding-bottom:0.625em;padding-left:0.75em;border-width:2px;display:block",
+    "margin-left:2px;margin-right:2px;padding-top:0.35em;padding-right:0.75em;padding-bottom:0.625em;padding-left:0.75em;border-width:2px;min-inline-size:min-content;display:block",
   ),
   ("legend", "padding-left:2px;padding-right:2px;display:block"),
   ("details", "display:block"),
@@ -358,6 +359,12 @@ pub struct ParsedHtml {
   pub links: Vec<StyleSheetLink>,
   /// The `href` of the first `<base>` element that has one, which relative URLs resolve against.
   pub base_href: Option<String>,
+  /// The text of the first `<title>` element, its white space collapsed.
+  pub title: Option<String>,
+  /// The `lang` attribute of the `<html>` element.
+  pub lang: Option<String>,
+  /// The `name` and `content` of each `<meta>` element that has both, in document order.
+  pub meta: Vec<(String, String)>,
 }
 
 impl ParsedHtml {
@@ -465,17 +472,21 @@ pub fn parse_html(source: &str, options: FromHtmlOptions) -> Result<ParsedHtml, 
     styles: Vec::new(),
     links: Vec::new(),
     base_href: None,
+    title: None,
+    lang: None,
+    meta: Vec::new(),
   };
 
-  parsed.read_style_sheets(dom.document());
+  parsed.read_document(dom.document());
 
   Ok(parsed)
 }
 
 impl ParsedHtml {
-  /// Reads the `<style>`, `<link rel="stylesheet">`, and `<base>` elements under `document`,
-  /// keeping the style sheets Blink's `CSSStyleSheet::CanBeActivated` would.
-  fn read_style_sheets(&mut self, document: NodeRef<'_>) {
+  /// Reads what `document` says beside its tree: its `<style>`, `<link rel="stylesheet">`,
+  /// `<base>`, `<title>`, and `<meta>` elements and its language. It keeps the style sheets
+  /// Blink's `CSSStyleSheet::CanBeActivated` would.
+  fn read_document(&mut self, document: NodeRef<'_>) {
     let mut sheets = Vec::new();
     let mut preferred_set: Option<&str> = None;
     let mut pending: Vec<_> = document
@@ -510,7 +521,19 @@ impl ParsedHtml {
           }
           None
         }
+        "title" => {
+          if self.title.is_none() {
+            let text = element_text(node);
+            let words: Vec<&str> = text.split_ascii_whitespace().collect();
+
+            self.title = Some(words.join(" "));
+          }
+          None
+        }
         "meta" => {
+          if let Some((name, content)) = node.attribute("name").zip(node.attribute("content")) {
+            self.meta.push((name.to_owned(), content.to_owned()));
+          }
           if node
             .attribute("http-equiv")
             .is_some_and(|equiv| equiv.eq_ignore_ascii_case("default-style"))
@@ -520,7 +543,10 @@ impl ParsedHtml {
           }
           None
         }
-        _ => {
+        local => {
+          if local == "html" {
+            self.lang = node.attribute("lang").map(str::to_owned);
+          }
           pending.extend(node.children().rev().map(|child| (child, Some(node))));
           None
         }
@@ -575,19 +601,22 @@ fn style_element(style: NodeRef<'_>, parent: Option<NodeRef<'_>>) -> Option<Styl
     return None;
   }
 
-  let text: String = style
+  Some(StyleElement {
+    text: element_text(style),
+    media: media_attribute(style).map(str::to_owned),
+    owner: parent.and_then(style_owner),
+  })
+}
+
+/// The text `element` holds itself.
+fn element_text(element: NodeRef<'_>) -> String {
+  element
     .children()
     .filter_map(|child| match child.data() {
       NodeData::Text(text) => Some(&**text),
       _ => None,
     })
-    .collect();
-
-  Some(StyleElement {
-    text,
-    media: media_attribute(style).map(str::to_owned),
-    owner: parent.and_then(style_owner),
-  })
+    .collect()
 }
 
 /// The `href` a `<link>` loads a style sheet from, as Blink's
@@ -722,7 +751,7 @@ impl NodeBuilder<'_> {
     out: &mut Vec<Node>,
   ) -> Result<(), HtmlError> {
     match handle.data() {
-      NodeData::Comment(_) | NodeData::Doctype { .. } => {}
+      NodeData::Comment | NodeData::Doctype => {}
       NodeData::Document => {
         for child in handle.children() {
           self.build_nodes(child, depth, out)?;
@@ -757,7 +786,7 @@ impl NodeBuilder<'_> {
       "br" => Node::text("\n"),
       "img" => match handle.attribute("src").filter(|src| !src.trim().is_empty()) {
         Some(src) => Node::image(ImageData {
-          src: ImageSourceInput::Url(src.into()),
+          src: ImageSourceInput::from_src(src.into()),
           width: pixels(handle, tag, "width"),
           height: pixels(handle, tag, "height"),
         }),
@@ -957,7 +986,7 @@ impl NodeBuilder<'_> {
   /// or its markup when the nodes do not form a document.
   #[cfg(feature = "html-svg-nodes")]
   fn inline_svg(&self, handle: NodeRef<'_>, depth: usize) -> Result<ImageSourceInput, HtmlError> {
-    let markup = handle.outer_html();
+    let markup = handle.outer_xml();
     let root = self.svg_node(handle, depth)?;
     let source = str::from_utf8(&markup)
       .ok()
@@ -972,7 +1001,7 @@ impl NodeBuilder<'_> {
 
   #[cfg(not(feature = "html-svg-nodes"))]
   fn inline_svg(&self, handle: NodeRef<'_>, _depth: usize) -> Result<ImageSourceInput, HtmlError> {
-    Ok(ImageSourceInput::Buffer(handle.outer_html()))
+    Ok(ImageSourceInput::Buffer(handle.outer_xml()))
   }
 
   /// An inline `<svg>` element with its attributes under their qualified names, or a text.
@@ -1025,7 +1054,7 @@ fn text_only_contents(handle: NodeRef<'_>) -> Option<String> {
 
   for child in handle.children() {
     match child.data() {
-      NodeData::Comment(_) => continue,
+      NodeData::Comment => continue,
       NodeData::Text(contents) => text.push_str(contents),
       _ => return None,
     }
@@ -1602,5 +1631,15 @@ mod tests {
   fn void_elements_dropped() {
     let node = parse("<style>.a{color:red}</style><div>x</div>");
     assert!(node.to_html().starts_with("<div"));
+  }
+
+  #[test]
+  fn an_image_src_loses_surrounding_ascii_whitespace() {
+    let image = parse("<img src=\" \ta.png\n \">");
+
+    assert!(matches!(
+      &image.kind,
+      NodeKind::Image(ImageData { src: ImageSourceInput::Url(src), .. }) if &**src == "a.png"
+    ));
   }
 }

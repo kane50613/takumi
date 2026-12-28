@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>line_clamp_soft_hyphen_rtl</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      section {
+        display: flex;
+        gap: 32px;
+        padding: 16px;
+        background: white;
+      }
+      p {
+        display: block;
+        margin: 0;
+        width: 34px;
+        font: 30px/1.2 "Geist Mono";
+        line-clamp: 2;
+        hyphenate-character: "-";
+        background: #eee;
+      }
+    </style>
+  </head>
+  <body style="width: 132px; height: 104px">
+    <section>
+      <p dir="rtl">&#x3000;a&shy;b&#x200b;cdef</p>
+      <p dir="ltr">&#x3000;a&shy;b&#x200b;cdef</p>
+    </section>
+  </body>
+</html>

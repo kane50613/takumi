@@ -424,6 +424,7 @@ impl FilterImage {
 /// `FilterReferenceBox`, and paints its filter region. None where nothing reaches `desired`.
 /// <https://github.com/google/skia/blob/main/src/core/SkImageFilterTypes.cpp>
 #[allow(clippy::too_many_arguments)]
+#[optimize(speed)]
 pub(crate) fn filter_image(
   mut image: FilterImage,
   filters: &[Filter],

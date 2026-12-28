@@ -20,8 +20,9 @@ fn encoded_gif(frames: usize) -> Vec<u8> {
   let mut encoder = Encoder::new(&mut bytes, side, side, &[]).unwrap();
 
   for index in 0..frames {
-    let mut pixels = frame_color(index).repeat(SIZE as usize * SIZE as usize);
-    let mut frame = Frame::from_rgba_speed(side, side, &mut pixels, 10);
+    let [r, g, b, _] = frame_color(index);
+    let pixels = vec![0; SIZE as usize * SIZE as usize];
+    let mut frame = Frame::from_palette_pixels(side, side, pixels, [r, g, b], None);
 
     frame.delay = 10;
     frame.dispose = DisposalMethod::Background;

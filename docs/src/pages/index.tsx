@@ -9,7 +9,7 @@ const DESCRIPTION =
 export default function HomePage() {
   return (
     <Site>
-      <Seo title={TITLE} description={DESCRIPTION} path="" />
+      <Seo title={TITLE} description={DESCRIPTION} />
       <SiteJsonLd />
       <Home />
     </Site>
@@ -19,5 +19,6 @@ export default function HomePage() {
 export async function getConfig() {
   return {
     render: "static" as const,
+    autoI18n: false,
   };
 }

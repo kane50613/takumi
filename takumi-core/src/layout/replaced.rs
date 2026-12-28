@@ -29,6 +29,10 @@ pub struct ClippedPlacement {
 impl ReplacedPlacement {
   /// Sizes and places `intrinsic` content in a `content` box.
   pub fn new(context: &RenderContext, content: Size<f32>, intrinsic: Size<f32>) -> Self {
+    let intrinsic = Size {
+      width: intrinsic.width / context.image_density,
+      height: intrinsic.height / context.image_density,
+    };
     let scale = match context.style.misc_data.object_fit {
       _ if intrinsic.width <= 0.0 || intrinsic.height <= 0.0 => None,
       ObjectFit::Fill => None,

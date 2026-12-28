@@ -42,6 +42,7 @@ use crate::{
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
     relative_utils::compute_relative_offset,
     tree::LayoutTree,
+    widget::default_checkable_size,
   },
   layout_unit::{BoxStrut, LayoutUnit},
   style::{AlignItems, BoxSizing, Direction, Display, FlexDirection, FlexWrap},
@@ -1315,6 +1316,9 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     if self.style.contains_block_size() {
       total_intrinsic_block_size = self.border_padding.block_sum();
     }
+    if let Some(size) = default_checkable_size(&self.tree.render_node(self.node).context) {
+      total_intrinsic_block_size = size + self.border_padding.block_sum();
+    }
 
     (flex_lines, out_of_flow, total_intrinsic_block_size)
   }
@@ -1605,14 +1609,11 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     offset: LogicalOffset,
     child_inline_size: LayoutUnit,
   ) -> Point<LayoutUnit> {
-    let x = match self.direction() {
-      Direction::Ltr => offset.inline_offset,
-      Direction::Rtl => {
-        self.inline_size.unwrap_or_default() - offset.inline_offset - child_inline_size
-      }
-    };
-
-    Point::new(x, offset.block_offset)
+    offset.to_physical(
+      self.direction(),
+      self.inline_size.unwrap_or_default(),
+      child_inline_size,
+    )
   }
 
   /// Blink's `BoxFragmentBuilder::AddResult`: the item moved by `position: relative`, its
@@ -2089,9 +2090,6 @@ impl FlexLayoutAlgorithm<'_, '_> {
   fn finish_break_info(&mut self, _result: &mut LayoutResult) {}
 
   fn relayout(self, status: LayoutStatus) -> LayoutResult {
-    let mut result = LayoutResult::new(LogicalSize::default());
-
-    result.status = status;
-    result
+    LayoutResult::failed(status)
   }
 }

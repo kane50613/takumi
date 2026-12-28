@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="takumi-presets" content="chromium" />
+    <title>table_attributes</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .page {
+        font: 14px/18px Geist;
+        padding: 8px;
+      }
+      .box {
+        display: block;
+        width: 60px;
+        height: 16px;
+        background: #6366f1;
+      }
+      td.styled {
+        background: #86efac;
+        text-align: left;
+        padding: 2px;
+      }
+    </style>
+  </head>
+  <body style="margin: 0; width: 420px; height: 420px; background: #fff">
+    <div class="page">
+      <table width="100%" bgcolor="#e2e8f0" cellspacing="0" cellpadding="0">
+        <tr>
+          <td align="center">
+            <table width="300" bgcolor="fff" border="1" cellspacing="4" cellpadding="8">
+              <tr bgcolor="#fde68a" valign="bottom" align="right">
+                <th>th</th>
+                <td height="48">bottom right</td>
+                <td valign="top" align="left">top left</td>
+              </tr>
+              <tr>
+                <td align="right"><div class="box"></div></td>
+                <td align="center"><div class="box"></div></td>
+                <td class="styled" bgcolor="#fca5a5" align="right">author</td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+      <table width="200" align="center" cellspacing="0" cellpadding="0" bgcolor="cfd">
+        <tr>
+          <td height="24" align="center">centered table</td>
+        </tr>
+      </table>
+      <table align="right" border="4" cellpadding="0">
+        <tbody bgcolor="#bae6fd" align="center">
+          <tr>
+            <td width="90">float</td>
+          </tr>
+        </tbody>
+      </table>
+      <table height="80" cellspacing="12" bgcolor="#f5d0fe" valign="top">
+        <colgroup>
+          <col width="120" bgcolor="#d9f99d" />
+        </colgroup>
+        <tr>
+          <td>col width</td>
+          <td valign="bottom">low</td>
+        </tr>
+      </table>
+    </div>
+  </body>
+</html>

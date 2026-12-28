@@ -1,17 +1,24 @@
 const { readFile } = require("node:fs/promises");
 const { createRequire } = require("node:module");
 const { join } = require("node:path");
-const { setWasmReader } = require("../dist/native-backend.cjs");
+const { useNative } = require("../dist/binding.cjs");
 
-// A bundler that inlines this file may leave the binary behind, so look the package up next.
-setWasmReader(() =>
-  readFile(join(__dirname, "../pkg/takumi_pdf_wasm_bg.wasm")).catch(() =>
-    readFile(
-      createRequire(__filename).resolve(
-        /* turbopackIgnore: true */ "takumi-pdf/takumi_pdf_wasm_bg.wasm",
+useNative({
+  // Turbopack fails to bundle a `.node` file, so Next.js leaves this import to the server. A tool that
+  // only traces the package follows the other one.
+  core: () =>
+    process.env.NEXT_RUNTIME
+      ? import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "@takumi-rs/core")
+      : import("@takumi-rs/core"),
+  // A bundler that inlines this file may leave the binary behind, so look the package up next.
+  wasm: () =>
+    readFile(join(__dirname, "../pkg/takumi_pdf_wasm_bg.wasm")).catch(() =>
+      readFile(
+        createRequire(__filename).resolve(
+          /* turbopackIgnore: true */ "takumi-pdf/takumi_pdf_wasm_bg.wasm",
+        ),
       ),
     ),
-  ),
-);
+});
 
-module.exports = require("../dist/native.cjs");
+module.exports = require("../dist/export.cjs");

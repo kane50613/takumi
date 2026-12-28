@@ -1213,7 +1213,7 @@ fn effects(painter: &BoxPainter<'_>, layout: ComputedLayout) -> Effects {
     .map(|images| {
       let layers = FillLayers::mask(style).resolve(
         images,
-        &BoxBackgroundPaintContext::mask(size, context.box_paint_offset(layout)),
+        &BoxBackgroundPaintContext::mask(layout, context.box_paint_offset(layout)),
         context,
       );
 
@@ -1260,10 +1260,10 @@ fn text_align(context: &RenderContext) -> &'static str {
     .text_align
     .resolve(context.style.inherited_data.direction)
   {
-    TextAlign::Right => "right",
-    TextAlign::Center | TextAlign::InternalCenter => "center",
+    TextAlign::Right | TextAlign::WebkitRight => "right",
+    TextAlign::Center | TextAlign::InternalCenter | TextAlign::WebkitCenter => "center",
     TextAlign::Justify => "justify",
-    TextAlign::Left | TextAlign::Start | TextAlign::End => "left",
+    TextAlign::Left | TextAlign::WebkitLeft | TextAlign::Start | TextAlign::End => "left",
   }
 }
 

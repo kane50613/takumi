@@ -1,3 +1,33 @@
+## takumi-js@2.24.2
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### Renders with bitmaps read the styles once
+
+A render given or fetching PNG, JPEG, WebP or GIF images resolved the styles a second time, and WASM copied every image for it. Only SVG images need that now.
+
+The first render also loads the renderer and runs your components at the same time.
+
+### The error for a missing native package says what to do
+
+When `@takumi-rs/core` cannot be loaded, the error now names the two usual causes and links to the page with the fix for each bundler and platform.
+
+```txt
+// Before
+Failed to load the native @takumi-rs/core backend. On a runtime without the native addon, pass a `module` (a WASM binary) to render with the WASM backend instead.
+
+// After
+Failed to load the native @takumi-rs/core backend. Keep @takumi-rs/core out of the bundle and install its package for this platform, see https://takumi.kane.tw/docs/troubleshooting#cannot-find-native-binding. On a runtime without the native addon, pass a `module` (a WASM binary) to render with the WASM backend instead.
+```
+
+## takumi-js@2.24.0
+
+### A misspelled option prints a warning
+
+`render`, `measure`, `renderSvg`, `renderAnimation` and `ImageResponse` now warn about an option they do not have, such as `heigth`, and suggest the name you likely meant.
+
 ## takumi-js@2.23.1
 
 ### A native-only deployment can leave out `@takumi-rs/wasm`

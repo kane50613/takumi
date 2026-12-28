@@ -3,8 +3,8 @@
 use std::{borrow::Cow, collections::VecDeque, rc::Rc};
 
 use harfrust::{
-  Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphId, Language, ShapeOptions,
-  ShaperFont, shape,
+  Advances, Buffer, Direction as HbDirection, Feature, FontFuncs, GlyphExtents, GlyphId, Language,
+  ShapeOptions, ShaperFont, shape,
 };
 use icu_properties::{PropertyNamesShort, props::Script};
 use skrifa::MetadataProvider;
@@ -25,12 +25,11 @@ use crate::{
     simple_font_data::SimpleFontData,
     small_caps_iterator::{SmallCapsBehavior, SmallCapsIterator},
   },
-  resources::unicode_range::UnicodeRangeSet,
   style::{Direction as TextDirection, FontFeature, FontVariantCaps},
   text::{
     character::{
       IDEOGRAPHIC_SPACE, VARIATION_SELECTOR_15, VARIATION_SELECTOR_16, is_8bit,
-      is_common_or_inherited_script,
+      is_common_or_inherited_script, is_separator,
     },
     variation_sequence::{is_unicode_variation_selector, is_variation_sequence},
   },
@@ -196,13 +195,11 @@ fn shape_range(
   direction: HbDirection,
   language: Option<&Language>,
 ) -> Option<()> {
-  let range_funcs = current_font
-    .face
-    .unicode_range
-    .as_ref()
-    .map(UnicodeRangeFuncs);
+  // Text without marks asks for no outline, and only a face with a `unicode-range` hides glyphs.
+  let needs_funcs = current_font.face.unicode_range.is_some()
+    || buffer.glyph_infos().iter().any(|info| info.glyph_id > 0x7F);
   let shaper_font = ShaperFont::new(current_font.shaping_font()?)
-    .with_font_funcs(range_funcs.as_ref().map(|funcs| funcs as &dyn FontFuncs));
+    .with_font_funcs(needs_funcs.then_some(current_font as &dyn FontFuncs));
   let script = icu_script_to_hb_script(current_run_script);
   let plan = current_font.shape_plan(direction, script, language, font_features)?;
 
@@ -301,24 +298,44 @@ fn queue_characters(
   ));
 }
 
-/// Blink's `HarfBuzzGetGlyph`, which maps no glyph for a codepoint outside a face's `unicode-range`.
-struct UnicodeRangeFuncs<'a>(&'a UnicodeRangeSet);
-
-impl FontFuncs for UnicodeRangeFuncs<'_> {
+/// Blink's `HarfBuzzFace` callbacks.
+impl FontFuncs for SimpleFontData {
   fn nominal_glyph(&self, font: &ShaperFont, codepoint: u32) -> Option<GlyphId> {
-    self
-      .0
-      .contains(codepoint)
-      .then(|| font.default_nominal_glyph(codepoint))
-      .flatten()
+    let glyph = |codepoint| {
+      self
+        .face
+        .covers(codepoint)
+        .then(|| font.default_nominal_glyph(codepoint))
+        .flatten()
+    };
+
+    // Fonts leave these out, and a browser finds a blank glyph for them in a system font.
+    glyph(codepoint).or_else(|| {
+      char::from_u32(codepoint)
+        .filter(|&character| is_separator(character))
+        .and_then(|_| glyph(u32::from(' ')))
+    })
   }
 
   fn variation_glyph(&self, font: &ShaperFont, codepoint: u32, selector: u32) -> Option<GlyphId> {
     self
-      .0
-      .contains(codepoint)
+      .face
+      .covers(codepoint)
       .then(|| font.default_variation_glyph(codepoint, selector))
       .flatten()
+  }
+
+  /// Blink's `HarfBuzzGetGlyphExtents`, rounded by HarfBuzz's `round_glyph_extents`.
+  fn glyph_extents(&self, _font: &ShaperFont, glyph: GlyphId) -> Option<GlyphExtents> {
+    let bounds = self.outline_bounds(glyph)?;
+    let (left, top) = (bounds.left.floor(), bounds.bottom.ceil());
+
+    Some(GlyphExtents {
+      x_bearing: left as i32,
+      y_bearing: top as i32,
+      width: (bounds.right.ceil() - left) as i32,
+      height: (bounds.top.floor() - top) as i32,
+    })
   }
 
   /// The font's own advances, batched as they are without callbacks.
@@ -522,6 +539,14 @@ impl<'t> HarfBuzzShaper<'t> {
         }
 
         current_font_data_for_range_set = fallback_iterator.next(&fallback_chars_hint);
+
+        if current_font_data_for_range_set.font_data().is_none() && fallback_iterator.has_next() {
+          range_data
+            .reshape_queue
+            .push_front(ReshapeQueueItem::NEXT_FONT);
+
+          continue;
+        }
 
         // Blink's last resort font always exists; takumi may have no font that parses at all.
         if current_font_data_for_range_set.font_data().is_none() {
@@ -929,13 +954,15 @@ impl<'t> HarfBuzzShaper<'t> {
 
 #[cfg(test)]
 mod tests {
+  use std::fs::read;
+
   use super::*;
   use crate::{
     fonts::shaping::{
       glyph_data::HarfBuzzRunGlyphData,
       testing::{GEIST, NOTO_SANS_DEVANAGARI, NOTO_SANS_TC, TWEMOJI, font, geist, register},
     },
-    resources::font::Fonts,
+    resources::font::{FontResource, Fonts},
     style::{FontSynthesic, FontVariantCaps},
   };
 
@@ -1359,5 +1386,94 @@ mod tests {
     assert_ne!(fonts[1], geist);
     assert_eq!(fonts[2], geist);
     assert_eq!(result.num_characters as usize, "ab\u{203B}cd".len());
+  }
+
+  #[test]
+  fn an_uncovered_character_keeps_the_fallback_of_the_others() {
+    let mut fonts = Fonts::default();
+
+    register(&mut fonts, GEIST, "Geist");
+    register(&mut fonts, NOTO_SANS_TC, "Noto Sans TC");
+
+    let font = font(&fonts, "Geist");
+
+    for text in [
+      "\u{20C1}\u{203B}",
+      "\u{20C1} \u{203B}",
+      "\u{9FFF}\u{4F60}",
+      "\u{203B}\u{20C1}\u{3012}",
+    ] {
+      let uncovered = HarfBuzzShaper::new(text)
+        .shape_all(&font, TextDirection::Ltr)
+        .runs
+        .iter()
+        .flat_map(|run| run.glyph_data.glyphs())
+        .filter(|glyph| glyph.glyph == 0)
+        .count();
+
+      assert_eq!(uncovered, 1, "{}", text.escape_unicode());
+    }
+  }
+
+  #[test]
+  fn a_line_separator_draws_as_a_space() {
+    let mut fonts = Fonts::default();
+
+    register(&mut fonts, GEIST, "Geist");
+
+    let font = font(&fonts, "Geist");
+    let glyphs = |text| {
+      HarfBuzzShaper::new(text)
+        .shape_all(&font, TextDirection::Ltr)
+        .runs
+        .iter()
+        .flat_map(|run| run.glyph_data.glyphs())
+        .map(|glyph| glyph.glyph)
+        .collect::<Vec<_>>()
+    };
+
+    for text in ["a\u{2028}b", "a\u{2029}b"] {
+      assert_eq!(glyphs(text), glyphs("a b"), "{}", text.escape_unicode());
+    }
+  }
+
+  #[test]
+  fn a_long_run_of_unshaped_clusters_stays_within_the_stack() {
+    let mut fonts = Fonts::default();
+
+    register(&mut fonts, GEIST, "Geist");
+    register(&mut fonts, NOTO_SANS_TC, "Noto Sans TC");
+
+    // Each Han character has a font that the combining mark after it has not.
+    let text: String = std::iter::once('\u{20C1}')
+      .chain(('\u{4E00}'..='\u{9FA5}').flat_map(|base| [base, '\u{20F0}']))
+      .collect();
+    let result = HarfBuzzShaper::new(&text).shape_all(&font(&fonts, "Geist"), TextDirection::Ltr);
+
+    assert_eq!(result.num_characters as usize, text.len());
+  }
+
+  /// Without `GPOS` anchors, a mark is placed by the boxes of its outline and its base's.
+  #[test]
+  fn a_mark_without_anchors_clears_its_base() {
+    let mut bytes = read("../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf").unwrap();
+    let tag = bytes
+      .windows(4)
+      .position(|window| window == b"GPOS")
+      .unwrap();
+
+    bytes[tag..tag + 4].copy_from_slice(b"GPOX");
+
+    let mut fonts = Fonts::default();
+
+    fonts.register(FontResource::new(bytes)).unwrap();
+
+    let shaped =
+      HarfBuzzShaper::new("X\u{301}").shape_all(&font(&fonts, "Archivo"), TextDirection::Ltr);
+    let offset = shaped.runs[0].glyph_data.offsets()[1];
+
+    // Centered over the base, whose advance the mark starts after.
+    assert!((offset.x + 6.976).abs() < 0.05, "{offset:?}");
+    assert!((offset.y + 0.192).abs() < 0.05, "{offset:?}");
   }
 }

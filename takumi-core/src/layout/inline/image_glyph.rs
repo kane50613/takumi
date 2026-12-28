@@ -202,10 +202,8 @@ impl ImageGlyph {
       return Ok(None);
     }
 
-    let rendering = self.host.style.misc_inherited_data.image_rendering;
-    let (RenderedImage::Rasterized(source) | RenderedImage::Sampled { source, .. }) = self
-      .image
-      .render_for_layout(width, height, rendering, self.host.time_ms(), &self.host)?;
+    let (RenderedImage::Rasterized(source) | RenderedImage::Sampled { source, .. }) =
+      self.image.render_in_context(width, height, &self.host)?;
 
     Ok(Some(ResolvedBitmapGlyph::stretched(
       ImageBuffer::clone(&source),

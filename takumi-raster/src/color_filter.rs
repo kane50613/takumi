@@ -123,6 +123,7 @@ impl ColorFilters {
   }
 
   /// The filters over at most a [`CHUNK`] of premultiplied pixels, through `lanes`.
+  #[optimize(speed)]
   fn run_chunk(&self, lanes: &mut Lanes, pixels: &mut [[u8; 4]]) {
     lanes.load(pixels);
 

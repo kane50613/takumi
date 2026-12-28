@@ -7,6 +7,13 @@ const config: UserConfig = defineConfig({
   entry: {
     export: "src/export.ts",
   },
+  deps: {
+    neverBundle: ["react"],
+  },
+  // Without this the declarations keep a bare `import "react"`, which fails where it isn't installed.
+  treeshake: {
+    moduleSideEffects: "no-external",
+  },
   format: ["esm", "cjs"],
   dts: true,
   publint: {

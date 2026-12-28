@@ -21,7 +21,9 @@ use crate::{
   context::RenderContext,
   error::Result,
   geometry::Size,
-  layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node, tree::RenderNode},
+  layout::{
+    inline::GraphemeImages, needs::RenderNeeds, node::Node, omissions::Omissions, tree::RenderNode,
+  },
   resources::{cache::Cache, image::ImageSource as DecodedImage},
   scene::Scene,
   style::{Affine, ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
@@ -110,7 +112,11 @@ pub fn paint_tree_needs(options: PaintTreeOptions<'_>) -> RenderNeeds {
 /// Lays out `options.node` and records what painting it would draw.
 pub fn paint_tree(options: PaintTreeOptions<'_>) -> Result<PaintTree> {
   let viewport = options.viewport;
-  let scene = Scene::lay_out(options.into_render_tree(), viewport, false)?;
+  let root = options.into_render_tree();
+
+  Omissions::default().report(&root);
+
+  let scene = Scene::lay_out(root, viewport, false)?;
   let Size { width, height } = scene.size;
   let has_root = match scene.contexts.first().and_then(|context| context.root()) {
     Some(paint) => walk::recorded(&scene, paint)?.is_some(),

@@ -7,12 +7,14 @@ use std::{
   sync::Arc,
 };
 
-use crate::style::{
-  ToCss,
-  math_expression::{Operator, ValueRange, write_calculation},
-  math_functions::{
-    Trigonometric, clamp_length, equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg,
-    sign,
+use crate::{
+  math::clamp_to_finite,
+  style::{
+    ToCss,
+    math_expression::{Operator, ValueRange, write_calculation},
+    math_functions::{
+      Trigonometric, equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg, sign,
+    },
   },
 };
 
@@ -35,6 +37,16 @@ impl PixelsAndPercent {
       percent: 0.0,
       has_explicit_pixels: true,
       has_explicit_percent: false,
+    }
+  }
+
+  /// A percentage alone.
+  pub(crate) fn percent(percent: f32) -> Self {
+    Self {
+      pixels: 0.0,
+      percent,
+      has_explicit_pixels: false,
+      has_explicit_percent: true,
     }
   }
 
@@ -330,7 +342,7 @@ impl CalculationNode {
   /// Blink's `CalculationValue::Evaluate` of the node: `basis` as 100%, NaN as 0, and the result
   /// within the float range.
   pub(crate) fn evaluate_value(&self, basis: f32, channels: &[Option<f32>]) -> f32 {
-    clamp_length(self.evaluate(basis, channels))
+    clamp_to_finite(self.evaluate(basis, channels))
   }
 }
 
@@ -363,6 +375,10 @@ impl CalculationValue {
   /// The value clamped to `range` when it evaluates.
   pub(crate) fn in_range(self, range: ValueRange) -> Self {
     Self { range, ..self }
+  }
+
+  pub(crate) fn node(&self) -> &CalculationNode {
+    &self.node
   }
 
   /// px and a percentage, when they make the value up.

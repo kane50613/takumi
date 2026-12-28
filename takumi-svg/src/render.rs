@@ -1,6 +1,6 @@
 //! End-to-end SVG rendering: run takumi-core layout, walk the tree, emit SVG.
 
-use std::{collections::HashMap, io, rc::Rc, sync::Arc};
+use std::{collections::HashMap, io, rc::Rc, slice, sync::Arc};
 
 use takumi_core::{
   Fonts,
@@ -9,19 +9,21 @@ use takumi_core::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
-    background_image_geometry::{BoxBackgroundPaintContext, FillLayers},
+    background_image_geometry::BackgroundLayer,
     border::BorderProperties,
     inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
+    omissions::Omissions,
     tree::RenderNode,
   },
   paint_chunk::OutlineRange,
   paint_property::EffectKind,
   painter::{
     BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
-    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, OverflowClip, OwnContent,
-    PaintDevice, ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip, UNBOUNDED,
+    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, MaskPaint, MaskStroke,
+    OverflowClip, OwnContent, PaintDevice, ShadowShape, StripBackground, StrokeStyle,
+    TableDecorations, TextClip, UNBOUNDED,
   },
   path_data::{edges_path_data, path_data},
   resources::{cache::Cache, image::ImageSource},
@@ -98,11 +100,11 @@ pub fn render(options: SvgOptions<'_>) -> Result<String> {
     )))
     .build();
 
-  let scene = Scene::lay_out(
-    RenderNode::from_node(&context, options.node),
-    viewport,
-    true,
-  )?;
+  let root = RenderNode::from_node(&context, options.node);
+
+  Omissions::default().report(&root);
+
+  let scene = Scene::lay_out(root, viewport, true)?;
   let mut doc = SvgDocument::new(scene.size.width, scene.size.height)?;
 
   SceneEmitter { scene: &scene }.emit(&mut doc)?;
@@ -195,9 +197,24 @@ impl<'n> PlacedBox<'n> {
       return Ok(None);
     }
 
+    let border = *self.painter.border();
+    let mask = BoxBackground::mask(
+      &self.node.context,
+      self.frame.layout,
+      border,
+      self.node.context.box_paint_offset(self.frame.layout),
+    );
+
+    if !mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
+      let (token, reference) = doc.begin_mask(true)?;
+
+      self.emit_composite_mask(&mask, doc)?;
+      doc.end_mask(token)?;
+      return Ok(Some(doc.begin_masked_group(&reference)?));
+    }
+
     let (token, reference) = doc.begin_mask(false)?;
     let border_box = Frame::border_box(self.frame);
-    let border = *self.painter.border();
     let clip = if border.is_zero() {
       None
     } else if let Some(shape) = BackgroundClipArea::BorderBox(border).shape(size) {
@@ -208,18 +225,65 @@ impl<'n> PlacedBox<'n> {
       None
     };
 
-    let layers = FillLayers::mask(style).resolve(
-      images,
-      &BoxBackgroundPaintContext::mask(size, self.node.context.box_paint_offset(self.frame.layout)),
-      &self.node.context,
-    );
-
-    LayerEmitter::new(&self.node.context, doc).layers(&layers, border_box)?;
+    LayerEmitter::new(&self.node.context, doc).layers(&mask.layers, border_box)?;
     if let Some(clip) = clip {
       doc.end_group(clip)?;
     }
     doc.end_mask(token)?;
     Ok(Some(doc.begin_masked_group(&reference)?))
+  }
+
+  /// Emits `mask`'s layers as one luminance picture, each blended onto those before it.
+  fn emit_composite_mask(&self, mask: &BoxBackground<'_>, doc: &mut SvgDocument) -> io::Result<()> {
+    let border_box = Frame::border_box(self.frame);
+
+    doc.rect(border_box, Rgba([0, 0, 0, 255]))?;
+    for layer in &mask.layers {
+      let area = BackgroundClipArea::mask(
+        layer.clip,
+        self.frame.layout,
+        *self.painter.border(),
+        self.node.context.box_paint_offset(self.frame.layout),
+      );
+      let Some(shape) = area.shape(mask.size) else {
+        continue;
+      };
+      let clip = doc.clip_shape(&shape, self.frame.translation())?;
+
+      for stroke in MaskStroke::of(layer.composite) {
+        // The blend goes outside the clip, since a clipped group may be isolated.
+        let blended = if stroke.blend_mode == BlendMode::Normal {
+          None
+        } else {
+          Some(doc.begin_blend_group(&stroke.blend_mode.to_css_string())?)
+        };
+        let clipped = doc.begin_group(Affine::IDENTITY, 1.0, Some(&clip), None)?;
+
+        if stroke.paint == MaskPaint::Gray {
+          doc.rect(border_box, Rgba([0, 0, 0, 255]))?;
+        }
+        let shaped = if stroke.paint == MaskPaint::Black {
+          None
+        } else {
+          let (token, reference) = doc.begin_mask(false)?;
+
+          LayerEmitter::new(&self.node.context, doc).layers(slice::from_ref(layer), border_box)?;
+          doc.end_mask(token)?;
+          Some(doc.begin_masked_group(&reference)?)
+        };
+        let level = stroke.paint.level();
+
+        doc.rect(border_box, Rgba([level, level, level, 255]))?;
+        if let Some(shaped) = shaped {
+          doc.end_group(shaped)?;
+        }
+        doc.end_group(clipped)?;
+        if let Some(blended) = blended {
+          doc.end_group(blended)?;
+        }
+      }
+    }
+    Ok(())
   }
 
   /// Opens a group clipping the element and its descendants to its `clip-path`.
@@ -1003,6 +1067,27 @@ mod tests {
 
   use super::*;
 
+  /// Asserts that every tag of `svg` is closed by its own end tag, and that no other markup is in it.
+  fn assert_tags_close(svg: &str) {
+    let mut open = Vec::new();
+
+    for markup in svg.split('<').skip(1) {
+      let (tag, text) = markup.split_once('>').expect("a tag ends");
+
+      assert!(
+        !tag.starts_with(['!', '?']) && !text.contains('>'),
+        "{markup}"
+      );
+
+      if let Some(name) = tag.strip_prefix('/') {
+        assert_eq!(open.pop(), Some(name), "{svg}");
+      } else if !tag.ends_with('/') {
+        open.push(tag.split_whitespace().next().expect("a tag has a name"));
+      }
+    }
+    assert!(open.is_empty(), "{open:?} not closed: {svg}");
+  }
+
   /// Text, attribute values, and numbers built to break the markup leave the document well-formed
   /// XML with no character XML 1.0 forbids.
   #[test]
@@ -1035,15 +1120,7 @@ mod tests {
         .build(),
     )
     .expect("renders");
-    let mut reader = quick_xml::Reader::from_str(&svg);
-
-    loop {
-      match reader.read_event() {
-        Ok(quick_xml::events::Event::Eof) => break,
-        Ok(_) => {}
-        Err(error) => panic!("{error} at {}: {svg}", reader.buffer_position()),
-      }
-    }
+    assert_tags_close(&svg);
     assert!(
       svg
         .chars()

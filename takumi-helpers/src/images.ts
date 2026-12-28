@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import type { Node } from "./types";
 import type { FetchOptions } from "./fetch";
-import { fetchImages, isRemoteUrl } from "./fetch/images";
+import { fetchImages, isRemoteUrl, stripAsciiWhitespace } from "./fetch/images";
 
 const cssUrlPattern = /url\(\s*(['"]?)(.*?)\1\s*\)/g;
 
@@ -37,8 +37,10 @@ function collectImageUrls(node: Node, urls: Set<string>) {
   collectCssUrls(node.tw, urls);
 
   if (node.type === "image") {
-    if (typeof node.src === "string" && isRemoteUrl(node.src)) {
-      urls.add(node.src);
+    const src = typeof node.src === "string" ? stripAsciiWhitespace(node.src) : undefined;
+
+    if (src && isRemoteUrl(src)) {
+      urls.add(src);
     }
     return;
   }

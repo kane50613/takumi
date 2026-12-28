@@ -1,9 +1,12 @@
 //! Bitmap decoding behind one format sniff: still images, animation timelines, and scaled decodes
 //! that never hold a full-size frame.
 
-use std::fmt::{self, Display, Formatter};
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 use std::io::ErrorKind;
+use std::{
+  fmt::{self, Display, Formatter},
+  iter::from_fn,
+};
 
 use thiserror::Error;
 
@@ -17,6 +20,7 @@ mod frames;
 #[cfg(feature = "gif")]
 mod gif;
 mod jpeg;
+mod orientation;
 #[cfg(feature = "png")]
 mod png;
 #[cfg(not(feature = "png"))]
@@ -53,6 +57,7 @@ pub(crate) use self::frames::{
 pub(crate) use self::gif::{
   decode_gif_frame_alone, decode_gif_frames, gif_dimensions, gif_frame_infos, is_gif,
 };
+pub use self::orientation::Orientation;
 #[cfg(feature = "png")]
 pub(crate) use self::png::{
   apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frames, is_apng,
@@ -82,6 +87,9 @@ pub(crate) enum DecodeError {
   /// The image is larger than the decode budget.
   #[error("image dimensions {0}x{1} exceed the decode budget")]
   OverBudget(u32, u32),
+  /// The image has no width or no height.
+  #[error("image dimensions {0}x{1} hold no pixels")]
+  Empty(u32, u32),
   /// This build has no decoder for the format.
   #[error("the image format is not supported")]
   Unsupported,
@@ -104,6 +112,7 @@ impl DecodeError {
     match self {
       Self::Format { cause, .. } => Some(*cause),
       Self::OverBudget(..) => Some(DecodeFailure::TooLarge),
+      Self::Empty(..) => Some(DecodeFailure::Malformed),
       Self::Unsupported => Some(DecodeFailure::Unsupported),
       Self::InvalidBuffer => None,
     }
@@ -133,7 +142,7 @@ pub enum DecodeFailure {
 impl DecodeFailure {
   /// This failure, read as truncation when it is only malformed and the data `cut_short` of what
   /// its own length fields declare: a decoder that runs out of a cut-short file reports it as broken.
-  #[cfg_attr(not(any(feature = "jpeg", feature = "webp")), allow(dead_code))]
+  #[cfg(feature = "webp")]
   pub(super) fn or_truncated(self, cut_short: bool) -> Self {
     if self == Self::Malformed && cut_short {
       Self::Truncated
@@ -153,18 +162,33 @@ pub(super) const MAX_IMAGE_DIMENSION: u32 = 8192;
 #[cfg(feature = "webp")]
 const MAX_IMAGE_PIXELS: u64 = MAX_IMAGE_DIMENSION as u64 * MAX_IMAGE_DIMENSION as u64;
 
-/// Rejects decoded images whose pixel count exceeds [`MAX_IMAGE_PIXELS`].
+/// The longest edge of a picture in a WebP file. An extended header can declare a longer canvas.
+/// <https://developers.google.com/speed/webp/docs/riff_container>
+#[cfg(feature = "webp")]
+const MAX_WEBP_EDGE: u32 = 1 << 14;
+
+/// Rejects decoded images with more pixels than [`MAX_IMAGE_PIXELS`] or an edge over
+/// [`MAX_WEBP_EDGE`].
 #[cfg(feature = "webp")]
 pub(super) fn check_pixel_budget(width: u32, height: u32) -> DecodeResult<()> {
-  if width as u64 * height as u64 > MAX_IMAGE_PIXELS {
+  if width.max(height) > MAX_WEBP_EDGE || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
     return Err(DecodeError::OverBudget(width, height));
   }
 
   Ok(())
 }
 
-/// Rejects an image with an edge over [`MAX_IMAGE_DIMENSION`].
+/// Rejects an image without pixels or with an edge over [`MAX_IMAGE_DIMENSION`].
 pub(super) fn check_dimensions(width: u32, height: u32) -> DecodeResult<()> {
+  if width == 0 || height == 0 {
+    return Err(DecodeError::Empty(width, height));
+  }
+
+  check_max_dimensions(width, height)
+}
+
+/// Rejects an edge over [`MAX_IMAGE_DIMENSION`].
+pub(super) fn check_max_dimensions(width: u32, height: u32) -> DecodeResult<()> {
   if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
     return Err(DecodeError::OverBudget(width, height));
   }
@@ -223,7 +247,13 @@ pub(crate) fn fit_to_target(
     .ok_or(DecodeError::InvalidBuffer)
 }
 
+/// The bitmap `bytes` hold, turned as their EXIF orientation says.
 pub(crate) fn decode_image(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
+  Orientation::read(bytes).apply(decode_stored(bytes)?)
+}
+
+/// The pixels in the order the file stores them.
+fn decode_stored(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   match detect_image_format(bytes) {
     Some(DetectedImageFormat::Png) => decode_png(bytes),
     Some(DetectedImageFormat::Jpeg) => decode_jpeg(bytes),
@@ -271,6 +301,16 @@ impl DetectedImageFormat {
     }
   }
 
+  /// Whether this build has the format's decoder.
+  fn is_compiled_in(self) -> bool {
+    match self {
+      Self::Png => cfg!(feature = "png"),
+      Self::Jpeg => cfg!(feature = "jpeg"),
+      Self::Gif => cfg!(feature = "gif"),
+      Self::WebP => cfg!(feature = "webp"),
+    }
+  }
+
   fn name(self) -> &'static str {
     match self {
       Self::Png => "PNG",
@@ -287,20 +327,37 @@ impl Display for DetectedImageFormat {
   }
 }
 
+/// Whether this build decodes images of the MIME type `mime`, by the types Blink's
+/// `MIMETypeRegistry::IsSupportedImageMIMEType` takes.
+pub(crate) fn decodes_mime(mime: &str) -> bool {
+  let is = |other: &str| mime.eq_ignore_ascii_case(other);
+
+  if is("image/svg+xml") {
+    return cfg!(feature = "svg-sizing");
+  }
+
+  [
+    DetectedImageFormat::Png,
+    DetectedImageFormat::Jpeg,
+    DetectedImageFormat::Gif,
+    DetectedImageFormat::WebP,
+  ]
+  .into_iter()
+  .filter(|format| format.is_compiled_in())
+  .any(|format| {
+    is(format.mime())
+      || match format {
+        DetectedImageFormat::Png => is("image/apng") || is("image/x-png"),
+        DetectedImageFormat::Jpeg => is("image/jpg") || is("image/pjpeg"),
+        _ => false,
+      }
+  })
+}
+
 /// Whether these bytes are a format this build has no decoder for.
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 pub(crate) fn decoder_compiled_out(bytes: &[u8]) -> bool {
-  match detect_image_format(bytes) {
-    #[cfg(not(feature = "gif"))]
-    Some(DetectedImageFormat::Gif) => true,
-    #[cfg(not(feature = "png"))]
-    Some(DetectedImageFormat::Png) => true,
-    #[cfg(not(feature = "jpeg"))]
-    Some(DetectedImageFormat::Jpeg) => true,
-    #[cfg(not(feature = "webp"))]
-    Some(DetectedImageFormat::WebP) => true,
-    _ => false,
-  }
+  detect_image_format(bytes).is_some_and(|format| !format.is_compiled_in())
 }
 
 /// Dimensions from the format header, for a format whose decoder is compiled out.
@@ -323,7 +380,7 @@ pub(super) fn header_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   Ok((width, height))
 }
 
-/// Bitmap dimensions from the format header; decodes no pixels.
+/// Dimensions of the oriented bitmap, from the format header; decodes no pixels.
 pub(crate) fn bitmap_dimensions(bytes: &[u8]) -> Option<DecodeResult<(u32, u32)>> {
   let dimensions = match detect_image_format(bytes)? {
     DetectedImageFormat::Png => png_dimensions(bytes),
@@ -336,7 +393,7 @@ pub(crate) fn bitmap_dimensions(bytes: &[u8]) -> Option<DecodeResult<(u32, u32)>
   // the encoded bytes, sizes a buffer from its header.
   Some(dimensions.and_then(|(width, height)| {
     check_dimensions(width, height)?;
-    Ok((width, height))
+    Ok(Orientation::read(bytes).orient((width, height)))
   }))
 }
 
@@ -345,19 +402,53 @@ pub(crate) fn decode_bitmap_scaled(
   bytes: &[u8],
   target: DecodeTarget,
 ) -> DecodeResult<ImageBuffer> {
-  if let Some(streamed) = decode_png_scaled(bytes, target) {
-    return streamed;
+  let orientation = Orientation::read(bytes);
+  let target = orientation.stored_target(target);
+  #[cfg(feature = "jpeg")]
+  if bytes.starts_with(&JPEG_SIGNATURE) {
+    return orientation.apply(jpeg::decode_to(bytes, Some(target))?);
   }
+  let stored = decode_png_scaled(bytes, target)
+    .or_else(|| decode_webp_scaled(bytes, target))
+    .unwrap_or_else(|| fit_to_target(decode_stored(bytes)?, Some(target)));
 
-  if let Some(scaled) = decode_webp_scaled(bytes, target) {
-    return scaled;
-  }
+  orientation.apply(stored?)
+}
 
-  fit_to_target(decode_image(bytes)?, Some(target))
+/// Chunks of a PNG stream, as `(type, data)` pairs.
+pub(super) fn png_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8], u32)> {
+  let mut offset = PNG_SIGNATURE.len();
+  from_fn(move || {
+    let header: [u8; 8] = bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
+    let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+    let start = offset + 8;
+    let end = start.checked_add(length)?;
+    let data = bytes.get(start..end)?;
+    let crc: [u8; 4] = bytes.get(end..end.checked_add(4)?)?.try_into().ok()?;
+    offset = end + 4;
+    Some((
+      [header[4], header[5], header[6], header[7]],
+      data,
+      u32::from_be_bytes(crc),
+    ))
+  })
+}
+
+/// Top-level RIFF chunks of a WebP, as `(id, payload)` pairs.
+pub(super) fn webp_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+  let mut offset = 12;
+  from_fn(move || {
+    let header: [u8; 8] = bytes.get(offset..offset + 8)?.try_into().ok()?;
+    let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+    let start = offset.checked_add(8)?;
+    let payload = bytes.get(start..start.checked_add(size)?)?;
+    offset = start.checked_add(size)?.checked_add(size & 1)?;
+    Some(([header[0], header[1], header[2], header[3]], payload))
+  })
 }
 
 /// Straight-alpha RGBA `data` of a `width` by `height` image, premultiplied.
-#[cfg(any(feature = "png", feature = "webp", feature = "jpeg"))]
+#[cfg(any(feature = "png", feature = "webp"))]
 pub(super) fn rgba_buffer(data: Vec<u8>, (width, height): (u32, u32)) -> DecodeResult<ImageBuffer> {
   ImageBuffer::from_rgba_bytes(data, width, height).ok_or(DecodeError::InvalidBuffer)
 }
@@ -366,6 +457,14 @@ pub(super) fn rgba_buffer(data: Vec<u8>, (width, height): (u32, u32)) -> DecodeR
 mod tests {
   use super::*;
   use crate::resources::image::ImageError;
+
+  #[cfg(all(feature = "png", feature = "jpeg"))]
+  #[test]
+  fn mime_aliases_blink_decodes_are_taken() {
+    for mime in ["image/x-png", "image/PJPEG", "image/apng", "image/jpg"] {
+      assert!(decodes_mime(mime), "{mime}");
+    }
+  }
 
   #[test]
   fn decode_failure_is_reachable_from_the_public_error() {
@@ -400,6 +499,7 @@ mod tests {
   fn check_pixel_budget_accepts_budget_edge() {
     assert!(check_pixel_budget(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION).is_ok());
     assert!(check_pixel_budget(1, 1).is_ok());
+    assert!(check_pixel_budget(MAX_WEBP_EDGE, 1).is_ok());
   }
 
   #[cfg(feature = "webp")]
@@ -407,6 +507,7 @@ mod tests {
   fn check_pixel_budget_rejects_oversized() {
     assert!(check_pixel_budget(MAX_IMAGE_DIMENSION + 1, MAX_IMAGE_DIMENSION + 1).is_err());
     assert!(check_pixel_budget(100_000, 100_000).is_err());
+    assert!(check_pixel_budget(MAX_WEBP_EDGE + 1, 1).is_err());
   }
 
   #[cfg(feature = "png")]

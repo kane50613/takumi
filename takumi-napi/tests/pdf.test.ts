@@ -21,3 +21,17 @@ test("a PDF measure and needs read keep the fonts they started with", async () =
   expect((await reading).fallbacks).toEqual([]);
   expect(await renderer.measurePdf(html)).not.toEqual(before);
 });
+
+test("a band is a node, HTML, or false", async () => {
+  const renderer = new Renderer();
+  const node = { type: "image", src: "node" };
+  const markup = `<img src="html">`;
+  const needs = await renderer.pdfNeeds(html, {
+    header: node,
+    footer: markup,
+    pages: { first: { header: false, footer: `<img src="first">` } },
+  });
+
+  expect(needs.images.toSorted()).toEqual(["first", "html", "node"]);
+  expect(() => renderer.renderPdf(html, { header: true })).toThrow("a node, HTML, or `false`");
+});

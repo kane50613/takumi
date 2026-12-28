@@ -24,10 +24,10 @@
 
 Install these prerequisites:
 
-- Rust 1.91 or newer
+- Rust 1.101 or newer
 - Bun 1.4
 - The `wasm32-unknown-unknown` target, for the WebAssembly binding. Install it with `rustup target add wasm32-unknown-unknown`
-- [`wasm-pack`](https://rustwasm.github.io/wasm-pack/installer/), for building the WebAssembly packages. CI pins version 0.15.0.
+- [`wasm-pack`](https://rustwasm.github.io/wasm-pack/installer/), for building the WebAssembly packages. CI pins version 0.15.2.
 
 Install the workspace dependencies:
 
@@ -40,6 +40,16 @@ The install also sets up `lefthook` through the root `postinstall` script.
 Create a feature branch before making changes. Keep the branch focused on one logical change.
 
 ## Code style
+
+### Browser behavior
+
+Takumi renders HTML and CSS the way Chrome does. Chrome's behavior comes first, ahead of the specification and of what seems mathematically right.
+
+- Before changing layout, text, paint, or CSS parsing, read the Blink, Skia, or HarfBuzz function that decides the result at [Chromium Code Search](https://source.chromium.org/chromium/chromium/src/).
+- Name that function, a specification section, or a result measured in Chrome in the pull request.
+- Fix the rule that produced the wrong output. Do not add a case for one fixture.
+- Apply a fix to every output it concerns: raster, SVG, and PDF, and both writing directions.
+- State where an approximation differs from Chrome.
 
 ### Rust comments and documentation
 
@@ -167,7 +177,7 @@ bun run lint:fix
 
 ### Focused test commands
 
-Run commands for the affected crate or package. A whole-workspace build is slow and is rarely useful twice.
+Run commands for the affected crate or package. A whole-workspace build is slow.
 
 | Change                                | Command                                               |
 | ------------------------------------- | ----------------------------------------------------- |
@@ -254,7 +264,7 @@ The docs playground reads build output instead of package source.
 
 A change to rendered or serialized output includes its regenerated golden in the same pull request. Inspect every generated golden before committing it.
 
-A pure refactor keeps every golden byte for byte. Put a behavior change in its own pull request. Do not fold one into a refactor.
+A pure refactor keeps every golden byte for byte. Put a behavior change in its own pull request.
 
 Prove a behavior change with a differential run:
 
@@ -345,7 +355,7 @@ Use short, descriptive headings and page-specific descriptions. Keep prerequisit
 
 Add a code block `title` when it identifies the file to edit or clarifies the task. Omit it for self-explanatory commands such as `npm install`, or when it only repeats the nearby heading. Use `twoslash` for complete TypeScript examples and `[!code highlight]` to draw attention to the relevant lines. Keep migration diffs on `[!code ++]` and `[!code --]`. Define sample inputs or explain where they come from. GitHub READMEs should use plain fenced code and nearby file labels because GitHub does not render these annotations.
 
-For discovery, use the terms readers search for naturally in titles, introductions, and links. [Google's SEO guide](https://developers.google.com/search/docs/fundamentals/seo-starter-guide) recommends useful content and descriptive links, and warns against keyword stuffing. [GitHub repository search](https://docs.github.com/en/search-github/searching-on-github/searching-for-repositories) supports searching names, descriptions, topics, and READMEs. Neither source establishes a formula for GitHub Trending placement.
+For discovery, use the terms readers search for naturally in titles, introductions, and links. [Google's SEO guide](https://developers.google.com/search/docs/fundamentals/seo-starter-guide) recommends useful content and descriptive links, and warns against keyword stuffing. [GitHub repository search](https://docs.github.com/en/search-github/searching-on-github/searching-for-repositories) supports searching names, descriptions, topics, and READMEs.
 
 The [Satori README](https://github.com/vercel/satori#readme) introduces its input and output before detailing CSS limitations. The [react-pdf README](https://github.com/diegomura/react-pdf#readme) distinguishes creating PDFs from viewing them, then shows installation and rendering. Use those structural ideas without copying their claims or wording.
 
@@ -366,7 +376,12 @@ bun run tegami
 
 Select the affected packages and the `patch`, `minor`, or `major` release type.
 
-Write the heading as one imperative sentence that names the user-visible change. Under it, describe the new behavior in a short paragraph when the heading alone does not explain it. Put the reasoning for the change in the commit body or pull request.
+Write the heading as what the user gets, such as "`registerFont` rejects data that is not a font". Under it, say who is affected and what they see. Leave out internal modules, private types, and algorithms, and put the reasoning for the change in the commit body or pull request.
+
+- List every package whose output, API, or errors change.
+- Show a change to what a user writes or gets back in a code block, with `// Before` and `// After`. A rendering fix may go without one.
+- Give a deprecation or breaking change of a released API a `#### Migration` section with the replacement as a `diff` block.
+- Leave out refactors, tests, CI, and docs.
 
 The frontmatter lists the affected packages under `packages`. A bare `takumi` names the `takumi` crate, which bumps the whole release group:
 
@@ -376,12 +391,18 @@ packages:
   "takumi": patch
 ---
 
-# Clip overflow at the padding box
+# `overflow: hidden` clips at the padding box
 
 `overflow: hidden` clips children at the padding box instead of the border box.
 ```
 
 See the [changelog format docs](https://tegami.fuma-nama.dev/changelog) for the frontmatter and headings.
+
+### Agent skills
+
+The skills in `.agents/skills` are for people who use Takumi. They install them with `npx skills add kane50613/takumi`, so a skill holds nothing about working on this repository. Rules for contributors, and for agents that work here, belong in this file.
+
+`bun run lint` checks each skill's front matter, links, and package names.
 
 ### Rust crate READMEs
 

@@ -976,6 +976,53 @@ fn a_tall_cell_breaks_its_row_across_pages() {
 }
 
 #[test]
+fn a_caption_keeps_the_rows_that_still_have_pages_to_come() {
+  let caption = Node::container([table(ten_rows())]).with_class_name("caption");
+  let tree = render(
+    root([Node::container([caption]).with_class_name("table")]),
+    &format!("{TABLE_CSS} .caption {{ height: auto }}"),
+  );
+  let layout = second_page_after_release(&tree);
+
+  assert!(is_released(&layout, "r0"));
+  assert!(!is_released(&layout, "r9"));
+}
+
+#[test]
+fn a_table_inside_a_caption_keeps_its_rows_when_the_page_width_changes() {
+  let nested = table([("row", block("content", "tall"))]);
+  let caption = Node::container([nested]).with_class_name("caption");
+  let tree = render(
+    root([Node::container([caption]).with_class_name("table")]),
+    &format!(
+      "{TABLE_CSS} .table {{ width: 100% }} .caption {{ height: auto }} \
+      .tall {{ height: 100%; min-height: 300px }}"
+    ),
+  );
+  let page_size = |page: usize| Size {
+    width: 300.0 + page as f32,
+    height: 100.0,
+  };
+  let sizer = PageSizer::new(move |page, _| page_size(page));
+  let mut layout = PagedLayout::new(&tree, sizer, usize::MAX);
+
+  while layout.next_page().expect("page lays out") {}
+
+  for id in ["row", "content"] {
+    let node = node_with_id(layout.tree(), id);
+    let boxes = layout
+      .tree()
+      .node_state(node)
+      .fragments
+      .iter()
+      .map(|fragment| (fragment.container_fragment_index, fragment.layout.size))
+      .collect::<Vec<_>>();
+
+    assert_eq!(boxes, [0, 1, 2].map(|page| (page, page_size(page))));
+  }
+}
+
+#[test]
 fn a_top_caption_comes_before_the_rows_it_breaks_with() {
   let caption = Node::container(Vec::<Node>::new())
     .with_class_name("caption")
@@ -2455,6 +2502,26 @@ fn a_named_table_row_starts_its_page_once() {
     .collect();
 
   assert_eq!(names, [None, Some("wide")]);
+}
+
+#[test]
+fn a_table_in_a_fitted_paragraph_breaks_as_any_other() {
+  let boxes = |text_fit: &str| {
+    let inline_box = Node::container([table(ten_rows())]);
+    let paragraph = Node::container([inline_box])
+      .with_class_name("block fitted")
+      .with_id("paragraph");
+
+    pages(
+      &render(
+        root([paragraph]),
+        &format!("{TABLE_CSS} .fitted {{ text-fit: {text_fit} }}"),
+      ),
+      200.0,
+    )
+  };
+
+  assert_eq!(boxes("grow"), boxes("none"));
 }
 
 /// A flexbox that breaks lays an item out provisionally, and a monolithic box under the item lays

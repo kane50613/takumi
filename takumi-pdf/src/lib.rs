@@ -114,8 +114,9 @@
 //! `background-color` for each line separately, as `box-decoration-break: slice` does.
 //! [`InlineBackgroundFragment`] lists where that differs from Chromium.
 //!
-//! A PDF has no operator for `filter: blur()` or `drop-shadow()`, so [`render`] fails with
-//! [`PdfError::UnsupportedFilter`] and names the function. `backdrop-filter` is ignored.
+//! A PDF has no operator for `filter: blur()` or `drop-shadow()`, so [`render`] draws the element
+//! without them and logs a warning. `backdrop-filter` is ignored. A `url(data:image/svg+xml,...)`
+//! filter fails with [`PdfError::UnsupportedFilter`].
 //!
 //! [`InlineBackgroundFragment`]: https://docs.rs/takumi-core/latest/takumi_core/layout/inline/struct.InlineBackgroundFragment.html
 //! [`PdfError::UnsupportedFilter`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/enum.PdfError.html#variant.UnsupportedFilter
@@ -142,6 +143,7 @@ mod bands;
 mod chunks;
 mod color_glyph;
 mod counters;
+mod date;
 mod emitter;
 mod filter;
 mod glyph;
@@ -176,7 +178,7 @@ mod writer;
 
 use takumi_core::{
   geometry::Point,
-  layout::{needs::RenderNeeds, tree::RenderNode},
+  layout::{needs::RenderNeeds, omissions::Omissions, tree::RenderNode},
   page_stream::{SETTLED_PAGES, Settle},
   style::{Color, Lang, page_rule::PageContext},
   viewport::MediaTarget,
@@ -225,6 +227,7 @@ pub fn measure(options: MeasureOptions<'_>) -> Result<MeasuredSize, PdfError> {
     cache: options.cache,
     font_families: options.font_families,
     lang: options.lang,
+    omissions: Omissions::default(),
   };
   let tree = match (options.page, options.viewport) {
     (Some(page), _) => inputs.prepare_band(
@@ -261,6 +264,7 @@ pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
     cache: options.cache,
     font_families: options.font_families,
     lang: options.lang,
+    omissions: Omissions::default(),
   };
   let viewport = match (options.page, options.viewport) {
     (Some(page), _) => band_viewport(
@@ -302,6 +306,7 @@ fn render_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Ve
     cache: options.cache,
     font_families: options.font_families,
     lang: options.lang,
+    omissions: Omissions::default(),
   };
   let uncovered = Uncovered::new(
     options.uncovered_text,

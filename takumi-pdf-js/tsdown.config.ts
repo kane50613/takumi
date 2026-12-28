@@ -3,9 +3,8 @@ import { defineConfig, type UserConfig } from "tsdown";
 
 const config: UserConfig = defineConfig({
   entry: {
+    binding: "src/binding.ts",
     export: "src/export.ts",
-    native: "src/native.ts",
-    "native-backend": "src/native-backend.ts",
     primitives: "src/primitives.ts",
   },
   format: ["esm", "cjs"],
@@ -26,6 +25,7 @@ const config: UserConfig = defineConfig({
       const outputs = readdirSync(new URL("dist", import.meta.url)).filter((name) =>
         /\.(mjs|cjs)$/.test(name),
       );
+
       for (const name of outputs) {
         const file = new URL(`dist/${name}`, import.meta.url);
         const patched = patchGeneratedExportScript(readFileSync(file, "utf8"));

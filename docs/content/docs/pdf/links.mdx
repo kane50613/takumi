@@ -67,14 +67,14 @@ const pdf = await render(<h1>Annual report</h1>, {
 });
 ```
 
-| Field          | Sets                                         |
-| -------------- | -------------------------------------------- |
-| `title`        | Title                                        |
-| `description`  | Subject                                      |
-| `authors`      | Authors                                      |
-| `keywords`     | Keywords                                     |
-| `creator`      | Tool that made the source                    |
-| `creationDate` | UTC `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`    |
-| `xmp`          | Custom XMP schemas, such as Factur-X's `fx:` |
+| Field          | Sets                                                                                |
+| -------------- | ----------------------------------------------------------------------------------- |
+| `title`        | Title                                                                               |
+| `description`  | Subject                                                                             |
+| `authors`      | Authors                                                                             |
+| `keywords`     | Keywords                                                                            |
+| `creator`      | Tool that made the source                                                           |
+| `creationDate` | ISO 8601, such as `toISOString()` gives                                             |
+| `xmp`          | Custom XMP schemas, shaped as in [Factur-X](/docs/pdf/invoices#electronic-invoices) |
 
 All fields are optional, except where [PDF/A and PDF/UA](/docs/pdf/conformance#required-inputs) require them.

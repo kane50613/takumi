@@ -96,6 +96,8 @@ impl<'a> Scanlines<'a> {
 
   /// Appends the scanlines of `rows`. A filtered row reads the one before it, so a range that
   /// starts mid-image writes what the whole image would there.
+  #[inline]
+  #[optimize(speed)]
   pub(super) fn append(&self, rows: Range<usize>, out: &mut Vec<u8>) {
     if !self.adaptive {
       for row in rows {
@@ -160,6 +162,8 @@ impl Rows<'_> {
   }
 
   /// Appends row `row`'s pixels.
+  #[inline]
+  #[optimize(speed)]
   fn extend_row(self, row: usize, out: &mut Vec<u8>) {
     match self {
       Self::Rgba {
@@ -194,6 +198,8 @@ impl Rows<'_> {
 
 /// Filters `current` into `best` as the png crate's `Filter::Adaptive` does: Up, Sub, Average and
 /// Paeth in turn, keeping the last with the least summed magnitude, and stopping at a zero row.
+#[inline]
+#[optimize(speed)]
 fn adaptive_filter(
   bpp: usize,
   previous: &[u8],
@@ -225,6 +231,8 @@ fn adaptive_filter(
 impl RowFilter {
   /// Writes `current` filtered against `previous` into `out` and returns its summed magnitude, or
   /// `None` once that passes `limit`.
+  #[inline]
+  #[optimize(speed)]
   fn apply(
     self,
     bpp: usize,
@@ -249,6 +257,8 @@ const SCORE_BLOCK: usize = 256;
 
 /// Writes each byte of `current` less what `predict` makes of its left, upper and upper-left
 /// neighbors, and returns the summed magnitude of the result, or `None` once that passes `limit`.
+#[inline]
+#[optimize(speed)]
 fn filter_row(
   bpp: usize,
   previous: &[u8],

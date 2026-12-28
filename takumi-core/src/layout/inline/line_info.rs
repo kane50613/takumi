@@ -195,9 +195,13 @@ impl<'a, 'c> LineInfo<'a, 'c> {
   fn compute_needs_accurate_end_position(&self) -> bool {
     match text_align(&self.line_style.style, false) {
       TextAlign::Start => false,
-      TextAlign::End | TextAlign::Center | TextAlign::InternalCenter | TextAlign::Justify => true,
-      TextAlign::Left => self.base_direction == TextDirection::Rtl,
-      TextAlign::Right => self.base_direction == TextDirection::Ltr,
+      TextAlign::End
+      | TextAlign::Center
+      | TextAlign::InternalCenter
+      | TextAlign::WebkitCenter
+      | TextAlign::Justify => true,
+      TextAlign::Left | TextAlign::WebkitLeft => self.base_direction == TextDirection::Rtl,
+      TextAlign::Right | TextAlign::WebkitRight => self.base_direction == TextDirection::Ltr,
     }
   }
 

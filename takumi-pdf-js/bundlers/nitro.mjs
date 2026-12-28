@@ -1,8 +1,10 @@
-import { setWasmReader } from "../dist/native-backend.mjs";
+import { useNative } from "../dist/binding.mjs";
+import { core } from "./core.mjs";
 
-setWasmReader(() =>
-  import("../pkg/takumi_pdf_wasm_bg.wasm?module").then(({ default: module }) => module),
-);
+useNative({
+  core,
+  wasm: () => import("../pkg/takumi_pdf_wasm_bg.wasm?module").then(({ default: module }) => module),
+});
 
-export * from "../dist/native.mjs";
-export { default } from "../dist/native.mjs";
+export * from "../dist/export.mjs";
+export { default } from "../dist/export.mjs";

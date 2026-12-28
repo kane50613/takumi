@@ -77,13 +77,7 @@ impl FontFaceRule {
     let mut parser = RawDeclarationParser;
     let mut family = None;
     let mut sources = None;
-    // Blink's `FontFace` leaves a descriptor the rule omits at `normal`, unlike an `auto` one.
-    let mut descriptors = FontFaceDescriptors {
-      weight: Some((400.0, 400.0)),
-      width: Some((100.0, 100.0)),
-      slope: Some((0.0, 0.0)),
-      ..FontFaceDescriptors::default()
-    };
+    let mut descriptors = FontFaceDescriptors::default();
 
     for descriptor in cssparser::RuleBodyParser::new(input, &mut parser) {
       let Ok(RawDeclaration {
@@ -554,12 +548,12 @@ mod tests {
   }
 
   #[test]
-  fn descriptors_default_to_normal_and_ranges_increase() {
+  fn descriptors_default_to_auto_and_ranges_increase() {
     let defaults = rule("src: url(a.woff2);").descriptors;
 
-    assert_eq!(defaults.weight, Some((400.0, 400.0)));
-    assert_eq!(defaults.width, Some((100.0, 100.0)));
-    assert_eq!(defaults.slope, Some((0.0, 0.0)));
+    assert_eq!(defaults.weight, None);
+    assert_eq!(defaults.width, None);
+    assert_eq!(defaults.slope, None);
 
     let ranged = rule(
       "src: url(a.woff2); font-weight: 700 300; font-stretch: 125% 75%;
@@ -591,9 +585,9 @@ mod tests {
     )
     .descriptors;
 
-    assert_eq!(descriptors.weight, Some((400.0, 400.0)));
+    assert_eq!(descriptors.weight, None);
     assert!(descriptors.unicode_range.is_entire_range());
-    assert_eq!(descriptors.width, Some((100.0, 100.0)));
+    assert_eq!(descriptors.width, None);
   }
 
   #[test]

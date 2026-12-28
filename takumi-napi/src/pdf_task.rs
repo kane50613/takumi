@@ -1,24 +1,73 @@
-//! Native PDF tasks parse HTML and JSON and lay out documents on a worker.
+//! PDF renders, measures and needs reads, read on the JS thread and run on a worker.
 
-use std::sync::Arc;
+use std::{
+  fmt::{self, Formatter},
+  sync::Arc,
+};
 
 use napi::bindgen_prelude::*;
+use serde::{
+  Deserialize, Deserializer,
+  de::{self, MapAccess, Unexpected, Visitor, value::MapAccessDeserializer},
+};
 use takumi_bindings_common::{
   input::{ListedFont, ListedFonts},
-  pdf::{Document, MeasuredSize, options::PdfRenderOptions},
+  pdf::{Band, Document, MeasuredSize, PdfRenderOptions},
 };
-use takumi_core::{Fonts, layout::needs::RenderNeeds as DocumentNeeds};
+use takumi_core::{Fonts, layout::node::Node};
 
 use crate::{
   NodeSource, map_error,
+  needs_task::with_listed,
   pool::install,
   renderer::{PdfMeasuredSize, RenderNeeds, RendererState},
 };
 
-/// A document and its options as JS passed them, parsed on the worker.
+/// A band as the caller writes it, its HTML left for the worker to parse.
+#[derive(Default)]
+pub(crate) enum BandInput {
+  #[default]
+  Off,
+  Html(String),
+  Tree(Box<Node>),
+}
+
+impl<'de> Deserialize<'de> for BandInput {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+    struct BandVisitor;
+
+    impl<'de> Visitor<'de> for BandVisitor {
+      type Value = BandInput;
+
+      fn expecting(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("a node, HTML, or `false`")
+      }
+
+      fn visit_bool<E: de::Error>(self, on: bool) -> std::result::Result<BandInput, E> {
+        if on {
+          return Err(E::invalid_value(Unexpected::Bool(on), &self));
+        }
+
+        Ok(BandInput::Off)
+      }
+
+      fn visit_str<E: de::Error>(self, html: &str) -> std::result::Result<BandInput, E> {
+        Ok(BandInput::Html(html.to_owned()))
+      }
+
+      fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<BandInput, A::Error> {
+        Node::deserialize(MapAccessDeserializer::new(map))
+          .map(|node| BandInput::Tree(Box::new(node)))
+      }
+    }
+
+    deserializer.deserialize_any(BandVisitor)
+  }
+}
+
+/// A document and its options, with the fonts of the renderer when the call was made.
 pub(crate) struct PdfJob {
-  input: Option<(NodeSource, PdfRenderOptions)>,
-  /// The fonts as they were when the call was made, so a later change leaves this one alone.
+  input: Option<(NodeSource, PdfRenderOptions<BandInput>)>,
   fonts: Arc<Fonts>,
   state: Arc<RendererState>,
 }
@@ -26,42 +75,47 @@ pub(crate) struct PdfJob {
 impl PdfJob {
   pub(crate) fn new(
     source: NodeSource,
-    options: PdfRenderOptions,
+    options: PdfRenderOptions<BandInput>,
     state: Arc<RendererState>,
   ) -> Self {
-    let fonts = options.render_fonts(&state.fonts);
-
     Self {
+      fonts: state.fonts.for_render(&options.font_scope),
       input: Some((source, options)),
-      fonts,
       state,
     }
   }
 
-  /// The document, its main tree and HTML bands parsed.
-  fn document(&mut self) -> Result<Document> {
+  /// The document with its main tree and bands parsed.
+  fn document(&mut self) -> Result<Document<BandInput>> {
     let Some((source, options)) = self.input.take() else {
       return Err(Error::from_reason("this PDF job already used its input"));
     };
 
-    Document::read(source.into_parts(&self.state.sources)?, options, |html| {
-      NodeSource::Html(html.to_owned()).into_parts(&self.state.bands)
+    Document::read(source.into_parts(&self.state.sources)?, options, |band| {
+      Ok(match band {
+        BandInput::Off => (Band::Off, Vec::new()),
+        BandInput::Tree(node) => (Band::Node(node.clone()), Vec::new()),
+        BandInput::Html(html) => {
+          let (node, css) = NodeSource::Html(html.clone()).into_parts(&self.state.bands)?;
+
+          (node.into(), css)
+        }
+      })
     })
   }
 }
 
-/// A render to PDF bytes.
 pub struct PdfRenderTask(pub(crate) PdfJob);
 
 impl Task for PdfRenderTask {
   type Output = Vec<u8>;
-  type JsValue = Buffer;
+  type JsValue = Uint8Array;
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      self
-        .0
-        .document()?
+      let document = self.0.document()?;
+
+      document
         .render(&self.0.fonts, &self.0.state.cache)
         .map_err(map_error)
     })
@@ -72,7 +126,6 @@ impl Task for PdfRenderTask {
   }
 }
 
-/// A measure of the main tree in CSS px.
 pub struct PdfMeasureTask(pub(crate) PdfJob);
 
 impl Task for PdfMeasureTask {
@@ -81,10 +134,10 @@ impl Task for PdfMeasureTask {
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      self
-        .0
-        .document()?
-        .measure(Arc::clone(&self.0.fonts), &self.0.state.cache)
+      let document = self.0.document()?;
+
+      document
+        .measure(&self.0.fonts, &self.0.state.cache)
         .map_err(map_error)
     })
   }
@@ -97,7 +150,6 @@ impl Task for PdfMeasureTask {
   }
 }
 
-/// A read of what the document and its bands need fetched.
 pub struct PdfNeedsTask {
   job: PdfJob,
   listed: Option<ListedFonts>,
@@ -106,34 +158,29 @@ pub struct PdfNeedsTask {
 impl PdfNeedsTask {
   pub(crate) fn new(
     source: NodeSource,
-    mut options: PdfRenderOptions,
+    mut options: PdfRenderOptions<BandInput>,
     fonts: Option<Vec<ListedFont>>,
     state: Arc<RendererState>,
   ) -> Self {
-    let listed = fonts.map(|fonts| state.fonts.read_listed(fonts));
-    let fonts = options.needs_fonts(&state.fonts, listed.as_ref());
+    let listed = state.listed(&mut options.font_families, fonts);
+    let mut job = PdfJob::new(source, options, state);
 
-    Self {
-      job: PdfJob {
-        input: Some((source, options)),
-        fonts,
-        state,
-      },
-      listed,
-    }
+    job.fonts = with_listed(job.fonts, listed.as_ref());
+
+    Self { job, listed }
   }
 }
 
 impl Task for PdfNeedsTask {
-  type Output = DocumentNeeds;
+  type Output = takumi_raster::RenderNeeds;
   type JsValue = RenderNeeds;
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      self
-        .job
-        .document()?
-        .needs(Arc::clone(&self.job.fonts), &self.job.state.cache)
+      let document = self.job.document()?;
+
+      document
+        .needs(&self.job.fonts, &self.job.state.cache)
         .map_err(map_error)
     })
   }

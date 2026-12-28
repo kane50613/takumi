@@ -14,12 +14,13 @@ use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_c
 
 use crate::{
   layout::layout_style::LayoutLength,
+  math::clamp_to_finite,
   style::{
     Length, ParseMode, ParseResult, SizingContext, ToCss,
     calculation::{CalculationNode, CalculationValue, PixelsAndPercent},
     math_functions::{
-      Precision, Rounding, Step, Trigonometric, clamp_length, clamp_to_f32,
-      equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg, sign,
+      Precision, Rounding, Step, Trigonometric, clamp_to_f32, equals_preserving_zero_sign,
+      hypot_step, log, pow, rad_to_deg, sign,
     },
     number::NumericLiteral,
     parse_nested_block,
@@ -96,6 +97,8 @@ pub(crate) enum Unit {
   Em,
   Rem,
   Ex,
+  Cap,
+  Rcap,
   Ch,
   Lh,
   Rlh,
@@ -171,6 +174,8 @@ impl Unit {
       "em" => Self::Em,
       "rem" => Self::Rem,
       "ex" => Self::Ex,
+      "cap" => Self::Cap,
+      "rcap" => Self::Rcap,
       "ch" => Self::Ch,
       "lh" => Self::Lh,
       "rlh" => Self::Rlh,
@@ -235,6 +240,8 @@ impl Unit {
       Self::Em => "em",
       Self::Rem => "rem",
       Self::Ex => "ex",
+      Self::Cap => "cap",
+      Self::Rcap => "rcap",
       Self::Ch => "ch",
       Self::Lh => "lh",
       Self::Rlh => "rlh",
@@ -325,6 +332,8 @@ impl Unit {
       Self::Em
         | Self::Rem
         | Self::Ex
+        | Self::Cap
+        | Self::Rcap
         | Self::Ch
         | Self::Lh
         | Self::Rlh
@@ -454,6 +463,8 @@ impl Lengths<'_> {
           Unit::Em => basis(sizing.font_size),
           Unit::Rem => basis(sizing.rem_basis()),
           Unit::Ex => basis(sizing.ex_basis()),
+          Unit::Cap => basis(sizing.cap_basis()),
+          Unit::Rcap => basis(sizing.root_cap_basis()),
           Unit::Ch => basis(sizing.ch_basis()),
           Unit::Lh => basis(sizing.lh_basis()),
           Unit::Rlh => basis(sizing.root_line_height_basis()),
@@ -1787,8 +1798,8 @@ impl Node {
           has_explicit_percent: true,
         };
       } else {
-        pixels_and_percent.pixels = clamp_length(pixels_and_percent.pixels);
-        pixels_and_percent.percent = clamp_length(pixels_and_percent.percent);
+        pixels_and_percent.pixels = clamp_to_finite(pixels_and_percent.pixels);
+        pixels_and_percent.percent = clamp_to_finite(pixels_and_percent.percent);
       }
 
       return Some(CalculationNode::PixelsAndPercent(pixels_and_percent));
@@ -2839,14 +2850,14 @@ impl MathExpr {
       // Blink's `IsResolvableLength`: a percentage anywhere in the tree, even inside `sign()`,
       // waits for its basis.
       Category::Length if !node.involves_layout() => {
-        Converted::Fixed(clamp_length(computed(lengths)))
+        Converted::Fixed(clamp_to_finite(computed(lengths)))
       }
       Category::Percent if !self.allows_negative_percentage_reference => {
-        Converted::Percent(clamp_length(computed(lengths)))
+        Converted::Percent(clamp_to_finite(computed(lengths)))
       }
       // An SVG attribute's number, which Blink's `SVGLengthContext::ResolveValue` resolves in user
       // units before the zoom scales them.
-      Category::Number if !node.involves_layout() => Converted::Fixed(clamp_length(
+      Category::Number if !node.involves_layout() => Converted::Fixed(clamp_to_finite(
         computed(lengths.unzoomed()) * lengths.zoom() as f32,
       )),
       _ => Converted::Calculated(CalculationValue::new(
@@ -2994,7 +3005,7 @@ fn parse_constant<'i>(
     value
   };
 
-  Ok(clamp_length(value as f32))
+  Ok(clamp_to_finite(value as f32))
 }
 
 /// The math function `name` of `category` read from `input`, its value computed where the

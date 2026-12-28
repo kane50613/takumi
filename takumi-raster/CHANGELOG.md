@@ -1,3 +1,97 @@
+## takumi-raster@0.11.2
+
+### JPEG output is written up to ten times faster
+
+A JPEG card of 1200×630 now encodes in 1 to 6 ms in the WASM build, where it took 9 to 11 ms, and in 1 to 3 ms in the native build, where it took 6 to 8 ms. The images look the same, and the files are as large as before.
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### The WebAssembly module is about 130 KB smaller
+
+`@takumi-rs/wasm` and `takumi-pdf` now read WebP images with a decoder of Takumi's own, and `@takumi-rs/wasm` writes lossless WebP files with its own encoder. The files it writes stay byte for byte the same.
+
+### Backgrounds on very wide boxes render at once
+
+A background that reaches past its box, such as `background-size: cover`, could take seconds and gigabytes of memory on a box millions of pixels wide, or fail to render. It now takes only what the picture shows of it.
+
+### Inset shadows follow `corner-shape`
+
+An inset `box-shadow` on a box with `corner-shape: bevel`, `scoop` or another shape was cut with round corners. Its inner edge now has the shape of the box.
+
+A mask that uses `mask-composite` or `mask-clip` no longer prepares its layers twice.
+
+### Repeated backgrounds and masks render faster
+
+A repeating `background-image` or `mask-image` now draws only the tiles in view. The output is unchanged.
+
+## takumi-raster@0.11.1
+
+### Render a still stretch of an animation once
+
+`write_animation` and `render_animation` now reuse a rendered frame until the scene can change. A scene with no animation renders once, and an animated image renders again when its next frame is due. The output is unchanged.
+
+### Render `backdrop-filter` faster
+
+The pixels behind an element that is not rotated or skewed are now copied before they are filtered, instead of sampled one by one. The output is unchanged.
+
+### GIF frames keep their opaque pixels beside transparent ones
+
+In an animated GIF, a frame with more than 256 colors and any transparent pixel now keeps one palette index for transparency. Before, some opaque pixels got the same index and showed as holes.
+
+### Animated GIFs encode several times faster and lose fewer colors
+
+Each frame now writes only the pixels that changed, and a new color reduction replaces the slower one. On one thread, 24 frames of 800×420 encode about 57 times faster when a progress bar moves, and about 5 times faster when a gradient changes everywhere. Frames with more than 256 colors stay closer to the source, and most files get smaller.
+
+A shape that moves over a transparent background no longer leaves a trail.
+
+## takumi-raster@0.11.0
+
+### Draw blurs, shadows, and photos faster in WebAssembly
+
+The compiler now vectorizes the pixel loops of the WebAssembly module, as it already did for native builds. Blurs take about a third of the time they did, box shadows a bit more than half, and a photo's PNG about three quarters. Pixels are unchanged, and the download grows by about 8 KB compressed.
+
+### Draw images, blurs, and filters faster
+
+Drawing an opaque image at its own size takes 85% less time in the native binding, and enlarging a background image takes 35% less. SVG blurs, drop shadows, and rotated images are faster too. Every pixel stays the same.
+
+### Draw linear gradients at an angle faster
+
+A linear gradient that is not horizontal took several times as long to draw in 2.23 as in 2.22. It now takes about a quarter of its 2.23 time in WebAssembly and at most half of it in native builds. In WebAssembly, radial and conic gradients also draw in about half the time. Pixels are unchanged.
+
+### PNG encoding in WebAssembly is as fast as in 2.22 again
+
+In `@takumi-rs/wasm` 2.23, encoding a photo-like image to PNG took about 1.5 times as long. The PNG bytes are the same as before.
+
+### A GIF plays at the speed you set
+
+A GIF at 30 fps now lasts as long as the same animation in WebP. GIF counts time in hundredths of a second, and each frame was rounded up on its own, so one second at 30 fps played for 1.2 seconds.
+
+### The Rust crates need Rust 1.101
+
+The minimum was 1.91. Run `rustup update stable` before you upgrade. If you cannot, stay on the Takumi version you use now. The npm packages and the prebuilt CLI binaries need no Rust.
+
+### Preserve long WebP frame durations
+
+WebP stores up to 16,777,215 ms in one frame. If a still image or a run of identical frames lasts longer, the encoder splits the delay across frames so the next image appears on time.
+
+```rust
+let frame = AnimationFrame::new(image, 18_000_000);
+
+// Before, a five-hour hold lost about twenty minutes.
+// The exported animation now shows the image for all five hours.
+write_animated_webp(Cow::Owned(vec![frame]), &mut bytes, options)?;
+```
+
+### Gradient borders made with `mask-composite` render
+
+`mask-composite`, `-webkit-mask-composite`, `mask-clip`, and `mask-origin` now work, also inside the `mask` shorthand. Before, a gradient border drawn with two masks and `exclude` came out as a solid block.
+
+### Draw text and shadows faster in WebAssembly
+
+Blending a translucent color now takes about half as long in WebAssembly. A page of text and a page of shadows each render in about half the time. Pixels and native builds are unchanged.
+
 ## takumi-raster@0.10.0
 
 ### Downscaled images and bitmap glyphs render closer to Chrome

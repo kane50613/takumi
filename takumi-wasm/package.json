@@ -1,6 +1,6 @@
 {
   "name": "@takumi-rs/wasm",
-  "version": "2.23.2",
+  "version": "2.24.2",
   "description": "WebAssembly bindings for Takumi: render images, animations, and SVG from node trees. No headless browser.",
   "keywords": [
     "cloudflare-workers",
@@ -148,9 +148,10 @@
     }
   },
   "scripts": {
-    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' && bun ../scripts/wasm-opt.mts pkg/takumi_wasm_bg.wasm && bun build:js",
+    "build": "wasm-pack build --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.takumi-svg.opt-level=\"s\"' --config 'profile.release.package.takumi-raster.opt-level=\"s\"' --config 'profile.release.package.\"*\".opt-level=\"s\"' && bun ../scripts/wasm-opt.mts pkg/takumi_wasm_bg.wasm && bun build:js",
     "build:js": "tsdown",
     "build:debug": "wasm-pack build --no-pack --dev --out-dir pkg --target web -- --locked && bun build:js",
+    "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "tsc --noEmit"
   },

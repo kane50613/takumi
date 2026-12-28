@@ -45,6 +45,9 @@ describe("text transforms and grapheme boundaries", () => {
     expect(
       await runsOf(`<p style="text-transform: capitalize">ǆungla ᾳδω ﬁne ბავშვი 👩‍👩‍👧 o'neil</p>`),
     ).toEqual(["ǅungla ᾼδω ﬁne ბავშვი 👩‍👩‍👧 O'neil"]);
+    expect(await runsOf(`<p style="text-transform: capitalize">𝔞bc déjà o’neil</p>`)).toEqual([
+      "𝔞bc Déjà O’neil",
+    ]);
   });
 
   test("breaks anywhere only between grapheme clusters", async () => {
@@ -55,5 +58,13 @@ describe("text transforms and grapheme boundaries", () => {
       "🇹🇼",
       "b",
     ]);
+    expect(await runsOf(`<p style="width: 1px; line-break: anywhere">abc</p>`)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+    expect(await runsOf(`<p style="width: 1px; line-break: anywhere">🪐be\u0301c👩‍👩‍👧xy</p>`)).toEqual(
+      ["🪐", "b", "e\u0301", "c", "👩‍👩‍👧", "x", "y"],
+    );
   });
 });

@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>flex_line_break</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .row {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 16px;
+        background: #eee;
+      }
+      span {
+        background: #fc9;
+      }
+    </style>
+  </head>
+  <body style="width: 400px; height: 390px">
+    <div style="height: 100%; background: white; color: black; font: 20px/30px Geist">
+      <div class="row">one two<br />three</div>
+      <div class="row">one <span>two</span><br />three</div>
+      <div class="row"><span>one</span><br /><span>two</span></div>
+      <div class="row" style="flex-direction: column">one<br /><br />two</div>
+      <div class="row" style="display: grid; grid-template-columns: 1fr 1fr">
+        one<br />two<span>three</span>
+      </div>
+    </div>
+  </body>
+</html>

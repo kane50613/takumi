@@ -1,42 +1,40 @@
+import { githubLightDefault } from "@pierre/highlights/themes";
 import { transformerMetaHighlight } from "@shikijs/transformers";
 import { rehypeCodeDefaultOptions, remarkMdxMermaid } from "fumadocs-core/mdx-plugins";
-import { defineConfig, defineDocs } from "fumadocs-mdx/config";
-import lastModified from "fumadocs-mdx/plugins/last-modified";
-import { metaSchema, pageSchema } from "fumapress/schema";
+import { defineConfig } from "fumadocs-mdx/config";
 import { transformerTwoslash } from "fumadocs-twoslash";
 import { createFileSystemTypesCache } from "fumadocs-twoslash/cache-fs";
 import type { ShikiTransformer } from "shiki";
-import * as z from "zod";
 
-export const docs = defineDocs({
-  dir: "content/docs",
-  docs: {
-    schema: pageSchema.extend({
-      index: z.boolean().optional(),
-    }),
-    postprocess: {
-      includeProcessedMarkdown: true,
+/** GitHub's own purple is too pale on the gray of a code block. */
+const purple = "#6639ba";
+const light: typeof githubLightDefault = {
+  ...githubLightDefault,
+  style: {
+    ...githubLightDefault.style,
+    syntax: {
+      ...githubLightDefault.style.syntax,
+      function: purple,
+      "function.method": purple,
+      "function.special.definition": purple,
     },
   },
-  meta: {
-    schema: metaSchema,
-  },
-});
+};
 
 export default defineConfig({
-  plugins: [lastModified()],
   mdxOptions: {
     remarkPlugins: [remarkMdxMermaid],
+    // An imported image loses its size, and a wrong `srcset` density then shrinks it.
+    remarkImageOptions: { useImport: false },
     remarkStructureOptions: {
       mdxTypes: (node) =>
         node.name === "td" || node.name === "th" || !node.children || node.children.length === 0,
     },
     rehypeCodeOptions: {
       themes: {
-        light: "github-light",
-        dark: "github-dark",
+        light,
+        dark: "github-dark-default",
       },
-      langs: ["ts", "tsx", "js", "svelte", "astro"],
       transformers: [
         ...(rehypeCodeDefaultOptions.transformers ?? []),
         transformerMetaHighlight(),

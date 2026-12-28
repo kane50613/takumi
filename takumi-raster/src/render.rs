@@ -23,6 +23,7 @@ use crate::{
   layout::{
     inline::GraphemeImages,
     node::Node,
+    omissions::Omissions,
     tree::{LayoutResults, RenderNode},
   },
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
@@ -193,7 +194,12 @@ pub fn needs(mut options: RenderOptions<'_>) -> RenderNeeds {
 pub fn render<'g>(mut options: RenderOptions<'g>) -> Result<Bitmap> {
   let render_context = options.take_render_context();
 
-  render_with_context(render_context, options.node, options.viewport)
+  render_with_context(
+    &render_context,
+    options.node,
+    options.viewport,
+    &Omissions::default(),
+  )
 }
 
 /// Paints a laid-out scene to an image the size of `scene.size`.
@@ -242,6 +248,9 @@ pub(crate) fn render_pages_settling<'g>(
 ) -> Result<()> {
   let render_context = options.take_render_context();
   let root = RenderNode::from_node(&render_context, options.node);
+
+  Omissions::default().report(&root);
+
   let mut stream = PageStream::new(&root, pages, max_pages);
 
   loop {
@@ -267,11 +276,16 @@ pub(crate) fn render_pages_settling<'g>(
 
 /// Rasterizes `node` under a [`RenderContext`] frames share.
 fn render_with_context(
-  render_context: RenderContext,
+  render_context: &RenderContext,
   node: Node,
   viewport: Viewport,
+  omissions: &Omissions,
 ) -> Result<Bitmap> {
-  let scene = Scene::lay_out(RenderNode::from_node(&render_context, node), viewport, true)?;
+  let root = RenderNode::from_node(render_context, node);
+
+  omissions.report(&root);
+
+  let scene = Scene::lay_out(root, viewport, true)?;
 
   render_scene(&scene)
 }
@@ -281,22 +295,33 @@ pub(crate) struct PreparedScene<'a, 'g> {
   scene: &'a SequentialScene<'g>,
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
+  omissions: Omissions,
 }
 
 impl<'a, 'g> PreparedScene<'a, 'g> {
-  fn new(scene: &'a SequentialScene<'g>) -> Self {
+  fn new(scene: &'a SequentialScene<'g>, omissions: Omissions) -> Self {
     Self {
+      omissions,
       fonts: scene.options.fonts_snapshot(),
       images: Rc::new(scene.options.images.clone()),
       scene,
     }
   }
 
-  fn render_at_time(&self, time_ms: u64) -> Result<Bitmap> {
+  fn render_at_time(&self, time_ms: u64) -> Result<Sample> {
     let options = &self.scene.options;
     let render_context = options.render_context(self.fonts.clone(), self.images.clone(), time_ms);
+    let image = render_with_context(
+      &render_context,
+      options.node.clone(),
+      options.viewport,
+      &self.omissions,
+    )?;
 
-    render_with_context(render_context, options.node.clone(), options.viewport)
+    Ok(Sample {
+      image,
+      valid_until_ms: render_context.valid_until_ms(),
+    })
   }
 }
 
@@ -304,27 +329,21 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
 pub(crate) fn prepare_scenes<'a, 'g>(
   scenes: &'a [SequentialScene<'g>],
 ) -> Vec<PreparedScene<'a, 'g>> {
-  scenes.iter().map(PreparedScene::new).collect()
+  let omissions = Omissions::default();
+
+  scenes
+    .iter()
+    .map(|scene| PreparedScene::new(scene, omissions.clone()))
+    .collect()
 }
 
-fn resolve_prepared_at_time<'p, 'a, 'g>(
-  prepared: &'p [PreparedScene<'a, 'g>],
-  time_ms: u64,
-) -> Option<(&'p PreparedScene<'a, 'g>, u64)> {
-  resolve_at_time(
-    prepared.len(),
-    |index| prepared[index].scene.duration_ms,
-    time_ms,
-  )
-  .map(|(index, local_time_ms)| (&prepared[index], local_time_ms))
-}
-
-/// A frame's start offset and displayed duration, both in milliseconds. Computed
-/// from the timeline and frame rate without rendering any pixels.
+/// A frame's scene, the time into it, and how long it shows. Computed from the timeline and
+/// frame rate without rendering any pixels.
 #[derive(Clone, Copy)]
 pub(crate) struct FrameSpan {
-  pub(crate) start_ms: u64,
-  pub(crate) duration_ms: u32,
+  scene: usize,
+  local_time_ms: u64,
+  duration_ms: u32,
 }
 
 /// The frame schedule for a timeline at a fixed frame rate: one [`FrameSpan`] per
@@ -348,25 +367,94 @@ pub(crate) fn frame_spans<'g>(scenes: &[SequentialScene<'g>], fps: u32) -> Vec<F
       let start_ms = frame_index * 1000 / u64::from(fps);
       let end_ms = ((frame_index + 1) * 1000 / u64::from(fps)).min(total_duration_ms);
       let duration_ms = end_ms.saturating_sub(start_ms);
-      (duration_ms != 0).then_some(FrameSpan {
-        start_ms,
+      if duration_ms == 0 {
+        return None;
+      }
+
+      let (scene, local_time_ms) =
+        resolve_at_time(scenes.len(), |index| scenes[index].duration_ms, start_ms)?;
+
+      Some(FrameSpan {
+        scene,
+        local_time_ms,
         duration_ms: duration_ms as u32,
       })
     })
     .collect()
 }
 
-/// Renders one frame of the timeline for the given [`FrameSpan`].
-pub(crate) fn render_frame(
-  prepared: &[PreparedScene<'_, '_>],
-  span: FrameSpan,
-) -> Result<AnimationFrame> {
-  let Some((scene, local_time_ms)) = resolve_prepared_at_time(prepared, span.start_ms) else {
-    return Err(Error::InvalidViewport);
-  };
+/// A painted scene and the time into it at which it can paint differently.
+pub(crate) struct Sample {
+  image: Bitmap,
+  valid_until_ms: u64,
+}
 
-  let image = scene.render_at_time(local_time_ms)?;
-  Ok(AnimationFrame::new(image, span.duration_ms))
+impl Sample {
+  /// The frame of `span` showing this sample.
+  pub(crate) fn into_frame(self, span: FrameSpan) -> AnimationFrame {
+    AnimationFrame::new(self.image, span.duration_ms)
+  }
+}
+
+/// The last painted sample, shown again while its scene paints the same.
+#[derive(Default)]
+pub(crate) struct HeldSample(Option<(usize, Sample)>);
+
+impl HeldSample {
+  /// The frame of `span`, if the held sample still paints it.
+  pub(crate) fn frame(&self, span: FrameSpan) -> Option<AnimationFrame> {
+    let (scene, sample) = self.0.as_ref()?;
+
+    (*scene == span.scene && span.local_time_ms < sample.valid_until_ms)
+      .then(|| AnimationFrame::new(sample.image.clone(), span.duration_ms))
+  }
+
+  /// The frame of the `sample` painted for `span`, held if it also paints `next`, which saves a copy
+  /// of the pixels where it does not.
+  pub(crate) fn keep(
+    &mut self,
+    span: FrameSpan,
+    sample: Sample,
+    next: Option<&FrameSpan>,
+  ) -> AnimationFrame {
+    let holds = next
+      .is_some_and(|next| next.scene == span.scene && next.local_time_ms < sample.valid_until_ms);
+
+    if !holds {
+      self.0 = None;
+
+      return sample.into_frame(span);
+    }
+
+    let frame = AnimationFrame::new(sample.image.clone(), span.duration_ms);
+
+    self.0 = Some((span.scene, sample));
+    frame
+  }
+}
+
+/// Renders the scene of the given [`FrameSpan`] at its time.
+pub(crate) fn render_span(prepared: &[PreparedScene<'_, '_>], span: FrameSpan) -> Result<Sample> {
+  prepared[span.scene].render_at_time(span.local_time_ms)
+}
+
+/// The frames of `spans` in order, painting only where one can differ from the last painted.
+pub(crate) fn sequential_frames<'a>(
+  scenes: &'a [SequentialScene<'_>],
+  spans: &'a [FrameSpan],
+) -> impl Iterator<Item = Result<AnimationFrame>> + 'a {
+  let prepared = prepare_scenes(scenes);
+  let mut held = HeldSample::default();
+
+  spans.iter().enumerate().map(move |(index, &span)| {
+    if let Some(frame) = held.frame(span) {
+      return Ok(frame);
+    }
+
+    let sample = render_span(&prepared, span)?;
+
+    Ok(held.keep(span, sample, spans.get(index + 1)))
+  })
 }
 
 /// Renders all frames for a sequential animation timeline at a fixed frame rate.
@@ -377,12 +465,7 @@ pub fn render_animation<'g>(
   scenes: &[SequentialScene<'g>],
   fps: u32,
 ) -> Result<Vec<AnimationFrame>> {
-  let prepared = prepare_scenes(scenes);
-
-  frame_spans(scenes, fps)
-    .into_iter()
-    .map(|span| render_frame(&prepared, span))
-    .collect()
+  sequential_frames(scenes, &frame_spans(scenes, fps)).collect()
 }
 
 fn total_sequence_duration<'g>(scenes: &[SequentialScene<'g>]) -> u64 {
@@ -496,6 +579,70 @@ mod tests {
       dithered[0].image.as_raw(),
       "the dithering option must reach animation frames"
     );
+  }
+
+  #[cfg(feature = "svg")]
+  #[test]
+  fn held_frames_match_the_frames_rendered_alone() {
+    use crate::{
+      AnimatedPngOptions, AnimationFrame, Bitmap, resources::image::ImageSource, write_animated_png,
+    };
+
+    let fonts = Fonts::default();
+    let image = |duration_ms| {
+      let frames = [[255, 0, 0, 255], [0, 0, 255, 255]]
+        .map(|color| AnimationFrame::new(Bitmap::from_pixel(4, 4, color), duration_ms));
+      let mut bytes = Vec::new();
+
+      write_animated_png(&frames, &mut bytes, AnimatedPngOptions::default()).unwrap();
+
+      Node::image(ImageSource::from_bytes(&bytes).unwrap())
+    };
+    let scene = |duration_ms, node: Node, css: &str| {
+      let mut scene = make_scene(&fonts, duration_ms);
+
+      scene.options.node = node;
+      scene.options.stylesheet = StyleSheet::parse_list_loosy([css.to_owned()]).into();
+      scene
+    };
+    let tinted = "@keyframes tint { from { background-color: red } to { background-color: blue } }
+      div { width: 10px; height: 10px; animation: tint 200ms linear 100ms both }";
+    let filled = "@keyframes fill { from { opacity: 0 } to { opacity: 1 } }
+      rect { animation: fill 200ms linear both }";
+    let svg = takumi_core::html::from_html(
+      r#"<svg viewBox="0 0 10 10" width="10" height="10"><rect width="10" height="10"/></svg>"#,
+      Default::default(),
+    )
+    .unwrap();
+    let scenes = [
+      scene(100, Node::container([]), ""),
+      scene(400, Node::container([]).with_tag_name("div"), tinted),
+      scene(
+        400,
+        Node::container([image(100), image(60)])
+          .with_style(Style::default().with(StyleDeclaration::display(Display::Flex))),
+        "",
+      ),
+      scene(200, svg, filled),
+    ];
+    let frames = render_animation(&scenes, 50).unwrap();
+
+    for (index, frame) in frames.iter().enumerate() {
+      let (scene, local_time_ms) = resolve_scene_at_time(&scenes, index as u64 * 20).unwrap();
+      let mut options = scene.options.clone();
+
+      options.time_ms = local_time_ms;
+
+      assert_eq!(
+        frame.image.as_raw(),
+        render(options).unwrap().as_raw(),
+        "frame {index}"
+      );
+    }
+
+    assert_eq!(frames.len(), 55);
+    // The inline SVG's animation reaches the host's clock.
+    assert_ne!(frames[45].image.as_raw(), frames[54].image.as_raw());
   }
 
   #[test]

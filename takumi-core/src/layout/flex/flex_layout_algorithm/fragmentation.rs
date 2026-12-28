@@ -412,9 +412,8 @@ impl FlexLayoutAlgorithm<'_, '_> {
         return FlexLayoutAlgorithm::new(self.tree, self.node, &space, false, &input).layout();
       }
       _ => {
-        let mut result = LayoutResult::new(Default::default());
+        let mut result = LayoutResult::failed(status);
 
-        result.status = status;
         result.break_info.early_break = self.builder.early_break.clone();
         return result;
       }

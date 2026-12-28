@@ -1,4 +1,4 @@
-//! Packs the structure tree's dictionaries into object streams.
+//! Packs the structure tree into object streams.
 //!
 //! A tagged document writes one small dictionary per structure element, and on
 //! a text-heavy page they outweigh everything else: a third of an invoice, one
@@ -9,6 +9,8 @@
 //! and occupied rows. [`ObjectStreams::patch_xref`] rewrites the rows afterwards,
 //! which the fixed row layout of a cross-reference stream makes exact.
 
+use std::iter::repeat_n;
+
 use pdf_writer::{Chunk, Filter, Finish, Name, Pdf, Ref};
 
 use crate::writer::stream::deflate_encode;
@@ -16,6 +18,10 @@ use crate::writer::stream::deflate_encode;
 /// The most objects one stream holds: a cross-reference row gives the index
 /// two bytes.
 const STREAM_CAPACITY: usize = 1 << 16;
+
+/// What a body is padded to a multiple of. The offsets of a table's cells then repeat their last
+/// digits and compress far better, and the spaces cost next to nothing.
+const BODY_STEP: usize = 50;
 
 /// The objects the object streams hold: each one's number, its stream's
 /// number, and its index there.
@@ -40,7 +46,7 @@ pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<O
 
   for batch in objects.chunks(STREAM_CAPACITY) {
     let stream_ref = next_ref.bump();
-    let bodies_cap: usize = batch.iter().map(|(_, body)| body.len() + 1).sum();
+    let bodies_cap: usize = batch.iter().map(|(_, body)| body.len() + BODY_STEP).sum();
     let mut header = Vec::with_capacity(batch.len() * 14 + bodies_cap);
     let mut bodies = Vec::with_capacity(bodies_cap);
 
@@ -50,7 +56,7 @@ pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<O
       push_decimal(&mut header, bodies.len());
       header.push(b' ');
       bodies.extend_from_slice(body);
-      bodies.push(b'\n');
+      bodies.extend(repeat_n(b' ', BODY_STEP - body.len() % BODY_STEP));
       entries.push((id.get(), stream_ref.get(), index as u16));
     }
 

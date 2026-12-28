@@ -213,7 +213,8 @@ impl SvgLayout<'_> {
 
     let DecodedDataUri { mime, bytes: data } = decode_data_uri(href).ok()?;
     let source = match mime.as_str() {
-      "image/jpg" | "image/jpeg" | "image/png" | "image/webp" => Source::Bitmap(data),
+      "image/jpg" | "image/jpeg" | "image/pjpeg" | "image/png" | "image/x-png" | "image/apng"
+      | "image/webp" => Source::Bitmap(data),
       "image/gif" => Source::Gif(data),
       "image/svg+xml" => Source::Svg(data),
       "text/plain" => match detect_image_format(&data) {

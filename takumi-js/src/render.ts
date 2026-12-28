@@ -5,6 +5,7 @@ import {
   type EscapedHtml,
   resolveDocument,
   sheetsOf,
+  warnUnknownOptions,
 } from "@takumi-rs/bindings-js";
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import {
@@ -16,6 +17,7 @@ import {
 } from "@takumi-rs/helpers";
 import type { FromJsxOptions } from "@takumi-rs/helpers/jsx";
 import { defaultRenderer, type Renderer } from "./backend/renderer";
+import { animationOptionNames, renderOptionNames, svgOptionNames } from "./options";
 import type { ReactNode } from "react";
 
 type ImageLoader = napi.ImageLoader | wasm.ImageLoader;
@@ -203,8 +205,10 @@ async function prepareScene(
 ): Promise<{ renderer: PreparedRenderer; prepared: PreparedSource; output: SceneOutput }> {
   options?.signal?.throwIfAborted();
 
-  const renderer = await resolveRenderer(options);
-  const { node, css } = await resolveDocument(element, options?.jsx);
+  const [renderer, { node, css }] = await Promise.all([
+    resolveRenderer(options),
+    resolveDocument(element, options?.jsx),
+  ]);
   const layout = bindingOptions(options, mergeCss(options, css));
   const prepared = await renderer.prepare(node, {
     ...layout,
@@ -236,6 +240,20 @@ export async function render(
   element: RenderInput,
   options?: RenderOptions,
 ): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
+  warnUnknownOptions("render", options, renderOptionNames);
+
+  return renderImage(element, options);
+}
+
+/**
+ * {@link render} without the warning about unknown options, for a caller that gives its own.
+ *
+ * @internal
+ */
+export async function renderImage(
+  element: RenderInput,
+  options?: RenderOptions,
+): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
   const scene = await prepareScene(element, options);
 
   return scene.renderer.render(scene.prepared, scene.output);
@@ -255,6 +273,8 @@ export async function measure(
   element: RenderInput,
   options?: RenderOptions,
 ): Promise<napi.MeasuredNode> {
+  warnUnknownOptions("measure", options, renderOptionNames);
+
   const scene = await prepareScene(element, options);
 
   return scene.renderer.measure(scene.prepared, { signal: options?.signal });
@@ -274,6 +294,8 @@ export async function measure(
  * ```
  */
 export async function renderSvg(element: RenderInput, options?: RenderSvgOptions): Promise<string> {
+  warnUnknownOptions("renderSvg", options, svgOptionNames);
+
   const scene = await prepareScene(element, options);
 
   return scene.renderer.renderSvg(scene.prepared, { signal: options?.signal });
@@ -301,6 +323,8 @@ export async function renderSvg(element: RenderInput, options?: RenderSvgOptions
 export async function renderAnimation(
   options: RenderAnimationOptions,
 ): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
+  warnUnknownOptions("renderAnimation", options, animationOptionNames);
+
   const { renderer, prepared } = await prepareAnimation(options);
 
   return renderer.renderAnimation(prepared, { signal: options.signal });
@@ -312,13 +336,13 @@ async function prepareAnimation(
 ): Promise<{ renderer: PreparedRenderer; prepared: PreparedAnimation }> {
   options.signal?.throwIfAborted();
 
-  const renderer = await resolveRenderer(options);
-  const scenes = await Promise.all(
-    options.scenes.map(async (scene) => {
+  const [renderer, ...scenes] = await Promise.all([
+    resolveRenderer(options),
+    ...options.scenes.map(async (scene) => {
       const { node, css } = await resolveDocument(scene.node, options.jsx);
       return { node, durationMs: scene.durationMs, css };
     }),
-  );
+  ]);
   const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,

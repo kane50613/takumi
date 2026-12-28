@@ -1,0 +1,51 @@
+/* The ring is the clock: the batch changes when it is full. It waits while the next pictures load, and
+   while a picture is pointed at or focused. */
+.made .fill {
+  animation: made-fill 4s linear both paused;
+}
+
+:root:not([data-paused]) .made[data-ready]:not(:has(ul:hover, ul:focus-within)) .fill {
+  animation-play-state: running;
+}
+
+/* Both move by one tile at once, so the next picture pushes the last one out. */
+.made li > .leaving {
+  animation: made-leave 900ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+.made li > .arriving {
+  animation: made-arrive 900ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+.made li:nth-child(even) > * {
+  animation-delay: 70ms;
+}
+
+/* The four columns of `lg:grid-cols-4`. */
+@media (width >= 64rem) {
+  .made li:nth-child(4n + 3) > * {
+    animation-delay: 140ms;
+  }
+
+  .made li:nth-child(4n) > * {
+    animation-delay: 210ms;
+  }
+}
+
+@keyframes made-leave {
+  to {
+    transform: translateY(-100%);
+  }
+}
+
+@keyframes made-arrive {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes made-fill {
+  to {
+    stroke-dashoffset: 0;
+  }
+}

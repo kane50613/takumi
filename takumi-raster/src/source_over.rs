@@ -25,6 +25,7 @@ pub(crate) fn composite_premultiplied_over(dst: &mut [u8; 4], src: [u8; 4]) {
 }
 
 /// `color` over every pixel of `dst`, a fill when it is opaque.
+#[optimize(speed)]
 pub(crate) fn composite_premultiplied_over_color(dst: &mut [[u8; 4]], color: [u8; 4]) {
   match color[3] {
     0 => {}

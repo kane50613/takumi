@@ -4,7 +4,7 @@ use std::{f32::consts::TAU, io, sync::Arc};
 
 use takumi_core::{
   context::RenderContext,
-  geometry::Size,
+  geometry::{Point, Size},
   layout::background_image_geometry::{BackgroundLayer, ImageTiling},
   paint::{ConicGradientTile, SrgbStop},
   path_data::{APPROX_CHARS_PER_NUMBER, PathData},
@@ -69,10 +69,13 @@ impl<'a, 'd> LayerEmitter<'a, 'd> {
       tiling.dest.right - tiling.dest.left,
       tiling.dest.bottom - tiling.dest.top,
     );
-    let (xs, ys) = tiling.origins();
 
     // One tile in view draws on its own; a pattern only pays off for several.
-    if let ([tile_x], [tile_y]) = (xs.as_slice(), ys.as_slice()) {
+    if let Some(Point {
+      x: tile_x,
+      y: tile_y,
+    }) = tiling.lone_origin()
+    {
       let rect = Frame::new(
         border_box.x + tile_x,
         border_box.y + tile_y,

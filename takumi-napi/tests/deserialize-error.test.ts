@@ -116,6 +116,11 @@ test("warn about width property with invalid type", async () => {
   );
 });
 
+test("say nothing of the false a condition leaves", async () => {
+  // @ts-expect-error: invalid type test
+  expect(await renderStyle({ width: false })()).toEqual([]);
+});
+
 test("warn about width property with invalid string value", async () => {
   await expectInvalidValue(
     renderStyle({

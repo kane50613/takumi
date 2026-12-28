@@ -1,12 +1,12 @@
 [package]
 name = "takumi-core"
-version = "0.40.1"
+version = "0.41.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Backend-agnostic layout, style, and resource core for takumi."
 repository = "https://github.com/kane50613/takumi"
 readme = "README.md"
-rust-version = "1.91"
+rust-version = "1.101"
 
 # `serde_bytes` is used via `#[serde(with = "serde_bytes")]`, which cargo-machete can't see.
 [package.metadata.cargo-machete]
@@ -35,10 +35,6 @@ rustc-hash.workspace = true
 workspace = true
 optional = true
 
-[dependencies.image-webp]
-workspace = true
-optional = true
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.libwebp-sys]
 workspace = true
 optional = true
@@ -64,14 +60,6 @@ workspace = true
 optional = true
 
 [dependencies.zlib-rs]
-workspace = true
-optional = true
-
-[dependencies.zune-jpeg]
-workspace = true
-optional = true
-
-[dependencies.zune-core]
 workspace = true
 optional = true
 
@@ -113,8 +101,9 @@ optional = true
 default = ["woff2", "woff", "svg-raster", "image-decoding"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
 png = ["dep:png", "dep:libz-rs-sys", "dep:zlib-rs"]
-jpeg = ["dep:zune-jpeg", "dep:zune-core"]
-webp = ["dep:image-webp", "dep:libwebp-sys"]
+jpeg = []
+webp-reader = []
+webp = ["webp-reader", "dep:libwebp-sys"]
 gif = ["dep:gif"]
 # Parsing HTML markup into a node tree, as `html::from_html` does.
 html = []
@@ -140,12 +129,8 @@ font-face = []
 fragmentation = []
 
 [dev-dependencies]
-flate2.workspace = true
+image-webp.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies.wuff]
-workspace = true
-features = ["brotli"]
 
 [dev-dependencies.unicode-bidi]
 workspace = true
@@ -156,5 +141,3 @@ workspace = true
 
 [package.metadata.docs.rs]
 all-features = true
-
-

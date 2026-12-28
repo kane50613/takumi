@@ -1,11 +1,11 @@
 [package]
 name = "takumi-cli"
-version = "0.3.4"
+version = "0.4.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Renders HTML and CSS to images, SVG, and PDF from the command line."
 repository = "https://github.com/kane50613/takumi"
-rust-version = "1.91"
+rust-version = "1.101"
 keywords = ["html", "css", "pdf", "image", "cli"]
 categories = ["command-line-utilities", "multimedia::images"]
 exclude = ["npm/"]
@@ -46,18 +46,18 @@ workspace = true
 
 [dependencies.takumi]
 path = "../takumi"
-version = "2.23.2"
+version = "2.24.2"
 features = ["from-html", "svg-backend"]
 
 [dependencies.takumi-core]
 path = "../takumi-core"
-version = "0.40.1"
+version = "0.41.2"
 default-features = false
 features = ["paint-tree"]
 
 [dependencies.takumi-pdf]
 path = "../takumi-pdf"
-version = "0.22.2"
+version = "0.23.3"
 
 [lints]
 workspace = true

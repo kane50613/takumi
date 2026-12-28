@@ -180,7 +180,7 @@ const FONT_LONGHANDS: [(&str, &[&str], &[&str]); 2] = [
   (
     "font-size",
     &["em", "ex", "cap", "ch", "ic", "lh"],
-    &["rem", "rlh"],
+    &["rem", "rcap", "rlh"],
   ),
   ("line-height", &["lh"], &["rlh"]),
 ];

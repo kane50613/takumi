@@ -67,7 +67,19 @@ impl BidiParagraph {
       .map(|(offset, _)| info.levels[offset].number())
       .collect();
 
-    adjust_ws_levels(&classes, &mut levels, paragraph_level);
+    let mut start = 0;
+
+    for paragraph in &info.paragraphs {
+      let end = start + text[paragraph.range.clone()].chars().count();
+
+      adjust_ws_levels(
+        &classes[start..end],
+        &mut levels[start..end],
+        paragraph.level.number(),
+      );
+      start = end;
+    }
+
     self.paragraph_level = paragraph_level;
     self.runs.clear();
 
@@ -263,6 +275,27 @@ mod tests {
     let bidi = BidiParagraph::new("\u{05D0}\u{05D1}\u{05D2}", None);
 
     assert_eq!(bidi.base_direction(), TextDirection::Rtl);
+  }
+
+  #[test]
+  fn tab_takes_the_level_of_its_own_paragraph() {
+    let bidi = BidiParagraph::new("abc\n\u{05D0}\t\u{05D1}", None);
+
+    assert_eq!(
+      bidi.get_logical_runs(),
+      [
+        Run {
+          start: 0,
+          end: 4,
+          level: 0
+        },
+        Run {
+          start: 4,
+          end: 9,
+          level: 1
+        },
+      ]
+    );
   }
 
   #[test]

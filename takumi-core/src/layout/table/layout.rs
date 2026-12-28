@@ -709,6 +709,8 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     space.cache_slot = self.space.cache_slot;
     if let Some(block_offset) = block_offset {
       self.setup_child_space_for_fragmentation(&mut space, caption, block_offset + margins.top);
+    } else if self.involved_in_block_fragmentation() {
+      space.cache_slot = CacheSlot::Measure;
     }
 
     let result = self.lay_out_child(caption, &space, token);
@@ -1257,7 +1259,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
           }
           offset += collapsible_spacing;
 
-          let mut space = data.space(self.space, TablePart::Section(index), self.space.cache_slot);
+          let mut space = data.space(self.space, TablePart::Section(index));
 
           if is_repeated_section {
             self.setup_repeated_section_space(&mut space, may_repeat_again);
@@ -1564,7 +1566,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         block_offset = block_offset.min(end_of_page);
       }
 
-      let mut space = data.space(self.space, TablePart::Section(index), self.space.cache_slot);
+      let mut space = data.space(self.space, TablePart::Section(index));
 
       self.setup_repeated_section_space(&mut space, true);
 

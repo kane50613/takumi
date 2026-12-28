@@ -225,6 +225,10 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
     }
   }
 
+  pub(crate) fn text_slice<'t>(&'t self, paragraph: &'t str) -> &'t str {
+    &self.text_content.as_deref().unwrap_or(paragraph)[self.text_offset.clone()]
+  }
+
   /// A generated text fragment, such as a hyphen, over the text of `box_state`.
   pub(crate) fn generated_text(
     inline_item: &'a InlineItem<'c>,

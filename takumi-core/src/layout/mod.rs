@@ -57,6 +57,7 @@ pub(crate) mod min_max_sizes;
 pub mod needs;
 /// Node Tree
 pub mod node;
+pub mod omissions;
 pub(crate) mod out_of_flow;
 #[cfg(feature = "fragmentation")]
 pub(crate) mod page_area;

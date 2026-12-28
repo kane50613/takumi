@@ -10,7 +10,7 @@ use std::{
 
 use crate::{
   layout::{
-    constraint_space::{CacheSlot, ConstraintSpace},
+    constraint_space::ConstraintSpace,
     fragmentation_layout_input::FragmentationLayoutInput,
     layout_result::LayoutResult,
     table::{
@@ -91,7 +91,6 @@ impl TableConstraintSpaceData {
     self: &Rc<Self>,
     parent: &ConstraintSpace,
     part: TablePart,
-    cache_slot: CacheSlot,
   ) -> ConstraintSpace {
     let direction = if self.rtl {
       Direction::Rtl
@@ -101,7 +100,7 @@ impl TableConstraintSpaceData {
     let mut space = ConstraintSpace::for_child(parent, Some(self.inline_size), direction);
 
     space.is_fixed_inline_size = true;
-    space.cache_slot = cache_slot;
+    space.cache_slot = parent.cache_slot;
     space.table_part = Some(TablePartSpace {
       data: Rc::clone(self),
       part,

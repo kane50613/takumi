@@ -20,7 +20,8 @@ use crate::{
   error::StyleDeclarationBlockParseError,
   style::{
     CssInput, CssNumber, CssUnexpected, CssValueSeed, CustomProperties, DeclarationOrigin,
-    IgnoredDeclaration, IgnoredReason, SizingContext, Stamped,
+    DroppedValues, HeldWarning, IgnoredDeclaration, IgnoredReason, SizingContext, Stamped,
+    drop_shows,
     properties::*,
     selector::{StyleDeclarationParser, log_ignored},
     unexpected_token,
@@ -404,8 +405,6 @@ fn is_inert_property(name: &str) -> bool {
         | "touch-action"
         | "resize"
         | "caret-color"
-        | "accent-color"
-        | "appearance"
         | "text-size-adjust"
         | "print-color-adjust"
         | "forced-color-adjust"
@@ -415,7 +414,7 @@ fn is_inert_property(name: &str) -> bool {
 }
 
 /// Logs the declaration of a property takumi has no support for, as a warning when it could change the render.
-fn log_unsupported_property(name: &str, location: SourceLocation) {
+pub(crate) fn log_unsupported_property(name: &str, location: SourceLocation) {
   // A vendor-prefixed property is written for another engine, not by mistake.
   if name.starts_with('-') {
     return;
@@ -446,6 +445,15 @@ fn restrict_to_range<'i>(declarations: ParsedDeclarations) -> ParseResult<'i, Pa
     .ok_or_else(|| ValueError::invalid("a negative value is invalid here"))
 }
 
+/// Brings `value` into Blink's `kNonNegative` range, `false` for a negative literal.
+fn restrict<T: NonNegative + Clone>(value: &mut T) -> bool {
+  value
+    .clone()
+    .non_negative()
+    .map(|restricted| *value = restricted)
+    .is_some()
+}
+
 macro_rules! define_style {
   // Field default for `ComputedStyle`: explicit `= expr` when given, else the type's `Default`.
   (@default $default:expr) => { $default };
@@ -453,8 +461,8 @@ macro_rules! define_style {
   // `where builder = manual` keeps the generated constructor out of the way of a
   // hand-written one.
   // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
-  (@non_negative $value:ident, true) => { NonNegative::non_negative($value) };
-  (@non_negative $value:ident) => { Some($value) };
+  (@restrict $value:ident, true) => { restrict($value) };
+  (@restrict $value:ident) => { true };
   (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated($value) };
   (@clamp_interpolated $value:expr) => {};
   // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
@@ -511,7 +519,8 @@ macro_rules! define_style {
   ) => {
     paste! {
       /// Identifies a single longhand property.
-      #[repr(u8)]
+      // As wide as `StyleDeclaration`'s discriminant, which `longhand_id` then returns unmapped.
+      #[repr(u16)]
       #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
       #[non_exhaustive]
       pub(crate) enum LonghandId {
@@ -774,8 +783,6 @@ macro_rules! define_style {
         ) -> ParseResult<'i, ParsedDeclarations> {
           match self {
             Self::Ignored => {
-              log_unsupported_property(name, input.current_source_location());
-
               while input.next_including_whitespace_and_comments().is_ok() {}
               Ok(ParsedDeclarations::new())
             }
@@ -980,11 +987,15 @@ macro_rules! define_style {
         {
           let mut style = Style::default();
 
+          let mut dropped = Vec::new();
+
           while let Some(key) = map.next_key::<Cow<'de, str>>()? {
             let css_input = map.next_value_seed(CssValueSeed)?;
 
-            style.declarations.push_object_entry(key, css_input, self.0);
+            dropped.extend(style.declarations.push_object_entry(key, css_input, self.0));
           }
+
+          style.declarations.warn_of_dropped(dropped);
 
           Ok(style)
         }
@@ -1578,22 +1589,21 @@ macro_rules! define_style {
       impl StyleDeclaration {
         /// The declaration in the range of the property it sets, `None` when the value is a
         /// literal outside it.
-        fn in_property_range(self) -> Option<Self> {
-          match self {
+        fn in_property_range(mut self) -> Option<Self> {
+          let in_range = match &mut self {
             $($(
-              Self::[<$longhand:camel>](value) => {
-                define_style!(@non_negative value $(, $longhand_non_negative)?)
-                  .map(Self::[<$longhand:camel>])
+              Self::[<$longhand:camel>](_value) => {
+                define_style!(@restrict _value $(, $longhand_non_negative)?)
               }
             )*)*
             $(
-              Self::[<$transient:camel>](value) => {
-                define_style!(@non_negative value $(, $transient_non_negative)?)
-                  .map(Self::[<$transient:camel>])
+              Self::[<$transient:camel>](_value) => {
+                define_style!(@restrict _value $(, $transient_non_negative)?)
               }
             )*
-            declaration => Some(declaration),
-          }
+            _ => true,
+          };
+          in_range.then_some(self)
         }
 
         /// Whether applying it may copy a non-inherited value from the parent, which Blink's
@@ -1958,13 +1968,17 @@ define_style! {
       grid_template_areas: Option<GridTemplateAreas>,
       grid_template_columns: Option<GridTemplateComponents>,
       grid_template_rows: Option<GridTemplateComponents>,
+      mask_clip: MaskBoxes,
+      mask_composite: CompositeOperators,
       mask_image: Option<BackgroundImages>,
+      mask_origin: MaskBoxes,
       mask_position: PositionValues,
       mask_repeat: BackgroundRepeats,
       mask_size: BackgroundSizes,
     }
     /// Blink's `misc->misc3` field group, which Blink nests in `misc`.
     misc3_data: StyleMisc3Data {
+      appearance: Appearance,
       max_lines: MaxLines where anonymous = true,
       object_position: PositionValue where anonymous = true = PositionValue::center(),
       offset_anchor: OffsetAnchor,
@@ -1986,7 +2000,7 @@ define_style! {
     /// Blink's `misc->misc4` field group, which Blink nests in `misc`.
     misc4_data: StyleMisc4Data {
       text_overflow: TextOverflow where anonymous = true,
-      translate: SpacePair<Length>,
+      translate: Option<SpacePair<Length>> where parse = parse_translate_property,
     }
     /// Blink's `inherited` field group, plus the inherited fields Blink keeps on `ComputedStyleBase` itself.
     inherited_data: StyleInheritedData {
@@ -2029,6 +2043,7 @@ define_style! {
     }
     /// Blink's `misc-inherited` field group: its rarely set inherited fields under eight bits.
     misc_inherited_data: StyleMiscInheritedData {
+      accent_color: AccentColor where inherit = true,
       stroke_linejoin: LineJoin where inherit = true,
       text_underline_position: TextUnderlinePosition where inherit = true,
       text_decoration_skip_ink: TextDecorationSkipInk where inherit = true,
@@ -2233,7 +2248,16 @@ define_style! {
     max_block_size: MaxSize => [MaxHeight] |value, target| {
       target.push(StyleDeclaration::max_height(value));
     },
-    mask: Backgrounds => [MaskImage, MaskPosition, MaskSize, MaskRepeat] |value, target| {
+    mask: MaskLayers => [MaskImage, MaskPosition, MaskSize, MaskRepeat, MaskClip, MaskOrigin, MaskComposite] |value, target| {
+      target.push(StyleDeclaration::mask_clip(
+        value.iter().map(|layer| layer.clip).collect(),
+      ));
+      target.push(StyleDeclaration::mask_origin(
+        value.iter().map(|layer| layer.origin).collect(),
+      ));
+      target.push(StyleDeclaration::mask_composite(
+        value.iter().map(|layer| layer.composite).collect(),
+      ));
       target.push(StyleDeclaration::mask_position(
         value.iter().map(|background| background.position.clone()).collect(),
       ));
@@ -3080,7 +3104,8 @@ fn apply_winning_declarations(
   let mut seen: PropertyMask = [LonghandId::Direction].into_iter().collect();
   let mut important = PropertyMask::new();
   let mut animated = animations.map_or_else(PropertyMask::new, AnimationOrigin::longhands);
-  let mut winners: SmallVec<[(usize, usize, LonghandId, StyleDeclaration); 8]> = SmallVec::new();
+  // Each phase's winners, from the last declaration to the first.
+  let mut winners: [SmallVec<[(usize, LonghandId, StyleDeclaration); 8]>; 4] = Default::default();
 
   while let Some((declaration, source)) = declarations.pop() {
     let index = declarations.len();
@@ -3108,7 +3133,7 @@ fn apply_winning_declarations(
       if landed.is_some_and(|landed| landed.origin.is_important()) {
         important.insert(longhand);
       }
-      winners.push((phase(longhand), index, longhand, resolved));
+      winners[phase(longhand)].push((index, longhand, resolved));
     };
 
     if declaration.deferred().is_some() {
@@ -3123,27 +3148,14 @@ fn apply_winning_declarations(
       accept(declaration);
     }
   }
-  winners.sort_unstable_by_key(|&(phase, index, ..)| (phase, index));
 
   // The position of the declaration that won `vertical-align`, whatever it rolled back to.
-  let vertical_align = winners
-    .iter()
-    .find(|(_, _, longhand, _)| *longhand == LonghandId::VerticalAlign)
-    .map(|&(_, index, ..)| index);
+  let vertical_align = winners[2].first().map(|&(index, ..)| index);
   let parent_font_weight = parent.inherited_data.font_weight.value();
   animated.difference(&important);
 
-  let mut winners = winners.into_iter().peekable();
-
-  for (animation_phase, group) in [Some(&HIGH_PRIORITY[0]), Some(&HIGH_PRIORITY[1]), None]
-    .into_iter()
-    .enumerate()
-  {
-    let last_phase = if group.is_some() { animation_phase } else { 3 };
-
-    while let Some((_, index, longhand, mut declaration)) =
-      winners.next_if(|(phase, ..)| *phase <= last_phase)
-    {
+  for (phase, winners) in winners.into_iter().enumerate() {
+    for (index, longhand, mut declaration) in winners.into_iter().rev() {
       // `vertical-align` resets `baseline-source`, which keeps a value only from a later declaration.
       if longhand == LonghandId::BaselineSource && vertical_align > Some(index) {
         continue;
@@ -3159,14 +3171,19 @@ fn apply_winning_declarations(
       continue;
     };
     let mut longhands = animated;
-
-    match group {
-      Some(group) => longhands.intersect(group),
-      None => {
+    let animation_phase = match phase {
+      0 | 1 => {
+        longhands.intersect(&HIGH_PRIORITY[phase]);
+        phase
+      }
+      2 => continue,
+      _ => {
         longhands.difference(&HIGH_PRIORITY[0]);
         longhands.difference(&HIGH_PRIORITY[1]);
+        2
       }
-    }
+    };
+
     if !longhands.is_empty() {
       animations.apply(style, &longhands, animation_phase);
     }
@@ -3188,6 +3205,16 @@ pub struct StyleDeclarationBlock {
   pub importance: DeclarationImportance,
   /// The declarations parsing dropped from this block.
   pub(crate) ignored: ThinVec<IgnoredDeclaration>,
+  /// What to warn of when a style sheet's rule first matches.
+  pub(crate) warnings: ThinVec<Arc<HeldWarning>>,
+}
+
+/// A style object's value that did not parse.
+struct DroppedObjectValue {
+  key: String,
+  property: PropertyId,
+  value: String,
+  message: String,
 }
 
 impl StyleDeclarationBlock {
@@ -3228,16 +3255,17 @@ impl StyleDeclarationBlock {
     self.declarations.push(declaration);
   }
 
-  /// Appends what the `key: value` entry of a style object declares, or records it as ignored.
+  /// Appends what the `key: value` entry of a style object declares, or records it as ignored,
+  /// giving back a dropped value and its warning.
   fn push_object_entry(
     &mut self,
     key: Cow<'_, str>,
     css_input: CssInput<'_>,
     values: Option<&ParsedValues>,
-  ) {
+  ) -> Option<DroppedObjectValue> {
     // `undefined` / `null` values are how JS callers express "no declaration".
     if matches!(css_input, CssInput::Unexpected(CssUnexpected::Unit)) {
-      return;
+      return None;
     }
 
     let property = PropertyId::from_camel_case(&key);
@@ -3249,7 +3277,7 @@ impl StyleDeclarationBlock {
         IgnoredReason::UnknownProperty,
         DeclarationOrigin::StyleObject,
       ));
-      return;
+      return None;
     }
 
     let (css_input, important) = split_important(css_input);
@@ -3274,16 +3302,68 @@ impl StyleDeclarationBlock {
           self.append_parsed_declarations(declarations, important);
         }
         Err(error) => {
-          log::warn!(target: "takumi::style", "ignoring {}", error.message(&key));
+          let value = error.value();
+
           self.ignored.push(IgnoredDeclaration::new(
             key.as_ref(),
-            &error.value(),
+            &value,
             IgnoredReason::InvalidValue,
             DeclarationOrigin::StyleObject,
           ));
+
+          // `condition && value` gives `false`, and React writes nothing for it or an empty string.
+          if !(error.is_false()
+            || matches!(error, CssInputParseError::Value { .. }) && value.is_empty())
+          {
+            return Some(DroppedObjectValue {
+              key: key.as_ref().to_owned(),
+              property,
+              value: value.into_owned(),
+              message: error.message(&key),
+            });
+          }
         }
       }
     }
+
+    None
+  }
+
+  /// Warns of each of `dropped` whose loss shows beside what the object did set.
+  fn warn_of_dropped(&self, dropped: Vec<DroppedObjectValue>) {
+    if dropped.is_empty() {
+      return;
+    }
+
+    let set = self.longhands();
+
+    for DroppedObjectValue {
+      key,
+      property,
+      value,
+      message,
+    } in dropped
+    {
+      // A `Webkit` key is the object's spelling of a `-webkit-` property.
+      let prefixed = ["Webkit", "Moz", "ms"]
+        .iter()
+        .any(|prefix| key.starts_with(prefix));
+
+      if !prefixed && drop_shows(&key, property, &value, &set) {
+        log::warn!(target: "takumi::style", "ignoring {message}");
+      }
+    }
+  }
+
+  /// The longhands the block's declarations set.
+  pub(crate) fn longhands(&self) -> PropertyMask {
+    let mut longhands = PropertyMask::new();
+
+    for declaration in &self.declarations {
+      longhands.union(&declaration.affected_longhands());
+    }
+
+    longhands
   }
 
   fn append_parsed_declarations(&mut self, declarations: ParsedDeclarations, important: bool) {
@@ -3310,6 +3390,7 @@ impl StyleDeclarationBlock {
 
     let mut normal = Self {
       ignored: self.ignored,
+      warnings: self.warnings,
       ..Self::default()
     };
     let mut important = Self::default();
@@ -3348,6 +3429,7 @@ impl StyleDeclarationBlock {
       .append(self.declarations.len(), &other.important);
     self.declarations.extend(other.declarations);
     self.ignored.extend(other.ignored);
+    self.warnings.extend(other.warnings);
   }
 
   /// Iterates over the declarations in source order.
@@ -3499,17 +3581,21 @@ impl StyleDeclarationBlock {
       takes_important: true,
     };
     let mut block = Self::default();
+    let mut dropped = DroppedValues::default();
 
     for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
       match result {
         Ok(declarations) => block.append(declarations),
         Err((_, source, location)) => {
           log_ignored(source, location);
-          block
-            .ignored
-            .extend(IgnoredDeclaration::invalid_value(source, origin));
+          dropped.push(source, origin, location);
         }
       }
+    }
+    let set = block.longhands();
+
+    for warning in dropped.report(&set, &mut block.ignored) {
+      warning.say();
     }
     block
   }

@@ -1,4 +1,6 @@
-import { render, type RenderInput, type RenderOptions } from "../render";
+import { warnUnknownOptions } from "@takumi-rs/bindings-js";
+import { imageResponseOptionNames } from "../options";
+import { renderImage, type RenderInput, type RenderOptions } from "../render";
 
 export type ImageResponseResult = Response & {
   readonly ready: Promise<void>;
@@ -35,10 +37,17 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
   // that never await `ready` crash the process with an unhandledRejection.
   ready.catch(() => {});
 
+  const cancellation = new AbortController();
+  const signal = options?.signal
+    ? AbortSignal.any([options.signal, cancellation.signal])
+    : cancellation.signal;
+
   const stream = new ReadableStream({
     async start(controller) {
       try {
-        const image = await render(element, options);
+        const image = await renderImage(element, { ...options, signal });
+
+        signal.throwIfAborted();
         controller.enqueue(image);
         controller.close();
         resolveReady();
@@ -46,9 +55,19 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
         controller.error(error);
 
         rejectReady(error);
+
+        if (cancellation.signal.aborted) {
+          return;
+        }
+
         const errorHandler = options?.onError ?? defaultErrorHandler;
 
         await errorHandler(error);
+      }
+    },
+    cancel(reason) {
+      if (!signal.aborted) {
+        cancellation.abort(reason);
       }
     },
   });
@@ -78,6 +97,8 @@ export class ImageResponse extends Response {
   readonly ready: Promise<void>;
 
   constructor(component: RenderInput, options?: ImageResponseOptions) {
+    warnUnknownOptions("ImageResponse", options, imageResponseOptionNames);
+
     const { stream, ready } = renderStream(component, options);
     const headers = new Headers(options?.headers);
 

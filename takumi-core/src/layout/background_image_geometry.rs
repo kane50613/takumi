@@ -4,6 +4,8 @@
 //! `DrawTiledBackground` (`box_painter_base.cc`) derives from it. Follows Blink under the notice in
 //! LICENSE-CHROMIUM.
 
+use std::ops::RangeInclusive;
+
 use smallvec::SmallVec;
 
 use crate::resources::image::ImageSource;
@@ -17,18 +19,10 @@ use crate::{
   style::{
     AbsoluteColor, BackgroundClip, BackgroundImage, BackgroundOrigin, BackgroundRepeat,
     BackgroundRepeatStyle, BackgroundSize, BlendMode, BorderCollapse, BorderStyle,
-    BoxDecorationBreak, ComputedStyle, IntrinsicSizing, Length, PositionComponent, PositionValue,
-    SizingContext,
+    BoxDecorationBreak, CompositeOperator, ComputedStyle, IntrinsicSizing, Length, MaskBox,
+    PositionComponent, PositionValue, SizingContext, repeated_list_value,
   },
 };
-
-/// The value for one layer: CSS cycles the shorter list over the layers.
-fn cycled<T: Clone + Default>(values: &[T], index: usize) -> T {
-  if values.is_empty() {
-    return T::default();
-  }
-  values[index % values.len()].clone()
-}
 
 /// One `background-image` or `mask-image` layer, resolved.
 pub struct BackgroundLayer<'i> {
@@ -38,11 +32,24 @@ pub struct BackgroundLayer<'i> {
   pub tiling: ImageTiling,
   /// Its `background-blend-mode`.
   pub blend_mode: BlendMode,
+  /// A mask layer's `mask-composite`, source-over for the bottom layer as Blink's
+  /// `ShouldApplyBlendOperation` leaves it.
+  pub composite: CompositeOperator,
+  /// A mask layer's `mask-clip`.
+  pub clip: MaskBox,
+}
+
+/// The box `values` names for the mask layer at `index`, the border box where they name none.
+fn mask_box(values: &[MaskBox], index: usize) -> MaskBox {
+  if values.is_empty() {
+    return MaskBox::BorderBox;
+  }
+  values[index % values.len()]
 }
 
 /// Blink's `EFillLayerType`: whether a layer paints a background or a mask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FillLayerType {
+pub(crate) enum FillLayerType {
   Background,
   Mask,
 }
@@ -89,6 +96,9 @@ pub struct FillLayers<'s> {
   blend_modes: &'s [BlendMode],
   clip: FillBox,
   origin: FillBox,
+  mask_clips: &'s [MaskBox],
+  mask_origins: &'s [MaskBox],
+  composites: &'s [CompositeOperator],
 }
 
 impl<'s> FillLayers<'s> {
@@ -102,10 +112,13 @@ impl<'s> FillLayers<'s> {
       blend_modes: &style.background_data.background_blend_mode,
       clip: style.background_data.background_clip.into(),
       origin: style.background_data.background_origin.into(),
+      mask_clips: &[],
+      mask_origins: &[],
+      composites: &[],
     }
   }
 
-  /// The `mask-*` lists, which blend nothing and clip to and position against the border box.
+  /// The `mask-*` lists, which blend nothing.
   pub fn mask(style: &'s ComputedStyle) -> Self {
     Self {
       kind: FillLayerType::Mask,
@@ -115,6 +128,9 @@ impl<'s> FillLayers<'s> {
       blend_modes: &[],
       clip: FillBox::Border,
       origin: FillBox::Border,
+      mask_clips: &style.misc2_data.mask_clip,
+      mask_origins: &style.misc2_data.mask_origin,
+      composites: &style.misc2_data.mask_composite,
     }
   }
 
@@ -145,7 +161,13 @@ impl<'s> FillLayers<'s> {
             x: -paint_context.paint_offset.x,
             y: -paint_context.paint_offset.y,
           }),
-          blend_mode: cycled(self.blend_modes, index),
+          blend_mode: repeated_list_value(self.blend_modes, index),
+          composite: if index + 1 == images.len() {
+            CompositeOperator::SourceOver
+          } else {
+            repeated_list_value(self.composites, index)
+          },
+          clip: mask_box(self.mask_clips, index),
         })
       })
       .collect()
@@ -164,23 +186,31 @@ impl<'s> FillLayers<'s> {
         BackgroundRepeatStyle::Repeat | BackgroundRepeatStyle::Round
       )
     };
-    let BackgroundRepeat(x, y) = cycled(self.repeats, index);
+    let BackgroundRepeat(x, y) = repeated_list_value(self.repeats, index);
 
-    cycled(self.blend_modes, index) == BlendMode::Normal
+    repeated_list_value(self.blend_modes, index) == BlendMode::Normal
       && tiles(x)
       && tiles(y)
       && image_is_opaque(image, context)
   }
 
   fn layer(&self, index: usize, image: &BackgroundImage, context: &RenderContext) -> FillLayer {
+    let (clip, origin) = match self.kind {
+      FillLayerType::Background => (self.clip, self.origin),
+      FillLayerType::Mask => (
+        BackgroundOrigin::from(mask_box(self.mask_clips, index)).into(),
+        BackgroundOrigin::from(mask_box(self.mask_origins, index)).into(),
+      ),
+    };
+
     FillLayer {
       kind: self.kind,
       image: LayerImage::of(image, context),
-      size: cycled(self.sizes, index),
-      position: cycled(self.positions, index),
-      repeat: cycled(self.repeats, index),
-      clip: self.clip,
-      origin: self.origin,
+      size: repeated_list_value(self.sizes, index),
+      position: repeated_list_value(self.positions, index),
+      repeat: repeated_list_value(self.repeats, index),
+      clip,
+      origin,
     }
   }
 }
@@ -396,14 +426,20 @@ impl BoxBackgroundPaintContext {
     }
   }
 
-  /// The context a mask layer of the box of `size` at `paint_offset` sees: its border box alone,
-  /// as `mask-clip` and `mask-origin` both default to it.
-  pub fn mask(size: Size<f32>, paint_offset: Point<f32>) -> Self {
+  /// The context a mask layer of the box of `layout` at `paint_offset` sees.
+  pub fn mask(layout: ComputedLayout, paint_offset: Point<f32>) -> Self {
+    let strut = |sides: Rect<f32>| BoxStrut {
+      top: LayoutUnit::from_float(sides.top),
+      right: LayoutUnit::from_float(sides.right),
+      bottom: LayoutUnit::from_float(sides.bottom),
+      left: LayoutUnit::from_float(sides.left),
+    };
+
     Self {
       paint_offset,
-      border_box: UnitRect::nearest(paint_offset, size),
-      border: BoxStrut::default(),
-      padding: BoxStrut::default(),
+      border_box: UnitRect::nearest(paint_offset, layout.size),
+      border: strut(layout.border),
+      padding: strut(layout.padding),
       obscuring: Rect {
         top: false,
         right: false,
@@ -1180,37 +1216,80 @@ impl ImageTiling {
 
   /// The tile origins on each axis whose tiles meet `dest`.
   pub fn origins(&self) -> (SmallVec<[f32; 1]>, SmallVec<[f32; 1]>) {
+    self.origins_within(self.dest)
+  }
+
+  /// The tile origins on each axis whose tiles meet the part of `dest` inside `area`.
+  pub fn origins_within(&self, area: Rect<f32>) -> (SmallVec<[f32; 1]>, SmallVec<[f32; 1]>) {
+    let (columns, rows) = self.tiles_within(area);
     let step = self.step();
 
     (
-      axis_origins(
+      axis_origins(self.phase.x, step.width, columns),
+      axis_origins(self.phase.y, step.height, rows),
+    )
+  }
+
+  /// The origin of the only tile that meets `dest`, or `None` when several do or none does.
+  pub fn lone_origin(&self) -> Option<Point<f32>> {
+    let (columns, rows) = self.tiles_within(self.dest);
+
+    if columns.start() != columns.end() || rows.start() != rows.end() {
+      return None;
+    }
+
+    let step = self.step();
+
+    Some(Point {
+      x: axis_origin(self.phase.x, step.width, *columns.start()),
+      y: axis_origin(self.phase.y, step.height, *rows.start()),
+    })
+  }
+
+  /// The columns and rows of tiles, counted from `phase`, that meet the part of `dest` inside
+  /// `area`.
+  fn tiles_within(&self, area: Rect<f32>) -> (RangeInclusive<i64>, RangeInclusive<i64>) {
+    let step = self.step();
+
+    (
+      axis_tiles(
         self.phase.x,
         self.tile.width,
         step.width,
-        self.dest.left,
-        self.dest.right,
+        self.dest.left.max(area.left),
+        self.dest.right.min(area.right),
       ),
-      axis_origins(
+      axis_tiles(
         self.phase.y,
         self.tile.height,
         step.height,
-        self.dest.top,
-        self.dest.bottom,
+        self.dest.top.max(area.top),
+        self.dest.bottom.min(area.bottom),
       ),
     )
   }
 }
 
-/// Origins `phase + k * step` whose tiles of `tile` meet `start..end`.
-fn axis_origins(phase: f32, tile: f32, step: f32, start: f32, end: f32) -> SmallVec<[f32; 1]> {
+/// Each `index` whose tile of `tile` at `phase + index * step` meets `start..end`.
+fn axis_tiles(phase: f32, tile: f32, step: f32, start: f32, end: f32) -> RangeInclusive<i64> {
+  if start >= end {
+    return RangeInclusive::new(1, 0);
+  }
+
   let phase = f64::from(phase);
   let step = f64::from(step);
   let first = ((f64::from(start) - f64::from(tile) - phase) / step).floor() as i64 + 1;
   let last = ((f64::from(end) - phase) / step).ceil() as i64 - 1;
 
-  (first..=last)
-    .map(|index| (phase + index as f64 * step) as f32)
-    .collect()
+  first..=last
+}
+
+fn axis_origins(phase: f32, step: f32, tiles: RangeInclusive<i64>) -> SmallVec<[f32; 1]> {
+  tiles.map(|index| axis_origin(phase, step, index)).collect()
+}
+
+fn axis_origin(phase: f32, step: f32, index: i64) -> f32 {
+  (f64::from(phase) + index as f64 * f64::from(step)) as f32
 }
 
 #[cfg(test)]
@@ -1239,7 +1318,13 @@ mod tests {
   fn calculate(fill_layer: &FillLayer, size: Size<f32>) -> BackgroundImageGeometry {
     calculate_in(
       fill_layer,
-      &BoxBackgroundPaintContext::mask(size, Point::ZERO),
+      &BoxBackgroundPaintContext::mask(
+        ComputedLayout {
+          size,
+          ..Default::default()
+        },
+        Point::ZERO,
+      ),
     )
   }
 
@@ -1424,5 +1509,56 @@ mod tests {
     );
 
     assert_eq!(geometry.tiling(&fill_layer.image), None);
+  }
+
+  fn tiling(dest_height: f32, spacing: f32) -> ImageTiling {
+    ImageTiling {
+      dest: Rect {
+        left: 0.0,
+        top: 0.0,
+        right: 10.0,
+        bottom: dest_height,
+      },
+      phase: Point { x: 0.0, y: -5.0 },
+      tile: Size::new(10.0, 10.0),
+      image_size: Size::new(10.0, 10.0),
+      spacing: Size::new(0.0, spacing),
+    }
+  }
+
+  #[test]
+  fn origins_within_keeps_the_tiles_that_meet_the_area() {
+    let area = Rect {
+      left: -4.0,
+      top: 30.0,
+      right: 4.0,
+      bottom: 50.0,
+    };
+    let (xs, ys) = tiling(1000.0, 0.0).origins_within(area);
+
+    assert_eq!(xs.as_slice(), [0.0]);
+    assert_eq!(ys.as_slice(), [25.0, 35.0, 45.0]);
+    assert!(tiling(20.0, 0.0).origins_within(area).1.is_empty());
+
+    let below = Rect {
+      top: 21.0,
+      bottom: 22.0,
+      ..area
+    };
+
+    assert!(tiling(20.0, 0.0).origins_within(below).1.is_empty());
+  }
+
+  #[test]
+  fn lone_origin_counts_every_tile_in_dest() {
+    assert_eq!(
+      tiling(5.0, 0.0).lone_origin(),
+      Some(Point { x: 0.0, y: -5.0 })
+    );
+    assert_eq!(tiling(6.0, 0.0).lone_origin(), None);
+    assert_eq!(
+      tiling(6.0, 1.0).lone_origin(),
+      Some(Point { x: 0.0, y: -5.0 })
+    );
   }
 }

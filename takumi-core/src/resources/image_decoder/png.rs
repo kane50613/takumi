@@ -1,6 +1,6 @@
 //! PNG stills, streamed downscaling, and APNG timelines.
 
-use std::{io::Cursor, iter::from_fn, sync::Arc};
+use std::{io::Cursor, sync::Arc};
 
 use png::{
   BitDepth, BlendOp, ColorType, Decoder as PngRowDecoder, DecodingError, DisposeOp, FrameControl,
@@ -11,7 +11,7 @@ use zlib_rs::crc32::crc32;
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
   MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, MAX_IMAGE_DIMENSION, PNG_SIGNATURE,
-  check_dimensions, covers_canvas, fit_to_target, rgba_buffer,
+  check_dimensions, covers_canvas, fit_to_target, png_chunks, rgba_buffer,
 };
 use crate::resources::{
   image_buffer::{ImageBuffer, premultiply_rgba_in_place},
@@ -127,25 +127,6 @@ pub(super) fn decode_png_scaled(
 /// Whether the PNG carries an `acTL` animation control chunk.
 pub(crate) fn is_apng(bytes: &[u8]) -> bool {
   bytes.starts_with(&PNG_SIGNATURE) && png_chunks(bytes).any(|(id, ..)| &id == b"acTL")
-}
-
-/// Chunks of a PNG stream, as `(type, data)` pairs.
-fn png_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8], u32)> {
-  let mut offset = PNG_SIGNATURE.len();
-  from_fn(move || {
-    let header: [u8; 8] = bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?;
-    let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
-    let start = offset + 8;
-    let end = start.checked_add(length)?;
-    let data = bytes.get(start..end)?;
-    let crc: [u8; 4] = bytes.get(end..end.checked_add(4)?)?.try_into().ok()?;
-    offset = end + 4;
-    Some((
-      [header[4], header[5], header[6], header[7]],
-      data,
-      u32::from_be_bytes(crc),
-    ))
-  })
 }
 
 /// The CRC a PNG chunk of type `id` holding `data` carries.
@@ -492,39 +473,22 @@ impl ApngCanvas {
     }
 
     let (rows, columns) = self.clamped_span(frame);
+    let columns = columns as usize;
     for row in 0..rows {
       let source_row = row as usize * frame.width as usize * channels;
       let target_row = ((frame.y_offset + row) * self.width + frame.x_offset) as usize * 4;
+      let source = &subframe[source_row..][..columns * channels];
+      let target = &mut self.pixels[target_row..][..columns * 4];
 
-      // Replacing RGBA is the same bytes on both sides, so the row copies whole.
-      if channels == 4 && frame.blend_op == BlendOp::Source {
-        let span = columns as usize * 4;
-        self.pixels[target_row..target_row + span]
-          .copy_from_slice(&subframe[source_row..source_row + span]);
-        continue;
-      }
-
-      for column in 0..columns {
-        let source = source_row + column as usize * channels;
-        let pixel = match channels {
-          4 => [
-            subframe[source],
-            subframe[source + 1],
-            subframe[source + 2],
-            subframe[source + 3],
-          ],
-          _ => [
-            subframe[source],
-            subframe[source],
-            subframe[source],
-            subframe[source + 1],
-          ],
-        };
-
-        let target = target_row + column as usize * 4;
-        match frame.blend_op {
-          BlendOp::Source => self.pixels[target..target + 4].copy_from_slice(&pixel),
-          BlendOp::Over => blend_over(&mut self.pixels[target..target + 4], pixel),
+      match (channels, frame.blend_op) {
+        (4, BlendOp::Source) => target.copy_from_slice(source),
+        (4, BlendOp::Over) => blend_row_over(target.as_chunks_mut().0, source.as_chunks().0),
+        (_, BlendOp::Source) => expand_gray_alpha(source, target),
+        (_, BlendOp::Over) => {
+          let targets = target.as_chunks_mut().0;
+          for (target, &[gray, alpha]) in targets.iter_mut().zip(source.as_chunks().0) {
+            blend_over(target, [gray, gray, gray, alpha]);
+          }
         }
       }
     }
@@ -557,10 +521,28 @@ impl ApngCanvas {
   }
 }
 
+/// [`blend_over`] along a row, a run at a time where the source is all opaque or all transparent.
+fn blend_row_over(target: &mut [[u8; 4]], source: &[[u8; 4]]) {
+  const RUN: usize = 8;
+
+  for (target, source) in target.chunks_mut(RUN).zip(source.chunks(RUN)) {
+    let all = source.iter().fold(u8::MAX, |all, pixel| all & pixel[3]);
+    let any = source.iter().fold(0, |any, pixel| any | pixel[3]);
+
+    if all == u8::MAX {
+      target.copy_from_slice(source);
+    } else if any != 0 {
+      for (target, &source) in target.iter_mut().zip(source) {
+        blend_over(target, source);
+      }
+    }
+  }
+}
+
 /// Straight-alpha source-over, as the APNG spec defines `BlendOp::Over`.
-fn blend_over(target: &mut [u8], source: [u8; 4]) {
+fn blend_over(target: &mut [u8; 4], source: [u8; 4]) {
   if source[3] == u8::MAX {
-    target.copy_from_slice(&source);
+    *target = source;
     return;
   }
   if source[3] == 0 {
@@ -649,6 +631,37 @@ mod tests {
       )
       .unwrap();
       assert_eq!(streamed.data(), resized.data(), "{algorithm:?}");
+    }
+  }
+
+  #[test]
+  fn a_row_blends_as_its_pixels_do_one_by_one() {
+    for length in 0..40 {
+      for mix in 0..4 {
+        let pixels = |seed: usize| -> Vec<[u8; 4]> {
+          (0..length)
+            .map(|index| {
+              let value = (index * 37 + seed * 101) as u8;
+              let alpha = match (mix, index / 9 % 3) {
+                (0, _) | (1..3, 0) => u8::MAX,
+                (1, _) | (2, 1) => 0,
+                _ => value,
+              };
+
+              [value, value ^ 0x5A, value.wrapping_mul(3), alpha]
+            })
+            .collect()
+        };
+        let (mut row, source) = (pixels(1), pixels(2));
+        let mut single = row.clone();
+
+        blend_row_over(&mut row, &source);
+        for (target, &source) in single.iter_mut().zip(&source) {
+          blend_over(target, source);
+        }
+
+        assert_eq!(row, single, "{length} pixels, mix {mix}");
+      }
     }
   }
 

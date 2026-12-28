@@ -2580,6 +2580,35 @@ fn measured_html(html: &str) -> MeasuredNode {
   measure_with_css(Node::container([node]), "body { margin: 0 }")
 }
 
+/// The offset of the first box `width` wide under `node`.
+fn x_of_width(node: &MeasuredNode, width: f32) -> Option<f32> {
+  if node.width == width {
+    return Some(node.transform[4]);
+  }
+
+  node
+    .children
+    .iter()
+    .find_map(|child| x_of_width(child, width))
+}
+
+/// `align` centers a block inside an inline box as it does the cell's own block, since the
+/// anonymous block around it inherits `text-align`.
+#[test]
+fn a_cell_align_centers_a_block_inside_an_inline_box() {
+  let x = |content: &str| {
+    let html = format!(
+      r#"<table width="300" cellspacing="0" cellpadding="0"><tr><td align="center">{content}</td></tr></table>"#
+    );
+
+    x_of_width(&measured_html(&html), 100.0)
+  };
+  let block = r#"<div style="width: 100px; height: 10px"></div>"#;
+
+  assert_eq!(x(block), Some(100.0));
+  assert_eq!(x(&format!("<span>{block}</span>")), Some(100.0));
+}
+
 /// HTML renders a closed `<details>` as its summary alone, an open one whole, and a `<details>`
 /// without a summary under the default one. https://github.com/kane50613/takumi/issues/2958
 #[test]
@@ -2978,4 +3007,225 @@ fn a_reverted_border_color_stays_light_on_an_hr() {
 
   assert_eq!(pixels("border-color: revert"), pixels(""));
   assert_ne!(pixels("border-color: red"), pixels(""));
+}
+
+fn measure_html(html: &str) -> MeasuredNode {
+  let options = FromHtmlOptions::builder()
+    .presets(StylePresets::chromium())
+    .build();
+  let node = Node::from_html(html, options).expect("html should parse");
+
+  measure_with_css(Node::container([node]), "").children[0].clone()
+}
+
+#[test]
+fn wbr_breaks_a_word_that_overflows() {
+  let height = |html: &str| measure_html(html).height;
+  let one = height(r#"<div style="width: 90px">Workspace</div>"#);
+
+  for white_space in ["normal", "nowrap"] {
+    let two = height(&format!(
+      r#"<div style="width: 90px; white-space: {white_space}">Workspace<wbr>Workspace</div>"#
+    ));
+
+    assert!(two > one * 1.5, "{white_space}: {two} {one}");
+  }
+}
+
+#[test]
+fn a_fieldset_grows_to_its_min_content_width() {
+  let width = |style: &str| {
+    measure_html(&format!(
+      r#"<fieldset style="width: 100px; margin: 0; padding: 0; border: 0; {style}"><div style="width: 300px"></div></fieldset>"#
+    ))
+    .width
+  };
+
+  assert_eq!(width(""), 300.0);
+  assert_eq!(width("min-width: 0"), 100.0);
+}
+
+#[test]
+fn a_tall_select_centers_its_label() {
+  let inner_top = |height: u32| {
+    let select = measure_html(&format!(
+      r#"<select style="height: {height}px"><option>All</option></select>"#
+    ));
+
+    select.children[0].transform[5] - select.transform[5]
+  };
+
+  assert_eq!(inner_top(60) - inner_top(40), 10.0);
+}
+
+#[test]
+fn nth_child_counts_the_siblings_its_selector_list_matches() {
+  let item = |class: &str| Node::container([]).with_class_name(class);
+  let widths = |css: &str| {
+    let root = Node::container([item("i"), item("i k"), item("i"), item("i k")]);
+    let result = measure_with_css(
+      root,
+      &format!(".i {{ display: block; width: 10px; height: 10px }} {css}"),
+    );
+
+    result
+      .children
+      .iter()
+      .map(|child| child.width)
+      .collect::<Vec<_>>()
+  };
+
+  assert_eq!(
+    widths(".i:nth-child(1 of .k) { width: 20px }"),
+    [10.0, 20.0, 10.0, 10.0]
+  );
+  assert_eq!(
+    widths(".i:nth-last-child(1 of .k) { width: 20px }"),
+    [10.0, 10.0, 10.0, 20.0]
+  );
+  assert_eq!(
+    widths(".i:nth-child(2n of .k) { width: 20px }"),
+    [10.0, 10.0, 10.0, 20.0]
+  );
+}
+
+/// The widths of the `div`s in `body`, each its own `style`, under a 20px Geist root.
+fn cap_widths(styles: &[&str]) -> Vec<f32> {
+  let divs: String = styles
+    .iter()
+    .map(|style| format!(r#"<div style="height: 1px; {style}"></div>"#))
+    .collect();
+  let html =
+    format!(r#"<html style="font: 20px Geist"><body style="margin: 0">{divs}</body></html>"#);
+  let node =
+    Node::from_html(&html, FromHtmlOptions::builder().document(true).build()).expect("parses");
+
+  measure_with_css(node, "").children[0]
+    .children
+    .iter()
+    .map(|child| child.width)
+    .collect()
+}
+
+/// `cap` resolves to the primary font's cap height and `rcap` to the root's, matching Chrome with
+/// the same fonts.
+#[test]
+fn cap_and_rcap_read_the_cap_height_of_the_primary_font() {
+  assert_eq!(
+    cap_widths(&[
+      "font: 100px/1 Geist; width: 1cap",
+      "font: 100px/1 Geist; width: calc((1lh - 1cap) / 2)",
+      "font: 50px Geist; width: 2rcap",
+      "font: 100px Geist; width: max(1cap, 1ex)",
+    ]),
+    [71.0, 14.5, 28.390_625, 71.0]
+  );
+}
+
+/// A font that records no cap height takes its `H` outline or else its ascent, a variable font's
+/// cap height holds across its weights, and the unit scales from a zero to a huge font size, as in
+/// Chrome.
+#[test]
+fn cap_falls_back_to_the_ascent_and_scales_with_the_font() {
+  assert_eq!(
+    cap_widths(&[
+      "font: 100px 'Twemoji Mozilla'; width: 1cap",
+      "font: 100 100px Archivo; width: 1cap",
+      "font: 900 100px Archivo; width: 1cap",
+      "font: 0px Geist; width: 1cap",
+      "font: 10000px Geist; width: 1cap",
+    ]),
+    [87.5, 68.593_75, 68.593_75, 0.0, 7100.0]
+  );
+}
+
+/// A container query's `cap` reads the container's font: 5cap is 355px in 100px Geist.
+#[test]
+fn a_container_query_reads_cap_from_the_container_font() {
+  let width = |query: &str| {
+    let node = Node::from_html(
+      r#"<div class="card"><p class="title">x</p></div>"#,
+      FromHtmlOptions::default(),
+    )
+    .expect("parses");
+    let css = format!(
+      ".card {{ container-type: inline-size; width: 400px; font: 100px Geist }} .title {{ width: 10px; margin: 0 }} @container {query} {{ .title {{ width: 20px }} }}"
+    );
+
+    measure_with_css(Node::container([node]), &css).children[0].children[0].width
+  };
+
+  assert_eq!(width("(min-width: 5cap)"), 20.0);
+  assert_eq!(width("(min-width: 6cap)"), 10.0);
+}
+
+/// A tree built in code has no `<html>` root, so `rcap` reads the initial font at the viewport's
+/// font size, whatever font the element itself uses.
+#[test]
+fn rcap_in_a_tree_without_a_root_reads_the_initial_font() {
+  let width = |family: &str| {
+    let node = Node::from_html(
+      &format!(r#"<div style="font: 100px {family}; width: 10rcap; height: 1px"></div>"#),
+      FromHtmlOptions::default(),
+    )
+    .expect("parses");
+
+    measure_with_css(Node::container([node]), "").children[0].width
+  };
+
+  assert_eq!(width("Geist"), width("Archivo"));
+  assert_eq!(width("Geist"), INITIAL_RCAP * 10.0);
+}
+
+/// The initial font's cap height at the 16px viewport font size.
+const INITIAL_RCAP: f32 = 11.359_375;
+
+/// The top node of a tree built in code reads `cap` and `rcap` from the initial font in its own
+/// `font-size`, and `rcap` in its `line-height`, as a root element does.
+#[test]
+fn a_top_node_resolves_font_size_and_line_height_against_the_initial_font() {
+  let top = |style: &str| {
+    let node = Node::from_html(
+      &format!(r#"<div style="{style}"><div style="width: 10em; height: 1px"></div></div>"#),
+      FromHtmlOptions::default(),
+    )
+    .expect("parses");
+
+    measure_with_css(node, "")
+  };
+
+  for unit in ["cap", "rcap"] {
+    let child = top(&format!("font-size: 2{unit}")).children[0].width;
+
+    assert_eq!(child, INITIAL_RCAP * 20.0, "{unit}");
+  }
+
+  let line = top("font: 100px Archivo; line-height: 10rcap; width: 1lh");
+
+  assert_eq!(line.width, INITIAL_RCAP * 10.0);
+
+  let root = Node::from_html(
+    r#"<html style="font: 2rcap Archivo"><body style="margin: 0"><div style="width: 10rem; height: 1px"></div></body></html>"#,
+    FromHtmlOptions::builder().document(true).build(),
+  )
+  .expect("parses");
+  let root = measure_with_css(root, "");
+
+  assert_eq!(root.children[0].children[0].width, INITIAL_RCAP * 20.0);
+}
+
+/// An SVG image sized in `cap` keeps a positive size, where no font is read.
+#[test]
+fn an_svg_image_sized_in_cap_keeps_a_size() {
+  let node = Node::from_html(
+    r#"<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10cap' height='5cap'%3E%3C/svg%3E">"#,
+    FromHtmlOptions::default(),
+  )
+  .expect("parses");
+  let root = measure_with_css(Node::container([node]), "");
+
+  assert_eq!(
+    (root.children[0].width, root.children[0].height),
+    (60.0, 30.0)
+  );
 }

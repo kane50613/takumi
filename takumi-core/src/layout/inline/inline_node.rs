@@ -28,7 +28,7 @@ use crate::{
       previous_character::PreviousCharacter,
     },
     list_marker::width_of_symbol,
-    node::{Node, NodeKind},
+    node::{HtmlTag, Node, NodeKind},
     tree::{NodeOrigin, RenderNode},
   },
   style::{
@@ -250,6 +250,8 @@ impl<'c> InlineNode<'c> {
           } else if node.context.style.base_data.float != Float::None {
             builder.append_floating(LayoutObject::Box(node));
             previous_character.pass_box(node);
+          } else if node.is_wbr() {
+            builder.append_break_opportunity(LayoutObject::Box(node));
           } else if node.is_atomic_inline() {
             if node.is_outside_list_marker() {
               builder.append_opaque(InlineItemType::ListMarker, LayoutObject::Box(node));
@@ -729,6 +731,15 @@ impl RenderNode {
       .is_some_and(|node| node.is_br() || self.is_text_run)
   }
 
+  /// Blink's `LayoutWordBreak`, which `HTMLWBRElement` creates whatever styles it.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/html/html_wbr_element.cc>
+  fn is_wbr(&self) -> bool {
+    self
+      .node
+      .as_ref()
+      .is_some_and(|node| node.is_element(HtmlTag::Wbr))
+  }
+
   /// Blink's `IsAtomicInline`.
   pub(crate) fn is_atomic_inline(&self) -> bool {
     self.is_inline_atomic_container()
@@ -753,7 +764,7 @@ mod tests {
     fonts::shaping::testing::GEIST,
     layout::{
       inline::{
-        inline_item::{InlineItem, InlineItemType, LayoutObject},
+        inline_item::{InlineItem, InlineItemType, LayoutObject, inline_box_edges_empty},
         inline_node::InlineNode,
         inline_node_data::InlineNodeData,
         testing::render_root,
@@ -1128,6 +1139,28 @@ mod tests {
     assert!(items[0].should_create_box_fragment);
     assert_eq!(items[2].item_type, InlineItemType::OpenTag);
     assert!(!items[2].should_create_box_fragment);
+  }
+
+  #[test]
+  fn an_inline_edge_of_zero_percent_is_empty() {
+    for (css, empty) in [
+      (".span { padding: 0px; margin: 0px }", true),
+      (".span { padding: 0%; margin: 0% }", true),
+      (".span { padding: 1% }", false),
+      (".span { margin: 1% }", false),
+    ] {
+      let tree = render_tree(
+        block([Node::container([]).with_class_name("span"), span("a")]),
+        css,
+      );
+      let children = tree.children.as_deref().expect("children");
+
+      assert_eq!(
+        inline_box_edges_empty(&children[0]),
+        (empty, empty),
+        "{css}"
+      );
+    }
   }
 
   #[test]

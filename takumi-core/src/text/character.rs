@@ -155,10 +155,12 @@ pub(crate) fn script(c: char) -> Script {
 }
 
 pub(crate) fn is_mandatory_break(c: char) -> bool {
-  matches!(
-    c,
-    '\u{A}' | '\u{B}' | '\u{C}' | '\u{D}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-  )
+  matches!(c, '\u{A}' | '\u{B}' | '\u{C}' | '\u{D}' | '\u{85}') || is_separator(c)
+}
+
+/// LINE SEPARATOR or PARAGRAPH SEPARATOR.
+pub(crate) fn is_separator(c: char) -> bool {
+  matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 /// Blink's `HasLikelyScript`.

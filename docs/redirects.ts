@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 // The first match wins. A trailing `*` matches the rest of the path and carries it to a `*` target.
 const redirects: [from: string, to: string][] = [
+  ["/rss.xml", "/blog/rss.xml"],
   ["/docs/integration/rust", "https://docs.rs/takumi"],
   ["/docs/integration", "/docs/frameworks"],
   ["/docs/integration/*", "/docs/frameworks/*"],
@@ -53,12 +54,39 @@ function route([from, to]: [string, string]) {
   return { src: `^${escape(from)}/?$`, status: 301, headers: { Location: to } };
 }
 
+// A page and its Markdown share one URL. Prerendered files never reach the server that would choose.
+const PAGE = "^(/docs(?:/[\\w/-]+?)?|(?:/[\\w-]+)?/blog/(?!tags(?:/|$))[\\w-]+)/?$";
+const markdown = [
+  { src: PAGE, headers: { Vary: "Accept" }, continue: true },
+  {
+    src: PAGE,
+    has: [{ type: "header", key: "accept", value: ".*text/markdown.*" }],
+    dest: "$1.md",
+  },
+];
+
+// Public files keep their name across deploys, so they revalidate in the background after a day.
+// Fumapress names its page trees by content.
+const caching = [
+  {
+    src: "^/(?:fonts|home|images|showcase|templates|blog/[\\w-]+)/[^/]+(?:/[^/]+)*\\.(?:avif|webp|png|jpg|svg|woff2)$|^/(?:sticker|logo)\\.svg$",
+    headers: { "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800" },
+    continue: true,
+  },
+  {
+    src: "^/_fumapress/.+\\.[0-9a-f]{16}\\.txt$",
+    headers: { "Cache-Control": "public, max-age=31536000, immutable" },
+    continue: true,
+  },
+];
+
 const config = ".vercel/output/config.json";
 
 if (existsSync(config)) {
   const output = JSON.parse(readFileSync(config, "utf8"));
 
-  output.routes = [...redirects.map(route), ...output.routes];
+  output.routes = [...redirects.map(route), ...markdown, ...caching, ...output.routes];
+  output.images = { ...output.images, formats: ["image/avif", "image/webp"] };
   writeFileSync(config, JSON.stringify(output, null, 2));
 } else if (process.env.VERCEL) {
   throw new Error(`${config} is missing, so the docs redirects would not deploy`);

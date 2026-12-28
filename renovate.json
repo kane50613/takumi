@@ -23,11 +23,6 @@
       "matchPackageNames": ["harfrust", "skrifa", "read-fonts", "font-types", "write-fonts"],
       "enabled": false,
       "description": "The shaping and font stack moves by hand: harfrust and the fontations family resolve to takumi's forks through [patch.crates-io]."
-    },
-    {
-      "matchPackageNames": ["rolldown-plugin-dts"],
-      "allowedVersions": "<0.28.0",
-      "description": "0.28 needs rolldown 1.2, which tsdown does not use yet. Under an older rolldown its CommonJS declarations lose `export =`, and attw rejects @takumi-rs/image-response."
     }
   ]
 }

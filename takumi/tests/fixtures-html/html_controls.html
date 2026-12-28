@@ -1,0 +1,88 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="takumi-presets" content="chromium" />
+    <title>html_controls</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      .page {
+        width: 100%;
+        height: 100%;
+        padding: 12px;
+        background: white;
+        font-size: 16px;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        height: 30px;
+        margin-bottom: 8px;
+      }
+      .off {
+        appearance: none;
+      }
+    </style>
+  </head>
+  <body style="margin: 0; width: 480px; height: 320px">
+    <div class="page">
+      <div style="margin-bottom: 8px">
+        A<input type="checkbox" />B<input type="checkbox" checked />C<input type="radio" />D<input
+          type="radio"
+          checked
+        />E<input type="checkbox" disabled />F<input type="checkbox" checked disabled /><input
+          type="radio"
+          disabled
+        /><input type="radio" checked disabled />
+      </div>
+      <div class="row">
+        <input type="checkbox" checked style="accent-color: #c2185b" />
+        <input type="radio" checked style="accent-color: #c2185b" />
+        <input type="checkbox" checked style="accent-color: #ffeb3b" />
+        <input type="radio" checked style="accent-color: #ffeb3b" />
+        <input type="checkbox" checked style="width: 26px; height: 26px" />
+        <input type="radio" style="width: 26px; height: 26px" />
+      </div>
+      <div class="row">
+        <input type="checkbox" class="off" />[x]
+        <input
+          type="checkbox"
+          class="off"
+          style="width: 20px; height: 20px; border: 2px solid red"
+        />
+        <input
+          type="radio"
+          checked
+          class="off"
+          style="width: 20px; height: 20px; background: teal; border-radius: 50%"
+        />
+      </div>
+      <div class="row">
+        <progress></progress>
+        <progress value="0.3"></progress>
+        <progress value="70" max="100" style="accent-color: #c2185b"></progress>
+        <progress value="1"></progress>
+      </div>
+      <div class="row">
+        <progress value="0.5" class="off">50%</progress>
+        <progress value="0.5" style="border: 1px solid red">half</progress>
+        <progress value="0.02" style="width: 200px; height: 30px"></progress>
+      </div>
+      <div class="row">
+        <meter value="0.6">60%</meter>
+        <meter value="0.2" low="0.3" high="0.7" optimum="0.9"></meter>
+        <meter value="0.5" low="0.3" high="0.7" optimum="0.9"></meter>
+        <meter value="9" max="10" low="3" high="7" optimum="1"></meter>
+        <meter value="0"></meter>
+      </div>
+      <div class="row">
+        <meter value="0.6" style="width: 200px; height: 30px"></meter>
+        <meter value="0.6" class="off"></meter>
+        <meter value="0.6" style="background: #333"></meter>
+      </div>
+      <div>T <progress value="0.5"></progress> <meter value="0.5"></meter> T</div>
+    </div>
+  </body>
+</html>

@@ -3,6 +3,7 @@ use std::{
   fmt::{self, Write},
   mem::take,
   ops::Deref,
+  slice::from_ref,
   sync::{
     Arc, LazyLock,
     atomic::{AtomicUsize, Ordering},
@@ -12,7 +13,7 @@ use std::{
 use cssparser::*;
 use precomputed_hash::PrecomputedHash;
 use selectors::parser::{
-  NonTSPseudoClass, ParseRelative, PseudoElement as PseudoElementTrait,
+  Component, NonTSPseudoClass, ParseRelative, PseudoElement as PseudoElementTrait, Selector,
   SelectorImpl as SelectorImplTrait, SelectorList,
 };
 
@@ -31,10 +32,11 @@ use crate::{
   keyframes::parse_keyframe_prelude,
   matching::RuleIndex,
   style::{
-    BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, FromCssStr,
-    IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, LonghandId,
-    PropertySyntax, RawDeclaration, RawDeclarationParser, Registrations, Stamped, StyleDeclaration,
-    StyleDeclarationBlock, expand_apply, supports::parse_supports_condition,
+    BreakpointOverrides, ContainerQuery, CssWideKeyword, DeclarationOrigin, DroppedValues,
+    FromCssStr, IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, LonghandId,
+    PropertyId, PropertyMask, PropertySyntax, RawDeclaration, RawDeclarationParser, Registrations,
+    Stamped, StyleDeclaration, StyleDeclarationBlock, expand_apply, log_unsupported_property,
+    supports::parse_supports_condition,
   },
   viewport::Viewport,
 };
@@ -389,6 +391,10 @@ impl<'i> selectors::Parser<'i> for TakumiSelectorParser {
     true
   }
 
+  fn parse_nth_child_of(&self) -> bool {
+    true
+  }
+
   fn parse_non_ts_pseudo_class(
     &self,
     name: &str,
@@ -514,6 +520,19 @@ impl RuleDeclarations {
     self.normal.declarations.is_empty() && self.important.declarations.is_empty()
   }
 
+  /// Whether a rule of these would neither set nor warn of anything.
+  fn is_blank(&self) -> bool {
+    self.is_empty() && self.normal.warnings.is_empty()
+  }
+
+  /// The longhands either block sets.
+  fn longhands(&self) -> PropertyMask {
+    let mut longhands = self.normal.longhands();
+
+    longhands.union(&self.important.longhands());
+    longhands
+  }
+
   /// Moves out the declarations parsing dropped from both blocks.
   fn take_ignored(&mut self) -> impl Iterator<Item = IgnoredDeclaration> {
     take(&mut self.normal.ignored)
@@ -540,21 +559,18 @@ struct NestingContext<'a> {
 }
 
 /// The items a rule or declaration list yields, with the invalid ones dropped
-/// when `lossy`, each dropped declaration added to `ignored`, and their errors
+/// when `lossy`, each dropped declaration held in `dropped`, and their errors
 /// kept otherwise.
 fn recover<'i, T>(
   items: impl Iterator<Item = Result<T, (ParseError<StyleSheetParseError>, &'i str, SourceLocation)>>,
   lossy: bool,
-  ignored: &mut Vec<IgnoredDeclaration>,
+  dropped: &mut DroppedValues,
 ) -> impl Iterator<Item = Result<T, ParseError<StyleSheetParseError>>> {
   items.filter_map(move |item| match item {
     Ok(item) => Some(Ok(item)),
     Err((_, source, location)) if lossy => {
       log_ignored(source, location);
-      ignored.extend(IgnoredDeclaration::invalid_value(
-        source,
-        DeclarationOrigin::StyleSheet,
-      ));
+      dropped.push(source, DeclarationOrigin::StyleSheet, location);
       None
     }
     Err((error, ..)) => Some(Err(error)),
@@ -615,6 +631,10 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
     input: &mut Parser<'i>,
     _state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
+    if PropertyId::from_kebab_case(&name) == PropertyId::Ignored {
+      log_unsupported_property(&name, input.current_source_location());
+    }
+
     if !self.takes_important {
       return StyleDeclarationBlock::parse(&name, input, self.origin).map_err(ParseError::into);
     }
@@ -630,6 +650,59 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
 }
 
 impl_parser_traits!(StyleDeclarationParser, StyleDeclarationBlock);
+
+/// The most simple selectors and combinators one selector of a nested rule has once expanded.
+/// Matching walks every copy of the parent, so two `&` in each rule double the work a level.
+const MAX_NESTED_SELECTOR_SIZE: usize = 1 << 14;
+
+/// `nested` with each `&` standing for `parent`, or an error past [`MAX_NESTED_SELECTOR_SIZE`].
+fn expand_nested_selector(
+  nested: &SelectorList<SelectorImpl>,
+  parent: &SelectorList<SelectorImpl>,
+) -> Result<SelectorList<SelectorImpl>, ParseError<StyleSheetParseError>> {
+  let fits = selector_room(parent.slice(), 1, MAX_NESTED_SELECTOR_SIZE).is_some_and(|left| {
+    // `&` becomes an `:is()` around the parent.
+    let parent = MAX_NESTED_SELECTOR_SIZE - left + 1;
+
+    nested
+      .slice()
+      .iter()
+      .all(|selector| selector_room(from_ref(selector), parent, MAX_NESTED_SELECTOR_SIZE).is_some())
+  });
+
+  if !fits {
+    return Err(ParseError::custom(
+      StyleSheetParseErrorKind::InvalidStyleSheet("nested selector is too large".to_owned()),
+    ));
+  }
+  Ok(nested.replace_parent_selector(parent))
+}
+
+/// What `selectors` leave of `room`, each `&` in them taking `parent`, or `None` when they do not
+/// fit.
+fn selector_room(
+  selectors: &[Selector<SelectorImpl>],
+  parent: usize,
+  room: usize,
+) -> Option<usize> {
+  selectors
+    .iter()
+    .flat_map(Selector::iter_raw_match_order)
+    .try_fold(room, |room, component| match component {
+      Component::ParentSelector => room.checked_sub(parent),
+      Component::Is(list) | Component::Where(list) | Component::Negation(list) => {
+        selector_room(list.slice(), parent, room.checked_sub(1)?)
+      }
+      Component::NthOf(nth) => selector_room(nth.selectors(), parent, room.checked_sub(1)?),
+      Component::Host(Some(host)) => selector_room(from_ref(host), parent, room.checked_sub(1)?),
+      Component::Has(relatives) => relatives
+        .iter()
+        .try_fold(room.checked_sub(1)?, |room, relative| {
+          selector_room(from_ref(&relative.selector), parent, room)
+        }),
+      _ => room.checked_sub(1),
+    })
+}
 
 struct NestedStyleRuleParser<'a> {
   parent_selectors: SelectorList<SelectorImpl>,
@@ -692,7 +765,7 @@ impl<'i> QualifiedRuleParser<'i> for NestedStyleRuleParser<'_> {
     _location: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
-    let selectors = nested_selectors.replace_parent_selector(&self.parent_selectors);
+    let selectors = expand_nested_selector(&nested_selectors, &self.parent_selectors)?;
 
     NestingContext {
       scope_body: false,
@@ -793,16 +866,20 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
       takes_important: false,
     };
     let mut declarations = StyleDeclarationBlock::default();
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
 
     for block in recover(
       RuleBodyParser::new(input, &mut declaration_parser),
       self.lossy,
-      &mut ignored,
+      &mut dropped,
     ) {
       declarations.append(block?);
     }
-    declarations.ignored.extend(ignored);
+    let set = declarations.longhands();
+
+    for warning in dropped.report(&set, &mut declarations.ignored) {
+      warning.say();
+    }
 
     Ok(KeyframeRule {
       offsets,
@@ -871,12 +948,14 @@ impl RuleParser {
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
     let lossy = self.lossy;
     let mut fragment = StyleSheetFragment::default();
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
 
-    for nested in recover(StyleSheetParser::new(input, self), lossy, &mut ignored) {
+    for nested in recover(StyleSheetParser::new(input, self), lossy, &mut dropped) {
       fragment.extend(nested?);
     }
-    fragment.ignored.extend(ignored);
+    for warning in dropped.report(&PropertyMask::new(), &mut fragment.ignored) {
+      warning.say();
+    }
 
     Ok(fragment)
   }
@@ -1170,22 +1249,23 @@ impl NestingContext<'_> {
     let mut declarations = RuleDeclarations::default();
     let mut fragment = StyleSheetFragment::default();
     let mut parser = ThemeBlockParser { context: self };
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
 
     for item in recover(
       RuleBodyParser::new(input, &mut parser),
       self.lossy,
-      &mut ignored,
+      &mut dropped,
     ) {
       match item? {
         ThemeBodyItem::Declarations(block) => declarations.push(*block),
         ThemeBodyItem::Keyframes(keyframes) => fragment.extend(keyframes),
       }
     }
+    let warnings = dropped.report(&declarations.longhands(), &mut fragment.ignored);
+    declarations.normal.warnings.extend(warnings);
     fragment.ignored.extend(declarations.take_ignored());
-    fragment.ignored.extend(ignored);
 
-    if !declarations.is_empty() {
+    if !declarations.is_blank() {
       fragment.rules.push(self.rule(selectors, declarations));
     }
 
@@ -1199,14 +1279,19 @@ impl NestingContext<'_> {
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
     let mut parser = KeyframeRuleParser { lossy: self.lossy };
     let mut keyframes = Vec::new();
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
 
     for keyframe in recover(
       StyleSheetParser::new(input, &mut parser),
       self.lossy,
-      &mut ignored,
+      &mut dropped,
     ) {
       keyframes.push(keyframe?);
+    }
+    let mut ignored = Vec::new();
+
+    for warning in dropped.report(&PropertyMask::new(), &mut ignored) {
+      warning.say();
     }
     for keyframe in &mut keyframes {
       ignored.extend(take(&mut keyframe.declarations.ignored));
@@ -1269,11 +1354,15 @@ impl NestingContext<'_> {
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
     let mut declarations = RuleDeclarations::default();
     let mut fragment = StyleSheetFragment::default();
-    let mut ignored = Vec::new();
+    let mut dropped = DroppedValues::default();
+    let mut set = PropertyMask::new();
 
-    for item in recover(RuleBodyParser::new(input, parser), self.lossy, &mut ignored) {
+    for item in recover(RuleBodyParser::new(input, parser), self.lossy, &mut dropped) {
       match item? {
-        StyleRuleBodyItem::Declarations(block) => declarations.push(*block),
+        StyleRuleBodyItem::Declarations(block) => {
+          set.union(&block.longhands());
+          declarations.push(*block);
+        }
         StyleRuleBodyItem::Rules(nested_rules) => {
           fragment.ignored.extend(declarations.take_ignored());
           if !declarations.is_empty() {
@@ -1286,9 +1375,10 @@ impl NestingContext<'_> {
       }
     }
     fragment.ignored.extend(declarations.take_ignored());
-    fragment.ignored.extend(ignored);
+    let warnings = dropped.report(&set, &mut fragment.ignored);
+    declarations.normal.warnings.extend(warnings);
 
-    if !declarations.is_empty() {
+    if !declarations.is_blank() {
       fragment.rules.push(self.rule(selectors, declarations));
     }
 
@@ -1348,7 +1438,8 @@ impl NestingContext<'_> {
         let scope = Arc::new(Scope {
           start: scope
             .start
-            .map(|start| start.replace_parent_selector(parent_selectors)),
+            .map(|start| expand_nested_selector(&start, parent_selectors))
+            .transpose()?,
           end: scope.end,
           owner,
           parent: self.scope.cloned(),
@@ -2129,6 +2220,33 @@ impl StyleSheet {
     &self.ignored
   }
 
+  /// Whether a rule's selector names `class`.
+  pub(crate) fn names_class(&self, class: &str) -> bool {
+    self
+      .rules
+      .iter()
+      .flat_map(|rule| rule.selectors.slice())
+      .any(|selector| {
+        selector.iter_raw_match_order().any(
+          |component| matches!(component, Component::Class(name) if name.as_ref() as &str == class),
+        )
+      })
+  }
+
+  /// Whether a rule or `@property` declares the custom property `name`.
+  pub(crate) fn declares_custom_property(&self, name: &str) -> bool {
+    self.property_rules.iter().any(|rule| rule.name == name)
+      || self.rules.iter().any(|rule| {
+        rule
+          .normal_declarations
+          .iter()
+          .chain(rule.important_declarations.iter())
+          .any(|declaration| {
+            matches!(declaration, StyleDeclaration::CustomProperty(declared, _) if declared == name)
+          })
+      })
+  }
+
   /// Extends the stylesheet with keyframes.
   pub fn extend_keyframes(&mut self, keyframes: Vec<KeyframesRule>) {
     self.keyframes.extend(keyframes);
@@ -2267,6 +2385,7 @@ impl StyleSheet {
     rules.retain(|rule| {
       !rule.normal_declarations.declarations.is_empty()
         || !rule.important_declarations.declarations.is_empty()
+        || !rule.normal_declarations.warnings.is_empty()
     });
 
     Ok(Self {
@@ -3262,6 +3381,35 @@ mod tests {
 
     assert_eq!(sheet.rules.len(), 1);
     assert_eq!(selector_text(&sheet.rules[0]), ":is(.card, .panel) + .item");
+  }
+
+  #[test]
+  fn nested_rules_stop_where_their_selector_grows_too_large() {
+    let nested = |levels: usize| {
+      let css = format!(
+        ".a{{{}color:red{}}}",
+        "& &{".repeat(levels),
+        "}".repeat(levels)
+      );
+
+      StyleSheet::parse(&css)
+    };
+
+    assert!(nested(8).is_ok());
+    assert!(nested(40).is_err());
+  }
+
+  #[test]
+  fn a_long_list_nests_in_a_long_list() {
+    let list = |name: &str| {
+      (0..100)
+        .map(|i| format!("{name}{i} b"))
+        .collect::<Vec<_>>()
+        .join(",")
+    };
+    let sheet = parse_stylesheet(&format!("{}{{{}{{color:red}}}}", list(".a"), list(".c")));
+
+    assert_eq!(sheet.rules.len(), 1);
   }
 
   #[test]

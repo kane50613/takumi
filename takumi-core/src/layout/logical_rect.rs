@@ -6,7 +6,11 @@
 
 use std::ops::{Add, AddAssign, Sub};
 
-use crate::{geometry::Rect, layout_unit::LayoutUnit, style::Direction};
+use crate::{
+  geometry::{Point, Rect},
+  layout_unit::LayoutUnit,
+  style::Direction,
+};
 
 /// Blink's `LogicalOffset`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -21,6 +25,22 @@ impl LogicalOffset {
       inline_offset,
       block_offset,
     }
+  }
+
+  /// Blink's `ConvertToPhysical`: where a box `inner_inline_size` wide lies in one
+  /// `outer_inline_size` wide.
+  pub(crate) fn to_physical(
+    self,
+    direction: Direction,
+    outer_inline_size: LayoutUnit,
+    inner_inline_size: LayoutUnit,
+  ) -> Point<LayoutUnit> {
+    let x = match direction {
+      Direction::Ltr => self.inline_offset,
+      Direction::Rtl => outer_inline_size - self.inline_offset - inner_inline_size,
+    };
+
+    Point::new(x, self.block_offset)
   }
 }
 

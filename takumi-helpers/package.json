@@ -1,6 +1,6 @@
 {
   "name": "@takumi-rs/helpers",
-  "version": "2.23.2",
+  "version": "2.24.2",
   "description": "Convert JSX and HTML to Takumi node trees. Load fonts and emoji.",
   "keywords": [
     "emoji",
@@ -92,6 +92,7 @@
   },
   "scripts": {
     "build": "tsdown --config-loader unrun",
+    "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "tsc --noEmit"
   },
@@ -99,9 +100,9 @@
     "@types/bun": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "hono": "^5.0.0",
+    "hono": "^5.0.3",
     "lucide-react": "catalog:",
-    "preact": "^11.2.0",
+    "preact": "^11.3.0",
     "react": "catalog:",
     "react-dom": "catalog:",
     "tsdown": "catalog:",

@@ -200,6 +200,8 @@ impl StreamResampler {
   }
 
   /// Resamples the current target row vertically, then horizontally, rounding as `imageops` does.
+  #[inline(never)]
+  #[optimize(speed)]
   fn emit(&mut self, left: u32) {
     self.intermediate.fill(0.0);
     for (offset, weight) in self.weights.iter().enumerate() {

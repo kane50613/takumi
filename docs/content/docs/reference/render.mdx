@@ -156,4 +156,4 @@ Takes the same input and returns an SVG string. It does not take `format`, `qual
 
 ## renderAnimation()
 
-Encodes scenes as an animated file. It takes one object with `scenes`, `width`, `height`, and `fps`. `format` is `"webp"` (default), `"apng"`, or `"gif"`. It throws above 90 fps, or 50 fps for GIF. See [Animation](/docs/animation#an-animated-image-with-renderanimation).
+Encodes scenes as an animated file. It takes one object with `scenes`, `width`, `height`, and `fps`. Each scene is `{ node, durationMs }`. It also takes `css`, `fonts`, `images`, and, for native WebP, `quality` and `lossless`. `format` is `"webp"` (default), `"apng"`, or `"gif"`. It throws above 90 fps, or 50 fps for GIF. See [Animation](/docs/animation#an-animated-image-with-renderanimation).

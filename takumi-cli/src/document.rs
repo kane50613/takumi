@@ -6,7 +6,8 @@ use std::{collections::HashMap, error::Error, sync::Arc};
 use takumi::{
   parse_html,
   prelude::{
-    FontSource, Fonts, FromHtmlOptions, ImageSource, ImageSourceInput, Node, NodeKind, StyleSheet,
+    FontSource, Fonts, FromHtmlOptions, ImageSource, ImageSourceInput, Lang, Node, NodeKind,
+    StyleSheet,
   },
 };
 use url::Url;
@@ -22,12 +23,28 @@ pub(crate) struct Document {
   pub(crate) node: Node,
   /// Its own CSS, in cascade order.
   pub(crate) css: Vec<String>,
-  /// The style sheet it renders with, which [`Document::share_style_sheet`] can widen.
+  /// The style sheet it renders with, which [`Document::share_with`] can widen.
   pub(crate) stylesheet: Arc<StyleSheet>,
   pub(crate) base: Url,
+  /// The text of its `<title>`.
+  pub(crate) title: Option<String>,
+  /// The `lang` of its `<html>`.
+  pub(crate) lang: Option<String>,
+  /// The `name` and `content` of its `<meta>` elements.
+  pub(crate) meta: Vec<(String, String)>,
 }
 
 impl Document {
+  /// The non-empty `content` of each `<meta>` named `name`, in document order.
+  pub(crate) fn meta(&self, name: &'static str) -> impl Iterator<Item = &str> {
+    self
+      .meta
+      .iter()
+      .filter(move |(named, _)| named.eq_ignore_ascii_case(name))
+      .map(|(_, content)| content.trim())
+      .filter(|content| !content.is_empty())
+  }
+
   /// Parses the HTML file `html` found at `location` as a whole document, as a browser opens it,
   /// and loads the style sheets it links and imports through `loader`, after `default_css`,
   /// which they override.
@@ -101,16 +118,24 @@ impl Document {
       stylesheet: Arc::new(StyleSheet::parse_owned_list_loosy(css.clone())),
       css,
       base,
+      title: parsed.title,
+      lang: parsed.lang,
+      meta: parsed.meta,
     })
   }
 
-  /// Gives this document and `others` one style sheet: this document's CSS, then each of
+  /// The language its text is in. A `lang` that is not a language tag is ignored.
+  pub(crate) fn language(&self) -> Option<Lang> {
+    self.lang.as_deref().and_then(|tag| Lang::parse(tag).ok())
+  }
+
+  /// Gives `others` this document's language, and all of them one style sheet: this document's CSS, then each of
   /// theirs in order, as a PDF's header and footer share the page's style sheet.
   ///
   /// Approximate: Chromium draws a header or footer template in a frame of its own, so its CSS,
   /// an `@page` rule included, never reaches the page. This follows takumi-pdf's JS API, which
   /// joins them.
-  pub(crate) fn share_style_sheet(&mut self, others: &mut [Document]) {
+  pub(crate) fn share_with(&mut self, others: &mut [Document]) {
     if others.is_empty() {
       return;
     }
@@ -125,6 +150,7 @@ impl Document {
 
     for other in others.iter_mut() {
       other.stylesheet = Arc::clone(&stylesheet);
+      other.lang.clone_from(&self.lang);
     }
     self.stylesheet = stylesheet;
   }

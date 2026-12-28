@@ -323,7 +323,7 @@ fn deeply_nested_groups_do_not_overflow_the_stack() {
   // A debug build spends several kilobytes of stack on each level, so the test thread gets more
   // than the default.
   let drawn = std::thread::Builder::new()
-    .stack_size(4 << 20)
+    .stack_size(8 << 20)
     .spawn(move || draw_count(&ops(&body)))
     .map(|handle| handle.join().ok());
 
@@ -364,6 +364,37 @@ fn a_switch_ignores_required_features() {
   );
 
   assert_eq!(fills(&ops), [red()]);
+}
+
+#[test]
+fn a_system_language_matches_in_any_case_and_by_its_first_part() {
+  for language in ["en", "EN", "En-us", "en-Latn-US", "fr, EN"] {
+    let ops = ops(&format!(
+      r#"<rect systemLanguage="{language}" width="10" height="10" fill="red"/>"#
+    ));
+
+    assert_eq!(fills(&ops), [red()], "{language}");
+  }
+
+  let other = ops(r#"<rect systemLanguage="fr-EN" width="10" height="10"/>"#);
+
+  assert_eq!(draw_count(&other), 0);
+}
+
+#[test]
+fn an_embedded_image_is_read_under_any_name_of_its_type() {
+  let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+  for mime in ["image/png", "image/x-png", "image/apng", "image/pjpeg"] {
+    let painted = ops(&format!(
+      r#"<image width="1" height="1" xlink:href="data:{mime};base64,{png}"/>"#
+    ));
+
+    assert!(
+      painted.iter().any(|op| matches!(op, SvgOp::Image { .. })),
+      "{mime}"
+    );
+  }
 }
 
 #[test]

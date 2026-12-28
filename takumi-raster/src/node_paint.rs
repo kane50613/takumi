@@ -178,7 +178,7 @@ fn within_cell(
 }
 
 /// Runs `paint` with the canvas masked to `shape`, placed under `transform`.
-fn within_shape(
+pub(crate) fn within_shape(
   canvas: &mut Canvas,
   transform: Affine,
   shape: FillShape,
@@ -1063,6 +1063,7 @@ fn draw_background(
 ) -> Result<()> {
   let context = painter.context();
   let background = painter.background();
+  let visible = visible_box(&background, context, canvas);
   let mut device = CanvasDevice::of(canvas, context);
 
   // A blending layer mixes with the layers and color beneath it and nothing behind the box, so
@@ -1082,9 +1083,9 @@ fn draw_background(
 
   let layers = || {
     if isolated || background.clips_in_layer {
-      collect_background_layers(&background, context)
+      collect_background_layers(&background, visible, context)
     } else {
-      background_image_layers(&background, background.border_box(), context)
+      background_image_layers(&background, visible, context)
     }
   };
 
@@ -1105,7 +1106,7 @@ fn draw_background(
     BackgroundClipArea::Inner(clip) => {
       let offset = background.offset;
       let frame_transform = context.transform * Affine::translation(offset.x, offset.y);
-      let layers = background_image_layers(&background, background.border_box(), context)?;
+      let layers = background_image_layers(&background, visible, context)?;
 
       within_shape(canvas, frame_transform, clip.into(), |canvas| {
         draw_frame_layers(layers, &background, frame_transform, context, canvas)
@@ -1115,7 +1116,7 @@ fn draw_background(
       let offset = background.offset;
       let into_frame = Affine::translation(-offset.x, -offset.y);
       let tile = rasterize_layers(
-        collect_background_layers(&background, context)?,
+        collect_background_layers(&background, visible, context)?,
         background.size.map(|size| size as u32),
         context,
         BorderProperties::default(),
@@ -1232,7 +1233,7 @@ pub(crate) fn draw_border_box_layers(
 /// through whatever clip the canvas holds, as Blink's `PaintFillLayer` clips each layer on its own.
 /// A layer whose copies cannot blit draws them as one pattern over the part of the frame the canvas
 /// shows, so their shared edges stay opaque.
-fn draw_frame_layers(
+pub(crate) fn draw_frame_layers(
   layers: TileLayers,
   background: &BoxBackground<'_>,
   frame_transform: Affine,
@@ -1282,6 +1283,27 @@ fn draw_frame_layers(
   Ok(())
 }
 
+/// The part of `background`'s border box that shows on `canvas`, empty when none does.
+pub(crate) fn visible_box(
+  background: &BoxBackground<'_>,
+  context: &RenderContext,
+  canvas: &Canvas,
+) -> Rect<f32> {
+  let offset = background.offset;
+
+  visible_frame(
+    background.size.map(|size| size as u32),
+    context.transform * Affine::translation(offset.x, offset.y),
+    canvas.viewport(),
+  )
+  .map_or(Rect::default(), |frame| Rect {
+    left: offset.x + frame.left as f32,
+    top: offset.y + frame.top as f32,
+    right: offset.x + frame.right as f32,
+    bottom: offset.y + frame.bottom as f32,
+  })
+}
+
 /// The pixels of a frame `size` large that land on `viewport` under `frame_transform`, with one
 /// more on each side for the bilinear taps at the edge.
 fn visible_frame(
@@ -1306,7 +1328,8 @@ fn visible_frame(
   .intersection(&IntRect::from_size(0, 0, size.width, size.height))
 }
 
-/// Blits each tile of `layer`, cutting the ones that cross the edge of `border_box` to it.
+/// Blits each tile of `layer`, cutting the ones that cross the edge of `border_box` to what the
+/// canvas shows inside it.
 fn blit_background_tiles(
   layer: &TileLayer,
   border_box: Rect<f32>,
@@ -1325,6 +1348,19 @@ fn blit_background_tiles(
       let transform = layer.tile_transform(context.transform, *x, *y);
 
       if part.width() != width || part.height() != height {
+        let at = Point {
+          x: transform.x as i32,
+          y: transform.y as i32,
+        };
+        let visible = canvas.viewport().bounds();
+        let Some(part) = IntRect::checked_from_edges(
+          visible.left.saturating_sub(at.x).max(part.left),
+          visible.top.saturating_sub(at.y).max(part.top),
+          visible.right.saturating_sub(at.x).min(part.right),
+          visible.bottom.saturating_sub(at.y).min(part.bottom),
+        ) else {
+          continue;
+        };
         let cut = match cuts.iter().position(|(cut, _)| *cut == part) {
           Some(index) => &cuts[index].1,
           None => {
@@ -1340,7 +1376,7 @@ fn blit_background_tiles(
         canvas.overlay_image(
           cut,
           BorderProperties::default(),
-          transform * Affine::translation(part.left as f32, part.top as f32),
+          Affine::translation((at.x + part.left) as f32, (at.y + part.top) as f32),
           algorithm,
           layer.blend_mode,
         );

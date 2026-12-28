@@ -70,7 +70,7 @@ function TemplateMenu({
 
           return (
             <div key={kind} className="border-b py-1 last:border-b-0">
-              <div className="flex items-center gap-1.5 px-2 py-1 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+              <div className="flex items-center gap-1.5 px-2 py-1 font-mono text-xs text-muted-foreground">
                 <Icon className="size-3" />
                 {label}
               </div>
@@ -146,6 +146,8 @@ export function Toolbar({
             key={id}
             variant="ghost"
             size="sm"
+            aria-label={label}
+            aria-pressed={activeTab === id}
             className={cn(
               "h-6 gap-1 rounded-sm px-2 font-mono text-xs",
               activeTab === id ? "bg-muted text-foreground" : "text-muted-foreground",

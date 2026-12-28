@@ -1,4 +1,4 @@
-import { defaultMaxFetchBytes, fetchOk, type FetchOptions, readBodyLimited } from "../fetch";
+import { defaultMaxFetchBytes, fetchBody, type FetchOptions } from "../fetch";
 import { fetchStored, type MemoryStore } from "./store";
 
 /**
@@ -16,5 +16,5 @@ export function fetchBytes(
     return fetchStored(url, options, options.store, maxBytes);
   }
 
-  return fetchOk(url, options).then((response) => readBodyLimited(response, maxBytes));
+  return fetchBody(url, options, maxBytes).then(({ bytes }) => bytes);
 }

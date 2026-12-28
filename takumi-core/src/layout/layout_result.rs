@@ -414,6 +414,14 @@ impl LayoutResult {
     return false;
   }
 
+  /// A layout that ended with `status` before it had a size.
+  pub(crate) fn failed(status: LayoutStatus) -> Self {
+    Self {
+      status,
+      ..Self::new(LogicalSize::default())
+    }
+  }
+
   /// A successful layout of a border box `size`.
   pub(crate) fn new(size: LogicalSize) -> Self {
     Self {
@@ -489,6 +497,7 @@ impl LayoutResult {
   /// Blink's `LogicalBoxFragment::BaselineMetrics` baseline, none where the line synthesizes one.
   pub(crate) fn inline_baseline(&self, style: &LayoutStyle) -> Option<LayoutUnit> {
     match style.baseline_source {
+      BaselineSource::Auto if style.takes_border_box_baseline => Some(self.size.block_size),
       BaselineSource::Auto if self.forces_inline_baseline_synthesis(style) => None,
       BaselineSource::Auto if self.use_last_baseline_for_inline_baseline => self.last_baseline,
       BaselineSource::Auto | BaselineSource::First => self.first_baseline,

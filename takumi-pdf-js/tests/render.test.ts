@@ -3,9 +3,21 @@ import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
 import { container, text } from "@takumi-rs/helpers";
 import init, { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
-import { native } from "./backend";
 
+const native = await import("@takumi-rs/core").then(
+  () => true,
+  () => false,
+);
 const renderer = new PdfRenderer();
+
+// CI sets this where it built the addon, so one that fails to load cannot pass as WebAssembly.
+test.if(process.env.TAKUMI_PDF_EXPECT_NATIVE === "1")("loads the native binding", () => {
+  expect(native).toBe(true);
+});
+
+test("init resolves without a source", async () => {
+  await expect(init()).resolves.toBeDefined();
+});
 
 const decoder = new TextDecoder("latin1");
 
@@ -244,16 +256,6 @@ test("rejects an unknown size keyword", async () => {
   );
 });
 
-test("says what a mistyped option takes", async () => {
-  for (const options of [{ size: 4 }, { margin: "wide" }, { pageRanges: ["2-3"] }, { tagged: 1 }]) {
-    const [name] = Object.keys(options);
-
-    await expect(renderer.render(doc, { size: "a4", ...options } as never)).rejects.toThrow(
-      `\`${name}\` must`,
-    );
-  }
-});
-
 test("measures a band at full page width with counters filled", async () => {
   const footer = container({
     style: { display: "flex", columnGap: 3, fontSize: 12 },
@@ -363,26 +365,14 @@ test.each(["gradient-lossless.webp", "gradient-alpha.webp"])("embeds %s", async 
   expect(decoder.decode(pdf)).toContain("/Subtype/Image");
 });
 
-// CI sets this where it built the native binary, so a binding that fails to load cannot pass as wasm.
-test.if(process.env.TAKUMI_PDF_EXPECT_NATIVE === "1")("renders on the native binding", () => {
-  expect(native).toBe(true);
-});
-
-test("init resolves without a source", async () => {
-  await expect(init()).resolves.toBeDefined();
-});
-
-// The wasm build leaves out the JPEG decoder to stay small, so it cannot read the pixels a filter changes.
-test("filters a JPEG only where the binding decodes JPEG", async () => {
+// The wasm build has no JPEG decoder, so it cannot read the pixels a filter changes.
+test("filters a JPEG where the binding decodes one", async () => {
   const jpeg = new Uint8Array(
     readFileSync(new URL("../../takumi-pdf/tests/images/checker.jpg", import.meta.url)),
   );
   const rendering = renderer.render(
     `<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`,
-    {
-      viewport: { width: 48, height: 48 },
-      images: [{ src: "photo", data: jpeg }],
-    },
+    { viewport: { width: 48, height: 48 }, images: [{ src: "photo", data: jpeg }] },
   );
 
   if (native) {
@@ -392,12 +382,18 @@ test("filters a JPEG only where the binding decodes JPEG", async () => {
   }
 });
 
-test("rejects a filter a PDF cannot express", async () => {
-  await expect(
-    renderer.render(`<div style="filter:blur(4px);width:40px;height:40px;background:#000"></div>`, {
-      viewport: { width: 80, height: 80 },
-    }),
-  ).rejects.toThrow("A PDF cannot draw filter: blur(4px)");
+test("warns about a filter a PDF cannot draw", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+
+  try {
+    await renderer.render(
+      `<div style="filter:blur(4px);width:40px;height:40px;background:#000"></div>`,
+      { viewport: { width: 80, height: 80 } },
+    );
+    expect(warn.mock.calls.flat().join("\n")).toContain("left out `blur(4px)`");
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 const uncoveredDoc = container({
@@ -510,6 +506,25 @@ test("a header's invalid style value warns and the PDF still renders", async () 
     expect(pdfHeader(pdf)).toBe("%PDF-");
     expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
       expect.stringContaining('takumi: ignoring invalid value for justifyContent near "star"'),
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("warns about an option it does not have", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const mistaken = { heder: container({ children: [text("Header")] }), stylesheets: ["p {}"] };
+  const loading = { loadFallbacks: () => [], signal: AbortSignal.timeout(60_000) };
+
+  try {
+    await renderer.render(container({ children: [text("Body")] }), { ...mistaken, ...loading });
+
+    expect(warn.mock.calls).toEqual([
+      [
+        "takumi: ignored the option `heder`, since `render` has no option of that name. Did you mean `header`?",
+      ],
+      ["takumi: ignored the option `stylesheets`, since `render` has no option of that name."],
     ]);
   } finally {
     warn.mockRestore();

@@ -6,7 +6,7 @@ use crate::{
   font_style::BoxLineHeight,
   form_control::{InputType, has_attribute, text_content},
   layout::{
-    node::{HtmlTag, Node},
+    node::{HtmlTag, Node, html_integer::parse_non_negative_integer},
     tree::{NodeOrigin, RenderNode},
   },
   layout_unit::LayoutUnit,
@@ -344,18 +344,6 @@ fn avg_char_width(context: &RenderContext, metrics: Option<PrimaryFontMetrics>) 
   }
 }
 
-/// HTML's rules for parsing non-negative integers.
-/// <https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-non-negative-integers>
-fn parse_non_negative_integer(value: &str) -> Option<u32> {
-  let value = value.trim_start_matches(['\t', '\n', '\u{c}', '\r', ' ']);
-  let value = value.strip_prefix('+').unwrap_or(value);
-  let digits = value
-    .find(|character: char| !character.is_ascii_digit())
-    .map_or(value, |end| &value[..end]);
-
-  digits.parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
   use std::{fs::read, path::Path};
@@ -416,13 +404,5 @@ mod tests {
       .unwrap();
 
     assert_eq!(default_inline_size("Helvetica"), (zero * 7.0).ceil());
-  }
-
-  #[test]
-  fn size_parses_as_a_non_negative_integer() {
-    assert_eq!(parse_non_negative_integer(" +12px"), Some(12));
-    assert_eq!(parse_non_negative_integer("-1"), None);
-    assert_eq!(parse_non_negative_integer(""), None);
-    assert_eq!(parse_non_negative_integer("99999999999"), None);
   }
 }

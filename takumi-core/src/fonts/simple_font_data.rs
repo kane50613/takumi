@@ -1,27 +1,32 @@
 //! Blink's `SimpleFontData`, with `FontPlatformData` and `HarfBuzzFace` folded in.
 
 use std::{
-  cell::{OnceCell, RefCell},
+  cell::OnceCell,
   fmt::{self, Debug, Formatter},
   rc::Rc,
+  sync::Arc,
 };
 
 use harfrust::{
-  Direction, Feature, Language, Script, ShapePlan, ShapePlanKey,
+  Direction, Feature, Language, Script, ShapePlan,
   font::{Font as ShapingFont, Variation},
 };
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
-  instance::Size,
+  instance::{Location, Size},
+  outline::DrawSettings,
   raw::{TableProvider, types::F2Dot14},
 };
 
 use crate::{
   fonts::{font_description::FontDescription, font_face::FontMetricsOverride},
+  geometry::Rect,
+  path::PathBuilder,
   resources::{
     font::{MatchedFace, PrimaryFontMetrics, RunSynthesis},
-    glyph::synthesis_embolden_strength,
+    glyph::{draw_outline, synthesis_embolden_strength},
   },
+  style::Affine,
 };
 
 /// Blink's `kSmallCapsFontSizeMultiplier`.
@@ -44,7 +49,6 @@ pub(crate) struct SimpleFontData {
   pub(crate) space_glyph: u16,
   font_metrics: OnceCell<Option<PrimaryFontMetrics>>,
   shaping_font: OnceCell<Option<ShapingFont>>,
-  shape_plans: RefCell<Vec<Rc<ShapePlan>>>,
   small_caps: OnceCell<Rc<SimpleFontData>>,
 }
 
@@ -96,7 +100,6 @@ impl SimpleFontData {
       space_glyph,
       font_metrics: OnceCell::new(),
       shaping_font: OnceCell::new(),
-      shape_plans: RefCell::default(),
       small_caps: OnceCell::new(),
     })
   }
@@ -123,7 +126,6 @@ impl SimpleFontData {
       space_glyph: self.space_glyph,
       font_metrics: OnceCell::new(),
       shaping_font: OnceCell::new(),
-      shape_plans: RefCell::default(),
       small_caps: OnceCell::new(),
     }
   }
@@ -149,22 +151,55 @@ impl SimpleFontData {
       .collect()
   }
 
+  /// Where the face's variations put it on `font`'s axes.
+  fn location(&self, font: &FontRef<'_>) -> Location {
+    font.axes().location(
+      self
+        .variations
+        .iter()
+        .map(|variation| (variation.tag, variation.value)),
+    )
+  }
+
+  /// The box around the points of `glyph`'s outline in font units, with y up and its synthetic
+  /// bold and italic applied, as Skia measures it.
+  pub(crate) fn outline_bounds(&self, glyph: GlyphId) -> Option<Rect<f32>> {
+    let font = self.font_ref()?;
+    let outline = font.outline_glyphs().get(glyph)?;
+    let mut builder = PathBuilder::new();
+
+    draw_outline(
+      &outline,
+      DrawSettings::unhinted(Size::unscaled(), &self.location(&font)),
+      &mut builder,
+    )
+    .ok()?;
+
+    let Some(mut path) = builder.finish() else {
+      return Some(Rect::default());
+    };
+    let synthesis = self.synthesis();
+
+    if let Some(skew) = synthesis.skew {
+      path = path.transform(Affine {
+        c: -skew.to_radians().tan(),
+        ..Affine::IDENTITY
+      })?;
+    }
+
+    let stroke = synthesis.embolden.unwrap_or_default() / 2.0;
+    let outset = stroke * f32::from(self.units_per_em) / self.size;
+
+    Some(path.bounds().outset(outset, outset))
+  }
+
   /// The face's variation coordinates, normalized.
   pub(crate) fn normalized_coords(&self) -> Vec<F2Dot14> {
     let Some(font) = self.font_ref() else {
       return Vec::new();
     };
 
-    font
-      .axes()
-      .location(
-        self
-          .variations
-          .iter()
-          .map(|variation| (variation.tag, variation.value)),
-      )
-      .coords()
-      .to_vec()
+    self.location(&font).coords().to_vec()
   }
 
   /// Blink's `SpaceWidth`: the space glyph's advance.
@@ -172,12 +207,7 @@ impl SimpleFontData {
     let Some(font) = self.font_ref() else {
       return 0.0;
     };
-    let location = font.axes().location(
-      self
-        .variations
-        .iter()
-        .map(|variation| (variation.tag, variation.value)),
-    );
+    let location = self.location(&font);
 
     font
       .glyph_metrics(Size::new(self.size), &location)
@@ -190,12 +220,7 @@ impl SimpleFontData {
   pub(crate) fn font_metrics(&self) -> Option<PrimaryFontMetrics> {
     *self.font_metrics.get_or_init(|| {
       let font = self.font_ref()?;
-      let location = font.axes().location(
-        self
-          .variations
-          .iter()
-          .map(|variation| (variation.tag, variation.value)),
-      );
+      let location = self.location(&font);
 
       Some(PrimaryFontMetrics::of(
         &font,
@@ -237,35 +262,23 @@ impl SimpleFontData {
       .as_ref()
   }
 
-  /// The harfrust plan for a segment's direction, script, language, and features, compiled once
-  /// per font, as HarfBuzz's `hb_shape_plan_create_cached` keeps plans on the face for Blink.
+  /// The harfrust plan for a segment's direction, script, language, and features, from the plans
+  /// the face keeps.
   pub(crate) fn shape_plan(
     &self,
     direction: Direction,
     script: Script,
     language: Option<&Language>,
     features: &[Feature],
-  ) -> Option<Rc<ShapePlan>> {
+  ) -> Option<Arc<ShapePlan>> {
     let font = self.shaping_font()?;
-    let key = ShapePlanKey::new(font, Some(script), direction)
-      .language(language)
-      .features(features);
-    let mut plans = self.shape_plans.borrow_mut();
 
-    if let Some(plan) = plans.iter().find(|plan| key.matches(plan)) {
-      return Some(Rc::clone(plan));
-    }
-
-    let plan = Rc::new(ShapePlan::new(
-      font,
-      direction,
-      Some(script),
-      language,
-      features,
-    ));
-
-    plans.push(Rc::clone(&plan));
-    Some(plan)
+    Some(
+      self
+        .face
+        .typeface
+        .shape_plan(font, direction, script, language, features),
+    )
   }
 }
 

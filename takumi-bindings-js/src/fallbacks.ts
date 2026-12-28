@@ -1,8 +1,6 @@
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import { getEmojiUrl } from "@takumi-rs/helpers/renderer";
-import type { FontLoader } from "./renderer";
-
-type Awaitable<T> = T | Promise<T>;
+import type { Awaitable, FontLoader } from "./renderer";
 
 /** A grapheme no font of a render draws, by the presentation font fallback gives it. */
 export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; grapheme: string };

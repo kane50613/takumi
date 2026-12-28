@@ -40,14 +40,25 @@ pub(crate) struct Attribute {
   pub(crate) value: Box<str>,
 }
 
+impl Attribute {
+  /// The namespace prefix its name is written with, with the colon.
+  pub(crate) fn prefix(&self) -> &'static str {
+    match self.ns {
+      AttributeNamespace::None => "",
+      AttributeNamespace::Xlink => "xlink:",
+      AttributeNamespace::Xml => "xml:",
+      AttributeNamespace::Xmlns if &*self.local == "xmlns" => "",
+      AttributeNamespace::Xmlns => "xmlns:",
+    }
+  }
+}
+
 /// What a node is, and what it holds.
 pub(crate) enum NodeData {
   Document,
-  Doctype {
-    name: Box<str>,
-  },
+  Doctype,
   Text(String),
-  Comment(Box<str>),
+  Comment,
   Element {
     name: ElementName,
     attrs: Vec<Attribute>,
@@ -238,9 +249,27 @@ impl<'a> NodeRef<'a> {
     matches!(self.data(), NodeData::Element { name, .. } if name.ns == Namespace::Html)
   }
 
-  /// This node and its subtree as HTML, escaped as the fragment serialization algorithm escapes them.
-  /// <https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments>
-  pub(crate) fn outer_html(self) -> Vec<u8> {
+  /// Whether this element or a descendant has an attribute in the XLink namespace.
+  fn uses_xlink(self) -> bool {
+    let mut nodes = vec![self];
+
+    while let Some(node) = nodes.pop() {
+      if let NodeData::Element { attrs, .. } = node.data()
+        && attrs
+          .iter()
+          .any(|attr| matches!(attr.ns, AttributeNamespace::Xlink))
+      {
+        return true;
+      }
+      nodes.extend(node.children());
+    }
+    false
+  }
+
+  /// This element and its subtree as a standalone XML document, as `XMLSerializer` writes one: each
+  /// namespace declared where the document enters it, and `xlink` on the root when used.
+  /// <https://w3c.github.io/DOM-Parsing/#xml-serialization>
+  pub(crate) fn outer_xml(self) -> Vec<u8> {
     enum Step<'a> {
       Open(NodeRef<'a>, Option<&'a ElementName>),
       Close(&'a ElementName),
@@ -256,15 +285,24 @@ impl<'a> NodeRef<'a> {
             out.push(b'<');
             out.extend_from_slice(name.local.as_bytes());
 
+            let declares = |local: &str| {
+              attrs
+                .iter()
+                .any(|attr| matches!(attr.ns, AttributeNamespace::Xmlns) && &*attr.local == local)
+            };
+
+            if parent.is_none_or(|parent| parent.ns != name.ns) && !declares("xmlns") {
+              out.extend_from_slice(b" xmlns=\"");
+              out.extend_from_slice(namespace_uri(name.ns).as_bytes());
+              out.push(b'"');
+            }
+            if parent.is_none() && !declares("xlink") && node.uses_xlink() {
+              out.extend_from_slice(b" xmlns:xlink=\"http://www.w3.org/1999/xlink\"");
+            }
+
             for attr in attrs {
               out.push(b' ');
-              out.extend_from_slice(match attr.ns {
-                AttributeNamespace::None => b"",
-                AttributeNamespace::Xlink => b"xlink:",
-                AttributeNamespace::Xml => b"xml:",
-                AttributeNamespace::Xmlns if &*attr.local == "xmlns" => b"",
-                AttributeNamespace::Xmlns => b"xmlns:",
-              });
+              out.extend_from_slice(attr.prefix().as_bytes());
               out.extend_from_slice(attr.local.as_bytes());
               out.extend_from_slice(b"=\"");
               escape_into(&mut out, &attr.value, true);
@@ -272,10 +310,6 @@ impl<'a> NodeRef<'a> {
             }
 
             out.push(b'>');
-
-            if name.ns == Namespace::Html && VOID_ELEMENTS.contains(&&*name.local) {
-              continue;
-            }
 
             steps.push(Step::Close(name));
             steps.extend(
@@ -285,28 +319,9 @@ impl<'a> NodeRef<'a> {
                 .map(|child| Step::Open(child, Some(name))),
             );
           }
-          NodeData::Document => {
-            steps.extend(node.children().rev().map(|child| Step::Open(child, None)))
-          }
-          NodeData::Doctype { name } => {
-            out.extend_from_slice(b"<!DOCTYPE ");
-            out.extend_from_slice(name.as_bytes());
-            out.push(b'>');
-          }
-          NodeData::Text(contents) => {
-            if parent.is_some_and(|parent| {
-              parent.ns == Namespace::Html && UNESCAPED_TEXT_ELEMENTS.contains(&&*parent.local)
-            }) {
-              out.extend_from_slice(contents.as_bytes());
-            } else {
-              escape_into(&mut out, contents, false);
-            }
-          }
-          NodeData::Comment(contents) => {
-            out.extend_from_slice(b"<!--");
-            out.extend_from_slice(contents.as_bytes());
-            out.extend_from_slice(b"-->");
-          }
+          NodeData::Text(contents) => escape_into(&mut out, contents, false),
+          // A comment may hold `--`, which XML rejects, and draws nothing.
+          NodeData::Document | NodeData::Doctype | NodeData::Comment => {}
         },
         Step::Close(name) => {
           out.extend_from_slice(b"</");
@@ -320,22 +335,18 @@ impl<'a> NodeRef<'a> {
   }
 }
 
-/// HTML elements serialization writes without an end tag or children.
+fn namespace_uri(namespace: Namespace) -> &'static str {
+  match namespace {
+    Namespace::Html => "http://www.w3.org/1999/xhtml",
+    Namespace::Svg => "http://www.w3.org/2000/svg",
+    Namespace::MathMl => "http://www.w3.org/1998/Math/MathML",
+  }
+}
+
+/// HTML elements that have no end tag and no children.
 pub(crate) const VOID_ELEMENTS: [&str; 18] = [
   "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input",
   "keygen", "link", "meta", "param", "source", "track", "wbr",
-];
-
-/// HTML elements whose text serialization writes unescaped, with scripting disabled.
-const UNESCAPED_TEXT_ELEMENTS: [&str; 8] = [
-  "style",
-  "script",
-  "xmp",
-  "iframe",
-  "noembed",
-  "noframes",
-  "plaintext",
-  "noscript",
 ];
 
 fn escape_into(out: &mut Vec<u8>, text: &str, attribute: bool) {
@@ -345,7 +356,6 @@ fn escape_into(out: &mut Vec<u8>, text: &str, attribute: bool) {
       '"' if attribute => out.extend_from_slice(b"&quot;"),
       '<' => out.extend_from_slice(b"&lt;"),
       '>' => out.extend_from_slice(b"&gt;"),
-      '\u{a0}' => out.extend_from_slice(b"&nbsp;"),
       _ => {
         let mut buffer = [0; 4];
 

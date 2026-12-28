@@ -1,7 +1,7 @@
 "use client";
 
 import { AxeIcon, ExternalLinkIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { DEFAULT_TEMPLATE, type Template } from "~/playground/templates";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "../ui/resizable";
 import { ComponentEditor } from "./component-editor";
@@ -20,6 +20,17 @@ import { useSharedCode } from "./use-shared-code";
 import { type RenderSuccess, useRenderWorker } from "./use-render-worker";
 
 const BrowserPreview = lazy(() => import("./browser-preview"));
+
+/** Matches Tailwind's `md`. One layout is mounted at a time, so there is one editor. */
+const WIDE = "(min-width: 48rem)";
+
+function watchWide(changed: () => void) {
+  const query = matchMedia(WIDE);
+
+  query.addEventListener("change", changed);
+
+  return () => query.removeEventListener("change", changed);
+}
 
 const RUN_HINT_KEY = "takumi-playground-run-hint";
 
@@ -55,6 +66,11 @@ export default function Playground() {
   const [hintDismissed, setHintDismissed] = useState(true);
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>("code");
+  const isWide = useSyncExternalStore(
+    watchWide,
+    () => matchMedia(WIDE).matches,
+    () => false,
+  );
 
   const { isReady, lastSuccess, renderError, browserPreview, inspection, inspect } =
     useRenderWorker(ranCode);
@@ -174,14 +190,18 @@ export default function Playground() {
       focus={inspector.focus}
     />
   );
-  const browserPane = (
-    <Suspense fallback={<div className="h-full bg-muted/20" />}>
+  // The preview brings the Tailwind compiler with it, so it loads with the first render to show.
+  const blankPane = <div className="h-full bg-muted/20" />;
+  const browserPane = browserPreview ? (
+    <Suspense fallback={blankPane}>
       <BrowserPreview preview={browserPreview} />
     </Suspense>
+  ) : (
+    blankPane
   );
   const splitPreview = (
     <ResizablePanelGroup orientation="vertical">
-      <ResizablePanel defaultSize={outputKind === "pdf" ? 100 : 50} minSize={20}>
+      <ResizablePanel defaultSize={outputKind === "pdf" ? "100%" : "50%"} minSize={20}>
         <LabeledPane
           label={outputKind === "pdf" ? "Takumi PDF" : "Takumi"}
           icon={AxeIcon}
@@ -212,7 +232,7 @@ export default function Playground() {
       {outputKind !== "pdf" && (
         <>
           <ResizableHandle withHandle className="hover:bg-primary/50 transition-colors" />
-          <ResizablePanel defaultSize={50} minSize={20}>
+          <ResizablePanel defaultSize="50%" minSize={20}>
             <ReferencePane inspector={inspector} browserPane={browserPane} />
           </ResizablePanel>
         </>
@@ -253,19 +273,22 @@ export default function Playground() {
       )}
 
       <div className="min-h-0 flex-1">
-        <div className="hidden h-full md:block">
+        {isWide ? (
+          // A bare number is pixels to the panels, which then jump to their real width.
           <ResizablePanelGroup orientation="horizontal">
-            <ResizablePanel defaultSize={55} minSize={30}>
+            <ResizablePanel defaultSize="55%" minSize={30}>
               {editor}
             </ResizablePanel>
             <ResizableHandle className="hover:bg-primary/50 transition-colors" />
-            <ResizablePanel defaultSize={45} minSize={30}>
+            <ResizablePanel defaultSize="45%" minSize={30}>
               {splitPreview}
             </ResizablePanel>
           </ResizablePanelGroup>
-        </div>
-
-        <div className="h-full md:hidden">{activeTab === "code" ? editor : splitPreview}</div>
+        ) : activeTab === "code" ? (
+          editor
+        ) : (
+          splitPreview
+        )}
       </div>
 
       <div className="flex h-7 shrink-0 items-center gap-3 border-t px-3 font-mono text-[11px] text-muted-foreground">

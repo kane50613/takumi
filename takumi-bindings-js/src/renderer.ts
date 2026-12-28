@@ -21,7 +21,7 @@ import { unicodeRangeOf } from "./unicode-range";
  */
 
 /**
- * A value, or a promise of one, as a wasm binding returns it at once and a native one later.
+ * What a wasm binding returns at once and a native one later.
  *
  * @internal
  */

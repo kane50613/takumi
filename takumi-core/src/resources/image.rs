@@ -22,9 +22,9 @@ use crate::geometry::Point;
 use crate::geometry::Size;
 #[cfg(feature = "svg")]
 use crate::layout::node::Node;
-pub use crate::resources::image_decoder::DecodeFailure;
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 use crate::resources::image_decoder::decoder_compiled_out;
+pub use crate::resources::image_decoder::{DecodeFailure, Orientation};
 #[cfg(all(feature = "svg-sizing", any(test, not(feature = "svg"))))]
 use crate::resources::svg_size::SvgSize;
 #[cfg(feature = "svg-raster")]
@@ -55,6 +55,10 @@ use crate::{
   },
   style::{ImageScalingAlgorithm, IntrinsicSizing, SizingContext},
 };
+
+/// The log target of the warning that nothing provides an image a box names.
+#[doc(hidden)]
+pub const MISSING_IMAGE_LOG_TARGET: &str = "takumi::image::missing";
 
 /// The most pixels an SVG raster or one of its filter buffers may hold.
 #[cfg(feature = "svg-raster")]
@@ -273,18 +277,9 @@ impl SvgSource {
       return Cow::Borrowed(&self.source);
     }
 
-    let Some(tag_start) = self.source.find("<svg") else {
+    let Some(insert_at) = svg_root_name_end(self.source.as_bytes()) else {
       return Cow::Borrowed(&self.source);
     };
-
-    let insert_at = tag_start + "<svg".len();
-
-    if !matches!(
-      self.source[insert_at..].chars().next(),
-      Some(c) if c == '>' || c == '/' || c.is_whitespace()
-    ) {
-      return Cow::Borrowed(&self.source);
-    }
 
     let mut markup = String::with_capacity(self.source.len() + 32);
 
@@ -707,6 +702,35 @@ impl ImageSource {
     time_ms: u64,
     host: &RenderContext,
   ) -> Result<RenderedImage, ImageError> {
+    self.render_at(width, height, image_rendering, Some(time_ms), host)
+  }
+
+  /// [`Self::render_for_layout`] at the host's image rendering and time, which holds the host's
+  /// render until the frame changes.
+  #[doc(hidden)]
+  pub fn render_in_context(
+    &self,
+    width: u32,
+    height: u32,
+    host: &RenderContext,
+  ) -> Result<RenderedImage, ImageError> {
+    let image_rendering = host.style.misc_inherited_data.image_rendering;
+
+    self.render_at(width, height, image_rendering, None, host)
+  }
+
+  fn render_at(
+    &self,
+    width: u32,
+    height: u32,
+    image_rendering: ImageScalingAlgorithm,
+    #[cfg_attr(
+      not(any(feature = "png", feature = "gif", feature = "webp")),
+      allow(unused_variables)
+    )]
+    time_ms: Option<u64>,
+    host: &RenderContext,
+  ) -> Result<RenderedImage, ImageError> {
     match self {
       ImageSource::Bitmap(bitmap) => Ok(RenderedImage::Sampled {
         source: bitmap.clone(),
@@ -717,7 +741,11 @@ impl ImageSource {
       }),
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
       ImageSource::Animated(animated) => {
-        let source = animated.frame_at_time_covering(time_ms, width, height, image_rendering);
+        let sample = |time_ms| animated.sample(time_ms, width, height, image_rendering);
+        let source = match time_ms {
+          Some(time_ms) => sample(time_ms).0,
+          None => host.sample_time(sample),
+        };
         let (native_width, native_height) = animated.dimensions();
         Ok(RenderedImage::Sampled {
           source_scale: (
@@ -794,14 +822,80 @@ impl ImageSource {
   }
 }
 
-/// Check if the string looks like an SVG image.
+/// Whether `src` is SVG markup rather than a URL.
 pub(crate) fn is_svg_like(src: &str) -> bool {
-  src.contains("<svg")
+  svg_root_name_end(src.as_bytes()).is_some()
 }
 
 /// Whether `bytes` hold SVG markup, which [`Cache::decode_image`] reads as an SVG.
 pub fn is_svg_bytes(bytes: &[u8]) -> bool {
-  from_utf8(bytes).is_ok_and(is_svg_like)
+  svg_root_name_end(bytes).is_some() && from_utf8(bytes).is_ok()
+}
+
+/// Where the name of the root element ends when that is an `<svg>`, which a byte order mark, an XML
+/// declaration, comments and a doctype may come before.
+fn svg_root_name_end(markup: &[u8]) -> Option<usize> {
+  let mut rest = markup.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(markup);
+
+  loop {
+    rest = rest.trim_ascii_start();
+
+    rest = if let Some(comment) = rest.strip_prefix(b"<!--") {
+      after(comment, b"-->")?
+    } else if let Some(instruction) = rest.strip_prefix(b"<?") {
+      after(instruction, b"?>")?
+    } else if rest.starts_with(b"<!") {
+      after_doctype(rest)?
+    } else {
+      break;
+    };
+  }
+
+  let tag = rest.strip_prefix(b"<")?;
+  let name = tag
+    .split(|byte| byte.is_ascii_whitespace() || matches!(byte, b'>' | b'/'))
+    .next()?;
+  let is_svg = name == b"svg" || name.ends_with(b":svg");
+
+  is_svg.then(|| markup.len() - tag.len() + name.len())
+}
+
+/// What follows the first `end` in `bytes`.
+fn after<'b>(bytes: &'b [u8], end: &[u8]) -> Option<&'b [u8]> {
+  bytes
+    .windows(end.len())
+    .position(|window| window == end)
+    .map(|index| &bytes[index + end.len()..])
+}
+
+/// What follows the doctype `rest` starts with, past the declarations, quoted values, comments and
+/// instructions of its internal subset.
+fn after_doctype(mut rest: &[u8]) -> Option<&[u8]> {
+  let mut in_subset = false;
+
+  loop {
+    if let Some(comment) = rest.strip_prefix(b"<!--") {
+      rest = after(comment, b"-->")?;
+      continue;
+    }
+
+    if let Some(instruction) = rest.strip_prefix(b"<?") {
+      rest = after(instruction, b"?>")?;
+      continue;
+    }
+
+    let (&byte, next) = rest.split_first()?;
+
+    rest = match byte {
+      b'"' | b'\'' => after(next, &[byte])?,
+      b'>' if !in_subset => return Some(next),
+      b'[' | b']' => {
+        in_subset = byte == b'[';
+        next
+      }
+      _ => next,
+    };
+  }
 }
 
 /// A decoded `data:` URI body with its `type/subtype` MIME string.
@@ -858,9 +952,7 @@ pub fn sniff_mime(bytes: &[u8]) -> &'static str {
     return format.mime();
   }
 
-  let head = &bytes[..bytes.len().min(256)];
-
-  if head.starts_with(b"<?xml") || head.windows(4).any(|w| w == b"<svg") {
+  if svg_root_name_end(bytes).is_some() {
     "image/svg+xml"
   } else {
     "application/octet-stream"
@@ -1239,8 +1331,8 @@ mod tests {
     let mut encoder = Encoder::new(&mut bytes, 4, 4, &[]).unwrap();
 
     for &(color, delay_ms) in frames {
-      let mut pixels = FRAME_COLORS[color].repeat(16);
-      let mut frame = Frame::from_rgba_speed(4, 4, &mut pixels, 10);
+      let [r, g, b, _] = FRAME_COLORS[color];
+      let mut frame = Frame::from_palette_pixels(4, 4, [0; 16], [r, g, b], None);
 
       frame.delay = (delay_ms / 10) as u16;
       frame.dispose = DisposalMethod::Background;
@@ -1673,6 +1765,48 @@ mod tests {
     assert_eq!(sniff_mime(b"GIF89a"), "image/gif");
     assert_eq!(sniff_mime(br#"<svg xmlns="...">"#), "image/svg+xml");
     assert_eq!(sniff_mime(b"\0\0"), "application/octet-stream");
+    assert_eq!(
+      sniff_mime(br#"<?xml version="1.0"?><rss/>"#),
+      "application/octet-stream"
+    );
+  }
+
+  #[test]
+  fn svg_is_told_by_its_root_element() {
+    let long_comment = format!("<!-- {} --><svg/>", "x".repeat(400));
+
+    for markup in [
+      "<svg/>",
+      "\u{FEFF}\n <svg>",
+      "<svg:svg xmlns:svg='http://www.w3.org/2000/svg'/>",
+      "<?xml version='1.0'?><!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'svg11.dtd'><svg />",
+      "<!DOCTYPE svg [ <!ENTITY a '[b]'> ]><svg/>",
+      r#"<!DOCTYPE svg [<!ENTITY a "]>">]><svg/>"#,
+      "<!DOCTYPE svg [<!-- it's ]> --><?p ]> ' ?>]><svg/>",
+      long_comment.as_str(),
+    ] {
+      assert!(is_svg_bytes(markup.as_bytes()), "{markup}");
+    }
+
+    for other in [
+      "https://example.com/icon?q=<svg",
+      "<html><svg/></html>",
+      "<svg-icon/>",
+      "<!-- <svg/> -->",
+      "",
+    ] {
+      assert!(!is_svg_bytes(other.as_bytes()), "{other}");
+    }
+  }
+
+  #[test]
+  fn the_root_is_not_looked_for_in_a_comment() {
+    let markup = "<!-- <svg> --><svg width='4'/>";
+
+    assert_eq!(
+      svg_root_name_end(markup.as_bytes()).map(|end| &markup[end..]),
+      Some(" width='4'/>")
+    );
   }
 
   #[test]
@@ -2024,6 +2158,17 @@ mod tests {
   fn gif_source_rejects_undecodable_stream() {
     let result = ImageSource::from_bytes(b"GIF89a\x01\x02\x03");
     assert_matches!(result, Err(_));
+  }
+
+  #[cfg(feature = "gif")]
+  #[test]
+  fn gif_source_rejects_a_canvas_without_pixels() {
+    for edge in [6..8, 8..10] {
+      let mut gif = encoded_gif(&[(0, 10)]);
+
+      gif[edge].fill(0);
+      assert_matches!(ImageSource::from_bytes(&gif), Err(_));
+    }
   }
 
   #[cfg(feature = "gif")]

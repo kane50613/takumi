@@ -18,6 +18,8 @@ In Next.js, add `takumi-pdf` to `serverExternalPackages`, so a standalone build 
 
 Where `@takumi-rs/core` does not load, `takumi-pdf` still renders with WebAssembly and warns once. Browsers, Cloudflare Workers, Deno and `takumi-pdf/next` keep using WebAssembly.
 
+The native binary of `@takumi-rs/core` grows by about 1 MB compressed.
+
 `takumi-pdf` now also builds in a Next.js route with Turbopack, and with esbuild for Node.js. Both failed on the WebAssembly import before.
 
 A CSS `filter` on a JPEG image renders on the native binding. The WebAssembly build still rejects it with `Image could not be decoded`.

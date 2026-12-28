@@ -18,7 +18,7 @@ use std::{
 pub(crate) use namespace::Namespace;
 pub(crate) use rule::{TwRule, TwSelector};
 use serde::{Deserialize, Deserializer, de::Error as DeError};
-pub(crate) use variant::{Breakpoint, BreakpointOverrides};
+pub(crate) use variant::{Breakpoint, BreakpointOverrides, waits_for_interaction};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
@@ -161,6 +161,11 @@ impl PartialEq for TailwindValues {
 }
 
 impl TailwindValues {
+  /// The class list as written.
+  pub(crate) fn source(&self) -> &str {
+    &self.source
+  }
+
   /// The utilities' rules, in the order they were written, compiled the first time through
   /// `cache`, or in place without one.
   pub(crate) fn rules(&self, cache: Option<&TailwindCache>) -> &[Arc<TwRule>] {
@@ -214,12 +219,22 @@ impl<'de> Deserialize<'de> for TailwindValues {
   }
 }
 
-/// The percentage a `/50` colour modifier spells, within `0..=100`.
+/// The percentage a `/50`, `/[.5]` or `/[50%]` colour modifier spells, within `0..=100`, as
+/// Tailwind v4's `withAlpha` reads it.
 pub(crate) fn parse_opacity_modifier(modifier: &str) -> Option<f32> {
-  modifier
-    .parse::<f32>()
-    .ok()
-    .filter(|percentage| (0.0..=100.0).contains(percentage))
+  let arbitrary = modifier
+    .strip_prefix('[')
+    .and_then(|value| value.strip_suffix(']'));
+  let percentage = match arbitrary {
+    // A number in brackets is a fraction of one.
+    Some(value) => match value.strip_suffix('%') {
+      Some(percentage) => percentage.parse::<f32>().ok()?,
+      None => value.parse::<f32>().ok()? * 100.0,
+    },
+    None => modifier.parse::<f32>().ok()?,
+  };
+
+  (0.0..=100.0).contains(&percentage).then_some(percentage)
 }
 
 /// `color` mixed with transparent the way Tailwind's opacity modifier compiles.

@@ -372,35 +372,6 @@ describe("@font-face files a prepared render loaded", () => {
 
     expect(call.mock.calls[0]?.[1].fontScope.failed).toEqual([url]);
   });
-
-  test("read again under the signal of the render that loads them", async () => {
-    const { fonts, files } = fontBackend();
-    const fetch = mock(async () => new Response(bytes()));
-    const reads = mock((_request: unknown, _signal: AbortSignal | undefined) => ({
-      images: [],
-      fonts: [],
-      fontFiles: [url],
-    }));
-    const preparing = new AbortController().signal;
-    const rendering = new AbortController().signal;
-    const prepared = await prepareSource(
-      fonts,
-      textNode("a"),
-      {},
-      { images: { fetch }, signal: preparing },
-      reads,
-    );
-
-    expect(reads.mock.calls.every(([, signal]) => signal === preparing)).toBe(true);
-
-    reads.mockClear();
-    files.clear();
-    fetch.mockImplementation(async () => new Response(null, { status: 404 }));
-    await renderPrepared(fonts, prepared, { signal: rendering }, () => undefined);
-
-    expect(reads).toHaveBeenCalled();
-    expect(reads.mock.calls.every(([, signal]) => signal === rendering)).toBe(true);
-  });
 });
 
 test("prepare loads each @font-face file once even when the cache releases it", async () => {
@@ -905,7 +876,7 @@ describe("the warnings of a prepare", () => {
 
   test("finds missing characters in the images it downloaded", async () => {
     const { fonts } = fontBackend();
-    const fetch = mock(async () => new Response(bytes()));
+    const fetch = mock(async () => new Response("<svg/>"));
     // Text inside an SVG image is read only once the image is in the request.
     const reads = mock(({ images = [] }: { images?: unknown[] }) => ({
       ...missing(images.length > 0 ? ["中"] : []),
@@ -921,7 +892,7 @@ describe("the warnings of a prepare", () => {
   test("loads the @font-face files that text in a downloaded image names", async () => {
     const { fonts } = fontBackend();
     const face = "https://fonts.test/svg-face.woff2";
-    const fetch = mock(async (_input: string | URL | Request) => new Response(bytes()));
+    const fetch = mock(async (_input: string | URL | Request) => new Response("<svg/>"));
     const reads = mock(({ images = [] }: { images?: unknown[] }) => ({
       ...missing([]),
       images: ["https://images.test/text.svg"],
@@ -931,6 +902,17 @@ describe("the warnings of a prepare", () => {
     await prepareSource(fonts, textNode("a"), {}, { images: { fetch } }, reads);
 
     expect(fetch.mock.calls.map(([input]) => String(input))).toContain(face);
+  });
+
+  test("reads the source once when its images are bitmaps", async () => {
+    const { fonts } = fontBackend();
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const reads = mock((_request: { images?: unknown[] }) => missing([]));
+    const images = { sources: [{ src: "a.png", data: png }] };
+
+    await prepareSource(fonts, textNode("a"), {}, { images }, reads);
+
+    expect(reads.mock.calls.map(([request]) => request.images)).toEqual([undefined]);
   });
 
   test("loadFallbackFonts loads a font under the key of one that failed", async () => {

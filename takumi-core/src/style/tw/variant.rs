@@ -259,6 +259,23 @@ const UNREACHED_STATES: [&str; 7] = [
   "target",
 ];
 
+/// The utility of `class` after its variants, and whether one of them waits for a user, as
+/// `hover:` and `group-hover:` do.
+pub(crate) fn waits_for_interaction(class: &str) -> (&str, bool) {
+  let mut utility = class;
+  let mut waits = false;
+
+  while let Some((variant, rest)) = split_top_level(utility, b':') {
+    waits |= UNREACHED_STATES.contains(&variant)
+      || ["group-", "peer-"]
+        .iter()
+        .any(|prefix| variant.starts_with(prefix));
+    utility = rest;
+  }
+
+  (utility.trim_matches('!'), waits)
+}
+
 /// One variant of a utility, as Tailwind's `parseVariant` reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Variant {

@@ -99,6 +99,7 @@ impl Options<'_> {
   }
 }
 
+#[optimize(speed)]
 pub(super) fn constant(
   pixmap: &mut PixmapMut<'_>,
   mask: &[u8],
@@ -126,6 +127,7 @@ pub(super) fn constant(
   constant_general(pixels, mask, color, mode, combined_mask, region);
 }
 
+#[optimize(speed)]
 pub(super) fn source(
   pixmap: &mut PixmapMut<'_>,
   mask: &[u8],

@@ -57,8 +57,8 @@ pub enum PdfError {
   InvalidXmpSchema(String),
   /// The content would lay out on more pages than one render may produce.
   TooManyPages(usize),
-  /// A `filter` function a PDF cannot express, named as a stylesheet writes
-  /// it. It would silently drop the effect, so the render stops instead.
+  /// A `filter` a PDF cannot express, such as an SVG filter in a `url()`, named as a stylesheet
+  /// writes it. The render stops.
   UnsupportedFilter(String),
   /// An image arrived as bytes this build cannot turn into pixels. It would
   /// leave a hole where the page expects a picture, so the render stops.
@@ -89,7 +89,9 @@ impl Display for PdfError {
       Self::MissingViewport => {
         f.write_str("Single-page output needs a viewport. Pass `viewport` or `size`.")
       }
-      Self::InvalidStandard => f.write_str("The requested archival standard is not available"),
+      Self::InvalidStandard => f.write_str(
+        "These standards cannot be combined. PDF/UA-1 goes with PDF/A-2 and PDF/A-3, and PDF/UA-2 with PDF/A-4.",
+      ),
       Self::InvalidMimeType(mime) => {
         write!(f, "Attachment mime type is not a type/subtype pair: {mime}")
       }
@@ -616,7 +618,7 @@ pub struct Attachment {
   pub description: Option<String>,
   /// How the file relates to the document (the PDF/A-3 AFRelationship).
   pub relationship: AttachmentRelationship,
-  /// UTC modification date; falls back to [`PdfMetadata::creation_date`].
+  /// Modification date; falls back to [`PdfMetadata::creation_date`].
   pub modification_date: Option<PdfDate>,
 }
 
@@ -690,9 +692,8 @@ pub struct PdfMetadata {
   pub keywords: Vec<String>,
   /// The tool that created the source document.
   pub creator: Option<String>,
-  /// The document creation date, interpreted as UTC. PDF/A output requires
-  /// one when metadata is set, or a language on tagged output. Supplying it keeps
-  /// output deterministic.
+  /// The document creation date. PDF/A output requires one when metadata is set,
+  /// or a language on tagged output. Supplying it keeps output deterministic.
   pub creation_date: Option<PdfDate>,
   /// Custom XMP schemas written into the packet, for metadata the renderer
   /// knows nothing about, e.g. the `fx:` properties a Factur-X invoice needs.
@@ -756,7 +757,7 @@ fn is_xml_name(name: &str) -> bool {
     && chars.all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// A UTC timestamp for [`PdfMetadata::creation_date`].
+/// A timestamp for [`PdfMetadata::creation_date`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PdfDate {
   /// Full year, e.g. 2026.
@@ -771,6 +772,9 @@ pub struct PdfDate {
   pub minute: u8,
   /// Second `0..=59`.
   pub second: u8,
+  /// What the fields above are ahead of UTC, in minutes: `0` for UTC, `-1439..=1439`. A PDF date
+  /// signs the offset on its hour, so `-59..=-1` cannot be written.
+  pub utc_offset_minutes: i16,
 }
 
 impl PdfMetadata {
@@ -818,7 +822,8 @@ impl PdfDate {
       .hour(self.hour)
       .minute(self.minute)
       .second(self.second)
-      .utc_offset_hour(0)
+      .utc_offset_hour((self.utc_offset_minutes / 60) as i8)
+      .utc_offset_minute((self.utc_offset_minutes % 60).unsigned_abs() as u8)
   }
 }
 
@@ -1079,7 +1084,7 @@ impl PageOptions {
 }
 
 /// Inputs for [`crate::measure`], built with [`MeasureOptions::builder`].
-#[derive(TypedBuilder)]
+#[derive(Clone, TypedBuilder)]
 pub struct MeasureOptions<'g> {
   /// The viewport to lay out in. Required unless [`Self::page`] is set.
   #[builder(default, setter(strip_option))]

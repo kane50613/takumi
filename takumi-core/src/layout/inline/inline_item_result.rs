@@ -13,6 +13,7 @@ use super::{
 use crate::{
   context::RenderContext,
   fonts::{
+    font::Font,
     font_height::FontHeight,
     shaping::{
       harfbuzz_shaper::HarfBuzzShaper, shape_result::ShapeResult,
@@ -159,8 +160,12 @@ impl HyphenResult {
         String::from(if has_hyphen { HYPHEN } else { HYPHEN_MINUS })
       }
     };
-    let shape_result =
-      HarfBuzzShaper::new(&text).shape_all(&font, context.style.inherited_data.direction);
+    Self::shape(text, &font, context.style.inherited_data.direction)
+  }
+
+  /// The hyphen `text` shaped with `font`.
+  pub(crate) fn shape(text: String, font: &Font, direction: TextDirection) -> Self {
+    let shape_result = HarfBuzzShaper::new(&text).shape_all(font, direction);
 
     Self {
       text,
@@ -264,6 +269,15 @@ impl<'a, 'c> InlineItemResult<'a, 'c> {
   /// Blink's `IsEmptyText`.
   pub(crate) fn is_empty_text(&self) -> bool {
     self.length() == 0 && self.item.item_type == InlineItemType::Text
+  }
+
+  /// The part of `inline_size` the hyphen takes.
+  pub(crate) fn hyphen_inline_size(&self) -> LayoutUnit {
+    self
+      .hyphen
+      .as_ref()
+      .filter(|_| self.is_hyphenated)
+      .map_or(LayoutUnit::ZERO, HyphenResult::inline_size)
   }
 
   /// Blink's `ShapeHyphen`.

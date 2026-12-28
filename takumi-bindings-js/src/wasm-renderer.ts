@@ -15,7 +15,8 @@ export type WasmBinding<TFamily extends RegisteredFamilyLike> = FontBackend<TFam
   unregisterFont(family: string): boolean;
   clearFonts(): void;
   cacheStats(): CacheStats;
-  free(): void;
+  /** Releases wasm memory. A native renderer goes with the garbage collector. */
+  free?(): void;
 };
 
 /**
@@ -171,7 +172,7 @@ export class WasmRenderer<
   /** Releases the underlying wasm memory. */
   free(): void {
     this.freed = true;
-    this.bound?.inner.free();
+    this.bound?.inner.free?.();
     this.bound = undefined;
   }
 

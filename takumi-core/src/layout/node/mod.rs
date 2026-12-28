@@ -1,13 +1,17 @@
 mod container;
 mod directionality;
 mod element_hints;
+mod html_color;
 mod html_dimension;
+pub(crate) mod html_integer;
 mod image;
 mod input;
-mod table_cell;
+mod responsive_image;
+mod table_presentation;
 mod tag;
 
 pub(crate) use directionality::DirectionStyle;
+pub(crate) use responsive_image::{Selection, select_image_sources};
 pub(crate) use tag::{HtmlTag, Tag};
 
 use std::{cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
@@ -24,6 +28,7 @@ use cssparser::match_ignore_ascii_case;
 use crate::{
   Xxh3HashSet,
   context::RenderContext,
+  form_control::Control,
   layout::{inline::InlineContentKind, length_utils::NaturalSize},
   resources::{
     image::{ImageCacheMode, ImageError, ImageResult, ImageSource},
@@ -98,6 +103,8 @@ pub(crate) struct NodeMetadata {
   /// Presentation attributes as declarations, which the cascade places between the preset and
   /// author rules, as Blink's presentational hints.
   pub presentation: Option<Box<Style>>,
+  /// The control the element is, which [`render_widgets`](crate::layout::widget) reads off it.
+  pub control: Option<Control>,
   /// The styling properties for this node.
   pub style: Option<Box<Style>>,
   /// The declarations parsing dropped from `style`, kept after the cascade takes it.
@@ -110,6 +117,8 @@ pub(crate) struct NodeMetadata {
   pub lang: Option<Lang>,
   /// The owner a `<style>` child of the element names, which an `@scope` without a start roots at.
   pub style_owner: Option<u32>,
+  /// What source selection changed on an `<img>`.
+  pub selection: Option<Box<Selection>>,
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -192,6 +201,18 @@ impl TryFrom<RgbaImageData> for RgbaImage {
 }
 
 impl ImageSourceInput {
+  /// The source a `src` attribute names, without the ASCII whitespace around it, which is no part
+  /// of a URL.
+  pub(crate) fn from_src(src: Arc<str>) -> Self {
+    let url = src.trim_ascii();
+
+    Self::Url(if url.len() == src.len() {
+      src
+    } else {
+      url.into()
+    })
+  }
+
   /// Resolve this input to image bytes using the render context.
   pub fn resolve(&self, context: &RenderContext) -> ImageResult {
     match self {
@@ -316,7 +337,7 @@ impl From<(String, Option<f32>, Option<f32>)> for ImageData {
 impl From<(Arc<str>, Option<f32>, Option<f32>)> for ImageData {
   fn from((src, width, height): (Arc<str>, Option<f32>, Option<f32>)) -> Self {
     Self {
-      src: ImageSourceInput::Url(src),
+      src: ImageSourceInput::from_src(src),
       width,
       height,
     }
@@ -463,12 +484,14 @@ impl Node {
       attributes,
       preset,
       presentation,
+      control: _,
       style,
       ignored: _,
       tw,
       dir: _,
       lang: _,
       style_owner: _,
+      selection: _,
     } = &self.metadata;
 
     matches!(self.kind, NodeKind::Text(_))
@@ -731,7 +754,7 @@ impl Node {
     let mut presentation = self.metadata.presentation.take();
 
     self.push_element_presentation(&mut presentation);
-    self.push_table_cell_presentation(&mut presentation);
+    self.push_table_presentation(&mut presentation);
 
     let mut inline = self.metadata.style.take();
 
@@ -768,6 +791,10 @@ impl Node {
 
   /// Collects resource URLs referenced by this node tree.
   fn metadata_image_urls<'a>(&'a self, urls: &mut Xxh3HashSet<&'a str>) {
+    if self.is_element(HtmlTag::Img) || self.is_element(HtmlTag::Source) {
+      urls.extend(self.srcset_urls());
+    }
+
     match &self.kind {
       NodeKind::Container { children } => {
         for child in children {
@@ -806,7 +833,8 @@ impl Node {
     }
   }
 
-  /// Collects unique resource URLs referenced by this node tree and styles.
+  /// Every image URL this node tree and its styles name, with each `srcset` candidate.
+  /// [`RenderNeeds::images`](crate::layout::needs::RenderNeeds::images) lists those one render draws.
   pub fn image_urls(&self) -> impl Iterator<Item = &str> {
     let mut urls = Xxh3HashSet::default();
     self.metadata_image_urls(&mut urls);
@@ -819,9 +847,13 @@ impl Node {
     matches!(self.kind, NodeKind::Image(_))
   }
 
-  /// The element's `href` attribute, when present and non-empty.
+  /// The element's `href` attribute without the ASCII whitespace around it, when present and
+  /// non-empty.
   pub fn href(&self) -> Option<&str> {
-    self.attribute("href").filter(|href| !href.is_empty())
+    self
+      .attribute("href")
+      .map(str::trim_ascii)
+      .filter(|href| !href.is_empty())
   }
 
   /// The element's `alt` attribute, when present. An explicitly empty value
@@ -948,11 +980,16 @@ impl Node {
 
   /// The URL an `<img>` loads, which its `src` attribute reads.
   fn img_src(&self) -> Option<&str> {
-    let NodeKind::Image(ImageData {
-      src: ImageSourceInput::Url(src),
-      ..
-    }) = &self.kind
-    else {
+    let NodeKind::Image(image) = &self.kind else {
+      return None;
+    };
+    let authored = self
+      .metadata
+      .selection
+      .as_ref()
+      .and_then(|selection| selection.authored_src.as_ref())
+      .unwrap_or(&image.src);
+    let ImageSourceInput::Url(src) = authored else {
       return None;
     };
 
@@ -1614,5 +1651,33 @@ mod matching_tests {
     assert_eq!(matched.len(), 1);
     assert!(matched[0].before().is_none());
     assert!(matched[0].after().is_none());
+  }
+
+  #[test]
+  fn link_and_image_urls_lose_surrounding_ascii_whitespace() {
+    use crate::layout::node::{ImageSourceInput, NodeKind};
+
+    let link = Node::container([]).with_attributes(BTreeMap::from([(
+      "href".into(),
+      " \t\nhttps://example.com\r\n\x0C".into(),
+    )]));
+
+    assert_eq!(link.href(), Some("https://example.com"));
+
+    let blank =
+      Node::container([]).with_attributes(BTreeMap::from([("href".into(), " \n".into())]));
+
+    assert_eq!(blank.href(), None);
+
+    let typed: ImageSourceInput =
+      serde_json::from_value(serde_json::json!(" https://example.com/a.png\n")).unwrap();
+    let node = Node::image(" https://example.com/a.png\n");
+    let NodeKind::Image(built) = &node.kind else {
+      panic!("an image node");
+    };
+
+    for src in [&typed, &built.src] {
+      assert!(matches!(src, ImageSourceInput::Url(url) if &**url == "https://example.com/a.png"));
+    }
   }
 }

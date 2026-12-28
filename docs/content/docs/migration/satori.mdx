@@ -1,6 +1,7 @@
 ---
 title: From satori & next/og
-description: Switch from satori or next/og to Takumi.
+searchTitle: Takumi vs satori and next/og, and how to switch
+description: Replace satori() and resvg with one call, or swap the next/og import. Then remove the workarounds you no longer need.
 ---
 
 ## Migrate from satori
@@ -62,6 +63,18 @@ Variable fonts follow `font-weight` and `font-variation-settings`. satori 0.63 d
 ## Emoji
 
 The `emoji` option takes the same values, listed under [emoji sets](/docs/images#emoji-sets). `graphemeImages` works as in satori. A color font you register wins over the emoji images.
+
+## Workarounds to remove
+
+| Written for satori                              | In Takumi                                                      |
+| :---------------------------------------------- | :------------------------------------------------------------- |
+| An SVG logo as a base64 `data:` URL             | [Inline `<svg>`](/docs/images#inline-svg), with `currentColor` |
+| `fetch` and base64 for a remote image           | [`<img src="https://…">`](/docs/images#external-images)        |
+| `title.slice(0, 60) + "…"`                      | [`line-clamp`](/docs/typography#truncation)                    |
+| A smaller font size for a longer title          | [`text-fit: shrink`](/docs/typography#fit-to-container)        |
+| A parser for the CSS of Google Fonts            | [`googleFonts`](/docs/reference/helpers#fonts)                 |
+| Hex copies of `oklch()`, `var()`, `color-mix()` | The CSS values themselves                                      |
+| `sharp` to turn the SVG into PNG, WebP, or JPEG | The [`format`](/docs/formats) option                           |
 
 ## Features
 

@@ -1,27 +1,23 @@
-//! Shared PDF options and document layout for the native and Wasm bindings.
+//! The options and documents of the bindings that render PDFs.
 
-mod date;
 mod metadata;
-pub mod options;
+mod options;
 
-use std::{
-  collections::HashMap,
-  fmt::{self, Display, Formatter},
-  iter::once,
-  sync::Arc,
-};
+use std::iter::once;
 
+pub use options::PdfRenderOptions;
+use options::{PageOverrideInput, page_background};
 use takumi_core::{
   Fonts,
-  layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node},
-  resources::{cache::Cache, image::ImageSource},
-  style::{FontFamily, Lang, StyleSheet},
-  viewport::Viewport,
+  layout::{needs::RenderNeeds, node::Node},
+  resources::cache::Cache,
+  style::FontFamily,
 };
 use takumi_pdf::{
-  Attachment, Band, MeasureOptions, PageOptions, PageRange, PageRules, PdfMetadata, PdfOptions,
+  Attachment, MeasureOptions, PageOverride, PageRange, PageRules, PdfMetadata, PdfOptions,
   PdfStandard, Tagging, UncoveredText,
 };
+pub use takumi_pdf::{Band, MeasuredSize};
 
 use crate::{
   append_css,
@@ -30,123 +26,91 @@ use crate::{
   source_cache::ParsedSource,
   stylesheet,
 };
-pub use takumi_pdf::MeasuredSize;
 
-use options::{BandInput, PdfRenderOptions, page_background, resolve_geometry};
-
-/// Why a PDF binding call failed, as the message the binding throws.
-#[derive(Debug)]
-pub struct Error(String);
-
-impl Error {
-  fn new(message: impl Into<String>) -> Self {
-    Self(message.into())
-  }
-
-  fn from_display(error: impl Display) -> Self {
-    Self(error.to_string())
-  }
-}
-
-impl Display for Error {
-  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    f.write_str(&self.0)
-  }
-}
-
-impl std::error::Error for Error {}
-
-/// A document and its options, its HTML bands parsed and their `<style>` CSS appended.
-pub struct Document {
+/// A document with its bands read and the CSS of every HTML source appended to its options.
+pub struct Document<B> {
   node: Node,
-  options: PdfRenderOptions,
+  header: Option<Node>,
+  footer: Option<Node>,
+  pages: PageRules,
+  options: PdfRenderOptions<B>,
 }
 
-/// The layout inputs a render and a measure share.
-struct Layout {
-  viewport: Option<Viewport>,
-  page: Option<PageOptions>,
-  images: HashMap<Arc<str>, ImageSource>,
-  grapheme_images: GraphemeImages,
-  lang: Option<Lang>,
-}
-
-/// Layout resources shared by the main tree and its bands.
-struct MeasureInputs {
-  layout: Layout,
-  fonts: Arc<Fonts>,
-  stylesheet: Arc<StyleSheet>,
-  cache: Cache,
-  font_families: Option<FontFamily>,
-}
-
-impl MeasureInputs {
-  fn options(&self, node: Node) -> MeasureOptions<'_> {
-    MeasureOptions {
-      viewport: self.layout.viewport,
-      fonts: &self.fonts,
-      node,
-      stylesheet: self.stylesheet.clone(),
-      images: self.layout.images.clone(),
-      grapheme_images: self.layout.grapheme_images.clone(),
-      cache: self.cache.clone(),
-      page: self.layout.page,
-      font_families: self.font_families.clone(),
-      lang: self.layout.lang,
-    }
-  }
-}
-
-impl Document {
-  /// Parses HTML bands and appends their CSS after the main document's CSS.
+impl<B> Document<B> {
+  /// `source` under `options`, with each band as `read` reads it and the CSS it brings.
   pub fn read<E>(
     (node, mut document_css): ParsedSource,
-    mut options: PdfRenderOptions,
-    mut parse: impl FnMut(&str) -> Result<ParsedSource, E>,
+    mut options: PdfRenderOptions<B>,
+    mut read: impl FnMut(&B) -> Result<(Band, Vec<String>), E>,
   ) -> Result<Self, E> {
-    for band in options.bands_mut() {
-      if let BandInput::Html(html) = band {
-        let (parsed, css) = parse(html)?;
+    let mut band = |input: &Option<B>| -> Result<Option<Band>, E> {
+      let Some(input) = input else {
+        return Ok(None);
+      };
+      let (band, css) = read(input)?;
 
-        document_css.extend(css);
-        *band = BandInput::Node(Box::new(parsed));
-      }
+      document_css.extend(css);
+
+      Ok(Some(band))
+    };
+    let header = band(&options.header)?.and_then(Band::node);
+    let footer = band(&options.footer)?.and_then(Band::node);
+    let mut pages = PageRules::default();
+
+    if let Some(rules) = &options.pages {
+      let mut rule = |rule: &Option<PageOverrideInput<B>>| -> Result<PageOverride, E> {
+        let Some(rule) = rule else {
+          return Ok(PageOverride::default());
+        };
+
+        Ok(PageOverride {
+          header: band(&rule.header)?,
+          footer: band(&rule.footer)?,
+        })
+      };
+
+      pages = PageRules {
+        first: rule(&rules.first)?,
+        last: rule(&rules.last)?,
+        odd: rule(&rules.odd)?,
+        even: rule(&rules.even)?,
+      };
     }
 
     options.css = append_css(options.css.take(), document_css);
 
-    Ok(Self { node, options })
+    Ok(Self {
+      node,
+      header,
+      footer,
+      pages,
+      options,
+    })
   }
 
   /// The document as PDF bytes, drawn with `fonts`.
-  pub fn render(self, fonts: &Fonts, cache: &Cache) -> Result<Vec<u8>, Error> {
-    let Self { node, options } = self;
-    let Layout {
-      viewport,
-      page,
-      images,
-      grapheme_images,
-      lang,
-    } = layout(&options, cache)?;
+  pub fn render(self, fonts: &Fonts, cache: &Cache) -> Result<Vec<u8>, String> {
+    let options = self.options;
+    let (viewport, page) = options.geometry()?;
 
     takumi_pdf::render(PdfOptions {
       viewport,
       fonts,
-      node,
-      stylesheet: stylesheet(cache, options.css, Vec::new()).map_err(Error::from_display)?,
-      images,
-      grapheme_images,
+      node: self.node,
+      stylesheet: stylesheet(cache, options.css, Vec::new()).map_err(|error| error.to_string())?,
+      images: decode_images(cache, &options.images.unwrap_or_default()),
+      grapheme_images: options.grapheme_images.unwrap_or_default(),
       cache: cache.clone(),
       page,
       page_ranges: options
         .page_ranges
         .map(|ranges| ranges.into_iter().map(PageRange::from).collect()),
       background_color: page_background(options.background_color.as_deref())?,
-      header: options.header.map(Band::from).and_then(Band::node),
-      footer: options.footer.map(Band::from).and_then(Band::node),
-      pages: options.pages.map(PageRules::from).unwrap_or_default(),
+      header: self.header,
+      footer: self.footer,
+      pages: self.pages,
       font_families: options.font_families.map(FontFamily::from_names),
-      lang,
+      lang: parse_lang(options.lang.as_deref()).map_err(|error| error.to_string())?,
       metadata: options.metadata.map(PdfMetadata::try_from).transpose()?,
       producer: None,
       outline: options.outline.unwrap_or(false),
@@ -163,60 +127,67 @@ impl Document {
         .map(UncoveredText::from)
         .unwrap_or_default(),
     })
-    .map_err(Error::from_display)
+    .map_err(|error| error.to_string())
   }
 
   /// The main tree's laid-out size in CSS px.
-  pub fn measure(mut self, fonts: Arc<Fonts>, cache: &Cache) -> Result<MeasuredSize, Error> {
-    let inputs = measure_inputs(&mut self.options, fonts, cache)?;
+  pub fn measure(self, fonts: &Fonts, cache: &Cache) -> Result<MeasuredSize, String> {
+    let options = measure_options(self.node, self.options, fonts, cache)?;
 
-    takumi_pdf::measure(inputs.options(self.node)).map_err(Error::from_display)
+    takumi_pdf::measure(options).map_err(|error| error.to_string())
   }
 
-  /// The images the document and its bands look up and the pending fonts their text loads, with
-  /// `fonts` as [`PdfRenderOptions::needs_fonts`] gives them.
-  pub fn needs(mut self, fonts: Arc<Fonts>, cache: &Cache) -> Result<RenderNeeds, Error> {
+  /// The images the document and its bands look up, and the pending fonts their text loads.
+  pub fn needs(mut self, fonts: &Fonts, cache: &Cache) -> Result<RenderNeeds, String> {
     retain_svg(&mut self.options.images);
 
-    let inputs = measure_inputs(&mut self.options, fonts, cache)?;
-    let bands = self
-      .options
-      .bands_mut()
-      .filter_map(|band| band.node().cloned());
+    let PageRules {
+      first,
+      last,
+      odd,
+      even,
+    } = self.pages;
+    let bands = [first, last, odd, even]
+      .into_iter()
+      .flat_map(|rule| [rule.header, rule.footer])
+      .flatten()
+      .filter_map(Band::node);
+    let trees = self.header.into_iter().chain(self.footer).chain(bands);
+    let main = measure_options(self.node, self.options, fonts, cache)?;
+    let bands = trees
+      .map(|node| MeasureOptions {
+        node,
+        ..main.clone()
+      })
+      .collect::<Vec<_>>();
 
-    once(self.node)
+    once(main)
       .chain(bands)
-      .map(|tree| takumi_pdf::needs(inputs.options(tree)))
+      .map(takumi_pdf::needs)
       .collect::<Result<RenderNeeds, _>>()
-      .map_err(Error::from_display)
+      .map_err(|error| error.to_string())
   }
 }
 
-fn layout(options: &PdfRenderOptions, cache: &Cache) -> Result<Layout, Error> {
-  let images = decode_images(cache, options.images.as_deref().unwrap_or_default());
-  let (viewport, page) = resolve_geometry(options)?;
-  let lang = parse_lang(options.lang.as_deref()).map_err(Error::from_display)?;
-
-  Ok(Layout {
-    viewport,
-    page,
-    images,
-    grapheme_images: options.grapheme_images.clone().unwrap_or_default(),
-    lang,
-  })
-}
-
-/// What the document's trees lay out with as `measure` lays them out.
-fn measure_inputs(
-  options: &mut PdfRenderOptions,
-  fonts: Arc<Fonts>,
+/// What `node` lays out with when it is measured alone.
+fn measure_options<'g, B>(
+  node: Node,
+  options: PdfRenderOptions<B>,
+  fonts: &'g Fonts,
   cache: &Cache,
-) -> Result<MeasureInputs, Error> {
-  Ok(MeasureInputs {
-    layout: layout(options, cache)?,
+) -> Result<MeasureOptions<'g>, String> {
+  let (viewport, page) = options.geometry()?;
+
+  Ok(MeasureOptions {
+    viewport,
     fonts,
-    stylesheet: stylesheet(cache, options.css.take(), Vec::new()).map_err(Error::from_display)?,
+    node,
+    stylesheet: stylesheet(cache, options.css, Vec::new()).map_err(|error| error.to_string())?,
+    images: decode_images(cache, &options.images.unwrap_or_default()),
+    grapheme_images: options.grapheme_images.unwrap_or_default(),
     cache: cache.clone(),
-    font_families: options.font_families.take().map(FontFamily::from_names),
+    page,
+    font_families: options.font_families.map(FontFamily::from_names),
+    lang: parse_lang(options.lang.as_deref()).map_err(|error| error.to_string())?,
   })
 }

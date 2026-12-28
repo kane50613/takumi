@@ -2,14 +2,14 @@
 
 #[cfg(all(feature = "svg", feature = "images"))]
 use std::collections::hash_map::Entry;
-use std::{cell::RefCell, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+#[cfg(feature = "images")]
+use takumi_core::resources::image::ImageSource;
 #[cfg(all(feature = "svg", feature = "images"))]
-use takumi_core::resources::image::SvgPicture;
-#[cfg(all(feature = "images", feature = "svg"))]
-use takumi_core::resources::image::{ImageSource, SvgSource};
+use takumi_core::resources::image::{SvgPicture, SvgSource};
 #[cfg(feature = "images")]
 use takumi_core::{
   blur::{blur_alpha, image_filter_sigma},
@@ -22,7 +22,7 @@ use takumi_core::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout as Layout, NodeId, PathCommand, Point, Rect, Size},
   layout::{
-    background_image_geometry::{BoxBackgroundPaintContext, FillLayers, ImageTiling},
+    background_image_geometry::{BackgroundLayer, ImageTiling},
     border::BorderProperties,
     inline::{ImageGlyph, InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
     inline_box::resolve_inline_box,
@@ -32,18 +32,18 @@ use takumi_core::{
   paint_chunk::{ChunkPart, ConversionContext, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{
-    BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea, CellBackground, FillShape,
-    GlyphDevice, GlyphFill, InlineOutlines, LayerBounds, LineItem, OwnContent, PaintDevice,
-    PaintedInline, PendingOutline, ShadowShape, StripBackground, StrokeStyle, TableDecorations,
-    TextClip, UNBOUNDED, paint_collapsed_borders,
+    BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
+    CellBackground, FillShape, GlyphDevice, GlyphFill, InlineOutlines, LayerBounds, LineItem,
+    MaskPaint, MaskStroke, OwnContent, PaintDevice, PaintedInline, PendingOutline, ShadowShape,
+    StripBackground, StrokeStyle, TableDecorations, TextClip, UNBOUNDED, paint_collapsed_borders,
   },
   path::{Path, PathBuilder, Stroke as PathStroke},
   resources::image_buffer::demultiplied,
   scene::{NodePaint, SceneView},
   shadow::SizedShadow,
   style::{
-    Affine, BackgroundImage, BlendMode, Color, ComputedStyle, Display, FillRule, Filter, Isolation,
-    Lang, LineJoin, MaskType, PaintPhase, ResolvedGradientStop,
+    Affine, BackgroundImage, BlendMode, Color, ComputedStyle, Display, FillRule, Isolation, Lang,
+    LineJoin, MaskType, PaintPhase, ResolvedGradientStop,
   },
 };
 
@@ -53,7 +53,7 @@ use crate::paint::{RasterizedImages, rasterized_image};
 use crate::writer::image::Image as PdfImage;
 use crate::{
   chunks::{ResolvedChunk, SceneChunks},
-  filter::{ColorFilter, filtered, unsupported_filter},
+  filter::{ColorFilter, filtered, omitted_filters, unsupported_filter},
   glyph::{ColorGlyphs, PdfGlyph, Uncovered, run_glyphs},
   inline::{InlineCache, visit_inline_layout},
   options::{PT_PER_PX, PdfError},
@@ -62,11 +62,12 @@ use crate::{
     pdf_path, pdf_stops, pop_transforms, positioned, shape_path, spread,
   },
   shadow::Band,
-  tags::TagCollector,
+  tags::{TagCollector, image_alt, is_image},
   tree::draws,
   window::{LineFrame, Window},
   writer::{
     Data,
+    color::rgb,
     geom::rotation_at,
     mask::Mask,
     num::NormalizedF32,
@@ -105,11 +106,13 @@ pub(crate) struct Emitter<'a> {
   pub(crate) color_filter: Option<Rc<ColorFilter>>,
 }
 
-/// Failures a page collects while emitting, raised once the surface is closed.
+/// What a page could not draw. Failures are raised once the surface is closed.
 struct RenderIssues {
   uncovered: Uncovered,
   /// The first failure worth stopping for.
   failure: Option<PdfError>,
+  /// The filter functions already warned about.
+  omitted_filters: FxHashSet<String>,
 }
 
 /// What every page of one document shares while it is emitted.
@@ -151,6 +154,7 @@ impl<'a> DocumentState<'a> {
       issues: RefCell::new(RenderIssues {
         uncovered,
         failure: None,
+        omitted_filters: FxHashSet::default(),
       }),
       lang,
       #[cfg(feature = "images")]
@@ -189,17 +193,45 @@ impl<'a> Emitter<'a> {
 }
 
 impl Emitter<'_> {
-  /// The filter chain as colors, keeping the first function a PDF cannot express.
+  /// `node`'s filter chain as colors, warning about what is left out and keeping the first
+  /// filter that stops the render.
   fn composed_filter(
     &self,
     outer: Option<&ColorFilter>,
-    filters: &[Filter],
+    node: &RenderNode,
   ) -> Option<Rc<ColorFilter>> {
+    let filters = &node.context.style.misc1_data.filter;
+
+    for filter in omitted_filters(filters, &node.context.sizing) {
+      self.warn_omitted_filter(filter, node);
+    }
+
     if let Some(unsupported) = unsupported_filter(filters) {
       self.fail(PdfError::UnsupportedFilter(unsupported));
     }
 
     ColorFilter::compose(outer, filters).map(Rc::new)
+  }
+
+  /// Warns that `filter` is left out, once for the document.
+  fn warn_omitted_filter(&self, filter: String, node: &RenderNode) {
+    let mut issues = self.document.issues.borrow_mut();
+
+    if issues.omitted_filters.contains(&filter) {
+      return;
+    }
+
+    let owner = node
+      .node
+      .as_ref()
+      .and_then(|node| node.tag_name())
+      .map_or_else(|| "an element".to_owned(), |tag| format!("<{tag}>"));
+
+    log::warn!(
+      target: "takumi::style",
+      "left out `{filter}` of the `filter` of {owner}, since a PDF cannot draw it."
+    );
+    issues.omitted_filters.insert(filter);
   }
 
   /// The image to draw, or nothing and a kept failure.
@@ -225,6 +257,12 @@ impl Emitter<'_> {
   /// The marked-content identifiers this walk records into, if it tags.
   fn tags(&self) -> Option<&RefCell<TagCollector>> {
     self.tagged.then_some(self.document.tags.as_ref()?)
+  }
+
+  /// What generated content with `alternative` text reads as where it draws now, `None` when the
+  /// walk does not tag.
+  fn read_alternative<'t>(&self, alternative: &'t Rc<str>) -> Option<&'t str> {
+    Some(self.tags()?.borrow_mut().read(alternative))
   }
 
   /// The marked-content tag a node's own content opens.
@@ -368,6 +406,7 @@ impl Emitter<'_> {
           text: None,
           shadow: None,
           through: None,
+          content: None,
         },
       );
 
@@ -507,7 +546,7 @@ impl Emitter<'_> {
       return;
     }
 
-    self.in_artifact(surface, |surface| {
+    let draw = |surface: &mut Surface| {
       match (mask, &clip) {
         (Some(border), _) => {
           let stream = border_mask_stream(&border, background.size, origin, surface);
@@ -519,7 +558,15 @@ impl Emitter<'_> {
       }
       self.paint_background_layers(node, background, frame, surface);
       surface.pop();
-    });
+    };
+
+    // A gradient in `content` with alternative text is that content, not a decoration of its box.
+    if !self.tagged || node.alternative_text.is_none() {
+      return self.in_artifact(surface, draw);
+    }
+    self.start_tagged_node(node, surface);
+    draw(surface);
+    surface.end_tagged();
   }
 
   /// Draws one layer, a repeated one as a single pattern tile.
@@ -542,27 +589,19 @@ impl Emitter<'_> {
     .map(Path::from_rect) else {
       return;
     };
-    let (xs, ys) = tiling.origins();
 
-    if let ([x], [y]) = (xs.as_slice(), ys.as_slice()) {
+    if let Some(at) = tiling.lone_origin() {
       let clipped = !tiling.covers(Rect {
-        left: *x,
-        top: *y,
-        right: x + tiling.tile.width,
-        bottom: y + tiling.tile.height,
+        left: at.x,
+        top: at.y,
+        right: at.x + tiling.tile.width,
+        bottom: at.y + tiling.tile.height,
       });
 
       if clipped {
         surface.push_clip_path(&dest_path, &FillRule::NonZero);
       }
-      self.background_layer(
-        image,
-        node,
-        tiling,
-        origin + Point { x: *x, y: *y },
-        surface,
-        Affine::IDENTITY,
-      );
+      self.background_layer(image, node, tiling, origin + at, surface, Affine::IDENTITY);
       if clipped {
         surface.pop();
       }
@@ -819,33 +858,124 @@ impl Emitter<'_> {
 
   /// Builds the soft mask for `mask-image`, drawing its layers into their own stream.
   fn mask(&mut self, node: &RenderNode, frame: BoxFrame, surface: &mut Surface) -> Option<Mask> {
-    let size = frame.layout.size;
     let images = node.context.style.misc2_data.mask_image.as_deref()?;
 
     if !images.iter().any(BackgroundImage::paints) {
       return None;
     }
     let filter = self.color_filter.take();
-    let layers = FillLayers::mask(&node.context.style).resolve(
-      images,
-      &BoxBackgroundPaintContext::mask(size, node.context.box_paint_offset(frame.layout)),
+    let border =
+      BorderProperties::from_context(&node.context, frame.layout.size, frame.layout.border);
+    let mask = BoxBackground::mask(
       &node.context,
+      frame.layout,
+      border,
+      node.context.box_paint_offset(frame.layout),
     );
+    let plain = mask.layers.iter().all(BackgroundLayer::is_plain_mask);
     let stream = draw_stream(surface, |content| {
-      for layer in &layers {
-        self.layer(
-          layer.image,
-          node,
-          &layer.tiling,
-          frame.origin,
-          content,
-          Affine::IDENTITY,
-        );
+      if plain {
+        for layer in &mask.layers {
+          self.mask_layer(layer, node, frame, content);
+        }
+      } else {
+        self.composite_mask(&mask, node, frame, content);
       }
     });
 
     self.color_filter = filter;
-    Some(Mask::new(stream, MaskType::Alpha))
+    let kind = if plain {
+      MaskType::Alpha
+    } else {
+      MaskType::Luminance
+    };
+
+    Some(Mask::new(stream, kind))
+  }
+
+  fn mask_layer(
+    &self,
+    layer: &BackgroundLayer<'_>,
+    node: &RenderNode,
+    frame: BoxFrame,
+    surface: &mut Surface,
+  ) {
+    self.layer(
+      layer.image,
+      node,
+      &layer.tiling,
+      frame.origin,
+      surface,
+      Affine::IDENTITY,
+    );
+  }
+
+  /// Draws `mask`'s layers as one luminance picture, each blended onto those before it.
+  fn composite_mask(
+    &self,
+    mask: &BoxBackground<'_>,
+    node: &RenderNode,
+    frame: BoxFrame,
+    surface: &mut Surface,
+  ) {
+    let offset = node.context.box_paint_offset(frame.layout);
+    let border =
+      BorderProperties::from_context(&node.context, frame.layout.size, frame.layout.border);
+    let origin = frame.origin + mask.offset;
+    let Some(cover) = shape_path(&FillShape::Rect(mask.size), origin) else {
+      return;
+    };
+    let fill_cover = |surface: &mut Surface, level: u8| {
+      surface.set_fill(Some(Fill {
+        paint: rgb::Color::new(level, level, level).into(),
+        opacity: NormalizedF32::ONE,
+        rule: FillRule::NonZero,
+      }));
+      surface.set_stroke(None);
+      surface.draw_path(&cover);
+    };
+
+    fill_cover(surface, 0);
+    for layer in &mask.layers {
+      let area = BackgroundClipArea::mask(layer.clip, frame.layout, border, offset);
+      let Some(shape) = area.shape(mask.size) else {
+        continue;
+      };
+      let Some(clip) = shape_path(&shape, origin) else {
+        continue;
+      };
+
+      surface.push_clip_path(&clip, &shape.rule());
+      for stroke in MaskStroke::of(layer.composite) {
+        let blended = stroke.blend_mode != BlendMode::Normal;
+        let gray = stroke.paint == MaskPaint::Gray;
+        let shaped = stroke.paint != MaskPaint::Black;
+
+        if blended {
+          surface.push_blend_mode(stroke.blend_mode);
+        }
+        if gray {
+          surface.push_isolated();
+          fill_cover(surface, 0);
+        }
+        if shaped {
+          let alpha = draw_stream(surface, |content| {
+            self.mask_layer(layer, node, frame, content);
+          });
+
+          surface.push_mask(Mask::new(alpha, MaskType::Alpha));
+        }
+
+        fill_cover(surface, stroke.paint.level());
+        for pushed in [shaped, gray, blended] {
+          if pushed {
+            surface.pop();
+          }
+        }
+      }
+      surface.pop();
+    }
+    surface.set_fill(None);
   }
 
   /// A color as this subtree's `filter` leaves it.
@@ -977,14 +1107,9 @@ impl Emitter<'_> {
     if w <= 0.0 || h <= 0.0 {
       return;
     }
-    let Ok(source) = image.src.resolve(context) else {
+    let Some((source, (iw, ih))) = drawn_source(image, context) else {
       return;
     };
-    let (iw, ih) = source.size(&context.sizing);
-
-    if iw <= 0.0 || ih <= 0.0 {
-      return;
-    }
     let replaced = BoxPainter::new(context, layout).replaced_content(Size {
       width: iw,
       height: ih,
@@ -1190,7 +1315,7 @@ impl Emitter<'_> {
       node_id,
       frame.layout,
       |painted, font_style| {
-        self.draw_runs(painted, frame, font_style, surface);
+        self.draw_runs(node, painted, frame, font_style, surface);
 
         if let OwnContent::Inline(_) = content {
           self.emit_inline_boxes(node, painted, frame, surface);
@@ -1204,6 +1329,7 @@ impl Emitter<'_> {
   /// painting them at `frame`.
   fn draw_runs(
     &mut self,
+    node: &RenderNode,
     painted: &PaintedInline<'_>,
     frame: BoxFrame,
     font_style: &SizedFontStyle,
@@ -1218,6 +1344,10 @@ impl Emitter<'_> {
       text: Some(painted.text()),
       shadow: None,
       through: None,
+      content: Some(PaintedContent {
+        owner: node,
+        spans: &painted.spans,
+      }),
     };
 
     lines.paint(&painted.spans, font_style, frame, &mut device);
@@ -1286,10 +1416,7 @@ impl Emitter<'_> {
         surface.push_opacity(normalized(opacity));
       }
       let outer_filter = self.color_filter.clone();
-      self.color_filter = self.composed_filter(
-        outer_filter.as_deref(),
-        &node.context.style.misc1_data.filter,
-      );
+      self.color_filter = self.composed_filter(outer_filter.as_deref(), node);
 
       #[cfg(feature = "images")]
       self.emit_inline_replaced(
@@ -1352,7 +1479,14 @@ impl Emitter<'_> {
   /// Opens the marked-content region a node's own content draws in: an
   /// artifact for a decorative image, otherwise a region recorded at `path`.
   fn start_node_region(&self, node: &RenderNode, path: Option<&[usize]>, surface: &mut Surface) {
-    if decorative_image(node) {
+    // An image in `content` is one box of it, and another may have read the alternative.
+    let reads_nothing = match &node.alternative_text {
+      Some(alternative) if is_image(node) => {
+        !image_draws(node) || self.read_alternative(alternative) == Some("")
+      }
+      _ => decorative_image(node),
+    };
+    if reads_nothing {
       surface.start_tagged(ContentTag::Artifact);
       return;
     }
@@ -1361,11 +1495,16 @@ impl Emitter<'_> {
     let Some(tags) = self.tags() else {
       return;
     };
-    let Some(path) = path else {
-      return;
-    };
+    // Only a marker is placed by its path, and looking one up walks the tree.
+    let path = (node.origin == NodeOrigin::Marker)
+      .then(|| {
+        path
+          .map(Cow::Borrowed)
+          .or_else(|| self.scene.root.path_to(node).map(Cow::Owned))
+      })
+      .flatten();
 
-    if node.origin == NodeOrigin::Marker
+    if let Some(path) = &path
       && let Some((_, owner_path)) = path.split_last()
     {
       if let Some(owner) = self
@@ -1385,7 +1524,7 @@ impl Emitter<'_> {
   /// Opens the region for a node the paint list never visited, so its content
   /// still reaches the structure tree.
   fn start_tagged_node(&self, node: &RenderNode, surface: &mut Surface) {
-    self.start_node_region(node, self.scene.root.path_to(node).as_deref(), surface);
+    self.start_node_region(node, None, surface);
   }
 
   /// The nearest list item holding the box at `owner_path`, whose `Lbl` holds its marker.
@@ -1852,9 +1991,7 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
           pushed += transformed + self.emitter.push_mask(node, frame, self.surface);
         }
       } else {
-        self.emitter.color_filter = self
-          .emitter
-          .composed_filter(color_filter.as_deref(), &style.misc1_data.filter);
+        self.emitter.color_filter = self.emitter.composed_filter(color_filter.as_deref(), node);
       }
     }
 
@@ -2144,9 +2281,9 @@ impl PaintDevice for SurfaceDevice<'_, '_> {
     if stroke.color.0[3] == 0 || stroke.width <= 0.0 {
       return;
     }
-    let paint = fill_from_rgba(filtered(self.filter, stroke.color), 1.0).paint;
+    let fill = fill_from_rgba(filtered(self.filter, stroke.color), 1.0);
 
-    self.stroke_path(shape, stroke, paint, NormalizedF32::ONE, transform);
+    self.stroke_path(shape, stroke, fill.paint, fill.opacity, transform);
   }
 
   fn push_clip(&mut self, shape: &FillShape, transform: Affine) {
@@ -2278,6 +2415,14 @@ struct TextDevice<'e, 'x, 's, 'a> {
   /// While a `background-clip: text` mask draws, the fills each of its shapes and glyphs shows
   /// in place of its own paint.
   through: Option<Rc<[GlyphBackground]>>,
+  /// Where the glyphs come from, unless they only draw a mask.
+  content: Option<PaintedContent<'e>>,
+}
+
+/// The inline content a [`TextDevice`] paints for `owner`.
+struct PaintedContent<'e> {
+  owner: &'e RenderNode,
+  spans: &'e [ProcessedInlineSpan<'e>],
 }
 
 impl TextDevice<'_, '_, '_, '_> {
@@ -2581,13 +2726,15 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
     };
 
     if owned {
-      self.device.surface.draw_invisible_glyphs(
-        origin,
-        &glyphs,
-        font,
-        text,
-        run.glyph_run.font_size,
-      );
+      self.read_run(run, true, |device| {
+        device.device.surface.draw_invisible_glyphs(
+          origin,
+          &glyphs,
+          font,
+          text,
+          run.glyph_run.font_size,
+        );
+      });
     }
   }
 
@@ -2603,7 +2750,9 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
       (GlyphFill::Text | GlyphFill::Mask, _) => (None, true),
     };
 
-    self.paint_glyph_run(run, frame, fills.as_deref().unwrap_or_default(), with_paint);
+    self.read_run(run, with_paint && self.shadow.is_none(), |device| {
+      device.paint_glyph_run(run, frame, fills.as_deref().unwrap_or_default(), with_paint);
+    });
   }
 
   /// Approximate: each shape of the mask paints the fills itself, since viewers disagree on
@@ -2631,6 +2780,48 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 }
 
 impl TextDevice<'_, '_, '_, '_> {
+  /// Runs `draw`, which draws `run`, read as the alternative text of the run's content: an empty
+  /// one makes the run an artifact. Only a run that `speaks` carries it, so a shadow does not.
+  fn read_run(&mut self, run: &PositionedInlineRun, speaks: bool, draw: impl FnOnce(&mut Self)) {
+    let emitter = self.emitter;
+    let alternative = self.content.as_ref().and_then(|content| {
+      let id = run.glyph_run.brush.source_span_id?;
+      let ProcessedInlineSpan::Text {
+        alternative_text, ..
+      } = content.spans.get(id as usize)?
+      else {
+        return None;
+      };
+
+      Some((content.owner, alternative_text.as_ref()?))
+    });
+    let Some((owner, alternative)) = alternative.filter(|_| emitter.tagged) else {
+      return draw(self);
+    };
+
+    // An artifact may not sit in tagged content, so it takes the owner's region over. A group
+    // is a stream of its own that cannot, and reads the run as nothing instead.
+    if alternative.is_empty()
+      && self.device.stack.is_empty()
+      && self.device.surface.in_marked_content()
+    {
+      self.device.surface.end_tagged();
+      self.device.surface.start_tagged(ContentTag::Artifact);
+      draw(self);
+      self.device.surface.end_tagged();
+      emitter.start_tagged_node(owner, self.device.surface);
+      return;
+    }
+
+    let text = speaks
+      .then(|| emitter.read_alternative(alternative))
+      .flatten();
+
+    self.device.surface.start_actual_text(text.unwrap_or(""));
+    draw(self);
+    self.device.surface.end_actual_text();
+  }
+
   /// Paints `fills` seen through `run`'s glyphs in the block at `frame`, then the glyphs themselves
   /// `with_paint`, or their shadow while one is open.
   fn paint_glyph_run(
@@ -2941,12 +3132,35 @@ fn image_label(src: &ImageSourceInput) -> &str {
   }
 }
 
-/// Whether the node is an image explicitly marked decorative (`alt=""`), so its content is emitted
-/// as an artifact instead of a `Figure` element.
+/// The source of `image` and its size, `None` when it is not loaded or has no size.
+#[cfg(feature = "images")]
+fn drawn_source(image: &ImageData, context: &RenderContext) -> Option<(ImageSource, (f32, f32))> {
+  let source = image.src.resolve(context).ok()?;
+  let (width, height) = source.size(&context.sizing);
+
+  (width > 0.0 && height > 0.0).then_some((source, (width, height)))
+}
+
+/// Whether the image of a node draws, so that one which is not loaded leaves the alternative text to
+/// the next.
+#[cfg(feature = "images")]
+fn image_draws(node: &RenderNode) -> bool {
+  if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|source| &source.kind) {
+    return drawn_source(image, &node.image_context(&node.context)).is_some();
+  }
+
+  true
+}
+
+#[cfg(not(feature = "images"))]
+fn image_draws(_node: &RenderNode) -> bool {
+  true
+}
+
+/// Whether the node is an image explicitly marked decorative by an empty alternate text, so its
+/// content is emitted as an artifact instead of a `Figure` element.
 fn decorative_image(node: &RenderNode) -> bool {
-  node.node.as_ref().is_some_and(|source| {
-    source.tag_name().is_some_and(|name| name == "img") && source.alt() == Some("")
-  })
+  image_alt(node) == Some("")
 }
 
 /// The stroke that fakes bold for a face with no weight of its own to reach, at the width the

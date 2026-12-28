@@ -24,7 +24,13 @@ pub(crate) struct SymbolsIterator {
 
 impl SymbolsIterator {
   pub(crate) fn new(text: &str) -> Self {
-    let (mut offsets, characters): (Vec<usize>, Vec<char>) = text.char_indices().unzip();
+    // Without a combining character no ASCII text is an emoji, so all of it is one symbol.
+    let symbols = if text.is_ascii() {
+      &text[..text.len().min(1)]
+    } else {
+      text
+    };
+    let (mut offsets, characters): (Vec<usize>, Vec<char>) = symbols.char_indices().unzip();
 
     offsets.push(text.len());
 

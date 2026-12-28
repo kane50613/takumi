@@ -1,0 +1,214 @@
+/* The grounds and letters follow the theme. The cards and pages lying on them stay light things in a
+   dark room: dimmed, not inverted. */
+.panel {
+  --paper: #fff0e8;
+  --ink: #121212;
+  --mist: #ffc2a6;
+  --pink: #ffb0d3;
+  --rose: #ff6038;
+  --night: #121212;
+  --day: #ffffff;
+  --fog: #ffc2a6;
+  --petal: #ffb0d3;
+  --sun: #ff6038;
+
+  position: relative;
+  height: calc(100svh - 1.5rem);
+  overflow: clip;
+  border-radius: var(--radius-4xl);
+  container-type: size;
+}
+
+.dark .panel {
+  --paper: #121214;
+  --ink: #f1f1f2;
+  --mist: #5e1d10;
+  --pink: #6b1440;
+  --rose: #ff6038;
+  --night: #0c0c0d;
+  --day: #f1f1f2;
+  --fog: #ffc2a6;
+  --petal: #ffb0d3;
+  --sun: #ff6038;
+}
+
+/* The last thing before the footer asks for less than a whole screen. */
+.start {
+  /* Tall enough for its text in a short window, where the art goes behind it. */
+  height: max(24rem, min(48rem, 88svh));
+  margin-inline: 0.75rem;
+  background: var(--pink);
+}
+
+/* What follows the scrolling moves on one axis, and nothing zooms. The light only fades. */
+@supports ((animation-timeline: view()) and (animation-range: entry)) {
+  .glow {
+    animation: panel-glow linear both;
+    animation-timeline: view();
+    animation-range: entry 55% entry 100%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hop {
+    transform-origin: bottom;
+    animation: panel-hop calc(var(--beat) * 2) calc(var(--beat) * (var(--at) - 2)) infinite both;
+  }
+
+  .bar {
+    animation: panel-bar 2.6s ease-in-out infinite alternate;
+  }
+
+  .bar:nth-child(even) {
+    animation-direction: alternate-reverse;
+  }
+
+  .ball {
+    transform-origin: bottom;
+    animation: panel-ball var(--beat) infinite;
+  }
+
+  .struck {
+    transform-origin: bottom;
+    animation: panel-struck var(--beat) infinite;
+  }
+}
+
+:root[data-paused] :is(.bar, .hop, .ball, .struck) {
+  animation-play-state: paused;
+}
+
+/* The rows of scripts run sideways, every other one the other way, while their panel stays in place. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .run {
+      height: 250svh;
+      view-timeline: --run;
+    }
+
+    .run > .panel {
+      position: sticky;
+      top: 0.75rem;
+    }
+
+    .script {
+      animation: panel-script linear both;
+      animation-timeline: --run;
+    }
+
+    .script:nth-child(even) {
+      animation-direction: reverse;
+    }
+
+    .panel {
+      view-timeline: --panel;
+    }
+
+    .slide {
+      animation: panel-slide cubic-bezier(0.33, 1, 0.68, 1) both;
+      animation-timeline: --panel;
+      animation-range: entry 10% entry 100%;
+    }
+  }
+}
+
+@keyframes panel-slide {
+  from {
+    transform: translate(var(--x), var(--y));
+  }
+}
+
+@keyframes panel-script {
+  from {
+    transform: translateX(75cqw);
+  }
+
+  to {
+    transform: translateX(-75cqw);
+  }
+}
+
+@keyframes panel-bar {
+  from {
+    transform: translateY(5cqh);
+  }
+
+  to {
+    transform: translateY(-5cqh);
+  }
+}
+
+@keyframes panel-glow {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes panel-hop {
+  0%,
+  60%,
+  100% {
+    translate: 0 0;
+    scale: 1.02 0.97;
+  }
+
+  12%,
+  50% {
+    scale: 1;
+  }
+
+  30% {
+    translate: 0 -5%;
+    scale: 0.99 1.01;
+  }
+
+  72%,
+  88% {
+    scale: 1;
+  }
+}
+
+/* The ball keeps its area as it stretches and squashes, and rides the letter down where it lands. */
+@keyframes panel-ball {
+  0%,
+  100% {
+    translate: 0 -7cqh;
+    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 0.33);
+  }
+
+  44% {
+    translate: 0 0;
+    scale: 0.94 1.06;
+    animation-timing-function: ease-out;
+  }
+
+  51% {
+    translate: 0 calc(var(--height) * 0.015);
+    scale: 1.12 0.89;
+    animation-timing-function: ease-in-out;
+  }
+
+  58% {
+    translate: 0 0;
+    scale: 0.96 1.04;
+    animation-timing-function: cubic-bezier(0.33, 0.67, 0.67, 1);
+  }
+}
+
+@keyframes panel-struck {
+  0%,
+  44%,
+  100% {
+    scale: 1;
+    animation-timing-function: ease-out;
+  }
+
+  51% {
+    scale: 1.006 0.985;
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  75% {
+    scale: 1;
+  }
+}

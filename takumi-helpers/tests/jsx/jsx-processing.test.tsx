@@ -482,7 +482,56 @@ describe("fromJsx", () => {
 
   test("handles img without src satisfies container", async () => {
     await expect(fromJsx(<img alt="No src" />)).rejects.toThrowError(
-      "Image element must have a 'src' prop.",
+      "Image element must have a 'src' or 'srcSet' prop.",
+    );
+  });
+
+  test("keeps an img that has only srcSet, as srcset", async () => {
+    const { node } = await fromJsx(<img srcSet="a.png 1x, b.png 2x" />);
+
+    expect(node).toMatchObject({
+      type: "image",
+      src: "",
+      attributes: { srcset: "a.png 1x, b.png 2x" },
+    });
+    expect(fromHtml('<img srcset="a.png 1x">').node).toMatchObject({
+      type: "image",
+      src: "",
+      attributes: { srcset: "a.png 1x" },
+    });
+  });
+
+  test("keeps a sourceless img directly in a picture, for a source to give it", async () => {
+    const Fallback = () => <img alt="A" />;
+    const expected = {
+      children: [
+        { tagName: "source", attributes: { srcset: "a.png" } },
+        { type: "image", src: "", tagName: "img" },
+      ],
+    };
+
+    const { node } = await fromJsx(
+      <picture>
+        <source srcSet="a.png" />
+        <Fallback />
+      </picture>,
+    );
+    expect(node).toMatchObject(expected);
+    expect(fromHtml('<picture><source srcset="a.png"><img alt="A"></picture>').node).toMatchObject(
+      expected,
+    );
+
+    await expect(
+      fromJsx(
+        <picture>
+          <div>
+            <img />
+          </div>
+        </picture>,
+      ),
+    ).rejects.toThrowError("Image element must have");
+    expect(() => fromHtml("<picture><div><img></div></picture>")).toThrowError(
+      "Image element must have",
     );
   });
 
@@ -784,6 +833,12 @@ describe("fromJsx", () => {
     } satisfies ContainerNode);
   });
 
+  test("writes defaultChecked as the checked attribute", async () => {
+    const { node } = await fromJsx(<input type="checkbox" defaultChecked />);
+
+    expect(node).toMatchObject({ attributes: { type: "checkbox", checked: "" } });
+  });
+
   test("writes boolean props as React DOM does", async () => {
     const element = (
       <label
@@ -889,6 +944,17 @@ describe("fromJsx", () => {
         },
       ],
     } satisfies ContainerNode);
+  });
+
+  test("draws nothing for a boolean child", async () => {
+    const { node } = await fromJsx(
+      <div>
+        {true}
+        {false}
+      </div>,
+    );
+
+    expect(node).toMatchObject({ type: "container", children: [] });
   });
 
   test("ignores boolean children while extracting style text", async () => {

@@ -1,12 +1,12 @@
 [package]
 name = "takumi-svg"
-version = "0.5.1"
+version = "0.6.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Vector SVG output backend for takumi. Emits real SVG (paths, gradients, filters) rather than embedding a rasterized bitmap."
 repository = "https://github.com/kane50613/takumi"
 readme = "README.md"
-rust-version = "1.91"
+rust-version = "1.101"
 
 [dependencies]
 itoa.workspace = true
@@ -16,12 +16,9 @@ xxhash-rust.workspace = true
 
 [dependencies.takumi-core]
 path = "../takumi-core"
-version = "0.40.1"
+version = "0.41.2"
 default-features = false
 features = ["svg", "png"]
-
-[dev-dependencies]
-quick-xml.workspace = true
 
 [dev-dependencies.takumi-core]
 path = "../takumi-core"
@@ -33,5 +30,3 @@ workspace = true
 
 [package.metadata.docs.rs]
 all-features = true
-
-

@@ -2,6 +2,7 @@ import type { FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
 import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
 import type { Fallback, FallbacksLoader } from "./fallbacks";
 import {
+  type Awaitable,
   downloadStore,
   type FontDetails,
   type FontFetch,
@@ -19,8 +20,6 @@ import {
   type WrapperOptions,
 } from "./renderer";
 import { warnUndrawn } from "./warning";
-
-type Awaitable<T> = T | Promise<T>;
 
 /** The binding options that only change how a laid-out page is encoded. */
 type OutputOnly = "format" | "quality" | "lossless" | "dithering" | "drawDebugBorder";
@@ -169,14 +168,11 @@ export type NeedsRequest = {
 };
 
 /**
- * Reads what a source needs after the cascade, under the signal of the call that asks.
+ * Reads what a source needs after the cascade.
  *
  * @internal
  */
-export type SourceReader = (
-  request: NeedsRequest,
-  signal: AbortSignal | undefined,
-) => Awaitable<SourceNeeds>;
+export type SourceReader = (request: NeedsRequest) => Awaitable<SourceNeeds>;
 
 /**
  * The options and listed fonts a binding's `needs` takes for `request` on top of `layout`.
@@ -199,13 +195,14 @@ function withoutUnloaded(
   requested: string[],
   loaded: { src: string }[],
 ): Record<string, string> | undefined {
+  const unloaded = new Set(requested);
+  for (const { src } of loaded) {
+    unloaded.delete(src);
+  }
+
   return (
     graphemeImages &&
-    Object.fromEntries(
-      Object.entries(graphemeImages).filter(
-        ([, src]) => !requested.includes(src) || loaded.some((image) => image.src === src),
-      ),
-    )
+    Object.fromEntries(Object.entries(graphemeImages).filter(([, src]) => !unloaded.has(src)))
   );
 }
 
@@ -226,7 +223,7 @@ type PreparedState<TSource, TLayout> = {
   failedFontFiles: string[];
   fontFetch: Omit<FontFetch, "signal">;
   /** Reads the source again with `failedFontFiles`, so their rules move on to their next `src`. */
-  reread: (failedFontFiles: string[], signal: AbortSignal | undefined) => Awaitable<SourceNeeds>;
+  reread: (failedFontFiles: string[]) => Awaitable<SourceNeeds>;
 };
 
 let createPrepared: <TSource, TLayout>(
@@ -299,6 +296,15 @@ export async function readSource<TFamily extends RegisteredFamilyLike, TSource, 
   needs: SourceReader,
 ): Promise<Prepared<TSource, TLayout>> {
   return createPrepared(await collect(registry, source, layout, extras, needs, false));
+}
+
+/** Whether `data` starts with `<`, after a byte order mark and white space, as every SVG does. */
+function mayBeSvg(data: ImageSource["data"]): boolean {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  const start = bytes[0] === 0xef ? 3 : 0;
+  const first = bytes.subarray(start).find((byte) => byte > 0x20);
+
+  return first === 0x3c;
 }
 
 /** The `items` not `seen` yet, which join them. */
@@ -393,7 +399,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     graphemeImages: extras.graphemeImages,
   };
   let first: Promise<SourceNeeds> | undefined;
-  const read = () => (first ??= Promise.resolve(needs(request, signal)));
+  const read = () => (first ??= Promise.resolve(needs(request)));
   const {
     sources = [],
     cache,
@@ -426,9 +432,13 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   };
   const loaded = fetchMissing ? await loadImages((await read()).images) : provided;
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
-  // The images go into the read, so text and `@font-face` files inside a downloaded SVG count.
-  const readWithImages = () =>
-    entries.length > 0 ? needs({ ...request, images: entries }, signal) : read();
+  // An SVG goes into the read, so its text and `@font-face` files count. A bitmap changes no read.
+  const svgs = () => entries.filter(({ data }) => mayBeSvg(data));
+  const readWithImages = () => {
+    const images = svgs();
+
+    return images.length > 0 ? needs({ ...request, images }) : read();
+  };
   const firstReached = listed || fetchMissing ? await readWithImages() : undefined;
   /**
    * Hands the graphemes `coverage` finds no font for to `loadFallbacks` and fetches the images it
@@ -456,15 +466,15 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
     request.graphemeImages = { ...request.graphemeImages, ...graphemeImages };
 
     const mapped = await read();
-    const fresh = mapped.images.filter(
-      (src) => sources.has(src) && !entries.some((entry) => entry.src === src),
-    );
+    const known = new Set(entries.map((entry) => entry.src));
+    const fresh = mapped.images.filter((src) => sources.has(src) && !known.has(src));
 
     if (!fetchMissing || fresh.length === 0) {
       return { coverage: mapped, fonts };
     }
 
-    const fetched = (await loadImages(fresh)).filter((image) => fresh.includes(image.src));
+    const wanted = new Set(fresh);
+    const fetched = (await loadImages(fresh)).filter((image) => wanted.has(image.src));
 
     entries.push(...fetched.map((image) => ({ cache, ...image })));
 
@@ -478,16 +488,13 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const failedFontFiles: string[] = [];
   const fontFetch = { ...fetchOptions, fetchCache };
   const fetch = { ...fontFetch, signal };
-  const reread = (failed: string[], signal: AbortSignal | undefined) =>
-    needs(
-      {
-        ...request,
-        fonts: listedWithout(listed, failed),
-        images: entries,
-        fontScope: fontScope(listedKeys, failed),
-      },
-      signal,
-    );
+  const reread = (failed: string[]) =>
+    needs({
+      ...request,
+      fonts: listedWithout(listed, failed),
+      images: svgs(),
+      fontScope: fontScope(listedKeys, failed),
+    });
   /** Loads every font of `fonts` as the render does, then calls `use` with the families it falls back through. */
   const resolveFonts = <T>(
     fonts: FontLoader[] | undefined,
@@ -516,15 +523,12 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       fonts,
       families,
       (resolved, keys) =>
-        needs(
-          {
-            images: entries,
-            fontFamilies: resolved,
-            fontScope: fontScope(keys, failedFontFiles),
-            graphemeImages: request.graphemeImages,
-          },
-          signal,
-        ),
+        needs({
+          images: svgs(),
+          fontFamilies: resolved,
+          fontScope: fontScope(keys, failedFontFiles),
+          graphemeImages: request.graphemeImages,
+        }),
       implicitFamilies,
     );
 
@@ -537,7 +541,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       const reached = await loadReached(
         registry,
         firstReached,
-        (failed) => reread(failed, signal),
+        reread,
         {
           tried,
           fetch: fontFileFetch,
@@ -575,7 +579,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
           : resolvedFonts
             ? await readLoaded(kept, fontFamilies)
             : (reached ?? (await readWithImages())),
-        () => (resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles, signal)),
+        () => (resolvedFonts ? readLoaded(kept, fontFamilies) : reread(failedFontFiles)),
       );
       const characters = coverage?.missingCharacters ?? [];
       const added = [
@@ -705,15 +709,9 @@ export function renderPrepared<
 
             // Only another read reaches the next `src` of a rule whose file failed again.
             const tried = new Set([...state.fontFiles, ...load.failed]);
-            const reread = (failed: string[]) => state.reread(failed, signal);
+            const first = await state.reread(load.failed);
 
-            await loadReached(
-              registry,
-              await reread(load.failed),
-              reread,
-              { tried, fetch, signal },
-              load,
-            );
+            await loadReached(registry, first, state.reread, { tried, fetch, signal }, load);
 
             return load.failed.slice(state.failedFontFiles.length);
           },

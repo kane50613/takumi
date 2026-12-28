@@ -22,6 +22,7 @@ use crate::{
 };
 
 use crate::{
+  geometry::Rect,
   layout::{
     bfc_rect::{BfcOffset, BfcRect},
     constraint_space::{CacheSlot, ConstraintSpace},
@@ -164,6 +165,16 @@ impl<'c> UnpositionedFloat<'c> {
     space
   }
 
+  /// The float's margins, their percentages of its containing block.
+  fn margin_px(&self) -> Rect<f32> {
+    self.node.margin_px(
+      self
+        .percentage_size
+        .inline_size
+        .map_or(0.0, LayoutUnit::to_float),
+    )
+  }
+
   /// Blink's `ClearType`.
   pub(crate) fn clear_type(&self) -> Clear {
     self
@@ -200,7 +211,7 @@ impl<'c> UnpositionedFloat<'c> {
     let layout_result = layout(self.node, &self.create_constraint_space_for_float());
 
     self.layout_result = Some(Rc::clone(&layout_result));
-    self.margins = LineBoxStrut::from_physical(self.node.margin_px(), self.direction);
+    self.margins = LineBoxStrut::from_physical(self.margin_px(), self.direction);
 
     layout_result
   }
@@ -398,10 +409,7 @@ fn position_fragmented_float<'c>(
   fragmentation: &FloatFragmentation,
 ) -> PositionedFloat {
   let mut fragment_margins = LogicalBoxStrut::from_physical(
-    unpositioned_float
-      .node
-      .margin_px()
-      .map(LayoutUnit::from_float),
+    unpositioned_float.margin_px().map(LayoutUnit::from_float),
     unpositioned_float.direction,
   );
 

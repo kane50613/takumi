@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { MDXComponents } from "mdx/types";
 import { Accordion, Accordions } from "./accordion";
+import { LongerTitle } from "./mdx/longer-title";
 import { Mermaid } from "./mdx/mermaid";
 import { Moved } from "./mdx/moved";
 import { LocalSpace, PaintPipeline, RenderPipeline, StepReplay, TextRuns } from "./mdx/paint";
@@ -38,6 +39,7 @@ export default {
   Palette,
   Terminal,
   Type,
+  LongerTitle,
   Mermaid,
   PaintPipeline,
   RenderPipeline,

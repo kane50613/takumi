@@ -10,6 +10,16 @@ const ok = (url: string) => new Response(new TextEncoder().encode(url).buffer);
 const notFound = () => new Response(null, { status: 404 });
 
 describe("prepareImages", () => {
+  test("lets go of the body of a failed response", async () => {
+    const cancel = mock(() => {});
+    const fetch = () =>
+      Promise.resolve(new Response(new ReadableStream({ cancel }), { status: 404 }));
+    const node = image({ src: "https://example.com/a.png" });
+
+    await expect(prepareImages({ node, fetch })).rejects.toThrow("HTTP 404");
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   test("leaves out an emoji image that fails to fetch", async () => {
     const fetchMock = mock(() => Promise.resolve(notFound()));
     const node = extractEmojis(text("launch 🚀"), "twemoji");
@@ -159,5 +169,24 @@ describe("prepareImages", () => {
     });
 
     expect(images.map((i) => i.src)).toEqual(["https://example.com/good.png"]);
+  });
+});
+
+describe("prepareImages with whitespace around a URL", () => {
+  const url = "https://example.com/a.png";
+
+  test("fetches an image src without it", async () => {
+    const fetchMock = mock((input: string) => Promise.resolve(ok(input)));
+    const images = await prepareImages({ node: imageTree(` \t${url}\n`), fetch: fetchMock });
+
+    expect(images.map((image) => image.src)).toEqual([url]);
+  });
+
+  test("does not fetch a URL the caller registered with it", async () => {
+    const fetchMock = mock(() => Promise.resolve(notFound()));
+    const sources = [{ src: ` ${url}\n`, data: new ArrayBuffer(1) }];
+
+    expect(await prepareImages({ urls: [url], sources, fetch: fetchMock })).toEqual(sources);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

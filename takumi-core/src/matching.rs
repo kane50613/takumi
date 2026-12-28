@@ -789,6 +789,8 @@ pub(crate) struct NodeMatchedDeclarations<'a> {
   /// Boxed, as few elements have one and every node of the tree holds this.
   before: Option<Box<MatchedDeclarationsView<'a>>>,
   after: Option<Box<MatchedDeclarationsView<'a>>>,
+  /// A radio button whose `checked` a later one of its group overrides or the node lacks.
+  pub(crate) unchecked_radio: bool,
 }
 
 impl<'a> NodeMatchedDeclarations<'a> {
@@ -1016,7 +1018,11 @@ impl RuleIndex {
       out.extend_from_slice(rules);
     }
 
-    for class in node.classes() {
+    let mut classes: SmallVec<[&str; 16]> = node.classes().collect();
+    classes.sort_unstable();
+    classes.dedup();
+
+    for class in classes {
       if let Some(rules) = self.by_class.get(class) {
         out.extend_from_slice(rules);
       }
@@ -1114,6 +1120,16 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
   let arena = StyleArena::new(root, document_lang, root_kind, tailwind);
   let node_count = arena.nodes.len();
   let mut per_node = vec![NodeMatchedDeclarations::default(); node_count];
+
+  for (index, matched) in per_node.iter_mut().enumerate() {
+    let element = ArenaElement {
+      tree: &arena,
+      index,
+    };
+
+    matched.unchecked_radio =
+      InputType::of(element.node()) == Some(InputType::Radio) && !element.is_checked();
+  }
   let (tw_order, reaching_tw_rules) = tw_rule_order(&arena, tailwind);
   // A sheet rule or a utility reaching past its owner can give any element's pseudo-element
   // `content`.
@@ -1409,6 +1425,7 @@ pub(crate) struct QueryFont {
   pub(crate) root_font_size: Option<f32>,
   pub(crate) line_height: f32,
   pub(crate) root_line_height: Option<f32>,
+  pub(crate) root_cap: Option<f32>,
   pub(crate) units: FontUnits,
 }
 
@@ -1420,22 +1437,27 @@ impl QueryFont {
       root_font_size: sizing.root_font_size,
       line_height: sizing.line_height,
       root_line_height: sizing.root_line_height,
+      root_cap: sizing.root_cap,
       units: FontUnits {
         ch: sizing.ch,
         ex: sizing.ex,
+        cap: sizing.cap,
       },
     }
   }
 
   /// A query's sizing at `viewport` in these metrics.
   fn sizing(self, viewport: Viewport) -> SizingContext {
-    SizingContext::for_media(viewport).with_font_metrics(
+    let mut sizing = SizingContext::for_media(viewport).with_font_metrics(
       self.font_size,
       self.root_font_size,
       self.line_height,
       self.root_line_height,
       self.units,
-    )
+    );
+
+    sizing.root_cap = self.root_cap;
+    sizing
   }
 }
 
@@ -1604,6 +1626,10 @@ fn record_matches<'a>(
     return;
   };
   let layer = rule.layer_order.map(|layer| layer_offset + layer);
+
+  for warning in &rule.normal_declarations.warnings {
+    warning.say();
+  }
 
   for (important, declarations) in [
     (false, &rule.normal_declarations),
