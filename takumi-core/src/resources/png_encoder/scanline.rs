@@ -299,7 +299,7 @@ impl RowFilter {
   }
 }
 
-/// Bytes filtered between checks of the running magnitude against the limit.
+/// At most 128 per byte, so a block sums to at most 32,768 in a 16-bit lane.
 const SCORE_BLOCK: usize = 256;
 
 /// Writes each byte of `current` less what `predict` makes of its left, upper and upper-left
@@ -335,7 +335,7 @@ fn filter_row(
     .zip(previous.chunks(SCORE_BLOCK));
 
   for ((((out, value), left), up), upper_left) in blocks {
-    let mut block_cost = 0;
+    let mut block_cost = 0_u16;
 
     for ((((out, &value), &left), &up), &upper_left) in
       out.iter_mut().zip(value).zip(left).zip(up).zip(upper_left)
@@ -352,8 +352,8 @@ fn filter_row(
 }
 
 /// A filtered byte's distance from zero, read as signed.
-fn magnitude(byte: u8) -> u32 {
-  u32::from((byte as i8).unsigned_abs())
+fn magnitude(byte: u8) -> u16 {
+  u16::from((byte as i8).unsigned_abs())
 }
 
 /// The Paeth predictor: whichever of `left`, `up` and `upper_left` lies nearest their gradient.
@@ -377,7 +377,7 @@ mod tests {
   use png::{ColorType, Filter};
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
-  use super::{Pixels, Rows, Scanlines};
+  use super::{Pixels, RowFilter, Rows, SCORE_BLOCK, Scanlines};
 
   #[test]
   fn sample_uses_each_transition_once_even_across_long_flat_bands() {
@@ -472,6 +472,24 @@ mod tests {
 
     assert!(matches!(code, ReturnCode::Ok));
     inflated.to_vec()
+  }
+
+  #[test]
+  fn maximum_magnitudes_accumulate_across_score_blocks() {
+    let len = 1 + 2 * SCORE_BLOCK;
+    let mut out = vec![0; len];
+    let previous = vec![0; len];
+    let current = vec![128; len];
+    let cost = len as u64 * 128;
+
+    assert_eq!(
+      RowFilter::Up.apply(1, &previous, &current, &mut out, cost),
+      Some(cost)
+    );
+    assert_eq!(
+      RowFilter::Up.apply(1, &previous, &current, &mut out, cost - 1),
+      None
+    );
   }
 
   #[test]
