@@ -16,7 +16,7 @@ use takumi_core::{
 use typed_builder::TypedBuilder;
 
 #[cfg(feature = "pages")]
-use crate::stacking_context::ScenePaint;
+use crate::{filter::FilterBudget, stacking_context::ScenePaint};
 
 use crate::{
   AnimationFrame, Bitmap, Canvas, DitheringAlgorithm, Error, Fonts, RenderContext, Result,
@@ -252,6 +252,7 @@ pub(crate) fn render_pages_settling<'g>(
   Omissions::default().report(&root);
 
   let mut stream = PageStream::new(&root, pages, max_pages);
+  let mut filter_budget = FilterBudget::default();
 
   loop {
     let Settled { pages, laid } = stream.advance(settle)?;
@@ -265,7 +266,9 @@ pub(crate) fn render_pages_settling<'g>(
         .ok_or(Error::InvalidViewport)?
         .with_origin(origin);
 
+      canvas.filter_budget = filter_budget.for_page(size);
       ScenePaint::new(scene.view()).paint(&mut canvas)?;
+      filter_budget = canvas.filter_budget;
       page(canvas.into_inner()?)?;
     }
     if !laid {

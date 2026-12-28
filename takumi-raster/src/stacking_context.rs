@@ -260,7 +260,14 @@ impl ScenePainter<'_, '_> {
       }
     }
 
-    let layer = match canvas.begin_effect_subcanvas(placement) {
+    // Nested filtered elements hold their surfaces at once, before any of their filters runs.
+    let charged = match effect.kind {
+      EffectKind::Filter => canvas
+        .filter_budget
+        .charge(placement.width, placement.height),
+      _ => Ok(()),
+    };
+    let layer = match charged.and_then(|()| canvas.begin_effect_subcanvas(placement)) {
       Ok(layer) => layer,
       Err(error) => {
         for _ in 0..count {
@@ -376,6 +383,7 @@ impl ScenePainter<'_, '_> {
           context.current_color,
           reference_box,
           desired,
+          &mut canvas.filter_budget,
         ),
         None => Ok(None),
       };

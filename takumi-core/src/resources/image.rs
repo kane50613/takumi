@@ -171,7 +171,7 @@ impl SvgPicture {
     rasterizer
       .rasterize(&self.ops, transform, width, height)
       .map(Arc::new)
-      .ok_or(ImageError::InvalidPixmapSize)
+      .ok_or(ImageError::SvgTooComplex)
   }
 
   /// The bytes the picture retains, for cache budgeting.
@@ -1007,6 +1007,9 @@ pub enum ImageError {
   /// The operation, or this build, does not render SVG images
   #[error("SVG rendering is not supported by this operation or build")]
   SvgParseNotSupported,
+  /// The SVG draws more pixels than one image may
+  #[error("The SVG draws more pixels than one image may")]
+  SvgTooComplex,
   /// The image source is unknown
   #[error("The image source is unknown")]
   Unknown,

@@ -6,6 +6,7 @@ use takumi_core::{
 };
 
 use super::{apply, apply_to_layer};
+use crate::svg::budget::Budget;
 
 /// Applies the SVG `<filter>` with `id="{filter_id}"` in `markup` to a premultiplied RGBA `layer`
 /// in place. An invalid filter reference hides the element.
@@ -21,7 +22,10 @@ fn apply_svg_filter(
     return Ok(());
   };
 
-  apply_to_layer(&filter, layer, width, height, (0, 0)).ok_or(ImageError::InvalidPixmapSize)
+  let mut pixels_left = u64::MAX;
+
+  apply_to_layer(&filter, layer, width, height, (0, 0), &mut pixels_left)
+    .ok_or(ImageError::InvalidPixmapSize)
 }
 
 fn filtered_layer(filter: &str, size: u32) -> Vec<u8> {
@@ -50,7 +54,7 @@ fn lighting_a_layer_larger_than_the_filter_region_stays_in_bounds() {
     let mut layer = Pixmap::new(Size::new(12, 12)).expect("a pixmap");
 
     layer.pixels_mut().fill([0, 0, 0, 255]);
-    apply(&filter, Affine::IDENTITY, &mut layer);
+    apply(&filter, Affine::IDENTITY, &mut layer, &Budget::default());
   }
 }
 

@@ -37,7 +37,7 @@ use takumi_core::{
 use crate::{
   canvas::{PaintSource, blit_paint_source_translation},
   source_over::scale_premultiplied_pixel,
-  svg::drawing::draw as draw_svg,
+  svg::{budget::Budget, drawing::draw as draw_svg},
 };
 
 /// A primitive's pixels over the filter region, with `filters` deferred as Skia's `FilterResult`
@@ -171,11 +171,12 @@ struct Run<'a> {
   results: Vec<FilterResult>,
   /// The primitives after the one running.
   later: &'a [Primitive],
+  budget: &'a Budget,
 }
 
 /// Applies the filter to a layer, which `transform` maps the user space of the filter onto. A
 /// filter that cannot run clears the layer.
-pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
+pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap, budget: &Budget) {
   let width = layer.width();
   let height = layer.height();
   let Some(blank) = Pixmap::new(Size::new(width, height)) else {
@@ -183,7 +184,7 @@ pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
   };
   let source = std::mem::replace(layer, blank);
 
-  if let Some((image, region)) = run(filter, transform, source) {
+  if let Some((image, region)) = run(filter, transform, source, budget) {
     if region == IntRect::from_size(0, 0, width, height) {
       *layer = image.take();
     } else {
@@ -193,7 +194,12 @@ pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
 }
 
 /// The output of the primitives on the layer, in sRGB, and the part of the layer it covers.
-fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, IntRect)> {
+fn run(
+  filter: &SvgFilter,
+  transform: Affine,
+  source: Pixmap,
+  budget: &Budget,
+) -> Option<(Image, IntRect)> {
   let region = IntRect::from_size(0, 0, source.width(), source.height());
   let filter_bounds = filter
     .region
@@ -214,10 +220,15 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, 
     source_alpha: alpha,
     results: Vec::new(),
     later: &filter.primitives,
+    budget,
   };
 
   for (index, primitive) in filter.primitives.iter().enumerate() {
     run.later = &filter.primitives[index + 1..];
+
+    if !budget.spend(region.size()) {
+      return None;
+    }
 
     let image = run.primitive(primitive)?;
 
@@ -239,25 +250,35 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, 
 }
 
 /// Applies the filter to a premultiplied RGBA layer in place, the reference box its user space
-/// starts at sitting at `reference` in the layer, `None` past the raster budget.
+/// starts at sitting at `reference` in the layer, `None` past the raster budget or `pixels_left`.
 pub(crate) fn apply_to_layer(
   filter: &SvgFilter,
   layer: &mut [u8],
   width: u32,
   height: u32,
   reference: (i32, i32),
+  pixels_left: &mut u64,
 ) -> Option<()> {
   if !within_raster_pixel_budget(width, height) {
     return None;
   }
 
+  let budget = Budget::new(*pixels_left);
   let mut pixmap = Pixmap::from_vec(layer.to_vec(), Size::new(width, height))?;
 
   apply(
     filter,
     Affine::translation(reference.0 as f32, reference.1 as f32),
     &mut pixmap,
+    &budget,
   );
+
+  *pixels_left = budget.left();
+
+  if budget.is_exhausted() {
+    return None;
+  }
+
   layer.copy_from_slice(pixmap.data());
 
   Some(())
@@ -492,6 +513,7 @@ impl Run<'_> {
             y: (subregion.top - self.region.top) as f32,
           },
           &mut pixmap.as_mut(),
+          self.budget,
         );
         Some(Image::new(pixmap, ColorSpace::Srgb))
       }
