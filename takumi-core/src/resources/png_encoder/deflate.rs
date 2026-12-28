@@ -6,11 +6,9 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 use rayon::prelude::*;
 use simd_adler32::Adler32;
 
-#[cfg(feature = "rayon")]
 use super::Scanlines;
 
 const WINDOW: usize = 1 << 15;
-#[cfg(feature = "rayon")]
 pub(super) const SEGMENT_BYTES: usize = 1 << 20;
 const BLOCK_TOKENS: usize = 1 << 14;
 const LONGEST: usize = 258;
@@ -409,18 +407,20 @@ pub(super) fn compress(data: &[u8], stride: usize, pixel: usize, search: Search)
   bytes
 }
 
-#[cfg(feature = "rayon")]
-pub(super) fn parallel(
+/// The zlib stream of `lines`, holding no more than a segment of scanlines at a time on each thread.
+pub(super) fn segmented(
   lines: &Scanlines<'_>,
   rows: usize,
   pixel: usize,
   search: Search,
 ) -> Vec<u8> {
   const MOD: u64 = 65521;
-  // Fixed row boundaries keep the output independent of the thread count.
+  // Fixed row boundaries keep the output independent of the thread count and of `rayon`.
   let per_segment = (SEGMENT_BYTES / lines.len()).max(1);
-  let parts: Vec<_> = (0..rows.div_ceil(per_segment))
-    .into_par_iter()
+  let segments = 0..rows.div_ceil(per_segment);
+  #[cfg(feature = "rayon")]
+  let segments = segments.into_par_iter();
+  let parts: Vec<_> = segments
     .map(|index| {
       let start = index * per_segment;
       let end = (start + per_segment).min(rows);

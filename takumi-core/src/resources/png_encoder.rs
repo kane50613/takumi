@@ -115,9 +115,8 @@ impl PngEncoding {
   fn compressed(self, pixels: Pixels<'_>) -> Vec<u8> {
     let rows = pixels.0;
     let scanlines = Scanlines::new(rows, matches!(self.filter, Filter::Adaptive));
-    #[cfg(feature = "rayon")]
     if rows.rows() * scanlines.len() >= 8 * deflate::SEGMENT_BYTES {
-      return deflate::parallel(&scanlines, rows.rows(), rows.bytes_per_pixel(), self.search);
+      return deflate::segmented(&scanlines, rows.rows(), rows.bytes_per_pixel(), self.search);
     }
     let mut bytes = Vec::with_capacity(rows.rows() * scanlines.len());
     scanlines.append(0..rows.rows(), &mut bytes);
