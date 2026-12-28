@@ -788,10 +788,11 @@ impl Emitter<'_> {
         }
         // PDF radial shadings cannot repeat, so a repeating gradient expands
         // its period across the full radius instead of relying on the spread.
+        let positioned = positioned(resolved);
         let stops = if gradient.repeating {
-          expanded_radial_stops(resolved, extent)
+          expanded_radial_stops(&positioned, extent)
         } else {
-          pdf_stops(&positioned(resolved), 0.0, extent)
+          pdf_stops(&positioned, 0.0, extent)
         };
         let scale_x = (radius_x / extent).max(1e-6);
         let scale_y = (radius_y / extent).max(1e-6);

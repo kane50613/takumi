@@ -407,9 +407,9 @@ fn clamp_runs(runs: Vec<[f32; 2]>, axis_length: f32) -> Vec<[f32; 2]> {
 
 /// Tiles one period of repeating stops across `extent` (the full gradient
 /// radius), for shadings that cannot express a repeat natively.
-pub(crate) fn expanded_radial_stops(resolved: &[ResolvedGradientStop], extent: f32) -> Vec<Stop> {
-  let first = resolved.first().map_or(0.0, |s| s.position);
-  let last = resolved.last().map_or(extent, |s| s.position);
+pub(crate) fn expanded_radial_stops(stops: &[(f32, [u8; 4])], extent: f32) -> Vec<Stop> {
+  let first = stops.first().map_or(0.0, |stop| stop.0);
+  let last = stops.last().map_or(extent, |stop| stop.0);
   let period = (last - first).max(1e-6);
   // ponytail: a degenerate period (every stop at one position) would tile
   // millions of times, and a long period tiles many stops each time. Past either
@@ -417,7 +417,7 @@ pub(crate) fn expanded_radial_stops(resolved: &[ResolvedGradientStop], extent: f
   // rather than leaving the outer ring flat.
   const MAX_CYCLES: usize = 512;
   const MAX_STOPS: usize = 1 << 16;
-  let period_stops = premultiplied_stops(&positioned(resolved));
+  let period_stops = premultiplied_stops(stops);
   let most = (MAX_STOPS / period_stops.len().max(1)).clamp(1, MAX_CYCLES) as f32;
   let span = extent - first;
   let requested = (span / period).ceil().max(1.0);
@@ -492,8 +492,6 @@ pub(crate) fn normalized(value: f32) -> NormalizedF32 {
 
 #[cfg(test)]
 mod tests {
-  use takumi_core::style::{Color, ResolvedGradientStop};
-
   use super::{expanded_radial_stops, opaque_runs, premultiplied_stops};
 
   const CLEAR: [u8; 4] = [0, 0, 0, 0];
@@ -537,12 +535,9 @@ mod tests {
 
   #[test]
   fn a_long_period_repeats_within_the_stop_limit() {
-    let period = |count: usize| -> Vec<ResolvedGradientStop> {
+    let period = |count: usize| -> Vec<(f32, [u8; 4])> {
       (0..count)
-        .map(|index| ResolvedGradientStop {
-          color: Color([index as u8, 0, 0, 255]),
-          position: index as f32 / count as f32,
-        })
+        .map(|index| (index as f32 / count as f32, [index as u8, 0, 0, 255]))
         .collect()
     };
 
