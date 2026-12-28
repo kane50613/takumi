@@ -24,10 +24,8 @@ pub struct PngEncoding {
 }
 
 impl PngEncoding {
-  /// Compare the actual zlib streams for full-width pairs of rows spread across the image.
+  /// The fastest encoding within 1% of the smallest, going by pairs of rows from across the image.
   pub fn for_pixels(pixels: Pixels<'_>) -> Self {
-    const MIN_SAVING_PERCENT: u64 = 1;
-
     fn prices<const N: usize>(
       rows: scanline::Rows<'_>,
       bytes: &mut Vec<u8>,
@@ -63,12 +61,10 @@ impl PngEncoding {
     } else {
       filtered
     };
-    // Compare each search in order of measured time per byte. A slower search
-    // must save at least MIN_SAVING_PERCENT over every faster alternative.
-    let candidates = [sparse, greedy, narrow];
     let smallest = sparse.0.min(greedy.0).min(narrow.0).min(full.0);
-    for (size, encoding) in candidates {
-      if size == smallest || smallest * 100 > size * (100 - MIN_SAVING_PERCENT) {
+    // Fastest first.
+    for (size, encoding) in [sparse, greedy, narrow] {
+      if smallest * 100 > size * 99 {
         return encoding;
       }
     }
