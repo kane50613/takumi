@@ -176,7 +176,7 @@ struct Run<'a> {
 }
 
 /// Applies the filter to a layer, which `transform` maps the user space of the filter onto. A
-/// filter that cannot run clears the layer.
+/// filter that cannot run clears the layer, and one past the budget fails the whole render.
 pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap, room: LayerRoom) {
   let width = layer.width();
   let height = layer.height();
