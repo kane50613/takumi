@@ -5,10 +5,7 @@ mod scanline;
 
 use std::io::{self, Write};
 
-use png::{
-  BitDepth, EncodingError, Filter, Writer,
-  chunk::{ChunkType, IDAT, IEND, IHDR, PLTE, fdAT, tRNS},
-};
+use png::Filter;
 use zlib_rs::crc32::crc32;
 
 pub use self::scanline::Pixels;
@@ -92,26 +89,9 @@ impl PngEncoding {
     full.1
   }
 
-  /// Writes `pixels` as image data in this encoding, as [`write_image_data`] does.
-  #[deprecated(note = "write `encode`'s stream with `PngWriter`")]
-  #[allow(deprecated)]
-  pub fn write<W: Write>(
-    self,
-    writer: &mut Writer<W>,
-    pixels: Pixels<'_>,
-    sequence: Option<&mut u32>,
-  ) -> Result<(), EncodingError> {
-    write_image_data(writer, &self.encode(pixels)?, sequence)
-  }
-
   /// The image data of `pixels` in this encoding, a zlib stream for
   /// [`PngWriter::image_data`].
-  #[inline]
-  pub fn encode(self, pixels: Pixels<'_>) -> io::Result<Vec<u8>> {
-    Ok(self.compressed(pixels))
-  }
-
-  fn compressed(self, pixels: Pixels<'_>) -> Vec<u8> {
+  pub fn encode(self, pixels: Pixels<'_>) -> Vec<u8> {
     let rows = pixels.0;
     let scanlines = Scanlines::new(rows, matches!(self.filter, Filter::Adaptive));
     if rows.rows() * scanlines.len() > deflate::SEGMENT_BYTES {
@@ -139,22 +119,22 @@ impl<W: Write> PngWriter<W> {
     let mut header = [0; 13];
     header[..4].copy_from_slice(&width.to_be_bytes());
     header[4..8].copy_from_slice(&height.to_be_bytes());
-    header[8] = BitDepth::Eight as u8;
+    header[8] = 8;
     header[9] = pixels.color_type() as u8;
 
     let mut writer = Self(destination);
-    writer.chunk(IHDR, &header)?;
+    writer.chunk(*b"IHDR", &header)?;
     Ok(writer)
   }
 
   /// Writes the RGB `colors` of a palette, and the alpha of its first ones.
   pub fn palette(&mut self, colors: &[u8], alphas: Option<&[u8]>) -> io::Result<()> {
-    self.chunk(PLTE, colors)?;
-    alphas.map_or(Ok(()), |alphas| self.chunk(tRNS, alphas))
+    self.chunk(*b"PLTE", colors)?;
+    alphas.map_or(Ok(()), |alphas| self.chunk(*b"tRNS", alphas))
   }
 
   /// Writes one chunk.
-  pub fn chunk(&mut self, name: ChunkType, data: &[u8]) -> io::Result<()> {
+  pub fn chunk(&mut self, name: [u8; 4], data: &[u8]) -> io::Result<()> {
     self.prefixed_chunk(name, &[], data)
   }
 
@@ -164,11 +144,11 @@ impl<W: Write> PngWriter<W> {
     let Some(sequence) = sequence else {
       return stream
         .chunks(MAX_CHUNK_LEN)
-        .try_for_each(|data| self.chunk(IDAT, data));
+        .try_for_each(|data| self.chunk(*b"IDAT", data));
     };
 
     for data in stream.chunks(MAX_CHUNK_LEN - 4) {
-      self.prefixed_chunk(fdAT, &sequence.to_be_bytes(), data)?;
+      self.prefixed_chunk(*b"fdAT", &sequence.to_be_bytes(), data)?;
       *sequence += 1;
     }
     Ok(())
@@ -176,45 +156,20 @@ impl<W: Write> PngWriter<W> {
 
   /// Ends the file.
   pub fn finish(mut self) -> io::Result<()> {
-    self.chunk(IEND, &[])?;
+    self.chunk(*b"IEND", &[])?;
     self.0.flush()
   }
 
-  fn prefixed_chunk(&mut self, name: ChunkType, prefix: &[u8], data: &[u8]) -> io::Result<()> {
+  fn prefixed_chunk(&mut self, name: [u8; 4], prefix: &[u8], data: &[u8]) -> io::Result<()> {
     let length = (prefix.len() + data.len()) as u32;
-    let crc = crc32(crc32(crc32(0, &name.0), prefix), data);
+    let crc = crc32(crc32(crc32(0, &name), prefix), data);
 
     self.0.write_all(&length.to_be_bytes())?;
-    self.0.write_all(&name.0)?;
+    self.0.write_all(&name)?;
     self.0.write_all(prefix)?;
     self.0.write_all(data)?;
     self.0.write_all(&crc.to_be_bytes())
   }
-}
-
-/// Writes a zlib `stream` as image data, as [`PngWriter::image_data`] does.
-#[deprecated(note = "use `PngWriter::image_data`")]
-pub fn write_image_data<W: Write>(
-  writer: &mut Writer<W>,
-  stream: &[u8],
-  sequence: Option<&mut u32>,
-) -> Result<(), EncodingError> {
-  let Some(sequence) = sequence else {
-    for chunk in stream.chunks(MAX_CHUNK_LEN) {
-      writer.write_chunk(IDAT, chunk)?;
-    }
-    return Ok(());
-  };
-
-  for chunk in stream.chunks(MAX_CHUNK_LEN - 4) {
-    let mut frame_data = Vec::with_capacity(4 + chunk.len());
-
-    frame_data.extend_from_slice(&sequence.to_be_bytes());
-    frame_data.extend_from_slice(chunk);
-    writer.write_chunk(fdAT, &frame_data)?;
-    *sequence += 1;
-  }
-  Ok(())
 }
 
 #[cfg(test)]
@@ -238,7 +193,7 @@ mod tests {
     let indices = [0, 1, 1, 0, 2, 1];
     let (colors, alphas) = ([255, 0, 0, 0, 255, 0, 0, 0, 255], [255, 128]);
     let pixels = Pixels::indexed(&indices, 3).unwrap();
-    let stream = PngEncoding::for_pixels(pixels).encode(pixels).unwrap();
+    let stream = PngEncoding::for_pixels(pixels).encode(pixels);
 
     let mut expected = Vec::new();
     let mut encoder = Encoder::new(&mut expected, 3, 2);
@@ -277,7 +232,7 @@ mod tests {
         .num_threads(threads)
         .build()
         .unwrap()
-        .install(|| encoding.encode(pixels).unwrap())
+        .install(|| encoding.encode(pixels))
     };
     let stream = encode(1);
     assert_eq!(stream, encode(4));
@@ -307,7 +262,7 @@ mod tests {
           filter: Filter::NoFilter,
           search,
         }
-        .compressed(pixels);
+        .encode(pixels);
         let mut raw = vec![0; expected.len()];
         let (decoded, status) = decompress_slice(&mut raw, &stream, InflateConfig::default());
         assert_eq!(status, ReturnCode::Ok);
@@ -345,7 +300,7 @@ mod tests {
       .collect();
     let pixels = Pixels::rgb(&rgba, 45).unwrap();
     let encoding = PngEncoding::for_pixels(pixels);
-    let stream = encoding.encode(pixels).unwrap();
+    let stream = encoding.encode(pixels);
     let mut expected = Vec::new();
     Scanlines::new(pixels.0, matches!(encoding.filter, Filter::Adaptive))
       .append(0..159, &mut expected);
@@ -377,9 +332,7 @@ mod tests {
       filter: Filter::NoFilter,
       search: Search::Greedy,
     };
-    assert!(
-      PngEncoding::for_pixels(pixels).compressed(pixels).len() <= plain.compressed(pixels).len()
-    );
+    assert!(PngEncoding::for_pixels(pixels).encode(pixels).len() <= plain.encode(pixels).len());
   }
 
   #[test]

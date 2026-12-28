@@ -108,7 +108,7 @@ fn png_corpus() {
         .unwrap();
         let mut bytes = Vec::new();
         let mut writer = PngWriter::new(&mut bytes, n as u32, n as u32, pixels).unwrap();
-        let image_data = PngEncoding::for_pixels(pixels).encode(pixels).unwrap();
+        let image_data = PngEncoding::for_pixels(pixels).encode(pixels);
         writer.image_data(&image_data, None).unwrap();
         writer.finish().unwrap();
         println!("{kind} {n} {alpha} {}", bytes.len());
@@ -135,10 +135,7 @@ fn png_wide_steps_and_shared_grain() {
   for (kind, baseline) in [("card", 2924), ("grain3", 259232)] {
     let rgba = image(kind, 600, false);
     let pixels = Pixels::rgb(&rgba, 600).unwrap();
-    let size = PngEncoding::for_pixels(pixels)
-      .encode(pixels)
-      .unwrap()
-      .len();
+    let size = PngEncoding::for_pixels(pixels).encode(pixels).len();
     assert!(size * 10 <= baseline * 11, "{kind} grew to {size} bytes");
   }
 }

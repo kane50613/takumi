@@ -23,7 +23,7 @@ impl<'a> Pixels<'a> {
   }
 
   /// The PNG color type these pixels are written as, for the image header.
-  pub fn color_type(self) -> ColorType {
+  pub(super) fn color_type(self) -> ColorType {
     match self.0 {
       Rows::Rgba {
         keep_alpha: true, ..

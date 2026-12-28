@@ -9,7 +9,6 @@ use std::{
   sync::Arc,
 };
 
-use png::chunk::{acTL, fcTL};
 use takumi_core::resources::{
   image_buffer::rgba_len,
   png_encoder::{Pixels, PngEncoding, PngWriter},
@@ -418,7 +417,7 @@ pub fn write_image<T: Write>(
           .map_err(Error::encode)?;
       }
 
-      let image_data = png_image_data(PngEncoding::for_pixels(pixels), pixels)?;
+      let image_data = PngEncoding::for_pixels(pixels).encode(pixels);
 
       writer
         .image_data(&image_data, None)
@@ -436,13 +435,6 @@ pub fn write_image<T: Write>(
   }
 
   Ok(())
-}
-
-/// The PNG image data of `pixels`. It is not generic, so the scanline filters that inline into it
-/// are built with this crate, for speed, and not with the one that names the writer.
-#[inline(never)]
-fn png_image_data(encoding: PngEncoding, pixels: Pixels<'_>) -> Result<Vec<u8>> {
-  encoding.encode(pixels).map_err(Error::encode)
 }
 
 /// The error for an image with no pixels to write.
@@ -648,7 +640,7 @@ where
   animation_control[..4].copy_from_slice(&frame_count.to_be_bytes());
   animation_control[4..].copy_from_slice(&u32::from(options.loop_count.unwrap_or(0)).to_be_bytes());
   writer
-    .chunk(acTL, &animation_control)
+    .chunk(*b"acTL", &animation_control)
     .map_err(Error::encode)?;
 
   let mut sequence = 0_u32;
@@ -676,7 +668,7 @@ where
     };
 
     writer
-      .chunk(fcTL, &frame_control(sequence, region, *duration_ms))
+      .chunk(*b"fcTL", &frame_control(sequence, region, *duration_ms))
       .map_err(Error::encode)?;
     sequence += 1;
 
@@ -690,7 +682,7 @@ where
     let frame_pixels =
       Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
 
-    let image_data = png_image_data(encoding, frame_pixels)?;
+    let image_data = encoding.encode(frame_pixels);
 
     writer
       .image_data(&image_data, (written > 0).then_some(&mut sequence))

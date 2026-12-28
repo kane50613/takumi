@@ -130,7 +130,7 @@ impl ImageBuffer {
     };
     let mut out = Vec::new();
     let mut writer = PngWriter::new(&mut out, self.width, self.height, pixels).ok()?;
-    let image_data = PngEncoding::for_pixels(pixels).encode(pixels).ok()?;
+    let image_data = PngEncoding::for_pixels(pixels).encode(pixels);
 
     writer.image_data(&image_data, None).ok()?;
     writer.finish().ok()?;
