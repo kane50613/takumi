@@ -6,6 +6,7 @@ use std::{
   iter::once,
   ops::Range,
   slice::ChunksExact,
+  sync::Arc,
 };
 
 use png::chunk::{acTL, fcTL};
@@ -108,7 +109,7 @@ impl OutputFormat {
 pub struct Bitmap {
   width: u32,
   height: u32,
-  data: Vec<u8>,
+  data: Arc<Vec<u8>>,
 }
 
 impl Bitmap {
@@ -129,16 +130,16 @@ impl Bitmap {
 
   /// Consumes the bitmap into its raw RGBA byte buffer.
   pub fn into_raw(self) -> Vec<u8> {
-    self.data
+    Arc::unwrap_or_clone(self.data)
   }
 
   /// Builds a bitmap from raw RGBA bytes, row-major, 4 bytes per pixel. Returns
   /// `None` when `data.len()` is not `width * height * 4`.
   pub fn from_raw(width: u32, height: u32, data: Vec<u8>) -> Option<Self> {
-    (data.len() == rgba_len(width, height)?).then_some(Self {
+    (data.len() == rgba_len(width, height)?).then(|| Self {
       width,
       height,
-      data,
+      data: Arc::new(data),
     })
   }
 
@@ -156,7 +157,7 @@ impl Bitmap {
     Self {
       width,
       height,
-      data: pixel.repeat(len / 4),
+      data: Arc::new(pixel.repeat(len / 4)),
     }
   }
 
@@ -171,7 +172,7 @@ impl Bitmap {
     Self {
       width,
       height,
-      data,
+      data: Arc::new(data),
     }
   }
 
@@ -196,7 +197,7 @@ impl Bitmap {
   }
 
   pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
-    self.data.as_chunks_mut::<4>().0
+    Arc::make_mut(&mut self.data).as_chunks_mut::<4>().0
   }
 
   /// The pixels with their coordinates, row-major.
@@ -222,7 +223,7 @@ impl Bitmap {
   pub(crate) fn put_pixel(&mut self, x: u32, y: u32, pixel: [u8; 4]) {
     let index = self.index(x, y);
 
-    self.data.as_chunks_mut().0[index] = pixel;
+    self.pixels_mut()[index] = pixel;
   }
 
   /// The `width` by `height` region whose top-left pixel is `(x, y)`, or none when it is empty or
@@ -249,8 +250,14 @@ impl Bitmap {
     Self {
       width,
       height,
-      data,
+      data: Arc::new(data),
     }
+  }
+
+  /// Whether both have the same size and pixels, which a frame shown again shares.
+  pub(crate) fn is_same(&self, other: &Self) -> bool {
+    self.dimensions() == other.dimensions()
+      && (Arc::ptr_eq(&self.data, &other.data) || self.data == other.data)
   }
 
   fn index(&self, x: u32, y: u32) -> usize {
@@ -592,9 +599,7 @@ where
 }
 
 fn shows_same_image<F: Borrow<AnimationFrame>>(a: &F, b: &F) -> bool {
-  let (a, b) = (&a.borrow().image, &b.borrow().image);
-
-  a.dimensions() == b.dimensions() && a.as_raw() == b.as_raw()
+  a.borrow().image.is_same(&b.borrow().image)
 }
 
 /// Encode a sequence of RGBA frames into an animated PNG and write to `destination`.

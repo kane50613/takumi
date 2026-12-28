@@ -93,7 +93,7 @@ impl FramePlacement {
       });
     }
 
-    if same_dimensions && previous.as_raw() == current.as_raw() {
+    if previous.is_same(current) {
       return None;
     }
 
