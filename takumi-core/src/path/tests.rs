@@ -441,11 +441,12 @@ fn a_curve_past_the_recursion_limit_stops_splitting() {
   builder.cubic_to(47.984375, 48.0, 32815.0, -230.54688, 372.0, 48.0);
 
   let stroke = Stroke {
-    width: f32::MAX,
+    width: 1e38,
     line_cap: LineCap::Round,
+    dash: StrokeDash::new(vec![1000.0, 9000.0], 23.859375),
     ..Stroke::default()
   };
-  let outline = builder.finish().unwrap().stroke(&stroke, 1.0);
+  let outline = builder.finish().unwrap().stroke(&stroke, 1.0).unwrap();
 
-  assert!(outline.is_none_or(|outline| outline.points().len() < 10_000));
+  assert!(outline.points().len() < 10_000);
 }
