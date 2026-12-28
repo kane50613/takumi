@@ -1,5 +1,7 @@
 //! Lossy WebP data, which is a key frame of [VP8](https://www.rfc-editor.org/rfc/rfc6386).
 
+use std::array;
+
 use super::lossless::Pixel;
 use crate::resources::image_decoder::DecodeFailure::{self, Malformed, Truncated, Unsupported};
 
@@ -784,7 +786,7 @@ impl<'a> Frame<'a> {
     self.filter_level = bits.number(6);
     self.sharpness = bits.number(3);
     if bits.flag() && bits.flag() {
-      let moves: [i32; 8] = std::array::from_fn(|_| bits.signed(6));
+      let moves: [i32; 8] = array::from_fn(|_| bits.signed(6));
 
       self.filter_moves = [moves[0], moves[4]];
     }
@@ -802,7 +804,7 @@ impl<'a> Frame<'a> {
     self.partitions.push(Bits::new(rest));
 
     let base = bits.number(7);
-    let moves: [i32; 5] = std::array::from_fn(|_| bits.signed(4));
+    let moves: [i32; 5] = array::from_fn(|_| bits.signed(4));
 
     for segment in &mut self.segments {
       if !has_absolute_segments {
@@ -1149,7 +1151,7 @@ fn read_residue(
 }
 
 /// Reads a block's coefficients from `place` on, and returns whether there are any.
-#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+#[optimize(speed)]
 fn read_coefficients(
   reader: &mut Bits<'_>,
   probabilities: &[[[u8; 11]; 3]; 8],
@@ -1225,7 +1227,7 @@ fn add_averages(averages: &[i32; 16], residue: &mut [[i32; 16]; 24]) {
 
   for (step, others) in [(4, 1), (1, 4)] {
     for start in (0..4).map(|index| index * others) {
-      let [a, b, c, d] = std::array::from_fn(|index| values[start + index * step]);
+      let [a, b, c, d] = array::from_fn(|index| values[start + index * step]);
       let (sum, difference) = (a + d, a - d);
 
       values[start] = sum + b + c;
@@ -1240,7 +1242,7 @@ fn add_averages(averages: &[i32; 16], residue: &mut [[i32; 16]; 24]) {
 }
 
 /// Turns a block's coefficients into the samples they add.
-#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+#[optimize(speed)]
 fn transform(block: &mut [i32; 16]) {
   let cosine = |value: i32| value + (value.wrapping_mul(20091) >> 16);
   let sine = |value: i32| value.wrapping_mul(35468) >> 16;
@@ -1249,7 +1251,7 @@ fn transform(block: &mut [i32; 16]) {
     let rounding = 1 << shift >> 1;
 
     for start in (0..4).map(|index| index * others) {
-      let [a, b, c, d] = std::array::from_fn(|index| block[start + index * step]);
+      let [a, b, c, d] = array::from_fn(|index| block[start + index * step]);
       let (sum, difference) = (a + c + rounding, a - c + rounding);
       let (outer, inner) = (cosine(b) + sine(d), sine(b) - cosine(d));
 
@@ -1304,7 +1306,7 @@ impl Plane {
   }
 
   /// Predicts `size` samples across and down from the row above, the column to the left, or both.
-  #[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+  #[optimize(speed)]
   fn predict_edge(&mut self, start: usize, size: usize, mode: u8) {
     let (before, rows) = self.samples.split_at_mut(start - 1);
     let above = &before[start - self.stride..][..size];
@@ -1345,7 +1347,7 @@ impl Plane {
     } else if x + 1 == across {
       [self.samples[above - 1]; 4]
     } else {
-      std::array::from_fn(|index| self.samples[above + index])
+      array::from_fn(|index| self.samples[above + index])
     };
 
     for (index, (&mode, residue)) in modes.iter().zip(residue).enumerate() {
@@ -1427,7 +1429,7 @@ impl Plane {
     }
   }
 
-  #[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+  #[optimize(speed)]
   fn add(&mut self, start: usize, residue: &[i32; 16]) {
     if *residue == [0; 16] {
       return;
@@ -1437,7 +1439,7 @@ impl Plane {
       .zip(residue.as_chunks::<4>().0)
     {
       if let Some(row) = row.first_chunk_mut::<4>() {
-        *row = std::array::from_fn(|x| (i32::from(row[x]) + residue[x]).clamp(0, 255) as u8);
+        *row = array::from_fn(|x| (i32::from(row[x]) + residue[x]).clamp(0, 255) as u8);
       }
     }
   }
@@ -1459,14 +1461,14 @@ struct Filter {
 impl Filter {
   /// Smooths `count` lines over an edge, which starts at `start`. `over` leads to the next sample
   /// of a line and `along` to the next line.
-  #[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+  #[optimize(speed)]
   fn smooth(&self, samples: &mut [u8], start: usize, over: usize, along: usize, count: usize) {
     let limit = |value: i32| value.clamp(-128, 127);
 
     for start in (0..count).map(|line| start + line * along) {
       let line = &mut samples[start - 4 * over..=start + 3 * over];
       let [p3, p2, p1, p0, q0, q1, q2, q3]: [i32; 8] =
-        std::array::from_fn(|index| i32::from(line[index * over]));
+        array::from_fn(|index| i32::from(line[index * over]));
       let difference = |a: i32, b: i32| (a - b).abs();
 
       if difference(p0, q0) * 2 + difference(p1, q1) / 2 > self.outer {
@@ -1520,7 +1522,7 @@ impl Filter {
 }
 
 /// Writes two samples for each of a row, blended with those beside it and in the row `far`.
-#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+#[optimize(speed)]
 fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
   for ((sum, &near), &far) in sums.iter_mut().zip(near).zip(far) {
     *sum = 3 * u16::from(near) + u16::from(far);
@@ -1538,7 +1540,7 @@ fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
   }
 }
 
-#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+#[optimize(speed)]
 fn convert(luma: &[u8], [blue, red]: &[Vec<u8>; 2], pixels: &mut [Pixel]) {
   let scaled = |value: u8, by: i32| (i32::from(value) * by) >> 8;
   let channel = |value: i32| (value >> 6).clamp(0, 255) as u8;

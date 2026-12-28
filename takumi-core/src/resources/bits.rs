@@ -58,15 +58,9 @@ impl<'a> Bits<'a> {
     bits as usize
   }
 
-  /// Whether input ends before the bits read ahead.
-  #[inline(always)]
-  pub(super) fn is_past_input(&self) -> bool {
-    self.position > self.input.len()
-  }
-
   /// Whether bits past the end of input were taken.
   #[inline(always)]
   pub(super) fn has_overrun(&self) -> bool {
-    self.is_past_input() && self.position * 8 - self.count as usize > self.input.len() * 8
+    self.position.saturating_sub(self.input.len()) > self.count as usize / 8
   }
 }

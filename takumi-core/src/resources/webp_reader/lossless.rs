@@ -2,6 +2,8 @@
 //! [specification](https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification)
 //! describes it.
 
+use std::{array, ops::Range};
+
 use crate::resources::{
   bits::Bits,
   image_decoder::DecodeFailure::{self, Malformed, Truncated},
@@ -96,7 +98,7 @@ struct Code {
 
 impl Code {
   /// A code of `lengths`, where a lone symbol takes no bits.
-  #[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+  #[optimize(speed)]
   fn new(lengths: &[u8], pool: &mut Vec<u16>) -> Result<Self, DecodeFailure> {
     let mut counts = [0_u16; MAX_CODE_LENGTH + 1];
 
@@ -426,7 +428,7 @@ impl<'a> Decoder<'a> {
   }
 
   /// Reads pixels from `at` until past `end`, and returns where they end.
-  #[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+  #[optimize(speed)]
   fn read_run(
     &mut self,
     [green, red, blue, alpha, distances]: &Group,
@@ -659,13 +661,13 @@ fn predict(pixels: &mut [Pixel], width: usize, block: u32, modes: &[Pixel]) {
   }
 }
 
-#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
-fn predict_run(pixels: &mut [Pixel], run: std::ops::Range<usize>, width: usize, mode: u8) {
+#[optimize(speed)]
+fn predict_run(pixels: &mut [Pixel], run: Range<usize>, width: usize, mode: u8) {
   /// Goes through the run with the pixels to the left, above, above to the left and to the right.
   #[inline(always)]
   fn each(
     pixels: &mut [Pixel],
-    run: std::ops::Range<usize>,
+    run: Range<usize>,
     width: usize,
     value: impl Fn(Pixel, Pixel, Pixel, Pixel) -> Pixel,
   ) {
@@ -745,7 +747,7 @@ fn predict_run(pixels: &mut [Pixel], run: std::ops::Range<usize>, width: usize, 
     13 => each(pixels, run, width, |left, above, corner, _| {
       let mean = average(left, above);
 
-      std::array::from_fn(|index| {
+      array::from_fn(|index| {
         let (mean, corner) = (i32::from(mean[index]), i32::from(corner[index]));
 
         (mean + (mean - corner) / 2).clamp(0, 255) as u8
@@ -760,7 +762,7 @@ fn predict_run(pixels: &mut [Pixel], run: std::ops::Range<usize>, width: usize, 
 }
 
 /// Moves red by green, and blue by green and red, as far as each block's factors say.
-#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+#[optimize(speed)]
 fn move_colors(pixels: &mut [Pixel], width: usize, block: u32, factors: &[Pixel]) {
   let across = blocks(width, block);
   let part =
@@ -786,7 +788,7 @@ fn move_colors(pixels: &mut [Pixel], width: usize, block: u32, factors: &[Pixel]
 }
 
 /// Replaces the indices in green with their colors, which spreads the pixels to their full width.
-#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+#[optimize(speed)]
 fn unpack(
   pixels: &mut Vec<Pixel>,
   (packed_width, width, height): (usize, usize, usize),

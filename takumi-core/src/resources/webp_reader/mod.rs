@@ -12,11 +12,13 @@ use crate::resources::image_decoder::DecodeFailure::{self, Malformed, TooLarge, 
 const MAX_PIXELS: usize = 1 << 28;
 
 /// A WebP file, which gives the images of its frames one after another. A still has one.
+#[non_exhaustive]
 pub struct WebpReader<'a> {
   width: usize,
   height: usize,
   /// Whether the file says it has pixels that are not opaque.
   pub has_alpha: bool,
+  /// The embedded ICC profile, if present.
   pub icc_profile: Option<&'a [u8]>,
   frames: Vec<Frame<'a>>,
   next_frame: usize,
@@ -40,6 +42,7 @@ struct Frame<'a> {
 }
 
 impl<'a> WebpReader<'a> {
+  /// Reads the canvas size, color profile and frame headers.
   pub fn new(input: &'a [u8]) -> Result<Self, DecodeFailure> {
     let header = input.first_chunk::<12>().ok_or(Truncated)?;
 
@@ -326,7 +329,7 @@ fn read_alpha(
 
 /// Adds to the alpha of each pixel what `filter` predicts from the one to the left, the one above,
 /// or the gradient of both.
-#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+#[optimize(speed)]
 fn add_predicted_alpha(pixels: &mut [Pixel], width: usize, filter: u8) {
   let (first, rows) = pixels.split_at_mut(width);
   let mut left = 0;
@@ -382,7 +385,7 @@ fn blend(pixel: Pixel, below: Pixel) -> Pixel {
 }
 
 /// The files here come from libwebp, whose decoder gives the pixels to expect.
-#[cfg(all(test, feature = "webp"))]
+#[cfg(all(test, feature = "webp", not(target_arch = "wasm32")))]
 mod tests {
   use std::{mem::MaybeUninit, ptr, slice};
 
@@ -394,7 +397,7 @@ mod tests {
   };
 
   use super::{Chunks, Frame, WebpReader};
-  use crate::resources::image_decoder::DecodeFailure;
+  use crate::resources::{image_decoder::DecodeFailure, webp_writer::encode_webp_lossless};
 
   const SIZE: (usize, usize) = (45, 38);
 
@@ -540,6 +543,15 @@ mod tests {
         }
       }
     }
+  }
+
+  #[test]
+  fn lossless_round_trip_keeps_rgb_under_transparent_pixels() {
+    let rgba = pixels(SIZE, |x, y| (x * y) as u8);
+    let bytes = encode_webp_lossless(&rgba, (SIZE.0 as u32, SIZE.1 as u32), true).unwrap();
+
+    assert_eq!(read_by_libwebp(&bytes), rgba);
+    assert_eq!(read(&bytes).unwrap(), rgba);
   }
 
   #[test]

@@ -15,7 +15,7 @@ use std::{
 
 use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Finish, Name, Ref, Str};
-use takumi_core::resources::image::Orientation;
+use takumi_core::resources::{image::Orientation, webp_reader::WebpReader};
 
 use crate::writer::{
   Data,
@@ -621,17 +621,15 @@ fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
 }
 
 fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
-  let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data))
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-  let size = decoder.dimensions();
+  let decoder = WebpReader::new(data).map_err(|e| e.to_string())?;
+  let size = decoder.size();
   let color_space = ImageColorspace::Rgb;
   let icc = decoder
-    .icc_profile()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?
-    .and_then(|d| get_icc_profile_type(&d, color_space));
+    .icc_profile
+    .and_then(|d| get_icc_profile_type(d, color_space));
 
   Ok(ImageMetadata {
-    has_alpha: decoder.has_alpha(),
+    has_alpha: decoder.has_alpha,
     orientation: Orientation::read(data),
     bits_per_component: BitsPerComponent::Eight,
     size,
@@ -641,21 +639,11 @@ fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
 }
 
 fn decode_webp(data: Data) -> Result<Repr, String> {
-  let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data.as_ref()))
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-  let mut first_frame = vec![0; decoder.output_buffer_size().ok_or("image is too large")?];
-  decoder
-    .read_image(&mut first_frame)
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-
-  let color_type = if decoder.has_alpha() {
-    ColorType::Rgba
-  } else {
-    ColorType::Rgb
-  };
-
+  let first_frame = WebpReader::new(data.as_ref())
+    .and_then(WebpReader::read_rgba)
+    .map_err(|e| e.to_string())?;
   let (color_channel, alpha_channel, bits_per_component) =
-    handle_u8_image(&first_frame, color_type);
+    handle_u8_image(&first_frame, ColorType::Rgba);
 
   Ok(Repr::Sampled(SampledRepr {
     color_channel: color_channel.into(),

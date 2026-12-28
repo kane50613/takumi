@@ -2,7 +2,7 @@
 //! [data](https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification)
 //! holds each pixel's difference from the one above.
 
-use std::{cmp::Ordering, collections::BinaryHeap};
+use std::{array, cmp::Ordering, collections::BinaryHeap, iter};
 
 type Pixel = [u8; 4];
 
@@ -96,7 +96,7 @@ pub fn encode_webp_lossless(
 
 /// Each pixel less the one above, or in the first row the one to the left, both with green taken
 /// from red and blue.
-#[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+#[optimize(speed)]
 fn residue(pixels: &[Pixel], width: usize) -> Vec<Pixel> {
   let without_green = |[red, green, blue, alpha]: Pixel| {
     [
@@ -109,7 +109,7 @@ fn residue(pixels: &[Pixel], width: usize) -> Vec<Pixel> {
   let difference = |(&pixel, &other): (&Pixel, &Pixel)| {
     let (pixel, other) = (without_green(pixel), without_green(other));
 
-    std::array::from_fn(|index| pixel[index].wrapping_sub(other[index]))
+    array::from_fn(|index| pixel[index].wrapping_sub(other[index]))
   };
   let mut residue = Vec::with_capacity(pixels.len());
 
@@ -124,7 +124,7 @@ fn residue(pixels: &[Pixel], width: usize) -> Vec<Pixel> {
 fn runs(pixels: &[Pixel]) -> impl Iterator<Item = (Pixel, usize)> {
   let mut rest = pixels;
 
-  std::iter::from_fn(move || {
+  iter::from_fn(move || {
     let (&pixel, after) = rest.split_first()?;
     let length = after
       .iter()
@@ -388,7 +388,7 @@ impl Bits {
   }
 
   /// Writes each run as the codes of its pixel and of how often it repeats.
-  #[cfg_attr(takumi_wasm_release, optimize(speed), inline(never))]
+  #[optimize(speed)]
   fn write_pixels(&mut self, pixels: &[Pixel], [red, green, blue, alpha]: [&Code; 4]) {
     for (pixel, length) in runs(pixels) {
       let [r, g, b, a] = pixel.map(usize::from);
