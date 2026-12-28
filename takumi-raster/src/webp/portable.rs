@@ -13,8 +13,7 @@ use crate::{
   Result,
   error::WebPError,
   webp::{
-    EncodedFrame, FramePlacement, U24_MAX, aligned, has_any_alpha_pixel, pixels_visibly_equal,
-    write_riff_container,
+    EncodedFrame, FramePlacement, U24_MAX, aligned, pixels_visibly_equal, write_riff_container,
   },
   write::{
     AnimatedWebpOptions, AnimationFrame, Bitmap, FrameRegion, FrameRun, FrameRuns, FrameTiming,
@@ -40,11 +39,7 @@ fn encode(image: &Bitmap, quality: Option<Quality>) -> Result<Vec<u8>> {
   if let Some(quality) = quality {
     encode_webp_lossy(image.as_raw(), image.dimensions(), quality.get())
   } else {
-    encode_webp_lossless(
-      image.as_raw(),
-      image.dimensions(),
-      has_any_alpha_pixel(image),
-    )
+    encode_webp_lossless(image.as_raw(), image.dimensions(), !image.is_opaque())
   }
   .ok_or_else(|| WebPError::EncodeFailed.into())
 }
@@ -219,7 +214,7 @@ impl Replay {
           && let Some(before) = before
         {
           placement.preserve_unchanged(before, &mut source);
-          if !placement.blend && has_any_alpha_pixel(&source) {
+          if !placement.blend && !source.is_opaque() {
             let stride = before.width() as usize;
             restore = source
               .pixels()

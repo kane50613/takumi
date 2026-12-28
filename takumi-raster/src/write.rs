@@ -32,7 +32,7 @@ use crate::{
   palette::{Palette, SharedPalette},
   render::{FrameSpan, SequentialScene, frame_spans},
   webp::pixels_visibly_equal,
-  webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless, write_webp_lossy},
+  webp::{encode_animated_webp, write_webp_lossless, write_webp_lossy},
 };
 
 /// Lossy-encoding quality, clamped to the `0..=100` range (higher means better
@@ -192,6 +192,22 @@ impl Bitmap {
   /// The pixels, row-major.
   pub(crate) fn pixels(&self) -> &[[u8; 4]] {
     self.data.as_chunks().0
+  }
+
+  pub(crate) fn is_opaque(&self) -> bool {
+    // An AND over sixteen pixels at a time vectorizes where a per-pixel `any` cannot.
+    let opaque = |pixels: &[u8]| {
+      let all = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .fold(u32::MAX, |all, pixel| all & u32::from_le_bytes(*pixel));
+
+      all >> 24 == 0xFF
+    };
+    let (runs, tail) = self.as_raw().as_chunks::<64>();
+
+    runs.iter().all(|run| opaque(run)) && opaque(tail)
   }
 
   pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
@@ -434,7 +450,7 @@ pub fn write_image<T: Write>(
           }
           Pixels::indexed(&palette.indices, image.width() as usize)
         }
-        None if has_any_alpha_pixel(image) => Pixels::rgba(image.as_raw(), image.width() as usize),
+        None if !image.is_opaque() => Pixels::rgba(image.as_raw(), image.width() as usize),
         None => Pixels::rgb(image.as_raw(), image.width() as usize),
       }
       .ok_or_else(empty_image)?;
@@ -666,9 +682,15 @@ pub fn write_animated_png<W: Write>(
   }
   ensure_uniform_frame_dimensions(frames)?;
 
+  #[cfg(feature = "rayon")]
+  let images = frames.par_iter();
+  #[cfg(not(feature = "rayon"))]
+  let mut images = frames.iter();
+  let opaque = images.all(|frame| frame.image.is_opaque());
   encode_animated_png(
     frames.iter().map(Ok),
     frames.len() as u32,
+    opaque,
     destination,
     options,
   )
@@ -683,7 +705,7 @@ struct PngFrame {
 impl PngFrame {
   // A late 257th color invalidates PLTE. Read earlier index streams as grayscale
   // so only one region has to be expanded at a time.
-  fn expand(&mut self, table: &SharedPalette, policy: PngEncoding) -> Result<()> {
+  fn expand(&self, table: &SharedPalette) -> Result<Vec<u8>> {
     let FrameRegion { width, height, .. } = self.region;
     let mut png = Vec::new();
     let mut writer = png::Encoder::new(&mut png, width, height)
@@ -696,10 +718,7 @@ impl PngFrame {
       .map_err(Error::encode)?;
     let mut indices = vec![0; width as usize * height as usize];
     reader.next_frame(&mut indices).map_err(Error::encode)?;
-    let rgba = table.expand(&indices);
-    let pixels = Pixels::rgba(&rgba, width as usize).ok_or_else(empty_image)?;
-    self.data = png_image_data(policy, pixels)?;
-    Ok(())
+    Ok(table.expand(&indices))
   }
 }
 
@@ -708,6 +727,7 @@ impl PngFrame {
 fn encode_animated_png<W, F, I>(
   mut frames: I,
   frame_count: u32,
+  opaque: bool,
   destination: &mut W,
   options: AnimatedPngOptions,
 ) -> Result<()>
@@ -725,9 +745,16 @@ where
     return Err(empty_image());
   }
   let mut encoder = png::Encoder::new(destination, width, height);
-  let rgba_policy = PngEncoding::for_pixels(
-    Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?,
-  );
+  fn truecolor(rgba: &[u8], width: usize, opaque: bool) -> Option<Pixels<'_>> {
+    if opaque {
+      Pixels::rgb(rgba, width)
+    } else {
+      Pixels::rgba(rgba, width)
+    }
+  }
+  let full = truecolor(first_image.as_raw(), width as usize, opaque).ok_or_else(empty_image)?;
+  encoder.set_color(full.color_type());
+  let policy = PngEncoding::for_pixels(full);
   let mut shared = Some(SharedPalette::default());
   let mut compressed: Vec<PngFrame> = Vec::new();
   let mut encoding = None;
@@ -763,16 +790,19 @@ where
     if indices.is_none()
       && let Some(table) = shared.take()
     {
-      encoding = Some(rgba_policy);
+      encoding = Some(policy);
       for frame in &mut compressed {
-        frame.expand(&table, rgba_policy)?;
+        let rgba = frame.expand(&table)?;
+        let pixels =
+          truecolor(&rgba, frame.region.width as usize, opaque).ok_or_else(empty_image)?;
+        frame.data = png_image_data(policy, pixels)?;
       }
     }
     let pixels = |i: usize| {
       let width = batch[i].region.width as usize;
       match &indices {
         Some(all) => Pixels::indexed(&all[i], width),
-        None => Pixels::rgba(images[i].as_raw(), width),
+        None => truecolor(images[i].as_raw(), width, opaque),
       }
       .ok_or_else(empty_image)
     };
@@ -800,8 +830,6 @@ where
     if let Some(alphas) = shared.palette.alphas() {
       encoder.set_trns(alphas);
     }
-  } else {
-    encoder.set_color(png::ColorType::Rgba);
   }
   if count != frame_count {
     return Err(frame_count_mismatch());
@@ -1061,7 +1089,8 @@ fn encode_frames<W: Write>(
     AnimationFormat::WebP(options) => encode_animated_webp(frames, destination, options),
     AnimationFormat::Gif(options) => encode_animated_gif(frames, destination, options),
     AnimationFormat::Apng(options) => {
-      encode_animated_png(frames, spans.len() as u32, destination, options)
+      // A later frame can introduce transparency after earlier frames have been compressed.
+      encode_animated_png(frames, spans.len() as u32, false, destination, options)
     }
   }
 }
@@ -1163,6 +1192,20 @@ mod tests {
     write_image,
   };
 
+  #[test]
+  fn any_translucent_pixel_counts_wherever_it_sits() {
+    let opaque = Bitmap::from_pixel(9, 5, [10, 20, 30, 255]);
+
+    assert!(opaque.is_opaque());
+    assert!(Bitmap::new(0, 0).is_opaque());
+    for index in [0, 15, 16, 31, 40, 44] {
+      let mut translucent = opaque.clone();
+
+      translucent.put_pixel(index % 9, index / 9, [10, 20, 30, 254]);
+      assert!(!translucent.is_opaque(), "pixel {index}");
+    }
+  }
+
   fn mk_frame(image: Bitmap, duration_ms: u32) -> AnimationFrame {
     AnimationFrame { image, duration_ms }
   }
@@ -1199,23 +1242,26 @@ mod tests {
   }
 
   #[test]
-  fn late_palette_overflow_preserves_every_rgba_frame() {
-    let frames: Vec<_> = (0..=256u16)
-      .map(|i| {
-        mk_frame(
-          Bitmap::from_pixel(1, 1, [i as u8, (i >> 8) as u8, 5, 0]),
-          40,
-        )
-      })
-      .collect();
-    let mut bytes = Vec::new();
-    write_animated_png(&frames, &mut bytes, Default::default()).unwrap();
-    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
-    assert_eq!(reader.info().color_type, png::ColorType::Rgba);
-    for frame in frames {
-      let mut pixel = [0; 4];
-      reader.next_frame(&mut pixel).unwrap();
-      assert_eq!(pixel.as_slice(), frame.image.as_raw());
+  fn late_palette_overflow_preserves_every_channel() {
+    for (last_alpha, color_type) in [(255, png::ColorType::Rgb), (0, png::ColorType::Rgba)] {
+      let frames: Vec<_> = (0..=256u16)
+        .map(|i| {
+          let alpha = if i == 256 { last_alpha } else { 255 };
+          mk_frame(
+            Bitmap::from_pixel(1, 1, [i as u8, (i >> 8) as u8, 5, alpha]),
+            40,
+          )
+        })
+        .collect();
+      let mut bytes = Vec::new();
+      write_animated_png(&frames, &mut bytes, Default::default()).unwrap();
+      let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+      assert_eq!(reader.info().color_type, color_type);
+      for frame in frames {
+        let mut pixel = [255; 4];
+        reader.next_frame(&mut pixel).unwrap();
+        assert_eq!(pixel.as_slice(), frame.image.as_raw());
+      }
     }
   }
 

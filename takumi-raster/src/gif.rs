@@ -42,7 +42,7 @@ impl Placement {
       }
       _ => region,
     };
-    let cleared = next.and_then(|next| {
+    let cleared = next.filter(|image| !image.is_opaque()).and_then(|next| {
       FrameRegion::changed(current, next, |before, after| {
         before[3] == 0 || after[3] != 0
       })

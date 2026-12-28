@@ -52,7 +52,10 @@ pub fn encode_webp_lossless(
     return None;
   }
 
-  let mut pixels = rgba.as_chunks::<4>().0.to_vec();
+  // A one-symbol prefix code consumes no bits, so the same literal fills the entire canvas.
+  let solid = rgba[4..] == rgba[..rgba.len() - 4];
+  let source = if solid { &rgba[..4] } else { rgba };
+  let mut pixels = source.as_chunks::<4>().0.to_vec();
 
   for [red, green, blue, _] in &mut pixels {
     *red = red.wrapping_sub(*green);
@@ -68,10 +71,13 @@ pub fn encode_webp_lossless(
   bits.write(has_alpha as u32, 4);
   bits.write(0b101, 3);
 
-  let (modes, stream) = predictors(&pixels, width);
+  let (modes, stream) = if solid {
+    (Vec::new(), Stream::Runs)
+  } else {
+    predictors(&pixels, width)
+  };
 
-  let indexed = modes
-    .is_empty()
+  let indexed = (!solid && modes.is_empty())
     .then(|| palette(&pixels, width, &bits))
     .flatten();
   if !modes.is_empty() {
@@ -1332,6 +1338,17 @@ mod tests {
       encoded,
       include_bytes!("../../tests/webp/three-groups.webp")
     );
+  }
+
+  #[test]
+  fn a_single_literal_fills_the_canvas() {
+    let pixel = [12, 128, 255, 37];
+    let encoded = encode_webp_lossless(&pixel.repeat(257 * 33), (257, 33), true).unwrap();
+    let mut reader = WebPDecoder::new(Cursor::new(&encoded)).unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    reader.read_image(&mut pixels).unwrap();
+    assert_eq!(pixels, pixel.repeat(257 * 33));
+    assert_eq!(encoded, include_bytes!("../../tests/webp/solid.webp"));
   }
 
   #[test]
