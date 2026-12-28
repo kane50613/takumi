@@ -509,6 +509,14 @@ mod tests {
   }
 
   #[test]
+  fn lossy_dequantization_keeps_the_low_sixteen_bits() {
+    let bytes = include_bytes!("../../../tests/webp/vp8-coefficients.webp");
+    let pixels = read(bytes).unwrap();
+
+    assert_eq!(&pixels[79 * 4..80 * 4], &[127, 114, 191, 255]);
+  }
+
+  #[test]
   fn lossy_pictures_read_as_libwebp_reads_them() {
     let opaque = pixels(SIZE, |_, _| 255);
 
