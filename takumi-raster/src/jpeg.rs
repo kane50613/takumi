@@ -363,6 +363,16 @@ impl BlockCoder {
 /// A bit for each coefficient that is not zero, the first of the zigzag scan lowest.
 #[inline(always)]
 fn nonzero_in_zigzag(block: &Block) -> u64 {
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    let mut rest = 0;
+    for &value in &block[1..] {
+      rest |= value;
+    }
+    if rest == 0 {
+      return u64::from(block[0] != 0);
+    }
+  }
   let mut bits = 0u64;
   for (i, positions) in ZIGZAG.as_chunks::<8>().0.iter().enumerate() {
     let mut byte = 0u8;

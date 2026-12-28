@@ -141,6 +141,7 @@ pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
 #[cfg(all(test, feature = "jpeg"))]
 mod tests {
   use super::*;
+
   #[test]
   fn skipped_ac_scans_stop_at_the_next_marker_or_eof() {
     let jpeg = include_bytes!("../../../../tests/jpeg/progressive.jpg");
