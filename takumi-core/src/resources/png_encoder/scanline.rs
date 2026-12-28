@@ -209,6 +209,12 @@ impl Rows<'_> {
   }
 
   /// Rows of pixels.
+  pub(super) fn width(self) -> usize {
+    match self {
+      Self::Rgba { width, .. } | Self::Indexed { width, .. } => width,
+    }
+  }
+
   pub(super) fn rows(self) -> usize {
     match self {
       Self::Rgba { rgba, width, .. } => rgba.len().checked_div(width * 4),

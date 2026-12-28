@@ -408,8 +408,7 @@ pub fn write_image<T: Write>(
       }
       .ok_or_else(empty_image)?;
 
-      let mut writer = PngWriter::new(destination, image.width(), image.height(), pixels)
-        .map_err(Error::encode)?;
+      let mut writer = PngWriter::new(destination, pixels).map_err(Error::encode)?;
 
       if let Some(palette) = &palette {
         writer
@@ -633,8 +632,7 @@ where
   let (width, height) = (first_image.width(), first_image.height());
   let first_pixels = Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?;
   let encoding = PngEncoding::for_pixels(first_pixels);
-  let mut writer =
-    PngWriter::new(destination, width, height, first_pixels).map_err(Error::encode)?;
+  let mut writer = PngWriter::new(destination, first_pixels).map_err(Error::encode)?;
   let mut animation_control = [0; 8];
 
   animation_control[..4].copy_from_slice(&frame_count.to_be_bytes());

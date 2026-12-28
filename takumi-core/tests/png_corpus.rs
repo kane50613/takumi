@@ -107,7 +107,7 @@ fn png_corpus() {
         }
         .unwrap();
         let mut bytes = Vec::new();
-        let mut writer = PngWriter::new(&mut bytes, n as u32, n as u32, pixels).unwrap();
+        let mut writer = PngWriter::new(&mut bytes, pixels).unwrap();
         let image_data = PngEncoding::for_pixels(pixels).encode(pixels);
         writer.image_data(&image_data, None).unwrap();
         writer.finish().unwrap();

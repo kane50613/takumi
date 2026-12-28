@@ -16,7 +16,7 @@ PngEncoding::for_pixels(pixels).write(&mut writer, pixels, None)?;
 writer.finish()?;
 
 // After
-let mut writer = PngWriter::new(&mut file, width, height, pixels)?;
+let mut writer = PngWriter::new(&mut file, pixels)?;
 let data = PngEncoding::for_pixels(pixels).encode(pixels);
 writer.image_data(&data, None)?;
 writer.finish()?;

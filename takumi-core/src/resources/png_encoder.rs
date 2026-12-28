@@ -112,8 +112,11 @@ const MAX_CHUNK_LEN: usize = i32::MAX as usize;
 pub struct PngWriter<W>(W);
 
 impl<W: Write> PngWriter<W> {
-  /// Starts a file of `width` by `height` pixels of the color type of `pixels`.
-  pub fn new(mut destination: W, width: u32, height: u32, pixels: Pixels<'_>) -> io::Result<Self> {
+  /// Starts a file of the size and color type of `pixels`.
+  pub fn new(mut destination: W, pixels: Pixels<'_>) -> io::Result<Self> {
+    let side = |length: usize| u32::try_from(length).map_err(io::Error::other);
+    let (width, height) = (side(pixels.0.width())?, side(pixels.0.rows())?);
+
     destination.write_all(&PNG_SIGNATURE)?;
 
     let mut header = [0; 13];
@@ -187,7 +190,6 @@ mod tests {
   use super::{Pixels, PngEncoding, PngWriter, Scanlines, Search};
   use crate::resources::image_buffer::ImageBuffer;
 
-  #[cfg(feature = "rayon")]
   #[test]
   fn writer_matches_the_png_crate() {
     let indices = [0, 1, 1, 0, 2, 1];
@@ -209,7 +211,7 @@ mod tests {
 
     let mut written = Vec::new();
     let mut sequence = 7;
-    let mut writer = PngWriter::new(&mut written, 3, 2, pixels).unwrap();
+    let mut writer = PngWriter::new(&mut written, pixels).unwrap();
     writer.palette(&colors, Some(&alphas)).unwrap();
     writer.image_data(&stream, None).unwrap();
     writer.image_data(&stream, Some(&mut sequence)).unwrap();
@@ -219,6 +221,7 @@ mod tests {
     assert_eq!(sequence, 8);
   }
 
+  #[cfg(feature = "rayon")]
   #[test]
   fn parallel_segments_keep_the_previous_row_and_one_checksum() {
     let rgba = band(1024, 2049, |x, y| [x as u8, (y / 4) as u8, 123, 255]);
