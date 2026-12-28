@@ -8,7 +8,10 @@ export function Tile({ project, className }: { project: Project; className?: str
       href={project.url}
       target="_blank"
       rel={PROJECT_LINK_REL}
-      className={cn("group block -outline-offset-2 focus-visible:outline-2", className)}
+      className={cn(
+        "group block -outline-offset-2 focus-visible:rounded-[inherit] focus-visible:outline-2",
+        className,
+      )}
     >
       <img
         src={project.image}
@@ -21,7 +24,7 @@ export function Tile({ project, className }: { project: Project; className?: str
       />
       <span
         aria-hidden
-        className="absolute bottom-0 left-0 bg-background px-3 py-1.5 text-sm font-medium text-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+        className="absolute bottom-3 left-3 rounded-full bg-background px-3 py-1.5 text-sm font-medium text-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
       >
         {project.title}
       </span>
@@ -29,14 +32,17 @@ export function Tile({ project, className }: { project: Project; className?: str
   );
 }
 
-/** Every project, edge to edge. As many of the first as leave no gap in the last row are drawn large. */
+/** Every project. As many of the first as leave no gap in the last row are drawn large. */
 export function Wall({ projects }: { projects: Project[] }) {
   return (
-    <ul className="grid grid-flow-dense grid-cols-2 lg:grid-cols-4">
+    <ul className="grid grid-flow-dense grid-cols-2 gap-2 px-3 sm:gap-3 lg:grid-cols-4">
       {projects.map((project, index) => (
         <li
           key={project.url}
-          className={cn("relative", index < projects.length % 4 && "col-span-2 row-span-2")}
+          className={cn(
+            "relative overflow-hidden rounded-xl sm:rounded-3xl",
+            index < projects.length % 4 && "col-span-2 row-span-2",
+          )}
         >
           <Tile project={project} />
         </li>

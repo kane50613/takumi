@@ -40,7 +40,7 @@ function Cover({ post, isLatest }: { post: Post; isLatest?: boolean }) {
       width={2400}
       height={1200}
       loading={isLatest ? "eager" : "lazy"}
-      className="aspect-2/1 w-full object-cover"
+      className="aspect-2/1 w-full rounded-3xl object-cover"
     />
   );
 }

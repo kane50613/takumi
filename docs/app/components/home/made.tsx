@@ -54,9 +54,9 @@ export function Made({ projects }: { projects: Project[] }) {
           <Ring key={turn} className="fill" onAnimationEnd={() => setTurn(turn + 1)} />
         </PauseButton>
       </div>
-      <ul className="grid grid-cols-2 lg:grid-cols-4">
+      <ul className="grid grid-cols-2 gap-2 px-3 sm:gap-3 lg:grid-cols-4">
         {now.map((project, place) => (
-          <li key={place} className="relative overflow-hidden">
+          <li key={place} className="relative overflow-hidden rounded-xl sm:rounded-3xl">
             {before[place] && (
               <img
                 key={before[place].url}

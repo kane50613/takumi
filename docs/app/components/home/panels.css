@@ -1,7 +1,7 @@
 /* The grounds and letters follow the theme. The cards and pages lying on them stay light things in a
    dark room: dimmed, not inverted. */
 .panel {
-  --paper: #ffffff;
+  --paper: #fff0e8;
   --ink: #121212;
   --mist: #ffc2a6;
   --pink: #ffb0d3;
@@ -13,8 +13,9 @@
   --sun: #ff6038;
 
   position: relative;
-  height: 100svh;
+  height: calc(100svh - 1.5rem);
   overflow: clip;
+  border-radius: var(--radius-4xl);
   container-type: size;
 }
 
@@ -29,6 +30,13 @@
   --fog: #ffc2a6;
   --petal: #ffb0d3;
   --sun: #ff6038;
+}
+
+/* The last thing before the footer asks for less than a whole screen. */
+.start {
+  height: min(48rem, 88svh);
+  margin-inline: 0.75rem;
+  background: var(--pink);
 }
 
 /* What follows the scrolling moves on one axis, and nothing zooms. The light only fades. */
@@ -79,7 +87,7 @@
 
     .run > .panel {
       position: sticky;
-      top: 0;
+      top: 0.75rem;
     }
 
     .script {
