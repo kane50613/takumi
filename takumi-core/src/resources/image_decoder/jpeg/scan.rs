@@ -18,12 +18,12 @@ pub(super) struct Plane {
 impl Plane {
   /// Writes the block at `(x, y)`, counted in blocks.
   #[inline(always)]
-  fn write(&mut self, (x, y): (usize, usize), block: &Block, quant: &[u16; 64]) {
+  fn write(&mut self, (x, y): (usize, usize), block: &Block, quant: &[u16; 64], last: usize) {
     let start = (y * self.stride + x) * 8;
     let end = start + self.stride * 7 + 8;
 
     if let Some(out) = self.samples.get_mut(start..end) {
-      write_block(block, quant, out, self.stride);
+      write_block(block, quant, out, self.stride, last);
     }
   }
 }
@@ -117,10 +117,10 @@ impl Picture {
         let index = scan.components[slot].index;
         let mut block = [0; 64];
 
-        read_block(bits, dc, ac, &mut carry.dc[slot], &mut block);
+        let last = read_block(bits, dc, ac, &mut carry.dc[slot], &mut block);
 
         if let Some(quant) = &frame.components[index].quant {
-          planes[index].write(at, &block, quant);
+          planes[index].write(at, &block, quant, last);
         }
       });
       return Ok(());
@@ -178,7 +178,11 @@ impl Picture {
         .enumerate()
       {
         for (x, block) in row.iter().enumerate() {
-          plane.write((x, y), block, quant);
+          let last = ZIGZAG[..64]
+            .iter()
+            .rposition(|&at| block[usize::from(at)] != 0)
+            .unwrap_or(0);
+          plane.write((x, y), block, quant, last);
         }
       }
     }
@@ -253,7 +257,7 @@ fn place(index: usize) -> usize {
   usize::from(ZIGZAG[index] & 63)
 }
 
-/// Reads a whole block.
+/// Reads a whole block and returns its last nonzero zigzag index, or zero for DC alone.
 #[inline(always)]
 fn read_block(
   bits: &mut BitReader<'_>,
@@ -261,16 +265,17 @@ fn read_block(
   ac_table: &HuffmanTable,
   dc: &mut i32,
   block: &mut Block,
-) {
+) -> usize {
   let (_, difference) = bits.symbol_and_value(dc_table);
 
   *dc = dc.wrapping_add(difference);
   block[0] = *dc as i16;
 
+  let mut last = 0;
   let mut index = 1;
 
   while index < 64 {
-    let (symbol, value) = bits.symbol_and_value(ac_table);
+    let (symbol, value) = bits.ac_value(ac_table);
     let run = usize::from(symbol >> 4);
 
     if symbol & 15 == 0 {
@@ -282,8 +287,10 @@ fn read_block(
     }
     index += run;
     block[place(index)] = value as i16;
+    last = index;
     index += 1;
   }
+  last
 }
 
 /// The first pass over a band, T.81 G.1.2.2.

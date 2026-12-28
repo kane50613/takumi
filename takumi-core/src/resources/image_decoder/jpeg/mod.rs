@@ -20,7 +20,7 @@ use self::{
 };
 use super::DecodeResult;
 #[cfg(feature = "jpeg")]
-use super::{DecodeError, DecodeFailure, DetectedImageFormat, check_dimensions, rgba_buffer};
+use super::{DecodeError, DecodeFailure, DetectedImageFormat, check_dimensions};
 #[cfg(not(feature = "jpeg"))]
 use super::{DecodeError, header_dimensions};
 use crate::resources::image_buffer::ImageBuffer;
@@ -92,7 +92,8 @@ pub(super) fn decode_jpeg(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   };
   let planes = picture.into_planes(&frame.components);
 
-  rgba_buffer(into_rgba(&planes, &frame, color), size)
+  ImageBuffer::from_premultiplied_rgba(into_rgba(&planes, &frame, color), size.0, size.1)
+    .ok_or(DecodeError::InvalidBuffer)
 }
 
 #[cfg(not(feature = "jpeg"))]

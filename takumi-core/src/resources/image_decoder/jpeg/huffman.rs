@@ -200,6 +200,20 @@ impl<'a> BitReader<'a> {
     self.bits(1) != 0
   }
 
+  /// A sequential AC code can use the buffered prefix before refilling for a longer code.
+  #[inline(always)]
+  pub(super) fn ac_value(&mut self, table: &HuffmanTable) -> (u8, i32) {
+    if self.available >= LOOKUP_BITS {
+      let (value, symbol, length) = table.values[(self.bits >> (64 - LOOKUP_BITS)) as usize];
+      if length != 0 {
+        self.bits <<= length;
+        self.available -= u32::from(length);
+        return (symbol, value.into());
+      }
+    }
+    self.symbol_and_value(table)
+  }
+
   /// The next symbol of `table`, or zero for a code it does not have, once the reader is filled.
   #[inline(always)]
   fn filled_symbol(&mut self, table: &HuffmanTable) -> u8 {

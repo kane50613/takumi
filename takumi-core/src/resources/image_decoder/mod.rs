@@ -142,7 +142,7 @@ pub enum DecodeFailure {
 impl DecodeFailure {
   /// This failure, read as truncation when it is only malformed and the data `cut_short` of what
   /// its own length fields declare: a decoder that runs out of a cut-short file reports it as broken.
-  #[cfg_attr(not(any(feature = "jpeg", feature = "webp")), allow(dead_code))]
+  #[cfg(feature = "webp")]
   pub(super) fn or_truncated(self, cut_short: bool) -> Self {
     if self == Self::Malformed && cut_short {
       Self::Truncated
@@ -438,7 +438,7 @@ pub(super) fn webp_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])
 }
 
 /// Straight-alpha RGBA `data` of a `width` by `height` image, premultiplied.
-#[cfg(any(feature = "png", feature = "webp", feature = "jpeg"))]
+#[cfg(any(feature = "png", feature = "webp"))]
 pub(super) fn rgba_buffer(data: Vec<u8>, (width, height): (u32, u32)) -> DecodeResult<ImageBuffer> {
   ImageBuffer::from_rgba_bytes(data, width, height).ok_or(DecodeError::InvalidBuffer)
 }
