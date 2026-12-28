@@ -173,6 +173,9 @@ impl<'a> WebpReader<'a> {
 
   /// Reads the first frame as rows of RGBA.
   pub fn read_rgba(mut self) -> Result<Vec<u8>, DecodeFailure> {
+    self.canvas.clear();
+    self.is_blank = true;
+    self.next_frame = 0;
     self.draw(self.frames[0])?;
     Ok(self.canvas.into_flattened())
   }
@@ -678,6 +681,7 @@ mod tests {
       assert!(reader.next_frame() == Some(Ok(expected)), "frame {index}");
     }
     assert!(reader.next_frame().is_none());
+    assert!(reader.read_rgba().as_ref() == Ok(&expected[0]));
   }
 
   #[test]
