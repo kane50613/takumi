@@ -95,3 +95,64 @@ fn a_shifted_tile_on_an_oversized_node_paints_the_viewport() {
 
   assert_eq!(opaque_pixels(&image), 200 * 200);
 }
+
+/// An image covering its box is cut to the part in view, however large the box is.
+#[test]
+fn a_cut_tile_on_an_oversized_node_paints_the_viewport() {
+  let image = render_with_css(
+    ".box { width: 1000000px; height: 4000000px; background-size: cover; background-image: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4z8AARAAI/gH/xp559wAAAABJRU5ErkJggg==); }",
+  )
+  .unwrap();
+
+  assert_eq!(opaque_pixels(&image), 200 * 200);
+}
+
+/// A box reaching past where floats hold every whole pixel still paints the edge of the viewport.
+#[test]
+fn a_cut_tile_far_along_an_oversized_node_reaches_the_viewport_edge() {
+  for (left, size) in [(16_777_216, "512px"), (16_777_220, "100000000px")] {
+    let image = render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((201, 200)))
+        .node(Node::container([]).with_class_name("box"))
+        .stylesheet(
+          StyleSheet::parse_loosy(&format!(
+            ".box {{ width: {}px; height: 300px; transform: translateX(-{left}px); \
+             background: linear-gradient(red, red) 0 0 / {size} 512px; }}",
+            left + 204
+          ))
+          .into(),
+        )
+        .fonts(&CONTEXT)
+        .build(),
+    )
+    .unwrap();
+
+    assert_eq!(opaque_pixels(&image), 201 * 200, "at {left}");
+  }
+}
+
+/// A slant too small to see on one tile still moves a tile far along the box by part of a pixel.
+#[test]
+fn a_tile_far_along_a_slanted_oversized_node_keeps_its_fractional_edge() {
+  let image = render(
+    RenderOptions::builder()
+      .viewport(Viewport::new((201, 200)))
+      .node(Node::container([]).with_class_name("box"))
+      .stylesheet(
+        StyleSheet::parse_loosy(
+          ".box { width: 33554124px; height: 300px; transform-origin: 0 0; \
+           transform: matrix(1, 0.000000009, 0, 1, -33553920, 0); \
+           background: linear-gradient(red, red) 0 0 / 512px 512px; }",
+        )
+        .into(),
+      )
+      .fonts(&CONTEXT)
+      .build(),
+  )
+  .unwrap();
+  let alpha = |x: usize, y: usize| image.as_raw()[(y * 201 + x) * 4 + 3];
+
+  assert!((150..200).contains(&alpha(100, 0)), "{}", alpha(100, 0));
+  assert_eq!(alpha(100, 1), 255);
+}

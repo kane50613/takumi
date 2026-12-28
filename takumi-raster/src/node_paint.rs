@@ -1328,7 +1328,8 @@ fn visible_frame(
   .intersection(&IntRect::from_size(0, 0, size.width, size.height))
 }
 
-/// Blits each tile of `layer`, cutting the ones that cross the edge of `border_box` to it.
+/// Blits each tile of `layer`, cutting the ones that cross the edge of `border_box` to what the
+/// canvas shows inside it.
 fn blit_background_tiles(
   layer: &TileLayer,
   border_box: Rect<f32>,
@@ -1347,6 +1348,19 @@ fn blit_background_tiles(
       let transform = layer.tile_transform(context.transform, *x, *y);
 
       if part.width() != width || part.height() != height {
+        let at = Point {
+          x: transform.x as i32,
+          y: transform.y as i32,
+        };
+        let visible = canvas.viewport().bounds();
+        let Some(part) = IntRect::checked_from_edges(
+          visible.left.saturating_sub(at.x).max(part.left),
+          visible.top.saturating_sub(at.y).max(part.top),
+          visible.right.saturating_sub(at.x).min(part.right),
+          visible.bottom.saturating_sub(at.y).min(part.bottom),
+        ) else {
+          continue;
+        };
         let cut = match cuts.iter().position(|(cut, _)| *cut == part) {
           Some(index) => &cuts[index].1,
           None => {
@@ -1362,7 +1376,7 @@ fn blit_background_tiles(
         canvas.overlay_image(
           cut,
           BorderProperties::default(),
-          transform * Affine::translation(part.left as f32, part.top as f32),
+          Affine::translation((at.x + part.left) as f32, (at.y + part.top) as f32),
           algorithm,
           layer.blend_mode,
         );
