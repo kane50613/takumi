@@ -56,14 +56,13 @@ impl TileLayer {
   pub(crate) fn blits(&self, transform: Affine) -> bool {
     self.dest.is_none()
       && transform.only_translation()
-      && self
-        .xs
-        .iter()
-        .all(|&x| whole_pixel(transform.x + x).is_some())
-      && self
-        .ys
-        .iter()
-        .all(|&y| whole_pixel(transform.y + y).is_some())
+      && self.ys.iter().all(|&y| {
+        self.xs.iter().all(|&x| {
+          let placed = transform * Affine::translation(x, y);
+
+          whole_pixel(placed.x).is_some() && whole_pixel(placed.y).is_some()
+        })
+      })
   }
 
   /// The part of the tile at `(x, y)` inside `area`, in the tile's pixels, or `None` when no part is.

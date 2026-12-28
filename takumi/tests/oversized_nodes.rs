@@ -131,3 +131,28 @@ fn a_cut_tile_far_along_an_oversized_node_reaches_the_viewport_edge() {
     assert_eq!(opaque_pixels(&image), 201 * 200, "at {left}");
   }
 }
+
+/// A slant too small to see on one tile still moves a tile far along the box by part of a pixel.
+#[test]
+fn a_tile_far_along_a_slanted_oversized_node_keeps_its_fractional_edge() {
+  let image = render(
+    RenderOptions::builder()
+      .viewport(Viewport::new((201, 200)))
+      .node(Node::container([]).with_class_name("box"))
+      .stylesheet(
+        StyleSheet::parse_loosy(
+          ".box { width: 33554124px; height: 300px; transform-origin: 0 0; \
+           transform: matrix(1, 0.000000009, 0, 1, -33553920, 0); \
+           background: linear-gradient(red, red) 0 0 / 512px 512px; }",
+        )
+        .into(),
+      )
+      .fonts(&CONTEXT)
+      .build(),
+  )
+  .unwrap();
+  let alpha = |x: usize, y: usize| image.as_raw()[(y * 201 + x) * 4 + 3];
+
+  assert!((150..200).contains(&alpha(100, 0)), "{}", alpha(100, 0));
+  assert_eq!(alpha(100, 1), 255);
+}
