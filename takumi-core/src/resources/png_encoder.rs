@@ -26,41 +26,53 @@ pub struct PngEncoding {
 impl PngEncoding {
   /// Compare the actual zlib streams for full-width pairs of rows spread across the image.
   pub fn for_pixels(pixels: Pixels<'_>) -> Self {
-    let mut sample = Vec::new();
-    let rows = pixels.0.sample(&mut sample);
-    let pixel = rows.bytes_per_pixel();
-    let mut bytes = Vec::new();
-    let mut best = usize::MAX;
-    let mut encoding = Self {
-      filter: Filter::NoFilter,
-      search: Search::Greedy,
-    };
-    for (filter, searches) in [
-      (Filter::NoFilter, &[Search::Greedy, Search::Full][..]),
-      (
-        Filter::Adaptive,
-        &[Search::Sparse, Search::Narrow, Search::Full][..],
-      ),
-    ] {
+    const MIN_SAVING_PERCENT: u64 = 8;
+
+    fn prices<const N: usize>(
+      rows: scanline::Rows<'_>,
+      bytes: &mut Vec<u8>,
+      filter: Filter,
+      searches: [Search; N],
+    ) -> [(u64, PngEncoding); N] {
       let lines = Scanlines::new(rows, filter == Filter::Adaptive);
       bytes.clear();
-      lines.append(0..rows.rows(), &mut bytes);
-      for &search in searches {
-        let size = compress(&bytes, lines.len(), pixel, search).len();
-        // Charge the deepest search one byte per sampled row to break near ties.
-        let price = size
-          + if search == Search::Full {
-            rows.rows()
-          } else {
-            0
-          };
-        if price < best {
-          best = price;
-          encoding = Self { filter, search };
-        }
+      lines.append(0..rows.rows(), bytes);
+      searches.map(|search| {
+        let size = compress(bytes, lines.len(), rows.bytes_per_pixel(), search).len() as u64;
+        (size, PngEncoding { filter, search })
+      })
+    }
+
+    let mut sample = Vec::new();
+    let rows = pixels.0.sample(&mut sample);
+    let mut bytes = Vec::new();
+    let [sparse, narrow, filtered] = prices(
+      rows,
+      &mut bytes,
+      Filter::Adaptive,
+      [Search::Sparse, Search::Narrow, Search::Full],
+    );
+    let [greedy, plain] = prices(
+      rows,
+      &mut bytes,
+      Filter::NoFilter,
+      [Search::Greedy, Search::Full],
+    );
+    let full = if plain.0 <= filtered.0 {
+      plain
+    } else {
+      filtered
+    };
+    // Compare each search in order of measured time per byte. A slower search
+    // must save at least MIN_SAVING_PERCENT over every faster alternative.
+    let candidates = [sparse, greedy, narrow];
+    let smallest = sparse.0.min(greedy.0).min(narrow.0).min(full.0);
+    for (size, encoding) in candidates {
+      if size == smallest || smallest * 100 > size * (100 - MIN_SAVING_PERCENT) {
+        return encoding;
       }
     }
-    encoding
+    full.1
   }
 
   /// Writes `pixels` as image data in this encoding, as [`write_image_data`] does.

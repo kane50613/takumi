@@ -136,13 +136,21 @@ impl Rows<'_> {
     let height = self.rows();
     let mut collect = |data: &[u8]| {
       let stride = data.len() / height;
-      if height <= PAIRS * 2 {
-        out.extend_from_slice(data);
-      } else {
-        for i in 0..PAIRS {
-          let y = (2 * i + 1) * (height - 2) / (2 * PAIRS);
-          out.extend_from_slice(&data[y * stride..(y + 2) * stride]);
-        }
+      let pairs = height - 1;
+      let mut selected = [usize::MAX; PAIRS];
+      for i in 0..PAIRS.min(pairs) {
+        let start = (2 * i + 1) * (pairs - 1) / (2 * PAIRS);
+        let Some(y) = (start..pairs).chain(0..start).find(|&y| {
+          !selected[..i].contains(&y)
+            && data[y * stride..(y + 1) * stride] != data[(y + 1) * stride..(y + 2) * stride]
+        }) else {
+          break;
+        };
+        selected[i] = y;
+        out.extend_from_slice(&data[y * stride..(y + 2) * stride]);
+      }
+      if out.is_empty() {
+        out.extend_from_slice(&data[..height.min(PAIRS * 2) * stride]);
       }
     };
     match self {
@@ -370,6 +378,26 @@ mod tests {
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
   use super::{Pixels, Rows, Scanlines};
+  #[test]
+  fn sample_uses_each_transition_once_even_across_long_flat_bands() {
+    let mut pixels = [0; 100];
+    pixels[45..95].fill(1);
+    let mut out = Vec::new();
+    let rows = Pixels::indexed(&pixels, 1).unwrap().0.sample(&mut out);
+    assert_eq!(rows.rows(), 4);
+    assert_eq!(out, [0, 1, 1, 0]);
+  }
+
+  #[test]
+  fn identical_rows_still_sample_horizontal_detail() {
+    for height in [1, 2, 100] {
+      let pixels = [1, 2, 3].repeat(height);
+      let mut out = Vec::new();
+      Pixels::indexed(&pixels, 3).unwrap().0.sample(&mut out);
+      assert!(!out.is_empty());
+      assert!(pixels.starts_with(&out));
+    }
+  }
 
   #[test]
   fn pixels_need_a_whole_row() {
