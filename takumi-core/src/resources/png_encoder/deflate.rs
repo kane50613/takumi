@@ -354,6 +354,7 @@ impl Matches<'_> {
     let data = self.data;
     let rest = &data[at..(at + LONGEST).min(data.len())];
     let prefix = word(rest, 0);
+    let mut position = self.heads[self.key(at)];
     let mut best = (0, 0);
     for distance in [1, self.pixel, self.stride, self.last] {
       if distance == 0 || distance > WINDOW || distance > at || word(data, at - distance) != prefix
@@ -373,7 +374,6 @@ impl Matches<'_> {
     }
 
     // Positions wrap every two windows. Only follow links farther into this window.
-    let mut position = self.heads[self.key(at)];
     let mut previous = 0;
     let mut end = best.0.saturating_sub(3);
     let mut suffix = word(rest, end);
