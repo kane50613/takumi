@@ -661,7 +661,8 @@ fn expand_nested_selector(
   parent: &SelectorList<SelectorImpl>,
 ) -> Result<SelectorList<SelectorImpl>, ParseError<StyleSheetParseError>> {
   let fits = selector_room(parent.slice(), 1, MAX_NESTED_SELECTOR_SIZE).is_some_and(|left| {
-    let parent = MAX_NESTED_SELECTOR_SIZE - left;
+    // `&` becomes an `:is()` around the parent.
+    let parent = MAX_NESTED_SELECTOR_SIZE - left + 1;
 
     nested
       .slice()
@@ -693,6 +694,7 @@ fn selector_room(
         selector_room(list.slice(), parent, room.checked_sub(1)?)
       }
       Component::NthOf(nth) => selector_room(nth.selectors(), parent, room.checked_sub(1)?),
+      Component::Host(Some(host)) => selector_room(from_ref(host), parent, room.checked_sub(1)?),
       Component::Has(relatives) => relatives
         .iter()
         .try_fold(room.checked_sub(1)?, |room, relative| {
