@@ -73,7 +73,7 @@ fn transform_columns(block: &Block, shift: u32, is_small: bool) -> Block {
 }
 
 /// Swaps rows and columns, by interleaving the halves of the block three times.
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn transpose(mut block: Block) -> Block {
   for _ in 0..3 {
     let mut out = [0; 64];
@@ -104,34 +104,30 @@ fn transform(block: &Block, is_small: bool) -> Block {
 /// Writes the samples of `coefficients`, dequantized by `quant`, to the 8x8 block at the start of
 /// `out`, rows of `stride` samples.
 #[optimize(speed)]
-pub(super) fn write_block(coefficients: &Block, quant: &[u16; 64], out: &mut [u8], stride: usize) {
+pub(super) fn write_block(
+  coefficients: &Block,
+  quant: &[u16; 64],
+  out: &mut [u8],
+  stride: usize,
+  last: usize,
+) {
+  if last == 0 {
+    let dc = coefficients[0].wrapping_mul(quant[0] as i16);
+    let sample = ((dc.wrapping_add(4) >> 3) + 128).clamp(0, 255) as u8;
+    for row in out.chunks_mut(stride) {
+      row[..8].fill(sample);
+    }
+    return;
+  }
+
   let mut block = [0; 64];
 
   for ((value, &coefficient), &quant) in block.iter_mut().zip(coefficients).zip(quant) {
     *value = coefficient.wrapping_mul(quant as i16);
   }
 
-  // The coefficients of each row past the fourth, and all of them.
-  let (mut far, mut any) = ([0i16; 4], [0i16; 8]);
-
-  for row in coefficients.as_chunks::<8>().0 {
-    for (any, &value) in any.iter_mut().zip(row) {
-      *any |= value;
-    }
-  }
-  for row in coefficients[32..].as_chunks::<4>().0 {
-    for (far, &value) in far.iter_mut().zip(row) {
-      *far |= value;
-    }
-  }
-
-  let is_small = any[4..] == [0; 4] && far == [0; 4];
-  let samples = if is_small
-    && any[1..4] == [0; 3]
-    && coefficients[8] | coefficients[16] | coefficients[24] == 0
-  {
-    [block[0].wrapping_add(4) >> 3; 64]
-  } else if is_small {
+  // The first ten zigzag positions all fall in the top-left 4x4.
+  let samples = if last < 10 {
     transform(&block, true)
   } else {
     transform(&block, false)
@@ -144,6 +140,64 @@ pub(super) fn write_block(coefficients: &Block, quant: &[u16; 64], out: &mut [u8
   for (row, out) in bytes.as_chunks::<8>().0.iter().zip(out.chunks_mut(stride)) {
     if let Some(out) = out.first_chunk_mut::<8>() {
       *out = *row;
+    }
+  }
+}
+
+/// Separable IDCT at the reduced sample centers. Each basis is scaled by 2^10,
+/// with the JPEG normalization of 1/8 applied after the second pass.
+pub(super) fn write_reduced(
+  coefficients: &Block,
+  quant: &[u16; 64],
+  out: &mut [u8],
+  stride: usize,
+  side: usize,
+) {
+  let basis = match side {
+    4 => [
+      [1024, 1338, 1024, 554],
+      [1024, 554, -1024, -1338],
+      [1024, -554, -1024, 1338],
+      [1024, -1338, 1024, -554],
+    ],
+    2 => [[1024, 1024, 0, 0], [1024, -1024, 0, 0], [0; 4], [0; 4]],
+    _ => [[1024, 0, 0, 0], [0; 4], [0; 4], [0; 4]],
+  };
+  let mut tmp = [[0i32; 4]; 4];
+  for (y, row) in tmp[..side].iter_mut().enumerate() {
+    for (x, weights) in basis[..side].iter().enumerate() {
+      for (k, &weight) in weights[..side].iter().enumerate() {
+        let i = y * 8 + k;
+        row[x] += i32::from(coefficients[i].wrapping_mul(quant[i] as i16)) * weight;
+      }
+    }
+  }
+  for (row, weights) in out.chunks_mut(stride).zip(basis) {
+    for (x, pixel) in row[..side].iter_mut().enumerate() {
+      let mut value = 1i64 << 22;
+      for (k, &weight) in weights[..side].iter().enumerate() {
+        value += i64::from(tmp[k][x]) * i64::from(weight);
+      }
+      *pixel = ((value >> 23) + 128).clamp(0, 255) as u8;
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{transform, write_block};
+  use crate::resources::image_decoder::jpeg::header::ZIGZAG;
+
+  #[test]
+  fn sparse_blocks_match_the_full_transform() {
+    let mut block = [0; 64];
+    for (last, &place) in ZIGZAG[..64].iter().enumerate() {
+      block[usize::from(place)] = last as i16 * 5 - 123;
+      let mut out = [0; 64];
+      write_block(&block, &[1; 64], &mut out, 8, last);
+      let expected =
+        transform(&block, false).map(|value| value.saturating_add(128).clamp(0, 255) as u8);
+      assert_eq!(out, expected, "last coefficient {last}");
     }
   }
 }

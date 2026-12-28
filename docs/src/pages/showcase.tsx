@@ -42,7 +42,7 @@ export default function Showcase() {
                 height={630}
                 loading="lazy"
                 decoding="async"
-                className="h-auto w-full bg-card"
+                className="h-auto w-full rounded-3xl bg-card"
               />
               <span className="mt-3 block font-medium group-hover:text-primary">{title}</span>
             </Link>

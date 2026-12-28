@@ -143,7 +143,7 @@ pub enum DecodeFailure {
 impl DecodeFailure {
   /// This failure, read as truncation when it is only malformed and the data `cut_short` of what
   /// its own length fields declare: a decoder that runs out of a cut-short file reports it as broken.
-  #[cfg_attr(not(any(feature = "jpeg", feature = "webp")), allow(dead_code))]
+  #[cfg(feature = "webp")]
   pub(super) fn or_truncated(self, cut_short: bool) -> Self {
     if self == Self::Malformed && cut_short {
       Self::Truncated
@@ -163,10 +163,16 @@ pub(super) const MAX_IMAGE_DIMENSION: u32 = 8192;
 #[cfg(feature = "webp")]
 const MAX_IMAGE_PIXELS: u64 = MAX_IMAGE_DIMENSION as u64 * MAX_IMAGE_DIMENSION as u64;
 
-/// Rejects decoded images whose pixel count exceeds [`MAX_IMAGE_PIXELS`].
+/// The longest edge of a picture in a WebP file. An extended header can declare a longer canvas.
+/// <https://developers.google.com/speed/webp/docs/riff_container>
+#[cfg(feature = "webp")]
+const MAX_WEBP_EDGE: u32 = 1 << 14;
+
+/// Rejects decoded images with more pixels than [`MAX_IMAGE_PIXELS`] or an edge over
+/// [`MAX_WEBP_EDGE`].
 #[cfg(feature = "webp")]
 pub(super) fn check_pixel_budget(width: u32, height: u32) -> DecodeResult<()> {
-  if width as u64 * height as u64 > MAX_IMAGE_PIXELS {
+  if width.max(height) > MAX_WEBP_EDGE || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
     return Err(DecodeError::OverBudget(width, height));
   }
 
@@ -399,6 +405,10 @@ pub(crate) fn decode_bitmap_scaled(
 ) -> DecodeResult<ImageBuffer> {
   let orientation = Orientation::read(bytes);
   let target = orientation.stored_target(target);
+  #[cfg(feature = "jpeg")]
+  if bytes.starts_with(&JPEG_SIGNATURE) {
+    return orientation.apply(jpeg::decode_to(bytes, Some(target))?);
+  }
   let stored = decode_png_scaled(bytes, target)
     .or_else(|| decode_webp_scaled(bytes, target))
     .unwrap_or_else(|| fit_to_target(decode_stored(bytes)?, Some(target)));
@@ -439,7 +449,7 @@ pub(super) fn webp_chunks(bytes: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])
 }
 
 /// Straight-alpha RGBA `data` of a `width` by `height` image, premultiplied.
-#[cfg(any(feature = "png", feature = "webp", feature = "jpeg"))]
+#[cfg(any(feature = "png", feature = "webp"))]
 pub(super) fn rgba_buffer(data: Vec<u8>, (width, height): (u32, u32)) -> DecodeResult<ImageBuffer> {
   ImageBuffer::from_rgba_bytes(data, width, height).ok_or(DecodeError::InvalidBuffer)
 }
@@ -490,6 +500,7 @@ mod tests {
   fn check_pixel_budget_accepts_budget_edge() {
     assert!(check_pixel_budget(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION).is_ok());
     assert!(check_pixel_budget(1, 1).is_ok());
+    assert!(check_pixel_budget(MAX_WEBP_EDGE, 1).is_ok());
   }
 
   #[cfg(feature = "webp")]
@@ -497,6 +508,7 @@ mod tests {
   fn check_pixel_budget_rejects_oversized() {
     assert!(check_pixel_budget(MAX_IMAGE_DIMENSION + 1, MAX_IMAGE_DIMENSION + 1).is_err());
     assert!(check_pixel_budget(100_000, 100_000).is_err());
+    assert!(check_pixel_budget(MAX_WEBP_EDGE + 1, 1).is_err());
   }
 
   #[cfg(feature = "png")]

@@ -52,6 +52,13 @@ fn check_frame_size(frame: &Frame) -> DecodeResult<()> {
   check_max_dimensions(u32::from(frame.width), u32::from(frame.height))
 }
 
+/// The pixels a frame costs to decode: its own or the logical screen's, whichever are more.
+fn frame_cost(frame: &Frame, (width, height): (u32, u32)) -> u64 {
+  let own = u64::from(frame.width) * u64::from(frame.height);
+
+  own.max(u64::from(width) * u64::from(height))
+}
+
 /// The frame's rectangle within the logical screen.
 fn frame_rect(frame: &Frame) -> Area {
   (
@@ -87,7 +94,7 @@ pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<AnimationInfo> {
 
   // Stop at the same budgets as `decode_gif_frames`, so the timeline covers
   // exactly the frames that are decodable.
-  let frame_pixels = decoder.width() as u64 * decoder.height() as u64;
+  let screen = (u32::from(decoder.width()), u32::from(decoder.height()));
   let mut total_pixels = 0_u64;
   let mut frames = Vec::new();
   loop {
@@ -104,7 +111,7 @@ pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<AnimationInfo> {
           break;
         }
 
-        total_pixels += frame_pixels;
+        total_pixels += frame_cost(frame, screen);
         if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
           break;
         }
@@ -222,7 +229,7 @@ pub(crate) fn decode_gif_frames(
       return Ok(true);
     }
 
-    total_pixels += width as u64 * height as u64;
+    total_pixels += frame_cost(frame, (width, height));
     if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
       return Ok(true);
     }
@@ -331,6 +338,17 @@ mod tests {
 
     bytes.extend_from_slice(b"\x2c\x00\x00\x00\x00\xff\xff\xff\xff\x00\x02\x02\x44\x01\x00\x3b");
     bytes
+  }
+
+  #[test]
+  fn a_frame_larger_than_the_screen_counts_in_full() {
+    let mut bytes = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff".to_vec();
+
+    for _ in 0..6 {
+      bytes.extend_from_slice(b"\x2c\x00\x00\x00\x00\x00\x20\x00\x20\x00\x02\x02\x44\x01\x00");
+    }
+    bytes.push(b'\x3b');
+    assert_eq!(gif_frame_infos(&bytes).unwrap().len(), 4);
   }
 
   #[test]
