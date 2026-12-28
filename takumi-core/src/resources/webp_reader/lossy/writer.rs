@@ -31,7 +31,7 @@ impl Partition {
   }
 
   #[cfg_attr(not(target_arch = "wasm32"), inline)]
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn bit(&mut self, one: bool, probability: u8) {
     let split = 1 + (((self.range - 1) * u32::from(probability)) >> 8);
     if one {
@@ -60,7 +60,7 @@ impl Partition {
     }
   }
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn number(&mut self, value: u32, length: u32) {
     for i in (0..length).rev() {
       self.bit(value & (1 << i) != 0, 128);
@@ -80,7 +80,7 @@ impl Partition {
   }
 
   // https://www.rfc-editor.org/rfc/rfc6386#section-9.3
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn frame(segments: &[Segment; 3], counts: [u32; 3], probabilities: &[u8]) -> (Self, [u8; 2]) {
     let [detail, flat, smooth] = counts;
     let mut header = Self::new();
@@ -129,7 +129,7 @@ impl Partition {
     (header, map)
   }
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn luma(&mut self, y: u8) {
     self.bit(true, 145);
     let high = matches!(y, HORIZONTAL | GRADIENT);
@@ -140,7 +140,7 @@ impl Partition {
     );
   }
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn chroma(&mut self, uv: u8) {
     for (mode, probability) in [(DC, 142), (VERTICAL, 114), (HORIZONTAL, 183)] {
       self.bit(uv != mode, probability);
@@ -161,7 +161,7 @@ struct Tokens {
 }
 
 impl Tokens {
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn new() -> Self {
     Self {
       bits: Partition::new(),
@@ -171,7 +171,7 @@ impl Tokens {
     }
   }
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn bit(&mut self, one: bool, index: usize) {
     if self.probabilities.is_empty() {
       if index < NODES {
@@ -183,12 +183,12 @@ impl Tokens {
     }
   }
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn fixed(&mut self, one: bool, probability: u8) {
     self.bit(one, NODES + usize::from(probability));
   }
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn train(&mut self) {
     if !self.probabilities.is_empty() {
       return;
@@ -225,7 +225,7 @@ impl Tokens {
     }
   }
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn block(&mut self, block: &[i16; 16], kind: usize, above: &mut u8, left: &mut u8) {
     let mut context = usize::from(*above + *left);
     let first = usize::from(kind == 0);
@@ -258,7 +258,7 @@ impl Tokens {
     }
   }
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed))]
   fn magnitude(&mut self, n: u16, p: usize) {
     self.bit(n > 4, p + 3);
     if n <= 4 {
@@ -447,7 +447,7 @@ fn predict<const N: usize>(
   (best.1, false)
 }
 
-#[cfg_attr(target_arch = "wasm32", optimize(size))]
+#[cfg_attr(target_arch = "wasm32", optimize(speed))]
 fn coefficient_cost(block: &[i16; 16]) -> u32 {
   let mut cost = 0;
   let mut end = 0;
@@ -462,7 +462,7 @@ fn coefficient_cost(block: &[i16; 16]) -> u32 {
 }
 
 impl Plane {
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn try_small(
     &mut self,
     pos: Position,
@@ -522,7 +522,7 @@ impl Plane {
     Some(mask)
   }
 
-  #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
   fn encode(
     &mut self,
     pos: Position,
