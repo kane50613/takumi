@@ -400,7 +400,7 @@ mod tests {
   };
 
   use super::{Chunks, Frame, WebpReader};
-  use crate::resources::{image_decoder::DecodeFailure, webp_writer::encode_webp_lossless};
+  use crate::resources::image_decoder::DecodeFailure;
 
   const SIZE: (usize, usize) = (45, 38);
 
@@ -557,9 +557,12 @@ mod tests {
   }
 
   #[test]
-  fn lossless_round_trip_keeps_rgb_under_transparent_pixels() {
+  fn lossless_reader_keeps_rgb_under_transparent_pixels() {
     let rgba = pixels(SIZE, |x, y| (x * y) as u8);
-    let bytes = encode_webp_lossless(&rgba, (SIZE.0 as u32, SIZE.1 as u32), true).unwrap();
+    let bytes = encoded(&rgba, SIZE, |config| {
+      config.lossless = 1;
+      config.exact = 1;
+    });
 
     assert_eq!(read_by_libwebp(&bytes), rgba);
     assert_eq!(read(&bytes).unwrap(), rgba);
