@@ -99,12 +99,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "byteorder-lite"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
-
-[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -340,12 +334,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glob"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
-
-[[package]]
 name = "harfrust"
 version = "0.16.2"
 source = "git+https://github.com/kane50613/harfrust?rev=2492964295bd0607d17ec8153e3e445ff91748ba#2492964295bd0607d17ec8153e3e445ff91748ba"
@@ -521,16 +509,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 
 [[package]]
-name = "image-webp"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
-dependencies = [
- "byteorder-lite",
- "quick-error",
-]
-
-[[package]]
 name = "imagesize"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -563,12 +541,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jpeg-encoder"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
-
-[[package]]
 name = "kurbo"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -594,17 +566,6 @@ checksum = "a9fd2f41a1cba099f79a0b6b6c35656cf7c03351a7bae8ff0f28f25270f929d2"
 dependencies = [
  "arbitrary",
  "cc",
-]
-
-[[package]]
-name = "libwebp-sys"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9f5fb44f18054c7f3ceaab5c75ee33077edc79a25de3420eb8d7efda7b3de0e"
-dependencies = [
- "cc",
- "glob",
- "pkg-config",
 ]
 
 [[package]]
@@ -718,12 +679,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pkg-config"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
-
-[[package]]
 name = "png"
 version = "0.18.1"
 source = "git+https://github.com/kane50613/image-png?rev=ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a#ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a"
@@ -767,12 +722,6 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
-
-[[package]]
-name = "quick-error"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
 name = "quick_cache"
@@ -1012,7 +961,7 @@ dependencies = [
 
 [[package]]
 name = "takumi"
-version = "2.24.1"
+version = "2.24.2"
 dependencies = [
  "takumi-core",
  "takumi-raster",
@@ -1020,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-core"
-version = "0.41.1"
+version = "0.41.2"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
@@ -1033,9 +982,7 @@ dependencies = [
  "icu_locale_core",
  "icu_properties",
  "icu_segmenter",
- "image-webp",
  "imagesize",
- "libwebp-sys",
  "log",
  "pastey",
  "phf",
@@ -1056,8 +1003,6 @@ dependencies = [
  "unicode-bidi",
  "xxhash-rust",
  "zlib-rs",
- "zune-core",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -1076,13 +1021,12 @@ dependencies = [
 
 [[package]]
 name = "takumi-pdf"
-version = "0.23.1"
+version = "0.23.3"
 dependencies = [
  "bumpalo",
  "flate2",
  "float-cmp",
  "icu_normalizer",
- "image-webp",
  "indexmap",
  "itoa",
  "kurbo",
@@ -1098,17 +1042,13 @@ dependencies = [
  "write-fonts",
  "xmp-writer",
  "yoke",
- "zune-jpeg",
 ]
 
 [[package]]
 name = "takumi-raster"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "bytemuck",
- "image-webp",
- "jpeg-encoder",
- "libwebp-sys",
  "png",
  "rayon",
  "serde",
@@ -1349,18 +1289,3 @@ name = "zlib-rs"
 version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
-
-[[package]]
-name = "zune-core"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
-
-[[package]]
-name = "zune-jpeg"
-version = "0.5.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
-dependencies = [
- "zune-core",
-]

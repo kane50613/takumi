@@ -1559,12 +1559,12 @@ mod tests {
 
     // 2x2 bitstream under an ANMF header that still claims the 4x4 canvas.
     let small = {
-      use image_webp::{ColorType, WebPEncoder};
-
-      let mut encoded = Vec::new();
-      WebPEncoder::new(&mut encoded)
-        .encode(&FRAME_COLORS[1].repeat(4), 2, 2, ColorType::Rgba8)
-        .unwrap();
+      let encoded = crate::resources::webp_writer::encode_webp_lossless(
+        &FRAME_COLORS[1].repeat(4),
+        (2, 2),
+        true,
+      )
+      .unwrap();
       encoded[12..].to_vec()
     };
 
@@ -1675,13 +1675,9 @@ mod tests {
     }
 
     fn still_frame(color: [u8; 4]) -> Vec<u8> {
-      use image_webp::{ColorType, WebPEncoder};
-
       let pixels: Vec<u8> = color.iter().copied().cycle().take(4 * 4 * 4).collect();
-      let mut bytes = Vec::new();
-      WebPEncoder::new(&mut bytes)
-        .encode(&pixels, 4, 4, ColorType::Rgba8)
-        .unwrap();
+      let bytes =
+        crate::resources::webp_writer::encode_webp_lossless(&pixels, (4, 4), true).unwrap();
 
       // Keep only the bitstream chunk; the ANMF wraps it in its own container.
       bytes[12..].to_vec()
@@ -1783,12 +1779,12 @@ mod tests {
   #[cfg(feature = "webp")]
   #[test]
   fn still_webp_stays_a_bitmap() {
-    use image_webp::{ColorType, WebPEncoder};
-
-    let mut bytes = Vec::new();
-    WebPEncoder::new(&mut bytes)
-      .encode(&[255, 0, 0, 255].repeat(16), 4, 4, ColorType::Rgba8)
-      .unwrap();
+    let bytes = crate::resources::webp_writer::encode_webp_lossless(
+      &[255, 0, 0, 255].repeat(16),
+      (4, 4),
+      true,
+    )
+    .unwrap();
 
     assert_matches!(ImageSource::from_bytes(&bytes), Ok(ImageSource::Bitmap(_)));
   }

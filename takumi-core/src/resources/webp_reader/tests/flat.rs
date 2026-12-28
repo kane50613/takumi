@@ -1,8 +1,6 @@
 use std::{cmp::Reverse, fs, path::Path};
 
-use libwebp_sys::{WebPConfig, WebPPreset};
-
-use super::{WebpReader, encode_picture, encode_webp_lossy, read_by_libwebp};
+use super::{WebpReader, encode_webp_lossy, read};
 
 type Pixel = [u8; 4];
 
@@ -98,7 +96,7 @@ fn a_flat_background_does_not_carry_a_neighboring_color() {
     .collect();
   for quality in [0, 50, 75, 90, 100] {
     let data = encode_webp_lossy(source.as_flattened(), (width as u32, 80), quality).unwrap();
-    let decoded = read_by_libwebp(&data);
+    let decoded = read(&data).unwrap();
     let areas = regions(&source, decoded.as_chunks().0, width);
     assert_eq!(areas.len(), 1);
     let (_, _, interior) = &areas[0];
@@ -108,7 +106,7 @@ fn a_flat_background_does_not_carry_a_neighboring_color() {
 }
 
 #[test]
-#[ignore = "encodes every raster golden twice, run with --release --ignored --nocapture"]
+#[ignore = "encodes every raster golden, run with --release --ignored --nocapture"]
 fn flat_regions_in_webp_goldens() {
   let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../takumi/tests/fixtures-generated");
   let mut records = Vec::new();
@@ -122,32 +120,22 @@ fn flat_regions_in_webp_goldens() {
     let size = reader.size();
     let dimensions = (size.0 as usize, size.1 as usize);
     let source = reader.read_rgba().unwrap();
-    let reference = encode_picture(&source, dimensions, false, |config| {
-      *config = WebPConfig::new_with_preset(WebPPreset::WEBP_PRESET_TEXT, 75.).unwrap();
-      config.method = 2;
-    });
-    let candidate = encode_webp_lossy(&source, size, 75).unwrap();
-    for (name, data) in [("Takumi", candidate), ("libwebp", reference)] {
-      let decoded = read_by_libwebp(&data);
-      for (i, all, inner) in regions(source.as_chunks().0, decoded.as_chunks().0, dimensions.0) {
-        records.push((
-          name,
-          path.file_name().unwrap().to_owned(),
-          i,
-          [all.spread(), all.distance, inner.spread(), inner.distance],
-        ));
-      }
+    let data = encode_webp_lossy(&source, size, 75).unwrap();
+    let decoded = read(&data).unwrap();
+    for (i, all, inner) in regions(source.as_chunks().0, decoded.as_chunks().0, dimensions.0) {
+      records.push((
+        path.file_name().unwrap().to_owned(),
+        i,
+        [all.spread(), all.distance, inner.spread(), inner.distance],
+      ));
     }
   }
   assert!(!records.is_empty());
   for column in 0..4 {
-    records
-      .sort_by_key(|(name, path, i, values)| (*name, Reverse(values[column]), path.clone(), *i));
-    for name in ["Takumi", "libwebp"] {
-      for row in records.iter().filter(|row| row.0 == name).take(10) {
-        println!("{column} {row:?}");
-      }
+    records.sort_by_key(|(path, i, values)| (Reverse(values[column]), path.clone(), *i));
+    for row in records.iter().take(10) {
+      println!("{column} {row:?}");
     }
   }
-  assert!(records.iter().all(|r| r.0 != "Takumi" || r.3[2] == 0));
+  assert!(records.iter().all(|r| r.2[2] == 0));
 }

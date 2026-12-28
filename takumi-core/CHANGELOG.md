@@ -4351,7 +4351,7 @@ and the new `Error::InvalidLayoutNode` variant replaces the `From<taffy::TaffyEr
 ### Hide the encoder and layout crates behind opaque `Error` variants
 
 `Error::PngError`, `WebPEncodingError`, `GifEncodingError`, `ImageError`, and
-`LayoutError` exposed the `png`, `image_webp`, `gif`, `image`, and `taffy`
+`LayoutError` exposed the `png`, WebP, `gif`, `image`, and `taffy`
 crates. They collapse into `Error::Encode` (an opaque boxed source, built via
 `Error::encode`) and `Error::Layout(String)`, so the public API no longer
 tracks those crates' versions. `EmptyAnimationFrames` and
@@ -4416,7 +4416,7 @@ loading, so the names say so.
 ### Hide the encoder and layout crates behind opaque `Error` variants
 
 `Error::PngError`, `WebPEncodingError`, `GifEncodingError`, `ImageError`, and
-`LayoutError` exposed the `png`, `image_webp`, `gif`, `image`, and `taffy`
+`LayoutError` exposed the `png`, WebP, `gif`, `image`, and `taffy`
 crates. They collapse into `Error::Encode` (an opaque boxed source, built via
 `Error::encode`) and `Error::Layout(String)`, so the public API no longer
 tracks those crates' versions. `EmptyAnimationFrames` and

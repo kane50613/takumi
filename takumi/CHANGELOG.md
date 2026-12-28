@@ -2059,7 +2059,7 @@ This mirrors `svg-backend`, and `rayon` no longer enables it implicitly.
 
 ### Patch Changes
 
-- edd121c: Use `libwebp-sys` crate for non-wasm targets webp encoding
+- edd121c: Use the native WebP encoder on non-WASM targets
 
 ## 0.70.1
 

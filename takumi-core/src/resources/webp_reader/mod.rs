@@ -488,14 +488,11 @@ fn blend(pixel: Pixel, below: Pixel) -> Pixel {
   [channel(0), channel(1), channel(2), sum as u8]
 }
 
-/// The files here come from libwebp, whose decoder gives the pixels to expect.
-#[cfg(all(test, feature = "webp", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "webp"))]
 mod tests {
   mod flat;
-  mod reference;
 
-  use libwebp_sys::WebPConfig;
-  use reference::{animate_by_libwebp, encode_picture, read_by_libwebp};
+  use xxhash_rust::xxh3::xxh3_64;
 
   use super::{Chunks, Frame, WebpReader};
   use crate::resources::{image_decoder::DecodeFailure, webp_writer::encode_webp_lossy};
@@ -509,36 +506,176 @@ mod tests {
     assert_eq!(file, include_bytes!("../../../tests/webp/encoded-vp8.webp"));
   }
 
-  #[test]
-  fn extended_still_dimensions_must_match_the_picture() {
-    let one = encoded(&[1, 2, 3, 255], (1, 1), |config| config.lossless = 1);
-    let mut body = b"WEBP".to_vec();
-    body.extend(chunk(b"VP8X", &[0, 0, 0, 0, 44, 0, 0, 37, 0, 0]));
-    body.extend_from_slice(&one[12..]);
-    assert!(matches!(
-      WebpReader::new(&chunk(b"RIFF", &body)),
-      Err(DecodeFailure::Malformed)
-    ));
+  // Files and row-major RGBA hashes recorded with libwebp before retiring the test binding.
+  macro_rules! fixture {
+    ($name:literal) => {
+      include_bytes!(concat!("../../../tests/webp/reference/", $name)).as_slice()
+    };
   }
 
   #[test]
-  fn scaled_planes_match_libwebp() {
-    let rgba = pixels(SIZE, |x, y| (x * 31 + y * 7) as u8);
-    for lossless in [0, 1] {
-      let bytes = encoded(&rgba, SIZE, |config| config.lossless = lossless);
-      let reader = WebpReader::new(&bytes).unwrap();
-      for size in [(1, 1), (13, 9), (22, 19), (31, 12), (40, 37)] {
-        let expected = reference::scaled(&bytes, size);
-        assert!(
-          reader.scaled(size).unwrap() == expected,
-          "{size:?}, lossless={lossless}"
-        );
-      }
+  fn reference_pictures() {
+    for (file, hash) in [
+      (fixture!("q0-filtered.webp"), 0x6795_2af2_55b7_2fbd),
+      (fixture!("q30-simple.webp"), 0x5959_4f0a_f48a_3f4d),
+      (fixture!("q75-sharp.webp"), 0xba27_9154_be35_f919),
+      (fixture!("q100-unfiltered.webp"), 0x6918_024e_8d14_c31d),
+      (fixture!("one-pixel.webp"), 0xedba_192a_97d0_a5d6),
+      (fixture!("two-by-three.webp"), 0xb087_c98b_0b25_c419),
+      (fixture!("one-row.webp"), 0x54ff_f071_8e50_2912),
+      (fixture!("one-column.webp"), 0xfefa_d47c_f57c_894c),
+      (fixture!("odd-31x17.webp"), 0x0a08_43a6_021f_40cc),
+      (fixture!("odd-33x49.webp"), 0xc8c5_165b_ed28_141a),
+      (fixture!("odd-65x63.webp"), 0x0bd5_6dcd_d179_96e2),
+      (fixture!("alpha-raw-q20.webp"), 0xa66b_cf1e_1429_7e6a),
+      (fixture!("alpha-raw-q100.webp"), 0xd864_8b8e_d821_6c0d),
+      (fixture!("alpha-compressed-q20.webp"), 0xa66b_cf1e_1429_7e6a),
+      (
+        fixture!("alpha-compressed-q100.webp"),
+        0xd864_8b8e_d821_6c0d,
+      ),
+      (fixture!("alpha-filtered-q20.webp"), 0xa66b_cf1e_1429_7e6a),
+      (fixture!("rgba-method0.webp"), 0x9421_76ed_caeb_f163),
+      (fixture!("noise-method0.webp"), 0x427f_1b94_f9f0_e222),
+      (fixture!("solid.webp"), 0x7978_0b5d_0e0c_aab9),
+      (fixture!("palette-4.webp"), 0x5b14_246e_cc40_5aa8),
+      (fixture!("palette-100.webp"), 0x654f_33e5_9a9f_fd06),
+      (fixture!("rgba-method3.webp"), 0x9421_76ed_caeb_f163),
+      (fixture!("rgba-method6.webp"), 0x9421_76ed_caeb_f163),
+      (fixture!("noise-method6.webp"), 0x427f_1b94_f9f0_e222),
+      (fixture!("transparent-rgb.webp"), 0x1726_8d2f_17f6_6330),
+    ] {
+      assert_eq!(xxh3_64(&read(file).unwrap()), hash);
     }
   }
 
   #[test]
-  fn written_vp8_matches_libwebp() {
+  fn malformed_pictures() {
+    for file in [
+      fixture!("bad-signature.webp"),
+      fixture!("canvas-mismatch.webp"),
+      fixture!("truncated.webp"),
+    ] {
+      assert!(read(file).is_err());
+    }
+  }
+
+  #[test]
+  fn scaled_planes() {
+    let reader = WebpReader::new(fixture!("scaled-lossy.webp")).unwrap();
+    for (size, hash) in [
+      ((1, 1), 0x1a48_64b4_2721_b580),
+      ((13, 9), 0x9fb1_c546_6b3e_2327),
+      ((22, 19), 0x1672_3206_0cec_810d),
+      ((31, 12), 0x14b0_a7e5_1ccf_12d0),
+      ((40, 37), 0x6c9c_6478_73c3_0cea),
+    ] {
+      assert_eq!(xxh3_64(&reader.scaled(size).unwrap()), hash, "{size:?}");
+    }
+    let reader = WebpReader::new(fixture!("scaled-lossless.webp")).unwrap();
+    for (size, hash) in [
+      ((1, 1), 0x28c6_2619_0368_0c20),
+      ((13, 9), 0xa46d_a0a3_04b1_9246),
+      ((22, 19), 0x8dea_991d_1a6e_e611),
+      ((31, 12), 0x98cb_a648_34c1_2be4),
+      ((40, 37), 0x9c78_7d7c_0dc5_5839),
+    ] {
+      assert_eq!(xxh3_64(&reader.scaled(size).unwrap()), hash, "{size:?}");
+    }
+  }
+
+  #[test]
+  fn frames_draw_over_and_clear() {
+    assert_animation(
+      fixture!("offsets.webp"),
+      &[
+        0x2c18_9196_a45b_bafd,
+        0x614c_9a35_d335_0c81,
+        0xd319_e7a5_1cbe_226b,
+        0x966c_d249_37cd_dd17,
+        0x01bf_62d4_8e53_3741,
+        0xecb0_87f0_e739_c211,
+        0x3e38_c1e0_af77_704e,
+      ],
+    );
+    assert_animation(
+      fixture!("blend-and-clear.webp"),
+      &[
+        0xde88_624b_6440_7cc8,
+        0xdc62_9d54_720d_f726,
+        0x753c_3c04_b7a8_26f3,
+        0x7332_ee60_6eab_3695,
+      ],
+    );
+  }
+
+  #[track_caller]
+  fn assert_animation(bytes: &[u8], hashes: &[u64]) {
+    let mut reader = WebpReader::new(bytes).unwrap();
+    for (i, &hash) in hashes.iter().enumerate() {
+      let canvas = reader.next_frame().unwrap().unwrap();
+      assert_eq!(xxh3_64(canvas), hash, "frame {i}");
+    }
+    assert!(reader.next_frame().is_none());
+    assert_eq!(xxh3_64(&reader.read_rgba().unwrap()), hashes[0]);
+  }
+
+  #[test]
+  fn written_vp8_matches_reference() {
+    // Size, alpha and quality follow the loop order below.
+    let mut expected = [
+      0x2925_09e8_0c4d_9804,
+      0x2925_09e8_0c4d_9804,
+      0x2925_09e8_0c4d_9804,
+      0x2925_09e8_0c4d_9804,
+      0x2925_09e8_0c4d_9804,
+      0x858f_28e7_b4a8_416e,
+      0x858f_28e7_b4a8_416e,
+      0x858f_28e7_b4a8_416e,
+      0x858f_28e7_b4a8_416e,
+      0x858f_28e7_b4a8_416e,
+      0x8ea2_87e7_f3ed_da16,
+      0xdbee_9d42_f97a_b4bf,
+      0x6646_6bbc_f19e_7e69,
+      0x43da_18c2_2d2d_8532,
+      0x3dc7_dfd7_edb0_6434,
+      0x58df_39e3_51da_f631,
+      0x3aaa_6d68_7aaa_d329,
+      0x447b_9196_5ecc_d01e,
+      0x8bf0_8f75_e079_11c5,
+      0x10c3_8eb4_9eb3_7e72,
+      0xe4a4_0d6a_91f1_502f,
+      0xfd6b_5384_2059_48f7,
+      0x3ea7_c147_d8f2_5265,
+      0xeea7_b088_ebd9_306f,
+      0x9f5f_6fc6_b860_a649,
+      0x73ea_b34d_f11e_f919,
+      0x9102_6aeb_57ac_23e2,
+      0x38cb_0fc1_1d87_e206,
+      0xc428_4f28_fceb_4ad0,
+      0x33b5_ed1f_5ceb_7263,
+      0x730a_6803_9e5f_94a7,
+      0x653e_ffa7_d6b8_a775,
+      0xc04d_1eee_6130_dd9e,
+      0x0fb3_0852_e269_47ec,
+      0xceb2_787c_c9d5_b680,
+      0xa27f_33b6_02b9_f8b4,
+      0x0f43_2adc_1a39_4a5e,
+      0xcdac_e825_c012_26b6,
+      0x23f2_39ee_7000_85c6,
+      0x9895_2f5c_6e38_c02d,
+      0x1bde_172c_95fa_6b77,
+      0xb3f4_88b0_505e_3031,
+      0x6d2c_9010_ac06_15ef,
+      0xf422_b013_37cc_27b2,
+      0x690c_67b3_a435_c680,
+      0x8d70_a29b_5c82_bde9,
+      0xdf6b_14b1_dbec_e8f8,
+      0xbfba_7869_8145_9650,
+      0xb849_4c65_f2d7_de28,
+      0xb380_a582_b1b9_23af,
+    ]
+    .into_iter();
     for size in [(1, 1), (1, 19), (16, 16), SIZE, (129, 67)] {
       for alpha in [false, true] {
         let rgba = pixels(
@@ -547,8 +684,19 @@ mod tests {
         );
         for quality in [0, 50, 75, 90, 100] {
           let file = encode_webp_lossy(&rgba, (size.0 as u32, size.1 as u32), quality).unwrap();
-          assert_reads_as_libwebp(&file);
+
+          match (size, alpha, quality) {
+            ((1, 19), true, 50) => assert_eq!(xxh3_64(&file), 0x25dd_ecfc_e7c1_3abe),
+            ((16, 16), false, 90) => assert_eq!(xxh3_64(&file), 0xe586_c310_a833_b3e2),
+            (SIZE, true, 75) => assert_eq!(xxh3_64(&file), 0x6664_01c9_9f57_9d31),
+            _ => {}
+          }
           let result = read(&file).unwrap();
+          assert_eq!(
+            Some(xxh3_64(&result)),
+            expected.next(),
+            "{size:?} alpha={alpha} quality={quality}"
+          );
           assert!(
             result
               .iter()
@@ -562,7 +710,7 @@ mod tests {
   }
 
   #[test]
-  fn written_vp8_animation_matches_libwebp() {
+  fn written_vp8_animation_matches_reference() {
     let rgba = pixels(SIZE, |_, _| 255);
     let whole = encode_webp_lossy(&rgba, (45, 38), 75).unwrap();
     let part = encode_webp_lossy(&pixels((17, 15), |x, y| (x * y) as u8), (17, 15), 90).unwrap();
@@ -588,7 +736,10 @@ mod tests {
         picture: &part,
       },
     ];
-    assert_animation_reads_as_libwebp(&animation(&frames), 2);
+    assert_animation(
+      &animation(&frames),
+      &[0xc04d_1eee_6130_dd9e, 0x908e_861e_ea5f_0b40],
+    );
   }
 
   /// Smooth colors with an edge through them, and alpha that `alpha` gives.
@@ -608,21 +759,8 @@ mod tests {
       .collect()
   }
 
-  fn encoded(
-    rgba: &[u8],
-    (width, height): (usize, usize),
-    set: impl Fn(&mut WebPConfig),
-  ) -> Vec<u8> {
-    encode_picture(rgba, (width, height), true, set)
-  }
-
   fn read(bytes: &[u8]) -> Result<Vec<u8>, DecodeFailure> {
     WebpReader::new(bytes)?.read_rgba()
-  }
-
-  #[track_caller]
-  fn assert_reads_as_libwebp(bytes: &[u8]) {
-    assert!(read(bytes).unwrap() == read_by_libwebp(bytes));
   }
 
   #[test]
@@ -631,98 +769,6 @@ mod tests {
     let pixels = read(bytes).unwrap();
 
     assert_eq!(&pixels[79 * 4..80 * 4], &[127, 114, 191, 255]);
-  }
-
-  #[test]
-  fn lossy_pictures_read_as_libwebp_reads_them() {
-    let opaque = pixels(SIZE, |_, _| 255);
-
-    for quality in [0.0, 30.0, 75.0, 100.0] {
-      for (is_strong, sharpness, strength) in
-        [(1, 0, 60), (0, 0, 60), (1, 7, 100), (1, 3, 20), (1, 0, 0)]
-      {
-        assert_reads_as_libwebp(&encoded(&opaque, SIZE, |config| {
-          config.quality = quality;
-          config.filter_type = is_strong;
-          config.filter_sharpness = sharpness;
-          config.filter_strength = strength;
-          config.sns_strength = 100;
-          config.partitions = (sharpness % 4).min(3);
-        }));
-      }
-    }
-    for size in [
-      (1, 1),
-      (2, 3),
-      (16, 16),
-      (17, 1),
-      (1, 33),
-      (31, 17),
-      (33, 49),
-      (65, 63),
-    ] {
-      assert_reads_as_libwebp(&encoded(&pixels(size, |_, _| 255), size, |_| {}));
-    }
-  }
-
-  #[test]
-  fn alpha_reads_as_libwebp_reads_it() {
-    let translucent = pixels(SIZE, |x, y| (x * 7 + y * 3) as u8);
-
-    for compression in [0, 1] {
-      for filtering in [0, 1, 2] {
-        for quality in [20, 100] {
-          assert_reads_as_libwebp(&encoded(&translucent, SIZE, |config| {
-            config.alpha_compression = compression;
-            config.alpha_filtering = filtering;
-            config.alpha_quality = quality;
-          }));
-        }
-      }
-    }
-  }
-
-  #[test]
-  fn lossless_reader_keeps_rgb_under_transparent_pixels() {
-    let rgba = pixels(SIZE, |x, y| (x * y) as u8);
-    let bytes = encoded(&rgba, SIZE, |config| {
-      config.lossless = 1;
-      config.exact = 1;
-    });
-
-    assert_eq!(read_by_libwebp(&bytes), rgba);
-    assert_eq!(read(&bytes).unwrap(), rgba);
-  }
-
-  #[test]
-  fn lossless_pictures_read_as_libwebp_reads_them() {
-    let translucent = pixels(SIZE, |x, y| (x * 7 + y * 3) as u8);
-    let noise: Vec<u8> = (0..SIZE.0 * SIZE.1 * 4)
-      .map(|index| (index as u32).wrapping_mul(2_654_435_761).to_be_bytes()[1])
-      .collect();
-
-    for method in [0, 3, 6] {
-      let set = |config: &mut WebPConfig| {
-        config.lossless = 1;
-        config.method = method;
-        config.exact = 1;
-      };
-
-      for pixels in [&translucent, &noise] {
-        assert_reads_as_libwebp(&encoded(pixels, SIZE, set));
-      }
-      for colors in [1, 2, 4, 13, 100] {
-        let indexed: Vec<u8> = (0..SIZE.0 * SIZE.1)
-          .flat_map(|index| {
-            let color = (index * index / 11 % colors) as u8;
-
-            [color * 2, 255 - color, color / 2, 255]
-          })
-          .collect();
-
-        assert_reads_as_libwebp(&encoded(&indexed, SIZE, set));
-      }
-    }
   }
 
   fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
@@ -764,71 +810,11 @@ mod tests {
   }
 
   #[test]
-  fn frames_draw_over_and_clear_as_libwebp_does_it() {
-    let whole = encoded(&pixels(SIZE, |_, _| 255), SIZE, |_| {});
-    let part = (20, 17);
-    let holes = pixels(part, |x, y| if (x / 3 + y / 3) % 2 == 0 { 255 } else { 0 });
-    let holes = encoded(&holes, part, |config| config.lossless = 1);
-    let lossy = encoded(&pixels(part, |_, _| 255), part, |_| {});
-    let glass = pixels(part, |x, y| (x * 12 + y * 3) as u8);
-    let glass = encoded(&glass, part, |config| config.lossless = 1);
-    let frame = |picture, (x, y), (width, height), blends, clears| Frame {
-      x,
-      y,
-      width,
-      height,
-      blends,
-      clears,
-      duration_ms: 40,
-      picture,
-    };
-    let animations = [
-      vec![
-        frame(&whole, (0, 0), SIZE, true, false),
-        frame(&holes, (4, 6), part, true, true),
-        frame(&holes, (24, 20), part, false, false),
-        frame(&lossy, (2, 2), part, true, false),
-        frame(&glass, (6, 4), part, true, false),
-        frame(&glass, (12, 10), part, true, true),
-        // Partly over the area that the one before leaves cleared.
-        frame(&glass, (20, 16), part, true, false),
-      ],
-      // Frames on an empty canvas, which the first two leave.
-      vec![
-        frame(&glass, (6, 4), part, true, true),
-        frame(&glass, (12, 10), part, true, true),
-        frame(&glass, (8, 8), part, true, false),
-        frame(&glass, (10, 2), part, true, false),
-      ],
-    ];
-
-    for frames in animations {
-      assert_animation_reads_as_libwebp(&animation(&frames), frames.len());
-    }
-  }
-
-  #[track_caller]
-  fn assert_animation_reads_as_libwebp(bytes: &[u8], count: usize) {
-    let expected = animate_by_libwebp(bytes);
-
-    assert_eq!(expected.len(), count);
-
-    let mut reader = WebpReader::new(bytes).unwrap();
-
-    for (index, expected) in expected.iter().enumerate() {
-      assert!(reader.next_frame() == Some(Ok(expected)), "frame {index}");
-    }
-    assert!(reader.next_frame().is_none());
-    assert!(reader.read_rgba().as_ref() == Ok(&expected[0]));
-  }
-
-  #[test]
   fn data_cut_short_is_truncated() {
-    let opaque = pixels(SIZE, |_, _| 255);
-
-    for lossless in [0, 1] {
-      let bytes = encoded(&opaque, SIZE, |config| config.lossless = lossless);
-
+    for bytes in [
+      fixture!("scaled-lossy.webp"),
+      fixture!("scaled-lossless.webp"),
+    ] {
       for end in 0..bytes.len() - 8 {
         assert!(read(&bytes[..end]).is_err(), "cut at {end}");
       }
@@ -837,7 +823,7 @@ mod tests {
 
   #[test]
   fn a_canvas_too_large_to_address_is_an_error() {
-    let picture = encoded(&pixels(SIZE, |_, _| 255), SIZE, |_| {});
+    let picture = fixture!("scaled-lossy.webp");
     let mut bytes = animation(&[Frame {
       x: 0,
       y: 0,
@@ -846,7 +832,7 @@ mod tests {
       blends: false,
       clears: false,
       duration_ms: 40,
-      picture: &picture,
+      picture,
     }]);
 
     bytes[24..30].fill(0xFF);

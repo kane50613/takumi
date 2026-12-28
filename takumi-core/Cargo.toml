@@ -35,9 +35,6 @@ rustc-hash.workspace = true
 workspace = true
 optional = true
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-libwebp-sys.workspace = true
-
 [dependencies.serde]
 workspace = true
 features = ["rc"]
@@ -128,7 +125,6 @@ font-face = []
 fragmentation = []
 
 [dev-dependencies]
-image-webp.workspace = true
 flate2.workspace = true
 serde_json.workspace = true
 

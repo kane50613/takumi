@@ -486,22 +486,7 @@ pub fn decode_rgba(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
     return (width as u32, height as u32, rgba);
   }
 
-  let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).unwrap();
-  let (width, height) = decoder.dimensions();
-  let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
-
-  decoder.read_image(&mut pixels).unwrap();
-
-  let rgba = if decoder.has_alpha() {
-    pixels
-  } else {
-    pixels
-      .as_chunks::<3>()
-      .0
-      .iter()
-      .flat_map(|&[red, green, blue]| [red, green, blue, 255])
-      .collect()
-  };
-
-  (width, height, rgba)
+  let reader = takumi_core::resources::webp_reader::WebpReader::new(bytes).unwrap();
+  let (width, height) = reader.size();
+  (width, height, reader.read_rgba().unwrap())
 }

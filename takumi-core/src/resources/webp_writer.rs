@@ -1312,9 +1312,11 @@ pub(crate) fn alpha_stream(rgba: &[Pixel], width: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-  use super::{MAX_RUN, MAX_SIDE, encode_webp_lossless};
-  use image_webp::WebPDecoder;
-  use std::io::Cursor;
+  #[cfg(feature = "webp-reader")]
+  use super::MAX_RUN;
+  use super::{MAX_SIDE, encode_webp_lossless};
+  #[cfg(feature = "webp-reader")]
+  use crate::resources::webp_reader::WebpReader;
 
   #[test]
   fn an_unused_last_group_does_not_shift_the_pixels() {
@@ -1332,17 +1334,10 @@ mod tests {
       })
       .collect();
     let encoded = encode_webp_lossless(&rgba, (96, 32), false).unwrap();
-    let mut decoder = WebPDecoder::new(Cursor::new(&encoded)).unwrap();
-    let mut rgb = vec![0; decoder.output_buffer_size().unwrap()];
-
-    decoder.read_image(&mut rgb).unwrap();
-    assert!(
-      rgb
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .zip(rgba.as_chunks::<4>().0)
-        .all(|(pixel, source)| pixel == &source[..3])
+    #[cfg(feature = "webp-reader")]
+    assert_eq!(
+      WebpReader::new(&encoded).unwrap().read_rgba().unwrap(),
+      rgba
     );
     assert_eq!(
       encoded,
@@ -1354,10 +1349,11 @@ mod tests {
   fn a_single_literal_fills_the_canvas() {
     let pixel = [12, 128, 255, 37];
     let encoded = encode_webp_lossless(&pixel.repeat(257 * 33), (257, 33), true).unwrap();
-    let mut reader = WebPDecoder::new(Cursor::new(&encoded)).unwrap();
-    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
-    reader.read_image(&mut pixels).unwrap();
-    assert_eq!(pixels, pixel.repeat(257 * 33));
+    #[cfg(feature = "webp-reader")]
+    assert_eq!(
+      WebpReader::new(&encoded).unwrap().read_rgba().unwrap(),
+      pixel.repeat(257 * 33)
+    );
     assert_eq!(encoded, include_bytes!("../../tests/webp/solid.webp"));
   }
 
@@ -1379,6 +1375,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(feature = "webp-reader")]
   fn lossless_patterns_round_trip() {
     let noise = |index: usize| (index as u32).wrapping_mul(2_654_435_761) >> 11;
     // Numbers whose levels come ever half as often, which need the longest codes there are.
@@ -1413,20 +1410,9 @@ mod tests {
             .collect();
 
           let encoded = encode_webp_lossless(&rgba, size, has_alpha).unwrap();
-          let mut reader = WebPDecoder::new(Cursor::new(encoded)).unwrap();
-          assert_eq!(reader.dimensions(), size);
-          let mut output = vec![0; reader.output_buffer_size().unwrap()];
-          reader.read_image(&mut output).unwrap();
-          let decoded = if reader.has_alpha() {
-            output
-          } else {
-            output
-              .as_chunks::<3>()
-              .0
-              .iter()
-              .flat_map(|p| [p[0], p[1], p[2], 255])
-              .collect()
-          };
+          let reader = WebpReader::new(&encoded).unwrap();
+          assert_eq!(reader.size(), size);
+          let decoded = reader.read_rgba().unwrap();
           assert!(
             decoded == rgba,
             "pattern {pattern}, {size:?}, alpha {has_alpha}"
