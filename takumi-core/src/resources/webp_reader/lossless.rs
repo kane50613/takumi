@@ -443,6 +443,13 @@ impl<'a> Decoder<'a> {
     let [fixed_red, fixed_blue, fixed_alpha] =
       [red, blue, alpha].map(|code| pool[code.table] as u8);
 
+    if fixed && green.mask == 0 && pool[green.table] < 256 {
+      let pixel = [fixed_red, pool[green.table] as u8, fixed_blue, fixed_alpha];
+      pixels[at..end].fill(pixel);
+      cache.insert(pixel);
+      return Ok(end);
+    }
+
     while at < end {
       bits.refill();
 
@@ -480,7 +487,10 @@ impl<'a> Decoder<'a> {
             Malformed
           });
         }
-        if distance >= length {
+        if distance == 1 {
+          let previous = pixels[at - 1];
+          pixels[at..at + length].fill(previous);
+        } else if distance >= length {
           pixels.copy_within(at - distance..at - distance + length, at);
         } else {
           for index in at..at + length {
@@ -602,11 +612,7 @@ fn pixels_back(code: usize, width: usize) -> usize {
 /// The channels of two pixels added, each modulo 256.
 #[inline(always)]
 fn add(a: Pixel, b: Pixel) -> Pixel {
-  let (a, b) = (u32::from_le_bytes(a), u32::from_le_bytes(b));
-  let even = (a & 0x00FF_00FF).wrapping_add(b & 0x00FF_00FF) & 0x00FF_00FF;
-  let odd = (a & 0xFF00_FF00).wrapping_add(b & 0xFF00_FF00) & 0xFF00_FF00;
-
-  (even | odd).to_le_bytes()
+  array::from_fn(|i| a[i].wrapping_add(b[i]))
 }
 
 /// The average of each channel, rounded down.
@@ -681,10 +687,20 @@ fn predict_run(pixels: &mut [Pixel], run: Range<usize>, width: usize, mode: u8) 
     }
   }
 
-  // The first row, which has none above it, has this mode.
+  if matches!(mode, 1 | 2) && pixels[run.clone()].iter().all(|pixel| *pixel == [0; 4]) {
+    if mode == 1 {
+      let left = pixels[run.start - 1];
+      pixels[run].fill(left);
+    } else {
+      pixels.copy_within(run.start - width..run.end - width, run.start);
+    }
+    return;
+  }
   if mode == 1 {
-    for index in run {
-      pixels[index] = add(pixels[index], pixels[index - 1]);
+    let mut left = pixels[run.start - 1];
+    for pixel in &mut pixels[run] {
+      left = add(left, *pixel);
+      *pixel = left;
     }
     return;
   }
@@ -774,6 +790,9 @@ fn move_colors(pixels: &mut [Pixel], width: usize, block: u32, factors: &[Pixel]
     for (pixels, &[red_to_blue, green_to_blue, green_to_red, _]) in
       row.chunks_mut(1 << block).zip(factors)
     {
+      if red_to_blue | green_to_blue | green_to_red == 0 {
+        continue;
+      }
       for pixel in pixels {
         let [red, green, blue, alpha] = *pixel;
         let red = red.wrapping_add(part(green_to_red, green));
@@ -796,6 +815,12 @@ fn unpack(
   palette: &[Pixel],
 ) {
   let bits = 8 >> packing;
+  if packing == 0 {
+    for pixel in pixels {
+      *pixel = palette[usize::from(pixel[1])];
+    }
+    return;
+  }
 
   pixels.resize(width * height, [0; 4]);
   // From the end, no pixel is written before the indices it lies on are read.
