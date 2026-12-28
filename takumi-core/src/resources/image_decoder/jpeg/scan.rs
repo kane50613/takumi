@@ -45,13 +45,16 @@ struct Coefficients {
 struct Band<'a> {
   values: &'a mut [i16],
   side: usize,
-  nonzero: Option<&'a mut u64>,
+  nonzero: &'a mut u64,
 }
 
 impl Band<'_> {
   #[inline(always)]
   fn offset(&self, index: usize) -> Option<usize> {
     let at = place(index);
+    if self.side == 8 {
+      return Some(at);
+    }
     let (x, y) = (at % 8, at / 8);
     (x < self.side && y < self.side).then_some(y * self.side + x)
   }
@@ -60,32 +63,21 @@ impl Band<'_> {
   fn set(&mut self, index: usize, value: i16) {
     if let Some(i) = self.offset(index) {
       self.values[i] = value;
-    } else if let Some(mask) = self.nonzero.as_deref_mut() {
-      let bit = 1u64 << place(index);
-      *mask = (*mask & !bit) | (u64::from(value != 0) * bit);
     }
+    let bit = 1u64 << index.min(63);
+    *self.nonzero = (*self.nonzero & !bit) | (u64::from(value != 0) * bit);
   }
 
   #[inline(always)]
-  fn refine(&mut self, index: usize, bits: &mut BitReader<'_>, bit: i16) -> bool {
-    if let Some(i) = self.offset(index) {
+  fn refine(&mut self, index: usize, bits: &mut BitReader<'_>, bit: i16) {
+    if bits.bit()
+      && let Some(i) = self.offset(index)
+    {
       let coefficient = &mut self.values[i];
-      if *coefficient == 0 {
-        return false;
-      }
-      if bits.bit() && *coefficient & bit == 0 {
+      if *coefficient & bit == 0 {
         *coefficient = coefficient.wrapping_add(if *coefficient < 0 { -bit } else { bit });
       }
-    } else if self
-      .nonzero
-      .as_deref()
-      .is_some_and(|mask| mask & (1u64 << place(index)) != 0)
-    {
-      bits.bit();
-    } else {
-      return false;
     }
-    true
   }
 }
 
@@ -131,7 +123,7 @@ impl Picture {
         .filter(|_| frame.progressive)
         .map(|(columns, rows)| Coefficients {
           values: vec![0; columns * rows * side * side],
-          nonzero: if matches!(side, 2 | 4) {
+          nonzero: if side > 1 {
             vec![0; columns * rows]
           } else {
             Vec::new()
@@ -267,7 +259,7 @@ impl Picture {
             let block = &mut Band {
               values,
               side,
-              nonzero: component.nonzero.get_mut(index),
+              nonzero: &mut component.nonzero[index],
             };
             if high == 0 {
               read_band(bits, table, scan, run, block);
@@ -313,10 +305,13 @@ impl Picture {
             }
             &tmp
           };
-          let last = ZIGZAG[..=self.spectral_end]
-            .iter()
-            .rposition(|&at| block[usize::from(at)] != 0)
-            .unwrap_or(0);
+          let last = if plane.side == 8 {
+            63 - coefficients.nonzero[y * coefficients.columns + x]
+              .max(1)
+              .leading_zeros() as usize
+          } else {
+            0
+          };
           plane.write((x, y), block, quant, last);
         }
       }
@@ -488,13 +483,14 @@ fn refine_band(
   block: &mut Band<'_>,
 ) {
   let bit = 1i16 << scan.low;
+  let mut remaining = *block.nonzero & (u64::MAX << scan.start) & (u64::MAX >> (63 - scan.end));
 
   let mut index = scan.start;
 
   while *end_of_band_run == 0 && index <= scan.end {
     // The value of a new coefficient is one bit, its sign.
     let (symbol, value) = bits.symbol_and_value(table);
-    let (mut run, size) = (symbol >> 4, symbol & 15);
+    let (run, size) = (symbol >> 4, symbol & 15);
 
     if size == 0 && run < 15 {
       *end_of_band_run = read_run(bits, run);
@@ -503,23 +499,23 @@ fn refine_band(
 
     let new = (value.signum() as i16) << scan.low;
 
-    // Steps over `run` places that are still zero, refining the others on the way.
-    while index <= scan.end {
-      if !block.refine(index, bits, bit) {
-        if run == 0 {
-          block.set(index, new);
-          break;
-        }
-        run -= 1;
-      }
+    // Each occupied position consumes a refinement bit but does not count toward the run.
+    index += usize::from(run);
+    while remaining != 0 && remaining.trailing_zeros() as usize <= index {
+      block.refine(remaining.trailing_zeros() as usize, bits, bit);
+      remaining &= remaining - 1;
       index += 1;
+    }
+    if index <= scan.end {
+      block.set(index, new);
     }
     index += 1;
   }
 
   if *end_of_band_run > 0 {
-    for index in index..=scan.end {
-      block.refine(index, bits, bit);
+    while remaining != 0 {
+      block.refine(remaining.trailing_zeros() as usize, bits, bit);
+      remaining &= remaining - 1;
     }
     *end_of_band_run -= 1;
   }
