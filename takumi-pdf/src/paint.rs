@@ -232,29 +232,26 @@ pub(crate) fn positioned(resolved: &[ResolvedGradientStop]) -> Vec<(f32, [u8; 4]
 /// gains stops along the premultiplied curve, as [`premultiplied_curve`] approximates it, and a
 /// transparent stop takes its neighbours' colours, the curve's limit there.
 fn premultiplied_stops(stops: &[(f32, [u8; 4])]) -> Vec<(f32, [u8; 4])> {
-  let visible = |index: usize| stops[index].1[3] != 0;
-  let colour = |index: usize| {
-    let [r, g, b, _] = stops[index].1;
-
-    [r, g, b, 0]
-  };
+  let colour = |[r, g, b, a]: [u8; 4]| (a != 0).then_some([r, g, b, 0]);
   let mut premultiplied = Vec::with_capacity(stops.len());
+  let mut previous = None;
+  let mut ahead = stops
+    .iter()
+    .enumerate()
+    .filter_map(|(index, stop)| Some((index, colour(stop.1)?)))
+    .peekable();
 
   for (index, &(position, rgba)) in stops.iter().enumerate() {
     if index > 0 {
       premultiplied_curve(stops[index - 1], stops[index], &mut premultiplied);
     }
-    if visible(index) {
+    if let Some((_, visible)) = ahead.next_if(|&(visible, _)| visible == index) {
+      previous = Some(visible);
       premultiplied.push((position, rgba));
       continue;
     }
 
-    let previous = (0..index).rev().find(|&other| visible(other)).map(colour);
-    let next = (index + 1..stops.len())
-      .find(|&other| visible(other))
-      .map(colour);
-
-    match (previous, next) {
+    match (previous, ahead.peek().map(|&(_, colour)| colour)) {
       (Some(previous), Some(next)) if previous != next => {
         premultiplied.push((position, previous));
         premultiplied.push((position, next));
@@ -415,12 +412,16 @@ pub(crate) fn expanded_radial_stops(resolved: &[ResolvedGradientStop], extent: f
   let last = resolved.last().map_or(extent, |s| s.position);
   let period = (last - first).max(1e-6);
   // ponytail: a degenerate period (every stop at one position) would tile
-  // millions of times. Past the cap the period stretches instead, so the stops
-  // still reach the full radius rather than leaving the outer ring flat.
-  const MAX_CYCLES: f32 = 512.0;
+  // millions of times, and a long period tiles many stops each time. Past either
+  // cap the period stretches instead, so the stops still reach the full radius
+  // rather than leaving the outer ring flat.
+  const MAX_CYCLES: usize = 512;
+  const MAX_STOPS: usize = 1 << 16;
+  let period_stops = premultiplied_stops(&positioned(resolved));
+  let most = (MAX_STOPS / period_stops.len().max(1)).clamp(1, MAX_CYCLES) as f32;
   let span = extent - first;
   let requested = (span / period).ceil().max(1.0);
-  let cycles = requested.min(MAX_CYCLES);
+  let cycles = requested.min(most);
   // Past the cap the period stretches, and the stops inside one period stretch
   // with it, so the last stop still reaches the full radius.
   let scale = if cycles < requested {
@@ -430,7 +431,6 @@ pub(crate) fn expanded_radial_stops(resolved: &[ResolvedGradientStop], extent: f
   };
   let period = period * scale;
   let cycles = cycles as usize;
-  let period_stops = premultiplied_stops(&positioned(resolved));
   let mut stops = Vec::with_capacity(cycles * period_stops.len());
 
   for cycle in 0..cycles {
@@ -492,7 +492,9 @@ pub(crate) fn normalized(value: f32) -> NormalizedF32 {
 
 #[cfg(test)]
 mod tests {
-  use super::{opaque_runs, premultiplied_stops};
+  use takumi_core::style::{Color, ResolvedGradientStop};
+
+  use super::{expanded_radial_stops, opaque_runs, premultiplied_stops};
 
   const CLEAR: [u8; 4] = [0, 0, 0, 0];
   const YELLOW: [u8; 4] = [244, 239, 58, 255];
@@ -511,6 +513,45 @@ mod tests {
       ),
       Some(vec![[58.0, 92.0]])
     );
+  }
+
+  #[test]
+  fn a_run_of_transparent_stops_takes_the_colors_on_both_sides() {
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let clear = |[r, g, b, _]: [u8; 4]| [r, g, b, 0];
+    let stops = premultiplied_stops(&[(0.0, red), (0.0, CLEAR), (1.0, CLEAR), (1.0, blue)]);
+
+    assert_eq!(
+      stops,
+      [
+        (0.0, red),
+        (0.0, clear(red)),
+        (0.0, clear(blue)),
+        (1.0, clear(red)),
+        (1.0, clear(blue)),
+        (1.0, blue),
+      ]
+    );
+  }
+
+  #[test]
+  fn a_long_period_repeats_within_the_stop_limit() {
+    let period = |count: usize| -> Vec<ResolvedGradientStop> {
+      (0..count)
+        .map(|index| ResolvedGradientStop {
+          color: Color([index as u8, 0, 0, 255]),
+          position: index as f32 / count as f32,
+        })
+        .collect()
+    };
+
+    assert_eq!(expanded_radial_stops(&period(100), 400.0).len(), 100 * 405);
+
+    let stops = expanded_radial_stops(&period(1_000), 400.0);
+
+    assert_eq!(stops.len(), 65_000);
+    assert!(stops.last().is_some_and(|stop| stop.offset.get() > 0.999));
   }
 
   #[test]
