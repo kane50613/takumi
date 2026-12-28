@@ -824,20 +824,29 @@ mod tests {
   #[test]
   fn only_a_jpeg_a_viewer_reads_is_embedded() {
     let checker = include_bytes!("../../../../tests/images/checker.jpg").to_vec();
-    let frame = checker
-      .windows(2)
-      .position(|marker| marker == [0xFF, 0xC0])
-      .unwrap();
-    let embeds = |offset: usize, bytes: &[u8]| {
+    let failure = |patches: &[(u8, usize, &[u8])]| {
       let mut jpeg = checker.clone();
 
-      jpeg[frame + offset..frame + offset + bytes.len()].copy_from_slice(bytes);
-      Image::from_jpeg(jpeg.into(), false).is_ok()
-    };
+      for &(marker, offset, bytes) in patches {
+        let start = checker
+          .windows(2)
+          .position(|pair| pair == [0xFF, marker])
+          .unwrap()
+          + offset;
 
-    assert!(embeds(0, &[]));
-    assert!(!embeds(5, &[0, 0]), "no height");
-    assert!(!embeds(1, &[0xC3]), "lossless");
-    assert!(!embeds(1, &[0xC1, 0, 17, 12]), "12-bit");
+        jpeg[start..start + bytes.len()].copy_from_slice(bytes);
+      }
+      Image::from_jpeg(jpeg.into(), false).err()
+    };
+    let refused = Some("image is not an 8-bit JPEG with a size".to_string());
+
+    assert_eq!(failure(&[]), None);
+    assert_eq!(failure(&[(0xC0, 5, &[0, 0])]), refused, "no height");
+    assert_eq!(failure(&[(0xC0, 1, &[0xC1, 0, 17, 12])]), refused, "12-bit");
+    assert_eq!(
+      failure(&[(0xC0, 1, &[0xC3]), (0xDA, 11, &[1, 0, 0])]),
+      refused,
+      "lossless"
+    );
   }
 }

@@ -89,7 +89,7 @@ fn segments_cut_short(bytes: &[u8]) -> bool {
   }
 }
 
-/// [`decoder`] with the headers read, for a JPEG a browser draws: one with a size, not lossless.
+/// [`decoder`] with the headers read, for a JPEG a browser draws: 8-bit, not lossless, with a size.
 #[cfg(feature = "jpeg")]
 fn decoder_for(bytes: &[u8], output: ColorSpace) -> DecodeResult<JpegDecoder<ZCursor<&[u8]>>> {
   let mut decoder = decoder(bytes, output);
@@ -97,7 +97,7 @@ fn decoder_for(bytes: &[u8], output: ColorSpace) -> DecodeResult<JpegDecoder<ZCu
   decoder.decode_headers().map_err(jpeg_error(bytes))?;
   let info = decoder.info().ok_or(DecodeError::InvalidBuffer)?;
 
-  if info.sof.is_lossless() {
+  if info.sof.is_lossless() || info.pixel_density != 8 {
     return Err(DecodeError::format(
       DetectedImageFormat::Jpeg,
       DecodeFailure::Unsupported,
@@ -183,12 +183,12 @@ mod tests {
     assert!(segments_cut_short(&[0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x10]));
   }
 
-  /// [`CHECKER`] with the bytes of its frame header from `offset` on replaced by `bytes`.
-  fn with_frame_header(offset: usize, bytes: &[u8]) -> Vec<u8> {
-    let mut jpeg = CHECKER.to_vec();
+  /// `jpeg` with the bytes `offset` past its first `marker` replaced by `bytes`.
+  fn patched(jpeg: &[u8], marker: u8, offset: usize, bytes: &[u8]) -> Vec<u8> {
+    let mut jpeg = jpeg.to_vec();
     let start = jpeg
       .windows(2)
-      .position(|marker| matches!(marker, [0xFF, 0xC0..=0xC2]))
+      .position(|pair| pair == [0xFF, marker])
       .unwrap()
       + offset;
 
@@ -198,14 +198,22 @@ mod tests {
 
   #[test]
   fn frames_a_browser_does_not_draw_fail_to_load() {
-    let without_height = with_frame_header(5, &[0, 0]);
-    let lossless = with_frame_header(1, &[0xC3]);
-    let twelve_bit = with_frame_header(1, &[0xC1, 0, 17, 12]);
+    let without_height = patched(CHECKER, 0xC0, 5, &[0, 0]);
+    let twelve_bit = patched(CHECKER, 0xC0, 1, &[0xC1, 0, 17, 12]);
+    // A lossless scan names a predictor where a DCT scan starts its band.
+    let lossless = patched(&patched(CHECKER, 0xDA, 11, &[1, 0, 0]), 0xC0, 1, &[0xC3]);
 
-    assert_eq!(failure(&without_height), Some(DecodeFailure::Malformed));
-    assert!(jpeg_dimensions(&without_height).is_err());
-    assert!(decode_jpeg(&lossless).is_err());
-    assert!(decode_jpeg(&twelve_bit).is_err());
+    for (jpeg, cause) in [
+      (without_height, DecodeFailure::Malformed),
+      (twelve_bit, DecodeFailure::Unsupported),
+      (lossless, DecodeFailure::Unsupported),
+    ] {
+      let headers = decoder(&jpeg, ColorSpace::RGBA).decode_headers();
+
+      assert!(headers.is_ok(), "{headers:?}");
+      assert_eq!(failure(&jpeg), Some(cause));
+      assert!(jpeg_dimensions(&jpeg).is_err());
+    }
   }
 
   #[test]
