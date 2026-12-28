@@ -12,6 +12,7 @@ const MAX_COLORS: usize = 256;
 const SAMPLE_STRIDE: usize = 16;
 
 /// An image's colors and the index of each pixel's.
+#[derive(Default)]
 pub(crate) struct Palette {
   /// One index per pixel into `colors`, row by row.
   pub(crate) indices: Vec<u8>,
@@ -23,13 +24,18 @@ impl Palette {
   pub(crate) fn of(rgba: &Bitmap) -> Option<Self> {
     let mut table = ColorTable::default();
     let mut colors = Vec::with_capacity(MAX_COLORS);
+    let indices = Self::indices(rgba, &mut table, &mut colors)?;
+    Some(Self { indices, colors })
+  }
+
+  fn indices(rgba: &Bitmap, table: &mut ColorTable, colors: &mut Vec<[u8; 4]>) -> Option<Vec<u8>> {
     if rgba.width() == 0 {
       return None;
     }
 
     for row in rgba.rows().step_by(SAMPLE_STRIDE) {
       for pixel in row.as_chunks::<4>().0 {
-        table.index(*pixel, &mut colors)?;
+        table.index(*pixel, colors)?;
       }
     }
 
@@ -43,10 +49,10 @@ impl Palette {
         .position(|other| *other != pixel)
         .unwrap_or(rest.len());
 
-      indices.resize(indices.len() + run, table.index(pixel, &mut colors)?);
+      indices.resize(indices.len() + run, table.index(pixel, colors)?);
       rest = &rest[run..];
     }
-    Some(Self { indices, colors })
+    Some(indices)
   }
 
   /// The `PLTE` entries: each color's red, green and blue.
@@ -136,6 +142,10 @@ impl Palette {
       .iter()
       .position(|color| color[3] == 0)
       .map(|index| index as u8)
+  }
+
+  pub(crate) fn is_solid(&self) -> bool {
+    self.colors.len() == 1
   }
 
   /// Bits an index takes, at least one.
@@ -354,6 +364,24 @@ fn partition(cells: &mut [Cell], channel: usize, limit: f32) -> usize {
 
 /// Slots in a [`ColorTable`]: four per color, so a probe rarely runs past one.
 const SLOTS: usize = MAX_COLORS * 4;
+
+#[derive(Default)]
+pub(crate) struct SharedPalette {
+  pub(crate) palette: Palette,
+  table: ColorTable,
+}
+impl SharedPalette {
+  pub(crate) fn indices(&mut self, image: &Bitmap) -> Option<Vec<u8>> {
+    Palette::indices(image, &mut self.table, &mut self.palette.colors)
+  }
+  pub(crate) fn expand(&self, indices: &[u8]) -> Vec<u8> {
+    indices
+      .iter()
+      .map(|&i| self.palette.colors[i as usize])
+      .collect::<Vec<_>>()
+      .into_flattened()
+  }
+}
 
 /// The index given to each color seen so far, by open addressing.
 struct ColorTable {

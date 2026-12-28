@@ -7,7 +7,7 @@ use crate::{
   AnimatedGifOptions, AnimationFrame, Bitmap, Result,
   error::Error,
   palette::Palette,
-  write::{FrameRegion, FrameRun},
+  write::{FrameRegion, FrameRun, hold_delays},
 };
 
 /// What a frame leaves on the canvas for the next one.
@@ -167,12 +167,12 @@ pub(crate) fn write_gif<W: Write, F: Borrow<AnimationFrame> + Sync>(
       frame_blocks(
         &written_pixels(previous, &frame.borrow().image, placements[index].region),
         placements[index],
-        *delay as u16,
+        *delay,
       )
     };
 
     #[cfg(feature = "rayon")]
-    let encoded: Vec<Vec<u8>> = {
+    let encoded: Vec<_> = {
       use rayon::prelude::*;
 
       (0..count).into_par_iter().map(encode).collect()
@@ -180,8 +180,18 @@ pub(crate) fn write_gif<W: Write, F: Borrow<AnimationFrame> + Sync>(
     #[cfg(not(feature = "rayon"))]
     let encoded = (0..count).map(encode);
 
-    for blocks in encoded {
-      destination.write_all(&blocks).map_err(Error::encode)?;
+    for (delay, mut blocks) in encoded {
+      let flags = blocks[3];
+      let mut parts = hold_delays(delay, u32::from(u16::MAX)).peekable();
+      while let Some(part) = parts.next() {
+        blocks[3] = if parts.peek().is_some() {
+          (flags & 1) | ((Disposal::Keep as u8) << 2)
+        } else {
+          flags
+        };
+        blocks[4..6].copy_from_slice(&(part as u16).to_le_bytes());
+        destination.write_all(&blocks).map_err(Error::encode)?;
+      }
     }
     last = batches
       .pending
@@ -240,7 +250,7 @@ where
 }
 
 /// The blocks of one frame: its delay and disposal, its place, its colors and its pixels.
-fn frame_blocks(pixels: &Bitmap, placement: Placement, delay: u16) -> Vec<u8> {
+fn frame_blocks(pixels: &Bitmap, placement: Placement, delay: u64) -> (u64, Vec<u8>) {
   let palette = Palette::of(pixels).unwrap_or_else(|| Palette::reduce(pixels));
   let transparent = palette.transparent();
   let color_bits = palette.color_bits();
@@ -251,7 +261,7 @@ fn frame_blocks(pixels: &Bitmap, placement: Placement, delay: u16) -> Vec<u8> {
     (placement.disposal as u8) << 2 | u8::from(transparent.is_some()),
   ];
 
-  blocks.extend(delay.to_le_bytes());
+  blocks.extend([0; 2]);
   blocks.extend([transparent.unwrap_or(0), 0, 0x2c]);
   for side in [
     placement.region.x,
@@ -271,22 +281,22 @@ fn frame_blocks(pixels: &Bitmap, placement: Placement, delay: u16) -> Vec<u8> {
   let code_bits = color_bits.max(2);
 
   blocks.push(code_bits as u8);
-  for block in lzw(&palette.indices, code_bits).chunks(usize::from(u8::MAX)) {
+  for block in lzw(&palette.indices, code_bits, palette.is_solid()).chunks(usize::from(u8::MAX)) {
     blocks.push(block.len() as u8);
     blocks.extend_from_slice(block);
   }
   blocks.push(0);
-  blocks
+  (delay, blocks)
 }
 
 /// Longest LZW code, in bits.
 const MAX_CODE_BITS: u32 = 12;
 
 /// `indices` in GIF's variable-length LZW, for indices of `index_bits`.
-fn lzw(indices: &[u8], index_bits: u32) -> Vec<u8> {
+fn lzw(indices: &[u8], index_bits: u32, solid: bool) -> Vec<u8> {
   let clear = 1_u32 << index_bits;
   let end = clear + 1;
-  let mut codes = CodeTable::default();
+
   let mut output = BitWriter::default();
   let mut width = index_bits + 1;
   let mut next = end + 1;
@@ -298,6 +308,31 @@ fn lzw(indices: &[u8], index_bits: u32) -> Vec<u8> {
     return output.finish();
   };
   let mut prefix = u32::from(first);
+  // On a single color the dictionary grows by exactly one pixel per code.
+  if solid {
+    let mut remaining = indices.len();
+    let mut length = 1;
+    while remaining > 0 {
+      let n = length.min(remaining);
+      output.push(if n == 1 { prefix } else { end + n as u32 - 1 }, width);
+      remaining -= n;
+      if next == 1 << width && width < MAX_CODE_BITS {
+        width += 1;
+      }
+      if next == 1 << MAX_CODE_BITS && remaining != 0 {
+        output.push(clear, width);
+        width = index_bits + 1;
+        next = end + 1;
+        length = 1;
+      } else {
+        length += 1;
+        next += 1;
+      }
+    }
+    output.push(end, width);
+    return output.finish();
+  }
+  let mut codes = CodeTable::default();
 
   for &index in rest {
     match codes.find(prefix, index) {
@@ -411,6 +446,15 @@ mod tests {
   use gif::{ColorOutput, DecodeOptions, DisposalMethod};
 
   use crate::{AnimatedGifOptions, AnimationFrame, Bitmap, write_animated_gif};
+
+  #[test]
+  fn solid_codes_match_the_dictionary_across_a_clear() {
+    let indices = vec![0; 8_400_000];
+    assert_eq!(
+      super::lzw(&indices, 2, true),
+      super::lzw(&indices, 2, false)
+    );
+  }
 
   /// Each frame's region, and the canvas as a viewer shows it.
   fn play(bytes: &[u8]) -> Vec<([u16; 4], Vec<[u8; 4]>)> {

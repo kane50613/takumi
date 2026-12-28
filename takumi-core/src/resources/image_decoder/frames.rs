@@ -72,3 +72,10 @@ pub(crate) fn covers_canvas(rect: (u32, u32, u32, u32), canvas: (u32, u32)) -> b
   let (x, y, width, height) = rect;
   x == 0 && y == 0 && width == canvas.0 && height == canvas.1
 }
+
+/// Number of complete plays, zero for an infinite loop.
+#[derive(Debug)]
+pub(crate) struct AnimationInfo {
+  pub(crate) frames: Box<[FrameInfo]>,
+  pub(crate) plays: u32,
+}

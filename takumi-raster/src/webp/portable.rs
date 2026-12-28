@@ -116,7 +116,12 @@ fn encode_frames<W: Write, F: Borrow<AnimationFrame> + Sync>(
   let mut replay = Replay::default();
   let quality = (!options.lossless).then(|| Quality::new(options.quality));
   let capacity = frames_per_chunk(width, height);
-  for run in FrameRuns::new(once(Ok(first)).chain(frames), FrameTiming::Webp) {
+  for run in FrameRuns::new(
+    once(Ok(first)).chain(frames),
+    FrameTiming::Webp {
+      lossless: options.lossless,
+    },
+  ) {
     batch.push(run?);
     if batch.len() >= capacity {
       replay.flush(&mut batch, &mut previous, &mut output, quality, &options)?;
@@ -592,7 +597,7 @@ mod tests {
   }
 
   #[test]
-  fn invisible_rgb_changes_under_alpha_zero_merge_frames() {
+  fn lossless_keeps_rgb_changes_under_alpha_zero() {
     let visible = Bitmap::from_pixel(16, 16, [10, 20, 30, 255]);
     let mut transparent_a = visible.clone();
     let mut transparent_b = visible.clone();
@@ -611,9 +616,16 @@ mod tests {
     )
     .unwrap();
 
+    assert_eq!(
+      encoded.as_slice(),
+      include_bytes!("../../tests/fixtures/hidden.webp")
+    );
     let rects = anmf_rects(&encoded);
-    assert_eq!(rects.len(), 1);
-    assert_eq!(anmf_durations(&encoded), [80]);
+    assert_eq!(rects.len(), 2);
+    assert_eq!(anmf_durations(&encoded), [40, 40]);
+    for (decoded, frame) in decode_animation(&encoded).iter().zip(frames) {
+      assert_eq!(decoded.as_raw(), frame.image.as_raw());
+    }
   }
 
   #[test]

@@ -1346,13 +1346,28 @@ mod tests {
   #[cfg(feature = "png")]
   /// One 4x4 solid frame per `(color index, delay ms)` pair, as an APNG.
   fn encoded_apng(frames: &[(usize, u32)]) -> Vec<u8> {
+    encoded_apng_plays(frames, 0)
+  }
+  #[cfg(feature = "png")]
+  #[test]
+  fn apng_zero_delay_and_finite_play_count() {
+    let bytes = encoded_apng_plays(&[(0, 0), (1, 20)], 2);
+    let Ok(ImageSource::Animated(source)) = ImageSource::from_bytes(&bytes) else {
+      panic!("valid APNG")
+    };
+    for (time, index) in [(99, 0), (100, 1), (120, 0), (240, 1)] {
+      assert_eq!(source.frame_at_time(time).pixel(2, 2), FRAME_COLORS[index]);
+    }
+  }
+  #[cfg(feature = "png")]
+  fn encoded_apng_plays(frames: &[(usize, u32)], plays: u32) -> Vec<u8> {
     use png::{BitDepth, ColorType, Encoder};
 
     let mut bytes = Vec::new();
     let mut encoder = Encoder::new(&mut bytes, 4, 4);
     encoder.set_color(ColorType::Rgba);
     encoder.set_depth(BitDepth::Eight);
-    encoder.set_animated(frames.len() as u32, 0).unwrap();
+    encoder.set_animated(frames.len() as u32, plays).unwrap();
 
     let mut writer = encoder.write_header().unwrap();
     for &(color, delay_ms) in frames {
@@ -1708,6 +1723,29 @@ mod tests {
       unreachable!("valid gif");
     };
     animated
+  }
+
+  #[cfg(feature = "webp")]
+  #[test]
+  fn webp_play_count_includes_the_first_pass() {
+    let mut bytes = encoded_animated_webp(&[(0, 0), (1, 20)]);
+    let header = bytes.windows(4).position(|w| w == b"ANIM").unwrap();
+    bytes[header + 12] = 2;
+    let Ok(ImageSource::Animated(source)) = ImageSource::from_bytes(&bytes) else {
+      panic!()
+    };
+    for (time, index) in [
+      (99, 0),
+      (100, 1),
+      (120, 0),
+      (220, 1),
+      (240, 1),
+      (u64::MAX, 1),
+    ] {
+      assert_eq!(source.frame_at_time(time).pixel(2, 2), FRAME_COLORS[index]);
+    }
+    bytes.pop();
+    assert!(ImageSource::from_bytes(&bytes).is_err());
   }
 
   #[cfg(feature = "webp")]
@@ -2178,12 +2216,12 @@ mod tests {
     let samples = [
       (0, 0),
       (9, 0),
-      (10, 1),
-      (29, 1),
-      (30, 2),
-      (59, 2),
-      (60, 0),
-      (75, 1),
+      (99, 0),
+      (100, 1),
+      (119, 1),
+      (120, 2),
+      (150, 2),
+      (u64::MAX, 2),
     ];
 
     for (time_ms, frame) in samples {
@@ -2193,12 +2231,28 @@ mod tests {
 
   #[cfg(feature = "gif")]
   #[test]
-  fn gif_source_zero_delay_clamps_to_one_ms() {
+  fn gif_repetition_count_excludes_the_first_pass() {
+    let mut bytes = encoded_gif(&[(0, 20), (1, 20)]);
+    let start = bytes.windows(2).position(|s| s == [0x21, 0xf9]).unwrap();
+    bytes.splice(
+      start..start,
+      *b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x01\x00\x00",
+    );
+    let Ok(ImageSource::Animated(source)) = ImageSource::from_bytes(&bytes) else {
+      panic!()
+    };
+    assert_eq!(source.frame_at_time(40).pixel(2, 2), FRAME_COLORS[0]);
+    assert_eq!(source.frame_at_time(80).pixel(2, 2), FRAME_COLORS[1]);
+  }
+
+  #[cfg(feature = "gif")]
+  #[test]
+  fn gif_source_zero_delay_plays_for_a_tenth_of_a_second() {
     let gif = gif_source(&[(0, 0), (1, 0)]);
 
     assert_eq!(gif.frame_at_time(0).pixel(2, 2), FRAME_COLORS[0]);
-    assert_eq!(gif.frame_at_time(1).pixel(2, 2), FRAME_COLORS[1]);
-    assert_eq!(gif.frame_at_time(2).pixel(2, 2), FRAME_COLORS[0]);
+    assert_eq!(gif.frame_at_time(99).pixel(2, 2), FRAME_COLORS[0]);
+    assert_eq!(gif.frame_at_time(100).pixel(2, 2), FRAME_COLORS[1]);
   }
 
   #[cfg(feature = "gif")]
@@ -2206,13 +2260,13 @@ mod tests {
   fn gif_later_frame_decodes_at_draw_size() {
     let gif = gif_source(&[(0, 10), (1, 10), (2, 10)]);
 
-    let scaled = gif.frame_at_time_covering(15, 2, 2, ImageScalingAlgorithm::Auto);
+    let scaled = gif.frame_at_time_covering(105, 2, 2, ImageScalingAlgorithm::Auto);
     assert_eq!((scaled.width(), scaled.height()), (2, 2));
 
-    let smaller = gif.frame_at_time_covering(15, 1, 1, ImageScalingAlgorithm::Auto);
+    let smaller = gif.frame_at_time_covering(105, 1, 1, ImageScalingAlgorithm::Auto);
     assert_eq!((smaller.width(), smaller.height()), (1, 1));
 
-    let larger = gif.frame_at_time_covering(15, 4, 4, ImageScalingAlgorithm::Auto);
+    let larger = gif.frame_at_time_covering(105, 4, 4, ImageScalingAlgorithm::Auto);
     assert_eq!((larger.width(), larger.height()), (4, 4));
   }
 
@@ -2232,9 +2286,13 @@ mod tests {
 
     let source = gif_source(&[(0, 10), (1, 10)]);
     let (width, height) = source.dimensions();
-    let native = source.frame_at_time_covering(15, width, height, ImageScalingAlgorithm::Auto);
-    let scaled =
-      gif_source(&[(0, 10), (1, 10)]).frame_at_time_covering(15, 2, 2, ImageScalingAlgorithm::Auto);
+    let native = source.frame_at_time_covering(105, width, height, ImageScalingAlgorithm::Auto);
+    let scaled = gif_source(&[(0, 10), (1, 10)]).frame_at_time_covering(
+      105,
+      2,
+      2,
+      ImageScalingAlgorithm::Auto,
+    );
 
     let expected = resample_premultiplied(
       native.data(),

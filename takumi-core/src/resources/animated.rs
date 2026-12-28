@@ -19,7 +19,8 @@ use super::{
   image::ImageError,
   image_buffer::ImageBuffer,
   image_decoder::{
-    DecodeError, DecodeTarget, FrameInfo, MAX_ANIMATION_FRAMES, Orientation, needs_previous_frame,
+    AnimationInfo, DecodeError, DecodeTarget, FrameInfo, MAX_ANIMATION_FRAMES, Orientation,
+    needs_previous_frame,
   },
 };
 use crate::style::ImageScalingAlgorithm;
@@ -114,7 +115,7 @@ impl AnimatedFormat {
   }
 
   /// Per-frame metadata in stream order, read without decoding pixels.
-  fn frame_infos(self, bytes: &[u8]) -> Result<Box<[FrameInfo]>, DecodeError> {
+  fn frame_infos(self, bytes: &[u8]) -> Result<AnimationInfo, DecodeError> {
     match self {
       #[cfg(feature = "gif")]
       Self::Gif => gif_frame_infos(bytes),
@@ -144,6 +145,7 @@ struct AnimationTiming {
   frames: Box<[FrameInfo]>,
   /// Duration of the whole loop.
   total_ms: u64,
+  plays: u32,
 }
 
 impl AnimationTiming {
@@ -154,6 +156,9 @@ impl AnimationTiming {
       return (0, u64::MAX);
     }
 
+    if self.plays != 0 && time_ms / self.total_ms >= u64::from(self.plays) {
+      return (self.frames.len() - 1, u64::MAX);
+    }
     let target_time = time_ms % self.total_ms;
     let mut elapsed_ms = 0_u64;
     for (index, frame) in self.frames.iter().enumerate() {
@@ -204,16 +209,29 @@ impl AnimatedSource {
   /// single-frame loop if the stream can't be re-read.
   fn timing(&self) -> &AnimationTiming {
     self.inner.timing.get_or_init(|| {
-      let frames = self
+      let AnimationInfo { mut frames, plays } = self
         .inner
         .format
         .frame_infos(&self.inner.bytes)
         .ok()
-        .filter(|frames| !frames.is_empty())
-        .unwrap_or_else(|| Box::from([FrameInfo::still()]));
+        .filter(|info| !info.frames.is_empty())
+        .unwrap_or_else(|| AnimationInfo {
+          frames: Box::from([FrameInfo::still()]),
+          plays: 1,
+        });
+      // Chromium's DeferredImageDecoder::FrameDurationAtIndex.
+      for frame in &mut frames {
+        if frame.duration_ms <= 10 {
+          frame.duration_ms = 100;
+        }
+      }
       let total_ms = frames.iter().map(|frame| frame.duration_ms as u64).sum();
 
-      AnimationTiming { frames, total_ms }
+      AnimationTiming {
+        frames,
+        total_ms,
+        plays,
+      }
     })
   }
 

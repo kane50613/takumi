@@ -1,11 +1,11 @@
 #[cfg(not(feature = "webp"))]
 use super::header_dimensions;
-use super::{DecodeError, DecodeResult, DecodeTarget};
 #[cfg(feature = "webp")]
 use super::{
-  DecodeFailure, DetectedImageFormat, Dispose, FrameInfo, MAX_ANIMATION_FRAMES,
+  AnimationInfo, DecodeFailure, DetectedImageFormat, MAX_ANIMATION_FRAMES,
   MAX_ANIMATION_TOTAL_PIXELS, check_pixel_budget, fit_to_target, rgba_buffer, webp_chunks,
 };
+use super::{DecodeError, DecodeResult, DecodeTarget};
 use crate::resources::image_buffer::ImageBuffer;
 #[cfg(feature = "webp")]
 use crate::resources::webp_reader::WebpReader;
@@ -81,42 +81,8 @@ pub(crate) fn is_animated_webp(bytes: &[u8]) -> bool {
 /// Per-frame delays in milliseconds, in stream order, read from the `ANMF` headers without decoding
 /// any pixels.
 #[cfg(feature = "webp")]
-pub(crate) fn webp_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
-  let (width, height) = webp_dimensions(bytes)?;
-  let frame_pixels = width as u64 * height as u64;
-  let mut total_pixels = 0_u64;
-  let mut frames = Vec::new();
-
-  for (id, payload) in webp_chunks(bytes) {
-    if &id != b"ANMF" {
-      continue;
-    }
-    if frames.len() >= MAX_ANIMATION_FRAMES {
-      break;
-    }
-
-    total_pixels += frame_pixels;
-    if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
-      break;
-    }
-
-    let Some(header) = anmf_header(payload) else {
-      break;
-    };
-
-    frames.push(FrameInfo {
-      rect: anmf_rect(header),
-      duration_ms: read_u24(header, 12).max(1),
-      blends: header[15] & 0b0000_0010 == 0,
-      dispose: if header[15] & 0b0000_0001 == 0 {
-        Dispose::Keep
-      } else {
-        Dispose::Background
-      },
-    });
-  }
-
-  Ok(frames.into())
+pub(crate) fn webp_frame_infos(bytes: &[u8]) -> DecodeResult<AnimationInfo> {
+  Ok(open(bytes)?.animation_info())
 }
 
 /// Decodes animated WebP frames in stream order, passing each frame past the first `skip` to
@@ -178,28 +144,6 @@ pub(crate) fn decode_webp_frame_alone(
   check_pixel_budget(size.0, size.1).ok()?;
   let pixels = reader.read_frame_alone(index).ok()?;
   fit_to_target(rgba_buffer(pixels, size).ok()?, target).ok()
-}
-
-/// The fixed `ANMF` header: x, y, width, height and duration as 24-bit values, then flags.
-#[cfg(feature = "webp")]
-fn anmf_header(payload: &[u8]) -> Option<&[u8; 16]> {
-  payload.first_chunk()
-}
-
-/// The frame rectangle an `ANMF` header claims, as `(x, y, width, height)`.
-#[cfg(feature = "webp")]
-fn anmf_rect(header: &[u8; 16]) -> (u32, u32, u32, u32) {
-  (
-    read_u24(header, 0) * 2,
-    read_u24(header, 3) * 2,
-    read_u24(header, 6) + 1,
-    read_u24(header, 9) + 1,
-  )
-}
-
-#[cfg(feature = "webp")]
-fn read_u24(header: &[u8; 16], offset: usize) -> u32 {
-  u32::from_le_bytes([header[offset], header[offset + 1], header[offset + 2], 0])
 }
 
 /// `failure` for `bytes`, read as truncated when the file is shorter than its RIFF header declares.

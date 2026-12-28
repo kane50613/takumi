@@ -6,6 +6,10 @@ pub(crate) mod lossy;
 mod scale;
 
 use super::canvas::{Canvas, Dispose};
+#[cfg(feature = "webp")]
+use super::image_decoder::{
+  AnimationInfo, FrameInfo, MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS,
+};
 use lossless::Pixel;
 
 use crate::resources::image_decoder::DecodeFailure::{self, Malformed, TooLarge, Truncated};
@@ -22,6 +26,7 @@ pub struct WebpReader<'a> {
   pub has_alpha: bool,
   /// The embedded ICC profile, if present.
   pub icc_profile: Option<&'a [u8]>,
+  plays: Option<u16>,
   frames: Vec<Frame<'a>>,
   next_frame: usize,
   canvas: Canvas,
@@ -38,7 +43,27 @@ struct Frame<'a> {
   blends: bool,
   /// Whether the frame's area is cleared before the next frame.
   clears: bool,
+  #[cfg(feature = "webp")]
+  duration_ms: u32,
   picture: &'a [u8],
+}
+
+impl Frame<'_> {
+  fn area(&self) -> (u32, u32, u32, u32) {
+    (
+      self.x as u32,
+      self.y as u32,
+      self.width as u32,
+      self.height as u32,
+    )
+  }
+  fn dispose(&self) -> Dispose {
+    if self.clears {
+      Dispose::Background
+    } else {
+      Dispose::Keep
+    }
+  }
 }
 
 impl<'a> WebpReader<'a> {
@@ -50,12 +75,14 @@ impl<'a> WebpReader<'a> {
       return Err(Malformed);
     }
 
+    let riff_size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
     let input = &input[12..];
     let mut reader = Self {
       width: 0,
       height: 0,
       has_alpha: false,
       icc_profile: None,
+      plays: None,
       frames: Vec::new(),
       next_frame: 0,
       canvas: Canvas::default(),
@@ -68,13 +95,22 @@ impl<'a> WebpReader<'a> {
           let &[flags, _, _, _, w0, w1, w2, h0, h1, h2] = data.first_chunk().ok_or(Truncated)?;
 
           is_animated = flags & 2 != 0;
+          if is_animated && riff_size > input.len() + 4 {
+            return Err(Truncated);
+          }
           reader.has_alpha = flags & 16 != 0;
           reader.width = number([w0, w1, w2]) + 1;
           reader.height = number([h0, h1, h2]) + 1;
         }
         b"ICCP" => reader.icc_profile = Some(data),
+        b"ANIM" if is_animated => {
+          let &[_, _, _, _, lo, hi] = data.first_chunk().ok_or(Truncated)?;
+          reader.plays = Some(u16::from_le_bytes([lo, hi]));
+        }
         b"ANMF" if is_animated => {
-          // A frame cut short ends the animation, unless it is the first.
+          if reader.plays.is_none() {
+            return Err(Malformed);
+          }
           let Some((
             &[
               x0,
@@ -89,26 +125,32 @@ impl<'a> WebpReader<'a> {
               h0,
               h1,
               h2,
-              _,
-              _,
-              _,
+              _d0,
+              _d1,
+              _d2,
               flags,
             ],
             picture,
           )) = data.split_first_chunk()
           else {
-            break;
+            return Err(Truncated);
           };
 
-          reader.frames.push(Frame {
+          let frame = Frame {
             x: number([x0, x1, x2]) * 2,
             y: number([y0, y1, y2]) * 2,
             width: number([w0, w1, w2]) + 1,
             height: number([h0, h1, h2]) + 1,
             blends: flags & 2 == 0,
             clears: flags & 1 != 0,
+            #[cfg(feature = "webp")]
+            duration_ms: number([_d0, _d1, _d2]) as u32,
             picture,
-          });
+          };
+          if frame.x + frame.width > reader.width || frame.y + frame.height > reader.height {
+            return Err(Malformed);
+          }
+          reader.frames.push(frame);
         }
         b"VP8 " | b"VP8L" if !is_animated => {
           let (width, height) = if &id == b"VP8 " {
@@ -130,6 +172,8 @@ impl<'a> WebpReader<'a> {
             height,
             blends: false,
             clears: false,
+            #[cfg(feature = "webp")]
+            duration_ms: 0,
             picture: input,
           });
           break;
@@ -150,6 +194,26 @@ impl<'a> WebpReader<'a> {
       return Err(TooLarge);
     }
     Ok(reader)
+  }
+
+  #[cfg(feature = "webp")]
+  pub(crate) fn animation_info(&self) -> AnimationInfo {
+    let limit = MAX_ANIMATION_TOTAL_PIXELS / (self.width as u64 * self.height as u64);
+    let frames = self
+      .frames
+      .iter()
+      .take(MAX_ANIMATION_FRAMES.min(limit as usize))
+      .map(|frame| FrameInfo {
+        rect: frame.area(),
+        duration_ms: frame.duration_ms,
+        blends: frame.blends,
+        dispose: frame.dispose(),
+      })
+      .collect();
+    AnimationInfo {
+      frames,
+      plays: self.plays.map_or(1, u32::from),
+    }
   }
 
   /// The width and height of the canvas.
@@ -202,17 +266,8 @@ impl<'a> WebpReader<'a> {
 
     // Over nothing, blending would only round the colors.
     let blends = frame.blends && !self.canvas.is_blank();
-    let area = (
-      frame.x as u32,
-      frame.y as u32,
-      frame.width as u32,
-      frame.height as u32,
-    );
-    let dispose = if frame.clears {
-      Dispose::Background
-    } else {
-      Dispose::Keep
-    };
+    let area = frame.area();
+    let dispose = frame.dispose();
     if covers && !blends {
       self.canvas.replace(pixels, area, dispose);
       return Ok(());
@@ -460,6 +515,7 @@ mod tests {
         height: 38,
         blends: false,
         clears: false,
+        duration_ms: 40,
         picture: &whole,
       },
       Frame {
@@ -469,6 +525,7 @@ mod tests {
         height: 15,
         blends: false,
         clears: false,
+        duration_ms: 40,
         picture: &part,
       },
     ];
@@ -711,7 +768,7 @@ mod tests {
         bytes(frame.y / 2),
         bytes(frame.width - 1),
         bytes(frame.height - 1),
-        bytes(40),
+        bytes(frame.duration_ms as usize),
       ]
       .concat();
 
@@ -742,6 +799,7 @@ mod tests {
       height,
       blends,
       clears,
+      duration_ms: 40,
       picture,
     };
     let animations = [
@@ -807,6 +865,7 @@ mod tests {
       height: SIZE.1,
       blends: false,
       clears: false,
+      duration_ms: 40,
       picture: &picture,
     }]);
 

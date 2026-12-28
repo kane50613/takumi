@@ -37,7 +37,7 @@ const LENGTH_ORDER: [u8; 19] = [
 ];
 
 /// A WebP file of rows of RGBA, of which `has_alpha` says whether some pixels are not opaque. `None`
-/// unless the rows have 1 to [`MAX_SIDE`] pixels across and down. Fully transparent pixels become black.
+/// unless the rows have 1 to [`MAX_SIDE`] pixels across and down.
 pub fn encode_webp_lossless(
   rgba: &[u8],
   (width, height): (u32, u32),
@@ -53,14 +53,6 @@ pub fn encode_webp_lossless(
   }
 
   let mut pixels = rgba.as_chunks::<4>().0.to_vec();
-
-  if has_alpha {
-    for pixel in &mut pixels {
-      if pixel[3] == 0 {
-        *pixel = [0; 4];
-      }
-    }
-  }
 
   for [red, green, blue, _] in &mut pixels {
     *red = red.wrapping_sub(*green);
@@ -1409,13 +1401,7 @@ mod tests {
               .collect()
           };
           assert!(
-            decoded.len() == rgba.len()
-              && decoded
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(rgba.as_chunks::<4>().0)
-                .all(|(actual, expected)| actual == expected || actual[3] == 0 && expected[3] == 0),
+            decoded == rgba,
             "pattern {pattern}, {size:?}, alpha {has_alpha}"
           );
         }

@@ -2,13 +2,15 @@
 use std::collections::VecDeque;
 use std::{
   borrow::{Borrow, Cow},
-  io::{self, Write},
+  io::{self, Cursor, Write},
   iter::once,
   ops::Range,
   slice::ChunksExact,
 };
 
 use png::chunk::{acTL, fcTL};
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
 use takumi_core::resources::{
   image_buffer::rgba_len,
   png_encoder::{Pixels, PngEncoding, write_image_data},
@@ -27,7 +29,7 @@ use crate::{
   gif::shown_alike,
   gif::write_gif,
   jpeg::write_jpeg,
-  palette::Palette,
+  palette::{Palette, SharedPalette},
   render::{FrameSpan, SequentialScene, frame_spans},
   webp::pixels_visibly_equal,
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless, write_webp_lossy},
@@ -324,7 +326,7 @@ pub struct AnimatedPngOptions {
 #[builder(field_defaults(default))]
 #[non_exhaustive]
 pub struct AnimatedGifOptions {
-  /// Number of times to loop; `None` means infinite loop.
+  /// Repetitions after the first play. `Some(0)` plays once, `None` loops forever.
   pub loop_count: Option<u16>,
 }
 
@@ -341,7 +343,7 @@ pub(crate) struct GifClock {
 }
 
 impl GifClock {
-  fn delay(&mut self, duration_ms: u32) -> u16 {
+  fn delay(&mut self, duration_ms: u32) -> u64 {
     if duration_ms == 0 {
       return 0;
     }
@@ -362,14 +364,45 @@ impl GifClock {
     if delay > due {
       self.wanted_ms = self.shown * 10;
     }
-    // A frame longer than the format holds is cut short, and the frames after it keep their length.
-    u16::try_from(delay).unwrap_or(u16::MAX)
+    delay
   }
 }
 
-/// Clamps a frame duration to the 16-bit APNG delay numerator, in milliseconds.
-fn duration_ms_to_apng_delay(duration_ms: u32) -> u16 {
-  duration_ms.min(u16::MAX as u32) as u16
+/// Spread a long hold evenly so a short remainder is not rounded up by players.
+pub(crate) fn hold_delays(duration: u64, max: u32) -> impl Iterator<Item = u32> {
+  let count = duration.div_ceil(u64::from(max)).max(1);
+  let delay = (duration / count) as u32;
+  let extra = duration % count;
+  (0..count).map(move |i| delay + u32::from(i < extra))
+}
+
+/// APNG stores a fraction of a second in two 16-bit fields.
+fn png_delays(mut ms: u32) -> impl Iterator<Item = (u16, u16)> {
+  let mut first = true;
+  std::iter::from_fn(move || {
+    if ms == 0 && !first {
+      return None;
+    }
+    first = false;
+    if let Ok(n) = u16::try_from(ms) {
+      ms = 0;
+      return Some((n, 1000));
+    }
+    let (mut a, mut b) = (ms, 1000);
+    while b != 0 {
+      (a, b) = (b, a % b);
+    }
+    if let Ok(n) = u16::try_from(ms / a) {
+      ms = 0;
+      return Some((n, (1000 / a) as u16));
+    }
+    let mut seconds = (ms / 1000).min(u32::from(u16::MAX));
+    if (1..=10).contains(&(ms - seconds * 1000)) {
+      seconds -= 1;
+    }
+    ms -= seconds * 1000;
+    Some((seconds as u16, 1))
+  })
 }
 
 /// Writes a single rendered image to `destination` using `format`.
@@ -544,7 +577,7 @@ pub(crate) struct FrameRun<F> {
 pub(crate) enum FrameTiming {
   Gif(GifClock),
   Png,
-  Webp,
+  Webp { lossless: bool },
 }
 
 pub(crate) struct FrameRuns<I, F> {
@@ -574,14 +607,13 @@ impl<I: Iterator<Item = Result<F>>, F: Borrow<AnimationFrame>> Iterator for Fram
       };
       let AnimationFrame { image, duration_ms } = frame.borrow();
       let delay = match &mut self.timing {
-        FrameTiming::Gif(clock) => u64::from(clock.delay(*duration_ms)),
-        FrameTiming::Png => u64::from(duration_ms_to_apng_delay(*duration_ms)),
-        FrameTiming::Webp => u64::from(*duration_ms),
+        FrameTiming::Gif(clock) => clock.delay(*duration_ms),
+        FrameTiming::Png | FrameTiming::Webp { .. } => u64::from(*duration_ms),
       };
       let region = if let Some(held) = &mut self.held {
         let previous = &held.frame.borrow().image;
         if previous.dimensions() != image.dimensions() {
-          return Some(Err(if matches!(self.timing, FrameTiming::Webp) {
+          return Some(Err(if matches!(self.timing, FrameTiming::Webp { .. }) {
             WebPError::MixedFrameDimensions.into()
           } else {
             Error::MixedAnimationFrameDimensions
@@ -589,8 +621,10 @@ impl<I: Iterator<Item = Result<F>>, F: Borrow<AnimationFrame>> Iterator for Fram
         }
         let changed = match self.timing {
           FrameTiming::Gif(_) => FrameRegion::changed(previous, image, shown_alike),
-          FrameTiming::Png => FrameRegion::changed(previous, image, PartialEq::eq),
-          FrameTiming::Webp => FrameRegion::changed(previous, image, pixels_visibly_equal),
+          FrameTiming::Png | FrameTiming::Webp { lossless: true } => {
+            FrameRegion::changed(previous, image, PartialEq::eq)
+          }
+          FrameTiming::Webp { .. } => FrameRegion::changed(previous, image, pixels_visibly_equal),
         };
         let sum = held.delay.saturating_add(delay);
         // Browsers round GIF delays of one centisecond or less up to 100 ms.
@@ -598,10 +632,9 @@ impl<I: Iterator<Item = Result<F>>, F: Borrow<AnimationFrame>> Iterator for Fram
           FrameTiming::Gif(_) => {
             held.delay > u64::from(BROWSER_RAISED_GIF_DELAY)
               && delay > u64::from(BROWSER_RAISED_GIF_DELAY)
-              && sum <= u64::from(u16::MAX)
           }
-          FrameTiming::Png => sum <= u64::from(u16::MAX),
-          FrameTiming::Webp => true,
+          FrameTiming::Png => sum <= u64::from(u32::MAX),
+          FrameTiming::Webp { .. } => true,
         };
         if changed.is_none() && merge {
           held.delay = sum;
@@ -641,6 +674,35 @@ pub fn write_animated_png<W: Write>(
   )
 }
 
+struct PngFrame {
+  region: FrameRegion,
+  delay: u32,
+  data: Vec<u8>,
+}
+
+impl PngFrame {
+  // A late 257th color invalidates PLTE. Read earlier index streams as grayscale
+  // so only one region has to be expanded at a time.
+  fn expand(&mut self, table: &SharedPalette, policy: PngEncoding) -> Result<()> {
+    let FrameRegion { width, height, .. } = self.region;
+    let mut png = Vec::new();
+    let mut writer = png::Encoder::new(&mut png, width, height)
+      .write_header()
+      .map_err(Error::encode)?;
+    write_image_data(&mut writer, &self.data, None).map_err(Error::encode)?;
+    writer.finish().map_err(Error::encode)?;
+    let mut reader = png::Decoder::new(Cursor::new(png))
+      .read_info()
+      .map_err(Error::encode)?;
+    let mut indices = vec![0; width as usize * height as usize];
+    reader.next_frame(&mut indices).map_err(Error::encode)?;
+    let rgba = table.expand(&indices);
+    let pixels = Pixels::rgba(&rgba, width as usize).ok_or_else(empty_image)?;
+    self.data = png_image_data(policy, pixels)?;
+    Ok(())
+  }
+}
+
 /// Streams frames into an animated PNG. `frame_count` is passed in because APNG
 /// writes it into the header before the first frame.
 fn encode_animated_png<W, F, I>(
@@ -651,7 +713,7 @@ fn encode_animated_png<W, F, I>(
 ) -> Result<()>
 where
   W: Write,
-  F: Borrow<AnimationFrame>,
+  F: Borrow<AnimationFrame> + Sync,
   I: Iterator<Item = Result<F>>,
 {
   let Some(first) = frames.next().transpose()? else {
@@ -659,51 +721,115 @@ where
   };
   let first_image = &first.borrow().image;
   let (width, height) = (first_image.width(), first_image.height());
-  let first_pixels = Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?;
-  let encoding = PngEncoding::for_pixels(first_pixels);
+  if width == 0 || height == 0 {
+    return Err(empty_image());
+  }
   let mut encoder = png::Encoder::new(destination, width, height);
-
-  encoder.set_color(first_pixels.color_type());
-
-  // acTL precedes the frames, so retain compressed regions until their count is known.
-  let mut compressed = Vec::new();
+  let rgba_policy = PngEncoding::for_pixels(
+    Pixels::rgba(first_image.as_raw(), width as usize).ok_or_else(empty_image)?,
+  );
+  let mut shared = Some(SharedPalette::default());
+  let mut compressed: Vec<PngFrame> = Vec::new();
+  let mut encoding = None;
   let mut count = 0;
   let input = once(Ok(first)).chain(frames).inspect(|_| count += 1);
-  for run in FrameRuns::new(input, FrameTiming::Png) {
-    let FrameRun {
-      frame,
-      region,
-      delay,
-    } = run?;
-    let image = &frame.borrow().image;
-    let part;
-    let pixels = if region == FrameRegion::full(width, height) {
-      image
-    } else {
-      part = image.crop_inside(region.x, region.y, region.width, region.height);
-      &part
+  let mut runs = FrameRuns::new(input, FrameTiming::Png);
+  #[cfg(feature = "rayon")]
+  let batch_len = frame_batch_len();
+  #[cfg(not(feature = "rayon"))]
+  let batch_len = 1;
+  loop {
+    let batch = runs.by_ref().take(batch_len).collect::<Result<Vec<_>>>()?;
+    if batch.is_empty() {
+      break;
+    }
+    let images: Vec<_> = batch
+      .iter()
+      .map(|run| {
+        let image = &run.frame.borrow().image;
+        if run.region.covers(image) {
+          Cow::Borrowed(image)
+        } else {
+          Cow::Owned(run.region.crop(image))
+        }
+      })
+      .collect();
+    let indices = shared.as_mut().and_then(|table| {
+      images
+        .iter()
+        .map(|image| table.indices(image))
+        .collect::<Option<Vec<_>>>()
+    });
+    if indices.is_none()
+      && let Some(table) = shared.take()
+    {
+      encoding = Some(rgba_policy);
+      for frame in &mut compressed {
+        frame.expand(&table, rgba_policy)?;
+      }
+    }
+    let pixels = |i: usize| {
+      let width = batch[i].region.width as usize;
+      match &indices {
+        Some(all) => Pixels::indexed(&all[i], width),
+        None => Pixels::rgba(images[i].as_raw(), width),
+      }
+      .ok_or_else(empty_image)
     };
-    let pixels = Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
-    compressed.push((region, delay as u32, png_image_data(encoding, pixels)?));
+    let first = pixels(0)?;
+    let policy = *encoding.get_or_insert_with(|| PngEncoding::for_pixels(first));
+    #[cfg(feature = "rayon")]
+    let frames = batch.par_iter();
+    #[cfg(not(feature = "rayon"))]
+    let frames = batch.iter();
+    let parts = frames
+      .enumerate()
+      .map(|(i, run)| {
+        Ok(PngFrame {
+          region: run.region,
+          delay: run.delay as u32,
+          data: png_image_data(policy, pixels(i)?)?,
+        })
+      })
+      .collect::<Result<Vec<_>>>()?;
+    compressed.extend(parts);
+  }
+  if let Some(shared) = shared {
+    encoder.set_color(png::ColorType::Indexed);
+    encoder.set_palette(shared.palette.rgb());
+    if let Some(alphas) = shared.palette.alphas() {
+      encoder.set_trns(alphas);
+    }
+  } else {
+    encoder.set_color(png::ColorType::Rgba);
   }
   if count != frame_count {
     return Err(frame_count_mismatch());
   }
   let mut writer = encoder.write_header().map_err(Error::encode)?;
   let mut animation_control = [0; 8];
-  animation_control[..4].copy_from_slice(&(compressed.len() as u32).to_be_bytes());
+  let count = compressed
+    .iter()
+    .try_fold(0u32, |n, frame| {
+      n.checked_add(png_delays(frame.delay).count() as u32)
+    })
+    .ok_or_else(frame_count_mismatch)?;
+  animation_control[..4].copy_from_slice(&count.to_be_bytes());
   animation_control[4..].copy_from_slice(&u32::from(options.loop_count.unwrap_or(0)).to_be_bytes());
   writer
     .write_chunk(acTL, &animation_control)
     .map_err(Error::encode)?;
   let mut sequence = 0;
-  for (index, (region, delay, data)) in compressed.into_iter().enumerate() {
-    writer
-      .write_chunk(fcTL, &frame_control(sequence, region, delay))
-      .map_err(Error::encode)?;
-    sequence += 1;
-    write_image_data(&mut writer, &data, (index > 0).then_some(&mut sequence))
-      .map_err(Error::encode)?;
+  for frame in compressed {
+    for delay in png_delays(frame.delay) {
+      let first = sequence == 0;
+      writer
+        .write_chunk(fcTL, &frame_control(sequence, frame.region, delay))
+        .map_err(Error::encode)?;
+      sequence += 1;
+      write_image_data(&mut writer, &frame.data, (!first).then_some(&mut sequence))
+        .map_err(Error::encode)?;
+    }
   }
   writer.finish().map_err(Error::encode)
 }
@@ -824,7 +950,11 @@ fn frame_count_mismatch() -> Error {
 
 /// An `fcTL` for a frame shown for `duration_ms` that replaces `region` of the canvas and leaves
 /// the rest as the frame before it left it.
-fn frame_control(sequence: u32, region: FrameRegion, duration_ms: u32) -> [u8; 26] {
+fn frame_control(
+  sequence: u32,
+  region: FrameRegion,
+  (numerator, denominator): (u16, u16),
+) -> [u8; 26] {
   let mut control = [0; 26];
 
   control[..4].copy_from_slice(&sequence.to_be_bytes());
@@ -832,8 +962,8 @@ fn frame_control(sequence: u32, region: FrameRegion, duration_ms: u32) -> [u8; 2
   control[8..12].copy_from_slice(&region.height.to_be_bytes());
   control[12..16].copy_from_slice(&region.x.to_be_bytes());
   control[16..20].copy_from_slice(&region.y.to_be_bytes());
-  control[20..22].copy_from_slice(&duration_ms_to_apng_delay(duration_ms).to_be_bytes());
-  control[22..24].copy_from_slice(&1000_u16.to_be_bytes());
+  control[20..22].copy_from_slice(&numerator.to_be_bytes());
+  control[22..24].copy_from_slice(&denominator.to_be_bytes());
   control
 }
 
@@ -1038,6 +1168,58 @@ mod tests {
   }
 
   #[test]
+  fn long_holds_preserve_the_full_delay() {
+    for ms in [65535, 65536, 65535000, 65535001, u32::MAX] {
+      let actual: u64 = super::png_delays(ms)
+        .map(|(n, d)| u64::from(n) * 1000 / u64::from(d))
+        .sum();
+      assert_eq!(actual, u64::from(ms));
+    }
+    let mut first = Bitmap::from_pixel(16, 16, [0; 4]);
+    for x in 0..8 {
+      for y in 0..8 {
+        first.put_pixel(x, y, [240, 80, 30, 255]);
+      }
+    }
+    let mut second = first.clone();
+    second.put_pixel(15, 15, [30, 80, 240, 255]);
+    let frames = [mk_frame(first, 700_010), mk_frame(second, 65_537)];
+    let mut bytes = Vec::new();
+    write_animated_png(&frames, &mut bytes, Default::default()).unwrap();
+    assert_eq!(
+      bytes.as_slice(),
+      include_bytes!("../tests/fixtures/holds.png")
+    );
+    bytes.clear();
+    write_animated_gif(Cow::Borrowed(&frames), &mut bytes, Default::default()).unwrap();
+    assert_eq!(
+      bytes.as_slice(),
+      include_bytes!("../tests/fixtures/holds.gif")
+    );
+  }
+
+  #[test]
+  fn late_palette_overflow_preserves_every_rgba_frame() {
+    let frames: Vec<_> = (0..=256u16)
+      .map(|i| {
+        mk_frame(
+          Bitmap::from_pixel(1, 1, [i as u8, (i >> 8) as u8, 5, 0]),
+          40,
+        )
+      })
+      .collect();
+    let mut bytes = Vec::new();
+    write_animated_png(&frames, &mut bytes, Default::default()).unwrap();
+    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+    assert_eq!(reader.info().color_type, png::ColorType::Rgba);
+    for frame in frames {
+      let mut pixel = [0; 4];
+      reader.next_frame(&mut pixel).unwrap();
+      assert_eq!(pixel.as_slice(), frame.image.as_raw());
+    }
+  }
+
+  #[test]
   fn write_animated_png_writes_per_frame_delays() {
     let frames = vec![
       mk_frame(Bitmap::from_pixel(2, 2, [255, 0, 0, 255]), 120),
@@ -1213,14 +1395,14 @@ mod tests {
 
       durations
         .iter()
-        .map(|&duration| u32::from(clock.delay(duration)))
-        .sum::<u32>()
+        .map(|&duration| clock.delay(duration))
+        .sum::<u64>()
     };
 
     // One second at 30fps, and one frame past the longest delay before ten short ones.
     assert_eq!(total(&[33, 33, 34].repeat(10)), 100);
-    assert_eq!(total(&[700_000]) + total(&[20; 10]), 65_535 + 20);
-    assert_eq!(total(&[700_000, 20, 20]), 65_535 + 4);
+    assert_eq!(total(&[700_000]) + total(&[20; 10]), 70_000 + 20);
+    assert_eq!(total(&[700_000, 20, 20]), 70_000 + 4);
     // Browsers raise a delay of 1 to 100ms, so a frame above 10ms never gets one.
     assert_eq!(total(&[15; 4]), 8);
     assert_eq!(total(&[10; 4]), 4);

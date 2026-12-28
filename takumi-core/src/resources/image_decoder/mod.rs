@@ -51,7 +51,8 @@ mod webp;
 pub(crate) use self::frames::covers_canvas;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 pub(crate) use self::frames::{
-  Dispose, FrameInfo, MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, needs_previous_frame,
+  AnimationInfo, Dispose, FrameInfo, MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS,
+  needs_previous_frame,
 };
 #[cfg(feature = "gif")]
 pub(crate) use self::gif::{

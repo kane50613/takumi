@@ -4,7 +4,7 @@ use std::{io::Write, ops::Range};
 use crate::{
   Result,
   error::{Error, WebPError},
-  write::{AnimatedWebpOptions, Bitmap, FrameRegion},
+  write::{AnimatedWebpOptions, Bitmap, FrameRegion, hold_delays},
 };
 
 mod portable;
@@ -112,33 +112,28 @@ impl<B: AsRef<[u8]>> EncodedFrame<B> {
   }
 
   fn chunks(&self, dispose: bool) -> impl Iterator<Item = FrameChunk<'_>> {
-    // Spread the delay evenly. A short final delay can be rounded up by players.
-    let count = self.duration_ms.div_ceil(u64::from(U24_MAX)).max(1);
-    let delay = (self.duration_ms / count) as u32;
-    let extra = self.duration_ms % count;
-
-    (0..count).map(move |index| {
-      let duration_ms = delay + u32::from(index < extra);
-
-      if index == 0 || dispose {
-        FrameChunk {
-          payload: &self.encoded.as_ref()[self.payload_range.clone()],
-          placement: self.placement,
-          duration_ms,
+    hold_delays(self.duration_ms, U24_MAX)
+      .enumerate()
+      .map(move |(index, duration_ms)| {
+        if index == 0 || dispose {
+          FrameChunk {
+            payload: &self.encoded.as_ref()[self.payload_range.clone()],
+            placement: self.placement,
+            duration_ms,
+          }
+        } else {
+          // A transparent pixel holds the canvas without applying the source alpha again.
+          // https://github.com/webmproject/libwebp/blob/5beb026c077b220c619f3942036370460e9a7fd6/src/mux/anim_encode.c#L1143-L1190
+          FrameChunk {
+            payload: b"VP8L\x08\0\0\0\x2f\0\0\0\x10\x88\x88\x08",
+            placement: FramePlacement {
+              region: FrameRegion::full(1, 1),
+              blend: true,
+            },
+            duration_ms,
+          }
         }
-      } else {
-        // A transparent pixel holds the canvas without applying the source alpha again.
-        // https://github.com/webmproject/libwebp/blob/5beb026c077b220c619f3942036370460e9a7fd6/src/mux/anim_encode.c#L1143-L1190
-        FrameChunk {
-          payload: b"VP8L\x08\0\0\0\x2f\0\0\0\x10\x88\x88\x08",
-          placement: FramePlacement {
-            region: FrameRegion::full(1, 1),
-            blend: true,
-          },
-          duration_ms,
-        }
-      }
-    })
+      })
   }
 }
 

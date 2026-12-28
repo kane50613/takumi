@@ -9,9 +9,9 @@ use png::{
 use zlib_rs::crc32::crc32;
 
 use super::{
-  DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
-  MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, MAX_IMAGE_DIMENSION, PNG_SIGNATURE,
-  check_dimensions, covers_canvas, fit_to_target, png_chunks, rgba_buffer,
+  AnimationInfo, DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat,
+  Dispose, FrameInfo, MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, MAX_IMAGE_DIMENSION,
+  PNG_SIGNATURE, check_dimensions, covers_canvas, fit_to_target, png_chunks, rgba_buffer,
 };
 use crate::resources::{
   canvas::Canvas,
@@ -143,22 +143,17 @@ pub(crate) fn apng_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
 
 /// Per-frame delays in milliseconds, in stream order, read from the `fcTL` chunks without decoding
 /// any pixels.
-pub(crate) fn apng_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
-  let (width, height) = apng_dimensions(bytes)?;
-  let frame_pixels = width as u64 * height as u64;
+pub(crate) fn apng_frame_infos(bytes: &[u8]) -> DecodeResult<AnimationInfo> {
+  let reader = apng_reader(bytes)?;
+  let info = reader.info();
+  let frame_pixels = u64::from(info.width) * u64::from(info.height);
   let mut total_pixels = 0_u64;
   let mut frames = Vec::new();
-
-  let mut declared_frames = usize::MAX;
+  let control = info.animation_control.ok_or(DecodeError::InvalidBuffer)?;
+  let plays = control.num_plays;
+  let declared_frames = control.num_frames as usize;
 
   for (id, data, _) in png_chunks(bytes) {
-    if &id == b"acTL" {
-      // The png crate's reader stops after the frames `acTL` declares.
-      declared_frames = data.get(..4).map_or(0, |count| {
-        u32::from_be_bytes([count[0], count[1], count[2], count[3]]) as usize
-      });
-      continue;
-    }
     if &id != b"fcTL" {
       continue;
     }
@@ -192,7 +187,10 @@ pub(crate) fn apng_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
     });
   }
 
-  Ok(frames.into())
+  Ok(AnimationInfo {
+    frames: frames.into(),
+    plays,
+  })
 }
 
 /// An `fcTL` chunk: sequence, width, height, x, y, delay numerator, delay denominator, dispose op,
@@ -225,7 +223,7 @@ fn frame_control(data: &[u8]) -> Option<FrameControl> {
 /// An `fcTL` delay fraction in milliseconds.
 fn apng_delay_ms(numerator: u16, denominator: u16) -> u32 {
   let denominator = if denominator == 0 { 100 } else { denominator };
-  ((numerator as u64 * 1000) / denominator as u64).max(1) as u32
+  ((numerator as u64 * 1000) / denominator as u64) as u32
 }
 
 /// A row decoder expanding every pixel format to 8-bit samples with alpha.
@@ -745,6 +743,6 @@ mod tests {
   fn the_timeline_stops_at_the_frames_actl_declares() {
     let bytes = edit_chunk(paletted_apng(), b"acTL", 0, |data| data[3] = 2);
 
-    assert_eq!(apng_frame_infos(&bytes).unwrap().len(), 2);
+    assert_eq!(apng_frame_infos(&bytes).unwrap().frames.len(), 2);
   }
 }

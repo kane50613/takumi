@@ -3,13 +3,13 @@
 use std::{io::Cursor, mem::take, sync::Arc};
 
 use gif::{
-  ColorOutput, DecodeOptions, Decoder as GifDecoder, DecodingError, DisposalMethod, Frame,
+  ColorOutput, DecodeOptions, Decoder as GifDecoder, DecodingError, DisposalMethod, Frame, Repeat,
 };
 
 use super::{
-  DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
-  MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, check_dimensions, check_max_dimensions,
-  detect_image_format, fit_to_target,
+  AnimationInfo, DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat,
+  Dispose, FrameInfo, MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, check_dimensions,
+  check_max_dimensions, detect_image_format, fit_to_target,
 };
 use crate::resources::{
   canvas::{Area, Canvas},
@@ -80,7 +80,7 @@ pub(crate) fn gif_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
 
 /// Per-frame delays in milliseconds, in stream order (first frame included), without decoding any
 /// pixels.
-pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
+pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<AnimationInfo> {
   let mut options = DecodeOptions::new();
   options.skip_frame_decoding(true);
   let mut decoder = read_gif(options, bytes)?;
@@ -110,7 +110,7 @@ pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
         }
         frames.push(FrameInfo {
           rect: frame_rect(frame),
-          duration_ms: (frame.delay as u32 * 10).max(1),
+          duration_ms: frame.delay as u32 * 10,
           // A transparent index lets what is under the frame show through.
           blends: frame.transparent.is_some(),
           dispose: frame.dispose.into(),
@@ -122,7 +122,14 @@ pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
     }
   }
 
-  Ok(frames.into())
+  let plays = match decoder.repeat() {
+    Repeat::Infinite => 0,
+    Repeat::Finite(repeats) => u32::from(repeats) + 1,
+  };
+  Ok(AnimationInfo {
+    frames: frames.into(),
+    plays,
+  })
 }
 
 /// The straight-alpha color of each index a frame can hold.
@@ -417,7 +424,7 @@ mod tests {
       let buffer =
         ImageBuffer::from_rgba_bytes(canvas.clone(), width as u32, height as u32).unwrap();
 
-      frames.push((buffer.data().to_vec(), (u32::from(frame.delay) * 10).max(1)));
+      frames.push((buffer.data().to_vec(), u32::from(frame.delay) * 10));
 
       match frame.dispose {
         DisposalMethod::Background => {
@@ -441,7 +448,7 @@ mod tests {
     let ended = decode_gif_frames(bytes, skip, None, None, &mut |buffer| {
       frames.push((
         buffer.data().to_vec(),
-        infos[skip + frames.len()].duration_ms,
+        infos.frames[skip + frames.len()].duration_ms,
       ));
     })
     .unwrap();
@@ -637,7 +644,7 @@ mod tests {
   }
 
   #[test]
-  fn gif_zero_delay_clamps_to_one_ms() {
+  fn gif_metadata_preserves_zero_delay() {
     let bytes = encode_test_gif(
       2,
       2,
@@ -661,7 +668,7 @@ mod tests {
       ],
     );
     assert_matches_reference(&bytes);
-    assert!(our_frames(&bytes, 0).iter().all(|(_, ms)| *ms == 1));
+    assert!(our_frames(&bytes, 0).iter().all(|(_, ms)| *ms == 0));
   }
 
   #[test]
