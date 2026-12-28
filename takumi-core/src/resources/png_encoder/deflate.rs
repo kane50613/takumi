@@ -285,7 +285,7 @@ fn common(a: &[u8], b: &[u8]) -> usize {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Search {
-  Sample,
+  Narrow,
   Greedy,
   Full,
   Sparse,
@@ -456,7 +456,7 @@ fn segment(
     stream.bytes.extend_from_slice(&[0x78, 0x9c]);
   }
   let mut block = Block::new();
-  let wide = pixel != 1 && search != Search::Sample && data.first().is_some_and(|&f| f != 0);
+  let wide = pixel != 1 && search != Search::Narrow && data.first().is_some_and(|&f| f != 0);
   let mut matches = Matches {
     data,
     stride,
@@ -474,11 +474,11 @@ fn segment(
     Search::Sparse => 1,
     Search::Greedy if pixel == 1 => 8,
     Search::Greedy => 4,
-    Search::Sample => 16,
+    Search::Narrow => 16,
     Search::Full if pixel == 1 => 128,
     Search::Full => 48,
   };
-  let lazy = search != Search::Sample && (pixel == 1 || (search == Search::Full && !wide));
+  let lazy = search != Search::Narrow && (pixel == 1 || (search == Search::Full && !wide));
   let mut at = 0;
   let mut next = None;
   let mut misses = 0usize;

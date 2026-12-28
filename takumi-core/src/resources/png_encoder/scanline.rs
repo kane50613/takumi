@@ -129,6 +129,45 @@ impl<'a> Scanlines<'a> {
 }
 
 impl Rows<'_> {
+  /// Each pair keeps one real vertical neighbour. The gaps between pairs expose
+  /// variation across the image even when many consecutive rows are identical.
+  pub(super) fn sample(self, out: &mut Vec<u8>) -> Rows<'_> {
+    const PAIRS: usize = 6;
+    let height = self.rows();
+    let mut collect = |data: &[u8]| {
+      let stride = data.len() / height;
+      if height <= PAIRS * 2 {
+        out.extend_from_slice(data);
+      } else {
+        for i in 0..PAIRS {
+          let y = (2 * i + 1) * (height - 2) / (2 * PAIRS);
+          out.extend_from_slice(&data[y * stride..(y + 2) * stride]);
+        }
+      }
+    };
+    match self {
+      Self::Rgba {
+        rgba,
+        width,
+        keep_alpha,
+      } => {
+        collect(rgba);
+        Rows::Rgba {
+          rgba: out,
+          width,
+          keep_alpha,
+        }
+      }
+      Self::Indexed { indices, width } => {
+        collect(indices);
+        Rows::Indexed {
+          indices: out,
+          width,
+        }
+      }
+    }
+  }
+
   /// Bytes each pixel takes in a scanline.
   pub(super) fn bytes_per_pixel(self) -> usize {
     match self {

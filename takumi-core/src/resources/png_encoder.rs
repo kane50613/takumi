@@ -24,76 +24,43 @@ pub struct PngEncoding {
 }
 
 impl PngEncoding {
-  /// Samples adjacent rows so that Up and Paeth see the same pixels as in the full image.
+  /// Compare the actual zlib streams for full-width pairs of rows spread across the image.
   pub fn for_pixels(pixels: Pixels<'_>) -> Self {
-    let rows = pixels.0;
+    let mut sample = Vec::new();
+    let rows = pixels.0.sample(&mut sample);
     let pixel = rows.bytes_per_pixel();
-    if let scanline::Rows::Rgba { rgba, width, .. } = rows {
-      let mut smooth = 0;
-      let mut edges = 0;
-      let mut pairs = 0;
-      for (y, row) in rgba.chunks_exact(width * 4).enumerate().step_by(32) {
-        let above = &rgba[y.saturating_sub(1) * width * 4..];
-        for (pair, up) in row.as_chunks::<8>().0.iter().zip(above.as_chunks::<8>().0) {
-          let delta = pair[0]
-            .abs_diff(pair[4])
-            .max(pair[1].abs_diff(pair[5]))
-            .max(pair[2].abs_diff(pair[6]))
-            .max(pair[3].abs_diff(pair[7]));
-          smooth += usize::from((1..=4).contains(&delta));
-          edges += usize::from(delta > 4);
-          smooth += usize::from((1..=4).contains(&pair[0].abs_diff(up[0])));
-          pairs += 1;
+    let mut bytes = Vec::new();
+    let mut best = usize::MAX;
+    let mut encoding = Self {
+      filter: Filter::NoFilter,
+      search: Search::Greedy,
+    };
+    for (filter, searches) in [
+      (Filter::NoFilter, &[Search::Greedy, Search::Full][..]),
+      (
+        Filter::Adaptive,
+        &[Search::Sparse, Search::Narrow, Search::Full][..],
+      ),
+    ] {
+      let lines = Scanlines::new(rows, filter == Filter::Adaptive);
+      bytes.clear();
+      lines.append(0..rows.rows(), &mut bytes);
+      for &search in searches {
+        let size = compress(&bytes, lines.len(), pixel, search).len();
+        // Charge the deepest search one byte per sampled row to break near ties.
+        let price = size
+          + if search == Search::Full {
+            rows.rows()
+          } else {
+            0
+          };
+        if price < best {
+          best = price;
+          encoding = Self { filter, search };
         }
       }
-      if edges * 3 > pairs {
-        return Self {
-          filter: Filter::Adaptive,
-          search: Search::Sparse,
-        };
-      }
-      if smooth * 32 < pairs {
-        return Self {
-          filter: Filter::NoFilter,
-          search: Search::Greedy,
-        };
-      }
     }
-    let mut bytes = Vec::new();
-    let mut price = |adaptive| {
-      bytes.clear();
-      let lines = Scanlines::new(rows, adaptive);
-      for start in (0..rows.rows()).step_by(if pixel == 1 { 128 } else { 64 }) {
-        lines.append(start..(start + 4).min(rows.rows()), &mut bytes);
-      }
-      compress(&bytes, lines.len(), pixel, Search::Sample).len() as u64
-    };
-    let plain = price(false);
-    let adaptive = price(true);
-    let size = bytes.len() as u64;
-    let filtered = if pixel == 1 {
-      adaptive * 4 < plain * 3
-    } else {
-      adaptive * 16 < plain * 15
-    };
-    let search = if adaptive * 16 > size * 3 && adaptive < plain {
-      Search::Sparse
-    } else if plain.min(adaptive) * 8 > size
-      || (filtered && adaptive * 20 > size)
-      || (!filtered && pixel != 1 && (plain * 64 < size || pixel == 4))
-    {
-      Search::Greedy
-    } else {
-      Search::Full
-    };
-    Self {
-      filter: if filtered {
-        Filter::Adaptive
-      } else {
-        Filter::NoFilter
-      },
-      search,
-    }
+    encoding
   }
 
   /// Writes `pixels` as image data in this encoding, as [`write_image_data`] does.
@@ -161,9 +128,7 @@ mod tests {
   use rayon::ThreadPoolBuilder;
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
-  #[cfg(feature = "rayon")]
-  use super::Search;
-  use super::{Pixels, PngEncoding, Scanlines};
+  use super::{Pixels, PngEncoding, Scanlines, Search};
   use crate::resources::image_buffer::ImageBuffer;
 
   #[cfg(feature = "rayon")]
@@ -239,7 +204,7 @@ mod tests {
   }
 
   #[test]
-  fn flat_art_encodes_unfiltered() {
+  fn repeated_flat_rows_cost_no_more_than_unfiltered_rows() {
     let rgba = band(256, 64, |x, _| {
       if x < 128 {
         [20, 40, 60, 255]
@@ -248,10 +213,14 @@ mod tests {
       }
     });
 
-    assert!(matches!(
-      PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).filter,
-      Filter::NoFilter
-    ));
+    let pixels = Pixels::rgba(&rgba, 256).unwrap();
+    let plain = PngEncoding {
+      filter: Filter::NoFilter,
+      search: Search::Greedy,
+    };
+    assert!(
+      PngEncoding::for_pixels(pixels).compressed(pixels).len() <= plain.compressed(pixels).len()
+    );
   }
 
   #[test]
