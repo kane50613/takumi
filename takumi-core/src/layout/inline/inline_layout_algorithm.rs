@@ -1183,7 +1183,7 @@ mod tests {
             .children
             .iter()
             .filter(|item| item.shape_result.is_some())
-            .map(|item| &data.text_content[item.text_offset.clone()])
+            .map(|item| item.text_slice(&data.text_content))
             .collect();
 
           format!(

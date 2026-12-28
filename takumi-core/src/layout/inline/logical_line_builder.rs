@@ -559,7 +559,7 @@ mod tests {
           Some(LineFragment::BlockInInline { .. }) => "block".to_owned(),
           Some(LineFragment::Float { .. }) => "float".to_owned(),
           None if item.inline_item.is_some() => {
-            format!("{:?}", &data.text_content[item.text_offset.clone()])
+            format!("{:?}", item.text_slice(&data.text_content))
           }
           None => "placeholder".to_owned(),
         };

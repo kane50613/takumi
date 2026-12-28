@@ -71,7 +71,7 @@ struct EllipsisShapeResult {
 
 /// Blink's `LineTruncator`: ellipsizes a line that overflows its box.
 pub(crate) struct LineTruncator<'a, 'c> {
-  /// The paragraph's text, which the line's offsets index.
+  /// The paragraph text for items without generated text.
   text: &'a str,
   line_style: &'c RenderContext,
   font: Rc<Font>,
@@ -401,7 +401,7 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
       }
 
       // Blink moves a UTF-16 code unit in; these offsets are bytes, so move a character in.
-      let text = &self.text[child.text_offset.clone()];
+      let text = child.text_slice(self.text);
 
       offset_to_fit = if offset_to_fit == 0 {
         text.chars().next().map_or(0, char::len_utf8)
@@ -476,10 +476,7 @@ mod tests {
         .iter()
         .filter(|item| item.shape_result.is_some() && !item.is_hidden_due_to_layout)
         .map(|item| {
-          let text = item
-            .text_content
-            .clone()
-            .unwrap_or_else(|| data.text_content[item.text_offset.clone()].to_owned());
+          let text = item.text_slice(&data.text_content);
 
           format!(
             "{text}@{}+{}",
@@ -590,6 +587,16 @@ mod tests {
     let block = render_tree([Node::text("\u{E9}bc")], ELLIPSIS);
 
     assert_eq!(visible_items(&block, 6.0), ["\u{E9}@0+6", "\u{2026}@6+6"]);
+  }
+
+  #[test]
+  fn ellipsis_after_a_generated_hyphen() {
+    let block = render_tree(
+      [Node::text("\u{3000}a\u{ad}b\u{200b}cdef")],
+      ".container { direction: rtl; line-clamp: 2; hyphenate-character: '-' }",
+    );
+
+    assert_eq!(line_items(&block, 7.0, 1), ["-@6+6", "\u{2026}@0+6"]);
   }
 
   #[test]
