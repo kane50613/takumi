@@ -21,8 +21,6 @@ use crate::render::sequential_frames;
 use crate::render::{HeldSample, prepare_scenes, render_span};
 /// Encode a sequence of RGBA frames into an animated WebP and write to `destination`.
 pub use crate::webp::write_animated_webp;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::webp::write_webp_lossy;
 use crate::{
   Result,
   error::Error,
@@ -30,7 +28,7 @@ use crate::{
   jpeg::write_jpeg,
   palette::Palette,
   render::{FrameSpan, SequentialScene, frame_spans},
-  webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
+  webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless, write_webp_lossy},
 };
 
 /// Lossy-encoding quality, clamped to the `0..=100` range (higher means better
@@ -72,8 +70,7 @@ pub enum OutputFormat {
     quality: Quality,
   },
 
-  /// Lossy WebP (VP8). On WASM use [`WebPLossless`](OutputFormat::WebPLossless).
-  #[cfg(not(target_arch = "wasm32"))]
+  /// Lossy WebP (VP8).
   WebP {
     /// Encoding quality.
     quality: Quality,
@@ -90,9 +87,7 @@ impl OutputFormat {
   /// Returns the MIME type for the image output format.
   pub fn content_type(&self) -> &'static str {
     match self {
-      #[cfg(not(target_arch = "wasm32"))]
-      OutputFormat::WebP { .. } => "image/webp",
-      OutputFormat::WebPLossless => "image/webp",
+      OutputFormat::WebP { .. } | OutputFormat::WebPLossless => "image/webp",
       OutputFormat::Png => "image/png",
       OutputFormat::Jpeg { .. } => "image/jpeg",
       OutputFormat::Ico => "image/x-icon",
@@ -418,7 +413,6 @@ pub fn write_image<T: Write>(
       write_image_data(&mut writer, &image_data, None).map_err(Error::encode)?;
       writer.finish().map_err(Error::encode)?;
     }
-    #[cfg(not(target_arch = "wasm32"))]
     OutputFormat::WebP { quality } => {
       write_webp_lossy(Cow::Borrowed(image), destination, quality)?;
     }

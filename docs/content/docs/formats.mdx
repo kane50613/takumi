@@ -29,7 +29,7 @@ Leave out `width` or `height` and the image fits its content.
 | `ico`           | Yes   | No        | 1 to 256 pixels a side                        |
 | `raw`           | Yes   | No        | Uncompressed RGBA, `width × height × 4` bytes |
 
-`quality` is `0` to `100`, default `75`. For WebP, `lossless` wins over `quality`. `lossless: false` alone gives quality `75`. The WebAssembly backend always writes lossless WebP.
+`quality` is `0` to `100`, default `75`. For WebP, `lossless` wins over `quality`. `lossless: false` alone gives quality `75`.
 
 PNG and APNG are lossless. If you test rendered images across versions, compare decoded pixels. The same pixels can produce different file bytes, including in PNG images embedded in ICO and SVG files.
 

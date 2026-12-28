@@ -1255,6 +1255,18 @@ impl Bits {
   }
 }
 
+#[cfg(feature = "webp")]
+pub use super::webp_reader::lossy::writer::encode_webp_lossy;
+
+#[cfg(feature = "webp")]
+pub(crate) fn alpha_stream(rgba: &[Pixel], width: usize) -> Vec<u8> {
+  let pixels: Vec<_> = rgba.iter().map(|pixel| [0, pixel[3], 0, 255]).collect();
+  let mut bits = Bits::new(vec![1]);
+  bits.write(0, 1);
+  bits.stream(&pixels, width, Stream::Image);
+  bits.finish()
+}
+
 #[cfg(test)]
 mod tests {
   use super::{MAX_RUN, MAX_SIDE, encode_webp_lossless};

@@ -1,5 +1,8 @@
 //! Lossy WebP data, which is a key frame of [VP8](https://www.rfc-editor.org/rfc/rfc6386).
 
+#[cfg(all(feature = "webp", any(target_arch = "wasm32", test)))]
+pub(crate) mod writer;
+
 use std::array;
 
 use super::lossless::Pixel;
@@ -737,6 +740,21 @@ struct Frame<'a> {
   planes: [Plane; 3],
 }
 
+impl Segment {
+  #[inline(always)]
+  fn set_steps(&mut self, moves: [i32; 5]) {
+    let index = |by: i32| (self.quantizer + by).clamp(0, 127) as usize;
+    let dc = |by| i32::from(DC_STEPS[index(by)]);
+    let ac = |by| i32::from(AC_STEPS[index(by)]) + index(by) as i32;
+
+    self.steps = [
+      [dc(moves[0]), ac(0)],
+      [dc(moves[1]) * 2, (ac(moves[2]) * 155 / 100).max(8)],
+      [dc(moves[3]).min(132), ac(moves[4])],
+    ];
+  }
+}
+
 impl<'a> Frame<'a> {
   fn new(data: &'a [u8], (width, height): (usize, usize)) -> Result<Self, DecodeFailure> {
     let units = (width.div_ceil(16), height.div_ceil(16));
@@ -835,15 +853,7 @@ impl<'a> Frame<'a> {
         segment.filter_level = self.filter_level;
       }
 
-      let index = |by: i32| (segment.quantizer + by).clamp(0, 127) as usize;
-      let dc = |by| i32::from(DC_STEPS[index(by)]);
-      let ac = |by| i32::from(AC_STEPS[index(by)]) + index(by) as i32;
-
-      segment.steps = [
-        [dc(moves[0]), ac(0)],
-        [dc(moves[1]) * 2, (ac(moves[2]) * 155 / 100).max(8)],
-        [dc(moves[3]).min(132), ac(moves[4])],
-      ];
+      segment.set_steps(moves);
     }
 
     // Whether later frames keep these probabilities.
@@ -1268,20 +1278,22 @@ fn read_above_one(bits: &mut Bits<'_>, probabilities: &[u8; 11]) -> i32 {
 
 /// Spreads the averages of a unit's blocks over their first coefficients.
 fn block_averages(averages: [i16; 16]) -> [i16; 16] {
-  let mut values = averages.map(i32::from);
+  walsh(averages.map(i32::from)).map(|value| ((value + 3) >> 3) as i16)
+}
 
-  for (step, others) in [(4, 1), (1, 4)] {
-    for start in (0..4).map(|index| index * others) {
-      let [a, b, c, d] = array::from_fn(|index| values[start + index * step]);
+fn walsh(mut values: [i32; 16]) -> [i32; 16] {
+  for _ in 0..2 {
+    let mut result = [0; 16];
+    for (x, &[a, b, c, d]) in values.as_chunks::<4>().0.iter().enumerate() {
       let (sum, difference) = (a + d, a - d);
-
-      values[start] = sum + b + c;
-      values[start + step] = difference + b - c;
-      values[start + 2 * step] = sum - b - c;
-      values[start + 3 * step] = difference - b + c;
+      result[x] = sum + b + c;
+      result[x + 4] = difference + b - c;
+      result[x + 8] = sum - b - c;
+      result[x + 12] = difference - b + c;
     }
+    values = result;
   }
-  values.map(|value| ((value + 3) >> 3) as i16)
+  values
 }
 
 /// Turns a block's coefficients into the samples they add.
@@ -1528,25 +1540,20 @@ struct Filter {
 }
 
 impl Filter {
-  /// Widens eight samples at a time so the filter fits a single vector of i16 lanes.
+  /// Filters sixteen lines at once, with the two chroma planes sharing the lanes.
   #[inline(never)]
-  #[optimize(speed)]
-  fn apply(&self, rows: &mut [[u8; 8]; 8]) {
+  fn apply(&self, rows: &mut [[u8; 16]; 8]) {
     let [p3, p2, p1, p0, q0, q1, q2, q3] = rows;
 
     if p0 == q0 && p1 == q1 {
       return;
     }
 
-    for lane in 0..8 {
-      let left3 = i16::from(p3[lane]);
-      let left2 = i16::from(p2[lane]);
-      let left1 = i16::from(p1[lane]);
-      let left = i16::from(p0[lane]);
-      let right = i16::from(q0[lane]);
-      let right1 = i16::from(q1[lane]);
-      let right2 = i16::from(q2[lane]);
-      let right3 = i16::from(q3[lane]);
+    for lane in 0..16 {
+      let [left3, left2, left1, left, right, right1, right2, right3] = [
+        p3[lane], p2[lane], p1[lane], p0[lane], q0[lane], q1[lane], q2[lane], q3[lane],
+      ]
+      .map(i16::from);
       let inner = (left3 - left2)
         .abs()
         .max((left2 - left1).abs())
@@ -1588,43 +1595,45 @@ impl Filter {
 
   /// Transposes vertical edges so both directions use the same filter.
   fn edge(&self, planes: &mut [Plane], start: usize, vertical: bool) {
-    let count = 16 / planes.len();
+    let mut rows = [[0u8; 16]; 8];
+    let lines = 16 / planes.len();
 
-    for plane in planes {
+    for (index, plane) in planes.iter().enumerate() {
       let stride = plane.stride;
 
-      for offset in (0..count).step_by(8) {
-        let mut rows = [[0; 8]; 8];
-        let start = if vertical {
-          start + offset * stride - 4
-        } else {
-          start + offset - 4 * stride
-        };
+      if vertical {
+        for y in 0..lines {
+          let row = &plane.samples[start + y * stride - 4..][..8];
 
-        for y in 0..8 {
-          let row = &plane.samples[start + y * stride..][..8];
-
-          if vertical {
-            for x in 0..8 {
-              rows[x][y] = row[x];
-            }
-          } else {
-            rows[y].copy_from_slice(row);
+          for x in 0..8 {
+            rows[x][index * lines + y] = row[x];
           }
         }
+      } else {
+        for (y, row) in rows.iter_mut().enumerate() {
+          row[index * lines..][..lines]
+            .copy_from_slice(&plane.samples[start - 4 * stride + y * stride..][..lines]);
+        }
+      }
+    }
 
-        self.apply(&mut rows);
+    self.apply(&mut rows);
 
-        for y in 0..8 {
-          let row = &mut plane.samples[start + y * stride..][..8];
+    for (index, plane) in planes.iter_mut().enumerate() {
+      let stride = plane.stride;
 
-          if vertical {
-            for x in 0..8 {
-              row[x] = rows[x][y];
-            }
-          } else {
-            row.copy_from_slice(&rows[y]);
+      if vertical {
+        for y in 0..lines {
+          let row = &mut plane.samples[start + y * stride - 4..][..8];
+
+          for x in 0..8 {
+            row[x] = rows[x][index * lines + y];
           }
+        }
+      } else {
+        for (y, row) in rows.iter().enumerate().take(7).skip(1) {
+          plane.samples[start - 4 * stride + y * stride..][..lines]
+            .copy_from_slice(&row[index * lines..][..lines]);
         }
       }
     }
