@@ -34,12 +34,14 @@ describe("a render's downloads", () => {
   test("fetch a file once for all its fragments", async () => {
     const fetch = mock(async (_url: string) => ok("icons"));
     const urls = ["https://example.com/i.svg#home", "https://example.com/i.svg#search"];
-    const images = await fetchImages({ urls, fetch });
+    const allowUrl = mock((_url: string) => true);
+    const images = await fetchImages({ urls, fetch, allowUrl });
 
     expect(images.map(({ src, data }) => [src, text(data)])).toEqual(
       urls.map((url) => [url, "icons"]),
     );
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["https://example.com/i.svg"]);
+    expect(allowUrl.mock.calls).toEqual([["https://example.com/i.svg"]]);
   });
 });
 

@@ -219,19 +219,18 @@ function startFetches<T extends { src: string }>({
   );
   const fetchOptions: FetchOptions = { fetch, timeout, signal, maxBytes, allowUrl };
   const downloads = new Map<string, Promise<ArrayBuffer>>();
-  const download = (src: string): Promise<ArrayBuffer> => {
-    const resource = withoutFragment(src);
-    const started = downloads.get(resource);
+  const download = (url: string): Promise<ArrayBuffer> => {
+    const started = downloads.get(url);
 
     if (started) {
       return started;
     }
 
     const data = fetchCache
-      ? fetchCached(src, fetchOptions, fetchCache)
-      : fetchBytes(src, { ...fetchOptions, store: storeFor(src, { store, fetch }) });
+      ? fetchCached(url, fetchOptions, fetchCache)
+      : fetchBytes(url, { ...fetchOptions, store: storeFor(url, { store, fetch }) });
 
-    downloads.set(resource, data);
+    downloads.set(url, data);
 
     return data;
   };
@@ -240,7 +239,7 @@ function startFetches<T extends { src: string }>({
     provided: [...provided.values()],
     tasks: missing.map((src) => ({
       src,
-      fetched: download(src).then((data) => ({ src, data })),
+      fetched: download(withoutFragment(src)).then((data) => ({ src, data })),
     })),
   };
 }

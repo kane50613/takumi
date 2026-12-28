@@ -47,7 +47,7 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
       try {
         const image = await renderImage(element, { ...options, signal });
 
-        cancellation.signal.throwIfAborted();
+        signal.throwIfAborted();
         controller.enqueue(image);
         controller.close();
         resolveReady();
@@ -66,7 +66,9 @@ function renderStream(element: RenderInput, options?: ImageResponseOptions) {
       }
     },
     cancel(reason) {
-      cancellation.abort(reason);
+      if (!signal.aborted) {
+        cancellation.abort(reason);
+      }
     },
   });
 

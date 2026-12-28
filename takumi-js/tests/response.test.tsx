@@ -75,6 +75,18 @@ describe("ImageResponse", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
+  test("reports an abort of the given signal that a cancel follows", async () => {
+    const onError = mock(() => {});
+    const controller = new AbortController();
+    const response = new ImageResponse(<div>Hello</div>, { signal: controller.signal, onError });
+
+    controller.abort(new Error("Too slow"));
+    await response.body?.cancel();
+
+    await expect(response.ready).rejects.toThrow("Too slow");
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
   test("still reports an error when the given signal aborts", async () => {
     const onError = mock(() => {});
     const response = new ImageResponse(<div>Hello</div>, {
