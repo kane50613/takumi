@@ -3,6 +3,12 @@
 #[cfg(feature = "webp")]
 pub(crate) mod writer;
 
+#[cfg(any(
+  all(target_arch = "x86_64", target_feature = "sse2"),
+  all(target_arch = "aarch64", target_feature = "neon"),
+  all(target_arch = "wasm32", target_feature = "simd128")
+))]
+mod inverse;
 use std::array;
 
 use super::{lossless::Pixel, scale};
@@ -922,7 +928,7 @@ impl<'a> Frame<'a> {
 
       for x in 0..across {
         let mut unit = Unit::default();
-        let mut residue = [None; 24];
+        let mut residue = [Residue::Empty; 24];
         let mut modes = [DC; 16];
         let bits = &mut self.bits;
 
@@ -1190,7 +1196,7 @@ fn read_residue(
   steps: &[[i32; 2]; 3],
   has_small_blocks: bool,
   (above, left): (&mut [u8; 9], &mut [u8; 9]),
-  residue: &mut [Option<[i32; 16]>; 24],
+  residue: &mut [Residue; 24],
 ) -> bool {
   let mut has_residue = false;
   let mut kind = 3;
@@ -1237,14 +1243,11 @@ fn read_residue(
 
         if end != 0 || coefficients[0] != 0 {
           has_residue = true;
-          residue[first_block + index] = Some(if end <= 1 {
-            [(i32::from(coefficients[0]) + 4) >> 3; 16]
+          residue[first_block + index] = if end <= 1 {
+            Residue::Dc((i32::from(coefficients[0]) + 4) >> 3)
           } else {
-            let mut block = coefficients.map(i32::from);
-
-            transform(&mut block);
-            block
-          });
+            Residue::Ac(coefficients)
+          };
         }
       }
     }
@@ -1291,9 +1294,16 @@ fn read_coefficients(
   if place > first { place } else { 0 }
 }
 
-#[inline(never)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn read_above_one(bits: &mut Bits<'_>, probabilities: &[u8; 11]) -> i32 {
-  let mut is_set = |probability| i32::from(bits.is_set(probability));
+  let mut is_set = |probability| {
+    #[cfg(target_arch = "wasm32")]
+    let bit = bits.is_set(probability);
+    #[cfg(not(target_arch = "wasm32"))]
+    let bit = bits.read(probability);
+    i32::from(bit)
+  };
 
   if is_set(probabilities[3]) == 0 {
     return if is_set(probabilities[4]) == 0 {
@@ -1460,7 +1470,7 @@ impl Plane {
     (x, y): (usize, usize),
     across: usize,
     modes: &[u8; 16],
-    residue: &[Option<[i32; 16]>; 24],
+    residue: &[Residue; 24],
   ) {
     let start = self.at(x * 16, y * 16);
     let above = start - self.stride + 16;
@@ -1541,7 +1551,7 @@ impl Plane {
   }
 
   /// Adds the residue of the small blocks of a unit, `count` across and down.
-  fn add_blocks(&mut self, (x, y): (usize, usize), count: usize, residue: &[Option<[i32; 16]>]) {
+  fn add_blocks(&mut self, (x, y): (usize, usize), count: usize, residue: &[Residue]) {
     let start = self.at(x * count * 4, y * count * 4);
 
     for (index, residue) in residue.iter().take(count * count).enumerate() {
@@ -1553,11 +1563,27 @@ impl Plane {
   }
 
   #[optimize(speed)]
-  fn add(&mut self, start: usize, residue: &Option<[i32; 16]>) {
-    let Some(residue) = residue else {
-      return;
+  fn add(&mut self, start: usize, residue: &Residue) {
+    let values = match residue {
+      Residue::Empty => return,
+      Residue::Dc(v) => [*v; 16],
+      Residue::Ac(block) => {
+        #[cfg(any(
+          all(target_arch = "x86_64", target_feature = "sse2"),
+          all(target_arch = "aarch64", target_feature = "neon"),
+          all(target_arch = "wasm32", target_feature = "simd128")
+        ))]
+        if inverse::add(&mut self.samples[start..], self.stride, block) {
+          return;
+        }
+        let mut b = block.map(i32::from);
+        transform(&mut b);
+        b
+      }
     };
-
+    self.add_pixels(start, &values);
+  }
+  fn add_pixels(&mut self, start: usize, residue: &[i32; 16]) {
     for (row, residue) in self.samples[start..]
       .chunks_mut(self.stride)
       .zip(residue.as_chunks::<4>().0)
@@ -1586,7 +1612,7 @@ impl Filter {
   /// Widens eight samples at a time so the filter fits a single vector of i16 lanes.
   #[inline(never)]
   #[optimize(speed)]
-  fn apply(&self, rows: &mut [[u8; 8]; 8]) {
+  fn apply<const WIDE: bool>(&self, rows: &mut [[u8; 8]; 8]) {
     let [p3, p2, p1, p0, q0, q1, q2, q3] = rows;
 
     if p0 == q0 && p1 == q1 {
@@ -1613,7 +1639,7 @@ impl Filter {
         & (self.is_simple | (inner <= self.inner as i16));
       let steep =
         self.is_simple | ((left1 - left).abs().max((right1 - right).abs()) > self.steep as i16);
-      let wide = self.is_wide & !steep;
+      let wide = (WIDE || (cfg!(target_arch = "wasm32") && self.is_wide)) & !steep;
       let limit = |x: i16| x.clamp(-128, 127);
       let slope = limit(
         (if steep | wide {
@@ -1664,7 +1690,11 @@ impl Filter {
         if vertical {
           rows = transpose(rows);
         }
-        self.apply(&mut rows);
+        if !cfg!(target_arch = "wasm32") && self.is_wide {
+          self.apply::<true>(&mut rows);
+        } else {
+          self.apply::<false>(&mut rows);
+        }
         if vertical {
           rows = transpose(rows);
         }
@@ -1720,4 +1750,49 @@ fn color(luma: u8, blue: u8, red: u8) -> Pixel {
     channel(luma + scaled(blue, 33050) - 17685),
     255,
   ]
+}
+
+#[derive(Clone, Copy)]
+enum Residue {
+  Empty,
+  Dc(i32),
+  Ac([i16; 16]),
+}
+#[cfg(any(
+  all(target_arch = "x86_64", target_feature = "sse2"),
+  all(target_arch = "aarch64", target_feature = "neon"),
+  all(target_arch = "wasm32", target_feature = "simd128")
+))]
+#[cfg(test)]
+#[test]
+fn inverse_matches_scalar() {
+  let mut seed = 0x9e3779b9u32;
+  for case in 0..4096 {
+    let block = array::from_fn(|i| {
+      seed ^= seed << 13;
+      seed ^= seed >> 17;
+      seed ^= seed << 5;
+      match case {
+        0 => [2047, -2048][i % 2],
+        1 => 2047,
+        2 => -2048,
+        3 => 0,
+        4 => i16::MIN,
+        5 => i16::MAX,
+        _ => (seed as i16) >> 4,
+      }
+    });
+    let mut p = Plane::new(1, 16);
+    for (i, v) in p.samples.iter_mut().enumerate() {
+      *v = (i as u8).wrapping_add(seed as u8);
+    }
+    let mut expected = p.samples.clone();
+    let start = p.at(0, 0);
+    let mut values = block.map(i32::from);
+    transform(&mut values);
+    p.add_pixels(start, &values);
+    std::mem::swap(&mut p.samples, &mut expected);
+    p.add(start, &Residue::Ac(block));
+    assert_eq!(p.samples, expected, "case {case}");
+  }
 }

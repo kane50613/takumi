@@ -4,7 +4,7 @@ use std::array;
 
 use super::{
   BANDS, DC, DEFAULT_PROBABILITIES, GRADIENT, HORIZONTAL, LARGE, MODE_PROBABILITIES, Plane,
-  Segment, UPDATE_PROBABILITIES, VERTICAL, ZIGZAG, block_averages, transform, walsh,
+  Residue, Segment, UPDATE_PROBABILITIES, VERTICAL, ZIGZAG, block_averages, walsh,
 };
 use crate::resources::webp_writer::alpha_stream;
 
@@ -513,9 +513,7 @@ impl Plane {
         return None;
       }
       *block = levels;
-      let mut values = decoded.map(i32::from);
-      transform(&mut values);
-      self.add(at, &Some(values));
+      self.add(at, &Residue::Ac(decoded));
     }
     blocks.copy_from_slice(&small);
     Some(mask)
@@ -556,11 +554,9 @@ impl Plane {
       }
     }
     for (i, block) in rebuilt[..blocks.len()].iter().enumerate() {
-      let mut values = block.map(i32::from);
-      transform(&mut values);
       self.add(
         start + 4 * (i / count * self.stride + i % count),
-        &Some(values),
+        &Residue::Ac(*block),
       );
     }
   }
