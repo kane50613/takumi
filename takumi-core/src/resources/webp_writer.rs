@@ -774,6 +774,10 @@ fn groups(
     map = split;
   }
 
+  // VP8L infers the number of tables from the largest index in the map.
+  let last = map.iter().map(|pixel| pixel[1]).max().unwrap_or(0);
+
+  histograms.truncate(usize::from(last) + 1);
   (map, histograms)
 }
 
@@ -1036,6 +1040,40 @@ mod tests {
   use super::{MAX_RUN, MAX_SIDE, encode_webp_lossless};
   use image_webp::WebPDecoder;
   use std::io::Cursor;
+
+  #[test]
+  fn an_unused_last_group_does_not_shift_the_pixels() {
+    let mut state = 1_u32;
+    let rgba: Vec<u8> = (0..96 * 32)
+      .flat_map(|index| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [red, green, blue, _] = state.to_be_bytes();
+
+        match index % 96 / 32 {
+          0 => [0, 0, 0, 255],
+          1 => [red & 1, green & 1, blue & 1, 255],
+          _ => [red, green, blue, 255],
+        }
+      })
+      .collect();
+    let encoded = encode_webp_lossless(&rgba, (96, 32), false).unwrap();
+    let mut decoder = WebPDecoder::new(Cursor::new(&encoded)).unwrap();
+    let mut rgb = vec![0; decoder.output_buffer_size().unwrap()];
+
+    decoder.read_image(&mut rgb).unwrap();
+    assert!(
+      rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(rgba.as_chunks::<4>().0)
+        .all(|(pixel, source)| pixel == &source[..3])
+    );
+    assert_eq!(
+      encoded,
+      include_bytes!("../../tests/webp/three-groups.webp")
+    );
+  }
 
   #[test]
   fn repeated_tiles() {
