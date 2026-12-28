@@ -1,16 +1,16 @@
 ---
 title: 64 KB 的 README 動畫橫幅
-description: 我們的 README 橫幅原本是 800 KB 的 WebP，現在是一個裝了十二張小圖的 SVG，用 JSX 和幾段 CSS keyframes 做成。這篇教你做一個自己的。
+description: 我們的 README 橫幅原本是 720 KB 的 WebP，現在是一個裝了十二張小圖的 SVG，用 JSX 和幾段 CSS keyframes 做成。這篇教你做一個自己的。
 date: 2026-12-28
 authors: [kane]
 tags: [Tech]
 image: /blog/animated-readme/cover.webp
-source: "52309ca24ed3"
+source: "abc797277c0c"
 ---
 
 ![六個方格拼成 TAKUMI。每一格會滑開，露出發票、圖表、票券等小圖。](/blog/animated-readme/banner.svg)
 
-我們 README 最上面的橫幅，原本是一個 800 KB 的 WebP 動畫。我問 Claude 能不能設計得更多元，檔案又更小。「不一定要是 WebP，GIF 也可以？Be creative.」
+我們 README 最上面的橫幅，原本是一個 720 KB 的 WebP 動畫。我問 Claude 能不能設計得更多元，檔案又更小。「不一定要是 WebP，GIF 也可以？Be creative.」
 
 結果它做了一個 SVG。檔案 64 KB，GitHub 用 gzip 傳出去只有 18 KB。動畫一輪 13 秒，每個字母後面藏了兩張圖，放多大都清楚。裡面的圖是 Takumi 用 JSX 畫的，再由檔案裡的 CSS 讓它們動起來。
 
@@ -107,7 +107,7 @@ await Bun.write(
 這個檔案 13 KB，用 gzip 傳是 3 KB。放進 README 的方法跟一般圖片一樣：
 
 ```md
-![發票、票券和分享圖](./banner.svg)
+![Invoices, tickets and share cards](./banner.svg)
 ```
 
 替代文字要好好寫，用螢幕報讀器的人只聽得到這一句。
