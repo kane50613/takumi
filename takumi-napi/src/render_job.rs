@@ -49,7 +49,7 @@ impl RenderJob {
   }
 
   /// The SVG options of the render.
-  pub(crate) fn svg(&mut self) -> Result<takumi_svg::RenderOptions<'_>> {
+  pub(crate) fn svg(&mut self) -> Result<takumi_svg::SvgOptions<'_>> {
     let (options, node, draw) = self.inputs()?;
 
     options.svg(node, draw).map_err(map_error)
