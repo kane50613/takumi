@@ -1,3 +1,79 @@
+## takumi-core@0.41.2
+
+### `text-fit` works with soft hyphens and with tables across pages
+
+With `text-fit` and `letter-spacing` or `word-spacing`, the hyphen at a soft hyphen stayed small and touched the letter before it, and some words made the render fail. The hyphen now scales with its text and counts toward the width of the line.
+
+A PDF could fail to render when a table inside a `text-fit` paragraph continued on another page. It now breaks as any other table does.
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### A GIF without a width or height no longer stops the render
+
+A GIF whose header gives a width or height of 0 is now treated as an image that failed to load, and the rest of the document renders.
+
+### Right-to-left text can end in a hyphen and an ellipsis
+
+A narrow paragraph with `line-clamp` now renders when it starts with a full-width space and the last visible line breaks at a soft hyphen.
+
+### A `box-shadow` without a colour is drawn
+
+`box-shadow: 8px 8px 0` drew nothing. It now uses the element's text colour, as browsers do. Write `transparent` to keep such a shadow hidden.
+
+### Very thick or very enlarged curves render at once
+
+A curved line millions of pixels thick or enlarged millions of times, such as a wavy underline or the border of a rounded box, could take minutes to render. It now renders at once. Curves at ordinary sizes are drawn as before.
+
+### JPEG images decode in half the time in the WASM build
+
+The WASM build decodes JPEG images about twice as fast and is smaller. Colors now match Chrome's, which moves a pixel by a few levels out of 255 in some images. A damaged JPEG draws the part that can be read, or reports that it failed to load.
+
+### Pasted line separators no longer break a PDF
+
+Text copied from a document or a CMS can hold U+2028 or U+2029, which nobody sees. A PDF failed with an error about a missing glyph, and an image drew an empty box. They now draw as a space, as in Chrome.
+
+### The WebAssembly module is about 130 KB smaller
+
+`@takumi-rs/wasm` and `takumi-pdf` now read WebP images with a decoder of Takumi's own, and `@takumi-rs/wasm` writes lossless WebP files with its own encoder. The files it writes stay byte for byte the same.
+
+### Tables inside captions can span PDF pages
+
+A PDF could fail to render when a table inside a `<caption>` continued onto another page. The nested table now breaks across pages the same way it does on its own.
+
+### Inset shadows follow `corner-shape`
+
+An inset `box-shadow` on a box with `corner-shape: bevel`, `scoop` or another shape was cut with round corners. Its inner edge now has the shape of the box.
+
+A mask that uses `mask-composite` or `mask-clip` no longer prepares its layers twice.
+
+### Newer font libraries
+
+Fonts are read with `skrifa` 0.50 and shaped with `harfrust` 0.16. Text in a variable font with a non-default `font-stretch` can move by less than 0.1px.
+
+### Repeated backgrounds and masks render faster
+
+A repeating `background-image` or `mask-image` now draws only the tiles in view. The output is unchanged.
+
+### Percentage margins work on floats and inline elements
+
+A percentage `margin` on a float, an `inline-block`, or an image in a line was ignored. So was a percentage `margin` or `padding` on a `<span>`. Two columns of `float: left; width: 40%; margin-right: 10%` now have their gap.
+
+- In right-to-left text, the left and right margins of an `inline-block` no longer swap.
+- `text-indent: calc(1px - 100%)` is no longer ignored.
+- With `unicode-bidi: plaintext`, a tab in a right-to-left paragraph no longer reverses the words around it.
+
+### An SVG is recognised by its root element
+
+An image was read as SVG when `<svg` appeared anywhere in it.
+
+- A URL with `<svg` in its query, or an HTML page with an inline SVG, is no longer read as an SVG.
+- An SVG with a long comment or doctype before its root now reaches PDF and SVG output as an SVG.
+- An SVG that mentions `<svg` in a leading comment keeps its `currentColor` in PDF and SVG output.
+
+Inside an SVG, `<image>` draws `image/x-png`, `image/apng` and `image/pjpeg` data URLs, and `systemLanguage="EN"` matches as `en` does.
+
 ## takumi-core@0.41.1
 
 ### Render a still stretch of an animation once
