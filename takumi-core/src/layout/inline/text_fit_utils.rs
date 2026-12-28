@@ -8,6 +8,7 @@ use std::rc::Rc;
 use super::{
   image_glyph,
   inline_item::{InlineItem, InlineItemType},
+  inline_item_result::HyphenResult,
   inline_layout_algorithm::LineBoxFragment,
   inline_node::InlineNode,
   inline_node_data::InlineNodeData,
@@ -240,13 +241,20 @@ fn compute_additional_paint_time_scale(
       scale,
       context,
     );
-    let (shape_result, _) = fit_shaper.shape(
-      item,
-      child.text_offset.start,
-      child.text_offset.end,
-      &font,
-      &font.description,
-    );
+    let shape_result = match &child.text_content {
+      Some(text) => HarfBuzzShaper::new(text).shape_all(&font, item.direction()),
+      None => {
+        fit_shaper
+          .shape(
+            item,
+            child.text_offset.start,
+            child.text_offset.end,
+            &font,
+            &font.description,
+          )
+          .0
+      }
+    };
 
     flexible_total_size += shape_result.snapped_width().clamp_negative_to_zero();
   }
@@ -307,7 +315,8 @@ impl<'c> InlineNode<'c> {
         };
         let font = items_data.fonts.get(object.context());
 
-        if has_fixed_spacing(&font.description) {
+        // Generated text, such as a hyphen, takes no spacing.
+        if child.text_content.is_none() && has_fixed_spacing(&font.description) {
           let (nospacing_shape, _) = fit_shaper.shape(
             item,
             child.text_offset.start,
@@ -440,7 +449,8 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
           &font,
           &percentage_spacing_description(&font.description),
         );
-        let size = nospacing_shape.snapped_width().clamp_negative_to_zero();
+        let size =
+          nospacing_shape.snapped_width().clamp_negative_to_zero() + item.hyphen_inline_size();
 
         flexible_total_size += size;
         static_total_size += item.inline_size - size;
@@ -519,6 +529,17 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
 
       item.inline_size = shape_result.snapped_width().clamp_negative_to_zero();
       static_total_size += item.inline_size - size_without_spacing;
+      flexible_total_size += size_without_spacing;
+
+      if item.is_hyphenated
+        && let Some(hyphen) = item.hyphen.take()
+      {
+        let hyphen = HyphenResult::shape(hyphen.text, &scaled_font, item.item.direction());
+
+        item.inline_size += hyphen.inline_size();
+        flexible_total_size += hyphen.inline_size();
+        item.hyphen = Some(hyphen);
+      }
 
       item.shape_result = Some(Rc::new(ShapeResultView::create_from_result(&Rc::new(
         shape_result,
@@ -527,7 +548,6 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
         scale: 1.0,
         font: Some(scaled_font),
       });
-      flexible_total_size += size_without_spacing;
     }
 
     // The paint-time scale that fills the line after the font scale.
