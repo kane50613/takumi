@@ -264,4 +264,5 @@ fn filtered_inline_svg_embeds_as_a_standalone_document() {
 
   assert!(embedded.starts_with("<svg "));
   assert!(embedded.contains(r#" xmlns="http://www.w3.org/2000/svg""#));
+  assert!(embedded.contains(r#" xmlns:xlink="http://www.w3.org/1999/xlink""#));
 }

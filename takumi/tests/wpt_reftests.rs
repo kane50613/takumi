@@ -327,6 +327,8 @@ fn xml_text(markup: &str) -> Option<String> {
       rest = after;
     } else if let Some(comment) = rest.strip_prefix("<!--") {
       rest = comment.split_once("-->")?.1;
+    } else if let Some(instruction) = rest.strip_prefix("<?") {
+      rest = instruction.split_once("?>")?.1;
     } else {
       let (entity, after) = rest.strip_prefix('&')?.split_once(';')?;
 
