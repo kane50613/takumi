@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::{borrow::Borrow, io::Write, mem, ops::Range};
+use std::{io::Write, ops::Range};
 
 use crate::{
   Result,
@@ -13,23 +13,26 @@ pub(crate) use portable::{encode_animated_webp, write_webp_lossless, write_webp_
 
 pub(super) const U24_MAX: u32 = 0xffffff;
 
-fn pixels_visibly_equal(a: &[u8; 4], b: &[u8; 4]) -> bool {
+pub(crate) fn pixels_visibly_equal(a: &[u8; 4], b: &[u8; 4]) -> bool {
   a == b || (a[3] == 0 && b[3] == 0)
 }
 
-/// The bounding box of visibly differing pixels between two images of equal size, with its origin
-/// rounded down to even as the ANMF container stores offsets halved, `None` when none differ.
+#[cfg(test)]
 fn changed_region(previous: &Bitmap, current: &Bitmap) -> Option<FrameRegion> {
-  let changed = FrameRegion::changed(previous, current, pixels_visibly_equal)?;
+  FrameRegion::changed(previous, current, pixels_visibly_equal).map(aligned)
+}
+
+/// ANMF stores offsets in pairs of pixels.
+fn aligned(changed: FrameRegion) -> FrameRegion {
   let x = changed.x & !1;
   let y = changed.y & !1;
 
-  Some(FrameRegion {
+  FrameRegion {
     x,
     y,
     width: changed.x + changed.width - x,
     height: changed.y + changed.height - y,
-  })
+  }
 }
 
 impl FrameRegion {
@@ -50,22 +53,6 @@ pub(super) struct FramePlacement {
 }
 
 impl FramePlacement {
-  pub(super) fn first(image: &Bitmap, options: &AnimatedWebpOptions) -> Self {
-    Self {
-      region: FrameRegion::full(image.width(), image.height()),
-      blend: options.blend,
-    }
-  }
-
-  fn can_diff(
-    previous: &Bitmap,
-    current: &Bitmap,
-    canvas: (u32, u32),
-    options: &AnimatedWebpOptions,
-  ) -> bool {
-    !options.dispose && previous.dimensions() == canvas && current.dimensions() == canvas
-  }
-
   fn preserve_unchanged(&mut self, previous: &Bitmap, source: &mut Cow<'_, Bitmap>) {
     let region = self.region;
     let width = previous.width() as usize;
@@ -93,85 +80,6 @@ impl FramePlacement {
       }
       self.blend = true;
     }
-  }
-
-  /// Placement for `current` relative to `previous`, or `None` when the frames
-  /// are identical and should merge into one longer frame.
-  pub(super) fn next(
-    previous: &Bitmap,
-    current: &Bitmap,
-    canvas_width: u32,
-    canvas_height: u32,
-    options: &AnimatedWebpOptions,
-  ) -> Option<Self> {
-    if Self::can_diff(previous, current, (canvas_width, canvas_height), options) {
-      let region = changed_region(previous, current)?;
-
-      // No-blend so the rectangle replaces the canvas; blending would compose the
-      // two alphas instead of matching the source frame.
-      return Some(Self {
-        region,
-        blend: false,
-      });
-    }
-
-    if previous.dimensions() == current.dimensions() && previous.as_raw() == current.as_raw() {
-      return None;
-    }
-
-    Some(Self {
-      region: FrameRegion::full(current.width(), current.height()),
-      blend: options.blend,
-    })
-  }
-}
-
-/// A run of identical frames merged into one, with where it lands on the canvas.
-pub(super) struct UniqueFrame<T> {
-  pub image: T,
-  pub placement: FramePlacement,
-  pub duration_ms: u64,
-}
-
-impl<T: Borrow<Bitmap>> UniqueFrame<T> {
-  pub(super) fn first(image: T, duration_ms: u32, options: &AnimatedWebpOptions) -> Self {
-    Self {
-      placement: FramePlacement::first(image.borrow(), options),
-      duration_ms: u64::from(duration_ms),
-      image,
-    }
-  }
-
-  /// Lengthens this frame when `image` looks the same, or starts the next frame
-  /// from `image` and returns this one finished.
-  pub(super) fn push(
-    &mut self,
-    image: T,
-    duration_ms: u32,
-    canvas_width: u32,
-    canvas_height: u32,
-    options: &AnimatedWebpOptions,
-  ) -> Option<Self> {
-    let duration_ms = u64::from(duration_ms);
-    let Some(placement) = FramePlacement::next(
-      self.image.borrow(),
-      image.borrow(),
-      canvas_width,
-      canvas_height,
-      options,
-    ) else {
-      self.duration_ms = self.duration_ms.saturating_add(duration_ms);
-      return None;
-    };
-
-    Some(mem::replace(
-      self,
-      Self {
-        image,
-        placement,
-        duration_ms,
-      },
-    ))
   }
 }
 

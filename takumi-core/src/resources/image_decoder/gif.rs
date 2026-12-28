@@ -11,7 +11,10 @@ use super::{
   MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, check_dimensions, check_max_dimensions,
   detect_image_format, fit_to_target,
 };
-use crate::{geometry::Rect, resources::image_buffer::ImageBuffer};
+use crate::resources::{
+  canvas::{Area, Canvas},
+  image_buffer::ImageBuffer,
+};
 
 pub(crate) fn is_gif(bytes: &[u8]) -> bool {
   matches!(detect_image_format(bytes), Some(DetectedImageFormat::Gif))
@@ -50,12 +53,22 @@ fn check_frame_size(frame: &Frame) -> DecodeResult<()> {
 }
 
 /// The frame's rectangle within the logical screen.
-fn frame_rect(frame: &Frame) -> Rect<u32> {
-  Rect {
-    left: frame.left as u32,
-    top: frame.top as u32,
-    right: frame.left as u32 + frame.width as u32,
-    bottom: frame.top as u32 + frame.height as u32,
+fn frame_rect(frame: &Frame) -> Area {
+  (
+    frame.left.into(),
+    frame.top.into(),
+    frame.width.into(),
+    frame.height.into(),
+  )
+}
+
+impl From<DisposalMethod> for Dispose {
+  fn from(value: DisposalMethod) -> Self {
+    match value {
+      DisposalMethod::Background => Self::Background,
+      DisposalMethod::Previous => Self::Previous,
+      _ => Self::Keep,
+    }
   }
 }
 
@@ -96,20 +109,11 @@ pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
           break;
         }
         frames.push(FrameInfo {
-          rect: (
-            frame.left as u32,
-            frame.top as u32,
-            frame.width as u32,
-            frame.height as u32,
-          ),
+          rect: frame_rect(frame),
           duration_ms: (frame.delay as u32 * 10).max(1),
           // A transparent index lets what is under the frame show through.
           blends: frame.transparent.is_some(),
-          dispose: match frame.dispose {
-            DisposalMethod::Background => Dispose::Background,
-            DisposalMethod::Previous => Dispose::Previous,
-            _ => Dispose::Keep,
-          },
+          dispose: frame.dispose.into(),
         });
       }
       Ok(None) => break,
@@ -119,19 +123,6 @@ pub(crate) fn gif_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
   }
 
   Ok(frames.into())
-}
-
-/// Rows and columns of the rect that fall inside the canvas, plus the rect's unclamped pixel
-/// stride.
-fn clamped_span(rect: Rect<u32>, canvas_width: u32, canvas_height: u32) -> (u32, usize, usize) {
-  let cols = rect.right.min(canvas_width).saturating_sub(rect.left) as usize;
-  let rows = if cols == 0 {
-    0
-  } else {
-    rect.bottom.min(canvas_height).saturating_sub(rect.top)
-  };
-  let stride = (rect.right - rect.left) as usize;
-  (rows, cols, stride)
 }
 
 /// The straight-alpha color of each index a frame can hold.
@@ -157,29 +148,23 @@ impl FrameColors {
     Self(colors)
   }
 
-  /// Overwrites the canvas rect with the colors of the frame's `indices`, but for the transparent
-  /// one.
-  fn blit(&self, canvas: &mut [u8], canvas_size: (u32, u32), rect: Rect<u32>, indices: &[u8]) {
-    let (rows, cols, stride) = clamped_span(rect, canvas_size.0, canvas_size.1);
-    for row in 0..rows {
-      let dst_row = ((rect.top + row) * canvas_size.0 + rect.left) as usize * 4;
-      let target = canvas[dst_row..][..cols * 4].as_chunks_mut::<4>().0;
-      let source = &indices[row as usize * stride..][..cols];
-
+  fn blit(
+    &self,
+    canvas: &mut Canvas,
+    size: (u32, u32),
+    rect: Area,
+    dispose: Dispose,
+    indices: &[u8],
+  ) {
+    canvas.draw(size, rect, dispose, |row, target, _| {
+      let source = &indices[row * rect.2 as usize..][..target.len()];
       for (pixel, &index) in target.iter_mut().zip(source) {
         let color = self.0[usize::from(index)];
-
-        *pixel = if color[3] == 0 { *pixel } else { color };
+        if color[3] != 0 {
+          *pixel = color;
+        }
       }
-    }
-  }
-}
-
-fn clear_rect(canvas: &mut [u8], canvas_size: (u32, u32), rect: Rect<u32>) {
-  let (rows, cols, _) = clamped_span(rect, canvas_size.0, canvas_size.1);
-  for row in 0..rows {
-    let dst_row = ((rect.top + row) * canvas_size.0 + rect.left) as usize * 4;
-    canvas[dst_row..dst_row + cols * 4].fill(0);
+    });
   }
 }
 
@@ -198,7 +183,7 @@ pub(crate) fn decode_gif_frames(
 
   let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
   // GIF alpha is 0 or 255, so the canvas is already premultiplied.
-  let mut canvas = vec![0_u8; width as usize * height as usize * 4];
+  let mut canvas = Canvas::default();
   let mut scratch = Vec::new();
   let mut total_pixels: u64 = 0;
   let mut pushed = 0_usize;
@@ -251,45 +236,18 @@ pub(crate) fn decode_gif_frames(
     // With a target, the composited canvas resamples down instead of cloning.
     let keep = current >= skip;
     let last_needed = keep && limit.is_some_and(|limit| pushed + 1 >= limit);
-    let buffer = match dispose {
-      DisposalMethod::Any | DisposalMethod::Keep => {
-        colors.blit(&mut canvas, (width, height), rect, &scratch);
-        if !keep {
-          None
-        } else if let Some(target) = target {
-          Some(target.resample(&canvas, (width, height)))
-        } else if last_needed {
-          // The canvas is never read again: emit it without cloning.
-          Some(ImageBuffer::from_premultiplied_rgba(
-            take(&mut canvas),
-            width,
-            height,
-          ))
+    colors.blit(&mut canvas, (width, height), rect, dispose.into(), &scratch);
+    if keep {
+      let buffer = if let Some(target) = target {
+        target.resample(canvas.pixels.as_flattened(), (width, height))
+      } else {
+        let pixels = if last_needed {
+          take(&mut canvas.pixels)
         } else {
-          Some(ImageBuffer::from_premultiplied_rgba(
-            canvas.clone(),
-            width,
-            height,
-          ))
-        }
-      }
-      DisposalMethod::Background | DisposalMethod::Previous => {
-        let buffer = keep.then(|| {
-          let mut out = canvas.clone();
-          colors.blit(&mut out, (width, height), rect, &scratch);
-          match target {
-            Some(target) => target.resample(&out, (width, height)),
-            None => ImageBuffer::from_premultiplied_rgba(out, width, height),
-          }
-        });
-        if matches!(dispose, DisposalMethod::Background) {
-          clear_rect(&mut canvas, (width, height), rect);
-        }
-        buffer
-      }
-    };
-
-    if let Some(buffer) = buffer {
+          canvas.pixels.clone()
+        };
+        ImageBuffer::from_premultiplied_rgba(pixels.into_flattened(), width, height)
+      };
       push(Arc::new(buffer.ok_or(DecodeError::InvalidBuffer)?));
       pushed += 1;
       if limit.is_some_and(|limit| pushed >= limit) {
@@ -325,9 +283,19 @@ pub(crate) fn decode_gif_frame_alone(
   decoder.read_into_buffer(&mut indices).ok()?;
 
   // GIF alpha is 0 or 255, so the canvas is already premultiplied.
-  let mut canvas = vec![0; canvas_width as usize * canvas_height as usize * 4];
-  colors.blit(&mut canvas, (canvas_width, canvas_height), rect, &indices);
-  let buffer = ImageBuffer::from_premultiplied_rgba(canvas, canvas_width, canvas_height)?;
+  let mut canvas = Canvas::default();
+  colors.blit(
+    &mut canvas,
+    (canvas_width, canvas_height),
+    rect,
+    Dispose::Keep,
+    &indices,
+  );
+  let buffer = ImageBuffer::from_premultiplied_rgba(
+    canvas.pixels.into_flattened(),
+    canvas_width,
+    canvas_height,
+  )?;
 
   fit_to_target(buffer, target).ok()
 }
@@ -338,17 +306,16 @@ mod tests {
 
   #[test]
   fn frames_starting_outside_the_canvas_clear_nothing() {
-    let mut canvas = vec![255_u8; 4 * 4 * 4];
-    let rect = Rect {
-      left: 6,
-      right: 8,
-      top: 3,
-      bottom: 5,
-    };
-
-    clear_rect(&mut canvas, (4, 4), rect);
-    FrameColors([[u8::MAX; 4]; 256]).blit(&mut canvas, (4, 4), rect, &[0; 2 * 2]);
-    assert!(canvas.iter().all(|byte| *byte == 255));
+    let mut canvas = Canvas::default();
+    canvas.replace(vec![[255; 4]; 16], (6, 3, 2, 2), Dispose::Background);
+    FrameColors([[u8::MAX; 4]; 256]).blit(
+      &mut canvas,
+      (4, 4),
+      (6, 3, 2, 2),
+      Dispose::Keep,
+      &[0; 4],
+    );
+    assert_eq!(canvas.pixels, vec![[255; 4]; 16]);
   }
 
   /// A 1x1 logical screen holding one 65535x65535 frame.

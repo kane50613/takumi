@@ -23,11 +23,13 @@ use crate::render::{HeldSample, prepare_scenes, render_span};
 pub use crate::webp::write_animated_webp;
 use crate::{
   Result,
-  error::Error,
+  error::{Error, WebPError},
+  gif::shown_alike,
   gif::write_gif,
   jpeg::write_jpeg,
   palette::Palette,
   render::{FrameSpan, SequentialScene, frame_spans},
+  webp::pixels_visibly_equal,
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless, write_webp_lossy},
 };
 
@@ -285,7 +287,8 @@ pub struct AnimatedWebpOptions {
   pub dispose: bool,
   /// Number of times to loop; `None` means infinite loop.
   pub loop_count: Option<u16>,
-  /// Encode losslessly. When `true`, `quality` is ignored.
+  /// Encode losslessly. When `true`, `quality` is ignored. Otherwise frames may still use
+  /// lossless coding for vertical ramps or to preserve unchanged translucent pixels.
   pub lossless: bool,
   /// Quality in range `0..=100` for lossy encoding; ignored when `lossless`.
   #[builder(default = 75)]
@@ -325,10 +328,12 @@ pub struct AnimatedGifOptions {
   pub loop_count: Option<u16>,
 }
 
+const BROWSER_RAISED_GIF_DELAY: u16 = 1;
+
 /// Times frames in GIF89a's Delay Time (section 23, hundredths of a second), so each one ends as
 /// near its own time as that allows and the rounding never adds up.
 #[derive(Default)]
-struct GifClock {
+pub(crate) struct GifClock {
   /// When the last frame ends, in milliseconds.
   wanted_ms: u64,
   /// When its delays make it end, in hundredths of a second.
@@ -523,37 +528,43 @@ where
     });
   }
 
-  let frames = HeldFrames {
-    frames: once(Ok(first)).chain(frames),
-    clock: GifClock::default(),
-    held: None,
-  };
-
+  let frames = FrameRuns::new(
+    once(Ok(first)).chain(frames),
+    FrameTiming::Gif(GifClock::default()),
+  );
   write_gif(frames, (width as u16, height as u16), destination, options)
 }
 
-/// The longest GIF delay, in hundredths of a second, that browsers raise to 100ms.
-const BROWSER_RAISED_GIF_DELAY: u16 = 1;
-
-/// Frames with each run of equal images made one frame shown for the run's summed delay.
-///
-/// A run splits where the sum would pass `u16::MAX`. A frame of 10ms or less ends the run, since
-/// browsers raise such a delay to 100ms and the merged frame would play shorter than the frames
-/// would one by one.
-struct HeldFrames<I, F> {
-  frames: I,
-  clock: GifClock,
-  /// The frame shown and its delay so far, in hundredths of a second.
-  held: Option<(F, u16)>,
+pub(crate) struct FrameRun<F> {
+  pub frame: F,
+  pub region: FrameRegion,
+  pub delay: u64,
 }
 
-impl<I, F> Iterator for HeldFrames<I, F>
-where
-  I: Iterator<Item = Result<F>>,
-  F: Borrow<AnimationFrame>,
-{
-  type Item = Result<(F, u16)>;
+pub(crate) enum FrameTiming {
+  Gif(GifClock),
+  Png,
+  Webp,
+}
 
+pub(crate) struct FrameRuns<I, F> {
+  frames: I,
+  timing: FrameTiming,
+  held: Option<FrameRun<F>>,
+}
+
+impl<I, F> FrameRuns<I, F> {
+  pub(crate) fn new(frames: I, timing: FrameTiming) -> Self {
+    Self {
+      frames,
+      timing,
+      held: None,
+    }
+  }
+}
+
+impl<I: Iterator<Item = Result<F>>, F: Borrow<AnimationFrame>> Iterator for FrameRuns<I, F> {
+  type Item = Result<FrameRun<F>>;
   fn next(&mut self) -> Option<Self::Item> {
     loop {
       let frame = match self.frames.next() {
@@ -561,31 +572,54 @@ where
         Some(Err(error)) => return Some(Err(error)),
         None => return self.held.take().map(Ok),
       };
-      let delay = self.clock.delay(frame.borrow().duration_ms);
-
-      match &mut self.held {
-        Some((held, held_delay))
-          if *held_delay > BROWSER_RAISED_GIF_DELAY
-            && delay > BROWSER_RAISED_GIF_DELAY
-            && held_delay.checked_add(delay).is_some()
-            && shows_same_image(held, &frame) =>
-        {
-          *held_delay += delay;
+      let AnimationFrame { image, duration_ms } = frame.borrow();
+      let delay = match &mut self.timing {
+        FrameTiming::Gif(clock) => u64::from(clock.delay(*duration_ms)),
+        FrameTiming::Png => u64::from(duration_ms_to_apng_delay(*duration_ms)),
+        FrameTiming::Webp => u64::from(*duration_ms),
+      };
+      let region = if let Some(held) = &mut self.held {
+        let previous = &held.frame.borrow().image;
+        if previous.dimensions() != image.dimensions() {
+          return Some(Err(if matches!(self.timing, FrameTiming::Webp) {
+            WebPError::MixedFrameDimensions.into()
+          } else {
+            Error::MixedAnimationFrameDimensions
+          }));
         }
-        held => {
-          if let Some(shown) = held.replace((frame, delay)) {
-            return Some(Ok(shown));
+        let changed = match self.timing {
+          FrameTiming::Gif(_) => FrameRegion::changed(previous, image, shown_alike),
+          FrameTiming::Png => FrameRegion::changed(previous, image, PartialEq::eq),
+          FrameTiming::Webp => FrameRegion::changed(previous, image, pixels_visibly_equal),
+        };
+        let sum = held.delay.saturating_add(delay);
+        // Browsers round GIF delays of one centisecond or less up to 100 ms.
+        let merge = match self.timing {
+          FrameTiming::Gif(_) => {
+            held.delay > u64::from(BROWSER_RAISED_GIF_DELAY)
+              && delay > u64::from(BROWSER_RAISED_GIF_DELAY)
+              && sum <= u64::from(u16::MAX)
           }
+          FrameTiming::Png => sum <= u64::from(u16::MAX),
+          FrameTiming::Webp => true,
+        };
+        if changed.is_none() && merge {
+          held.delay = sum;
+          continue;
         }
+        changed.unwrap_or(FrameRegion::ORIGIN)
+      } else {
+        FrameRegion::full(image.width(), image.height())
+      };
+      if let Some(run) = self.held.replace(FrameRun {
+        frame,
+        region,
+        delay,
+      }) {
+        return Some(Ok(run));
       }
     }
   }
-}
-
-fn shows_same_image<F: Borrow<AnimationFrame>>(a: &F, b: &F) -> bool {
-  let (a, b) = (&a.borrow().image, &b.borrow().image);
-
-  a.dimensions() == b.dimensions() && a.as_raw() == b.as_raw()
 }
 
 /// Encode a sequence of RGBA frames into an animated PNG and write to `destination`.
@@ -631,44 +665,17 @@ where
 
   encoder.set_color(first_pixels.color_type());
 
-  let mut writer = encoder.write_header().map_err(Error::encode)?;
-  let mut animation_control = [0; 8];
-
-  animation_control[..4].copy_from_slice(&frame_count.to_be_bytes());
-  animation_control[4..].copy_from_slice(&u32::from(options.loop_count.unwrap_or(0)).to_be_bytes());
-  writer
-    .write_chunk(acTL, &animation_control)
-    .map_err(Error::encode)?;
-
-  let mut sequence = 0_u32;
-  let mut written = 0_u32;
-  let mut previous: Option<F> = None;
-
-  for frame in once(Ok(first)).chain(frames) {
-    let frame = frame?;
-    let AnimationFrame { image, duration_ms } = frame.borrow();
-
-    if image.width() != width || image.height() != height {
-      return Err(Error::MixedAnimationFrameDimensions);
-    }
-    if written == frame_count {
-      return Err(frame_count_mismatch());
-    }
-
-    // A held frame still writes its own `fcTL`, so the count in `acTL` stays the caller's.
-    let region = match &previous {
-      None => FrameRegion::full(width, height),
-      Some(previous) => FrameRegion::changed(&previous.borrow().image, image, |before, after| {
-        before == after
-      })
-      .unwrap_or(FrameRegion::ORIGIN),
-    };
-
-    writer
-      .write_chunk(fcTL, &frame_control(sequence, region, *duration_ms))
-      .map_err(Error::encode)?;
-    sequence += 1;
-
+  // acTL precedes the frames, so retain compressed regions until their count is known.
+  let mut compressed = Vec::new();
+  let mut count = 0;
+  let input = once(Ok(first)).chain(frames).inspect(|_| count += 1);
+  for run in FrameRuns::new(input, FrameTiming::Png) {
+    let FrameRun {
+      frame,
+      region,
+      delay,
+    } = run?;
+    let image = &frame.borrow().image;
     let part;
     let pixels = if region == FrameRegion::full(width, height) {
       image
@@ -676,25 +683,28 @@ where
       part = image.crop_inside(region.x, region.y, region.width, region.height);
       &part
     };
-    let frame_pixels =
-      Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
-
-    let image_data = png_image_data(encoding, frame_pixels)?;
-
-    write_image_data(
-      &mut writer,
-      &image_data,
-      (written > 0).then_some(&mut sequence),
-    )
-    .map_err(Error::encode)?;
-    written += 1;
-    previous = Some(frame);
+    let pixels = Pixels::rgba(pixels.as_raw(), pixels.width() as usize).ok_or_else(empty_image)?;
+    compressed.push((region, delay as u32, png_image_data(encoding, pixels)?));
   }
-
-  if written != frame_count {
+  if count != frame_count {
     return Err(frame_count_mismatch());
   }
-
+  let mut writer = encoder.write_header().map_err(Error::encode)?;
+  let mut animation_control = [0; 8];
+  animation_control[..4].copy_from_slice(&(compressed.len() as u32).to_be_bytes());
+  animation_control[4..].copy_from_slice(&u32::from(options.loop_count.unwrap_or(0)).to_be_bytes());
+  writer
+    .write_chunk(acTL, &animation_control)
+    .map_err(Error::encode)?;
+  let mut sequence = 0;
+  for (index, (region, delay, data)) in compressed.into_iter().enumerate() {
+    writer
+      .write_chunk(fcTL, &frame_control(sequence, region, delay))
+      .map_err(Error::encode)?;
+    sequence += 1;
+    write_image_data(&mut writer, &data, (index > 0).then_some(&mut sequence))
+      .map_err(Error::encode)?;
+  }
   writer.finish().map_err(Error::encode)
 }
 
@@ -765,14 +775,30 @@ impl FrameRegion {
         continue;
       }
 
-      let mut differing = before
+      let (head, _) = before.as_chunks::<16>();
+      let (_, tail) = before.as_rchunks::<16>();
+      let start = head
+        .iter()
+        .zip(after.as_chunks::<16>().0)
+        .take_while(|(a, b)| a == b)
+        .count()
+        * 16;
+      let end = before.len()
+        - tail
+          .iter()
+          .zip(after.as_rchunks::<16>().1)
+          .rev()
+          .take_while(|(a, b)| a == b)
+          .count()
+          * 16;
+      let mut differing = before[start..end]
         .as_chunks::<4>()
         .0
         .iter()
-        .zip(after.as_chunks::<4>().0)
+        .zip(after[start..end].as_chunks::<4>().0)
         .enumerate()
         .filter(|(_, (before, after))| !same(before, after))
-        .map(|(column, _)| column as u32);
+        .map(|(column, _)| (start / 4 + column) as u32);
       let Some(first) = differing.next() else {
         continue;
       };
@@ -1079,8 +1105,12 @@ mod tests {
     let mut canvas = vec![0u8; 40 * 30 * 4];
     let mut regions = Vec::new();
 
-    assert_eq!(reader.info().animation_control.unwrap().num_frames, 6);
-    for (index, frame) in frames.iter().enumerate() {
+    assert_eq!(reader.info().animation_control.unwrap().num_frames, 4);
+    for (index, (source, delay)) in [(0, 150), (2, 80), (4, 70), (5, 10)]
+      .into_iter()
+      .enumerate()
+    {
+      let frame = &frames[source];
       let control = if index == 0 {
         reader.info().frame_control.unwrap()
       } else {
@@ -1091,7 +1121,7 @@ mod tests {
       reader.next_frame(&mut part).unwrap();
       assert_eq!(control.blend_op, png::BlendOp::Source);
       assert_eq!(control.dispose_op, png::DisposeOp::None);
-      assert_eq!(u32::from(control.delay_num), frame.duration_ms);
+      assert_eq!(control.delay_num, delay);
 
       let row_bytes = control.width as usize * 4;
 
@@ -1114,10 +1144,8 @@ mod tests {
     }
 
     assert_eq!(regions[0], (0, 0, 40, 30));
-    assert_eq!(regions[1], (0, 0, 1, 1));
-    assert_eq!(regions[2], (31, 20, 7, 7));
-    assert_eq!(regions[3], (0, 0, 1, 1));
-    assert_eq!(regions[4], (0, 0, 40, 30));
+    assert_eq!(regions[1], (31, 20, 7, 7));
+    assert_eq!(regions[2], (0, 0, 40, 30));
   }
 
   /// A held image becomes one GIF frame shown for as long as its frames were, each rounded to

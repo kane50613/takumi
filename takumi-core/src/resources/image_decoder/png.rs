@@ -14,6 +14,7 @@ use super::{
   check_dimensions, covers_canvas, fit_to_target, png_chunks, rgba_buffer,
 };
 use crate::resources::{
+  canvas::Canvas,
   image_buffer::{ImageBuffer, premultiply_rgba_in_place},
   image_resampler::StreamResampler,
 };
@@ -361,9 +362,11 @@ pub(crate) fn decode_apng_frame_alone(
     premultiply_rgba_in_place(&mut subframe);
     ImageBuffer::from_premultiplied_rgba(subframe, canvas_width, canvas_height)?
   } else {
-    let mut canvas = ApngCanvas::new(canvas_width, canvas_height);
-    canvas.composite(frame, &subframe, channels);
-    canvas.to_buffer(None).ok()?
+    let mut canvas = Canvas::default();
+    canvas.png_frame((canvas_width, canvas_height), frame, &subframe, channels);
+    canvas
+      .png_buffer((canvas_width, canvas_height), None)
+      .ok()?
   };
 
   fit_to_target(buffer, target).ok()
@@ -383,7 +386,7 @@ pub(crate) fn decode_apng_frames(
   let target = target.filter(|target| target.shrinks(width, height));
   let channels = output_channels(&reader).ok_or(DecodeError::InvalidBuffer)?;
 
-  let mut canvas = ApngCanvas::new(width, height);
+  let mut canvas = Canvas::default();
   let mut subframe = Vec::new();
   let mut total_pixels = 0_u64;
   let mut pushed = 0_usize;
@@ -424,98 +427,59 @@ pub(crate) fn decode_apng_frames(
       return Ok(true);
     }
 
-    canvas.composite(frame, &subframe, channels);
+    canvas.png_frame((width, height), frame, &subframe, channels);
 
     let current = index;
     index += 1;
     if current >= skip {
-      push(Arc::new(canvas.to_buffer(target)?));
+      push(Arc::new(canvas.png_buffer((width, height), target)?));
       pushed += 1;
     }
-
-    canvas.dispose(frame);
   }
 
   Ok(true)
 }
 
-/// The straight-alpha RGBA canvas an APNG's frames composite onto, plus the copy
-/// `DisposeOp::Previous` restores.
-struct ApngCanvas {
-  pixels: Vec<u8>,
-  restore: Vec<u8>,
-  width: u32,
-  height: u32,
-}
-
-impl ApngCanvas {
-  fn new(width: u32, height: u32) -> Self {
-    Self {
-      pixels: vec![0; width as usize * height as usize * 4],
-      restore: Vec::new(),
-      width,
-      height,
-    }
-  }
-
-  fn clamped_span(&self, frame: FrameControl) -> (u32, u32) {
-    (
-      frame.height.min(self.height.saturating_sub(frame.y_offset)),
-      frame.width.min(self.width.saturating_sub(frame.x_offset)),
-    )
-  }
-
-  /// Draws one subframe at its `fcTL` offset.
-  fn composite(&mut self, frame: FrameControl, subframe: &[u8], channels: usize) {
-    if frame.dispose_op == DisposeOp::Previous {
-      self.restore.clear();
-      self.restore.extend_from_slice(&self.pixels);
-    }
-
-    let (rows, columns) = self.clamped_span(frame);
-    let columns = columns as usize;
-    for row in 0..rows {
-      let source_row = row as usize * frame.width as usize * channels;
-      let target_row = ((frame.y_offset + row) * self.width + frame.x_offset) as usize * 4;
-      let source = &subframe[source_row..][..columns * channels];
-      let target = &mut self.pixels[target_row..][..columns * 4];
-
-      match (channels, frame.blend_op) {
-        (4, BlendOp::Source) => target.copy_from_slice(source),
-        (4, BlendOp::Over) => blend_row_over(target.as_chunks_mut().0, source.as_chunks().0),
-        (_, BlendOp::Source) => expand_gray_alpha(source, target),
-        (_, BlendOp::Over) => {
-          let targets = target.as_chunks_mut().0;
-          for (target, &[gray, alpha]) in targets.iter_mut().zip(source.as_chunks().0) {
-            blend_over(target, [gray, gray, gray, alpha]);
+impl Canvas {
+  fn png_frame(&mut self, size: (u32, u32), frame: FrameControl, subframe: &[u8], channels: usize) {
+    let dispose = match frame.dispose_op {
+      DisposeOp::None => Dispose::Keep,
+      DisposeOp::Background => Dispose::Background,
+      DisposeOp::Previous => Dispose::Previous,
+    };
+    self.draw(
+      size,
+      (frame.x_offset, frame.y_offset, frame.width, frame.height),
+      dispose,
+      |row, target, _| {
+        let source = &subframe[row * frame.width as usize * channels..][..target.len() * channels];
+        let target = target.as_flattened_mut();
+        match (channels, frame.blend_op) {
+          (4, BlendOp::Source) => target.copy_from_slice(source),
+          (4, BlendOp::Over) => blend_row_over(target.as_chunks_mut().0, source.as_chunks().0),
+          (_, BlendOp::Source) => expand_gray_alpha(source, target),
+          (_, BlendOp::Over) => {
+            let targets = target.as_chunks_mut().0;
+            for (target, &[gray, alpha]) in targets.iter_mut().zip(source.as_chunks().0) {
+              blend_over(target, [gray, gray, gray, alpha]);
+            }
           }
         }
-      }
-    }
+      },
+    );
   }
 
-  /// Applies the frame's disposal, readying the canvas for the one after it.
-  fn dispose(&mut self, frame: FrameControl) {
-    match frame.dispose_op {
-      DisposeOp::None => {}
-      DisposeOp::Background => {
-        let (rows, columns) = self.clamped_span(frame);
-        for row in 0..rows {
-          let start = ((frame.y_offset + row) * self.width + frame.x_offset) as usize * 4;
-          self.pixels[start..start + columns as usize * 4].fill(0);
-        }
-      }
-      DisposeOp::Previous => self.pixels.copy_from_slice(&self.restore),
-    }
-  }
-
-  fn to_buffer(&self, target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
-    let mut premultiplied = self.pixels.clone();
+  fn png_buffer(
+    &self,
+    size: (u32, u32),
+    target: Option<DecodeTarget>,
+  ) -> DecodeResult<ImageBuffer> {
+    let mut premultiplied = self.pixels.as_flattened().to_vec();
     premultiply_rgba_in_place(&mut premultiplied);
 
     match target {
-      Some(target) => target.resample(&premultiplied, (self.width, self.height)),
-      None => ImageBuffer::from_premultiplied_rgba(premultiplied, self.width, self.height),
+      Some(target) => target.resample(&premultiplied, size),
+      None => ImageBuffer::from_premultiplied_rgba(premultiplied, size.0, size.1),
     }
     .ok_or(DecodeError::InvalidBuffer)
   }

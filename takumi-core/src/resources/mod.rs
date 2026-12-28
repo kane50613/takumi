@@ -3,6 +3,8 @@ mod animated;
 #[cfg(feature = "webp-reader")]
 mod bits;
 pub mod cache;
+#[cfg(any(feature = "png", feature = "gif", feature = "webp-reader"))]
+mod canvas;
 pub mod color_glyph;
 /// Font loading and processing functionality
 pub mod font;

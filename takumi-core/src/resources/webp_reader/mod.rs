@@ -5,6 +5,7 @@ mod lossless;
 pub(crate) mod lossy;
 mod scale;
 
+use super::canvas::{Canvas, Dispose};
 use lossless::Pixel;
 
 use crate::resources::image_decoder::DecodeFailure::{self, Malformed, TooLarge, Truncated};
@@ -23,9 +24,7 @@ pub struct WebpReader<'a> {
   pub icc_profile: Option<&'a [u8]>,
   frames: Vec<Frame<'a>>,
   next_frame: usize,
-  canvas: Vec<Pixel>,
-  /// Whether the next frame goes on an empty canvas.
-  is_blank: bool,
+  canvas: Canvas,
 }
 
 /// Where a frame's picture goes on the canvas.
@@ -59,8 +58,7 @@ impl<'a> WebpReader<'a> {
       icc_profile: None,
       frames: Vec::new(),
       next_frame: 0,
-      canvas: Vec::new(),
-      is_blank: true,
+      canvas: Canvas::default(),
     };
     let mut is_animated = false;
 
@@ -166,7 +164,7 @@ impl<'a> WebpReader<'a> {
     Some(match self.draw(frame) {
       Ok(()) => {
         self.next_frame += 1;
-        Ok(self.canvas.as_flattened())
+        Ok(self.canvas.pixels.as_flattened())
       }
       Err(failure) => Err(failure),
     })
@@ -188,11 +186,10 @@ impl<'a> WebpReader<'a> {
 
   pub(crate) fn read_frame_alone(mut self, index: usize) -> Result<Vec<u8>, DecodeFailure> {
     let frame = *self.frames.get(index).ok_or(Malformed)?;
-    self.canvas.clear();
-    self.is_blank = true;
+    self.canvas = Canvas::default();
     self.next_frame = 0;
     self.draw(frame)?;
-    Ok(self.canvas.into_flattened())
+    Ok(self.canvas.pixels.into_flattened())
   }
 
   fn draw(&mut self, frame: Frame<'a>) -> Result<(), DecodeFailure> {
@@ -204,63 +201,39 @@ impl<'a> WebpReader<'a> {
     let covers = (frame.width, frame.height) == (self.width, self.height);
 
     // Over nothing, blending would only round the colors.
-    let blends = frame.blends && !self.is_blank;
-
-    self.is_blank = frame.clears && (covers || self.is_blank);
+    let blends = frame.blends && !self.canvas.is_blank();
+    let area = (
+      frame.x as u32,
+      frame.y as u32,
+      frame.width as u32,
+      frame.height as u32,
+    );
+    let dispose = if frame.clears {
+      Dispose::Background
+    } else {
+      Dispose::Keep
+    };
     if covers && !blends {
-      self.canvas = pixels;
+      self.canvas.replace(pixels, area, dispose);
       return Ok(());
     }
-
-    self.canvas.resize(self.width * self.height, [0; 4]);
-    let cleared = self
-      .next_frame
-      .checked_sub(1)
-      .map(|index| self.frames[index])
-      .filter(|previous| previous.clears);
-
-    if let Some(cleared) = cleared {
-      for row in cleared.rows(&mut self.canvas, self.width) {
-        row.fill([0; 4]);
-      }
-    }
-    for (y, (row, pixels)) in frame
-      .rows(&mut self.canvas, self.width)
-      .zip(pixels.chunks_exact(frame.width))
-      .enumerate()
-    {
-      if !blends {
-        row.copy_from_slice(pixels);
-        continue;
-      }
-
-      for (x, (below, &pixel)) in row.iter_mut().zip(pixels).enumerate() {
-        let is_cleared =
-          cleared.is_some_and(|frame_before| frame_before.contains(frame.x + x, frame.y + y));
-
-        *below = if is_cleared {
-          pixel
-        } else {
-          blend(pixel, *below)
-        };
-      }
-    }
+    self
+      .canvas
+      .draw(self.size(), area, dispose, |y, row, cleared| {
+        let source = &pixels[y * frame.width..][..row.len()];
+        if !blends {
+          row.copy_from_slice(source);
+          return;
+        }
+        for (x, (below, &pixel)) in row.iter_mut().zip(source).enumerate() {
+          let empty = cleared.is_some_and(|(left, top, w, h)| {
+            (left..left + w).contains(&(area.0 + x as u32))
+              && (top..top + h).contains(&(area.1 + y as u32))
+          });
+          *below = if empty { pixel } else { blend(pixel, *below) };
+        }
+      });
     Ok(())
-  }
-}
-
-impl Frame<'_> {
-  fn contains(self, x: usize, y: usize) -> bool {
-    (self.x..self.x + self.width).contains(&x) && (self.y..self.y + self.height).contains(&y)
-  }
-
-  /// The frame's part of each row of a canvas.
-  fn rows(self, canvas: &mut [Pixel], width: usize) -> impl Iterator<Item = &mut [Pixel]> {
-    canvas
-      .chunks_exact_mut(width)
-      .skip(self.y)
-      .take(self.height)
-      .map(move |row| &mut row[self.x..][..self.width])
   }
 }
 

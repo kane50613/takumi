@@ -14,16 +14,7 @@ pub(crate) struct FrameInfo {
   pub(crate) dispose: Dispose,
 }
 
-/// What the canvas holds once a frame has been shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Dispose {
-  /// Leave the frame in place.
-  Keep,
-  /// Clear the frame rectangle.
-  Background,
-  /// Restore what was there before the frame.
-  Previous,
-}
+pub(crate) use crate::resources::canvas::Dispose;
 
 impl FrameInfo {
   /// A single frame standing in for a stream whose metadata could not be read.

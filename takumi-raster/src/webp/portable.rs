@@ -1,4 +1,8 @@
-use std::{borrow::Cow, io::Write};
+use std::{
+  borrow::{Borrow, Cow},
+  io::Write,
+  iter::once,
+};
 
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
@@ -9,10 +13,13 @@ use crate::{
   Result,
   error::WebPError,
   webp::{
-    EncodedFrame, FramePlacement, U24_MAX, UniqueFrame, has_any_alpha_pixel, pixels_visibly_equal,
+    EncodedFrame, FramePlacement, U24_MAX, aligned, has_any_alpha_pixel, pixels_visibly_equal,
     write_riff_container,
   },
-  write::{AnimatedWebpOptions, AnimationFrame, Bitmap, Quality},
+  write::{
+    AnimatedWebpOptions, AnimationFrame, Bitmap, FrameRegion, FrameRun, FrameRuns, FrameTiming,
+    Quality,
+  },
 };
 
 fn encode(image: &Bitmap, quality: Option<Quality>) -> Result<Vec<u8>> {
@@ -65,13 +72,7 @@ pub fn write_animated_webp<W: Write>(
   destination: &mut W,
   options: AnimatedWebpOptions,
 ) -> Result<()> {
-  encode_frames(
-    &mut frames
-      .iter()
-      .map(|frame| Ok((Cow::Borrowed(&frame.image), frame.duration_ms))),
-    destination,
-    options,
-  )
+  encode_frames(frames.iter().map(Ok), destination, options)
 }
 
 /// Encodes frames into an animated WebP as they arrive, holding the pending and next raw frames
@@ -85,23 +86,19 @@ where
   W: Write,
   I: Iterator<Item = Result<AnimationFrame>>,
 {
-  encode_frames(
-    &mut frames.map(|item| item.map(|frame| (Cow::Owned(frame.image), frame.duration_ms))),
-    destination,
-    options,
-  )
+  encode_frames(frames, destination, options)
 }
 
-fn encode_frames<'a, W: Write>(
-  frames: &mut dyn Iterator<Item = Result<(Cow<'a, Bitmap>, u32)>>,
+fn encode_frames<W: Write, F: Borrow<AnimationFrame> + Sync>(
+  mut frames: impl Iterator<Item = Result<F>>,
   destination: &mut W,
   options: AnimatedWebpOptions,
 ) -> Result<()> {
-  let Some((first, duration)) = frames.next().transpose()? else {
+  let Some(first) = frames.next().transpose()? else {
     return Err(WebPError::EmptyAnimation.into());
   };
 
-  let (width, height) = first.dimensions();
+  let (width, height) = first.borrow().image.dimensions();
   if !(1..=U24_MAX + 1).contains(&width) || !(1..=U24_MAX + 1).contains(&height) {
     return Err(
       WebPError::InvalidFrameDimensions {
@@ -112,39 +109,22 @@ fn encode_frames<'a, W: Write>(
       .into(),
     );
   }
-  let mut pending = UniqueFrame::first(first, duration, &options);
+
   let mut batch = Vec::new();
   let mut output = Vec::new();
   let mut previous = None;
   let mut replay = Replay::default();
   let quality = (!options.lossless).then(|| Quality::new(options.quality));
   let capacity = frames_per_chunk(width, height);
-  for item in frames {
-    let (image, duration) = item?;
-    if image.dimensions() != (width, height) {
-      return Err(WebPError::MixedFrameDimensions.into());
-    }
-    if let Some(finished) = pending.push(image, duration, width, height, &options) {
-      batch.push(finished);
-      if batch.len() >= capacity {
-        replay.flush(
-          &mut batch,
-          &mut previous,
-          &mut output,
-          quality,
-          options.dispose,
-        )?;
-      }
+  for run in FrameRuns::new(once(Ok(first)).chain(frames), FrameTiming::Webp) {
+    batch.push(run?);
+    if batch.len() >= capacity {
+      replay.flush(&mut batch, &mut previous, &mut output, quality, &options)?;
     }
   }
-  batch.push(pending);
-  replay.flush(
-    &mut batch,
-    &mut previous,
-    &mut output,
-    quality,
-    options.dispose,
-  )?;
+  if !batch.is_empty() {
+    replay.flush(&mut batch, &mut previous, &mut output, quality, &options)?;
+  }
   write_riff_container(&output, width, height, destination, &options)
 }
 
@@ -158,6 +138,32 @@ fn frames_per_chunk(width: u32, height: u32) -> usize {
   (CHUNK_MEMORY_BUDGET / frame_bytes).max(1)
 }
 
+// A repeated vertical difference is one VP8L run, including ramps clipped at white.
+fn vertical_ramp(image: &Bitmap) -> bool {
+  let width = image.width() as usize;
+  let pixels = image.pixels();
+  let mut changes = false;
+  for (above, row) in pixels
+    .chunks_exact(width)
+    .zip(pixels[width..].chunks_exact(width))
+  {
+    let mut steps = [None; 4];
+    for (a, b) in above.iter().zip(row) {
+      for i in 0..4 {
+        if a[i] == 255 || b[i] == 255 {
+          continue;
+        }
+        let delta = b[i].wrapping_sub(a[i]);
+        if *steps[i].get_or_insert(delta) != delta {
+          return false;
+        }
+        changes |= delta != 0;
+      }
+    }
+  }
+  changes
+}
+
 #[derive(Default)]
 struct Replay {
   canvas: Vec<[u8; 4]>,
@@ -165,13 +171,13 @@ struct Replay {
 }
 
 impl Replay {
-  fn flush<'a>(
+  fn flush<F: Borrow<AnimationFrame> + Sync>(
     &mut self,
-    batch: &mut Vec<UniqueFrame<Cow<'a, Bitmap>>>,
-    previous: &mut Option<Cow<'a, Bitmap>>,
+    batch: &mut Vec<FrameRun<F>>,
+    previous: &mut Option<F>,
     output: &mut Vec<EncodedFrame<Vec<u8>>>,
     quality: Option<Quality>,
-    dispose: bool,
+    options: &AnimatedWebpOptions,
   ) -> Result<()> {
     #[cfg(feature = "rayon")]
     let frames = batch.par_iter();
@@ -181,20 +187,30 @@ impl Replay {
       .enumerate()
       .map(|(index, frame)| {
         let before = if index == 0 {
-          previous.as_deref()
+          previous.as_ref().map(|f| &f.borrow().image)
         } else {
-          Some(batch[index - 1].image.as_ref())
+          Some(&batch[index - 1].frame.borrow().image)
         };
-        let mut placement = frame.placement;
+        let image = &frame.frame.borrow().image;
+        let full = before.is_none() || options.dispose;
+        let mut placement = FramePlacement {
+          region: if full {
+            FrameRegion::full(image.width(), image.height())
+          } else {
+            aligned(frame.region)
+          },
+          blend: full && options.blend,
+        };
         let region = placement.region;
-        let mut source = if region.covers(&frame.image) {
-          Cow::Borrowed(frame.image.as_ref())
+        let mut source = if region.covers(image) {
+          Cow::Borrowed(image)
         } else {
-          Cow::Owned(region.crop(&frame.image))
+          Cow::Owned(region.crop(image))
         };
+        let ramp = quality.is_some() && vertical_ramp(&source);
         let mut restore = Vec::new();
         if quality.is_some()
-          && !dispose
+          && !options.dispose
           && let Some(before) = before
         {
           placement.preserve_unchanged(before, &mut source);
@@ -212,14 +228,14 @@ impl Replay {
           }
         }
         let data = if restore.is_empty() {
-          encode(&source, quality)?
+          encode(&source, quality.filter(|_| !ramp))?
         } else {
           source.into_owned().into_raw()
         };
         Ok((data, placement, restore))
       })
       .collect::<Result<Vec<_>>>()?;
-    let stride = batch[0].image.width() as usize;
+    let stride = batch[0].frame.borrow().image.width() as usize;
     for ((mut data, placement, restore), frame) in encoded.into_iter().zip(batch.iter()) {
       if !restore.is_empty() {
         self.draw(output, stride)?;
@@ -232,11 +248,10 @@ impl Replay {
         data = encode(&image, None)?;
       }
       output.push(
-        EncodedFrame::new(data, placement, frame.duration_ms)
-          .ok_or(WebPError::InvalidEncodedData)?,
+        EncodedFrame::new(data, placement, frame.delay).ok_or(WebPError::InvalidEncodedData)?,
       );
     }
-    *previous = batch.pop().map(|frame| frame.image);
+    *previous = batch.pop().map(|frame| frame.frame);
     batch.clear();
     Ok(())
   }
@@ -309,8 +324,48 @@ mod tests {
   }
 
   #[test]
+  fn translucent_ramp_with_two_changed_corners() {
+    let first = Bitmap::from_fn(192, 64, |x, y| [(x * 5 / 4) as u8, (y * 3) as u8, 75, 128]);
+    let mut second = first.clone();
+    second.put_pixel(0, 0, [0, 200, 150, 64]);
+    second.put_pixel(191, 63, [255, 120, 130, 32]);
+    let frames = [
+      AnimationFrame::new(first, 500),
+      AnimationFrame::new(second, 500),
+    ];
+    let mut bytes = Vec::new();
+    write_animated_webp(
+      Cow::Borrowed(&frames),
+      &mut bytes,
+      AnimatedWebpOptions::builder().lossless(false).build(),
+    )
+    .unwrap();
+    assert_eq!(bytes, include_bytes!("../../tests/fixtures/webp-ramp.webp"));
+    for (decoded, frame) in decode_animation(&bytes).iter().zip(frames) {
+      assert_eq!(decoded.as_raw(), frame.image.as_raw());
+    }
+  }
+
+  #[test]
+  fn clipped_vertical_ramps_stay_exact_in_lossy_animations() {
+    let image = Bitmap::from_fn(32, 16, |x, y| {
+      [(x * 7) as u8, (x * 6 + y * 12).min(255) as u8, y as u8, 128]
+    });
+    let mut bytes = Vec::new();
+    write_animated_webp(
+      Cow::Owned(vec![AnimationFrame::new(image.clone(), 50)]),
+      &mut bytes,
+      AnimatedWebpOptions::builder().lossless(false).build(),
+    )
+    .unwrap();
+    assert_eq!(decode_rgba(&bytes).as_raw(), image.as_raw());
+  }
+
+  #[test]
   fn translucent_replacements_keep_the_displayed_colors() {
-    let first = Bitmap::from_fn(32, 16, |x, y| [(x * 7) as u8, (y * 11) as u8, 75, 128]);
+    let first = Bitmap::from_fn(32, 16, |x, y| {
+      [(x * 7) as u8, (y * 11) as u8, (x * y) as u8, 128]
+    });
     let mut second = first.clone();
     second.put_pixel(0, 0, [0, 200, 150, 64]);
     second.put_pixel(31, 15, [255, 120, 130, 32]);
@@ -324,6 +379,7 @@ mod tests {
       AnimatedWebpOptions::builder().lossless(false).build(),
     )
     .unwrap();
+    assert!(bytes.windows(4).any(|chunk| chunk == b"VP8 "));
     let frames = decode_animation(&bytes);
     assert_eq!(&frames[0].pixels()[1..511], &frames[1].pixels()[1..511]);
     assert_eq!(frames[1].pixels()[0][3], 64);
