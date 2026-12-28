@@ -62,6 +62,7 @@ struct Code {
   len: u8,
 }
 
+#[optimize(speed)]
 fn tree(freq: &[u32], limit: u8, minimum: usize) -> Vec<Code> {
   let n = freq
     .iter()
@@ -213,6 +214,7 @@ impl Block {
     });
   }
 
+  #[optimize(speed)]
   fn write(&mut self, stream: &mut Stream, last: bool) {
     self.lit[256] = 1;
     let lit = tree(&self.lit, 15, 257);
@@ -267,6 +269,7 @@ impl Block {
   }
 }
 
+#[optimize(speed)]
 fn common(a: &[u8], b: &[u8]) -> usize {
   let mut n = 0;
   for (x, y) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
@@ -321,6 +324,7 @@ impl Matches<'_> {
   }
 
   #[inline]
+  #[optimize(speed)]
   fn single(&mut self, at: usize) -> (usize, usize) {
     let tag = word(self.data, at);
     let slot = &mut self.heads[hash(tag)];
@@ -342,6 +346,7 @@ impl Matches<'_> {
   }
 
   #[inline]
+  #[optimize(speed)]
   fn insert(&mut self, at: usize) {
     let key = self.key(at);
     let slot = &mut self.heads[key];
@@ -350,6 +355,7 @@ impl Matches<'_> {
   }
 
   #[inline]
+  #[optimize(speed)]
   fn find(&self, at: usize, depth: usize) -> (usize, usize) {
     let data = self.data;
     let rest = &data[at..(at + LONGEST).min(data.len())];
@@ -446,6 +452,7 @@ pub(super) fn segmented(
   bytes
 }
 
+#[optimize(speed)]
 fn segment(
   data: &[u8],
   stride: usize,
