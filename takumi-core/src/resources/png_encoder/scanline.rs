@@ -378,6 +378,7 @@ mod tests {
   use zlib_rs::{InflateConfig, ReturnCode, decompress_slice};
 
   use super::{Pixels, Rows, Scanlines};
+
   #[test]
   fn sample_uses_each_transition_once_even_across_long_flat_bands() {
     let mut pixels = [0; 100];
