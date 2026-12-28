@@ -537,11 +537,7 @@ pub(super) fn read(data: &[u8], size: (usize, usize)) -> Result<Vec<Pixel>, Deco
     return Err(Malformed);
   }
 
-  let mut frame = Frame::new(data, size)?;
-
-  frame.read()?;
-  frame.smooth();
-  Ok(frame.pixels(size))
+  Frame::new(data, size)?.read(size)
 }
 
 /// The size a `VP8 ` chunk starts with.
@@ -711,10 +707,14 @@ struct Unit {
   has_residue: bool,
 }
 
-/// The samples of one component, with a column before them and a row above.
+/// A row of units and the overlap still needed by filtering and chroma interpolation.
 struct Plane {
   samples: Vec<u8>,
   stride: usize,
+  size: usize,
+  top: usize,
+  /// The last line before filtering, needed for prediction of the next row.
+  above: Vec<u8>,
 }
 
 struct Frame<'a> {
@@ -764,11 +764,11 @@ impl<'a> Frame<'a> {
       filter_moves: [0; 2],
       probabilities: Box::new(DEFAULT_PROBABILITIES),
       skip_probability: None,
-      read_units: Vec::with_capacity(units.0 * units.1),
+      read_units: Vec::with_capacity(units.0),
       planes: [
-        Plane::new(units, 16),
-        Plane::new(units, 8),
-        Plane::new(units, 8),
+        Plane::new(units.0, 16),
+        Plane::new(units.0, 8),
+        Plane::new(units.0, 8),
       ],
     };
 
@@ -871,7 +871,14 @@ impl<'a> Frame<'a> {
     bits.check()
   }
 
-  fn read(&mut self) -> Result<(), DecodeFailure> {
+  /// Converts the rows no later edge can reach before reusing their plane storage.
+  fn read(&mut self, (width, height): (usize, usize)) -> Result<Vec<Pixel>, DecodeFailure> {
+    let mut pixels = vec![[0; 4]; width * height];
+    let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
+    let mut lines = [vec![0; chroma_width * 2], vec![0; chroma_width * 2]];
+    let mut sums = vec![0; chroma_width];
+
+    let mut written = 0;
     let (across, down) = self.units;
     let mut modes_above = vec![[DC; 4]; across];
     let mut has_coefficients_above = vec![[0; 9]; across];
@@ -969,20 +976,58 @@ impl<'a> Frame<'a> {
         }
         self.read_units.push(unit);
       }
+
+      for plane in &mut self.planes {
+        plane.prepare_filter();
+      }
+
+      self.smooth(y);
+      self.read_units.clear();
+
+      // The next edge can change three chroma samples. Interpolation needs one more.
+      let [luma, blue, red] = &self.planes;
+      let end = if y + 1 == down { height } else { y * 16 + 8 };
+
+      for row_index in written..end {
+        let pixels = &mut pixels[row_index * width..][..width];
+        let near = row_index / 2;
+        let far = if row_index % 2 == 0 {
+          near.saturating_sub(1)
+        } else {
+          (near + 1).min(chroma_height - 1)
+        };
+
+        for (line, plane) in lines.iter_mut().zip([blue, red]) {
+          let row = |y| &plane.samples[plane.at(0, y)..][..chroma_width];
+
+          widen(row(near), row(far), &mut sums, line);
+        }
+        convert(
+          &luma.samples[luma.at(0, row_index)..][..width],
+          &lines,
+          pixels,
+        );
+      }
+
+      written = end;
+
+      if y + 1 < down {
+        for plane in &mut self.planes {
+          plane.advance();
+        }
+      }
     }
-    Ok(())
+
+    Ok(pixels)
   }
 
-  /// Smooths the edges between blocks, a unit at a time.
-  fn smooth(&mut self) {
-    let (across, _) = self.units;
-
+  /// Smooths the current row, including its shared edge with the preceding row.
+  fn smooth(&mut self, y: usize) {
     if self.filter_level == 0 {
       return;
     }
 
-    for (index, unit) in self.read_units.iter().enumerate() {
-      let (x, y) = (index % across, index / across);
+    for (x, unit) in self.read_units.iter().enumerate() {
       let segment = &self.segments[usize::from(unit.segment)];
       let mut level = segment.filter_level + self.filter_moves[0];
 
@@ -1039,32 +1084,6 @@ impl<'a> Frame<'a> {
         }
       }
     }
-  }
-
-  /// The frame's pixels, with chroma blended to twice its size.
-  fn pixels(&self, (width, height): (usize, usize)) -> Vec<Pixel> {
-    let [luma, blue, red] = &self.planes;
-    let mut pixels = vec![[0; 4]; width * height];
-    let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
-    let mut lines = [vec![0; chroma_width * 2], vec![0; chroma_width * 2]];
-    let mut sums = vec![0; chroma_width];
-
-    for (y, pixels) in pixels.chunks_exact_mut(width).enumerate() {
-      let near = y / 2;
-      let far = if y % 2 == 0 {
-        near.saturating_sub(1)
-      } else {
-        (near + 1).min(chroma_height - 1)
-      };
-
-      for (line, plane) in lines.iter_mut().zip([blue, red]) {
-        let row = |y| &plane.samples[plane.at(0, y)..][..chroma_width];
-
-        widen(row(near), row(far), &mut sums, line);
-      }
-      convert(&luma.samples[luma.at(0, y)..][..width], &lines, pixels);
-    }
-    pixels
   }
 }
 
@@ -1288,20 +1307,45 @@ fn transform(block: &mut [i32; 16]) {
 }
 
 impl Plane {
-  /// A plane of `units` of `size` samples across and down.
-  fn new((across, down): (usize, usize), size: usize) -> Self {
+  /// Keeps half a unit above the current row plus a line for the chroma blend.
+  fn new(across: usize, size: usize) -> Self {
     let stride = across * size + 1;
-    let mut samples = vec![0; stride * (down * size + 1)];
+    let mut samples = vec![0; stride * (size + size / 2 + 1)];
 
-    samples[..stride].fill(ABOVE);
-    for row in samples[stride..].chunks_exact_mut(stride) {
+    for row in samples.chunks_exact_mut(stride) {
       row[0] = LEFT;
     }
-    Self { samples, stride }
+
+    samples[size / 2 * stride..][..stride].fill(ABOVE);
+    Self {
+      samples,
+      stride,
+      size,
+      top: 0,
+      above: vec![ABOVE; stride],
+    }
   }
 
   fn at(&self, x: usize, y: usize) -> usize {
-    (y + 1) * self.stride + x + 1
+    (y + self.size / 2 + 1 - self.top) * self.stride + x + 1
+  }
+
+  /// Restores the filtered edge and saves this row's last line for prediction.
+  fn prepare_filter(&mut self) {
+    let start = self.size / 2 * self.stride;
+    let last = self.samples.len() - self.stride;
+
+    self.samples[start..][..self.stride].copy_from_slice(&self.above);
+    self.above.copy_from_slice(&self.samples[last..]);
+  }
+
+  /// Brings the overlap forward and exposes the unfiltered line to the predictor.
+  fn advance(&mut self) {
+    let start = self.size / 2 * self.stride;
+
+    self.samples.copy_within(self.size * self.stride.., 0);
+    self.samples[start..][..self.stride].swap_with_slice(&mut self.above);
+    self.top += self.size;
   }
 
   /// Predicts a unit of `size` samples across and down from those around.
