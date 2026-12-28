@@ -67,14 +67,6 @@ optional = true
 workspace = true
 optional = true
 
-[dependencies.zune-jpeg]
-workspace = true
-optional = true
-
-[dependencies.zune-core]
-workspace = true
-optional = true
-
 [dependencies.rayon]
 workspace = true
 optional = true
@@ -113,7 +105,7 @@ optional = true
 default = ["woff2", "woff", "svg-raster", "image-decoding"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
 png = ["dep:png", "dep:libz-rs-sys", "dep:zlib-rs"]
-jpeg = ["dep:zune-jpeg", "dep:zune-core"]
+jpeg = []
 webp = ["dep:image-webp", "dep:libwebp-sys"]
 gif = ["dep:gif"]
 # Parsing HTML markup into a node tree, as `html::from_html` does.

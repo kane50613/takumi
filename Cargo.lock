@@ -1903,8 +1903,6 @@ dependencies = [
  "wuff",
  "xxhash-rust",
  "zlib-rs",
- "zune-core",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -1961,7 +1959,6 @@ dependencies = [
  "write-fonts",
  "xmp-writer",
  "yoke",
- "zune-jpeg",
 ]
 
 [[package]]
