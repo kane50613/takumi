@@ -1,3 +1,31 @@
+## takumi-raster@0.11.2
+
+### JPEG output is written up to ten times faster
+
+A JPEG card of 1200×630 now encodes in 1 to 6 ms in the WASM build, where it took 9 to 11 ms, and in 1 to 3 ms in the native build, where it took 6 to 8 ms. The images look the same, and the files are as large as before.
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### The WebAssembly module is about 130 KB smaller
+
+`@takumi-rs/wasm` and `takumi-pdf` now read WebP images with a decoder of Takumi's own, and `@takumi-rs/wasm` writes lossless WebP files with its own encoder. The files it writes stay byte for byte the same.
+
+### Backgrounds on very wide boxes render at once
+
+A background that reaches past its box, such as `background-size: cover`, could take seconds and gigabytes of memory on a box millions of pixels wide, or fail to render. It now takes only what the picture shows of it.
+
+### Inset shadows follow `corner-shape`
+
+An inset `box-shadow` on a box with `corner-shape: bevel`, `scoop` or another shape was cut with round corners. Its inner edge now has the shape of the box.
+
+A mask that uses `mask-composite` or `mask-clip` no longer prepares its layers twice.
+
+### Repeated backgrounds and masks render faster
+
+A repeating `background-image` or `mask-image` now draws only the tiles in view. The output is unchanged.
+
 ## takumi-raster@0.11.1
 
 ### Render a still stretch of an animation once

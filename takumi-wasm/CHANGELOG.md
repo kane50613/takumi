@@ -1,3 +1,23 @@
+## @takumi-rs/wasm@2.24.2
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### Renders with bitmaps read the styles once
+
+A render given or fetching PNG, JPEG, WebP or GIF images resolved the styles a second time, and WASM copied every image for it. Only SVG images need that now.
+
+The first render also loads the renderer and runs your components at the same time.
+
+### The WebAssembly module is about 130 KB smaller
+
+`@takumi-rs/wasm` and `takumi-pdf` now read WebP images with a decoder of Takumi's own, and `@takumi-rs/wasm` writes lossless WebP files with its own encoder. The files it writes stay byte for byte the same.
+
+### Faster borders, blend modes and SVG filters in WebAssembly
+
+Rounded borders with a color per side render about 5 times faster in WebAssembly, and dashed ones almost 3 times. `image-rendering: pixelated`, images scaled down to a small size, blend modes, inset shadows, rotated content and several SVG filters are 1.2 to 2.6 times faster. The output is unchanged.
+
 ## @takumi-rs/wasm@2.24.1
 
 ### `tabular-nums` works with the built-in font

@@ -1,3 +1,15 @@
+## @takumi-rs/core@2.24.2
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### Renders with bitmaps read the styles once
+
+A render given or fetching PNG, JPEG, WebP or GIF images resolved the styles a second time, and WASM copied every image for it. Only SVG images need that now.
+
+The first render also loads the renderer and runs your components at the same time.
+
 ## @takumi-rs/core@2.24.1
 
 ### `tabular-nums` works with the built-in font

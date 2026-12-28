@@ -1,203 +1,254 @@
 core:changelogs:
-  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# Tagged PDFs with long tables are smaller\n\nA tagged PDF now stores its structure tree and its object table more compactly, and marks neighboring decorations, such as the borders of a table's cells, as one artifact. The pages and tags are the same.\n"
-    filename: tagged-table-size.md
+  - content: "---\npackages:\n  takumi-js:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/helpers\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  \"@takumi-rs/image-response\":\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n  takumi:\n    type: patch\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  takumi-svg:\n    type: patch\n  takumi-cli:\n    type: patch\n---\n\n# Every package ships its license\n\nEach npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.\n"
+    filename: package-licenses.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# `tabular-nums` works with the built-in font\n\nColumns of numbers now line up without loading a font. The built-in Geist had lost its tabular digits when it was cut down to Latin, so `font-variant-numeric: tabular-nums` changed nothing.\n"
-    filename: tabular-digits.md
+  - content: "---\npackages:\n  takumi-js:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Renders with bitmaps read the styles once\n\nA render given or fetching PNG, JPEG, WebP or GIF images resolved the styles a second time, and WASM copied every image for it. Only SVG images need that now.\n\nThe first render also loads the renderer and runs your components at the same time.\n"
+    filename: first-render-together.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Phone photos are no longer drawn sideways\n\nTakumi now applies the EXIF orientation of a JPEG, PNG or WebP image, as browsers do with the initial `image-orientation: from-image`. Before, it drew the pixels in the order the file stored them.\n\nThe natural size of a rotated image changes with it. A photo stored as 4032×3024 with a quarter-turn orientation now measures 3024×4032, so a box sized from the image lays out differently.\n"
-    filename: exif-orientation.md
+  - content: "---\npackages:\n  takumi-js:\n    type: patch\n---\n\n# The error for a missing native package says what to do\n\nWhen `@takumi-rs/core` cannot be loaded, the error now names the two usual causes and links to the page with the fix for each bundler and platform.\n\n```txt\n// Before\nFailed to load the native @takumi-rs/core backend. On a runtime without the native addon, pass a `module` (a WASM binary) to render with the WASM backend instead.\n\n// After\nFailed to load the native @takumi-rs/core backend. Keep @takumi-rs/core out of the bundle and install its package for this platform, see https://takumi.kane.tw/docs/troubleshooting#cannot-find-native-binding. On a runtime without the native addon, pass a `module` (a WASM binary) to render with the WASM backend instead.\n```\n"
+    filename: native-load-error.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# A PDF render no longer fails on `blur()` or `drop-shadow()`\n\nAn element with `filter: blur()` or `drop-shadow()` used to fail the whole PDF render. PDF output now draws the element without that function and warns once for each such function. Color functions in the same `filter` still apply.\n\n```diff\n- A PDF cannot draw filter: blur(4px)\n+ takumi: left out `blur(4px)` of the `filter` of <div>, since a PDF cannot draw it.\n```\n"
-    filename: pdf-blur-filter.md
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# Smaller WebAssembly files\n\nThe WASM files of `takumi-pdf` and `takumi-paint` are smaller. The output is unchanged.\n"
+    filename: pdf-wasm-size.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Place fallback accents from the drawn outline\n\nWhen a font has no anchor data for an accent, Takumi now places the accent by measuring the same outline it draws. In a variable font, such an accent can move by a few font units.\n"
-    filename: mark-outlines.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# JPEG images decode in half the time in the WASM build\n\nThe WASM build decodes JPEG images about twice as fast and is smaller. Colors now match Chrome's, which moves a pixel by a few levels out of 255 in some images. A damaged JPEG draws the part that can be read, or reports that it failed to load.\n"
+    filename: jpeg-decoder.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Lay out text faster\n\nPages with a lot of text render faster in WebAssembly, most of all those with `text-align: justify` or `text-transform: capitalize`. The output is unchanged.\n"
-    filename: text-layout-speed.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Pasted line separators no longer break a PDF\n\nText copied from a document or a CMS can hold U+2028 or U+2029, which nobody sees. A PDF failed with an error about a missing glyph, and an image drew an empty box. They now draw as a space, as in Chrome.\n"
+    filename: line-separators.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n---\n\n# Render a still stretch of an animation once\n\n`write_animation` and `render_animation` now reuse a rendered frame until the scene can change. A scene with no animation renders once, and an animated image renders again when its next frame is due. The output is unchanged.\n"
-    filename: still-scene-reuse.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-raster:\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# The WebAssembly module is about 130 KB smaller\n\n`@takumi-rs/wasm` and `takumi-pdf` now read WebP images with a decoder of Takumi's own, and `@takumi-rs/wasm` writes lossless WebP files with its own encoder. The files it writes stay byte for byte the same.\n"
+    filename: webp-codec.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Keep text around a `<br>` in one flex or grid item\n\nText with a `<br>` directly inside a flex or grid container split into separate items, which sat side by side instead of on two lines. It is now one item, as in browsers.\n"
-    filename: line-break-in-flex.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  takumi-svg:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Inset shadows follow `corner-shape`\n\nAn inset `box-shadow` on a box with `corner-shape: bevel`, `scoop` or another shape was cut with round corners. Its inner edge now has the shape of the box.\n\nA mask that uses `mask-composite` or `mask-clip` no longer prepares its layers twice.\n"
+    filename: inset-shadow-corners.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Read animated PNGs faster\n\nAn animated PNG whose frames build on each other decodes in 16% to 20% less time.\n"
-    filename: apng-frames.md
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n---\n\n# An option with a wrong name is reported\n\n`takumi-pdf` and `takumi-paint` now print a warning for an option they do not have, and suggest one whose name is close. The option is still ignored.\n\n```ts\nawait render(html, { heder: \"Draft\" });\n\n// Before\n// Nothing was printed, and the PDF had no header.\n\n// After\n// takumi: ignored the option `heder`, since `render` has no option of that name. Did you mean `header`?\n```\n"
+    filename: unknown-options.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Read `aspect-ratio: auto <ratio>`\n\ntakumi dropped `aspect-ratio: auto 16 / 9` as invalid. It now reads it as browsers do: replaced content keeps its natural ratio, anything else takes the ratio, and the ratio sizes the content box even under `box-sizing: border-box`.\n\n```css\nimg {\n  aspect-ratio: auto 4 / 3;\n} /* 4 / 3 until the image has a size of its own */\n```\n\nAn animated `aspect-ratio` now moves by the logarithm of the ratio, as CSS defines, so it is halfway at `2` between `1` and `4`.\n"
-    filename: aspect-ratio-auto.md
+  - content: "---\npackages:\n  \"@takumi-rs/helpers\":\n    type: patch\n---\n\n# Hooks, context and async components work inside an SVG\n\n- A component inside an `<svg>` that called a hook such as `useContext` or `useMemo` threw an error. An async component there, or a child of a context provider, was left out. They now render as they do outside an SVG.\n- An `<svg>` no longer gets attributes for `ref`, event handlers and `false` props, and it draws `dangerouslySetInnerHTML`.\n- `{true}` as a child drew the word \"true\". It now draws nothing, as in React.\n"
+    filename: svg-components.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Drop negative `flex-grow` and `flex-shrink`\n\nA negative flex factor is invalid CSS. takumi now drops the declaration with a warning, as browsers do, in `flex-grow`, `flex-shrink`, the `flex` shorthand and the `grow-*` and `shrink-*` utilities. Before, it laid the item out with the negative value.\n"
-    filename: negative-flex-factors.md
+  - content: "---\npackages:\n  takumi-paint:\n    type: patch\n---\n\n# `RenderNeeds` lists the font files\n\nThe type now has `fontFiles` and `loadedFontFiles`, which the value already had.\n"
+    filename: paint-font-files-type.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-svg:\n    type: patch\n---\n\n# Inline SVG with a filter now shows in SVG output\n\nWhen SVG output embeds an inline `<svg>` as a `data:` image, the markup now declares its namespaces and is valid XML. Before, it had no `xmlns`, so browsers drew nothing.\n"
-    filename: svg-export-namespace.md
+  - content: "---\npackages:\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Faster borders, blend modes and SVG filters in WebAssembly\n\nRounded borders with a color per side render about 5 times faster in WebAssembly, and dashed ones almost 3 times. `image-rendering: pixelated`, images scaled down to a small size, blend modes, inset shadows, rotated content and several SVG filters are 1.2 to 2.6 times faster. The output is unchanged.\n"
+    filename: faster-wasm-loops.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Round inner corners from the used `border-radius`\n\nA `border-radius` too large for its box is scaled down to fit. takumi shrank the padding and content box corners from the radius as written, so when the corners differ, `background-clip`, border edges and content clipping could round them far more than the outer edge.\n\n```css\n/* On an 80px box the content box's top-left corner was 8px round, and is now 1px, as in browsers. */\n.leaf {\n  padding: 20px;\n  border-radius: 50px 110px 80px 40px;\n  background-clip: content-box;\n}\n```\n"
-    filename: inner-corner-radii.md
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n---\n\n# JPEG output is written up to ten times faster\n\nA JPEG card of 1200×630 now encodes in 1 to 6 ms in the WASM build, where it took 9 to 11 ms, and in 1 to 3 ms in the native build, where it took 6 to 8 ms. The images look the same, and the files are as large as before.\n"
+    filename: jpeg-encoder.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# CMYK and YCCK JPEGs draw in their own colors\n\nA CMYK or YCCK JPEG now converts to RGB as Chrome converts it. Before, its black channel was read as alpha, so black turned transparent and other colors came out wrong.\n"
-    filename: cmyk-jpeg.md
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n---\n\n# Backgrounds on very wide boxes render at once\n\nA background that reaches past its box, such as `background-size: cover`, could take seconds and gigabytes of memory on a box millions of pixels wide, or fail to render. It now takes only what the picture shows of it.\n"
+    filename: far-tiles.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Read animated GIFs with colors past their color table\n\nSome GIF writers mark transparent pixels with a color number their color table does not have. Every frame after the first of such a GIF came out broken. takumi now reads them as browsers do, and decodes GIFs faster.\n"
-    filename: gif-colors-past-the-table.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n---\n\n# Repeated backgrounds and masks render faster\n\nA repeating `background-image` or `mask-image` now draws only the tiles in view. The output is unchanged.\n"
+    filename: visible-tiles.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Paint flex and grid items in `order`\n\n`order` moved flex and grid items but they still painted in document order, so an overlapping item could cover one that comes after it. Images, SVG and PDF now paint them in order-modified document order, as browsers do.\n"
-    filename: flex-order-paint.md
+  - content: "---\npackages:\n  takumi-cli:\n    type: patch\n---\n\n# The `--allow-read` hint can be pasted as it is\n\nWhen a document reads a file outside its directory, the CLI suggests an `--allow-read` or `--root` flag. A directory with a space or another special character in its name is now quoted for your shell.\n"
+    filename: cli-quoted-paths.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n---\n\n# Render `backdrop-filter` faster\n\nThe pixels behind an element that is not rotated or skewed are now copied before they are filtered, instead of sampled one by one. The output is unchanged.\n"
-    filename: backdrop-copy.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# `text-fit` works with soft hyphens and with tables across pages\n\nWith `text-fit` and `letter-spacing` or `word-spacing`, the hyphen at a soft hyphen stayed small and touched the letter before it, and some words made the render fail. The hyphen now scales with its text and counts toward the width of the line.\n\nA PDF could fail to render when a table inside a `text-fit` paragraph continued on another page. It now breaks as any other table does.\n"
+    filename: text-fit-breaks.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n---\n\n# GIF frames keep their opaque pixels beside transparent ones\n\nIn an animated GIF, a frame with more than 256 colors and any transparent pixel now keeps one palette index for transparency. Before, some opaque pixels got the same index and showed as holes.\n"
-    filename: gif-transparent-index.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# A GIF without a width or height no longer stops the render\n\nA GIF whose header gives a width or height of 0 is now treated as an image that failed to load, and the rest of the document renders.\n"
+    filename: gif-without-size.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n---\n\n# Animated GIFs encode several times faster and lose fewer colors\n\nEach frame now writes only the pixels that changed, and a new color reduction replaces the slower one. On one thread, 24 frames of 800×420 encode about 57 times faster when a progress bar moves, and about 5 times faster when a gradient changes everywhere. Frames with more than 256 colors stay closer to the source, and most files get smaller.\n\nA shape that moves over a transparent background no longer leaves a trail.\n"
-    filename: gif-encoder.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Right-to-left text can end in a hyphen and an ellipsis\n\nA narrow paragraph with `line-clamp` now renders when it starts with a full-width space and the last visible line breaks at a soft hyphen.\n"
+    filename: ellipsis-soft-hyphen.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# A `box-shadow` without a colour is drawn\n\n`box-shadow: 8px 8px 0` drew nothing. It now uses the element's text colour, as browsers do. Write `transparent` to keep such a shadow hidden.\n"
+    filename: shadow-current-color.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Very thick or very enlarged curves render at once\n\nA curved line millions of pixels thick or enlarged millions of times, such as a wavy underline or the border of a rounded box, could take minutes to render. It now renders at once. Curves at ordinary sizes are drawn as before.\n"
+    filename: wide-strokes.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Tables inside captions can span PDF pages\n\nA PDF could fail to render when a table inside a `<caption>` continued onto another page. The nested table now breaks across pages the same way it does on its own.\n"
+    filename: table-caption-pages.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Newer font libraries\n\nFonts are read with `skrifa` 0.50 and shaped with `harfrust` 0.16. Text in a variable font with a non-default `font-stretch` can move by less than 0.1px.\n"
+    filename: bump-font-libraries.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# Percentage margins work on floats and inline elements\n\nA percentage `margin` on a float, an `inline-block`, or an image in a line was ignored. So was a percentage `margin` or `padding` on a `<span>`. Two columns of `float: left; width: 40%; margin-right: 10%` now have their gap.\n\n- In right-to-left text, the left and right margins of an `inline-block` no longer swap.\n- `text-indent: calc(1px - 100%)` is no longer ignored.\n- With `unicode-bidi: plaintext`, a tab in a right-to-left paragraph no longer reverses the words around it.\n"
+    filename: inline-percentage-margins.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n---\n\n# An SVG is recognised by its root element\n\nAn image was read as SVG when `<svg` appeared anywhere in it.\n\n- A URL with `<svg` in its query, or an HTML page with an inline SVG, is no longer read as an SVG.\n- An SVG with a long comment or doctype before its root now reaches PDF and SVG output as an SVG.\n- An SVG that mentions `<svg` in a leading comment keeps its `currentColor` in PDF and SVG output.\n\nInside an SVG, `<image>` draws `image/x-png`, `image/apng` and `image/pjpeg` data URLs, and `systemLanguage=\"EN\"` matches as `en` does.\n"
+    filename: svg-root-element.md
     v: 0.0.0
 core:packages:
   - id: npm:takumi-workspace
     updated: false
   - changelogIds:
-      - tagged-table-size.md
-      - tabular-digits.md
-      - exif-orientation.md
-      - pdf-blur-filter.md
+      - package-licenses.md
+    id: npm:@takumi-rs/image-response
+    updated: true
+  - id: npm:docs
+    updated: false
+  - changelogIds:
+      - package-licenses.md
+      - first-render-together.md
+      - native-load-error.md
+    id: npm:takumi-js
+    updated: true
+  - id: npm:@takumi-rs/bindings-js
+    updated: true
+  - changelogIds:
+      - package-licenses.md
+      - pdf-wasm-size.md
+      - first-render-together.md
+      - jpeg-decoder.md
+      - line-separators.md
+      - webp-codec.md
+      - inset-shadow-corners.md
+      - unknown-options.md
     id: npm:takumi-pdf
     updated: true
   - changelogIds:
-      - tabular-digits.md
-      - mark-outlines.md
-      - text-layout-speed.md
+      - package-licenses.md
+      - first-render-together.md
     id: npm:@takumi-rs/core
     updated: true
-  - id: npm:@takumi-rs/image-response
-    updated: true
-  - id: npm:@takumi-rs/bindings-js
-    updated: true
-  - id: npm:docs
-    updated: false
   - changelogIds:
-      - tabular-digits.md
-      - mark-outlines.md
-      - text-layout-speed.md
-    id: npm:@takumi-rs/wasm
+      - package-licenses.md
+      - svg-components.md
+    id: npm:@takumi-rs/helpers
     updated: true
   - changelogIds:
-      - tabular-digits.md
+      - package-licenses.md
+      - pdf-wasm-size.md
+      - first-render-together.md
+      - paint-font-files-type.md
+      - unknown-options.md
     id: npm:takumi-paint
     updated: true
-  - id: npm:@takumi-rs/helpers
+  - changelogIds:
+      - package-licenses.md
+      - first-render-together.md
+      - webp-codec.md
+      - faster-wasm-loops.md
+    id: npm:@takumi-rs/wasm
     updated: true
-  - id: npm:takumi-js
-    updated: true
-  - id: npm:example-cloudflare-workers
-    updated: false
-  - id: npm:example-tanstack-start
-    updated: false
-  - id: npm:example-generate-invoice
-    updated: false
   - id: npm:example-css-library-integration
-    updated: false
-  - id: npm:example-twitter-images
-    updated: false
-  - id: npm:example-satori-html
-    updated: false
-  - id: npm:example-nextjs
-    updated: false
-  - id: npm:example-liquid-glass
-    updated: false
-  - id: npm:ffmpeg-keyframe-animation
-    updated: false
-  - id: npm:ffplay
-    updated: false
-  - id: npm:waku-ssr
     updated: false
   - id: npm:example-e-invoice
     updated: false
   - id: npm:example-svelte
     updated: false
-  - id: npm:@takumi-rs/cli
-    updated: true
-  - id: npm:@takumi-rs/cli-linux-x64
-    updated: true
-  - id: npm:@takumi-rs/cli-darwin-x64
-    updated: true
-  - id: npm:@takumi-rs/cli-win32-x64
-    updated: true
-  - id: npm:@takumi-rs/cli-linux-arm64
-    updated: true
-  - id: npm:@takumi-rs/cli-win32-arm64
+  - id: npm:ffplay
+    updated: false
+  - id: npm:ffmpeg-keyframe-animation
+    updated: false
+  - id: npm:example-generate-invoice
+    updated: false
+  - id: npm:example-cloudflare-workers
+    updated: false
+  - id: npm:waku-ssr
+    updated: false
+  - id: npm:example-twitter-images
+    updated: false
+  - id: npm:example-liquid-glass
+    updated: false
+  - id: npm:example-tanstack-start
+    updated: false
+  - id: npm:example-nextjs
+    updated: false
+  - id: npm:example-satori-html
+    updated: false
+  - changelogIds:
+      - package-licenses.md
+    id: npm:@takumi-rs/cli
     updated: true
   - id: npm:@takumi-rs/cli-darwin-arm64
     updated: true
-  - id: cargo:takumi
+  - id: npm:@takumi-rs/cli-darwin-x64
+    updated: true
+  - id: npm:@takumi-rs/cli-win32-arm64
+    updated: true
+  - id: npm:@takumi-rs/cli-linux-arm64
+    updated: true
+  - id: npm:@takumi-rs/cli-win32-x64
+    updated: true
+  - id: npm:@takumi-rs/cli-linux-x64
     updated: true
   - changelogIds:
-      - still-scene-reuse.md
-      - line-break-in-flex.md
-      - apng-frames.md
-      - aspect-ratio-auto.md
-      - negative-flex-factors.md
-      - svg-export-namespace.md
-      - mark-outlines.md
-      - inner-corner-radii.md
-      - exif-orientation.md
-      - cmyk-jpeg.md
-      - gif-colors-past-the-table.md
-      - flex-order-paint.md
-      - text-layout-speed.md
-    id: cargo:takumi-core
-    updated: true
-  - id: cargo:takumi-cli
+      - package-licenses.md
+      - pdf-wasm-size.md
+      - first-render-together.md
+      - jpeg-decoder.md
+      - line-separators.md
+      - webp-codec.md
+      - inset-shadow-corners.md
+      - unknown-options.md
+    id: cargo:takumi-pdf
     updated: true
   - changelogIds:
-      - svg-export-namespace.md
-    id: cargo:takumi-svg
-    updated: true
-  - changelogIds:
-      - still-scene-reuse.md
-      - backdrop-copy.md
-      - gif-transparent-index.md
-      - gif-encoder.md
+      - jpeg-encoder.md
+      - package-licenses.md
+      - webp-codec.md
+      - far-tiles.md
+      - inset-shadow-corners.md
+      - visible-tiles.md
     id: cargo:takumi-raster
     updated: true
   - changelogIds:
-      - tagged-table-size.md
-      - tabular-digits.md
-      - exif-orientation.md
-      - pdf-blur-filter.md
-    id: cargo:takumi-pdf
+      - package-licenses.md
+    id: cargo:takumi
+    updated: true
+  - changelogIds:
+      - package-licenses.md
+      - inset-shadow-corners.md
+    id: cargo:takumi-svg
+    updated: true
+  - changelogIds:
+      - cli-quoted-paths.md
+      - package-licenses.md
+    id: cargo:takumi-cli
+    updated: true
+  - changelogIds:
+      - text-fit-breaks.md
+      - package-licenses.md
+      - gif-without-size.md
+      - ellipsis-soft-hyphen.md
+      - shadow-current-color.md
+      - wide-strokes.md
+      - jpeg-decoder.md
+      - line-separators.md
+      - webp-codec.md
+      - table-caption-pages.md
+      - inset-shadow-corners.md
+      - bump-font-libraries.md
+      - visible-tiles.md
+      - inline-percentage-margins.md
+      - svg-root-element.md
+    id: cargo:takumi-core
     updated: true
 npm:packages:
   - id: npm:takumi-workspace
+  - id: npm:@takumi-rs/image-response
+  - id: npm:docs
+  - id: npm:takumi-js
+  - id: npm:@takumi-rs/bindings-js
   - id: npm:takumi-pdf
   - id: npm:@takumi-rs/core
-  - id: npm:@takumi-rs/image-response
-  - id: npm:@takumi-rs/bindings-js
-  - id: npm:docs
-  - id: npm:@takumi-rs/wasm
-  - id: npm:takumi-paint
   - id: npm:@takumi-rs/helpers
-  - id: npm:takumi-js
-  - id: npm:example-cloudflare-workers
-  - id: npm:example-tanstack-start
-  - id: npm:example-generate-invoice
+  - id: npm:takumi-paint
+  - id: npm:@takumi-rs/wasm
   - id: npm:example-css-library-integration
-  - id: npm:example-twitter-images
-  - id: npm:example-satori-html
-  - id: npm:example-nextjs
-  - id: npm:example-liquid-glass
-  - id: npm:ffmpeg-keyframe-animation
-  - id: npm:ffplay
-  - id: npm:waku-ssr
   - id: npm:example-e-invoice
   - id: npm:example-svelte
+  - id: npm:ffplay
+  - id: npm:ffmpeg-keyframe-animation
+  - id: npm:example-generate-invoice
+  - id: npm:example-cloudflare-workers
+  - id: npm:waku-ssr
+  - id: npm:example-twitter-images
+  - id: npm:example-liquid-glass
+  - id: npm:example-tanstack-start
+  - id: npm:example-nextjs
+  - id: npm:example-satori-html
   - id: npm:@takumi-rs/cli
-  - id: npm:@takumi-rs/cli-linux-x64
-  - id: npm:@takumi-rs/cli-darwin-x64
-  - id: npm:@takumi-rs/cli-win32-x64
-  - id: npm:@takumi-rs/cli-linux-arm64
-  - id: npm:@takumi-rs/cli-win32-arm64
   - id: npm:@takumi-rs/cli-darwin-arm64
+  - id: npm:@takumi-rs/cli-darwin-x64
+  - id: npm:@takumi-rs/cli-win32-arm64
+  - id: npm:@takumi-rs/cli-linux-arm64
+  - id: npm:@takumi-rs/cli-win32-x64
+  - id: npm:@takumi-rs/cli-linux-x64

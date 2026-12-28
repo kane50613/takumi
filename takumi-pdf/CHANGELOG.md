@@ -1,3 +1,51 @@
+## takumi-pdf@0.23.2
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### Smaller WebAssembly files
+
+The WASM files of `takumi-pdf` and `takumi-paint` are smaller. The output is unchanged.
+
+### Renders with bitmaps read the styles once
+
+A render given or fetching PNG, JPEG, WebP or GIF images resolved the styles a second time, and WASM copied every image for it. Only SVG images need that now.
+
+The first render also loads the renderer and runs your components at the same time.
+
+### JPEG images decode in half the time in the WASM build
+
+The WASM build decodes JPEG images about twice as fast and is smaller. Colors now match Chrome's, which moves a pixel by a few levels out of 255 in some images. A damaged JPEG draws the part that can be read, or reports that it failed to load.
+
+### Pasted line separators no longer break a PDF
+
+Text copied from a document or a CMS can hold U+2028 or U+2029, which nobody sees. A PDF failed with an error about a missing glyph, and an image drew an empty box. They now draw as a space, as in Chrome.
+
+### The WebAssembly module is about 130 KB smaller
+
+`@takumi-rs/wasm` and `takumi-pdf` now read WebP images with a decoder of Takumi's own, and `@takumi-rs/wasm` writes lossless WebP files with its own encoder. The files it writes stay byte for byte the same.
+
+### Inset shadows follow `corner-shape`
+
+An inset `box-shadow` on a box with `corner-shape: bevel`, `scoop` or another shape was cut with round corners. Its inner edge now has the shape of the box.
+
+A mask that uses `mask-composite` or `mask-clip` no longer prepares its layers twice.
+
+### An option with a wrong name is reported
+
+`takumi-pdf` and `takumi-paint` now print a warning for an option they do not have, and suggest one whose name is close. The option is still ignored.
+
+```ts
+await render(html, { heder: "Draft" });
+
+// Before
+// Nothing was printed, and the PDF had no header.
+
+// After
+// takumi: ignored the option `heder`, since `render` has no option of that name. Did you mean `header`?
+```
+
 ## takumi-pdf@0.23.1
 
 ### Tagged PDFs with long tables are smaller

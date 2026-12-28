@@ -1,3 +1,13 @@
+## takumi-cli@0.4.2
+
+### The `--allow-read` hint can be pasted as it is
+
+When a document reads a file outside its directory, the CLI suggests an `--allow-read` or `--root` flag. A directory with a space or another special character in its name is now quoted for your shell.
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
 ## takumi-cli@0.4.0
 
 ### A list item's marker stays on the page the item starts on
