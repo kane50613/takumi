@@ -201,20 +201,17 @@ impl Rows<'_> {
 
   /// Bytes in one row of pixels.
   fn row_len(self) -> usize {
-    let width = match self {
-      Self::Rgba { width, .. } | Self::Indexed { width, .. } => width,
-    };
-
-    width * self.bytes_per_pixel()
+    self.width() * self.bytes_per_pixel()
   }
 
-  /// Rows of pixels.
+  /// Pixels in a row.
   pub(super) fn width(self) -> usize {
     match self {
       Self::Rgba { width, .. } | Self::Indexed { width, .. } => width,
     }
   }
 
+  /// Rows of pixels.
   pub(super) fn rows(self) -> usize {
     match self {
       Self::Rgba { rgba, width, .. } => rgba.len().checked_div(width * 4),
