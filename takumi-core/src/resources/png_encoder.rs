@@ -26,7 +26,7 @@ pub struct PngEncoding {
 impl PngEncoding {
   /// Compare the actual zlib streams for full-width pairs of rows spread across the image.
   pub fn for_pixels(pixels: Pixels<'_>) -> Self {
-    const MIN_SAVING_PERCENT: u64 = 8;
+    const MIN_SAVING_PERCENT: u64 = 1;
 
     fn prices<const N: usize>(
       rows: scanline::Rows<'_>,
