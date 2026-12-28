@@ -944,6 +944,7 @@ mod tests {
 
   use brotli_decompressor::BrotliDecompress;
   use skrifa::{FontRef, Tag};
+  use xxhash_rust::xxh3::Xxh3Default;
 
   use super::*;
 
@@ -991,12 +992,18 @@ mod tests {
       .collect()
   }
 
-  fn assert_matches_google_decoder(woff2: &[u8]) {
-    let ours = decode(woff2).unwrap();
-    let theirs = wuff::decompress_woff2(woff2).unwrap();
+  /// The hash of the tables Google's decoder reads from Geist.
+  const GEIST_TABLES: u64 = 0xf06a_799e_7e67_2b0d;
 
-    assert_eq!(tables(&ours), tables(&theirs));
-    assert!(!tables(&ours).is_empty());
+  /// Asserts that `woff2` decodes to the tables Google's decoder reads, which `hash` records.
+  fn assert_tables(woff2: &[u8], hash: u64) {
+    let mut hasher = Xxh3Default::new();
+
+    for (tag, data) in tables(&decode(woff2).unwrap()).iter().flatten() {
+      hasher.update(tag);
+      hasher.update(data);
+    }
+    assert_eq!(hasher.digest(), hash);
   }
 
   /// A WOFF2 file taken apart: its directory entries, collection directory, and decompressed
@@ -1162,16 +1169,19 @@ mod tests {
   }
 
   #[test]
-  fn matches_google_decoder_on_asset_fonts() {
-    for path in [
-      "geist/geist-latin-wght-300-800.woff2",
-      "cjk-locl-test/CJKLoclTest.woff2",
-      "sil/scheherazade-new-v17-arabic-regular.woff2",
-      "twemoji/TwemojiMozilla-colr.woff2",
+  fn decodes_asset_fonts() {
+    for (path, hash) in [
+      ("geist/geist-latin-wght-300-800.woff2", GEIST_TABLES),
+      ("cjk-locl-test/CJKLoclTest.woff2", 0xec3c_f7e9_bc5b_5e6b),
+      (
+        "sil/scheherazade-new-v17-arabic-regular.woff2",
+        0x0759_fb62_ad2a_ca32,
+      ),
+      ("twemoji/TwemojiMozilla-colr.woff2", 0xf72c_f836_ad5e_b39d),
     ] {
       let woff2 = asset(path);
 
-      assert_matches_google_decoder(&woff2);
+      assert_tables(&woff2, hash);
       assert_eq!(checksum(&decode(&woff2).unwrap()), CHECKSUM_MAGIC, "{path}");
     }
   }
@@ -1191,13 +1201,16 @@ mod tests {
     let geist = Parts::of(&asset("geist/geist-latin-wght-300-800.woff2"));
     let cff = Parts::of(&asset("cjk-locl-test/CJKLoclTest.woff2"));
 
-    for collection in [
-      geist.move_loca_after_glyf().into_collection(2),
-      cff.into_collection(3),
+    for (collection, hash) in [
+      (
+        geist.move_loca_after_glyf().into_collection(2),
+        0x0350_8efb_ac12_3cbe,
+      ),
+      (cff.into_collection(3), 0x657b_07c2_96f0_4282),
     ] {
       let collection = collection.encode();
 
-      assert_matches_google_decoder(&collection);
+      assert_tables(&collection, hash);
       assert!(tables(&decode(&collection).unwrap()).len() > 1);
     }
   }
@@ -1221,7 +1234,7 @@ mod tests {
       .find(|table| &table.tag == b"glyf")
       .unwrap()
       .original_len = 4;
-    assert_matches_google_decoder(&parts.encode());
+    assert_tables(&parts.encode(), GEIST_TABLES);
   }
 
   #[test]
@@ -1248,7 +1261,7 @@ mod tests {
     parts.tables[hmtx_index].transformed = true;
     parts.tables[hmtx_index].stream_len = transformed.len() as u32;
     parts.stream.splice(hmtx, transformed);
-    assert_matches_google_decoder(&parts.encode());
+    assert_tables(&parts.encode(), GEIST_TABLES);
   }
 
   #[test]
@@ -1347,7 +1360,7 @@ mod tests {
       .find(|table| &table.tag == b"glyf")
       .unwrap()
       .original_len = woff2_len * 100;
-    assert_matches_google_decoder(&parts.encode());
+    assert_tables(&parts.encode(), GEIST_TABLES);
   }
 
   #[test]

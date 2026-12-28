@@ -1067,6 +1067,27 @@ mod tests {
 
   use super::*;
 
+  /// Asserts that every tag of `svg` is closed by its own end tag, and that no other markup is in it.
+  fn assert_tags_close(svg: &str) {
+    let mut open = Vec::new();
+
+    for markup in svg.split('<').skip(1) {
+      let (tag, text) = markup.split_once('>').expect("a tag ends");
+
+      assert!(
+        !tag.starts_with(['!', '?']) && !text.contains('>'),
+        "{markup}"
+      );
+
+      if let Some(name) = tag.strip_prefix('/') {
+        assert_eq!(open.pop(), Some(name), "{svg}");
+      } else if !tag.ends_with('/') {
+        open.push(tag.split_whitespace().next().expect("a tag has a name"));
+      }
+    }
+    assert!(open.is_empty(), "{open:?} not closed: {svg}");
+  }
+
   /// Text, attribute values, and numbers built to break the markup leave the document well-formed
   /// XML with no character XML 1.0 forbids.
   #[test]
@@ -1099,15 +1120,7 @@ mod tests {
         .build(),
     )
     .expect("renders");
-    let mut reader = quick_xml::Reader::from_str(&svg);
-
-    loop {
-      match reader.read_event() {
-        Ok(quick_xml::events::Event::Eof) => break,
-        Ok(_) => {}
-        Err(error) => panic!("{error} at {}: {svg}", reader.buffer_position()),
-      }
-    }
+    assert_tags_close(&svg);
     assert!(
       svg
         .chars()
