@@ -405,6 +405,9 @@ const QUAD_RECURSIVE_LIMIT: u32 = 16;
 /// `kOneOverSqrt2` in `SkStrokerPriv.cpp`.
 const ONE_OVER_SQRT_2: f32 = 0.707_106_77;
 
+/// How far off, as a part of its size, a coordinate of the outline can be.
+const FLOAT_ERROR: f32 = 4.0 * f32::EPSILON;
+
 /// `SkPathStroker`.
 struct Stroker {
   radius: f32,
@@ -448,7 +451,14 @@ impl Stroker {
       }
     }
 
-    let inv_res_scale = 1.0 / (res_scale * 4.0);
+    // Skia asks for a quarter of a device pixel however far out the outline runs, and halves a curve
+    // to its limit where floats are coarser than that.
+    let bounds = source.bounds();
+    let extent = [bounds.left, bounds.top, bounds.right, bounds.bottom]
+      .into_iter()
+      .fold(0.0_f32, |extent, edge| extent.max(edge.abs()))
+      + radius;
+    let inv_res_scale = (1.0 / (res_scale * 4.0)).max(extent * FLOAT_ERROR);
     let mut outer = PathBuilder::new();
     let mut inner = PathBuilder::new();
 

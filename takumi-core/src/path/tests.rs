@@ -186,6 +186,36 @@ fn a_round_cap_splits_finer_at_a_larger_resolution_scale() {
   assert!(verbs(100.0) > verbs(1.0));
 }
 
+/// An outline too far out for floats to place to a quarter pixel stops at what they can place.
+#[test]
+fn a_curve_strokes_in_few_pieces_at_any_size() {
+  let pieces = |size: f32, width: f32, scale: f32| {
+    let mut wave = PathBuilder::new();
+
+    wave.move_to(0.0, 0.0);
+    wave.cubic_to(size, size, size, -size, size * 2.0, 0.0);
+
+    let stroke = Stroke {
+      width,
+      ..Stroke::default()
+    };
+
+    wave
+      .finish()
+      .unwrap()
+      .stroke(&stroke, scale)
+      .unwrap()
+      .verbs()
+      .len()
+  };
+
+  for (size, width, scale) in [(20.0, 4.0, 1.0), (4e9, 2e9, 1.0), (20.0, 4.0, 2e9)] {
+    let pieces = pieces(size, width, scale);
+
+    assert!(pieces < 2000, "{pieces} pieces at {size}, {width}, {scale}");
+  }
+}
+
 #[test]
 fn appending_a_builder_replaces_a_pending_move_and_continues_its_contour() {
   let mut builder = PathBuilder::new();
