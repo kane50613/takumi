@@ -453,6 +453,7 @@ impl<'a> Decoder<'a> {
     while at < end {
       bits.refill();
 
+      let start = at;
       let symbol = green.read(pool, &mut bits);
 
       if symbol < LEVELS {
@@ -472,7 +473,6 @@ impl<'a> Decoder<'a> {
         };
 
         pixels[at] = pixel;
-        cache.insert(pixel);
         at += 1;
       } else if symbol < LEVELS + LENGTHS {
         // The two codes and the length's extra bits use at most 15 + 15 + 10 of the 56 bits ahead.
@@ -502,11 +502,6 @@ impl<'a> Decoder<'a> {
             pixels[index] = pixels[index - distance];
           }
         }
-        if !cache.colors.is_empty() {
-          for &pixel in &pixels[at..at + length] {
-            cache.insert(pixel);
-          }
-        }
         at += length;
       } else {
         pixels[at] = *cache
@@ -514,6 +509,13 @@ impl<'a> Decoder<'a> {
           .get(symbol - LEVELS - LENGTHS)
           .ok_or(Malformed)?;
         at += 1;
+      }
+
+      // An unused cache slot reads as transparent black, which hashes to slot zero.
+      if !cache.colors.is_empty() {
+        for &pixel in &pixels[start..at] {
+          cache.insert(pixel);
+        }
       }
 
       if bits.has_overrun() {
@@ -846,7 +848,18 @@ fn unpack(
 
 #[cfg(test)]
 mod tests {
-  use super::predict;
+  use super::{predict, read_bare};
+
+  #[test]
+  fn an_empty_cache_entry_replaces_the_color_in_slot_zero() {
+    // Opaque black hashes to zero. The next two tokens read slots one and zero.
+    let data = [6, 1, 73, 226, 255, 255, 64, 69, 244, 63, 28];
+
+    assert_eq!(
+      read_bare(&data, (3, 1)).unwrap(),
+      [[0, 0, 0, 255], [0; 4], [0; 4]]
+    );
+  }
 
   #[test]
   fn predictor_uses_only_the_low_four_bits_of_green() {
