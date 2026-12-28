@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-cli"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "cap-std",
  "clap",
@@ -1929,7 +1929,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-pdf"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "bumpalo",
  "criterion",
