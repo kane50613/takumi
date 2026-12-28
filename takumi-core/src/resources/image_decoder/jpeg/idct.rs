@@ -73,7 +73,7 @@ fn transform_columns(block: &Block, shift: u32, is_small: bool) -> Block {
 }
 
 /// Swaps rows and columns, by interleaving the halves of the block three times.
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn transpose(mut block: Block) -> Block {
   for _ in 0..3 {
     let mut out = [0; 64];
@@ -140,6 +140,45 @@ pub(super) fn write_block(
   for (row, out) in bytes.as_chunks::<8>().0.iter().zip(out.chunks_mut(stride)) {
     if let Some(out) = out.first_chunk_mut::<8>() {
       *out = *row;
+    }
+  }
+}
+
+/// Separable IDCT at the reduced sample centers. Each basis is scaled by 2^10,
+/// with the JPEG normalization of 1/8 applied after the second pass.
+pub(super) fn write_reduced(
+  coefficients: &Block,
+  quant: &[u16; 64],
+  out: &mut [u8],
+  stride: usize,
+  side: usize,
+) {
+  let basis = match side {
+    4 => [
+      [1024, 1338, 1024, 554],
+      [1024, 554, -1024, -1338],
+      [1024, -554, -1024, 1338],
+      [1024, -1338, 1024, -554],
+    ],
+    2 => [[1024, 1024, 0, 0], [1024, -1024, 0, 0], [0; 4], [0; 4]],
+    _ => [[1024, 0, 0, 0], [0; 4], [0; 4], [0; 4]],
+  };
+  let mut tmp = [[0i32; 4]; 4];
+  for (y, row) in tmp[..side].iter_mut().enumerate() {
+    for (x, weights) in basis[..side].iter().enumerate() {
+      for (k, &weight) in weights[..side].iter().enumerate() {
+        let i = y * 8 + k;
+        row[x] += i32::from(coefficients[i].wrapping_mul(quant[i] as i16)) * weight;
+      }
+    }
+  }
+  for (row, weights) in out.chunks_mut(stride).zip(basis) {
+    for (x, pixel) in row[..side].iter_mut().enumerate() {
+      let mut value = 1i64 << 22;
+      for (k, &weight) in weights[..side].iter().enumerate() {
+        value += i64::from(tmp[k][x]) * i64::from(weight);
+      }
+      *pixel = ((value >> 23) + 128).clamp(0, 255) as u8;
     }
   }
 }

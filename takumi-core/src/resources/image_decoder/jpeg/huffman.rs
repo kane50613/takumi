@@ -122,7 +122,7 @@ impl<'a> BitReader<'a> {
   }
 
   /// Fills the reader, to at least 57 bits while the data lasts.
-  #[inline(always)]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn fill(&mut self) {
     if self.available > 32 {
       return;
@@ -212,6 +212,15 @@ impl<'a> BitReader<'a> {
       }
     }
     self.symbol_and_value(table)
+  }
+
+  /// Skips the amplitude bits of a coefficient outside a reduced IDCT.
+  #[inline(always)]
+  pub(super) fn skip_ac(&mut self, table: &HuffmanTable) -> u8 {
+    self.fill();
+    let symbol = self.filled_symbol(table);
+    self.consume(u32::from(symbol & 15));
+    symbol
   }
 
   /// The next symbol of `table`, or zero for a code it does not have, once the reader is filled.
