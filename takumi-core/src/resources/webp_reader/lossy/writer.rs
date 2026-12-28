@@ -371,7 +371,17 @@ impl Samples {
           .zip(&plane[stride..])
           .all(|(&a, &b)| a.abs_diff(b) <= limit)
     };
-    if smooth(&self.y, 16) && self.uv.iter().all(|plane| smooth(plane, 8)) {
+    // A glyph may interrupt a smooth ramp inside the block.
+    let ramp = |row: &[u8]| {
+      row[0] != row[15]
+        && row
+          .windows(2)
+          .all(|pair| pair[0].abs_diff(pair[1]) <= limit)
+    };
+    if (smooth(&self.y, 16) && self.uv.iter().all(|plane| smooth(plane, 8)))
+      || ramp(&self.y[..16])
+      || ramp(&self.y[240..])
+    {
       SMOOTH
     } else {
       DETAIL

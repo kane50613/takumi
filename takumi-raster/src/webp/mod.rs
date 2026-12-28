@@ -1,4 +1,3 @@
-#[cfg(any(target_arch = "wasm32", test))]
 use std::borrow::Cow;
 use std::{borrow::Borrow, io::Write, mem, ops::Range};
 
@@ -8,18 +7,8 @@ use crate::{
   write::{AnimatedWebpOptions, Bitmap, FrameRegion},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-mod libwebp;
-#[cfg(target_arch = "wasm32")]
 mod portable;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use libwebp::write_animated_webp;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use libwebp::{encode_animated_webp, write_webp_lossless, write_webp_lossy};
-#[cfg(target_arch = "wasm32")]
 pub use portable::write_animated_webp;
-#[cfg(target_arch = "wasm32")]
 pub(crate) use portable::{encode_animated_webp, write_webp_lossless, write_webp_lossy};
 
 pub(super) const U24_MAX: u32 = 0xffffff;
@@ -77,7 +66,6 @@ impl FramePlacement {
     !options.dispose && previous.dimensions() == canvas && current.dimensions() == canvas
   }
 
-  #[cfg(any(target_arch = "wasm32", test))]
   fn preserve_unchanged(&mut self, previous: &Bitmap, source: &mut Cow<'_, Bitmap>) {
     let region = self.region;
     let width = previous.width() as usize;

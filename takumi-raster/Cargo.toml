@@ -18,12 +18,6 @@ xxhash-rust.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libwebp-sys.workspace = true
 
-[target.'cfg(target_arch = "wasm32")'.dependencies.takumi-core]
-path = "../takumi-core"
-version = "0.41.1"
-default-features = false
-features = ["webp"]
-
 [target.'cfg(target_arch = "wasm32")'.dependencies.bytemuck]
 workspace = true
 features = ["wasm_simd"]
@@ -36,7 +30,7 @@ features = ["aarch64_simd", "avx512_simd"]
 path = "../takumi-core"
 version = "0.41.2"
 default-features = false
-features = ["png"]
+features = ["png", "webp"]
 
 [dependencies.serde]
 workspace = true

@@ -290,10 +290,7 @@ pub struct AnimatedWebpOptions {
   /// Quality in range `0..=100` for lossy encoding; ignored when `lossless`.
   #[builder(default = 75)]
   pub quality: u8,
-  /// Encoding speed in range `0..=6`; `0` is fastest (lowest compression), `6` is
-  /// slowest (best compression). `None` uses the default speed of `1`.
-  ///
-  /// Only effective on native targets (libwebp). Ignored on WASM.
+  /// Reserved for compatibility. The WebP writer uses the same effort at every speed.
   pub speed: Option<u8>,
 }
 
