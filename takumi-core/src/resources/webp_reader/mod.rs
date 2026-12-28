@@ -2,7 +2,7 @@
 //! holds lossy or lossless pictures.
 
 mod lossless;
-mod lossy;
+pub(crate) mod lossy;
 
 use lossless::Pixel;
 
@@ -390,6 +390,7 @@ fn blend(pixel: Pixel, below: Pixel) -> Pixel {
 /// The files here come from libwebp, whose decoder gives the pixels to expect.
 #[cfg(all(test, feature = "webp", not(target_arch = "wasm32")))]
 mod tests {
+  mod flat;
   use std::{mem::MaybeUninit, ptr, slice};
 
   use libwebp_sys::{
@@ -400,9 +401,71 @@ mod tests {
   };
 
   use super::{Chunks, Frame, WebpReader};
-  use crate::resources::{image_decoder::DecodeFailure, webp_writer::encode_webp_lossless};
+  use crate::resources::{
+    image_decoder::DecodeFailure,
+    webp_writer::{encode_webp_lossless, encode_webp_lossy},
+  };
 
   const SIZE: (usize, usize) = (45, 38);
+
+  #[test]
+  fn written_vp8_with_alpha() {
+    let rgba = pixels(SIZE, |x, y| (x * 31 + y * 7) as u8);
+    let file = encode_webp_lossy(&rgba, (45, 38), 75).unwrap();
+    assert_eq!(file, include_bytes!("../../../tests/webp/encoded-vp8.webp"));
+  }
+
+  #[test]
+  fn written_vp8_matches_libwebp() {
+    for size in [(1, 1), (1, 19), (16, 16), SIZE, (129, 67)] {
+      for alpha in [false, true] {
+        let rgba = pixels(
+          size,
+          |x, y| if alpha { (x * 31 + y * 7) as u8 } else { 255 },
+        );
+        for quality in [0, 50, 75, 90, 100] {
+          let file = encode_webp_lossy(&rgba, (size.0 as u32, size.1 as u32), quality).unwrap();
+          assert_reads_as_libwebp(&file);
+          let result = read(&file).unwrap();
+          assert!(
+            result
+              .iter()
+              .skip(3)
+              .step_by(4)
+              .eq(rgba.iter().skip(3).step_by(4))
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn written_vp8_animation_matches_libwebp() {
+    let rgba = pixels(SIZE, |_, _| 255);
+    let whole = encode_webp_lossy(&rgba, (45, 38), 75).unwrap();
+    let part = encode_webp_lossy(&pixels((17, 15), |x, y| (x * y) as u8), (17, 15), 90).unwrap();
+    let frames = [
+      Frame {
+        x: 0,
+        y: 0,
+        width: 45,
+        height: 38,
+        blends: false,
+        clears: false,
+        picture: &whole,
+      },
+      Frame {
+        x: 4,
+        y: 6,
+        width: 17,
+        height: 15,
+        blends: false,
+        clears: false,
+        picture: &part,
+      },
+    ];
+    assert_animation_reads_as_libwebp(&animation(&frames), 2);
+  }
 
   /// Smooth colors with an edge through them, and alpha that `alpha` gives.
   fn pixels((width, height): (usize, usize), alpha: impl Fn(usize, usize) -> u8) -> Vec<u8> {
@@ -426,6 +489,15 @@ mod tests {
     (width, height): (usize, usize),
     set: impl Fn(&mut WebPConfig),
   ) -> Vec<u8> {
+    encode_picture(rgba, (width, height), true, set)
+  }
+
+  fn encode_picture(
+    rgba: &[u8],
+    (width, height): (usize, usize),
+    argb: bool,
+    set: impl Fn(&mut WebPConfig),
+  ) -> Vec<u8> {
     let mut config = WebPConfig::new().unwrap();
     let mut picture = WebPPicture::new().unwrap();
     let mut writer = MaybeUninit::<WebPMemoryWriter>::uninit();
@@ -435,7 +507,7 @@ mod tests {
     assert_eq!(rgba.len(), width * height * 4);
     picture.width = width as i32;
     picture.height = height as i32;
-    picture.use_argb = 1;
+    picture.use_argb = i32::from(argb);
     // SAFETY: `rgba` holds the picture's rows, `writer` is initialized before use and outlives the
     // encoder, and its bytes are copied before they are freed.
     unsafe {

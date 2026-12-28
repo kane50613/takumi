@@ -1,5 +1,8 @@
 //! Lossy WebP data, which is a key frame of [VP8](https://www.rfc-editor.org/rfc/rfc6386).
 
+#[cfg(all(feature = "webp", any(target_arch = "wasm32", test)))]
+pub(crate) mod writer;
+
 use std::array;
 
 use super::lossless::Pixel;
@@ -737,6 +740,21 @@ struct Frame<'a> {
   planes: [Plane; 3],
 }
 
+impl Segment {
+  #[inline(always)]
+  fn set_steps(&mut self, moves: [i32; 5]) {
+    let index = |by: i32| (self.quantizer + by).clamp(0, 127) as usize;
+    let dc = |by| i32::from(DC_STEPS[index(by)]);
+    let ac = |by| i32::from(AC_STEPS[index(by)]) + index(by) as i32;
+
+    self.steps = [
+      [dc(moves[0]), ac(0)],
+      [dc(moves[1]) * 2, (ac(moves[2]) * 155 / 100).max(8)],
+      [dc(moves[3]).min(132), ac(moves[4])],
+    ];
+  }
+}
+
 impl<'a> Frame<'a> {
   fn new(data: &'a [u8], (width, height): (usize, usize)) -> Result<Self, DecodeFailure> {
     let units = (width.div_ceil(16), height.div_ceil(16));
@@ -835,15 +853,7 @@ impl<'a> Frame<'a> {
         segment.filter_level = self.filter_level;
       }
 
-      let index = |by: i32| (segment.quantizer + by).clamp(0, 127) as usize;
-      let dc = |by| i32::from(DC_STEPS[index(by)]);
-      let ac = |by| i32::from(AC_STEPS[index(by)]) + index(by) as i32;
-
-      segment.steps = [
-        [dc(moves[0]), ac(0)],
-        [dc(moves[1]) * 2, (ac(moves[2]) * 155 / 100).max(8)],
-        [dc(moves[3]).min(132), ac(moves[4])],
-      ];
+      segment.set_steps(moves);
     }
 
     // Whether later frames keep these probabilities.
@@ -1268,20 +1278,22 @@ fn read_above_one(bits: &mut Bits<'_>, probabilities: &[u8; 11]) -> i32 {
 
 /// Spreads the averages of a unit's blocks over their first coefficients.
 fn block_averages(averages: [i16; 16]) -> [i16; 16] {
-  let mut values = averages.map(i32::from);
+  walsh(averages.map(i32::from)).map(|value| ((value + 3) >> 3) as i16)
+}
 
-  for (step, others) in [(4, 1), (1, 4)] {
-    for start in (0..4).map(|index| index * others) {
-      let [a, b, c, d] = array::from_fn(|index| values[start + index * step]);
+fn walsh(mut values: [i32; 16]) -> [i32; 16] {
+  for _ in 0..2 {
+    let mut result = [0; 16];
+    for (x, &[a, b, c, d]) in values.as_chunks::<4>().0.iter().enumerate() {
       let (sum, difference) = (a + d, a - d);
-
-      values[start] = sum + b + c;
-      values[start + step] = difference + b - c;
-      values[start + 2 * step] = sum - b - c;
-      values[start + 3 * step] = difference - b + c;
+      result[x] = sum + b + c;
+      result[x + 4] = difference + b - c;
+      result[x + 8] = sum - b - c;
+      result[x + 12] = difference - b + c;
     }
+    values = result;
   }
-  values.map(|value| ((value + 3) >> 3) as i16)
+  values
 }
 
 /// Turns a block's coefficients into the samples they add.
