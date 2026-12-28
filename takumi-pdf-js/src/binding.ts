@@ -48,8 +48,11 @@ export type NativeSource = {
   wasm: () => Promise<InitInput>;
 };
 
-const wasm = new WasmModule(initWasm, initWasmSync);
 let native: NativeSource | undefined;
+const wasm = new WasmModule<InitInput, SyncInitInput, InitOutput>(
+  (source = native?.wasm()) => initWasm(source),
+  initWasmSync,
+);
 let loading: Promise<void> | undefined;
 let Renderer: (new (options?: RendererOptions) => PdfBinding) | undefined;
 
@@ -94,11 +97,7 @@ export const binding = {
 
 /** Loads the wasm module for `takumi-pdf/no-init`. The other entries load it automatically. */
 export default function init(
-  source:
-    | { module_or_path: InitInput | Promise<InitInput> }
-    | InitInput
-    | Promise<InitInput>
-    | undefined = native?.wasm(),
+  source?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>,
 ): Promise<InitOutput> {
   return wasm.init(source);
 }

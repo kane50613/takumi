@@ -157,7 +157,15 @@ impl<B> Document<B> {
     let bands = trees
       .map(|node| MeasureOptions {
         node,
-        ..main.clone()
+        viewport: main.viewport,
+        fonts: main.fonts,
+        stylesheet: main.stylesheet.clone(),
+        images: main.images.clone(),
+        grapheme_images: main.grapheme_images.clone(),
+        cache: main.cache.clone(),
+        page: main.page,
+        font_families: main.font_families.clone(),
+        lang: main.lang.clone(),
       })
       .collect::<Vec<_>>();
 

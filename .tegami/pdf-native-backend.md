@@ -16,7 +16,7 @@ const pdfs = await Promise.all(invoices.map((html) => render(html)));
 
 In Next.js, add `takumi-pdf` to `serverExternalPackages`, so a standalone build or a deploy includes the native binary.
 
-Where `@takumi-rs/core` does not load, `takumi-pdf` still renders with WebAssembly and warns once. Browsers, Cloudflare Workers, Deno and `takumi-pdf/next` keep using WebAssembly.
+Where `@takumi-rs/core` does not load, `takumi-pdf` still renders with WebAssembly and warns once. Browsers, edge runtimes such as Cloudflare Workers, and Deno keep using WebAssembly.
 
 The native binary of `@takumi-rs/core` grows by about 1 MB compressed.
 

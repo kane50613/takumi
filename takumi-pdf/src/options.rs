@@ -1084,7 +1084,7 @@ impl PageOptions {
 }
 
 /// Inputs for [`crate::measure`], built with [`MeasureOptions::builder`].
-#[derive(Clone, TypedBuilder)]
+#[derive(TypedBuilder)]
 pub struct MeasureOptions<'g> {
   /// The viewport to lay out in. Required unless [`Self::page`] is set.
   #[builder(default, setter(strip_option))]
