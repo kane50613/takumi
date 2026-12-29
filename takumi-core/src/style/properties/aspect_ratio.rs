@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, discrete, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueParser, discrete, lerp,
 };
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
@@ -76,7 +76,7 @@ impl From<AspectRatio> for Option<f32> {
 }
 
 impl<'i> FromCss<'i> for AspectRatio {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let auto = |input: &mut Parser<'i>| input.expect_ident_matching("auto");
     let leading_auto = input.try_parse(auto).is_ok();
     let ratio = match input.try_parse(Self::parse_ratio) {

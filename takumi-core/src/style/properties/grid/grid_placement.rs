@@ -2,7 +2,7 @@ use std::fmt;
 
 use cssparser::{Parser, Token};
 
-use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, unexpected_token};
+use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, unexpected_token};
 
 /// Placement of a grid item along one axis.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,13 +32,10 @@ impl Default for GridPlacement {
 
 impl GridPlacement {
   /// An omitted grid line repeats a bare name and otherwise defaults to auto.
-  pub(super) fn following<'i>(&self, input: &mut Parser<'i>) -> ParseResult<'i, Self> {
-    if input.try_parse(|input| input.expect_delim('/')).is_ok() {
-      Self::from_css(input)
-    } else if matches!(self, Self::Named(_)) {
-      Ok(self.clone())
-    } else {
-      Ok(Self::Auto)
+  pub(super) fn omitted(&self) -> Self {
+    match self {
+      Self::Named(_) => self.clone(),
+      _ => Self::Auto,
     }
   }
 
@@ -62,7 +59,7 @@ pub enum GridPlacementSpan {
 }
 
 impl<'i> FromCss<'i> for GridPlacementSpan {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     Ok(GridPlacementSpan::Span(
       input.expect_integer()?.max(1) as u16
     ))
@@ -90,7 +87,7 @@ fn parse_span_keyword<'i>(input: &mut Parser<'i>) -> ParseResult<'i, ()> {
 impl<'i> FromCss<'i> for GridPlacement {
   /// Blink's `ConsumeGridLine`: `auto | <custom-ident> | [ <integer> && <custom-ident>? ] |
   /// [ span && [ <integer> || <custom-ident> ] ]`.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("auto"))
       .is_ok()

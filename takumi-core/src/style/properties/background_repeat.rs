@@ -1,10 +1,10 @@
 use std::fmt;
 
-use cssparser::{Parser, match_ignore_ascii_case};
+use cssparser::match_ignore_ascii_case;
 
 use crate::style::{
-  ComputedValue, FromCss, ListInterpolationStrategy, ParseMode, ParseResult, ToCss, impl_css_enum,
-  parse_comma_list,
+  ComputedValue, FromCss, ListInterpolationStrategy, ParseResult, ToCss, ValueParser,
+  impl_css_enum, parse_comma_list,
 };
 
 impl_css_enum! {
@@ -51,7 +51,7 @@ impl BackgroundRepeat {
 }
 
 impl<'i> FromCss<'i> for BackgroundRepeat {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let state = input.state();
     let ident = input.expect_ident()?;
 
@@ -84,8 +84,8 @@ impl<'i> FromCss<'i> for BackgroundRepeat {
 pub type BackgroundRepeats = Box<[BackgroundRepeat]>;
 
 impl<'i> FromCss<'i> for BackgroundRepeats {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_comma_list(input, BackgroundRepeat::from_css)
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    parse_comma_list(input, |input| BackgroundRepeat::from_css(input))
   }
 
   const VALID_TOKENS: &'static [&'static str] = BackgroundRepeat::VALID_TOKENS;

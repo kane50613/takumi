@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, ValueError, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueError, ValueParser, lerp,
   parse_calc_number_expression,
 };
 
@@ -25,7 +25,7 @@ impl FlexGrow {
 }
 
 impl<'i> FromCss<'i> for FlexGrow {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if let Ok(number) = input.try_parse(Parser::expect_number) {
       return FlexGrow::from_literal(number)
         .ok_or_else(|| ValueError::invalid("a negative flex factor is invalid"));

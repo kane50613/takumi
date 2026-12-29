@@ -1,11 +1,9 @@
 use std::{array, fmt};
 
-use cssparser::Parser;
-
 use crate::style::{
-  ColorInput, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, ParseMode,
-  ParseResult, Sides, SizingContext, SpacePair, ToCss, impl_css_enum, impl_length_variant,
-  unexpected_token,
+  ColorInput, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length,
+  ParseResult, Sides, SizingContext, SpacePair, ToCss, ValueParser, impl_css_enum,
+  impl_length_variant,
 };
 
 impl_css_enum! {
@@ -25,13 +23,12 @@ impl_css_enum! {
 /// A `<line-width>` kept as the length it computes to, as Blink's `ConsumeLineWidth` reads
 /// `-webkit-text-stroke-width`.
 pub(crate) fn parse_line_width_length<'i>(
-  input: &mut Parser<'i>,
-  mode: ParseMode,
+  input: &mut ValueParser<'_, 'i>,
 ) -> ParseResult<'i, Option<Length>> {
   if let Ok(keyword) = input.try_parse(LineWidthKeyword::from_css) {
     return Ok(Some(keyword.into()));
   }
-  Option::<Length>::from_css_in(input, mode)
+  Option::<Length>::from_css_in(input)
 }
 
 impl From<LineWidthKeyword> for Length {
@@ -76,12 +73,12 @@ impl From<LineWidth> for Length {
 }
 
 impl<'i> FromCss<'i> for LineWidth {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if let Ok(keyword) = input.try_parse(LineWidthKeyword::from_css) {
       return Ok(Self::Keyword(keyword));
     }
 
-    Ok(Self::Length(Length::from_css_in(input, mode)?))
+    Ok(Self::Length(Length::from_css_in(input)?))
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["thin", "medium", "thick", "<length>"];
@@ -127,39 +124,13 @@ pub struct Border {
   pub color: ColorInput,
 }
 
-impl<'i> FromCss<'i> for Border {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let mut width = None;
-    let mut style = None;
-    let mut color = None;
-
-    while !input.is_exhausted() {
-      if let Ok(value) = input.try_parse(|input| LineWidth::from_css_in(input, mode)) {
-        width = Some(value);
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(BorderStyle::from_css) {
-        style = Some(value);
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(ColorInput::from_css) {
-        color = Some(value);
-        continue;
-      }
-
-      return Err(unexpected_token!(input.next()?,));
-    }
-
-    Ok(Border {
-      width: width.unwrap_or_default(),
-      style: style.unwrap_or_default(),
-      color: color.unwrap_or_default(),
-    })
+// <line-width> || <line-style> || <color>
+crate::style::values::grammar::css_value! {
+  unordered Border Repeated &["<length>", "<border-style>", "<color>"], {
+    width = LineWidth::from_css_in,
+    style = BorderStyle::from_css,
+    color = ColorInput::from_css,
   }
-
-  const VALID_TOKENS: &'static [&'static str] = &["<length>", "<border-style>", "<color>"];
 }
 
 impl ComputedValue for Border {
@@ -191,11 +162,11 @@ impl ComputedValue for BorderRadius {
 }
 
 impl<'i> FromCss<'i> for BorderRadius {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let widths: Sides<Length> = Sides::from_css_in(input, mode)?;
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    let widths: Sides<Length> = Sides::from_css_in(input)?;
 
     let heights = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
-      Sides::from_css_in(input, mode)?
+      Sides::from_css_in(input)?
     } else {
       widths.clone()
     };

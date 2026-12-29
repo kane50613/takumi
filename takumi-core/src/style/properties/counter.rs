@@ -6,7 +6,7 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, serialize_identifier};
 
 use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
+  ComputedValue, FromCss, ParseResult, ToCss, ValueParser, is_reserved_custom_ident,
   parse_nested_block, unexpected_token,
 };
 
@@ -66,7 +66,7 @@ impl<const DEFAULT: i32, const REVERSIBLE: bool> ComputedValue
 impl<'i, const DEFAULT: i32, const REVERSIBLE: bool> FromCss<'i>
   for CounterChanges<DEFAULT, REVERSIBLE>
 {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("none"))
       .is_ok()

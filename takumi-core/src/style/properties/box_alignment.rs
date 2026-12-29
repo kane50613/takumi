@@ -1,7 +1,5 @@
-use cssparser::Parser;
-
 use crate::style::{
-  FromCss, ParseMode, ParseResult, declare_box_alignment_enum_impl, unexpected_token,
+  FromCss, ParseResult, ValueParser, declare_box_alignment_enum_impl, unexpected_token,
 };
 
 /// Alignment along the block and inline axes.
@@ -23,7 +21,7 @@ pub type PlaceContent = Place<JustifyContent>;
 impl<'i, T: FromCss<'i> + Copy> FromCss<'i> for Place<T> {
   const VALID_TOKENS: &'static [&'static str] = T::VALID_TOKENS;
 
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let align = T::from_css(input)?;
     let justify = if input.is_exhausted() {
       align
