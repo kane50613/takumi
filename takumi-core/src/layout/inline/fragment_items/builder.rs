@@ -5,7 +5,6 @@
 use super::NamedRect;
 #[cfg(feature = "fragmentation")]
 use std::collections::BTreeMap;
-||||||| 01a477d0d
 use std::{cell::RefCell, ops::Range, ptr, rc::Rc};
 
 use rustc_hash::FxHashMap;
