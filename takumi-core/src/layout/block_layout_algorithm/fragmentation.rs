@@ -20,7 +20,7 @@ use crate::{
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     fragmentation_utils::{
       BlockChildIterator, FlexItemBreak, FragmentationChild, adjust_margins_for_fragmentation,
-      adjusted_margin_after_final_child_fragment, attempt_soft_break, break_before_child,
+      adjusted_margin_after_final_child_fragment, attempt_soft_break,
       calculate_break_appeal_before, calculate_break_between_value, finish_fragmentation,
       fragment_index, fragmentation_layout_input_for_child, is_break_inside, is_early_break_target,
       is_forced_break_value, move_past_breakpoint, setup_fragment_builder_for_fragmentation,
@@ -193,6 +193,24 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     token: &ChildBreakToken,
   ) -> FragmentationLayoutInput {
     fragmentation_layout_input_for_child(child, token.clone(), self.input.early_break.as_deref())
+  }
+
+  /// A forced break between siblings cannot be cancelled by the next child's
+  /// descendants. A break propagated from them is known only after layout.
+  pub(super) fn force_break_before(
+    &mut self,
+    child: Option<NodeId>,
+    value: BreakBetween,
+    previous: &mut PreviousInflowPosition,
+  ) -> bool {
+    if !is_forced_break_value(self.space, value) {
+      return false;
+    }
+    self
+      .builder
+      .add_break_before_child(child, BreakAppeal::Perfect, true);
+    self.consume_remaining_fragmentainer_space(previous);
+    true
   }
 
   /// The forced break check of Blink's `HandleFloat` and `HandleOutOfFlowPositioned` for `child`.
@@ -509,16 +527,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     if has_container_separation {
       let break_between = calculate_break_between_value(child_style, result, &self.builder);
 
-      if is_forced_break_value(self.space, break_between) {
-        break_before_child(
-          self.space,
-          &mut self.builder,
-          child,
-          Some(result),
-          BreakAppeal::Perfect,
-          true,
-        );
-        self.consume_remaining_fragmentainer_space(previous);
+      if self.force_break_before(child.map(|(node, _)| node), break_between, previous) {
         return Ok(true);
       }
     }

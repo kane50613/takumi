@@ -801,6 +801,20 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
         if self.break_before_early_break_target(Some(child), previous)? {
           break;
         }
+        #[cfg(feature = "fragmentation")]
+        if child_break_token.is_none()
+          && self.bfc_block_offset.is_some()
+          && self.has_break_opportunity_before_next_child
+          && self.force_break_before(
+            Some(child),
+            self
+              .builder
+              .joined_break_between_value(child_style.breaks.break_before),
+            previous,
+          )
+        {
+          break;
+        }
         if self.tree.creates_new_formatting_context(child) {
           self.handle_new_formatting_context(child, &child_style, previous, child_break_token)?;
         } else {

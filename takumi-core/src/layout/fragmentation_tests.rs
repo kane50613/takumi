@@ -346,6 +346,39 @@ fn a_forced_break_after_a_box_whose_content_overflows_its_height_applies_after_t
 }
 
 #[test]
+fn a_forced_break_defers_shaping_until_the_next_page() {
+  let tree = render(
+    root([
+      block("a", "h50"),
+      Node::container([Node::text("next page")])
+        .with_id("b")
+        .with_class_name("block forced"),
+    ]),
+    ".h50 { height: 50px } .forced { break-before: page }",
+  );
+  let mut layout = PagedLayout::new(
+    &tree,
+    PageSizer::uniform(Size {
+      width: 300.0,
+      height: 250.0,
+    }),
+    usize::MAX,
+  )
+  .with_release();
+  assert!(layout.next_page().unwrap());
+  let prepared = |layout: &PagedLayout<'_>| {
+    let tree = layout.tree();
+    tree
+      .node_state(node_with_id(tree, "b"))
+      .inline_data
+      .can_release()
+  };
+  assert!(!prepared(&layout));
+  assert!(layout.next_page().unwrap());
+  assert!(prepared(&layout));
+}
+
+#[test]
 fn break_before_page_starts_a_block_on_a_new_page() {
   let tree = render(
     root([block("a", "h50"), block("b", "h50 forced")]),
