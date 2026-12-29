@@ -33,7 +33,7 @@ use crate::{
         TABLE_MAX_INLINE_SIZE, TableLength, span_inline_size,
       },
       constraint_space_data::{TableConstraintSpaceData, TablePart},
-      fragment::{HiddenParts, TableFragment},
+      fragment::TableFragment,
       fragmentation::{ResumedTableBox, TableBoxExtent, TableChild},
       parts::TableGroupedChildren,
       rows::{
@@ -47,8 +47,8 @@ use crate::{
   layout_unit::{BoxStrut, LayoutUnit},
   sort_key::sort_by,
   style::{
-    BorderCollapse, BoxSizing, CaptionSide, Direction, Display, EmptyCells, Length,
-    Size as StyleSize, TableLayout as StyleTableLayout, Visibility,
+    BorderCollapse, BoxSizing, CaptionSide, Direction, Display, Length, Size as StyleSize,
+    TableLayout as StyleTableLayout, Visibility,
   },
 };
 
@@ -70,9 +70,6 @@ pub(crate) struct RowPart {
 pub(crate) struct SectionPart {
   pub(crate) node: NodeId,
   pub(crate) rows: Vec<RowPart>,
-  /// Each row's node, in row order, which a page resuming the section searches.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) row_nodes: Rc<[NodeId]>,
   pub(crate) is_tbody: bool,
 }
 
@@ -196,8 +193,6 @@ impl<'r> LayoutTree<'r> {
 
       sections.push(SectionPart {
         node: section,
-        #[cfg(feature = "fragmentation")]
-        row_nodes: rows.iter().map(|row| row.node).collect(),
         rows,
         is_tbody,
       });
@@ -1516,7 +1511,6 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         ..TableFragment::default()
       };
 
-      let hidden = self.hidden_parts(&data);
       self.record_parts(&data, &placed_sections, &mut fragment);
       fragment.finish(
         self.tree.render_node(self.node),
@@ -1525,7 +1519,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         column_locations,
         self.rtl,
       );
-      result.content = Some(FragmentContent::Table(Rc::new((fragment, hidden))));
+      result.content = Some(FragmentContent::Table(Rc::new(fragment)));
       result.children = take(&mut self.children);
     }
     out_of_flow = self.tree.lay_out_container_out_of_flow(
@@ -1623,52 +1617,6 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     *offset += caption.result.size.block_size + caption.margins.bottom;
   }
 
-  /// Records which rows and cells layout hid, unless a layout with the same collapsed columns
-  /// already did.
-  fn hidden_parts(&self, data: &TableConstraintSpaceData) -> Rc<HiddenParts> {
-    let collapsed_columns: Vec<bool> = data
-      .column_locations
-      .iter()
-      .map(|location| location.is_collapsed)
-      .collect();
-
-    if let Some(hidden) = self.tree.hidden_parts(self.node)
-      && hidden.collapsed_columns == collapsed_columns
-    {
-      return Rc::clone(hidden);
-    }
-
-    let mut nodes = Vec::new();
-
-    for (section_index, section) in data.structure.sections.iter().enumerate() {
-      let start_row = data.rows.sections[section_index].start_row;
-
-      for (index, row) in section.rows.iter().enumerate() {
-        let is_collapsed = data.rows.rows[start_row + index].is_collapsed;
-
-        for cell in &row.cells {
-          let render_node = self.tree.render_node(cell.node);
-
-          if is_collapsed
-            || is_hidden_due_to_layout(&data.column_locations, cell.column, cell.colspan)
-            || (!self.structure.borders.is_collapsed
-              && render_node.context.style.inherited_data.empty_cells == EmptyCells::Hide
-              && !render_node.has_table_cell_content())
-          {
-            nodes.push(cell.node);
-          }
-        }
-        if is_collapsed {
-          nodes.push(row.node);
-        }
-      }
-    }
-    Rc::new(HiddenParts {
-      collapsed_columns,
-      nodes,
-    })
-  }
-
   /// Records the column each cell starts at and the rows each placed section's collapsed borders
   /// run along.
   fn record_parts(
@@ -1687,15 +1635,6 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       }
     }
   }
-}
-
-/// Whether every column a cell spans is collapsed, which hides it.
-fn is_hidden_due_to_layout(locations: &[ColumnLocation], column: usize, colspan: usize) -> bool {
-  let Some(last) = locations.len().checked_sub(1) else {
-    return false;
-  };
-
-  (column.min(last)..=(column + colspan - 1).min(last)).all(|index| locations[index].is_collapsed)
 }
 
 impl LayoutTree<'_> {

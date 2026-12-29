@@ -21,7 +21,6 @@ pub(crate) use self::{
   borders::{TableBorders, style_rank},
   columns::ColumnConstraints,
   constraint_space_data::TablePartSpace,
-  fragment::HiddenParts,
   layout::{TableLayoutAlgorithm, TableStructure},
   parts::TABLE_CELL_TAGS,
 };

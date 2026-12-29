@@ -61,8 +61,8 @@ impl<'c> InlineNode<'c> {
       .filter(|shape| shape.is_start_safe_to_break() && !data.text_content.ends_with(SOFT_HYPHEN))
   }
 
-  /// The height of the line `data`'s only text item fills, when nothing resizes or clamps it.
-  pub(crate) fn unbroken_line(self, data: &InlineNodeData<'c>) -> Option<FontHeight> {
+  /// The width and metrics of the line the same text fills, when nothing resizes or clamps it.
+  pub(super) fn unbroken_line(self, data: &InlineNodeData<'c>) -> Option<(LayoutUnit, FontHeight)> {
     let shape = self.unbroken_text(data)?;
     if self.should_apply_text_fit(data) || self.block.context.style.line_clamp().is_some() {
       return None;
@@ -72,19 +72,15 @@ impl<'c> InlineNode<'c> {
     if state.include_used_fonts {
       state.accumulate_used_fonts(shape.run_fonts(), 1.0);
     }
-    Some(state.metrics)
+    Some((shape.snapped_width(), state.metrics))
   }
 
-  /// Blink's `ComputeMinMaxSizes`, kept for text alone.
+  /// Blink's `ComputeMinMaxSizes`.
   pub(crate) fn compute_min_max_sizes(
     self,
     items_data: &InlineNodeData<'c>,
     atomic_inline: &mut dyn AtomicInlineLayout<'c>,
   ) -> MinMaxSizes {
-    if let Some(sizes) = items_data.min_max_sizes.get() {
-      return sizes;
-    }
-
     let min_size =
       self.compute_content_size(items_data, LineBreakerMode::MinContent, atomic_inline);
     let max_size = match self.unbroken_text(items_data) {
@@ -92,15 +88,10 @@ impl<'c> InlineNode<'c> {
       None => self.compute_content_size(items_data, LineBreakerMode::MaxContent, atomic_inline),
     };
     // A negative `text-indent` can make the min-content size the larger.
-    let sizes = MinMaxSizes {
+    MinMaxSizes {
       min_size,
       max_size: max_size.max(min_size),
-    };
-
-    if items_data.holds_only_text() {
-      items_data.min_max_sizes.set(Some(sizes));
     }
-    sizes
   }
 
   /// Blink's `ComputeContentSize`: the widest line, with its floats, when the lines break as

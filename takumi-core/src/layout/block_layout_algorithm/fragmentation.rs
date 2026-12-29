@@ -89,8 +89,10 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
   /// Blink's `BlockChildIterator`: the children this fragment resumes or starts, with the tokens
   /// they resume at.
-  pub(super) fn block_child_entries(&self) -> BlockChildIterator {
-    BlockChildIterator::new(
+  pub(super) fn block_child_entries(
+    &self,
+  ) -> impl Iterator<Item = (NodeId, ChildBreakToken)> + use<> {
+    BlockChildIterator::nodes(
       self.tree.child_nodes(self.node),
       self.input.break_token.as_deref(),
     )

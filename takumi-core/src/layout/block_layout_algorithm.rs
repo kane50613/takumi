@@ -785,14 +785,11 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     &mut self,
     previous: &mut PreviousInflowPosition,
   ) -> Result<(), LayoutStatus> {
-    let entries = self.block_child_entries();
-    let entry_count = entries.len();
-    let mut handled = 0;
+    let mut entries = self.block_child_entries();
 
-    for (child, child_break_token) in entries {
+    for (child, child_break_token) in entries.by_ref() {
       let child_style = Rc::clone(self.tree.layout_style_rc(child));
 
-      handled += 1;
       // The item places its outside marker beside a child's baseline instead.
       if self.tree.render_node(child).is_outside_list_marker() {
         continue;
@@ -833,7 +830,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
         }
       }
     }
-    if handled == entry_count {
+    if entries.next().is_none() {
       self.set_has_seen_all_children();
     }
 

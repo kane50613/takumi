@@ -8,7 +8,7 @@ use crate::layout::{
   box_fragment_builder::BoxFragmentBuilder,
   break_appeal::BreakAppeal,
   fragmentation_utils::{
-    FlexItemBreak, IndexedBlockChildIterator, break_before_child_if_needed, finish_fragmentation,
+    BlockChildIterator, FlexItemBreak, break_before_child_if_needed, finish_fragmentation,
     fragment_index, fragmentation_layout_input_for_child, is_early_break_target,
     join_fragmentainer_break_values, setup_fragment_builder_for_fragmentation,
     setup_space_builder_for_fragmentation,
@@ -122,8 +122,8 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
         section: self.section,
         row: index,
       };
-      #[cfg_attr(not(feature = "fragmentation"), allow(unused_mut))]
       let mut space = data.space(self.space, part);
+      space.is_hidden_due_to_layout |= is_row_collapsed;
 
       self.setup_row_space_for_fragmentation(row.node, &mut space, offset);
 
@@ -173,7 +173,7 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
         break;
       }
     }
-    if !breaks_before_row && entries.len() == 0 {
+    if !breaks_before_row && entries.next().is_none() {
       self.set_has_seen_all_children();
     }
 
@@ -264,9 +264,10 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
   }
 
   /// Blink's `BlockChildIterator` over the section's rows, by index in the section.
-  fn row_entries(&self) -> IndexedBlockChildIterator {
-    IndexedBlockChildIterator::new(
-      Rc::clone(&self.data.structure.sections[self.section].row_nodes),
+  fn row_entries(&self) -> BlockChildIterator {
+    BlockChildIterator::new(
+      &self.data.structure.sections[self.section].rows,
+      |row| row.node,
       self.input.break_token.as_deref(),
     )
   }

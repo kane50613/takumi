@@ -14,7 +14,7 @@ pub(crate) use directionality::DirectionStyle;
 pub(crate) use responsive_image::{Selection, select_image_sources};
 pub(crate) use tag::{HtmlTag, Tag};
 
-use std::{cell::RefCell, collections::BTreeMap, mem::take, sync::Arc};
+use std::{collections::BTreeMap, mem::take, sync::Arc};
 
 use serde::Deserialize;
 use thin_vec::ThinVec;
@@ -58,18 +58,18 @@ pub(crate) type Attributes = Box<[(Name, Box<str>)]>;
 
 /// The names a document's elements carry so far, each stored once.
 #[derive(Default)]
-pub(crate) struct Names(RefCell<Xxh3HashSet<Name>>);
+pub(crate) struct Names(Xxh3HashSet<Name>);
 
 impl Names {
   /// `name`, shared with each element before it that carried the same name.
-  pub(crate) fn get(&self, name: &str) -> Name {
-    if let Some(shared) = self.0.borrow().get(name) {
+  pub(crate) fn get(&mut self, name: &str) -> Name {
+    if let Some(shared) = self.0.get(name) {
       return shared.clone();
     }
 
     let shared = Name::from(name);
 
-    self.0.borrow_mut().insert(shared.clone());
+    self.0.insert(shared.clone());
     shared
   }
 }
@@ -1055,7 +1055,7 @@ mod tests {
 
   #[test]
   fn sorted_attributes_keep_the_last_value_of_a_name() {
-    let names = Names::default();
+    let mut names = Names::default();
     let attributes = sorted_attributes(vec![
       (names.get("b"), "1".into()),
       (names.get("a"), "2".into()),

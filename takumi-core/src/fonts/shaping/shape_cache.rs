@@ -1,7 +1,7 @@
 //! Blink's [`NGShapeCache`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/ng_shape_cache.h).
 
 use std::{
-  cell::{Cell, RefCell},
+  cell::RefCell,
   fmt::{self, Debug, Formatter},
   hash::Hasher,
   rc::Rc,
@@ -48,7 +48,6 @@ pub(crate) struct ShapeCache {
   /// The results by a digest of their key, each bucket searched by equality, as the description
   /// holds floats.
   entries: RefCell<FxHashMap<u64, Bucket>>,
-  len: Cell<usize>,
 }
 
 impl ShapeCache {
@@ -93,9 +92,10 @@ impl ShapeCache {
 
     let result = Rc::new(shape());
 
-    if self.len.get() < Self::MAX_SIZE {
-      self.len.set(self.len.get() + 1);
-      self.entries.borrow_mut().entry(digest).or_default().push((
+    let mut entries = self.entries.borrow_mut();
+
+    if entries.len() < Self::MAX_SIZE {
+      entries.entry(digest).or_default().push((
         ShapeCacheKey {
           text: text.into(),
           start,
@@ -114,7 +114,7 @@ impl ShapeCache {
 impl Debug for ShapeCache {
   fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
     f.debug_struct("ShapeCache")
-      .field("len", &self.len.get())
+      .field("len", &self.entries.borrow().len())
       .finish()
   }
 }

@@ -371,7 +371,7 @@ pub fn parse_html(
 ) -> Result<ParsedHtml, HtmlError> {
   // Decoding drops a leading byte order mark: https://encoding.spec.whatwg.org/#decode
   let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-  let builder = NodeBuilder {
+  let mut builder = NodeBuilder {
     warnings,
     presets: &options.presets,
     tw_property: options.tailwind_property.as_deref().unwrap_or("tw"),
@@ -676,7 +676,7 @@ struct NodeBuilder<'a> {
 
 impl NodeBuilder<'_> {
   fn build_nodes(
-    &self,
+    &mut self,
     handle: NodeRef<'_>,
     depth: usize,
     out: &mut Vec<Node>,
@@ -704,7 +704,7 @@ impl NodeBuilder<'_> {
   }
 
   fn build_element(
-    &self,
+    &mut self,
     handle: NodeRef<'_>,
     tag: &str,
     depth: usize,
@@ -745,7 +745,7 @@ impl NodeBuilder<'_> {
   }
 
   fn build_children(
-    &self,
+    &mut self,
     handle: NodeRef<'_>,
     tag: &str,
     depth: usize,
@@ -832,7 +832,7 @@ impl NodeBuilder<'_> {
     )
   }
 
-  fn apply_metadata(&self, mut node: Node, handle: NodeRef<'_>, tag: &str) -> Node {
+  fn apply_metadata(&mut self, mut node: Node, handle: NodeRef<'_>, tag: &str) -> Node {
     node = node.with_tag_name(self.names.get(tag));
 
     let preset = if matches!(tag, "input" | "textarea" | "button") {
@@ -926,7 +926,11 @@ impl NodeBuilder<'_> {
   /// The source of an inline `<svg>`: its subtree as nodes, which the page's stylesheet reaches,
   /// or its markup when the nodes do not form a document.
   #[cfg(feature = "html-svg-nodes")]
-  fn inline_svg(&self, handle: NodeRef<'_>, depth: usize) -> Result<ImageSourceInput, HtmlError> {
+  fn inline_svg(
+    &mut self,
+    handle: NodeRef<'_>,
+    depth: usize,
+  ) -> Result<ImageSourceInput, HtmlError> {
     let markup = handle.outer_xml();
     let root = self.svg_node(handle, depth)?;
     let source = str::from_utf8(&markup)
@@ -941,13 +945,17 @@ impl NodeBuilder<'_> {
   }
 
   #[cfg(not(feature = "html-svg-nodes"))]
-  fn inline_svg(&self, handle: NodeRef<'_>, _depth: usize) -> Result<ImageSourceInput, HtmlError> {
+  fn inline_svg(
+    &mut self,
+    handle: NodeRef<'_>,
+    _depth: usize,
+  ) -> Result<ImageSourceInput, HtmlError> {
     Ok(ImageSourceInput::Buffer(handle.outer_xml()))
   }
 
   /// An inline `<svg>` element with its attributes under their qualified names, or a text.
   #[cfg(feature = "html-svg-nodes")]
-  fn svg_node(&self, handle: NodeRef<'_>, depth: usize) -> Result<Option<Node>, HtmlError> {
+  fn svg_node(&mut self, handle: NodeRef<'_>, depth: usize) -> Result<Option<Node>, HtmlError> {
     if depth >= self.max_depth {
       return Err(HtmlError::MaxDepthExceeded(self.max_depth));
     }
