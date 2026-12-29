@@ -11,7 +11,10 @@ use crate::{
 };
 #[cfg(feature = "svg-raster")]
 use crate::{
-  resources::image::{ImageError, parse_svg_filter},
+  resources::{
+    cache::Cache,
+    image::{ImageError, resolve_svg_filter},
+  },
   scene::SceneBounds,
   style::MapDirection,
   svg::filter::SvgFilter,
@@ -76,11 +79,29 @@ impl FilterReference {
   /// The filter resolved against `reference_box`, Blink's `FilterReferenceBox`, none where the
   /// reference is invalid, which hides the element.
   pub fn filter(&self, reference_box: SceneBounds) -> Result<Option<Arc<SvgFilter>>, ImageError> {
-    parse_svg_filter(
+    self.filter_with_cache(&Cache::shared(), reference_box)
+  }
+
+  /// The filter with the image limits of the renderer's cache.
+  pub fn filter_with_cache(
+    &self,
+    cache: &Cache,
+    reference_box: SceneBounds,
+  ) -> Result<Option<Arc<SvgFilter>>, ImageError> {
+    self.resolve(Some(cache), reference_box)
+  }
+
+  fn resolve(
+    &self,
+    cache: Option<&Cache>,
+    reference_box: SceneBounds,
+  ) -> Result<Option<Arc<SvgFilter>>, ImageError> {
+    resolve_svg_filter(
       &self.markup,
       Self::ID,
       reference_box.right.abs_diff(reference_box.left),
       reference_box.bottom.abs_diff(reference_box.top),
+      cache,
     )
   }
 
@@ -95,7 +116,7 @@ impl FilterReference {
     reference_box: SceneBounds,
     direction: MapDirection,
   ) -> SceneBounds {
-    let Ok(Some(filter)) = self.filter(reference_box) else {
+    let Ok(Some(filter)) = self.resolve(None, reference_box) else {
       return bounds;
     };
 
@@ -242,6 +263,12 @@ fn escape_into(out: &mut String, text: &str) {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[cfg(all(feature = "svg-raster", feature = "png"))]
+  use crate::resources::{
+    cache::CacheOptions,
+    image::{ImageLimits, to_data_url},
+    image_buffer::ImageBuffer,
+  };
 
   #[test]
   fn extracts_filter_and_injects_id() {
@@ -342,6 +369,36 @@ mod tests {
     assert_eq!(
       FilterReference::from_url("#local"),
       Err(FilterReferenceError::UnsupportedUrl)
+    );
+  }
+
+  #[cfg(all(feature = "svg-raster", feature = "png"))]
+  #[test]
+  fn image_limits_reach_the_images_of_a_filter() {
+    let png = ImageBuffer::new(8, 8).unwrap().encode_png().unwrap();
+    let reference = FilterReference::from_markup(&format!(
+      r#"<filter><feImage href="{}"/></filter>"#,
+      to_data_url("image/png", &png)
+    ))
+    .unwrap();
+    let reference_box = SceneBounds {
+      left: 0,
+      top: 0,
+      right: 8,
+      bottom: 8,
+    };
+    let filter = |limits| {
+      let cache = CacheOptions::builder().image_limits(limits).build();
+
+      format!(
+        "{:?}",
+        reference.filter_with_cache(&cache, reference_box).unwrap()
+      )
+    };
+
+    assert_ne!(
+      filter(ImageLimits::default()),
+      filter(ImageLimits::builder().max_dimension(4).build())
     );
   }
 }

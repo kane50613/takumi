@@ -3,15 +3,36 @@
 use cssparser::{ParseError, ParseErrorKind, Parser, Token};
 use serde::{
   Deserialize, Deserializer,
-  de::{self, MapAccess, SeqAccess, Visitor},
+  de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
 };
 
 use crate::{
   sort_key::sort_by,
-  style::{KeyframeRule, KeyframesRule, StyleDeclarationBlock},
+  style::{KeyframeRule, KeyframesRule, StyleDeclarationBlock, StyleSeed},
 };
 
-struct StageMap(Vec<(String, StyleDeclarationBlock)>);
+struct StageMap(Vec<(String, StageBlock)>);
+
+/// A keyframe's declarations, which keep the warnings of their dropped values for the style sheet
+/// that takes them.
+struct StageBlock(StyleDeclarationBlock);
+
+impl<'de> Deserialize<'de> for StageBlock {
+  fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+  where
+    D: Deserializer<'de>,
+  {
+    deserialize_stage(deserializer).map(Self)
+  }
+}
+
+/// Reads the declarations of a keyframe, whose warnings the style sheet that takes it gives.
+pub(crate) fn deserialize_stage<'de, D>(deserializer: D) -> Result<StyleDeclarationBlock, D::Error>
+where
+  D: Deserializer<'de>,
+{
+  StyleSeed(None).deserialize(deserializer).map(Into::into)
+}
 
 impl<'de> Deserialize<'de> for StageMap {
   fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -59,7 +80,7 @@ impl<'de> Deserialize<'de> for KeyframesVec {
       where
         A: SeqAccess<'de>,
       {
-        let mut rules = Vec::with_capacity(access.size_hint().unwrap_or(0));
+        let mut rules = Vec::new();
         while let Some(rule) = access.next_element::<KeyframesRule>()? {
           rules.push(rule);
         }
@@ -75,7 +96,7 @@ impl<'de> Deserialize<'de> for KeyframesVec {
           .map(|(name, StageMap(stages))| {
             let keyframes = stages
               .into_iter()
-              .map(|(selector, declarations)| {
+              .map(|(selector, StageBlock(declarations))| {
                 Ok(KeyframeRule {
                   offsets: parse_keyframe_offsets(&selector).map_err(de::Error::custom)?,
                   declarations,
@@ -105,7 +126,7 @@ where
   A: MapAccess<'de>,
   V: Deserialize<'de>,
 {
-  let mut entries = Vec::with_capacity(access.size_hint().unwrap_or(0));
+  let mut entries = Vec::new();
 
   while let Some(entry) = access.next_entry::<String, V>()? {
     entries.push(entry);
@@ -221,11 +242,66 @@ fn unsupported_keyframe_selector(selector: &str) -> String {
 mod tests {
   use std::assert_matches;
 
-  use serde::Deserialize;
+  use serde::{
+    Deserialize,
+    de::{
+      DeserializeSeed, MapAccess, SeqAccess,
+      value::{Error, MapAccessDeserializer, SeqAccessDeserializer},
+    },
+  };
   use serde_json::from_value;
 
   use super::{deserialize_keyframes, deserialize_optional_keyframes};
-  use crate::style::KeyframesRule;
+  use crate::{
+    diagnostics::Warnings,
+    style::{KeyframesRule, StyleSheet},
+  };
+
+  /// A list or map that states more entries than memory holds and has none.
+  struct Overstated;
+
+  impl<'de> SeqAccess<'de> for Overstated {
+    type Error = Error;
+
+    fn next_element_seed<T: DeserializeSeed<'de>>(
+      &mut self,
+      _seed: T,
+    ) -> Result<Option<T::Value>, Error> {
+      Ok(None)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+      Some(usize::MAX)
+    }
+  }
+
+  impl<'de> MapAccess<'de> for Overstated {
+    type Error = Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+      &mut self,
+      _seed: K,
+    ) -> Result<Option<K::Value>, Error> {
+      Ok(None)
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, _seed: V) -> Result<V::Value, Error> {
+      unreachable!("no key was read")
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+      Some(usize::MAX)
+    }
+  }
+
+  #[test]
+  fn keyframes_reserve_nothing_for_a_stated_length() {
+    let list = deserialize_keyframes(SeqAccessDeserializer::new(Overstated));
+    let map = deserialize_keyframes(MapAccessDeserializer::new(Overstated));
+
+    assert_eq!(list, Ok(Vec::new()));
+    assert_eq!(map, Ok(Vec::new()));
+  }
 
   #[derive(Debug, Deserialize)]
   struct KeyframesDocument {
@@ -237,6 +313,25 @@ mod tests {
   struct OptionalKeyframesDocument {
     #[serde(default, deserialize_with = "deserialize_optional_keyframes")]
     keyframes: Option<Vec<KeyframesRule>>,
+  }
+
+  #[test]
+  fn a_sheet_gives_the_warnings_of_the_keyframes_it_takes() {
+    let stages = serde_json::json!({ "from": { "color": "notacolor" } });
+    let listed = serde_json::json!([
+      { "name": "fade", "keyframes": [{ "offsets": [0], "declarations": stages["from"] }] }
+    ]);
+
+    for keyframes in [serde_json::json!({ "fade": stages }), listed] {
+      let KeyframesDocument { keyframes } =
+        from_value(serde_json::json!({ "keyframes": keyframes })).unwrap();
+      let ((), warnings) = Warnings::collect(|warnings| {
+        StyleSheet::default().extend_keyframes_with_warnings(keyframes, warnings);
+      });
+
+      assert_eq!(warnings.len(), 1);
+      assert!(warnings[0].to_string().contains("notacolor"));
+    }
   }
 
   #[test]

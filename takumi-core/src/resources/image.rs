@@ -12,6 +12,7 @@ use std::{str::from_utf8, sync::Arc};
 
 use serde::Deserialize;
 use thiserror::Error;
+use typed_builder::TypedBuilder;
 #[cfg(feature = "svg")]
 use xxhash_rust::xxh3::Xxh3Default;
 use xxhash_rust::xxh3::xxh3_64;
@@ -19,9 +20,9 @@ use xxhash_rust::xxh3::xxh3_64;
 #[cfg(feature = "svg-raster")]
 use crate::geometry::Point;
 #[cfg(feature = "svg")]
-use crate::geometry::Size;
-#[cfg(feature = "svg")]
 use crate::layout::node::Node;
+#[cfg(feature = "webp")]
+use crate::resources::image_decoder::DetectedImageFormat;
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 use crate::resources::image_decoder::decoder_compiled_out;
 pub use crate::resources::image_decoder::{DecodeFailure, Orientation};
@@ -52,10 +53,11 @@ use crate::{
   },
   style::{ImageScalingAlgorithm, IntrinsicSizing, SizingContext},
 };
-
-/// The log target of the warning that nothing provides an image a box names.
-#[doc(hidden)]
-pub const MISSING_IMAGE_LOG_TARGET: &str = "takumi::image::missing";
+#[cfg(feature = "svg")]
+use crate::{
+  diagnostics::{Warning, Warnings},
+  geometry::Size,
+};
 
 /// The most pixels an image, a canvas or a filter buffer may hold, 256 MiB at 4 bytes per pixel.
 pub const MAX_RASTER_PIXELS: u64 = 64 << 20;
@@ -63,6 +65,31 @@ pub const MAX_RASTER_PIXELS: u64 = 64 << 20;
 /// Whether `width` by `height` pixels fit [`MAX_RASTER_PIXELS`].
 pub fn within_raster_pixel_budget(width: u32, height: u32) -> bool {
   u64::from(width) * u64::from(height) <= MAX_RASTER_PIXELS
+}
+
+/// Limits on one encoded bitmap and the animation timeline retained for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TypedBuilder)]
+#[serde(default, rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ImageLimits {
+  /// Longest edge in pixels, normally 8192.
+  #[builder(default, setter(strip_option))]
+  pub max_dimension: Option<u32>,
+  /// Pixels per image or frame, also bounded by [`MAX_RASTER_PIXELS`].
+  #[builder(default = MAX_RASTER_PIXELS)]
+  pub max_pixels: u64,
+  /// Total canvas pixels across frames in an animation.
+  #[builder(default = 4 * MAX_RASTER_PIXELS)]
+  pub max_animation_pixels: u64,
+  /// Frames retained on one timeline.
+  #[builder(default = 1024)]
+  pub max_animation_frames: usize,
+}
+
+impl Default for ImageLimits {
+  fn default() -> Self {
+    Self::builder().build()
+  }
 }
 
 /// Represents the state of an image resource.
@@ -97,6 +124,8 @@ pub struct SvgSource {
   /// The document, drawn through the CSS cascade.
   #[cfg(feature = "svg")]
   document: Arc<SvgDocument>,
+  #[cfg(feature = "svg")]
+  pub(crate) warnings: Vec<Warning>,
   /// Whether the document is an inline `svg` element, which draws in the style of its box.
   #[cfg(feature = "svg")]
   inline: bool,
@@ -111,6 +140,8 @@ pub struct SvgSource {
 #[cfg(feature = "svg")]
 #[derive(Debug)]
 pub struct SvgPicture {
+  warnings: Vec<Warning>,
+  reads: HostReads,
   ops: Vec<SvgOp>,
   key: Option<u64>,
 }
@@ -171,7 +202,7 @@ impl SvgPicture {
 
   /// The bytes the picture retains, for cache budgeting.
   pub(crate) fn estimated_bytes(&self) -> usize {
-    SvgOp::estimated_bytes(&self.ops)
+    size_of::<Self>() + SvgOp::estimated_bytes(&self.ops) + Warning::list_bytes(&self.warnings)
   }
 
   /// The key of the source `source` laid out at `viewport` in `host`, from the host state `reads`
@@ -259,10 +290,7 @@ impl SvgSource {
   /// Whether the layout at `viewport` in `host` reads the host's color, from the reads a cached
   /// picture recorded when the source has one, so a repeated image is not laid out again.
   fn reads_color(&self, host: &BoxStyle, viewport: Size<f32>) -> bool {
-    self
-      .laid_out(host, viewport, self.known(host, viewport))
-      .1
-      .color
+    self.picture(host, viewport).reads.color
   }
 
   /// The markup with `color` as a root presentation attribute, unless the root sets one, which a
@@ -286,76 +314,53 @@ impl SvgSource {
     Cow::Owned(markup)
   }
 
-  /// What the document retains, estimated from its node count.
+  /// The parsed SVG tree and its stylesheet.
   fn document_bytes(&self) -> usize {
-    self.document.node_count() * size_of::<Node>()
+    self.document.estimated_bytes() + Warning::list_bytes(&self.warnings)
   }
 
   /// The SVG laid out at `viewport`, the size it is drawn at in device pixels, in the box `host`
   /// styles, from `host`'s cache when a box that draws it the same laid it out before.
   pub fn picture(&self, host: &BoxStyle, viewport: Size<f32>) -> Arc<SvgPicture> {
-    self.laid_out(host, viewport, self.known(host, viewport)).0
-  }
-
-  /// [`Self::picture`] with what its layout read from `host`, found in the cache under the key
-  /// `known` gives when a layout at `viewport` said what it reads.
-  fn laid_out(
-    &self,
-    host: &BoxStyle,
-    viewport: Size<f32>,
-    known: Option<(HostReads, u64)>,
-  ) -> (Arc<SvgPicture>, HostReads) {
-    let lay_out = || {
-      self
-        .document
-        .ops(self.host(host), viewport)
-        .unwrap_or_default()
-    };
-
-    let Some(source) = self.key else {
-      let (ops, reads) = lay_out();
-
-      return (Arc::new(SvgPicture { ops, key: None }), reads);
-    };
-
     let cache = host.resources.cache();
-
-    if let Some((reads, key)) = known {
-      let picture = cache.picture(key, || SvgPicture {
-        ops: lay_out().0,
-        key: Some(key),
+    let lay_out = || {
+      let ((ops, reads), warnings) = Warnings::collect(|warnings| {
+        self
+          .document
+          .ops(self.host(host, warnings), viewport)
+          .unwrap_or_default()
       });
-
-      return (picture, reads);
-    }
-
-    let (ops, reads) = lay_out();
-    let key = SvgPicture::key_of(source, viewport, reads, host);
-
-    cache.keep_host_reads(source, viewport, host.svg_element, reads);
-
-    let picture = cache.picture(key, || SvgPicture {
-      ops,
-      key: Some(key),
-    });
-
-    (picture, reads)
+      let key = self
+        .key
+        .map(|source| SvgPicture::key_of(source, viewport, reads, host));
+      SvgPicture {
+        ops,
+        reads,
+        warnings,
+        key,
+      }
+    };
+    let picture = if let Some(source) = self.key {
+      if let Some(reads) = cache.host_reads(source, viewport, host.svg_element) {
+        cache.picture(SvgPicture::key_of(source, viewport, reads, host), lay_out)
+      } else {
+        let picture = lay_out();
+        cache.keep_host_reads(source, viewport, host.svg_element, picture.reads);
+        cache.picture(
+          SvgPicture::key_of(source, viewport, picture.reads, host),
+          || picture,
+        )
+      }
+    } else {
+      Arc::new(lay_out())
+    };
+    host.resources.warnings().replay(&picture.warnings);
+    picture
   }
 
-  /// What a layout at `viewport` in `host` read from it and the key of its picture, once one has
-  /// said.
-  fn known(&self, host: &BoxStyle, viewport: Size<f32>) -> Option<(HostReads, u64)> {
-    let source = self.key?;
-    let reads = host
-      .resources
-      .cache()
-      .host_reads(source, viewport, host.svg_element)?;
-
-    Some((reads, SvgPicture::key_of(source, viewport, reads, host)))
-  }
-
-  /// The box the document draws in when the box `host` styles shows it.
-  fn host<'a>(&self, host: &'a BoxStyle) -> SvgHost<'a> {
+  /// The box the document draws in when the box `host` styles shows it, `warnings` taking what an
+  /// image gives.
+  fn host<'a>(&self, host: &'a BoxStyle, warnings: &'a Warnings) -> SvgHost<'a> {
     if self.inline {
       SvgHost::Inline(host)
     } else {
@@ -363,19 +368,27 @@ impl SvgSource {
         current_color: host.svg_element.then_some(host.current_color),
         fonts: Some(host.resources.fonts()),
         cache: Some(host.resources.cache()),
+        warnings,
       }
     }
   }
 
   /// The text the document's `text` elements draw in `host`; approximate, white space uncollapsed.
   pub(crate) fn text_runs(&self, host: &BoxStyle) -> Vec<(BoxStyle, &str)> {
-    self.document.text_runs(self.host(host))
+    self
+      .document
+      .text_runs(self.host(host, host.resources.warnings()))
   }
 
   /// An inline `svg` element of an HTML document and its subtree, every attribute kept in the
   /// attribute maps, with `markup` its serialization for vector backends to embed.
-  pub fn from_inline_element(root: &Node, markup: &str) -> Result<Self, ImageError> {
-    let document = SvgDocument::from_element(root)?;
+  #[cfg(feature = "html-svg-nodes")]
+  pub(crate) fn from_inline_element(
+    root: &Node,
+    markup: &str,
+    warnings: &Warnings,
+  ) -> Result<Self, ImageError> {
+    let document = SvgDocument::from_element(root, warnings)?;
 
     Ok(Self {
       inline: true,
@@ -385,9 +398,11 @@ impl SvgSource {
 
   /// Parses SVG markup, whose rasters a cache keeps under `key`.
   fn parse(src: &str, key: Option<u64>) -> Result<Self, ImageError> {
+    let (document, warnings) = Warnings::collect(|warnings| SvgDocument::parse(src, warnings));
     Ok(Self {
       key,
-      ..Self::from_document(SvgDocument::parse(src)?, src)
+      warnings,
+      ..Self::from_document(document?, src)
     })
   }
 
@@ -395,6 +410,7 @@ impl SvgSource {
   fn from_document(document: SvgDocument, src: &str) -> Self {
     Self {
       document: Arc::new(document),
+      warnings: Vec::new(),
       inline: false,
       source: Box::from(src),
       key: None,
@@ -412,18 +428,7 @@ impl SvgSource {
     rasterizer: &dyn SvgRasterizer,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
     let sized = SizedKey::new(raster.hash(), raster.width, raster.height, image_rendering);
-    let known = self.known(host, raster.viewport);
-    let picture = || self.laid_out(host, raster.viewport, known).0;
-
-    // A known key finds a kept raster without laying the document out again.
-    if let Some((_, key)) = known {
-      return host
-        .resources
-        .cache()
-        .sized(Some(key), sized, || picture().rasterize(raster, rasterizer));
-    }
-
-    let picture = picture();
+    let picture = self.picture(host, raster.viewport);
 
     host.resources.cache().sized(picture.key(), sized, || {
       picture.rasterize(raster, rasterizer)
@@ -576,7 +581,10 @@ impl FromStr for SvgSource {
   type Err = ImageError;
 
   fn from_str(src: &str) -> Result<Self, Self::Err> {
-    Self::parse(src, Some(xxh3_64(src.as_bytes())))
+    let svg = Self::parse(src, Some(xxh3_64(src.as_bytes())))?;
+    #[cfg(feature = "svg")]
+    Warnings::logged(|warnings| warnings.replay(&svg.warnings));
+    Ok(svg)
   }
 }
 
@@ -588,73 +596,65 @@ impl ImageSource {
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
       Self::Animated(animated) => animated.decoded_bytes(),
       Self::Encoded(encoded) => encoded.bytes.len(),
-      // Markup plus a parsed-tree estimate; rasterized pixmaps are weighted
+      // Markup and the parsed document. Rasterized pixmaps are weighted
       // separately as their own sized entries.
       #[cfg(feature = "svg-sizing")]
-      Self::Svg(svg) => svg.source.len() * 3 + svg.document_bytes(),
+      Self::Svg(svg) => size_of::<SvgSource>() + svg.source.len() + svg.document_bytes(),
     }
   }
 
   /// Loads an image from bytes, as an SVG document when they look like one.
   pub fn from_bytes(bytes: &[u8]) -> ImageResult {
-    Self::from_svg_or_animated_bytes(bytes, || Some(xxh3_64(bytes)))
-      .unwrap_or_else(|| Self::from_still_bytes(bytes))
-  }
-
-  /// [`from_bytes`](Self::from_bytes), with nothing kept in a cache.
-  pub(crate) fn from_bytes_uncached(bytes: &[u8]) -> ImageResult {
-    Self::from_svg_or_animated_bytes(bytes, || None)
-      .unwrap_or_else(|| Self::from_still_bytes(bytes))
-  }
-
-  /// [`from_bytes`](Self::from_bytes), with bitmaps decoding at draw size into the cache under
-  /// `hash`.
-  pub(crate) fn from_bytes_keyed(bytes: &[u8], hash: u64) -> ImageResult {
-    if let Some(source) = Self::from_svg_or_animated_bytes(bytes, || Some(hash)) {
-      return source;
+    let source = Self::read(bytes, ImageLimits::default(), None, || Some(xxh3_64(bytes)))?;
+    #[cfg(feature = "svg")]
+    if let Self::Svg(svg) = &source {
+      Warnings::logged(|warnings| warnings.replay(&svg.warnings));
     }
-
-    match bitmap_dimensions(bytes) {
-      Some(Ok((width, height))) => Ok(Self::encoded(bytes, (width, height), Some(hash))),
-      Some(Err(error)) => Err(ImageError::decode(error)),
-      None => Self::from_still_bytes(bytes),
-    }
+    Ok(source)
   }
 
-  /// The SVG or animated source `bytes` hold, or `None` for a still bitmap. `key` keys the SVG's
-  /// rasters in a cache.
+  /// A bitmap with a cache key decodes at draw size, one without a key decodes immediately.
   #[cfg_attr(not(feature = "svg-sizing"), allow(unused_variables))]
-  fn from_svg_or_animated_bytes(
+  pub(crate) fn read(
     bytes: &[u8],
-    key: impl FnOnce() -> Option<u64>,
-  ) -> Option<ImageResult> {
+    limits: ImageLimits,
+    key: Option<u64>,
+    source_key: impl FnOnce() -> Option<u64>,
+  ) -> ImageResult {
     #[cfg(feature = "svg-sizing")]
     if let Ok(text) = from_utf8(bytes)
       && is_svg_like(text)
     {
-      return Some(SvgSource::parse(text, key()).map(Self::from));
+      return SvgSource::parse(text, source_key()).map(Self::from);
     }
 
     #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
     if let Some(format) = AnimatedFormat::detect(bytes) {
-      return Some(AnimatedSource::from_bytes(format, bytes).map(ImageSource::Animated));
+      return AnimatedSource::from_bytes(format, bytes, limits, source_key()).map(Self::Animated);
     }
 
-    None
-  }
-
-  /// Decodes a still bitmap in full.
-  fn from_still_bytes(bytes: &[u8]) -> ImageResult {
-    match decode_image(bytes) {
-      Ok(buffer) => Ok(ImageSource::Bitmap(Arc::new(buffer))),
-      #[cfg(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif"))]
-      Err(error) => Err(ImageError::decode(error)),
+    // Uncached WebP decodes have always accepted the format's full edge length.
+    #[cfg(feature = "webp")]
+    let limits =
+      if key.is_none() && matches!(detect_image_format(bytes), Some(DetectedImageFormat::WebP)) {
+        limits.webp()
+      } else {
+        limits
+      };
+    if let Some(size) = bitmap_dimensions(bytes, limits) {
+      let size = size.map_err(ImageError::decode)?;
+      if key.is_some() {
+        return Ok(Self::encoded(bytes, size, key));
+      }
       #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
-      Err(error) => match bitmap_dimensions(bytes).filter(|_| decoder_compiled_out(bytes)) {
-        Some(Ok(dimensions)) => Ok(Self::encoded(bytes, dimensions, None)),
-        _ => Err(ImageError::decode(error)),
-      },
+      if decoder_compiled_out(bytes) {
+        return Ok(Self::encoded(bytes, size, None));
+      }
     }
+
+    decode_image(bytes)
+      .map(|buffer| Self::Bitmap(Arc::new(buffer)))
+      .map_err(ImageError::decode)
   }
 
   /// A bitmap kept in the bytes it arrived in.
@@ -738,7 +738,16 @@ impl ImageSource {
       }),
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
       ImageSource::Animated(animated) => {
-        let sample = |time_ms| animated.sample(time_ms, width, height, image_rendering);
+        let sample = |time_ms| {
+          animated.sample(
+            time_ms,
+            width,
+            height,
+            image_rendering,
+            Some(host.resources.cache()),
+            host.resources.warnings(),
+          )
+        };
         let source = match time_ms {
           Some(time_ms) => sample(time_ms).0,
           None => host.resources.sample_time(sample),
@@ -935,12 +944,28 @@ pub fn parse_svg_filter(
   width: u32,
   height: u32,
 ) -> Result<Option<Arc<SvgFilter>>, ImageError> {
-  // The markup may come out of a document that declared `xlink` on an outer element.
-  let document = SvgDocument::parse(&format!(
-    r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">{markup}</svg>"#
-  ))?;
+  resolve_svg_filter(markup, filter_id, width, height, Some(&Cache::shared()))
+}
 
-  Ok(document.filter(filter_id, width as f32, height as f32))
+#[cfg(feature = "svg-raster")]
+pub(crate) fn resolve_svg_filter(
+  markup: &str,
+  filter_id: &str,
+  width: u32,
+  height: u32,
+  cache: Option<&Cache>,
+) -> Result<Option<Arc<SvgFilter>>, ImageError> {
+  // The markup may come out of a document that declared `xlink` on an outer element.
+  Warnings::logged(|warnings| {
+    let document = SvgDocument::parse(
+      &format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">{markup}</svg>"#
+      ),
+      warnings,
+    )?;
+
+    Ok(document.filter(filter_id, width as f32, height as f32, warnings, cache))
+  })
 }
 
 /// The MIME type encoded image `bytes` announce, `application/octet-stream` when none matches.
@@ -1061,12 +1086,38 @@ pub enum ImageCacheMode {
 mod encoded_tests {
   use std::sync::Arc;
 
-  use super::{ImageCacheMode, RenderedImage};
+  use super::{ImageCacheMode, ImageLimits, RenderedImage};
+  use crate::resources::cache::CacheOptions;
   use crate::{
     context::BoxStyle,
     resources::{cache::Cache, image::ImageSource, image_buffer::ImageBuffer},
     style::{Color, ImageScalingAlgorithm},
   };
+
+  #[test]
+  fn decode_limits_are_inclusive_for_eager_and_cached_bitmaps() {
+    let bytes = ImageBuffer::new(8193, 2).unwrap().encode_png().unwrap();
+    let limits = ImageLimits::builder()
+      .max_dimension(8193)
+      .max_pixels(16386)
+      .build();
+    let raised = CacheOptions::builder().image_limits(limits).build();
+    let lowered = CacheOptions::builder()
+      .image_limits(ImageLimits {
+        max_pixels: 16385,
+        ..limits
+      })
+      .build();
+
+    for mode in [ImageCacheMode::None, ImageCacheMode::Auto] {
+      let source = raised.decode_image(&bytes, mode).unwrap();
+      assert_eq!(source.dimensions(), (8193.0, 2.0));
+      let (buffer, _) = rendered_buffer(&source, 8193, 2);
+      assert_eq!(buffer.width(), 8193);
+      assert!(lowered.decode_image(&bytes, mode).is_err());
+      assert!(Cache::default().decode_image(&bytes, mode).is_err());
+    }
+  }
 
   /// PNG bytes that decode to a tiny bitmap (cacheable).
   fn png_bytes() -> Vec<u8> {
@@ -1161,15 +1212,17 @@ mod tests {
 
   #[cfg(feature = "png")]
   use crate::resources::animated::AnimatedFormat;
+  #[cfg(any(feature = "png", feature = "gif"))]
+  use crate::resources::cache::CacheOptions;
   #[cfg(any(feature = "png", feature = "webp"))]
   use crate::resources::image_decoder::DecodeTarget;
+  #[cfg(feature = "gif")]
+  use crate::resources::image_decoder::gif_frame_infos;
   use crate::style::Color;
   #[cfg(feature = "svg")]
-  use crate::{
-    Fonts,
-    style::{ColorSpace, FontFamily, FromCssStr},
-    viewport::Viewport,
-  };
+  use crate::style::{ColorSpace, FontFamily, FromCssStr};
+  #[cfg(any(feature = "svg", feature = "png"))]
+  use crate::{Fonts, viewport::Viewport};
 
   use super::*;
 
@@ -1384,9 +1437,44 @@ mod tests {
 
   #[cfg(feature = "png")]
   #[test]
+  fn an_animation_drawn_twice_decodes_its_frame_once() {
+    let apng = ImageSource::from_bytes(&encoded_apng(&[(0, 100), (1, 100)])).unwrap();
+    let host = BoxStyle::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::default())
+          .build(),
+      )
+      .cache(Cache::default())
+      .build();
+    let draw = |size, time_ms| match apng
+      .render_for_layout(size, size, ImageScalingAlgorithm::Auto, time_ms, &host)
+      .unwrap()
+    {
+      RenderedImage::Sampled { source, .. } => source,
+      RenderedImage::Rasterized(_) => unreachable!("an animation draws a sampled frame"),
+    };
+
+    assert!(Arc::ptr_eq(&draw(4, 150), &draw(4, 180)));
+    assert!(!Arc::ptr_eq(&draw(4, 150), &draw(4, 50)));
+    assert!(!Arc::ptr_eq(&draw(4, 150), &draw(2, 150)));
+  }
+
+  #[cfg(feature = "png")]
+  #[test]
   fn apng_frames_cover_the_draw_box() {
     let apng = apng_source(&[(0, 100), (1, 100)]);
-    let smaller = apng.frame_at_time_covering(150, 2, 2, ImageScalingAlgorithm::Auto);
+    let smaller = apng
+      .sample(
+        150,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
 
     assert_eq!((smaller.width(), smaller.height()), (2, 2));
     assert_eq!(smaller.pixel(1, 1), FRAME_COLORS[1]);
@@ -1465,6 +1553,47 @@ mod tests {
 
   #[cfg(feature = "png")]
   #[test]
+  fn animation_limits_cover_first_frame_timing_and_replay() {
+    let frames = &[(0, 100), (1, 100), (2, 100)];
+    for data in [
+      encoded_apng(frames),
+      #[cfg(feature = "gif")]
+      encoded_gif(frames),
+      #[cfg(feature = "webp")]
+      encoded_animated_webp(frames),
+    ] {
+      for limits in [
+        ImageLimits::builder().max_dimension(3).build(),
+        ImageLimits::builder().max_pixels(15).build(),
+        ImageLimits::builder().max_animation_pixels(15).build(),
+        ImageLimits::builder().max_animation_frames(0).build(),
+      ] {
+        let cache = CacheOptions::builder().image_limits(limits).build();
+        assert!(cache.decode_image(&data, ImageCacheMode::Auto).is_err());
+        if let Some(size) = bitmap_dimensions(&data, limits) {
+          assert!(size.is_err());
+        }
+      }
+      for limits in [
+        ImageLimits::builder().max_animation_pixels(32).build(),
+        ImageLimits::builder().max_animation_frames(2).build(),
+      ] {
+        let cache = CacheOptions::builder().image_limits(limits).build();
+        let ImageSource::Animated(source) =
+          cache.decode_image(&data, ImageCacheMode::Auto).unwrap()
+        else {
+          panic!("expected animation")
+        };
+        assert_eq!(source.frame_at_time(100).data()[..4], FRAME_COLORS[1]);
+        assert_eq!(source.frame_at_time(200).data()[..4], FRAME_COLORS[0]);
+        let format = AnimatedFormat::detect(&data).unwrap();
+        assert!(format.frame(&data, 2, None, limits).unwrap().is_none());
+      }
+    }
+  }
+
+  #[cfg(feature = "png")]
+  #[test]
   fn seeking_a_frame_matches_replaying_to_it() {
     let sources: Vec<(&str, Vec<u8>)> = vec![
       #[cfg(feature = "gif")]
@@ -1493,11 +1622,12 @@ mod tests {
               height: 4,
               algorithm: ImageScalingAlgorithm::Auto,
             },
+            ImageLimits::default(),
           )
           .unwrap_or_else(|| panic!("{format} frame {index} should seek"));
 
         let replayed = animated_format
-          .frame(&bytes, index, None)
+          .frame(&bytes, index, None, ImageLimits::default())
           .expect("replay decodes")
           .expect("replayed frame");
 
@@ -1523,7 +1653,9 @@ mod tests {
     // A 16384x16384 canvas: each side minus one as a 24-bit value.
     bytes[canvas..canvas + 6].copy_from_slice(&[0xFF, 0x3F, 0, 0xFF, 0x3F, 0]);
 
-    let error = AnimatedFormat::WebP.frame(&bytes, 0, None).unwrap_err();
+    let error = AnimatedFormat::WebP
+      .frame(&bytes, 0, None, ImageLimits::default())
+      .unwrap_err();
 
     assert!(
       error.to_string().contains("exceed the decode budget"),
@@ -1571,7 +1703,8 @@ mod tests {
             width: 4,
             height: 4,
             algorithm: ImageScalingAlgorithm::Auto
-          }
+          },
+          ImageLimits::default(),
         )
         .is_none()
     );
@@ -1720,7 +1853,16 @@ mod tests {
   #[test]
   fn animated_webp_frames_cover_the_draw_box() {
     let webp = animated_webp_source(&[(0, 100), (1, 100)]);
-    let smaller = webp.frame_at_time_covering(150, 2, 2, ImageScalingAlgorithm::Auto);
+    let smaller = webp
+      .sample(
+        150,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
 
     assert_eq!((smaller.width(), smaller.height()), (2, 2));
     assert_eq!(smaller.pixel(1, 1), FRAME_COLORS[1]);
@@ -2156,6 +2298,47 @@ mod tests {
 
   #[cfg(feature = "gif")]
   #[test]
+  fn gif_stills_ignore_animation_limits() {
+    let gif = encoded_gif(&[(0, 100)]);
+    for limits in [
+      ImageLimits::builder().max_animation_frames(0).build(),
+      ImageLimits::builder().max_animation_pixels(15).build(),
+    ] {
+      let cache = CacheOptions::builder().image_limits(limits).build();
+      let source = cache.decode_image(&gif, ImageCacheMode::Auto).unwrap();
+      assert_eq!(source.dimensions(), (4.0, 4.0));
+      let ImageSource::Animated(source) = source else {
+        panic!("expected a GIF source");
+      };
+      assert_eq!(source.frame_at_time(0).pixel(0, 0), FRAME_COLORS[0]);
+      assert_eq!(gif_frame_infos(&gif, limits).unwrap().len(), 1);
+      assert!(
+        cache
+          .decode_image(&encoded_gif(&[(0, 100), (1, 100)]), ImageCacheMode::Auto)
+          .is_err()
+      );
+    }
+  }
+
+  #[cfg(feature = "gif")]
+  #[test]
+  fn gif_empty_frames_keep_the_canvas() {
+    for (width, height) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+      let mut gif = *b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
+      gif[24] = width;
+      gif[26] = height;
+      for interlaced in [false, true] {
+        gif[28] = if interlaced { 0x40 } else { 0 };
+        let infos = gif_frame_infos(&gif, ImageLimits::default()).unwrap();
+        assert_eq!(infos.len(), 1);
+        let decodes = (width > 0 && height > 0) || (interlaced && height == 0);
+        assert_eq!(ImageSource::from_bytes(&gif).is_ok(), decodes);
+      }
+    }
+  }
+
+  #[cfg(feature = "gif")]
+  #[test]
   fn gif_source_rejects_a_canvas_without_pixels() {
     for edge in [6..8, 8..10] {
       let mut gif = encoded_gif(&[(0, 10)]);
@@ -2200,13 +2383,40 @@ mod tests {
   fn gif_later_frame_decodes_at_draw_size() {
     let gif = gif_source(&[(0, 10), (1, 10), (2, 10)]);
 
-    let scaled = gif.frame_at_time_covering(15, 2, 2, ImageScalingAlgorithm::Auto);
+    let scaled = gif
+      .sample(
+        15,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
     assert_eq!((scaled.width(), scaled.height()), (2, 2));
 
-    let smaller = gif.frame_at_time_covering(15, 1, 1, ImageScalingAlgorithm::Auto);
+    let smaller = gif
+      .sample(
+        15,
+        1,
+        1,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
     assert_eq!((smaller.width(), smaller.height()), (1, 1));
 
-    let larger = gif.frame_at_time_covering(15, 4, 4, ImageScalingAlgorithm::Auto);
+    let larger = gif
+      .sample(
+        15,
+        4,
+        4,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
     assert_eq!((larger.width(), larger.height()), (4, 4));
   }
 
@@ -2215,7 +2425,16 @@ mod tests {
   fn first_frame_covers_the_draw_box() {
     let gif = gif_source(&[(0, 10), (1, 10)]);
 
-    let first = gif.frame_at_time_covering(0, 2, 2, ImageScalingAlgorithm::Auto);
+    let first = gif
+      .sample(
+        0,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
     assert_eq!((first.width(), first.height()), (2, 2));
   }
 
@@ -2226,9 +2445,26 @@ mod tests {
 
     let source = gif_source(&[(0, 10), (1, 10)]);
     let (width, height) = source.dimensions();
-    let native = source.frame_at_time_covering(15, width, height, ImageScalingAlgorithm::Auto);
-    let scaled =
-      gif_source(&[(0, 10), (1, 10)]).frame_at_time_covering(15, 2, 2, ImageScalingAlgorithm::Auto);
+    let native = source
+      .sample(
+        15,
+        width,
+        height,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
+    let scaled = gif_source(&[(0, 10), (1, 10)])
+      .sample(
+        15,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
 
     let expected = resample_premultiplied(
       native.data(),

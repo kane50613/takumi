@@ -125,16 +125,22 @@ pub fn resolve_image(src: &str, resources: &RenderResources) -> ImageResult {
   if src.starts_with(DATA_URI_PREFIX) {
     let decoded = decode_data_uri(src).map_err(|_| ImageError::InvalidDataUriFormat)?;
 
-    return resources
-      .cache()
-      .decode_image(&decoded.bytes, ImageCacheMode::Auto);
+    return resources.cache().decode_image_with_warnings(
+      &decoded.bytes,
+      ImageCacheMode::Auto,
+      None,
+      resources.warnings(),
+    );
   }
 
   if is_svg_like(src) {
     #[cfg(feature = "svg-sizing")]
-    return resources
-      .cache()
-      .decode_image(src.as_bytes(), ImageCacheMode::Auto);
+    return resources.cache().decode_image_with_warnings(
+      src.as_bytes(),
+      ImageCacheMode::Auto,
+      None,
+      resources.warnings(),
+    );
     #[cfg(not(feature = "svg-sizing"))]
     return Err(ImageError::SvgParseNotSupported);
   }

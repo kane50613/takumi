@@ -1379,38 +1379,42 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     debug_assert_eq!(item_shape_result.end_index() as usize, item.end_offset());
 
     let items_data = self.items_data;
-    let break_iterator = self.break_iterator.clone();
-    let mut breaker = ShapingLineBreaker::new(item_shape_result, &break_iterator, |start, end| {
-      Self::shape_text(items_data, item, start, end)
-    });
-
-    breaker.set_line_start(line_info.start_offset());
-    breaker.set_is_after_forced_break(self.previous_line_had_forced_break);
-
-    // Kerning between the last character and trailing spaces shows only where the end does.
-    if !line_info.needs_accurate_end_position() && !item_needs_accurate_end_position(item) {
-      breaker.set_dont_reshape_end_if_at_space();
-    }
-
-    if self.break_at.is_set() {
-      let should_break = self.break_text_at(result_index, item_index, &mut breaker, line_info);
-
-      return if should_break {
-        BreakResult::BreakAt
-      } else {
-        BreakResult::Success
-      };
-    }
-
-    // Under `break-word`, an overflowing item rewinds the line, so its result is not needed.
-    if self.break_anywhere_if_overflow && !self.override_break_anywhere {
-      breaker.set_no_result_if_overflow();
-    }
-
     let mut result = ShapingLineBreakerResult::default();
     let mut inline_size;
 
     loop {
+      let mut breaker =
+        ShapingLineBreaker::new(item_shape_result, &self.break_iterator, |start, end| {
+          Self::shape_text(items_data, item, start, end)
+        });
+
+      breaker.set_line_start(line_info.start_offset());
+      breaker.set_is_after_forced_break(self.previous_line_had_forced_break);
+
+      // Kerning between the last character and trailing spaces shows only where the end does.
+      if !line_info.needs_accurate_end_position() && !item_needs_accurate_end_position(item) {
+        breaker.set_dont_reshape_end_if_at_space();
+      }
+
+      if self.break_at.is_set() {
+        let should_break = self.break_text_at(result_index, &mut breaker, line_info);
+
+        if line_info.results[result_index].length() > 0 && self.break_at.is_hyphenated {
+          self.add_hyphen(&mut line_info.results, result_index);
+        }
+        self.trailing_whitespace = WhitespaceState::None;
+        return if should_break {
+          BreakResult::BreakAt
+        } else {
+          BreakResult::Success
+        };
+      }
+
+      // Under `break-word`, an overflowing item rewinds the line, so its result is not needed.
+      if self.break_anywhere_if_overflow && !self.override_break_anywhere {
+        breaker.set_no_result_if_overflow();
+      }
+
       let start_offset = line_info.results[result_index].start_offset();
       let Some(shape_result) = breaker.shape_line(
         start_offset,
@@ -1493,9 +1497,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
   /// Blink's `BreakTextAt`.
   fn break_text_at<S: FnMut(usize, usize) -> Rc<ShapeResult>>(
-    &mut self,
+    &self,
     result_index: usize,
-    item_index: usize,
     breaker: &mut ShapingLineBreaker<'_, S>,
     line_info: &mut LineInfo<'a, 'c>,
   ) -> bool {
@@ -1512,25 +1515,18 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       item_result.text_offset.end = self.break_at.end.text_offset;
     }
 
-    let _ = item_index;
-
     if item_result.length() > 0 {
       let shape_result =
         breaker.shape_line_at(item_result.start_offset(), item_result.end_offset());
 
       item_result.inline_size = shape_result.snapped_width().clamp_negative_to_zero();
       item_result.shape_result = Some(Rc::new(shape_result));
-
-      if self.break_at.is_hyphenated {
-        self.add_hyphen(&mut line_info.results, result_index);
-      }
     } else {
       debug_assert_eq!(item_result.inline_size, LayoutUnit::ZERO);
       debug_assert!(!self.break_at.is_hyphenated);
     }
 
     line_info.results[result_index].can_break_after = true;
-    self.trailing_whitespace = WhitespaceState::None;
     should_break
   }
 

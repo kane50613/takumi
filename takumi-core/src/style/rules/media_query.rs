@@ -5,6 +5,7 @@ use cssparser::*;
 use crate::{
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   geometry::{LAYOUT_UNIT_EPSILON, Size},
+  resources::cache::Allocation,
   style::{
     ContainerName, FromCss, Length, MathExpr, SizingContext, is_math_function, parse_resolution,
     values::{
@@ -188,10 +189,34 @@ struct MediaQuery {
   negated: bool,
 }
 
+impl MediaCondition {
+  fn heap_bytes(&self) -> usize {
+    match self {
+      Self::Feature(_) => 0,
+      Self::Not(condition) => size_of::<Self>() + condition.heap_bytes(),
+      Self::And(conditions) | Self::Or(conditions) => {
+        conditions.allocated_bytes() + conditions.iter().map(Self::heap_bytes).sum::<usize>()
+      }
+    }
+  }
+}
+
 /// A comma-separated list of media queries, matching if any query matches.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MediaQueryList {
   queries: Vec<MediaQuery>,
+}
+
+impl MediaQueryList {
+  pub(super) fn heap_bytes(&self) -> usize {
+    self.queries.allocated_bytes()
+      + self
+        .queries
+        .iter()
+        .filter_map(|query| query.condition.as_ref())
+        .map(MediaCondition::heap_bytes)
+        .sum::<usize>()
+  }
 }
 
 impl MediaFeatureComparison {

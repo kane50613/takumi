@@ -1,6 +1,12 @@
 //! Blink's [`FragmentItemsBuilder`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/fragment_items_builder.cc):
 //! the items the inline layout port's line boxes place, as fragment items for painting.
 
+#[cfg(feature = "fragmentation")]
+use super::{LineItem, NamedRect};
+#[cfg(feature = "fragmentation")]
+use crate::layout::inline::inline_item::InlineItemType;
+#[cfg(feature = "fragmentation")]
+use std::collections::BTreeMap;
 use std::{cell::RefCell, ops::Range, ptr, rc::Rc};
 
 use rustc_hash::FxHashMap;
@@ -168,7 +174,13 @@ impl FragmentItems {
       block_in_inline_outlines: Vec::new(),
       backgrounds: Vec::new(),
       layers: Vec::new(),
+      #[cfg(feature = "fragmentation")]
+      named_rects: Vec::new(),
     };
+    #[cfg(feature = "fragmentation")]
+    let named = named_spans(items_data, block);
+    #[cfg(feature = "fragmentation")]
+    let mut bounds = BTreeMap::new();
     let mut ink = Ink::default();
     let mut first_baseline = None;
     let mut last_baseline = None;
@@ -231,6 +243,33 @@ impl FragmentItems {
           });
 
           continue;
+        }
+
+        #[cfg(feature = "fragmentation")]
+        if !named.is_empty()
+          && let Some((node, size)) = child.named_rect_source()
+        {
+          let spans: SmallVec<[usize; 8]> = block
+            .inline_ancestors(node.order)
+            .map(|span| span.order)
+            .collect();
+
+          // A box precedes its contents in the line. Its baseline marks where a descendant
+          // stops contributing, as in Blink's InlineCursor::MoveToIncludingCulledInline.
+          for span in spans.into_iter().rev() {
+            let own = child.is_inline_box() && span == node.order;
+            if !own && span_baselines.contains_key(&span) {
+              break;
+            }
+            if let Some(&(_, layer)) = named.get(&span) {
+              let key = (layer, span, line_index, own.then_some(child_index));
+              let (_, extent) = bounds
+                .entry(key)
+                .or_insert(((baseline + content.y, line_box), None));
+
+              InkBox::include(extent, origin + content, size);
+            }
+          }
         }
 
         match &child.layout_result {
@@ -305,6 +344,9 @@ impl FragmentItems {
             items.push_inline_box(&mut ink.content, visual);
           }
           Some(LineFragment::InlineBox(fragment)) => {
+            if fragment.is_opaque || !fragment.node.opens_inline() {
+              continue;
+            }
             let ascent = fragment
               .node
               .context
@@ -350,6 +392,24 @@ impl FragmentItems {
     let span_fragments = line_span_fragments(lines, layout);
 
     items.layers = InlineLayerRect::of(&span_fragments);
+    #[cfg(feature = "fragmentation")]
+    for ((layer, span, _, _), ((baseline, line_box), extent)) in bounds {
+      if let Some(extent) = extent {
+        let (origin, size) = extent.rect();
+        items.named_rects.push(NamedRect {
+          layer,
+          id: named[&span].0.into(),
+          origin,
+          size,
+          line: LineItem {
+            baseline,
+            top: origin.y,
+            bottom: origin.y + size.height,
+            line: (line_box.0 + content.y, line_box.1 + content.y),
+          },
+        });
+      }
+    }
 
     let backgrounds = resolve_span_fragments(&span_fragments);
     let outline_rects = InlineOutlineRect::collect(lines, block, layout, &outline_boxes);
@@ -817,6 +877,62 @@ impl FragmentItems {
       Size::new(inline_box.width, inline_box.height),
     );
     self.inline_boxes.push(inline_box);
+  }
+}
+
+/// The visible spans of `block` with an `id`, by order, and the layer that paints each one.
+#[cfg(feature = "fragmentation")]
+fn named_spans<'c>(
+  items_data: &InlineNodeData<'c>,
+  block: &RenderNode,
+) -> FxHashMap<usize, (&'c str, Option<usize>)> {
+  items_data
+    .items
+    .iter()
+    .filter(|item| item.item_type == InlineItemType::OpenTag)
+    .filter_map(|item| {
+      let node = item.layout_object?.node();
+      let id = node.node.as_ref()?.id()?;
+
+      (node.opens_inline() && node.context.style.is_visible())
+        .then(|| (node.order, (id, block.inline_layer(node.order))))
+    })
+    .collect()
+}
+
+#[cfg(feature = "fragmentation")]
+impl<'c> LogicalLineItem<'_, 'c> {
+  /// The box and border-box size this item contributes to named spans.
+  fn named_rect_source(&self) -> Option<(&'c RenderNode, Size<f32>)> {
+    let (node, width, height) = match &self.layout_result {
+      Some(LineFragment::InlineBox(fragment)) if !fragment.is_opaque => (
+        fragment.node,
+        fragment.size.inline_size,
+        fragment.size.block_size,
+      ),
+      Some(
+        LineFragment::AtomicInline {
+          node,
+          layout_result,
+        }
+        | LineFragment::BlockInInline {
+          node,
+          layout_result,
+          ..
+        },
+      ) => (*node, layout_result.inline_size, layout_result.block_size),
+      None if self.shape_result.is_some() => (
+        DecoratedLeaf::object_of(self)?.node(),
+        self.inline_size,
+        self.rect.size.block_size,
+      ),
+      _ => return None,
+    };
+    node
+      .context
+      .style
+      .is_visible()
+      .then(|| (node, Size::new(width.to_float(), height.to_float())))
   }
 }
 

@@ -36,7 +36,7 @@ use crate::{
     clip::push_ellipse,
     decoration::{ClipBox, ContourOrigin, OutlineGeometry},
     layout_view::LayoutView,
-    tree::StitchedFragment,
+    tree::{RenderNode, StitchedFragment},
   },
   path::{Stroke, StrokeDash},
   scene::NodePaint,
@@ -476,6 +476,8 @@ pub struct BoxPainter<'c> {
   border: BorderProperties,
   /// The border box its decorations paint in.
   snapped: SnappedBox,
+  /// The root element's box, when it paints the canvas.
+  root: Option<StitchedFragment>,
 }
 
 impl<'c> BoxPainter<'c> {
@@ -501,7 +503,24 @@ impl<'c> BoxPainter<'c> {
       fragment,
       border: BorderProperties::from_context(context, layout.size, layout.border),
       snapped: SnappedBox::new(layout.location, layout.size),
+      root: None,
     }
+  }
+
+  /// Prepares the canvas `paint` covers for painting the background `root`, the root element's node,
+  /// gives it. `None` when `paint` paints no canvas.
+  pub fn of_canvas(paint: &NodePaint, root: &'c RenderNode) -> Option<Self> {
+    let context = &root.canvas_background.as_deref()?.context;
+    let canvas = paint.canvas?;
+    let layout = canvas.layout(paint.paint_offset);
+
+    Some(Self {
+      context,
+      fragment: StitchedFragment::unbroken(layout),
+      border: BorderProperties::default(),
+      snapped: SnappedBox::new(layout.location, layout.size),
+      root: Some(canvas.root),
+    })
   }
 
   /// The pixel-snapped border box the box's decorations paint in.
@@ -538,6 +557,10 @@ impl<'c> BoxPainter<'c> {
 
   /// The box's background, resolved.
   pub fn background(&self) -> BoxBackground<'c> {
+    if let Some(root) = self.root {
+      return BoxBackground::canvas(self.context, self.layout(), root);
+    }
+
     BoxBackground::of_fragment(
       self.context,
       self.fragment,

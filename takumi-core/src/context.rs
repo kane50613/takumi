@@ -6,6 +6,7 @@ use typed_builder::TypedBuilder;
 use crate::{resources::font::Fonts, viewport::Viewport};
 
 use crate::{
+  diagnostics::{WarningKind, Warnings},
   font_style::ExpandedFamilies,
   fonts::{
     font::Font,
@@ -19,8 +20,9 @@ use crate::{
   style::{AbsoluteColor, AppliedTextDecorations, ComputedStyle, SizingContext, Style, StyleSheet},
 };
 
-/// Fonts, images, caches and the clock shared by a document.
+/// Fonts, images, caches, warnings and the clock shared by a document.
 pub struct RenderResources {
+  warnings: Warnings,
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
   grapheme_images: GraphemeImages,
@@ -44,6 +46,8 @@ pub struct RenderResources {
   build_method(into = BoxStyle)
 )]
 pub struct BoxStyleInit {
+  #[builder(default = Warnings::empty())]
+  warnings: Warnings,
   fonts: FontsSnapshot,
   sizing: SizingContext,
   #[builder(default = AbsoluteColor::BLACK)]
@@ -96,6 +100,7 @@ impl From<BoxStyleInit> for BoxStyle {
     Self {
       resolved: Rc::new(ResolvedStyle {
         resources: Rc::new(RenderResources {
+          warnings: init.warnings,
           #[cfg(feature = "font-face")]
           fonts: init.fonts.with_font_faces(
             &init.stylesheet,
@@ -176,7 +181,7 @@ pub struct BoxStyle {
 }
 
 /// A [`BoxStyleBuilder`] with nothing set yet.
-type UnsetBoxStyleBuilder = BoxStyleBuilder<((), (), (), (), (), (), (), (), (), (), (), ())>;
+type UnsetBoxStyleBuilder = BoxStyleBuilder<((), (), (), (), (), (), (), (), (), (), (), (), ())>;
 
 impl BoxStyle {
   /// Starts a root style; `fonts` and `sizing` are required.
@@ -212,6 +217,11 @@ impl BoxStyle {
 }
 
 impl RenderResources {
+  /// The warnings of this call, shared by every box.
+  pub fn warnings(&self) -> &Warnings {
+    &self.warnings
+  }
+
   /// The font snapshot this render draws with.
   pub fn fonts(&self) -> &FontsSnapshot {
     &self.fonts
@@ -285,7 +295,15 @@ impl RenderResources {
 
   /// Blink's `FontFallbackMap::Get`: the fallback list `key` names, shared across the render.
   pub(crate) fn font_fallback_list(&self, key: &FontFallbackKey) -> Rc<FontFallbackList> {
-    self.font_fallback_map.get(&self.fonts, key)
+    let list = self.font_fallback_map.get(&self.fonts, key, &self.warnings);
+    if list.missing_monospace && !key.family.is_preset {
+      self.warnings.push_once(("family", "monospace"), || {
+        WarningKind::UnresolvedFontFamily {
+          family: "monospace".into(),
+        }
+      });
+    }
+    list
   }
 }
 
@@ -350,6 +368,17 @@ impl BoxStyle {
   /// The style to change in place, copied first when another box shares it.
   pub(crate) fn style_mut(&mut self) -> &mut ComputedStyle {
     &mut Rc::make_mut(&mut self.resolved).style
+  }
+
+  /// Blink's `ComputedStyle::HasBackground`.
+  pub(crate) fn has_background(&self) -> bool {
+    self.style.has_background_image()
+      || !self
+        .style
+        .background_data
+        .background_color
+        .resolve(self.current_color)
+        .is_fully_transparent()
   }
 
   /// Blockifies `display`, leaving a shared style shared when it is already block-level.

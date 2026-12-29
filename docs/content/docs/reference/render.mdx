@@ -123,6 +123,11 @@ The input is JSX, an HTML string, or a node tree. The result is a `Buffer` on th
       description:
         '`defaultStyles` (style presets, or `false` for none) and `tailwindClassesProperty` (default `"tw"`).',
     },
+    onWarning: {
+      type: "(warning: TakumiWarning) => void",
+      description: "Receives warnings from this render instead of console.warn.",
+      typeDescriptionLink: "/docs/reference/render#collect-warnings",
+    },
     signal: {
       type: "AbortSignal",
       description: "Cancels the render while it loads fonts and images.",
@@ -149,6 +154,43 @@ The input is JSX, an HTML string, or a node tree. The result is a `Buffer` on th
     },
   }}
 />
+
+## Collect warnings
+
+Pass `onWarning` to keep a render's warnings with its result. For example, you can flag a template that uses an unsupported CSS property.
+
+```tsx twoslash
+import { render, type TakumiWarning } from "takumi-js";
+
+const warnings: TakumiWarning[] = [];
+const png = await render('<div style="colr: red">Hello</div>', {
+  onWarning: (warning) => warnings.push(warning), // [!code highlight]
+});
+
+const unsupported = warnings.filter(({ code }) => code === "unsupported-css");
+// The message names the misspelled property, "colr".
+```
+
+Each callback receives only the warnings from its own call, even when renders share a renderer or run concurrently. Use `code` to decide what to do and `message` to show the details. Without a callback, Takumi prints warnings with `console.warn`.
+
+| Code                     | What happened                                                                 |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| `unknown-utility`        | Takumi does not recognize a Tailwind class in `tw`.                           |
+| `missing-image`          | An image is missing or its `src` is empty.                                    |
+| `unsupported-css`        | Takumi does not support a property, or the output format cannot draw a value. |
+| `invalid-css`            | Takumi cannot read the value of a property it supports.                       |
+| `unresolved-font-family` | No loaded font provides the family the text asks for first.                   |
+| `image-decode-failed`    | The bytes of an image, or of one frame, do not decode.                        |
+| `image-load-failed`      | An image could not be fetched.                                                |
+| `font-load-failed`       | A font could not be loaded.                                                   |
+| `missing-glyph`          | No loaded font draws a character.                                             |
+| `unknown-option`         | The call has no option of that name.                                          |
+| `deprecated-option`      | An option has a newer replacement.                                            |
+| `backend-fallback`       | The native PDF backend did not load, so WebAssembly renders instead.          |
+
+A warning handler that throws leaves the render's result unchanged. A render that fails still rejects after reporting the warnings it encountered.
+
+You can also pass `onWarning` to `ImageResponse`, `measure`, `renderSvg`, `renderAnimation`, and the native, WebAssembly, PDF and paint renderers. When you call `prepare` and render the prepared source separately, pass a callback to each call whose warnings you want.
 
 ## renderSvg()
 

@@ -4,8 +4,7 @@
 use super::{
   DecodeError,
   DecodeFailure::{self, Malformed, TooLarge, Truncated},
-  DecodeResult, DetectedImageFormat, Dispose, FrameInfo, MAX_ANIMATION_TOTAL_PIXELS,
-  check_dimensions, check_max_dimensions,
+  DecodeResult, DetectedImageFormat, Dispose, FrameInfo, ImageLimits,
 };
 
 const MAX_CODE_BITS: u32 = 12;
@@ -20,7 +19,9 @@ pub(super) struct Reader<'a> {
   palette: &'a [u8],
   rest: &'a [u8],
   control: [u8; 4],
+  frames: usize,
   pixels: u64,
+  limits: ImageLimits,
 }
 
 pub(super) struct Frame<'a> {
@@ -52,7 +53,7 @@ fn palette(input: &[u8], flags: u8) -> DecodeResult<(&[u8], &[u8])> {
 }
 
 impl<'a> Reader<'a> {
-  pub(super) fn new(input: &'a [u8]) -> DecodeResult<Self> {
+  pub(super) fn new(input: &'a [u8], limits: ImageLimits) -> DecodeResult<Self> {
     let (signature, rest) = input.split_first_chunk().ok_or_else(|| error(Truncated))?;
     if !matches!(signature, b"GIF87a" | b"GIF89a") {
       return Err(error(Malformed));
@@ -66,13 +67,15 @@ impl<'a> Reader<'a> {
       palette,
       rest,
       control: [0; 4],
+      frames: 0,
       pixels: 0,
+      limits,
     };
     if rest.len() < 2 {
       return Err(error(Truncated));
     }
     reader.extensions(true)?;
-    check_dimensions(size.0, size.1)?;
+    limits.check(size.0, size.1)?;
     Ok(reader)
   }
 
@@ -127,10 +130,25 @@ impl<'a> Reader<'a> {
 
   fn within_budget(&mut self, frame: &Frame) -> DecodeResult<bool> {
     let (_, _, width, height) = frame.info.rect;
-    check_max_dimensions(width, height)?;
+    self.limits.check_frame(width, height)?;
     let screen = u64::from(self.size.0) * u64::from(self.size.1);
-    self.pixels += screen.max(u64::from(width) * u64::from(height));
-    Ok(self.pixels <= MAX_ANIMATION_TOTAL_PIXELS)
+    let cost = screen.max(u64::from(width) * u64::from(height));
+    self.frames += 1;
+    self.pixels += cost;
+    if self.frames <= self.limits.max_animation_frames
+      && self.pixels <= self.limits.max_animation_pixels
+    {
+      return Ok(true);
+    }
+    if self.frames > 1 {
+      return Ok(false);
+    }
+
+    // GIF has no frame count. Look ahead only if an animation would lose its first frame.
+    if matches!(self.read(), Ok(Some(_))) {
+      return Err(DecodeError::OverBudget(width, height));
+    }
+    Ok(true)
   }
 
   pub(super) fn next_info(&mut self) -> DecodeResult<Option<FrameInfo>> {
@@ -154,7 +172,7 @@ impl<'a> Reader<'a> {
     Ok(self.within_budget(&frame)?.then_some(frame))
   }
 
-  pub(super) fn read(&mut self) -> DecodeResult<Option<Frame<'a>>> {
+  fn read(&mut self) -> DecodeResult<Option<Frame<'a>>> {
     if self.at_end() {
       return Ok(None);
     }

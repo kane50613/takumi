@@ -1,9 +1,12 @@
-//! The warnings takumi logs, handed to a binding's console.
+//! Diagnostics returned to the calling JavaScript environment.
 
-use std::sync::Once;
-
-use log::{Level, LevelFilter, Log, Metadata, Record};
-use takumi_core::resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET};
+#[cfg(feature = "wasm")]
+use js_sys::{Function, Reflect};
+#[cfg(feature = "wasm")]
+use takumi_core::diagnostics::Warnings;
+use takumi_core::diagnostics::{Warning, WarningCode, WarningKind};
+#[cfg(feature = "wasm")]
+use wasm_bindgen::JsCast;
 #[cfg(feature = "wasm")]
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 
@@ -14,54 +17,72 @@ extern "C" {
   fn console_warn(message: String) -> Result<(), JsValue>;
 }
 
-/// The prefix of every target takumi logs under.
-const TARGET_PREFIX: &str = "takumi::";
+const IMAGE_HINT: &str = " Pass its bytes in `images`, or use a full URL.";
 
-/// Hands each takumi warning to a binding's sink, on the thread that logs it.
-pub struct WarningLog(fn(String));
+/// Print on the JS thread that started this call, a cached parse's warnings only the first time.
+/// The binding handles families from RenderNeeds.
+pub fn print(mut warnings: Vec<Warning>, mut log: impl FnMut(String)) {
+  warnings.retain(Warning::claim_print);
+  report(warnings, &mut |code, message| {
+    if code != WarningCode::UnresolvedFontFamily.as_str() {
+      log(format!("takumi: {message}"));
+    }
+  });
+}
 
-impl WarningLog {
-  /// Sends takumi's warnings to `sink` from now on, unless the process already has a logger.
-  pub fn install(sink: fn(String)) {
-    static INSTALL: Once = Once::new();
-
-    INSTALL.call_once(|| {
-      if log::set_logger(Box::leak(Box::new(Self(sink)))).is_ok() {
-        log::set_max_level(LevelFilter::Warn);
-      }
-    });
-  }
-
-  /// Prints takumi's warnings with `console.warn` from now on, in a single-threaded wasm module.
-  #[cfg(feature = "wasm")]
-  pub fn print_to_console() {
-    // A `console.warn` that throws must not fail the render that logged the warning.
-    Self::install(|message| {
-      let _ = console_warn(message);
-    });
+/// The warning codes and messages a binding passes to JavaScript.
+pub fn report(warnings: Vec<Warning>, send: &mut dyn FnMut(&str, String)) {
+  for warning in warnings {
+    let code = warning.code().as_str();
+    // The JS binding adds its font-loading hint using the same text as RenderNeeds.
+    if let WarningKind::UnresolvedFontFamily { family } = warning.kind() {
+      send(code, family.clone());
+      continue;
+    }
+    let mut message = warning.to_string();
+    if matches!(warning.kind(), WarningKind::MissingImage { .. }) {
+      message.push_str(IMAGE_HINT);
+    }
+    send(code, message);
   }
 }
 
-impl Log for WarningLog {
-  fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-    // A binding warns of unresolved families itself, from `RenderNeeds`.
-    metadata.level() <= Level::Warn
-      && metadata.target().starts_with(TARGET_PREFIX)
-      && metadata.target() != MISSING_FAMILY_LOG_TARGET
+#[cfg(feature = "wasm")]
+/// The receiver for a single synchronous binding call.
+#[non_exhaustive]
+pub struct Reporter(Option<Function>);
+
+#[cfg(feature = "wasm")]
+impl Reporter {
+  /// Reads the receiver before moving the options into the render.
+  pub fn from_options(options: Option<&JsValue>) -> Self {
+    Self(options.and_then(|options| {
+      Reflect::get(options, &"reportWarning".into())
+        .ok()?
+        .dyn_into()
+        .ok()
+    }))
   }
 
-  fn log(&self, record: &Record<'_>) {
-    if self.enabled(record.metadata()) {
-      // Only a binding has the `images` option.
-      let hint = if record.target() == MISSING_IMAGE_LOG_TARGET {
-        " Pass its bytes in `images`, or use a full URL."
-      } else {
-        ""
-      };
+  /// Reports after collection has ended, even when the operation returns an error.
+  pub fn run<T>(self, render: impl FnOnce(&Warnings) -> T) -> T {
+    let (result, warnings) = Warnings::collect(render);
 
-      (self.0)(format!("takumi: {}{hint}", record.args()));
+    self.deliver(warnings);
+    result
+  }
+
+  /// Apart from [`Self::run`], which every method of a binding compiles again.
+  #[inline(never)]
+  fn deliver(self, warnings: Vec<Warning>) {
+    if let Some(callback) = self.0 {
+      report(warnings, &mut |code, message| {
+        let _ = callback.call2(&JsValue::UNDEFINED, &code.into(), &message.into());
+      });
+    } else {
+      print(warnings, |message| {
+        let _ = console_warn(message);
+      });
     }
   }
-
-  fn flush(&self) {}
 }

@@ -15,6 +15,8 @@ use crate::{
 /// Which draws of a box a chunk holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChunkPart {
+  /// The canvas, painted with the root element's background.
+  Canvas,
   /// Its shadows, background and border.
   Decorations,
   /// Its text and replaced content.
@@ -72,7 +74,9 @@ impl<'s> PaintChunk<'s> {
       ChunkPart::Content | ChunkPart::InlineOutlines(_) | ChunkPart::CollapsedBorders => {
         self.node.properties.contents
       }
-      ChunkPart::Decorations | ChunkPart::Outline => self.node.properties.border_box,
+      ChunkPart::Canvas | ChunkPart::Decorations | ChunkPart::Outline => {
+        self.node.properties.border_box
+      }
     }
   }
 }
@@ -85,9 +89,25 @@ fn push_context_chunks<'s>(
   let Some(context) = contexts.get(context_id) else {
     return;
   };
-  let roots = context.roots();
-  let mut outlines = OutlinePhase::new(roots);
   let chunk = |node, part| PaintChunk { node, part };
+  let canvases = context.canvases();
+  chunks.extend(
+    canvases
+      .iter()
+      .map(|canvas| chunk(canvas, ChunkPart::Canvas)),
+  );
+
+  // An initial containing block draws nothing. Its empty chunks would split the root
+  // element's effect between the canvas and the element's own draws.
+  let roots: &[NodePaint] = if canvases
+    .first()
+    .is_some_and(|canvas| canvas.subtree.start != 0)
+  {
+    &[]
+  } else {
+    context.roots()
+  };
+  let mut outlines = OutlinePhase::new(roots);
 
   // An inline layer's backgrounds and borders are part of the inline content it paints.
   chunks.extend(

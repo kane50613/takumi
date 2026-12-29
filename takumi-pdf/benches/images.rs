@@ -29,6 +29,7 @@ fn render_html(fonts: &Fonts, images: &HashMap<Arc<str>, ImageSource>, html: &st
         .fonts(fonts)
         .images(images.clone())
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .expect("render pdf"),
   );

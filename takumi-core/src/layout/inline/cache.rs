@@ -26,13 +26,17 @@ impl InlineLayoutCache {
 }
 
 impl ResolvedStyle {
-  /// Blink's `ComputedStyle::GetFont`. Equal descriptions in a render use the same fonts.
+  /// Blink's `ComputedStyle::GetFont`. Equal descriptions in a render use the same fonts, apart
+  /// from a family a preset names, which no warning reports.
   pub(crate) fn inline_font(&self) -> Rc<Font> {
     let description = FontDescription::new(&SizedFontStyle::from_style(&self.style, self));
     share(
       &mut self.resources.inline_cache().fonts.borrow_mut(),
       description,
-      |font, description| font.description == *description,
+      |font, description| {
+        font.description == *description
+          && font.description.fallback.family.is_preset == description.fallback.family.is_preset
+      },
       |description| self.resources.font(description),
     )
   }

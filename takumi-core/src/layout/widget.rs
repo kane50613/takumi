@@ -10,10 +10,7 @@
 //! Building them as ordinary boxes keeps them in reach of both the HTML and the JSX entry points,
 //! and of every renderer, without a painter of its own.
 
-use std::{
-  mem::replace,
-  sync::{Arc, OnceLock},
-};
+use std::{mem::replace, sync::Arc};
 
 use crate::{
   context::{BoxStyle, ResolvedStyle},
@@ -22,32 +19,15 @@ use crate::{
     text_content,
   },
   layout::node::{HtmlTag, Node, NodeKind},
+  layout::preset::Preset,
   layout_unit::LayoutUnit,
-  style::{
-    Appearance, BorderStyle, Display, Length, LineHeight, LineWidth, SpacePair, Style,
-    StyleDeclarationBlock,
-  },
+  style::{Appearance, BorderStyle, Display, Length, LineHeight, LineWidth, SpacePair},
 };
 
-/// A preset parsed once from `html.css`-style declarations.
-struct Preset {
-  css: &'static str,
-  style: OnceLock<Arc<Style>>,
-}
-
 impl Preset {
-  const fn new(css: &'static str) -> Self {
-    Self {
-      css,
-      style: OnceLock::new(),
-    }
-  }
-
   /// Adds the preset's declarations after those `node` already has, so they win over them.
   fn push_to(&self, node: &mut Node) {
-    let style = self
-      .style
-      .get_or_init(|| Arc::new(Style::from(StyleDeclarationBlock::parse_loosy(self.css))));
+    let style = self.style();
 
     match &mut node.metadata.preset {
       Some(preset) => {

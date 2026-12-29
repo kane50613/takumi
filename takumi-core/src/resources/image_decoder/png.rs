@@ -10,8 +10,8 @@ use zlib_rs::crc32::crc32;
 
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
-  MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, MAX_IMAGE_DIMENSION, PNG_SIGNATURE,
-  check_dimensions, covers_canvas, fit_to_target, png_chunks, rgba_buffer,
+  ImageLimits, PNG_SIGNATURE, check_dimensions, covers_canvas, fit_to_target, png_chunks,
+  rgba_buffer,
 };
 use crate::resources::{
   image_buffer::{ImageBuffer, premultiply_rgba_in_place},
@@ -88,10 +88,7 @@ pub(super) fn decode_png_scaled(
   let info = reader.info();
   let (native_width, native_height) = (info.width, info.height);
   if info.interlaced
-    || native_width == 0
-    || native_height == 0
-    || native_width > MAX_IMAGE_DIMENSION
-    || native_height > MAX_IMAGE_DIMENSION
+    || check_dimensions(native_width, native_height).is_err()
     || !target.shrinks(native_width, native_height)
   {
     return None;
@@ -142,10 +139,12 @@ pub(crate) fn apng_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
 
 /// Per-frame delays in milliseconds, in stream order, read from the `fcTL` chunks without decoding
 /// any pixels.
-pub(crate) fn apng_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
+pub(crate) fn apng_frame_infos(
+  bytes: &[u8],
+  limits: ImageLimits,
+) -> DecodeResult<Box<[FrameInfo]>> {
   let (width, height) = apng_dimensions(bytes)?;
-  let frame_pixels = width as u64 * height as u64;
-  let mut total_pixels = 0_u64;
+  let frame_limit = limits.frame_count(width, height)?;
   let mut frames = Vec::new();
 
   let mut declared_frames = usize::MAX;
@@ -161,12 +160,7 @@ pub(crate) fn apng_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
     if &id != b"fcTL" {
       continue;
     }
-    if frames.len() >= MAX_ANIMATION_FRAMES.min(declared_frames) {
-      break;
-    }
-
-    total_pixels += frame_pixels;
-    if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
+    if frames.len() >= frame_limit.min(declared_frames) {
       break;
     }
 
@@ -373,6 +367,7 @@ pub(crate) fn decode_apng_frame_alone(
 /// `limit` pushed frames.
 pub(crate) fn decode_apng_frames(
   bytes: &[u8],
+  limits: ImageLimits,
   skip: usize,
   limit: Option<usize>,
   target: Option<DecodeTarget>,
@@ -383,16 +378,16 @@ pub(crate) fn decode_apng_frames(
   let target = target.filter(|target| target.shrinks(width, height));
   let channels = output_channels(&reader).ok_or(DecodeError::InvalidBuffer)?;
 
+  let frame_limit = limits.frame_count(width, height)?;
   let mut canvas = ApngCanvas::new(width, height);
   let mut subframe = Vec::new();
-  let mut total_pixels = 0_u64;
   let mut pushed = 0_usize;
   let mut index = 0_usize;
 
   // One read past the cap: an unclaimed default image costs a read without
   // taking a slot on the timeline.
-  for read in 0..=MAX_ANIMATION_FRAMES {
-    if index >= MAX_ANIMATION_FRAMES {
+  for read in 0..=frame_limit {
+    if index >= frame_limit {
       return Ok(false);
     }
     if limit.is_some_and(|limit| pushed >= limit) {
@@ -418,11 +413,6 @@ pub(crate) fn decode_apng_frames(
     let Some(frame) = reader.info().frame_control else {
       continue;
     };
-
-    total_pixels += width as u64 * height as u64;
-    if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
-      return Ok(true);
-    }
 
     canvas.composite(frame, &subframe, channels);
 
@@ -753,9 +743,16 @@ mod tests {
       let alone = decode_apng_frame_alone(&bytes, index, None).expect("frame decodes alone");
       let mut replayed = None;
 
-      decode_apng_frames(&bytes, index, Some(1), None, &mut |frame| {
-        replayed = Some(frame);
-      })
+      decode_apng_frames(
+        &bytes,
+        ImageLimits::default(),
+        index,
+        Some(1),
+        None,
+        &mut |frame| {
+          replayed = Some(frame);
+        },
+      )
       .unwrap();
       assert_eq!(alone.data(), replayed.expect("replayed frame").data());
     }
@@ -781,6 +778,11 @@ mod tests {
   fn the_timeline_stops_at_the_frames_actl_declares() {
     let bytes = edit_chunk(paletted_apng(), b"acTL", 0, |data| data[3] = 2);
 
-    assert_eq!(apng_frame_infos(&bytes).unwrap().len(), 2);
+    assert_eq!(
+      apng_frame_infos(&bytes, ImageLimits::default())
+        .unwrap()
+        .len(),
+      2
+    );
   }
 }

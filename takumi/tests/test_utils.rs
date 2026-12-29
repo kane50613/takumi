@@ -19,8 +19,8 @@ use takumi::{
   measure, prelude::*, render, write_animated_gif, write_animated_png, write_animated_webp,
   write_image,
 };
+use takumi::{prelude::SvgOptions, render_svg as svg_render};
 use takumi_core::resources::{cache::Cache, image::ImageSource, image_buffer::demultiply_pixel};
-use takumi_svg::{SvgOptions, render as svg_render};
 
 const TEST_FONTS: &[(&str, &str, GenericFamily)] = &[
   (
@@ -254,8 +254,11 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
     "from_html round-trip diverged for {fixture_name}",
   );
 
-  let html_content = format!(
-    r#"<!doctype html>
+  let html_content = if options.node().tag_name() == Some("html") {
+    format!("<!doctype html>\n{node_html}\n")
+  } else {
+    format!(
+      r#"<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
@@ -268,7 +271,8 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
   </body>
 </html>
 "#
-  );
+    )
+  };
   let html_path = generated_path(&format!("{fixture_name}.html"));
 
   fs::write(&html_path, html_content).unwrap();

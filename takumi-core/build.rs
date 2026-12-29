@@ -3,6 +3,8 @@ use std::{env, fs, path::PathBuf};
 fn main() {
   println!("cargo:rerun-if-changed=src/html/entities.txt");
   if env::var_os("CARGO_FEATURE_HTML").is_some() {
+    println!("cargo:rerun-if-changed=src/html/presets.json");
+    pack_presets(PathBuf::from(env::var_os("OUT_DIR").unwrap()));
     pack_entities(PathBuf::from(env::var_os("OUT_DIR").unwrap()));
   }
 }
@@ -59,6 +61,44 @@ fn pack_entities(out: PathBuf) {
      pub(super) const LONGEST_NAME: usize = {longest};\n\
      pub(super) const LONGEST_UNTERMINATED_NAME: usize = {unterminated};\n"
     ),
+  )
+  .unwrap();
+}
+
+// The numeric values in the built-in JSX table are all lengths.
+fn pack_presets(out: PathBuf) {
+  let groups: serde_json::Map<String, serde_json::Value> =
+    serde_json::from_str(include_str!("src/html/presets.json")).unwrap();
+  let mut entries = String::new();
+  for (tags, style) in groups {
+    let mut css = String::new();
+    for (key, value) in style.as_object().unwrap() {
+      for c in key.chars() {
+        if c.is_ascii_uppercase() {
+          css.push('-');
+        }
+        css.push(c.to_ascii_lowercase());
+      }
+      css.push(':');
+      match value {
+        serde_json::Value::String(s) => css.push_str(s),
+        serde_json::Value::Number(n) => {
+          css.push_str(&n.to_string());
+          if n.as_u64() != Some(0) {
+            css.push_str("px");
+          }
+        }
+        _ => panic!("invalid preset {tags}"),
+      }
+      css.push(';');
+    }
+    for tag in tags.split_ascii_whitespace() {
+      entries.push_str(&format!("({tag:?}, {css:?}),"));
+    }
+  }
+  fs::write(
+    out.join("presets.rs"),
+    format!("presets!(jsx_preset, JSX_PRESETS, {entries});"),
   )
   .unwrap();
 }

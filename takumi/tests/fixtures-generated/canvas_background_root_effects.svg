@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <g transform="matrix(.985 .174 -.174 .985 229.953 -102.366)">
+    <g opacity=".5">
+      <g transform="matrix(.985 -.174 .174 .985 -208.684 140.742)">
+        <rect x="0" y="0" width="1200" height="630" fill="#be185d"/>
+      </g>
+      <g transform="matrix(1 0 0 1 60 60)">
+      </g>
+      <g transform="matrix(1 0 0 1 60 60)">
+        <rect x="0" y="0" width="300" height="120" fill="#fff"/>
+      </g>
+      <g transform="matrix(1 0 0 1 60 60)">
+      </g>
+      <g transform="matrix(1 0 0 1 60 60)">
+      </g>
+    </g>
+  </g>
+</svg>

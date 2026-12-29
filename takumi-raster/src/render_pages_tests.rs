@@ -7,6 +7,7 @@ use std::{
   path::{Path, PathBuf},
   sync::Arc,
 };
+use takumi_core::diagnostics::Warnings;
 
 use takumi_core::{
   Fonts,
@@ -73,7 +74,7 @@ fn options<'f>(
 
 /// The pages of the document laid out and painted whole, as `render_pages` once did.
 fn whole_document(mut options: RenderOptions<'_>, page_size: Size<f32>) -> Result<Vec<Bitmap>> {
-  let render_context = options.take_render_context();
+  let render_context = options.take_render_context(&Warnings::empty());
   let root = RenderNode::from_node(&render_context, options.node);
   let paged = PagedScene::lay_out(root, PageSizer::uniform(page_size), usize::MAX, true)?;
   let page_count = paged.page_count();
@@ -98,7 +99,7 @@ fn whole_document(mut options: RenderOptions<'_>, page_size: Size<f32>) -> Resul
 fn streamed(options: RenderOptions<'_>, page_size: Size<f32>) -> Result<Vec<Bitmap>> {
   let mut pages = Vec::new();
 
-  render_pages(options, page_size, usize::MAX, |page| {
+  render_pages(options, page_size, usize::MAX, &Warnings::empty(), |page| {
     pages.push(page);
     Ok(())
   })?;
@@ -113,6 +114,7 @@ fn next_page_laid(options: RenderOptions<'_>, page_size: Size<f32>) -> Result<Ve
     options,
     page_size.into(),
     usize::MAX,
+    &Warnings::empty(),
     &|layout| {
       if layout.is_finished() {
         layout.page_count()
@@ -467,7 +469,7 @@ fn a_released_page_cannot_be_painted_again() {
   let node = parse(&format!("<div>{}</div>", pages_of_blocks(6)));
   let stylesheet = Arc::new(StyleSheet::default());
   let mut options = options(&fonts, &node, &stylesheet, PAGE_SIZE);
-  let render_context = options.take_render_context();
+  let render_context = options.take_render_context(&Warnings::empty());
   let root = RenderNode::from_node(&render_context, options.node);
   let mut stream = PageStream::new(&root, PageSizer::uniform(PAGE_SIZE), usize::MAX);
   let mut drawn = 0;
@@ -608,6 +610,7 @@ fn laid_when_first_page_goes(source: &str) -> (usize, usize) {
     options(&fonts, &node, &stylesheet, PAGE_SIZE),
     PAGE_SIZE.into(),
     usize::MAX,
+    &Warnings::empty(),
     &|layout| {
       laid.set(layout.page_count());
       layout.settled_pages()

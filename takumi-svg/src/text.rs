@@ -235,6 +235,7 @@ mod tests {
         .viewport(Viewport::new((200, 80)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     assert!(svg.contains("<path"), "expected glyph <path> elements");

@@ -7,6 +7,7 @@ use cssparser::{
 
 use smallvec::smallvec;
 
+use crate::diagnostics::{WarningKind, Warnings};
 use crate::style::{
   CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
   ParseMode, ParseResult, ParsedDeclarations, PropertyMask, ShorthandId, StyleDeclaration,
@@ -321,7 +322,7 @@ pub(in crate::style) fn is_inert_property(name: &str) -> bool {
 }
 
 /// Logs the declaration of a property takumi has no support for, as a warning when it could change the render.
-pub(crate) fn log_unsupported_property(name: &str, location: SourceLocation) {
+pub(crate) fn log_unsupported_property(warnings: &Warnings, name: &str, location: SourceLocation) {
   // A vendor-prefixed property is written for another engine, not by mistake.
   if name.starts_with('-') {
     return;
@@ -335,12 +336,11 @@ pub(crate) fn log_unsupported_property(name: &str, location: SourceLocation) {
     return;
   }
 
-  log::warn!(
-    target: "takumi::style",
-    "ignored the property `{name}` at line {}, column {} of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
-    location.line + 1,
-    location.column
-  );
+  warnings.push(WarningKind::UnsupportedProperty {
+    property: name.to_owned(),
+    line: location.line,
+    column: location.column,
+  });
 }
 
 impl LonghandId {
@@ -460,7 +460,9 @@ impl PropertyId {
           input.slice_from(start).trim().to_owned(),
         )])
       }
-      Self::All => Ok(self.expand_keyword(CssWideKeyword::parse_whole_value(input)?)),
+      Self::All => Ok(smallvec![StyleDeclaration::All(
+        CssWideKeyword::parse_whole_value(input)?
+      )]),
       Self::Longhand(_) | Self::Shorthand(_) => {
         if let Ok(keyword) = input.try_parse(CssWideKeyword::parse_whole_value) {
           return Ok(self.expand_keyword(keyword));

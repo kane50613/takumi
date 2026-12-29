@@ -18,13 +18,13 @@ use skrifa::{
 };
 
 #[cfg(feature = "png")]
-use crate::resources::image_decoder::decode_png;
+use crate::resources::{
+  image::ImageLimits,
+  image_decoder::{bitmap_dimensions, decode_png},
+};
 use crate::{
   geometry::{PathCommand as Command, Placement, Point},
-  resources::{
-    cache::ENTRY_OVERHEAD,
-    image_buffer::{ImageBuffer, rgba_len},
-  },
+  resources::image_buffer::{ImageBuffer, rgba_len},
   style::{Affine, Color},
 };
 
@@ -236,21 +236,20 @@ impl ResolvedOutlineGlyph {
 }
 
 impl ResolvedGlyph {
-  /// Approximate retained size in bytes, for glyph-cache budgeting. Element
-  /// sizes are exact; the constant covers map-slot and allocator overhead.
+  /// The resolved glyph and the buffers it owns.
   pub(crate) fn estimated_bytes(&self) -> usize {
-    match self {
-      Self::Bitmap(bitmap) => bitmap.image.data().len() + ENTRY_OVERHEAD,
-      Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => {
-        paths.capacity() * size_of::<Command>() + ENTRY_OVERHEAD
+    size_of::<Self>()
+      + match self {
+        Self::Bitmap(bitmap) => bitmap.image.data().len(),
+        Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => {
+          paths.capacity() * size_of::<Command>()
+        }
+        Self::Outline(ResolvedOutlineGlyph::Color { paths, layers, .. }) => {
+          let layer_commands: usize = layers.iter().map(|layer| layer.paths.capacity()).sum();
+          (paths.capacity() + layer_commands) * size_of::<Command>()
+            + layers.capacity() * size_of::<ResolvedColorLayer>()
+        }
       }
-      Self::Outline(ResolvedOutlineGlyph::Color { paths, layers, .. }) => {
-        let layer_commands: usize = layers.iter().map(|layer| layer.paths.capacity()).sum();
-        (paths.capacity() + layer_commands) * size_of::<Command>()
-          + layers.capacity() * size_of::<ResolvedColorLayer>()
-          + ENTRY_OVERHEAD
-      }
-    }
   }
 
   /// Ink extents from the pen origin in device pixels, never smaller than the ink.
@@ -585,7 +584,10 @@ fn transform_commands(paths: &mut [Command], skew_degrees: f32) {
 fn decode_bitmap_image(bitmap: &BitmapGlyph<'_>) -> Option<(ImageBuffer, Origin)> {
   let image = match &bitmap.data {
     #[cfg(feature = "png")]
-    BitmapData::Png(bytes) => decode_png(bytes).ok()?,
+    BitmapData::Png(bytes) => {
+      bitmap_dimensions(bytes, ImageLimits::default())?.ok()?;
+      decode_png(bytes).ok()?
+    }
     #[cfg(not(feature = "png"))]
     BitmapData::Png(_) => return None,
     BitmapData::Bgra(bytes) => {

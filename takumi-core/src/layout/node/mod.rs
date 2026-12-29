@@ -217,10 +217,12 @@ impl ImageSourceInput {
   pub fn resolve(&self, context: &BoxStyle) -> ImageResult {
     match self {
       Self::Url(src) => resolve_image(src, &context.resources),
-      Self::Buffer(data) => context
-        .resources
-        .cache()
-        .decode_image(data, ImageCacheMode::Auto),
+      Self::Buffer(data) => context.resources.cache().decode_image_with_warnings(
+        data,
+        ImageCacheMode::Auto,
+        None,
+        context.resources.warnings(),
+      ),
       Self::Rgba(raw) => Ok(raw.source.clone()),
       Self::Loaded(source) => Ok(source.clone()),
     }

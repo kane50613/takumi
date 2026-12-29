@@ -446,52 +446,59 @@ impl PageDrawing<'_, '_> {
       selection = selection.with_pages(pages)?;
     }
 
-    let sizes = walk_pages(&root, frames.page_sizer(), settle, |stream, index| {
-      let kept = match counted_pages {
-        Some(_) => selection.keeps(index),
-        None => selection.push_page().is_some(),
-      };
+    let markers = self.state.rects.is_some();
+    let sizes = walk_pages(
+      &root,
+      frames.page_sizer(),
+      settle,
+      markers,
+      |stream, index| {
+        let kept = match counted_pages {
+          Some(_) => selection.keeps(index),
+          None => selection.push_page().is_some(),
+        };
 
-      let mut collect_from_window = false;
-      if reads_summary {
-        let pages = stream.pages_of(index);
-        collect_from_window = kept && stream.pages_reaching(index) == pages;
-        if !collect_from_window {
-          summary.absorb(PageSummary::of_page(
-            &root,
-            stream.view(),
-            stream.sizes(),
-            &pages,
-            false,
-          )?);
+        let mut collect_from_window = false;
+        if reads_summary {
+          let pages = stream.pages_of(index);
+          collect_from_window = kept && stream.pages_reaching(index) == pages;
+          if !collect_from_window {
+            summary.absorb(PageSummary::of_page(
+              &root,
+              stream.view(),
+              stream.sizes(),
+              &pages,
+              false,
+            )?);
+          }
         }
-      }
-      if kept {
-        let slice = PageSlice::of(index, stream.sizes(), stream.is_finished());
-        let scene = stream.window(index)?;
-        if collect_from_window {
-          summary.absorb(PageSummary::collect(scene.view(), false));
-        }
-        composer.compose(
-          self.pdf,
-          &slice,
-          counted_pages.unwrap_or_default(),
-          scene.view(),
-          |id| {
-            let counts = counts.as_ref()?;
+        if kept {
+          let slice = PageSlice::of(index, stream.sizes(), stream.is_finished());
+          let scene = stream.window(index)?;
+          if collect_from_window {
+            summary.absorb(PageSummary::collect(scene.view(), false));
+          }
+          composer.compose(
+            self.pdf,
+            &slice,
+            counted_pages.unwrap_or_default(),
+            scene.view(),
+            |id| {
+              let counts = counts.as_ref()?;
 
-            Destinations {
-              frames: &frames,
-              selection: &selection,
-              sizes: &counts.sizes,
-              structural,
-            }
-            .anchor(&counts.anchors, id)
-          },
-        )?;
-      }
-      Ok(())
-    })?;
+              Destinations {
+                frames: &frames,
+                selection: &selection,
+                sizes: &counts.sizes,
+                structural,
+              }
+              .anchor(&counts.anchors, id)
+            },
+          )?;
+        }
+        Ok(())
+      },
+    )?;
 
     selection.finish()?;
     Ok(PagePlan {
@@ -666,6 +673,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
     let chunks = SceneChunks::new(scene);
+    let page_number = pdf.page_count() + 1;
     let mut pdf_page = pdf.start_page_with(PageSettings::new(frame.page_size));
     let mut surface = pdf_page.surface();
 
@@ -685,10 +693,10 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     for repeatable in resolved.iter().filter(|page| page.draws_before_content()) {
       repeatable.emit(frame, self.state, &mut surface)?;
     }
-    self.emit_content(
+    let content = frame.content_window(slice);
+    self.state.record_rects(scene, page_number, &content);
+    content.emit(
       Emitter::new(scene, self.state, Some(&chunks), true),
-      frame,
-      slice,
       &mut surface,
     )?;
     for repeatable in resolved.iter().filter(|page| !page.draws_before_content()) {
@@ -725,26 +733,20 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     pdf_page.finish();
     Ok(())
   }
+}
 
-  /// Emits the content through this page's window: clipped to the page area and translated so
-  /// the page lands at the content origin.
-  fn emit_content(
-    &self,
-    emitter: Emitter<'_>,
-    frame: &PageFrame,
-    slice: &PageSlice,
-    surface: &mut Surface,
-  ) -> Result<(), PdfError> {
+impl PageFrame {
+  fn content_window(&self, slice: &PageSlice) -> ContentWindow {
     ContentWindow {
       clip: (
-        frame.margin.left,
-        frame.margin.top,
-        frame.content_width,
-        frame.window_height,
+        self.margin.left,
+        self.margin.top,
+        self.content_width,
+        self.window_height,
       ),
       translate: Point {
-        x: frame.margin.left,
-        y: frame.margin.top - slice.start,
+        x: self.margin.left,
+        y: self.margin.top - slice.start,
       },
       window: Window {
         y: Some((slice.start, slice.end)),
@@ -753,6 +755,5 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       },
       artifact: false,
     }
-    .emit(emitter, surface)
   }
 }

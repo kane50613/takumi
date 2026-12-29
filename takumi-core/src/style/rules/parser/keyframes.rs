@@ -6,16 +6,18 @@ use cssparser::{
 
 use super::{NestingContext, StyleDeclarationParser, StyleSheetFragment, recover};
 use crate::{
+  diagnostics::Warnings,
   error::StyleSheetParseError,
   keyframes::parse_keyframe_prelude,
   style::{DeclarationOrigin, DroppedValues, KeyframeRule, KeyframesRule, PropertyMask},
 };
 
-struct KeyframeRuleParser {
+struct KeyframeRuleParser<'a> {
+  warnings: &'a Warnings,
   lossy: bool,
 }
 
-impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
+impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser<'_> {
   type Prelude = Vec<f32>;
   type QualifiedRule = KeyframeRule;
   type Error = StyleSheetParseError;
@@ -34,6 +36,7 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
     input: &mut Parser<'i>,
   ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
     let declarations = StyleDeclarationParser {
+      warnings: self.warnings,
       origin: DeclarationOrigin::StyleSheet,
       takes_important: false,
     }
@@ -47,7 +50,7 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
   }
 }
 
-impl<'i> AtRuleParser<'i> for KeyframeRuleParser {
+impl<'i> AtRuleParser<'i> for KeyframeRuleParser<'_> {
   type Prelude = ();
   type AtRule = KeyframeRule;
   type Error = StyleSheetParseError;
@@ -59,7 +62,10 @@ impl NestingContext<'_> {
     name: String,
     input: &mut Parser<'i>,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
-    let mut parser = KeyframeRuleParser { lossy: self.lossy };
+    let mut parser = KeyframeRuleParser {
+      warnings: self.warnings,
+      lossy: self.lossy,
+    };
     let mut keyframes = Vec::new();
     let mut dropped = DroppedValues::default();
 
@@ -72,9 +78,9 @@ impl NestingContext<'_> {
     }
     let mut ignored = Vec::new();
 
-    for warning in dropped.report(&PropertyMask::new(), &mut ignored) {
-      warning.say();
-    }
+    self
+      .warnings
+      .replay(&dropped.report(&PropertyMask::new(), &mut ignored));
     for keyframe in &mut keyframes {
       ignored.extend(take(&mut keyframe.declarations.ignored));
     }

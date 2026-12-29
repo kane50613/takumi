@@ -2,9 +2,10 @@ use std::{fs::File, sync::Arc};
 
 use takumi::{prelude::*, unstable::raster::render_pages, write_image};
 use takumi_core::{
+  context::BoxStyle,
   geometry::Size,
   layout::page_sizes::{PageBox, PageRules},
-  style::page_rule::PageContext,
+  style::{SizingContext, page_rule::PageContext},
 };
 
 use crate::test_utils::{CONTEXT, generated_path};
@@ -38,6 +39,15 @@ fn page_rules() {
       .stylesheet(Arc::clone(&stylesheet))
       .build()
   };
+  let context = BoxStyle::builder()
+    .fonts(CONTEXT.snapshot())
+    .sizing(
+      SizingContext::builder()
+        .viewport(Viewport::new((200, 200)))
+        .build(),
+    )
+    .stylesheet(Arc::clone(&stylesheet))
+    .build();
   let rules = PageRules::new(
     Arc::clone(&stylesheet),
     PageBox {
@@ -48,14 +58,20 @@ fn page_rules() {
       ..PageBox::default()
     },
     PageContext::default(),
-    &options().take_render_context(),
+    &context,
   );
   let mut pages = Vec::new();
 
-  render_pages(options(), rules, 8, |page| {
-    pages.push(page);
-    Ok(())
-  })
+  render_pages(
+    options(),
+    rules,
+    8,
+    &takumi_core::diagnostics::Warnings::empty(),
+    |page| {
+      pages.push(page);
+      Ok(())
+    },
+  )
   .unwrap();
 
   let sizes: Vec<_> = pages
@@ -88,6 +104,15 @@ fn page_rules_viewport_units() {
       .stylesheet(Arc::clone(&stylesheet))
       .build()
   };
+  let context = BoxStyle::builder()
+    .fonts(CONTEXT.snapshot())
+    .sizing(
+      SizingContext::builder()
+        .viewport(Viewport::new((200, 200)))
+        .build(),
+    )
+    .stylesheet(Arc::clone(&stylesheet))
+    .build();
   let rules = PageRules::new(
     Arc::clone(&stylesheet),
     PageBox {
@@ -98,14 +123,20 @@ fn page_rules_viewport_units() {
       ..PageBox::default()
     },
     PageContext::default(),
-    &options().take_render_context(),
+    &context,
   );
   let mut sizes = Vec::new();
 
-  render_pages(options(), rules, 1, |page| {
-    sizes.push((page.width(), page.height()));
-    Ok(())
-  })
+  render_pages(
+    options(),
+    rules,
+    1,
+    &takumi_core::diagnostics::Warnings::empty(),
+    |page| {
+      sizes.push((page.width(), page.height()));
+      Ok(())
+    },
+  )
   .unwrap();
 
   assert_eq!(sizes, [(201, 101)]);

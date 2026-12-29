@@ -15,7 +15,7 @@ When boxes share a resolved style, they now share one reference to the document'
 
 In `takumi-core`, start the tree with `BoxStyle::builder()`. Functions that resolve lengths and colours can borrow its `ResolvedStyle`. Pass the document's `RenderResources` to image lookup.
 
-`RenderOptions::take_render_context()` now returns `BoxStyle`. Its `style` field is a `ComputedStyle` instead of an `Rc<ComputedStyle>`. The accumulated `transform` now belongs to `NodePaint` in the scene.
+`RenderOptions::take_render_context()` in `takumi-raster` is now private, so build the root style with `BoxStyle::builder()`. Its `style` field is a `ComputedStyle` instead of an `Rc<ComputedStyle>`. The accumulated `transform` now belongs to `NodePaint` in the scene.
 
 ```diff
 - use takumi_core::context::RenderContext;
