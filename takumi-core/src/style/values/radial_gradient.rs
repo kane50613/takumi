@@ -54,22 +54,18 @@ impl ComputedValue for RadialGradient {
   }
 }
 
-/// Supported shapes for radial gradients
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum RadialShape {
-  /// A circle shape where radii are equal
-  Circle,
-  /// An ellipse shape with independent x/y radii
-  #[default]
-  Ellipse,
+impl_css_enum! {
+  /// Supported shapes for radial gradients
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum RadialShape {
+    /// A circle shape where radii are equal
+    Circle => "circle",
+    /// An ellipse shape with independent x/y radii
+    #[default]
+    Ellipse => "ellipse",
+  }
 }
-
-impl_css_enum!(
-  RadialShape,
-  "circle" => RadialShape::Circle,
-  "ellipse" => RadialShape::Ellipse,
-);
 
 /// Supported size keywords for radial gradients
 #[derive(Debug, Clone, PartialEq, Default)]

@@ -1,15 +1,18 @@
 use crate::style::{FontFeature, Tag, impl_css_enum};
 
-/// `font-kerning`. The shaper kerns by default, so only `normal`/`none` emit a `kern` tag.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum FontKerning {
-  /// Shaper default (kerning enabled).
-  #[default]
-  Auto,
-  /// Kerning explicitly enabled (`kern` 1).
-  Normal,
-  /// Kerning disabled (`kern` 0), including the shaper's fallback kerning.
-  None,
+impl_css_enum! {
+  [ident]
+  /// `font-kerning`. The shaper kerns by default, so only `normal`/`none` emit a `kern` tag.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum FontKerning {
+    /// Shaper default (kerning enabled).
+    #[default]
+    Auto => "auto",
+    /// Kerning explicitly enabled (`kern` 1).
+    Normal => "normal",
+    /// Kerning disabled (`kern` 0), including the shaper's fallback kerning.
+    None => "none",
+  }
 }
 
 impl FontKerning {
@@ -21,13 +24,6 @@ impl FontKerning {
     }
   }
 }
-
-impl_css_enum!(
-  ident FontKerning,
-  "auto" => FontKerning::Auto,
-  "normal" => FontKerning::Normal,
-  "none" => FontKerning::None,
-);
 
 #[cfg(test)]
 mod tests {
