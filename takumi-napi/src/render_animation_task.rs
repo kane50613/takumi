@@ -3,14 +3,11 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use serde::de::{IgnoredAny, value::Error as ValueError};
 use takumi_bindings_common::{
-  Scenes, css_or_stylesheets,
-  input::decode_images,
   number::round,
-  options::{Draw, RenderAnimationOptions},
-  stylesheet,
+  options::{Animation, RenderAnimationOptions},
+  source_cache::Pass,
 };
 use takumi_core::{Fonts, diagnostics::Warnings};
-use takumi_raster::{RenderOptions, SequentialScene, write_animation};
 
 use crate::{
   NodeSource, deserialize_with_tracing, map_error,
@@ -64,36 +61,18 @@ impl AnimationInput {
   }
 
   /// Each scene's render options and how long it shows, its HTML parsed.
-  pub(crate) fn scenes(&mut self, warnings: &Warnings) -> Result<Vec<(RenderOptions<'_>, u32)>> {
+  pub(crate) fn scenes(&mut self, warnings: &Warnings) -> Result<Animation<'_>> {
     let Some(scenes) = self.scenes.take() else {
       return Err(Error::from_reason("this render already used its scenes"));
     };
-    let options = &mut self.options;
-    let images = decode_images(
-      warnings,
+    self.options.animation(
+      &self.fonts,
       &self.state.cache,
-      &options.images.take().unwrap_or_default(),
-    );
-    let Scenes { nodes, css } = Scenes::read(
+      warnings,
       scenes,
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      |source, cache, pass| source.into_parts(cache, pass, warnings),
-    )?;
-    let stylesheet = stylesheet(
-      warnings,
-      &self.state.cache,
-      css,
-      options.keyframes.take().unwrap_or_default(),
+      |source| source.into_parts(&Default::default(), Pass::Render, warnings),
+      map_error,
     )
-    .map_err(map_error)?;
-    let draw = Draw {
-      fonts: &self.fonts,
-      cache: &self.state.cache,
-      stylesheet,
-      images,
-    };
-
-    self.options.frames(nodes, draw).map_err(map_error)
   }
 }
 
@@ -104,29 +83,7 @@ impl Work for RenderAnimationTask {
   type JsValue = Buffer;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    let options = &self.0.options;
-    let format = options
-      .format
-      .unwrap_or_default()
-      .raster(options.quality, options.lossless);
-    let fps = options.fps;
-
-    let scenes = self
-      .0
-      .scenes(warnings)?
-      .into_iter()
-      .map(|(options, duration_ms)| {
-        SequentialScene::builder()
-          .duration_ms(duration_ms)
-          .options(options)
-          .build()
-      })
-      .collect::<Vec<_>>();
-    let mut buffer = Vec::new();
-
-    write_animation(&scenes, fps, format, &mut buffer, warnings).map_err(map_error)?;
-
-    Ok(buffer)
+    self.0.scenes(warnings)?.encode(warnings).map_err(map_error)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

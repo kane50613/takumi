@@ -10,11 +10,11 @@ use serde::{
   Deserialize, Deserializer,
   de::{self, MapAccess, Unexpected, Visitor, value::MapAccessDeserializer},
 };
-use takumi_bindings_common::source_cache::Pass;
 use takumi_bindings_common::{
   input::{ListedFont, ListedFonts},
   pdf::{Band, Document, MeasuredSize, PdfRenderOptions, RenderedPdf},
 };
+use takumi_bindings_common::{listed_needs, source_cache::Pass};
 use takumi_core::{
   Fonts,
   diagnostics::{Warning, Warnings},
@@ -24,7 +24,7 @@ use takumi_core::{
 use crate::{
   NodeSource, map_error,
   needs_task::with_listed,
-  renderer::{PdfMeasuredSize, PdfOutput, PdfRect, RenderNeeds, RendererState},
+  renderer::{PdfMeasuredSize, PdfOutput, RendererState},
   warning::Work,
 };
 
@@ -153,22 +153,11 @@ impl Work for PdfLayoutTask {
       .map_err(map_error)
   }
 
-  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+  fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
     Ok(PdfOutput {
       data: output.bytes.into(),
       page_count: output.page_count as u32,
-      rects: output
-        .rects
-        .into_iter()
-        .map(|rect| PdfRect {
-          id: rect.id,
-          page: rect.page as u32,
-          x: rect.x.into(),
-          y: rect.y.into(),
-          width: rect.width.into(),
-          height: rect.height.into(),
-        })
-        .collect(),
+      rects: env.to_js_value(&output.rects)?,
     })
   }
 }
@@ -218,7 +207,7 @@ impl PdfNeedsTask {
 
 impl Work for PdfNeedsTask {
   type Output = takumi_raster::RenderNeeds;
-  type JsValue = RenderNeeds;
+  type JsValue = Unknown<'static>;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
     let document = self.job.document(Pass::Needs, warnings)?;
@@ -228,7 +217,7 @@ impl Work for PdfNeedsTask {
       .map_err(map_error)
   }
 
-  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(RenderNeeds::new(output, self.listed.as_ref()))
+  fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+    env.to_js_value(&listed_needs(output, self.listed.as_ref()))
   }
 }

@@ -74,8 +74,8 @@ impl Styled {
 /// What a subtree is laid out within.
 #[derive(Clone)]
 struct Scope {
-  /// The clip path whose children are being laid out, which fills them black and strokes them not.
-  parent_clip_path: Option<usize>,
+  /// Whether this subtree defines a clip, with black fill and no stroke.
+  in_clip_path: bool,
   /// The markers being laid out, which a marker may not recurse into.
   parent_markers: Vec<usize>,
   /// The fill and stroke of the `use` element or marked shape, for `context-fill` and
@@ -90,7 +90,7 @@ struct Scope {
 /// Lays one document out.
 pub(super) struct SvgLayout<'a> {
   document: &'a SvgDocument,
-  styles: StyleResolver<'a>,
+  styles: StyleResolver<'a, 'a>,
   /// The clip paths and masks laid out, by element and the viewport their percentages resolved
   /// against.
   clip_paths: FxHashMap<(usize, [u32; 4]), Rc<LayoutClip>>,
@@ -302,7 +302,7 @@ impl<'a> SvgLayout<'a> {
       group.transform = root_transform;
       self.convert_element(0, &parent_context, &scope, &mut group);
       group.finish();
-      tree.children.push(LayoutObject::Container(Box::new(group)));
+      tree.push_group(group);
     }
 
     Some(LayoutDocument {
@@ -335,32 +335,26 @@ impl<'a> SvgLayout<'a> {
     )
   }
 
-  /// Whether the canvas is sized in percentages of a viewport nothing gives, so it takes the extent
-  /// of the content.
-  fn takes_content_extent(&self) -> bool {
+  /// Only a relative dimension without a viewBox needs the bounds of the content.
+  pub(super) fn canvas_size(document: &'a SvgDocument, host: SvgHost<'a>) -> Size<f32> {
+    let declared = document.declared_size();
     let relative = |name| {
-      self
-        .length_attribute(0, name)
+      document
+        .root
+        .attribute(name)
+        .and_then(Length::from_svg_attribute)
         .is_none_or(|length| matches!(length, Length::Percentage(_)))
     };
-
-    (relative("width") || relative("height"))
-      && self
-        .attribute(0, "viewBox")
+    if !(relative("width") || relative("height"))
+      || document
+        .root
+        .attribute("viewBox")
         .and_then(ViewBox::parse)
-        .is_none()
-  }
-
-  /// The size of the canvas, which the extent of the content gives when the root does not.
-  pub(super) fn canvas_size(mut self) -> Size<f32> {
-    let size = self.document.size;
-    let declared = Size::new(size.width, size.height);
-
-    if !self.takes_content_extent() {
+        .is_some()
+    {
       return declared;
     }
-
-    self
+    Self::new(document, host, declared)
       .layout_root()
       .and_then(|document| document.root.absolute_bounds())
       .filter(|bounds| bounds.right > 0.0 && bounds.bottom > 0.0)
@@ -388,7 +382,7 @@ impl<'a> SvgLayout<'a> {
   }
 
   /// The element styled where it stands in the document.
-  fn styled_in_place(&self, index: usize) -> Styled {
+  fn styled_in_place(&mut self, index: usize) -> Styled {
     Styled {
       index,
       kind: self.document.elements[index].kind,
@@ -434,14 +428,18 @@ impl<'a> SvgLayout<'a> {
 
   /// The element a `url()` names.
   fn reference(&self, resource: &SvgResource) -> Option<usize> {
-    self.document.last_ids.get(resource.fragment()?).copied()
+    self
+      .document
+      .ids
+      .get(resource.fragment()?)
+      .map(|id| id.last)
   }
 
   /// The element an `href` attribute names.
   fn href_target(&self, index: usize) -> Option<usize> {
     let fragment = self.attribute(index, "href")?.trim().strip_prefix('#')?;
 
-    self.document.last_ids.get(fragment).copied()
+    self.document.ids.get(fragment).map(|id| id.last)
   }
 
   /// `length` in user units against the viewport of `scope`.
@@ -525,7 +523,13 @@ impl<'a> SvgLayout<'a> {
     scope: &Scope,
     parent: &mut Container,
   ) {
-    self.deeper(|layout| layout.lay_out_element(index, parent_context, scope, parent));
+    if scope.in_clip_path {
+      if self.document.elements[index].kind.is_graphic() {
+        self.lay_out_element(index, parent_context, scope, parent);
+      }
+    } else {
+      self.deeper(|layout| layout.lay_out_element(index, parent_context, scope, parent));
+    }
   }
 
   fn lay_out_element(
@@ -569,9 +573,7 @@ impl<'a> SvgLayout<'a> {
         });
 
         if let Some(group) = group {
-          parent
-            .children
-            .push(LayoutObject::Container(Box::new(group)));
+          parent.push_group(group);
         }
       }
     }
@@ -579,6 +581,7 @@ impl<'a> SvgLayout<'a> {
 
   fn convert_element_content(&mut self, styled: &Styled, scope: &Scope, parent: &mut Container) {
     match styled.kind {
+      SvgElementKind::Line | SvgElementKind::Image if scope.in_clip_path => {}
       kind if kind.is_shape() => {
         if let Some(commands) = self.shape_commands(styled, scope) {
           self.convert_shape(styled, scope, commands, parent);
@@ -593,69 +596,6 @@ impl<'a> SvgLayout<'a> {
     }
   }
 
-  /// A `clipPath`'s children, which are shapes and `use` elements only.
-  fn convert_clip_path_children(
-    &mut self,
-    index: usize,
-    context: &BoxStyle,
-    scope: &Scope,
-    parent: &mut Container,
-  ) {
-    for child in self.document.element_children(index) {
-      self.convert_clip_path_child(child, context, scope, parent);
-    }
-  }
-
-  /// One child of a `clipPath`, a shape, a `use`, or a `text`. A `line` has no area to clip to.
-  fn convert_clip_path_child(
-    &mut self,
-    index: usize,
-    context: &BoxStyle,
-    scope: &Scope,
-    parent: &mut Container,
-  ) {
-    let kind = self.document.elements[index].kind;
-
-    if !kind.is_graphic() || !self.budget.spend_instance() {
-      return;
-    }
-
-    let styled = self.styled(index, context);
-
-    if !self.is_visible_element(&styled, scope) {
-      return;
-    }
-
-    if kind == SvgElementKind::Use {
-      self.convert_use(&styled, scope, parent);
-      return;
-    }
-
-    let group = self.convert_group(
-      &styled,
-      scope,
-      false,
-      parent,
-      |layout, group| match styled.kind {
-        SvgElementKind::Line => {}
-        SvgElementKind::Text => layout.convert_text(&styled, scope, group),
-        kind if kind.is_shape() => {
-          if let Some(commands) = layout.shape_commands(&styled, scope) {
-            layout.convert_shape(&styled, scope, commands, group);
-          }
-        }
-        _ => {}
-      },
-    );
-
-    if let Some(group) = group {
-      parent
-        .children
-        .push(LayoutObject::Container(Box::new(group)));
-    }
-  }
-
-  /// The container an element makes, as Blink's `SVGContainerPainter` sets it up.
   fn convert_group(
     &mut self,
     styled: &Styled,
@@ -666,7 +606,7 @@ impl<'a> SvgLayout<'a> {
   ) -> Option<Container> {
     let style = styled.style();
     // A `clipPath` child cannot have an opacity.
-    let opacity = if scope.parent_clip_path.is_none() {
+    let opacity = if !scope.in_clip_path {
       style.svg_data.opacity.0.clamp(0.0, 1.0)
     } else {
       1.0
@@ -696,7 +636,7 @@ impl<'a> SvgLayout<'a> {
 
     let mut mask = None;
 
-    if scope.parent_clip_path.is_none()
+    if !scope.in_clip_path
       && let Some(link) = self.mask_reference(style)
       && !self.active.contains(&link)
     {
@@ -705,7 +645,7 @@ impl<'a> SvgLayout<'a> {
 
     // A filter and a mask cannot be set on a `clipPath` child.
     #[cfg(feature = "svg-raster")]
-    let filters = if scope.parent_clip_path.is_none() {
+    let filters = if !scope.in_clip_path {
       self.convert_filters(styled, scope, object_bounding_box)?
     } else {
       Vec::new()
@@ -747,14 +687,18 @@ impl<'a> SvgLayout<'a> {
       return None;
     };
 
-    self.document.last_ids.get(url.strip_prefix('#')?).copied()
+    self
+      .document
+      .ids
+      .get(url.strip_prefix('#')?)
+      .map(|id| id.last)
   }
 }
 
 impl Scope {
   fn root(view_box: Rect<f32>) -> Self {
     Self {
-      parent_clip_path: None,
+      in_clip_path: false,
       parent_markers: Vec::new(),
       context_paints: None,
       view_box,

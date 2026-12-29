@@ -34,26 +34,23 @@ pub(crate) mod renderer;
 mod svg_render_task;
 mod warning;
 
-use std::{fmt::Display, sync::Arc};
+use std::fmt::Display;
 
 use napi::{De, Env, Error, bindgen_prelude::*};
 use napi_derive::napi;
 pub use renderer::Renderer;
-use renderer::RendererState;
+
 use serde::de::DeserializeOwned;
 use takumi_bindings_common::{
-  append_css,
   input::{FontOptions, node_from_json},
   renderer::set_default_glyph_mode,
   source_cache::{ParsedSource, Pass, SourceCache, SourceKind},
-  stylesheet,
 };
 use takumi_core::{
   diagnostics::Warnings,
   html::{FromHtmlOptions, parse_html},
   layout::node::Node,
   resources::font::{FontResource, Fonts},
-  style::{CssSource, KeyframesRule, StyleSheet},
 };
 
 /// Keeps no glyphs in each `Renderer` created after this call when `bytes` is `0`, and glyphs again
@@ -63,48 +60,6 @@ use takumi_core::{
 #[napi(js_name = "setGlyphCacheMaxBytes")]
 pub fn set_glyph_cache_max_bytes(bytes: f64) {
   set_default_glyph_mode(bytes);
-}
-
-/// A font family produced by `registerFont`, with the faces it contains.
-#[napi(object)]
-pub struct RegisteredFamily {
-  /// Family name as stored by the font system (normalized; reflects any override).
-  pub name: String,
-  /// Faces registered under this family.
-  pub faces: Vec<RegisteredFace>,
-}
-
-/// A single face within a `RegisteredFamily`.
-#[napi(object)]
-pub struct RegisteredFace {
-  /// Weight class, typically `1`–`1000`.
-  pub weight: f64,
-  /// CSS `font-style` value (`normal`, `italic`, or `oblique [<angle>deg]`).
-  pub style: String,
-  /// Width as a percentage of normal (e.g. `100`).
-  pub width: f64,
-  /// Index of the face within its source collection.
-  pub index: u32,
-}
-
-impl From<takumi_core::resources::font::RegisteredFamily> for RegisteredFamily {
-  fn from(family: takumi_core::resources::font::RegisteredFamily) -> Self {
-    Self {
-      name: family.name,
-      faces: family.faces.into_iter().map(Into::into).collect(),
-    }
-  }
-}
-
-impl From<takumi_core::resources::font::RegisteredFace> for RegisteredFace {
-  fn from(face: takumi_core::resources::font::RegisteredFace) -> Self {
-    Self {
-      weight: face.weight as f64,
-      style: face.style,
-      width: face.width as f64,
-      index: face.index,
-    }
-  }
 }
 
 /// Bytes copied out of a JS buffer, so a worker thread never reads memory JS can rewrite or detach.
@@ -241,46 +196,6 @@ impl NodeSource {
         Ok((node, Vec::new()))
       }),
     }
-  }
-}
-
-/// A render's source and the CSS that styles it, read on the main thread and parsed on the worker.
-pub(crate) struct RenderInput {
-  source: NodeSource,
-  css: Option<Vec<CssSource>>,
-  keyframes: Vec<KeyframesRule>,
-}
-
-impl RenderInput {
-  pub(crate) fn new(
-    source: NodeSource,
-    css: Option<Vec<CssSource>>,
-    keyframes: Vec<KeyframesRule>,
-  ) -> Self {
-    Self {
-      source,
-      css,
-      keyframes,
-    }
-  }
-
-  /// The node tree and the stylesheet the render uses, `<style>` elements of HTML included.
-  pub(crate) fn resolve(
-    self,
-    state: &RendererState,
-    pass: Pass,
-    warnings: &Warnings,
-  ) -> Result<(Node, Arc<StyleSheet>)> {
-    let (node, document_css) = self.source.into_parts(&state.sources, pass, warnings)?;
-    let stylesheet = stylesheet(
-      warnings,
-      &state.cache,
-      append_css(self.css, document_css),
-      self.keyframes,
-    )
-    .map_err(map_error)?;
-
-    Ok((node, stylesheet))
   }
 }
 
