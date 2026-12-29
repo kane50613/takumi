@@ -1,6 +1,6 @@
-import { warn, type WarningOptions } from "../warning";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { container, image, text } from "../helpers";
+import type { WarningOptions } from "../warning";
 import { rootResult, type ConvertedNodes } from "../root";
 import type { Node, NodeMetadata, RgbaImage, ReactElementLike } from "../types";
 import { NodeMetadataReader, type HtmlProps } from "./metadata";
@@ -76,12 +76,7 @@ export async function fromJsx(
   element: ReactNode | ReactElementLike,
   options?: FromJsxOptions,
 ): Promise<FromJsxResult> {
-  const builder = new NodeBuilder(
-    new NodeMetadataReader(options),
-    new Map(),
-    { current: 0 },
-    options?.onWarning,
-  );
+  const builder = new NodeBuilder(new NodeMetadataReader(options), new Map(), { current: 0 });
 
   return rootResult(await builder.build(element), options?.onWarning);
 }
@@ -119,7 +114,6 @@ class NodeBuilder implements RenderEnv {
     private readonly metadata: NodeMetadataReader,
     readonly contexts: ReadonlyMap<unknown, unknown>,
     readonly ids: { current: number },
-    readonly onWarning?: WarningOptions["onWarning"],
     private readonly selectValues?: ReadonlySet<string>,
     private readonly inPicture = false,
   ) {}
@@ -191,13 +185,6 @@ class NodeBuilder implements RenderEnv {
       const { src, srcSet } = element.props;
       // In a `<picture>`, a preceding `<source>` can give the image.
       if (!src && !srcSet && !this.inPicture) {
-        if (this.onWarning) {
-          warn(
-            this.onWarning,
-            "missing-image",
-            "An <img> has no source. Set its `src` or `srcSet` prop.",
-          );
-        }
         throw new Error("Image element must have a 'src' or 'srcSet' prop.");
       }
 
@@ -256,14 +243,7 @@ class NodeBuilder implements RenderEnv {
       return this;
     }
 
-    return new NodeBuilder(
-      this.metadata,
-      contexts,
-      this.ids,
-      this.onWarning,
-      this.selectValues,
-      this.inPicture,
-    );
+    return new NodeBuilder(this.metadata, contexts, this.ids, this.selectValues, this.inPicture);
   }
 
   /**
@@ -286,14 +266,7 @@ class NodeBuilder implements RenderEnv {
       return this;
     }
 
-    return new NodeBuilder(
-      this.metadata,
-      this.contexts,
-      this.ids,
-      this.onWarning,
-      selectValues,
-      inPicture,
-    );
+    return new NodeBuilder(this.metadata, this.contexts, this.ids, selectValues, inPicture);
   }
 
   /** Whether an `<option>` is selected, as React DOM's `pushStartOption` decides. */

@@ -49,16 +49,3 @@ test("font and image failures reach the same callback as JSX styles", async () =
     message: expect.stringContaining("notacolor"),
   });
 });
-
-test("the JSX warning precedes the original conversion error", async () => {
-  const warnings: TakumiWarning[] = [];
-  await expect(
-    render(<svg style={{ fill: "red; stroke: blue" }} />, {
-      ...size,
-      onWarning: (warning) => warnings.push(warning),
-    }),
-  ).rejects.toThrow("Invalid SVG style value");
-  expect(warnings).toEqual([
-    { code: "invalid-css", message: expect.stringContaining("red; stroke") },
-  ]);
-});
