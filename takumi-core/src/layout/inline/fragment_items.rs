@@ -30,7 +30,7 @@ use super::{
 #[cfg(feature = "paint-tree")]
 use crate::sort_key::sort_by;
 use crate::{
-  context::{BoxId, RenderContext},
+  context::RenderContext,
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Size},
   layout::{list_marker::SymbolMarker, node::Node, tree::RenderNode},
@@ -65,7 +65,7 @@ pub struct FragmentItems {
   outline_rects: Vec<InlineOutlineRect>,
   /// Each block-in-inline, with where the outline phase paints its outline among the
   /// outline rects' elements.
-  block_in_inline_outlines: Vec<(BoxId, OutlineOrder)>,
+  block_in_inline_outlines: Vec<(usize, OutlineOrder)>,
   backgrounds: Vec<BackgroundItem>,
   layers: Vec<InlineLayerRect>,
 }
@@ -440,7 +440,7 @@ impl FragmentItems {
 
   /// Each block-in-inline on these lines, with where Blink's outline phase paints its outline
   /// among those of the outlined elements.
-  pub(crate) fn block_in_inline_outlines(&self) -> &[(BoxId, OutlineOrder)] {
+  pub(crate) fn block_in_inline_outlines(&self) -> &[(usize, OutlineOrder)] {
     &self.block_in_inline_outlines
   }
 

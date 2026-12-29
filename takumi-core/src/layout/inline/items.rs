@@ -2,7 +2,6 @@
 
 use std::{borrow::Cow, iter::successors};
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use super::{
@@ -10,7 +9,6 @@ use super::{
   outline::InlineOutline,
 };
 use crate::{
-  context::BoxId,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{border::BorderProperties, tree::RenderNode},
   style::{Color, Direction, Float, Length, Position, SpacePair},
@@ -106,31 +104,6 @@ impl RenderNode {
     self.participates_as_inline_box() || self.is_block_in_inline
   }
 
-  /// The child-index path from this node to each box among its inline content, through the inline
-  /// spans holding it.
-  pub(crate) fn inline_child_paths(&self) -> FxHashMap<BoxId, SmallVec<[usize; 2]>> {
-    let mut paths = FxHashMap::default();
-
-    self.collect_inline_child_paths(&mut SmallVec::new(), &mut paths);
-    paths
-  }
-
-  fn collect_inline_child_paths(
-    &self,
-    path: &mut SmallVec<[usize; 2]>,
-    paths: &mut FxHashMap<BoxId, SmallVec<[usize; 2]>>,
-  ) {
-    for (index, child) in self.children.iter().flatten().enumerate() {
-      path.push(index);
-      if child.is_inline_span() {
-        child.collect_inline_child_paths(path, paths);
-      } else {
-        paths.insert(child.context.box_id(), path.clone());
-      }
-      path.pop();
-    }
-  }
-
   /// Whether the node is an inline box whose content joins its parent's lines rather than an
   /// atomic box of its own.
   pub(crate) fn is_inline_span(&self) -> bool {
@@ -164,15 +137,34 @@ impl RenderNode {
 }
 
 impl RenderNode {
+  /// The last child starting at or before `order` contains the next step in preorder.
+  fn child_towards(&self, order: usize) -> Option<(usize, &Self)> {
+    if self.order >= order {
+      return None;
+    }
+    let children = self.children.as_deref()?;
+    let index = children
+      .partition_point(|child| child.order <= order)
+      .checked_sub(1)?;
+    Some((index, &children[index]))
+  }
+
+  /// The indices from this block to the box at `order`.
+  pub(crate) fn inline_child_path(&self, order: usize) -> Option<SmallVec<[usize; 2]>> {
+    let mut path = SmallVec::new();
+    let mut node = self;
+    while node.order != order {
+      let (index, child) = node.child_towards(order)?;
+      path.push(index);
+      node = child;
+    }
+    Some(path)
+  }
+
   /// The path from this block to one of its boxes, including both ends.
   pub(crate) fn box_path(&self, order: usize) -> impl Iterator<Item = &Self> {
     successors(Some(self), move |node| {
-      if node.order == order {
-        return None;
-      }
-      let children = node.children.as_deref()?;
-      let end = children.partition_point(|child| child.order <= order);
-      children[..end].last()
+      node.child_towards(order).map(|(_, child)| child)
     })
   }
 

@@ -2,7 +2,7 @@
 //! without ruby, SVG text, initial letters, `text-combine-upright`, hyphenation dictionaries,
 //! `word-break: auto-phrase`, or `::first-line`.
 
-use std::rc::Rc;
+use std::{ptr, rc::Rc};
 
 use icu_properties::{CodePointMapData, props::BidiClass};
 
@@ -3481,7 +3481,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   fn set_current_style(&mut self, style: &'c RenderContext) {
     if self
       .current_style
-      .is_some_and(|current_style| current_style.box_id() == style.box_id())
+      .is_some_and(|current_style| ptr::eq(current_style, style))
     {
       return;
     }

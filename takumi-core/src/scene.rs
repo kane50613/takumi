@@ -2080,18 +2080,13 @@ fn inline_outlines(
   items.outline_rects_in(span).first()?;
 
   let block_in_inlines = items.block_in_inline_outlines();
-  let paths = if block_in_inlines.is_empty() {
-    FxHashMap::default()
-  } else {
-    block.inline_child_paths()
-  };
 
   // A layer paints only the block-in-inlines inside its own span.
   Some(
     block_in_inlines
       .iter()
       .filter_map(|(id, order)| {
-        let inline_path = [block_path, paths.get(id)?.as_slice()].concat();
+        let inline_path = [block_path, block.inline_child_path(*id)?.as_slice()].concat();
 
         (layer.is_none() || inline_path.starts_with(path)).then_some((inline_path, *order))
       })

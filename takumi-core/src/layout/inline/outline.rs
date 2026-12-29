@@ -10,7 +10,7 @@ use super::{
   logical_line_item::LineFragment,
 };
 use crate::{
-  context::{BoxId, RenderContext},
+  context::RenderContext,
   geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
   layout::{corner_shape::KAPPA, tree::RenderNode},
   layout_unit::UnitRect,
@@ -117,7 +117,7 @@ impl OutlineOrder {
   }
 
   /// Each block-in-inline among `lines`, with where the outline phase paints its outline.
-  pub(super) fn of_block_in_inlines(lines: &[LineBoxFragment<'_, '_>]) -> Vec<(BoxId, Self)> {
+  pub(super) fn of_block_in_inlines(lines: &[LineBoxFragment<'_, '_>]) -> Vec<(usize, Self)> {
     lines
       .iter()
       .enumerate()
@@ -129,7 +129,7 @@ impl OutlineOrder {
           .enumerate()
           .filter_map(move |(index, child)| match &child.layout_result {
             Some(LineFragment::BlockInInline { node, .. }) => {
-              Some((node.context.box_id(), Self::new(line_index, index, 1)))
+              Some((node.order, Self::new(line_index, index, 1)))
             }
             _ => None,
           })

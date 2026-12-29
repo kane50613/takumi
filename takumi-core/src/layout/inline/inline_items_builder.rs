@@ -804,7 +804,7 @@ impl<'c> InlineItemsBuilder<'c> {
   /// Blink's `Exit`: closes the contexts `node` opened.
   fn exit(&mut self, node: Option<&'c RenderNode>) {
     while let Some(context) = self.bidi_context.last()
-      && context.node.map(|node| node.context.box_id()) == node.map(|node| node.context.box_id())
+      && context.node.map(|node| node.order) == node.map(|node| node.order)
     {
       let (layout_object, exit) = (context.layout_object, context.exit);
 

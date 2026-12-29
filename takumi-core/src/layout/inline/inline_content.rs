@@ -16,7 +16,6 @@ use super::{
   unpositioned_list_marker::UnpositionedListMarker,
 };
 use crate::{
-  context::BoxId,
   geometry::{AvailableSpace, ComputedLayout, Point, Size},
   layout::{
     layout_result::LayoutResult as BoxLayoutResult, logical_rect::LogicalOffset, tree::RenderNode,
@@ -107,7 +106,7 @@ impl RenderNode {
     containers: &[&RenderNode],
     atomic_inline: &mut BoxAtomicInline<'_, 'c>,
   ) -> InlineGeometry<'c> {
-    let mut placed: FxHashMap<BoxId, StaticPosition> = FxHashMap::default();
+    let mut placed: FxHashMap<usize, StaticPosition> = FxHashMap::default();
     let mut inline_content_boxes = Vec::new();
 
     for line in lines {
@@ -117,7 +116,7 @@ impl RenderNode {
       let line_left = line.bfc_line_offset;
       let mut place = |node: &RenderNode, offset: LogicalOffset, direction: Direction| {
         placed.insert(
-          node.context.box_id(),
+          node.order,
           StaticPosition {
             point: Point {
               x: (line_left + offset.inline_offset).to_float(),
@@ -207,12 +206,12 @@ impl RenderNode {
     let positions = self
       .inline_out_of_flow()
       .iter()
-      .map(|out_of_flow| placed.get(&out_of_flow.node.context.box_id()).copied())
+      .map(|out_of_flow| placed.get(&out_of_flow.node.order).copied())
       .collect();
 
     let spans = if containers
       .iter()
-      .all(|container| container.context.box_id() == self.context.box_id())
+      .all(|container| container.order == self.order)
     {
       Vec::new()
     } else {
@@ -225,7 +224,7 @@ impl RenderNode {
       .map(|container| {
         spans
           .iter()
-          .find(|span| span.owner.context.box_id() == container.context.box_id())
+          .find(|span| span.owner.order == container.order)
           .map(|span| span.padding_box)
       })
       .collect();

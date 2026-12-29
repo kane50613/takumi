@@ -1,6 +1,6 @@
 //! Blink's [`InlineNode`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node.cc).
 
-use std::{cell::RefCell, mem::take, rc::Rc};
+use std::{cell::RefCell, mem::take, ptr, rc::Rc};
 
 use icu_properties::props::Script;
 
@@ -679,7 +679,7 @@ fn should_break_shaping_before_text(
     .map(|object| &object.node().context);
 
   if let Some(context) = context
-    && !start_context.is_some_and(|start_context| context.box_id() == start_context.box_id())
+    && start_context.is_none_or(|start| !ptr::eq(context, start))
   {
     let font = fonts.get(context);
 

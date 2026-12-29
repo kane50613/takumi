@@ -11,7 +11,6 @@ use super::{
   SimpleGlyph, TextItem,
 };
 use crate::{
-  context::RenderContext,
   font_style::SizedFontStyle,
   fonts::{font::Font, simple_font_data::SimpleFontData},
   geometry::{AvailableSpace, ComputedLayout, Point, Size},
@@ -719,7 +718,8 @@ impl DecoratedLeaf {
       None if child.shape_result.is_some() || line_break => true,
       None => return None,
     };
-    let context = Self::object_of(child).map(LayoutObject::context);
+    let object = Self::object_of(child);
+    let context = object.map(LayoutObject::context);
 
     Some(Self {
       line,
@@ -729,7 +729,7 @@ impl DecoratedLeaf {
       decorations: context
         .map(|context| context.text_decorations.clone())
         .unwrap_or_default(),
-      object: context.map(RenderContext::box_id),
+      object: object.map(|object| object.node().order),
       rtl: context.is_some_and(|context| context.style.inherited_data.direction == Direction::Rtl),
     })
   }

@@ -1192,7 +1192,6 @@ impl<'r> LayoutTree<'r> {
     let mut candidates = Vec::new();
 
     if space.cache_slot == CacheSlot::Layout && !geometry.inline_content_boxes.is_empty() {
-      let paths = render_node.inline_child_paths();
       let mut placed = Vec::with_capacity(geometry.inline_content_boxes.len());
 
       for inline_content_box in take(&mut geometry.inline_content_boxes) {
@@ -1213,8 +1212,8 @@ impl<'r> LayoutTree<'r> {
           location,
           &child_result,
         );
-        if let Some(path) = paths.get(&child_render_node.context.box_id()) {
-          placed.push((child, path.clone()));
+        if let Some(path) = render_node.inline_child_path(child_render_node.order) {
+          placed.push((child, path));
         }
         candidates.extend(child_result.out_of_flow_moved_by(location));
       }

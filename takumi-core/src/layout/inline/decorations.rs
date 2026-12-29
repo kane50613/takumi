@@ -1,7 +1,7 @@
 //! Text decoration lines and where skip-ink cuts them.
 
 use crate::{
-  context::{BoxId, RenderContext},
+  context::RenderContext,
   geometry::{ComputedLayout, Point},
   layout::intercept::{Spans, skip_ink_ranges},
   layout_unit::LayoutUnit,
@@ -131,7 +131,7 @@ pub(crate) struct DecoratedLeaf {
   pub(crate) width: LayoutUnit,
   pub(crate) decorations: AppliedTextDecorations,
   /// The box whose text it holds, which its other fragments share.
-  pub(crate) object: Option<BoxId>,
+  pub(crate) object: Option<usize>,
   /// Whether its text runs right to left, which swaps its start and end.
   pub(crate) rtl: bool,
 }
