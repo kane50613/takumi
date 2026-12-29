@@ -9,8 +9,6 @@ import type {
   RawEffects,
   RawFont,
   RawPaintTree,
-  RawPaintNode,
-  RawTextRun,
   Rect,
   Shape,
 } from "../pkg/takumi_paint_wasm";
@@ -147,8 +145,6 @@ interface BeginClipStep {
   readonly clip: Shape;
 }
 
-type RawNode<Type extends RawPaintNode["type"]> = Extract<RawPaintNode, { type: Type }>;
-
 /** A painted tree. Lengths are device pixels. */
 export interface PaintTree {
   readonly width: number;
@@ -203,309 +199,183 @@ interface PaintedFiles {
   runOutlines(node: number, run: number): readonly (string | null)[] | undefined;
 }
 
-export class PaintTreeView implements PaintTree {
-  readonly width: number;
-  readonly height: number;
-  readonly fonts: readonly Font[];
-  readonly root: BoxNode;
-  readonly nodes: readonly PaintNode[];
-  readonly ignoredDeclarations: readonly IgnoredDeclaration[];
-  readonly #raw: RawPaintTree;
-  readonly #files: ReleasableFiles;
-  readonly #listing: Listing;
-  #steps: readonly PaintStep[] | undefined;
+/** What `list` holds at `index`, as nodes, runs, and fonts name each other. */
+function at<T>(list: readonly T[], index: number): T {
+  const item = list[index];
 
-  /** Wraps the serialized tree `raw`, reading font files and run outlines from `painted`. */
-  constructor(raw: RawPaintTree, painted: PaintedFiles) {
-    const files = new ReleasableFiles(painted);
-
-    this.#raw = raw;
-    this.#files = files;
-    this.width = raw.width;
-    this.height = raw.height;
-    this.ignoredDeclarations = raw.ignoredDeclarations ?? [];
-    this.fonts = raw.fonts.map((font, index) => ({
-      ...font,
-      data: lazy(() => files.fontData(index) ?? new Uint8Array()),
-    }));
-    this.#listing = new Listing(raw.nodes, this.fonts, files);
-
-    const root = this.#listing.at(0);
-
-    if (root.type !== "box") throw new Error("The tree's root is not a box");
-    this.root = root;
-    this.nodes = inDocumentOrder(root);
+  if (item === undefined) {
+    throw new Error(`The tree lists nothing at ${index}`);
   }
 
-  get steps(): readonly PaintStep[] {
-    this.#steps ??= this.#raw.steps.flatMap((step): PaintStep[] => {
-      const node = this.#listing.at(step.node);
-
-      if (step.type === "draw") {
-        return [
-          {
-            type: "draw",
-            node,
-            drawables:
-              step.part === "outline" && node.type === "box" ? node.outline : node.drawables,
-          },
-        ];
-      }
-      if (node.type !== "box") return [];
-      if (step.type === "begin-group") {
-        return node.effects ? [{ type: step.type, node, effects: node.effects }] : [];
-      }
-      if (step.type === "begin-clip") {
-        return node.overflowClip ? [{ type: step.type, node, clip: node.overflowClip }] : [];
-      }
-      return [{ type: step.type, node }];
-    });
-    return this.#steps;
-  }
-
-  toJSON(): SerializedPaintTree {
-    return {
-      version: SERIALIZED_VERSION,
-      tree: this.#raw,
-      outlines: this.#raw.nodes.map((node) =>
-        node.type === "text"
-          ? node.runs.map((_, index) => this.#files.runOutlines(node.id, index) ?? [])
-          : null,
-      ),
-    };
-  }
-
-  free(): void {
-    this.#files.free();
-  }
-
-  [Symbol.dispose](): void {
-    this.free();
-  }
+  return item;
 }
 
-/** A tree's files until `free()` releases them, after which reading them throws. */
-class ReleasableFiles implements PaintedFiles {
-  #files: PaintedFiles | undefined;
-
-  constructor(files: PaintedFiles) {
-    this.#files = files;
-  }
-
-  free(): void {
-    this.#files?.free();
-    this.#files = undefined;
-  }
-
-  fontData(index: number): Uint8Array | undefined {
-    return this.#live().fontData(index);
-  }
-
-  runOutlines(node: number, run: number): readonly (string | null)[] | undefined {
-    return this.#live().runOutlines(node, run);
-  }
-
-  #live(): PaintedFiles {
-    if (!this.#files) {
-      throw new Error("The paint tree was freed");
-    }
-
-    return this.#files;
-  }
-}
-
-/** `root` and its descendants in document order. */
-function inDocumentOrder(root: BoxNode): PaintNode[] {
-  const ordered: PaintNode[] = [];
-  const pending: PaintNode[] = [root];
-
-  for (let node = pending.pop(); node; node = pending.pop()) {
-    ordered.push(node);
-    if (node.type !== "box") continue;
-
-    const { children } = node;
-
-    for (let index = children.length - 1; index >= 0; index--) {
-      const child = children[index];
-
-      if (child) pending.push(child);
-    }
-  }
-  return ordered;
-}
-
-/** The nodes as the serialized tree lists them, which is how nodes and steps name each other. */
-class Listing {
-  readonly fonts: readonly Font[];
-  readonly files: PaintedFiles;
-  readonly #nodes: readonly PaintNode[];
-
-  constructor(raw: readonly RawPaintNode[], fonts: readonly Font[], files: PaintedFiles) {
-    this.fonts = fonts;
-    this.files = files;
-    this.#nodes = raw.map((node) => {
-      switch (node.type) {
-        case "box":
-          return new BoxView(node, this);
-        case "text":
-          return new TextView(node, this);
-        case "image":
-          return new ImageView(node, this);
-      }
-    });
-  }
-
-  /** The node listed at `index`. */
-  at(index: number): PaintNode {
-    const node = this.#nodes[index];
-
-    if (!node) throw new Error(`The tree lists no node ${index}`);
-    return node;
-  }
-}
-
-/** A node read from its raw form, its links resolved through the listing. */
-abstract class NodeView<Raw extends RawPaintNode> {
-  protected readonly raw: Raw;
-  protected readonly listing: Listing;
-  #drawables: readonly Drawable[] | undefined;
-
-  constructor(raw: Raw, listing: Listing) {
-    this.raw = raw;
-    this.listing = listing;
-  }
-
-  get element(): ElementInfo | undefined {
-    return this.raw.element;
-  }
-
-  get transform(): Matrix {
-    return this.raw.transform;
-  }
-
-  get width(): number {
-    return this.raw.width;
-  }
-
-  get height(): number {
-    return this.raw.height;
-  }
-
-  get bounds(): Rect {
-    return this.raw.bounds;
-  }
-
-  get parent(): BoxNode | undefined {
-    const parent = this.raw.parent === undefined ? undefined : this.listing.at(this.raw.parent);
-
-    return parent?.type === "box" ? parent : undefined;
-  }
-
-  get drawables(): readonly Drawable[] {
-    this.#drawables ??= this.raw.drawables.map((drawable) => this.resolve(drawable));
-    return this.#drawables;
-  }
-
-  /** `drawable` with its glyph runs, inside groups too, named by the runs themselves. */
-  protected resolve(drawable: RawDrawable): Drawable {
+/** `drawables` with each glyph run, inside groups too, named by the run itself. */
+function withRuns(drawables: readonly RawDrawable[], runs: readonly TextRun[]): Drawable[] {
+  return drawables.map((drawable) => {
     switch (drawable.type) {
       case "glyphs":
-        return this.resolveRun(drawable);
+        return { ...drawable, run: at(runs, drawable.run) };
       case "masked":
         return {
           ...drawable,
-          mask: drawable.mask.map((inner) => this.resolve(inner)),
-          content: drawable.content.map((inner) => this.resolve(inner)),
+          mask: withRuns(drawable.mask, runs),
+          content: withRuns(drawable.content, runs),
         };
       case "group":
-        return {
-          ...drawable,
-          drawables: drawable.drawables.map((inner) => this.resolve(inner)),
-        };
+        return { ...drawable, drawables: withRuns(drawable.drawables, runs) };
       default:
         return drawable;
     }
-  }
-
-  /** A glyphs drawable with its run named by the run itself. */
-  protected resolveRun(_drawable: Extract<RawDrawable, { type: "glyphs" }>): Drawable {
-    throw new Error("Only a text node draws glyphs");
-  }
+  });
 }
 
-class BoxView extends NodeView<RawNode<"box">> implements BoxNode {
-  readonly type = "box";
-  #outline: readonly Drawable[] | undefined;
-  #effects: Effects | undefined;
-  #children: readonly PaintNode[] | undefined;
+/** `root` and its descendants in document order. */
+function inDocumentOrder(root: PaintNode): PaintNode[] {
+  const ordered: PaintNode[] = [];
+  const pending = [root];
 
-  get contentBox(): Rect {
-    return this.raw.contentBox;
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    ordered.push(node);
+
+    if (node.type === "box") {
+      for (const child of node.children.toReversed()) {
+        pending.push(child);
+      }
+    }
   }
 
-  get outline(): readonly Drawable[] {
-    this.#outline ??= this.raw.outline.map((drawable) => this.resolve(drawable));
-    return this.#outline;
-  }
+  return ordered;
+}
 
-  get effects(): Effects | undefined {
-    const { effects } = this.raw;
+/** The steps of `raw`, with the nodes it names by index and what each step draws or applies. */
+function linkSteps(raw: RawPaintTree, nodes: readonly PaintNode[]): PaintStep[] {
+  return raw.steps.flatMap((step): PaintStep[] => {
+    const node = at(nodes, step.node);
 
-    if (!effects) return undefined;
-    this.#effects ??= {
-      ...effects,
-      mask: effects.mask?.map((drawable) => this.resolve(drawable)),
+    if (step.type === "draw") {
+      const outlined = step.part === "outline" && node.type === "box";
+
+      return [{ type: step.type, node, drawables: outlined ? node.outline : node.drawables }];
+    }
+    if (node.type !== "box") {
+      return [];
+    }
+    if (step.type === "begin-group") {
+      return node.effects ? [{ type: step.type, node, effects: node.effects }] : [];
+    }
+    if (step.type === "begin-clip") {
+      return node.overflowClip ? [{ type: step.type, node, clip: node.overflowClip }] : [];
+    }
+
+    return [{ type: step.type, node }];
+  });
+}
+
+/**
+ * Links the nodes, runs, and fonts of the serialized tree `raw` to each other. Font files and run
+ * outlines come from `painted`, until `free()` releases it.
+ */
+export function linkTree(raw: RawPaintTree, painted: PaintedFiles): PaintTree {
+  let held: PaintedFiles | undefined = painted;
+  const files = () => {
+    if (!held) {
+      throw new Error("The paint tree was freed");
+    }
+
+    return held;
+  };
+  const free = () => {
+    held?.free();
+    held = undefined;
+  };
+  const outlinesOf = (node: number, run: number) => files().runOutlines(node, run) ?? [];
+  const fonts = raw.fonts.map((font, index) => ({
+    ...font,
+    data: lazy(() => files().fontData(index) ?? new Uint8Array()),
+  }));
+  const childrenOf = raw.nodes.map((): PaintNode[] => []);
+  const nodes = raw.nodes.map((node, index): PaintNode & { parent: BoxNode | undefined } => {
+    const { element, transform, width, height, bounds } = node;
+    const runs =
+      node.type === "text"
+        ? node.runs.map((run, index) => ({
+            ...run,
+            font: at(fonts, run.font),
+            outlines: () => outlinesOf(node.id, index),
+          }))
+        : [];
+    const base = {
+      element,
+      transform,
+      width,
+      height,
+      bounds,
+      parent: undefined,
+      drawables: withRuns(node.drawables, runs),
     };
-    return this.#effects;
+
+    switch (node.type) {
+      case "text":
+        return { ...base, type: node.type, textAlign: node.textAlign, runs };
+      case "image":
+        return { ...base, type: node.type, image: node.image };
+      case "box": {
+        const { type, contentBox, outline, effects, overflowClip } = node;
+        const mask = effects?.mask && withRuns(effects.mask, runs);
+
+        return {
+          ...base,
+          type,
+          contentBox,
+          outline: withRuns(outline, runs),
+          effects: effects && { ...effects, mask },
+          overflowClip,
+          children: at(childrenOf, index),
+        };
+      }
+    }
+  });
+
+  for (const { id, children } of raw.nodes) {
+    const parent = at(nodes, id);
+
+    if (parent.type === "box") {
+      for (const index of children) {
+        const child = at(nodes, index);
+
+        child.parent = parent;
+        at(childrenOf, id).push(child);
+      }
+    }
   }
 
-  get overflowClip(): Shape | undefined {
-    return this.raw.overflowClip;
+  const root = at(nodes, 0);
+
+  if (root.type !== "box") {
+    throw new Error("The tree's root is not a box");
   }
 
-  get children(): readonly PaintNode[] {
-    this.#children ??= this.raw.children.map((child) => this.listing.at(child));
-    return this.#children;
-  }
-}
+  const steps = lazy(() => linkSteps(raw, nodes));
 
-class TextView extends NodeView<RawNode<"text">> implements TextNode {
-  readonly type = "text";
-  #runs: readonly TextRun[] | undefined;
-
-  get textAlign(): TextNode["textAlign"] {
-    return this.raw.textAlign;
-  }
-
-  get runs(): readonly TextRun[] {
-    this.#runs ??= this.raw.runs.map((run, index) => this.wrap(run, index));
-    return this.#runs;
-  }
-
-  protected override resolveRun(drawable: Extract<RawDrawable, { type: "glyphs" }>): Drawable {
-    const run = this.runs[drawable.run];
-
-    if (!run) throw new Error(`The text node has no run ${drawable.run}`);
-    return { ...drawable, run };
-  }
-
-  private wrap(raw: RawTextRun, index: number): TextRun {
-    const { font, ...fields } = raw;
-    const resolved = this.listing.fonts[font];
-
-    if (!resolved) throw new Error(`The tree lists no font ${font}`);
-    return {
-      ...fields,
-      font: resolved,
-      outlines: () => this.listing.files.runOutlines(this.raw.id, index) ?? [],
-    };
-  }
-}
-
-class ImageView extends NodeView<RawNode<"image">> implements ImageNode {
-  readonly type = "image";
-
-  get image(): ImageSource {
-    return this.raw.image;
-  }
+  return {
+    width: raw.width,
+    height: raw.height,
+    fonts,
+    root,
+    nodes: inDocumentOrder(root),
+    get steps() {
+      return steps();
+    },
+    ignoredDeclarations: raw.ignoredDeclarations ?? [],
+    toJSON: () => ({
+      version: SERIALIZED_VERSION,
+      tree: raw,
+      outlines: raw.nodes.map((node) =>
+        node.type === "text" ? node.runs.map((_, index) => outlinesOf(node.id, index)) : null,
+      ),
+    }),
+    free,
+    [Symbol.dispose]: free,
+  };
 }
