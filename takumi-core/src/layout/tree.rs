@@ -3474,7 +3474,11 @@ impl RenderContext {
     }
 
     if let Some(preset) = node_layers.preset {
-      style.append_block(Arc::unwrap_or_clone(preset).declarations);
+      match Arc::try_unwrap(preset) {
+        Ok(preset) if !direction.isolate => style = preset,
+        Ok(preset) => style.append_block(preset.declarations),
+        Err(preset) => style.declarations.append_shared(&preset.declarations),
+      }
       source(&style, CascadeOrigin::UserAgent, 0, 1);
     }
 

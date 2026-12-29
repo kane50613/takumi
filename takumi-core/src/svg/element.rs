@@ -1,13 +1,11 @@
 //! The SVG elements takumi knows, and the CSS declarations their attributes stand for.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use crate::{
-  layout::node::Name,
+  layout::{node::Name, preset::Preset},
   path_data::PathData,
-  style::{
-    ParseMode, PropertyId, Style, StyleDeclaration, StyleDeclarationBlock, SvgPath, Transforms,
-  },
+  style::{ParseMode, PropertyId, Style, StyleDeclaration, SvgPath, Transforms},
 };
 
 /// The SVG elements takumi lays out, and the kinds of node it keeps in the tree for selectors.
@@ -158,17 +156,12 @@ impl SvgElementKind {
   /// Blink's `svg.css` for the element: clipped overflow, and the transform origin that puts
   /// percentages and offsets at the viewport corner.
   pub(crate) fn preset(self, outermost: bool) -> Option<Arc<Style>> {
-    fn preset(css: &str) -> Arc<Style> {
-      Arc::new(Style::from(StyleDeclarationBlock::parse_loosy(css)))
-    }
-
-    static CLIPPED: LazyLock<Arc<Style>> =
-      LazyLock::new(|| preset("overflow: hidden; transform-origin: 0 0"));
-    static ORIGIN: LazyLock<Arc<Style>> = LazyLock::new(|| preset("transform-origin: 0 0"));
+    static CLIPPED: Preset = Preset::new("overflow: hidden; transform-origin: 0 0");
+    static INNER: Preset = Preset::new("transform-origin: 0 0");
 
     match (self.clips_overflow(outermost), outermost) {
-      (true, _) => Some(Arc::clone(&CLIPPED)),
-      (false, false) => Some(Arc::clone(&ORIGIN)),
+      (true, _) => Some(CLIPPED.style().clone()),
+      (false, false) => Some(INNER.style().clone()),
       (false, true) => None,
     }
   }
