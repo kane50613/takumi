@@ -275,6 +275,7 @@ impl Length {
       "5xl" => Some(Length::Rem(64.0)),
       "6xl" => Some(Length::Rem(72.0)),
       "7xl" => Some(Length::Rem(80.0)),
+      "prose" => Some(Length::Ch(65.0)),
       _ => None,
     }
   }

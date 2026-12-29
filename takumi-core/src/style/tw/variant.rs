@@ -495,6 +495,20 @@ impl Variants {
     Some(())
   }
 
+  /// Moves the rule to every child but the last, as Tailwind's `space-x-2` and `divide-y` do, or
+  /// `None` on a pseudo-element, which has no children.
+  pub(super) fn push_between_children(&mut self) -> Option<()> {
+    if self.pseudo_element.is_some() {
+      return None;
+    }
+
+    self
+      .nesting
+      .push(":where(& > :not(:last-child))".to_owned());
+    self.reaches = true;
+    Some(())
+  }
+
   fn push_pseudo_class(&mut self, pseudo_class: &str) {
     self.pseudo_classes.push_str(pseudo_class);
     self.nesting.push(format!("&{pseudo_class}"));

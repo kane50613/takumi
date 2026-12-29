@@ -14,6 +14,8 @@ pub(super) struct TailwindDeclarationBuilder {
   /// The property the utility sorts as, Tailwind's `--tw-sort`, which its compiler drops from the
   /// CSS it writes.
   pub(super) sort: Option<&'static str>,
+  /// Whether the utility styles every child but the last instead of the element.
+  pub(super) between_children: bool,
 }
 
 impl TailwindDeclarationBuilder {
@@ -27,6 +29,7 @@ impl TailwindDeclarationBuilder {
     Self {
       declarations,
       sort: None,
+      between_children: false,
     }
   }
 

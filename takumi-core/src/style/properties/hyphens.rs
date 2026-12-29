@@ -2,7 +2,9 @@ use std::{fmt, sync::Arc};
 
 use cssparser::{ParseError as CssParseError, Parser, Token, serialize_string};
 
-use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum};
+use crate::style::{
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum, tw::TailwindPropertyParser,
+};
 
 impl_css_enum! {
   /// `hyphens`: where a line may break inside a word with a hyphen.
@@ -57,6 +59,8 @@ impl ToCss for HyphenateCharacter {
     }
   }
 }
+
+impl TailwindPropertyParser for Hyphens {}
 
 #[cfg(test)]
 mod tests {
