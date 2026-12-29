@@ -18,8 +18,8 @@ use crate::layout::{
   break_appeal::BreakAppeal,
   break_token_algorithm_data::BreakTokenAlgorithmData,
   fragmentation_utils::{
-    BlockChildIterator, FlexItemBreak, break_before_child_if_needed, finish_fragmentation,
-    fragment_index, fragmentation_layout_input_for_child, is_break_inside, is_early_break_target,
+    BlockChildIterator, break_before_child_if_needed, finish_fragmentation, fragment_index,
+    fragmentation_layout_input_for_child, is_break_inside, is_early_break_target,
     setup_fragment_builder_for_fragmentation, setup_space_builder_for_fragmentation,
   },
 };
@@ -144,14 +144,35 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
     location: Point<LayoutUnit>,
     result: Rc<LayoutResult>,
   ) {
-    let child = PlacedChild {
+    self.place_moved(
+      node,
+      token,
+      location,
+      Point::new(LayoutUnit::ZERO, LayoutUnit::ZERO),
+      result,
+    );
+  }
+
+  /// [`Self::place`] for a child that `position: relative` moves by `relative_offset`, which
+  /// breaking does not see.
+  pub(crate) fn place_moved(
+    &mut self,
+    node: NodeId,
+    token: &ChildBreakToken,
+    location: Point<LayoutUnit>,
+    relative_offset: Point<LayoutUnit>,
+    result: Rc<LayoutResult>,
+  ) {
+    let mut child = PlacedChild {
       node,
       fragment_index: Self::child_fragment_index(token),
       location,
       result,
     };
 
-    self.take_in(&child);
+    self.take_in_breaks(&child);
+    child.location = location + relative_offset;
+    self.take_in_out_of_flow(&child);
     if self.places_children() {
       self.children.push(child);
     }
@@ -159,6 +180,12 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
 
   /// Takes in what `child` tells this box about breaking, and its out-of-flow boxes.
   pub(crate) fn take_in(&mut self, child: &PlacedChild) {
+    self.take_in_breaks(child);
+    self.take_in_out_of_flow(child);
+  }
+
+  #[cfg_attr(not(feature = "fragmentation"), allow(unused_variables))]
+  fn take_in_breaks(&mut self, child: &PlacedChild) {
     #[cfg(feature = "fragmentation")]
     self.builder.add_result(
       self.space,
@@ -166,6 +193,9 @@ impl<'t, 'r> LayoutFrame<'t, 'r> {
       &child.result,
       child.location.y,
     );
+  }
+
+  fn take_in_out_of_flow(&mut self, child: &PlacedChild) {
     self
       .out_of_flow
       .extend(child.result.out_of_flow_moved_by(child.location));
@@ -352,6 +382,19 @@ impl LayoutFrame<'_, '_> {
     offset: LayoutUnit,
     has_container_separation: bool,
   ) -> Result<bool, LayoutStatus> {
+    self.break_before_child(child, result, offset, has_container_separation, false)
+  }
+
+  /// [`Self::break_before_child_if_needed`], where the row a child `is_row_item` of keeps the
+  /// breakpoint before it.
+  pub(crate) fn break_before_child(
+    &mut self,
+    child: NodeId,
+    result: &LayoutResult,
+    offset: LayoutUnit,
+    has_container_separation: bool,
+    is_row_item: bool,
+  ) -> Result<bool, LayoutStatus> {
     if !self.space.has_block_fragmentation() {
       return Ok(false);
     }
@@ -365,7 +408,7 @@ impl LayoutFrame<'_, '_> {
       result,
       fragmentainer_block_offset,
       has_container_separation,
-      FlexItemBreak::default(),
+      is_row_item,
     )
   }
 

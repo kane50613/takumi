@@ -6,8 +6,8 @@ use std::{fmt, rc::Rc};
 
 use crate::{
   layout::{
-    flex::flex_layout_algorithm::FlexBreakTokenData,
-    grid::grid_layout_algorithm::GridBreakTokenData, table::TableBreakTokenData,
+    flex::FlexBreakTokenData, grid::grid_layout_algorithm::GridBreakTokenData,
+    table::TableBreakTokenData,
   },
   layout_unit::LayoutUnit,
 };
