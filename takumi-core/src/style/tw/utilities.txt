@@ -148,14 +148,8 @@ divide-y-reverse		> $divide-y-reverse:1
 drop-shadow		$drop-shadow-size:drop-shadow(0 1px 2px var($drop-shadow-color, rgb(0 0 0 / 0.1))) drop-shadow(0 1px 1px var($drop-shadow-color, rgb(0 0 0 / 0.06)));$drop-shadow:drop-shadow(0 1px 2px rgb(0 0 0 / 0.1)) drop-shadow( 0 1px 1px rgb(0 0 0 / 0.06));=filter
 drop-shadow	--color color	$drop-shadow-color:color-mix(in oklab, {} $drop-shadow-alpha, transparent);$drop-shadow:$drop-shadow-size
 drop-shadow	--drop-shadow *	$drop-shadow-size:drop-shadow({});$drop-shadow:$drop-shadow-size;=filter
-drop-shadow-2xl		$drop-shadow-size:drop-shadow(0 25px 25px var($drop-shadow-color, rgb(0 0 0 / 0.15)));$drop-shadow:drop-shadow(var(--drop-shadow-2xl));=filter
 drop-shadow-inherit		$drop-shadow-color:inherit;$drop-shadow:$drop-shadow-size
-drop-shadow-lg		$drop-shadow-size:drop-shadow(0 4px 4px var($drop-shadow-color, rgb(0 0 0 / 0.15)));$drop-shadow:drop-shadow(var(--drop-shadow-lg));=filter
-drop-shadow-md		$drop-shadow-size:drop-shadow(0 3px 3px var($drop-shadow-color, rgb(0 0 0 / 0.12)));$drop-shadow:drop-shadow(var(--drop-shadow-md));=filter
 drop-shadow-none		$drop-shadow:;=filter
-drop-shadow-sm		$drop-shadow-size:drop-shadow(0 1px 2px var($drop-shadow-color, rgb(0 0 0 / 0.15)));$drop-shadow:drop-shadow(var(--drop-shadow-sm));=filter
-drop-shadow-xl		$drop-shadow-size:drop-shadow(0 9px 7px var($drop-shadow-color, rgb(0 0 0 / 0.1)));$drop-shadow:drop-shadow(var(--drop-shadow-xl));=filter
-drop-shadow-xs		$drop-shadow-size:drop-shadow(0 1px 1px var($drop-shadow-color, rgb(0 0 0 / 0.05)));$drop-shadow:drop-shadow(var(--drop-shadow-xs));=filter
 duration	#ms --transition-duration *	$duration:{};transition-duration:{}	2 353
 duration-initial		$duration:initial
 ease	--ease * =linear	$ease:{};transition-timing-function:{}	2 354
@@ -216,10 +210,7 @@ inset-s	- s --inset --spacing *	inset-inline-start:{}
 inset-shadow	--color color	$inset-shadow-color:color-mix(in oklab, {} $inset-shadow-alpha, transparent)
 inset-shadow	--inset-shadow *	$inset-shadow:inset {};=box-shadow
 inset-shadow	=initial =inherit	$inset-shadow-color:{}
-inset-shadow-2xs		$inset-shadow:inset 0 1px var($inset-shadow-color, rgb(0 0 0 / 0.05));=box-shadow
 inset-shadow-none		$inset-shadow:inset 0 0 #0000;=box-shadow
-inset-shadow-sm		$inset-shadow:inset 0 2px 4px var($inset-shadow-color, rgb(0 0 0 / 0.05));=box-shadow
-inset-shadow-xs		$inset-shadow:inset 0 1px 1px var($inset-shadow-color, rgb(0 0 0 / 0.05));=box-shadow
 inset-x	- s --inset --spacing *	inset-inline:{}
 inset-y	- s --inset --spacing *	inset-block:{}
 invert		$invert:invert(100%);=filter
@@ -414,19 +405,11 @@ scheme	=normal =dark =light =light-dark:light_dark =only-dark:only_dark =only-li
 self	=auto =start:flex-start =end:flex-end =center =end-safe:safe_flex-end =center-safe:safe_center =stretch =baseline =baseline-last:last_baseline	align-self:{}
 sepia		$sepia:sepia(100%);=filter
 sepia	#% --sepia *	$sepia:sepia({});=filter
-shadow		=$shadow;=box-shadow
+shadow		$shadow:0 1px 3px 0 var($shadow-color, rgb(0 0 0 / 0.1)), 0 1px 2px -1px var($shadow-color, rgb(0 0 0 / 0.1));=box-shadow
 shadow	--color color	$shadow-color:color-mix(in oklab, {} $shadow-alpha, transparent)
 shadow	--shadow *	$shadow:{};=box-shadow
 shadow	=initial =inherit	$shadow-color:{}
-shadow-2xl		$shadow:0 25px 50px -12px var($shadow-color, rgb(0 0 0 / 0.25));=box-shadow
-shadow-2xs		$shadow:0 1px var($shadow-color, rgb(0 0 0 / 0.05));=box-shadow
-shadow-inner		$shadow:inset 0 2px 4px 0 var($shadow-color, rgb(0 0 0 / 0.05));=box-shadow
-shadow-lg		$shadow:0 10px 15px -3px var($shadow-color, rgb(0 0 0 / 0.1)), 0 4px 6px -4px var($shadow-color, rgb(0 0 0 / 0.1));=box-shadow
-shadow-md		$shadow:0 4px 6px -1px var($shadow-color, rgb(0 0 0 / 0.1)), 0 2px 4px -2px var($shadow-color, rgb(0 0 0 / 0.1));=box-shadow
 shadow-none		$shadow:0 0 #0000;=box-shadow
-shadow-sm		=$shadow;=box-shadow
-shadow-xl		$shadow:0 20px 25px -5px var($shadow-color, rgb(0 0 0 / 0.1)), 0 8px 10px -6px var($shadow-color, rgb(0 0 0 / 0.1));=box-shadow
-shadow-xs		$shadow:0 1px 2px 0 var($shadow-color, rgb(0 0 0 / 0.05));=box-shadow
 shrink		flex-shrink:1
 shrink	# *	flex-shrink:{}
 size	s --size --spacing * =min:min-content =max:max-content =fit:fit-content	width:{};height:{}	3 42 45
@@ -461,11 +444,6 @@ text	=wrap =nowrap =balance =pretty	text-wrap:{}
 text-shadow	--color color	$text-shadow-color:color-mix(in oklab, {} $text-shadow-alpha, transparent)
 text-shadow	--text-shadow * =none	text-shadow:{}
 text-shadow	=initial =inherit	$text-shadow-color:{}
-text-shadow-2xs		text-shadow:0px 1px 0px var($text-shadow-color, rgb(0 0 0 / 0.15))
-text-shadow-lg		text-shadow:0px 1px 2px var($text-shadow-color, rgb(0 0 0 / 0.1)), 0px 3px 2px var($text-shadow-color, rgb(0 0 0 / 0.1)), 0px 4px 8px var($text-shadow-color, rgb(0 0 0 / 0.1))
-text-shadow-md		text-shadow:0px 1px 1px var($text-shadow-color, rgb(0 0 0 / 0.1)), 0px 1px 2px var($text-shadow-color, rgb(0 0 0 / 0.1)), 0px 2px 4px var($text-shadow-color, rgb(0 0 0 / 0.1))
-text-shadow-sm		text-shadow:0px 1px 0px var($text-shadow-color, rgb(0 0 0 / 0.075)), 0px 1px 1px var($text-shadow-color, rgb(0 0 0 / 0.075)), 0px 2px 2px var($text-shadow-color, rgb(0 0 0 / 0.075))
-text-shadow-xs		text-shadow:0px 1px 1px var($text-shadow-color, rgb(0 0 0 / 0.2))
 to	--background-color --color *	$gradient-to:{};=$gradient-stops	3 207
 to	p --gradient-color-stop-positions percentage length	$gradient-to-position:{}
 top	- s --inset --spacing *	top:{}
