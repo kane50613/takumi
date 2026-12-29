@@ -19,7 +19,7 @@ use crate::layout::omissions::{element, excerpt, shortened};
 /// Something a render could not draw as its source asks, and went on without. Its text is written
 /// when it is displayed. Clones are the same warning.
 #[derive(Debug, Clone)]
-pub struct Warning(Arc<Fact>);
+pub struct Warning(Arc<Fact>, usize);
 
 #[derive(Debug)]
 struct Fact {
@@ -178,11 +178,14 @@ impl WarningKind {
 
 impl Warning {
   fn about(subject: Option<u64>, kind: WarningKind) -> Self {
-    Self(Arc::new(Fact {
-      kind,
-      subject,
-      printed: AtomicBool::new(false),
-    }))
+    Self(
+      Arc::new(Fact {
+        kind,
+        subject,
+        printed: AtomicBool::new(false),
+      }),
+      0,
+    )
   }
 
   /// The warning's kind.
@@ -350,6 +353,30 @@ impl Warnings {
     }
   }
 
+  /// Keep the positions of the diagnostics of a shared style attribute.
+  #[cfg(feature = "html")]
+  pub(crate) fn record<T>(&self, parse: impl FnOnce() -> T) -> (T, std::ops::Range<usize>) {
+    let start = self.0.borrow().list.len();
+    let parsed = parse();
+    (parsed, start..self.0.borrow().list.len())
+  }
+
+  /// A different element with the same attribute is a new occurrence for callbacks.
+  /// The console still prints once per parse, through the shared fact.
+  #[cfg(feature = "html")]
+  pub(crate) fn repeat(&self, positions: std::ops::Range<usize>) {
+    if positions.is_empty() {
+      return;
+    }
+    let mut collection = self.0.borrow_mut();
+    let list = &mut collection.list;
+    let start = list.len();
+    list.extend_from_within(positions);
+    for (index, warning) in list.iter_mut().enumerate().skip(start) {
+      warning.1 = index;
+    }
+  }
+
   /// Append cached warnings once per call. The list keeps their addresses live.
   pub fn replay<'w>(&self, warnings: impl IntoIterator<Item = &'w Warning>) {
     let mut collection = self.0.borrow_mut();
@@ -357,7 +384,7 @@ impl Warnings {
       let id = warning
         .0
         .subject
-        .unwrap_or_else(|| Arc::as_ptr(&warning.0).addr() as u64);
+        .unwrap_or_else(|| FxBuildHasher.hash_one((Arc::as_ptr(&warning.0), warning.1)));
       if collection.seen.insert(id) {
         collection.list.push(warning.clone());
       }

@@ -417,10 +417,6 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 ): Promise<PreparedState<TSource, TLayout>> {
   // Each read parses the whole source. Report the last pass, including one that fails.
   const pending: TakumiWarning[] = [];
-  const readWarnings = () => {
-    pending.length = 0;
-    return extras.onWarning ? (warning: TakumiWarning) => pending.push(warning) : undefined;
-  };
   try {
     const state = await readResources(
       registry,
@@ -429,7 +425,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       extras,
       needs,
       fetchMissing,
-      readWarnings,
+      pending,
     );
     if (!fetchMissing) {
       // A direct render will report the source diagnostics itself.
@@ -450,7 +446,7 @@ async function readResources<TFamily extends RegisteredFamilyLike, TSource, TLay
   extras: SourceExtras,
   needs: SourceReader,
   fetchMissing: boolean,
-  readWarnings: () => WarningOptions["onWarning"],
+  pending: TakumiWarning[],
 ): Promise<PreparedState<TSource, TLayout>> {
   const {
     fonts,
@@ -468,6 +464,11 @@ async function readResources<TFamily extends RegisteredFamilyLike, TSource, TLay
 
   signal?.throwIfAborted();
 
+  const receiver = onWarning ? (warning: TakumiWarning) => pending.push(warning) : undefined;
+  const readWarnings = () => {
+    pending.length = 0;
+    return receiver;
+  };
   const listed = resolvedFonts && registry.listed(resolvedFonts);
   const listedKeys = resolvedFonts && registry.keys(resolvedFonts);
   const request: NeedsRequest = {
@@ -714,7 +715,7 @@ async function readResources<TFamily extends RegisteredFamilyLike, TSource, TLay
     settled.coverage?.missingCharacters ?? [],
     fetchMissing || !onWarning ? (settled.coverage?.unresolvedFamilies ?? []) : [],
     failedImages,
-    onWarning,
+    fetchMissing ? receiver : onWarning,
   );
 
   return {

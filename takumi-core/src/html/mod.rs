@@ -28,6 +28,7 @@ use std::{
   borrow::Cow,
   cell::{Cell, RefCell},
   collections::HashMap,
+  ops::Range,
   str::FromStr,
   sync::{Arc, LazyLock, OnceLock},
 };
@@ -782,6 +783,11 @@ fn collapse(mut nodes: Vec<Node>) -> Node {
   }
 }
 
+struct CachedStyle {
+  style: Style,
+  warnings: Range<usize>,
+}
+
 /// Turns parsed DOM handles into nodes under one set of options.
 struct NodeBuilder<'a> {
   warnings: &'a Warnings,
@@ -789,7 +795,7 @@ struct NodeBuilder<'a> {
   tw_property: &'a str,
   max_depth: usize,
   /// Parsed `style` attributes, by source text.
-  styles: RefCell<HashMap<Box<str>, Style>>,
+  styles: RefCell<HashMap<Box<str>, CachedStyle>>,
   /// The element and attribute names built so far.
   names: Names,
   /// How many `<fieldset disabled>` hold the element being built outside their first `<legend>`.
@@ -1101,13 +1107,22 @@ impl NodeBuilder<'_> {
 
   /// The style a `style` attribute of `css` sets.
   fn style(&self, css: &str) -> Style {
-    if let Some(style) = self.styles.borrow().get(css) {
-      return style.clone();
+    if let Some(cached) = self.styles.borrow().get(css) {
+      self.warnings.repeat(cached.warnings.clone());
+      return cached.style.clone();
     }
 
-    let style = Style::from(StyleDeclarationBlock::parse_attribute(css, self.warnings));
+    let (style, positions) = self
+      .warnings
+      .record(|| Style::from(StyleDeclarationBlock::parse_attribute(css, self.warnings)));
 
-    self.styles.borrow_mut().insert(css.into(), style.clone());
+    self.styles.borrow_mut().insert(
+      css.into(),
+      CachedStyle {
+        style: style.clone(),
+        warnings: positions,
+      },
+    );
     style
   }
 }
@@ -1460,6 +1475,25 @@ mod tests {
     };
     assert_eq!(children.len(), 2);
     assert!(node.to_html().contains("100%"));
+  }
+
+  #[test]
+  fn a_shared_style_warns_for_each_element_and_prints_once() {
+    let (html, warnings) = Warnings::collect(|w| {
+      parse_html(
+        r#"<p style="colr:1">a</p><p style="colr:1">b</p>"#,
+        FromHtmlOptions::default(),
+        w,
+      )
+    });
+    html.unwrap();
+    let (_, replayed) = Warnings::collect(|w| {
+      w.replay(&warnings);
+      w.replay(&warnings);
+    });
+    assert_eq!(replayed.len(), 2);
+    assert!(replayed[0].claim_print());
+    assert!(!replayed[1].claim_print());
   }
 
   #[test]
