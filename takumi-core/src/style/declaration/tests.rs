@@ -1895,16 +1895,10 @@ fn negative_padding_and_sizes_are_invalid() {
 #[test]
 fn all_sets_every_longhand_but_direction_and_unicode_bidi() {
   let block = StyleDeclarationBlock::from_str("all: unset").unwrap();
-  let longhands: Vec<LonghandId> = block
-    .declarations
-    .iter()
-    .filter_map(|declaration| match declaration {
-      StyleDeclaration::CssWideKeyword(longhand, CssWideKeyword::Unset) => Some(*longhand),
-      _ => None,
-    })
-    .collect();
+  let longhands = block.longhands();
 
-  assert_eq!(longhands.len(), block.declarations.len());
+  // One declaration, however many longhands it sets.
+  assert_eq!(block.len(), 1);
   assert!(longhands.contains(&LonghandId::Color));
   assert!(longhands.contains(&LonghandId::MarginLeft));
   assert!(!longhands.contains(&LonghandId::Direction));

@@ -2,7 +2,7 @@ use std::{
   fmt,
   ops::DerefMut,
   rc::Rc,
-  sync::{Arc, OnceLock},
+  sync::{Arc, LazyLock, OnceLock},
 };
 
 use pastey::paste;
@@ -216,10 +216,16 @@ macro_rules! define_style {
         /// ones, which resolve onto the others.
         /// <https://drafts.csswg.org/css-cascade-4/#all-shorthand>
         pub(in crate::style) fn affected_by_all() -> PropertyMask {
-          [$($(Self::[<$longhand:camel>],)*)*]
-            .into_iter()
-            .filter(|property| !matches!(property, Self::Direction | Self::UnicodeBidi))
-            .collect()
+          static AFFECTED: LazyLock<PropertyMask> = LazyLock::new(|| {
+            [$($(LonghandId::[<$longhand:camel>],)*)*]
+              .into_iter()
+              .filter(|property| {
+                !matches!(property, LonghandId::Direction | LonghandId::UnicodeBidi)
+              })
+              .collect()
+          });
+
+          *AFFECTED
         }
 
         /// The physical longhand this one sets in a `direction: rtl` element when `rtl`, as Blink's
@@ -526,6 +532,8 @@ macro_rules! define_style {
         VarRef(TwVarRef),
         /// A CSS-wide keyword targeting a longhand property.
         CssWideKeyword(LonghandId, CssWideKeyword),
+        /// The `all` property, which sets every longhand but `direction` and `unicode-bidi`.
+        All(CssWideKeyword),
       }
 
       impl ComputedStyle {
@@ -652,8 +660,8 @@ macro_rules! define_style {
           match self {
             $($(Self::[<$longhand:camel>](..) => LonghandId::[<$longhand:camel>],)*)*
             $(Self::[<$transient:camel>](..) => LonghandId::[<$transient:camel>],)*
-            Self::CustomProperty(..) | Self::Deferred(..) | Self::VarRef(..) => {
-              unreachable!("custom and deferred declarations do not map to a single longhand")
+            Self::CustomProperty(..) | Self::Deferred(..) | Self::VarRef(..) | Self::All(..) => {
+              unreachable!("custom, deferred and `all` declarations do not map to a single longhand")
             }
             Self::CssWideKeyword(id, _) => *id,
           }
@@ -663,6 +671,7 @@ macro_rules! define_style {
           match self {
             Self::CssWideKeyword(id, _) => [*id].into_iter().collect(),
             Self::CustomProperty(..) => PropertyMask::default(),
+            Self::All(..) => PropertyId::All.target_longhands(),
             Self::Deferred(deferred) => deferred.property.target_longhands(),
             Self::VarRef(var_ref) => var_ref.deferred.property.target_longhands(),
             _ => [self.longhand_id()].into_iter().collect(),
@@ -672,7 +681,7 @@ macro_rules! define_style {
         /// Whether applying this declaration sets `longhand`.
         pub(crate) fn affects(&self, longhand: LonghandId) -> bool {
           match self {
-            Self::CustomProperty(..) | Self::Deferred(..) | Self::VarRef(..) => {
+            Self::CustomProperty(..) | Self::Deferred(..) | Self::VarRef(..) | Self::All(..) => {
               self.affected_longhands().contains(&longhand)
             }
             _ => self.longhand_id() == longhand,
@@ -705,16 +714,9 @@ macro_rules! define_style {
             Self::VarRef(var_ref) => var_ref.deferred.to_css(dest),
             Self::Deferred(deferred) => deferred.to_css(dest),
             Self::CssWideKeyword(id, keyword) => {
-              let keyword_str = match keyword {
-                CssWideKeyword::Initial => "initial",
-                CssWideKeyword::Inherit => "inherit",
-                CssWideKeyword::Unset => "unset",
-                CssWideKeyword::Revert => "revert",
-                CssWideKeyword::RevertLayer => "revert-layer",
-                CssWideKeyword::RevertRule => "revert-rule",
-              };
-              write!(dest, "{}: {};", id.css_name(), keyword_str)
+              write!(dest, "{}: {};", id.css_name(), keyword.name())
             }
+            Self::All(keyword) => write!(dest, "all: {};", keyword.name()),
           }
         }
       }

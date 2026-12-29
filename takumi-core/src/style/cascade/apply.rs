@@ -178,10 +178,18 @@ pub(in crate::style) fn apply_winning_declarations(
       && keyword.reverts()
     {
       let rollback = (0..before).rev().find_map(|i| {
-        expand(&earlier[i], rtl)
-          .find(|(_, _, longhand)| *longhand == target)
-          .filter(|(_, candidate, _)| source.reverts_to(keyword, *candidate))
-          .map(|(candidate, candidate_source, _)| (i, candidate, candidate_source))
+        let (candidate, candidate_source) = match earlier[i] {
+          (ref all @ StyleDeclaration::All(keyword), source) => all
+            .affects(target)
+            .then_some((StyleDeclaration::CssWideKeyword(target, keyword), source)),
+          ref declared => expand(declared, rtl)
+            .find(|(_, _, longhand)| *longhand == target)
+            .map(|(candidate, source, _)| (candidate, source)),
+        }?;
+
+        source
+          .reverts_to(keyword, candidate_source)
+          .then_some((i, candidate, candidate_source))
       });
       let Some((index, candidate, candidate_source)) = rollback else {
         return (
@@ -232,7 +240,7 @@ pub(in crate::style) fn apply_winning_declarations(
   while let Some((declaration, source)) = declarations.pop() {
     let index = declarations.len();
 
-    if declaration.deferred().is_some()
+    if declaration.stands_for_others()
       && declaration
         .affected_longhands()
         .iter()
@@ -258,7 +266,7 @@ pub(in crate::style) fn apply_winning_declarations(
       winners[phase(longhand)].push((index, longhand, resolved));
     };
 
-    if declaration.deferred().is_some() {
+    if declaration.stands_for_others() {
       for expanded in declaration
         .substituted(&custom_properties)
         .into_iter()
@@ -418,7 +426,9 @@ impl Style {
           winner,
           |(_, source)| *source,
           |(declaration, _)| match declaration {
-            StyleDeclaration::CssWideKeyword(_, keyword) => Some(*keyword),
+            StyleDeclaration::CssWideKeyword(_, keyword) | StyleDeclaration::All(keyword) => {
+              Some(*keyword)
+            }
             _ => None,
           },
           sets,
@@ -493,7 +503,7 @@ impl StyleDeclaration {
       Self::CssWideKeyword(property, CssWideKeyword::Inherit) => {
         !LonghandId::INHERITED[property.index()]
       }
-      Self::Deferred(..) | Self::VarRef(..) => true,
+      Self::Deferred(..) | Self::VarRef(..) | Self::All(CssWideKeyword::Inherit) => true,
       _ => false,
     }
   }
@@ -532,7 +542,7 @@ impl StyleDeclaration {
           style.custom_properties.enforce_syntax(&[name], parent);
         }
       }
-      Self::Deferred(..) | Self::VarRef(..) => {
+      Self::Deferred(..) | Self::VarRef(..) | Self::All(..) => {
         debug_assert!(false, "`substituted` comes before `apply`");
       }
       // Blink's `TextAlign::ApplyValue`: `th`'s `-internal-center` gives way to a parent's
