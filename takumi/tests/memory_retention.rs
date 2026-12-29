@@ -250,3 +250,34 @@ fn peak_bytes(run: impl FnOnce()) -> isize {
   run();
   PEAK_BYTES.load(Ordering::Relaxed) - baseline
 }
+
+#[test]
+fn has_selectors_hold_little_for_each_element() {
+  let _guard = MEASURE_LOCK.lock().unwrap();
+  let render_list = |css: &str| {
+    let items: Vec<Node> = (0..4000)
+      .map(|_| {
+        Node::container([Node::container([]).with_class_name("mark")]).with_class_name("item")
+      })
+      .collect();
+    let node = Node::container(items)
+      .with_style(Style::default().with(StyleDeclaration::display(Display::None)));
+    let options = RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&CONTEXT)
+      .stylesheet(Cache::default().parse_stylesheet(vec![css.to_owned()]))
+      .build();
+
+    peak_bytes(|| {
+      render(options).unwrap();
+    })
+  };
+  let plain = render_list(".item { color: red } .item { color: blue }");
+  let has = render_list(".item:has(.a) { color: red } .item:has(.b) { color: blue }");
+
+  assert!(
+    has - plain < 6 << 20,
+    "`:has()` takes {has} bytes where a class takes {plain}"
+  );
+}

@@ -1,7 +1,32 @@
-import { isNode, type Node, type ReactElementLike } from "@takumi-rs/helpers";
+import { type CssInput, isNode, type Node, type ReactElementLike } from "@takumi-rs/helpers";
 import { type FromJsxOptions, fromJsx } from "@takumi-rs/helpers/jsx";
 import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
 import type { ReactNode } from "react";
+import type { SourceExtras } from "./prepared";
+import type { FontLoader, ImagesInput } from "./renderer";
+import { type JsonSource, toNativeSource } from "./node-source";
+
+/** The resources and JSX settings shared by PDF and paint documents. @internal */
+export type DocumentOptions = Pick<
+  SourceExtras,
+  "fontFamilies" | "signal" | "loadFallbacks" | "graphemeImages"
+> & {
+  /** Fonts to register before layout, deduped across calls. */
+  fonts?: FontLoader[];
+  /** JSX conversion options, including the prop that supplies Tailwind classes. */
+  jsx?: FromJsxOptions;
+  /** Pre-fetched images for the document's URLs. */
+  images?: ImagesInput;
+  /** Stylesheets to apply in order before layout. */
+  css?: CssInput | readonly CssInput[];
+  /** Default BCP-47 language tag of the document. */
+  lang?: string;
+};
+
+/** The options `T` as a call takes them, where `fonts` may be a promise. @internal */
+export type WithPromisedFonts<T extends DocumentOptions> = T extends unknown
+  ? Omit<T, "fonts"> & Pick<SourceExtras, "fonts">
+  : never;
 
 /**
  * A document a takumi package renders: a node tree, JSX, Hono's markup, or HTML markup.
@@ -30,4 +55,14 @@ export async function resolveDocument(
   }
 
   return fromJsx(input, jsx);
+}
+
+/** A document as a binding reads it, with the stylesheets its JSX supplies. @internal */
+export async function resolveNode(
+  input: DocumentInput,
+  jsx?: FromJsxOptions,
+): Promise<{ node: Node | string | JsonSource; css: string[] }> {
+  const { node, css } = await resolveDocument(input, jsx);
+
+  return { node: toNativeSource(node), css };
 }

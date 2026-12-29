@@ -1058,7 +1058,7 @@ impl CanvasDevice<'_> {
   }
 }
 
-fn draw_background(
+pub(crate) fn draw_background(
   painter: &BoxPainter<'_>,
   context: RasterContext<'_>,
   canvas: &mut Canvas,
