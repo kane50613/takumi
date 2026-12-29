@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, CssExpectedMessage, FromCss, Length, NonNegative, Overflow,
+  ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative, Overflow,
   ParseMode, ParseResult, SizingContext, ToCss,
 };
 use cssparser::Parser;
@@ -62,20 +62,11 @@ impl<T: ComputedValue> ComputedValue for SpacePair<T> {
     Some(Self::from_pair(T::missing_value()?, T::missing_value()?))
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    self
-      .x
-      .interpolate(&from.x, &to.x, progress, sizing, current_color);
-    self
-      .y
-      .interpolate(&from.y, &to.y, progress, sizing, current_color);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self {
+      x: at.between(&from.x, &to.x),
+      y: at.between(&from.y, &to.y),
+    }
   }
 }
 

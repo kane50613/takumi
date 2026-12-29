@@ -89,7 +89,7 @@ impl NestingContext<'_> {
       .name(name)
       .keyframes(keyframes)
       .build();
-    rule.media_queries = self.media_queries.to_vec();
+    rule.media_queries = super::Condition::list(self.media_queries);
 
     Ok(StyleSheetFragment {
       keyframes: vec![rule],

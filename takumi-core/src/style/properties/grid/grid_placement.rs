@@ -34,6 +34,17 @@ impl Default for GridPlacement {
 }
 
 impl GridPlacement {
+  /// An omitted grid line repeats a bare name and otherwise defaults to auto.
+  pub(super) fn following<'i>(&self, input: &mut Parser<'i>) -> ParseResult<'i, Self> {
+    if input.try_parse(|input| input.expect_delim('/')).is_ok() {
+      Self::from_css(input)
+    } else if matches!(self, Self::Named(_)) {
+      Ok(self.clone())
+    } else {
+      Ok(Self::Auto)
+    }
+  }
+
   /// Auto placement.
   pub const fn auto() -> Self {
     Self::Auto

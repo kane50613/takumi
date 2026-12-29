@@ -2,6 +2,7 @@ mod mix;
 
 pub use mix::ColorMixValue;
 
+use crate::style::InterpolationContext;
 use std::{
   array::from_fn,
   fmt::{self, Display},
@@ -227,30 +228,21 @@ impl ComputedValue for ColorInput {
 
   /// Blink's `CSSColorInterpolationType`: an unresolved colour function blends as
   /// `InterpolableStyleColor`, and any other colour as `InterpolableColor`.
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    let from = from.resolve_color_value(sizing.color_scheme);
-    let to = to.resolve_color_value(sizing.color_scheme);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    let from = from.resolve_color_value(at.sizing.color_scheme);
+    let to = to.resolve_color_value(at.sizing.color_scheme);
 
     if from == ColorInput::CurrentColor && to == ColorInput::CurrentColor {
-      *self = ColorInput::CurrentColor;
-      return;
+      return ColorInput::CurrentColor;
     }
 
     if from.is_unresolved_color_function() || to.is_unresolved_color_function() {
-      *self = ColorInput::Value(interpolate_style_colors(
+      return ColorInput::Value(interpolate_style_colors(
         &from,
         &to,
-        progress,
-        current_color,
+        at.progress,
+        at.current_color,
       ));
-      return;
     }
 
     let mut from = InterpolableColor::new(&from);
@@ -261,11 +253,11 @@ impl ComputedValue for ColorInput {
       to.convert_to(ColorSpace::Oklab);
     }
 
-    *self = ColorInput::Value(
+    ColorInput::Value(
       from
-        .interpolate(&to, f64::from(progress))
-        .resolve(current_color),
-    );
+        .interpolate(&to, f64::from(at.progress))
+        .resolve(at.current_color),
+    )
   }
 }
 
@@ -1154,9 +1146,7 @@ mod tests {
 
   #[test]
   fn animating_a_colour_interpolates_in_srgb() {
-    let mut result = ColorInput::default();
-
-    result.interpolate(
+    let result = ColorInput::interpolated(
       &ColorInput::Value(Color([0, 0, 255, 255]).into()),
       &ColorInput::Value(Color([255, 255, 0, 255]).into()),
       0.5,
@@ -1261,12 +1251,11 @@ mod tests {
 
   #[test]
   fn animating_light_dark_takes_the_colours_of_the_used_scheme() {
-    let mut result = ColorInput::default();
     let Ok(endpoint) = ColorInput::from_css_str("light-dark(red, blue)") else {
       panic!("light-dark() did not parse");
     };
 
-    result.interpolate(
+    let result = ColorInput::interpolated(
       &endpoint,
       &endpoint,
       0.5,
@@ -1556,9 +1545,7 @@ mod tests {
 
   #[test]
   fn animating_a_legacy_colour_interpolates_in_srgb() {
-    let mut result = ColorInput::default();
-
-    result.interpolate(
+    let result = ColorInput::interpolated(
       &Color([0, 0, 255, 255]).into(),
       &Color([255, 255, 0, 255]).into(),
       0.5,
@@ -1579,12 +1566,11 @@ mod tests {
 
   #[test]
   fn animating_a_modern_colour_interpolates_in_oklab() {
-    let mut result = ColorInput::default();
     let (Some(from), Some(to)) = (computed("blue"), computed("color(srgb 1 1 0)")) else {
       panic!("the endpoints did not parse");
     };
 
-    result.interpolate(&from, &to, 0.5, &sizing(), Color::black().into());
+    let result = ColorInput::interpolated(&from, &to, 0.5, &sizing(), Color::black().into());
 
     let ColorInput::Value(color) = result else {
       panic!("{result:?} is not a colour");
@@ -1611,9 +1597,8 @@ mod tests {
       ) else {
         panic!("{from} did not parse");
       };
-      let mut result = ColorInput::default();
 
-      result.interpolate(&from, &to, 0.5, &sizing(), Color::black().into());
+      let result = ColorInput::interpolated(&from, &to, 0.5, &sizing(), Color::black().into());
 
       assert_eq!(
         result.to_css_string(),
@@ -1648,9 +1633,7 @@ mod tests {
 
   #[test]
   fn animating_a_transparent_colour_premultiplies() {
-    let mut result = ColorInput::default();
-
-    result.interpolate(
+    let result = ColorInput::interpolated(
       &Color([255, 0, 0, 0]).into(),
       &Color([0, 0, 255, 255]).into(),
       0.5,

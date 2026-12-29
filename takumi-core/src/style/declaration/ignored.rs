@@ -169,6 +169,10 @@ pub(crate) fn drop_shows(
 pub(crate) struct DroppedValues(Vec<(IgnoredDeclaration, SourceLocation)>);
 
 impl DroppedValues {
+  pub(crate) fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
+
   /// Holds the declaration a lossy parse dropped as `source`, unless it is not a supported
   /// property's.
   pub(crate) fn push(&mut self, source: &str, origin: DeclarationOrigin, location: SourceLocation) {

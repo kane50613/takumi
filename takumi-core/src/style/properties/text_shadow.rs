@@ -5,9 +5,9 @@ use typed_builder::TypedBuilder;
 
 use super::box_shadow::parse_offsets_blur;
 use crate::style::{
-  AbsoluteColor, Color, ColorInput, ComputedValue, FromCss, Length, ListInterpolationStrategy,
-  ParseMode, ParseResult, SizingContext, ToCss, impl_comma_list_from_css, next_is_comma,
-  tw::TailwindPropertyParser,
+  Color, ColorInput, ComputedValue, FromCss, InterpolationContext, Length,
+  ListInterpolationStrategy, ParseMode, ParseResult, SizingContext, ToCss,
+  impl_comma_list_from_css, next_is_comma, tw::TailwindPropertyParser,
 };
 
 /// Represents a text shadow with all its properties.
@@ -103,38 +103,13 @@ impl ComputedValue for TextShadow {
     })
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    self.offset_x.interpolate(
-      &from.offset_x,
-      &to.offset_x,
-      progress,
-      sizing,
-      current_color,
-    );
-    self.offset_y.interpolate(
-      &from.offset_y,
-      &to.offset_y,
-      progress,
-      sizing,
-      current_color,
-    );
-    self.blur_radius.interpolate(
-      &from.blur_radius,
-      &to.blur_radius,
-      progress,
-      sizing,
-      current_color,
-    );
-    self
-      .color
-      .interpolate(&from.color, &to.color, progress, sizing, current_color);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self {
+      offset_x: at.between(&from.offset_x, &to.offset_x),
+      offset_y: at.between(&from.offset_y, &to.offset_y),
+      blur_radius: at.between(&from.blur_radius, &to.blur_radius),
+      color: at.between(&from.color, &to.color),
+    }
   }
 }
 

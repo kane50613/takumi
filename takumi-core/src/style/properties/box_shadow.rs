@@ -4,9 +4,9 @@ use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  AbsoluteColor, Color, ColorInput, ComputedValue, FromCss, Length, ListInterpolationStrategy,
-  NonNegative, ParseMode, ParseResult, SizingContext, ToCss, ValueError, discrete,
-  impl_comma_list_from_css, next_is_comma, tw::TailwindPropertyParser,
+  Color, ColorInput, ComputedValue, FromCss, InterpolationContext, Length,
+  ListInterpolationStrategy, NonNegative, ParseMode, ParseResult, SizingContext, ToCss, ValueError,
+  discrete, impl_comma_list_from_css, next_is_comma, tw::TailwindPropertyParser,
 };
 
 /// Represents a box shadow with all its properties.
@@ -168,51 +168,18 @@ impl ComputedValue for BoxShadow {
     })
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     if from.inset != to.inset {
-      *self = discrete(from, to, progress);
-      return;
+      return discrete(from, to, at.progress);
     }
-
-    self.inset = from.inset;
-    self.offset_x.interpolate(
-      &from.offset_x,
-      &to.offset_x,
-      progress,
-      sizing,
-      current_color,
-    );
-    self.offset_y.interpolate(
-      &from.offset_y,
-      &to.offset_y,
-      progress,
-      sizing,
-      current_color,
-    );
-    self.blur_radius.interpolate(
-      &from.blur_radius,
-      &to.blur_radius,
-      progress,
-      sizing,
-      current_color,
-    );
-    self.spread_radius.interpolate(
-      &from.spread_radius,
-      &to.spread_radius,
-      progress,
-      sizing,
-      current_color,
-    );
-    self
-      .color
-      .interpolate(&from.color, &to.color, progress, sizing, current_color);
+    Self {
+      inset: from.inset,
+      offset_x: at.between(&from.offset_x, &to.offset_x),
+      offset_y: at.between(&from.offset_y, &to.offset_y),
+      blur_radius: at.between(&from.blur_radius, &to.blur_radius),
+      spread_radius: at.between(&from.spread_radius, &to.spread_radius),
+      color: at.between(&from.color, &to.color),
+    }
   }
 }
 

@@ -13,7 +13,7 @@ use crate::{
   geometry::Point,
   scene::SceneBounds,
   style::{
-    AbsoluteColor, Affine, Angle, ComputedValue, CssExpectedMessage, FromCss, Length,
+    Affine, Angle, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length,
     ListInterpolationStrategy, ParseMode, ParseResult, PercentageNumber, SizingContext,
     SvgResource, TextShadow, ToCss, discrete, parse_nested_block, tw::TailwindPropertyParser,
     unexpected_token,
@@ -332,60 +332,24 @@ impl ComputedValue for Filter {
     })
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self =
-      match (from, to) {
-        (Filter::Brightness(from), Filter::Brightness(to)) => Filter::Brightness(
-          ComputedValue::interpolated(from, to, progress, sizing, current_color),
-        ),
-        (Filter::Contrast(from), Filter::Contrast(to)) => Filter::Contrast(
-          ComputedValue::interpolated(from, to, progress, sizing, current_color),
-        ),
-        (Filter::Grayscale(from), Filter::Grayscale(to)) => Filter::Grayscale(
-          ComputedValue::interpolated(from, to, progress, sizing, current_color),
-        ),
-        (Filter::Saturate(from), Filter::Saturate(to)) => Filter::Saturate(
-          ComputedValue::interpolated(from, to, progress, sizing, current_color),
-        ),
-        (Filter::HueRotate(from), Filter::HueRotate(to)) => Filter::HueRotate(
-          ComputedValue::interpolated(from, to, progress, sizing, current_color),
-        ),
-        (Filter::Invert(from), Filter::Invert(to)) => Filter::Invert(ComputedValue::interpolated(
-          from,
-          to,
-          progress,
-          sizing,
-          current_color,
-        )),
-        (Filter::Sepia(from), Filter::Sepia(to)) => Filter::Sepia(ComputedValue::interpolated(
-          from,
-          to,
-          progress,
-          sizing,
-          current_color,
-        )),
-        (Filter::Opacity(from), Filter::Opacity(to)) => Filter::Opacity(
-          ComputedValue::interpolated(from, to, progress, sizing, current_color),
-        ),
-        (Filter::Blur(from), Filter::Blur(to)) => Filter::Blur(ComputedValue::interpolated(
-          from,
-          to,
-          progress,
-          sizing,
-          current_color,
-        )),
-        (Filter::DropShadow(from), Filter::DropShadow(to)) => Filter::DropShadow(
-          ComputedValue::interpolated(from, to, progress, sizing, current_color),
-        ),
-        _ => discrete(from, to, progress),
-      };
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
+      (Filter::Brightness(from), Filter::Brightness(to)) => {
+        Filter::Brightness(at.between(from, to))
+      }
+      (Filter::Contrast(from), Filter::Contrast(to)) => Filter::Contrast(at.between(from, to)),
+      (Filter::Grayscale(from), Filter::Grayscale(to)) => Filter::Grayscale(at.between(from, to)),
+      (Filter::Saturate(from), Filter::Saturate(to)) => Filter::Saturate(at.between(from, to)),
+      (Filter::HueRotate(from), Filter::HueRotate(to)) => Filter::HueRotate(at.between(from, to)),
+      (Filter::Invert(from), Filter::Invert(to)) => Filter::Invert(at.between(from, to)),
+      (Filter::Sepia(from), Filter::Sepia(to)) => Filter::Sepia(at.between(from, to)),
+      (Filter::Opacity(from), Filter::Opacity(to)) => Filter::Opacity(at.between(from, to)),
+      (Filter::Blur(from), Filter::Blur(to)) => Filter::Blur(at.between(from, to)),
+      (Filter::DropShadow(from), Filter::DropShadow(to)) => {
+        Filter::DropShadow(at.between(from, to))
+      }
+      _ => discrete(from, to, at.progress),
+    }
   }
 }
 
@@ -517,11 +481,11 @@ impl<'i> FromCss<'i> for Filter {
         }
 
         let start = input.state();
-        let token = input.next()?.clone();
+        let token = input.next()?;
 
         match token {
           Token::Number { value: 0.0, .. } => Ok(Filter::HueRotate(Angle::zero())),
-          Token::Number { .. } => Err(unexpected_token!(&token)),
+          Token::Number { .. } => Err(unexpected_token!(token)),
           _ => {
             input.reset(&start);
             Angle::from_css(input).map(Filter::HueRotate)
@@ -539,10 +503,10 @@ impl<'i> FromCss<'i> for Filter {
         }
 
         let start = input.state();
-        let token = input.next()?.clone();
+        let token = input.next()?;
 
         if matches!(token, Token::Percentage { .. }) {
-          return Err(unexpected_token!(&token));
+          return Err(unexpected_token!(token));
         }
 
         input.reset(&start);

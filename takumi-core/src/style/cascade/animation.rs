@@ -1037,8 +1037,7 @@ mod tests {
 
   #[test]
   fn animatable_default_flips_at_half_progress() {
-    let mut target = Dummy(9);
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &Dummy(3),
       &Dummy(7),
       0.25,
@@ -1047,17 +1046,15 @@ mod tests {
     );
     assert_eq!(target, Dummy(3));
 
-    target.interpolate(&Dummy(3), &Dummy(7), 0.5, &sizing(), current_color().into());
+    let target =
+      ComputedValue::interpolated(&Dummy(3), &Dummy(7), 0.5, &sizing(), current_color().into());
     assert_eq!(target, Dummy(7));
   }
 
   #[test]
   fn animation_keyword_lists_remain_discrete() {
     fn interpolate<T: ComputedValue>(from: T, to: T, progress: f32) -> T {
-      let mut value = from.clone();
-
-      value.interpolate(&from, &to, progress, &sizing(), current_color().into());
-      value
+      ComputedValue::interpolated(&from, &to, progress, &sizing(), current_color().into())
     }
 
     macro_rules! assert_discrete_list {
@@ -1106,9 +1103,7 @@ mod tests {
   fn blend_modes_repeat_to_lcm() {
     let from: BlendModes = Box::from([BlendMode::Normal, BlendMode::Multiply]);
     let to: BlendModes = Box::from([BlendMode::Screen, BlendMode::Overlay, BlendMode::Darken]);
-    let mut value = from.clone();
-
-    value.interpolate(&from, &to, 0.5, &sizing(), current_color().into());
+    let value = ComputedValue::interpolated(&from, &to, 0.5, &sizing(), current_color().into());
 
     assert_eq!(
       value.as_ref(),
@@ -1125,8 +1120,7 @@ mod tests {
 
   #[test]
   fn length_interpolates_continuously() {
-    let mut target: Length = Length::zero();
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &Length::Px(10.0),
       &Length::Px(30.0),
       0.25,
@@ -1168,8 +1162,7 @@ mod tests {
 
   #[test]
   fn an_option_without_a_missing_value_flips_halfway() {
-    let mut target: Option<BorderStyle> = None;
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &Some(BorderStyle::Dashed),
       &None,
       0.25,
@@ -1178,7 +1171,7 @@ mod tests {
     );
     assert_eq!(target, Some(BorderStyle::Dashed));
 
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &Some(BorderStyle::Dashed),
       &None,
       0.75,
@@ -1190,8 +1183,7 @@ mod tests {
 
   #[test]
   fn background_position_interpolates_components() {
-    let mut target: PositionValue = PositionValue::default();
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &PositionValue(SpacePair::from_pair(
         PositionComponent::KeywordX(PositionKeywordX::Left),
         PositionComponent::KeywordY(PositionKeywordY::Top),
@@ -1216,8 +1208,7 @@ mod tests {
 
   #[test]
   fn border_radius_interpolates_via_container_impls() {
-    let mut target = BorderRadius::default();
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &BorderRadius::from(4.0),
       &BorderRadius::from(12.0),
       0.5,
@@ -1230,8 +1221,7 @@ mod tests {
 
   #[test]
   fn percentage_number_interpolates() {
-    let mut target = PercentageNumber::default();
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &PercentageNumber(0.2),
       &PercentageNumber(0.6),
       0.5,
@@ -1244,8 +1234,7 @@ mod tests {
 
   #[test]
   fn option_angle_interpolates_inner_angle() {
-    let mut target: Option<Angle> = None;
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &Some(Angle::new(0.0)),
       &Some(Angle::new(90.0)),
       0.5,
@@ -1258,8 +1247,7 @@ mod tests {
 
   #[test]
   fn scale_interpolates_from_none_as_identity() {
-    let mut target: Option<SpacePair<PercentageNumber>> = None;
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &None,
       &Some(SpacePair::from_single(PercentageNumber(2.0))),
       0.5,
@@ -1272,11 +1260,8 @@ mod tests {
 
   #[test]
   fn aspect_ratio_interpolates_the_logarithms_of_its_ratios() {
-    let halfway = |from, to| {
-      let mut target = AspectRatio::Auto;
-      target.interpolate(&from, &to, 0.5, &sizing(), current_color().into());
-      target
-    };
+    let halfway =
+      |from, to| ComputedValue::interpolated(&from, &to, 0.5, &sizing(), current_color().into());
 
     assert_matches!(
       halfway(AspectRatio::Ratio(1.0), AspectRatio::Ratio(4.0)),
@@ -1290,8 +1275,7 @@ mod tests {
 
   #[test]
   fn font_stretch_interpolates_percentages() {
-    let mut target = FontStretch::from_percentage(0.0);
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &FontStretch::from_percentage(0.75),
       &FontStretch::from_percentage(1.25),
       0.5,
@@ -1304,8 +1288,7 @@ mod tests {
 
   #[test]
   fn font_weight_interpolates_numeric_values() {
-    let mut target = FontWeight::default();
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &FontWeight::from(400.0),
       &FontWeight::from(700.0),
       0.5,
@@ -1318,8 +1301,7 @@ mod tests {
 
   #[test]
   fn text_decoration_thickness_interpolates_lengths() {
-    let mut target = TextDecorationThickness::default();
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &TextDecorationThickness::Length(Length::Px(2.0)),
       &TextDecorationThickness::Length(Length::Px(10.0)),
       0.25,
@@ -1332,8 +1314,7 @@ mod tests {
 
   #[test]
   fn flex_grow_interpolates_numeric_values() {
-    let mut target = FlexGrow(0.0);
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &FlexGrow(1.0),
       &FlexGrow(3.0),
       0.5,
@@ -1346,8 +1327,7 @@ mod tests {
 
   #[test]
   fn transform_translate_interpolates_lengths() {
-    let mut target = Transform::Translate(Length::zero(), Length::zero());
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &Transform::Translate(Length::Px(0.0), Length::Px(10.0)),
       &Transform::Translate(Length::Px(20.0), Length::Px(30.0)),
       0.5,
@@ -1381,8 +1361,7 @@ mod tests {
 
   #[test]
   fn background_size_interpolates_explicit_lengths() {
-    let mut target = BackgroundSize::default();
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &BackgroundSize::Explicit {
         width: Length::Px(10.0),
         height: Length::Px(20.0),
@@ -1407,15 +1386,7 @@ mod tests {
 
   #[test]
   fn box_shadow_interpolates_lengths_and_color() {
-    let mut target = BoxShadow {
-      inset: false,
-      offset_x: Length::zero(),
-      offset_y: Length::zero(),
-      blur_radius: Length::zero(),
-      spread_radius: Length::zero(),
-      color: ColorInput::CurrentColor,
-    };
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &BoxShadow {
         inset: false,
         offset_x: Length::Px(0.0),
@@ -1452,13 +1423,7 @@ mod tests {
 
   #[test]
   fn text_shadow_interpolates_lengths_and_color() {
-    let mut target = TextShadow {
-      offset_x: Length::zero(),
-      offset_y: Length::zero(),
-      blur_radius: Length::zero(),
-      color: ColorInput::CurrentColor,
-    };
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &TextShadow {
         offset_x: Length::Px(0.0),
         offset_y: Length::Px(10.0),
@@ -1489,8 +1454,7 @@ mod tests {
 
   #[test]
   fn filter_blur_interpolates_lengths() {
-    let mut target = Filter::Blur(Length::zero());
-    target.interpolate(
+    let target = ComputedValue::interpolated(
       &Filter::Blur(Length::Px(4.0)),
       &Filter::Blur(Length::Px(12.0)),
       0.5,
@@ -1634,8 +1598,7 @@ mod tests {
 
   #[test]
   fn vec_animates_pairwise() {
-    let mut values: Vec<Length> = vec![Length::Px(0.0), Length::Px(10.0)];
-    values.interpolate(
+    let values = ComputedValue::interpolated(
       &vec![Length::Px(0.0), Length::Px(10.0)],
       &vec![Length::Px(20.0), Length::Px(30.0)],
       0.5,
@@ -1648,8 +1611,7 @@ mod tests {
 
   #[test]
   fn boxed_background_lists_animate_repeatable_lists_to_lcm_length() {
-    let mut values: Box<[BackgroundSize]> = Box::default();
-    values.interpolate(
+    let values: Box<[BackgroundSize]> = ComputedValue::interpolated(
       &[BackgroundSize::Explicit {
         width: Length::Px(10.0),
         height: Length::Px(20.0),
@@ -1689,8 +1651,7 @@ mod tests {
 
   #[test]
   fn boxed_transform_lists_pad_to_longest_with_neutral_values() {
-    let mut values: Box<[Transform]> = Box::default();
-    values.interpolate(
+    let values: Box<[Transform]> = ComputedValue::interpolated(
       &[Transform::Scale(1.0, 1.0)].into(),
       &[Transform::Scale(2.0, 2.0), Transform::Scale(4.0, 4.0)].into(),
       0.5,
@@ -1962,7 +1923,6 @@ mod tests {
 
   #[test]
   fn text_indent_interpolates_amount_continuously() {
-    let mut target = TextIndent::default();
     let from = TextIndent {
       amount: Length::Px(10.0),
       each_line: false,
@@ -1974,12 +1934,12 @@ mod tests {
       hanging: true,
     };
 
-    target.interpolate(&from, &to, 0.25, &sizing(), current_color().into());
+    let target = ComputedValue::interpolated(&from, &to, 0.25, &sizing(), current_color().into());
     assert_eq!(target.amount, Length::Px(15.0));
     assert!(!target.each_line);
     assert!(!target.hanging);
 
-    target.interpolate(&from, &to, 0.75, &sizing(), current_color().into());
+    let target = ComputedValue::interpolated(&from, &to, 0.75, &sizing(), current_color().into());
     assert_eq!(target.amount, Length::Px(25.0));
     assert!(target.each_line);
     assert!(target.hanging);

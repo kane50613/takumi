@@ -3,8 +3,7 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, ColorInput, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete, impl_css_enum,
+  ColorInput, ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum,
   tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
 };
 
@@ -26,66 +25,17 @@ impl_css_enum!(
     | "meter" | "progress-bar" | "radio" | "searchfield" | "textarea" | "textfield" => Appearance::Auto,
 );
 
-/// The `accent-color` property, the color of a checked or filled control.
-#[derive(Debug, Clone, PartialEq, Default)]
-#[non_exhaustive]
-pub enum AccentColor {
-  /// The theme's own accent.
-  #[default]
-  Auto,
-  /// This color.
-  Color(ColorInput),
-}
-
-impl ComputedValue for AccentColor {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Color(color) = self {
-      color.make_computed(sizing);
-    }
-  }
-
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from, to) {
-      (Self::Color(from), Self::Color(to)) => Self::Color(ColorInput::interpolated(
-        from,
-        to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      _ => discrete(from, to, progress),
-    };
-  }
-}
-
-impl<'i> FromCss<'i> for AccentColor {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("auto"))
-      .is_ok()
-    {
-      return Ok(Self::Auto);
-    }
-
-    ColorInput::from_css_in(input, mode).map(Self::Color)
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["auto", "<color>"];
-}
-
-impl ToCss for AccentColor {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Auto => dest.write_str("auto"),
-      Self::Color(color) => color.to_css(dest),
-    }
+crate::style::impl_css_enum! {
+  /// The `accent-color` property, the color of a checked or filled control.
+  #[derive(Debug, Clone, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum AccentColor {
+    /// The theme's own accent.
+    #[default]
+    Auto => "auto",
+    ;
+    /// This color.
+    Color(ColorInput) => &["<color>"],
   }
 }
 

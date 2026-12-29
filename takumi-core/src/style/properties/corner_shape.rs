@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, lerp,
   parse_nested_block, unexpected_token,
 };
 
@@ -84,15 +84,12 @@ impl Default for Superellipse {
 }
 
 impl ComputedValue for Superellipse {
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    *self = Self::from_interpolable(lerp(from.to_interpolable(), to.to_interpolable(), progress));
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self::from_interpolable(lerp(
+      from.to_interpolable(),
+      to.to_interpolable(),
+      at.progress,
+    ))
   }
 }
 
@@ -165,6 +162,7 @@ impl ToCss for Superellipse {
 
 #[cfg(test)]
 mod tests {
+  use crate::style::{AbsoluteColor, SizingContext};
 
   use super::*;
   use crate::{style::FromCssStr, viewport::Viewport};
@@ -266,9 +264,8 @@ mod tests {
   #[test]
   fn interpolation_round_trips_endpoints() {
     let sizing = sizing();
-    let mut value = Superellipse::ROUND;
 
-    value.interpolate(
+    let value = Superellipse::interpolated(
       &Superellipse::ROUND,
       &Superellipse::BEVEL,
       0.0,
@@ -277,7 +274,7 @@ mod tests {
     );
     assert!((value.0 - 1.0).abs() < 1e-4);
 
-    value.interpolate(
+    let value = Superellipse::interpolated(
       &Superellipse::ROUND,
       &Superellipse::BEVEL,
       1.0,
@@ -286,7 +283,7 @@ mod tests {
     );
     assert!(value.0.abs() < 1e-4);
 
-    value.interpolate(
+    let value = Superellipse::interpolated(
       &Superellipse::NOTCH,
       &Superellipse::SQUARE,
       0.5,

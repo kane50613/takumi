@@ -100,9 +100,9 @@ impl CounterFunction {
       None
     };
     let style = if input.try_parse(Parser::expect_comma).is_ok() {
-      let token = input.next()?.clone();
+      let token = input.next()?;
 
-      match &token {
+      match token {
         Token::Ident(ident) => ListStyleType::from_ident(ident),
         _ => None,
       }
@@ -194,9 +194,9 @@ fn parse_alternative_text<'i>(
 
     if matches!(item, ContentItem::Image(_)) {
       input.reset(&start);
-      let token = input.next()?.clone();
+      let token = input.next()?;
 
-      return Err(unexpected_token!(ContentItem, &token));
+      return Err(unexpected_token!(ContentItem, token));
     }
 
     items.push(item);
@@ -219,21 +219,21 @@ impl<'i> FromCss<'i> for ContentItem {
       input.reset(&start);
     }
 
-    let token = input.next()?.clone();
+    let token = input.next()?;
     match token {
       Token::QuotedString(value) => Ok(ContentItem::Text(value.as_ref().into())),
-      Token::Function(ref name) if name.eq_ignore_ascii_case("attr") => {
+      Token::Function(name) if name.eq_ignore_ascii_case("attr") => {
         parse_nested_block(input, AttrRef::from_css).map(ContentItem::Attr)
       }
-      Token::Function(ref name) if name.eq_ignore_ascii_case("counter") => {
+      Token::Function(name) if name.eq_ignore_ascii_case("counter") => {
         parse_nested_block(input, |input| CounterFunction::parse(input, false))
           .map(ContentItem::Counter)
       }
-      Token::Function(ref name) if name.eq_ignore_ascii_case("counters") => {
+      Token::Function(name) if name.eq_ignore_ascii_case("counters") => {
         parse_nested_block(input, |input| CounterFunction::parse(input, true))
           .map(ContentItem::Counter)
       }
-      other => Err(unexpected_token!(Self, &other)),
+      other => Err(unexpected_token!(Self, other)),
     }
   }
 

@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, lerp,
   tw::TailwindPropertyParser, unexpected_token,
 };
 
@@ -18,15 +18,8 @@ impl Default for FontStretch {
 }
 
 impl ComputedValue for FontStretch {
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    *self = FontStretch::from_percentage(lerp(from.percentage(), to.percentage(), progress));
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    FontStretch::from_percentage(lerp(from.percentage(), to.percentage(), at.progress))
   }
 }
 

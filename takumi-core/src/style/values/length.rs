@@ -1,3 +1,4 @@
+use crate::style::InterpolationContext;
 use std::{fmt, ops::Neg};
 
 pub(crate) use crate::units::{
@@ -7,9 +8,8 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    AbsoluteColor, AspectRatio, CalculationValue, ComputedValue, FromCss, FromCssStr, MathExpr,
-    ParseMode, ParseResult, SizingContext, ToCss, ValueError, discrete, is_math_function, lerp,
-    parse_length,
+    AspectRatio, CalculationValue, ComputedValue, FromCss, FromCssStr, MathExpr, ParseMode,
+    ParseResult, SizingContext, ToCss, ValueError, discrete, is_math_function, lerp, parse_length,
     tw::{Namespace, TW_VAR_SPACING, TailwindPropertyParser},
     unexpected_token,
     values::{
@@ -449,10 +449,10 @@ impl Length {
     mode: ParseMode,
   ) -> ParseResult<'i, Self> {
     let state = input.state();
-    let token = input.next()?.clone();
+    let token = input.next()?;
 
-    if matches!(&token, Token::Ident(ident) if ident.eq_ignore_ascii_case("auto")) {
-      return Err(unexpected_token!(&token));
+    if matches!(token, Token::Ident(ident) if ident.eq_ignore_ascii_case("auto")) {
+      return Err(unexpected_token!(token));
     }
 
     input.reset(&state);
@@ -745,17 +745,10 @@ impl ComputedValue for Length {
     Some(Self::zero())
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    *self = interpolate_length(from, to, progress)
-      .or_else(|| interpolate_mixed_length(from, to, progress, sizing))
-      .unwrap_or_else(|| discrete(from, to, progress));
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    interpolate_length(from, to, at.progress)
+      .or_else(|| interpolate_mixed_length(from, to, at.progress, at.sizing))
+      .unwrap_or_else(|| discrete(from, to, at.progress))
   }
 }
 

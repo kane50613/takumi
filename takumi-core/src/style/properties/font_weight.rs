@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, lerp,
   parse_calc_number_expression,
   tw::{Namespace, TailwindPropertyParser},
   unexpected_token,
@@ -52,15 +52,8 @@ fn lighter(weight: f32) -> f32 {
 }
 
 impl ComputedValue for FontWeight {
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    *self = FontWeight::from(lerp(from.value(), to.value(), progress));
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    FontWeight::from(lerp(from.value(), to.value(), at.progress))
   }
 }
 

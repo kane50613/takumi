@@ -1,3 +1,4 @@
+use crate::style::InterpolationContext;
 use std::fmt;
 
 use cssparser::{Parser, Token, match_ignore_ascii_case};
@@ -5,8 +6,8 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use crate::{
   context::ResolvedStyle,
   style::{
-    AbsoluteColor, ComputedValue, FromCss, Length, ListInterpolationStrategy, MathExpr, ParseMode,
-    ParseResult, SizingContext, SpacePair, ToCss, impl_length_variant, parse_comma_list,
+    ComputedValue, FromCss, Length, ListInterpolationStrategy, MathExpr, ParseMode, ParseResult,
+    SizingContext, SpacePair, ToCss, impl_length_variant, parse_comma_list,
     tw::TailwindPropertyParser, unexpected_token,
   },
 };
@@ -45,9 +46,24 @@ pub enum PositionComponent {
 }
 
 impl PositionComponent {
+  fn as_length(&self) -> &Length {
+    match self {
+      Self::Length(length) => length,
+      Self::KeywordX(PositionKeywordX::Center) | Self::KeywordY(PositionKeywordY::Center) => {
+        &Length::Percentage(50.0)
+      }
+      Self::KeywordX(PositionKeywordX::Left) | Self::KeywordY(PositionKeywordY::Top) => {
+        &Length::Percentage(0.0)
+      }
+      Self::KeywordX(PositionKeywordX::Right) | Self::KeywordY(PositionKeywordY::Bottom) => {
+        &Length::Percentage(100.0)
+      }
+    }
+  }
+
   /// Where this component lands in `available` space, `auto` centring.
   pub fn resolve(self, context: &ResolvedStyle, available: f32) -> f32 {
-    match Length::from(self) {
+    match self.as_length() {
       Length::Auto => available * 0.5,
       length => length.to_px(&context.sizing, available),
     }
@@ -57,21 +73,8 @@ impl PositionComponent {
 impl ComputedValue for PositionComponent {
   impl_length_variant!(make_computed);
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = PositionComponent::Length(Length::interpolated(
-      &Length::from(from.clone()),
-      &Length::from(to.clone()),
-      progress,
-      sizing,
-      current_color,
-    ));
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    PositionComponent::Length(at.between(from.as_length(), to.as_length()))
   }
 }
 
@@ -84,17 +87,8 @@ impl From<Length> for PositionComponent {
 impl From<PositionComponent> for Length {
   fn from(component: PositionComponent) -> Self {
     match component {
-      PositionComponent::KeywordX(keyword) => match keyword {
-        PositionKeywordX::Center => Self::Percentage(50.0),
-        PositionKeywordX::Left => Self::Percentage(0.0),
-        PositionKeywordX::Right => Self::Percentage(100.0),
-      },
-      PositionComponent::KeywordY(keyword) => match keyword {
-        PositionKeywordY::Center => Self::Percentage(50.0),
-        PositionKeywordY::Top => Self::Percentage(0.0),
-        PositionKeywordY::Bottom => Self::Percentage(100.0),
-      },
       PositionComponent::Length(length) => length,
+      keyword => keyword.as_length().clone(),
     }
   }
 }
@@ -112,17 +106,8 @@ impl ComputedValue for PositionValue {
     ListInterpolationStrategy::RepeatToLcm
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    self
-      .0
-      .interpolate(&from.0, &to.0, progress, sizing, current_color);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(at.between(&from.0, &to.0))
   }
 }
 
@@ -143,8 +128,8 @@ impl PositionValue {
   /// Resolves the position to a pixel point within the border box.
   pub(crate) fn to_point(&self, sizing: &SizingContext, width: f32, height: f32) -> (f32, f32) {
     (
-      Length::from(self.0.x.clone()).to_px(sizing, width),
-      Length::from(self.0.y.clone()).to_px(sizing, height),
+      self.0.x.as_length().to_px(sizing, width),
+      self.0.y.as_length().to_px(sizing, height),
     )
   }
 }
@@ -254,12 +239,7 @@ impl PositionValue {
     let third = first
       .keyword()
       .filter(|_| second.keyword().is_some() != next_is_ident(input))
-      .filter(|_| {
-        !second
-          .keyword()
-          .unwrap_or_else(|| first.clone())
-          .is_center()
-      })
+      .filter(|_| !second.keyword().unwrap_or(&first).is_center())
       .and_then(|_| input.try_parse(|input| edges.component(input, mode)).ok());
     let fourth = third
       .as_ref()
@@ -270,7 +250,7 @@ impl PositionValue {
     if let Some(third) = third
       && (fourth.is_some() || syntax == PositionSyntax::Background)
     {
-      return Self::from_edges(&[Some(first), Some(second), Some(third), fourth])
+      return Self::from_edges([first, second, third].into_iter().chain(fourth))
         .ok_or_else(|| input.new_error_for_next_token());
     }
 
@@ -314,37 +294,30 @@ impl PositionValue {
   }
 
   /// Blink's `PositionFromThreeOrFourValues`: each side keyword, with the offset after it.
-  fn from_edges(values: &[Option<PositionComponent>]) -> Option<Self> {
+  fn from_edges(values: impl Iterator<Item = PositionComponent>) -> Option<Self> {
     let mut x = None;
     let mut y = None;
     let mut center = false;
-    let mut index = 0;
-
-    while let Some(Some(keyword)) = values.get(index) {
-      let offset = match values.get(index + 1) {
-        // An offset takes a length or percentage, never `auto`.
-        Some(Some(PositionComponent::Length(Length::Auto))) => return None,
-        Some(Some(PositionComponent::Length(offset))) => {
-          index += 1;
-          Some(offset.clone())
-        }
+    let mut values = values.peekable();
+    while let Some(keyword) = values.next() {
+      let offset = match values.next_if(|value| matches!(value, PositionComponent::Length(_))) {
+        Some(PositionComponent::Length(Length::Auto)) => return None,
+        Some(PositionComponent::Length(offset)) => Some(offset),
         _ => None,
       };
-
-      index += 1;
-
       if keyword.is_center() {
         center = true;
         continue;
       }
 
+      let horizontal = keyword.is_horizontal_side();
       let near = matches!(
         keyword,
         PositionComponent::KeywordX(PositionKeywordX::Left)
           | PositionComponent::KeywordY(PositionKeywordY::Top)
       );
       let component = match offset {
-        None => keyword.clone(),
+        None => keyword,
         Some(offset) if near => PositionComponent::Length(offset),
         Some(Length::Percentage(percent)) => {
           PositionComponent::Length(Length::Percentage(100.0 - percent))
@@ -352,7 +325,7 @@ impl PositionValue {
         Some(offset) => PositionComponent::Length(MathExpr::from_far_edge(offset)?),
       };
 
-      if keyword.is_horizontal_side() {
+      if horizontal {
         x = Some(component);
       } else {
         y = Some(component);
@@ -421,8 +394,8 @@ impl<'i> FromCss<'i> for PositionValue {
 
 impl PositionComponent {
   /// The component when it is a keyword.
-  fn keyword(&self) -> Option<Self> {
-    (!matches!(self, Self::Length(_))).then(|| self.clone())
+  fn keyword(&self) -> Option<&Self> {
+    (!matches!(self, Self::Length(_))).then_some(self)
   }
 
   fn is_center(&self) -> bool {

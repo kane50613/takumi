@@ -241,14 +241,12 @@ const LIST_STYLE_TYPE_TOKENS: &[&str] = &[
 
 impl<'i> FromCss<'i> for ListStyleType {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let token = input.next()?.clone();
+    let token = input.next()?;
 
     match token {
-      Token::QuotedString(ref value) => Ok(ListStyleType::String(value.as_ref().into())),
-      Token::Ident(ref ident) => {
-        Self::from_ident(ident).ok_or_else(|| unexpected_token!(Self, &token))
-      }
-      other => Err(unexpected_token!(Self, &other)),
+      Token::QuotedString(value) => Ok(ListStyleType::String(value.as_ref().into())),
+      Token::Ident(ident) => Self::from_ident(ident).ok_or_else(|| unexpected_token!(Self, token)),
+      other => Err(unexpected_token!(Self, other)),
     }
   }
 
@@ -312,8 +310,8 @@ impl<'i> FromCss<'i> for ListStyleShorthand {
         continue;
       }
 
-      let token = input.next()?.clone();
-      return Err(unexpected_token!(Self, &token));
+      let token = input.next()?;
+      return Err(unexpected_token!(Self, token));
     }
 
     Ok(Self {

@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, FromCssStr, ParseMode, ParseResult, SizingContext, ToCss,
+  ComputedValue, FromCss, FromCssStr, InterpolationContext, ParseMode, ParseResult, ToCss,
   discrete, lerp,
   tw::{Namespace, TailwindPropertyParser},
 };
@@ -55,23 +55,16 @@ impl AspectRatio {
 }
 
 impl ComputedValue for AspectRatio {
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    *self = match (*from, *to) {
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (*from, *to) {
       (AspectRatio::Ratio(lhs), AspectRatio::Ratio(rhs)) => {
-        AspectRatio::Ratio(Self::mix(lhs, rhs, progress))
+        AspectRatio::Ratio(Self::mix(lhs, rhs, at.progress))
       }
       (AspectRatio::AutoRatio(lhs), AspectRatio::AutoRatio(rhs)) => {
-        AspectRatio::AutoRatio(Self::mix(lhs, rhs, progress))
+        AspectRatio::AutoRatio(Self::mix(lhs, rhs, at.progress))
       }
-      _ => discrete(from, to, progress),
-    };
+      _ => discrete(from, to, at.progress),
+    }
   }
 }
 

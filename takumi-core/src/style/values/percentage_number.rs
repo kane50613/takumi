@@ -6,7 +6,7 @@ use std::{
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, lerp,
   parse_number_value, parse_percentage_value, tw::TailwindPropertyParser,
 };
 
@@ -20,15 +20,8 @@ impl ComputedValue for PercentageNumber {
     Some(Self::default())
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    self.0 = lerp(from.0, to.0, progress);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(lerp(from.0, to.0, at.progress))
   }
 }
 

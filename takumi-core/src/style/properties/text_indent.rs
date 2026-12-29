@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete, unexpected_token,
+  ComputedValue, FromCss, InterpolationContext, Length, ParseMode, ParseResult, SizingContext,
+  ToCss, discrete, unexpected_token,
 };
 
 /// Controls indentation of the first line, or hanging/each-line variants.
@@ -53,19 +53,12 @@ impl ComputedValue for TextIndent {
     self.amount.make_computed(sizing);
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    self
-      .amount
-      .interpolate(&from.amount, &to.amount, progress, sizing, current_color);
-    self.each_line = discrete(&from.each_line, &to.each_line, progress);
-    self.hanging = discrete(&from.hanging, &to.hanging, progress);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self {
+      amount: at.between(&from.amount, &to.amount),
+      each_line: discrete(&from.each_line, &to.each_line, at.progress),
+      hanging: discrete(&from.hanging, &to.hanging, at.progress),
+    }
   }
 }
 

@@ -4,7 +4,7 @@ use cssparser::ParseError as CssParseError;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, CssExpectedMessage, FromCss, Length, NonNegative, ParseMode,
+  ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative, ParseMode,
   ParseResult, SizingContext, SpacePair, ToCss, impl_css_enum, tw::TailwindPropertyParser,
 };
 
@@ -75,17 +75,8 @@ impl ComputedValue for BorderSpacing {
     self.0.make_computed(sizing);
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    self
-      .0
-      .interpolate(&from.0, &to.0, progress, sizing, current_color);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(at.between(&from.0, &to.0))
   }
 }
 
