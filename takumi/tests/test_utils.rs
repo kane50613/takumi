@@ -20,7 +20,9 @@ use takumi::{
   write_image,
 };
 use takumi::{prelude::SvgOptions, render_svg as svg_render};
-use takumi_core::resources::{cache::Cache, image::ImageSource, image_buffer::demultiply_pixel};
+use takumi_core::resources::{
+  cache::Cache, image::ImageSource, image_buffer::demultiply_pixel, webp_reader::WebpReader,
+};
 
 const TEST_FONTS: &[(&str, &str, GenericFamily)] = &[
   (
@@ -454,6 +456,12 @@ fn create_test_context() -> Fonts {
 
 /// Decodes PNG, JPEG, or WebP `bytes` to straight-alpha RGBA. Returns the width, height, and pixels.
 pub fn decode_rgba(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+  if bytes.starts_with(b"RIFF") {
+    let reader = WebpReader::new(bytes).unwrap();
+    let (width, height) = reader.size();
+    return (width, height, reader.read_rgba().unwrap());
+  }
+
   if bytes.starts_with(b"\x89PNG") {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
 

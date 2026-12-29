@@ -1,76 +1,28 @@
-//! WebP stills and animations: libwebp on native targets, Takumi's reader on
-//! wasm, and header-only sizing when the decoder is compiled out.
-
-use super::{DecodeError, DecodeResult, DecodeTarget};
-#[cfg(feature = "webp")]
-use std::sync::Arc;
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-use std::{
-  marker::PhantomData,
-  mem::MaybeUninit,
-  ptr::{self, NonNull},
-  slice,
-};
-
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-use libwebp_sys::{
-  VP8StatusCode, WEBP_CSP_MODE, WebPAnimDecoder, WebPAnimDecoderDelete, WebPAnimDecoderGetInfo,
-  WebPAnimDecoderGetNext, WebPAnimDecoderHasMoreFrames, WebPAnimDecoderNew, WebPAnimDecoderOptions,
-  WebPAnimDecoderOptionsInit, WebPAnimInfo, WebPBitstreamFeatures, WebPData, WebPDecode,
-  WebPDecoderConfig, WebPGetFeatures, WebPRGBABuffer,
-};
-
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-use super::detect_image_format;
 #[cfg(not(feature = "webp"))]
 use super::header_dimensions;
+use super::{DecodeError, DecodeResult, DecodeTarget};
 #[cfg(feature = "webp")]
 use super::{
-  DecodeFailure, DetectedImageFormat, Dispose, FrameInfo, ImageLimits, check_pixel_budget,
-  covers_canvas, fit_to_target, rgba_buffer, webp_chunks,
+  DecodeFailure, DetectedImageFormat, FrameInfo, ImageLimits, check_pixel_budget, fit_to_target,
+  rgba_buffer, webp_chunks,
 };
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-use crate::resources::animated::AnimatedFormat;
 use crate::resources::image_buffer::ImageBuffer;
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-use crate::resources::image_buffer::rgba_len;
-#[cfg(all(target_arch = "wasm32", feature = "webp"))]
+#[cfg(feature = "webp")]
 use crate::resources::webp_reader::WebpReader;
+#[cfg(feature = "webp")]
+use std::sync::Arc;
 
-#[cfg(all(target_arch = "wasm32", feature = "webp"))]
+#[cfg(feature = "webp")]
 fn open(bytes: &[u8]) -> DecodeResult<WebpReader<'_>> {
   WebpReader::new(bytes).map_err(|failure| webp_error(classify(bytes, failure)))
 }
 
-#[cfg(all(target_arch = "wasm32", feature = "webp"))]
+#[cfg(feature = "webp")]
 pub(crate) fn webp_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   Ok(open(bytes)?.size())
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-pub(crate) fn webp_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  let mut features = MaybeUninit::<WebPBitstreamFeatures>::uninit();
-  let status = unsafe {
-    // SAFETY: `bytes.as_ptr()` is valid for `bytes.len()` bytes for the duration of the call,
-    // and `features` is writable for one `WebPBitstreamFeatures`.
-    WebPGetFeatures(bytes.as_ptr(), bytes.len(), features.as_mut_ptr())
-  };
-
-  if status != VP8StatusCode::VP8_STATUS_OK {
-    return Err(webp_error(status));
-  }
-
-  // SAFETY: `WebPGetFeatures` fills every field before it reports success.
-  let features = unsafe { features.assume_init() };
-
-  if features.width <= 0 || features.height <= 0 {
-    return Err(webp_error(DecodeFailure::Malformed));
-  }
-
-  Ok((features.width as u32, features.height as u32))
-}
-
-#[cfg(all(target_arch = "wasm32", feature = "webp"))]
+#[cfg(feature = "webp")]
 pub(super) fn decode_webp(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   let reader = open(bytes)?;
   let size = reader.size();
@@ -84,92 +36,35 @@ pub(super) fn decode_webp(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   rgba_buffer(pixels, size)
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-pub(super) fn decode_webp(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
-  if is_animated_webp(bytes) {
-    return decode_animated_webp_first_frame(bytes);
-  }
-
-  let (width, height) = webp_dimensions(bytes)?;
-
-  check_pixel_budget(width, height)?;
-  decode_webp_into(bytes, width, height, false)
-}
-
-/// Decodes a WebP at the target size through libwebp's rescaler, `None` when it cannot.
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
+#[cfg(feature = "webp")]
 pub(super) fn decode_webp_scaled(
   bytes: &[u8],
   target: DecodeTarget,
 ) -> Option<DecodeResult<ImageBuffer>> {
-  if !matches!(detect_image_format(bytes), Some(DetectedImageFormat::WebP))
-    || is_animated_webp(bytes)
-  {
+  if !bytes.starts_with(b"RIFF") || is_animated_webp(bytes) {
     return None;
   }
-
-  let (native_width, native_height) = webp_dimensions(bytes).ok()?;
-  if !target.shrinks(native_width, native_height) {
+  let reader = open(bytes).ok()?;
+  let (w, h) = reader.size();
+  if !target.shrinks(w, h) {
     return None;
   }
-
-  let DecodeTarget { width, height, .. } = target;
-
-  i32::try_from(width).ok()?;
-  i32::try_from(height).ok()?;
-
-  if let Err(error) =
-    check_pixel_budget(native_width, native_height).and_then(|()| check_pixel_budget(width, height))
-  {
-    return Some(Err(error));
-  }
-
-  Some(decode_webp_into(bytes, width, height, true))
+  let size = (target.width, target.height);
+  Some(
+    check_pixel_budget(w, h)
+      .and_then(|()| check_pixel_budget(size.0, size.1))
+      .and_then(|()| {
+        let pixels = reader
+          .scaled((size.0 as usize, size.1 as usize))
+          .map_err(|failure| webp_error(classify(bytes, failure)))?;
+        rgba_buffer(pixels, size)
+      }),
+  )
 }
 
-/// Decodes into a caller-owned buffer sized `width` x `height`; with `scale`,
-/// libwebp rescales to those dimensions, otherwise they must be the native ones.
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-fn decode_webp_into(
-  bytes: &[u8],
-  width: u32,
-  height: u32,
-  scale: bool,
-) -> DecodeResult<ImageBuffer> {
-  let buffer_len = rgba_len(width, height).ok_or(DecodeError::InvalidBuffer)?;
-  let stride = i32::try_from(width)
-    .ok()
-    .and_then(|w| w.checked_mul(4))
-    .ok_or(DecodeError::InvalidBuffer)?;
-  let mut image_data = vec![0u8; buffer_len];
-
-  let mut config = WebPDecoderConfig::new().map_err(|()| webp_error(DecodeFailure::Malformed))?;
-  if scale {
-    config.options.use_scaling = 1;
-    config.options.scaled_width = width as i32;
-    config.options.scaled_height = height as i32;
-  }
-  config.output.colorspace = WEBP_CSP_MODE::MODE_RGBA;
-  config.output.is_external_memory = 1;
-  config.output.u.RGBA = WebPRGBABuffer {
-    rgba: image_data.as_mut_ptr(),
-    stride,
-    size: buffer_len,
-  };
-
-  let status = unsafe {
-    // SAFETY: `bytes.as_ptr()` is valid for `bytes.len()` bytes for the duration of the call,
-    // and `config.output` points at `image_data`, which outlives the call and is sized for
-    // `width` x `height` RGBA. External memory means libwebp allocates no output buffer of
-    // its own.
-    WebPDecode(bytes.as_ptr(), bytes.len(), &mut config)
-  };
-
-  if status != VP8StatusCode::VP8_STATUS_OK {
-    return Err(webp_error(status));
-  }
-
-  rgba_buffer(image_data, (width, height))
+#[cfg(not(feature = "webp"))]
+pub(super) fn decode_webp_scaled(_: &[u8], _: DecodeTarget) -> Option<DecodeResult<ImageBuffer>> {
+  None
 }
 
 /// Whether the `VP8X` header sets the animation flag.
@@ -190,175 +85,16 @@ pub(crate) fn webp_frame_infos(
   bytes: &[u8],
   limits: ImageLimits,
 ) -> DecodeResult<Box<[FrameInfo]>> {
-  let (width, height) = webp_dimensions(bytes)?;
+  let reader = open(bytes)?;
+  let (width, height) = reader.size();
   let frame_limit = limits.webp().frame_count(width, height)?;
-  let mut frames = Vec::new();
 
-  for (id, payload) in webp_chunks(bytes) {
-    if &id != b"ANMF" {
-      continue;
-    }
-    if frames.len() >= frame_limit {
-      break;
-    }
-
-    let Some(header) = anmf_header(payload) else {
-      break;
-    };
-
-    frames.push(FrameInfo {
-      rect: anmf_rect(header),
-      duration_ms: read_u24(header, 12).max(1),
-      blends: header[15] & 0b0000_0010 == 0,
-      dispose: if header[15] & 0b0000_0001 == 0 {
-        Dispose::Keep
-      } else {
-        Dispose::Background
-      },
-    });
-  }
-
-  Ok(frames.into())
+  Ok(reader.frame_infos().take(frame_limit).collect())
 }
 
 /// Decodes animated WebP frames in stream order, passing each frame past the first `skip` to
 /// `push`, up to `limit` pushed frames.
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-pub(crate) fn decode_webp_frames(
-  bytes: &[u8],
-  limits: ImageLimits,
-  skip: usize,
-  limit: Option<usize>,
-  target: Option<DecodeTarget>,
-  push: &mut dyn FnMut(Arc<ImageBuffer>),
-) -> DecodeResult<bool> {
-  let (width, height) = webp_dimensions(bytes)?;
-
-  // The decoder allocates two canvases when it is created.
-  check_pixel_budget(width, height)?;
-
-  let frame_limit = limits.webp().frame_count(width, height)?;
-  let mut decoder = AnimDecoder::new(bytes)?;
-
-  if decoder.canvas != (width, height) {
-    return Err(webp_error(DecodeFailure::Malformed));
-  }
-
-  let target = target.filter(|target| target.shrinks(width, height));
-  let mut pushed = 0_usize;
-
-  for index in 0..frame_limit {
-    if limit.is_some_and(|limit| pushed >= limit) {
-      return Ok(false);
-    }
-
-    let canvas = match decoder.next_frame() {
-      Some(Some(canvas)) => canvas,
-      None => return Ok(true),
-      Some(None) if index == 0 => {
-        return Err(webp_error(DecodeFailure::Malformed));
-      }
-      Some(None) => return Ok(true),
-    };
-
-    if index < skip {
-      continue;
-    }
-
-    push(Arc::new(webp_canvas_to_buffer(
-      canvas, width, height, target,
-    )?));
-    pushed += 1;
-  }
-
-  Ok(false)
-}
-
-/// libwebp's animation decoder, which composites each frame onto the canvas as Blink's
-/// `WEBPImageDecoder` does. It reads `bytes` in place rather than copying them.
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-struct AnimDecoder<'a> {
-  decoder: NonNull<WebPAnimDecoder>,
-  canvas: (u32, u32),
-  bytes: PhantomData<&'a [u8]>,
-}
-
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-impl<'a> AnimDecoder<'a> {
-  fn new(bytes: &'a [u8]) -> DecodeResult<Self> {
-    let mut options = MaybeUninit::<WebPAnimDecoderOptions>::zeroed();
-    // SAFETY: `options` is valid for writes, and initializing it reads nothing.
-    if unsafe { WebPAnimDecoderOptionsInit(options.as_mut_ptr()) } == 0 {
-      return Err(webp_error(DecodeFailure::Malformed));
-    }
-    // SAFETY: `WebPAnimDecoderOptionsInit` filled every field.
-    let mut options = unsafe { options.assume_init() };
-
-    options.color_mode = WEBP_CSP_MODE::MODE_RGBA;
-    options.use_threads = 0;
-
-    let data = WebPData {
-      bytes: bytes.as_ptr(),
-      size: bytes.len(),
-    };
-    // SAFETY: `data` points at `bytes`, which the returned decoder borrows for `'a`.
-    let decoder = NonNull::new(unsafe { WebPAnimDecoderNew(&data, &options) })
-      .ok_or_else(|| webp_error(classify(bytes, DecodeFailure::Malformed)))?;
-    let mut info = MaybeUninit::<WebPAnimInfo>::zeroed();
-    // SAFETY: `decoder` is live and `info` is valid for writes.
-    let info_ok = unsafe { WebPAnimDecoderGetInfo(decoder.as_ptr(), info.as_mut_ptr()) } != 0;
-    // SAFETY: zeroed is a valid `WebPAnimInfo`, and a successful call filled it.
-    let info = unsafe { info.assume_init() };
-    let decoder = Self {
-      decoder,
-      canvas: (info.canvas_width, info.canvas_height),
-      bytes: PhantomData,
-    };
-
-    if !info_ok {
-      return Err(webp_error(DecodeFailure::Malformed));
-    }
-    Ok(decoder)
-  }
-
-  /// The canvas after the next frame, `None` past the last one, or `Some(None)` when that frame
-  /// fails to decode.
-  fn next_frame(&mut self) -> Option<Option<&[u8]>> {
-    // SAFETY: the decoder is live.
-    if unsafe { WebPAnimDecoderHasMoreFrames(self.decoder.as_ptr()) } == 0 {
-      return None;
-    }
-
-    let mut canvas = ptr::null_mut();
-    let mut timestamp = 0;
-    // SAFETY: the decoder is live and both outputs are valid for writes.
-    let decoded =
-      unsafe { WebPAnimDecoderGetNext(self.decoder.as_ptr(), &mut canvas, &mut timestamp) } != 0;
-
-    if !decoded || canvas.is_null() {
-      return Some(None);
-    }
-
-    let (width, height) = self.canvas;
-    // SAFETY: libwebp hands back a `width * height` RGBA canvas it owns until the next call or
-    // the decoder's deletion, both of which need `&mut self`.
-    Some(Some(unsafe {
-      slice::from_raw_parts(canvas, width as usize * height as usize * 4)
-    }))
-  }
-}
-
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-impl Drop for AnimDecoder<'_> {
-  fn drop(&mut self) {
-    // SAFETY: the decoder was created in `new` and is deleted once.
-    unsafe { WebPAnimDecoderDelete(self.decoder.as_ptr()) };
-  }
-}
-
-/// Decodes animated WebP frames in stream order, passing each frame past the first `skip` to
-/// `push`, up to `limit` pushed frames.
-#[cfg(all(target_arch = "wasm32", feature = "webp"))]
+#[cfg(feature = "webp")]
 pub(crate) fn decode_webp_frames(
   bytes: &[u8],
   limits: ImageLimits,
@@ -399,15 +135,7 @@ pub(crate) fn decode_webp_frames(
   Ok(false)
 }
 
-/// The first frame, for the still-image decode paths.
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-fn decode_animated_webp_first_frame(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
-  AnimatedFormat::WebP
-    .frame(bytes, 0, None, ImageLimits::default())?
-    .ok_or(DecodeError::InvalidBuffer)
-}
-
-/// Decodes frame `index` alone when it covers the canvas without blending, `None` otherwise.
+/// Decodes a frame known to be independent of earlier frames.
 #[cfg(feature = "webp")]
 pub(crate) fn decode_webp_frame_alone(
   bytes: &[u8],
@@ -415,140 +143,13 @@ pub(crate) fn decode_webp_frame_alone(
   index: usize,
   target: Option<DecodeTarget>,
 ) -> Option<ImageBuffer> {
-  let read_24 = |bytes: &[u8], offset: usize| {
-    Some(u32::from_le_bytes([
-      *bytes.get(offset)?,
-      *bytes.get(offset + 1)?,
-      *bytes.get(offset + 2)?,
-      0,
-    ]))
-  };
-
-  // One walk for both: `VP8X` carries the canvas size, the Nth `ANMF` the frame.
-  let mut canvas = None;
-  let mut payload = None;
-  let mut seen = 0;
-  for (id, chunk) in webp_chunks(bytes) {
-    match &id {
-      b"VP8X" => canvas = Some((read_24(chunk, 4)? + 1, read_24(chunk, 7)? + 1)),
-      b"ANMF" if seen == index => {
-        payload = Some(chunk);
-        break;
-      }
-      b"ANMF" => seen += 1,
-      _ => {}
-    }
-  }
-
-  let (canvas_width, canvas_height) = canvas?;
-  let limits = limits.webp();
-  limits.check(canvas_width, canvas_height).ok()?;
-  let payload = payload?;
-  let rect = anmf_rect(anmf_header(payload)?);
-  limits.check(rect.2, rect.3).ok()?;
-
-  let still = webp_frame_as_still(payload.get(16..)?, rect.2, rect.3)?;
-
-  // The `ANMF` rectangle only claims a size; the bitstream is what has one.
-  if webp_dimensions(&still).ok()? != (rect.2, rect.3) {
-    return None;
-  }
-  let frame = decode_webp(&still).ok()?;
-
-  // A frame filling the canvas is the canvas; a smaller one lands on a cleared
-  // canvas, which is what its predecessors would have left behind.
-  let buffer = if covers_canvas(rect, (canvas_width, canvas_height)) {
-    frame
-  } else {
-    place_on_canvas(&frame, rect, (canvas_width, canvas_height))?
-  };
-
-  fit_to_target(buffer, target).ok()
-}
-
-/// The fixed `ANMF` header: x, y, width, height and duration as 24-bit values, then flags.
-#[cfg(feature = "webp")]
-fn anmf_header(payload: &[u8]) -> Option<&[u8; 16]> {
-  payload.first_chunk()
-}
-
-/// The frame rectangle an `ANMF` header claims, as `(x, y, width, height)`.
-#[cfg(feature = "webp")]
-fn anmf_rect(header: &[u8; 16]) -> (u32, u32, u32, u32) {
-  (
-    read_u24(header, 0) * 2,
-    read_u24(header, 3) * 2,
-    read_u24(header, 6) + 1,
-    read_u24(header, 9) + 1,
-  )
-}
-
-#[cfg(feature = "webp")]
-fn read_u24(header: &[u8; 16], offset: usize) -> u32 {
-  u32::from_le_bytes([header[offset], header[offset + 1], header[offset + 2], 0])
-}
-
-/// Copies `frame` onto a cleared canvas at `rect`, clipping the part that falls outside.
-#[cfg(feature = "webp")]
-fn place_on_canvas(
-  frame: &ImageBuffer,
-  rect: (u32, u32, u32, u32),
-  (canvas_width, canvas_height): (u32, u32),
-) -> Option<ImageBuffer> {
-  let mut canvas = vec![0; canvas_width as usize * canvas_height as usize * 4];
-  let stride = canvas_width as usize * 4;
-  let span = rect.2.min(canvas_width.saturating_sub(rect.0)) as usize * 4;
-  let rows = if span == 0 {
-    0
-  } else {
-    rect.3.min(canvas_height.saturating_sub(rect.1))
-  };
-
-  for row in 0..rows {
-    let source = row as usize * rect.2 as usize * 4;
-    let target = (rect.1 + row) as usize * stride + rect.0 as usize * 4;
-
-    canvas[target..target + span].copy_from_slice(&frame.data()[source..source + span]);
-  }
-  ImageBuffer::from_premultiplied_rgba(canvas, canvas_width, canvas_height)
-}
-
-/// Wraps one frame's bitstream in a RIFF container so the still decoder can read it.
-#[cfg(feature = "webp")]
-fn webp_frame_as_still(bitstream: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
-  let mut body = Vec::with_capacity(bitstream.len() + 18);
-
-  if bitstream.get(..4)? == b"ALPH" {
-    let (last_width, last_height) = (width.checked_sub(1)?, height.checked_sub(1)?);
-    body.extend_from_slice(b"VP8X");
-    body.extend_from_slice(&10_u32.to_le_bytes());
-    // Alpha flag, then the canvas size as two 24-bit values.
-    body.extend_from_slice(&[0b0001_0000, 0, 0, 0]);
-    body.extend_from_slice(&last_width.to_le_bytes()[..3]);
-    body.extend_from_slice(&last_height.to_le_bytes()[..3]);
-  }
-  body.extend_from_slice(bitstream);
-
-  let mut still = b"RIFF".to_vec();
-  still.extend_from_slice(&((body.len() + 4) as u32).to_le_bytes());
-  still.extend_from_slice(b"WEBP");
-  still.extend_from_slice(&body);
-
-  Some(still)
-}
-
-#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
-impl From<VP8StatusCode> for DecodeFailure {
-  fn from(status: VP8StatusCode) -> Self {
-    match status {
-      VP8StatusCode::VP8_STATUS_NOT_ENOUGH_DATA | VP8StatusCode::VP8_STATUS_SUSPENDED => {
-        Self::Truncated
-      }
-      VP8StatusCode::VP8_STATUS_OUT_OF_MEMORY => Self::TooLarge,
-      VP8StatusCode::VP8_STATUS_UNSUPPORTED_FEATURE => Self::Unsupported,
-      _ => Self::Malformed,
-    }
-  }
+  let reader = open(bytes).ok()?;
+  let size = reader.size();
+  limits.webp().check(size.0, size.1).ok()?;
+  // The reader keeps every frame within the canvas and checks the size of its picture before
+  // reading it.
+  let pixels = reader.read_frame_alone(index).ok()?;
+  fit_to_target(rgba_buffer(pixels, size).ok()?, target).ok()
 }
 
 /// `failure` for `bytes`, read as truncated when the file is shorter than its RIFF header declares.
@@ -591,33 +192,17 @@ pub(super) fn decode_webp(_bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   Err(DecodeError::Unsupported)
 }
 
-#[cfg(not(all(not(target_arch = "wasm32"), feature = "webp")))]
-pub(super) fn decode_webp_scaled(
-  _bytes: &[u8],
-  _target: DecodeTarget,
-) -> Option<DecodeResult<ImageBuffer>> {
-  None
-}
-
 #[cfg(all(test, feature = "webp"))]
 mod tests {
   use super::*;
   use crate::style::ImageScalingAlgorithm;
 
-  #[cfg(feature = "webp")]
-  #[test]
-  fn frames_starting_outside_the_canvas_place_nothing() {
-    let frame = ImageBuffer::from_premultiplied_rgba(vec![255; 2 * 2 * 4], 2, 2).unwrap();
-    let placed = place_on_canvas(&frame, (6, 3, 2, 2), (4, 4)).unwrap();
-
-    assert!(placed.data().iter().all(|byte| *byte == 0));
-  }
   use crate::resources::{
     image_decoder::{decode_bitmap_scaled, decode_image},
     image_resampler::resample_premultiplied,
+    webp_writer::encode_webp_lossless,
   };
 
-  #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
   fn target(width: u32, height: u32) -> DecodeTarget {
     DecodeTarget {
       width,
@@ -626,7 +211,6 @@ mod tests {
     }
   }
 
-  #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
   fn encode_test_webp(width: u32, height: u32) -> Vec<u8> {
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
     for y in 0..height {
@@ -635,29 +219,9 @@ mod tests {
       }
     }
 
-    let mut output = std::ptr::null_mut();
-    let size = unsafe {
-      // SAFETY: `rgba` holds `width * height` RGBA pixels with a `width * 4` stride; libwebp
-      // returns an owned buffer freed below with `WebPFree`.
-      libwebp_sys::WebPEncodeLosslessRGBA(
-        rgba.as_ptr(),
-        width as i32,
-        height as i32,
-        width as i32 * 4,
-        &mut output,
-      )
-    };
-    assert!(size > 0);
-
-    unsafe {
-      // SAFETY: `output` points to a `size`-byte buffer returned by libwebp.
-      let owned = std::slice::from_raw_parts(output, size).to_vec();
-      libwebp_sys::WebPFree(output.cast());
-      owned
-    }
+    encode_webp_lossless(&rgba, (width, height), false).unwrap()
   }
 
-  #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
   #[test]
   fn a_header_cut_short_is_truncated_not_malformed() {
     let bytes = encode_test_webp(40, 30);
@@ -689,10 +253,12 @@ mod tests {
   }
 
   /// An animation on a 4×4 canvas whose one frame claims to fill it with `picture`.
-  #[cfg(not(target_arch = "wasm32"))]
   fn animated_with(picture: &[u8]) -> Vec<u8> {
     let mut bytes = animated_head(0);
 
+    bytes.extend_from_slice(b"ANIM");
+    bytes.extend_from_slice(&6_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(b"ANMF");
     bytes.extend_from_slice(&(picture.len() as u32 + 16).to_le_bytes());
     bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 3, 0, 0, 3, 0, 0, 100, 0, 0, 0b10]);
@@ -703,7 +269,6 @@ mod tests {
     bytes
   }
 
-  #[cfg(not(target_arch = "wasm32"))]
   #[test]
   fn a_frame_alone_keeps_to_the_limits_and_its_claimed_size() {
     // The picture follows the 12-byte RIFF header.
@@ -717,11 +282,11 @@ mod tests {
 
     assert!(decode_webp_frame_alone(&fitting, limits, 0, None).is_some());
     assert!(decode_webp_frame_alone(&fitting, tight, 0, None).is_none());
+    assert!(webp_frame_infos(&fitting, tight).is_err());
     assert!(decode_webp_frame_alone(&larger, limits, 0, None).is_none());
     assert!(decode_webp_frames(&larger, limits, 0, None, None, &mut |_| {}).is_err());
   }
 
-  #[cfg(not(target_arch = "wasm32"))]
   #[test]
   fn an_animation_cut_short_is_truncated() {
     let failure = |bytes: &[u8]| {
@@ -769,7 +334,6 @@ mod tests {
     );
   }
 
-  #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
   #[test]
   fn webp_scaled_decode_approximates_full_decode() {
     let bytes = encode_test_webp(40, 30);
@@ -779,20 +343,15 @@ mod tests {
     let full = decode_image(&bytes).unwrap();
     let resized =
       resample_premultiplied(full.data(), (40, 30), (13, 9), ImageScalingAlgorithm::Auto).unwrap();
-    let max_diff = scaled
-      .data()
-      .iter()
-      .zip(resized.data())
-      .map(|(a, b)| a.abs_diff(*b))
-      .max()
-      .unwrap();
     assert!(
-      max_diff <= 16,
-      "libwebp rescaler drifted {max_diff} from CatmullRom"
+      scaled
+        .data()
+        .iter()
+        .zip(resized.data())
+        .all(|(a, b)| a.abs_diff(*b) <= 16)
     );
   }
 
-  #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
   #[test]
   fn webp_scaled_decode_skips_upscale() {
     let bytes = encode_test_webp(40, 30);

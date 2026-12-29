@@ -289,12 +289,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glob"
-version = "0.3.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
-
-[[package]]
 name = "harfrust"
 version = "0.16.2"
 source = "git+https://github.com/kane50613/harfrust?rev=2492964295bd0607d17ec8153e3e445ff91748ba#2492964295bd0607d17ec8153e3e445ff91748ba"
@@ -518,17 +512,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libwebp-sys"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9f5fb44f18054c7f3ceaab5c75ee33077edc79a25de3420eb8d7efda7b3de0e"
-dependencies = [
- "cc",
- "glob",
- "pkg-config",
-]
-
-[[package]]
 name = "libz-rs-sys"
 version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -637,12 +620,6 @@ checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
 dependencies = [
  "siphasher",
 ]
-
-[[package]]
-name = "pkg-config"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "png"
@@ -948,7 +925,6 @@ dependencies = [
  "icu_properties",
  "icu_segmenter",
  "imagesize",
- "libwebp-sys",
  "libz-rs-sys",
  "log",
  "pastey",
@@ -1008,7 +984,6 @@ dependencies = [
 name = "takumi-raster"
 version = "0.11.2"
 dependencies = [
- "libwebp-sys",
  "png",
  "rayon",
  "serde",
