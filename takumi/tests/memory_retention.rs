@@ -160,6 +160,7 @@ fn unique_text_card(index: usize) -> Node {
 /// holds, so unique-text floods plateau near the budget instead of growing by
 /// whatever allocation each mask arrived in (issue #1023).
 #[test]
+#[cfg_attr(debug_assertions, ignore = "takes 90 seconds unoptimized")]
 fn unique_text_renders_stay_near_glyph_cache_budget() {
   const WARMUP_RENDERS: usize = 8;
   const MEASURED_RENDERS: usize = 120;

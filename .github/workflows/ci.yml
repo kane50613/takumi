@@ -332,6 +332,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DELTA_BYTES: 65536
+          BROTLI_QUALITY: 9
         run: ../.github/scripts/report-binary-size.sh "@takumi-rs/core for Linux x64" core.linux-x64-gnu.node bindings-x86_64-unknown-linux-gnu
 
       - name: Upload artifact
@@ -359,7 +360,6 @@ jobs:
   # The targets nothing else in the pipeline reads; they take longer than every other job
   # put together, so only the release branches build them, right before they publish.
   build-napi-platforms:
-    if: github.event_name != 'pull_request'
     needs: build-helpers
     strategy:
       fail-fast: false
@@ -374,7 +374,7 @@ jobs:
           - host: macos-15
             target: aarch64-apple-darwin
             build: bun run build --target aarch64-apple-darwin
-          - host: macos-15-intel
+          - host: macos-15
             target: x86_64-apple-darwin
             build: bun run build --target x86_64-apple-darwin
           - host: ubuntu-24.04-arm
@@ -394,14 +394,13 @@ jobs:
   # The binaries the @takumi-rs/cli platform packages ship, and the archives `cargo binstall`
   # downloads from the takumi-cli release. Like the N-API platforms, only the release branches build them.
   build-cli:
-    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
         settings:
           - host: macos-15
             target: aarch64-apple-darwin
-          - host: macos-15-intel
+          - host: macos-15
             target: x86_64-apple-darwin
           - host: windows-2025
             target: x86_64-pc-windows-msvc
@@ -537,6 +536,10 @@ jobs:
           WPT_ROOT: ${{ runner.temp }}/wpt
           WPT_WRITE: ${{ runner.temp }}/wpt-reftests.txt
         run: cargo test --locked --profile wpt -p takumi --test wpt_reftests -- --nocapture
+
+      # A debug build ignores its slowest test.
+      - name: Run the memory tests
+        run: cargo test --locked --profile wpt -p takumi --test memory_retention
 
       # The tests that pass now, for a PR to adopt without running the suite locally:
       # `gh run download <run> -n wpt-reftests -D takumi/tests`.
@@ -1295,6 +1298,7 @@ jobs:
       [
         lint-and-format,
         test-rust,
+        test-wpt,
         test-js,
         test-bundlers,
         test-pdf-bundlers,
