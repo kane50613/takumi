@@ -16,7 +16,6 @@ use xxhash_rust::xxh3::Xxh3;
 use super::{FontError, FontRegistry, FontSource, Fonts, FontsSnapshot, SharedBytes};
 use crate::{
   fonts::{
-    css_font_selector::CssFontSelector,
     font_custom_platform_data::{FontCustomPlatformData, UNITS_PER_EM_RANGE},
     font_face::{FontFace, PendingSource},
   },
@@ -31,14 +30,12 @@ use crate::{
 /// An `@font-face` file the host has loaded, or failed to.
 #[derive(Clone)]
 pub(super) enum FontFile {
-  Loaded { data: SharedBytes, id: u64 },
+  Loaded(Arc<FontCustomPlatformData>),
   Failed,
 }
 
-/// The registries the `@font-face` rules of recent renders made, which a [`Cache`](crate::Cache)
-/// keeps so the same rules over the same fonts reuse their decoded faces. A file
-/// [`Fonts::forget_font_file`] releases stays held until the registries holding it are evicted.
-/// Each registry is weighed by the bytes of the font files its rules' faces hold.
+/// Registries made from local or pending sources. Only the host's file list and active
+/// renders hold downloaded faces, so forgetting the last URL releases the file.
 pub(crate) type DocumentRegistries = KindStore<Arc<FontRegistry>>;
 
 /// What a document's faces are made of: the registry they extend, and each face's descriptors,
@@ -73,31 +70,28 @@ impl Fonts {
       return Err(FontError::UnsupportedFormat);
     }
 
-    let registry = Arc::make_mut(&mut self.registry);
-    // Files with the same bytes share one copy, so a host that charges a file by its id charges what it holds.
-    let data = registry
+    let face = self
       .font_files
       .values()
       .find_map(|file| match file {
-        FontFile::Loaded { data, id: held } if *held == id => Some(Arc::clone(data)),
+        FontFile::Loaded(face) if face.id == id => Some(Arc::clone(face)),
         _ => None,
       })
-      .unwrap_or(data);
+      .or_else(|| self.registry.selector.platform_data(&data, id, 0))
+      .ok_or(FontError::UnsupportedFormat)?;
 
-    registry
-      .font_files
-      .insert(url.into(), FontFile::Loaded { data, id });
+    Arc::make_mut(&mut self.font_files).insert(url.into(), FontFile::Loaded(face));
 
     Ok(())
   }
 
   /// Lets go of the file `url` names, so a rule waits on it again; false when it held none.
   pub fn forget_font_file(&mut self, url: &str) -> bool {
-    if !self.registry.font_files.contains_key(url) {
+    if !self.font_files.contains_key(url) {
       return false;
     }
 
-    Arc::make_mut(&mut self.registry).font_files.remove(url);
+    Arc::make_mut(&mut self.font_files).remove(url);
 
     true
   }
@@ -106,9 +100,9 @@ impl Fonts {
   pub(crate) fn loaded_font_files(&self) -> FxHashMap<u64, Vec<Arc<str>>> {
     let mut files: FxHashMap<u64, Vec<Arc<str>>> = FxHashMap::default();
 
-    for (url, file) in &self.registry.font_files {
-      if let FontFile::Loaded { id, .. } = file {
-        files.entry(*id).or_default().push(Arc::clone(url));
+    for (url, file) in self.font_files.iter() {
+      if let FontFile::Loaded(face) = file {
+        files.entry(face.id).or_default().push(Arc::clone(url));
       }
     }
 
@@ -120,12 +114,10 @@ impl Fonts {
   /// source each rule reaches, so renders of one document with the same failures share its faces.
   pub fn with_failed_font_files(&self, urls: &[String]) -> Self {
     let mut fonts = self.clone();
-    let registry = Arc::make_mut(&mut fonts.registry);
+    let files = Arc::make_mut(&mut fonts.font_files);
 
     for url in urls {
-      registry
-        .font_files
-        .insert(url.as_str().into(), FontFile::Failed);
+      files.insert(url.as_str().into(), FontFile::Failed);
     }
 
     fonts
@@ -161,7 +153,7 @@ impl FontsSnapshot {
     let base = &self.0.registry;
     let sources: Vec<RuleSource> = rules
       .into_iter()
-      .filter_map(|rule| base.source_of(rule))
+      .filter_map(|rule| self.0.source_of(rule))
       .collect();
     let key = DocumentKey {
       base: base.revision,
@@ -177,28 +169,33 @@ impl FontsSnapshot {
         .collect(),
     };
     let key_bytes = key.faces.allocated_bytes();
-    let bytes = sources.iter().map(RuleSource::file_bytes).sum::<usize>();
-    let registry = registries
-      .get_or_insert_with(key, || {
-        let mut registry = (**base).clone();
+    let revision = digest(&key);
+    let uses_file = sources.iter().any(|source| source.file_id().is_some());
+    let build = || {
+      let mut registry = (**base).clone();
 
-        for source in sources {
-          if let Some(font_face) = source.font_face(&registry.selector) {
-            registry.selector.add_css_connected(font_face);
-          }
+      for source in sources {
+        if let Some(font_face) = source.font_face() {
+          registry.selector.add_css_connected(font_face);
         }
+      }
 
-        registry.revise();
+      registry.revision = revision;
+      Arc::new(registry)
+    };
+    let registry = if uses_file {
+      build()
+    } else {
+      registries
+        .get_or_insert_with(key, || {
+          let registry = build();
+          let bytes = key_bytes + size_of::<FontRegistry>() + registry.selector.heap_bytes();
+          Ok::<_, ()>(Weighed::new(registry, bytes))
+        })
+        .unwrap_or_else(|()| Arc::clone(base))
+    };
 
-        let bytes = bytes + key_bytes + size_of::<FontRegistry>() + registry.selector.heap_bytes();
-        Ok::<_, ()>(Weighed::new(Arc::new(registry), bytes))
-      })
-      .unwrap_or_else(|()| Arc::clone(base));
-
-    Self(Fonts {
-      registry,
-      fallback_families: self.0.fallback_families,
-    })
+    Self(Fonts { registry, ..self.0 })
   }
 }
 
@@ -212,7 +209,7 @@ struct RuleSource<'r> {
 /// What a reached source draws with.
 enum SourceData<'r> {
   /// The file the host loaded for a `url()`.
-  File(&'r SharedBytes, u64),
+  File(&'r Arc<FontCustomPlatformData>),
   /// The system or registered face a `local()` names.
   Local(&'r Arc<FontCustomPlatformData>),
   /// A `url()` the host has not loaded yet.
@@ -229,17 +226,19 @@ impl FontRegistry {
       .filter_map(|font_face| font_face.custom_platform_data())
       .find(|typeface| typeface.has_unique_name(name))
   }
+}
 
+impl Fonts {
   /// The source `rule` reaches, none when every source has failed or names no face.
   fn source_of<'r>(&'r self, rule: &'r FontFaceRule) -> Option<RuleSource<'r>> {
     rule.sources.iter().find_map(|src| {
       let data = match src {
         FontFaceSrc::Url(url) => match self.font_files.get(url) {
-          Some(FontFile::Loaded { data, id }) => SourceData::File(data, *id),
+          Some(FontFile::Loaded(face)) => SourceData::File(face),
           Some(FontFile::Failed) => return None,
           None => SourceData::Pending(url),
         },
-        FontFaceSrc::Local(name) => SourceData::Local(self.local_face(name)?),
+        FontFaceSrc::Local(name) => SourceData::Local(self.registry.local_face(name)?),
       };
 
       Some(RuleSource { rule, src, data })
@@ -251,27 +250,18 @@ impl RuleSource<'_> {
   /// The id of the loaded file the source draws with, none for a face it shares or awaits.
   fn file_id(&self) -> Option<u64> {
     match self.data {
-      SourceData::File(_, id) => Some(id),
+      SourceData::File(face) => Some(face.id),
       SourceData::Local(_) | SourceData::Pending(_) => None,
-    }
-  }
-
-  /// The bytes of the loaded file the source draws with, none for a face it shares or awaits.
-  fn file_bytes(&self) -> usize {
-    match self.data {
-      SourceData::File(data, _) => (**data).as_ref().len(),
-      SourceData::Local(_) | SourceData::Pending(_) => 0,
     }
   }
 
   /// Blink's `FontFace::Create` for the rule, drawing with the source's data or waiting on its
   /// URL. Data that does not parse as a font makes no face.
-  fn font_face(&self, selector: &CssFontSelector) -> Option<FontFace> {
+  fn font_face(&self) -> Option<FontFace> {
     let family = self.rule.descriptors.family.clone()?;
     let descriptors = self.rule.descriptors.clone();
     let platform_data = match self.data {
-      SourceData::File(data, id) => selector.platform_data(data, id, 0)?,
-      SourceData::Local(typeface) => Arc::clone(typeface),
+      SourceData::File(typeface) | SourceData::Local(typeface) => Arc::clone(typeface),
       SourceData::Pending(url) => {
         return Some(FontFace::pending(
           family,
@@ -321,8 +311,8 @@ mod tests {
       .load_font_file("b.ttf", FontSource::from(bytes))
       .unwrap();
 
-    let data = |url: &str| match &fonts.registry.font_files[url] {
-      FontFile::Loaded { data, .. } => Arc::clone(data),
+    let data = |url: &str| match &fonts.font_files[url] {
+      FontFile::Loaded(face) => Arc::clone(&face.data),
       FontFile::Failed => panic!("{url} failed"),
     };
 
