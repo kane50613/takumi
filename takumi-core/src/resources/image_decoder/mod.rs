@@ -48,7 +48,7 @@ mod png {
 }
 mod webp;
 
-#[cfg(any(feature = "png", feature = "webp"))]
+#[cfg(feature = "png")]
 pub(crate) use self::frames::covers_canvas;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 pub(crate) use self::frames::{Dispose, FrameInfo, needs_previous_frame};
