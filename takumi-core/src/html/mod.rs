@@ -103,6 +103,13 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
     "menu",
     "margin-top:1em;margin-bottom:1em;padding-inline-start:40px;display:block;list-style-type:disc",
   ),
+  (
+    "dir",
+    "margin-block:1em;padding-inline-start:40px;display:block;list-style-type:disc",
+  ),
+  (":nested-list", "margin-block:0"),
+  (":nested-circle", "list-style-type:circle"),
+  (":nested-square", "list-style-type:square"),
   ("li", "display:list-item"),
   ("dl", "margin-top:1em;margin-bottom:1em;display:block"),
   ("dt", "display:block"),
@@ -276,6 +283,17 @@ impl StylePresets {
   /// The preset of `tag`, shared until an element changes its copy.
   fn get(&self, tag: &str) -> Option<&Arc<Style>> {
     self.0.get(tag)
+  }
+
+  fn combine<'a>(&self, keys: impl IntoIterator<Item = &'a str>) -> Option<Arc<Style>> {
+    let mut presets = keys.into_iter().filter_map(|key| self.get(key));
+    let mut preset = presets.next()?.clone();
+
+    for extra in presets {
+      Arc::make_mut(&mut preset).merge_matched_block(&extra.declarations);
+    }
+
+    Some(preset)
   }
 }
 
@@ -457,6 +475,7 @@ pub fn parse_html(source: &str, options: FromHtmlOptions) -> Result<ParsedHtml, 
     styles: RefCell::default(),
     names: Names::default(),
     disabling_fieldsets: Cell::new(0),
+    list_depth: Cell::new(None),
   };
   let dom = markup::parse(
     source,
@@ -741,6 +760,8 @@ struct NodeBuilder<'a> {
   names: Names,
   /// How many `<fieldset disabled>` hold the element being built outside their first `<legend>`.
   disabling_fieldsets: Cell<usize>,
+  /// The number of enclosing marker lists, or None outside all lists. A dl only resets margins.
+  list_depth: Cell<Option<usize>>,
 }
 
 impl NodeBuilder<'_> {
@@ -819,6 +840,13 @@ impl NodeBuilder<'_> {
     tag: &str,
     depth: usize,
   ) -> Result<Vec<Node>, HtmlError> {
+    let outer = self.list_depth.get();
+    match tag {
+      "ol" | "ul" | "menu" | "dir" => self.list_depth.set(Some(outer.unwrap_or_default() + 1)),
+      "dl" => self.list_depth.set(Some(outer.unwrap_or_default())),
+      _ => {}
+    }
+
     let disables = tag == "fieldset" && handle.attribute("disabled").is_some();
     let first_legend = handle.children().position(
       |child| matches!(child.data(), NodeData::Element { name, .. } if &*name.local == "legend"),
@@ -850,6 +878,7 @@ impl NodeBuilder<'_> {
       self.disabling_fieldsets.update(|count| count - 1);
     }
 
+    self.list_depth.set(outer);
     Ok(children)
   }
 
@@ -885,22 +914,12 @@ impl NodeBuilder<'_> {
       (keys, input_type.is_text_field().then_some("input:disabled"))
     };
     let is_disabled = self.disabling_fieldsets.get() > 0 || handle.attribute("disabled").is_some();
-    let mut presets = keys
-      .iter()
-      .copied()
-      .chain(disabled_key.filter(|_| is_disabled))
-      .filter_map(|key| self.presets.get(key));
-    let mut preset = presets.next()?.clone();
-
-    for extra in presets {
-      let preset = Arc::make_mut(&mut preset);
-
-      for declaration in extra.declarations.iter() {
-        preset.push(declaration.clone(), false);
-      }
-    }
-
-    Some(preset)
+    self.presets.combine(
+      keys
+        .iter()
+        .copied()
+        .chain(disabled_key.filter(|_| is_disabled)),
+    )
   }
 
   fn apply_metadata(&self, mut node: Node, handle: NodeRef<'_>, tag: &str) -> Node {
@@ -908,6 +927,18 @@ impl NodeBuilder<'_> {
 
     let preset = if matches!(tag, "input" | "textarea" | "button") {
       self.form_control_preset(handle, tag)
+    } else if let Some(depth) = self.list_depth.get()
+      && matches!(tag, "dir" | "dl" | "menu" | "ol" | "ul")
+    {
+      // https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/html/resources/html.css
+      let marker = match tag {
+        "dir" | "menu" | "ul" if depth >= 2 => Some(":nested-square"),
+        "dir" | "menu" | "ul" if depth == 1 => Some(":nested-circle"),
+        _ => None,
+      };
+      self
+        .presets
+        .combine([tag, ":nested-list"].into_iter().chain(marker))
     } else {
       self.presets.get(tag).cloned()
     };
