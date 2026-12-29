@@ -4,7 +4,7 @@
 #[cfg(feature = "fragmentation")]
 use super::{LineItem, NamedRect};
 #[cfg(feature = "fragmentation")]
-use crate::layout::inline::inline_item::InlineItemType;
+use crate::layout::inline::{inline_box_state::scaled_font_height, inline_item::InlineItemType};
 #[cfg(feature = "fragmentation")]
 use std::collections::BTreeMap;
 use std::{cell::RefCell, ops::Range, ptr, rc::Rc};
@@ -916,7 +916,18 @@ impl<'c> PlacedItem<'_, 'c> {
         ..
       } => (*node, layout_result.inline_size, layout_result.block_size),
       LineContent::Text(text) if text.shape_result.is_some() => {
-        (text.object?.node(), self.inline_size, self.block_size)
+        let object = text.object?;
+        let font = text
+          .text_fit_scale
+          .as_ref()
+          .and_then(|fit| fit.font.clone())
+          .unwrap_or_else(|| object.context().inline_font());
+
+        (
+          object.node(),
+          self.inline_size,
+          scaled_font_height(&font, text.scale()).line_height(),
+        )
       }
       _ => return None,
     };

@@ -355,7 +355,6 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     let state = self.current();
     let leaf = PlacedItem {
       offset: LogicalOffset::new(LayoutUnit::ZERO, state.text_top),
-      block_size: state.text_height,
       inline_size,
       ..PlacedItem::new(LineContent::Text(LineText {
         item: Some(item),
@@ -631,7 +630,6 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     self.leaves.push(PlacedItem {
       offset: LogicalOffset::new(left.margin, line_box.block_offset),
       inline_size,
-      block_size: line_box.block_size,
       parent: line_box.parent,
       ..PlacedItem::new(LineContent::InlineBox(InlineBoxFragment {
         node: line_box.node,
@@ -925,7 +923,6 @@ fn place_along_line<'a, 'c>(
       open.push((index, items.len()));
       items.push(PlacedItem {
         offset: LogicalOffset::new(position + left.margin, line_box.block_offset),
-        block_size: line_box.block_size,
         ..PlacedItem::new(LineContent::InlineBox(InlineBoxFragment {
           node: line_box.node,
           size: LogicalSize::new(LayoutUnit::ZERO, line_box.block_size),

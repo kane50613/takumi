@@ -7,6 +7,7 @@ use std::{array, ops::Range};
 use crate::resources::{
   bits::Bits,
   image_decoder::DecodeFailure::{self, Malformed, Truncated},
+  vp8l::{LENGTH_ORDER, NEAREST},
 };
 
 /// The bits that index a code's table at most. A longer code is rare enough to walk bit by bit.
@@ -21,24 +22,6 @@ const LONG: u16 = 0xFFFF;
 const LEVELS: usize = 256;
 const LENGTHS: usize = 24;
 const DISTANCES: usize = 40;
-
-/// The order a code's header lists code length code lengths in.
-const LENGTH_ORDER: [u8; 19] = [
-  17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-];
-
-/// The offset of each of the nearest pixels, as rows up in the high four bits and 8 less the
-/// columns to the left in the low ones.
-const NEAREST: [u8; 120] = [
-  0x18, 0x07, 0x17, 0x19, 0x28, 0x06, 0x27, 0x29, 0x16, 0x1A, 0x26, 0x2A, 0x38, 0x05, 0x37, 0x39,
-  0x15, 0x1B, 0x36, 0x3A, 0x25, 0x2B, 0x48, 0x04, 0x47, 0x49, 0x14, 0x1C, 0x35, 0x3B, 0x46, 0x4A,
-  0x24, 0x2C, 0x58, 0x45, 0x4B, 0x34, 0x3C, 0x03, 0x57, 0x59, 0x13, 0x1D, 0x56, 0x5A, 0x23, 0x2D,
-  0x44, 0x4C, 0x55, 0x5B, 0x33, 0x3D, 0x68, 0x02, 0x67, 0x69, 0x12, 0x1E, 0x66, 0x6A, 0x22, 0x2E,
-  0x54, 0x5C, 0x43, 0x4D, 0x65, 0x6B, 0x32, 0x3E, 0x78, 0x01, 0x77, 0x79, 0x53, 0x5D, 0x11, 0x1F,
-  0x64, 0x6C, 0x42, 0x4E, 0x76, 0x7A, 0x21, 0x2F, 0x75, 0x7B, 0x31, 0x3F, 0x63, 0x6D, 0x52, 0x5E,
-  0x00, 0x74, 0x7C, 0x41, 0x4F, 0x10, 0x20, 0x62, 0x6E, 0x30, 0x73, 0x7D, 0x51, 0x5F, 0x40, 0x72,
-  0x7E, 0x61, 0x6F, 0x50, 0x71, 0x7F, 0x60, 0x70,
-];
 
 pub(super) type Pixel = [u8; 4];
 
@@ -443,9 +426,17 @@ impl<'a> Decoder<'a> {
     let [fixed_red, fixed_blue, fixed_alpha] =
       [red, blue, alpha].map(|code| pool[code.table] as u8);
 
+    if fixed && green.mask == 0 && pool[green.table] < 256 {
+      let pixel = [fixed_red, pool[green.table] as u8, fixed_blue, fixed_alpha];
+      pixels[at..end].fill(pixel);
+      cache.insert(pixel);
+      return Ok(end);
+    }
+
     while at < end {
       bits.refill();
 
+      let mut start = at;
       let symbol = green.read(pool, &mut bits);
 
       if symbol < LEVELS {
@@ -454,22 +445,26 @@ impl<'a> Decoder<'a> {
         } else {
           let red = red.read(pool, &mut bits) as u8;
           let blue = blue.read(pool, &mut bits) as u8;
+          let opacity = if alpha.mask == 0 {
+            fixed_alpha
+          } else {
+            bits.refill();
+            alpha.read(pool, &mut bits) as u8
+          };
 
-          bits.refill();
-          [red, symbol as u8, blue, alpha.read(pool, &mut bits) as u8]
+          [red, symbol as u8, blue, opacity]
         };
 
         pixels[at] = pixel;
-        cache.insert(pixel);
         at += 1;
       } else if symbol < LEVELS + LENGTHS {
+        // The two codes and the length's extra bits use at most 15 + 15 + 10 of the 56 bits ahead.
         let length = measure(symbol - LEVELS, &mut bits);
-
-        bits.refill();
-
         let distance = distances.read(pool, &mut bits);
 
-        bits.refill();
+        if bits.count < extra_bits(DISTANCES - 1) {
+          bits.refill();
+        }
 
         let distance = pixels_back(measure(distance, &mut bits), width);
 
@@ -480,25 +475,32 @@ impl<'a> Decoder<'a> {
             Malformed
           });
         }
-        if distance >= length {
+        if distance == 1 {
+          let previous = pixels[at - 1];
+          pixels[at..at + length].fill(previous);
+        } else if distance >= length {
           pixels.copy_within(at - distance..at - distance + length, at);
         } else {
           for index in at..at + length {
             pixels[index] = pixels[index - distance];
           }
         }
-        if !cache.colors.is_empty() {
-          for &pixel in &pixels[at..at + length] {
-            cache.insert(pixel);
-          }
-        }
         at += length;
+        // Earlier repetitions can only overwrite the same slots as the final period.
+        start = start.max(at - distance);
       } else {
         pixels[at] = *cache
           .colors
           .get(symbol - LEVELS - LENGTHS)
           .ok_or(Malformed)?;
         at += 1;
+      }
+
+      // An unused cache slot reads as transparent black, which hashes to slot zero.
+      if !cache.colors.is_empty() {
+        for &pixel in &pixels[start..at] {
+          cache.insert(pixel);
+        }
       }
 
       if bits.has_overrun() {
@@ -519,6 +521,9 @@ impl<'a> Decoder<'a> {
       *lengths.get_mut(self.bits.take(bits)).ok_or(Malformed)? = 1;
       if has_two {
         *lengths.get_mut(self.bits.take(8)).ok_or(Malformed)? = 1;
+      }
+      if self.bits.has_overrun() {
+        return Err(Truncated);
       }
       return Code::new(&lengths, pool);
     }
@@ -574,6 +579,11 @@ fn blocks(size: usize, bits: u32) -> usize {
   size.div_ceil(1 << bits)
 }
 
+/// Bits following a length or distance symbol of four or more.
+fn extra_bits(symbol: usize) -> u32 {
+  (symbol as u32 - 2) >> 1
+}
+
 /// The length or distance that `symbol` and the bits after it give.
 #[inline(always)]
 fn measure(symbol: usize, bits: &mut Bits<'_>) -> usize {
@@ -581,7 +591,7 @@ fn measure(symbol: usize, bits: &mut Bits<'_>) -> usize {
     return symbol + 1;
   }
 
-  let extra = (symbol as u32 - 2) >> 1;
+  let extra = extra_bits(symbol);
 
   ((2 + (symbol & 1)) << extra) + bits.take(extra) + 1
 }
@@ -602,11 +612,7 @@ fn pixels_back(code: usize, width: usize) -> usize {
 /// The channels of two pixels added, each modulo 256.
 #[inline(always)]
 fn add(a: Pixel, b: Pixel) -> Pixel {
-  let (a, b) = (u32::from_le_bytes(a), u32::from_le_bytes(b));
-  let even = (a & 0x00FF_00FF).wrapping_add(b & 0x00FF_00FF) & 0x00FF_00FF;
-  let odd = (a & 0xFF00_FF00).wrapping_add(b & 0xFF00_FF00) & 0xFF00_FF00;
-
-  (even | odd).to_le_bytes()
+  array::from_fn(|i| a[i].wrapping_add(b[i]))
 }
 
 /// The average of each channel, rounded down.
@@ -656,7 +662,7 @@ fn predict(pixels: &mut [Pixel], width: usize, block: u32, modes: &[Pixel]) {
       let from = (column << block).max(1);
       let to = ((column + 1) << block).min(width);
 
-      predict_run(pixels, start + from..start + to, width, mode[1]);
+      predict_run(pixels, start + from..start + to, width, mode[1] & 0x0f);
     }
   }
 }
@@ -681,10 +687,25 @@ fn predict_run(pixels: &mut [Pixel], run: Range<usize>, width: usize, mode: u8) 
     }
   }
 
-  // The first row, which has none above it, has this mode.
+  if matches!(mode, 1 | 2)
+    && pixels[run.clone()]
+      .iter()
+      .fold(0, |acc, p| acc | u32::from_ne_bytes(*p))
+      == 0
+  {
+    if mode == 1 {
+      let left = pixels[run.start - 1];
+      pixels[run].fill(left);
+    } else {
+      pixels.copy_within(run.start - width..run.end - width, run.start);
+    }
+    return;
+  }
   if mode == 1 {
-    for index in run {
-      pixels[index] = add(pixels[index], pixels[index - 1]);
+    let mut left = pixels[run.start - 1];
+    for pixel in &mut pixels[run] {
+      left = add(left, *pixel);
+      *pixel = left;
     }
     return;
   }
@@ -774,6 +795,9 @@ fn move_colors(pixels: &mut [Pixel], width: usize, block: u32, factors: &[Pixel]
     for (pixels, &[red_to_blue, green_to_blue, green_to_red, _]) in
       row.chunks_mut(1 << block).zip(factors)
     {
+      if red_to_blue | green_to_blue | green_to_red == 0 {
+        continue;
+      }
       for pixel in pixels {
         let [red, green, blue, alpha] = *pixel;
         let red = red.wrapping_add(part(green_to_red, green));
@@ -796,6 +820,12 @@ fn unpack(
   palette: &[Pixel],
 ) {
   let bits = 8 >> packing;
+  if packing == 0 {
+    for pixel in pixels {
+      *pixel = palette[usize::from(pixel[1])];
+    }
+    return;
+  }
 
   pixels.resize(width * height, [0; 4]);
   // From the end, no pixel is written before the indices it lies on are read.
@@ -806,5 +836,43 @@ fn unpack(
 
       pixels[y * width + x] = palette[(indices >> shift & ((1 << bits) - 1)) as usize];
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{predict, read_bare};
+
+  #[test]
+  fn an_empty_cache_entry_replaces_the_color_in_slot_zero() {
+    // Opaque black hashes to zero. The next two tokens read slots one and zero.
+    let data = [6, 1, 73, 226, 255, 255, 64, 69, 244, 63, 28];
+
+    assert_eq!(
+      read_bare(&data, (3, 1)).unwrap(),
+      [[0, 0, 0, 255], [0; 4], [0; 4]]
+    );
+  }
+
+  #[test]
+  fn a_picture_of_one_color_ends_with_its_last_code() {
+    let data = [232, 127, 255, 251, 223, 255, 0];
+
+    assert_eq!(read_bare(&data, (1, 1)).unwrap(), [[255; 4]]);
+    assert!(read_bare(&data[..6], (1, 1)).is_err());
+  }
+
+  #[test]
+  fn predictor_uses_only_the_low_four_bits_of_green() {
+    let decode = |mode| {
+      let mut pixels = [[0; 4]; 4];
+      pixels[2] = [12, 34, 56, 0];
+      predict(&mut pixels, 2, 2, &[[0, mode, 0, 255]]);
+      pixels
+    };
+
+    let left = decode(1);
+    assert_eq!(left[3], [12, 34, 56, 255]);
+    assert_eq!(decode(17), left);
   }
 }

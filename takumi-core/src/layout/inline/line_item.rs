@@ -100,7 +100,6 @@ pub(crate) struct PlacedItem<'a, 'c> {
   pub(crate) offset: LogicalOffset,
   /// The advance on the line.
   pub(crate) inline_size: LayoutUnit,
-  pub(crate) block_size: LayoutUnit,
   /// The innermost inline box around it, in the line's list of boxes.
   pub(crate) parent: Option<usize>,
   pub(crate) bidi_level: u8,
@@ -114,7 +113,6 @@ impl<'a, 'c> PlacedItem<'a, 'c> {
       content,
       offset: LogicalOffset::default(),
       inline_size: LayoutUnit::ZERO,
-      block_size: LayoutUnit::ZERO,
       parent: None,
       bidi_level: 0,
       is_hidden: false,

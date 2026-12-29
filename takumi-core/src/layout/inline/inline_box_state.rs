@@ -22,7 +22,7 @@ pub(super) fn computed_line_height_as_fixed(context: &ResolvedStyle, font: &Font
 }
 
 /// The ascent and descent of `font`, scaled by `text-fit` when `scale` is not one.
-fn scaled_font_height(font: &Font, scale: f32) -> FontHeight {
+pub(super) fn scaled_font_height(font: &Font, scale: f32) -> FontHeight {
   let Some(metrics) = font.primary_font_metrics() else {
     return FontHeight::default();
   };
@@ -89,7 +89,6 @@ pub(crate) struct InlineBoxState<'c> {
   pub(crate) metrics: FontHeight,
   pub(super) text_metrics: FontHeight,
   pub(super) text_top: LayoutUnit,
-  pub(super) text_height: LayoutUnit,
   pub(super) has_start_edge: bool,
   pub(super) has_end_edge: bool,
   pub(super) margins: LineBoxStrut,
@@ -111,7 +110,6 @@ impl<'c> InlineBoxState<'c> {
       metrics: FontHeight::empty(),
       text_metrics: FontHeight::empty(),
       text_top: LayoutUnit::ZERO,
-      text_height: LayoutUnit::ZERO,
       has_start_edge: false,
       has_end_edge: false,
       margins: LineBoxStrut::default(),
@@ -143,7 +141,6 @@ impl<'c> InlineBoxState<'c> {
 
     self.text_metrics = scaled_font_height(base_font, paint_scale);
     self.text_top = -self.text_metrics.ascent;
-    self.text_height = self.text_metrics.line_height();
 
     let box_line_height = BoxLineHeight::of(&self.style.style, self.style);
     let mut line_height = box_line_height.computed_as_fixed(base_font);

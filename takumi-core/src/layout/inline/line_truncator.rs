@@ -150,7 +150,6 @@ pub(crate) fn truncate_line<'c>(
     items.push(PlacedItem {
       offset: LogicalOffset::new(inline_offset, -scaled(metrics.ascent)),
       inline_size,
-      block_size: scaled(metrics.line_height()),
       ..PlacedItem::new(LineContent::Text(LineText {
         item: None,
         object: Some(LayoutObject::Box(block)),
