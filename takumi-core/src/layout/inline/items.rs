@@ -15,10 +15,10 @@ use crate::{
 };
 
 /// An out-of-flow box inside inline content.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct InlineOutOfFlow<'n> {
-  /// Child-index path from the inline formatting context's root.
-  pub(crate) path: SmallVec<[usize; 2]>,
+  /// Index of the child of the inline formatting context that contains this box.
+  pub(crate) render_index: usize,
   pub(crate) node: &'n RenderNode,
   /// The inline span that is its containing block, if one is.
   pub(crate) container: Option<&'n RenderNode>,
@@ -69,33 +69,28 @@ impl RenderNode {
   pub(crate) fn inline_out_of_flow(&self) -> Vec<InlineOutOfFlow<'_>> {
     fn visit<'n>(
       node: &'n RenderNode,
-      path: &mut SmallVec<[usize; 2]>,
+      render_index: usize,
       containers: InlineContainers<'n>,
       found: &mut Vec<InlineOutOfFlow<'n>>,
     ) {
-      for (index, child) in node.children.iter().flatten().enumerate() {
-        path.push(index);
-        if child.is_out_of_flow() {
-          found.push(InlineOutOfFlow {
-            path: path.clone(),
-            node: child,
-            container: containers.of(child),
-          });
-        } else if child.is_inline_span() {
-          visit(child, path, containers.within(child), found);
+      if node.is_out_of_flow() {
+        found.push(InlineOutOfFlow {
+          render_index,
+          node,
+          container: containers.of(node),
+        });
+      } else if node.is_inline_span() {
+        let containers = containers.within(node);
+        for child in node.children.iter().flatten() {
+          visit(child, render_index, containers, found);
         }
-        path.pop();
       }
     }
 
     let mut found = Vec::new();
-
-    visit(
-      self,
-      &mut SmallVec::new(),
-      InlineContainers::default(),
-      &mut found,
-    );
+    for (index, child) in self.children.iter().flatten().enumerate() {
+      visit(child, index, InlineContainers::default(), &mut found);
+    }
     found
   }
 

@@ -1,12 +1,4 @@
-use std::{
-  cell::Cell,
-  collections::HashMap,
-  rc::Rc,
-  sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-  },
-};
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
 use typed_builder::TypedBuilder;
 
@@ -139,35 +131,11 @@ impl From<RenderContextInit> for RenderContext {
       image_density: 1.0,
       #[cfg(feature = "svg")]
       svg_element: false,
-      identity: BoxIdentity::new(),
     }
   }
 }
 
-/// Which box a context belongs to, compared where Blink compares `LayoutObject` or
-/// `ComputedStyle` pointers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BoxId(u64);
-
-/// The [`BoxId`] a context holds. A clone is another box's context, so it takes a new id, as a
-/// copy at another address would compare unequal by pointer.
-struct BoxIdentity(BoxId);
-
-impl BoxIdentity {
-  fn new() -> Self {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    Self(BoxId(NEXT.fetch_add(1, Ordering::Relaxed)))
-  }
-}
-
-impl Clone for BoxIdentity {
-  fn clone(&self) -> Self {
-    Self::new()
-  }
-}
-
-/// The context for the internal rendering.
+/// The style and resources available while constructing a box.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct RenderContext {
@@ -194,7 +162,6 @@ pub struct RenderContext {
   /// `color` as an inline `svg` does.
   #[cfg(feature = "svg")]
   pub(crate) svg_element: bool,
-  identity: BoxIdentity,
 }
 
 /// A [`RenderContextBuilder`] with nothing set yet.
@@ -222,11 +189,6 @@ impl RenderContext {
   #[cfg(feature = "svg")]
   pub fn is_svg_element(&self) -> bool {
     self.svg_element
-  }
-
-  /// The box this context belongs to.
-  pub fn box_id(&self) -> BoxId {
-    self.identity.0
   }
 
   /// The border box's position in the paint layout passed to inline runs.
@@ -340,7 +302,6 @@ impl RenderContext {
       image_density: 1.0,
       #[cfg(feature = "svg")]
       svg_element: false,
-      identity: BoxIdentity::new(),
     }
   }
 
@@ -370,7 +331,6 @@ impl RenderContext {
       image_density: 1.0,
       #[cfg(feature = "svg")]
       svg_element: false,
-      identity: BoxIdentity::new(),
     }
   }
 

@@ -9,7 +9,6 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use takumi_core::{
-  context::BoxId,
   font_style::SizedFontStyle,
   geometry::{ComputedLayout as Layout, Point, Rect, Size, transformed_rect_extents},
   layout::{layout_view::LayoutView, node::Node, page_sizes::PageSizes, tree::RenderNode},
@@ -37,7 +36,7 @@ pub(crate) struct LinkTarget {
   uri: String,
   rect: Rect<f32>,
   /// The source node's box, so the annotation can join that node's `Link` element.
-  node: BoxId,
+  node: usize,
   /// Whether a repeated fragment, such as a table header on a later page, paints this link.
   repeated: bool,
 }
@@ -282,13 +281,13 @@ impl PageSummary {
       // is what a browser would scroll to.
       self.anchors.entry(id.into()).or_insert(AnchorTarget {
         top: rect.top,
-        path: paint.path.clone(),
+        path: paint.path_in(scene.root),
       });
     }
 
     // The heading itself paints only when it holds the text directly; markup
     // like `<h1>Plain <strong>bold</strong></h1>` paints the children instead.
-    let Some((path, heading, level)) = heading_ancestor(scene, &paint.path) else {
+    let Some((path, heading, level)) = heading_ancestor(scene, &paint.path_in(scene.root)) else {
       return;
     };
 
@@ -373,7 +372,7 @@ struct PaintedBox<'s> {
 
 impl<'s> PaintedBox<'s> {
   fn of(scene: SceneView<'s>, paint: &NodePaint) -> Option<Self> {
-    let node = scene.root.node_at_path(&paint.path)?;
+    let node = paint.resolve(scene.root)?;
     let layout = paint.layout(scene.results).ok()?;
     let source = node.node.as_ref()?;
     let rect = transformed_rect(paint.transform, Point::ZERO, layout.size)?;
@@ -408,7 +407,7 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
     Some(uri) => links.push(LinkTarget {
       uri: uri.to_string(),
       rect: painted.rect,
-      node: painted.node.context.box_id(),
+      node: painted.node.order,
       repeated: painted.repeated,
     }),
     None if painted.node.should_create_inline_layout() => {
@@ -535,7 +534,7 @@ fn collect_inline_links(
     links.push(LinkTarget {
       uri: uri.to_string(),
       rect,
-      node: node.context.box_id(),
+      node: node.order,
       repeated,
     });
   }

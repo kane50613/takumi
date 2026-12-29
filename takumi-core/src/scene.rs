@@ -34,8 +34,8 @@ use crate::{
 /// A node's resolved paint inputs.
 #[derive(Clone)]
 pub struct NodePaint {
-  /// Child-index path from the root to this node.
-  pub path: Vec<usize>,
+  /// The box and its descendants in preorder, including boxes on inline layers.
+  pub subtree: std::ops::Range<usize>,
   /// Layout id of the node.
   pub node_id: NodeId,
   /// Which of the node's fragments it paints.
@@ -56,10 +56,10 @@ pub struct NodePaint {
   /// What it paints of its block's inline content when it is a `display: inline` element painting
   /// as a layer of its own; `node_id` and `fragment_index` then name its block's fragment.
   pub inline_layer: Option<InlineLayer>,
-  /// When the inline content it paints holds an outlined element, the path of each
+  /// When the inline content it paints holds an outlined element, the order of each
   /// block-in-inline in the content and where the outline phase paints its outline among the
   /// elements'.
-  pub(crate) inline_outlines: Option<Vec<(Vec<usize>, OutlineOrder)>>,
+  pub(crate) inline_outlines: Option<Vec<(usize, OutlineOrder)>>,
   /// Whether it paints an outline of its own, which an inline layer paints among its inline
   /// content's.
   pub(crate) outline: bool,
@@ -74,6 +74,8 @@ pub struct NodePaint {
 pub struct InlineLayer {
   /// The element's decoration id among the spans its block's inline content opens.
   pub(crate) span: usize,
+  pub(crate) block_order: usize,
+  #[cfg(feature = "paint-tree")]
   /// How far the element's path runs past its block's.
   pub(crate) span_depth: usize,
   /// The union of its fragments' border boxes, placed in its block's border box.
@@ -96,6 +98,19 @@ impl RenderNode {
 }
 
 impl NodePaint {
+  /// The box this paint belongs to, including a span on an inline layer.
+  pub fn resolve<'a>(&self, root: &'a RenderNode) -> Option<&'a RenderNode> {
+    root.box_at(self.subtree.start)
+  }
+
+  /// The child indices of this box in a serialized document.
+  pub fn path_in(&self, root: &RenderNode) -> Vec<usize> {
+    root
+      .inline_child_path(self.subtree.start)
+      .unwrap_or_default()
+      .into_vec()
+  }
+
   /// The fragment's layout with its border box in the space that paint snaps to pixels in.
   pub fn layout(&self, results: LayoutView<'_>) -> Result<ComputedLayout> {
     Ok(ComputedLayout {
@@ -384,8 +399,8 @@ struct ChildBase {
   paint_offset: Point<f32>,
 }
 
-struct StackingContextBuildVisit {
-  path: Vec<usize>,
+struct StackingContextBuildVisit<'a> {
+  current: &'a RenderNode,
   node_id: NodeId,
   fragment_index: usize,
   base: ChildBase,
@@ -404,18 +419,18 @@ struct StackingContextBuildVisit {
   parent_display: Option<Display>,
   is_root: bool,
   /// What the visit of an inline layer carries besides its box.
-  inline_layer: Option<Box<LayerVisit>>,
+  inline_layer: Option<Box<LayerVisit<'a>>>,
 }
 
 /// A visit of a `display: inline` element painting as a layer of its own.
-struct LayerVisit {
+struct LayerVisit<'a> {
   layer: InlineLayer,
   /// Its block's paint bounds, which hold its ink.
   bounds: Option<SceneBounds>,
   /// The clip its block's children start from, which the boxes inside it start from instead.
   block_clip: Option<ClipId>,
   /// The visits of the boxes inside it, as its block's children made them.
-  inner: Vec<StackingContextBuildVisit>,
+  inner: Vec<StackingContextBuildVisit<'a>>,
 }
 
 impl PaintBucket {
@@ -516,7 +531,7 @@ fn build_layers(
   // Each table with collapsed borders being visited: the context its boxes paint in, and its paint.
   let mut collapsed_borders: AfterVisits<(usize, NodePaint)> = AfterVisits::default();
   // The first root fragment pops first, so its page paints first.
-  let mut visits: Vec<StackingContextBuildVisit> = roots
+  let mut visits: Vec<StackingContextBuildVisit<'_>> = roots
     .iter()
     .rev()
     .map(
@@ -525,7 +540,7 @@ fn build_layers(
          paint_offset,
          container_size,
        }| StackingContextBuildVisit {
-        path: Vec::new(),
+        current: root,
         node_id: NodeId::ROOT,
         fragment_index,
         base: ChildBase {
@@ -578,9 +593,7 @@ fn build_layers(
     let Some(visit) = visits.pop() else {
       break;
     };
-    let Some(current) = root.node_at_path(&visit.path) else {
-      return Err(Error::InvalidLayoutNode(visit.node_id.into()));
-    };
+    let current = visit.current;
     let layer = visit.inline_layer.as_deref();
     let layout = match layer {
       Some(layer) => layer.layer.layout,
@@ -625,7 +638,7 @@ fn build_layers(
 
     let state = match visit.line_clamp_float_clip {
       Some(clip) if layout_results.is_line_clamp_clipped_float(visit.node_id) => {
-        clip.apply(&mut properties, visit.state, &visit.path)
+        clip.apply(&mut properties, visit.state, &current.subtree())
       }
       _ => visit.state,
     };
@@ -638,7 +651,7 @@ fn build_layers(
     let node_properties = NodeProperties::build(
       &mut properties,
       state,
-      &visit.path,
+      &current.subtree(),
       &current.context,
       (fragment, layer.is_none()),
       current_transform,
@@ -650,7 +663,7 @@ fn build_layers(
         visit.node_id,
         ContainerContents {
           clip: node_properties.contents.clip,
-          path: visit.path.clone(),
+          order: current.order,
           fragment_index: visit.fragment_index,
         },
       );
@@ -670,7 +683,7 @@ fn build_layers(
     }
 
     let node_paint = NodePaint {
-      path: visit.path.clone(),
+      subtree: current.subtree(),
       context_fragment: visit.context_fragment,
       node_id: visit.node_id,
       fragment_index: visit.fragment_index,
@@ -695,7 +708,7 @@ fn build_layers(
       inline_layer: layer.map(|layer| layer.layer),
       inline_outlines: inline_outlines(
         root,
-        (current, &visit.path),
+        current,
         visit.fragment_index,
         layout,
         layer.map(|layer| &layer.layer),
@@ -852,14 +865,13 @@ fn build_layers(
 
     let layers = inline_layer_visits(
       current,
-      &visit.path,
       visit.fragment_index,
       ComputedLayout {
         location: child_base.paint_offset,
         ..layout
       },
-      |path, layer| StackingContextBuildVisit {
-        path,
+      |owner, layer| StackingContextBuildVisit {
+        current: owner,
         node_id: visit.node_id,
         fragment_index: visit.fragment_index,
         base: child_base,
@@ -888,24 +900,23 @@ fn build_layers(
       let container_fragment_index = hoisted_cb
         .and_then(|cb| contents.get(&cb))
         .map_or(visit.fragment_index, |container| container.fragment_index);
-      let child_path = || {
-        let mut path = visit.path.clone();
-
-        child.extend_path(&mut path);
-        path
-      };
+      let child_order = root.order + usize::from(child.node_id);
+      let child_node = current
+        .children
+        .as_deref()
+        .and_then(|children| children.get(child.render_index))
+        .and_then(|owner| owner.box_at(child_order))
+        .ok_or(Error::InvalidLayoutNode(child.node_id.into()))?;
 
       #[cfg(feature = "fragmentation")]
       if let Some(trace) = trace.as_deref_mut()
-        && root
-          .node_at_path(&child_path())
-          .is_some_and(|node| node.context.style.base_data.position.is_out_of_flow())
+        && child_node.context.style.base_data.position.is_out_of_flow()
       {
         trace.out_of_flow.push((child.node_id, visit.node_id));
       }
 
       let child_visit = |fragment_index, base, container_size, clip| StackingContextBuildVisit {
-        path: child_path(),
+        current: child_node,
         node_id: child.node_id,
         fragment_index,
         base,
@@ -1021,7 +1032,7 @@ impl SceneLayers {
         }
       }
       if let Some(root_paint) = self.contexts[context_id].roots.first()
-        && let Some(root_node) = root.node_at_path(&root_paint.path)
+        && let Some(root_node) = root_paint.resolve(root)
       {
         paint_bounds = filter_bounds(paint_bounds, &root_node.context, root_paint.transform);
       }
@@ -1121,7 +1132,7 @@ impl SceneView<'_> {
     let mut seen = FxHashSet::default();
 
     self.for_each_paint(|paint| {
-      let Some(node) = self.root.node_at_path(&paint.path) else {
+      let Some(node) = paint.resolve(self.root) else {
         return;
       };
       let Ok(layout) = paint.layout(self.results) else {
@@ -1192,22 +1203,22 @@ impl<T> Default for AfterVisits<T> {
 /// them.
 #[cfg(feature = "fragmentation")]
 #[derive(Default)]
-struct HoistedFragments {
+struct HoistedFragments<'a> {
   /// By containing block fragment, the visits its hoisted fragments take there.
-  deferred: FxHashMap<(NodeId, usize), Vec<StackingContextBuildVisit>>,
+  deferred: FxHashMap<(NodeId, usize), Vec<StackingContextBuildVisit<'a>>>,
   claimed: FxHashSet<(NodeId, usize)>,
   /// The containing block fragments with deferred visits being visited.
   entered: AfterVisits<(NodeId, usize)>,
 }
 
 #[cfg(feature = "fragmentation")]
-impl HoistedFragments {
+impl<'a> HoistedFragments<'a> {
   /// Whether the fragment `fragment_index` of `node` is still to visit, which it then no longer is.
   fn claim(&mut self, node: NodeId, fragment_index: usize) -> bool {
     self.claimed.insert((node, fragment_index))
   }
 
-  fn defer(&mut self, container: (NodeId, usize), visit: StackingContextBuildVisit) {
+  fn defer(&mut self, container: (NodeId, usize), visit: StackingContextBuildVisit<'a>) {
     self.deferred.entry(container).or_default().push(visit);
   }
 
@@ -1219,7 +1230,10 @@ impl HoistedFragments {
 
   /// The containing block whose boxes are done with `visits_len` visits left, and the visits
   /// deferred to its fragment that no parent claimed.
-  fn finished(&mut self, visits_len: usize) -> Option<(NodeId, Vec<StackingContextBuildVisit>)> {
+  fn finished(
+    &mut self,
+    visits_len: usize,
+  ) -> Option<(NodeId, Vec<StackingContextBuildVisit<'a>>)> {
     let container = self.entered.pop_done(visits_len)?;
     let mut deferred = self.deferred.remove(&container).unwrap_or_default();
 
@@ -1240,7 +1254,10 @@ impl HoistedFragments {
 
   fn enter(&mut self, _container: (NodeId, usize), _visits_left: usize) {}
 
-  fn finished(&mut self, _visits_len: usize) -> Option<(NodeId, Vec<StackingContextBuildVisit>)> {
+  fn finished<'a>(
+    &mut self,
+    _visits_len: usize,
+  ) -> Option<(NodeId, Vec<StackingContextBuildVisit<'a>>)> {
     None
   }
 }
@@ -1438,8 +1455,8 @@ pub(crate) fn scrollable_block_end(
 
     let fragment = layout.fragment_layout(node.node_id, node.fragment_index)?;
     let content = fragment.content_box_offset();
-    let lines = root
-      .node_at_path(&node.path)
+    let lines = node
+      .resolve(root)
       .and_then(|render_node| render_node.fragment_items_of(node.fragment_index, fragment))
       .and_then(|items| {
         let (first, last) = (items.line_boxes().first()?.0, items.line_boxes().last()?.1);
@@ -1782,7 +1799,7 @@ fn set_effect_bounds(
   for &id in ids.iter().rev() {
     let (union, unknown) = bounds[id.index()];
     let grown = if properties.effect(id).kind == EffectKind::Filter {
-      match owners[id.index()].and_then(|owner| Some((owner, root.node_at_path(&owner.path)?))) {
+      match owners[id.index()].and_then(|owner| Some((owner, owner.resolve(root)?))) {
         Some((owner, node)) => filter_bounds(union, &node.context, owner.transform),
         None => union,
       }
@@ -1876,15 +1893,13 @@ fn outset_bounds(
 }
 
 /// The visits of the `display: inline` elements painting as layers of their own on the lines of
-/// `block`'s fragment at `layout`, its path `path`, each made by `visit` from its path and layer,
-/// in tree order.
-fn inline_layer_visits(
-  block: &RenderNode,
-  path: &[usize],
+/// the block's fragment, in tree order.
+fn inline_layer_visits<'a>(
+  block: &'a RenderNode,
   fragment_index: usize,
   layout: ComputedLayout,
-  visit: impl Fn(Vec<usize>, InlineLayer) -> StackingContextBuildVisit,
-) -> Vec<StackingContextBuildVisit> {
+  visit: impl Fn(&'a RenderNode, InlineLayer) -> StackingContextBuildVisit<'a>,
+) -> Vec<StackingContextBuildVisit<'a>> {
   let Some(items) = block
     .fragment_items_of(fragment_index, layout)
     .filter(|items| !items.inline_layers().is_empty())
@@ -1897,10 +1912,13 @@ fn inline_layer_visits(
     .iter()
     .filter_map(|rect| {
       let owner = block.box_at(rect.span)?;
-      let relative = block.path_to(owner)?;
+      #[cfg(feature = "paint-tree")]
+      let span_depth = block.box_path(owner.order).skip(1).count();
       let layer = InlineLayer {
         span: rect.span,
-        span_depth: relative.len(),
+        block_order: block.order,
+        #[cfg(feature = "paint-tree")]
+        span_depth,
         layout: ComputedLayout::new(
           rect.origin,
           rect.size,
@@ -1910,38 +1928,39 @@ fn inline_layer_visits(
         block: layout,
       };
 
-      Some(visit([path, &relative].concat(), layer))
+      Some(visit(owner, layer))
     })
     .collect()
 }
 
 /// `children`, a block's child visits in the order its visit pushes them, with each box inside one
 /// of `layers` moved into the innermost such layer's visit, and the layers among them.
-fn nest_in_layers(
-  layers: Vec<StackingContextBuildVisit>,
-  children: Vec<StackingContextBuildVisit>,
-) -> Vec<StackingContextBuildVisit> {
+fn nest_in_layers<'a>(
+  layers: Vec<StackingContextBuildVisit<'a>>,
+  children: Vec<StackingContextBuildVisit<'a>>,
+) -> Vec<StackingContextBuildVisit<'a>> {
   if layers.is_empty() {
     return children;
   }
 
-  let mut layers: Vec<Option<StackingContextBuildVisit>> = layers.into_iter().map(Some).collect();
-  let innermost = |layers: &[Option<StackingContextBuildVisit>], path: &[usize]| {
+  let mut layers: Vec<Option<StackingContextBuildVisit<'a>>> =
+    layers.into_iter().map(Some).collect();
+  let innermost = |layers: &[Option<StackingContextBuildVisit<'a>>], order: usize| {
     layers
       .iter()
       .enumerate()
       .filter_map(|(index, layer)| {
         let layer = layer.as_ref()?;
 
-        (layer.path.len() < path.len() && path.starts_with(&layer.path))
-          .then_some((index, layer.path.len()))
+        (layer.current.order < order && layer.current.subtree().contains(&order))
+          .then_some((index, layer.current.order))
       })
       .max_by_key(|&(_, length)| length)
       .map(|(index, _)| index)
   };
-  let nest = |layers: &mut [Option<StackingContextBuildVisit>],
-              visit: StackingContextBuildVisit| {
-    match innermost(layers, &visit.path)
+  let nest = |layers: &mut [Option<StackingContextBuildVisit<'a>>],
+              visit: StackingContextBuildVisit<'a>| {
+    match innermost(layers, visit.current.order)
       .and_then(|index| layers[index].as_mut()?.inline_layer.as_mut())
     {
       Some(layer) => {
@@ -1951,14 +1970,16 @@ fn nest_in_layers(
       None => Some(visit),
     }
   };
-  let mut outside: Vec<StackingContextBuildVisit> = children
+  let mut outside: Vec<StackingContextBuildVisit<'a>> = children
     .into_iter()
     .filter_map(|child| nest(&mut layers, child))
     .collect();
   let mut by_depth: Vec<usize> = (0..layers.len()).collect();
 
   sort_by_key(&mut by_depth, |&index| {
-    layers[index].as_ref().map_or(0, |layer| layer.path.len())
+    layers[index]
+      .as_ref()
+      .map_or(0, |layer| layer.current.order)
   });
   for index in by_depth.into_iter().rev() {
     if let Some(layer) = layers[index].take() {
@@ -1971,8 +1992,10 @@ fn nest_in_layers(
 
 /// `visits` in the order a visit pushes its children: the last in tree order first, so the first
 /// pops first.
-fn in_visit_order(mut visits: Vec<StackingContextBuildVisit>) -> Vec<StackingContextBuildVisit> {
-  sort_by(&mut visits, |a, b| b.path.cmp(&a.path));
+fn in_visit_order<'a>(
+  mut visits: Vec<StackingContextBuildVisit<'a>>,
+) -> Vec<StackingContextBuildVisit<'a>> {
+  sort_by(&mut visits, |a, b| b.current.order.cmp(&a.current.order));
   visits
 }
 
@@ -2051,28 +2074,23 @@ pub(crate) fn has_inline_paint_content(node: &RenderNode) -> bool {
   matches!(OwnContent::of(node), OwnContent::Inline(..))
 }
 
-/// [`NodePaint::inline_outlines`] for the box `node` at `path`, which paints its own inline
+/// [`NodePaint::inline_outlines`] for the box `node`, which paints its own inline
 /// content at its fragment `fragment_index` laid out at `layout`, or the part `layer` paints of
 /// its block's.
 fn inline_outlines(
   root: &RenderNode,
-  (node, path): (&RenderNode, &[usize]),
+  node: &RenderNode,
   fragment_index: usize,
   layout: ComputedLayout,
   layer: Option<&InlineLayer>,
-) -> Option<Vec<(Vec<usize>, OutlineOrder)>> {
-  let (block, block_path, layout, span) = match layer {
-    Some(layer) => {
-      let block_path = &path[..path.len() - layer.span_depth];
-
-      (
-        root.node_at_path(block_path)?,
-        block_path,
-        layer.block,
-        Some(layer.span),
-      )
-    }
-    None if has_inline_paint_content(node) => (node, path, layout, None),
+) -> Option<Vec<(usize, OutlineOrder)>> {
+  let (block, layout, span) = match layer {
+    Some(layer) => (
+      root.box_at(layer.block_order)?,
+      layer.block,
+      Some(layer.span),
+    ),
+    None if has_inline_paint_content(node) => (node, layout, None),
     None => return None,
   };
   let items = block.fragment_items_of(fragment_index, layout)?;
@@ -2085,11 +2103,8 @@ fn inline_outlines(
   Some(
     block_in_inlines
       .iter()
-      .filter_map(|(id, order)| {
-        let inline_path = [block_path, block.inline_child_path(*id)?.as_slice()].concat();
-
-        (layer.is_none() || inline_path.starts_with(path)).then_some((inline_path, *order))
-      })
+      .copied()
+      .filter(|(id, _)| node.subtree().contains(id))
       .collect(),
   )
 }
@@ -2136,7 +2151,7 @@ mod tests {
     item.marker().expect("marker");
     let mut marker_offset = None;
     scene.view().for_each_paint(|paint| {
-      if paint.path == [0] {
+      if paint.subtree.start == item.order {
         let layout = paint.layout(scene.results.view()).expect("host layout");
         let content = OwnContent::of_paint(&scene.root, item, paint);
         let style = content.font_style(&item.context);

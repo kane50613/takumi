@@ -22,6 +22,7 @@ use crate::{
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     layout_result::{
       BlockEdge, InlineEdge, LayoutResult, LogicalAlignmentDirection, OutOfFlowCandidate,
+      PlacedChild,
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{FitContentMode, LengthResolver, ReplacedSizeMode},
@@ -541,6 +542,7 @@ impl<'r> LayoutTree<'r> {
     &mut self,
     mut part: OutOfFlowLayoutPart<'_>,
     mut candidates: Vec<OutOfFlowCandidate>,
+    mut children: Option<&mut Vec<PlacedChild>>,
   ) -> Vec<OutOfFlowCandidate> {
     let mut unclaimed = Vec::new();
     #[cfg(feature = "fragmentation")]
@@ -594,19 +596,26 @@ impl<'r> LayoutTree<'r> {
         if let Some(builder) = part.builder.as_deref_mut() {
           builder.add_out_of_flow_result(&result, offset);
         }
-        if part.space.cache_slot == CacheSlot::Layout {
-          self.place_child(
-            candidate.node,
-            candidate.fragment_index(),
-            part.fragment_index,
-            offset,
-            &result,
-          );
-          self.add_hoisted_child(part.container, candidate.node);
-        }
-
-        // The box's own out-of-flow descendants it does not contain come back to this one.
         candidates.extend(result.out_of_flow_moved_by(offset));
+        if part.space.cache_slot == CacheSlot::Layout {
+          if let Some(children) = &mut children {
+            children.push(PlacedChild {
+              node: candidate.node,
+              fragment_index: candidate.fragment_index(),
+              location: offset,
+              result,
+            });
+          } else {
+            self.place_child(
+              candidate.node,
+              candidate.fragment_index(),
+              part.fragment_index,
+              offset,
+              &result,
+            );
+            self.add_hoisted_child(part.container, candidate.node);
+          }
+        }
       }
     }
 
@@ -618,7 +627,7 @@ impl<'r> LayoutTree<'r> {
     &mut self,
     (node, fragment_index): (NodeId, usize),
     style: &LayoutStyle,
-    size: LogicalSize,
+    result: &mut LayoutResult,
     space: &ConstraintSpace,
     candidates: Vec<OutOfFlowCandidate>,
     #[cfg(feature = "fragmentation")] builder: &mut BoxFragmentBuilder,
@@ -627,6 +636,7 @@ impl<'r> LayoutTree<'r> {
       return candidates;
     }
 
+    let size = result.size;
     // The boxes resolve against this fragment and those before it stitched together.
     #[cfg(feature = "fragmentation")]
     let block_size = builder.stitched_block_size(size.block_size);
@@ -655,7 +665,7 @@ impl<'r> LayoutTree<'r> {
         part
       }
     };
-    self.lay_out_out_of_flow(part, candidates)
+    self.lay_out_out_of_flow(part, candidates, Some(&mut result.children))
   }
 
   /// Blink's `HandleOutOfFlowPositioned` for the out-of-flow children an earlier fragment broke

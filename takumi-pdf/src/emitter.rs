@@ -493,7 +493,7 @@ impl Emitter<'_> {
     let artifact = self.tagged && is_repeated;
 
     if tagged {
-      self.start_node_region(node, Some(&paint.path), surface);
+      self.start_node_region(node, Some(&paint.path_in(self.scene.root)), surface);
     } else if artifact {
       surface.start_tagged(ContentTag::Artifact);
     }
@@ -1469,12 +1469,10 @@ impl Emitter<'_> {
         .root
         .node_at_path(self.marker_tag_target(owner_path))
       {
-        tags
-          .borrow_mut()
-          .record_label(owner.context.box_id(), identifier);
+        tags.borrow_mut().record_label(owner.order, identifier);
       }
     } else {
-      tags.borrow_mut().record(node.context.box_id(), identifier);
+      tags.borrow_mut().record(node.order, identifier);
     }
   }
 
@@ -1934,7 +1932,7 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
     let mut pushed = 0;
 
     if let Some(owner) = self.owners[id.index()]
-      && let Some(node) = self.emitter.scene.root.node_at_path(&owner.path)
+      && let Some(node) = owner.resolve(self.emitter.scene.root)
     {
       let style = &node.context.style;
 

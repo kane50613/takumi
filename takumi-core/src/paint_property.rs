@@ -43,8 +43,8 @@ pub struct ClipNode {
   pub transform: Affine,
   /// The region.
   pub kind: ClipKind,
-  /// Child-index path from the root to the box that owns the clip.
-  pub owner: Vec<usize>,
+  /// The subtree of the box that owns the clip.
+  pub owner: std::ops::Range<usize>,
 }
 
 impl ClipNode {
@@ -82,8 +82,8 @@ pub struct EffectNode {
   /// The clip the group composites under, or `None` when a descendant escapes the clips the
   /// owner sits in and the group has to open outside all of them.
   pub output_clip: Option<ClipId>,
-  /// Child-index path from the root to the box that owns the effect.
-  pub owner: Vec<usize>,
+  /// The subtree of the box that owns the effect.
+  pub owner: std::ops::Range<usize>,
   /// Device-space bounds of what the group paints, filters included, or `None` when unknown.
   pub bounds: Option<SceneBounds>,
   /// Device-space bounds of what the group's content paints before its filters, which cc's
@@ -124,7 +124,7 @@ impl NodeProperties {
   pub(crate) fn build(
     trees: &mut PropertyTrees,
     state: PropertyState,
-    path: &[usize],
+    subtree: &std::ops::Range<usize>,
     context: &RenderContext,
     (fragment, clips_overflow): (StitchedFragment, bool),
     transform: Affine,
@@ -137,7 +137,7 @@ impl NodeProperties {
           parent: state.clip,
           transform,
           kind: ClipKind::ClipPath(shape),
-          owner: path.to_vec(),
+          owner: subtree.clone(),
         })
       })
       .or(state.clip);
@@ -146,7 +146,7 @@ impl NodeProperties {
         kind: EffectKind::Group,
         parent: state.effect,
         output_clip,
-        owner: path.to_vec(),
+        owner: subtree.clone(),
         bounds: None,
         content_bounds: None,
       }))
@@ -160,7 +160,7 @@ impl NodeProperties {
         kind: EffectKind::Filter,
         parent: effect,
         output_clip,
-        owner: path.to_vec(),
+        owner: subtree.clone(),
         bounds: None,
         content_bounds: None,
       }))
@@ -178,7 +178,7 @@ impl NodeProperties {
         parent: output_clip,
         transform,
         kind: ClipKind::PixelMovingFilter(effect),
-        owner: path.to_vec(),
+        owner: subtree.clone(),
       }))
     } else {
       output_clip
@@ -196,7 +196,7 @@ impl NodeProperties {
           parent: input_clip,
           transform: transform * Affine::translation(origin.x, origin.y),
           kind: ClipKind::Shape(shape),
-          owner: path.to_vec(),
+          owner: subtree.clone(),
         })
       })
       .or(input_clip);
@@ -240,7 +240,7 @@ impl LineClampFloatClip {
     self,
     trees: &mut PropertyTrees,
     state: PropertyState,
-    owner: &[usize],
+    owner: &std::ops::Range<usize>,
   ) -> PropertyState {
     let clip = trees.add_clip(ClipNode {
       parent: state.clip,
@@ -249,7 +249,7 @@ impl LineClampFloatClip {
         width: 2.0 * UNBOUNDED,
         height: UNBOUNDED + self.block_end,
       })),
-      owner: owner.to_vec(),
+      owner: owner.clone(),
     });
 
     PropertyState {
@@ -263,8 +263,8 @@ impl LineClampFloatClip {
 pub(crate) struct ContainerContents {
   /// The clip the containing block's contents paint under.
   pub(crate) clip: Option<ClipId>,
-  /// Child-index path from the root to the containing block.
-  pub(crate) path: Vec<usize>,
+  /// The containing block's preorder id.
+  pub(crate) order: usize,
   /// The containing block's fragment the scene paints, which holds the boxes hoisted to it.
   pub(crate) fragment_index: usize,
 }
@@ -329,7 +329,7 @@ impl PropertyTrees {
   ) {
     let escaped: Vec<EffectId> = self
       .effect_chain(effect)
-      .take_while(|&id| !container.path.starts_with(&self.effect(id).owner))
+      .take_while(|&id| !self.effect(id).owner.contains(&container.order))
       .filter(|&id| self.effect(id).output_clip != clip)
       .collect();
 
@@ -464,7 +464,7 @@ mod tests {
               PaintItemKind::Context(_) | PaintItemKind::CollapsedBorders(_) => None,
             },
           ))
-          .find(|node| node.path == path)
+          .find(|node| node.path_in(&scene.root) == path)
           .map(|node| node.properties)
       };
 

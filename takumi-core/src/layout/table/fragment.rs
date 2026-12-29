@@ -12,7 +12,7 @@ use crate::{
       columns::{ColumnLocation, ColumnVisitor, visit_columns},
       layout::{PlacedSection, TableStructure},
     },
-    tree::{LayoutTree, RenderNode},
+    tree::RenderNode,
   },
   layout_unit::LayoutUnit,
   sort_key::sort_by_key,
@@ -72,7 +72,6 @@ impl TableFragment {
   /// `column_locations` and holding `sections`.
   pub(super) fn finish(
     &mut self,
-    tree: &LayoutTree<'_>,
     table: &RenderNode,
     structure: &TableStructure,
     sections: &[PlacedSection],
@@ -85,9 +84,8 @@ impl TableFragment {
     let mut union: Option<(Point<f32>, Size<f32>)> = None;
 
     for section in sections {
-      let layout = tree.computed_layout(section.node, section.fragment_index);
-      let origin = layout.location;
-      let size = layout.size;
+      let origin = section.origin;
+      let size = section.size;
 
       union = Some(match union {
         None => (origin, size),

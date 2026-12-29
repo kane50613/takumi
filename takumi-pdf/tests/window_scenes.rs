@@ -68,7 +68,7 @@ fn page_chunks(contexts: &[StackingContextNode], page: usize, page_height: f32) 
 
       format!(
         "{:?} {} {:?} {:?} {:?}",
-        paint.path, paint.fragment_index, chunk.part, paint.transform, paint.paint_bounds
+        paint.subtree, paint.fragment_index, chunk.part, paint.transform, paint.paint_bounds
       )
     })
     .collect()

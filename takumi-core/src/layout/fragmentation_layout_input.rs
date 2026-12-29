@@ -6,9 +6,7 @@ use std::rc::Rc;
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::{
-  block_break_token::BlockBreakToken,
-  early_break::EarlyBreak,
-  fragmentation_utils::{fragment_index, is_break_inside},
+  block_break_token::BlockBreakToken, early_break::EarlyBreak, fragmentation_utils::fragment_index,
 };
 
 /// Where a child resumes, as Blink's `BlockChildIterator::Entry` gives it.
@@ -27,15 +25,6 @@ pub(crate) struct FragmentationLayoutInput {
 }
 
 impl FragmentationLayoutInput {
-  /// Whether the layout resumes a box an earlier fragment started, which keeps the out-of-flow
-  /// boxes that fragment positioned.
-  pub(crate) fn resumes_box(&self) -> bool {
-    #[cfg(feature = "fragmentation")]
-    return is_break_inside(self.break_token.as_deref());
-    #[cfg(not(feature = "fragmentation"))]
-    return false;
-  }
-
   /// The fragment of the box a cached layout of it stands in for, none when the layout has a
   /// breakpoint to honor or repeats the box, as Blink's `CachedLayoutResult` declines both.
   pub(crate) fn cached_fragment_index(&self) -> Option<usize> {

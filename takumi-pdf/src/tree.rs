@@ -303,8 +303,5 @@ pub(crate) fn page_root(context: &RenderContext, child: RenderNode) -> RenderNod
       .width(100.0.percent())
       .height(100.0.percent()),
   );
-  let mut root = RenderNode::from_node(context, area);
-
-  root.children = Some(Box::new([child]));
-  root
+  RenderNode::from_node(context, area).with_children(Box::new([child]))
 }

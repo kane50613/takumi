@@ -8,7 +8,6 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use takumi_core::{
-  context::BoxId,
   layout::{node::NodeKind, tree::RenderNode},
   style::{CaptionSide, Display, FlexDirection, ListStyleType},
 };
@@ -29,7 +28,7 @@ pub(crate) struct TagCollector {
 
 /// One identifier a source node recorded, `None` once the structure tree took it.
 struct Record {
-  node: BoxId,
+  node: usize,
   kind: RecordKind,
   identifier: Option<Identifier>,
 }
@@ -65,19 +64,19 @@ impl TagCollector {
     }
   }
 
-  pub(crate) fn record(&mut self, node: BoxId, identifier: Identifier) {
+  pub(crate) fn record(&mut self, node: usize, identifier: Identifier) {
     self.push(node, RecordKind::Content, identifier);
   }
 
-  pub(crate) fn record_label(&mut self, node: BoxId, identifier: Identifier) {
+  pub(crate) fn record_label(&mut self, node: usize, identifier: Identifier) {
     self.push(node, RecordKind::Label, identifier);
   }
 
-  pub(crate) fn record_annotation(&mut self, node: BoxId, identifier: Identifier) {
+  pub(crate) fn record_annotation(&mut self, node: usize, identifier: Identifier) {
     self.push(node, RecordKind::Annotation, identifier);
   }
 
-  fn push(&mut self, node: BoxId, kind: RecordKind, identifier: Identifier) {
+  fn push(&mut self, node: usize, kind: RecordKind, identifier: Identifier) {
     self.records.push(Record {
       node,
       kind,
@@ -86,7 +85,7 @@ impl TagCollector {
   }
 
   /// What `node` recorded and the tree has not taken yet, with the records sorted by node.
-  fn take(&mut self, node: BoxId) -> Recorded {
+  fn take(&mut self, node: usize) -> Recorded {
     let start = self.records.partition_point(|record| record.node < node);
     let mut recorded = Recorded::default();
 
@@ -253,7 +252,7 @@ fn build_node(
         identifiers,
         labels,
         annotations,
-      } = walk.collector.take(node.context.box_id());
+      } = walk.collector.take(node.order);
       // Items of a row-direction flex container read as one visual line, so
       // their block boundaries do not split the paragraph run.
       let block = is_block(node) && !nesting.in_row;
@@ -289,7 +288,7 @@ fn build_element(
     identifiers,
     labels,
     mut annotations,
-  } = walk.collector.take(node.context.box_id());
+  } = walk.collector.take(node.order);
   let is_link = kind.is_link();
   let is_list_item = kind.is_list_item();
   let is_list = kind.is_list();
@@ -403,7 +402,7 @@ fn build_table(
     identifiers,
     mut annotations,
     ..
-  } = walk.collector.take(node.context.box_id());
+  } = walk.collector.take(node.order);
   let mut kind = Tag::TABLE;
   let is_target = walk.name_target(path, &mut kind);
   let mut groups = Vec::new();
@@ -456,12 +455,12 @@ fn build_table(
     let display = section.context.style.base_data.display;
     let in_header = display == Display::TableHeaderGroup;
     let row_count = section.children.as_deref().map_or(0, <[RenderNode]>::len);
-    let section_links = walk.collector.take(section.context.box_id()).annotations;
+    let section_links = walk.collector.take(section.order).annotations;
     let mut rows = Vec::new();
 
     path.push(index);
     for (row_index, row) in section.children.iter().flatten().enumerate() {
-      let row_links = walk.collector.take(row.context.box_id()).annotations;
+      let row_links = walk.collector.take(row.order).annotations;
       let mut cells = Vec::new();
 
       path.push(row_index);

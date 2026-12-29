@@ -26,9 +26,6 @@ pub(crate) struct Releases {
   log: VecDeque<(usize, Finished)>,
   /// By box, what waits for it to end.
   held: FxHashMap<NodeId, Vec<(usize, Finished)>>,
-  /// By box and fragment, the page count of the newest placement of items not yet released, which
-  /// a fragment laid out again before its page is final replaces.
-  items_placed: FxHashMap<(NodeId, usize), usize>,
 }
 
 impl Releases {
@@ -43,15 +40,7 @@ impl Releases {
   }
 
   pub(crate) fn push(&mut self, finished: Finished) {
-    self.log_at(self.laid, finished);
-  }
-
-  /// Logs `finished` for `laid`, behind what is logged for it or before, so that the log stays in
-  /// stamp order for [`Self::pop_up_to`].
-  fn log_at(&mut self, laid: usize, finished: Finished) {
-    let at = self.log.partition_point(|&(stamp, _)| stamp <= laid);
-
-    self.log.insert(at, (laid, finished));
+    self.log.push_back((self.laid, finished));
   }
 
   /// Logs `finished`, which waits for `holder` to end.
@@ -61,39 +50,6 @@ impl Releases {
       .entry(holder)
       .or_default()
       .push((self.laid, finished));
-  }
-
-  /// Logs the items of `node`'s fragment, placed now, which wait for `holder` to end when a
-  /// repeated section of it copies them.
-  pub(crate) fn push_items(&mut self, node: NodeId, fragment: usize, holder: Option<NodeId>) {
-    self.items_placed.insert((node, fragment), self.laid);
-
-    let items = Finished::Items { node, fragment };
-
-    match holder {
-      Some(holder) => self.push_until_ended(holder, items),
-      None => self.push(items),
-    }
-  }
-
-  /// Logs again the items of `node`'s fragment, which wait for `page` to be drawn, or for the page
-  /// laid out next when no page holds them yet.
-  pub(crate) fn defer_items(&mut self, node: NodeId, fragment: usize, page: Option<usize>) {
-    let laid = page.map_or(self.laid + 1, |page| page + 1);
-
-    self.items_placed.insert((node, fragment), laid);
-    self.log_at(laid, Finished::Items { node, fragment });
-  }
-
-  /// Whether the items of the fragment were last placed when `laid` pages were laid out, so that
-  /// releasing them now is right.
-  pub(crate) fn take_placed_items(&mut self, node: NodeId, fragment: usize, laid: usize) -> bool {
-    if self.items_placed.get(&(node, fragment)) != Some(&laid) {
-      return false;
-    }
-
-    self.items_placed.remove(&(node, fragment));
-    true
   }
 
   /// The next entry that waits for no page after `pages`.
@@ -114,19 +70,22 @@ impl Releases {
 mod tests {
   use super::*;
 
-  // A deferred entry for a later page lets an earlier one logged after it go first.
   #[test]
-  fn entries_leave_the_log_in_stamp_order() {
+  fn a_committed_page_releases_its_items_once() {
     let mut releases = Releases::default();
-    let ended = |node| Finished::Ended(NodeId::new(node));
-
-    releases.begin_page(3);
-    releases.defer_items(NodeId::new(1), 0, None);
-    releases.defer_items(NodeId::new(2), 0, Some(1));
-    releases.push(ended(3));
-
-    assert_eq!(releases.pop_up_to(3).map(|(laid, _)| laid), Some(2));
-    assert_eq!(releases.pop_up_to(3), Some((3, ended(3))));
-    assert_eq!(releases.pop_up_to(3), None);
+    let item = Finished::Items {
+      node: NodeId::new(2),
+      fragment: 0,
+    };
+    releases.begin_page(1);
+    releases.push(item);
+    releases.begin_page(2);
+    releases.push(Finished::Ended(NodeId::ROOT));
+    assert_eq!(releases.pop_up_to(1), Some((1, item)));
+    assert_eq!(releases.pop_up_to(1), None);
+    assert_eq!(
+      releases.pop_up_to(2),
+      Some((2, Finished::Ended(NodeId::ROOT)))
+    );
   }
 }

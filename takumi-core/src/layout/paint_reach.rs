@@ -1,9 +1,9 @@
 //! How far above its page a box can paint, bounded from the render tree before any page is laid out.
 
 use crate::{
-  context::{BoxId, RenderContext},
+  context::RenderContext,
   font_style::SizedFontStyle,
-  geometry::Size,
+  geometry::{NodeId, Size},
   layout::{
     layout_style::{LayoutLength, LayoutStyle},
     out_of_flow::{ContainingBlockClaims, depends_on_containing_block_block_size},
@@ -28,16 +28,16 @@ pub(crate) struct PaintReach {
   pub(crate) back: Option<f32>,
   /// The boxes, each by the block laying out its inline content, whose paint no bound covers. The
   /// layout bounds them once it has laid them out.
-  pub(crate) unbounded: Vec<BoxId>,
+  pub(crate) unbounded: Vec<NodeId>,
   /// The absolute boxes, and the fixed boxes a transformed or filtered box contains.
   pub(crate) positioned: Vec<PositionedBox>,
 }
 
 /// An out-of-flow box and the box that positions it.
 pub(crate) struct PositionedBox {
-  pub(crate) id: BoxId,
+  pub(crate) id: NodeId,
   /// The block that lays out the containing block, none for the initial containing block.
-  pub(crate) containing_block: Option<BoxId>,
+  pub(crate) containing_block: Option<NodeId>,
 }
 
 struct Frame<'n> {
@@ -45,11 +45,11 @@ struct Frame<'n> {
   /// The sum of offsets and filter reaches down to the parent.
   offset: f32,
   /// The block that lays out the inline content the parent belongs to.
-  block: BoxId,
+  block: NodeId,
   /// The block of the nearest ancestor that contains absolute boxes.
-  absolute_container: Option<BoxId>,
+  absolute_container: Option<NodeId>,
   /// The block of the nearest ancestor that contains fixed boxes.
-  fixed_container: Option<BoxId>,
+  fixed_container: Option<NodeId>,
   /// Whether a fixed box or a repeated table group holds it, so a page it is on repeats it.
   repeats: bool,
 }
@@ -64,7 +64,7 @@ impl PaintReach {
     let mut stack = vec![Frame {
       node: root,
       offset: 0.0,
-      block: root.context.box_id(),
+      block: NodeId::ROOT,
       absolute_container: None,
       fixed_container: None,
       repeats: false,
@@ -85,7 +85,7 @@ impl PaintReach {
       let block = if node.is_inline_span() {
         frame.block
       } else {
-        node.context.box_id()
+        root.id_of(node)
       };
       let repeats = frame.repeats
         || position == Position::Fixed
@@ -127,13 +127,13 @@ impl PaintReach {
 
       match position {
         Position::Absolute => positioned.push(PositionedBox {
-          id: node.context.box_id(),
+          id: root.id_of(node),
           containing_block: frame.absolute_container,
         }),
         Position::Fixed => {
           if let Some(containing_block) = frame.fixed_container {
             positioned.push(PositionedBox {
-              id: node.context.box_id(),
+              id: root.id_of(node),
               containing_block: Some(containing_block),
             });
           }

@@ -122,11 +122,9 @@ impl<'n> OwnContent<'n> {
       return Self::of_fragment(node, paint.fragment_index);
     };
 
-    root
-      .node_at_path(&paint.path[..paint.path.len() - layer.span_depth])
-      .map_or(Self::None, |block| {
-        Self::InlineLayer(block, layer, paint.fragment_index)
-      })
+    root.box_at(layer.block_order).map_or(Self::None, |block| {
+      Self::InlineLayer(block, layer, paint.fragment_index)
+    })
   }
 
   /// The style its inline content lays out in: the node's, its context being `context`, or the

@@ -48,7 +48,7 @@ impl MeasuredNode {
   /// Measures every node of `root`, laid out in `layout_results`.
   pub fn of(root: &RenderNode, layout_results: &LayoutResults) -> Result<Self> {
     let mut visits = vec![TraversalVisit::Enter(TraversalEnter {
-      path: Vec::new(),
+      current: root,
       node_id: NodeId::ROOT,
       transform: Affine::IDENTITY,
     })];
@@ -58,13 +58,10 @@ impl MeasuredNode {
     while let Some(visit) = visits.pop() {
       match visit {
         TraversalVisit::Enter(TraversalEnter {
-          path,
+          current,
           node_id,
           mut transform,
         }) => {
-          let Some(current) = root.node_at_path(&path) else {
-            return Err(Error::InvalidLayoutNode(node_id.into()));
-          };
           let layout = layout_results.layout(node_id)?;
 
           transform *= Affine::translation(layout.location.x, layout.location.y);
@@ -143,14 +140,16 @@ impl MeasuredNode {
           }));
 
           for child in layout_children.iter().rev() {
-            let mut child_path = path.clone();
-            child.extend_path(&mut child_path);
+            let child_order = root.order + usize::from(child.node_id);
+            let current = current
+              .box_at(child_order)
+              .ok_or(Error::InvalidLayoutNode(child.node_id.into()))?;
             let base_transform = containing_blocks
               .recorded_placement_for(child.hoisted_cb, local_transform)
               .unwrap_or(local_transform);
 
             visits.push(TraversalVisit::Enter(TraversalEnter {
-              path: child_path,
+              current,
               node_id: child.node_id,
               transform: base_transform,
             }));
@@ -203,14 +202,14 @@ impl MeasuredNode {
   }
 }
 
-struct TraversalEnter {
-  path: Vec<usize>,
+struct TraversalEnter<'a> {
+  current: &'a RenderNode,
   node_id: NodeId,
   transform: Affine,
 }
 
-enum TraversalVisit {
-  Enter(TraversalEnter),
+enum TraversalVisit<'a> {
+  Enter(TraversalEnter<'a>),
   Exit(MeasureExit),
 }
 

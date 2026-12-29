@@ -2,7 +2,7 @@
 //! [`TableLayoutAlgorithm`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/table/table_layout_algorithm.cc),
 //! which lays its sections out through their own algorithm, under the notice in LICENSE-CHROMIUM.
 
-use std::rc::Rc;
+use std::{mem::take, rc::Rc};
 
 use rustc_hash::FxHashMap;
 
@@ -16,12 +16,12 @@ use crate::{
 };
 
 use crate::{
-  geometry::{NodeId, Point},
+  geometry::{NodeId, Point, Size},
   layout::{
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     content_alignment::BlockContentAlignment,
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
-    layout_result::{LayoutResult, OutOfFlowCandidate},
+    layout_result::{FragmentContent, LayoutResult, OutOfFlowCandidate, PlacedChild},
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{LengthResolver, inline_size_from_aspect_ratio},
     logical_rect::{LogicalBoxStrut, LogicalSize},
@@ -112,7 +112,8 @@ struct CaptionConstraint {
 /// A section the table placed in its fragment.
 pub(super) struct PlacedSection {
   pub(super) node: NodeId,
-  pub(super) fragment_index: usize,
+  pub(super) origin: Point<f32>,
+  pub(super) size: Size<f32>,
   /// The table row its rows start at, then their block-start edges and the last one's block end.
   row_offsets: Option<(usize, Vec<LayoutUnit>)>,
 }
@@ -131,7 +132,7 @@ impl<'r> LayoutTree<'r> {
     let mut inside_cell_flex_or_grid = vec![false; self.node_count() - start];
 
     for index in start..self.node_count() {
-      let node = NodeId::new(index);
+      let node = self.node_at_slot(index);
       let render_node = self.render_node(node);
       let display = render_node.context.style.base_data.display;
       let denies_percentages = inside_cell_flex_or_grid[index - start]
@@ -140,7 +141,7 @@ impl<'r> LayoutTree<'r> {
         || display.is_grid();
 
       for &child in self.child_nodes(node).iter() {
-        inside_cell_flex_or_grid[usize::from(child) - start] = denies_percentages;
+        inside_cell_flex_or_grid[self.slot(child) - start] = denies_percentages;
       }
 
       if display.is_table() {
@@ -266,6 +267,7 @@ impl<'r> LayoutTree<'r> {
 
 /// Blink's `TableLayoutAlgorithm`, with the `TableNode` methods it calls.
 pub(crate) struct TableLayoutAlgorithm<'t, 'r> {
+  pub(super) children: Vec<PlacedChild>,
   pub(super) tree: &'t mut LayoutTree<'r>,
   pub(super) node: NodeId,
   pub(super) space: &'t ConstraintSpace,
@@ -328,6 +330,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     );
 
     Some(Self {
+      children: Vec::new(),
       is_fixed_layout: render_node.is_fixed_table_layout(),
       rtl: computed_style.inherited_data.direction == Direction::Rtl,
       tree,
@@ -1331,9 +1334,6 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
       if perform {
         self.place_table_child(node, &token, location, &result);
-        if is_repeated_section {
-          self.repeat_section_fragments(node, &token);
-        }
       } else {
         self.measure_table_child(node, &result);
       }
@@ -1357,9 +1357,11 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
           if let Some(extent) = table_box.as_mut() {
             extent.end = offset;
           }
+          let layout = result.computed_layout(location);
           placed_sections.push(PlacedSection {
             node,
-            fragment_index: Self::child_fragment_index(&token),
+            origin: layout.location,
+            size: layout.size,
             row_offsets: result.table_section_row_offsets.clone(),
           });
         }
@@ -1496,6 +1498,8 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       },
     );
 
+    let size = LogicalSize::new(table_inline_size, block_size);
+    let mut result = LayoutResult::of_box(size, &self.style, self.space);
     if perform {
       let mut fragment = TableFragment {
         grid_rect: table_box.map_or((0.0, 0.0), |extent| {
@@ -1504,31 +1508,22 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         ..TableFragment::default()
       };
 
-      self.record_hidden(&data);
+      let hidden = self.hidden_parts(&data);
       self.record_parts(&data, &placed_sections, &mut fragment);
-      for &column in &structure.columns {
-        self.tree.hide(column);
-      }
       fragment.finish(
-        self.tree,
         self.tree.render_node(self.node),
         &structure,
         &placed_sections,
         column_locations,
         self.rtl,
       );
-      self
-        .tree
-        .set_table_fragment(self.node, self.fragment_index(), fragment);
+      result.content = Some(FragmentContent::Table(Rc::new((fragment, hidden))));
+      result.children = take(&mut self.children);
     }
-
-    let size = LogicalSize::new(table_inline_size, block_size);
-    let mut result = LayoutResult::of_box(size, &self.style, self.space);
-
     out_of_flow = self.tree.lay_out_container_out_of_flow(
       (self.node, self.fragment_index()),
       &self.style,
-      size,
+      &mut result,
       self.space,
       out_of_flow,
       #[cfg(feature = "fragmentation")]
@@ -1590,7 +1585,6 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         self.break_before_repeated_footer(node, &result);
       } else if perform {
         self.place_table_child(node, &token, Point::new(location.x, block_offset), &result);
-        self.repeat_section_fragments(node, &token);
       }
       break;
     }
@@ -1610,13 +1604,12 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let location = Point::new(caption.margins.left, *offset);
 
     if perform {
-      self.tree.place_child(
-        caption.node,
-        0,
-        self.fragment_index(),
+      self.children.push(PlacedChild {
+        node: caption.node,
+        fragment_index: 0,
         location,
-        &caption.result,
-      );
+        result: Rc::clone(&caption.result),
+      });
     }
     out_of_flow.extend(caption.result.out_of_flow_moved_by(location));
     *offset += caption.result.size.block_size + caption.margins.bottom;
@@ -1624,19 +1617,17 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
 
   /// Records which rows and cells layout hid, unless a layout with the same collapsed columns
   /// already did.
-  fn record_hidden(&mut self, data: &TableConstraintSpaceData) {
+  fn hidden_parts(&self, data: &TableConstraintSpaceData) -> Rc<HiddenParts> {
     let collapsed_columns: Vec<bool> = data
       .column_locations
       .iter()
       .map(|location| location.is_collapsed)
       .collect();
 
-    if self
-      .tree
-      .hidden_parts(self.node)
-      .is_some_and(|hidden| hidden.collapsed_columns == collapsed_columns)
+    if let Some(hidden) = self.tree.hidden_parts(self.node)
+      && hidden.collapsed_columns == collapsed_columns
     {
-      return;
+      return Rc::clone(hidden);
     }
 
     let mut nodes = Vec::new();
@@ -1664,13 +1655,10 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         }
       }
     }
-    self.tree.set_hidden_parts(
-      self.node,
-      HiddenParts {
-        collapsed_columns,
-        nodes,
-      },
-    );
+    Rc::new(HiddenParts {
+      collapsed_columns,
+      nodes,
+    })
   }
 
   /// Records the column each cell starts at and the rows each placed section's collapsed borders

@@ -16,9 +16,10 @@ use crate::{
 };
 
 /// What `view` answers for every box, as text, with the pages up to `page_count` to ask about.
-fn answers(view: LayoutView<'_>, node_count: usize, page_count: usize) -> Vec<String> {
-  (0..node_count)
-    .map(NodeId::new)
+fn answers(view: LayoutView<'_>, page_count: usize) -> Vec<String> {
+  view
+    .results()
+    .ids()
     .map(|node| {
       let fragment_count = view.fragment_containers(node).count();
       let mut answer = format!("{:?}", view.layout(node));
@@ -39,9 +40,8 @@ fn answers(view: LayoutView<'_>, node_count: usize, page_count: usize) -> Vec<St
       );
       for child in view.box_children(node).expect("children") {
         answer += &format!(
-          " ({} {:?} {:?} {:?})",
+          " ({} {:?} {:?})",
           child.render_index,
-          child.inline_path,
           child.node_id,
           view.hoisted_cb(node, child)
         );
@@ -64,8 +64,8 @@ fn answers(view: LayoutView<'_>, node_count: usize, page_count: usize) -> Vec<St
 }
 
 fn snapshot(results: &LayoutResults) -> Vec<String> {
-  (0..results.node_count())
-    .map(NodeId::new)
+  results
+    .ids()
     .map(|node| {
       format!(
         "{:?} {:?}",
@@ -106,7 +106,7 @@ fn check_pages(root: &RenderNode, page_size: Size<f32>, streams: bool) {
     finalized = (0..finalized_pages)
       .map(|page| layout.view().fragment_in(NodeId::ROOT, page))
       .collect();
-    assert_child_links(layout.view(), layout.tree().node_count());
+    assert_child_links(layout.view());
   }
 
   assert!(layout.is_finished());
@@ -115,13 +115,13 @@ fn check_pages(root: &RenderNode, page_size: Size<f32>, streams: bool) {
   assert_hoisting(&layout);
   assert_windows(root, page_size, streams);
 
-  let live = answers(layout.view(), expected.node_count(), expected_pages);
+  let live = answers(layout.view(), expected_pages);
   let results = layout.into_results();
 
   assert_eq!(snapshot(&results), snapshot(&expected));
   assert_eq!(
     live,
-    answers(results.view(), results.node_count(), expected_pages),
+    answers(results.view(), expected_pages),
     "the live view and the finished results agree"
   );
   for (page, fragment) in finalized.into_iter().enumerate() {
@@ -131,8 +131,8 @@ fn check_pages(root: &RenderNode, page_size: Size<f32>, streams: bool) {
 
 /// Checks that the children each fragment of a broken box links are those a scan of every child
 /// finds there.
-fn assert_child_links(view: LayoutView<'_>, node_count: usize) {
-  for node in (0..node_count).map(NodeId::new) {
+fn assert_child_links(view: LayoutView<'_>) {
+  for node in view.results().ids() {
     let fragments: Vec<usize> = view
       .fragment_containers(node)
       .map(|(index, _)| index)
@@ -161,13 +161,14 @@ fn assert_hoisting(layout: &PagedLayout<'_>) {
   let view = layout.view();
   let mut containing_blocks = FxHashMap::default();
 
-  for index in 0..tree.node_count() {
-    for &child in &tree.node_state(NodeId::new(index)).hoisted_children {
-      containing_blocks.insert(usize::from(child), index);
+  for node in tree.results.ids() {
+    for &child in tree.hoisted_children_of(node) {
+      let last = containing_blocks.entry(usize::from(child)).or_insert(0);
+      *last = (*last).max(usize::from(node));
     }
   }
-  for index in 0..tree.node_count() {
-    let node = NodeId::new(index);
+  for node in tree.results.ids() {
+    let index = usize::from(node);
 
     for child in view.box_children(node).expect("children") {
       assert_eq!(
@@ -200,7 +201,7 @@ fn page_chunks(
       let paint = chunk.node;
       let text = format!(
         "{:?} {} {:?} {:?} {:?} {:?} {:?}",
-        paint.path,
+        paint.subtree,
         paint.fragment_index,
         chunk.part,
         paint.transform,

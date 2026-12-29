@@ -360,11 +360,7 @@ impl<'r> PagedLayout<'r> {
     if token.is_break_before {
       return;
     }
-    if self
-      .pending
-      .is_containing_block(self.tree.render_node(token.node).context.box_id())
-      || self.paints_by_stitched_box(token.node)
-    {
+    if self.pending.is_containing_block(token.node) || self.paints_by_stitched_box(token.node) {
       *pinned = (*pinned).min(self.start_page(chain));
     }
 

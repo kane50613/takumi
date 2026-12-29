@@ -1,12 +1,12 @@
 //! A layout read through one interface whether it is finished or still laying out pages.
 
 #[cfg(feature = "fragmentation")]
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 #[cfg(feature = "fragmentation")]
 use smallvec::SmallVec;
 
 #[cfg(feature = "fragmentation")]
-use crate::layout::tree::{BoxFragment, LayoutNodeState};
+use crate::layout::tree::BoxFragment;
 use crate::{
   Error, Result,
   geometry::{ComputedLayout, NodeId, Size},
@@ -57,9 +57,7 @@ impl HoistedBy {
 #[cfg(feature = "fragmentation")]
 #[derive(Clone, Copy)]
 pub struct LiveLayout<'a> {
-  pub(in crate::layout) nodes: &'a [LayoutNodeState<'a>],
-  pub(in crate::layout) tables: &'a FxHashMap<usize, Vec<TableFragment>>,
-  pub(in crate::layout) hidden: &'a FxHashSet<usize>,
+  pub(in crate::layout) results: &'a LayoutResults,
   pub(in crate::layout) hoisted_by: &'a HoistedBy,
 }
 
@@ -75,6 +73,14 @@ pub enum LayoutView<'a> {
 }
 
 impl<'a> LayoutView<'a> {
+  pub(in crate::layout) fn results(self) -> &'a LayoutResults {
+    match self {
+      Self::Final(results) => results,
+      #[cfg(feature = "fragmentation")]
+      Self::Live(live) => live.results,
+    }
+  }
+
   /// Computed layout of a node.
   pub fn layout(self, node_id: NodeId) -> Result<ComputedLayout> {
     self.fragment_layout(node_id, 0)
@@ -282,18 +288,13 @@ impl<'a> LayoutView<'a> {
   /// The boxes `node_id` positioned as their containing block, parent or not.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn hoisted_children(self, node_id: NodeId) -> impl Iterator<Item = NodeId> + 'a {
-    let children: &[NodeId] = match self {
-      Self::Final(results) => results
-        .hoisted_children
-        .get(&node_id)
-        .map_or(&[], Vec::as_slice),
-      Self::Live(live) => live
-        .nodes
-        .get(usize::from(node_id))
-        .map_or(&[], |node| node.hoisted_children.as_slice()),
-    };
-
-    children.iter().copied()
+    self
+      .results()
+      .hoisted_children
+      .get(&node_id)
+      .into_iter()
+      .flatten()
+      .copied()
   }
 
   /// The positions among `node_id`'s box children its fragment visits, in order, or `None` for a
@@ -307,7 +308,7 @@ impl<'a> LayoutView<'a> {
     let Self::Live(live) = self else {
       return None;
     };
-    let node = live.nodes.get(usize::from(node_id))?;
+    let node = live.results.get(node_id)?;
     let Some(links) = node.child_links.as_deref() else {
       return Some(Vec::new());
     };
@@ -368,24 +369,16 @@ impl<'a> LayoutView<'a> {
 
   /// The paint data of a table's fragment.
   pub fn table_fragment(self, node_id: NodeId, fragment_index: usize) -> Option<&'a TableFragment> {
-    let tables = match self {
-      Self::Final(results) => &results.tables,
-      #[cfg(feature = "fragmentation")]
-      Self::Live(live) => live.tables,
-    };
-
-    tables.get(&usize::from(node_id))?.get(fragment_index)
+    self
+      .results()
+      .tables
+      .get(&usize::from(node_id))?
+      .get(fragment_index)
   }
 
   /// Blink's `IsHiddenForPaint`: whether layout hid the box `node_id`.
   pub fn is_hidden_for_paint(self, node_id: NodeId) -> bool {
-    let hidden = match self {
-      Self::Final(results) => &results.hidden,
-      #[cfg(feature = "fragmentation")]
-      Self::Live(live) => live.hidden,
-    };
-
-    hidden.contains(&usize::from(node_id))
+    self.results().hidden.contains(&usize::from(node_id))
       || self.parts(node_id).is_ok_and(|(fragments, _)| {
         fragments
           .first()
@@ -414,65 +407,19 @@ impl<'a> LayoutView<'a> {
   }
 
   fn parts(self, node_id: NodeId) -> Result<(&'a Fragments, &'a [OrderedChild])> {
-    match self {
-      Self::Final(results) => results
-        .nodes
-        .get(usize::from(node_id))
-        .map(|node| (&node.fragments, &*node.box_children)),
-      #[cfg(feature = "fragmentation")]
-      Self::Live(live) => live
-        .nodes
-        .get(usize::from(node_id))
-        .map(|node| (&node.fragments, &*node.box_children)),
-    }
-    .ok_or(Error::InvalidLayoutNode(node_id.into()))
+    self
+      .results()
+      .get(node_id)
+      .map(|node| (&node.fragments, &*node.box_children))
+      .ok_or(Error::InvalidLayoutNode(node_id.into()))
   }
 
-  /// Whether the fragment is one the layout placed, not one of a box it has not reached or of an
-  /// earlier run.
+  /// A live layout can still have boxes it has not reached.
   #[cfg(feature = "fragmentation")]
   fn is_placed(self, fragment: &BoxFragment) -> bool {
     match self {
       Self::Final(_) => true,
-      Self::Live(live) => live.holds(fragment),
-    }
-  }
-}
-
-#[cfg(feature = "fragmentation")]
-impl LiveLayout<'_> {
-  /// Whether the run of the container that made the fragment it names placed `fragment`.
-  fn holds(&self, fragment: &BoxFragment) -> bool {
-    fragment.is_laid_out
-      && (fragment.placed_by.run == 0
-        || self
-          .nodes
-          .get(fragment.placed_by.node as usize)
-          .and_then(|container| container.fragments.get(fragment.container_fragment_index))
-          .is_some_and(|holder| holder.is_laid_out && holder.run == fragment.placed_by.run))
-  }
-
-  /// The page holding `node`'s fragment `fragment_index`, through placements layout kept up to the
-  /// root. None while a layout that broke before a box above it leaves it on no page, until a later
-  /// page places that box with the same layout.
-  pub(in crate::layout) fn page_holding(
-    &self,
-    mut node: NodeId,
-    mut fragment_index: usize,
-  ) -> Option<usize> {
-    loop {
-      let fragment = self
-        .nodes
-        .get(usize::from(node))?
-        .fragments
-        .get(fragment_index)
-        .filter(|fragment| self.holds(fragment))?;
-
-      if node == NodeId::ROOT {
-        return Some(fragment.container_fragment_index);
-      }
-      node = NodeId::new(fragment.placed_by.node as usize);
-      fragment_index = fragment.container_fragment_index;
+      Self::Live(_) => fragment.is_laid_out,
     }
   }
 }

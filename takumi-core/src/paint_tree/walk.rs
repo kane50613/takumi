@@ -91,9 +91,9 @@ impl Walker {
   pub(super) fn scene(&mut self, scene: &Scene, prefix: &[usize]) -> Result<()> {
     let chunks = PaintChunk::in_paint_order(&scene.contexts);
     let owners = PaintChunk::effect_owners(&chunks, &scene.properties);
-    let paints: FxHashMap<&[usize], &NodePaint> = chunks
+    let paints: FxHashMap<usize, &NodePaint> = chunks
       .iter()
-      .map(|chunk| (chunk.node.path.as_slice(), chunk.node))
+      .map(|chunk| (chunk.node.subtree.start, chunk.node))
       .collect();
     let mut conversion = ConversionContext::new(&scene.properties);
     let mut writer = StepWriter {
@@ -779,9 +779,9 @@ struct StepWriter<'w, 's> {
   prefix: &'w [usize],
   owners: &'w [Option<&'s NodePaint>],
   /// Every box the chunks paint, by path.
-  paints: &'w FxHashMap<&'s [usize], &'s NodePaint>,
-  /// The node each box recorded as, by path.
-  boxes: FxHashMap<Vec<usize>, Option<usize>>,
+  paints: &'w FxHashMap<usize, &'s NodePaint>,
+  /// The node each box recorded as, by preorder.
+  boxes: FxHashMap<usize, Option<usize>>,
   /// The node each open clip or effect belongs to, when it was recorded.
   open: Vec<Option<usize>>,
   error: Option<Error>,
@@ -790,7 +790,7 @@ struct StepWriter<'w, 's> {
 impl StepWriter<'_, '_> {
   /// The node `paint` records as, recording it the first time.
   fn node(&mut self, paint: &NodePaint) -> Option<usize> {
-    if let Some(&node) = self.boxes.get(&paint.path) {
+    if let Some(&node) = self.boxes.get(&paint.subtree.start) {
       return node;
     }
 
@@ -809,7 +809,7 @@ impl StepWriter<'_, '_> {
             node,
             (layout, paint.inline_layer.is_some()),
             paint.transform,
-            [self.prefix, &paint.path].concat(),
+            [self.prefix, &paint.path_in(&scene.root)].concat(),
             text_clip.as_ref(),
             &table,
           )
@@ -820,7 +820,7 @@ impl StepWriter<'_, '_> {
         None
       });
 
-    self.boxes.insert(paint.path.clone(), node);
+    self.boxes.insert(paint.subtree.start, node);
     node
   }
 
@@ -852,7 +852,7 @@ impl StepWriter<'_, '_> {
               node: render_node,
               layout,
               transform: chunk.node.transform,
-              path: &[self.prefix, &chunk.node.path].concat(),
+              path: &[self.prefix, &chunk.node.path_in(&self.scene.root)].concat(),
               parent: node,
             },
             OwnContent::of_paint(&self.scene.root, render_node, chunk.node),
@@ -864,10 +864,9 @@ impl StepWriter<'_, '_> {
         }
       }
       ChunkPart::CollapsedBorders => {
-        if !self
-          .scene
-          .root
-          .node_at_path(&chunk.node.path)
+        if !chunk
+          .node
+          .resolve(&self.scene.root)
           .is_some_and(RenderNode::paints_collapsed_borders)
         {
           return;
@@ -891,7 +890,7 @@ impl StepWriter<'_, '_> {
           walker.record_collapsed_borders(
             node,
             drawables,
-            [self.prefix, &chunk.node.path].concat(),
+            [self.prefix, &chunk.node.path_in(&self.scene.root)].concat(),
           );
         }
       }
@@ -952,7 +951,7 @@ impl PropertySink for StepWriter<'_, '_> {
     ) {
       return;
     }
-    let owner = self.paints.get(clip.owner.as_slice()).copied();
+    let owner = self.paints.get(&clip.owner.start).copied();
 
     self.open(owner, |node| PaintStep::BeginClip { node });
   }
@@ -991,7 +990,7 @@ pub(super) fn recorded<'s>(
   scene: &'s Scene,
   paint: &NodePaint,
 ) -> Result<Option<(&'s RenderNode, ComputedLayout)>> {
-  let Some(node) = scene.root.node_at_path(&paint.path) else {
+  let Some(node) = paint.resolve(&scene.root) else {
     return Ok(None);
   };
   let layout = paint.layout(scene.results.view())?;

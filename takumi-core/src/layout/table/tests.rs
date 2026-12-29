@@ -84,7 +84,7 @@ fn boxes(root: &RenderNode, width: f32) -> BTreeMap<String, Placed> {
         .as_deref()
         .unwrap_or_default()
         .get(child.render_index)
-        && child.inline_path.is_none()
+        && render.order - node.order == usize::from(child.node_id) - usize::from(node_id)
       {
         collect(render, child.node_id, at, results, boxes);
       }

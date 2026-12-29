@@ -55,7 +55,7 @@ impl<'s> PaintChunk<'s> {
 
     for chunk in chunks {
       for id in trees.effect_chain(chunk.node.properties.border_box.effect) {
-        if trees.effect(id).owner != chunk.node.path {
+        if trees.effect(id).owner != chunk.node.subtree {
           break;
         }
 
@@ -171,7 +171,7 @@ impl<'s> OpenBox<'s> {
     let Some(order) = self.node.inline_outlines.as_ref().and_then(|outlines| {
       outlines
         .iter()
-        .find(|(path, _)| *path == child.path)
+        .find(|(order, _)| *order == child.subtree.start)
         .map(|&(_, order)| order)
     }) else {
       return;
@@ -227,7 +227,8 @@ impl<'s> OutlinePhase<'s> {
   /// Adds the next in-flow box in tree order, closing the open boxes it does not lie inside.
   fn push(&mut self, node: &'s NodePaint) {
     while let Some(open) = self.open.last()
-      && !(node.path.len() > open.node.path.len() && node.path.starts_with(&open.node.path))
+      && !(node.subtree.start > open.node.subtree.start
+        && open.node.subtree.contains(&node.subtree.start))
     {
       if let Some(open) = self.open.pop() {
         open.close(&mut self.chunks);
@@ -558,7 +559,7 @@ mod tests {
         width: 1.0,
         height: 1.0,
       })),
-      owner: Vec::new(),
+      owner: 0..1,
     })
   }
 
@@ -571,7 +572,7 @@ mod tests {
       kind: EffectKind::Group,
       parent,
       output_clip,
-      owner: Vec::new(),
+      owner: 0..1,
       bounds: None,
       content_bounds: None,
     })

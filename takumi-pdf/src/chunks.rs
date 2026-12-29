@@ -30,7 +30,7 @@ impl<'s> SceneChunks<'s> {
     let chunks = chunks
       .into_iter()
       .map(|chunk| {
-        let node = scene.root.node_at_path(&chunk.node.path);
+        let node = chunk.node.resolve(scene.root);
 
         ResolvedChunk {
           chunk,

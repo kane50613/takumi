@@ -96,20 +96,8 @@ fn pages(root: &RenderNode, page_height: f32) -> (BTreeMap<String, Vec<Placed>>,
       .collect();
 
     for child in results.box_children(node_id).expect("children") {
-      // A box inside inline boxes sits at its path through them.
-      let render = node
-        .children
-        .as_deref()
-        .and_then(|children| children.get(child.render_index))
-        .and_then(|render| {
-          child
-            .inline_path
-            .iter()
-            .flatten()
-            .try_fold(render, |render, &index| {
-              render.children.as_deref()?.get(index)
-            })
-        });
+      let order = node.order + (usize::from(child.node_id) - usize::from(node_id));
+      let render = node.box_at(order);
 
       if let Some(render) = render {
         collect(render, child.node_id, &containers, results, boxes);
@@ -484,9 +472,8 @@ fn paints_of(scene: &Scene, id: &str) -> Vec<NodePaint> {
         )
     })
     .filter(|paint| {
-      scene
-        .root
-        .node_at_path(&paint.path)
+      paint
+        .resolve(&scene.root)
         .and_then(|node| node.node.as_ref())
         .and_then(|node| node.id())
         == Some(id)
@@ -499,9 +486,8 @@ fn paints_of(scene: &Scene, id: &str) -> Vec<NodePaint> {
 fn line_count(scene: &Scene, paint: &NodePaint) -> usize {
   let layout = paint.layout(scene.results.view()).expect("fragment layout");
 
-  scene
-    .root
-    .node_at_path(&paint.path)
+  paint
+    .resolve(&scene.root)
     .and_then(|node| node.fragment_items_of(paint.fragment_index, layout))
     .expect("the fragment's lines")
     .line_boxes()
@@ -886,8 +872,9 @@ fn is_released(layout: &PagedLayout<'_>, id: &str) -> bool {
 }
 
 fn node_with_id(tree: &LayoutTree<'_>, id: &str) -> NodeId {
-  (0..tree.node_count())
-    .map(NodeId::new)
+  tree
+    .results
+    .ids()
     .find(|&node| tree.render_node(node).node.as_ref().and_then(Node::id) == Some(id))
     .expect("a box with the id")
 }
@@ -1012,7 +999,7 @@ fn a_table_inside_a_caption_keeps_its_rows_when_the_page_width_changes() {
     let node = node_with_id(layout.tree(), id);
     let boxes = layout
       .tree()
-      .node_state(node)
+      .output(node)
       .fragments
       .iter()
       .map(|fragment| (fragment.container_fragment_index, fragment.layout.size))
@@ -1620,8 +1607,9 @@ fn a_fixed_box_inside_a_repeated_fixed_box_repeats_too() {
   )
   .expect("pages lay out");
   let page_count = sizes.len();
-  let inner_fragments = (0..)
-    .map_while(|index| results.fragments(NodeId::new(index)).ok())
+  let inner_fragments = results
+    .ids()
+    .filter_map(|node| results.fragments(node).ok())
     .find(|fragments| {
       fragments
         .first()
@@ -2044,7 +2032,7 @@ fn an_absolute_box_found_on_a_later_page_keeps_every_page_open_until_then() {
   let _ = sizes.len();
   // The box is the last in the tree, found on the second page and placed a page above it.
   let late = results
-    .fragments(NodeId::new(results.node_count() - 1))
+    .fragments(results.ids().next_back().expect("last box"))
     .expect("fragments");
 
   assert_eq!(late.len(), 1);

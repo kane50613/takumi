@@ -48,7 +48,7 @@ use crate::{
       },
     },
     layout_result::{
-      BlockEdge, InlineEdge, LayoutResult, LogicalStaticPosition, OutOfFlowCandidate,
+      BlockEdge, InlineEdge, LayoutResult, LogicalStaticPosition, OutOfFlowCandidate, PlacedChild,
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{FitContentMode, LengthResolver, child_available_size, margins_for},
@@ -207,13 +207,6 @@ impl ItemMeasure {
         track_baseline - baseline - self.extra_margin_for_baseline
       })
   }
-}
-
-/// A laid-out item waiting to be placed.
-struct PlacedChild {
-  node: NodeId,
-  location: Point<LayoutUnit>,
-  result: Rc<LayoutResult>,
 }
 
 /// Blink's `GridBaselineAccumulator`.
@@ -1193,9 +1186,6 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       let child_style = Rc::clone(self.tree.layout_style_rc(child));
 
       if child_style.display == Display::None {
-        if self.space.cache_slot == CacheSlot::Layout {
-          self.tree.hide(child);
-        }
         continue;
       }
       if child_style.is_out_of_flow() {
@@ -2926,6 +2916,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
       baseline_accumulator.accumulate(item, &result, containing_grid_area.offset.block_offset);
       children.push(PlacedChild {
+        fragment_index: result.fragment_index(),
         node: item.node,
         location,
         result,
@@ -3077,29 +3068,18 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let size = LogicalSize::new(inline_size, fragment_block_size);
     let mut result = LayoutResult::of_box(size, &style, self.space);
 
+    if self.space.cache_slot == CacheSlot::Layout {
+      result.children = children;
+    }
     out_of_flow = self.tree.lay_out_container_out_of_flow(
       (self.node, self.fragment_index()),
       &self.style,
-      size,
+      &mut result,
       self.space,
       out_of_flow,
       #[cfg(feature = "fragmentation")]
       &mut self.builder,
     );
-
-    if self.space.cache_slot == CacheSlot::Layout {
-      let fragment_index = self.fragment_index();
-
-      for child in children {
-        self.tree.place_child(
-          child.node,
-          child.result.fragment_index(),
-          fragment_index,
-          child.location,
-          &child.result,
-        );
-      }
-    }
 
     result.intrinsic_block_size = self.fragment_intrinsic_block_size(intrinsic_block_size);
     result.bfc_line_offset = self.space.bfc_offset.line_offset;

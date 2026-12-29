@@ -214,7 +214,7 @@ pub(crate) fn within_shape(
     parent: None,
     transform,
     kind: ClipKind::Shape(shape),
-    owner: Vec::new(),
+    owner: 0..0,
   };
   let Some(mask) = PlacedMask::of_clip(&clip, transform, canvas.viewport()) else {
     return Ok(());

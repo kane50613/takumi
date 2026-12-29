@@ -16,11 +16,12 @@ use crate::{
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     grid::{grid_layout_algorithm::GridLayoutAlgorithm, grid_sizing_tree::GridLayoutSubtree},
     inline::{
-      atomic_inline::BoxAtomicInline, inline_layout_algorithm::LineBoxFragment,
+      InlineContent, atomic_inline::BoxAtomicInline, inline_layout_algorithm::LineBoxFragment,
       inline_node::InlineNode, inline_node_data::InlineNodeData,
     },
     layout_result::{
-      HorizontalEdge, LayoutResult, LayoutStatus, OutOfFlowCandidate, StaticPosition, VerticalEdge,
+      FragmentContent, HorizontalEdge, LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild,
+      StaticPosition, VerticalEdge,
     },
     length_utils::{
       LengthResolver, NaturalSize, ReplacedSizeMode, default_natural_size,
@@ -305,32 +306,16 @@ impl<'r> LayoutTree<'r> {
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Rc<LayoutResult> {
-    if let Some(result) = self.node_state(node).cache.get(space, input)
-      && !self.ends_nothing_it_placed(space, &result)
-    {
+    if let Some(result) = self.node_state(node).cache.get(space, input) {
       return result;
     }
-
-    if space.cache_slot == CacheSlot::Layout && !input.resumes_box() {
-      self.clear_hoisted_children(node);
-    }
-
-    // Blink's `BoxFragmentBuilder` takes the flags from the space whatever algorithm runs.
-    #[cfg(feature = "fragmentation")]
-    let run = self.begin_run(node);
-    let result = self.provisionally(space.cache_slot == CacheSlot::Measure, |tree| {
-      Rc::new(LayoutResult {
-        is_line_clamp_clipped_float: space.is_line_clamp_clipped_float,
-        is_hidden_due_to_layout: space.is_hidden_due_to_layout,
-        #[cfg(feature = "fragmentation")]
-        run,
-        #[cfg(feature = "fragmentation")]
-        is_provisional: tree.provisional > 0,
-        ..tree.run_algorithm(node, space, input)
-      })
+    self.running.push(node);
+    let result = Rc::new(LayoutResult {
+      is_line_clamp_clipped_float: space.is_line_clamp_clipped_float,
+      is_hidden_due_to_layout: space.is_hidden_due_to_layout,
+      ..self.run_algorithm(node, space, input)
     });
-    #[cfg(feature = "fragmentation")]
-    self.end_run();
+    self.running.pop();
 
     if result.status == LayoutStatus::Success {
       self.node_state_mut(node).cache.store(space, input, &result);
@@ -339,59 +324,8 @@ impl<'r> LayoutTree<'r> {
         self.note_measured(usize::from(node));
         self.release_unplaced_batch();
       }
-      #[cfg(feature = "fragmentation")]
-      if space.cache_slot == CacheSlot::Layout
-        && let Some(fragment) = input.cached_fragment_index()
-        && fragment > 0
-      {
-        self.log_cache_finished(node, Finished::LayoutsBefore { node, fragment });
-      }
     }
     result
-  }
-
-  /// Whether a page that shows the kept layout `result` for `space` would leave the boxes under it
-  /// unended, as a measure or a provisional layout placed them.
-  fn ends_nothing_it_placed(&self, space: &ConstraintSpace, result: &LayoutResult) -> bool {
-    #[cfg(feature = "fragmentation")]
-    {
-      space.cache_slot == CacheSlot::Layout && result.is_provisional && self.provisional == 0
-    }
-    #[cfg(not(feature = "fragmentation"))]
-    {
-      let _ = (space, result);
-
-      false
-    }
-  }
-
-  /// [`Self::layout`] for a layout whose fragments no page shows, so its boxes end nowhere.
-  pub(crate) fn layout_provisionally(
-    &mut self,
-    node: NodeId,
-    space: &ConstraintSpace,
-  ) -> Rc<LayoutResult> {
-    self.provisionally(true, |tree| tree.layout(node, space))
-  }
-
-  /// Runs `layout` as a measure or a provisional layout when `provisional`, so the boxes it places
-  /// end nowhere.
-  fn provisionally<T>(&mut self, provisional: bool, layout: impl FnOnce(&mut Self) -> T) -> T {
-    #[cfg(feature = "fragmentation")]
-    {
-      self.provisional += usize::from(provisional);
-
-      let result = layout(self);
-
-      self.provisional -= usize::from(provisional);
-      result
-    }
-    #[cfg(not(feature = "fragmentation"))]
-    {
-      let _ = provisional;
-
-      layout(self)
-    }
   }
 
   /// A measure of `node` that gives the box the border box `space` lays it out at, which serves a
@@ -545,12 +479,7 @@ impl<'r> LayoutTree<'r> {
     }
 
     match self.algorithm(node) {
-      Algorithm::Hidden => {
-        if space.cache_slot == CacheSlot::Layout {
-          self.hide(node);
-        }
-        LayoutResult::new(LogicalSize::default())
-      }
+      Algorithm::Hidden => LayoutResult::new(LogicalSize::default()),
       Algorithm::Table => TableLayoutAlgorithm::new(self, node, space, input).map_or_else(
         || LayoutResult::new(LogicalSize::default()),
         TableLayoutAlgorithm::layout,
@@ -949,9 +878,26 @@ impl<'r> LayoutTree<'r> {
     self.node_state(node).claims
   }
 
-  /// Places `node`'s fragment `fragment_index` at `location`, dropping later stale fragments as
-  /// Blink's `LayoutBox::SetLayoutResult` does.
+  /// Commits a page or root and the descendants its layout selected.
   pub(crate) fn place_child(
+    &mut self,
+    node: NodeId,
+    fragment_index: usize,
+    container_fragment_index: usize,
+    location: Point<LayoutUnit>,
+    result: &LayoutResult,
+  ) {
+    self.commit_fragment(
+      node,
+      fragment_index,
+      container_fragment_index,
+      location,
+      result,
+      result.is_repeated(),
+    );
+  }
+
+  pub(crate) fn commit_fragment(
     &mut self,
     node: NodeId,
     fragment_index: usize,
@@ -959,7 +905,48 @@ impl<'r> LayoutTree<'r> {
     container_fragment_index: usize,
     location: Point<LayoutUnit>,
     result: &LayoutResult,
+    repeated: bool,
   ) {
+    if fragment_index == 0 {
+      self.clear_hoisted_children(node);
+    }
+    let display = self.layout_style(node).display;
+    if display == Display::None || self.node_state(node).table_box.hidden {
+      self.hide(node);
+      return;
+    }
+    if display.is_flex() || display.is_grid() {
+      for &child in self.child_nodes(node).iter() {
+        if self.layout_style(child).display == Display::None {
+          self.hide(child);
+        }
+      }
+    }
+    if self.has_inline_children(node)
+      && result
+        .children
+        .iter()
+        .any(|child| self.node_state(child.node).is_atomic_inline)
+    {
+      self.add_inline_box_children(node, &result.children);
+    }
+    if let Some(content) = &result.content {
+      match content {
+        FragmentContent::Inline(items) => self
+          .render_node(node)
+          .fragment_items
+          .keep(fragment_index, Rc::clone(items)),
+        FragmentContent::Table(data) => {
+          self.set_table_fragment(node, fragment_index, data.0.clone());
+          self.set_hidden_parts(node, Rc::clone(&data.1));
+          if let Some(structure) = self.table_structure(node) {
+            for &column in &structure.columns {
+              self.hide(column);
+            }
+          }
+        }
+      }
+    }
     self.set_fragment(
       node,
       fragment_index,
@@ -972,30 +959,51 @@ impl<'r> LayoutTree<'r> {
         #[cfg(feature = "fragmentation")]
         is_laid_out: true,
         #[cfg(feature = "fragmentation")]
-        run: result.run,
-        #[cfg(feature = "fragmentation")]
-        placed_by: self.running(),
-        #[cfg(feature = "fragmentation")]
         break_token: result
           .break_info
           .break_token
           .as_deref()
           .map(FragmentBreak::from),
-        is_repeated: result.is_repeated(),
+        is_repeated: repeated && !self.running.is_empty(),
       },
     );
+    self.running.push(node);
+    for child in &result.children {
+      let index = if repeated {
+        self.output(child.node).fragments.len()
+      } else {
+        child.fragment_index
+      };
+      self.commit_fragment(
+        child.node,
+        index,
+        fragment_index,
+        child.location,
+        &child.result,
+        repeated || child.result.is_repeated(),
+      );
+      if self.layout_style(child.node).is_out_of_flow() {
+        self.add_hoisted_child(node, child.node);
+      }
+    }
+    self.running.pop();
     #[cfg(feature = "fragmentation")]
     {
+      if !repeated && fragment_index > 0 {
+        self.log_cache_finished(
+          node,
+          Finished::LayoutsBefore {
+            node,
+            fragment: fragment_index,
+          },
+        );
+      }
       let ends = result.break_info.break_token.is_none();
 
-      if ends {
-        self
-          .node_state_mut(node)
-          .fragments
-          .truncate(fragment_index + 1);
+      if !repeated || result.is_repeated() {
+        self.note_end(node, ends);
       }
-      self.note_end(node, ends);
-      if self.render_node(node).fragment_items.has(fragment_index) {
+      if matches!(result.content, Some(FragmentContent::Inline(_))) {
         self.log_items(node, fragment_index);
       }
     }
@@ -1041,54 +1049,15 @@ impl<'r> LayoutTree<'r> {
     Rc::new(result)
   }
 
-  /// Copies the fragments under `source` to `target`, as Blink's `FragmentRepeater` does.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) fn repeat_fragments(&mut self, node: NodeId, source: usize, target: usize) {
-    let state = self.node_state(node);
-    let children: Vec<NodeId> = state
-      .box_children
-      .iter()
-      .map(|child| child.node_id)
-      .filter(|&child| !self.layout_style(child).is_out_of_flow())
-      .chain(state.hoisted_children.iter().copied())
-      .collect();
-
-    for child in children {
-      let fragments = &self.node_state(child).fragments;
-      let Some(child_source) = BoxFragment::held_by(fragments, source).next() else {
-        continue;
-      };
-      // A layout of the same page again replaces the copy it made before.
-      let existing = BoxFragment::held_by(fragments, target).next();
-      let child_target = existing.unwrap_or(fragments.len());
-      let fragment = BoxFragment {
-        container_fragment_index: target,
-        is_repeated: true,
-        ..fragments[child_source]
-      };
-      let fragments = &mut self.node_state_mut(child).fragments;
-
-      match existing {
-        Some(index) => fragments[index] = fragment,
-        None => fragments.push(fragment),
-      }
-      self.link_child(child, target);
-      self
-        .render_node(child)
-        .fragment_items
-        .repeat(child_source, child_target);
-      self.log_items(child, child_target);
-      if self.is_table(child) {
-        self.repeat_table_fragment(child, child_source, child_target);
-      }
-      self.repeat_fragments(child, child_source, child_target);
-    }
-  }
-
   /// Records that `container` laid out the out-of-flow `node` as its containing block.
   pub(crate) fn add_hoisted_child(&mut self, container: NodeId, node: NodeId) {
     if self.hoisted_pairs.insert((container, node)) {
-      self.node_state_mut(container).hoisted_children.push(node);
+      self
+        .results
+        .hoisted_children
+        .entry(container)
+        .or_default()
+        .push(node);
       #[cfg(feature = "fragmentation")]
       {
         self.hoisted_by.insert(container, node);
@@ -1098,7 +1067,13 @@ impl<'r> LayoutTree<'r> {
   }
 
   fn clear_hoisted_children(&mut self, container: NodeId) {
-    for child in take(&mut self.node_state_mut(container).hoisted_children) {
+    for child in self
+      .results
+      .hoisted_children
+      .remove(&container)
+      .into_iter()
+      .flatten()
+    {
       self.hoisted_pairs.remove(&(container, child));
       #[cfg(feature = "fragmentation")]
       self.hoisted_by.remove(container, child);
@@ -1110,10 +1085,9 @@ impl<'r> LayoutTree<'r> {
     let mut stack = vec![node];
 
     while let Some(node) = stack.pop() {
-      let state = self.node_state_mut(node);
-
+      stack.extend(self.node_state(node).children.iter().copied());
+      let state = self.results.node_mut(node);
       state.fragments[0].layout = ComputedLayout::default();
-      stack.extend(state.children.iter().copied());
       #[cfg(feature = "fragmentation")]
       {
         state.fragments[0].is_laid_out = true;
@@ -1126,35 +1100,23 @@ impl<'r> LayoutTree<'r> {
     }
   }
 
-  /// Keeps the inline content of `node`, laid out to `lines` in its content box `inline_size`
-  /// wide in `space`, for its boxes and paint to read once its block size is known.
-  pub(crate) fn keep_inline_content(
+  pub(crate) fn inline_content(
     &mut self,
     node: NodeId,
     space: &ConstraintSpace,
-    inline_size: LayoutUnit,
+    layout: ComputedLayout,
     lines: (&InlineNodeData<'r>, &[LineBoxFragment<'_, 'r>]),
     available_space: Size<AvailableSpace>,
-  ) {
-    let style = Rc::clone(self.layout_style_rc(node));
+  ) -> InlineContent<'r> {
     let render_node = self.render_node(node);
     let boxes = self.child_nodes(node);
     let containers = self.inline_containers_of(&boxes);
-    let layout = LayoutResult::of_box(
-      LogicalSize::new(inline_size, LayoutUnit::ZERO),
-      &style,
-      space,
-    )
-    .computed_layout(Point::default());
     let paints = space.cache_slot == CacheSlot::Layout && render_node.has_own_inline_content();
     let mut atomic_inline = BoxAtomicInline::new(self, available_space);
 
     atomic_inline.cache_slot = space.cache_slot;
 
-    let content =
-      render_node.inline_content(lines, layout, &containers, paints, &mut atomic_inline);
-
-    self.inline_contents.insert(node, content);
+    render_node.inline_content(lines, layout, &containers, paints, &mut atomic_inline)
   }
 
   /// Places `node`'s inline boxes, lays out the out-of-flow boxes they contain as
@@ -1162,22 +1124,19 @@ impl<'r> LayoutTree<'r> {
   pub(crate) fn finish_inline_content(
     &mut self,
     node: NodeId,
+    inline_content: InlineContent<'r>,
     (fragment_index, holds_every_line): (usize, bool),
-    result: &LayoutResult,
+    result: &mut LayoutResult,
     space: &ConstraintSpace,
     #[cfg(feature = "fragmentation")] mut builder: Option<&mut BoxFragmentBuilder>,
   ) -> Vec<OutOfFlowCandidate> {
-    let Some(inline_content) = self.inline_contents.remove(&node) else {
-      return Vec::new();
-    };
     let boxes = self.child_nodes(node);
-    let render_node = self.render_node(node);
     let layout = result.computed_layout(Point::default());
 
     if let Some(items) = inline_content.fragment_items {
-      render_node
-        .fragment_items
-        .keep(fragment_index, Rc::new(items.in_content_box_of(layout)));
+      result.content = Some(FragmentContent::Inline(Rc::new(
+        items.in_content_box_of(layout),
+      )));
     }
 
     let containers = self.inline_containers_of(&boxes);
@@ -1192,8 +1151,6 @@ impl<'r> LayoutTree<'r> {
     let mut candidates = Vec::new();
 
     if space.cache_slot == CacheSlot::Layout && !geometry.inline_content_boxes.is_empty() {
-      let mut placed = Vec::with_capacity(geometry.inline_content_boxes.len());
-
       for inline_content_box in take(&mut geometry.inline_content_boxes) {
         let child_render_node = inline_content_box.node;
         let offset = inline_content_box.offset;
@@ -1203,21 +1160,14 @@ impl<'r> LayoutTree<'r> {
           LayoutUnit::from_float(content.x + offset.x),
           LayoutUnit::from_float(content.y + offset.y),
         );
-        let tree = &mut *atomic_inline.tree;
-
-        tree.place_child(
-          child,
-          child_result.fragment_index(),
-          fragment_index,
-          location,
-          &child_result,
-        );
-        if let Some(path) = render_node.inline_child_path(child_render_node.order) {
-          placed.push((child, path));
-        }
         candidates.extend(child_result.out_of_flow_moved_by(location));
+        result.children.push(PlacedChild {
+          node: child,
+          fragment_index: child_result.fragment_index(),
+          location,
+          result: child_result,
+        });
       }
-      atomic_inline.tree.add_inline_box_children(node, placed);
     }
 
     for (&child, &position) in boxes.iter().zip(&geometry.out_of_flow) {
@@ -1248,7 +1198,7 @@ impl<'r> LayoutTree<'r> {
       };
       let padding_box = containers
         .iter()
-        .position(|known| known.context.box_id() == container.context.box_id())
+        .position(|known| known.order == container.order)
         .map(|index| geometry.containing_block(index, layout));
       let Some(padding_box) = padding_box else {
         candidates.push(candidate);
@@ -1272,7 +1222,11 @@ impl<'r> LayoutTree<'r> {
         None => part,
       };
 
-      candidates.extend(self.lay_out_out_of_flow(part, vec![candidate]));
+      candidates.extend(self.lay_out_out_of_flow(
+        part,
+        vec![candidate],
+        Some(&mut result.children),
+      ));
     }
 
     candidates
@@ -1315,12 +1269,63 @@ mod tests {
     geometry::NodeId,
     layout::{
       block_break_token::BlockBreakToken, constraint_space::ConstraintSpace,
-      fragmentation_layout_input::FragmentationLayoutInput, layout_result::LayoutResult,
-      logical_rect::LogicalSize,
+      fragmentation_layout_input::FragmentationLayoutInput, inline::testing::render_tree,
+      layout_result::LayoutResult, logical_rect::LogicalSize, node::Node, tree::LayoutTree,
     },
     layout_unit::LayoutUnit,
     style::Direction,
   };
+
+  #[test]
+  fn a_parent_can_choose_an_earlier_layout_without_relaying_out_its_children() {
+    let root = render_tree(
+      [
+        Node::container([Node::text("one two three four five")]).with_class_name("container"),
+        Node::container([]).with_class_name("absolute"),
+      ],
+      ".container { position: relative } .absolute { position: absolute; right: 0; width: 5px; height: 10px }",
+    );
+    let mut tree = LayoutTree::from_render_node(&root);
+    let layout = |tree: &mut LayoutTree<'_>, width| {
+      let mut space = ConstraintSpace::new(Some(LayoutUnit::from_int(width)), Direction::Ltr);
+      space.is_new_formatting_context = true;
+      tree.layout(NodeId::ROOT, &space)
+    };
+    let narrow = layout(&mut tree, 60);
+    let wide = layout(&mut tree, 240);
+    let text = &narrow.children[0];
+    let positioned = &narrow.children[1];
+
+    assert_ne!(text.result.size, wide.children[0].result.size);
+    assert_ne!(positioned.location, wide.children[1].location);
+    assert!(tree.hoisted_children_of(NodeId::ROOT).is_empty());
+    assert!(!tree.output(text.node).fragments[0].is_laid_out);
+    assert!(
+      tree
+        .render_node(text.node)
+        .fragment_items_in(
+          wide.children[0]
+            .result
+            .computed_layout(wide.children[0].location)
+        )
+        .is_none()
+    );
+
+    tree.place_child(NodeId::ROOT, 0, 0, Default::default(), &narrow);
+    let fragment = tree.output(text.node).fragments[0];
+    assert_eq!(fragment.layout, text.result.computed_layout(text.location));
+    assert!(
+      tree
+        .render_node(text.node)
+        .fragment_items_in(fragment.layout)
+        .is_some()
+    );
+    assert_eq!(tree.hoisted_children_of(NodeId::ROOT), [positioned.node]);
+    assert_eq!(
+      tree.output(positioned.node).fragments[0].layout,
+      positioned.result.computed_layout(positioned.location)
+    );
+  }
 
   /// A layout resumed after the first fragment, which took `consumed_block_size`.
   fn resumed_after(consumed_block_size: i32) -> FragmentationLayoutInput {
@@ -1378,14 +1383,14 @@ mod hoisting_tests {
     for node in [b, a, b, c, a, c] {
       tree.add_hoisted_child(NodeId::ROOT, node);
     }
-    assert_eq!(tree.node_state(NodeId::ROOT).hoisted_children, [b, a, c]);
+    assert_eq!(tree.hoisted_children_of(NodeId::ROOT), [b, a, c]);
 
     tree.clear_hoisted_children(NodeId::ROOT);
-    assert!(tree.node_state(NodeId::ROOT).hoisted_children.is_empty());
+    assert!(tree.hoisted_children_of(NodeId::ROOT).is_empty());
 
     for node in [c, a, c] {
       tree.add_hoisted_child(NodeId::ROOT, node);
     }
-    assert_eq!(tree.node_state(NodeId::ROOT).hoisted_children, [c, a]);
+    assert_eq!(tree.hoisted_children_of(NodeId::ROOT), [c, a]);
   }
 }

@@ -34,7 +34,7 @@ impl<'s> TextClip<'s> {
     owner: &NodePaint,
     context: &'s RenderContext,
   ) -> Result<Option<Self>> {
-    let Some(node) = root.node_at_path(&owner.path) else {
+    let Some(node) = owner.resolve(root) else {
       return Ok(None);
     };
 
@@ -142,11 +142,8 @@ impl<'r> TextMask<'r> {
       else {
         continue;
       };
-      let mut path = Vec::new();
-
-      child.extend_path(&mut path);
-
-      let Some(child_node) = node.node_at_path(&path) else {
+      let child_order = node.order + (usize::from(child.node_id) - usize::from(node_id));
+      let Some(child_node) = node.box_at(child_order) else {
         return Err(Error::InvalidLayoutNode(child.node_id.into()));
       };
 

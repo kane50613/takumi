@@ -471,7 +471,7 @@ fn placed<'r>(
   paint: &NodePaint,
   space: Affine,
 ) -> Result<(&'r RenderNode, Layout, RasterContext<'r>)> {
-  let Some(node) = scene.root.node_at_path(&paint.path) else {
+  let Some(node) = paint.resolve(scene.root) else {
     return Err(Error::InvalidLayoutNode(paint.node_id.into()));
   };
   let layout = paint.layout(scene.results)?;
