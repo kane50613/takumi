@@ -482,62 +482,38 @@ fn maybe_distribute(left: &Node, right: &Node, operator: Operator) -> Option<Opt
     return None;
   }
 
-  let number = |node: &Node| node.as_number_literal().is_some();
-
-  // `(a + b) * n`.
-  if let Some((sum_operator, first, second)) = distributable_sum(left)
-    && number(right)
-  {
-    return Some((|| {
-      let first = Node::arithmetic_simplified(first.clone(), right.clone(), operator)?;
-      let second = Node::arithmetic_simplified(second.clone(), right.clone(), operator)?;
-      let mut sum = Node::arithmetic_simplified(first, second, sum_operator)?;
-
-      sum.set_nested();
-      Some(sum)
-    })());
-  }
-
-  // `n * (a + b)`, but not `n / (a + b)`, whose type inverts.
-  if let Some((sum_operator, first, second)) = distributable_sum(right)
-    && number(left)
-    && operator != Operator::Divide
-  {
-    return Some((|| {
-      let first = Node::arithmetic_simplified(left.clone(), first.clone(), operator)?;
-      let second = Node::arithmetic_simplified(left.clone(), second.clone(), operator)?;
-      let mut sum = Node::arithmetic_simplified(first, second, sum_operator)?;
-
-      sum.set_nested();
-      Some(sum)
-    })());
-  }
-
-  None
-}
-
-/// The operator and operands of a sum of literals, which a product by a number distributes over.
-fn distributable_sum(node: &Node) -> Option<(Operator, &Node, &Node)> {
-  node
-    .as_operation()
-    .filter(|operation| {
-      operation.operator.is_add_or_subtract() && operation.all_operands_are_numeric()
-    })
-    .map(|operation| {
-      (
-        operation.operator,
-        &operation.operands[0],
-        &operation.operands[1],
-      )
-    })
-}
-
-/// Blink's `MaybeNegateFirstNode`: the first term of a sum with its subtraction folded into it.
-pub(super) fn negate_first(operator: Operator, node: &Node) -> Node {
-  match node.as_literal() {
-    Some(literal) if operator == Operator::Subtract => Node::literal(-literal.value, literal.unit),
-    _ => node.clone(),
-  }
+  let sum = |node: &Node| {
+    let op = node.as_operation()?;
+    if !op.operator.is_add_or_subtract() {
+      return None;
+    }
+    Some((
+      op.operator,
+      op.operands[0].as_literal()?,
+      op.operands[1].as_literal()?,
+    ))
+  };
+  // Multiplication distributes both ways. A denominator must remain a unit.
+  let ((sum_operator, a, b), factor, leading) = if right.as_number_literal().is_some() {
+    (sum(left)?, right.as_literal()?, false)
+  } else if operator == Operator::Multiply && left.as_number_literal().is_some() {
+    (sum(right)?, left.as_literal()?, true)
+  } else {
+    return None;
+  };
+  let product = |term| {
+    let (a, b) = if leading {
+      (factor, term)
+    } else {
+      (term, factor)
+    };
+    Node::arithmetic_simplified(Node::Literal(a), Node::Literal(b), operator)
+  };
+  Some((|| {
+    let mut result = Node::arithmetic_simplified(product(a)?, product(b)?, sum_operator)?;
+    result.set_nested();
+    Some(result)
+  })())
 }
 
 /// Blink's `TraverseNumericChildrenFromNode`: calls `process` with each term of the sum or
@@ -683,7 +659,16 @@ pub(super) fn simplify_sum_or_product(root: &Node) -> Option<Node> {
     };
 
     simplified = Some(match simplified {
-      None => negate_first(operator, &node).copy(),
+      None => match node {
+        Node::Literal(literal) if operator == Operator::Subtract => {
+          Node::literal(-literal.value, literal.unit)
+        }
+        Node::Operation(mut op) => {
+          op.nested = false;
+          Node::Operation(op)
+        }
+        node => node,
+      },
       Some(simplified) => Node::arithmetic_simplified(simplified, node, operator)?,
     });
   }
@@ -706,31 +691,21 @@ pub(super) fn simplify_sum_or_product(root: &Node) -> Option<Node> {
 /// Blink's `CollectSumOrProductInOrder`: the terms of a sum or product sorted as serialization
 /// takes them, numbers then percentages then dimensions by unit, then the other terms.
 /// <https://drafts.csswg.org/css-values-4/#sort-a-calculations-children>
-pub(super) fn collect_in_order(root: &Node, operator: Operator) -> Vec<(Operator, Node)> {
-  let mut literals: Vec<(Unit, Vec<(Operator, Node)>)> = Vec::new();
-  let mut others = Vec::new();
-
+pub(super) fn collect_in_order(root: &Node, operator: Operator) -> Vec<(Operator, &Node)> {
+  let mut terms = Vec::new();
   traverse_terms(root, operator, &mut |node, operator| {
-    let Some(literal) = node.as_literal() else {
-      others.push((operator, node.clone()));
-      return;
-    };
-    let unit = literal.unit.for_simplification();
-
-    match literals.iter_mut().find(|(group, _)| *group == unit) {
-      Some((_, group)) => group.push((operator, node.clone())),
-      None => literals.push((unit, vec![(operator, node.clone())])),
+    terms.push((operator, node))
+  });
+  terms.sort_by_key(|(_, node)| {
+    match node
+      .as_literal()
+      .map(|value| value.unit.for_simplification())
+    {
+      Some(Unit::Number) => (0, ""),
+      Some(Unit::Percent) => (1, ""),
+      Some(unit) => (2, unit.name()),
+      None => (3, ""),
     }
   });
-
-  literals.sort_by_key(|(unit, _)| match unit {
-    Unit::Number => (0, ""),
-    Unit::Percent => (1, ""),
-    unit => (2, unit.name()),
-  });
-  literals
-    .into_iter()
-    .flat_map(|(_, group)| group)
-    .chain(others)
-    .collect()
+  terms
 }

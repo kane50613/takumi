@@ -21,9 +21,9 @@ impl ComputedValue for FontLanguageOverride {}
 
 impl<'i> FromCss<'i> for FontLanguageOverride {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let token = input.next()?.clone();
+    let token = input.next()?;
 
-    match &token {
+    match token {
       Token::Ident(ident) if ident.eq_ignore_ascii_case("normal") => Ok(Self::Normal),
       // An OpenType tag is printable ASCII, spaces only at its end.
       Token::QuotedString(tag)

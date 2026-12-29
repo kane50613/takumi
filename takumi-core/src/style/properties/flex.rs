@@ -5,19 +5,21 @@ use cssparser::{
 };
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, Size,
-  SizingContext, ToCss, ValueError, discrete, impl_css_enum, merge_token_lists, merged_token_len,
-  unexpected_token,
+  ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, Size, SizingContext, ToCss,
+  ValueError, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
 };
 
-/// Represents a `flex-basis` value: `content` or a sizing value.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum FlexBasis {
-  /// `content`: size the item from its content, ignoring its main size property.
-  Content,
-  /// A `width`-style sizing value.
-  Size(Size),
+crate::style::impl_css_enum! {
+  /// Represents a `flex-basis` value: `content` or a sizing value.
+  #[derive(Debug, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum FlexBasis {
+    /// `content`: size the item from its content, ignoring its main size property.
+    Content => "content",
+    ;
+    /// A `width`-style sizing value.
+    Size(Size) => Size::VALID_TOKENS, |input, mode| Size::from_css_in(input, mode)?.non_negative().ok_or_else(|| ValueError::invalid("a negative flex basis is invalid")),
+  }
 }
 
 impl Default for FlexBasis {
@@ -50,66 +52,6 @@ impl From<Size> for FlexBasis {
 impl From<Length> for FlexBasis {
   fn from(length: Length) -> Self {
     Self::Size(Size::Length(length))
-  }
-}
-
-impl ComputedValue for FlexBasis {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Size(size) = self {
-      size.make_computed(sizing);
-    }
-  }
-
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from, to) {
-      (Self::Size(from), Self::Size(to)) => Self::Size(Size::interpolated(
-        from,
-        to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      _ => discrete(from, to, progress),
-    };
-  }
-}
-
-const FLEX_BASIS_TOKEN_LISTS: &[&[&str]] = &[&["content"], Size::VALID_TOKENS];
-
-const FLEX_BASIS_TOKENS: [&str; merged_token_len(FLEX_BASIS_TOKEN_LISTS)] =
-  merge_token_lists(FLEX_BASIS_TOKEN_LISTS);
-
-impl<'i> FromCss<'i> for FlexBasis {
-  const VALID_TOKENS: &'static [&'static str] = &FLEX_BASIS_TOKENS;
-
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("content"))
-      .is_ok()
-    {
-      return Ok(Self::Content);
-    }
-
-    Size::from_css_in(input, mode)?
-      .non_negative()
-      .map(Self::Size)
-      .ok_or_else(|| ValueError::invalid("a negative flex basis is invalid"))
-  }
-}
-
-impl ToCss for FlexBasis {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Content => dest.write_str("content"),
-      Self::Size(size) => size.to_css(dest),
-    }
   }
 }
 

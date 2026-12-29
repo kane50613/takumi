@@ -1,5 +1,5 @@
 use std::{
-  any::Any,
+  any::TypeId,
   fmt,
   fmt::Debug,
   hash::{Hash, Hasher},
@@ -9,8 +9,9 @@ use std::{
 use pdf_writer::Name;
 use siphasher::sip128::{Hasher128, SipHasher13};
 use takumi_core::{
-  geometry::Rect,
-  path::{Path, Stroke as PathStroke},
+  geometry::{Point, Rect},
+  path::{Path, PathVerb, Stroke as PathStroke},
+  style::LineCap,
 };
 
 use crate::writer::graphics::paint::Stroke;
@@ -31,26 +32,76 @@ impl NameExt for &str {
   }
 }
 
-/// The bounds of `stroke` along `path`, its solid outline joined with its dashes' outline.
+/// Dash bodies and joins lie within the solid stroke. Only their caps can extend past a join.
 pub(crate) fn calculate_stroke_bbox(stroke: &Stroke, path: &Path) -> Option<Rect<f32>> {
-  let undashed = PathStroke {
-    dash: None,
-    ..stroke.outline.clone()
+  let outline = &stroke.outline;
+  let Some(dash) = &outline.dash else {
+    return path.stroke(outline, 1.0, None)?.compute_tight_bounds();
   };
-  let solid = path.stroke(&undashed, 1.0, None)?.compute_tight_bounds()?;
-
-  if stroke.outline.dash.is_none() {
-    return Some(solid);
+  let solid = PathStroke {
+    dash: None,
+    ..*outline
+  };
+  let mut bounds = path.stroke(&solid, 1.0, None)?.compute_tight_bounds()?;
+  if solid.line_cap == LineCap::Butt || matches!(path.verbs(), [PathVerb::Move, PathVerb::Line]) {
+    return Some(bounds);
   }
-
-  // A dash's square cap can pass a corner the solid outline bevels, and the viewer dashes it.
-  match path
-    .stroke(&stroke.outline, 1.0, None)
-    .and_then(|dashed| dashed.compute_tight_bounds())
-  {
-    Some(dashed) => solid.join(&dashed),
-    None => Some(solid),
+  let Some(dashed) = path.dash(dash, 1.0) else {
+    return Some(bounds);
+  };
+  let radius = solid.width * 0.5;
+  let mut cap = |p: Point<f32>, q: Point<f32>| {
+    let reach = if solid.line_cap == LineCap::Square {
+      let dx = (p.x - q.x).abs();
+      let dy = (p.y - q.y).abs();
+      let length = dx.hypot(dy);
+      if length == 0.0 {
+        return;
+      }
+      radius * ((dx + dy) / length)
+    } else {
+      radius
+    };
+    bounds.left = bounds.left.min(p.x - reach);
+    bounds.right = bounds.right.max(p.x + reach);
+    bounds.top = bounds.top.min(p.y - reach);
+    bounds.bottom = bounds.bottom.max(p.y + reach);
+  };
+  let mut points = dashed.points();
+  for verbs in dashed.verbs().split(|v| *v == PathVerb::Move).skip(1) {
+    let count = 1
+      + verbs
+        .iter()
+        .map(|v| match v {
+          PathVerb::Line => 1,
+          PathVerb::Quad => 2,
+          PathVerb::Cubic => 3,
+          _ => 0,
+        })
+        .sum::<usize>();
+    let (contour, rest) = points.split_at(count);
+    points = rest;
+    let first = contour[0];
+    let last = contour[count - 1];
+    cap(
+      first,
+      contour
+        .iter()
+        .copied()
+        .find(|&p| p != first)
+        .unwrap_or(first),
+    );
+    cap(
+      last,
+      contour
+        .iter()
+        .rev()
+        .copied()
+        .find(|&p| p != last)
+        .unwrap_or(last),
+    );
   }
+  Some(bounds)
 }
 
 pub(crate) struct Prehashed<T: ?Sized> {
@@ -60,6 +111,9 @@ pub(crate) struct Prehashed<T: ?Sized> {
 
 impl<T: Hash + 'static> Prehashed<T> {
   #[inline]
+  pub(crate) fn fingerprint(&self) -> u128 {
+    self.hash
+  }
   pub fn new(value: T) -> Self {
     let hash = value.sip_hash();
     Self { hash, value }
@@ -81,15 +135,6 @@ impl<T: ?Sized> Deref for Prehashed<T> {
   #[inline]
   fn deref(&self) -> &Self::Target {
     &self.value
-  }
-}
-
-impl<T: Hash + Clone + 'static> Clone for Prehashed<T> {
-  fn clone(&self) -> Self {
-    Self {
-      hash: self.hash,
-      value: self.value.clone(),
-    }
   }
 }
 
@@ -154,11 +199,15 @@ where
   T: Hash + ?Sized + 'static,
 {
   fn sip_hash(&self) -> u128 {
-    let mut state = SipHasher13::new();
-    self.type_id().hash(&mut state);
-    self.hash(&mut state);
-    state.finish128().as_u128()
+    typed_hash::<Self>(self)
   }
+}
+
+pub(crate) fn typed_hash<T: ?Sized + 'static>(value: &(impl Hash + ?Sized)) -> u128 {
+  let mut state = SipHasher13::new();
+  TypeId::of::<T>().hash(&mut state);
+  value.hash(&mut state);
+  state.finish128().as_u128()
 }
 
 /// The hash of `value` as 32 hex digits.
@@ -189,31 +238,6 @@ pub(crate) fn stable_hash128<T: Hash + ?Sized>(value: &T) -> u128 {
   let mut state = StableHasher(SipHasher13::new());
   value.hash(&mut state);
   state.0.finish128().as_u128()
-}
-
-#[cfg(test)]
-pub(crate) mod test_utils {
-  use std::{
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-  };
-
-  use crate::writer::Data;
-
-  static FONT_PATH: LazyLock<PathBuf> =
-    LazyLock::new(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/noto-sans"));
-
-  macro_rules! lazy_font {
-    ($name:ident, $path:expr) => {
-      pub static $name: LazyLock<Data> =
-        LazyLock::new(|| Arc::new(std::fs::read($path).unwrap()).into());
-    };
-  }
-
-  lazy_font!(
-    NOTO_COLOR_EMOJI_COLR,
-    FONT_PATH.join("NotoColorEmoji.COLR.subset.ttf")
-  );
 }
 
 #[cfg(test)]

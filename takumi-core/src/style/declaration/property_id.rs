@@ -80,9 +80,9 @@ impl CssWideKeyword {
       return Ok(keyword);
     }
 
-    let token = input.next()?.clone();
+    let token = input.next()?;
 
-    Err(unexpected_token!(&token))
+    Err(unexpected_token!(token))
   }
 }
 
@@ -149,30 +149,13 @@ impl PropertyId {
     loop {
       let property = INDEX[slot];
       if property == Self::Ignored {
-        return legacy_alias_property_id(normalized);
+        return Self::alias(normalized);
       }
       if property.normalized_name() == normalized {
         return Some(property);
       }
       slot = (slot + 1) % SLOTS;
     }
-  }
-}
-
-// Ref: https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/row-gap
-fn legacy_alias_property_id(name: &str) -> Option<PropertyId> {
-  match name {
-    "grid_gap" => Some(PropertyId::Shorthand(ShorthandId::Gap)),
-    "grid_row_gap" => Some(PropertyId::Longhand(LonghandId::RowGap)),
-    "grid_column_gap" => Some(PropertyId::Longhand(LonghandId::ColumnGap)),
-    // `continue` is a Rust keyword; its longhand field is `r#continue`, so the
-    // name-derived lookup can't reach it.
-    "continue" => Some(PropertyId::Longhand(LonghandId::Continue)),
-    "word_wrap" => Some(PropertyId::Longhand(LonghandId::OverflowWrap)),
-    "page_break_before" => Some(PropertyId::Longhand(LonghandId::BreakBefore)),
-    "page_break_after" => Some(PropertyId::Longhand(LonghandId::BreakAfter)),
-    "page_break_inside" => Some(PropertyId::Longhand(LonghandId::BreakInside)),
-    _ => None,
   }
 }
 
@@ -351,50 +334,7 @@ impl LonghandId {
   /// The `animation` longhands, which an element's animations leave as its style without
   /// them decided them.
   pub(crate) fn animation() -> PropertyMask {
-    [
-      Self::AnimationName,
-      Self::AnimationDuration,
-      Self::AnimationDelay,
-      Self::AnimationTimingFunction,
-      Self::AnimationIterationCount,
-      Self::AnimationDirection,
-      Self::AnimationFillMode,
-      Self::AnimationPlayState,
-    ]
-    .into_iter()
-    .collect()
-  }
-
-  /// Blink's high-priority longhands by their `priority` in `css_properties.json5`, the
-  /// highest first. Each group applies before the next, and all before the other longhands.
-  pub(crate) fn high_priority() -> [PropertyMask; 2] {
-    [
-      [Self::ColorScheme, Self::Position].into_iter().collect(),
-      [
-        Self::Color,
-        Self::Direction,
-        Self::FontFamily,
-        Self::FontFeatureSettings,
-        Self::FontKerning,
-        Self::FontLanguageOverride,
-        Self::FontOpticalSizing,
-        Self::FontSize,
-        Self::FontStretch,
-        Self::FontStyle,
-        Self::FontSynthesisSmallCaps,
-        Self::FontSynthesisStyle,
-        Self::FontSynthesisWeight,
-        Self::FontVariantCaps,
-        Self::FontVariantEastAsian,
-        Self::FontVariantLigatures,
-        Self::FontVariantNumeric,
-        Self::FontVariantPosition,
-        Self::FontVariationSettings,
-        Self::FontWeight,
-      ]
-      .into_iter()
-      .collect(),
-    ]
+    PropertyId::Shorthand(ShorthandId::Animation).target_longhands()
   }
 
   /// The property's CSS name, e.g. `-webkit-text-fill-color`.

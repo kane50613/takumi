@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, Length, ListInterpolationStrategy, ParseMode, ParseResult,
-  SizingContext, ToCss, discrete, parse_comma_list, unexpected_token,
+  ComputedValue, FromCss, InterpolationContext, Length, ListInterpolationStrategy, ParseMode,
+  ParseResult, SizingContext, ToCss, discrete, parse_comma_list, unexpected_token,
 };
 
 /// Parsed `background-size` for one layer.
@@ -68,15 +68,8 @@ impl ComputedValue for BackgroundSize {
     ListInterpolationStrategy::RepeatToLcm
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from.clone(), to.clone()) {
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
       (
         BackgroundSize::Explicit {
           width: from_width,
@@ -87,11 +80,11 @@ impl ComputedValue for BackgroundSize {
           height: to_height,
         },
       ) => BackgroundSize::Explicit {
-        width: Length::interpolated(&from_width, &to_width, progress, sizing, current_color),
-        height: Length::interpolated(&from_height, &to_height, progress, sizing, current_color),
+        width: at.between(from_width, to_width),
+        height: at.between(from_height, to_height),
       },
-      _ => discrete(from, to, progress),
-    };
+      _ => discrete(from, to, at.progress),
+    }
   }
 }
 

@@ -1,14 +1,9 @@
 //! Embedding attachments to a PDF file.
 
-use pdf_writer::{Filter, Finish, Name, Ref, Str, TextStr, types::AssociationKind};
+use pdf_writer::{Filter, Finish, Name, Ref, Str, TextStr};
 
 use crate::writer::{
-  Data,
-  configure::ValidationError,
-  interchange::metadata::pdf_date,
-  metadata::DateTime,
-  serialize::{Cacheable, SerializeContext},
-  surface::Location,
+  configure::ValidationError, interchange::metadata::pdf_date, serialize::SerializeContext,
   util::NameExt,
 };
 
@@ -26,74 +21,45 @@ pub enum EmbedError {
   MissingMimeType,
 }
 
-/// An embedded file.
-#[derive(Debug, Clone, Hash)]
-pub struct EmbeddedFile {
-  /// The name of the embedded file.
-  pub path: String,
-  /// The mime type of the embedded file.
-  pub mime_type: Option<MimeType>,
-  /// A description of the embedded file.
-  pub description: Option<String>,
-  /// The association kind of the embedded file.
-  pub association_kind: AssociationKind,
-  /// The raw data of the embedded file.
-  pub data: Data,
-  /// The modification date of the embedded file.
-  pub modification_date: Option<DateTime>,
-  /// Whether the embedded file should be compressed (recommended to turn off if the
-  /// original file already has compression). If `None`, the writer will use its own logic
-  /// for determining whether to compress the file or not.
-  pub compress: Option<bool>,
-  /// The location of the embedded file.
-  pub location: Option<Location>,
-}
-
-impl Cacheable for EmbeddedFile {
-  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
-    sc.register_validation_error(ValidationError::EmbeddedFile(
-      EmbedError::Existence,
-      self.location,
-    ));
+impl crate::Attachment {
+  pub(crate) fn serialize(
+    &self,
+    sc: &mut SerializeContext,
+    root_ref: Ref,
+  ) -> Result<(), crate::PdfError> {
+    if let Some(mime) = &self.mime_type
+      && !valid_mime_type(mime)
+    {
+      return Err(crate::PdfError::InvalidMimeType(mime.to_owned()));
+    }
+    sc.register_validation_error(ValidationError::EmbeddedFile(EmbedError::Existence));
 
     let mut chunk = sc.new_chunk();
     let mut stream_chunk = sc.new_chunk();
     let stream_ref = sc.new_ref();
 
-    let data = self.data.as_ref();
-    let compressed = (self.compress != Some(false))
-      .then(|| sc.compress(data))
-      .filter(|bytes| {
-        const MAX_COMPRESSED_SIZE: usize = 75;
-        self.compress == Some(true)
-          || (!data.is_empty() && 100 * bytes.len() / data.len() <= MAX_COMPRESSED_SIZE)
-      });
-
+    let data = &self.data;
+    let bytes = sc.compress(data);
+    let compressed = (!data.is_empty() && 100 * bytes.len() / data.len() <= 75).then_some(bytes);
     let mut embedded_file_stream = stream_chunk.embedded_file(stream_ref, &[]);
     if compressed.is_some() {
       embedded_file_stream.filter(Filter::FlateDecode);
     }
 
     if let Some(mime_type) = &self.mime_type {
-      embedded_file_stream.subtype(mime_type.0.to_pdf_name());
+      embedded_file_stream.subtype(mime_type.to_pdf_name());
     } else {
-      sc.register_validation_error(ValidationError::EmbeddedFile(
-        EmbedError::MissingMimeType,
-        self.location,
-      ));
+      sc.register_validation_error(ValidationError::EmbeddedFile(EmbedError::MissingMimeType));
     }
 
     let mut params = embedded_file_stream.params();
-    params.size(self.data.as_ref().len() as i32);
+    params.size(data.len() as i32);
 
     if let Some(date_time) = &self.modification_date {
       let date = pdf_date(*date_time);
       params.modification_date(date);
     } else {
-      sc.register_validation_error(ValidationError::EmbeddedFile(
-        EmbedError::MissingDate,
-        self.location,
-      ));
+      sc.register_validation_error(ValidationError::EmbeddedFile(EmbedError::MissingDate));
     }
 
     params.finish();
@@ -102,8 +68,8 @@ impl Cacheable for EmbeddedFile {
       .stream(stream_chunk, compressed.as_deref().unwrap_or(data));
 
     let mut file_spec = chunk.file_spec(root_ref);
-    file_spec.path(Str(self.path.as_bytes()));
-    file_spec.unic_file(TextStr(&self.path));
+    file_spec.path(Str(self.name.as_bytes()));
+    file_spec.unic_file(TextStr(&self.name));
 
     let mut ef = file_spec.insert(Name(b"EF")).dict();
     ef.pair(Name(b"F"), stream_ref);
@@ -112,40 +78,22 @@ impl Cacheable for EmbeddedFile {
     ef.finish();
 
     if sc.serialize_settings().supports_associated_files() {
-      file_spec.association_kind(self.association_kind);
+      file_spec.association_kind(self.relationship.association_kind());
     }
 
-    if let Some(description) = self.description {
-      file_spec.description(TextStr(&description));
+    if let Some(description) = &self.description {
+      file_spec.description(TextStr(description));
     } else {
       sc.register_validation_error(ValidationError::EmbeddedFile(
         EmbedError::MissingDescription,
-        self.location,
       ));
     }
 
     file_spec.finish();
     sc.output.object(chunk);
+    Ok(())
   }
 }
-
-/// A mime type.
-#[derive(Debug, Clone, Hash)]
-pub struct MimeType(String);
-
-impl MimeType {
-  /// Create a new mime type.
-  ///
-  /// Returns `None` if the mime type is invalid.
-  pub fn new(mime_type: &str) -> Option<Self> {
-    if valid_mime_type(mime_type) {
-      Some(Self(mime_type.to_string()))
-    } else {
-      None
-    }
-  }
-}
-
 fn valid_mime_type(mime_type: &str) -> bool {
   let parts: Vec<&str> = mime_type.split('/').collect();
   if parts.len() != 2 {

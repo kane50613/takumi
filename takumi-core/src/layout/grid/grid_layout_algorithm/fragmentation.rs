@@ -21,8 +21,8 @@ use crate::{
       setup_space_builder_for_fragmentation,
     },
     grid::{grid_item::GridItemData, grid_track_collection::TrackSpanProperties},
-    layout_result::{LayoutResult, LayoutStatus, OutOfFlowCandidate},
-    logical_rect::{LogicalBoxStrut, LogicalOffset},
+    layout_result::{LayoutResult, LayoutStatus},
+    logical_rect::LogicalOffset,
   },
   layout_unit::LayoutUnit,
   style::{BoxDecorationBreak, BreakBetween},
@@ -107,14 +107,6 @@ impl GridLayoutAlgorithm<'_, '_> {
 
   pub(super) fn fragment_index(&self) -> usize {
     fragment_index(self.fragmentation.input.break_token.as_deref())
-  }
-
-  pub(super) fn border_padding_for_size(&self, border_padding: LogicalBoxStrut) -> LogicalBoxStrut {
-    self.builder.border_padding_for_size(border_padding)
-  }
-
-  pub(super) fn previously_consumed_block_size(&self) -> LayoutUnit {
-    self.builder.previously_consumed_block_size()
   }
 
   pub(super) fn fragmentainer_capacity_for_children(&self) -> LayoutUnit {
@@ -232,7 +224,7 @@ impl GridLayoutAlgorithm<'_, '_> {
     }
     if !self.is_resuming() {
       self.fragmentation.row_offset_adjustments =
-        vec![LayoutUnit::ZERO; grid_state.layout_data.rows.set_count() + 1];
+        vec![LayoutUnit::ZERO; grid_state.geometry.layout_data.rows.set_count() + 1];
     }
 
     let mut fragmentainer_space = self
@@ -268,7 +260,7 @@ impl GridLayoutAlgorithm<'_, '_> {
         expansion_row_set_index + 1,
         page.max_row_expansion,
       );
-      grid_state
+      Rc::make_mut(&mut grid_state.geometry)
         .layout_data
         .rows
         .adjust_set_offsets(expansion_row_set_index + 1, page.max_row_expansion);
@@ -332,7 +324,7 @@ impl GridLayoutAlgorithm<'_, '_> {
     previous_expansion_row_set_index: Option<usize>,
   ) -> GridPage {
     let mut page = GridPage::default();
-    let layout_data = &grid_state.layout_data;
+    let layout_data = &grid_state.geometry.layout_data;
     let offset_in_stitched_container = self.fragmentation.offset_in_stitched_container;
     let capacity = self.fragmentainer_capacity_for_children();
     let break_token = self.fragmentation.input.break_token.clone();
@@ -375,8 +367,7 @@ impl GridLayoutAlgorithm<'_, '_> {
         }
         _ => LayoutUnit::ZERO,
       };
-      let (mut space, mut grid_area) =
-        self.create_constraint_space_for_layout(item, layout_data, layout_subtree);
+      let (mut space, mut grid_area) = self.item_space(item, layout_data, None, layout_subtree);
 
       if unavailable_block_size != LayoutUnit::ZERO {
         let shrink = |size: LayoutUnit| size - unavailable_block_size;
@@ -550,7 +541,7 @@ impl GridLayoutAlgorithm<'_, '_> {
     let Some(breakpoint) = page.breakpoint_row_set_index else {
       return false;
     };
-    let row_offset = grid_state.layout_data.rows.set_offset(breakpoint)
+    let row_offset = grid_state.geometry.layout_data.rows.set_offset(breakpoint)
       + self.fragmentation.row_offset_adjustments[breakpoint];
     let fragment_relative_row_offset = row_offset - self.fragmentation.offset_in_stitched_container;
     let Some(space) = *fragmentainer_space else {
@@ -649,18 +640,6 @@ impl GridLayoutAlgorithm<'_, '_> {
     LayoutResult::failed(status)
   }
 
-  /// The intrinsic block size of this fragment, or of the grid in one piece.
-  pub(super) fn fragment_intrinsic_block_size(
-    &self,
-    intrinsic_block_size: LayoutUnit,
-  ) -> LayoutUnit {
-    if self.is_involved_in_block_fragmentation() {
-      self.builder.intrinsic_block_size
-    } else {
-      intrinsic_block_size
-    }
-  }
-
   /// Keeps the grid in the break token for the next page to resume from.
   pub(super) fn keep_break_token_data(
     &mut self,
@@ -668,10 +647,6 @@ impl GridLayoutAlgorithm<'_, '_> {
     intrinsic_block_size: LayoutUnit,
     out_of_flow_children: Vec<NodeId>,
   ) {
-    if !self.space.has_block_fragmentation() {
-      return;
-    }
-
     self.builder.break_token_data =
       Some(BreakTokenAlgorithmData::Grid(Rc::new(GridBreakTokenData {
         grid_state,
@@ -682,11 +657,6 @@ impl GridLayoutAlgorithm<'_, '_> {
         row_offset_adjustments: take(&mut self.fragmentation.row_offset_adjustments),
         row_break_between: take(&mut self.fragmentation.row_break_between),
       })));
-  }
-
-  /// The out-of-flow children an earlier fragment broke inside or pushed here, as candidates.
-  pub(super) fn resumed_out_of_flow(&self) -> Vec<OutOfFlowCandidate> {
-    self.tree.resumed_out_of_flow(&self.builder)
   }
 
   /// What the grid's layout result tells its container about breaking.

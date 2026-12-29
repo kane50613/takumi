@@ -3,6 +3,7 @@
 # the same artifact of the PR base branch's latest build.
 # Fails when the raw size grows by more than MAX_DELTA_BYTES, unless the PR has the size-justified label,
 # and when it passes CEILING_BYTES.
+# BROTLI_QUALITY lowers the effort for a file that takes a minute at 11.
 # Usage: report-binary-size.sh <label> <file path> <artifact name>
 set -eu
 
@@ -12,7 +13,7 @@ artifact=$3
 
 raw=$(wc -c < "$file")
 gz=$(gzip -9 -c "$file" | wc -c)
-br=$(brotli -q 11 -c "$file" | wc -c)
+br=$(brotli -q "${BROTLI_QUALITY:-11}" -c "$file" | wc -c)
 base_raw=""
 base_gz=""
 base_br=""
@@ -30,7 +31,7 @@ if [ -n "${BASE_REF:-}" ]; then
   elif gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$file" ]; then
     base_raw=$(wc -c < "$base/$file")
     base_gz=$(gzip -9 -c "$base/$file" | wc -c)
-    base_br=$(brotli -q 11 -c "$base/$file" | wc -c)
+    base_br=$(brotli -q "${BROTLI_QUALITY:-11}" -c "$base/$file" | wc -c)
   else
     missing=1
   fi

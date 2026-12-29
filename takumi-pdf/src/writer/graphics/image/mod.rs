@@ -23,7 +23,7 @@ use crate::writer::{
   error::WriterError,
   graphics::{
     color::{DEVICE_GRAY, DeviceColorSpace, luma, rgb},
-    icc::{GenericICCProfile, ICCBasedColorSpace, ICCProfile},
+    icc::{ICCBasedColorSpace, ICCProfile},
   },
   serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
   stream::{Compressor, deflate_encode},
@@ -67,14 +67,6 @@ impl ImageColorspace {
       ImageColorspace::Cmyk => 4,
     }
   }
-
-  fn matches_icc_profile(&self, profile: &GenericICCProfile) -> bool {
-    match self {
-      ImageColorspace::Rgb => matches!(profile, GenericICCProfile::Rgb(_)),
-      ImageColorspace::Luma => matches!(profile, GenericICCProfile::Luma(_)),
-      ImageColorspace::Cmyk => matches!(profile, GenericICCProfile::Cmyk(_)),
-    }
-  }
 }
 
 struct SampledRepr {
@@ -92,7 +84,7 @@ struct JpegRepr {
 enum Repr {
   Sampled(SampledRepr),
   Jpeg(JpegRepr),
-  Png(PngData),
+  Png(PngData, Data),
 }
 
 impl Repr {
@@ -100,7 +92,7 @@ impl Repr {
     match self {
       Repr::Sampled(s) => s.bits_per_component.as_u8(),
       Repr::Jpeg(j) => j.bits_per_component.as_u8(),
-      Repr::Png(p) => p.bit_depth as u8,
+      Repr::Png(p, _) => p.bit_depth as u8,
     }
   }
 }
@@ -110,7 +102,7 @@ struct ImageMetadata {
   size: (u32, u32),
   orientation: Orientation,
   color_space: ImageColorspace,
-  icc: Option<GenericICCProfile>,
+  icc: Option<ICCProfile>,
 }
 
 struct ImageRepr {
@@ -123,10 +115,6 @@ struct ImageRepr {
 impl ImageRepr {
   fn size(&self) -> (u32, u32) {
     self.metadata.size
-  }
-
-  fn icc(&self) -> Option<GenericICCProfile> {
-    self.metadata.icc.clone()
   }
 
   fn color_space(&self) -> ImageColorspace {
@@ -283,7 +271,7 @@ impl Image {
             .map_or(0, |alpha| alpha.len())
       }
       Ok(Repr::Jpeg(jpeg)) => jpeg.data.as_ref().len(),
-      Ok(Repr::Png(png)) => png.len() + png.palette().map_or(0, <[u8]>::len),
+      Ok(Repr::Png(png, data)) => png.len() + png.palette(data.as_ref()).map_or(0, <[u8]>::len),
       Err(_) => 0,
     }
   }
@@ -298,10 +286,6 @@ impl Image {
     self.0.metadata.orientation
   }
 
-  fn icc(&self) -> Option<GenericICCProfile> {
-    self.0.icc()
-  }
-
   fn color_space(&self) -> ImageColorspace {
     self.0.color_space()
   }
@@ -309,29 +293,20 @@ impl Image {
 
 impl Cacheable for Image {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
-    let icc_ref = self.icc().and_then(|ic| {
-      if sc
-        .serialize_settings()
-        .pdf_version()
-        .supports_icc(ic.metadata())
-        && self.color_space().matches_icc_profile(&ic)
-      {
-        let ref_ = match ic {
-          GenericICCProfile::Luma(l) => sc.register_cacheable(ICCBasedColorSpace(l)),
-          GenericICCProfile::Rgb(r) => sc.register_cacheable(ICCBasedColorSpace(r)),
-          GenericICCProfile::Cmyk(c) => sc.register_cacheable(ICCBasedColorSpace(c)),
-        };
-
-        Some(ref_)
-      } else {
-        // Don't embed ICC profiles from images if the current
-        // PDF version does not support it.
-        None
-      }
-    });
+    let icc_ref = self
+      .0
+      .metadata
+      .icc
+      .as_ref()
+      .filter(|ic| {
+        sc.serialize_settings()
+          .pdf_version()
+          .supports_icc(ic.metadata())
+      })
+      .map(|ic| sc.register_cacheable(ICCBasedColorSpace(ic)));
 
     if self.0.interpolate {
-      sc.register_validation_error(ValidationError::ImageInterpolation(sc.location));
+      sc.register_validation_error(ValidationError::ImageInterpolation);
     }
 
     let cs = {
@@ -351,13 +326,11 @@ impl Cacheable for Image {
       sc.register_colorspace(cs)
     };
 
-    let location = sc.location;
-
     let repr = match &self.0.inner {
       Ok(repr) => repr,
       Err(error) => {
         sc.image_error
-          .get_or_insert(WriterError::Image(self.clone(), location, error.clone()));
+          .get_or_insert(WriterError::Image(error.clone()));
         return;
       }
     };
@@ -388,7 +361,7 @@ impl Cacheable for Image {
           soft_mask_id
         })
       }
-      Repr::Jpeg(_) | Repr::Png(_) => None,
+      Repr::Jpeg(_) | Repr::Png(..) => None,
     };
 
     let mut chunk = sc.new_chunk();
@@ -400,7 +373,7 @@ impl Cacheable for Image {
       Repr::Sampled(_) => {
         image_x_object.filter(Filter::FlateDecode);
       }
-      Repr::Png(p) => {
+      Repr::Png(p, _) => {
         image_x_object.filter(Filter::FlateDecode);
         let mut params = image_x_object.insert(Name(b"DecodeParms")).dict();
         params
@@ -413,8 +386,8 @@ impl Cacheable for Image {
     image_x_object.width(self.size().0 as i32);
     image_x_object.height(self.size().1 as i32);
 
-    if let Repr::Png(png) = repr
-      && let Some(palette) = png.palette()
+    if let Repr::Png(png, data) = repr
+      && let Some(palette) = png.palette(data.as_ref())
     {
       set_indexed_colorspace(icc_ref, cs, palette, image_x_object.deref_mut());
     } else if let Some(icc_ref) = icc_ref {
@@ -447,7 +420,9 @@ impl Cacheable for Image {
     match repr {
       Repr::Jpeg(jpeg) => sc.output.stream(chunk, jpeg.data.as_ref()),
       Repr::Sampled(sampled) => sc.output.stream(chunk, &sampled.color_channel),
-      Repr::Png(png) => sc.output.parts(chunk, png.len(), &mut png.parts()),
+      Repr::Png(png, data) => sc
+        .output
+        .parts(chunk, png.len(), &mut png.parts(data.as_ref())),
     }
   }
 }
@@ -489,8 +464,8 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
 }
 
 fn decode_png(data: Data) -> Result<Repr, String> {
-  if let Some(png) = PngData::new(&data) {
-    return Ok(Repr::Png(png));
+  if let Some(png) = PngData::new(data.as_ref()) {
+    return Ok(Repr::Png(png, data));
   }
   let cursor = Cursor::new(data.as_ref());
   let mut decoder = ::png::Decoder::new(cursor);
@@ -610,14 +585,8 @@ impl Repr {
   }
 }
 
-fn get_icc_profile_type(data: &[u8], color_space: ImageColorspace) -> Option<GenericICCProfile> {
-  let wrapper = match color_space {
-    ImageColorspace::Rgb => GenericICCProfile::Rgb(ICCProfile::new(data)?),
-    ImageColorspace::Luma => GenericICCProfile::Luma(ICCProfile::new(data)?),
-    ImageColorspace::Cmyk => GenericICCProfile::Cmyk(ICCProfile::new(data)?),
-  };
-
-  Some(wrapper)
+fn get_icc_profile_type(data: &[u8], color_space: ImageColorspace) -> Option<ICCProfile> {
+  ICCProfile::new(data, color_space.num_components())
 }
 
 #[cfg(test)]

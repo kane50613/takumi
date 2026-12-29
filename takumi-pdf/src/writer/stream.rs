@@ -9,12 +9,7 @@ use crate::writer::{
   serialize::SerializeContext, surface::Surface,
 };
 
-/// A stream.
-///
-/// See the module description for an explanation of its purpose.
-// The only reason we implement clone for this type is that in some cases,
-// we might need to clone a pattern (including its stream)
-#[derive(Debug, Hash, Eq, PartialEq, Clone)]
+#[derive(Debug, Hash, Eq, PartialEq)]
 pub struct Stream {
   pub(crate) content: Vec<u8>,
   pub(crate) bbox: Rect<f32>,
@@ -27,6 +22,11 @@ pub struct Stream {
 }
 
 impl Stream {
+  pub(crate) fn register_errors(&self, sc: &mut SerializeContext) {
+    for error in self.validation_errors.iter().cloned() {
+      sc.register_validation_error(error);
+    }
+  }
   pub(crate) fn new(
     content: Vec<u8>,
     bbox: Rect<f32>,

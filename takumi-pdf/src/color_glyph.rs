@@ -145,7 +145,6 @@ impl Colors<'_> {
           stops: self.stops(stops)?,
           spread_method: spread_method(extend),
           transform,
-          anti_alias: false,
         }
         .into(),
         NormalizedF32::ONE,
@@ -156,7 +155,7 @@ impl Colors<'_> {
         c1,
         r1,
         stops,
-        extend,
+        extend: _,
         transform,
       } => (
         RadialGradient {
@@ -167,9 +166,7 @@ impl Colors<'_> {
           cy: c1.y,
           cr: r1,
           stops: self.stops(stops)?,
-          spread_method: spread_method(extend),
           transform,
-          anti_alias: false,
         }
         .into(),
         NormalizedF32::ONE,
@@ -191,7 +188,6 @@ impl Colors<'_> {
           stops: self.stops(stops)?,
           spread_method: spread_method(extend),
           transform: transform * Affine::scale(1.0, -1.0),
-          anti_alias: false,
         }
         .into(),
         NormalizedF32::ONE,
@@ -254,7 +250,7 @@ fn interpret(instructions: Vec<Instruction>, bounds: &Path, surface: &mut Surfac
       Instruction::Filled(fill, mut clips) => {
         // Every clip but the last applies, and the last is the filled path, since filling the
         // clipped area whole leaves artifacts in Chrome's PDF viewer when zooming.
-        let filled = clips.pop().unwrap_or_else(|| bounds.clone());
+        let filled = clips.pop();
 
         let clip_count = clips.len();
 
@@ -262,14 +258,7 @@ fn interpret(instructions: Vec<Instruction>, bounds: &Path, surface: &mut Surfac
           surface.push_clip_path(path, &FillRule::NonZero);
         }
 
-        let old_fill = surface.get_fill().cloned();
-        let old_stroke = surface.get_stroke().cloned();
-
-        surface.set_fill(Some(*fill));
-        surface.set_stroke(None);
-        surface.draw_path(&filled);
-        surface.set_fill(old_fill);
-        surface.set_stroke(old_stroke);
+        surface.fill_path(filled.as_ref().unwrap_or(bounds), &fill);
 
         for _ in 0..clip_count {
           surface.pop();

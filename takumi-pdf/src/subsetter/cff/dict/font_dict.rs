@@ -4,12 +4,12 @@ use crate::subsetter::{
   cff::{
     Offsets,
     cid_font::CIDMetadata,
-    dict::{DictionaryParser, operators::*, private_dict::parse_subr_offset},
-    index::{Index, create_index, parse_index},
+    dict::{DictionaryParser, operators::*},
+    index::{Index, create_index},
     number::{Number, StringId},
     remapper::{FontDictRemapper, SidRemapper},
+    sid_font::parse_private,
   },
-  read::Reader,
   write::Writer,
 };
 use std::array;
@@ -37,19 +37,9 @@ pub fn parse_font_dict<'a>(font_data: &'a [u8], font_dict_data: &[u8]) -> Option
   while let Some(operator) = dict_parser.parse_next() {
     match operator {
       PRIVATE => {
-        let private_dict_range = dict_parser.parse_range()?;
-        let private_dict_data = font_data.get(private_dict_range.clone())?;
-        font_dict.private_dict = private_dict_data;
-        font_dict.local_subrs = {
-          if let Some(subrs_offset) = parse_subr_offset(private_dict_data) {
-            let start = private_dict_range.start.checked_add(subrs_offset)?;
-            let subrs_data = font_data.get(start..)?;
-            let mut r = Reader::new(subrs_data);
-            parse_index::<u16>(&mut r)?
-          } else {
-            Index::default()
-          }
-        };
+        let private = parse_private(font_data, &dict_parser.parse_range()?)?;
+        font_dict.private_dict = private.private_dict_data;
+        font_dict.local_subrs = private.local_subrs;
       }
       FONT_NAME => font_dict.font_name = Some(dict_parser.parse_sid()?),
       FONT_MATRIX => font_dict.font_matrix = Some(dict_parser.parse_font_matrix()?),

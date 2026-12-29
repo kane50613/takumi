@@ -19,32 +19,13 @@ impl<'i> FromCss<'i> for GridArea {
   const VALID_TOKENS: &'static [&'static str] = &["auto", "span", "<ident>", "<number>"];
 
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let mut values = vec![GridPlacement::from_css(input)?];
-
-    while values.len() < 4 && input.try_parse(|parser| parser.expect_delim('/')).is_ok() {
-      values.push(GridPlacement::from_css(input)?);
-    }
-
+    let row_start = GridPlacement::from_css(input)?;
+    let column_start = row_start.following(input)?;
+    let row_end = row_start.following(input)?;
+    let column_end = column_start.following(input)?;
     if !input.is_exhausted() {
       return Err(unexpected_token!(input.next()?,));
     }
-
-    let row_start = values[0].clone();
-    let column_start = match values.get(1) {
-      Some(value) => value.clone(),
-      None if matches!(row_start, GridPlacement::Named(_)) => row_start.clone(),
-      None => GridPlacement::default(),
-    };
-    let row_end = match values.get(2) {
-      Some(value) => value.clone(),
-      None if matches!(row_start, GridPlacement::Named(_)) => row_start.clone(),
-      None => GridPlacement::default(),
-    };
-    let column_end = match values.get(3) {
-      Some(value) => value.clone(),
-      None if matches!(column_start, GridPlacement::Named(_)) => column_start.clone(),
-      None => GridPlacement::default(),
-    };
 
     Ok(Self {
       row_start,

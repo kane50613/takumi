@@ -36,26 +36,28 @@ impl ExpressionParser<'_> {
   ) -> ParseResult<'i, Node> {
     let invalid = CssParseError::unexpected_token;
 
-    state.allow_clamp_none = false;
-
-    let (min_arguments, max_arguments) = match_ignore_ascii_case! { name,
-      "calc" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "exp" | "sqrt" => (1, 1),
-      "min" | "max" => (1, usize::MAX),
-      "clamp" => {
-        state.allow_clamp_none = true;
-        (3, 3)
-      },
-      "pow" | "mod" | "rem" | "atan2" => (2, 2),
-      "hypot" => (1, MAX_DEPTH as usize),
-      "log" => (1, 2),
-      "round" => (1, 2),
-      "abs" | "sign" => (1, 1),
-      _ => return Err(invalid()),
-    };
-    let rounding = if name.eq_ignore_ascii_case("round") {
-      parse_rounding(input)?
-    } else {
-      Rounding::Nearest
+    if name.eq_ignore_ascii_case("calc") {
+      state.allow_clamp_none = false;
+      let node = self.parse_value_expression(input, state)?;
+      if !input.is_exhausted() {
+        return Err(invalid());
+      }
+      return Ok(node);
+    }
+    let mut operator = Operator::function(name).ok_or_else(invalid)?;
+    if let Operator::Step(Step::Round(rounding)) = &mut operator {
+      *rounding = parse_rounding(input)?;
+    }
+    state.allow_clamp_none = operator == Operator::Clamp;
+    let (min_arguments, max_arguments) = match operator {
+      Operator::Min | Operator::Max => (1, usize::MAX),
+      Operator::Clamp => (3, 3),
+      Operator::Pow
+      | Operator::Step(Step::Mod | Step::Rem)
+      | Operator::Trigonometric(Trigonometric::Atan2) => (2, 2),
+      Operator::Hypot => (1, MAX_DEPTH as usize),
+      Operator::Log | Operator::Step(Step::Round(_)) => (1, 2),
+      _ => (1, 1),
     };
     let mut nodes = Vec::new();
 
@@ -71,42 +73,15 @@ impl ExpressionParser<'_> {
       return Err(invalid());
     }
 
-    let node = match_ignore_ascii_case! { name,
-      "calc" => nodes.pop(),
-      "min" => Node::comparison(nodes, Operator::Min),
-      "max" => Node::comparison(nodes, Operator::Max),
-      "clamp" => Node::comparison(nodes, Operator::Clamp),
-      "sin" => Node::trigonometric(nodes, Trigonometric::Sin),
-      "cos" => Node::trigonometric(nodes, Trigonometric::Cos),
-      "tan" => Node::trigonometric(nodes, Trigonometric::Tan),
-      "asin" => Node::trigonometric(nodes, Trigonometric::Asin),
-      "acos" => Node::trigonometric(nodes, Trigonometric::Acos),
-      "atan" => Node::trigonometric(nodes, Trigonometric::Atan),
-      "atan2" => Node::trigonometric(nodes, Trigonometric::Atan2),
-      "pow" => Node::exponential(nodes, Operator::Pow),
-      "sqrt" => Node::exponential(nodes, Operator::Sqrt),
-      "hypot" => Node::exponential(nodes, Operator::Hypot),
-      "log" => Node::exponential(nodes, Operator::Log),
-      "exp" => Node::exponential(nodes, Operator::Exp),
-      "round" => {
-        // Only a number may leave out its step, which is then 1.
-        if let [value] = &nodes[..] {
-          if value.category() != Category::Number {
-            return Err(invalid());
-          }
-          nodes.push(Node::literal(1.0, Unit::Number));
-        }
-
-        Node::stepped(nodes, Step::Round(rounding))
-      },
-      "mod" => Node::stepped(nodes, Step::Mod),
-      "rem" => Node::stepped(nodes, Step::Rem),
-      "abs" => Node::sign_related(nodes, Operator::Abs),
-      "sign" => Node::sign_related(nodes, Operator::Sign),
-      _ => None,
-    };
-
-    node.ok_or_else(invalid)
+    if let Operator::Step(Step::Round(_)) = operator
+      && let [value] = &nodes[..]
+    {
+      if value.category() != Category::Number {
+        return Err(invalid());
+      }
+      nodes.push(Node::literal(1.0, Unit::Number));
+    }
+    Node::operation(operator, nodes).ok_or_else(invalid)
   }
 
   /// Blink's `ParseValueExpression`.
@@ -398,15 +373,8 @@ pub(crate) fn numeric_value(text: &str) -> f64 {
 
 /// Whether `name` is a math function a value may open with.
 pub(crate) fn is_math_function(name: &str) -> bool {
-  MATH_FUNCTIONS
-    .iter()
-    .any(|function| name.eq_ignore_ascii_case(function))
+  name.eq_ignore_ascii_case("calc") || Operator::function(name).is_some()
 }
-
-const MATH_FUNCTIONS: [&str; 21] = [
-  "calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin",
-  "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
-];
 
 /// The type a colour argument's math function computes to, among the
 /// `CalculationResultCategory` values Blink's colour parsers take.

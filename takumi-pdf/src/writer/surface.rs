@@ -4,8 +4,7 @@
 //! represents a drawing area on which you can define the contents of your page. This includes
 //! operations such as applying linear transformations, showing text or images and drawing paths.
 
-use std::num::NonZeroU64;
-
+use crate::glyph::PdfGlyph;
 #[cfg(feature = "images")]
 use takumi_core::geometry::Size;
 use takumi_core::{
@@ -17,7 +16,7 @@ use takumi_core::{
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
 #[cfg(all(feature = "svg", feature = "images"))]
-use crate::writer::graphics::{graphics_state::ExtGState, xobject::XObject};
+use crate::writer::graphics::xobject::{Form, XObject};
 use crate::writer::{
   color::rgb,
   content::ContentBuilder,
@@ -29,16 +28,11 @@ use crate::writer::{
   },
   interchange::tagging::{ContentTag, Identifier, PageTagIdentifier},
   num::NormalizedF32,
-  paint::{InnerPaint, Paint},
+  paint::Paint,
   serialize::SerializeContext,
   stream::Stream,
-  text::{Font, Glyph, draw_glyph},
+  text::{Font, draw_glyph},
 };
-
-/// Can be used to associate render operations with a unique identifier.
-/// This is useful if you want to backtrack a validation error to a specific
-/// identifier chosen by you.
-pub type Location = NonZeroU64;
 
 /// A page or nested content stream. Finish it after balancing all pushes.
 #[must_use]
@@ -88,16 +82,9 @@ impl<'a, 'w> Surface<'a, 'w> {
     self.stroke = stroke;
   }
 
-  /// Get the currently active fill.
-  pub fn get_fill(&mut self) -> Option<&Fill> {
-    self.fill.as_ref()
+  pub(crate) fn fill_path(&mut self, path: &Path, fill: &Fill) {
+    self.content.draw_path(path, Some(fill), None, self.sc);
   }
-
-  /// Get the currently active stroke.
-  pub fn get_stroke(&mut self) -> Option<&Stroke> {
-    self.stroke.as_ref()
-  }
-
   /// Draw a path using the currently active fill and/or stroke.
   pub fn draw_path(&mut self, path: &Path) {
     let default_fill;
@@ -169,26 +156,21 @@ impl<'a, 'w> Surface<'a, 'w> {
 
   fn outline_glyphs(
     &mut self,
-    glyphs: &[impl Glyph],
+    glyphs: &[PdfGlyph],
     context_color: rgb::Color,
     start: Point<f32>,
     font: &Font,
     font_size: f32,
   ) {
-    let (mut cur_x, mut cur_y) = (start.x, start.y);
-
     for glyph in glyphs {
       let base_transform = Affine::translation(
-        cur_x + glyph.x_offset(font_size),
-        cur_y - glyph.y_offset(font_size),
+        start.x + glyph.x_offset * font_size,
+        start.y - glyph.y_offset * font_size,
       ) * Affine::scale(
         font_size / font.units_per_em(),
         -font_size / font.units_per_em(),
       );
-      draw_glyph(font, context_color, glyph.glyph_id(), base_transform, self);
-
-      cur_x += glyph.x_advance(font_size);
-      cur_y -= glyph.y_advance(font_size);
+      draw_glyph(font, context_color, glyph.id, base_transform, self);
     }
   }
 
@@ -201,16 +183,18 @@ impl<'a, 'w> Surface<'a, 'w> {
   pub(crate) fn draw_invisible_glyphs(
     &mut self,
     start: Point<f32>,
-    glyphs: &[impl Glyph],
+    glyphs: &[PdfGlyph],
     font: &Font,
     text: &str,
     font_size: f32,
   ) {
     let context_color = self.context_color();
 
-    self.content.draw_invisible_glyphs(
+    self.content.draw_glyphs(
       start,
       self.sc,
+      None,
+      None,
       context_color,
       glyphs,
       font,
@@ -222,7 +206,7 @@ impl<'a, 'w> Surface<'a, 'w> {
   pub fn draw_glyphs(
     &mut self,
     start: Point<f32>,
-    glyphs: &[impl Glyph],
+    glyphs: &[PdfGlyph],
     font: &Font,
     text: &str,
     font_size: f32,
@@ -265,7 +249,7 @@ impl<'a, 'w> Surface<'a, 'w> {
       .parents
       .iter()
       .chain(std::iter::once(&self.content))
-      .map(ContentBuilder::cur_transform)
+      .map(|c| c.transform)
       .reduce(|outer, inner| outer * inner)
       .unwrap_or(Affine::IDENTITY)
   }
@@ -287,16 +271,21 @@ impl<'a, 'w> Surface<'a, 'w> {
 
   /// Concatenate a new transform to the current transformation matrix.
   pub fn push_transform(&mut self, transform: &Affine) {
-    self.push_instructions.push(PushInstruction::Transform);
-    self.content.save_graphics_state();
-    self.content.concat_transform(transform);
+    self
+      .push_instructions
+      .push(PushInstruction::Transform(self.content.transform));
+    self.content.transform = self.content.transform * *transform;
   }
 
   /// Push a new blend mode.
   pub fn push_blend_mode(&mut self, blend_mode: BlendMode) {
-    self.push_instructions.push(PushInstruction::BlendMode);
-    self.content.save_graphics_state();
-    self.content.set_blend_mode(pdf_blend_mode(blend_mode));
+    self
+      .push_instructions
+      .push(PushInstruction::BlendMode(self.content.blend));
+    let mode = pdf_blend_mode(blend_mode);
+    if mode != pdf_writer::types::BlendMode::Normal {
+      self.content.blend = Some(mode);
+    }
   }
 
   /// Push a new clip path.
@@ -342,14 +331,13 @@ impl<'a, 'w> Surface<'a, 'w> {
     };
 
     match instruction {
-      PushInstruction::Transform | PushInstruction::BlendMode => {
-        self.content.restore_graphics_state()
-      }
+      PushInstruction::Transform(previous) => self.content.transform = previous,
+      PushInstruction::BlendMode(previous) => self.content.blend = previous,
       PushInstruction::ClipPath => self.content.pop_clip_path(),
       PushInstruction::Opacity(opacity) => {
         if opacity != NormalizedF32::ONE {
           let stream = self.end_group();
-          self.content.draw_opacified(self.sc, opacity, stream);
+          self.content.draw_opacified(self.sc, opacity, &stream);
         }
       }
       PushInstruction::Mask(mask) => {
@@ -369,15 +357,19 @@ impl<'a, 'w> Surface<'a, 'w> {
     self.content.draw_image(image, size, self.sc);
   }
 
-  /// Invokes `x_object`, so a document that draws it again writes its content once.
   #[cfg(all(feature = "svg", feature = "images"))]
-  pub(crate) fn draw_xobject(&mut self, x_object: XObject) {
-    self
-      .content
-      .draw_xobject(self.sc, x_object, &ExtGState::new());
+  pub(crate) fn form(&mut self, stream: Stream) -> Form {
+    let bbox = stream.bbox;
+    let reference = self
+      .sc
+      .register_cacheable(XObject::new(&stream, false, false, None));
+    Form { reference, bbox }
   }
-
-  pub(crate) fn draw_shading(&mut self, shading: &ShadingFunction) {
+  #[cfg(all(feature = "svg", feature = "images"))]
+  pub(crate) fn draw_form(&mut self, form: Form) {
+    self.content.draw_form(self.sc, form);
+  }
+  pub(crate) fn draw_shading(&mut self, shading: ShadingFunction<'_>) {
     self.content.draw_shading(shading, self.sc);
   }
 
@@ -391,7 +383,7 @@ impl<'a, 'w> Surface<'a, 'w> {
     *self.target = self.content.finish(self.sc);
   }
 
-  pub(crate) fn draw_opacified_stream(&mut self, opacity: NormalizedF32, stream: Stream) {
+  pub(crate) fn draw_opacified_stream(&mut self, opacity: NormalizedF32, stream: &Stream) {
     self.content.draw_opacified(self.sc, opacity, stream)
   }
 
@@ -409,12 +401,12 @@ impl<'a, 'w> Surface<'a, 'w> {
       return false;
     };
     // A soft mask for either paint would affect both operations.
-    let check_paint = |paint: &Paint| match &paint.0 {
-      InnerPaint::Color(_) => false,
-      InnerPaint::LinearGradient(l) => l.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
-      InnerPaint::RadialGradient(r) => r.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
-      InnerPaint::SweepGradient(r) => r.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
-      InnerPaint::Pattern(_) => false,
+    let check_paint = |paint: &Paint| match paint {
+      Paint::Color(_) => false,
+      Paint::LinearGradient(l) => l.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
+      Paint::RadialGradient(r) => r.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
+      Paint::SweepGradient(r) => r.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
+      Paint::Pattern(_) => false,
     };
 
     stroke.opacity != NormalizedF32::ONE || check_paint(&stroke.paint) || check_paint(&fill.paint)
@@ -422,10 +414,10 @@ impl<'a, 'w> Surface<'a, 'w> {
 }
 
 enum PushInstruction {
-  Transform,
+  Transform(Affine),
   Opacity(NormalizedF32),
   ClipPath,
-  BlendMode,
+  BlendMode(Option<pdf_writer::types::BlendMode>),
   Mask(Box<Mask>),
   Isolated,
 }
