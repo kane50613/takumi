@@ -62,7 +62,7 @@ impl PageRects<'_> {
     let Some(node) = scene.root.node_at_path(&paint.path) else {
       return;
     };
-    let Ok(layout) = scene.enter(paint) else {
+    let Ok(layout) = paint.layout(scene.results) else {
       return;
     };
     if paint.inline_layer.is_none()
