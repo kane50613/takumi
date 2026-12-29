@@ -1,6 +1,6 @@
 use std::fmt;
 
-use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
+use cssparser::{ParseError as CssParseError, Token, match_ignore_ascii_case};
 
 #[cfg(feature = "svg")]
 use std::sync::Arc;
@@ -15,43 +15,47 @@ use crate::{
   style::{
     Affine, Angle, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length,
     ListInterpolationStrategy, ParseMode, ParseResult, PercentageNumber, SizingContext,
-    SvgResource, TextShadow, ToCss, discrete, parse_nested_block, unexpected_token,
+    SvgResource, TextShadow, ToCss, ValueParser, discrete, unexpected_token,
   },
 };
 
 /// Lookup table for a single 8-bit channel transition.
 pub type TransferTable = [u8; 256];
 
-/// Represents a single CSS filter operation
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum Filter {
-  /// Brightness multiplier (1 = unchanged). Accepts number or percentage
-  Brightness(PercentageNumber),
-  /// Contrast multiplier (1 = unchanged). Accepts number or percentage
-  Contrast(PercentageNumber),
-  /// Grayscale amount (0..1). Accepts number or percentage
-  Grayscale(PercentageNumber),
-  /// Saturate multiplier (1 = unchanged). Accepts number or percentage
-  Saturate(PercentageNumber),
-  /// Hue rotation in degrees
-  HueRotate(Angle),
-  /// Invert amount (0..1). Accepts number or percentage
-  Invert(PercentageNumber),
-  /// Sepia amount (0..1). Accepts number or percentage
-  Sepia(PercentageNumber),
-  /// Opacity amount (0..1). Accepts number or percentage
-  Opacity(PercentageNumber),
-  /// Blur radius in pixels
-  Blur(Length),
-  /// Drop shadow effect with offset, blur, and color (reuses TextShadow parsing)
-  DropShadow(TextShadow),
-  /// An SVG filter referenced with `url(data:image/svg+xml,...)`
-  #[cfg(feature = "svg")]
-  Reference(Arc<FilterReference>),
-  /// A `url()` naming a filter element of the document, which only SVG content has, so it has no
-  /// effect on HTML.
-  Url(SvgResource),
+crate::style::css_functions! {
+  /// Represents a single CSS filter operation
+  #[derive(Debug, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum Filter {
+    /// Brightness multiplier (1 = unchanged). Accepts number or percentage
+    Brightness(PercentageNumber) => "brightness", parse_amount, |_| Some(PercentageNumber(1.0));
+    /// Opacity amount (0..1). Accepts number or percentage
+    Opacity(PercentageNumber) => "opacity", parse_amount, |_| Some(PercentageNumber(1.0));
+    /// Contrast multiplier (1 = unchanged). Accepts number or percentage
+    Contrast(PercentageNumber) => "contrast", parse_amount, |_| Some(PercentageNumber(1.0));
+    /// Grayscale amount (0..1). Accepts number or percentage
+    Grayscale(PercentageNumber) => "grayscale", parse_amount, |_| Some(PercentageNumber(0.0));
+    /// Hue rotation in degrees
+    HueRotate(Angle) => "hue-rotate", parse_hue_rotate, |_| Some(Angle::zero());
+    /// Invert amount (0..1). Accepts number or percentage
+    Invert(PercentageNumber) => "invert", parse_amount, |_| Some(PercentageNumber(0.0));
+    /// Saturate multiplier (1 = unchanged). Accepts number or percentage
+    Saturate(PercentageNumber) => "saturate", parse_amount, |_| Some(PercentageNumber(1.0));
+    /// Sepia amount (0..1). Accepts number or percentage
+    Sepia(PercentageNumber) => "sepia", parse_amount, |_| Some(PercentageNumber(0.0));
+    /// Blur radius in pixels
+    Blur(Length) => "blur", parse_blur, |_| Some(Length::zero());
+    /// Drop shadow effect with offset, blur, and color (reuses TextShadow parsing)
+    DropShadow(TextShadow) => "drop-shadow", TextShadow::from_css_in, TextShadow::neutral_value_like;
+    ;
+    url => parse_filter_url, |_| CssParseError::unexpected_token();
+    /// An embedded SVG filter.
+    Reference(Arc<FilterReference>) if feature = "svg",
+    /// An SVG resource reference.
+    Url(SvgResource),
+  }
+  const LIST_SEPARATOR: &'static str = " ";
+  const EMPTY_LIST_KEYWORD: Option<&'static str> = Some("none");
 }
 
 /// Rec. 709 luma weights for the red, green, and blue channels. The CSS
@@ -300,58 +304,6 @@ pub fn map_filter_bounds_in_layer(
 /// An ordered list of [`Filter`] values.
 pub type Filters = Vec<Filter>;
 
-impl ComputedValue for Filter {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    match self {
-      Filter::Blur(length) => length.make_computed(sizing),
-      Filter::DropShadow(shadow) => shadow.make_computed(sizing),
-      _ => {}
-    }
-  }
-
-  fn list_interpolation_strategy() -> ListInterpolationStrategy {
-    ListInterpolationStrategy::PadToLongestWithNeutral
-  }
-
-  fn neutral_value_like(other: &Self) -> Option<Self> {
-    Some(match other {
-      Filter::Brightness(_) => Filter::Brightness(PercentageNumber(1.0)),
-      Filter::Contrast(_) => Filter::Contrast(PercentageNumber(1.0)),
-      Filter::Grayscale(_) => Filter::Grayscale(PercentageNumber(0.0)),
-      Filter::Saturate(_) => Filter::Saturate(PercentageNumber(1.0)),
-      Filter::HueRotate(_) => Filter::HueRotate(Angle::zero()),
-      Filter::Invert(_) => Filter::Invert(PercentageNumber(0.0)),
-      Filter::Sepia(_) => Filter::Sepia(PercentageNumber(0.0)),
-      Filter::Opacity(_) => Filter::Opacity(PercentageNumber(1.0)),
-      Filter::Blur(_) => Filter::Blur(Length::zero()),
-      Filter::DropShadow(shadow) => Filter::DropShadow(TextShadow::neutral_value_like(shadow)?),
-      #[cfg(feature = "svg")]
-      Filter::Reference(_) => return None,
-      Filter::Url(_) => return None,
-    })
-  }
-
-  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    match (from, to) {
-      (Filter::Brightness(from), Filter::Brightness(to)) => {
-        Filter::Brightness(at.between(from, to))
-      }
-      (Filter::Contrast(from), Filter::Contrast(to)) => Filter::Contrast(at.between(from, to)),
-      (Filter::Grayscale(from), Filter::Grayscale(to)) => Filter::Grayscale(at.between(from, to)),
-      (Filter::Saturate(from), Filter::Saturate(to)) => Filter::Saturate(at.between(from, to)),
-      (Filter::HueRotate(from), Filter::HueRotate(to)) => Filter::HueRotate(at.between(from, to)),
-      (Filter::Invert(from), Filter::Invert(to)) => Filter::Invert(at.between(from, to)),
-      (Filter::Sepia(from), Filter::Sepia(to)) => Filter::Sepia(at.between(from, to)),
-      (Filter::Opacity(from), Filter::Opacity(to)) => Filter::Opacity(at.between(from, to)),
-      (Filter::Blur(from), Filter::Blur(to)) => Filter::Blur(at.between(from, to)),
-      (Filter::DropShadow(from), Filter::DropShadow(to)) => {
-        Filter::DropShadow(at.between(from, to))
-      }
-      _ => discrete(from, to, at.progress),
-    }
-  }
-}
-
 impl Filter {
   /// The `feComponentTransfer` tables of red, green, blue, and alpha that Blink's
   /// `FilterEffectBuilder` builds brightness, contrast, invert, and opacity as, none for another
@@ -389,14 +341,14 @@ impl Filter {
 }
 
 impl<'i> FromCss<'i> for Filters {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
       return Ok(Filters::default());
     }
 
     let mut filters = Vec::new();
     while !input.is_exhausted() {
-      filters.push(Filter::from_css_in(input, mode)?);
+      filters.push(Filter::from_css_in(input)?);
     }
 
     Ok(filters)
@@ -420,7 +372,7 @@ fn parse_filter_url<'i>(url: &str) -> ParseResult<'i, Filter> {
 
 /// The amount of a filter function: a number or a percentage that is not negative, `1` when it is
 /// left out.
-fn parse_amount<'i>(input: &mut Parser<'i>) -> ParseResult<'i, PercentageNumber> {
+fn parse_amount<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, PercentageNumber> {
   if input.is_exhausted() {
     return Ok(PercentageNumber(1.0));
   }
@@ -439,131 +391,58 @@ fn parse_amount<'i>(input: &mut Parser<'i>) -> ParseResult<'i, PercentageNumber>
   Ok(amount)
 }
 
-impl<'i> FromCss<'i> for Filter {
-  fn from_css_in(parser: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let token = parser.next()?;
-
-    if let Token::UnquotedUrl(url) = token {
-      return parse_filter_url(url);
-    }
-
-    let Token::Function(function) = token else {
-      return Err(CssParseError::unexpected_token());
-    };
-
-    if function.eq_ignore_ascii_case("url") {
-      return parse_nested_block(parser, |input| {
-        let url = input.expect_string()?.clone();
-
-        parse_filter_url(&url)
-      });
-    }
-
-    match_ignore_ascii_case! {function,
-      "brightness" => parse_nested_block(parser, |input| parse_amount(input).map(Filter::Brightness)),
-      "opacity" => parse_nested_block(parser, |input| parse_amount(input).map(Filter::Opacity)),
-      "contrast" => parse_nested_block(parser, |input| parse_amount(input).map(Filter::Contrast)),
-      "grayscale" => parse_nested_block(parser, |input| parse_amount(input).map(Filter::Grayscale)),
-      "hue-rotate" => parse_nested_block(parser, |input| {
-        // hue-rotate() takes an angle, which only zero may write without a unit.
-        if input.is_exhausted() {
-          return Ok(Filter::HueRotate(Angle::zero()));
-        }
-
-        let start = input.state();
-        let token = input.next()?;
-
-        match token {
-          Token::Number { value: 0.0, .. } => Ok(Filter::HueRotate(Angle::zero())),
-          Token::Number { .. } => Err(unexpected_token!(token)),
-          _ => {
-            input.reset(&start);
-            Angle::from_css(input).map(Filter::HueRotate)
-          }
-        }
-      }),
-      "invert" => parse_nested_block(parser, |input| parse_amount(input).map(Filter::Invert)),
-      "saturate" => parse_nested_block(parser, |input| parse_amount(input).map(Filter::Saturate)),
-      "sepia" => parse_nested_block(parser, |input| parse_amount(input).map(Filter::Sepia)),
-      "blur" => parse_nested_block(parser, |input| {
-        // blur() radius is optional and defaults to 0; a present argument must be a valid length,
-        // which takes no percentage.
-        if input.is_exhausted() {
-          return Ok(Filter::Blur(Length::zero()));
-        }
-
-        let start = input.state();
-        let token = input.next()?;
-
-        if matches!(token, Token::Percentage { .. }) {
-          return Err(unexpected_token!(token));
-        }
-
-        input.reset(&start);
-        // Blink's `ConsumeFilterFunction` parses the radius in `kHTMLStandardMode` in any mode.
-        Length::from_css_non_negative(input, ParseMode::Css).map(Filter::Blur)
-      }),
-      "drop-shadow" => parse_nested_block(parser, |input| TextShadow::from_css_in(input, mode).map(Filter::DropShadow)),
-      _ => Err(unexpected_token!(token)),
-    }
+fn parse_hue_rotate<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Angle> {
+  // hue-rotate() takes an angle, which only zero may write without a unit.
+  if input.is_exhausted() {
+    return Ok(Angle::zero());
   }
 
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "<brightness()>",
-    "<opacity()>",
-    "<contrast()>",
-    "<grayscale()>",
-    "<hue-rotate()>",
-    "<invert()>",
-    "<saturate()>",
-    "<sepia()>",
-    "<blur()>",
-    "<drop-shadow()>",
-    "<url()>",
-  ];
+  let start = input.state();
+  let token = input.next()?;
+
+  match token {
+    Token::Number { value: 0.0, .. } => Ok(Angle::zero()),
+    Token::Number { .. } => Err(unexpected_token!(Filter, token)),
+    _ => {
+      input.reset(&start);
+      Angle::from_css(input)
+    }
+  }
 }
 
-impl ToCss for Filter {
-  const LIST_SEPARATOR: &'static str = " ";
-  const EMPTY_LIST_KEYWORD: Option<&'static str> = Some("none");
+fn parse_blur<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Length> {
+  // blur() radius is optional and defaults to 0; a present argument must be a valid length,
+  // which takes no percentage.
+  if input.is_exhausted() {
+    return Ok(Length::zero());
+  }
 
+  let start = input.state();
+  let token = input.next()?;
+
+  if matches!(token, Token::Percentage { .. }) {
+    return Err(unexpected_token!(Filter, token));
+  }
+
+  input.reset(&start);
+  // Blink's `ConsumeFilterFunction` parses the radius in `kHTMLStandardMode` in any mode.
+  Length::from_css_non_negative(&mut ParseMode::Css.parser(input))
+}
+
+#[cfg(feature = "svg")]
+impl ToCss for FilterReference {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    macro_rules! write_fn {
-      ($name:expr, $v:expr) => {{
-        dest.write_str($name)?;
-        dest.write_char('(')?;
-        $v.to_css(dest)?;
-        dest.write_char(')')
-      }};
+    dest.write_str("url(\"data:image/svg+xml,")?;
+    for c in self.markup.chars() {
+      match c {
+        '%' => dest.write_str("%25"),
+        '"' => dest.write_str("%22"),
+        '\n' => dest.write_str("%0A"),
+        '\r' => dest.write_str("%0D"),
+        _ => dest.write_char(c),
+      }?;
     }
-    match self {
-      Self::Brightness(v) => write_fn!("brightness", v),
-      Self::Contrast(v) => write_fn!("contrast", v),
-      Self::Grayscale(v) => write_fn!("grayscale", v),
-      Self::Saturate(v) => write_fn!("saturate", v),
-      Self::HueRotate(v) => write_fn!("hue-rotate", v),
-      Self::Invert(v) => write_fn!("invert", v),
-      Self::Sepia(v) => write_fn!("sepia", v),
-      Self::Opacity(v) => write_fn!("opacity", v),
-      Self::Blur(v) => write_fn!("blur", v),
-      Self::DropShadow(v) => write_fn!("drop-shadow", v),
-      Self::Url(resource) => resource.to_css(dest),
-      #[cfg(feature = "svg")]
-      // A minimal data URI, percent-encoding only what would break it.
-      Self::Reference(reference) => {
-        dest.write_str("url(\"data:image/svg+xml,")?;
-        for c in reference.markup.chars() {
-          match c {
-            '%' => dest.write_str("%25"),
-            '"' => dest.write_str("%22"),
-            '\n' => dest.write_str("%0A"),
-            '\r' => dest.write_str("%0D"),
-            _ => dest.write_char(c),
-          }?;
-        }
-        dest.write_str("\")")
-      }
-    }
+    dest.write_str("\")")
   }
 }
 
@@ -726,7 +605,9 @@ mod tests {
 
   #[test]
   fn blur_takes_a_unit_even_in_an_svg_attribute() {
-    let parse = |css| Filter::from_css_in(&mut Parser::new(css), ParseMode::SvgAttribute);
+    let parse = |css| {
+      Filter::from_css_in(&mut ParseMode::SvgAttribute.parser(&mut cssparser::Parser::new(css)))
+    };
 
     assert!(parse("blur(5)").is_err());
     assert_eq!(parse("blur(0)"), Ok(Filter::Blur(Length::zero())));

@@ -19,8 +19,8 @@ pub(crate) fn next_is_comma<'i>(input: &mut Parser<'i>) -> bool {
 
 /// Parses a comma-separated list of `parse_item`, requiring at least one.
 pub(crate) fn parse_comma_list<'i, T>(
-  input: &mut Parser<'i>,
-  mut parse_item: impl FnMut(&mut Parser<'i>) -> ParseResult<'i, T>,
+  input: &mut crate::style::ValueParser<'_, 'i>,
+  mut parse_item: impl FnMut(&mut crate::style::ValueParser<'_, 'i>) -> ParseResult<'i, T>,
 ) -> ParseResult<'i, Box<[T]>> {
   let mut items = Vec::new();
   items.push(parse_item(input)?);

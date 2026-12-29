@@ -3,10 +3,8 @@ use std::{
   ops::{Deref, Neg},
 };
 
-use cssparser::Parser;
-
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueParser, lerp,
   parse_number_value, parse_percentage_value,
 };
 
@@ -48,7 +46,7 @@ impl Neg for PercentageNumber {
 }
 
 impl<'i> FromCss<'i> for PercentageNumber {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     input
       .try_parse(parse_number_value)
       .or_else(|_| parse_percentage_value(input))

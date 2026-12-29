@@ -1,7 +1,9 @@
 use cssparser::{Parser, Token};
 
 use super::{GridTemplate, at_value_end, track_listing};
-use crate::style::{FromCss, GridAutoFlow, GridDirection, GridTrackSizes, ParseMode, ParseResult};
+use crate::style::{
+  FromCss, GridAutoFlow, GridDirection, GridTrackSizes, ParseResult, ValueParser,
+};
 
 /// Represents the `grid` shorthand.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -19,9 +21,9 @@ pub struct Grid {
 impl<'i> FromCss<'i> for Grid {
   /// Blink's `Grid::ParseShorthand`: a `grid-template` value, or one axis's explicit tracks and the
   /// other's implicit ones.
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(template) = input.try_parse(|input| {
-      let template = GridTemplate::from_css_in(input, mode)?;
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    if let Ok(template) = input.try_value(|input| {
+      let template = GridTemplate::from_css_in(input)?;
 
       if !at_value_end(input) {
         return Err(input.new_error_for_next_token());
@@ -39,7 +41,7 @@ impl<'i> FromCss<'i> for Grid {
       let auto_rows = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
         None
       } else {
-        let auto_rows = auto_track_list(input, mode)?;
+        let auto_rows = auto_track_list(input)?;
 
         input.expect_delim('/')?;
         Some(auto_rows)
@@ -47,7 +49,7 @@ impl<'i> FromCss<'i> for Grid {
 
       return Ok(Self {
         template: GridTemplate {
-          columns: track_listing(input, mode)?,
+          columns: track_listing(input)?,
           ..GridTemplate::default()
         },
         auto_flow: GridAutoFlow {
@@ -59,7 +61,7 @@ impl<'i> FromCss<'i> for Grid {
       });
     }
 
-    let rows = track_listing(input, mode)?;
+    let rows = track_listing(input)?;
 
     input.expect_delim('/')?;
 
@@ -75,7 +77,7 @@ impl<'i> FromCss<'i> for Grid {
         dense,
       },
       auto_rows: None,
-      auto_columns: input.try_parse(|input| auto_track_list(input, mode)).ok(),
+      auto_columns: input.try_value(auto_track_list).ok(),
     })
   }
 
@@ -115,8 +117,8 @@ fn implicit_auto_flow<'i>(input: &mut Parser<'i>) -> ParseResult<'i, bool> {
 }
 
 /// A `grid-auto-rows` or `grid-auto-columns` value: one or more track sizes.
-fn auto_track_list<'i>(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, GridTrackSizes> {
-  let sizes = GridTrackSizes::from_css_in(input, mode)?;
+fn auto_track_list<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, GridTrackSizes> {
+  let sizes = GridTrackSizes::from_css_in(input)?;
 
   if sizes.is_empty() {
     return Err(input.new_error_for_next_token());

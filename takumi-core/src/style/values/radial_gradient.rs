@@ -8,9 +8,9 @@ use super::gradient_utils::{
   parse_gradient_function, parse_gradient_stops, push_center_clause, write_gradient_css,
 };
 use crate::style::{
-  AbsoluteColor, ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length, ParseMode,
+  AbsoluteColor, ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length,
   ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
-  impl_css_enum, parse_nested_block, unexpected_token,
+  ValueParser, impl_css_enum, unexpected_token,
 };
 
 /// The radii of the ellipse through `corner`, as Blink's `EllipseRadius`.
@@ -89,7 +89,7 @@ pub enum RadialSize {
   },
 }
 impl<'i> FromCss<'i> for RadialSize {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let ident = input.expect_ident()?;
     match_ignore_ascii_case! { &ident,
       "closest-side" => Ok(RadialSize::ClosestSide),
@@ -238,10 +238,10 @@ impl RadialGradient {
 }
 
 impl<'i> FromCss<'i> for RadialGradient {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, RadialGradient> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, RadialGradient> {
     let repeating = parse_gradient_function::<Self>(input, Self::FUNCTION_NAMES)?;
 
-    parse_nested_block(input, |input| {
+    input.nested(|input| {
       let mut shape = RadialShape::Ellipse;
       let mut size = RadialSize::FarthestCorner;
       let mut center = PositionValue::center();
@@ -258,16 +258,16 @@ impl<'i> FromCss<'i> for RadialGradient {
           continue;
         }
 
-        if let Ok(radius_x) = input.try_parse(|input| Length::from_css_in(input, mode)) {
+        if let Ok(radius_x) = input.try_value(Length::from_css_in) {
           let radius_y = input
-            .try_parse(|input| Length::from_css_in(input, mode))
+            .try_value(Length::from_css_in)
             .unwrap_or_else(|_| radius_x.clone());
           size = RadialSize::Explicit { radius_x, radius_y };
           continue;
         }
 
         if input.try_parse(|i| i.expect_ident_matching("at")).is_ok() {
-          center = PositionValue::from_css_in(input, mode)?;
+          center = PositionValue::from_css_in(input)?;
           continue;
         }
 
@@ -281,8 +281,7 @@ impl<'i> FromCss<'i> for RadialGradient {
         break;
       }
 
-      let (stops, modern) =
-        parse_gradient_stops(input, |input| StopPosition::from_css_in(input, mode))?;
+      let (stops, modern) = parse_gradient_stops(input, StopPosition::from_css_in)?;
 
       Ok(RadialGradient {
         repeating,

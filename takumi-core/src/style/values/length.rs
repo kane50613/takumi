@@ -9,7 +9,8 @@ use crate::{
   layout_unit::LayoutUnit,
   style::{
     CalculationValue, ComputedValue, FromCss, MathExpr, ParseMode, ParseResult, SizingContext,
-    ToCss, ValueError, discrete, is_math_function, lerp, parse_length, unexpected_token,
+    ToCss, ValueError, ValueParser, discrete, is_math_function, lerp, parse_length,
+    unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
       math_expression::{Operator, ValueRange},
@@ -17,7 +18,9 @@ use crate::{
     },
   },
 };
-use cssparser::{Parser, Token, match_ignore_ascii_case};
+#[cfg(any(test, feature = "svg-sizing"))]
+use cssparser::Parser;
+use cssparser::{Token, match_ignore_ascii_case};
 
 const SAFE_INT_MIN_PX: f32 = i32::MIN as f32;
 const SAFE_INT_MAX_PX: f32 = i32::MAX as f32;
@@ -235,10 +238,9 @@ define_units! {
 impl Length {
   /// A length in Blink's `kNonNegative` range, as `ConsumeLengthOrPercent` consumes it.
   pub(crate) fn from_css_non_negative<'i>(
-    input: &mut Parser<'i>,
-    mode: ParseMode,
+    input: &mut ValueParser<'_, 'i>,
   ) -> ParseResult<'i, Self> {
-    Self::from_css_in(input, mode)?
+    Self::from_css_in(input)?
       .non_negative()
       .ok_or_else(|| ValueError::invalid("a negative length is invalid here"))
   }
@@ -331,7 +333,8 @@ impl From<f32> for Length {
 }
 
 impl<'i> FromCss<'i> for Length {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    let mode = input.mode;
     let token = input.next()?;
 
     match token {
@@ -342,7 +345,7 @@ impl<'i> FromCss<'i> for Length {
       Token::Function(function) if is_math_function(function) => {
         let function = function.clone();
 
-        parse_length(&function, input, mode)
+        parse_length(&function, input)
       }
       Token::Dimension { value, unit, .. } => Unit::from_dimension(unit)
         .and_then(|unit| Self::from_literal(*value, unit))
@@ -370,8 +373,7 @@ impl<'i> FromCss<'i> for Length {
 impl Length {
   /// Blink's `ConsumeLengthOrPercent`: a `<length-percentage>`, which `auto` is not.
   pub(crate) fn parse_length_percentage<'i>(
-    input: &mut Parser<'i>,
-    mode: ParseMode,
+    input: &mut ValueParser<'_, 'i>,
   ) -> ParseResult<'i, Self> {
     let state = input.state();
     let token = input.next()?;
@@ -381,15 +383,12 @@ impl Length {
     }
 
     input.reset(&state);
-    Self::from_css_in(input, mode)
+    Self::from_css_in(input)
   }
 
   /// Blink's `ParseSpacing` for `letter-spacing` and `word-spacing`, with `normal` as the zero
   /// it computes to.
-  pub(crate) fn parse_spacing<'i>(
-    input: &mut Parser<'i>,
-    mode: ParseMode,
-  ) -> ParseResult<'i, Self> {
+  pub(crate) fn parse_spacing<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("normal"))
       .is_ok()
@@ -397,13 +396,13 @@ impl Length {
       return Ok(Self::zero());
     }
 
-    Self::parse_length_percentage(input, mode)
+    Self::parse_length_percentage(input)
   }
 
   /// The length an SVG attribute writes, none when it is malformed.
   #[cfg(feature = "svg-sizing")]
   pub(crate) fn from_svg_attribute(text: &str) -> Option<Self> {
-    Self::from_css_in(&mut Parser::new(text), ParseMode::SvgAttribute).ok()
+    Self::from_css_in(&mut ParseMode::SvgAttribute.parser(&mut Parser::new(text))).ok()
   }
 
   fn to_px_pre_dpr(&self, sizing: &SizingContext, percentage_full_px: f32) -> f32 {
@@ -860,7 +859,7 @@ mod tests {
   use crate::{geometry::Size, viewport::Viewport};
 
   fn svg_attribute_length(css: &str) -> ParseResult<'_, Length> {
-    Length::from_css_in(&mut Parser::new(css), ParseMode::SvgAttribute)
+    Length::from_css_in(&mut ParseMode::SvgAttribute.parser(&mut Parser::new(css)))
   }
 
   fn sizing() -> SizingContext {
@@ -993,8 +992,9 @@ mod tests {
   /// `clip-path="circle(calc(-5))"` to `circle(calc(-5px))`.
   #[test]
   fn a_negative_number_math_function_in_an_svg_attribute_clamps_to_zero() {
-    let non_negative =
-      |css| Length::from_css_non_negative(&mut Parser::new(css), ParseMode::SvgAttribute);
+    let non_negative = |css| {
+      Length::from_css_non_negative(&mut ParseMode::SvgAttribute.parser(&mut Parser::new(css)))
+    };
 
     assert!(non_negative("-5").is_err());
     assert_eq!(

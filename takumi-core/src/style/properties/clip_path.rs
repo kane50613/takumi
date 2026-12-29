@@ -6,9 +6,8 @@ use crate::{
   geometry::{Point, Size},
   path_data::PathData,
   style::{
-    ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, PositionValue, Sides,
-    SizingContext, SpacePair, SvgResource, ToCss, ValueError, impl_css_enum, parse_comma_separated,
-    parse_nested_block, unexpected_token,
+    ComputedValue, FromCss, Length, NonNegative, ParseResult, PositionValue, Sides, SizingContext,
+    SpacePair, SvgResource, ToCss, ValueError, ValueParser, impl_css_enum, unexpected_token,
   },
 };
 
@@ -24,24 +23,20 @@ impl_css_enum! {
   }
 }
 
-/// Represents radius values for circle() and ellipse() functions.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum ShapeRadius {
-  /// Uses the length from the center to the closest side of the reference box
-  #[default]
-  ClosestSide,
-  /// Uses the length from the center to the farthest side of the reference box
-  FarthestSide,
-  /// A specific length value
-  Length(Length),
-}
-
-impl ComputedValue for ShapeRadius {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let ShapeRadius::Length(length) = self {
-      length.make_computed(sizing);
-    }
+impl_css_enum! {
+  /// Represents radius values for circle() and ellipse() functions.
+  #[derive(Debug, Clone, PartialEq, Default)]
+  pub enum ShapeRadius {
+    /// Uses the length from the center to the closest side of the reference box
+    #[default]
+    ClosestSide => "closest-side",
+    /// Uses the length from the center to the farthest side of the reference box
+    FarthestSide => "farthest-side",
+    ;
+    /// A specific length value
+    Length(Length) => &["<length>"], Length::from_css_non_negative,
   }
+  discrete
 }
 
 /// Represents a position for circle() and ellipse() functions.
@@ -154,33 +149,25 @@ pub struct PathShape {
   pub path: Box<str>,
 }
 
-/// Represents a basic shape function for clip-path.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum BasicShape {
-  /// inset() function
-  Inset(Box<InsetShape>),
-  /// circle() function
-  Circle(Box<CircleShape>),
-  /// ellipse() function
-  Ellipse(Box<EllipseShape>),
-  /// polygon() function
-  Polygon(PolygonShape),
-  /// path() function
-  Path(PathShape),
-  /// url() reference to an SVG `clipPath` element
-  Url(SvgResource),
-}
-
-impl ComputedValue for BasicShape {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    match self {
-      BasicShape::Inset(shape) => shape.make_computed(sizing),
-      BasicShape::Circle(shape) => shape.make_computed(sizing),
-      BasicShape::Ellipse(shape) => shape.make_computed(sizing),
-      BasicShape::Polygon(shape) => shape.make_computed(sizing),
-      BasicShape::Path(_) | BasicShape::Url(_) => {}
-    }
+crate::style::css_functions! {
+  /// Represents a basic shape function for clip-path.
+  #[derive(Debug, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum BasicShape {
+    /// inset() function
+    Inset(Box<InsetShape>) => "inset", parse_inset;
+    /// circle() function
+    Circle(Box<CircleShape>) => "circle", parse_circle;
+    /// ellipse() function
+    Ellipse(Box<EllipseShape>) => "ellipse", parse_ellipse;
+    /// polygon() function
+    Polygon(PolygonShape) => "polygon", parse_polygon;
+    /// path() function
+    Path(PathShape) => "path", parse_path;
+    ;
+    url => |url| Ok(Self::Url(SvgResource::new(url))), |token| unexpected_token!(token);
+    /// An SVG resource reference.
+    Url(SvgResource),
   }
 }
 
@@ -195,31 +182,14 @@ impl BasicShape {
   }
 }
 
-impl<'i> FromCss<'i> for ShapeRadius {
-  fn from_css_in(parser: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(length) = parser.try_parse(|input| Length::from_css_non_negative(input, mode)) {
-      return Ok(ShapeRadius::Length(length));
-    }
-
-    let ident = parser.expect_ident()?;
-    match_ignore_ascii_case! { &ident,
-      "closest-side" => Ok(ShapeRadius::ClosestSide),
-      "farthest-side" => Ok(ShapeRadius::FarthestSide),
-      _ => Err(unexpected_token!(&Token::Ident(ident.clone()))),
-    }
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["closest-side", "farthest-side", "<length>"];
-}
-
 impl ShapePosition {
   /// Parses an optional `at <position>` clause, defaulting to the center.
-  fn parse_at<'i>(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn parse_at<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("at"))
       .is_ok()
     {
-      return Self::from_css_in(input, mode);
+      return Self::from_css_in(input);
     }
 
     Ok(Self::default())
@@ -243,111 +213,13 @@ impl<'i> FromCss<'i> for ShapePosition {
   /// A `<position>`, as Blink's `ConsumeBasicShapeCircle` and `ConsumeBasicShapeEllipse` read it
   /// with `ConsumePosition`.
   /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/properties/css_parsing_utils.cc>
-  fn from_css_in(parser: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let SpacePair { x, y } = PositionValue::from_css_in(parser, mode)?.0;
+  fn from_css_in(parser: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    let SpacePair { x, y } = PositionValue::from_css_in(parser)?.0;
 
     Ok(ShapePosition(SpacePair::from_pair(x.into(), y.into())))
   }
 
   const VALID_TOKENS: &'static [&'static str] = PositionValue::VALID_TOKENS;
-}
-
-impl<'i> FromCss<'i> for BasicShape {
-  fn from_css_in(parser: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let token = parser.next()?;
-
-    match token {
-      Token::UnquotedUrl(url) => Ok(BasicShape::Url(SvgResource::new(url.as_ref()))),
-      Token::Function(function) => {
-        match_ignore_ascii_case! { &function,
-          "url" => parse_nested_block(parser, |input| {
-            Ok(BasicShape::Url(SvgResource::new(input.expect_string()?.as_ref())))
-          }),
-          "inset" => parse_nested_block(parser, |input| {
-            let inset = Sides::from_css_in(input, mode)?;
-            let border_radius = if input.try_parse(|input| input.expect_ident_matching("round")).is_ok() {
-              Some(
-                Sides::<Length>::from_css_in(input, mode)?
-                  .non_negative()
-                  .ok_or_else(|| ValueError::invalid("a negative radius is invalid"))?,
-              )
-            } else {
-              None
-            };
-
-            Ok(BasicShape::Inset(Box::new(InsetShape {
-              inset,
-              border_radius,
-            })))
-          }),
-          "circle" => parse_nested_block(parser, |input| {
-            let radius = input.try_parse(|input| ShapeRadius::from_css_in(input, mode)).unwrap_or_default();
-
-            let position = ShapePosition::parse_at(input, mode)?;
-
-            Ok(BasicShape::Circle(Box::new(CircleShape { radius, position })))
-          }),
-          "ellipse" => parse_nested_block(parser, |input| {
-            let radius_x = ShapeRadius::from_css_in(input, mode)?;
-            let radius_y = input.try_parse(|input| ShapeRadius::from_css_in(input, mode)).unwrap_or_default();
-
-            let position = ShapePosition::parse_at(input, mode)?;
-
-            Ok(BasicShape::Ellipse(Box::new(EllipseShape { radius_x, radius_y, position })))
-          }),
-          "polygon" => parse_nested_block(parser, |input| {
-            let fill_rule = FillRule::parse_prefix(input)?;
-
-            Ok(BasicShape::Polygon(PolygonShape {
-              fill_rule,
-              coordinates: parse_comma_separated(input, |input| {
-                Ok(PolygonCoordinate::from_pair(
-                  Length::from_css_in(input, mode)?,
-                  Length::from_css_in(input, mode)?,
-                ))
-              })?
-                .into_boxed_slice(),
-            }))
-          }),
-          "path" => parse_nested_block(parser, |input| {
-            let fill_rule = FillRule::parse_prefix(input)?;
-
-            let path: Box<str> = input.expect_string()?.as_ref().into();
-
-            if !PathData::parse(&path).1 {
-              return Err(ValueError::invalid("expected complete path data"));
-            }
-
-            Ok(BasicShape::Path(PathShape {
-              fill_rule,
-              path,
-            }))
-          }),
-          _ => Err(unexpected_token!(token)),
-        }
-      }
-      _ => Err(unexpected_token!(token)),
-    }
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "<inset()>",
-    "<circle()>",
-    "<ellipse()>",
-    "<polygon()>",
-    "<path()>",
-    "<url()>",
-  ];
-}
-
-impl ToCss for ShapeRadius {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::ClosestSide => dest.write_str("closest-side"),
-      Self::FarthestSide => dest.write_str("farthest-side"),
-      Self::Length(l) => l.to_css(dest),
-    }
-  }
 }
 
 impl ToCss for ShapePosition {
@@ -356,67 +228,145 @@ impl ToCss for ShapePosition {
   }
 }
 
-impl ToCss for BasicShape {
+fn parse_inset<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Box<InsetShape>> {
+  let inset = Sides::from_css_in(input)?;
+  let border_radius = if input
+    .try_parse(|input| input.expect_ident_matching("round"))
+    .is_ok()
+  {
+    Some(
+      Sides::<Length>::from_css_in(input)?
+        .non_negative()
+        .ok_or_else(|| ValueError::invalid("a negative radius is invalid"))?,
+    )
+  } else {
+    None
+  };
+
+  Ok(Box::new(InsetShape {
+    inset,
+    border_radius,
+  }))
+}
+
+impl ToCss for InsetShape {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Inset(shape) => {
-        dest.write_str("inset(")?;
-        shape.inset.to_css(dest)?;
-        if let Some(radius) = &shape.border_radius {
-          dest.write_str(" round ")?;
-          radius.to_css(dest)?;
-        }
-        dest.write_char(')')
-      }
-      Self::Circle(shape) => {
-        dest.write_str("circle(")?;
-        let mut has_radius = false;
-        if shape.radius != ShapeRadius::ClosestSide {
-          shape.radius.to_css(dest)?;
-          has_radius = true;
-        }
-        if shape.position != ShapePosition::default() {
-          if has_radius {
-            dest.write_char(' ')?;
-          }
-          dest.write_str("at ")?;
-          shape.position.to_css(dest)?;
-        }
-        dest.write_char(')')
-      }
-      Self::Ellipse(shape) => {
-        dest.write_str("ellipse(")?;
-        shape.radius_x.to_css(dest)?;
-        dest.write_char(' ')?;
-        shape.radius_y.to_css(dest)?;
-        if shape.position != ShapePosition::default() {
-          dest.write_str(" at ")?;
-          shape.position.to_css(dest)?;
-        }
-        dest.write_char(')')
-      }
-      Self::Polygon(shape) => {
-        dest.write_str("polygon(")?;
-        if let Some(rule) = shape.fill_rule {
-          rule.to_css(dest)?;
-          dest.write_str(", ")?;
-        }
-        shape.coordinates.to_css(dest)?;
-        dest.write_char(')')
-      }
-      Self::Path(shape) => {
-        dest.write_str("path(")?;
-        if let Some(rule) = shape.fill_rule {
-          rule.to_css(dest)?;
-          dest.write_str(", ")?;
-        }
-        serialize_string(&shape.path, dest)?;
-        dest.write_char(')')
-      }
-      Self::Url(resource) => resource.to_css(dest),
+    self.inset.to_css(dest)?;
+    if let Some(radius) = &self.border_radius {
+      dest.write_str(" round ")?;
+      radius.to_css(dest)?;
     }
+    Ok(())
   }
 }
+
+fn parse_circle<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Box<CircleShape>> {
+  let radius = input
+    .try_value(ShapeRadius::from_css_in)
+    .unwrap_or_default();
+
+  let position = ShapePosition::parse_at(input)?;
+
+  Ok(Box::new(CircleShape { radius, position }))
+}
+
+impl ToCss for CircleShape {
+  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    let mut has_radius = false;
+    if self.radius != ShapeRadius::ClosestSide {
+      self.radius.to_css(dest)?;
+      has_radius = true;
+    }
+    if self.position != ShapePosition::default() {
+      if has_radius {
+        dest.write_char(' ')?;
+      }
+      dest.write_str("at ")?;
+      self.position.to_css(dest)?;
+    }
+    Ok(())
+  }
+}
+
+fn parse_ellipse<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Box<EllipseShape>> {
+  let radius_x = ShapeRadius::from_css_in(input)?;
+  let radius_y = input
+    .try_value(ShapeRadius::from_css_in)
+    .unwrap_or_default();
+
+  let position = ShapePosition::parse_at(input)?;
+
+  Ok(Box::new(EllipseShape {
+    radius_x,
+    radius_y,
+    position,
+  }))
+}
+
+impl ToCss for EllipseShape {
+  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    self.radius_x.to_css(dest)?;
+    dest.write_char(' ')?;
+    self.radius_y.to_css(dest)?;
+    if self.position != ShapePosition::default() {
+      dest.write_str(" at ")?;
+      self.position.to_css(dest)?;
+    }
+    Ok(())
+  }
+}
+
+fn parse_polygon<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, PolygonShape> {
+  let fill_rule = FillRule::parse_prefix(input)?;
+
+  Ok(PolygonShape {
+    fill_rule,
+    coordinates: input
+      .comma_separated(|input| {
+        Ok(PolygonCoordinate::from_pair(
+          Length::from_css_in(input)?,
+          Length::from_css_in(input)?,
+        ))
+      })?
+      .into_boxed_slice(),
+  })
+}
+
+impl ToCss for PolygonShape {
+  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    if let Some(rule) = self.fill_rule {
+      rule.to_css(dest)?;
+      dest.write_str(", ")?;
+    }
+    self.coordinates.to_css(dest)?;
+    Ok(())
+  }
+}
+
+fn parse_path<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, PathShape> {
+  let fill_rule = FillRule::parse_prefix(input)?;
+
+  let path: Box<str> = input.expect_string()?.as_ref().into();
+
+  if !PathData::parse(&path).1 {
+    return Err(ValueError::invalid("expected complete path data"));
+  }
+
+  Ok(PathShape { fill_rule, path })
+}
+
+impl ToCss for PathShape {
+  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+    if let Some(rule) = self.fill_rule {
+      rule.to_css(dest)?;
+      dest.write_str(", ")?;
+    }
+    serialize_string(&self.path, dest)?;
+    Ok(())
+  }
+}
+
+impl ComputedValue for PathShape {}
 
 #[cfg(test)]
 mod tests {

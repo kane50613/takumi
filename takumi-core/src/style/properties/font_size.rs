@@ -1,10 +1,8 @@
 use std::fmt;
 
-use cssparser::{Parser, Token, match_ignore_ascii_case};
-
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, Length, ParseMode, ParseResult, SizingContext,
-  ToCss, impl_css_enum, impl_length_variant, unexpected_token,
+  ComputedValue, FromCss, InterpolationContext, Length, ParseResult, SizingContext, ToCss,
+  impl_css_enum, impl_length_variant,
 };
 
 impl_css_enum! {
@@ -69,18 +67,28 @@ impl FontSizeKeyword {
 // https://drafts.csswg.org/css-fonts-4/#valdef-font-size-larger
 const RELATIVE_SIZE_RATIO: f32 = 1.2;
 
-/// A `font-size` value: a keyword, a relative keyword, or an explicit length.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum FontSize {
-  /// A CSS absolute-size keyword such as `medium`.
-  Keyword(FontSizeKeyword),
-  /// A concrete CSS length such as `16px` or `1rem`.
-  Length(Length),
-  /// `larger` — the inherited font size scaled up by 1.2.
-  Larger,
-  /// `smaller` — the inherited font size scaled down by 1.2.
-  Smaller,
+impl_css_enum! {
+  /// A `font-size` value: a keyword, a relative keyword, or an explicit length.
+  #[derive(Debug, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum FontSize {
+    /// `larger` — the inherited font size scaled up by 1.2.
+    Larger => "larger",
+    /// `smaller` — the inherited font size scaled down by 1.2.
+    Smaller => "smaller",
+    ;
+    [
+      /// A CSS absolute-size keyword such as `medium`.
+      Keyword(FontSizeKeyword)
+    ]
+    /// A concrete CSS length such as `16px` or `1rem`.
+    Length(Length) => &["<length>"], Length::parse_length_percentage,
+  }
+  {
+    fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+      Self::Length(at.between(&from.to_length(at.sizing), &to.to_length(at.sizing)))
+    }
+  }
 }
 
 impl FontSize {
@@ -105,19 +113,6 @@ impl FontSize {
       Self::Smaller => Length::Em(1.0 / RELATIVE_SIZE_RATIO),
     }
   }
-
-  fn parse_relative<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self> {
-    let token = input.next()?;
-
-    match token {
-      Token::Ident(ident) => match_ignore_ascii_case! { ident,
-        "larger" => Ok(Self::Larger),
-        "smaller" => Ok(Self::Smaller),
-        _ => Err(unexpected_token!(token)),
-      },
-      _ => Err(unexpected_token!(token)),
-    }
-  }
 }
 
 impl_length_variant!(NonNegative for FontSize);
@@ -137,49 +132,6 @@ impl From<Length> for FontSize {
 impl From<FontSizeKeyword> for FontSize {
   fn from(value: FontSizeKeyword) -> Self {
     Self::Keyword(value)
-  }
-}
-
-impl<'i> FromCss<'i> for FontSize {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    input
-      .try_parse(FontSizeKeyword::from_css)
-      .map(Self::Keyword)
-      .or_else(|_| input.try_parse(Self::parse_relative))
-      .or_else(|_| Length::parse_length_percentage(input, mode).map(Self::Length))
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "xx-small",
-    "x-small",
-    "small",
-    "medium",
-    "large",
-    "x-large",
-    "xx-large",
-    "xxx-large",
-    "larger",
-    "smaller",
-    "<length>",
-  ];
-}
-
-impl ComputedValue for FontSize {
-  impl_length_variant!(make_computed);
-
-  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    Self::Length(at.between(&from.to_length(at.sizing), &to.to_length(at.sizing)))
-  }
-}
-
-impl ToCss for FontSize {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Keyword(k) => k.to_css(dest),
-      Self::Length(l) => l.to_css(dest),
-      Self::Larger => dest.write_str("larger"),
-      Self::Smaller => dest.write_str("smaller"),
-    }
   }
 }
 

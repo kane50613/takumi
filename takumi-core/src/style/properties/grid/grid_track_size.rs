@@ -1,18 +1,17 @@
 use std::fmt;
 
 use crate::style::{
-  ComputedValue, FromCss, GridLength, GridMinMaxSize, Length, ParseMode, ParseResult,
-  SizingContext, ToCss, parse_nested_block,
+  ComputedValue, FromCss, GridLength, GridMinMaxSize, Length, ParseResult, SizingContext, ToCss,
+  ValueParser,
 };
-use cssparser::Parser;
 
 /// A list of `GridTrackSize`
 pub(crate) type GridTrackSizes = Vec<GridTrackSize>;
 
 impl<'i> FromCss<'i> for GridTrackSizes {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut components: Vec<GridTrackSize> = Vec::new();
-    while let Ok(size) = input.try_parse(|input| GridTrackSize::from_css_in(input, mode)) {
+    while let Ok(size) = input.try_value(GridTrackSize::from_css_in) {
       components.push(size);
     }
 
@@ -37,19 +36,19 @@ pub enum GridTrackSize {
 impl GridTrackSize {}
 
 impl<'i> FromCss<'i> for GridTrackSize {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_function_matching("minmax"))
       .is_ok()
     {
-      return parse_nested_block(input, |input| {
-        let min = GridLength::from_css_in(input, mode)?;
+      return input.nested(|input| {
+        let min = GridLength::from_css_in(input)?;
 
         if matches!(min, GridLength::Fr(_)) {
           return Err(input.new_error_for_next_token());
         }
         input.expect_comma()?;
-        let max = GridLength::from_css_in(input, mode)?;
+        let max = GridLength::from_css_in(input)?;
         Ok(GridTrackSize::MinMax(GridMinMaxSize { min, max }))
       });
     }
@@ -57,12 +56,10 @@ impl<'i> FromCss<'i> for GridTrackSize {
       .try_parse(|input| input.expect_function_matching("fit-content"))
       .is_ok()
     {
-      return parse_nested_block(input, |input| {
-        Ok(GridTrackSize::FitContent(Length::from_css_in(input, mode)?))
-      });
+      return input.nested(|input| Ok(GridTrackSize::FitContent(Length::from_css_in(input)?)));
     }
 
-    let length = GridLength::from_css_in(input, mode)?;
+    let length = GridLength::from_css_in(input)?;
     Ok(GridTrackSize::Fixed(length))
   }
 

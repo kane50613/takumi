@@ -4,9 +4,7 @@
 use std::rc::Rc;
 
 use super::{
-  inline_item::InlineItemType,
-  inline_item_result::{InlineItemResult, InlineItemResults},
-  line_info::LineInfo,
+  inline_item::InlineItemType, inline_item_result::InlineItemResult, line_info::LineInfo,
 };
 use crate::{
   fonts::shaping::{
@@ -54,7 +52,7 @@ fn setup_item_justification_opportunity(
 
 /// Blink's `SetupJustificationOpportunity`, without serializing the line's text.
 fn setup_justification_opportunity(
-  results: &InlineItemResults<'_, '_>,
+  results: &[InlineItemResult<'_, '_>],
   text: &str,
   end_offset: usize,
   base_direction: TextDirection,
@@ -101,7 +99,7 @@ fn setup_justification_opportunity(
 /// last glyph, zero after an atomic inline.
 fn justify_results(
   spacing: &mut ShapeResultSpacing<'_>,
-  results: &mut InlineItemResults<'_, '_>,
+  results: &mut [InlineItemResult<'_, '_>],
 ) -> TextRunLayoutUnit {
   let mut last_glyph_spacing = TextRunLayoutUnit::ZERO;
 

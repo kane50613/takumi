@@ -2,10 +2,10 @@
 
 use std::fmt;
 
-use cssparser::{Parser, Token, match_ignore_ascii_case};
+use cssparser::{Token, match_ignore_ascii_case};
 
 use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, unexpected_token, write_keywords,
+  ComputedValue, FromCss, ParseResult, ToCss, ValueParser, unexpected_token, write_keywords,
 };
 
 /// A `contain` value: `none | content | [ layout || style || paint ]`.
@@ -38,7 +38,7 @@ impl ComputedValue for Contain {}
 impl<'i> FromCss<'i> for Contain {
   const VALID_TOKENS: &'static [&'static str] = &["none", "content", "layout", "style", "paint"];
 
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut flags = Self::NONE;
 
     loop {
