@@ -1260,7 +1260,7 @@ jobs:
 
       - name: Publish PR previews
         run: >
-          bunx pkg-pr-new@latest publish
+          bunx pkg-pr-new@latest publish --comment=off
           --packageManager=bun
           ./takumi-helpers
           ./takumi-napi
