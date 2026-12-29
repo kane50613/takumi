@@ -85,7 +85,7 @@ pub(crate) fn sorted_attributes(mut attributes: Vec<(Name, Box<str>)>) -> Box<[(
 
 /// Attributes held in node fields rather than `attributes`.
 /// Approximate: `style` keeps no attribute text, so `[style]` does not match.
-const LIFTED_ATTRIBUTES: [&str; 5] = ["id", "class", "lang", "dir", "src"];
+const LIFTED_ATTRIBUTES: [&str; 6] = ["id", "class", "tw", "lang", "dir", "src"];
 
 /// Shared metadata stored by every renderable node.
 #[derive(Debug, Clone, Default)]
@@ -890,6 +890,7 @@ impl Node {
     let value = match_ignore_ascii_case! { name,
       "id" => self.metadata.id.as_deref(),
       "class" => self.metadata.class_name.as_deref(),
+      "tw" => self.metadata.tw.as_ref().map(|tw| tw.source().as_ref()),
       "lang" => self.metadata.lang.as_ref().map(Lang::as_str),
       "dir" => self.metadata.dir.map(Direction::as_str),
       "src" => self.img_src(),

@@ -2,10 +2,7 @@ use std::fmt;
 
 use cssparser::{Parser, Token};
 
-use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, tw::TailwindPropertyParser,
-  unexpected_token,
-};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, unexpected_token};
 
 /// Placement of a grid item along one axis.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,12 +42,6 @@ impl GridPlacement {
   }
 }
 
-impl TailwindPropertyParser for GridPlacement {
-  fn parse_tw(token: &str) -> Option<Self> {
-    token.parse::<i16>().map(Self::Line).ok()
-  }
-}
-
 /// Represents a grid placement span
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
@@ -67,12 +58,6 @@ impl<'i> FromCss<'i> for GridPlacementSpan {
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<integer>"];
-}
-
-impl TailwindPropertyParser for GridPlacementSpan {
-  fn parse_tw(token: &str) -> Option<Self> {
-    token.parse::<u16>().map(Self::Span).ok()
-  }
 }
 
 /// Blink's `ConsumeCustomIdentForGridLine`: a `<custom-ident>` other than `auto` or `span`.

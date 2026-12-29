@@ -3229,3 +3229,42 @@ fn an_svg_image_sized_in_cap_keeps_a_size() {
     (60.0, 30.0)
   );
 }
+
+#[test]
+fn tailwind_attribute_and_compound_variants() {
+  for (html, expected) in [
+    (
+      r#"<div tw="group/card w-60" data-state="open"><p tw="w-10 group-data-[state=open]/card:w-20">x</p><p tw="w-10 group-data-[state=open]/other:w-20">y</p></div>"#,
+      [80., 40.],
+    ),
+    (
+      r#"<div tw="w-60"><p class="peer" aria-checked="true" tw="aria-checked:w-10">x</p><p tw="peer-aria-checked:w-20">y</p></div>"#,
+      [40., 80.],
+    ),
+    (
+      r#"<div class="card" tw="w-60"><p tw="in-[.card]:w-10">x</p><p tw="has-[>b]:w-20"><b>y</b></p></div>"#,
+      [40., 80.],
+    ),
+    (
+      r#"<div tw="w-60 *:w-10"><p>x</p><p data-n="42" tw="data-[n=42]:w-20">y</p></div>"#,
+      [40., 80.],
+    ),
+    (
+      r#"<div tw="w-60"><p tw="supports-[display:grid]:w-10">x</p><p tw="not-supports-[display:unknown]:w-20">y</p></div>"#,
+      [40., 80.],
+    ),
+    (
+      r#"<div tw="w-60"><p tw="not-dark:w-10">x</p><p tw="not-first:w-20">y</p></div>"#,
+      [40., 80.],
+    ),
+  ] {
+    let node = Node::from_html(html, FromHtmlOptions::default()).expect("parses");
+    let root = measure_with_css(Node::container([node]), "");
+    let widths: Vec<_> = root.children[0]
+      .children
+      .iter()
+      .map(|child| child.width)
+      .collect();
+    assert_eq!(widths, expected, "{html}");
+  }
+}

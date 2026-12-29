@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 use smallvec::smallvec;
 
@@ -18,7 +18,7 @@ impl StyleDeclaration {
   pub(in crate::style) fn deferred(&self) -> Option<&DeferredDeclaration> {
     match self {
       Self::Deferred(deferred) => Some(deferred),
-      Self::VarRef(var_ref) => Some(&var_ref.deferred),
+      Self::VarRef(themed) => Some(&themed.deferred),
       _ => None,
     }
   }
@@ -36,16 +36,16 @@ impl StyleDeclaration {
       Self::Deferred(deferred) => deferred
         .substituted(custom_properties)
         .unwrap_or_else(|| deferred.property.expand_keyword(CssWideKeyword::Unset)),
-      Self::VarRef(var_ref) => {
-        if custom_properties.contains(var_ref.name.as_ref())
-          && let Some(declarations) = var_ref.deferred.substituted(custom_properties)
+      Self::VarRef(themed) => {
+        if themed
+          .variables
+          .iter()
+          .any(|variable| custom_properties.contains(variable))
+          && let Some(declarations) = themed.deferred.substituted(custom_properties)
         {
           return declarations;
         }
-        var_ref
-          .fallback
-          .map(|fallback| fallback.substituted(custom_properties))
-          .unwrap_or_default()
+        themed.default.iter().flatten().cloned().collect()
       }
       Self::All(keyword) => PropertyId::All.expand_keyword(keyword),
       declaration => smallvec![declaration],
@@ -75,13 +75,30 @@ impl DeferredDeclaration {
   }
 }
 
-/// A utility value read from a custom property, with the built-in scale as its
-/// fallback. Tailwind compiles `bg-red-500` to `var(--color-red-500)`.
+/// A Tailwind declaration that reads theme variables, `padding: calc(var(--spacing) * 4)`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TwVarRef {
-  pub(crate) name: Arc<str>,
+  /// The theme variables it reads.
+  pub(crate) variables: Box<[Box<str>]>,
   pub(crate) deferred: DeferredDeclaration,
-  pub(crate) fallback: Option<Box<StyleDeclaration>>,
+  /// What it gives where none of them is defined, or `None` for a value only the document defines.
+  pub(crate) default: Option<Vec<StyleDeclaration>>,
+}
+
+impl TwVarRef {
+  /// What one keeps on the heap, itself included.
+  pub(crate) fn heap_bytes(&self) -> usize {
+    let names = self
+      .variables
+      .iter()
+      .map(|name| size_of_val(name) + name.len())
+      .sum::<usize>();
+    let default = self.default.as_ref().map_or(0, |default| {
+      default.capacity() * size_of::<StyleDeclaration>()
+    });
+
+    size_of::<Self>() + names + default + self.deferred.specified_value.capacity()
+  }
 }
 
 impl ToCss for DeferredDeclaration {

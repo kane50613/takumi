@@ -281,7 +281,10 @@ mod tests {
           width: Length::Percentage(80.0),
           height: Length::Auto,
         },
-        repeat: BackgroundRepeat::no_repeat(),
+        repeat: BackgroundRepeat(
+          BackgroundRepeatStyle::NoRepeat,
+          BackgroundRepeatStyle::NoRepeat
+        ),
         ..Default::default()
       })
     );

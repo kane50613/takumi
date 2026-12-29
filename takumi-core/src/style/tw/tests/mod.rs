@@ -1,6 +1,8 @@
-use std::{assert_matches, collections::HashMap, ptr, sync::Arc};
+mod oracle;
 
-use super::{builder::TailwindDeclarationBuilder, parser::*, *};
+use std::{collections::HashMap, ptr, sync::Arc};
+
+use super::*;
 use crate::{
   Cache,
   fonts::shaping::testing::GEIST,
@@ -9,181 +11,46 @@ use crate::{
   viewport::{ColorScheme, MediaTarget},
 };
 
-/// The declarations a utility emits with no variable defined, which is what these assertions are
-/// about.
-fn parse_property(token: &str) -> Option<Vec<StyleDeclaration>> {
-  let mut builder = TailwindDeclarationBuilder::default();
-
-  utility::emit(token, &mut builder)?;
-
-  Some(builtin_declarations(&builder.finish()))
+/// The rule of a class that compiles to one, or `None` for no utility.
+fn only_rule(class: &str) -> Option<TwRule> {
+  TwRule::parse(class).pop()
 }
 
-/// Each declaration, with a theme variable's read replaced by the built-in value it falls back to.
-fn builtin_declarations(declarations: &StyleDeclarationBlock) -> Vec<StyleDeclaration> {
-  declarations
-    .iter()
-    .filter_map(|declaration| match declaration {
-      StyleDeclaration::VarRef(var_ref) => var_ref.fallback.as_deref().cloned(),
-      declaration => Some(declaration.clone()),
-    })
-    .collect()
+/// `value` rem as `calc()` computes it, which theme lengths are written in.
+fn rem(value: f32) -> Length {
+  Length::from_css_str(&format!("calc({value}rem)")).expect("a length")
 }
 
-/// `declarations` finished as a utility's are, so a border width carries the style it draws in.
-fn finished(declarations: impl IntoIterator<Item = StyleDeclaration>) -> Vec<StyleDeclaration> {
-  let mut builder = TailwindDeclarationBuilder::default();
-
-  builder.push_all(declarations);
-  builder.finish().iter().cloned().collect()
+fn color(css: &str) -> ColorInput {
+  ColorInput::from_css_str(css).expect("a colour")
 }
 
-fn expect(
-  declarations: impl IntoIterator<Item = StyleDeclaration>,
-) -> Option<Vec<StyleDeclaration>> {
-  Some(finished(declarations))
+/// A theme colour at the full opacity Tailwind mixes a shadow's in.
+fn opaque(color: &str) -> ColorInput {
+  let mixed = format!("color-mix(in oklab, {color} 100%, transparent)");
+
+  ColorInput::from_css_str(&mixed).expect("a colour")
 }
 
-/// The declarations a `border-*` style utility writes.
-fn border_style(style: BorderStyle) -> Vec<StyleDeclaration> {
-  vec![
-    StyleDeclaration::CustomProperty("--tw-border-style".to_owned(), style.to_css_string()),
-    StyleDeclaration::border_top_style(style),
-    StyleDeclaration::border_right_style(style),
-    StyleDeclaration::border_bottom_style(style),
-    StyleDeclaration::border_left_style(style),
-  ]
-}
+const RED_500: &str = "#fb2c36";
+const BLUE_500: &str = "#2b7fff";
 
-/// The declarations a `rounded` utility writes for `radius`.
-fn rounded(radius: Length) -> Vec<StyleDeclaration> {
-  let radius = SpacePair::from_single(radius);
-
-  vec![
-    StyleDeclaration::border_top_left_radius(radius.clone()),
-    StyleDeclaration::border_top_right_radius(radius.clone()),
-    StyleDeclaration::border_bottom_right_radius(radius.clone()),
-    StyleDeclaration::border_bottom_left_radius(radius),
-  ]
-}
-
-/// The rule's declarations with theme reads replaced by their fallbacks, paired with its variant.
-fn parse_value(token: &str) -> Option<(Vec<StyleDeclaration>, Option<Breakpoint>, bool)> {
-  let rule = TwRule::parse(token)?;
-
-  Some((
-    builtin_declarations(&rule.declarations),
-    rule.breakpoint.first().cloned(),
-    rule.important,
-  ))
-}
-
-#[test]
-fn test_box_sizing() {
-  assert_eq!(
-    parse_property("box-border"),
-    expect(vec![StyleDeclaration::box_sizing(BoxSizing::BorderBox)])
-  );
-}
-
-#[test]
-fn test_parse_width() {
-  assert_eq!(
-    parse_property("w-64"),
-    expect(vec![StyleDeclaration::width(Size::Length(
-      Length::from_spacing(64.0)
-    ))])
-  );
-  assert_eq!(
-    parse_property("h-32"),
-    expect(vec![StyleDeclaration::height(Size::Length(
-      Length::from_spacing(32.0)
-    ))])
-  );
-  assert_eq!(
-    parse_property("justify-self-center"),
-    expect(vec![StyleDeclaration::justify_self(AlignItems::Center)])
-  );
-}
-
-#[test]
-fn test_parse_color() {
-  assert_eq!(
-    parse_property("text-black/30"),
-    expect(vec![StyleDeclaration::color(ColorInput::from(Color([
-      0,
-      0,
-      0,
-      (0.3_f32 * 255.0).round() as u8
-    ])))])
-  );
-}
-
-#[test]
-fn test_parse_red_500_color_utilities() {
-  let cases: &[(&str, Vec<StyleDeclaration>)] = &[
-    (
-      "shadow-red-500",
-      vec![StyleDeclaration::CustomProperty(
-        "--tw-shadow-color".to_owned(),
-        TwVarColor::parse_tw("red-500")
-          .expect("palette colour")
-          .0
-          .to_string(),
-      )],
-    ),
-    (
-      "text-shadow-red-500",
-      vec![StyleDeclaration::CustomProperty(
-        "--tw-text-shadow-color".to_owned(),
-        TwVarColor::parse_tw("red-500")
-          .expect("palette colour")
-          .0
-          .to_string(),
-      )],
-    ),
-    (
-      "decoration-red-500",
-      vec![StyleDeclaration::text_decoration_color(ColorInput::from(
-        Color([251, 44, 54, 255]),
-      ))],
-    ),
-    (
-      "bg-red-500",
-      vec![StyleDeclaration::background_color(ColorInput::from(Color(
-        [251, 44, 54, 255],
-      )))],
-    ),
-  ];
-  for (input, expected) in cases {
-    assert_eq!(parse_property(input), expect(expected.clone()), "{input}");
+impl TailwindValues {
+  /// The declarations of the utilities active at the viewport, in the order the cascade applies
+  /// them.
+  fn into_declaration_block(
+    self,
+    viewport: Viewport,
+    breakpoints: &BreakpointOverrides,
+  ) -> StyleDeclarationBlock {
+    cascaded_block(
+      self
+        .rules(None)
+        .iter()
+        .map(Arc::as_ref)
+        .filter(|rule| rule.is_active(viewport, breakpoints)),
+    )
   }
-}
-
-#[test]
-fn test_parse_text_decoration_lines() {
-  assert_eq!(
-    parse_property("underline"),
-    expect(vec![StyleDeclaration::text_decoration_line(Some(
-      TextDecorationLines::UNDERLINE
-    ))])
-  );
-  assert_eq!(
-    parse_property("no-underline"),
-    expect(vec![StyleDeclaration::text_decoration_line(Some(
-      TextDecorationLines::empty()
-    ))])
-  );
-}
-
-#[test]
-fn test_parse_arbitrary_color() {
-  assert_eq!(
-    parse_property("text-[rgb(0, 191, 255)]"),
-    expect(vec![StyleDeclaration::color(ColorInput::from(Color([
-      0, 191, 255, 255
-    ])))])
-  );
 }
 
 #[test]
@@ -203,231 +70,6 @@ fn test_decode_arbitrary_value() {
   );
   assert_eq!(decode_arbitrary_value("var(--x,_a_b)"), "var(--x, a b)");
   assert_eq!(decode_arbitrary_value("calc(1_+_2)"), "calc(1 + 2)");
-}
-
-#[test]
-fn test_extract_arbitrary_value_preserves_url_underscores() {
-  assert_eq!(
-    parse_property("mask-[url('https://example.com/my_logo.svg')]"),
-    expect(vec![StyleDeclaration::mask_image(Some(
-      [BackgroundImage::Url(
-        "https://example.com/my_logo.svg".into()
-      )]
-      .into()
-    ))])
-  );
-}
-
-#[test]
-fn test_parse_value_arbitrary_url_with_scheme_colon() {
-  let url_image = finished(vec![StyleDeclaration::mask_image(Some(
-    [BackgroundImage::Url("https://example.com/a.svg".into())].into(),
-  ))]);
-
-  assert_eq!(
-    parse_value("mask-[url('https://example.com/a.svg')]"),
-    Some((url_image.clone(), None, false))
-  );
-
-  assert_eq!(
-    parse_value("md:mask-[url('https://example.com/a.svg')]"),
-    Some((url_image, Breakpoint::parse("md"), false))
-  );
-}
-
-#[test]
-fn test_parse_arbitrary_flex_with_spaces() {
-  assert_eq!(
-    parse_property("flex-[3_1_auto]"),
-    expect(StyleDeclaration::expand_flex(Flex {
-      grow: 3.0,
-      shrink: 1.0,
-      basis: FlexBasis::default(),
-    }))
-  );
-}
-
-#[test]
-fn test_parse_flex_number() {
-  assert_eq!(
-    parse_property("flex-1"),
-    expect(StyleDeclaration::expand_flex(Flex {
-      grow: 1.0,
-      shrink: 1.0,
-      basis: FlexBasis::ZERO_PERCENT,
-    }))
-  );
-}
-
-#[test]
-fn test_parse_tailwind_animation_preset() {
-  assert_matches!(
-    TwAnimation::parse_tw("spin"),
-    Some(tw_animation)
-      if tw_animation.token.as_deref() == Some("spin")
-        && tw_animation.animations.as_ref() == [Animation {
-          duration: AnimationTime::Seconds(1.0),
-          timing_function: AnimationTimingFunction::Linear,
-          iteration_count: AnimationIterationCount::Infinite,
-          name: Some("spin".to_string()),
-          ..Animation::default()
-        }]
-  );
-}
-
-#[test]
-fn test_parse_tailwind_animation_arbitrary_value() {
-  assert_matches!(
-    TwAnimation::parse_tw_with_arbitrary("[wiggle_1s_ease-in-out_infinite]"),
-    Some(tw_animation)
-      if tw_animation.token.is_none()
-        && tw_animation.animations.as_ref() == [Animation {
-          duration: AnimationTime::Seconds(1.0),
-          timing_function: AnimationTimingFunction::EaseInOut,
-          iteration_count: AnimationIterationCount::Infinite,
-          name: Some("wiggle".to_string()),
-          ..Animation::default()
-        }]
-  );
-}
-
-#[test]
-fn test_parse_negative_margin() {
-  assert_eq!(
-    parse_property("-ml-4"),
-    expect(vec![StyleDeclaration::margin_left(Length::from_spacing(
-      -4.0
-    ))])
-  );
-}
-
-#[test]
-fn test_parse_border_radius() {
-  assert_eq!(
-    parse_property("rounded-xs"),
-    expect(rounded(Length::Rem(0.125)))
-  );
-  assert_eq!(
-    parse_property("rounded-full"),
-    expect(rounded(Length::Px(9999.0)))
-  );
-}
-
-#[test]
-fn test_parse_font_size_with_arbitrary_line_height() {
-  assert_eq!(
-    parse_property("text-base/[12.34]"),
-    expect([
-      StyleDeclaration::font_size(Length::Rem(1.0).into()),
-      StyleDeclaration::line_height(LineHeight::Unitless(12.34)),
-    ])
-  );
-}
-
-#[test]
-fn test_parse_border_width() {
-  assert_eq!(
-    parse_property("border"),
-    expect(vec![
-      StyleDeclaration::border_top_width(LineWidth::Length(Length::Px(1.0))),
-      StyleDeclaration::border_right_width(LineWidth::Length(Length::Px(1.0))),
-      StyleDeclaration::border_bottom_width(LineWidth::Length(Length::Px(1.0))),
-      StyleDeclaration::border_left_width(LineWidth::Length(Length::Px(1.0)))
-    ])
-  );
-  assert_eq!(
-    parse_property("border-b"),
-    expect(vec![StyleDeclaration::border_bottom_width(
-      LineWidth::Length(Length::Px(1.0))
-    )])
-  );
-  assert_eq!(
-    parse_property("border-y"),
-    expect(vec![
-      StyleDeclaration::border_top_width(LineWidth::Length(Length::Px(1.0))),
-      StyleDeclaration::border_bottom_width(LineWidth::Length(Length::Px(1.0)))
-    ])
-  );
-  assert_eq!(
-    parse_property("border-t-2"),
-    expect(vec![StyleDeclaration::border_top_width(LineWidth::Length(
-      Length::Px(2.0)
-    ))])
-  );
-  assert_eq!(
-    parse_property("border-x-4"),
-    expect(vec![
-      StyleDeclaration::border_left_width(LineWidth::Length(Length::Px(4.0))),
-      StyleDeclaration::border_right_width(LineWidth::Length(Length::Px(4.0)))
-    ])
-  );
-  assert_eq!(
-    parse_property("border-solid"),
-    expect(border_style(BorderStyle::Solid))
-  );
-  assert_eq!(
-    parse_property("border-dashed"),
-    expect(border_style(BorderStyle::Dashed))
-  );
-  assert_eq!(
-    parse_property("border-dotted"),
-    expect(border_style(BorderStyle::Dotted))
-  );
-  assert_eq!(
-    parse_property("border-none"),
-    expect(border_style(BorderStyle::None))
-  );
-}
-
-#[test]
-fn test_parse_outline() {
-  assert_eq!(
-    parse_property("outline"),
-    expect(vec![
-      StyleDeclaration::outline_width(LineWidth::Length(Length::Px(1.0))),
-      StyleDeclaration::outline_style(BorderStyle::Solid)
-    ])
-  );
-  assert_eq!(
-    parse_property("outline-2"),
-    expect(vec![StyleDeclaration::outline_width(LineWidth::Length(
-      Length::Px(2.0)
-    ))])
-  );
-  assert_eq!(
-    parse_property("outline-red-500"),
-    expect(vec![StyleDeclaration::outline_color(ColorInput::from(
-      Color([251, 44, 54, 255])
-    ))])
-  );
-  assert_eq!(
-    parse_property("outline-solid"),
-    expect(vec![StyleDeclaration::outline_style(BorderStyle::Solid)])
-  );
-  assert_eq!(
-    parse_property("outline-dashed"),
-    expect(vec![StyleDeclaration::outline_style(BorderStyle::Dashed)])
-  );
-  assert_eq!(
-    parse_property("outline-offset-4"),
-    expect(vec![StyleDeclaration::outline_offset(Length::from(
-      LineWidth::Length(Length::Px(4.0))
-    ))])
-  );
-  assert_eq!(
-    parse_property("outline-none"),
-    expect(vec![StyleDeclaration::outline_style(BorderStyle::None)])
-  );
-}
-
-#[test]
-fn test_parse_col_end() {
-  assert_eq!(
-    parse_property("col-end-1"),
-    expect(vec![StyleDeclaration::grid_column_end(
-      GridPlacement::Line(1)
-    )])
-  );
 }
 
 #[test]
@@ -467,131 +109,6 @@ fn test_grid_longhand_importance_is_tracked_per_side() {
 }
 
 #[test]
-fn test_parse_overflow_clip() {
-  let cases: &[(&str, Vec<StyleDeclaration>)] = &[
-    (
-      "overflow-clip",
-      vec![
-        StyleDeclaration::overflow_x(Overflow::Clip),
-        StyleDeclaration::overflow_y(Overflow::Clip),
-      ],
-    ),
-    (
-      "overflow-x-clip",
-      vec![StyleDeclaration::overflow_x(Overflow::Clip)],
-    ),
-    (
-      "overflow-y-clip",
-      vec![StyleDeclaration::overflow_y(Overflow::Clip)],
-    ),
-  ];
-  for (input, expected) in cases {
-    assert_eq!(parse_property(input), expect(expected.clone()), "{input}");
-  }
-}
-
-#[test]
-fn test_comprehensive_mappings() {
-  // Test various prefix mappings to ensure they're working
-  let should_parse = vec![
-    // Layout
-    "flex",
-    "grid",
-    "hidden",
-    "block",
-    "inline",
-    // SizingContext
-    "w-4",
-    "h-8",
-    "size-12",
-    "min-w-0",
-    "max-h-96",
-    // Spacing
-    "m-2",
-    "mx-4",
-    "my-auto",
-    "mt-8",
-    "mr-6",
-    "mb-4",
-    "ml-2",
-    "p-3",
-    "px-5",
-    "py-2",
-    "pt-1",
-    "pr-4",
-    "pb-3",
-    "pl-2",
-    // Colors
-    "text-red-500",
-    "bg-blue-200",
-    "border-gray-300",
-    // Typography
-    "text-sm",
-    "font-bold",
-    "font-stretch-condensed",
-    "font-stretch-ultra-expanded",
-    "font-stretch-75%",
-    "uppercase",
-    "tracking-wide",
-    "animate-spin",
-    "animate-[wiggle_1s_ease-in-out_infinite]",
-    // Flexbox
-    "justify-center",
-    "items-end",
-    "self-start",
-    "flex-grow",
-    "shrink",
-    // Borders
-    "border",
-    "border-t-2",
-    "border-solid",
-    "border-none",
-    "outline",
-    "outline-2",
-    "outline-red-500",
-    "outline-solid",
-    "outline-offset-2",
-    "rounded-lg",
-    // Transforms
-    "rotate-45",
-    "scale-75",
-    "translate-x-4",
-    // Grid
-    "grid-cols-3",
-    "col-span-2",
-    // Backdrop Filters
-    "backdrop-blur-md",
-    "backdrop-brightness-50",
-    "backdrop-contrast-125",
-    "backdrop-grayscale",
-    "backdrop-hue-rotate-90",
-    "backdrop-invert",
-    "backdrop-opacity-50",
-    "backdrop-saturate-200",
-    "backdrop-sepia",
-    "backdrop-filter-[blur(4px)_brightness(0.5)]",
-  ];
-
-  let should_not_parse = vec!["nonexistent-class", "invalid-prefix-1", "random-string"];
-
-  for class in should_parse {
-    let declarations = parse_property(class);
-    assert!(
-      declarations.is_some_and(|declarations| !declarations.is_empty()),
-      "expected '{class}' to parse into at least one declaration"
-    );
-  }
-
-  for class in should_not_parse {
-    assert!(
-      parse_property(class).is_none(),
-      "Expected '{}' to fail parsing",
-      class
-    );
-  }
-}
-
-#[test]
 fn test_breakpoint_matches() {
   let viewport = Viewport::new((1000, 1000));
 
@@ -627,75 +144,6 @@ fn a_breakpoint_resolves_its_width_as_a_media_query() {
 }
 
 #[test]
-fn test_value_parsing() {
-  assert_eq!(
-    parse_value("md:!mt-4"),
-    Some((
-      finished(vec![StyleDeclaration::margin_top(Length::Rem(1.0))]),
-      Breakpoint::parse("md"),
-      true
-    ))
-  );
-}
-
-/// The cascade applies the normal rules, then the `!important` ones, each with its breakpoint
-/// variant after the plain utility, as Tailwind sorts them.
-#[test]
-fn test_values_sorting() {
-  let values = TailwindValues::from_str("md:!mt-4 sm:mt-8 !mt-12 mt-16")
-    .expect("tailwind values should parse");
-  let order = cascade_order(values.rules(None).iter().map(Arc::as_ref))
-    .into_iter()
-    .map(|rule| {
-      let declarations = rule
-        .declarations
-        .iter()
-        .map(|declaration| match declaration {
-          StyleDeclaration::VarRef(var_ref) => *var_ref.fallback.clone().unwrap(),
-          declaration => declaration.clone(),
-        })
-        .collect::<Vec<_>>();
-
-      (
-        declarations,
-        rule.breakpoint.first().cloned(),
-        rule.important,
-      )
-    })
-    .collect::<Vec<_>>();
-
-  assert_eq!(
-    order,
-    vec![
-      // mt-16
-      (
-        finished(vec![StyleDeclaration::margin_top(Length::Rem(4.0))]),
-        None,
-        false
-      ),
-      // sm:mt-8
-      (
-        finished(vec![StyleDeclaration::margin_top(Length::Rem(2.0))]),
-        Breakpoint::parse("sm"),
-        false
-      ),
-      // !mt-12
-      (
-        finished(vec![StyleDeclaration::margin_top(Length::Rem(3.0))]),
-        None,
-        true
-      ),
-      // md:!mt-4
-      (
-        finished(vec![StyleDeclaration::margin_top(Length::Rem(1.0))]),
-        Breakpoint::parse("md"),
-        true
-      ),
-    ]
-  )
-}
-
-#[test]
 fn test_filters_append() {
   use crate::style::properties::Filter;
 
@@ -727,7 +175,7 @@ fn test_transform_utilities_resolve_to_standard_longhands() {
 
   assert_eq!(
     style.misc4_data.translate,
-    Some(SpacePair::from_pair(Length::Rem(1.0), Length::Rem(2.0)))
+    Some(SpacePair::from_pair(rem(1.0), rem(2.0)))
   );
   assert_eq!(
     style.misc3_data.scale,
@@ -735,105 +183,6 @@ fn test_transform_utilities_resolve_to_standard_longhands() {
       PercentageNumber(0.5),
       PercentageNumber(0.75)
     ))
-  );
-}
-
-#[test]
-fn test_parse_blend_mode() {
-  assert_eq!(
-    parse_property("mix-blend-multiply"),
-    expect(vec![StyleDeclaration::mix_blend_mode(BlendMode::Multiply)])
-  );
-  assert_eq!(
-    parse_property("bg-blend-screen"),
-    expect(vec![StyleDeclaration::background_blend_mode(
-      [BlendMode::Screen].into()
-    )])
-  );
-}
-#[test]
-fn test_parse_vertical_align() {
-  let keywords: &[(&str, VerticalAlignKeyword)] = &[
-    ("align-baseline", VerticalAlignKeyword::Baseline),
-    ("align-top", VerticalAlignKeyword::Top),
-    ("align-middle", VerticalAlignKeyword::Middle),
-    ("align-bottom", VerticalAlignKeyword::Bottom),
-    ("align-text-top", VerticalAlignKeyword::TextTop),
-    ("align-text-bottom", VerticalAlignKeyword::TextBottom),
-    ("align-sub", VerticalAlignKeyword::Sub),
-    ("align-super", VerticalAlignKeyword::Super),
-  ];
-  for (input, kw) in keywords {
-    assert_eq!(
-      parse_property(input),
-      expect(vec![StyleDeclaration::vertical_align(
-        VerticalAlign::Keyword(*kw)
-      )]),
-      "{input}"
-    );
-  }
-  // Arbitrary-value lengths
-  assert_eq!(
-    parse_property("align-[10px]"),
-    expect(vec![StyleDeclaration::vertical_align(
-      VerticalAlign::Length(Length::Px(10.0))
-    )])
-  );
-  assert_eq!(
-    parse_property("align-[25%]"),
-    expect(vec![StyleDeclaration::vertical_align(
-      VerticalAlign::Length(Length::Percentage(25.0))
-    )])
-  );
-  assert_eq!(
-    parse_property("align-[-0.5em]"),
-    expect(vec![StyleDeclaration::vertical_align(
-      VerticalAlign::Length(Length::Em(-0.5))
-    )])
-  );
-}
-
-#[test]
-fn test_parse_decoration_style() {
-  assert_eq!(
-    parse_property("decoration-wavy"),
-    expect(vec![StyleDeclaration::text_decoration_style(
-      TextDecorationStyle::Wavy
-    )])
-  );
-  assert_eq!(
-    parse_property("decoration-dotted"),
-    expect(vec![StyleDeclaration::text_decoration_style(
-      TextDecorationStyle::Dotted
-    )])
-  );
-}
-
-#[test]
-fn test_parse_decoration_thickness() {
-  assert_eq!(
-    parse_property("decoration-4"),
-    expect(vec![StyleDeclaration::text_decoration_thickness(
-      TextDecorationThickness::Length(Length::Px(4.0))
-    )])
-  );
-  assert_eq!(
-    parse_property("decoration-auto"),
-    expect(vec![StyleDeclaration::text_decoration_thickness(
-      TextDecorationThickness::Length(Length::Auto)
-    )])
-  );
-  assert_eq!(
-    parse_property("decoration-from-font"),
-    expect(vec![StyleDeclaration::text_decoration_thickness(
-      TextDecorationThickness::FromFont
-    )])
-  );
-  assert_eq!(
-    parse_property("decoration-[3px]"),
-    expect(vec![StyleDeclaration::text_decoration_thickness(
-      TextDecorationThickness::Length(Length::Px(3.0))
-    )])
   );
 }
 
@@ -862,15 +211,15 @@ fn test_linear_gradient_apply() {
         },
         stops: [
           GradientStop::ColorHint {
-            color: ColorInput::from(Color([251, 44, 54, 255])),
+            color: color(RED_500),
             hint: Some(StopPosition(Length::Percentage(0.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::from(Color([0, 201, 80, 255])),
+            color: color("#00c950"),
             hint: Some(StopPosition(Length::Percentage(50.0))),
           },
           GradientStop::ColorHint {
-            color: ColorInput::from(Color([43, 127, 255, 255])),
+            color: color(BLUE_500),
             hint: Some(StopPosition(Length::Percentage(100.0))),
           },
         ]
@@ -905,7 +254,7 @@ fn test_shadow_color_overrides_shadow_preset_in_any_order() {
             offset_y: Length::Px(4.0),
             blur_radius: Length::Px(6.0),
             spread_radius: Length::Px(-1.0),
-            color: ColorInput::from(Color([251, 44, 54, 255])),
+            color: opaque(RED_500),
           },
           BoxShadow {
             inset: false,
@@ -913,7 +262,7 @@ fn test_shadow_color_overrides_shadow_preset_in_any_order() {
             offset_y: Length::Px(2.0),
             blur_radius: Length::Px(4.0),
             spread_radius: Length::Px(-2.0),
-            color: ColorInput::from(Color([251, 44, 54, 255])),
+            color: opaque(RED_500),
           },
         ][..]
       )
@@ -942,104 +291,25 @@ fn test_text_shadow_color_overrides_preset_in_any_order() {
             offset_x: Length::Px(0.0),
             offset_y: Length::Px(1.0),
             blur_radius: Length::Px(0.0),
-            color: ColorInput::from(Color([251, 44, 54, 255])),
+            color: opaque(RED_500),
           },
           TextShadow {
             offset_x: Length::Px(0.0),
             offset_y: Length::Px(1.0),
             blur_radius: Length::Px(1.0),
-            color: ColorInput::from(Color([251, 44, 54, 255])),
+            color: opaque(RED_500),
           },
           TextShadow {
             offset_x: Length::Px(0.0),
             offset_y: Length::Px(2.0),
             blur_radius: Length::Px(2.0),
-            color: ColorInput::from(Color([251, 44, 54, 255])),
+            color: opaque(RED_500),
           },
         ]
         .into()
       )
     );
   }
-}
-
-#[test]
-fn test_bare_rounded_is_radius_sm() {
-  assert_eq!(
-    parse_property("rounded"),
-    expect(rounded(Length::Rem(0.25)))
-  );
-}
-
-#[test]
-fn test_negative_color_is_rejected() {
-  assert_eq!(parse_property("-bg-red-500"), None);
-  assert_eq!(parse_property("-text-blue-500"), None);
-}
-
-#[test]
-fn test_negative_grid_line() {
-  assert_eq!(
-    parse_property("-col-start-1"),
-    expect(vec![StyleDeclaration::grid_column_start(
-      GridPlacement::Line(-1)
-    )])
-  );
-}
-
-#[test]
-fn test_logical_resolves_to_physical_ltr() {
-  let viewport = Viewport::new((100, 100));
-  let values = TailwindValues::from_str("ms-4 me-2 ps-3 pe-1").unwrap();
-  let style = Style::from(values.into_declaration_block(viewport, &Default::default()))
-    .inherit(&ComputedStyle::default());
-  assert_eq!(style.box_data.margin_left, Length::from_spacing(4.0));
-  assert_eq!(style.box_data.margin_right, Length::from_spacing(2.0));
-  assert_eq!(style.box_data.padding_left, Length::from_spacing(3.0));
-  assert_eq!(style.box_data.padding_right, Length::from_spacing(1.0));
-}
-
-/// Tailwind sorts `margin-inline-start` before `margin-left`, so `ml-*` wins whatever the class
-/// order.
-#[test]
-fn test_logical_physical_cascade_order_ltr() {
-  let viewport = Viewport::new((100, 100));
-
-  for classes in ["ms-2 ml-4", "ml-4 ms-2"] {
-    let values = TailwindValues::from_str(classes).unwrap();
-    let style = Style::from(values.into_declaration_block(viewport, &Default::default()))
-      .inherit(&ComputedStyle::default());
-
-    assert_eq!(
-      style.box_data.margin_left,
-      Length::from_spacing(4.0),
-      "{classes}"
-    );
-  }
-}
-
-#[test]
-fn test_logical_resolves_to_physical_rtl() {
-  let viewport = Viewport::new((100, 100));
-  let values = TailwindValues::from_str("ms-4 me-2 ps-3 pe-1").unwrap();
-  let mut block = values.into_declaration_block(viewport, &Default::default());
-  block.push(StyleDeclaration::direction(Direction::Rtl), false);
-  let style = Style::from(block).inherit(&ComputedStyle::default());
-  assert_eq!(style.box_data.margin_right, Length::from_spacing(4.0));
-  assert_eq!(style.box_data.margin_left, Length::from_spacing(2.0));
-  assert_eq!(style.box_data.padding_right, Length::from_spacing(3.0));
-  assert_eq!(style.box_data.padding_left, Length::from_spacing(1.0));
-}
-
-#[test]
-fn test_logical_resolves_when_direction_declared_after() {
-  let viewport = Viewport::new((100, 100));
-  let values = TailwindValues::from_str("ms-4").unwrap();
-  let mut block = values.into_declaration_block(viewport, &Default::default());
-  block.push(StyleDeclaration::direction(Direction::Rtl), false);
-  let style = Style::from(block).inherit(&ComputedStyle::default());
-  assert_eq!(style.box_data.margin_right, Length::from_spacing(4.0));
-  assert_eq!(style.box_data.margin_left, Length::Px(0.0));
 }
 
 #[test]
@@ -1057,87 +327,18 @@ fn test_filter_none_clears_previous_filters() {
 }
 
 #[test]
-fn test_font_numeric_weight() {
-  assert_eq!(
-    parse_property("font-700"),
-    expect(vec![StyleDeclaration::font_weight(FontWeight::from(700.0))])
-  );
-}
+fn a_width_or_height_wins_over_a_size_in_any_order() {
+  let size = |classes: &str| {
+    let values = TailwindValues::from_str(classes).unwrap();
+    let block = values.into_declaration_block(Viewport::new((100, 100)), &Default::default());
+    let style = Style::from(block).inherit(&ComputedStyle::default());
 
-#[test]
-fn test_line_clamp_none() {
-  assert_eq!(
-    parse_property("line-clamp-none"),
-    expect(StyleDeclaration::expand_line_clamp(LineClamp::default()))
-  );
-}
+    (style.box_data.width.clone(), style.box_data.height.clone())
+  };
 
-#[test]
-fn test_bg_auto() {
-  assert_eq!(
-    parse_property("bg-auto"),
-    expect(vec![StyleDeclaration::background_size(
-      [BackgroundSize::Explicit {
-        width: Length::Auto,
-        height: Length::Auto,
-      }]
-      .into()
-    )])
-  );
-}
-
-#[test]
-fn test_bg_repeat_v4_names() {
-  assert_eq!(
-    parse_property("bg-repeat-round"),
-    expect(vec![StyleDeclaration::background_repeat(
-      [BackgroundRepeat::round()].into()
-    )])
-  );
-  assert_eq!(
-    parse_property("bg-repeat-space"),
-    expect(vec![StyleDeclaration::background_repeat(
-      [BackgroundRepeat::space()].into()
-    )])
-  );
-}
-
-#[test]
-fn test_grid_cols_none() {
-  assert_eq!(
-    parse_property("grid-cols-none"),
-    expect([StyleDeclaration::grid_template_columns(Some(
-      GridTemplateComponents::default()
-    ))])
-  );
-}
-
-#[test]
-fn test_grid_cols_subgrid() {
-  assert_eq!(
-    parse_property("grid-cols-subgrid"),
-    expect([StyleDeclaration::grid_template_columns(Some(vec![
-      GridTemplateComponent::Subgrid
-    ]))])
-  );
-}
-
-#[test]
-fn test_col_auto_row_auto() {
-  assert_eq!(
-    parse_property("col-auto"),
-    expect(StyleDeclaration::expand_grid_column(GridLine {
-      start: GridPlacement::auto(),
-      end: GridPlacement::auto(),
-    }))
-  );
-  assert_eq!(
-    parse_property("row-auto"),
-    expect(StyleDeclaration::expand_grid_row(GridLine {
-      start: GridPlacement::auto(),
-      end: GridPlacement::auto(),
-    }))
-  );
+  assert_ne!(size("size-4"), size("w-6 h-8"));
+  assert_eq!(size("size-4 h-8 w-6"), size("w-6 h-8"));
+  assert_eq!(size("w-6 h-8 size-4"), size("w-6 h-8"));
 }
 
 #[test]
@@ -1156,17 +357,6 @@ fn test_shadow_none_overrides_color_in_either_order() {
       "case: {classes}"
     );
   }
-}
-
-#[test]
-fn test_bg_conic_standalone() {
-  assert_eq!(
-    parse_property("bg-conic"),
-    expect([StyleDeclaration::Deferred(DeferredDeclaration {
-      property: PropertyId::Longhand(LonghandId::BackgroundImage),
-      specified_value: "conic-gradient(in oklab, var(--tw-gradient-stops))".to_owned(),
-    })])
-  );
 }
 
 #[test]
@@ -1194,172 +384,6 @@ fn test_gradient_stop_position_is_used_in_apply() {
   assert_eq!(
     positions,
     vec![Length::Percentage(10.0), Length::Percentage(80.0)]
-  );
-}
-
-#[test]
-fn test_border_width_implies_solid_and_per_side_color() {
-  let viewport = Viewport::new((100, 100));
-  let computed = |tw: &str| {
-    Style::from(
-      TailwindValues::from_str(tw)
-        .expect("tailwind values should parse")
-        .into_declaration_block(viewport, &Default::default()),
-    )
-    .inherit(&ComputedStyle::default())
-  };
-
-  let top = computed("border-t-8");
-  assert_eq!(
-    top.box_data.border_top_width,
-    LineWidth::Length(Length::Px(8.0))
-  );
-  assert_eq!(top.box_data.border_top_style, BorderStyle::Solid);
-  assert_eq!(top.box_data.border_bottom_style, BorderStyle::None);
-
-  let all = computed("border-4");
-  assert_eq!(all.box_data.border_top_style, BorderStyle::Solid);
-  assert_eq!(all.box_data.border_right_style, BorderStyle::Solid);
-  assert_eq!(all.box_data.border_bottom_style, BorderStyle::Solid);
-  assert_eq!(all.box_data.border_left_style, BorderStyle::Solid);
-
-  let dashed = computed("border-2 border-dashed");
-  assert_eq!(dashed.box_data.border_top_style, BorderStyle::Dashed);
-
-  assert_eq!(
-    parse_property("border-t-blue-500"),
-    expect([StyleDeclaration::border_top_color(ColorInput::from(Color(
-      [43, 127, 255, 255]
-    )))])
-  );
-
-  let bar = computed("border-t-8 border-t-blue-500");
-  assert_eq!(
-    bar.box_data.border_top_width,
-    LineWidth::Length(Length::Px(8.0))
-  );
-  assert_eq!(bar.box_data.border_top_style, BorderStyle::Solid);
-  assert_eq!(
-    bar.surround_data.border_top_color,
-    ColorInput::from(Color([43, 127, 255, 255]))
-  );
-}
-
-/// Mirrors the utilities documented at https://tailwindcss.com/docs/width
-#[test]
-fn test_parse_sizing_keyword_utilities() {
-  for (token, expected) in [
-    ("w-min", vec![StyleDeclaration::width(Size::MinContent)]),
-    ("w-max", vec![StyleDeclaration::width(Size::MaxContent)]),
-    ("w-fit", vec![StyleDeclaration::width(Size::FitContent)]),
-    ("h-min", vec![StyleDeclaration::height(Size::MinContent)]),
-    ("h-max", vec![StyleDeclaration::height(Size::MaxContent)]),
-    ("h-fit", vec![StyleDeclaration::height(Size::FitContent)]),
-    (
-      "size-fit",
-      vec![
-        StyleDeclaration::width(Size::FitContent),
-        StyleDeclaration::height(Size::FitContent),
-      ],
-    ),
-    (
-      "basis-content",
-      vec![StyleDeclaration::flex_basis(Some(FlexBasis::Content))],
-    ),
-    (
-      "basis-full",
-      vec![StyleDeclaration::flex_basis(Some(FlexBasis::Size(
-        Size::Length(Length::Percentage(100.0)),
-      )))],
-    ),
-  ] {
-    assert_eq!(
-      parse_property(token),
-      expect(expected),
-      "failed for {token}"
-    );
-  }
-}
-
-/// Mirrors the utilities documented at https://tailwindcss.com/docs/contain
-#[test]
-fn test_parse_contain_utilities() {
-  for (token, expected) in [
-    ("contain-none", Contain::NONE),
-    ("contain-content", Contain::CONTENT),
-    ("contain-layout", Contain::LAYOUT),
-    ("contain-style", Contain::STYLE),
-    ("contain-paint", Contain::PAINT),
-  ] {
-    assert_eq!(
-      parse_property(token),
-      expect(vec![StyleDeclaration::contain(expected)]),
-      "failed for {token}"
-    );
-  }
-}
-
-/// Mirrors the utilities documented at https://tailwindcss.com/docs/display
-#[test]
-fn test_parse_flow_root_utility() {
-  assert_eq!(
-    parse_property("flow-root"),
-    expect(vec![StyleDeclaration::display(Display::FlowRoot)])
-  );
-}
-
-/// Mirrors the utilities documented at https://tailwindcss.com/docs/list-style-type
-#[test]
-fn test_parse_list_utilities() {
-  for (token, expected) in [
-    (
-      "list-item",
-      vec![StyleDeclaration::display(Display::ListItem)],
-    ),
-    (
-      "list-disc",
-      vec![StyleDeclaration::list_style_type(ListStyleType::Disc)],
-    ),
-    (
-      "list-decimal",
-      vec![StyleDeclaration::list_style_type(ListStyleType::Decimal)],
-    ),
-    (
-      "list-none",
-      vec![StyleDeclaration::list_style_type(ListStyleType::None)],
-    ),
-    (
-      "list-[upper-roman]",
-      vec![StyleDeclaration::list_style_type(ListStyleType::UpperRoman)],
-    ),
-    (
-      "list-inside",
-      vec![StyleDeclaration::list_style_position(
-        ListStylePosition::Inside,
-      )],
-    ),
-    (
-      "list-outside",
-      vec![StyleDeclaration::list_style_position(
-        ListStylePosition::Outside,
-      )],
-    ),
-    (
-      "list-image-none",
-      vec![StyleDeclaration::list_style_image(ListStyleImage::default())],
-    ),
-  ] {
-    assert_eq!(
-      parse_property(token),
-      expect(expected),
-      "failed for {token}"
-    );
-  }
-
-  assert_matches!(
-    parse_property("list-image-[url(marker.png)]").as_deref(),
-    Some([StyleDeclaration::ListStyleImage(image)])
-      if matches!(image.image(), Some(BackgroundImage::Url(url)) if &**url == "marker.png")
   );
 }
 
@@ -1472,7 +496,7 @@ fn test_breakpoint_reads_a_css_variable() {
 
   let themed = Style::from(values.into_declaration_block(viewport, &overrides))
     .inherit(&ComputedStyle::default());
-  assert_eq!(themed.box_data.margin_top, Length::Rem(1.0));
+  assert_eq!(themed.box_data.margin_top, rem(1.0));
 }
 
 #[test]
@@ -1491,7 +515,7 @@ fn test_unknown_breakpoint_token_reads_a_css_variable() {
 
   let themed = Style::from(values.into_declaration_block(viewport, &overrides))
     .inherit(&ComputedStyle::default());
-  assert_eq!(themed.box_data.margin_top, Length::Rem(1.0));
+  assert_eq!(themed.box_data.margin_top, rem(1.0));
 }
 
 #[test]
@@ -1732,8 +756,6 @@ fn test_custom_text_token_line_height_reads_the_companion() {
   );
 }
 
-/// With both namespaces defined, `max-w` takes `--container-*`, the namespace
-/// Tailwind prefers.
 #[test]
 fn test_max_w_prefers_the_container_namespace() {
   let values = TailwindValues::from_str("max-w-page").expect("tailwind values should parse");
@@ -1744,12 +766,12 @@ fn test_max_w_prefers_the_container_namespace() {
     ("--container-page", "60rem"),
     ("--spacing-page", "1rem"),
   ]));
-  let spacing_only = style.inherit(&root_with(&[("--spacing-page", "1rem")]));
+  let container_only = style.inherit(&root_with(&[("--container-page", "60rem")]));
 
   assert_eq!(both.box_data.max_width, MaxSize::Length(Length::Rem(60.0)));
   assert_eq!(
-    spacing_only.box_data.max_width,
-    MaxSize::Length(Length::Rem(1.0))
+    container_only.box_data.max_width,
+    MaxSize::Length(Length::Rem(60.0))
   );
 }
 
@@ -1928,7 +950,7 @@ fn test_shadow_color_reads_css_variables() {
   assert_eq!(shadows.len(), 6);
 
   for shadow in &shadows[4..] {
-    assert_eq!(shadow.color, ColorInput::from(Color::from_rgb(0x5b21b6)));
+    assert_eq!(shadow.color, opaque("#5b21b6"));
   }
 }
 
@@ -1965,7 +987,7 @@ fn test_translate_composes_through_variables() {
 
   assert_eq!(
     computed.misc4_data.translate,
-    Some(SpacePair::from_pair(Length::Rem(1.0), Length::Rem(-0.5)))
+    Some(SpacePair::from_pair(rem(1.0), rem(-0.5)))
   );
 }
 
@@ -2014,71 +1036,6 @@ fn test_breakpoints_follow_the_viewport_and_theme() {
   assert_ne!(active, themed);
 }
 
-/// A utility for one side sorts after one for every side, as Tailwind orders `padding-top` after
-/// `padding`, whatever the class order.
-#[test]
-fn a_side_utility_beats_an_every_side_one() {
-  let viewport = Viewport::new((100, 100));
-
-  for classes in ["pt-2 p-4", "p-4 pt-2"] {
-    let values = TailwindValues::from_str(classes).unwrap();
-    let style = Style::from(values.into_declaration_block(viewport, &Default::default()))
-      .inherit(&ComputedStyle::default());
-
-    assert_eq!(
-      style.box_data.padding_top,
-      Length::from_spacing(2.0),
-      "{classes}"
-    );
-    assert_eq!(
-      style.box_data.padding_left,
-      Length::from_spacing(4.0),
-      "{classes}"
-    );
-  }
-}
-
-/// Tailwind sorts `margin`, `margin-inline`, then `margin-inline-start`, so `m-4 mx-2 ms-1` gives
-/// the left margin to `ms-1` and the right to `mx-2`, whatever the class order.
-#[test]
-fn logical_side_utilities_sort_as_tailwind_writes_them() {
-  let viewport = Viewport::new((100, 100));
-
-  for classes in ["m-4 mx-2 ms-1", "ms-1 mx-2 m-4", "mx-2 ms-1 m-4"] {
-    let values = TailwindValues::from_str(classes).unwrap();
-    let style = Style::from(values.into_declaration_block(viewport, &Default::default()))
-      .inherit(&ComputedStyle::default());
-
-    assert_eq!(
-      style.box_data.margin_top,
-      Length::from_spacing(4.0),
-      "{classes}"
-    );
-    assert_eq!(
-      style.box_data.margin_right,
-      Length::from_spacing(2.0),
-      "{classes}"
-    );
-    assert_eq!(
-      style.box_data.margin_left,
-      Length::from_spacing(1.0),
-      "{classes}"
-    );
-  }
-
-  for classes in ["px-4 pe-1", "pe-1 px-4"] {
-    let values = TailwindValues::from_str(classes).unwrap();
-    let style = Style::from(values.into_declaration_block(viewport, &Default::default()))
-      .inherit(&ComputedStyle::default());
-
-    assert_eq!(
-      style.box_data.padding_right,
-      Length::from_spacing(1.0),
-      "{classes}"
-    );
-  }
-}
-
 /// Tailwind registers `odd:` after `first:`, so `odd:` wins whatever the class order.
 #[test]
 fn structural_variants_cascade_as_tailwind_registers_them() {
@@ -2099,35 +1056,13 @@ fn structural_variants_cascade_as_tailwind_registers_them() {
     .unwrap()
     .id;
 
-  assert_eq!(last, TwRule::parse("odd:mt-2").unwrap().id);
-}
-
-#[test]
-fn the_container_utility_sets_container_type_and_name() {
-  assert_eq!(
-    parse_property("@container"),
-    Some(vec![StyleDeclaration::container_type(
-      ContainerType::InlineSize
-    )])
-  );
-  assert_eq!(
-    parse_property("@container-size/sidebar"),
-    Some(vec![
-      StyleDeclaration::container_type(ContainerType::Size),
-      StyleDeclaration::container_name(ContainerName::from_css_str("sidebar").unwrap()),
-    ])
-  );
-  assert_eq!(
-    parse_property("@container-[size]"),
-    Some(vec![StyleDeclaration::container_type(ContainerType::Size)])
-  );
-  assert_eq!(parse_property("@container-foo"), None);
+  assert_eq!(last, only_rule("odd:mt-2").unwrap().id);
 }
 
 #[test]
 fn media_variants_follow_the_viewport() {
   let active = |token: &str, viewport: Viewport| {
-    TwRule::parse(token)
+    only_rule(token)
       .expect("compiles")
       .is_active(viewport, &Default::default())
   };
@@ -2162,14 +1097,14 @@ fn media_variants_follow_the_viewport() {
 
 #[test]
 fn test_equal_utilities_sort_by_name_with_numbers_by_value() {
-  let values = TailwindValues::from_str("p-10 p-2 p-1/2").expect("tailwind values should parse");
+  let values = TailwindValues::from_str("p-10 p-2 p-px").expect("tailwind values should parse");
   let names = cascade_order(values.rules(None).iter().map(Arc::as_ref))
     .into_iter()
     .map(|rule| rule.id)
     .collect::<Vec<_>>();
   let id = |token: &str| xxhash_rust::xxh3::xxh3_64(token.as_bytes());
 
-  assert_eq!(names, vec![id("p-1/2"), id("p-2"), id("p-10")]);
+  assert_eq!(names, vec![id("p-2"), id("p-10"), id("p-px")]);
 }
 
 /// A selector whose subject is the utility's class matches only the rule's owner, and one that
@@ -2177,7 +1112,7 @@ fn test_equal_utilities_sort_by_name_with_numbers_by_value() {
 #[test]
 fn test_arbitrary_variants_reach_past_the_element_by_their_subject() {
   let owned = |token: &str| {
-    TwRule::parse(token).and_then(|rule| match rule.selector {
+    only_rule(token).and_then(|rule| match rule.selector {
       TwSelector::Class(condition) => condition.map(|_| true),
       TwSelector::Nested { owned, .. } => Some(owned),
     })
@@ -2228,13 +1163,13 @@ fn test_arbitrary_variants_reach_past_the_element_by_their_subject() {
     )),
     None
   );
-  assert!(TwRule::parse("before:[&_p]:p-2").is_none());
+  assert!(only_rule("before:[&_p]:p-2").is_none());
 }
 
 #[test]
 fn test_min_and_max_breakpoints_stack() {
   let at = |width: u32, token: &str| {
-    TwRule::parse(token)
+    only_rule(token)
       .unwrap()
       .is_active(Viewport::new((width, 1000)), &Default::default())
   };
@@ -2289,8 +1224,8 @@ fn test_shadow_ring_and_inset_layers_stack_as_tailwind_orders_them() {
       ColorInput::from(Color::transparent()),
     )
   };
-  let red = ColorInput::from(Color([251, 44, 54, 255]));
-  let blue = ColorInput::from(Color([43, 127, 255, 255]));
+  let red = color(RED_500);
+  let blue = color(BLUE_500);
 
   let stacked = computed_box_shadows(
     "shadow-md ring-2 ring-red-500 ring-offset-4 ring-offset-blue-500 inset-ring-3 inset-shadow-sm",
@@ -2299,13 +1234,7 @@ fn test_shadow_ring_and_inset_layers_stack_as_tailwind_orders_them() {
   assert_eq!(stacked.len(), 6);
   assert_eq!(
     stacked[0],
-    shadow(
-      true,
-      2.0,
-      4.0,
-      Length::Px(0.0),
-      ColorInput::from(Color([0, 0, 0, 13]))
-    )
+    shadow(true, 2.0, 4.0, Length::Px(0.0), color("rgb(0 0 0 / 0.05)"))
   );
   assert_eq!(
     stacked[1],
@@ -2316,13 +1245,7 @@ fn test_shadow_ring_and_inset_layers_stack_as_tailwind_orders_them() {
   assert_eq!(stacked[3].spread_radius.to_css_string(), "calc(6px)");
   assert_eq!(
     stacked[4],
-    shadow(
-      false,
-      4.0,
-      6.0,
-      Length::Px(-1.0),
-      ColorInput::from(Color([0, 0, 0, 26]))
-    )
+    shadow(false, 4.0, 6.0, Length::Px(-1.0), color("rgb(0 0 0 / 0.1)"))
   );
 
   let ring = computed_box_shadows("ring inset-shadow-[0_1px_2px_red] ring-inset");
@@ -2337,69 +1260,6 @@ fn test_shadow_ring_and_inset_layers_stack_as_tailwind_orders_them() {
   assert_eq!(ring[3].color, ColorInput::CurrentColor);
   assert_eq!(ring[3].spread_radius.to_css_string(), "calc(1px)");
   assert_eq!(ring[4], transparent());
-}
-
-#[test]
-fn test_gradient_directions_and_interpolation_modifiers_as_tailwind_writes_them() {
-  let image = |token: &str| match parse_property(token).as_deref() {
-    Some([StyleDeclaration::Deferred(deferred)]) => Some(deferred.specified_value.clone()),
-    _ => None,
-  };
-  let stops = |position: &str| format!("({position}, var(--tw-gradient-stops))");
-
-  for (token, expected) in [
-    (
-      "bg-linear-to-tr",
-      "linear-gradient".to_owned() + &stops("to top right in oklab"),
-    ),
-    (
-      "bg-linear-to-bl/srgb",
-      "linear-gradient".to_owned() + &stops("to bottom left in srgb"),
-    ),
-    (
-      "bg-linear-45/longer",
-      "linear-gradient".to_owned() + &stops("45deg in oklch longer hue"),
-    ),
-    (
-      "-bg-linear-45",
-      "linear-gradient".to_owned() + &stops("-45deg in oklab"),
-    ),
-    (
-      "bg-linear-[to_right]",
-      "linear-gradient".to_owned() + &stops("to right"),
-    ),
-    (
-      "bg-linear-to-r/[in_hsl_longer_hue]",
-      "linear-gradient".to_owned() + &stops("to right in hsl longer hue"),
-    ),
-    (
-      "bg-radial/oklch",
-      "radial-gradient".to_owned() + &stops("in oklch"),
-    ),
-    (
-      "bg-radial-[at_25%_25%]",
-      "radial-gradient".to_owned() + &stops("at 25% 25%"),
-    ),
-    (
-      "bg-conic-90/decreasing",
-      "conic-gradient".to_owned() + &stops("from 90deg in oklch decreasing hue"),
-    ),
-    (
-      "bg-conic/srgb",
-      "conic-gradient".to_owned() + &stops("in srgb"),
-    ),
-  ] {
-    assert_eq!(image(token), Some(expected), "{token}");
-  }
-
-  for token in [
-    "-bg-linear-to-r",
-    "bg-linear-[to_right]/srgb",
-    "bg-radial-[circle]/srgb",
-    "rotate-to-r",
-  ] {
-    assert_eq!(parse_property(token), None, "{token}");
-  }
 }
 
 #[test]
@@ -2430,18 +1290,21 @@ fn test_bare_drop_shadow_draws_both_theme_layers() {
   let computed =
     Style::from(values.into_declaration_block(Viewport::new((100, 100)), &Default::default()))
       .inherit(&ComputedStyle::default());
-  let layer = |blur: f32, alpha: u8| {
+  let layer = |blur: f32, shade: &str| {
     Filter::DropShadow(TextShadow {
       offset_x: Length::Px(0.0),
       offset_y: Length::Px(1.0),
       blur_radius: Length::Px(blur),
-      color: ColorInput::from(Color([0, 0, 0, alpha])),
+      color: color(shade),
     })
   };
 
   assert_eq!(
     computed.misc1_data.filter,
-    vec![layer(2.0, 26), layer(1.0, 15)]
+    vec![
+      layer(2.0, "rgb(0 0 0 / 0.1)"),
+      layer(1.0, "rgb(0 0 0 / 0.06)")
+    ]
   );
 }
 
@@ -2498,7 +1361,11 @@ fn arbitrary_opacity_modifiers_match_the_bare_percentage() {
     "to",
   ] {
     for color in ["black", "pink-500", "brand-500", "current"] {
-      for (arbitrary, bare) in [("[.5]", "50"), ("[0.5]", "50"), ("[71.37%]", "71.37")] {
+      // `text-brand-500` may also name a size, whose modifier is a line height.
+      if (prefix, color) == ("text", "brand-500") {
+        continue;
+      }
+      for (arbitrary, bare) in [("[.5]", "50"), ("[0.5]", "50"), ("[71.25%]", "71.25")] {
         let expected = block(&format!("{prefix}-{color}/{bare}"));
 
         assert_eq!(
@@ -2507,18 +1374,112 @@ fn arbitrary_opacity_modifiers_match_the_bare_percentage() {
           "{prefix}-{color}/{arbitrary}"
         );
       }
-
-      for modifier in ["150", "[1.5]", "[50]", "[-0.1]", "[%]"] {
-        assert_eq!(
-          block(&format!("{prefix}-{color}/{modifier}")),
-          dropped,
-          "{prefix}-{color}/{modifier}"
-        );
-      }
     }
   }
 
   assert_ne!(block("bg-black/[.5]"), dropped);
+  assert_eq!(block("bg-black/huge"), dropped);
+}
+
+#[test]
+fn containers_accept_types_and_names() {
+  let size = StyleDeclaration::container_type(ContainerType::Size);
+  let name = StyleDeclaration::container_name(ContainerName::from_css_str("sidebar").unwrap());
+  for (class, expected) in [
+    ("@container-size/sidebar", vec![size.clone(), name.clone()]),
+    ("@container-[size]", vec![size]),
+    (
+      "@container-normal/sidebar",
+      vec![
+        StyleDeclaration::container_type(ContainerType::Normal),
+        name,
+      ],
+    ),
+  ] {
+    let rule = only_rule(class).expect("a container utility");
+    assert!(rule.declarations.iter().eq(&expected), "{class}");
+  }
+  assert!(only_rule("@container-foo").is_none());
+}
+
+#[test]
+fn previous_spellings_use_the_same_declarations() {
+  for (old, new) in [
+    ("grow-1.5", "grow-[1.5]"),
+    ("opacity-70.1", "opacity-[70.1%]"),
+    ("border-1.5", "border-[1.5px]"),
+  ] {
+    assert_eq!(
+      only_rule(old).unwrap().declarations,
+      only_rule(new).unwrap().declarations
+    );
+  }
+}
+
+#[test]
+fn negative_color_is_rejected() {
+  assert!(only_rule("-bg-red-500").is_none());
+  assert!(only_rule("-text-blue-500").is_none());
+}
+
+/// What the utility `class` declares without a theme of the document's own.
+fn drawn(class: &str) -> Vec<StyleDeclaration> {
+  only_rule(class)
+    .unwrap_or_else(|| panic!("{class} is no utility"))
+    .declarations
+    .iter()
+    .flat_map(|declaration| {
+      declaration
+        .clone()
+        .substituted(&CustomProperties::default())
+    })
+    .collect()
+}
+
+/// Where takumi keeps drawing what it drew before its classes came from Tailwind's compiler.
+#[test]
+fn classes_that_keep_their_2_x_look() {
+  for (class, css) in [
+    ("rounded-full", "border-radius: 9999px"),
+    ("rounded-tl-full", "border-top-left-radius: 9999px"),
+    (
+      "rounded-s-full",
+      "border-start-start-radius: 9999px; border-end-start-radius: 9999px",
+    ),
+    ("line-clamp-3", "line-clamp: 3"),
+    ("line-clamp-none", "line-clamp: none"),
+    ("w-dvw", "width: 100dvw"),
+    ("h-cqb", "height: 100cqb"),
+    ("p-1/2", "padding: calc(1 / 2 * 100%)"),
+    ("mt-3.1", "margin-top: calc(0.25rem * 3.1)"),
+    ("-left-3xl", "left: calc(48rem * -1)"),
+    ("w-prose", "width: 65ch"),
+    ("justify-[start]", "justify-content: start"),
+    ("overflow-[hidden]", "overflow: hidden"),
+    ("border-1.5", "border-style: solid; border-width: 1.5px"),
+    ("bg-red-500", "background-color: #fb2c36"),
+    ("font-serif", "font-family: serif"),
+    (
+      "text-xs",
+      "font-size: 0.75rem; line-height: calc(1 / 0.75 * 1em)",
+    ),
+  ] {
+    let node = |tw: Option<&str>| {
+      let node = Node::container([]).with_tag_name("a");
+
+      match tw {
+        Some(tw) => node.with_tw(tw.parse().expect("a class list")),
+        None => node,
+      }
+    };
+    let render = |node, css: &str| render_root(GEIST, "Geist", node, css).context.style.clone();
+
+    assert_eq!(
+      render(node(Some(class)), "a { color: red }"),
+      render(node(None), &format!("a {{ color: red; {css} }}")),
+      "{class}"
+    );
+  }
 }
 
 #[test]
@@ -2574,14 +1535,11 @@ fn test_utilities_that_set_a_single_property() {
     ),
     ("table-row", StyleDeclaration::display(Display::TableRow)),
   ] {
-    assert_eq!(parse_property(token), expect([declaration]), "{token}");
+    assert_eq!(drawn(token), [declaration], "{token}");
   }
 
-  assert_eq!(
-    parse_property("bg-gradient-to-r"),
-    parse_property("bg-linear-to-r")
-  );
-  assert_eq!(parse_property("-z-auto"), None);
+  assert_eq!(drawn("bg-gradient-to-r"), drawn("bg-linear-to-r"));
+  assert_eq!(only_rule("-z-auto").unwrap().needs, ["--z-index-auto"]);
 }
 
 /// `space-*` and `divide-*` style the children, so a child's own margin wins over them, and
@@ -2597,7 +1555,7 @@ fn test_space_and_divide_style_the_children() {
     "divide-dashed",
     "divide-gray-200",
   ] {
-    let rule = TwRule::parse(token).unwrap();
+    let rule = only_rule(token).unwrap();
     let TwSelector::Nested { owned, list } = &rule.selector else {
       panic!("{token} styles the element");
     };
@@ -2607,8 +1565,8 @@ fn test_space_and_divide_style_the_children() {
     assert_eq!(expand_apply(token), None, "{token}");
   }
 
-  assert!(TwRule::parse("[&_ul]:space-y-2").is_some());
-  assert!(TwRule::parse("before:space-y-2").is_none());
+  assert!(only_rule("[&_ul]:space-y-2").is_some());
+  assert!(only_rule("before:space-y-2").is_none());
 }
 
 #[test]

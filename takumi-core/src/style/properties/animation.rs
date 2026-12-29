@@ -1,4 +1,4 @@
-use std::{borrow::Cow, fmt};
+use std::fmt;
 
 use cssparser::{
   BasicParseErrorKind, ParseError as CssParseError, Parser, Token, match_ignore_ascii_case,
@@ -7,11 +7,9 @@ use cssparser::{
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  ComputedValue, FromCss, FromCssStr, LinearEasing, MathExpr, NonNegative, ParseMode, ParseResult,
+  ComputedValue, FromCss, LinearEasing, MathExpr, NonNegative, ParseMode, ParseResult,
   SizingContext, ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function, next_is_comma,
-  parse_nested_block, parse_time,
-  tw::TailwindPropertyParser,
-  unexpected_token,
+  parse_nested_block, parse_time, unexpected_token,
   values::{math_expression::ValueRange, math_functions::clamp_to_f32, number::NumericLiteral},
 };
 
@@ -436,59 +434,6 @@ impl_comma_list_from_css!(
   ]
 );
 
-impl TailwindPropertyParser for Animations {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "none" => Some(Box::from([Animation::default()])),
-      "spin" => Some(Box::from([Animation {
-        duration: AnimationTime::Seconds(1.0),
-        timing_function: AnimationTimingFunction::Linear,
-        iteration_count: AnimationIterationCount::Infinite,
-        name: Some("spin".to_string()),
-        ..Animation::default()
-      }])),
-      "ping" => Some(Box::from([Animation {
-        duration: AnimationTime::Seconds(1.0),
-        timing_function: AnimationTimingFunction::CubicBezier(0.0, 0.0, 0.2, 1.0),
-        iteration_count: AnimationIterationCount::Infinite,
-        name: Some("ping".to_string()),
-        ..Animation::default()
-      }])),
-      "pulse" => Some(Box::from([Animation {
-        duration: AnimationTime::Seconds(2.0),
-        timing_function: AnimationTimingFunction::CubicBezier(0.4, 0.0, 0.6, 1.0),
-        iteration_count: AnimationIterationCount::Infinite,
-        name: Some("pulse".to_string()),
-        ..Animation::default()
-      }])),
-      "bounce" => Some(Box::from([Animation {
-        duration: AnimationTime::Seconds(1.0),
-        iteration_count: AnimationIterationCount::Infinite,
-        name: Some("bounce".to_string()),
-        ..Animation::default()
-      }])),
-      _ => None,
-    }
-  }
-
-  fn parse_tw_with_arbitrary(token: &str) -> Option<Self> {
-    if let Some(value) = token
-      .strip_prefix('[')
-      .and_then(|value| value.strip_suffix(']'))
-    {
-      let value = if value.contains('_') {
-        Cow::Owned(value.replace('_', " "))
-      } else {
-        Cow::Borrowed(value)
-      };
-
-      return Self::from_css_str(&value).ok();
-    }
-
-    Self::parse_tw(token)
-  }
-}
-
 fn parse_timing_keyword<'i>(input: &mut Parser<'i>) -> ParseResult<'i, AnimationTimingFunction> {
   let token = input.next()?;
   let Token::Ident(ident) = token else {
@@ -731,6 +676,7 @@ impl ToCss for Animation {
 
 #[cfg(test)]
 mod tests {
+  use crate::style::FromCssStr;
   use std::assert_matches;
 
   use super::*;
