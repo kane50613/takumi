@@ -944,7 +944,7 @@ impl GlyphDevice for CanvasDevice<'_> {
         },
         RasterContext {
           render: context,
-          transform: Affine::IDENTITY,
+          transform: self.transform,
         },
       )
       .and_then(|layers| {
