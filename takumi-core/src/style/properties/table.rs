@@ -8,73 +8,57 @@ use crate::style::{
   ParseResult, SizingContext, SpacePair, ToCss, impl_css_enum,
 };
 
-/// Defines which side of the table a caption renders on.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum CaptionSide {
-  /// The caption box renders above the table.
-  #[default]
-  Top,
-  /// The caption box renders below the table.
-  Bottom,
+impl_css_enum! {
+  /// Defines which side of the table a caption renders on.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum CaptionSide {
+    /// The caption box renders above the table.
+    #[default]
+    Top => "top",
+    /// The caption box renders below the table.
+    Bottom => "bottom",
+  }
 }
 
-impl_css_enum!(
-  CaptionSide,
-  "top" => CaptionSide::Top,
-  "bottom" => CaptionSide::Bottom
-);
-
-/// Defines whether adjacent table cell borders collapse onto one grid line.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum BorderCollapse {
-  /// Every cell paints its own borders, kept apart by `border-spacing`.
-  #[default]
-  Separate,
-  /// Adjacent borders resolve into a single shared border.
-  Collapse,
+impl_css_enum! {
+  /// Defines whether adjacent table cell borders collapse onto one grid line.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum BorderCollapse {
+    /// Every cell paints its own borders, kept apart by `border-spacing`.
+    #[default]
+    Separate => "separate",
+    /// Adjacent borders resolve into a single shared border.
+    Collapse => "collapse",
+  }
 }
 
-impl_css_enum!(
-  BorderCollapse,
-  "separate" => BorderCollapse::Separate,
-  "collapse" => BorderCollapse::Collapse
-);
-
-/// Defines whether a table cell with no content paints its borders and background.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum EmptyCells {
-  /// Empty cells paint as any other.
-  #[default]
-  Show,
-  /// Empty cells paint nothing, unless the table collapses its borders.
-  Hide,
+impl_css_enum! {
+  /// Defines whether a table cell with no content paints its borders and background.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum EmptyCells {
+    /// Empty cells paint as any other.
+    #[default]
+    Show => "show",
+    /// Empty cells paint nothing, unless the table collapses its borders.
+    Hide => "hide",
+  }
 }
 
-impl_css_enum!(
-  EmptyCells,
-  "show" => EmptyCells::Show,
-  "hide" => EmptyCells::Hide
-);
-
-/// Defines how a table distributes its column widths.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum TableLayout {
-  /// Column widths follow the content.
-  #[default]
-  Auto,
-  /// Column widths come from the first row, and the rest share the space.
-  Fixed,
+impl_css_enum! {
+  /// Defines how a table distributes its column widths.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TableLayout {
+    /// Column widths follow the content.
+    #[default]
+    Auto => "auto",
+    /// Column widths come from the first row, and the rest share the space.
+    Fixed => "fixed",
+  }
 }
-
-impl_css_enum!(
-  TableLayout,
-  "auto" => TableLayout::Auto,
-  "fixed" => TableLayout::Fixed
-);
 
 /// A `border-spacing` value of one or two non-negative lengths.
 #[derive(Debug, Clone, PartialEq)]

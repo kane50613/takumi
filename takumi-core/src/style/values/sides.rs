@@ -130,15 +130,8 @@ impl<T: ToCss> ToCss for Sides<T> {
 }
 
 impl<T: NonNegative> NonNegative for Sides<T> {
-  fn non_negative(self) -> Option<Self> {
-    let [top, right, bottom, left] = self.0;
-
-    Some(Self([
-      top.non_negative()?,
-      right.non_negative()?,
-      bottom.non_negative()?,
-      left.non_negative()?,
-    ]))
+  fn restrict(&mut self) -> bool {
+    self.0.iter_mut().all(NonNegative::restrict)
   }
 
   fn clamp_interpolated(&mut self) {

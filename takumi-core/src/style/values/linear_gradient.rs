@@ -360,37 +360,29 @@ impl Angle {
   }
 }
 
-/// Represents a horizontal keyword.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[non_exhaustive]
-pub enum HorizontalKeyword {
-  /// The left keyword.
-  Left,
-  /// The right keyword.
-  Right,
+impl_css_enum! {
+  /// Represents a horizontal keyword.
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  #[non_exhaustive]
+  pub enum HorizontalKeyword {
+    /// The left keyword.
+    Left => "left",
+    /// The right keyword.
+    Right => "right",
+  }
 }
 
-/// Represents a vertical keyword.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[non_exhaustive]
-pub enum VerticalKeyword {
-  /// The top keyword.
-  Top,
-  /// The bottom keyword.
-  Bottom,
+impl_css_enum! {
+  /// Represents a vertical keyword.
+  #[derive(Debug, Clone, Copy, PartialEq)]
+  #[non_exhaustive]
+  pub enum VerticalKeyword {
+    /// The top keyword.
+    Top => "top",
+    /// The bottom keyword.
+    Bottom => "bottom",
+  }
 }
-
-impl_css_enum!(
-  HorizontalKeyword,
-  "left" => HorizontalKeyword::Left,
-  "right" => HorizontalKeyword::Right,
-);
-
-impl_css_enum!(
-  VerticalKeyword,
-  "top" => VerticalKeyword::Top,
-  "bottom" => VerticalKeyword::Bottom,
-);
 
 /// The original `to <side-or-corner>` direction parsed from CSS.
 #[derive(Debug, Clone, Copy, PartialEq)]
