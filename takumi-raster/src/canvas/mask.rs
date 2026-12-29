@@ -1,4 +1,4 @@
-use std::{slice, sync::Arc};
+use std::{rc::Rc, slice, sync::Arc};
 
 use crate::pixmap::{Mask, Pixmap};
 use takumi_core::{
@@ -719,7 +719,7 @@ fn rasterize_mask(
 
 #[derive(Clone)]
 pub(crate) struct MaskStackEntry {
-  pub(crate) mask: Arc<Mask>,
+  pub(crate) mask: Rc<Mask>,
   pub(crate) origin: Point<i32>,
 }
 

@@ -195,7 +195,16 @@ fn raster(
     return Drawing::raster_of(url, source, context, viewport, doc);
   }
 
-  data_url(src, context, viewport).map(|href| Drawing::Raster {
+  let href = match (src, source) {
+    // The bytes as they came, also in a format only the viewer decodes.
+    (
+      ImageSourceInput::Buffer(bytes),
+      None | Some(ImageSource::Bitmap(_) | ImageSource::Encoded(_)),
+    ) if sniff_mime(bytes) != "image/svg+xml" => to_data_url(sniff_mime(bytes), bytes),
+    (_, source) => loaded_data_url(source?, context, viewport)?,
+  };
+
+  Some(Drawing::Raster {
     href: href.into(),
     definition: None,
   })
@@ -268,31 +277,6 @@ impl SvgDocument {
   }
 }
 
-fn data_url(
-  src: &ImageSourceInput,
-  context: &RenderContext,
-  viewport: Size<f32>,
-) -> Option<String> {
-  match src {
-    // Embed the original encoded bytes losslessly. SVG markup resolves into a
-    // parsed source first so the host `color` can reach `currentColor`.
-    ImageSourceInput::Buffer(bytes) => match sniff_mime(bytes) {
-      "image/svg+xml" => src
-        .resolve(context)
-        .ok()
-        .and_then(|s| loaded_data_url(&s, context, viewport)),
-      mime => Some(to_data_url(mime, bytes)),
-    },
-    ImageSourceInput::Loaded(source) => loaded_data_url(source, context, viewport),
-    // Only resolvable when the render supplied a resource map (usually empty).
-    ImageSourceInput::Url(_) => src
-      .resolve(context)
-      .ok()
-      .and_then(|s| loaded_data_url(&s, context, viewport)),
-    _ => None,
-  }
-}
-
 fn loaded_data_url(
   source: &ImageSource,
   context: &RenderContext,
@@ -308,7 +292,12 @@ fn loaded_data_url(
     ImageSource::Animated(animated) => {
       let (width, height) = animated.dimensions();
       animated
-        .frame_at_time_covering(0, width, height, ImageScalingAlgorithm::Auto)
+        .frame_at_time_covering(
+          context.time_ms(),
+          width,
+          height,
+          ImageScalingAlgorithm::Auto,
+        )
         .encode_png()
         .map(|png| to_data_url("image/png", &png))
     }

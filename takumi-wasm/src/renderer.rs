@@ -8,6 +8,7 @@ use takumi_bindings_common::{
   input::{decode_images, retain_svg},
   options::Draw,
   source::{JsSourceCache, read_source},
+  source_cache::Pass,
   stylesheet,
   warning::WarningLog,
   wasm_renderer,
@@ -75,7 +76,7 @@ impl Renderer {
     source: SourceType,
     options: Option<RenderOptionsType>,
   ) -> Result<Vec<u8>, JsValue> {
-    let (node, document_css) = read_source(source.into(), &self.sources)?;
+    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render)?;
     let mut options: RenderOptions = options
       .map(|options| from_value(options.into()).map_err(map_error))
       .transpose()?
@@ -121,7 +122,7 @@ impl Renderer {
     source: SourceType,
     options: Option<SvgRenderOptionsType>,
   ) -> Result<String, JsValue> {
-    let (node, document_css) = read_source(source.into(), &self.sources)?;
+    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render)?;
     let mut options: RenderOptions = options
       .map(|options| from_value(options.into()).map_err(map_error))
       .transpose()?
@@ -161,7 +162,7 @@ impl Renderer {
     source: SourceType,
     options: Option<RenderOptionsType>,
   ) -> Result<MeasuredNodeType, JsValue> {
-    let (node, document_css) = read_source(source.into(), &self.sources)?;
+    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render)?;
     let mut options: RenderOptions = options
       .map(|options| from_value(options.into()).map_err(map_error))
       .transpose()?
@@ -191,7 +192,7 @@ impl Renderer {
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, JsValue> {
     let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let (node, document_css) = read_source(source.into(), &self.sources)?;
+    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Needs)?;
     let mut options: RenderOptions = options
       .map(|options| from_value(options.into()).map_err(map_error))
       .transpose()?
@@ -231,7 +232,7 @@ impl Renderer {
     source: SourceType,
     options: RenderOptionsType,
   ) -> Result<String, js_sys::Error> {
-    let (node, document_css) = read_source(source.into(), &self.sources)?;
+    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render)?;
     let mut options: RenderOptions = from_value(options.into()).map_err(map_error)?;
 
     options.css = append_css(

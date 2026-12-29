@@ -202,7 +202,7 @@ impl SvgPicture {
 
   /// The bytes the picture retains, for cache budgeting.
   pub(crate) fn estimated_bytes(&self) -> usize {
-    SvgOp::estimated_bytes(&self.ops)
+    size_of::<Self>() + SvgOp::estimated_bytes(&self.ops)
   }
 
   /// The key of the source `source` laid out at `viewport` in `host`, from the host state `reads`
@@ -317,9 +317,9 @@ impl SvgSource {
     Cow::Owned(markup)
   }
 
-  /// What the document retains, estimated from its node count.
+  /// The parsed SVG tree and its stylesheet.
   fn document_bytes(&self) -> usize {
-    self.document.node_count() * size_of::<Node>()
+    self.document.estimated_bytes()
   }
 
   /// The SVG laid out at `viewport`, the size it is drawn at in device pixels, in the box `host`
@@ -617,10 +617,10 @@ impl ImageSource {
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
       Self::Animated(animated) => animated.decoded_bytes(),
       Self::Encoded(encoded) => encoded.bytes.len(),
-      // Markup plus a parsed-tree estimate; rasterized pixmaps are weighted
+      // Markup and the parsed document. Rasterized pixmaps are weighted
       // separately as their own sized entries.
       #[cfg(feature = "svg-sizing")]
-      Self::Svg(svg) => svg.source.len() * 3 + svg.document_bytes(),
+      Self::Svg(svg) => size_of::<SvgSource>() + svg.source.len() + svg.document_bytes(),
     }
   }
 

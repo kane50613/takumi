@@ -4,9 +4,9 @@ use super::TextFace;
 
 /// The faces the runs of a render drew in lately, which the next runs drawing in an equal one
 /// share.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) struct InlineLayoutCache {
-  faces: Rc<RefCell<VecDeque<Rc<TextFace>>>>,
+  faces: RefCell<VecDeque<Rc<TextFace>>>,
 }
 
 impl InlineLayoutCache {

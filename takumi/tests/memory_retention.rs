@@ -2,15 +2,14 @@
 //! so cache-budget regressions and allocator-retention bugs fail a test
 //! instead of surfacing as server memory growth.
 
+mod counting_allocator;
 mod test_utils;
 
+use counting_allocator::LIVE_BYTES;
+
 use std::{
-  alloc::{GlobalAlloc, Layout, System},
   collections::HashMap,
-  sync::{
-    Arc, Mutex,
-    atomic::{AtomicIsize, Ordering},
-  },
+  sync::{Arc, Mutex, atomic::Ordering},
 };
 
 use takumi::{
@@ -23,43 +22,6 @@ use takumi_core::{
   resources::{cache::Cache, image_buffer::ImageBuffer},
 };
 use test_utils::{CONTEXT, create_test_viewport};
-
-struct CountingAllocator;
-
-static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
-
-// SAFETY: every method forwards to `System` with the caller's arguments, only counting bytes.
-unsafe impl GlobalAlloc for CountingAllocator {
-  unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-    LIVE_BYTES.fetch_add(layout.size() as isize, Ordering::Relaxed);
-    // SAFETY: the caller meets `GlobalAlloc::alloc`'s contract, which `System` shares.
-    unsafe { System.alloc(layout) }
-  }
-
-  unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-    LIVE_BYTES.fetch_sub(layout.size() as isize, Ordering::Relaxed);
-    // SAFETY: `ptr` came from `System` through this allocator, with the same `layout`.
-    unsafe { System.dealloc(ptr, layout) }
-  }
-
-  unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-    LIVE_BYTES.fetch_add(
-      new_size as isize - layout.size() as isize,
-      Ordering::Relaxed,
-    );
-    // SAFETY: `ptr` came from `System` with `layout`, and the caller meets `realloc`'s contract.
-    unsafe { System.realloc(ptr, layout, new_size) }
-  }
-
-  unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-    LIVE_BYTES.fetch_add(layout.size() as isize, Ordering::Relaxed);
-    // SAFETY: the caller meets `GlobalAlloc::alloc_zeroed`'s contract, which `System` shares.
-    unsafe { System.alloc_zeroed(layout) }
-  }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 /// `LIVE_BYTES` is process-wide; serialize tests that measure it.
 static MEASURE_LOCK: Mutex<()> = Mutex::new(());

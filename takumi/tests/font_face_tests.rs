@@ -1,6 +1,6 @@
-use std::{collections::BTreeSet, fs};
+use std::{collections::BTreeSet, fs, sync::Arc};
 
-use takumi::{needs, prelude::*};
+use takumi::{needs, prelude::*, render};
 use takumi_core::resources::image::to_data_url;
 
 use crate::test_utils::{CONTEXT, repo_base_path};
@@ -229,7 +229,7 @@ fn failed_files_move_a_rule_on_only_in_the_fonts_they_fail_in() {
 }
 
 #[test]
-fn a_reloaded_file_reuses_the_document_s_faces() {
+fn reloading_a_file_gives_the_same_result_without_growing_the_cache() {
   let cache = Cache::default();
   let css = format!("@font-face {{ font-family: Face; src: url({MANROPE}); }}");
   let render = |fonts: &Fonts| {
@@ -249,7 +249,7 @@ fn a_reloaded_file_reuses_the_document_s_faces() {
   };
   let mut fonts = loaded_fonts([MANROPE]);
 
-  render(&fonts);
+  let before = render(&fonts);
 
   let held = cache.stats().memory.current;
 
@@ -260,7 +260,100 @@ fn a_reloaded_file_reuses_the_document_s_faces() {
       FontSource::from(fs::read(repo_base_path(MANROPE)).unwrap()),
     )
     .unwrap();
-  render(&fonts);
+  assert_eq!(render(&fonts), before);
 
   assert_eq!(cache.stats().memory.current, held);
+}
+
+#[test]
+fn cached_faces_follow_the_current_file_urls() {
+  let css = format!("@font-face {{ font-family: Face; src: url({MANROPE}); }}");
+  let bytes = fs::read(repo_base_path(MANROPE)).unwrap();
+  let mut fonts = loaded_fonts([MANROPE]);
+  let cache = Cache::default();
+  let draw = |fonts: &Fonts, cache: Cache| {
+    let options = || {
+      RenderOptions::builder()
+        .viewport(Viewport::new((96, 32)))
+        .node(
+          Node::text("abc").with_style(Style::default().with(StyleDeclaration::font_family(
+            FontFamily::from_css_str("Face").unwrap(),
+          ))),
+        )
+        .fonts(fonts)
+        .stylesheet(StyleSheet::parse(&css).unwrap().into())
+        .cache(cache.clone())
+        .build()
+    };
+    (needs(options()), render(options()).unwrap().into_raw())
+  };
+
+  for alias in [false, true, false] {
+    if alias {
+      fonts
+        .load_font_file("alias", FontSource::from(bytes.clone()))
+        .unwrap();
+    } else {
+      fonts.forget_font_file("alias");
+    }
+    let (actual, pixels) = draw(&fonts, cache.clone());
+    let (expected, fresh) = draw(&fonts, Cache::default());
+
+    assert_eq!(actual, expected);
+    assert_eq!(pixels, fresh);
+  }
+}
+
+#[test]
+fn cached_faces_release_unused_files() {
+  let data = Arc::new(
+    fs::read(repo_base_path(
+      "assets/fonts/geist/geist-latin-wght-300-800.ttf",
+    ))
+    .unwrap(),
+  );
+  let held = Arc::downgrade(&data);
+  let mut fonts = Fonts::default();
+  fonts
+    .load_font_file(
+      MANROPE,
+      FontSource::from(fs::read(repo_base_path(MANROPE)).unwrap()),
+    )
+    .unwrap();
+
+  fonts
+    .load_font_file("unused", FontSource::from_shared(data))
+    .unwrap();
+  let css = format!("@font-face {{ font-family: Face; src: url({MANROPE}); }}");
+  assert_eq!(
+    read(&fonts, &css, "Face", "abc").loaded_font_files,
+    urls([MANROPE])
+  );
+  assert!(held.upgrade().is_some());
+  assert!(fonts.forget_font_file("unused"));
+  assert!(held.upgrade().is_none());
+}
+
+#[test]
+fn cached_faces_release_the_last_forgotten_url() {
+  let data = Arc::new(
+    fs::read(repo_base_path(
+      "assets/fonts/geist/geist-latin-wght-300-800.ttf",
+    ))
+    .unwrap(),
+  );
+  let held = Arc::downgrade(&data);
+  let mut fonts = Fonts::default();
+  let css = "@font-face { font-family: Face; src: url(used.ttf); }";
+
+  fonts
+    .load_font_file("used.ttf", FontSource::from_shared(data))
+    .unwrap();
+  assert_eq!(
+    read(&fonts, css, "Face", "abc").loaded_font_files,
+    urls(["used.ttf"])
+  );
+  assert!(held.upgrade().is_some());
+  assert!(fonts.forget_font_file("used.ttf"));
+  assert!(held.upgrade().is_none());
 }
