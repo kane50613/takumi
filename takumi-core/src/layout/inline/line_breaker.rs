@@ -2,12 +2,12 @@
 //! without ruby, SVG text, initial letters, `text-combine-upright`, hyphenation dictionaries,
 //! `word-break: auto-phrase`, or `::first-line`.
 
-use std::{ptr, rc::Rc};
+use std::rc::Rc;
 
 use icu_properties::{CodePointMapData, props::BidiClass};
 
 use super::{
-  inline_break_token::InlineBreakToken,
+  inline_break_token::{BreakTokenStyle, InlineBreakToken},
   inline_item::{CollapseType, InlineItem, InlineItemType, TextItemType},
   inline_item_result::{
     HyphenResult, InlineItemResult, InlineItemResults, LayoutResult, LineBoxStrut,
@@ -396,7 +396,7 @@ pub(crate) struct LineBreaker<'a, 'b, 'c> {
   /// the next line resumes it.
   #[cfg(feature = "fragmentation")]
   resume_block_in_inline_in_same_flow: bool,
-  current_style: Option<&'c RenderContext>,
+  current_style: Option<BreakTokenStyle>,
   break_iterator: LineBreakIterator<'a>,
   hyphen_index: Option<usize>,
   has_any_hyphens: bool,
@@ -482,7 +482,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     {
       line_breaker.current = break_token.start;
       line_breaker.is_forced_break = break_token.is_forced_break;
-      line_breaker.set_current_style(items_data.break_token_context(style, &node.block.context));
+      line_breaker.set_current_style(style);
     }
 
     line_breaker
@@ -825,7 +825,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     // The line starts in the style the last one ended with, or the block's.
     self.override_break_anywhere = false;
     self.disable_score_line_break = self.auto_wrap
-      && self.current_style.is_some_and(|context| {
+      && self.current_context().is_some_and(|context| {
         context
           .style
           .inherited_data
@@ -835,7 +835,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     self.disable_bisect_line_break = false;
 
     if self.current_style.is_none() {
-      self.set_current_style(line_style);
+      self.set_current_style(BreakTokenStyle::Block);
     }
 
     self.hyphen_index = None;
@@ -2919,7 +2919,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     let was_auto_wrap = self.auto_wrap;
 
-    self.set_current_style(object.context());
+    self.set_current_style(BreakTokenStyle::Item(item_index));
     self.move_to_next_of_item(item_index);
 
     debug_assert!(!line_info.results[result_index].can_break_after);
@@ -2963,9 +2963,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     }
 
     let was_auto_wrap = self.auto_wrap;
-    let parent = self
-      .items_data
-      .parent_context(item_index, self.block_context());
+    let parent = self.items_data.parent_style(item_index);
 
     self.set_current_style(parent);
     self.move_to_next_of_item(item_index);
@@ -2993,7 +2991,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       let end_offset = item_result.end_offset();
       let preceded_by_breakable_space =
         end_offset > 0 && is_breakable_space(char_before(text, end_offset));
-      let current_style = self.current_style.map(|context| &context.style);
+      let current_style = self.current_context().map(|context| &context.style);
 
       item_result.can_break_after = is_breakable_space(char_at(text, end_offset))
         && (current_style.is_none_or(|style| !should_break_only_after_white_space(style))
@@ -3083,8 +3081,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
         let was_current_style = self.current_style;
 
-        if let Some(object) = item.layout_object {
-          self.set_current_style(object.context());
+        if item.layout_object.is_some() {
+          self.set_current_style(BreakTokenStyle::Item(item.index));
         }
 
         let item_result_before = line_info.results[i].clone();
@@ -3416,16 +3414,16 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     &self,
     item_result_index: usize,
     line_info: &LineInfo<'a, 'c>,
-  ) -> &'c RenderContext {
+  ) -> BreakTokenStyle {
     let results = &line_info.results;
     let item = results[item_result_index].item;
 
     if matches!(
       item.item_type,
       InlineItemType::Text | InlineItemType::CloseTag
-    ) && let Some(object) = item.layout_object
+    ) && item.layout_object.is_some()
     {
-      return object.context();
+      return BreakTokenStyle::Item(item.index);
     }
 
     // An item before it that knows the style.
@@ -3434,14 +3432,12 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
       match item.item_type {
         InlineItemType::Text | InlineItemType::OpenTag => {
-          if let Some(object) = item.layout_object {
-            return object.context();
+          if item.layout_object.is_some() {
+            return BreakTokenStyle::Item(item.index);
           }
         }
         InlineItemType::CloseTag => {
-          return self
-            .items_data
-            .parent_context(result.item_index, self.block_context());
+          return self.items_data.parent_style(result.item_index);
         }
         _ => {}
       }
@@ -3452,29 +3448,30 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       .break_token
       .as_ref()
       .and_then(|break_token| break_token.style)
-      .map_or(line_info.line_style, |style| {
-        self
-          .items_data
-          .break_token_context(style, self.block_context())
-      })
+      .unwrap_or(BreakTokenStyle::Block)
+  }
+
+  fn current_context(&self) -> Option<&'c RenderContext> {
+    self.current_style.map(|style| {
+      self
+        .items_data
+        .break_token_context(style, self.block_context())
+    })
   }
 
   /// Blink's `SetCurrentStyle`.
-  fn set_current_style(&mut self, style: &'c RenderContext) {
-    if self
-      .current_style
-      .is_some_and(|current_style| ptr::eq(current_style, style))
-    {
-      return;
+  fn set_current_style(&mut self, style: BreakTokenStyle) {
+    if self.current_style != Some(style) {
+      self.set_current_style_force(style);
     }
-
-    self.set_current_style_force(style);
   }
 
   /// Blink's `SetCurrentStyleForce`: wrapping and breaking rules from `style`.
-  fn set_current_style_force(&mut self, context: &'c RenderContext) {
-    self.current_style = Some(context);
-
+  fn set_current_style_force(&mut self, style: BreakTokenStyle) {
+    self.current_style = Some(style);
+    let context = self
+      .items_data
+      .break_token_context(style, self.block_context());
     let style = &context.style;
 
     self.auto_wrap = Self::should_auto_wrap(style);
@@ -3686,8 +3683,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     context.set_last(item, end);
 
-    if let Some(object) = item.layout_object {
-      self.set_current_style(object.context());
+    if item.layout_object.is_some() {
+      self.set_current_style(BreakTokenStyle::Item(item.index));
     }
 
     let mut hyphen_advance_cache = None;
@@ -3812,7 +3809,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       return advance;
     }
 
-    let size = match (hyphen, self.current_style) {
+    let size = match (hyphen, self.current_context()) {
       (Some(hyphen), _) => hyphen.inline_size(),
       (None, Some(style)) => HyphenResult::new(style).inline_size(),
       (None, None) => LayoutUnit::ZERO,
@@ -3848,8 +3845,8 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   fn can_break_inside_result(&mut self, item_result: &InlineItemResult<'a, 'c>) -> bool {
     debug_assert!(item_result.may_break_inside);
 
-    if let Some(object) = item_result.item.layout_object {
-      self.set_current_style(object.context());
+    if item_result.item.layout_object.is_some() {
+      self.set_current_style(BreakTokenStyle::Item(item_result.item.index));
     }
 
     if !self.auto_wrap {
@@ -3870,11 +3867,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     }
 
     Some(InlineBreakToken {
-      style: self.current_style.map(|context| {
-        self
-          .items_data
-          .break_token_style(context, self.block_context())
-      }),
+      style: self.current_style,
       start: self.current,
       is_forced_break: self.is_forced_break,
       has_cloned_box_decorations: self.cloned_box_decorations_count != 0,

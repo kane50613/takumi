@@ -4,7 +4,6 @@
 use std::{
   cell::{Cell, OnceCell, RefCell},
   ops::Range,
-  ptr,
   rc::Rc,
 };
 
@@ -116,8 +115,6 @@ pub(crate) struct InlineNodeData<'c> {
   /// The min-content and max-content sizes, kept once no box inside can make them depend on the
   /// available space.
   pub(crate) min_max_sizes: Cell<Option<MinMaxSizes>>,
-  /// The first item each inline box's style belongs to, which names it in a break token.
-  pub(crate) break_token_styles: OnceCell<FxHashMap<*const RenderContext, usize>>,
   /// The open tag of the box enclosing each close tag's box, absent for the block's own children.
   pub(crate) close_tag_parents: OnceCell<FxHashMap<usize, usize>>,
 }
@@ -188,36 +185,6 @@ impl<'c> InlineNodeData<'c> {
     self.has_floats || self.has_out_of_flow_positioned
   }
 
-  /// How a break token names `context`, the style of `block` or of an inline box inside.
-  pub(crate) fn break_token_style(
-    &self,
-    context: &RenderContext,
-    block: &RenderContext,
-  ) -> BreakTokenStyle {
-    if ptr::eq(context, block) {
-      return BreakTokenStyle::Block;
-    }
-
-    let styles = self.break_token_styles.get_or_init(|| {
-      let mut styles = FxHashMap::default();
-
-      for (index, item) in self.items.iter().enumerate() {
-        if let Some(layout_object) = item.layout_object {
-          styles
-            .entry(ptr::from_ref(layout_object.context()))
-            .or_insert(index);
-        }
-      }
-      styles
-    });
-
-    styles
-      .get(&ptr::from_ref(context))
-      .map_or(BreakTokenStyle::Block, |&index| {
-        BreakTokenStyle::Item(index)
-      })
-  }
-
   /// The style a break token's `style` names, inside `block`.
   pub(crate) fn break_token_context(
     &self,
@@ -233,8 +200,8 @@ impl<'c> InlineNodeData<'c> {
   }
 
   /// The style an item after the close tag at `index` takes: the box enclosing that tag's box,
-  /// else `block`, as Blink reads `LayoutObject::Parent`.
-  pub(crate) fn parent_context(&self, index: usize, block: &'c RenderContext) -> &'c RenderContext {
+  /// else the block, as Blink reads `LayoutObject::Parent`.
+  pub(crate) fn parent_style(&self, index: usize) -> BreakTokenStyle {
     let parents = self.close_tag_parents.get_or_init(|| {
       let mut open_tags = Vec::new();
       let mut parents = FxHashMap::default();
@@ -256,8 +223,9 @@ impl<'c> InlineNodeData<'c> {
 
     parents
       .get(&index)
-      .and_then(|&parent| self.items[parent].layout_object)
-      .map_or(block, LayoutObject::context)
+      .map_or(BreakTokenStyle::Block, |&parent| {
+        BreakTokenStyle::Item(parent)
+      })
   }
 
   /// Blink's `GetOpenTagItems`: the tags `items[range]` leaves open.
