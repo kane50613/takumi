@@ -1,10 +1,10 @@
 use std::fmt;
 
-use cssparser::{Parser, Token, match_ignore_ascii_case};
+use cssparser::{Token, match_ignore_ascii_case};
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, Length, ListInterpolationStrategy, ParseMode,
-  ParseResult, SizingContext, ToCss, discrete, parse_comma_list, unexpected_token,
+  ComputedValue, FromCss, InterpolationContext, Length, ListInterpolationStrategy, ParseResult,
+  SizingContext, ToCss, ValueParser, discrete, parse_comma_list, unexpected_token,
 };
 
 /// Parsed `background-size` for one layer.
@@ -34,10 +34,10 @@ impl Default for BackgroundSize {
 }
 
 impl<'i> FromCss<'i> for BackgroundSize {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(width) = input.try_parse(|input| Length::from_css_non_negative(input, mode)) {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    if let Ok(width) = input.try_value(Length::from_css_non_negative) {
       let height = input
-        .try_parse(|input| Length::from_css_non_negative(input, mode))
+        .try_value(Length::from_css_non_negative)
         .unwrap_or(Length::Auto);
 
       return Ok(BackgroundSize::Explicit { width, height });
@@ -92,8 +92,8 @@ impl ComputedValue for BackgroundSize {
 pub type BackgroundSizes = Box<[BackgroundSize]>;
 
 impl<'i> FromCss<'i> for BackgroundSizes {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_comma_list(input, |input| BackgroundSize::from_css_in(input, mode))
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    parse_comma_list(input, BackgroundSize::from_css_in)
   }
 
   const VALID_TOKENS: &'static [&'static str] = BackgroundSize::VALID_TOKENS;

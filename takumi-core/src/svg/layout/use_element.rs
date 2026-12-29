@@ -333,7 +333,7 @@ impl SvgLayout<'_> {
   fn svg_length_attribute(&self, styled: &Styled, name: &str) -> Option<Length> {
     let mut parser = Parser::new(self.attribute(styled.index, name)?);
 
-    Length::from_css_non_negative(&mut parser, ParseMode::SvgAttribute)
+    Length::from_css_non_negative(&mut ParseMode::SvgAttribute.parser(&mut parser))
       .ok()
       .filter(|length| *length != Length::Auto)
   }

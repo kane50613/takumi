@@ -1,11 +1,10 @@
 use std::fmt;
 
 use cssparser::ParseError as CssParseError;
-use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative, ParseMode,
-  ParseResult, SizingContext, SpacePair, ToCss, impl_css_enum,
+  ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative,
+  ParseResult, SizingContext, SpacePair, ToCss, ValueParser, impl_css_enum,
 };
 
 impl_css_enum! {
@@ -84,8 +83,8 @@ impl<'i> FromCss<'i> for BorderSpacing {
   const VALID_TOKENS: &'static [&'static str] = SpacePair::<Length>::VALID_TOKENS;
   const EXPECT_MESSAGE: CssExpectedMessage = CssExpectedMessage::OneOrTwoValues;
 
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let SpacePair { x, y } = SpacePair::<Length>::from_css_in(input, mode)?;
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    let SpacePair { x, y } = SpacePair::<Length>::from_css_in(input)?;
     let spacing = |length: Length| {
       length
         .non_negative()

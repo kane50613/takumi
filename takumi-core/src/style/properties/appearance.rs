@@ -1,10 +1,6 @@
 use std::fmt;
 
-use cssparser::Parser;
-
-use crate::style::{
-  ColorInput, ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum,
-};
+use crate::style::{ColorInput, ComputedValue, FromCss, ParseResult, ToCss, impl_css_enum};
 
 /// The `appearance` property: whether a control keeps the look its theme paints.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

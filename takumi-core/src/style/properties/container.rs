@@ -6,7 +6,7 @@ use std::fmt;
 use cssparser::{Parser, Token, serialize_identifier};
 
 use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum, is_reserved_custom_ident,
+  ComputedValue, FromCss, ParseResult, ToCss, ValueParser, impl_css_enum, is_reserved_custom_ident,
   unexpected_token,
 };
 
@@ -73,7 +73,7 @@ impl ComputedValue for ContainerName {}
 impl<'i> FromCss<'i> for ContainerName {
   const VALID_TOKENS: &'static [&'static str] = &["none", "<custom-ident>"];
 
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("none"))
       .is_ok()
@@ -108,31 +108,17 @@ impl ToCss for ContainerName {
   }
 }
 
-/// The `container` shorthand: `<'container-name'> [ / <'container-type'> ]?`.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Container {
-  /// The names.
-  pub name: ContainerName,
-  /// The type, `normal` when left out.
-  pub container_type: ContainerType,
-}
-
-impl<'i> FromCss<'i> for Container {
-  const VALID_TOKENS: &'static [&'static str] = &["none", "<custom-ident>", "/"];
-
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let name = ContainerName::from_css(input)?;
-    let container_type = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
-      ContainerType::from_css(input)?
-    } else {
-      ContainerType::Normal
-    };
-
-    Ok(Self {
-      name,
-      container_type,
-    })
+crate::style::values::grammar::css_value! {
+  slash
+  /// The `container` shorthand: `<'container-name'> [ / <'container-type'> ]?`.
+  #[derive(Debug, Clone, PartialEq, Default)]
+  pub struct Container {
+    /// The names.
+    name: ContainerName,
+    /// The type, `normal` when left out.
+    container_type: ContainerType = ContainerType::Normal,
   }
+  &["none", "<custom-ident>", "/"]
 }
 
 impl ToCss for Container {

@@ -1,7 +1,5 @@
 use std::fmt;
 
-use cssparser::Parser;
-
 use crate::style::*;
 
 impl_css_enum! {
@@ -29,23 +27,20 @@ impl_css_enum! {
   }
 }
 
-/// Defines the vertical alignment of an inline-level box.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum VerticalAlign {
-  /// A keyword-based alignment mode.
-  Keyword(VerticalAlignKeyword),
-  /// A baseline shift in `<length-percentage>` form.
-  Length(Length),
-}
-
-impl ToCss for VerticalAlign {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Keyword(kw) => kw.to_css(dest),
-      Self::Length(l) => l.to_css(dest),
-    }
+impl_css_enum! {
+  /// Defines the vertical alignment of an inline-level box.
+  #[derive(Debug, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum VerticalAlign {
+    ;
+    [
+      /// A keyword-based alignment mode.
+      Keyword(VerticalAlignKeyword)
+    ]
+    /// A baseline shift in `<length-percentage>` form.
+    Length(Length) => &["<length>"],
   }
+  discrete
 }
 
 /// `vertical-align` with its length resolved, as the line box aligns a box by it.
@@ -70,28 +65,6 @@ impl Default for ResolvedVerticalAlign {
   }
 }
 
-impl<'i> FromCss<'i> for VerticalAlign {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(keyword) = input.try_parse(VerticalAlignKeyword::from_css) {
-      return Ok(Self::Keyword(keyword));
-    }
-
-    Ok(Self::Length(Length::from_css_in(input, mode)?))
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "baseline",
-    "top",
-    "middle",
-    "bottom",
-    "text-top",
-    "text-bottom",
-    "sub",
-    "super",
-    "<length>",
-  ];
-}
-
 impl VerticalAlign {
   /// Resolves a length against the box's own `line_height` in pixels, which a percentage refers
   /// to.
@@ -101,10 +74,6 @@ impl VerticalAlign {
       Self::Length(length) => ResolvedVerticalAlign::Shift(length.to_px(sizing, line_height)),
     }
   }
-}
-
-impl ComputedValue for VerticalAlign {
-  impl_length_variant!(make_computed);
 }
 
 impl_css_enum! {
