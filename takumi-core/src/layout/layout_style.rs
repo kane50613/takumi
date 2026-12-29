@@ -9,7 +9,7 @@ use crate::{
   geometry::{Point, Rect, Size},
   layout::{
     floats_utils::{Clear, Float},
-    grid::grid_style::{GridPosition, GridStyle},
+    grid::{GridPosition, GridStyle},
   },
   layout_unit::LayoutUnit,
   style::{

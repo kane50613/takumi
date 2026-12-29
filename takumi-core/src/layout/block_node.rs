@@ -15,7 +15,7 @@ use crate::{
     flex::FlexLayoutAlgorithm,
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     frame::LayoutFrame,
-    grid::{grid_layout_algorithm::GridLayoutAlgorithm, grid_sizing_tree::GridLayoutSubtree},
+    grid::{GridLayoutAlgorithm, GridSubtree},
     inline::{
       InlineContent, atomic_inline::BoxAtomicInline, inline_layout_algorithm::LineBoxFragment,
       inline_node::InlineNode, inline_node_data::InlineNodeData,
@@ -73,7 +73,7 @@ struct MinMaxKey {
   percentage_resolution_block_size: Option<LayoutUnit>,
   available_block_size: Option<LayoutUnit>,
   is_new_formatting_context: bool,
-  grid_layout_subtree: Option<GridLayoutSubtree>,
+  grid_layout_subtree: Option<Rc<GridSubtree>>,
 }
 
 impl MinMaxKey {
@@ -425,7 +425,7 @@ impl<'r> LayoutTree<'r> {
       Algorithm::Hidden => LayoutResult::new(LogicalSize::default()),
       Algorithm::Table => TableLayoutAlgorithm::lay_out(self, node, space, input),
       Algorithm::Flex => FlexLayoutAlgorithm::lay_out(self, node, space, input),
-      Algorithm::Grid => GridLayoutAlgorithm::new(self, node, space, false, input).layout(),
+      Algorithm::Grid => GridLayoutAlgorithm::lay_out(self, node, space, input),
       Algorithm::Replaced => self.lay_out_replaced(node, space),
       Algorithm::Block => BlockLayoutAlgorithm::lay_out(self, node, space, input),
     }
@@ -610,14 +610,12 @@ impl<'r> LayoutTree<'r> {
         FlexLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), true)
           .compute_min_max_sizes()
       }
-      Algorithm::Grid => GridLayoutAlgorithm::new(
-        self,
-        node,
-        space,
-        true,
-        &FragmentationLayoutInput::default(),
-      )
-      .compute_min_max_sizes(),
+      Algorithm::Grid => {
+        let input = FragmentationLayoutInput::default();
+
+        GridLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), None)
+          .compute_min_max_sizes()
+      }
       Algorithm::Table => {
         let input = FragmentationLayoutInput::default();
 

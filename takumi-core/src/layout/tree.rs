@@ -23,7 +23,7 @@ use crate::{
   layout::{
     block_node::LayoutCache,
     constraint_space::CacheSlot,
-    grid::layout_grid::LayoutGrid,
+    grid::GridCache,
     inline::{
       InlineOutOfFlow,
       inline_node::InlineNode,
@@ -82,8 +82,8 @@ pub(crate) struct LayoutInput<'r> {
   /// Its children in layout order, or for an inline formatting context the out-of-flow boxes in
   /// its inline content.
   pub(crate) children: Rc<[NodeId]>,
-  /// What a grid keeps across its layouts, Blink's `LayoutGrid`.
-  pub(crate) layout_grid: Option<Box<LayoutGrid>>,
+  /// What a grid keeps across its layouts, as Blink's `LayoutGrid`.
+  pub(crate) layout_grid: Option<Box<GridCache>>,
   /// The out-of-flow boxes this node is the containing block for.
   pub(crate) claims: ContainingBlockClaims,
   /// The pages laid out when its last fragment was placed, none while it has fragments to come
