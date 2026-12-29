@@ -57,7 +57,7 @@ impl HoistedBy {
 #[cfg(feature = "fragmentation")]
 #[derive(Clone, Copy)]
 pub struct LiveLayout<'a> {
-  pub(in crate::layout) nodes: &'a [LayoutNodeState],
+  pub(in crate::layout) nodes: &'a [LayoutNodeState<'a>],
   pub(in crate::layout) tables: &'a FxHashMap<usize, Vec<TableFragment>>,
   pub(in crate::layout) hidden: &'a FxHashSet<usize>,
   pub(in crate::layout) hoisted_by: &'a HoistedBy,

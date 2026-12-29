@@ -424,7 +424,46 @@ struct OpenSpan<'c> {
   element: Option<usize>,
 }
 
+impl<'c> OpenSpan<'c> {
+  /// The span `node`'s `range` of `text` paints as inside this one.
+  fn text(&self, node: &'c RenderNode, text: &str, range: Range<usize>) -> ProcessedInlineSpan<'c> {
+    ProcessedInlineSpan::Text {
+      text: text[range.clone()].to_owned(),
+      byte_range: range,
+      style: Box::new(SizedFontStyle::from_style(
+        &node.context.style,
+        &node.context,
+      )),
+      link: link_of(node).or_else(|| self.link.clone()),
+      decorations: self.chain.clone(),
+      element: node
+        .source_order()
+        .filter(|_| !node.is_untagged_text())
+        .or(self.element),
+      alternative_text: node.alternative_text.clone(),
+    }
+  }
+}
+
 impl<'c> InlineSpans<'c> {
+  /// The one span of a `block` holding nothing but `text`.
+  pub(super) fn from_text(block: &'c RenderNode, text: &str) -> Option<Self> {
+    if block.children.is_some() || text.is_empty() || block.own_text() != Some(text) {
+      return None;
+    }
+    let root = OpenSpan {
+      chain: None,
+      link: None,
+      element: None,
+    };
+    Some(Self {
+      spans: vec![root.text(block, text, 0..text.len())],
+      item_spans: Vec::new(),
+      node_spans: FxHashMap::default(),
+      node_decorations: FxHashMap::default(),
+    })
+  }
+
   /// The spans of the items `block` lays out in a content box `containing_block_width` wide.
   pub(crate) fn of(
     block: &'c RenderNode,
@@ -499,21 +538,7 @@ impl<'c> InlineSpans<'c> {
               index
             }
             _ => {
-              spans.push(ProcessedInlineSpan::Text {
-                text: items_data.text_content[range.clone()].to_owned(),
-                byte_range: range,
-                style: Box::new(SizedFontStyle::from_style(
-                  &node.context.style,
-                  &node.context,
-                )),
-                link: link_of(node).or_else(|| current.link.clone()),
-                decorations: current.chain.clone(),
-                element: node
-                  .source_order()
-                  .filter(|_| !node.is_untagged_text())
-                  .or(current.element),
-                alternative_text: node.alternative_text.clone(),
-              });
+              spans.push(current.text(node, &items_data.text_content, range));
               node_spans
                 .entry(node.context.box_id())
                 .or_insert(spans.len() - 1);

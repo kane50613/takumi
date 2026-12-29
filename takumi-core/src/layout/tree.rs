@@ -39,7 +39,7 @@ use crate::{
     inline::{
       ContentBox, FragmentItems, InlineContent, InlineContentKind, InlineOutOfFlow,
       inline_node::{InlineNode, ItemShapes},
-      inline_node_data::InlineNodeData,
+      inline_node_data::{InlineData, InlineNodeData},
     },
     layout_result::{OutOfFlowCandidate, StaticPosition},
     layout_style::{LayoutLength, LayoutStyle},
@@ -275,14 +275,11 @@ impl LayoutResults {
 
 /// The boxes of a render tree as layout lays them out.
 pub struct LayoutTree<'r> {
-  nodes: Vec<LayoutNodeState>,
+  nodes: Vec<LayoutNodeState<'r>>,
   render_nodes: Vec<&'r RenderNode>,
   /// The inline box that is the containing block of each out-of-flow box an inline formatting
   /// context holds, by node, when one is.
   inline_containers: FxHashMap<usize, &'r RenderNode>,
-  /// Each inline formatting context's prepared items, kept as Blink keeps them until
-  /// `NeedsCollectInlines`; approximate, a streamed layout prepares an unplaced box's again.
-  inline_node_data: RefCell<FxHashMap<usize, Rc<InlineNodeData<'r>>>>,
   /// Each table's parts, gathered when the tree is built.
   tables: FxHashMap<usize, Rc<TableStructure>>,
   /// Each table's column constraints, measured on its first layout.
@@ -399,7 +396,8 @@ impl TableBoxStyle {
 }
 
 /// A box as layout lays it out: its styles, what it keeps of its layouts, and where it went.
-pub(crate) struct LayoutNodeState {
+pub(crate) struct LayoutNodeState<'r> {
+  pub(crate) inline_data: InlineData<'r>,
   /// The style it lays out with, shared with recent nodes whose style came out equal.
   pub(crate) layout_style: Rc<LayoutStyle>,
   pub(crate) cache: LayoutCache,
@@ -695,7 +693,7 @@ impl<T: PartialEq> RecentStyles<T> {
   }
 }
 
-impl LayoutNodeState {
+impl LayoutNodeState<'_> {
   fn new(
     layout_style: Rc<LayoutStyle>,
     is_inline_children: bool,
@@ -703,6 +701,7 @@ impl LayoutNodeState {
   ) -> Self {
     Self {
       layout_style,
+      inline_data: InlineData::default(),
       cache: LayoutCache::default(),
       fragments: SmallVec::from_buf([BoxFragment::default()]),
       is_inline_children,
@@ -1035,7 +1034,9 @@ impl LayoutTree<'_> {
         continue;
       }
       state.cache.release_measures();
-      self.inline_node_data.get_mut().remove(&index);
+      if matches!(state.inline_data, InlineData::Prepared(_)) {
+        state.inline_data = InlineData::Empty;
+      }
       self.render_nodes[index].item_shapes.clear();
     }
   }
@@ -1091,10 +1092,7 @@ impl LayoutTree<'_> {
         }
 
         self.nodes[usize::from(node)].cache.release_all();
-        self
-          .inline_node_data
-          .borrow_mut()
-          .remove(&usize::from(node));
+        self.nodes[usize::from(node)].inline_data = InlineData::Empty;
         self.tables.remove(&usize::from(node));
         self.table_columns.remove(&usize::from(node));
         self.repeated_roots.remove(&node);
@@ -1116,7 +1114,6 @@ impl<'r> LayoutTree<'r> {
       nodes: Vec::with_capacity(capacity),
       render_nodes: Vec::with_capacity(capacity),
       inline_containers: FxHashMap::default(),
-      inline_node_data: RefCell::default(),
       tables: FxHashMap::default(),
       table_columns: FxHashMap::default(),
       table_fragments: FxHashMap::default(),
@@ -1258,20 +1255,31 @@ impl<'r> LayoutTree<'r> {
   }
 
   /// The prepared items of the inline formatting context the node at `index` establishes.
-  pub(crate) fn inline_node_data(&self, index: usize) -> Rc<InlineNodeData<'r>> {
+  pub(crate) fn inline_node_data(&mut self, index: usize) -> Rc<InlineNodeData<'r>> {
     self.assert_not_released(index, "inline items");
+    #[cfg(feature = "fragmentation")]
+    if !matches!(self.nodes[index].inline_data, InlineData::Prepared(_)) {
+      self.note_measured(index);
+    }
+    self.nodes[index]
+      .inline_data
+      .prepare(InlineNode::new(self.render_nodes[index]))
+  }
 
-    Rc::clone(
+  /// Lets go of the prepared text of the cell `node` when one line of it measures the cell.
+  pub(super) fn compact_cell_text(&mut self, node: NodeId) {
+    let render_node = self.render_node(node);
+    let style = self.layout_style(node);
+    if !style.contains_inline_size()
+      && !style.applies_layout_containment()
+      && style.aspect_ratio.is_none()
+      && render_node.text_control.is_none()
+    {
       self
-        .inline_node_data
-        .borrow_mut()
-        .entry(index)
-        .or_insert_with(|| {
-          #[cfg(feature = "fragmentation")]
-          self.note_measured(index);
-          Rc::new(InlineNode::new(self.render_nodes[index]).prepare_layout())
-        }),
-    )
+        .node_state_mut(node)
+        .inline_data
+        .compact(InlineNode::new(render_node));
+    }
   }
 
   /// Appends the layout nodes of the subtree under `render_root`.
@@ -1316,7 +1324,7 @@ impl<'r> LayoutTree<'r> {
     }
 
     fn push_node_state<'r>(
-      nodes: &mut Vec<LayoutNodeState>,
+      nodes: &mut Vec<LayoutNodeState<'r>>,
       render_nodes: &mut Vec<&'r RenderNode>,
       recent_styles: &mut RecentStyles<LayoutStyle>,
       InlineOutOfFlow {
@@ -1644,11 +1652,11 @@ impl<'r> LayoutTree<'r> {
     self.running.last().copied().unwrap_or_default()
   }
 
-  pub(crate) fn node_state(&self, node: NodeId) -> &LayoutNodeState {
+  pub(crate) fn node_state(&self, node: NodeId) -> &LayoutNodeState<'r> {
     &self.nodes[usize::from(node)]
   }
 
-  pub(crate) fn node_state_mut(&mut self, node: NodeId) -> &mut LayoutNodeState {
+  pub(crate) fn node_state_mut(&mut self, node: NodeId) -> &mut LayoutNodeState<'r> {
     &mut self.nodes[usize::from(node)]
   }
 
