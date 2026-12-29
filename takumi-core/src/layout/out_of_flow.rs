@@ -25,7 +25,7 @@ use crate::{
       StaticEdge, StaticPosition,
     },
     layout_style::{LayoutLength, LayoutStyle},
-    length_utils::{FitContentMode, LengthResolver, ReplacedSizeMode},
+    length_utils::{LengthResolver, ReplacedSizeMode},
     tree::LayoutTree,
   },
   layout_unit::LayoutUnit,
@@ -669,14 +669,12 @@ impl<'r> LayoutTree<'r> {
         can_compute_block_size_without_layout(style, space.block_auto_behavior).then(|| {
           let resolver = LengthResolver::new(&space, style);
           let main = resolver.resolve_main_block_length(
-            &style.size.height,
-            Some(&LayoutLength::Stretch),
+            style.size.height.or_auto(&LayoutLength::Stretch),
             &mut |_| None,
-            None,
           );
 
           resolver
-            .initial_min_max_block_sizes(None)
+            .initial_min_max_block_sizes()
             .clamp_size_to_min_and_max(main.unwrap_or(resolver.border_padding.block_sum()))
         }),
       )
@@ -737,11 +735,7 @@ impl<'r> LayoutTree<'r> {
     let style = self.layout_style(node);
     let resolver = LengthResolver::new(space, style);
     let height = &style.size.height;
-    let auto_height = if space.is_block_auto_behavior_stretch() {
-      LayoutLength::Stretch
-    } else {
-      LayoutLength::FitContent
-    };
+    let auto_height = space.block_auto_behavior.auto_length(false);
     let may_apply_aspect_ratio = match inline_auto_behavior {
       AutoSizeBehavior::FitContent => true,
       AutoSizeBehavior::StretchExplicit => false,
@@ -752,21 +746,12 @@ impl<'r> LayoutTree<'r> {
     let applies_aspect_ratio = may_apply_aspect_ratio
       && style.aspect_ratio.is_some()
       && resolver
-        .resolve_main_block_length(height, Some(&auto_height), &mut |_| None, None)
+        .resolve_main_block_length(height.or_auto(auto_height), &mut |_| None)
         .is_some();
-    let auto_width = if applies_aspect_ratio || inline_auto_behavior == AutoSizeBehavior::FitContent
-    {
-      LayoutLength::FitContent
-    } else {
-      LayoutLength::Stretch
-    };
+    let auto_width = inline_auto_behavior.auto_length(applies_aspect_ratio);
     let mut min_max_sizes = |size_type| self.min_max_sizes(node, space, size_type);
-    let main = resolver.resolve_main_inline_length(
-      &mut min_max_sizes,
-      &style.size.width,
-      Some(&auto_width),
-      None,
-    );
+    let main =
+      resolver.resolve_main_inline_length(&mut min_max_sizes, style.size.width.or_auto(auto_width));
 
     resolver
       .min_max_inline_sizes(
@@ -774,8 +759,6 @@ impl<'r> LayoutTree<'r> {
           .then_some(&LayoutLength::MinIntrinsic),
         &mut min_max_sizes,
         true,
-        FitContentMode::Normal,
-        None,
       )
       .clamp_size_to_min_and_max(main.unwrap_or(resolver.border_padding.inline_sum()))
   }
