@@ -11,6 +11,8 @@ The CSS property now decides what a value in brackets means, as `border-[3px]` i
 - `drop-shadow-lg/50` draws the shadow at half its opacity.
 - `mask-l-from-[currentColor]` and its other sides take the text colour.
 
+A class with more than 16 `not-`, `group-`, `peer-`, `has-` or `in-` prefixes in one variant is ignored.
+
 `auto` is no longer a position in `background-position`, `mask-position`, `object-position` and `transform-origin`. The declaration is ignored, as in Chrome.
 
 ```css
