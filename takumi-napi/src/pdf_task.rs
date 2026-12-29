@@ -139,7 +139,7 @@ impl Task for PdfLayoutTask {
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      let document = self.0.document()?;
+      let document = self.0.document(Pass::Render)?;
 
       document
         .render_document(&self.0.fonts, &self.0.state.cache)
