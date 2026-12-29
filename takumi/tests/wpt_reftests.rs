@@ -1241,6 +1241,7 @@ impl Runner {
             .viewport(Viewport::print_page(PRINT_PAGE_SIZE))
             .build(),
         )
+        .images(Rc::new(images.clone()))
         .stylesheet(Arc::clone(&stylesheet))
         .build();
       let root = PageContext::from_root(&context, &node);
