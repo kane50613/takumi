@@ -1,8 +1,11 @@
 //! The PDF/A and PDF/UA rules a document is checked against.
 //!
 //! The writer writes what a standard requires on its own. What depends on the input is
-//! checked while the file is written, and every broken rule comes back from
+//! checked while the file is written, and each rule found broken comes back from
 //! `Document::finish` as a [`ValidationError`].
+//!
+//! Rules about meaning are not checked, such as a logical reading order in the tag tree or
+//! information that only colour conveys, so a file that serializes may still break those.
 
 use pdf_writer::types::OutputIntentSubtype;
 use xmp_writer::{XmpWriter, pdfa::PdfAExtSchemasWriter};
