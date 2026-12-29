@@ -593,7 +593,7 @@ impl ChildLinks {
     }
   }
 
-  fn link_hoisted(&mut self, position: u32) {
+  pub(super) fn link_hoisted(&mut self, position: u32) {
     if let Err(index) = self.hoisted.binary_search(&position) {
       self.hoisted.insert(index, position);
     }
