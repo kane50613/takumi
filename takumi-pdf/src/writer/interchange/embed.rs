@@ -2,7 +2,7 @@
 
 use std::ops::DerefMut;
 
-use pdf_writer::{Finish, Name, Ref, Str, TextStr};
+use pdf_writer::{Finish, Name, Ref, Str, TextStr, types::AssociationKind};
 
 use crate::writer::{
   Data,
@@ -116,7 +116,7 @@ impl Cacheable for EmbeddedFile {
     ef.finish();
 
     if sc.serialize_settings().supports_associated_files() {
-      file_spec.association_kind(self.association_kind.to_pdf());
+      file_spec.association_kind(self.association_kind);
     }
 
     if let Some(description) = self.description {
@@ -130,33 +130,6 @@ impl Cacheable for EmbeddedFile {
 
     file_spec.finish();
     chunk_container.streams.embedded_files.push(stream_chunk);
-  }
-}
-
-/// How an embedded file relates to the PDF document it is embedded in.
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
-pub enum AssociationKind {
-  /// The PDF document was created from this source file.
-  Source,
-  /// This file was used to derive a visual presentation in the PDF.
-  Data,
-  /// An alternative representation of this document.
-  Alternative,
-  /// Additional resources for this document.
-  Supplement,
-  /// There is no clear relationship or it is not known.
-  Unspecified,
-}
-
-impl AssociationKind {
-  fn to_pdf(self) -> pdf_writer::types::AssociationKind {
-    match self {
-      AssociationKind::Source => pdf_writer::types::AssociationKind::Source,
-      AssociationKind::Data => pdf_writer::types::AssociationKind::Data,
-      AssociationKind::Alternative => pdf_writer::types::AssociationKind::Alternative,
-      AssociationKind::Supplement => pdf_writer::types::AssociationKind::Supplement,
-      AssociationKind::Unspecified => pdf_writer::types::AssociationKind::Unspecified,
-    }
   }
 }
 

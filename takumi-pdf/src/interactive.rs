@@ -25,8 +25,8 @@ use crate::{
   tree::PreparedTree,
   writer::{
     action::LinkAction,
-    annotation::{Annotation, LinkAnnotation, Target},
-    destination::{Destination, XyzDestination},
+    annotation::{Annotation, Target},
+    destination::XyzDestination,
     outline::{Outline, OutlineNode},
     page::Page,
   },
@@ -570,7 +570,7 @@ pub(crate) fn add_link_annotations<'l>(
     // clickable box that goes nowhere.
     let target = match link.uri.strip_prefix('#') {
       Some(id) => match anchor(&percent_decode(id)) {
-        Some(destination) => Target::Destination(Destination::Xyz(destination)),
+        Some(destination) => Target::Destination(destination),
         None => continue,
       },
       None => Target::Action(LinkAction::new(link.uri.clone())),
@@ -578,7 +578,8 @@ pub(crate) fn add_link_annotations<'l>(
     // A repeated fragment is an artifact, and its paths do not join the tag tree.
     let tags = tags.filter(|_| !link.repeated);
     let annotation = Annotation::new_link(
-      LinkAnnotation::new(rect, target),
+      rect,
+      target,
       // Tagged output requires alt text on link annotations; the target URI
       // is the honest description available.
       tags.is_some().then(|| link.uri.clone()),

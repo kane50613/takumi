@@ -333,7 +333,7 @@ impl SerializeContext {
     // Destinations follow the tags, because a structure destination names the
     // structure element the tag tree just assigned a ref to.
     self.serialize_tag_tree(&mut chunk_container)?;
-    self.serialize_xyz_destinations(&mut chunk_container)?;
+    self.serialize_xyz_destinations(&mut chunk_container);
 
     // Create the final PDF.
     let (pdf, next_ref, object_stream) = chunk_container.finish(&mut self)?;
@@ -579,16 +579,12 @@ impl SerializeContext {
     chunk_container.non_stream.page_tree = Some((self.page_tree_ref, page_tree_chunk));
   }
 
-  fn serialize_xyz_destinations(
-    &mut self,
-    chunk_container: &mut ChunkContainer,
-  ) -> WriterResult<()> {
+  fn serialize_xyz_destinations(&mut self, chunk_container: &mut ChunkContainer) {
     let xyz_destinations = std::mem::take(&mut self.global_objects.xyz_destinations);
+
     for (ref_, dest) in &xyz_destinations {
       dest.serialize(self, chunk_container, *ref_);
     }
-
-    Ok(())
   }
 
   fn serialize_tag_tree(&mut self, chunk_container: &mut ChunkContainer) -> WriterResult<()> {

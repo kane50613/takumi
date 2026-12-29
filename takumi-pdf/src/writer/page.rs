@@ -233,7 +233,7 @@ impl InternalPage {
           chunk_container,
           annot_ref,
           self.page_settings.surface_size().height,
-        )?;
+        );
         annotation_refs.push((annot_ref, OnceCell::new()));
       }
     }
