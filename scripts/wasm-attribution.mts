@@ -54,11 +54,8 @@ const readBase = async () => {
     return undefined;
   }
 
-  const run = (
-    await $`gh run list -R ${GITHUB_REPOSITORY} --workflow ci.yml --branch ${BASE_REF} --status success -L 1 --json databaseId -q ${".[0].databaseId"}`
-      .nothrow()
-      .text()
-  ).trim();
+  const script = join(import.meta.dir, "../.github/scripts/base-run.sh");
+  const run = (await $`${script} ${artifact}`.nothrow().text()).trim();
   const directory = mkdtempSync(join(tmpdir(), "base-"));
   const download = run
     ? await $`gh run download ${run} -R ${GITHUB_REPOSITORY} -n ${artifact} -D ${directory}`

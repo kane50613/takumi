@@ -79,6 +79,18 @@ fn a_dropped_value_warns_only_without_a_fallback() {
 }
 
 #[test]
+fn an_empty_src_warns_that_the_image_is_left_out() {
+  let (output, _dir) = render("empty-src", r#"<img src=""><img>"#, &[]);
+  let messages = String::from_utf8(output.stderr).unwrap();
+
+  assert!(output.status.success(), "{messages}");
+  assert_eq!(
+    messages.lines().collect::<Vec<_>>(),
+    ["warning: left out the image of an <img>, since its `src` is empty."]
+  );
+}
+
+#[test]
 fn deny_warnings_fails_before_writing() {
   let (output, dir) = render("deny", PAGE, &["--deny-warnings"]);
   let messages = String::from_utf8(output.stderr).unwrap();

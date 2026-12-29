@@ -154,7 +154,7 @@ impl Walker {
       .style
       .needs_offscreen_compositing()
       .then(|| Box::new(effects(&painter, layout)));
-    let overflow_clip = OverflowClip::of(context, layout, context.box_paint_offset(layout))
+    let overflow_clip = OverflowClip::of(context, layout, layout.location)
       .filter(|_| !inline_layer)
       .map(|clip| {
         let (shape, origin) = clip.shape();
@@ -196,7 +196,7 @@ impl Walker {
   /// Records `content`, the text or image the node at `placed` paints.
   fn own_content(&mut self, placed: Placed<'_>, content: OwnContent<'_>) -> Result<()> {
     match content {
-      OwnContent::Inline(_) | OwnContent::InlineLayer(..) => self.inline(placed, content),
+      OwnContent::Inline(..) | OwnContent::InlineLayer(..) => self.inline(placed, content),
       OwnContent::Image(image) => {
         self.image(image, placed);
         Ok(())
@@ -309,7 +309,7 @@ impl Walker {
       ..
     } = placed;
     let block = match content {
-      OwnContent::InlineLayer(block, layer) => (block, &path[..path.len() - layer.span_depth]),
+      OwnContent::InlineLayer(block, layer, _) => (block, &path[..path.len() - layer.span_depth]),
       _ => (node, path),
     };
     let font_style = content.font_style(&node.context);
@@ -320,7 +320,7 @@ impl Walker {
 
     self.text(placed, block, &painted, &font_style);
 
-    if !matches!(content, OwnContent::Inline(_)) {
+    if !matches!(content, OwnContent::Inline(..)) {
       return Ok(());
     }
 
@@ -336,7 +336,11 @@ impl Walker {
       let Some(relative) = node.path_to(item.render_node) else {
         continue;
       };
-      let Some(ReplacedInlineBox { node, layout }) = resolve_inline_box(inline_box, item, layout)
+      let Some(ReplacedInlineBox {
+        node,
+        layout,
+        offset,
+      }) = resolve_inline_box(inline_box, item, layout)
       else {
         continue;
       };
@@ -347,7 +351,7 @@ impl Walker {
         layout.size.height,
         &node.context.sizing,
       );
-      let placed = transform * Affine::translation(layout.location.x, layout.location.y) * local;
+      let placed = transform * Affine::translation(offset.x, offset.y) * local;
       let id = self.record_box(
         node,
         (layout, false),
@@ -1076,7 +1080,7 @@ fn decorations(
       )?;
       for column in columns {
         for cell in &column.cells {
-          cell_background(&column.context, layout, cell, &mut recorder)?;
+          cell_background(&column.node.context, layout, cell, &mut recorder)?;
         }
       }
     }
@@ -1213,7 +1217,7 @@ fn effects(painter: &BoxPainter<'_>, layout: ComputedLayout) -> Effects {
     .map(|images| {
       let layers = FillLayers::mask(style).resolve(
         images,
-        &BoxBackgroundPaintContext::mask(layout, context.box_paint_offset(layout)),
+        &BoxBackgroundPaintContext::mask(layout, layout.location),
         context,
       );
 

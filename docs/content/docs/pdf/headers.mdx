@@ -20,6 +20,13 @@ const pdf = await render(<h1>Report</h1>, {
 });
 ```
 
+A header or footer is as wide as the page, as in Chrome, so a background reaches both edges. To line its text up with the page's, give it the side margins as padding.
+
+```tsx
+// [!code highlight]
+const footer = <p style={{ padding: "0 37.8px" }}>Acme Ltd</p>;
+```
+
 ## Pages that differ
 
 `pages` replaces the header or footer on some pages. Use `first`, `last`, `odd`, and `even`, and `false` for none.
