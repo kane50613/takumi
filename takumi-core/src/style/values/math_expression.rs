@@ -1053,8 +1053,8 @@ impl MathExpr {
 
   /// The expression in the range of the property it sets, which Blink's property parser passes to
   /// `CSSMathFunctionValue::Create`.
-  pub(crate) fn in_range(self, range: ValueRange) -> Self {
-    Self { range, ..self }
+  pub(in crate::style) fn set_range(&mut self, range: ValueRange) {
+    self.range = range;
   }
 
   /// The expression with Blink's `SetAllowsNegativePercentageReference`.

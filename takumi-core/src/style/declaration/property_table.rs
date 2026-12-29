@@ -106,15 +106,6 @@ pub(super) fn restrict_to_range<'i>(
     .ok_or_else(|| ValueError::invalid("a negative value is invalid here"))
 }
 
-/// Brings `value` into Blink's `kNonNegative` range, `false` for a negative literal.
-fn restrict<T: NonNegative + Clone>(value: &mut T) -> bool {
-  value
-    .clone()
-    .non_negative()
-    .map(|restricted| *value = restricted)
-    .is_some()
-}
-
 #[macro_use]
 mod macros;
 

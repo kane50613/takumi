@@ -499,7 +499,9 @@ pub(crate) fn parse_resolution<'i>(
   name: &str,
   input: &mut Parser<'i>,
 ) -> ParseResult<'i, MathExpr> {
-  parse_typed(name, input, Category::Resolution).map(|expr| expr.in_range(ValueRange::NonNegative))
+  let mut expr = parse_typed(name, input, Category::Resolution)?;
+  expr.set_range(ValueRange::NonNegative);
+  Ok(expr)
 }
 
 /// The number the math function `name` reads from `input`.

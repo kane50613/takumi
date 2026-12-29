@@ -860,7 +860,12 @@ impl LengthUnit for f32 {
 pub(crate) trait NonNegative: Sized {
   /// The value in the range, `None` for a negative literal, and a math function clamped where it
   /// computes.
-  fn non_negative(self) -> Option<Self>;
+  fn non_negative(mut self) -> Option<Self> {
+    self.restrict().then_some(self)
+  }
+
+  /// Applies the range in place. Discard the declaration if any component fails.
+  fn restrict(&mut self) -> bool;
 
   /// An interpolated value brought into the range, as Blink's interpolation types create the
   /// result with the property's `kNonNegative`.
@@ -868,8 +873,8 @@ pub(crate) trait NonNegative: Sized {
 }
 
 impl<T: NonNegative> NonNegative for Box<[T]> {
-  fn non_negative(self) -> Option<Self> {
-    self.into_iter().map(NonNegative::non_negative).collect()
+  fn restrict(&mut self) -> bool {
+    self.iter_mut().all(NonNegative::restrict)
   }
 
   fn clamp_interpolated(&mut self) {
@@ -880,11 +885,8 @@ impl<T: NonNegative> NonNegative for Box<[T]> {
 }
 
 impl<T: NonNegative> NonNegative for Option<T> {
-  fn non_negative(self) -> Option<Self> {
-    match self {
-      Some(value) => value.non_negative().map(Some),
-      None => Some(None),
-    }
+  fn restrict(&mut self) -> bool {
+    self.as_mut().is_none_or(NonNegative::restrict)
   }
 
   fn clamp_interpolated(&mut self) {
@@ -898,27 +900,29 @@ impl Length {
   /// The length with its math function's range lifted, as Blink's `InterpolableLength` reads an
   /// endpoint before the property's range applies to the result.
   pub(crate) fn without_range(&self) -> Self {
-    match self {
-      Self::Math(expr) => Self::Math(expr.clone().in_range(ValueRange::All)),
-      Self::Calculated(value) => Self::Calculated(value.clone().in_range(ValueRange::All)),
-      length => length.clone(),
+    let mut length = self.clone();
+    match &mut length {
+      Self::Math(expr) => expr.set_range(ValueRange::All),
+      Self::Calculated(value) => value.set_range(ValueRange::All),
+      _ => {}
     }
+    length
   }
 }
 
 impl NonNegative for Length {
-  fn non_negative(self) -> Option<Self> {
-    match self {
-      Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
-      length if length.literal().is_some_and(|(value, _)| value < 0.0) => None,
-      length => Some(length),
+  fn restrict(&mut self) -> bool {
+    if let Self::Math(expr) = self {
+      expr.set_range(ValueRange::NonNegative);
+      return true;
     }
+    !self.literal().is_some_and(|(value, _)| value < 0.0)
   }
 
   fn clamp_interpolated(&mut self) {
     match self {
-      Self::Math(expr) => *expr = expr.clone().in_range(ValueRange::NonNegative),
-      Self::Calculated(value) => *value = value.clone().in_range(ValueRange::NonNegative),
+      Self::Math(expr) => expr.set_range(ValueRange::NonNegative),
+      Self::Calculated(value) => value.set_range(ValueRange::NonNegative),
       length => {
         if let Some((value, unit)) = length.literal()
           && let Some(clamped) = Self::from_literal(value.max(0.0), unit)

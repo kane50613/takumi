@@ -51,17 +51,18 @@ impl AnimationTime {
 }
 
 impl NonNegative for AnimationTime {
-  fn non_negative(self) -> Option<Self> {
+  fn restrict(&mut self) -> bool {
     match self {
-      Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
-      Self::Milliseconds(value) | Self::Seconds(value) if value < 0.0 => None,
-      time => Some(time),
+      Self::Math(expr) => expr.set_range(ValueRange::NonNegative),
+      Self::Milliseconds(value) | Self::Seconds(value) if *value < 0.0 => return false,
+      _ => {}
     }
+    true
   }
 
   fn clamp_interpolated(&mut self) {
     match self {
-      Self::Math(expr) => *expr = expr.clone().in_range(ValueRange::NonNegative),
+      Self::Math(expr) => expr.set_range(ValueRange::NonNegative),
       Self::Milliseconds(value) | Self::Seconds(value) => *value = value.max(0.0),
     }
   }
@@ -355,11 +356,11 @@ impl<'i> FromCss<'i> for Animation {
     let (mut has_duration, mut has_delay) = (false, false);
 
     while !input.is_exhausted() && !next_is_comma(input) {
-      if let Ok(value) = input.try_parse(AnimationTime::from_css) {
+      if let Ok(mut value) = input.try_parse(AnimationTime::from_css) {
         // Blink's `ConsumeAnimationShorthand` offers a time to `animation-duration`, which takes
         // no negative literal, before `animation-delay`.
-        if !has_duration && let Some(duration) = value.clone().non_negative() {
-          animation.duration = duration;
+        if !has_duration && value.restrict() {
+          animation.duration = value;
           has_duration = true;
         } else if !has_delay {
           animation.delay = value;

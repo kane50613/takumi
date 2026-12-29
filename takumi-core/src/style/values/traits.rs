@@ -429,10 +429,10 @@ macro_rules! impl_length_variant {
   };
   (NonNegative for $type:ty) => {
     impl $crate::style::NonNegative for $type {
-      fn non_negative(self) -> Option<Self> {
+      fn restrict(&mut self) -> bool {
         match self {
-          Self::Length(length) => length.non_negative().map(Self::Length),
-          value => Some(value),
+          Self::Length(length) => length.restrict(),
+          _ => true,
         }
       }
 

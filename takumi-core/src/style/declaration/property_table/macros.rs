@@ -5,7 +5,7 @@ macro_rules! define_style {
   // `where builder = manual` keeps the generated constructor out of the way of a
   // hand-written one.
   // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
-  (@restrict $value:ident, true) => { restrict($value) };
+  (@restrict $value:ident, true) => { NonNegative::restrict($value) };
   (@restrict $value:ident) => { true };
   (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated(&mut $value) };
   (@clamp_interpolated $value:expr) => {};
