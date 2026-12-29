@@ -366,7 +366,7 @@ mod tests {
 
   #[test]
   fn max_bytes_sets_the_pool() {
-    assert!(keeps_stylesheets(r#"{ "cache": { "maxBytes": 1024 } }"#));
+    assert!(keeps_stylesheets(r#"{ "cache": { "maxBytes": 1048576 } }"#));
     assert!(!keeps_stylesheets(r#"{ "cache": { "maxBytes": 0 } }"#));
   }
 
