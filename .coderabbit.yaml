@@ -3,6 +3,8 @@ reviews:
   profile: chill
   poem: false
   sequence_diagrams: false
+  review_status: false
+  in_progress_fortune: false
   # Stacked pull requests target the branch below them, not the default one,
   # and would otherwise go unreviewed until the stack lands.
   auto_review:
