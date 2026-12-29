@@ -1,7 +1,6 @@
-use cssparser::Parser;
 use typed_builder::TypedBuilder;
 
-use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, impl_css_enum};
+use crate::style::{ComputedValue, impl_css_enum, values::grammar::css_value};
 
 /// Controls how text should be wrapped.
 /// Construct with [`TextWrap::builder`].
@@ -17,32 +16,12 @@ pub struct TextWrap {
 
 impl ComputedValue for TextWrap {}
 
-impl<'i> FromCss<'i> for TextWrap {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let mut mode = None;
-    let mut style = TextWrapStyle::default();
-
-    while !input.is_exhausted() {
-      if let Ok(parsed) = input.try_parse(TextWrapMode::from_css) {
-        mode = Some(parsed);
-        continue;
-      }
-
-      if let Ok(parsed) = input.try_parse(TextWrapStyle::from_css) {
-        style = parsed;
-        continue;
-      }
-
-      return Err(input.new_error_for_next_token());
-    }
-
-    Ok(TextWrap {
-      mode: mode.unwrap_or_default(),
-      style,
-    })
+// text-wrap: <text-wrap-mode> || <text-wrap-style>
+css_value! {
+  TextWrap: Repeated {
+    mode: TextWrapMode => "<text-wrap-mode>",
+    style: TextWrapStyle => "<text-wrap-style>",
   }
-
-  const VALID_TOKENS: &'static [&'static str] = &["<text-wrap-mode>", "<text-wrap-style>"];
 }
 
 impl_css_enum! {

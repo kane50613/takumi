@@ -5,8 +5,8 @@ use cssparser::{
 };
 
 use crate::style::{
-  ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, Size, SizingContext, ToCss,
-  ValueError, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
+  ComputedValue, FromCss, Length, NonNegative, ParseResult, Size, SizingContext, ToCss, ValueError,
+  ValueParser, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
 };
 
 crate::style::impl_css_enum! {
@@ -18,7 +18,7 @@ crate::style::impl_css_enum! {
     Content => "content",
     ;
     /// A `width`-style sizing value.
-    Size(Size) => Size::VALID_TOKENS, |input, mode| Size::from_css_in(input, mode)?.non_negative().ok_or_else(|| ValueError::invalid("a negative flex basis is invalid")),
+    Size(Size) => Size::VALID_TOKENS, |input| Size::from_css_in(input)?.non_negative().ok_or_else(|| ValueError::invalid("a negative flex basis is invalid")),
   }
 }
 
@@ -79,7 +79,7 @@ impl<'i> FromCss<'i> for FlexWrap {
 
   // `[ nowrap | wrap | wrap-reverse ] || balance`, per CSS Flexbox Level 2.
   // <https://drafts.csswg.org/css-flexbox-2/#balance-values>
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut wrap = None;
     let mut balance = false;
 
@@ -160,7 +160,7 @@ impl ComputedValue for FlexLineCount {}
 impl<'i> FromCss<'i> for FlexLineCount {
   const VALID_TOKENS: &'static [&'static str] = &["<number>"];
 
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let count = input.expect_integer()?;
 
     if count < 1 {
@@ -219,8 +219,9 @@ pub struct FlexFlow {
   pub wrap: FlexWrap,
 }
 
-impl<'i> FromCss<'i> for FlexFlow {
-  const VALID_TOKENS: &'static [&'static str] = &[
+// <flex-direction> || <flex-wrap>
+crate::style::values::grammar::css_value! {
+  unordered FlexFlow Any &[
     "column",
     "column-reverse",
     "nowrap",
@@ -228,39 +229,14 @@ impl<'i> FromCss<'i> for FlexFlow {
     "row-reverse",
     "wrap",
     "wrap-reverse",
-  ];
-
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let mut direction = None;
-    let mut wrap = None;
-
-    while !input.is_exhausted() {
-      if direction.is_none()
-        && let Ok(value) = input.try_parse(FlexDirection::from_css)
-      {
-        direction = Some(value);
-        continue;
-      }
-
-      if wrap.is_none()
-        && let Ok(value) = input.try_parse(FlexWrap::from_css)
-      {
-        wrap = Some(value);
-        continue;
-      }
-
-      return Err(unexpected_token!(input.next()?,));
-    }
-
-    Ok(Self {
-      direction: direction.unwrap_or_default(),
-      wrap: wrap.unwrap_or_default(),
-    })
+  ], {
+    direction = FlexDirection::from_css,
+    wrap = FlexWrap::from_css,
   }
 }
 
 impl<'i> FromCss<'i> for Flex {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     // https://developer.mozilla.org/en-US/docs/Web/CSS/flex#values
     if input
       .try_parse(|input| input.expect_ident_matching("none"))
@@ -291,7 +267,7 @@ impl<'i> FromCss<'i> for Flex {
       }
 
       if basis.is_none()
-        && let Ok(val) = input.try_parse(|input| FlexBasis::from_css_in(input, mode))
+        && let Ok(val) = input.try_value(FlexBasis::from_css_in)
       {
         basis = Some(val);
         continue;

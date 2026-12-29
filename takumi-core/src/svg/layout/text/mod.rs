@@ -30,7 +30,7 @@ fn lengths(value: &str) -> Option<Box<[Length]>> {
   let mut input = Parser::new(value);
   let mut list = Vec::new();
   while !input.is_exhausted() {
-    list.push(Length::from_css_in(&mut input, ParseMode::SvgAttribute).ok()?);
+    list.push(Length::from_css_in(&mut ParseMode::SvgAttribute.parser(&mut input)).ok()?);
     let _ = input.try_parse(Parser::expect_comma);
   }
   Some(list.into())

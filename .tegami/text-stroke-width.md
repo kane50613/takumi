@@ -4,6 +4,8 @@ packages:
   takumi-core: patch
   takumi-pdf: patch
   takumi-paint: patch
+  takumi-raster: patch
+  takumi-svg: patch
   takumi-cli: patch
   "@takumi-rs/core": patch
   "@takumi-rs/wasm": patch

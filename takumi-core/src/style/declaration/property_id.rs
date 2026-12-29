@@ -11,8 +11,8 @@ use crate::diagnostics::{WarningKind, Warnings};
 use crate::style::{
   CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
   ParseMode, ParseResult, ParsedDeclarations, PropertyMask, ShorthandId, StyleDeclaration,
-  ValueError, contains_var_references, declaration::property_table::restrict_to_range,
-  merge_enum_values, rules::selector::hash_ascii_case_insensitive, unexpected_token,
+  ValueError, ValueParser, contains_var_references, merge_enum_values,
+  rules::selector::hash_ascii_case_insensitive, unexpected_token,
 };
 
 /// A value its property does not take, and the token the parse stopped at when there is one.
@@ -63,8 +63,7 @@ impl CssWideKeyword {
   /// The keyword when it is the whole value but for a trailing `!important`, which it leaves
   /// unread, as Blink's `CSSPropertyParser::ConsumeCSSWideKeyword` takes one, so `revert-rule
   /// Display` stays a family name.
-  pub(crate) fn parse_whole_value<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Self> {
-    let keyword = Self::from_css(input)?;
+  fn whole_value<'i>(self, input: &mut Parser<'i>) -> ParseResult<'i, Self> {
     let state = input.state();
     let ends = input.is_exhausted()
       || input
@@ -77,7 +76,7 @@ impl CssWideKeyword {
     input.reset(&state);
 
     if ends {
-      return Ok(keyword);
+      return Ok(self);
     }
 
     let token = input.next()?;
@@ -374,8 +373,7 @@ impl PropertyId {
   pub(in crate::style) fn parse_declarations<'i>(
     self,
     name: &str,
-    input: &mut cssparser::Parser<'i>,
-    mode: ParseMode,
+    input: &mut ValueParser<'_, 'i>,
   ) -> ParseResult<'i, ParsedDeclarations> {
     match self {
       Self::Ignored => {
@@ -401,18 +399,30 @@ impl PropertyId {
         )])
       }
       Self::All => Ok(smallvec![StyleDeclaration::All(
-        CssWideKeyword::parse_whole_value(input)?
+        CssWideKeyword::from_css(input)?.whole_value(input)?
       )]),
       Self::Longhand(_) | Self::Shorthand(_) => {
-        if let Ok(keyword) = input.try_parse(CssWideKeyword::parse_whole_value) {
+        if let Ok(keyword) = input.try_parse(|input| {
+          CssWideKeyword::probe(input)
+            .ok_or_else(ParseError::unexpected_token)?
+            .whole_value(input)
+        }) {
           return Ok(self.expand_keyword(keyword));
         }
 
-        restrict_to_range(match self {
-          Self::Longhand(property) => smallvec![property.parse_value(input, mode)?],
-          Self::Shorthand(property) => property.parse_values(input, mode)?,
+        let mut declarations = match self {
+          Self::Longhand(property) => smallvec![property.parse_value(input)?],
+          Self::Shorthand(property) => property.parse_values(input)?,
           _ => ParsedDeclarations::new(),
-        })
+        };
+        if declarations
+          .iter_mut()
+          .all(StyleDeclaration::restrict_to_range)
+        {
+          Ok(declarations)
+        } else {
+          Err(ValueError::invalid("a negative value is invalid here"))
+        }
       }
     }
   }
@@ -444,7 +454,7 @@ impl PropertyId {
     }
 
     Parser::new(text)
-      .parse_entirely(|input| self.parse_declarations("", input, mode))
+      .parse_entirely(|input| self.parse_declarations("", &mut mode.parser(input)))
       .map_err(RejectedValue::from)
   }
 

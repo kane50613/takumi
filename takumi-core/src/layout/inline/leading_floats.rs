@@ -19,6 +19,4 @@ pub(crate) struct LeadingFloat {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LeadingFloats {
   pub(crate) floats: Vec<LeadingFloat>,
-  /// The index of the first item after them.
-  pub(crate) handled_index: usize,
 }

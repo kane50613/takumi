@@ -1,8 +1,8 @@
 use std::{fmt, str};
 
-use cssparser::{ParseError as CssParseError, Parser, Token, serialize_string};
+use cssparser::{ParseError as CssParseError, Token, serialize_string};
 
-use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss};
+use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser};
 
 /// `font-language-override`: the OpenType language system glyphs are picked under, in place of
 /// the one the content language maps to.
@@ -20,7 +20,7 @@ pub enum FontLanguageOverride {
 impl ComputedValue for FontLanguageOverride {}
 
 impl<'i> FromCss<'i> for FontLanguageOverride {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let token = input.next()?;
 
     match token {

@@ -1,11 +1,6 @@
 use std::fmt;
 
-use cssparser::{Parser, Token, match_ignore_ascii_case};
-
-use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, Length, ParseMode, ParseResult, SizingContext,
-  ToCss, discrete, unexpected_token,
-};
+use crate::style::{ComputedValue, InterpolationContext, Length, SizingContext, ToCss, discrete};
 
 /// Controls indentation of the first line, or hanging/each-line variants.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,38 +57,13 @@ impl ComputedValue for TextIndent {
   }
 }
 
-impl<'i> FromCss<'i> for TextIndent {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let mut amount = None;
-    let mut each_line = false;
-    let mut hanging = false;
-
-    while !input.is_exhausted() {
-      if amount.is_none()
-        && let Ok(length) = input.try_parse(|input| Length::parse_length_percentage(input, mode))
-      {
-        amount = Some(length);
-        continue;
-      }
-
-      match input.next()? {
-        Token::Ident(keyword) => match_ignore_ascii_case! {keyword.as_ref(),
-          "each-line" if !each_line => each_line = true,
-          "hanging" if !hanging => hanging = true,
-          _ => return Err(unexpected_token!(&Token::Ident(keyword.clone()))),
-        },
-        token => return Err(unexpected_token!(token)),
-      }
-    }
-
-    Ok(Self {
-      amount: amount.unwrap_or(Length::zero()),
-      each_line,
-      hanging,
-    })
+// <length-percentage> && hanging? && each-line?
+crate::style::values::grammar::css_value! {
+  unordered TextIndent Any &["<length>", "each-line", "hanging"], {
+    amount = Length::parse_length_percentage,
+    each_line = "each-line",
+    hanging = "hanging",
   }
-
-  const VALID_TOKENS: &'static [&'static str] = &["<length>", "each-line", "hanging"];
 }
 
 impl ToCss for TextIndent {

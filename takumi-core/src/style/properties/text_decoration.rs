@@ -1,12 +1,12 @@
 use std::{fmt, sync::Arc};
 
 use bitflags::bitflags;
-use cssparser::{Parser, Token};
+use cssparser::Token;
 use typed_builder::TypedBuilder;
 
 use crate::style::{
   AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
-  FromCss, InterpolationContext, Length, ParseMode, ParseResult, SizingContext, ToCss, discrete,
+  FromCss, InterpolationContext, Length, ParseResult, SizingContext, ToCss, ValueParser, discrete,
   impl_css_enum, unexpected_token, write_keywords,
 };
 
@@ -40,7 +40,7 @@ impl TextDecorationLines {
 }
 
 impl<'i> FromCss<'i> for TextDecorationLines {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let first_ident = input.expect_ident()?;
 
     if first_ident.eq_ignore_ascii_case("none") {
@@ -122,7 +122,7 @@ impl ComputedValue for TextDecorationInset {
 }
 
 impl<'i> FromCss<'i> for TextDecorationInset {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("auto"))
       .is_ok()
@@ -130,9 +130,9 @@ impl<'i> FromCss<'i> for TextDecorationInset {
       return Ok(Self::Auto);
     }
 
-    let start = Length::from_css_in(input, mode)?;
+    let start = Length::from_css_in(input)?;
     let end = input
-      .try_parse(|input| Length::from_css_in(input, mode))
+      .try_value(Length::from_css_in)
       .unwrap_or(start.clone());
 
     if matches!(start, Length::Auto) || matches!(end, Length::Auto) {
@@ -458,51 +458,9 @@ impl ComputedValue for TextDecoration {
   }
 }
 
-impl<'i> FromCss<'i> for TextDecoration {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let mut line = TextDecorationLines::empty();
-    let mut style = None;
-    let mut color = None;
-    let mut thickness = None;
-
-    loop {
-      if let Ok(value) = input.try_parse(TextDecorationLines::from_css) {
-        line |= value;
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(TextDecorationStyle::from_css) {
-        style = Some(value);
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(ColorInput::from_css) {
-        color = Some(value);
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(|input| TextDecorationThickness::from_css_in(input, mode))
-      {
-        thickness = Some(value);
-        continue;
-      }
-
-      if input.is_exhausted() {
-        break;
-      }
-
-      return Err(unexpected_token!(input.next()?,));
-    }
-
-    Ok(TextDecoration {
-      line,
-      style: style.unwrap_or_default(),
-      color: color.unwrap_or_default(),
-      thickness: thickness.unwrap_or_default(),
-    })
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &[
+// <text-decoration-line> || <text-decoration-style> || <color> || <text-decoration-thickness>
+crate::style::values::grammar::css_value! {
+  unordered TextDecoration Repeated &[
     "none",
     "underline",
     "line-through",
@@ -516,7 +474,12 @@ impl<'i> FromCss<'i> for TextDecoration {
     "<color>",
     "<length>",
     "<percentage>",
-  ];
+  ], {
+    line |= TextDecorationLines::from_css,
+    style = TextDecorationStyle::from_css,
+    color = ColorInput::from_css,
+    thickness = TextDecorationThickness::from_css_in,
+  }
 }
 
 impl_css_enum! {

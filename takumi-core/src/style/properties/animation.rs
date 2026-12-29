@@ -7,8 +7,8 @@ use cssparser::{
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  ComputedValue, FromCss, LinearEasing, MathExpr, NonNegative, ParseMode, ParseResult,
-  SizingContext, ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function, next_is_comma,
+  ComputedValue, FromCss, LinearEasing, MathExpr, NonNegative, ParseResult, SizingContext, ToCss,
+  ValueParser, impl_comma_list_from_css, impl_css_enum, is_math_function, next_is_comma,
   parse_nested_block, parse_time, unexpected_token,
   values::{math_expression::ValueRange, math_functions::clamp_to_f32, number::NumericLiteral},
 };
@@ -76,7 +76,7 @@ impl ComputedValue for AnimationTime {
 
 /// Blink's `ConsumeTime`, which takes a time only with its unit.
 impl<'i> FromCss<'i> for AnimationTime {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let token = input.next()?;
 
     match token {
@@ -160,7 +160,7 @@ pub enum StepPosition {
 }
 
 impl<'i> FromCss<'i> for AnimationTimingFunction {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if let Ok(function) = input.try_parse(parse_timing_keyword) {
       return Ok(function);
     }
@@ -234,7 +234,7 @@ impl Default for AnimationIterationCount {
 impl ComputedValue for AnimationIterationCount {}
 
 impl<'i> FromCss<'i> for AnimationIterationCount {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|parser| parser.expect_ident_matching("infinite"))
       .is_ok()
@@ -349,7 +349,7 @@ pub struct Animation {
 impl ComputedValue for Animation {}
 
 impl<'i> FromCss<'i> for Animation {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut animation = Self::default();
     let (mut has_duration, mut has_delay) = (false, false);
 
