@@ -8,4 +8,7 @@ if [ "$#" = 1 ]; then
 fi
 exec "${sandbox[@]}" --pids-limit=256 --memory=4g --tmpfs=/tmp:size=512m \
   -v "$RUNNER_TEMP/release:/release:ro" -v "$RUNNER_TEMP/report:/out" vendor \
-  bash -ec 'bun takumi-js/tests/vendor/compare.ts && bun test --preload ./takumi-js/tests/vendor/long.ts takumi-js/tests/long-use'
+  bash -c 'status=0
+    bun takumi-js/tests/vendor/compare.ts || status=1
+    bun test --preload ./takumi-js/tests/vendor/long.ts takumi-js/tests/long-use || status=1
+    exit $status'

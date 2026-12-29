@@ -31,7 +31,9 @@ for (const entry of manifest) {
       timeout: 30000,
     });
     if (!result.success) {
-      throw new Error(`Recording failed (${result.signalCode ?? result.exitCode})`);
+      // As JSON, since a line of the template's own could be a workflow command.
+      const stderr = JSON.stringify(result.stderr.toString().slice(-4000));
+      throw new Error(`Recording failed (${result.signalCode ?? result.exitCode}) ${stderr}`);
     }
     const calls: unknown = JSON.parse(result.stdout.toString());
     if (!Array.isArray(calls)) {

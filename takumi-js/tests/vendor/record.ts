@@ -1,9 +1,9 @@
 import { mock } from "bun:test";
-import { resolveDocument, sheetsOf, type DocumentInput } from "@takumi-rs/bindings-js";
 import * as helpers from "@takumi-rs/helpers";
-import type { FontDetails, RenderOptions } from "../../src";
-import * as primitives from "../../../takumi-pdf-js/src/primitives";
+import type { FontDetails } from "../../src";
+import * as pdf from "../../../takumi-pdf-js/src/primitives";
 import { asset, font } from "./assets";
+import { markup } from "./markup";
 
 const { file, call, args, request, options, cssExport } = await Bun.stdin.json();
 console.log = console.error;
@@ -30,49 +30,54 @@ class Renderer {
   }
 }
 mock.module("takumi-js/node", () => ({ Renderer }));
-type Options = Pick<RenderOptions, "css" | "jsx" | "stylesheets"> & {
+type Band = { header?: unknown; footer?: unknown };
+type Options = Band & {
   fonts?: Face[];
   renderer?: Renderer;
   images?: { src: string }[];
-  header?: DocumentInput;
-  footer?: DocumentInput;
   persistentImages?: { src: string }[];
+  signal?: AbortSignal;
+  pages?: Record<string, Band>;
 };
-async function capture(input: DocumentInput, opts: Options = {}, pdf = false) {
-  const { jsx, renderer, fonts, images, persistentImages, css, stylesheets, ...rest } = opts;
-  const doc = await resolveDocument(input, jsx);
-  for (const band of ["header", "footer"] as const) {
-    if (rest[band]) {
-      const { node, css } = await resolveDocument(rest[band]);
-      rest[band] = node;
-      doc.css.push(...css);
-    }
-  }
+async function bands<T extends Band>(page: T): Promise<T> {
+  return { ...page, header: await markup(page.header), footer: await markup(page.footer) };
+}
+async function capture(input: unknown, opts: Options = {}, pdf = false) {
+  const { renderer, fonts, images, persistentImages, signal: _, pages, ...rest } = opts;
+  const rules = Object.entries(pages ?? {}).map(async ([rule, page]) => [rule, await bands(page)]);
   return {
     pdf,
-    node: doc.node,
-    options: { ...rest, css: sheetsOf(css ?? stylesheets, doc.css) },
+    node: await markup(input),
+    options: {
+      ...(await bands(rest)),
+      pages: pages && Object.fromEntries(await Promise.all(rules)),
+    },
     fonts: (fonts ?? renderer?.fonts)?.map(({ name, weight, style }) => ({ name, weight, style })),
     images: (images ?? persistentImages)?.map((i) => i.src),
   };
 }
-function render(input: DocumentInput, opts?: Options, pdf = false) {
+function render(input: unknown, opts?: Options, pdf = false) {
   calls.push(capture(input, opts, pdf));
   return new Uint8Array();
 }
 class ImageResponse extends Response {
-  constructor(input: DocumentInput, opts?: Options) {
+  constructor(input: unknown, opts?: Options) {
     super(render(input, opts));
   }
 }
 for (const name of ["takumi-js/response", "@takumi-rs/image-response"]) {
   mock.module(name, () => ({ ImageResponse, default: ImageResponse }));
 }
+// Each version draws its own page counters, so only their names are recorded.
+const primitives = Object.fromEntries(
+  Object.keys(pdf).map((type) => [type, (props = {}) => ({ type, props })]),
+);
 mock.module("takumi-pdf/primitives", () => primitives);
 mock.module("takumi-js", () => ({ render }));
 mock.module("takumi-pdf", () => ({
+  ...primitives,
   PdfRenderer: Renderer,
-  render: (input: DocumentInput, opts: Options) => render(input, opts, true),
+  render: (input: unknown, opts: Options) => render(input, opts, true),
 }));
 
 const mod = await import(`${import.meta.dir}/input/${file}`);

@@ -8,7 +8,8 @@ on:
   pull_request:
     paths: ["takumi-js/tests/vendor/**", "e2e/vendor/**", ".github/workflows/vendor.yml"]
 concurrency:
-  group: vendor-${{ github.ref }}
+  # Every merge gets its own comparison. Only a newer push to a pull request cancels one.
+  group: vendor-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -49,8 +50,13 @@ jobs:
           mkdir "$RUNNER_TEMP/report" "$V/input"
           bun "$V/run.ts" > "$RUNNER_TEMP/input.json"
           bash "$V/sandbox.sh" < "$RUNNER_TEMP/input.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      # The container can leave links in its folder, and the upload would follow them.
+      - if: always()
+        run: |
+          cp -rP "$RUNNER_TEMP/report" "$RUNNER_TEMP/upload"
+          find "$RUNNER_TEMP/upload" ! -type f ! -type d -delete
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: template-differences
-          path: ${{ runner.temp }}/report
+          path: ${{ runner.temp }}/upload
