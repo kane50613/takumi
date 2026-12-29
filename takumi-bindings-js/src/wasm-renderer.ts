@@ -34,7 +34,11 @@ export class WasmModule<TInit, TSync, TOutput> {
     private readonly initAsync: (
       source?: { module_or_path: TInit | Promise<TInit> } | TInit | Promise<TInit>,
     ) => Promise<TOutput>,
-    private readonly initSyncFn: (source: { module: TSync } | TSync) => TOutput,
+    private readonly initSyncFn: (
+      source: { module: TSync | WebAssembly.Module } | TSync,
+    ) => TOutput,
+    /** What `init` loads when it is given no source. */
+    private readonly defaultSource?: () => Promise<TInit> | undefined,
   ) {}
 
   /** Starts loading the module from `source`, unless a load is under way or done. */
@@ -46,7 +50,7 @@ export class WasmModule<TInit, TSync, TOutput> {
     }
 
     if (!this.loading || this.failed) {
-      const loading = this.initAsync(source).then((output) => (this.output = output));
+      const loading = this.load(source).then((output) => (this.output = output));
 
       this.failed = false;
       // A bundler entry starts loading without awaiting it, so a failure waits for the first render.
@@ -57,6 +61,29 @@ export class WasmModule<TInit, TSync, TOutput> {
     }
 
     return this.loading;
+  }
+
+  /**
+   * Compiles bytes here. The loader wasm-bindgen generates tests its source against `Request` and
+   * `Response`, and Node.js loads its HTTP client the first time either is read.
+   */
+  private async load(
+    source?: { module_or_path: TInit | Promise<TInit> } | TInit | Promise<TInit>,
+  ): Promise<TOutput> {
+    const held = await (source ?? this.defaultSource?.());
+    const input =
+      typeof held === "object" && held !== null && "module_or_path" in held
+        ? await held.module_or_path
+        : held;
+
+    if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) {
+      return this.initSyncFn({ module: await WebAssembly.compile(input) });
+    }
+    if (input instanceof WebAssembly.Module) {
+      return this.initSyncFn({ module: input });
+    }
+
+    return this.initAsync(input === undefined ? undefined : { module_or_path: input });
   }
 
   /** Loads the module from its bytes or a compiled `WebAssembly.Module`. */
