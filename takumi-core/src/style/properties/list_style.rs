@@ -71,22 +71,18 @@ impl ToCss for ListStyleImage {
   }
 }
 
-/// The `list-style-position` property.
-#[derive(Debug, Default, Copy, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum ListStylePosition {
-  /// The marker hangs outside the item's content box.
-  #[default]
-  Outside,
-  /// The marker is the first inline content of the item.
-  Inside,
+impl_css_enum! {
+  /// The `list-style-position` property.
+  #[derive(Debug, Default, Copy, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum ListStylePosition {
+    /// The marker hangs outside the item's content box.
+    #[default]
+    Outside => "outside",
+    /// The marker is the first inline content of the item.
+    Inside => "inside",
+  }
 }
-
-impl_css_enum!(
-  ListStylePosition,
-  "outside" => ListStylePosition::Outside,
-  "inside" => ListStylePosition::Inside,
-);
 
 /// The `list-style` shorthand.
 #[derive(Debug, Default, Clone, PartialEq)]

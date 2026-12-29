@@ -7,27 +7,21 @@ use crate::style::{
   parse_comma_list,
 };
 
-/// Per-axis repeat style.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum BackgroundRepeatStyle {
-  /// Tile as many times as needed with no extra spacing
-  #[default]
-  Repeat,
-  /// Do not tile on this axis
-  NoRepeat,
-  /// Distribute leftover space evenly between tiles; edges flush with sides
-  Space,
-  /// Scale tile so an integer number fits exactly
-  Round,
+impl_css_enum! {
+  /// Per-axis repeat style.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum BackgroundRepeatStyle {
+    /// Tile as many times as needed with no extra spacing
+    #[default]
+    Repeat => "repeat",
+    /// Do not tile on this axis
+    NoRepeat => "no-repeat",
+    /// Distribute leftover space evenly between tiles; edges flush with sides
+    Space => "space",
+    /// Scale tile so an integer number fits exactly
+    Round => "round",
+  }
 }
-
-impl_css_enum!(
-  BackgroundRepeatStyle,
-  "repeat" => BackgroundRepeatStyle::Repeat,
-  "no-repeat" => BackgroundRepeatStyle::NoRepeat,
-  "space" => BackgroundRepeatStyle::Space,
-  "round" => BackgroundRepeatStyle::Round,
-);
 
 /// Combined repeat for X and Y axes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

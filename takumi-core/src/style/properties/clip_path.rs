@@ -12,21 +12,17 @@ use crate::{
   },
 };
 
-/// A `<fill-rule>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum FillRule {
-  /// The default rule - counts the number of times a ray from the point crosses the shape's edges
-  #[default]
-  NonZero,
-  /// Counts the total number of crossings - if even, the point is outside
-  EvenOdd,
+impl_css_enum! {
+  /// A `<fill-rule>`.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+  pub enum FillRule {
+    /// The default rule - counts the number of times a ray from the point crosses the shape's edges
+    #[default]
+    NonZero => "nonzero",
+    /// Counts the total number of crossings - if even, the point is outside
+    EvenOdd => "evenodd",
+  }
 }
-
-impl_css_enum!(
-  FillRule,
-  "nonzero" => FillRule::NonZero,
-  "evenodd" => FillRule::EvenOdd,
-);
 
 /// Represents radius values for circle() and ellipse() functions.
 #[derive(Debug, Clone, PartialEq, Default)]

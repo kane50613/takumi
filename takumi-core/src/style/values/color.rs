@@ -879,125 +879,88 @@ impl ColorInput {
   }
 }
 
-/// A system colour keyword, one Blink's `StyleColor::IsSystemColorIncludingDeprecated` accepts.
 // Blink's `Highlight`, `HighlightText`, `SelectedItem` and `SelectedItemText` follow the platform's
 // selection colours, which this engine has none of, so they are not parsed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum SystemColor {
-  /// `ActiveBorder`, deprecated for `ButtonBorder`.
-  ActiveBorder,
-  /// `ActiveCaption`, deprecated for `Canvas`.
-  ActiveCaption,
-  /// `ActiveText`.
-  ActiveText,
-  /// `AppWorkspace`, deprecated for `Canvas`.
-  AppWorkspace,
-  /// `Background`, deprecated for `Canvas`.
-  Background,
-  /// `ButtonBorder`.
-  ButtonBorder,
-  /// `ButtonFace`.
-  ButtonFace,
-  /// `ButtonHighlight`, deprecated for `ButtonFace`.
-  ButtonHighlight,
-  /// `ButtonShadow`, deprecated for `ButtonFace`.
-  ButtonShadow,
-  /// `ButtonText`.
-  ButtonText,
-  /// `Canvas`.
-  Canvas,
-  /// `CanvasText`.
-  CanvasText,
-  /// `CaptionText`, deprecated for `CanvasText`.
-  CaptionText,
-  /// `Field`.
-  Field,
-  /// `FieldText`.
-  FieldText,
-  /// `GrayText`.
-  GrayText,
-  /// `InactiveBorder`, deprecated for `ButtonBorder`.
-  InactiveBorder,
-  /// `InactiveCaption`, deprecated for `Canvas`.
-  InactiveCaption,
-  /// `InactiveCaptionText`, deprecated for `GrayText`.
-  InactiveCaptionText,
-  /// `InfoBackground`, deprecated for `Canvas`.
-  InfoBackground,
-  /// `InfoText`, deprecated for `CanvasText`.
-  InfoText,
-  /// `LinkText`.
-  LinkText,
-  /// `Mark`.
-  Mark,
-  /// `MarkText`.
-  MarkText,
-  /// `Menu`, deprecated for `Canvas`.
-  Menu,
-  /// `MenuText`, deprecated for `CanvasText`.
-  MenuText,
-  /// `Scrollbar`, deprecated for `Canvas`.
-  Scrollbar,
-  /// `ThreeDDarkShadow`, deprecated for `ButtonBorder`.
-  ThreeDDarkShadow,
-  /// `ThreeDFace`, deprecated for `ButtonFace`.
-  ThreeDFace,
-  /// `ThreeDHighlight`, deprecated for `ButtonBorder`.
-  ThreeDHighlight,
-  /// `ThreeDLightShadow`, deprecated for `ButtonBorder`.
-  ThreeDLightShadow,
-  /// `ThreeDShadow`, deprecated for `ButtonBorder`.
-  ThreeDShadow,
-  /// `VisitedText`.
-  VisitedText,
-  /// `Window`, deprecated for `Canvas`.
-  Window,
-  /// `WindowFrame`, deprecated for `ButtonBorder`.
-  WindowFrame,
-  /// `WindowText`, deprecated for `CanvasText`.
-  WindowText,
+impl_css_enum! {
+  [ident keyword]
+  /// A system colour keyword, one Blink's `StyleColor::IsSystemColorIncludingDeprecated` accepts.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  #[non_exhaustive]
+  pub enum SystemColor {
+    /// `ActiveBorder`, deprecated for `ButtonBorder`.
+    ActiveBorder => "activeborder",
+    /// `ActiveCaption`, deprecated for `Canvas`.
+    ActiveCaption => "activecaption",
+    /// `ActiveText`.
+    ActiveText => "activetext",
+    /// `AppWorkspace`, deprecated for `Canvas`.
+    AppWorkspace => "appworkspace",
+    /// `Background`, deprecated for `Canvas`.
+    Background => "background",
+    /// `ButtonBorder`.
+    ButtonBorder => "buttonborder",
+    /// `ButtonFace`.
+    ButtonFace => "buttonface",
+    /// `ButtonHighlight`, deprecated for `ButtonFace`.
+    ButtonHighlight => "buttonhighlight",
+    /// `ButtonShadow`, deprecated for `ButtonFace`.
+    ButtonShadow => "buttonshadow",
+    /// `ButtonText`.
+    ButtonText => "buttontext",
+    /// `Canvas`.
+    Canvas => "canvas",
+    /// `CanvasText`.
+    CanvasText => "canvastext",
+    /// `CaptionText`, deprecated for `CanvasText`.
+    CaptionText => "captiontext",
+    /// `Field`.
+    Field => "field",
+    /// `FieldText`.
+    FieldText => "fieldtext",
+    /// `GrayText`.
+    GrayText => "graytext",
+    /// `InactiveBorder`, deprecated for `ButtonBorder`.
+    InactiveBorder => "inactiveborder",
+    /// `InactiveCaption`, deprecated for `Canvas`.
+    InactiveCaption => "inactivecaption",
+    /// `InactiveCaptionText`, deprecated for `GrayText`.
+    InactiveCaptionText => "inactivecaptiontext",
+    /// `InfoBackground`, deprecated for `Canvas`.
+    InfoBackground => "infobackground",
+    /// `InfoText`, deprecated for `CanvasText`.
+    InfoText => "infotext",
+    /// `LinkText`.
+    LinkText => "linktext",
+    /// `Mark`.
+    Mark => "mark",
+    /// `MarkText`.
+    MarkText => "marktext",
+    /// `Menu`, deprecated for `Canvas`.
+    Menu => "menu",
+    /// `MenuText`, deprecated for `CanvasText`.
+    MenuText => "menutext",
+    /// `Scrollbar`, deprecated for `Canvas`.
+    Scrollbar => "scrollbar",
+    /// `ThreeDDarkShadow`, deprecated for `ButtonBorder`.
+    ThreeDDarkShadow => "threeddarkshadow",
+    /// `ThreeDFace`, deprecated for `ButtonFace`.
+    ThreeDFace => "threedface",
+    /// `ThreeDHighlight`, deprecated for `ButtonBorder`.
+    ThreeDHighlight => "threedhighlight",
+    /// `ThreeDLightShadow`, deprecated for `ButtonBorder`.
+    ThreeDLightShadow => "threedlightshadow",
+    /// `ThreeDShadow`, deprecated for `ButtonBorder`.
+    ThreeDShadow => "threedshadow",
+    /// `VisitedText`.
+    VisitedText => "visitedtext",
+    /// `Window`, deprecated for `Canvas`.
+    Window => "window",
+    /// `WindowFrame`, deprecated for `ButtonBorder`.
+    WindowFrame => "windowframe",
+    /// `WindowText`, deprecated for `CanvasText`.
+    WindowText => "windowtext",
+  }
 }
-
-impl_css_enum!(
-  ident keyword SystemColor,
-  "activeborder" => SystemColor::ActiveBorder,
-  "activecaption" => SystemColor::ActiveCaption,
-  "activetext" => SystemColor::ActiveText,
-  "appworkspace" => SystemColor::AppWorkspace,
-  "background" => SystemColor::Background,
-  "buttonborder" => SystemColor::ButtonBorder,
-  "buttonface" => SystemColor::ButtonFace,
-  "buttonhighlight" => SystemColor::ButtonHighlight,
-  "buttonshadow" => SystemColor::ButtonShadow,
-  "buttontext" => SystemColor::ButtonText,
-  "canvas" => SystemColor::Canvas,
-  "canvastext" => SystemColor::CanvasText,
-  "captiontext" => SystemColor::CaptionText,
-  "field" => SystemColor::Field,
-  "fieldtext" => SystemColor::FieldText,
-  "graytext" => SystemColor::GrayText,
-  "inactiveborder" => SystemColor::InactiveBorder,
-  "inactivecaption" => SystemColor::InactiveCaption,
-  "inactivecaptiontext" => SystemColor::InactiveCaptionText,
-  "infobackground" => SystemColor::InfoBackground,
-  "infotext" => SystemColor::InfoText,
-  "linktext" => SystemColor::LinkText,
-  "mark" => SystemColor::Mark,
-  "marktext" => SystemColor::MarkText,
-  "menu" => SystemColor::Menu,
-  "menutext" => SystemColor::MenuText,
-  "scrollbar" => SystemColor::Scrollbar,
-  "threeddarkshadow" => SystemColor::ThreeDDarkShadow,
-  "threedface" => SystemColor::ThreeDFace,
-  "threedhighlight" => SystemColor::ThreeDHighlight,
-  "threedlightshadow" => SystemColor::ThreeDLightShadow,
-  "threedshadow" => SystemColor::ThreeDShadow,
-  "visitedtext" => SystemColor::VisitedText,
-  "window" => SystemColor::Window,
-  "windowframe" => SystemColor::WindowFrame,
-  "windowtext" => SystemColor::WindowText,
-);
 
 impl SystemColor {
   /// Blink's `LayoutTheme::DefaultSystemColor`.

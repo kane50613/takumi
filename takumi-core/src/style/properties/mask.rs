@@ -8,35 +8,37 @@ use crate::{
   },
 };
 
-/// Blink's `CompositingOperator`: how a mask layer meets the layers below it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum CompositeOperator {
-  /// `add`, `source-over`.
-  #[default]
-  SourceOver,
-  /// `subtract`, `source-out`.
-  SourceOut,
-  /// `intersect`, `source-in`.
-  SourceIn,
-  /// `exclude`, `xor`.
-  Xor,
-  /// `clear`.
-  Clear,
-  /// `copy`.
-  Copy,
-  /// `source-atop`.
-  SourceAtop,
-  /// `destination-over`.
-  DestinationOver,
-  /// `destination-in`.
-  DestinationIn,
-  /// `destination-out`.
-  DestinationOut,
-  /// `destination-atop`.
-  DestinationAtop,
-  /// `plus-lighter`.
-  PlusLighter,
+impl_css_enum! {
+  /// Blink's `CompositingOperator`: how a mask layer meets the layers below it.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum CompositeOperator {
+    /// `add`, `source-over`.
+    #[default]
+    SourceOver => "add" | "source-over",
+    /// `subtract`, `source-out`.
+    SourceOut => "subtract" | "source-out",
+    /// `intersect`, `source-in`.
+    SourceIn => "intersect" | "source-in",
+    /// `exclude`, `xor`.
+    Xor => "exclude" | "xor",
+    /// `clear`.
+    Clear => "clear",
+    /// `copy`.
+    Copy => "copy",
+    /// `source-atop`.
+    SourceAtop => "source-atop",
+    /// `destination-over`.
+    DestinationOver => "destination-over",
+    /// `destination-in`.
+    DestinationIn => "destination-in",
+    /// `destination-out`.
+    DestinationOut => "destination-out",
+    /// `destination-atop`.
+    DestinationAtop => "destination-atop",
+    /// `plus-lighter`.
+    PlusLighter => "plus-lighter",
+  }
 }
 
 // Approximate: Blink takes the first four names in `mask-composite` alone and the others in
@@ -85,25 +87,20 @@ pub type CompositeOperators = Box<[CompositeOperator]>;
 
 impl_comma_list_from_css!(CompositeOperators, CompositeOperator);
 
-/// A `mask-clip` or `mask-origin` box. The SVG names take the CSS box Blink gives them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum MaskBox {
-  /// `border-box`, `stroke-box`, `view-box`.
-  #[default]
-  BorderBox,
-  /// `padding-box`.
-  PaddingBox,
-  /// `content-box`, `fill-box`.
-  ContentBox,
+impl_css_enum! {
+  /// A `mask-clip` or `mask-origin` box. The SVG names take the CSS box Blink gives them.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum MaskBox {
+    /// `border-box`, `stroke-box`, `view-box`.
+    #[default]
+    BorderBox => "border-box" | "stroke-box" | "view-box",
+    /// `padding-box`.
+    PaddingBox => "padding-box",
+    /// `content-box`, `fill-box`.
+    ContentBox => "content-box" | "fill-box",
+  }
 }
-
-impl_css_enum!(
-  MaskBox,
-  "border-box" | "stroke-box" | "view-box" => MaskBox::BorderBox,
-  "padding-box" => MaskBox::PaddingBox,
-  "content-box" | "fill-box" => MaskBox::ContentBox
-);
 
 impl From<MaskBox> for BackgroundClip {
   fn from(value: MaskBox) -> Self {
