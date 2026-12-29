@@ -1,8 +1,9 @@
 //! Blink's [`InlineNode`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node.cc).
 
-use std::{mem::take, ptr, rc::Rc};
+use std::{ptr, rc::Rc};
 
 use icu_properties::props::Script;
+use smallvec::{SmallVec, smallvec};
 
 use crate::{
   fonts::{
@@ -43,7 +44,7 @@ use crate::{
 /// A box's content in Blink's child order: the marker, the box's own text, then its children.
 #[derive(Clone, Copy)]
 enum Child<'c> {
-  OwnText,
+  Text(&'c str),
   Box(&'c RenderNode),
 }
 
@@ -53,7 +54,7 @@ struct Frame<'c> {
   parent: Option<&'c RenderNode>,
   is_inline: bool,
   marker: Option<&'c RenderNode>,
-  own_text: bool,
+  own_text: Option<&'c str>,
   children: &'c [RenderNode],
 }
 
@@ -85,7 +86,7 @@ impl<'c> Frame<'c> {
       parent,
       is_inline,
       marker: node.marker(),
-      own_text: true,
+      own_text: node.own_text(),
       children: if has_inline_children {
         node.children_after_marker()
       } else {
@@ -99,8 +100,8 @@ impl<'c> Frame<'c> {
       return Some(Child::Box(marker));
     }
 
-    if take(&mut self.own_text) {
-      return Some(Child::OwnText);
+    if let Some(text) = self.own_text.take() {
+      return Some(Child::Text(text));
     }
 
     self.children.split_off_first().map(Child::Box)
@@ -146,8 +147,13 @@ impl<'c> InlineNode<'c> {
 
   /// Blink's `CollectInlinesInternal`: the items and text content of the context.
   pub(crate) fn collect_inlines(self) -> InlineNodeData<'c> {
-    let mut builder = InlineItemsBuilder::new();
-    let mut stack = vec![Frame::root(self.block)];
+    let root = Frame::root(self.block);
+    let mut builder = InlineItemsBuilder::with_capacity(
+      root.children.len()
+        + usize::from(root.own_text.is_some())
+        + usize::from(root.marker.is_some()),
+    );
+    let mut stack: SmallVec<[Frame<'c>; 2]> = smallvec![root];
     let mut previous_character = PreviousCharacter::new();
 
     builder.enter_block(self.block);
@@ -164,15 +170,13 @@ impl<'c> InlineNode<'c> {
       let parent = frame.node;
 
       match child {
-        Child::OwnText => {
-          if let Some(text) = frame.node.own_text() {
-            let text = previous_character.transform_text(&frame.node.context.style, text);
+        Child::Text(text) => {
+          let text = previous_character.transform_text(&frame.node.context.style, text);
 
-            builder.append_text(&text, LayoutObject::Text(frame.node));
+          builder.append_text(&text, LayoutObject::Text(frame.node));
 
-            if frame.is_symbol_marker_text() {
-              builder.set_is_symbol_marker();
-            }
+          if frame.is_symbol_marker_text() {
+            builder.set_is_symbol_marker();
           }
         }
         Child::Box(node) => {

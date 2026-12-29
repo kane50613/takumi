@@ -186,9 +186,9 @@ pub(crate) struct InlineItemsBuilder<'c> {
 }
 
 impl<'c> InlineItemsBuilder<'c> {
-  pub(crate) fn new() -> Self {
+  pub(crate) fn with_capacity(capacity: usize) -> Self {
     Self {
-      items: InlineItems::new(),
+      items: InlineItems::with_capacity(capacity),
       text: String::new(),
       boxes: Vec::new(),
       bidi_context: Vec::new(),
