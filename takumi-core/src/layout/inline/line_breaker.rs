@@ -402,8 +402,7 @@ pub(crate) struct LineBreaker<'a, 'b, 'c> {
   #[cfg(feature = "fragmentation")]
   resume_block_in_inline_in_same_flow: bool,
   current_style: Option<&'c RenderContext>,
-  break_iterator: Rc<LineBreakIterator<'a>>,
-  shaper: Rc<HarfBuzzShaper<'a>>,
+  break_iterator: LineBreakIterator<'a>,
   hyphen_index: Option<usize>,
   has_any_hyphens: bool,
   trailing_collapsible_space: Option<TrailingCollapsibleSpace>,
@@ -430,7 +429,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     atomic_inline: &'b mut dyn AtomicInlineLayout<'c>,
     exclusion_space: &'b mut ExclusionSpace,
   ) -> Self {
-    let break_iterator = Rc::new(items_data.break_iterator(BreakOptions::default()));
+    let break_iterator = items_data.break_iterator(BreakOptions::default());
     let mut line_breaker = Self {
       node,
       items_data,
@@ -468,7 +467,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       resume_block_in_inline_in_same_flow: false,
       current_style: None,
       break_iterator,
-      shaper: Rc::new(HarfBuzzShaper::new(&items_data.text_content)),
       hyphen_index: None,
       has_any_hyphens: false,
       trailing_collapsible_space: None,
@@ -1324,8 +1322,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   /// Blink's `ShapeText`: shapes `start..end` of the item again, with its spacing.
   fn shape_text(
     items_data: &InlineNodeData<'_>,
-    shaper: &HarfBuzzShaper,
-    text: &str,
     item: &InlineItem<'_>,
     start: usize,
     end: usize,
@@ -1337,10 +1333,12 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
         item.direction(),
       ));
     };
+    let text = &items_data.text_content;
+    let shaper = HarfBuzzShaper::new(text);
     let font = items_data.fonts.get(object.context());
     let mut shape_result = match &items_data.segments {
       Some(segments) => {
-        segments.shape_text(shaper, &font, item.direction(), start, end, item.index)
+        segments.shape_text(&shaper, &font, item.direction(), start, end, item.index)
       }
       None => {
         let mut range = item.create_run_segmenter_range();
@@ -1386,11 +1384,9 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     debug_assert_eq!(item_shape_result.end_index() as usize, item.end_offset());
 
     let items_data = self.items_data;
-    let text = self.text();
-    let break_iterator = Rc::clone(&self.break_iterator);
-    let shaper = Rc::clone(&self.shaper);
+    let break_iterator = self.break_iterator.clone();
     let mut breaker = ShapingLineBreaker::new(item_shape_result, &break_iterator, |start, end| {
-      Self::shape_text(items_data, &shaper, text, item, start, end)
+      Self::shape_text(items_data, item, start, end)
     });
 
     breaker.set_line_start(line_info.start_offset());
@@ -1789,8 +1785,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     let end_result = Self::shape_text(
       self.items_data,
-      &self.shaper,
-      self.text(),
       item,
       last_safe.max(start_offset),
       end_offset,
@@ -3585,7 +3579,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
   /// `SetStrictness` switch one lazily.
   fn set_break_iterator(&mut self, options: BreakOptions) {
     if self.break_iterator.options != options {
-      self.break_iterator = Rc::new(self.items_data.break_iterator(options));
+      self.break_iterator = self.items_data.break_iterator(options);
     }
   }
 
@@ -3780,15 +3774,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
           }
         } else {
           positions.position_for_offset(end_safe_offset)
-            + Self::shape_text(
-              self.items_data,
-              &self.shaper,
-              text,
-              item,
-              end_safe_offset,
-              end_offset,
-            )
-            .width()
+            + Self::shape_text(self.items_data, item, end_safe_offset, end_offset).width()
         };
 
         is_hyphenated = if end_offset == item_result.end_offset() {

@@ -10,6 +10,7 @@ use std::{
 };
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 use super::{
   inline_break_token::BreakTokenStyle,
@@ -91,6 +92,8 @@ impl<'c> InlineData<'c> {
   }
 }
 
+type BreakOpportunities = SmallVec<[(BreakOptions, Rc<[bool]>); 1]>;
+
 /// Blink's `InlineNodeData`, without first-line items, SVG text, ruby, initial letters, or text
 /// emphasis.
 #[derive(Debug, Default)]
@@ -109,7 +112,7 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) fonts: StyleFonts,
   /// The soft wrap opportunities of `text_content` per break type, which every line breaking pass
   /// shares.
-  pub(crate) break_opportunities: RefCell<FxHashMap<BreakOptions, Rc<[bool]>>>,
+  pub(crate) break_opportunities: RefCell<BreakOpportunities>,
   /// Where each paragraph after a line feed starts, and the direction its first strong character
   /// gives it, for `unicode-bidi: plaintext`.
   pub(crate) plaintext_paragraphs: OnceCell<Vec<(usize, TextDirection)>>,
@@ -156,14 +159,15 @@ impl<'c> InlineNodeData<'c> {
   /// An iterator over the soft wrap opportunities of `text_content` under `options`, computed
   /// once.
   pub(crate) fn break_iterator(&self, options: BreakOptions) -> LineBreakIterator<'_> {
-    let breakable = Rc::clone(
-      self
-        .break_opportunities
-        .borrow_mut()
-        .entry(options)
-        .or_insert_with(|| LineBreakIterator::opportunities(&self.text_content, options)),
-    );
-
+    let mut cache = self.break_opportunities.borrow_mut();
+    let breakable = match cache.iter().find(|(key, _)| *key == options) {
+      Some((_, breaks)) => Rc::clone(breaks),
+      None => {
+        let breaks = LineBreakIterator::opportunities(&self.text_content, options);
+        cache.push((options, Rc::clone(&breaks)));
+        breaks
+      }
+    };
     LineBreakIterator::with_opportunities(&self.text_content, breakable, options)
   }
 
