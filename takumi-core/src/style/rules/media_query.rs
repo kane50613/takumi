@@ -1,4 +1,5 @@
 use cssparser::ParseError as CssParseError;
+use std::sync::Arc;
 
 use cssparser::*;
 
@@ -204,12 +205,13 @@ impl MediaCondition {
 /// A comma-separated list of media queries, matching if any query matches.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MediaQueryList {
-  queries: Vec<MediaQuery>,
+  queries: Arc<[MediaQuery]>,
 }
 
 impl MediaQueryList {
   pub(super) fn heap_bytes(&self) -> usize {
-    self.queries.allocated_bytes()
+    size_of_val(&*self.queries)
+      + 2 * size_of::<usize>()
       + self
         .queries
         .iter()
@@ -221,9 +223,9 @@ impl MediaQueryList {
 
 impl MediaFeatureComparison {
   fn parse<'i>(input: &mut Parser<'i>) -> Result<Self, ParseError<StyleSheetParseError>> {
-    let token = input.next()?.clone();
+    let token = input.next()?;
 
-    match token {
+    match *token {
       Token::Delim('=') => Ok(Self::Equal),
       Token::Delim(direction @ ('<' | '>')) => {
         let or_equal = input.try_parse(|input| input.expect_delim('=')).is_ok();
@@ -595,7 +597,7 @@ impl MediaCondition {
   /// `( <media-condition> ) | ( <media-feature> ) | <general-enclosed>`, as Blink's
   /// `ConditionalParser::ConsumeInner` falls back to `ConsumeGeneralEnclosed`.
   fn parse_in_parens<'i>(input: &mut Parser<'i>) -> Result<Self, ParseError<StyleSheetParseError>> {
-    let token = input.next()?.clone();
+    let token = input.next()?;
 
     if let Token::Function(_) = token {
       return input.parse_nested_block(|input| {
@@ -604,7 +606,7 @@ impl MediaCondition {
       });
     }
 
-    if token != Token::ParenthesisBlock {
+    if *token != Token::ParenthesisBlock {
       return Err(CssParseError::unexpected_token());
     }
 
@@ -881,17 +883,19 @@ impl MediaQueryList {
     input: &mut Parser<'i>,
   ) -> Result<Self, ParseError<StyleSheetParseError>> {
     Ok(Self {
-      queries: input.parse_comma_separated(|input| {
-        let query = input
-          .try_parse(MediaQuery::parse)
-          .ok()
-          .filter(|_| input.is_exhausted())
-          .unwrap_or_else(MediaQuery::not_all);
+      queries: input
+        .parse_comma_separated(|input| {
+          let query = input
+            .try_parse(MediaQuery::parse)
+            .ok()
+            .filter(|_| input.is_exhausted())
+            .unwrap_or_else(MediaQuery::not_all);
 
-        Self::skip_malformed_query(input)?;
+          Self::skip_malformed_query(input)?;
 
-        Ok(query)
-      })?,
+          Ok(query)
+        })?
+        .into(),
     })
   }
 
@@ -901,11 +905,11 @@ impl MediaQueryList {
     let condition = input.try_parse(MediaCondition::parse).ok()?;
 
     Some(Self {
-      queries: vec![MediaQuery {
+      queries: Arc::from([MediaQuery {
         media_type: MediaType::All,
         condition: Some(condition),
         negated: false,
-      }],
+      }]),
     })
   }
 

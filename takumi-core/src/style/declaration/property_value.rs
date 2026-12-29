@@ -3,15 +3,7 @@
 
 use std::{any::Any, mem};
 
-use crate::style::{SizingContext, values::*};
-
-/// Where between two keyframes a value is, and what it resolves against.
-#[derive(Clone, Copy)]
-pub(crate) struct InterpolationContext<'a> {
-  pub(crate) progress: f32,
-  pub(crate) sizing: &'a SizingContext,
-  pub(crate) current_color: AbsoluteColor,
-}
+use crate::style::values::*;
 
 /// Any property's value.
 pub(crate) type AnyValue = dyn PropertyValue;
@@ -48,13 +40,7 @@ impl<T: ComputedValue + PartialEq + 'static> PropertyValue for T {
 
   fn set_between(&mut self, from: &AnyValue, to: &AnyValue, context: &InterpolationContext<'_>) {
     if let Some((from, to)) = typed(from).zip(typed(to)) {
-      self.interpolate(
-        from,
-        to,
-        context.progress,
-        context.sizing,
-        context.current_color,
-      );
+      *self = context.between(from, to);
     }
   }
 }

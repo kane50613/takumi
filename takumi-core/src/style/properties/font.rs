@@ -73,10 +73,10 @@ impl<'i> FromCss<'i> for FontShorthand {
       if stretch.is_none()
         && let Ok(value) = input.try_parse(|input| -> ParseResult<'i, FontStretch> {
           let start = input.state();
-          let token = input.next()?.clone();
+          let token = input.next()?;
 
           if !matches!(token, Token::Ident(_)) {
-            return Err(unexpected_token!(&token));
+            return Err(unexpected_token!(token));
           }
 
           input.reset(&start);

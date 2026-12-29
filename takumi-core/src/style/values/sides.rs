@@ -5,8 +5,8 @@ use cssparser::Parser;
 use crate::{
   geometry::Rect,
   style::{
-    AbsoluteColor, ComputedValue, CssExpectedMessage, FromCss, Length, NonNegative, ParseMode,
-    ParseResult, SizingContext, ToCss,
+    ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative,
+    ParseMode, ParseResult, SizingContext, ToCss,
   },
 };
 
@@ -76,7 +76,7 @@ impl<T: Default> Default for Sides<T> {
 
 impl<T: Clone> From<T> for Sides<T> {
   fn from(value: T) -> Self {
-    Self(array::from_fn(|_| value.clone()))
+    Self(array::repeat(value))
   }
 }
 
@@ -87,17 +87,8 @@ impl<T: ComputedValue> ComputedValue for Sides<T> {
     }
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    for ((value, from), to) in self.0.iter_mut().zip(&from.0).zip(&to.0) {
-      value.interpolate(from, to, progress, sizing, current_color);
-    }
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(array::from_fn(|i| at.between(&from.0[i], &to.0[i])))
   }
 }
 
