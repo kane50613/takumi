@@ -47,6 +47,7 @@ impl SubgriddedItemData {
 pub(crate) struct GridTreeNode {
   pub(crate) node: NodeId,
   pub(crate) grid_items: GridItems,
+  pub(crate) parent: Option<SubgriddedItemData>,
   pub(crate) layout_data: GridLayoutData,
   pub(crate) subtree_size: usize,
 }
@@ -65,12 +66,17 @@ pub(crate) struct GridSizingTree {
 
 impl GridSizingTree {
   /// Blink's `AddToPreorderTraversal`: the index of `node`.
-  pub(crate) fn add_to_preorder_traversal(&mut self, node: NodeId) -> usize {
+  pub(crate) fn add_to_preorder_traversal(
+    &mut self,
+    node: NodeId,
+    parent: Option<SubgriddedItemData>,
+  ) -> usize {
     let index = self.tree_data.len();
 
     self.subgrid_index_lookup_map.insert(node, index);
     self.tree_data.push(GridTreeNode {
       node,
+      parent,
       grid_items: GridItems::default(),
       layout_data: GridLayoutData::default(),
       subtree_size: 1,
@@ -89,16 +95,7 @@ impl GridSizingTree {
     let has_standalone_columns =
       !layout_data.has_subgridded_axis(GridTrackSizingDirection::ForColumns);
     let has_standalone_rows = !layout_data.has_subgridded_axis(GridTrackSizingDirection::ForRows);
-    let mut child_subgrid_index = index + 1;
-    let mut subtree_size = 1;
-
     for (item_index, item) in grid_items.iter().enumerate() {
-      if item.is_subgrid() {
-        let size = self.tree_data[child_subgrid_index].subtree_size;
-
-        subtree_size += size;
-        child_subgrid_index += size;
-      }
       if (has_standalone_columns || item.has_subgridded_columns)
         && (has_standalone_rows || item.has_subgridded_rows)
       {
@@ -119,6 +116,7 @@ impl GridSizingTree {
       self.tree_has_baselines = true;
     }
 
+    let subtree_size = self.tree_data.len() - index;
     let tree_node = &mut self.tree_data[index];
 
     tree_node.subtree_size = subtree_size;
@@ -136,21 +134,35 @@ impl GridSizingTree {
 
   /// The indices of the subtrees the subtree at `index` holds, in its items' order: Blink's
   /// `FirstChild` and `NextSibling`.
-  pub(crate) fn children(&self, index: usize) -> Vec<usize> {
-    let end = index + self.tree_data[index].subtree_size;
-    let mut children = Vec::new();
-    let mut child = index + 1;
-
-    while child < end {
-      children.push(child);
-      child += self.tree_data[child].subtree_size;
-    }
-    children
+  pub(crate) fn children(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+    let end = index + self.node(index).subtree_size;
+    let mut next = index + 1;
+    std::iter::from_fn(move || {
+      if next >= end {
+        return None;
+      }
+      let child = next;
+      next += self.node(child).subtree_size;
+      Some(child)
+    })
   }
 
   /// Blink's `LookupSubgriddedItemData`.
   pub(crate) fn lookup_subgridded_item_data(&self, item: &GridItemData) -> SubgriddedItemData {
     self.subgridded_item_data_lookup_map[&item.node]
+  }
+
+  pub(crate) fn local_item<'a>(
+    &'a self,
+    index: usize,
+    item: &'a GridItemData,
+  ) -> (&'a GridItemData, &'a GridLayoutData) {
+    if item.is_subgridded_to_parent_grid {
+      let parent = self.lookup_subgridded_item_data(item);
+      (parent.item(self), parent.parent_layout_data(self))
+    } else {
+      (item, &self.node(index).layout_data)
+    }
   }
 
   /// Blink's `LookupSubgridIndex`.
@@ -283,19 +295,17 @@ impl GridLayoutSubtree {
 
   /// Blink's `FirstChild` and `NextSibling`: the subtrees of the subgrids of this one's root, in
   /// its items' order.
-  pub(crate) fn children(&self) -> Vec<GridLayoutSubtree> {
+  pub(crate) fn children(&self) -> impl Iterator<Item = Self> + '_ {
     let end = self.subtree_root + self.root().subtree_size;
-    let mut children = Vec::new();
-    let mut child = self.subtree_root + 1;
-
-    while child < end {
-      children.push(Self {
-        layout_tree: Rc::clone(&self.layout_tree),
-        subtree_root: child,
-      });
-      child += self.layout_tree.tree_data[child].subtree_size;
-    }
-    children
+    let mut next = self.subtree_root + 1;
+    std::iter::from_fn(move || {
+      if next >= end {
+        return None;
+      }
+      let child = Self::at(Rc::clone(&self.layout_tree), next);
+      next += child.root().subtree_size;
+      Some(child)
+    })
   }
 
   /// Blink's `HasUnresolvedGeometry`.
