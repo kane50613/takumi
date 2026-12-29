@@ -461,7 +461,7 @@ impl TagGroup {
     self.tag.write_kind(&mut struct_elem, sc);
     struct_elem.parent(parent_ref);
 
-    if let Some(id) = self.tag.id() {
+    if let Some(id) = &self.tag.id {
       match id_tree.entry(id.clone()) {
         Entry::Vacant(vacant) => {
           struct_elem.id(Str(id.as_bytes()));
@@ -473,69 +473,51 @@ impl TagGroup {
       }
     }
 
-    if self.tag.can_have_title() && self.tag.title().is_none_or(str::is_empty) {
+    if self.tag.can_have_title() && self.tag.title.as_deref().is_none_or(str::is_empty) {
       sc.register_validation_error(ValidationError::MissingHeadingTitle);
     }
 
-    if self.tag.should_have_alt() && self.tag.alt_text().is_none_or(str::is_empty) {
+    if self.tag.should_have_alt() && self.tag.alt_text.as_deref().is_none_or(str::is_empty) {
       sc.register_validation_error(ValidationError::MissingAltText(self.tag.location));
     }
 
     // TODO: Once we have a generalized mechanism for validating tag trees,
     // validate TH-outside-THead structure for PDF < 1.5.
 
-    for attr in self.tag.attrs.iter() {
-      let Attr::Struct(attr) = attr else {
-        continue;
-      };
-      match attr {
-        StructAttr::Id(_) => (), // Handled above
-        StructAttr::Title(title) => {
-          struct_elem.title(TextStr(title));
-        }
-        StructAttr::AltText(alt) => {
-          struct_elem.alt(TextStr(alt));
-        }
+    if let Some(alt) = &self.tag.alt_text {
+      struct_elem.alt(TextStr(alt));
+    }
 
-        // Not really an attribute
-        StructAttr::HeadingLevel(_) => (),
-      }
+    if let Some(title) = &self.tag.title {
+      struct_elem.title(TextStr(title));
     }
 
     let mut attributes = LazyCell::new(|| struct_elem.attributes());
 
     // Lazily initialize the list attributes to avoid an empty array.
     let mut list_attributes = LazyCell::new(|| attributes.push().list());
-    for attr in self.tag.attrs.iter() {
-      let Attr::List(attr) = attr else {
-        continue;
-      };
-      match attr {
-        ListAttr::Numbering(numbering) => {
-          list_attributes.list_numbering(numbering.to_pdf());
-        }
-      }
+
+    if let Some(numbering) = self.tag.numbering {
+      list_attributes.list_numbering(numbering.to_pdf());
     }
+
     list_attributes.finish();
 
     // Lazily initialize the table attributes to avoid an empty array.
     let mut table_attributes = LazyCell::new(|| attributes.push().table());
-    for attr in self.tag.attrs.iter() {
-      let Attr::Table(attr) = attr else {
-        continue;
-      };
-      match attr {
-        TableAttr::HeaderScope(scope) => {
-          table_attributes.scope(scope.to_pdf());
-        }
-        TableAttr::RowSpan(n) => {
-          table_attributes.row_span(n.get() as i32);
-        }
-        TableAttr::ColSpan(n) => {
-          table_attributes.col_span(n.get() as i32);
-        }
-      }
+
+    if let Some(scope) = self.tag.scope {
+      table_attributes.scope(scope.to_pdf());
     }
+
+    if let Some(n) = self.tag.row_span {
+      table_attributes.row_span(n.get() as i32);
+    }
+
+    if let Some(n) = self.tag.col_span {
+      table_attributes.col_span(n.get() as i32);
+    }
+
     table_attributes.finish();
 
     attributes.finish();
