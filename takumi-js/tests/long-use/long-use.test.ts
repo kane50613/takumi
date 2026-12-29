@@ -16,6 +16,13 @@ if (!(seconds > 0 && Number.isFinite(seconds))) {
 
 const megabytes = (bytes: number) => Math.round(bytes / 1024 / 1024);
 
+// Before a render starts it rejects with the signal's reason, and later as the native addon does.
+function isAbort(error: unknown): boolean {
+  return (
+    error instanceof Error && (error.name === "TimeoutError" || error.message === "AbortError")
+  );
+}
+
 function memory(): number {
   Bun.gc(true);
   return process.memoryUsage().rss;
@@ -48,7 +55,7 @@ async function useRoughly(backend: Backend) {
       try {
         await draw(seed, signal);
       } catch (error) {
-        if (!(error instanceof DOMException && error.name === "TimeoutError")) {
+        if (!isAbort(error)) {
           throw error;
         }
         count.aborted++;
