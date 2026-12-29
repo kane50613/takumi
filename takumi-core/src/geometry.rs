@@ -317,22 +317,6 @@ impl Rect<f32> {
     }
   }
 
-  /// Whether the rect has both dimensions above zero.
-  pub(crate) fn has_area(&self) -> bool {
-    self.left < self.right && self.top < self.bottom
-  }
-
-  /// The rect both cover, none where they do not overlap.
-  pub fn intersection(&self, other: &Self) -> Option<Self> {
-    Self::from_ltrb(
-      self.left.max(other.left),
-      self.top.max(other.top),
-      self.right.min(other.right),
-      self.bottom.min(other.bottom),
-    )
-    .filter(Self::has_area)
-  }
-
   /// The rect between the edges, none unless it is finite and not inverted.
   pub fn from_ltrb(left: f32, top: f32, right: f32, bottom: f32) -> Option<Self> {
     let rect = Self {
@@ -388,6 +372,11 @@ impl Rect<f32> {
     Self::from_xywh(x, y, width, height).filter(Self::has_area)
   }
 
+  /// Whether the rect has both dimensions above zero.
+  pub(crate) fn has_area(&self) -> bool {
+    self.left < self.right && self.top < self.bottom
+  }
+
   /// The smallest rect holding both.
   pub(crate) fn union(&self, other: &Self) -> Self {
     Self {
@@ -396,6 +385,17 @@ impl Rect<f32> {
       top: self.top.min(other.top),
       bottom: self.bottom.max(other.bottom),
     }
+  }
+
+  /// The rect both cover, none where they do not overlap.
+  pub(crate) fn intersection(&self, other: &Self) -> Option<Self> {
+    Self::from_ltrb(
+      self.left.max(other.left),
+      self.top.max(other.top),
+      self.right.min(other.right),
+      self.bottom.min(other.bottom),
+    )
+    .filter(Self::has_area)
   }
 
   /// The edges as bits, to key a cache by the rect.

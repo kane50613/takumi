@@ -3,14 +3,16 @@ import { type FromJsxOptions, fromJsx } from "@takumi-rs/helpers/jsx";
 import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
 import type { ReactNode } from "react";
 import type { SourceExtras } from "./prepared";
-import type { ImagesInput } from "./renderer";
+import type { FontLoader, ImagesInput } from "./renderer";
 import { type JsonSource, toNativeSource } from "./node-source";
 
 /** The resources and JSX settings shared by PDF and paint documents. @internal */
 export type DocumentOptions = Pick<
   SourceExtras,
-  "fonts" | "fontFamilies" | "signal" | "loadFallbacks" | "graphemeImages"
+  "fontFamilies" | "signal" | "loadFallbacks" | "graphemeImages"
 > & {
+  /** Fonts to register before layout, deduped across calls. */
+  fonts?: FontLoader[];
   /** JSX conversion options, including the prop that supplies Tailwind classes. */
   jsx?: FromJsxOptions;
   /** Pre-fetched images for the document's URLs. */
@@ -20,6 +22,11 @@ export type DocumentOptions = Pick<
   /** Default BCP-47 language tag of the document. */
   lang?: string;
 };
+
+/** The options `T` as a call takes them, where `fonts` may be a promise. @internal */
+export type WithPromisedFonts<T extends DocumentOptions> = T extends unknown
+  ? Omit<T, "fonts"> & Pick<SourceExtras, "fonts">
+  : never;
 
 /**
  * A document a takumi package renders: a node tree, JSX, Hono's markup, or HTML markup.

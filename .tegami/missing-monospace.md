@@ -10,7 +10,7 @@ packages:
 
 # Warn when no font provides `monospace`
 
-Takumi warns when a font stack reaches `monospace` and no font provides it. It also stops warning about missing named families after the first available family. For example, `'Geist Mono', Courier, monospace` produces no warnings when Geist Mono is available. Assign the keyword to a fixed-width font to clear the warning.
+Takumi warns when a font stack you wrote reaches `monospace` and no font provides it. The default style of elements such as `<code>` and `<pre>` does not warn. It also stops warning about missing named families after the first available family. For example, `'Geist Mono', Courier, monospace` produces no warnings when Geist Mono is available. Assign the keyword to a fixed-width font to clear the warning.
 
 ```ts
 // Before

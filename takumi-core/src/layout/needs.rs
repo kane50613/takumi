@@ -22,11 +22,11 @@ use crate::{
     node::{ImageSourceInput, NodeKind, is_image_reference, resolve_image},
     tree::RenderNode,
   },
-  resources::{
-    font::Fonts,
-    image::{ImageSource, is_svg_like},
+  resources::image::{ImageSource, is_svg_like},
+  style::{
+    BackgroundImage, Display, Float, FontFamilyToken, FontVariantCaps, GenericFamilyType,
+    IgnoredDeclaration, find_keyframes,
   },
-  style::{BackgroundImage, Display, Float, FontVariantCaps, IgnoredDeclaration, find_keyframes},
   text::character::{treat_as_space, treat_as_zero_width_space},
 };
 
@@ -146,6 +146,9 @@ struct NeedsCollector {
   /// faces.
   walked: FxHashMap<*const FontFallbackList, (Rc<FontFallbackList>, WalkedCharacters)>,
   files: FontFiles,
+  /// The fallback lists whose families were checked, each by whether an element's default style
+  /// named them.
+  checked: FxHashSet<(*const FontFallbackList, bool)>,
   /// The characters `needs.missing_characters` holds.
   missing: FxHashSet<char>,
   /// The graphemes `needs.fallbacks` holds.
@@ -330,7 +333,7 @@ impl NeedsCollector {
           &context,
         )));
 
-        self.add_text(context.fonts(), &font, text);
+        self.add_text(&context, &font, text);
       }
     }
     #[cfg(not(feature = "svg"))]
@@ -366,11 +369,9 @@ impl NeedsCollector {
           self.needs.images.insert(src.to_string());
         }
       } else {
-        self.add_text(
-          context.fonts(),
-          &data.fonts.get(object.context()),
-          item_text,
-        );
+        let context = object.context();
+
+        self.add_text(context, &data.fonts.get(context), item_text);
       }
     }
 
@@ -396,16 +397,27 @@ impl NeedsCollector {
 
   /// Adds the pending faces `font` would load to draw `text`, the loaded `@font-face` files it draws
   /// with, and the characters it has no face for, at Blink's `SymbolsIterator` priorities.
-  fn add_text(&mut self, fonts: &Fonts, font: &Font, text: &str) {
+  fn add_text(&mut self, context: &RenderContext, font: &Font, text: &str) {
+    let fonts = context.fonts();
     let list = &font.fallback_list;
+    let is_preset = context.style.inherited_data.font_family.is_preset();
 
-    if !self.walked.contains_key(&Rc::as_ptr(list)) {
+    if self.checked.insert((Rc::as_ptr(list), is_preset)) {
       let key = &font.description.fallback;
+      let missing = key
+        .family
+        .tokens()
+        .iter()
+        .take_while(|family| fonts.family_faces(family, &key.selection).is_none())
+        .filter_map(|family| match family {
+          FontFamilyToken::Owned(name) => Some(name.as_str()),
+          FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace) if !is_preset => {
+            Some(generic.keyword())
+          }
+          FontFamilyToken::Generic(_) => None,
+        });
 
-      for family in fonts
-        .missing_families(key)
-        .chain(fonts.missing_fallback_families(&key.selection))
-      {
+      for family in missing.chain(fonts.missing_fallback_families(&key.selection)) {
         if self.unresolved.insert(fold_family_name(family)) {
           self.needs.unresolved_families.push(family.to_owned());
         }
@@ -609,7 +621,7 @@ mod tests {
       font::{Fonts, PendingFontFace},
       unicode_range::{UnicodeRange, UnicodeRangeSet},
     },
-    style::{SizingContext, StyleSheet},
+    style::{SizingContext, Style, StyleDeclarationBlock, StyleSheet},
     viewport::Viewport,
   };
 
@@ -912,6 +924,27 @@ mod tests {
     .needs();
 
     assert_eq!(needs.unresolved_families, ["monospace"]);
+  }
+
+  #[test]
+  fn monospace_is_missing_only_where_the_author_wrote_it() {
+    let code = |style: &str| {
+      Node::container([Node::text("a")])
+        .with_preset(Style::from(StyleDeclarationBlock::parse_loosy(
+          "font-family: monospace",
+        )))
+        .with_style(Style::from(StyleDeclarationBlock::parse_loosy(style)))
+    };
+    let families = |children: Vec<Node>| render_tree(children, "").needs().unresolved_families;
+
+    assert!(families(vec![code("")]).is_empty());
+    assert_eq!(families(vec![code("font-family: Missing")]), ["Missing"]);
+    for children in [
+      vec![code(""), code("font-family: monospace")],
+      vec![code("font-family: monospace"), code("")],
+    ] {
+      assert_eq!(families(children), ["monospace"]);
+    }
   }
 
   #[test]

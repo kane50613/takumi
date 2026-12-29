@@ -94,7 +94,7 @@
     "build": "tsdown --config-loader unrun",
     "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check"
   },
   "devDependencies": {
     "@types/bun": "catalog:",

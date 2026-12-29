@@ -691,9 +691,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       repeatable.emit(frame, self.state, &mut surface)?;
     }
     let content = frame.content_window(slice);
-    self
-      .state
-      .record_rects(scene, page_number, content.translate, content.clip);
+    self.state.record_rects(scene, page_number, &content);
     content.emit(
       Emitter::new(scene, self.state, Some(&chunks), true),
       &mut surface,

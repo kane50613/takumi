@@ -226,6 +226,17 @@ describe("a render without prepare", () => {
   });
 });
 
+test("the default style of a code element does not warn about monospace", async () => {
+  const html = "<code>a</code><pre>b</pre><textarea>c</textarea>";
+  const read = (source: string) =>
+    printing(() => new Renderer().prepare(source, { ...options, loadFallbacks: () => undefined }));
+
+  expect((await read(html)).warnings).toEqual([]);
+  expect((await read(`${html}<p style="font-family:monospace">d</p>`)).warnings).toEqual([
+    expect.stringContaining('generic: "monospace"'),
+  ]);
+});
+
 test("monospace warns until a font claims the generic family", async () => {
   const renderer = new Renderer();
   const source = line("code", "monospace");

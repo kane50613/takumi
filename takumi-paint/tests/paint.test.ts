@@ -7,6 +7,8 @@ import {
   type BoxNode,
   type PaintTree,
   type SerializedPaintTree,
+  type PaintOptions,
+  type PrepareOptions,
   type TextRun,
   Painter,
   paint,
@@ -437,4 +439,10 @@ it("only prepare downloads images for graphemes", async () => {
   using prepared = await painter.paint(document);
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([src]);
   expect(JSON.stringify(prepared.toJSON())).toContain(src);
+});
+
+it("the option types keep fonts a list", () => {
+  const count = ({ fonts }: PaintOptions | PrepareOptions) => fonts?.length;
+
+  expect(count({ fonts: [] })).toBe(0);
 });

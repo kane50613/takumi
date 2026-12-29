@@ -15,6 +15,7 @@ import {
   splitExtras,
   type SourceExtras,
   warnUnknownOptions,
+  type WithPromisedFonts,
   WasmModule,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
@@ -133,7 +134,10 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
   }
 
   /** Reads what a node tree, JSX, or HTML needs under `options`, then loads its font subsets and fetches its images. */
-  prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+  prepare(
+    node: NodeInput,
+    options: WithPromisedFonts<PrepareOptions> = {},
+  ): Promise<PreparedSource> {
     warnUnknownOptions("prepare", options, optionNames);
 
     return this.read(node, options, prepareSource);
@@ -141,8 +145,11 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
 
   /** Lays out a node tree, JSX, an HTML string, or a prepared document and returns what painting it would draw. */
   paint(document: PreparedSource, options?: Pick<PaintOptions, "signal">): Promise<PaintTree>;
-  paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
-  async paint(node: PreparedSource | NodeInput, options: PaintOptions = {}): Promise<PaintTree> {
+  paint(node: NodeInput, options?: WithPromisedFonts<PaintOptions>): Promise<PaintTree>;
+  async paint(
+    node: PreparedSource | NodeInput,
+    options: WithPromisedFonts<PaintOptions> = {},
+  ): Promise<PaintTree> {
     warnUnknownOptions("paint", options, optionNames);
 
     const prepared = node instanceof Prepared ? node : await this.read(node, options, readSource);
@@ -159,7 +166,7 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
 
   private async read(
     node: NodeInput,
-    options: PrepareOptions | PaintOptions,
+    options: WithPromisedFonts<PrepareOptions | PaintOptions>,
     collect: typeof prepareSource,
   ): Promise<PreparedSource> {
     const { inner, fonts } = await this.ready(options);
@@ -179,7 +186,10 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
 const shared = lazy(() => new Painter());
 
 /** Prepares with a lazily created shared {@link Painter}. */
-export function prepare(node: NodeInput, options?: PrepareOptions): Promise<PreparedSource> {
+export function prepare(
+  node: NodeInput,
+  options?: WithPromisedFonts<PrepareOptions>,
+): Promise<PreparedSource> {
   return shared().prepare(node, options);
 }
 
@@ -188,10 +198,13 @@ export function paint(
   document: PreparedSource,
   options?: Pick<PaintOptions, "signal">,
 ): Promise<PaintTree>;
-export function paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
+export function paint(
+  node: NodeInput,
+  options?: WithPromisedFonts<PaintOptions>,
+): Promise<PaintTree>;
 export function paint(
   node: PreparedSource | NodeInput,
-  options?: PaintOptions,
+  options?: WithPromisedFonts<PaintOptions>,
 ): Promise<PaintTree> {
   return node instanceof Prepared ? shared().paint(node, options) : shared().paint(node, options);
 }

@@ -3475,6 +3475,11 @@ impl RenderContext {
 
     if let Some(preset) = node_layers.preset {
       style.append_block(Arc::unwrap_or_clone(preset).declarations);
+      for declaration in &mut style.declarations.declarations {
+        if let StyleDeclaration::FontFamily(family) = declaration {
+          family.mark_preset();
+        }
+      }
       source(&style, CascadeOrigin::UserAgent, 0, 1);
     }
 

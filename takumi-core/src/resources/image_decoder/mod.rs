@@ -205,6 +205,21 @@ impl ImageLimits {
     Ok(())
   }
 
+  /// Checks a PNG, JPEG or WebP canvas, an animated one also against the animation limits.
+  fn check_bitmap(self, bytes: &[u8], width: u32, height: u32) -> DecodeResult<()> {
+    #[cfg(feature = "png")]
+    if is_apng(bytes) {
+      return self.frame_count(width, height).map(|_| ());
+    }
+    #[cfg(feature = "webp")]
+    if is_animated_webp(bytes) {
+      return self.webp().frame_count(width, height).map(|_| ());
+    }
+    #[cfg(not(any(feature = "png", feature = "webp")))]
+    let _ = bytes;
+    self.check(width, height)
+  }
+
   #[cfg(feature = "webp")]
   pub(crate) fn webp(mut self) -> Self {
     self.max_dimension.get_or_insert(MAX_WEBP_EDGE);
@@ -422,7 +437,7 @@ pub(crate) fn bitmap_dimensions(
   // A source that would not decode is rejected before a backend, such as the PDF writer that embeds
   // the encoded bytes, sizes a buffer from its header.
   Some(dimensions.and_then(|(width, height)| {
-    limits.check(width, height)?;
+    limits.check_bitmap(bytes, width, height)?;
     Ok(Orientation::read(bytes).orient((width, height)))
   }))
 }

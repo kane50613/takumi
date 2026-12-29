@@ -2,7 +2,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, test } from "bun:test";
 import { createElement } from "react";
-import { PdfRenderer, measure, prepare, render } from "takumi-pdf";
+import {
+  type RenderOptions,
+  type PrepareOptions,
+  type MeasureOptions,
+  PdfRenderer,
+  measure,
+  prepare,
+  render,
+} from "takumi-pdf";
 
 const renderer = new PdfRenderer();
 const png = readFileSync(
@@ -151,4 +159,10 @@ test("observes rejected fonts even when preparation is already cancelled", async
   const signal = AbortSignal.abort(new Error("cancelled"));
   const fonts = Promise.reject(new Error("fonts failed"));
   await expect(renderer.prepare("<p>Test</p>", { signal, fonts })).rejects.toThrow("cancelled");
+});
+
+test("the option types keep fonts a list", () => {
+  const count = ({ fonts }: RenderOptions | PrepareOptions | MeasureOptions) => fonts?.length;
+
+  expect(count({ fonts: [] })).toBe(0);
 });

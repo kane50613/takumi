@@ -16,6 +16,7 @@ import {
   splitExtras,
   type SourceExtras,
   warnUnknownOptions,
+  type WithPromisedFonts,
   WasmRenderer,
 } from "@takumi-rs/bindings-js";
 import type {
@@ -454,7 +455,10 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
   }
 
   /** Reads what a document and its bands need under `options`, then loads their font subsets and fetches their images. */
-  prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+  prepare(
+    node: NodeInput,
+    options: WithPromisedFonts<PrepareOptions> = {},
+  ): Promise<PreparedSource> {
     warnUnknownOptions("prepare", options, prepareOptionNames);
 
     return this.read(node, options, prepareSource);
@@ -465,10 +469,13 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     document: PreparedSource,
     options?: PreparedRenderOptions,
   ): Promise<Uint8Array<ArrayBuffer>>;
-  render(node: NodeInput, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
+  render(
+    node: NodeInput,
+    options?: WithPromisedFonts<RenderOptions>,
+  ): Promise<Uint8Array<ArrayBuffer>>;
   async render(
     node: PreparedSource | NodeInput,
-    options: RenderOptions = {},
+    options: WithPromisedFonts<RenderOptions> = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
     warnUnknownOptions("render", options, renderOptionNames);
 
@@ -512,10 +519,10 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     document: PreparedSource,
     options?: Pick<MeasureOptions, "signal">,
   ): Promise<MeasuredSize>;
-  measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
+  measure(node: NodeInput, options?: WithPromisedFonts<MeasureOptions>): Promise<MeasuredSize>;
   async measure(
     node: PreparedSource | NodeInput,
-    options: MeasureOptions = {},
+    options: WithPromisedFonts<MeasureOptions> = {},
   ): Promise<MeasuredSize> {
     warnUnknownOptions("measure", options, measureOptionNames);
 
@@ -547,7 +554,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
   /** A document and its bands read under `options` with `collect`, which fetches their images when it prepares them. */
   private async read(
     node: NodeInput,
-    options: PrepareOptions | RenderOptions,
+    options: WithPromisedFonts<PrepareOptions | RenderOptions>,
     collect: typeof prepareSource,
   ): Promise<PreparedSource> {
     const {
@@ -569,7 +576,10 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
 const shared = lazy(() => new PdfRenderer());
 
 /** Prepares with a lazily created shared {@link PdfRenderer}. */
-export function prepare(node: NodeInput, options?: PrepareOptions): Promise<PreparedSource> {
+export function prepare(
+  node: NodeInput,
+  options?: WithPromisedFonts<PrepareOptions>,
+): Promise<PreparedSource> {
   return shared().prepare(node, options);
 }
 
@@ -578,10 +588,13 @@ export function render(
   document: PreparedSource,
   options?: PreparedRenderOptions,
 ): Promise<Uint8Array<ArrayBuffer>>;
-export function render(node: NodeInput, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
+export function render(
+  node: NodeInput,
+  options?: WithPromisedFonts<RenderOptions>,
+): Promise<Uint8Array<ArrayBuffer>>;
 export function render(
   node: PreparedSource | NodeInput,
-  options?: RenderOptions,
+  options?: WithPromisedFonts<RenderOptions>,
 ): Promise<Uint8Array<ArrayBuffer>> {
   return node instanceof Prepared ? shared().render(node, options) : shared().render(node, options);
 }
@@ -591,10 +604,13 @@ export function measure(
   document: PreparedSource,
   options?: Pick<MeasureOptions, "signal">,
 ): Promise<MeasuredSize>;
-export function measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
+export function measure(
+  node: NodeInput,
+  options?: WithPromisedFonts<MeasureOptions>,
+): Promise<MeasuredSize>;
 export function measure(
   node: PreparedSource | NodeInput,
-  options?: MeasureOptions,
+  options?: WithPromisedFonts<MeasureOptions>,
 ): Promise<MeasuredSize> {
   return node instanceof Prepared
     ? shared().measure(node, options)
