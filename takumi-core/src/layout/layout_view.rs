@@ -35,7 +35,14 @@ impl<'a> LayoutView<'a> {
 
   /// Computed layout of a node.
   pub fn layout(self, node_id: NodeId) -> Result<ComputedLayout> {
-    self.fragment_layout(node_id, 0)
+    Ok(
+      self
+        .parts(node_id)?
+        .0
+        .first()
+        .map(|fragment| fragment.layout)
+        .unwrap_or_default(),
+    )
   }
 
   /// Computed layout of a node's fragment.
@@ -48,8 +55,7 @@ impl<'a> LayoutView<'a> {
       .ok_or(Error::InvalidLayoutNode(node_id.into()))
   }
 
-  /// `node_id`'s fragment `fragment_index` placed in its stitched box, stitched through the
-  /// fragments after it the layout has placed, not ones an earlier run left.
+  /// The fragment in the box formed by stitching together its committed fragments.
   pub(crate) fn stitched_fragment(
     self,
     node_id: NodeId,
@@ -62,29 +68,9 @@ impl<'a> LayoutView<'a> {
     }
 
     #[cfg(feature = "fragmentation")]
-    return Ok(BoxFragment::stitched(
-      &fragments[..self.placed_count(fragments, fragment_index)],
-      fragment_index,
-    ));
+    return Ok(BoxFragment::stitched(fragments, fragment_index));
     #[cfg(not(feature = "fragmentation"))]
     return Ok(StitchedFragment::unbroken(fragments[fragment_index].layout));
-  }
-
-  /// How many of `fragments` a live layout has placed, counting through `fragment_index`.
-  #[cfg(feature = "fragmentation")]
-  fn placed_count(self, fragments: &[BoxFragment], fragment_index: usize) -> usize {
-    let later = &fragments[fragment_index + 1..];
-    let placed = later.partition_point(|fragment| self.is_placed(fragment));
-
-    debug_assert_eq!(
-      placed,
-      later
-        .iter()
-        .take_while(|fragment| self.is_placed(fragment))
-        .count(),
-      "a fragment an earlier run left came before one the layout placed"
-    );
-    fragment_index + 1 + placed
   }
 
   /// `grid`, the table grid of `node_id`'s fragment `fragment_index`, placed in the grids of all
@@ -103,8 +89,6 @@ impl<'a> LayoutView<'a> {
       return Err(Error::InvalidLayoutNode(node_id.into()));
     }
 
-    #[cfg(feature = "fragmentation")]
-    let fragments = &fragments[..self.placed_count(fragments, fragment_index)];
     let mut stitched_block_size = 0.0;
     let mut united: Option<(f32, f32, f32)> = None;
     let mut own_top = 0.0;
@@ -167,7 +151,6 @@ impl<'a> LayoutView<'a> {
       .ok()
       .into_iter()
       .flat_map(|(fragments, _)| fragments.iter().enumerate())
-      .filter(move |(_, fragment)| self.is_placed(fragment))
       .map(|(index, fragment)| (index, fragment.container_fragment_index))
   }
 
@@ -177,9 +160,7 @@ impl<'a> LayoutView<'a> {
     let (fragments, _) = self.parts(node_id).ok()?;
     let fragment = fragments.get(fragment_index)?;
 
-    self
-      .is_placed(fragment)
-      .then_some(fragment.container_fragment_index)
+    Some(fragment.container_fragment_index)
   }
 
   /// The first fragment of `node_id` the parent's fragment `container_fragment_index` holds.
@@ -203,10 +184,7 @@ impl<'a> LayoutView<'a> {
       .parts(node_id)
       .ok()
       .into_iter()
-      .flat_map(move |(fragments, _)| {
-        BoxFragment::held_by(fragments, container_fragment_index)
-          .filter(move |&index| self.is_placed(&fragments[index]))
-      });
+      .flat_map(move |(fragments, _)| BoxFragment::held_by(fragments, container_fragment_index));
     #[cfg(not(feature = "fragmentation"))]
     return (self.parts(node_id).is_ok() && container_fragment_index == 0)
       .then_some(0)
@@ -285,26 +263,27 @@ impl<'a> LayoutView<'a> {
   /// The paint data of a table's fragment.
   pub fn table_fragment(self, node_id: NodeId, fragment_index: usize) -> Option<&'a TableFragment> {
     match self.content(node_id, fragment_index)? {
-      FragmentContent::Table(data) => Some(&data.0),
+      FragmentContent::Table(data) => Some(data),
       _ => None,
     }
   }
 
   /// Blink's `IsHiddenForPaint`: whether layout hid the box `node_id`.
   pub fn is_hidden_for_paint(self, node_id: NodeId) -> bool {
-    self.results().hidden.contains(&usize::from(node_id))
-      || self.parts(node_id).is_ok_and(|(fragments, _)| {
-        fragments
-          .first()
-          .is_some_and(|fragment| fragment.is_hidden_due_to_layout)
-      })
+    self.parts(node_id).is_ok_and(|(fragments, _)| {
+      fragments
+        .first()
+        .is_some_and(|fragment| fragment.is_hidden_due_to_layout)
+    })
   }
 
   /// Blink's `IsLineClampClippedFloat` for `node_id`.
   pub fn is_line_clamp_clipped_float(self, node_id: NodeId) -> bool {
-    self
-      .parts(node_id)
-      .is_ok_and(|(fragments, _)| fragments[0].is_line_clamp_clipped_float)
+    self.parts(node_id).is_ok_and(|(fragments, _)| {
+      fragments
+        .first()
+        .is_some_and(|first| first.is_line_clamp_clipped_float)
+    })
   }
 
   /// Whether layout placed or hid the box `node_id`.
@@ -313,13 +292,8 @@ impl<'a> LayoutView<'a> {
     self.fragment_containers(node_id).next().is_some()
   }
 
+  /// Every fragment of `node_id`, in page order.
   #[cfg(feature = "fragmentation")]
-  pub(crate) fn placed_fragments(self, node_id: NodeId, index: usize) -> Result<&'a [BoxFragment]> {
-    let (fragments, _) = self.parts(node_id)?;
-    Ok(&fragments[..self.placed_count(fragments, index)])
-  }
-
-  #[cfg(all(test, feature = "fragmentation"))]
   pub(crate) fn fragments(self, node_id: NodeId) -> Result<&'a [BoxFragment]> {
     self
       .parts(node_id)
@@ -350,14 +324,5 @@ impl<'a> LayoutView<'a> {
       .get(node_id)
       .map(|node| (&node.fragments, &*node.box_children))
       .ok_or(Error::InvalidLayoutNode(node_id.into()))
-  }
-
-  /// A live layout can still have boxes it has not reached.
-  #[cfg(feature = "fragmentation")]
-  fn is_placed(self, fragment: &BoxFragment) -> bool {
-    match self {
-      Self::Final(_) => true,
-      Self::Live(_) => fragment.is_laid_out,
-    }
   }
 }

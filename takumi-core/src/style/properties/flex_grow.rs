@@ -4,7 +4,7 @@ use cssparser::Parser;
 
 use crate::style::{
   AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, ValueError,
-  lerp, parse_calc_number_expression, tw::TailwindPropertyParser,
+  lerp, parse_calc_number_expression,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,12 +43,6 @@ impl<'i> FromCss<'i> for FlexGrow {
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<number>"];
-}
-
-impl TailwindPropertyParser for FlexGrow {
-  fn parse_tw(token: &str) -> Option<Self> {
-    token.parse().ok().and_then(FlexGrow::from_literal)
-  }
 }
 
 impl ToCss for FlexGrow {

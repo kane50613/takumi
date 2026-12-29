@@ -39,6 +39,18 @@ const pdf = await render(`
 
 For an HTML file and no code, use the [command line](/docs/cli/pdf).
 
+## Write a PDF to a stream in Rust
+
+Pass your [PDF options](https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html) and a writer to `render_to`. The writer only needs `std::io::Write`. If rendering fails, discard any bytes already written.
+
+```rust
+use std::io::{BufWriter, Write};
+
+let mut out = BufWriter::new(std::fs::File::create("report.pdf")?);
+takumi_pdf::render_to(options, &mut out, &warnings)?;
+out.flush()?;
+```
+
 ## Find your guide
 
 | You want to                       | Read                                                                                             |

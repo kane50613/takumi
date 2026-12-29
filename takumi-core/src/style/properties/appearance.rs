@@ -5,7 +5,6 @@ use cssparser::Parser;
 use crate::style::{
   AbsoluteColor, ColorInput, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss,
   discrete, impl_css_enum,
-  tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
 };
 
 /// The `appearance` property: whether a control keeps the look its theme paints.
@@ -85,24 +84,6 @@ impl ToCss for AccentColor {
     match self {
       Self::Auto => dest.write_str("auto"),
       Self::Color(color) => color.to_css(dest),
-    }
-  }
-}
-
-impl TailwindPropertyParser for AccentColor {
-  const NAMESPACES: &'static [Namespace] = ColorInput::NAMESPACES;
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    match token {
-      "auto" => Some(Self::Auto),
-      _ => ColorInput::parse_tw(token).map(Self::Color),
-    }
-  }
-
-  fn parse_tw_with_arbitrary(token: &str) -> Option<Self> {
-    match extract_arbitrary_value(token).as_deref().unwrap_or(token) {
-      "auto" => Some(Self::Auto),
-      _ => ColorInput::parse_tw_with_arbitrary(token).map(Self::Color),
     }
   }
 }

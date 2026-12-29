@@ -8,15 +8,21 @@ use takumi_core::{
   layout::inline::TextFragment,
   path::Path,
   resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
+  shadow::SizedShadow,
+  style::{Affine, LineJoin, PaintPhase},
 };
 
+#[cfg(feature = "images")]
+use crate::image::draw_blurred_silhouettes;
 use crate::{
   options::{PdfError, UncoveredText},
-  paint::{normalized, pdf_path},
+  paint::{fill_from_rgba, normalized, pdf_path},
+  shadow::Band,
   writer::{
     num::NormalizedF32,
+    paint::{Fill, Stroke},
     surface::{Location, Surface},
-    text::{Glyph, GlyphId},
+    text::{Font, Glyph, GlyphId},
   },
 };
 
@@ -302,6 +308,176 @@ impl Glyph for PdfGlyph {
   fn location(&self) -> Option<Location> {
     None
   }
+}
+
+/// A run ready to draw: its font, the text its glyphs map to, and where it
+/// starts.
+pub(crate) struct GlyphRun<'r> {
+  pub(crate) font: Font,
+  pub(crate) text: Cow<'r, str>,
+  pub(crate) glyphs: Vec<PdfGlyph>,
+  pub(crate) font_size: f32,
+  pub(crate) origin: Point<f32>,
+  /// Whether this page owns the run's line and shows its text, not just its outlines.
+  pub(crate) owned: bool,
+}
+
+impl GlyphRun<'_> {
+  pub(crate) fn draw(&self, outlined: bool, surface: &mut Surface) {
+    surface.draw_glyphs(
+      self.origin,
+      &self.glyphs,
+      &self.font,
+      &self.text,
+      self.font_size,
+      outlined,
+    );
+  }
+
+  /// Draws the run in `paint`, and its `-webkit-text-stroke` as a pass of its own.
+  pub(crate) fn draw_painted(
+    &self,
+    run: &TextFragment<'_>,
+    paint: Fill,
+    text_stroke: Option<Stroke>,
+    surface: &mut Surface,
+  ) {
+    let bold = synthetic_stroke(run, &paint);
+    let Some(text_stroke) = text_stroke else {
+      surface.set_fill(Some(paint));
+      surface.set_stroke(bold);
+      return self.draw(!self.owned, surface);
+    };
+    let mut fill = Some((paint, bold));
+    let mut stroke = Some(text_stroke);
+    let phases = run
+      .style
+      .parent
+      .svg_inherited_data
+      .paint_order
+      .text_phases();
+
+    for phase in phases {
+      match phase {
+        PaintPhase::Fill => {
+          let Some((paint, bold)) = fill.take() else {
+            continue;
+          };
+
+          surface.set_fill(Some(paint));
+          surface.set_stroke(bold);
+          self.draw(!self.owned, surface);
+        }
+        // Outlined, so the text layer holds the text once.
+        PaintPhase::Stroke => {
+          // An outlined color or bitmap glyph would paint its layers or image again.
+          let outlines: Vec<_> = self
+            .glyphs
+            .iter()
+            .filter(|glyph| !ColorGlyphs::contains(run, glyph.id))
+            .cloned()
+            .collect();
+
+          surface.set_fill(None);
+          surface.set_stroke(stroke.take());
+          surface.draw_glyphs(
+            self.origin,
+            &outlines,
+            &self.font,
+            &self.text,
+            self.font_size,
+            true,
+          );
+        }
+        PaintPhase::Markers => {}
+      }
+    }
+  }
+
+  /// Draws the run as a blurred shadow. Each band spreads the glyphs by stroking them, `spread`
+  /// wider, inside a group of the band's opacity so the fill and stroke, and neighbouring glyphs,
+  /// don't stack where they overlap.
+  pub(crate) fn draw_blurred(
+    &self,
+    colors: &ColorGlyphs<'_>,
+    shadow: &SizedShadow,
+    rgba: [u8; 4],
+    spread: f32,
+    surface: &mut Surface,
+  ) {
+    let opaque = [rgba[0], rgba[1], rgba[2], u8::MAX];
+    // The shadow colour's alpha applies once, over bands drawn opaque.
+    let translucent = rgba[3] != u8::MAX;
+
+    if translucent {
+      surface.push_opacity(normalized(f32::from(rgba[3]) / 255.0));
+    }
+    for band in Band::of(shadow.blur_radius) {
+      let width = 2.0 * band.spread + spread;
+      let fill = fill_from_rgba(opaque, 1.0);
+
+      surface.push_opacity(normalized(band.alpha));
+      surface.set_stroke((width > 0.0).then(|| {
+        let mut stroke = Stroke::solid(fill.paint.clone(), NormalizedF32::ONE, width);
+
+        stroke.outline.line_join = LineJoin::Round;
+        stroke
+      }));
+      surface.set_fill(Some(fill));
+      self.draw(true, surface);
+      colors.draw_outlines(surface);
+      surface.pop();
+    }
+    #[cfg(feature = "images")]
+    draw_blurred_silhouettes(&colors.bitmaps, shadow.blur_radius, opaque, surface);
+    if translucent {
+      surface.pop();
+    }
+  }
+}
+
+/// Shears the text about the run's baseline for faux oblique. Approximate: raster shears each
+/// glyph about its own origin.
+pub(crate) fn push_oblique(
+  shaped: &TextFragment<'_>,
+  origin: Point<f32>,
+  surface: &mut Surface,
+) -> bool {
+  let Some(degrees) = shaped.synthetic_skew else {
+    return false;
+  };
+  let tangent = degrees.to_radians().tan();
+
+  surface.push_transform(&Affine {
+    a: 1.0,
+    b: 0.0,
+    c: tangent,
+    d: 1.0,
+    x: -tangent * (origin.y + shaped.baseline),
+    y: 0.0,
+  });
+  true
+}
+
+/// The stroke that fakes bold for a face with no weight of its own to reach, at the width the
+/// raster renderer emboldens with.
+pub(crate) fn background_stroke(shaped: &TextFragment<'_>, fill: &Fill) -> Option<Stroke> {
+  let width = shaped
+    .synthetic_bold
+    .unwrap_or(0.0)
+    .max(shaped.style.stroke_width);
+
+  (width > 0.0).then(|| Stroke::solid(fill.paint.clone(), fill.opacity, width))
+}
+
+pub(crate) fn synthetic_stroke(shaped: &TextFragment<'_>, fill: &Fill) -> Option<Stroke> {
+  // A colour's alpha lives in the fill's opacity, not its paint, so a stroke
+  // built from the paint alone comes out fully opaque.
+  Some(Stroke::solid(
+    fill.paint.clone(),
+    fill.opacity,
+    shaped.synthetic_bold?,
+  ))
 }
 
 #[cfg(test)]

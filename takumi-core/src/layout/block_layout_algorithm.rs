@@ -354,7 +354,7 @@ pub(crate) struct BlockLayoutAlgorithm<'t, 'r> {
   tree: &'t mut LayoutTree<'r>,
   node: NodeId,
   space: &'t ConstraintSpace,
-  style: Rc<LayoutStyle>,
+  style: &'r LayoutStyle,
   border_padding: LogicalBoxStrut,
   inline_size: LayoutUnit,
   child_available_size: AvailableLogicalSize,
@@ -396,8 +396,8 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     space: &'t ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Self {
-    let style = Rc::clone(tree.layout_style_rc(node));
-    let resolver = LengthResolver::new(space, &style);
+    let style = tree.layout_style(node);
+    let resolver = LengthResolver::new(space, style);
     let border_padding = resolver.border_padding;
     let inline_size = resolver
       .inline_size_for_fragment(&mut |size_type| tree.min_max_sizes(node, space, size_type));
@@ -420,7 +420,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
         .cloned()
         .unwrap_or_default(),
       #[cfg(feature = "fragmentation")]
-      builder: BoxFragmentBuilder::new(space, &style, border_padding, input.break_token.clone()),
+      builder: BoxFragmentBuilder::new(space, style, border_padding, input.break_token.clone()),
       tree,
       node,
       space,
@@ -715,7 +715,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   /// passes down, with this box in the ancestor chain of a clamp by the block size.
   fn setup_line_clamp_data(&mut self) {
     let space = self.space;
-    let resolver = LengthResolver::new(space, &self.style);
+    let resolver = LengthResolver::new(space, self.style);
 
     if let Some(max_lines) = self.tree.render_node(self.node).context.style.line_clamp() {
       let line_clamp_data = &mut self.line_clamp_data;
@@ -785,20 +785,17 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     &mut self,
     previous: &mut PreviousInflowPosition,
   ) -> Result<(), LayoutStatus> {
-    let entries = self.block_child_entries();
-    let entry_count = entries.len();
-    let mut handled = 0;
+    let mut entries = self.block_child_entries();
 
-    for (child, child_break_token) in entries {
-      let child_style = Rc::clone(self.tree.layout_style_rc(child));
+    for (child, child_break_token) in entries.by_ref() {
+      let child_style = self.tree.layout_style(child);
 
-      handled += 1;
       // The item places its outside marker beside a child's baseline instead.
       if self.tree.render_node(child).is_outside_list_marker() {
         continue;
       }
       if child_style.is_out_of_flow() {
-        self.handle_out_of_flow_positioned(previous, child, &child_style, &child_break_token);
+        self.handle_out_of_flow_positioned(previous, child, child_style, &child_break_token);
       } else if child_style.is_floating() {
         self.handle_float(previous, child, &child_break_token);
       } else {
@@ -820,11 +817,11 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
           break;
         }
         if self.tree.creates_new_formatting_context(child) {
-          self.handle_new_formatting_context(child, &child_style, previous, child_break_token)?;
+          self.handle_new_formatting_context(child, child_style, previous, child_break_token)?;
         } else {
           self.handle_inflow(
             InflowChild::Block(child, child_break_token),
-            &child_style,
+            child_style,
             previous,
           )?;
         }
@@ -833,7 +830,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
         }
       }
     }
-    if handled == entry_count {
+    if entries.next().is_none() {
       self.set_has_seen_all_children();
     }
 
@@ -902,8 +899,8 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       return self.abort(status);
     }
 
-    let style = Rc::clone(&self.style);
-    let mut resolver = LengthResolver::new(space, &style);
+    let style = self.style;
+    let mut resolver = LengthResolver::new(space, style);
 
     resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
 
@@ -964,7 +961,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let content_offset = self.align_block_content(block_size, unconstrained_intrinsic_block_size);
 
     let size = LogicalSize::new(self.inline_size, block_size);
-    let mut result = LayoutResult::of_box(size, &self.style, space);
+    let mut result = LayoutResult::of_box(size, self.style, space);
     let inline_content = lines.map(|(items_data, mut lines)| {
       let available_space = self.inline_available_space();
       for line in &mut lines {
@@ -997,7 +994,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
         #[cfg(feature = "fragmentation")]
         self
           .builder
-          .breaks_out_of_flow_children(&self.style)
+          .breaks_out_of_flow_children(self.style)
           .then_some(&mut self.builder),
       );
 
@@ -1005,7 +1002,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     }
     self.out_of_flow = self.tree.lay_out_container_out_of_flow(
       (self.node, self.fragment_index()),
-      &self.style,
+      self.style,
       &mut result,
       self.space,
       take(&mut self.out_of_flow),
@@ -1434,7 +1431,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     } else {
       text_align_offset = justify_self_offset(
         child_style,
-        &self.style,
+        self.style,
         available_space,
         &margins,
         child_inline_size,
@@ -1878,7 +1875,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       } else {
         text_align_offset = justify_self_offset(
           child_style,
-          &self.style,
+          self.style,
           opportunity.rect.inline_size(),
           &child_data.margins,
           result.size.inline_size,
@@ -2474,7 +2471,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     inline_child: &mut InlineChild<'_, 'r>,
     previous: &mut PreviousInflowPosition,
   ) -> Result<(), LayoutStatus> {
-    let style = Rc::clone(&self.style);
+    let style = self.style;
 
     if !self.resume_inline_child(inline_child) {
       self.set_has_seen_all_children();
@@ -2486,7 +2483,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
         return Ok(());
       }
 
-      self.handle_inflow(InflowChild::Inline(&mut *inline_child), &style, previous)?;
+      self.handle_inflow(InflowChild::Inline(&mut *inline_child), style, previous)?;
       self.advance_inline_break_token(inline_child);
 
       if inline_child.break_token.is_none() {
@@ -2951,8 +2948,8 @@ pub(crate) fn block_min_max_sizes(
   node: NodeId,
   space: &ConstraintSpace,
 ) -> MinMaxSizesResult {
-  let style = Rc::clone(tree.layout_style_rc(node));
-  let resolver = LengthResolver::new(space, &style);
+  let style = tree.layout_style(node);
+  let resolver = LengthResolver::new(space, style);
   let border_padding = resolver.border_padding;
   // Blink's intrinsic fragment geometry: an indefinite inline size, and the block size the style
   // gives without content.
@@ -2973,7 +2970,7 @@ pub(crate) fn block_min_max_sizes(
   let mut float_right_inline_size = LayoutUnit::ZERO;
 
   for &child in children.iter() {
-    let child_style = Rc::clone(tree.layout_style_rc(child));
+    let child_style = tree.layout_style(child);
 
     if child_style.is_out_of_flow() {
       continue;
@@ -3006,7 +3003,7 @@ pub(crate) fn block_min_max_sizes(
     child_space.cache_slot = CacheSlot::Measure;
 
     let child_result = tree.min_and_max_content_contribution(child, &child_space);
-    let margins = margins_for(&child_style, None, direction);
+    let margins = margins_for(child_style, None, direction);
     let max_inline_contribution = if is_floating {
       let float_inline_size = child_result.sizes.max_size + margins.inline_sum();
 

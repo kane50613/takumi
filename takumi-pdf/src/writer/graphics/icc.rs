@@ -1,18 +1,12 @@
 //! Using ICC profiles.
 
-use std::{
-  ops::{Deref, DerefMut},
-  sync::Arc,
-};
+use std::sync::Arc;
 
-use pdf_writer::{Finish, Name, Ref};
+use pdf_writer::{Filter, Finish, Name, Ref};
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
-  resource,
-  resource::Resourceable,
   serialize::{Cacheable, SerializeContext},
-  stream::{FilterStreamBuilder, deflate_encode},
+  stream::deflate_encode,
   util::Prehashed,
 };
 
@@ -45,21 +39,15 @@ impl<const C: u8> ICCProfile<C> {
 }
 
 impl<const C: u8> Cacheable for ICCProfile<C> {
-  fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let mut chunk = sc.new_chunk();
-    let icc_stream =
-      FilterStreamBuilder::new_from_deflated(&self.0.deref().data).finish(&sc.serialize_settings());
+    let icc_stream = &self.0.data;
 
-    let mut icc_profile = chunk.icc_profile(root_ref, icc_stream.encoded_data());
+    let mut icc_profile = chunk.icc_profile(root_ref, &[]);
     icc_profile.n(C as i32).range([0.0, 1.0].repeat(C as usize));
-    icc_stream.write_filters(icc_profile.deref_mut().deref_mut());
+    icc_profile.filter(Filter::FlateDecode);
     icc_profile.finish();
-    chunk_container.streams.icc_profiles.push(chunk);
+    sc.output.stream(chunk, icc_stream);
   }
 }
 
@@ -84,16 +72,11 @@ impl GenericICCProfile {
 
 #[cfg(feature = "images")]
 impl Cacheable for GenericICCProfile {
-  fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     match self {
-      GenericICCProfile::Luma(l) => l.serialize(sc, chunk_container, root_ref),
-      GenericICCProfile::Rgb(r) => r.serialize(sc, chunk_container, root_ref),
-      GenericICCProfile::Cmyk(c) => c.serialize(sc, chunk_container, root_ref),
+      GenericICCProfile::Luma(l) => l.serialize(sc, root_ref),
+      GenericICCProfile::Rgb(r) => r.serialize(sc, root_ref),
+      GenericICCProfile::Cmyk(c) => c.serialize(sc, root_ref),
     }
   }
 }
@@ -102,25 +85,17 @@ impl Cacheable for GenericICCProfile {
 pub(crate) struct ICCBasedColorSpace<const C: u8>(pub(crate) ICCProfile<C>);
 
 impl<const C: u8> Cacheable for ICCBasedColorSpace<C> {
-  fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
-    let icc_ref = sc.register_cacheable(chunk_container, self.0.clone());
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
+    let icc_ref = sc.register_cacheable(self.0);
 
-    let chunk = &mut chunk_container.non_stream.color_spaces;
+    let mut chunk = sc.new_chunk();
 
     let mut array = chunk.indirect(root_ref).array();
     array.item(Name(b"ICCBased"));
     array.item(icc_ref);
     array.finish();
+    sc.output.object(chunk);
   }
-}
-
-impl<const C: u8> Resourceable for ICCBasedColorSpace<C> {
-  type Resource = resource::ColorSpace;
 }
 
 #[derive(Clone, Hash, Debug, Eq, PartialEq)]

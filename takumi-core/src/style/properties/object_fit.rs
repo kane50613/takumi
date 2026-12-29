@@ -1,8 +1,6 @@
-use crate::style::{impl_css_enum, tw::TailwindPropertyParser};
+use crate::style::impl_css_enum;
 
 // These parse Tailwind tokens straight through their `FromCss` value parser.
-impl TailwindPropertyParser for ObjectFit {}
-
 impl_css_enum! {
   /// The `object-fit` property.
   #[derive(Debug, Clone, Copy, PartialEq, Default)]

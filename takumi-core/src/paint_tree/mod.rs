@@ -122,35 +122,38 @@ pub fn paint_tree(options: PaintTreeOptions<'_>, warnings: &Warnings) -> Result<
     Some(paint) => walk::recorded(&scene, paint)?.is_some(),
     None => false,
   };
-  let mut walker = walk::Walker::new((!has_root).then(|| PaintNode {
-    id: 0,
-    parent: None,
-    element: None,
-    transform: Affine::IDENTITY.to_cols_array(),
-    width,
-    height,
-    bounds: PaintRect {
-      x: 0.0,
-      y: 0.0,
+  let mut walker = walk::Walker::new(
+    &scene,
+    (!has_root).then(|| PaintNode {
+      id: 0,
+      parent: None,
+      element: None,
+      transform: Affine::IDENTITY.to_cols_array(),
       width,
       height,
-    },
-    drawables: Vec::new(),
-    children: Vec::new(),
-    kind: NodeKind::Box {
-      content_box: PaintRect {
+      bounds: PaintRect {
         x: 0.0,
         y: 0.0,
         width,
         height,
       },
-      outline: Vec::new(),
-      effects: None,
-      overflow_clip: None,
-    },
-  }));
+      drawables: Vec::new(),
+      children: Vec::new(),
+      kind: NodeKind::Box {
+        content_box: PaintRect {
+          x: 0.0,
+          y: 0.0,
+          width,
+          height,
+        },
+        outline: Vec::new(),
+        effects: None,
+        overflow_clip: None,
+      },
+    }),
+  );
 
-  walker.scene(&scene, &[])?;
+  walker.walk()?;
   walker.link();
 
   let (fonts, data) = walker.fonts.finish();

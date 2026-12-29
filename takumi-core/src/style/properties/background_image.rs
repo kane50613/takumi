@@ -4,8 +4,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
   ComputedValue, ConicGradient, FromCss, LinearGradient, ListInterpolationStrategy, ParseMode,
-  ParseResult, RadialGradient, SizingContext, ToCss, parse_comma_list, tw::TailwindPropertyParser,
-  unexpected_token,
+  ParseResult, RadialGradient, SizingContext, ToCss, parse_comma_list, unexpected_token,
 };
 
 /// Background image variants supported by Takumi.
@@ -44,15 +43,6 @@ impl ComputedValue for BackgroundImage {
 
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::RepeatToLcm
-  }
-}
-
-impl TailwindPropertyParser for BackgroundImage {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "none" => Some(BackgroundImage::None),
-      _ => None,
-    }
   }
 }
 
@@ -165,22 +155,6 @@ mod tests {
       Ok(Some([BackgroundImage::None, BackgroundImage::None].into()))
     );
     assert_eq!(Option::<BackgroundImages>::from_css_str("none"), Ok(None));
-  }
-
-  #[test]
-  fn test_parse_tailwind_none() {
-    assert_eq!(
-      BackgroundImage::parse_tw("none"),
-      Some(BackgroundImage::None)
-    );
-  }
-
-  #[test]
-  fn test_parse_tailwind_arbitrary_url() {
-    assert_eq!(
-      BackgroundImage::parse_tw_with_arbitrary("[url(https://example.com/bg.png)]"),
-      Some(BackgroundImage::Url("https://example.com/bg.png".into()))
-    );
   }
 
   #[test]

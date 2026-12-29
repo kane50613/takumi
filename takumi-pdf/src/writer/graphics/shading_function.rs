@@ -6,7 +6,7 @@ use std::{
 
 use bumpalo::Bump;
 use pdf_writer::{
-  Chunk, Finish, Name, Ref,
+  Filter, Finish, Name, Ref,
   types::{FunctionShadingType, PostScriptOp},
 };
 use takumi_core::{
@@ -16,7 +16,6 @@ use takumi_core::{
 };
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
   configure::ValidationError,
   geom::{expand, rotation_at},
   graphics::{
@@ -24,10 +23,7 @@ use crate::writer::{
     paint::{LinearGradient, RadialGradient, Stop, SweepGradient},
   },
   num::NormalizedF32,
-  resource,
-  resource::Resourceable,
   serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
-  stream::FilterStreamBuilder,
 };
 
 #[derive(Debug, Hash, Eq, PartialEq, Clone, Copy)]
@@ -256,52 +252,23 @@ impl ShadingFunction {
 }
 
 impl Cacheable for ShadingFunction {
-  fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
-    let mut stream_chunk = sc.new_chunk();
-
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     match &self.0.properties {
       GradientProperties::RadialAxialGradient(rag) => {
         let shading_cs = shading_color_space(sc, rag.stops[0].color.clone(), self.0.use_opacities);
-        let registered_cs = sc.register_colorspace(chunk_container, shading_cs);
-        let chunk = &mut chunk_container.non_stream.shading_functions;
-        serialize_axial_radial_shading(
-          sc,
-          chunk,
-          root_ref,
-          rag,
-          self.0.use_opacities,
-          registered_cs,
-        )
+        let registered_cs = sc.register_colorspace(shading_cs);
+
+        serialize_axial_radial_shading(sc, root_ref, rag, self.0.use_opacities, registered_cs)
       }
       GradientProperties::PostScriptGradient(psg) => {
         sc.register_validation_error(ValidationError::ContainsPostScript(sc.location));
         let shading_cs = shading_color_space(sc, psg.stops[0].color.clone(), self.0.use_opacities);
-        let registered_cs = sc.register_colorspace(chunk_container, shading_cs);
-        let chunk = &mut chunk_container.non_stream.shading_functions;
-        serialize_postscript_shading(
-          sc,
-          chunk,
-          &mut stream_chunk,
-          root_ref,
-          psg,
-          self.0.use_opacities,
-          registered_cs,
-        )
+        let registered_cs = sc.register_colorspace(shading_cs);
+
+        serialize_postscript_shading(sc, root_ref, psg, self.0.use_opacities, registered_cs)
       }
     }
-
-    // Note: The stream chunk might be empty.
-    chunk_container.streams.shading_functions.push(stream_chunk);
   }
-}
-
-impl Resourceable for ShadingFunction {
-  type Resource = resource::Shading;
 }
 
 fn shading_color_space(sc: &mut SerializeContext, color: Color, use_opacities: bool) -> ColorSpace {
@@ -314,8 +281,7 @@ fn shading_color_space(sc: &mut SerializeContext, color: Color, use_opacities: b
 
 fn serialize_postscript_shading(
   sc: &mut SerializeContext,
-  chunk: &mut Chunk,
-  stream_chunk: &mut Chunk,
+
   root_ref: Ref,
   post_script_gradient: &PostScriptGradient,
   use_opacities: bool,
@@ -324,9 +290,9 @@ fn serialize_postscript_shading(
   let domain = post_script_gradient.domain;
 
   let bump = Bump::new();
-  let function_ref =
-    select_postscript_function(post_script_gradient, stream_chunk, sc, &bump, use_opacities);
-  let mut shading = chunk.function_shading(root_ref);
+  let function_ref = select_postscript_function(post_script_gradient, sc, &bump, use_opacities);
+  let mut object = sc.new_chunk();
+  let mut shading = object.function_shading(root_ref);
   shading.shading_type(FunctionShadingType::Function);
 
   cs.write(shading.deref_mut().insert(Name(b"ColorSpace")));
@@ -339,18 +305,19 @@ fn serialize_postscript_shading(
 
   shading.domain([domain.left, domain.right, domain.top, domain.bottom]);
   shading.finish();
+  sc.output.object(object);
 }
 
 fn serialize_axial_radial_shading(
   sc: &mut SerializeContext,
-  chunk: &mut Chunk,
   root_ref: Ref,
   radial_axial_gradient: &RadialAxialGradient,
   use_opacities: bool,
   cs: MaybeDeviceColorSpace,
 ) {
-  let function_ref = select_axial_radial_function(radial_axial_gradient, chunk, sc, use_opacities);
-  let mut shading = chunk.function_shading(root_ref);
+  let function_ref = select_axial_radial_function(radial_axial_gradient, sc, use_opacities);
+  let mut object = sc.new_chunk();
+  let mut shading = object.function_shading(root_ref);
   if radial_axial_gradient.shading_type == FunctionShadingType::Radial {
     shading.shading_type(FunctionShadingType::Radial);
   } else {
@@ -364,11 +331,11 @@ fn serialize_axial_radial_shading(
   shading.coords(radial_axial_gradient.coords.iter().copied());
   shading.extend([true, true]);
   shading.finish();
+  sc.output.object(object);
 }
 
 fn select_axial_radial_function(
   properties: &RadialAxialGradient,
-  chunk: &mut Chunk,
   sc: &mut SerializeContext,
   use_opacities: bool,
 ) -> Ref {
@@ -397,7 +364,6 @@ fn select_axial_radial_function(
       serialize_exponential(
         vec![stops[0].opacity.get()],
         vec![stops[1].opacity.get()],
-        chunk,
         sc,
       )
     } else {
@@ -412,13 +378,12 @@ fn select_axial_radial_function(
           .to_pdf_color()
           .into_iter()
           .collect::<Vec<_>>(),
-        chunk,
         sc,
       )
     }
   } else {
     separate_coincident_stops(&mut stops);
-    serialize_stitching(&stops, chunk, sc, use_opacities)
+    serialize_stitching(&stops, sc, use_opacities)
   }
 }
 
@@ -469,7 +434,6 @@ fn separate_coincident_stops(stops: &mut Vec<Stop>) {
 
 fn select_postscript_function(
   properties: &PostScriptGradient,
-  chunk: &mut Chunk,
   sc: &mut SerializeContext,
   bump: &Bump,
   use_opacities: bool,
@@ -477,8 +441,8 @@ fn select_postscript_function(
   debug_assert!(properties.stops.len() > 1);
 
   match properties.gradient_type {
-    GradientType::Linear => serialize_linear_postscript(properties, chunk, sc, use_opacities),
-    GradientType::Sweep => serialize_sweep_postscript(properties, chunk, sc, bump, use_opacities),
+    GradientType::Linear => serialize_linear_postscript(properties, sc, use_opacities),
+    GradientType::Sweep => serialize_sweep_postscript(properties, sc, bump, use_opacities),
   }
 }
 
@@ -514,7 +478,6 @@ fn select_postscript_function(
 
 fn serialize_sweep_postscript(
   properties: &PostScriptGradient,
-  chunk: &mut Chunk,
   sc: &mut SerializeContext,
   bump: &Bump,
   use_opacities: bool,
@@ -556,10 +519,10 @@ fn serialize_sweep_postscript(
 
   let encoded = PostScriptOp::encode(&code);
   sc.register_limits(encoded.limits());
-  let encoded = FilterStreamBuilder::new_from_content_stream(&encoded, &sc.serialize_settings())
-    .finish(&sc.serialize_settings());
-  let mut postscript_function = chunk.post_script_function(root_ref, encoded.encoded_data());
-  encoded.write_filters(postscript_function.deref_mut().deref_mut());
+  let encoded = sc.compress(&encoded);
+  let mut object = sc.new_chunk();
+  let mut postscript_function = object.post_script_function(root_ref, &[]);
+  postscript_function.filter(Filter::FlateDecode);
   postscript_function.domain([
     properties.domain.left,
     properties.domain.right,
@@ -573,6 +536,8 @@ fn serialize_sweep_postscript(
     postscript_function.range([0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
   }
 
+  postscript_function.finish();
+  sc.output.stream(object, &encoded);
   root_ref
 }
 
@@ -597,7 +562,6 @@ fn trim_stops(stops: &[Stop]) -> Vec<Stop> {
 
 fn serialize_linear_postscript(
   properties: &PostScriptGradient,
-  chunk: &mut Chunk,
   sc: &mut SerializeContext,
   use_opacities: bool,
 ) -> Ref {
@@ -622,10 +586,10 @@ fn serialize_linear_postscript(
 
   let encoded = PostScriptOp::encode(&code);
   sc.register_limits(encoded.limits());
-  let encoded = FilterStreamBuilder::new_from_content_stream(&encoded, &sc.serialize_settings())
-    .finish(&sc.serialize_settings());
-  let mut postscript_function = chunk.post_script_function(root_ref, encoded.encoded_data());
-  encoded.write_filters(postscript_function.deref_mut().deref_mut());
+  let encoded = sc.compress(&encoded);
+  let mut object = sc.new_chunk();
+  let mut postscript_function = object.post_script_function(root_ref, &[]);
+  postscript_function.filter(Filter::FlateDecode);
   postscript_function.domain([
     properties.domain.left,
     properties.domain.right,
@@ -639,6 +603,8 @@ fn serialize_linear_postscript(
     postscript_function.range([0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
   }
 
+  postscript_function.finish();
+  sc.output.stream(object, &encoded);
   root_ref
 }
 
@@ -875,12 +841,7 @@ fn encode_stops_impl<'a>(
   }
 }
 
-fn serialize_stitching(
-  stops: &[Stop],
-  chunk: &mut Chunk,
-  sc: &mut SerializeContext,
-  use_opacities: bool,
-) -> Ref {
+fn serialize_stitching(stops: &[Stop], sc: &mut SerializeContext, use_opacities: bool) -> Ref {
   let root_ref = sc.new_ref();
   let mut functions = vec![];
   let mut bounds = vec![];
@@ -902,29 +863,27 @@ fn serialize_stitching(
 
     count = c0_components.len();
 
-    let exp_ref = serialize_exponential(c0_components, c1_components, chunk, sc);
+    let exp_ref = serialize_exponential(c0_components, c1_components, sc);
 
     functions.push(exp_ref);
     encode.extend([0.0, 1.0]);
   }
 
   bounds.pop();
-  let mut stitching_function = chunk.stitching_function(root_ref);
+  let mut object = sc.new_chunk();
+  let mut stitching_function = object.stitching_function(root_ref);
   stitching_function.domain([0.0, 1.0]);
   stitching_function.range([0.0, 1.0].repeat(count));
   stitching_function.functions(functions);
   stitching_function.bounds(bounds);
   stitching_function.encode(encode);
+  stitching_function.finish();
+  sc.output.object(object);
 
   root_ref
 }
 
-fn serialize_exponential(
-  c0: Vec<f32>,
-  c1: Vec<f32>,
-  chunk: &mut Chunk,
-  sc: &mut SerializeContext,
-) -> Ref {
+fn serialize_exponential(c0: Vec<f32>, c1: Vec<f32>, sc: &mut SerializeContext) -> Ref {
   let root_ref = sc.new_ref();
   debug_assert_eq!(
     c0.len(),
@@ -933,7 +892,8 @@ fn serialize_exponential(
   );
   let num_components = c0.len();
 
-  let mut exp = chunk.exponential_function(root_ref);
+  let mut object = sc.new_chunk();
+  let mut exp = object.exponential_function(root_ref);
 
   exp.range([0.0, 1.0].repeat(num_components));
   exp.c0(c0);
@@ -941,6 +901,7 @@ fn serialize_exponential(
   exp.domain([0.0, 1.0]);
   exp.n(1.0);
   exp.finish();
+  sc.output.object(object);
   root_ref
 }
 

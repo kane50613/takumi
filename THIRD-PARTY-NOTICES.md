@@ -28,6 +28,10 @@ This software is based in part on the work of the Independent JPEG Group.
 
 `takumi-pdf` and `@takumi-rs/cli` write PDF with a vendored copy of [krilla](https://github.com/LaurenzV/krilla) 0.8.2 and subset fonts with a vendored copy of [subsetter](https://github.com/typst/subsetter) 0.2.6, both under the MIT License or the Apache License 2.0. [`takumi-pdf/LICENSE-KRILLA`](takumi-pdf/LICENSE-KRILLA) and [`takumi-pdf/LICENSE-SUBSETTER`](takumi-pdf/LICENSE-SUBSETTER) carry their notices.
 
+## Tailwind CSS
+
+`@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, `takumi-paint`, and `@takumi-rs/cli` use utility declarations, theme values, keyframes, and the property order from [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss), under the MIT License. [`takumi-core/LICENSE-TAILWIND`](takumi-core/LICENSE-TAILWIND) names the files and carries the license.
+
 ## Geist
 
 `@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-pdf`, `takumi-paint`, and `@takumi-rs/cli` embed the [Geist](https://github.com/vercel/geist-font) font, under the SIL Open Font License 1.1. [`takumi-cli/assets/Geist-OFL.txt`](takumi-cli/assets/Geist-OFL.txt) carries the license.

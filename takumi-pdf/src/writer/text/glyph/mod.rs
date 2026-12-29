@@ -31,7 +31,7 @@ impl GlyphId {
 
 /// Draw a color glyph to a surface.
 pub(crate) fn draw_color_glyph(
-  font: Font,
+  font: &Font,
   context_color: rgb::Color,
   glyph: GlyphId,
   base_transform: Affine,
@@ -50,7 +50,7 @@ pub(crate) fn draw_color_glyph(
   )
   .or_else(|| {
     #[cfg(feature = "images")]
-    let res = bitmap::draw_glyph(font.clone(), glyph, surface);
+    let res = bitmap::draw_glyph(font, glyph, surface);
 
     #[cfg(not(feature = "images"))]
     let res = None;
@@ -84,13 +84,13 @@ pub(crate) fn should_outline(font: &Font, glyph: GlyphId) -> bool {
 
 /// Draw a color glyph or outline glyph to a surface.
 pub(crate) fn draw_glyph(
-  font: Font,
+  font: &Font,
   context_color: rgb::Color,
   glyph: GlyphId,
   base_transform: Affine,
   surface: &mut Surface,
 ) -> Option<()> {
-  draw_color_glyph(font.clone(), context_color, glyph, base_transform, surface)
+  draw_color_glyph(font, context_color, glyph, base_transform, surface)
     .or_else(|| outline::draw_glyph(font, glyph, base_transform, surface))
 }
 
