@@ -12,6 +12,7 @@
 
 use std::fmt::Display;
 
+use js_sys::{Object, Uint8Array};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_wasm_bindgen::{from_value, preserve, to_value};
 use takumi_bindings_common::{
@@ -64,6 +65,17 @@ extern "C" {
   #[wasm_bindgen(typescript_type = "PdfRenderOptions")]
   pub type PdfRenderOptionsType;
 
+  /// PDF bytes and layout.
+  #[wasm_bindgen(typescript_type = "PdfOutput")]
+  pub type PdfOutputType;
+
+  #[wasm_bindgen(method, setter)]
+  fn set_data(this: &PdfOutputType, data: Uint8Array);
+  #[wasm_bindgen(method, setter, js_name = pageCount)]
+  fn set_page_count(this: &PdfOutputType, count: u32);
+  #[wasm_bindgen(method, setter)]
+  fn set_rects(this: &PdfOutputType, rects: JsValue);
+
   /// JavaScript object representing measure options.
   #[wasm_bindgen(typescript_type = "MeasureOptions")]
   pub type MeasureOptionsType;
@@ -78,6 +90,16 @@ extern "C" {
   /// JavaScript list of a render's fonts, described before their bytes arrive.
   #[wasm_bindgen(typescript_type = "ListedFont[]")]
   pub type ListedFontsType;
+}
+
+#[derive(serde::Serialize)]
+struct PdfRect<'a> {
+  id: &'a str,
+  page: usize,
+  x: f32,
+  y: f32,
+  width: f32,
+  height: f32,
 }
 
 /// The size returned by [`PdfRenderer::measure`].
@@ -172,6 +194,39 @@ impl PdfRenderer {
       .read_document(node, options, Pass::Render)?
       .render(&fonts, &self.cache)
       .map_err(map_error)
+  }
+
+  /// Renders a PDF with its layout.
+  #[wasm_bindgen(js_name = renderPdfWithLayout)]
+  pub fn render_with_layout(
+    &self,
+    node: NodeType,
+    options: Option<PdfRenderOptionsType>,
+  ) -> Result<PdfOutputType, js_sys::Error> {
+    let options: PdfRenderOptions<_> = read_options(options)?;
+    let fonts = self.fonts.for_render(&options.font_scope);
+    let rendered = self
+      .read_document(node, options)?
+      .render_document(&fonts, &self.cache)
+      .map_err(map_error)?;
+    let output: PdfOutputType = Object::new().unchecked_into();
+
+    output.set_data(Uint8Array::from(rendered.bytes.as_slice()));
+    output.set_page_count(rendered.page_count as u32);
+    let rects = rendered
+      .rects
+      .iter()
+      .map(|rect| PdfRect {
+        id: &rect.id,
+        page: rect.page,
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+      })
+      .collect::<Vec<_>>();
+    output.set_rects(to_value(&rects).map_err(map_error)?);
+    Ok(output)
   }
 
   /// Lays out a node tree without rendering and returns its size in CSS px.

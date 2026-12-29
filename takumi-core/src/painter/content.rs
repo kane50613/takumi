@@ -175,7 +175,7 @@ impl<'n> OwnContent<'n> {
 
   /// The span whose layer it paints, none for the block's own content, and where the block's
   /// border box sits in the box that paints it.
-  fn layer_placement(&self) -> (Option<usize>, Point<f32>) {
+  pub(crate) fn layer_placement(&self) -> (Option<usize>, Point<f32>) {
     match self {
       Self::InlineLayer(_, layer, _) => (
         Some(layer.span),

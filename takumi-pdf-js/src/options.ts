@@ -37,6 +37,7 @@ export const renderOptionNames: Record<NamesOf<RenderOptions>, true> = {
   attachments: true,
   backgroundColor: true,
   metadata: true,
+  onLayout: true,
   outline: true,
   pdfa: true,
   tagged: true,
