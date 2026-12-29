@@ -181,7 +181,7 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - run: bun install --frozen-lockfile --ignore-scripts --filter takumi-workspace
+      - run: bun install --frozen-lockfile --ignore-scripts --filter ./
 
       - name: Compare tw with the Tailwind compiler
         timeout-minutes: 1
