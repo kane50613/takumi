@@ -8,7 +8,7 @@ use smallvec::SmallVec;
 use crate::{
   geometry::{PathCommand, Point},
   resources::{
-    cache::{KindStore, Weighed},
+    cache::{Pool, Weighed},
     glyph::ResolvedOutlineGlyph,
   },
   sort_key::sort_by,
@@ -100,7 +100,7 @@ const NO_SKIP_INK_BLOCKS: &[RangeInclusive<u32>] = &[
 ];
 
 /// The intercepts a [`Cache`](crate::Cache) keeps, by outline signature and band.
-pub(crate) type InterceptCache = KindStore<Spans>;
+pub(crate) type InterceptCache = Pool;
 
 /// An outline's signature, and the bits of its band's top and bottom.
 pub(crate) type InterceptKey = (u64, u32, u32);
