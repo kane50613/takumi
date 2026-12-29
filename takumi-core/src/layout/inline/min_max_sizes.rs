@@ -14,10 +14,7 @@ use super::{
   line_info::{LineInfo, is_hanging_space},
 };
 use crate::{
-  fonts::{
-    font_height::FontHeight,
-    shaping::{shape_result::ShapeResult, shape_result_view::ShapeResultView},
-  },
+  fonts::{font_height::FontHeight, shaping::shape_result::ShapeResult},
   layout::{
     constraint_space::ConstraintSpace,
     exclusions::{exclusion_space::ExclusionSpace, layout_opportunity::LineLayoutOpportunity},
@@ -125,7 +122,7 @@ impl<'c> InlineNode<'c> {
     let mut state = InlineBoxState::new(0, &self.block.context, &data.fonts);
     state.compute_text_metrics(None);
     if state.include_used_fonts {
-      state.accumulate_used_fonts(&ShapeResultView::create_from_result(shape), 1.0);
+      state.accumulate_used_fonts(shape.run_fonts(), 1.0);
     }
     Some(state.metrics)
   }

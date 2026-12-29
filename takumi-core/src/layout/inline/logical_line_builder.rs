@@ -157,7 +157,7 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
 
           // Under `line-height: normal`, every font the text used counts.
           if box_state.include_used_fonts {
-            box_state.accumulate_used_fonts(shape_result, scale);
+            box_state.accumulate_used_fonts(shape_result.run_fonts(), scale);
           }
 
           match &item_result.hyphen {

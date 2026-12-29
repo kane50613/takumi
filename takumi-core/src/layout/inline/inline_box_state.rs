@@ -19,7 +19,7 @@ use crate::{
   fonts::{
     font::Font,
     font_height::{FontHeight, calculate_leading_space},
-    shaping::shape_result_view::ShapeResultView,
+    simple_font_data::SimpleFontData,
   },
   layout::{
     constraint_space::ConstraintSpace,
@@ -193,8 +193,12 @@ impl<'a, 'c> InlineBoxState<'a, 'c> {
 
   /// Blink's `AccumulateUsedFonts`: under `line-height: normal`, each font the text used grows the
   /// box to its own leaded height.
-  pub(crate) fn accumulate_used_fonts(&mut self, shape_result: &ShapeResultView, scale: f32) {
-    for used_font in shape_result.used_fonts() {
+  pub(crate) fn accumulate_used_fonts<'font>(
+    &mut self,
+    fonts: impl Iterator<Item = &'font SimpleFontData>,
+    scale: f32,
+  ) {
+    for used_font in fonts {
       let Some(font_metrics) = used_font.font_metrics() else {
         continue;
       };

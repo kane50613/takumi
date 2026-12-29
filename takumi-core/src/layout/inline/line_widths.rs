@@ -8,7 +8,6 @@ use super::{
   inline_item::InlineItemType, inline_node::InlineNode, inline_node_data::InlineNodeData,
 };
 use crate::{
-  fonts::shaping::shape_result_view::ShapeResultView,
   layout::exclusions::layout_opportunity::LayoutOpportunity, layout_unit::LayoutUnit,
   style::VerticalAlign,
 };
@@ -76,8 +75,7 @@ impl LineWidths {
             text_box.compute_text_metrics(None);
 
             if text_box.include_used_fonts {
-              text_box
-                .accumulate_used_fonts(&ShapeResultView::create_from_result(shape_result), 1.0);
+              text_box.accumulate_used_fonts(shape_result.run_fonts(), 1.0);
             }
 
             if !line_box.metrics.contains(&text_box.metrics) {

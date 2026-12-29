@@ -266,6 +266,11 @@ impl ShapeResult {
     self.runs.iter().map(ShapeResultRun::num_glyphs).sum()
   }
 
+  /// The fonts used by the runs of this result, in visual order.
+  pub(crate) fn run_fonts(&self) -> impl Iterator<Item = &SimpleFontData> {
+    self.runs.iter().filter_map(|run| run.font_data.as_deref())
+  }
+
   /// Blink's `HasFallbackFonts`.
   pub(crate) fn has_fallback_fonts(&self, primary_font: &Rc<SimpleFontData>) -> bool {
     self.runs.iter().any(|run| {
