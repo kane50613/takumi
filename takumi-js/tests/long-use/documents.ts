@@ -1,4 +1,11 @@
+import type { Renderer } from "../../src/backend/renderer";
+
 export type Backend = "native" | "wasm";
+
+type Document = {
+  html: string;
+  size: { width: number; height: number; format: "png" | "webp" | "jpeg" };
+};
 
 async function rendererClass(backend: Backend) {
   if (backend === "native") {
@@ -8,7 +15,7 @@ async function rendererClass(backend: Backend) {
 }
 
 /** A renderer whose cache fills up early in the run. */
-export async function rendererFactory(backend: Backend) {
+export async function rendererFactory(backend: Backend): Promise<() => Renderer> {
   const Renderer = await rendererClass(backend);
   return () => new Renderer({ cache: { maxBytes: 8 * 1024 * 1024 } });
 }
@@ -23,7 +30,7 @@ export function mix(value: number): number {
 const formats = ["png", "webp", "jpeg"] as const;
 
 /** A document no other seed gives, so that every cache takes in new entries. */
-export function documentOf(seed: number) {
+export function documentOf(seed: number): Document {
   const bits = mix(seed);
   const color = (bits & 0xffffff).toString(16).padStart(6, "0");
   const rows = Array.from(
@@ -44,7 +51,7 @@ export function documentOf(seed: number) {
     size: {
       width: 120 + (mix(seed + 1) % 4) * 90,
       height: 120 + (mix(seed + 2) % 4) * 60,
-      format: formats[mix(seed + 3) % formats.length],
+      format: formats[mix(seed + 3) % formats.length] ?? "png",
     },
   };
 }
