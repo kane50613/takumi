@@ -16,11 +16,11 @@ use super::{
   justification_utils::apply_justification,
   leading_floats::{LeadingFloat, LeadingFloats},
   line_breaker::{AtomicInlineLayout, LineBreaker, LineBreakerMode},
+  line_builder::{LineBuilder, PlacedLine},
   line_info::LineInfo,
-  line_truncator::LineTruncator,
+  line_item::{LineContent, PlacedItem, apply_relative_positions},
+  line_truncator::truncate_line,
   line_widths::LineWidths,
-  logical_line_builder::LogicalLineBuilder,
-  logical_line_item::{LineFragment, LogicalLineItems},
   score_line_breaker::{ScoreLineBreakContext, ScoreLineBreaker},
   text_fit_utils::LineFitter,
 };
@@ -51,7 +51,7 @@ use crate::{
 /// `InlineLayoutAlgorithm` returns it.
 pub(crate) struct LineBoxFragment<'a, 'c> {
   /// The items, from the line box's line-left and top.
-  pub(crate) items: LogicalLineItems<'a, 'c>,
+  pub(crate) items: Vec<PlacedItem<'a, 'c>>,
   /// The line box's ascent and descent; empty for an empty line.
   pub(crate) metrics: FontHeight,
   /// The line-left edge, after `text-align` and `text-indent`.
@@ -103,7 +103,7 @@ pub(crate) struct LineBoxFragment<'a, 'c> {
 impl<'c> LineBoxFragment<'_, 'c> {
   fn new(exclusion_space: ExclusionSpace) -> Self {
     Self {
-      items: LogicalLineItems::default(),
+      items: Vec::new(),
       metrics: FontHeight::empty(),
       bfc_line_offset: LayoutUnit::ZERO,
       bfc_block_offset: None,
@@ -142,27 +142,19 @@ impl<'c> LineBoxFragment<'_, 'c> {
 
   /// Blink's `LogicalLineItems::BlockInInlineLayoutResult`.
   pub(crate) fn block_in_inline_layout_result(&self) -> Option<&LayoutResult> {
-    self
-      .items
-      .children
-      .iter()
-      .find_map(|child| match &child.layout_result {
-        Some(LineFragment::BlockInInline { layout_result, .. }) => Some(layout_result),
-        _ => None,
-      })
+    self.items.iter().find_map(|child| match &child.content {
+      LineContent::BlockInInline { layout_result, .. } => Some(layout_result),
+      _ => None,
+    })
   }
 
   /// The line's block-in-inline and its box layout, which Blink's `LayoutResultForPropagation`
   /// reads the line's break data off.
   pub(crate) fn block_in_inline(&self) -> Option<(&'c RenderNode, &Rc<BoxLayoutResult>)> {
-    self
-      .items
-      .children
-      .iter()
-      .find_map(|child| match &child.layout_result {
-        Some(LineFragment::BlockInInline { node, result, .. }) => Some((*node, result)),
-        _ => None,
-      })
+    self.items.iter().find_map(|child| match &child.content {
+      LineContent::BlockInInline { node, result, .. } => Some((*node, result)),
+      _ => None,
+    })
   }
 
   /// Blink's `LineHeight`.
@@ -197,10 +189,10 @@ impl<'c> LineBoxFragment<'_, 'c> {
       *block_offset += offset.block_offset;
     }
 
-    for child in &mut self.items.children {
-      if let Some(LineFragment::Float {
+    for child in &mut self.items {
+      if let LineContent::Float {
         positioned_float, ..
-      }) = &mut child.layout_result
+      } = &mut child.content
       {
         positioned_float.bfc_offset = positioned_float.bfc_offset + offset;
       }
@@ -263,7 +255,7 @@ struct LineBreakStrategy {
 
 impl LineBreakStrategy {
   fn new(
-    context: &InlineChildLayoutContext<'_, '_>,
+    context: &InlineChildLayoutContext<'_>,
     text_wrap: TextWrapStyle,
     break_token: Option<&InlineBreakToken>,
   ) -> Self {
@@ -307,7 +299,7 @@ pub(crate) struct InlineLayoutAlgorithm<'s, 'a, 'c> {
   items_data: &'a InlineNodeData<'c>,
   constraint_space: &'s ConstraintSpace,
   break_token: Option<InlineBreakToken>,
-  context: &'s mut InlineChildLayoutContext<'a, 'c>,
+  context: &'s mut InlineChildLayoutContext<'c>,
   atomic_inline: &'s mut dyn AtomicInlineLayout<'c>,
   container_builder: LineBoxFragment<'a, 'c>,
   apply_text_fit: bool,
@@ -321,7 +313,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     items_data: &'a InlineNodeData<'c>,
     constraint_space: &'s ConstraintSpace,
     break_token: Option<InlineBreakToken>,
-    context: &'s mut InlineChildLayoutContext<'a, 'c>,
+    context: &'s mut InlineChildLayoutContext<'c>,
     atomic_inline: &'s mut dyn AtomicInlineLayout<'c>,
   ) -> Self {
     Self {
@@ -381,7 +373,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       self.node.block.context.style.inherited_data.text_wrap_style,
       self.break_token.as_ref(),
     );
-    let mut line_box = LogicalLineItems::default();
+    let mut line_box = Vec::new();
     let mut line_block_size = LayoutUnit::ZERO;
     let mut block_delta = LayoutUnit::ZERO;
     let mut opportunities_index = 0;
@@ -529,13 +521,8 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
         }
       }
 
-      self.prepare_box_states(&line_info, should_scale_line_height);
-      self.create_line(
-        &line_opportunity,
-        &mut line_info,
-        should_scale_line_height,
-        &mut line_box,
-      );
+      self.prepare_boxes(&line_info, should_scale_line_height);
+      line_box = self.create_line(&line_opportunity, &mut line_info, should_scale_line_height);
 
       // Blink's `PlaceBlockInInline` takes the margins and floats after the block.
       if let Some(result) = &block_in_inline_result {
@@ -718,30 +705,29 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     true
   }
 
-  /// Blink's `PrepareBoxStates`: the boxes open at the line's start, kept from the last line when
-  /// it ended there.
-  fn prepare_box_states(&mut self, line_info: &LineInfo<'a, 'c>, should_scale_line_height: bool) {
+  /// Opens the boxes the line starts inside, unless the line before left them open.
+  fn prepare_boxes(&mut self, line_info: &LineInfo<'a, 'c>, scales_line_height: bool) {
     let Some(break_token) = &self.break_token else {
-      self.context.reset_box_states();
-
+      self.context.open_boxes.clear();
       return;
     };
     let start_item_index = break_token.start.item_index;
 
-    // A fitted line's scale changes the boxes' metrics.
     if !break_token.is_line_clamp_displaced_line
       && !self.apply_text_fit
-      && self.context.has_box_states_for_item_index(start_item_index)
+      && self.context.has_open_boxes_at(start_item_index)
     {
       return;
     }
 
-    LogicalLineBuilder::new(
+    self.context.open_boxes.clear();
+    LineBuilder::new(
       self.constraint_space,
-      self.context.reset_box_states(),
-      should_scale_line_height,
+      line_info,
+      &mut self.context.open_boxes,
+      scales_line_height,
     )
-    .rebuild_box_states(line_info, 0, start_item_index);
+    .open_boxes_before(start_item_index);
   }
 
   /// Blink's `CreateLine`.
@@ -750,28 +736,26 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     opportunity: &LineLayoutOpportunity,
     line_info: &mut LineInfo<'a, 'c>,
     should_scale_line_height: bool,
-    line_box: &mut LogicalLineItems<'a, 'c>,
-  ) {
+  ) -> Vec<PlacedItem<'a, 'c>> {
     let space = self.constraint_space;
 
     // Justification changes the items' sizes, which the inline static positions need.
     let line_offset_for_text_align = line_info.apply_text_align();
 
-    line_box.children.clear();
-
-    let mut line_builder =
-      LogicalLineBuilder::new(space, self.context.box_states(), should_scale_line_height);
-
-    line_builder.create_line(line_info, line_box);
-
-    let has_out_of_flow_positioned_items = line_builder.has_out_of_flow_positioned_items;
-    let has_floating_items = line_builder.has_floating_items;
-    let has_relative_positioned_items = line_builder.has_relative_positioned_items;
     let hang_width = line_info.hang_width();
     let position = line_info.adjust_line_offset_for_hanging();
-    let box_states = self.context.box_states();
-    let mut inline_size =
-      box_states.compute_inline_positions(line_box, position, line_info.is_block_in_inline);
+    let PlacedLine {
+      items: mut line_box,
+      mut inline_size,
+      has_out_of_flow,
+      has_floats,
+    } = LineBuilder::new(
+      space,
+      line_info,
+      &mut self.context.open_boxes,
+      should_scale_line_height,
+    )
+    .place(position);
 
     if hang_width != LayoutUnit::ZERO {
       // A line moved by its hanging width already has the right size.
@@ -784,10 +768,10 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
 
     // An empty line that still shows takes the strut's height.
     if line_info.has_line_even_if_empty {
-      box_states.line_box_state().ensure_text_metrics(None);
+      self.context.open_boxes[0].ensure_text_metrics();
     }
 
-    let line_box_metrics = box_states.line_box_state().metrics;
+    let line_box_metrics = self.context.open_boxes[0].metrics;
 
     let line_clamp_state = self.line_clamp_state(line_info);
 
@@ -799,18 +783,21 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       LineClampState::LineClampEllipsis | LineClampState::TextOverflowEllipsis
     ) && !self.context.is_measuring_scale
     {
-      let is_ellipsis_caused_by_line_clamp = line_clamp_state == LineClampState::LineClampEllipsis;
-
-      inline_size =
-        LineTruncator::new(self.node.block, line_info, is_ellipsis_caused_by_line_clamp)
-          .truncate_line(inline_size, line_box, self.context.box_states());
+      inline_size = truncate_line(
+        self.node.block,
+        line_info,
+        line_clamp_state == LineClampState::LineClampEllipsis,
+        self.context.open_boxes[0].text_line_height(),
+        inline_size,
+        &mut line_box,
+      );
     }
 
     if line_clamp_state == LineClampState::Hide {
       self.container_builder.is_hidden_due_to_layout = true;
 
-      for child in &mut line_box.children {
-        child.is_hidden_due_to_layout = true;
+      for child in &mut line_box {
+        child.is_hidden = true;
       }
     }
 
@@ -830,29 +817,22 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       self.container_builder.bfc_line_offset = bfc_line_offset;
     }
 
-    if has_out_of_flow_positioned_items {
-      self.place_out_of_flow_objects(line_info, &line_box_metrics, line_box);
+    if has_out_of_flow {
+      self.place_out_of_flow_objects(line_info, &line_box_metrics, &mut line_box);
     }
 
-    if has_floating_items {
-      self.place_floating_objects(&line_box_metrics, opportunity, line_info, line_box);
+    if has_floats {
+      self.place_floating_objects(&line_box_metrics, opportunity, line_info, &mut line_box);
     }
 
     // `position: relative` moves atomic inlines and floats by themselves, and boxes with what
     // they hold.
-    if has_relative_positioned_items {
-      line_box.place_relative_positioned_items(space);
-    }
-
-    let box_states = self.context.box_states();
-
-    box_states.apply_relative_positioning(space, line_box);
-    box_states.create_box_fragments(line_box, line_info.is_block_in_inline);
-    self.context.set_item_index(line_info.end_item_index);
+    apply_relative_positions(&mut line_box, space);
+    self.context.item_index = line_info.end_item_index;
 
     // Empty items may still leave no line.
     if line_info.is_empty_line {
-      return;
+      return line_box;
     }
 
     if !line_box_metrics.is_empty() {
@@ -865,13 +845,17 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
         .block_in_inline_layout_result()
         .map_or(LayoutUnit::ZERO, |result| result.inline_size);
 
-      return;
+      return line_box;
     }
 
     // The items sat on a baseline at zero; the line box's top is zero from here.
-    line_box.move_in_block_direction(line_box_metrics.ascent);
+    for item in &mut line_box {
+      item.offset.block_offset += line_box_metrics.ascent;
+    }
+
     self.container_builder.text_fit_scale = line_info.text_fit_scale;
     self.container_builder.inline_size = inline_size;
+    line_box
   }
 
   /// Blink's `GetLineClampState`.
@@ -912,7 +896,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     &mut self,
     line_info: &LineInfo<'a, 'c>,
     line_box_metrics: &FontHeight,
-    line_box: &mut LogicalLineItems<'a, 'c>,
+    line_box: &mut [PlacedItem<'a, 'c>],
   ) {
     debug_assert!(line_info.is_empty_line || !line_box_metrics.is_empty());
 
@@ -934,51 +918,58 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     let mut has_preceding_inline_level_content = false;
     let mut has_rtl_block_level_out_of_flow_objects = false;
 
-    for child in &mut line_box.children {
-      has_preceding_inline_level_content |=
-        child.has_in_flow_fragment() || child.has_non_empty_inline_box_start;
+    for child in line_box.iter_mut() {
+      has_preceding_inline_level_content |= child.is_in_flow()
+        || child
+          .inline_box()
+          .is_some_and(|fragment| fragment.has_visible_start);
 
-      let Some(node) = child.out_of_flow_positioned_box else {
+      let LineContent::OutOfFlow { node, .. } = &child.content else {
         continue;
       };
       let mut static_offset = LogicalOffset::new(LayoutUnit::ZERO, -metrics.ascent);
 
       if node.is_original_display_inline_type() {
-        // An inline-level box sits where it would in flow, which the floats before an empty line
-        // move once the block offset resolves.
-        static_offset.inline_offset = child.rect.offset.inline_offset;
+        static_offset.inline_offset = child.offset.inline_offset;
         self.adjoining_object_types |= AdjoiningObjectTypes::INLINE_OUT_OF_FLOW;
       } else {
         static_offset.inline_offset = block_level_inline_offset;
 
-        // Content before it in logical order moves it down; an RTL line is in visual order, so it
-        // counts in the reverse pass below.
         if !is_ltr {
           has_rtl_block_level_out_of_flow_objects = true;
         } else if has_preceding_inline_level_content {
+          // A block-level box goes below the line that holds what comes before it.
           static_offset.block_offset += metrics.line_height();
         }
       }
 
-      child.rect.offset = static_offset;
+      child.offset = static_offset;
     }
 
     if !has_rtl_block_level_out_of_flow_objects {
       return;
     }
 
-    has_preceding_inline_level_content = false;
-
-    for child in line_box.children.iter_mut().rev() {
-      let Some(node) = child.out_of_flow_positioned_box else {
-        has_preceding_inline_level_content |=
-          child.has_in_flow_fragment() || child.has_non_empty_inline_box_start;
-
+    // In a right-to-left line the content before a box is on its right, and so is the start of
+    // each box around it.
+    for index in 0..line_box.len() {
+      let LineContent::OutOfFlow { node, .. } = &line_box[index].content else {
         continue;
       };
 
-      if has_preceding_inline_level_content && !node.is_original_display_inline_type() {
-        child.rect.offset.block_offset += metrics.line_height();
+      if node.is_original_display_inline_type() {
+        continue;
+      }
+
+      let follows_content = line_box[index + 1..].iter().any(PlacedItem::is_in_flow)
+        || line_box[..index].iter().enumerate().any(|(start, item)| {
+          item.inline_box().is_some_and(|fragment| {
+            fragment.has_visible_start && start + fragment.descendants >= index
+          })
+        });
+
+      if follows_content {
+        line_box[index].offset.block_offset += metrics.line_height();
       }
     }
   }
@@ -990,7 +981,7 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     line_box_metrics: &FontHeight,
     opportunity: &LineLayoutOpportunity,
     line_info: &mut LineInfo<'a, 'c>,
-    line_box: &mut LogicalLineItems<'a, 'c>,
+    line_box: &mut [PlacedItem<'a, 'c>],
   ) {
     debug_assert!(line_info.is_empty_line || !line_box_metrics.is_empty());
 
@@ -1009,9 +1000,8 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       line_info.bfc_offset.block_offset
     };
 
-    for child in &mut line_box.children {
-      // An empty line placed its floats as leading ones.
-      if let Some((node, start)) = child.unpositioned_float.take() {
+    for child in line_box.iter_mut() {
+      if let LineContent::UnpositionedFloat { node, start } = child.content {
         let positioned_float = Self::position_float(
           space,
           origin_bfc_block_offset,
@@ -1022,24 +1012,25 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
 
         line_info.propagate_float_break(&positioned_float, start);
 
-        // A float the page pushed to the next one is not on this line.
         if !positioned_float.is_pushed_to_next_page() {
-          child.bfc_offset = positioned_float.bfc_offset;
-          child.layout_result = Some(LineFragment::Float {
+          child.content = LineContent::Float {
             node,
             positioned_float,
-          });
+          };
         }
       }
 
-      if !child.is_floating() {
-        continue;
-      }
+      if let LineContent::Float {
+        positioned_float, ..
+      } = &child.content
+      {
+        let position = positioned_float.bfc_offset;
 
-      child.rect.offset = LogicalOffset::new(
-        child.bfc_offset.line_offset - bfc_line_offset,
-        child.bfc_offset.block_offset - bfc_block_offset - metrics.ascent,
-      );
+        child.offset = LogicalOffset::new(
+          position.line_offset - bfc_line_offset,
+          position.block_offset - bfc_block_offset - metrics.ascent,
+        );
+      }
     }
   }
 
@@ -1202,22 +1193,14 @@ impl LineInfo<'_, '_> {
   }
 }
 
-impl LogicalLineItems<'_, '_> {
-  /// Blink's `PlaceRelativePositionedItems`.
-  fn place_relative_positioned_items(&mut self, space: &ConstraintSpace) {
-    for child in &mut self.children {
-      if let Some(node) = child.layout_result.as_ref().map(LineFragment::node) {
-        child.rect.offset += space.compute_relative_offset_for_inline(node);
-      }
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use crate::{
     layout::{
-      inline::testing::{read_lines, render_tree, span},
+      inline::{
+        line_item::PlacedItem,
+        testing::{read_lines, render_tree, span},
+      },
       node::Node,
       tree::RenderNode,
     },
@@ -1232,10 +1215,10 @@ mod tests {
         .map(|line| {
           let text: String = line
             .items
-            .children
             .iter()
-            .filter(|item| item.shape_result.is_some())
-            .map(|item| item.text_slice(&data.text_content))
+            .filter_map(PlacedItem::text)
+            .filter(|text| text.shape_result.is_some())
+            .map(|text| text.slice(&data.text_content))
             .collect();
 
           format!(

@@ -165,10 +165,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    src/layout/inline/line_break_point.rs, `InlineItemTextIndex` in
    src/layout/inline/inline_item_text_index.rs, the exclusions in
    src/layout/exclusions/, `BfcOffset` and `BfcRect` in src/layout/bfc_rect.rs,
-   the float placement in src/layout/floats_utils.rs, `InlineBoxState` and
-   `InlineLayoutStateStack` in src/layout/inline/inline_box_state.rs,
-   `LogicalLineBuilder` in src/layout/inline/logical_line_builder.rs,
-   `LogicalLineItem` in src/layout/inline/logical_line_item.rs, `FontHeight` in
+   the float placement in src/layout/floats_utils.rs, `InlineBoxState` in
+   src/layout/inline/inline_box_state.rs,
+   `LineBuilder` in src/layout/inline/line_builder.rs, `PlacedItem` in
+   src/layout/inline/line_item.rs, `FontHeight` in
    src/fonts/font_height.rs, `compute_relative_offset_for_inline` in
    src/layout/relative_utils.rs, the logical geometry in
    src/layout/logical_rect.rs, `LayoutResult::baseline_metrics` in
@@ -177,7 +177,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    src/layout/inline/inline_layout_algorithm.rs, the justification in
    src/layout/inline/justification_utils.rs, `LeadingFloats` in
    src/layout/inline/leading_floats.rs, `InlineChildLayoutContext` in
-   src/layout/inline/inline_child_layout_context.rs, `LineTruncator` in
+   src/layout/inline/inline_child_layout_context.rs, `truncate_line` in
    src/layout/inline/line_truncator.rs, `MinMaxSizes` and
    `InlineNode::compute_min_max_sizes` in src/layout/inline/min_max_sizes.rs,
    `ScoreLineBreaker` and `ScoreLineBreakContext` in

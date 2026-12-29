@@ -206,7 +206,7 @@ impl ClampedChild {
 struct InlineChild<'a, 'r> {
   node: InlineNode<'r>,
   items_data: &'a InlineNodeData<'r>,
-  context: InlineChildLayoutContext<'a, 'r>,
+  context: InlineChildLayoutContext<'r>,
   /// Blink's `previous_inline_break_token`: where the next line starts.
   break_token: Option<InlineBreakToken>,
   /// The outside list marker the box has yet to place beside a line.

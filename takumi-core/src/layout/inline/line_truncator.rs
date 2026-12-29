@@ -1,28 +1,24 @@
 //! Blink's [`LineTruncator`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/line_truncator.cc),
 //! without `TruncateLineInTheMiddle`, which only `<input type=file>` uses.
 
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 
 use super::{
-  inline_box_state::{InlineLayoutStateStack, TextLineHeight},
+  inline_box_state::TextLineHeight,
   inline_item::LayoutObject,
   line_info::LineInfo,
-  logical_line_item::{LogicalLineItem, LogicalLineItems},
+  line_item::{LineContent, LineText, PlacedItem},
   text_fit_scale::TextFitScale,
 };
 use crate::{
-  context::BoxStyle,
   fonts::{
     font::Font,
-    shaping::{
-      harfbuzz_shaper::HarfBuzzShaper, shape_result::ShapeResult,
-      shape_result_view::ShapeResultView,
-    },
+    shaping::{harfbuzz_shaper::HarfBuzzShaper, shape_result_view::ShapeResultView},
   },
-  layout::{logical_rect::LogicalRect, tree::RenderNode},
+  layout::{logical_rect::LogicalOffset, tree::RenderNode},
   layout_unit::LayoutUnit,
   resources::font::PrimaryFontMetrics,
-  style::{BlockEllipsis, Direction as TextDirection, TextOverflow},
+  style::{BlockEllipsis, ComputedStyle, Direction as TextDirection, TextOverflow},
   text::{
     bidi_paragraph::{BidiParagraph, direction_from_level},
     character::{FORM_FEED, LINE_FEED, maybe_bidi_rtl},
@@ -63,399 +59,227 @@ fn suppress_line_breaks(text: &str) -> String {
   suppressed
 }
 
-/// Blink's `EllipsisShapeResult`: a bidi run of the ellipsis.
-struct EllipsisShapeResult {
-  shape_result: Rc<ShapeResultView>,
-  text: String,
-  bidi_level: u8,
-}
-
-/// Blink's `LineTruncator`: ellipsizes a line that overflows its box.
-pub(crate) struct LineTruncator<'a, 'c> {
-  /// The paragraph text for items without generated text.
-  text: &'a str,
+/// Cuts the line's text so that an ellipsis fits after it, and adds the ellipsis. Returns the
+/// line's new width.
+pub(crate) fn truncate_line<'c>(
   block: &'c RenderNode,
-  line_style: &'c BoxStyle,
-  font: Rc<Font>,
-  /// The width the line may take, without `text-indent`.
-  available_width: LayoutUnit,
-  line_direction: TextDirection,
-  is_ellipsis_caused_by_line_clamp: bool,
-  /// How `text-fit` scales the line's text, which the ellipsis scales with.
-  text_fit_scale: f32,
-  ellipsis_shape_results: Vec<EllipsisShapeResult>,
-  ellipsis_width: LayoutUnit,
-}
-
-impl<'a, 'c> LineTruncator<'a, 'c> {
-  pub(crate) fn new(
-    block: &'c RenderNode,
-    line_info: &LineInfo<'a, 'c>,
-    is_ellipsis_caused_by_line_clamp: bool,
-  ) -> Self {
-    let items_data = line_info.items_data;
-
-    Self {
-      block,
-      text: &items_data.text_content,
-      line_style: line_info.line_style,
-      font: line_info.line_style.inline_font(),
-      available_width: line_info.available_width() - line_info.text_indent,
-      line_direction: line_info.base_direction,
-      is_ellipsis_caused_by_line_clamp,
-      text_fit_scale: line_info.text_fit_scale,
-      ellipsis_shape_results: Vec::new(),
-      ellipsis_width: LayoutUnit::ZERO,
-    }
-  }
-
-  /// Blink's `ComputeEllipsisText`: `text-overflow`'s string, or an ellipsis character, or three
-  /// periods when the font has no ellipsis. The ellipsis takes the line's style.
-  /// <https://drafts.csswg.org/css-ui/#ellipsing-details>
-  /// A `line-clamp` takes its `block-ellipsis` string, as css-overflow-4 says and Blink's
-  /// `-webkit-line-clamp` does not. <https://drafts.csswg.org/css-overflow-4/#block-ellipsis>
-  fn compute_ellipsis_text(&self) -> String {
-    let style = &self.line_style.style;
-
-    match (
-      &style.misc4_data.text_overflow,
-      &style.misc_inherited1_data.block_ellipsis,
-    ) {
-      (TextOverflow::Custom(text), _) if !self.is_ellipsis_caused_by_line_clamp => {
-        return suppress_line_breaks(text);
-      }
-      (_, BlockEllipsis::String(text)) if self.is_ellipsis_caused_by_line_clamp => {
-        return suppress_line_breaks(text);
-      }
-      _ => {}
-    }
-
-    let has_ellipsis = self
-      .font
-      .primary_font()
-      .is_some_and(|font_data| font_data.has_glyph(HORIZONTAL_ELLIPSIS));
-
-    if has_ellipsis {
-      HORIZONTAL_ELLIPSIS.to_string()
+  line_info: &LineInfo<'_, 'c>,
+  is_line_clamp: bool,
+  line_height: TextLineHeight,
+  line_width: LayoutUnit,
+  items: &mut Vec<PlacedItem<'_, 'c>>,
+) -> LayoutUnit {
+  let scale = line_info.text_fit_scale;
+  let scaled = |size: LayoutUnit| {
+    if scale == 1.0 {
+      size
     } else {
-      "...".to_owned()
+      LayoutUnit::from_float(size.to_float() * scale)
     }
-  }
-
-  /// Blink's `SetupEllipsis`: shapes the ellipsis, a run per bidi level when it mixes directions.
-  fn setup_ellipsis(&mut self) {
-    let ellipsis_text = self.compute_ellipsis_text();
-    let bidi = maybe_bidi_rtl(&ellipsis_text)
-      .then(|| BidiParagraph::new(&ellipsis_text, Some(self.line_direction)))
-      .filter(|bidi| !bidi.is_unidirectional() || bidi.base_direction() == TextDirection::Rtl);
-
-    let Some(bidi) = bidi else {
-      let shape_result = self.shape(&ellipsis_text, self.line_direction);
-
-      self.ellipsis_width = self.scaled(shape_result.snapped_width());
-      self.ellipsis_shape_results.push(EllipsisShapeResult {
-        shape_result,
-        text: ellipsis_text,
-        bidi_level: 0,
-      });
-
-      return;
-    };
-
-    for run in bidi.get_visual_runs() {
-      let run_text = ellipsis_text[run.start..run.end].to_owned();
-      let shape_result = self.shape(&run_text, direction_from_level(run.level));
-
-      self.ellipsis_width += self.scaled(shape_result.snapped_width());
-      self.ellipsis_shape_results.push(EllipsisShapeResult {
-        shape_result,
-        text: run_text,
-        bidi_level: run.level,
-      });
-    }
-  }
-
-  /// `width` scaled as `text-fit` scales the line's text.
-  fn scaled(&self, width: LayoutUnit) -> LayoutUnit {
-    if self.text_fit_scale == 1.0 {
-      return width;
-    }
-
-    LayoutUnit::from_float(width.to_float() * self.text_fit_scale)
-  }
-
-  fn shape(&self, text: &str, direction: TextDirection) -> Rc<ShapeResultView> {
-    let shape_result = HarfBuzzShaper::new(text).shape_all(&self.font, direction);
-
-    Rc::new(ShapeResultView::create_from_result(&Rc::new(shape_result)))
-  }
-
-  /// Blink's `PlaceEllipsisNextTo`: the ellipsis after `line_box[ellipsized_index]`, which it
-  /// belongs to. Returns its inline offset.
-  fn place_ellipsis_next_to(
-    &self,
-    line_box: &mut LogicalLineItems<'a, 'c>,
-    ellipsized_index: usize,
-    line_height: TextLineHeight,
-  ) -> LayoutUnit {
-    let ellipsized_child = &line_box[ellipsized_index];
-
-    debug_assert!(ellipsized_child.has_in_flow_fragment());
-
-    let ellipsis_inline_offset = match self.line_direction {
-      TextDirection::Ltr => {
-        ellipsized_child.rect.offset.inline_offset + ellipsized_child.inline_size
-      }
-      TextDirection::Rtl => ellipsized_child.rect.offset.inline_offset - self.ellipsis_width,
-    };
-    let ellipsis_metrics = self
-      .font
-      .primary_font_metrics()
-      .map(PrimaryFontMetrics::font_height)
-      .unwrap_or_default();
-    let mut current_offset = ellipsis_inline_offset;
-
-    for ellipsis in &self.ellipsis_shape_results {
-      let inline_size = self.scaled(ellipsis.shape_result.snapped_width());
-
-      let mut ellipsis_item = LogicalLineItem::ellipsis(
-        LayoutObject::Box(self.block),
-        Rc::clone(&ellipsis.shape_result),
-        ellipsis.text.clone(),
-        LogicalRect::new(
-          current_offset,
-          -self.scaled(ellipsis_metrics.ascent),
-          inline_size,
-          self.scaled(ellipsis_metrics.line_height()),
-        ),
-        ellipsis.bidi_level,
-      );
-
-      ellipsis_item.line_height = Some(line_height);
-
-      // Approximate: Blink leaves the ellipsis of a fitted line unscaled.
-      if self.text_fit_scale != 1.0 {
-        ellipsis_item.text_fit_scale = Some(TextFitScale {
-          scale: self.text_fit_scale,
-          font: None,
-        });
-      }
-
-      line_box.add_child(ellipsis_item);
-      current_offset += inline_size;
-    }
-
-    ellipsis_inline_offset
-  }
-
-  /// Blink's `TruncateLine`: the line `line_width` wide, ellipsized at its end. Returns its new
-  /// width.
-  pub(crate) fn truncate_line(
-    &mut self,
-    line_width: LayoutUnit,
-    line_box: &mut LogicalLineItems<'a, 'c>,
-    box_states: &mut InlineLayoutStateStack<'a, 'c>,
-  ) -> LayoutUnit {
-    self.setup_ellipsis();
-
-    // From the logical last child to the first, the child to place the ellipsis after; children
-    // past it truncate or hide.
-    let mut truncated_child = None;
-    let indices: Vec<usize> = match self.line_direction {
-      TextDirection::Ltr => (0..line_box.len()).rev().collect(),
-      TextDirection::Rtl => (0..line_box.len()).collect(),
-    };
-    let first_child = match self.line_direction {
-      TextDirection::Ltr => line_box
-        .children
-        .iter()
-        .position(LogicalLineItem::has_in_flow_fragment),
-      TextDirection::Rtl => line_box
-        .children
-        .iter()
-        .rposition(LogicalLineItem::has_in_flow_fragment),
-    };
-    let ellipsized_index = indices.into_iter().find(|&index| {
-      self.ellipsize_child(
-        line_width,
-        Some(index) == first_child,
-        &mut line_box[index],
-        &mut truncated_child,
-      )
-    });
-    let Some(mut ellipsized_index) = ellipsized_index else {
-      return line_width;
-    };
-
-    // The original stays, hidden, for the layout it holds; its truncated copy follows it.
-    if let Some(truncated_child) = truncated_child {
-      line_box.insert_child(ellipsized_index + 1, truncated_child);
-      box_states.child_inserted(ellipsized_index + 1);
-      hide_child(&mut line_box[ellipsized_index]);
-
-      let child_to_truncate_inline_size = line_box[ellipsized_index].inline_size;
-
-      ellipsized_index += 1;
-
-      let ellipsized_child = &mut line_box[ellipsized_index];
-
-      debug_assert!(ellipsized_child.inline_size <= child_to_truncate_inline_size);
-
-      if self.line_direction == TextDirection::Rtl {
-        ellipsized_child.rect.offset.inline_offset +=
-          child_to_truncate_inline_size - ellipsized_child.inline_size;
-      }
-    }
-
-    let line_height = box_states.line_box_state().text_line_height();
-    let ellipsis_inline_offset =
-      self.place_ellipsis_next_to(line_box, ellipsized_index, line_height);
-
-    (ellipsis_inline_offset + self.ellipsis_width).max(line_width)
-  }
-
-  /// Blink's `EllipsizeChild`: whether the ellipsis goes after `child`, which may truncate to make
-  /// room for it.
-  fn ellipsize_child(
-    &self,
-    line_width: LayoutUnit,
-    is_first_child: bool,
-    child: &mut LogicalLineItem<'a, 'c>,
-    truncated_child: &mut Option<LogicalLineItem<'a, 'c>>,
-  ) -> bool {
-    debug_assert!(truncated_child.is_none());
-
-    // Out-of-flow children stay; an inline box is not ellipsized, though an empty one already
-    // has its fragment.
-    if !child.has_in_flow_fragment() || child.is_inline_box() {
-      return false;
-    }
-
-    let child_inline_offset = match self.line_direction {
-      TextDirection::Ltr => child.rect.offset.inline_offset,
-      TextDirection::Rtl => line_width - (child.rect.offset.inline_offset + child.inline_size),
-    };
-    let mut space_for_child = self.available_width - child_inline_offset;
-
-    // A child outside the content box still hides: padding may leave it inside the clip.
-    if space_for_child <= LayoutUnit::ZERO {
-      if !is_first_child {
-        hide_child(child);
-      }
-
-      return false;
-    }
-
-    space_for_child -= self.ellipsis_width;
-
-    if space_for_child >= child.inline_size {
-      return true;
-    }
-
-    if self.truncate_child(space_for_child, is_first_child, child, truncated_child) {
-      return true;
-    }
-
-    // Partly in the box but too wide to truncate, it hides behind an earlier sibling's ellipsis.
-    if !is_first_child {
-      hide_child(child);
-    }
-
-    false
-  }
-
-  /// Blink's `TruncateChild`: `child`'s text cut to `space_for_child`. A first child keeps at
-  /// least its first character, which css-ui clips rather than ellipsizes.
-  /// <https://drafts.csswg.org/css-ui/#text-overflow>
-  fn truncate_child(
-    &self,
-    space_for_child: LayoutUnit,
-    is_first_child: bool,
-    child: &LogicalLineItem<'a, 'c>,
-    truncated_child: &mut Option<LogicalLineItem<'a, 'c>>,
-  ) -> bool {
-    debug_assert!(truncated_child.is_none());
-
-    if space_for_child <= LayoutUnit::ZERO && !is_first_child {
-      return false;
-    }
-
-    // Only text truncates.
-    let Some(shape_result) = &child.shape_result else {
-      return is_first_child;
-    };
-    let shape_result = shape_result.create_shape_result();
-    let text_length = child.text_offset.len();
-    // `text-fit` scales the child past its shape.
-    let scale = child
-      .text_fit_scale
-      .as_ref()
-      .map_or(1.0, |text_fit_scale| text_fit_scale.scale);
-    let position = match self.line_direction {
-      TextDirection::Ltr => space_for_child.to_float() / scale,
-      TextDirection::Rtl => shape_result.width() - space_for_child.to_float() / scale,
-    };
-    let mut offset_to_fit = shape_result.offset_to_fit(position, self.line_direction) as usize;
-
-    debug_assert!(offset_to_fit <= text_length);
-
-    if offset_to_fit == 0 || offset_to_fit == text_length {
-      if !is_first_child {
-        return false;
-      }
-
-      // Blink moves a UTF-16 code unit in; these offsets are bytes, so move a character in.
-      let text = child.text_slice(self.text);
-
-      offset_to_fit = if offset_to_fit == 0 {
-        text.chars().next().map_or(0, char::len_utf8)
-      } else {
-        text_length - text.chars().next_back().map_or(0, char::len_utf8)
-      };
-    }
-
-    *truncated_child = Some(truncate_text(
-      child,
-      shape_result,
-      offset_to_fit,
-      self.line_direction,
-    ));
-
-    true
-  }
-}
-
-/// Blink's `HideChild`: a text child hides, an atomic inline marks itself truncated.
-fn hide_child(child: &mut LogicalLineItem<'_, '_>) {
-  debug_assert!(child.has_in_flow_fragment());
-
-  if child.layout_result.is_some() {
-    child.is_truncated = true;
-  } else if child.inline_item.is_some() {
-    child.is_hidden_due_to_layout = true;
-  }
-}
-
-/// Blink's `TruncateText`: `item`'s text up to `offset_to_fit` from its start in `direction`.
-fn truncate_text<'a, 'c>(
-  item: &LogicalLineItem<'a, 'c>,
-  shape_result: ShapeResult,
-  offset_to_fit: usize,
-  direction: TextDirection,
-) -> LogicalLineItem<'a, 'c> {
-  let start = item.text_offset.start;
-  let new_text_offset = if direction == shape_result.direction {
-    start..start + offset_to_fit
-  } else {
-    start + offset_to_fit..item.text_offset.end
   };
-  let new_shape_result = ShapeResultView::create_from_result_range(
-    &Rc::new(shape_result),
-    new_text_offset.start as u32,
-    new_text_offset.end as u32,
-  );
+  let direction = line_info.base_direction;
+  let is_ltr = direction == TextDirection::Ltr;
+  let available_width = line_info.available_width() - line_info.text_indent;
+  let font = line_info.line_style.inline_font();
+  let text = ellipsis_text(&line_info.line_style.style, &font, is_line_clamp);
+  let parts = shape_ellipsis(&text, &font, direction);
+  let ellipsis_width = parts
+    .iter()
+    .fold(LayoutUnit::ZERO, |width, (_, shape_result)| {
+      width + scaled(shape_result.snapped_width())
+    });
+  // The first item stays, however little room it has.
+  let first = if is_ltr {
+    items.iter().position(PlacedItem::is_in_flow)
+  } else {
+    items.iter().rposition(PlacedItem::is_in_flow)
+  };
+  let last = (0..items.len()).find_map(|step| {
+    let index = if is_ltr { items.len() - 1 - step } else { step };
+    let item = &mut items[index];
 
-  LogicalLineItem::sub_range(item, Rc::new(new_shape_result), new_text_offset)
+    if !item.is_in_flow() || item.inline_box().is_some() {
+      return None;
+    }
+
+    let is_first = Some(index) == first;
+    let start = if is_ltr {
+      item.offset.inline_offset
+    } else {
+      line_width - (item.offset.inline_offset + item.inline_size)
+    };
+    let space = available_width - start;
+
+    if space > LayoutUnit::ZERO {
+      let space = space - ellipsis_width;
+
+      if space >= item.inline_size
+        || truncate_item(
+          item,
+          space,
+          is_first,
+          direction,
+          &line_info.items_data.text_content,
+        )
+      {
+        return Some(index);
+      }
+    }
+
+    item.is_hidden |= !is_first;
+    None
+  });
+  let Some(last) = last else {
+    return line_width;
+  };
+  let last = &items[last];
+  let start = if is_ltr {
+    last.offset.inline_offset + last.inline_size
+  } else {
+    last.offset.inline_offset - ellipsis_width
+  };
+  let metrics = font
+    .primary_font_metrics()
+    .map(PrimaryFontMetrics::font_height)
+    .unwrap_or_default();
+  let mut inline_offset = start;
+
+  for (range, shape_result) in parts {
+    let inline_size = scaled(shape_result.snapped_width());
+
+    items.push(PlacedItem {
+      offset: LogicalOffset::new(inline_offset, -scaled(metrics.ascent)),
+      inline_size,
+      ..PlacedItem::new(LineContent::Text(LineText {
+        item: None,
+        object: Some(LayoutObject::Box(block)),
+        range: shape_result.start_index() as usize..shape_result.end_index() as usize,
+        shape_result: Some(shape_result),
+        text_fit_scale: (scale != 1.0).then_some(TextFitScale { scale, font: None }),
+        generated: Some(text[range].to_owned()),
+        line_height,
+      }))
+    });
+    inline_offset += inline_size;
+  }
+
+  (start + ellipsis_width).max(line_width)
+}
+
+fn ellipsis_text(style: &ComputedStyle, font: &Font, is_line_clamp: bool) -> String {
+  match (
+    &style.misc4_data.text_overflow,
+    &style.misc_inherited1_data.block_ellipsis,
+  ) {
+    (TextOverflow::Custom(text), _) if !is_line_clamp => return suppress_line_breaks(text),
+    (_, BlockEllipsis::String(text)) if is_line_clamp => return suppress_line_breaks(text),
+    _ => {}
+  }
+
+  if font
+    .primary_font()
+    .is_some_and(|font_data| font_data.has_glyph(HORIZONTAL_ELLIPSIS))
+  {
+    HORIZONTAL_ELLIPSIS.to_string()
+  } else {
+    "...".to_owned()
+  }
+}
+
+/// The ellipsis's runs in visual order.
+fn shape_ellipsis(
+  text: &str,
+  font: &Rc<Font>,
+  direction: TextDirection,
+) -> Vec<(Range<usize>, Rc<ShapeResultView>)> {
+  let shape = |range: Range<usize>, direction| {
+    let shape_result = HarfBuzzShaper::new(&text[range.clone()]).shape_all(font, direction);
+
+    (
+      range,
+      Rc::new(ShapeResultView::create_from_result(&Rc::new(shape_result))),
+    )
+  };
+  let bidi = maybe_bidi_rtl(text)
+    .then(|| BidiParagraph::new(text, Some(direction)))
+    .filter(|bidi| !bidi.is_unidirectional() || bidi.base_direction() == TextDirection::Rtl);
+
+  match bidi {
+    Some(bidi) => bidi
+      .get_visual_runs()
+      .into_iter()
+      .map(|run| shape(run.start..run.end, direction_from_level(run.level)))
+      .collect(),
+    None => vec![shape(0..text.len(), direction)],
+  }
+}
+
+/// Shortens `item` to `space`. Returns whether the ellipsis goes next to it.
+fn truncate_item(
+  item: &mut PlacedItem<'_, '_>,
+  space: LayoutUnit,
+  is_first: bool,
+  direction: TextDirection,
+  paragraph: &str,
+) -> bool {
+  if space <= LayoutUnit::ZERO && !is_first {
+    return false;
+  }
+
+  let LineContent::Text(text) = &mut item.content else {
+    return is_first;
+  };
+  let Some(view) = &text.shape_result else {
+    return is_first;
+  };
+  let shape_result = view.create_shape_result();
+  let length = text.range.len();
+  let scale = text.scale();
+  let position = match direction {
+    TextDirection::Ltr => space.to_float() / scale,
+    TextDirection::Rtl => shape_result.width() - space.to_float() / scale,
+  };
+  let mut fitting = shape_result.offset_to_fit(position, direction) as usize;
+
+  debug_assert!(fitting <= length);
+
+  if fitting == 0 || fitting == length {
+    if !is_first {
+      return false;
+    }
+
+    let mut characters = text.slice(paragraph).chars();
+
+    fitting = if fitting == 0 {
+      characters.next().map_or(0, char::len_utf8)
+    } else {
+      length - characters.next_back().map_or(0, char::len_utf8)
+    };
+  }
+
+  let middle = text.range.start + fitting;
+
+  if direction == shape_result.direction {
+    text.range.end = middle;
+  } else {
+    text.range.start = middle;
+  }
+
+  let shape_result = Rc::new(ShapeResultView::create_from_result_range(
+    &Rc::new(shape_result),
+    text.range.start as u32,
+    text.range.end as u32,
+  ));
+  let inline_size = LayoutUnit::from_float(shape_result.snapped_width().to_float() * scale);
+
+  text.shape_result = Some(shape_result);
+
+  if direction == TextDirection::Rtl {
+    item.offset.inline_offset += item.inline_size - inline_size;
+  }
+
+  item.inline_size = inline_size;
+  true
 }
 
 #[cfg(test)]
@@ -476,17 +300,17 @@ mod tests {
     read_lines(block, available_width, |data, lines| {
       lines[line_index]
         .items
-        .children
         .iter()
-        .filter(|item| item.shape_result.is_some() && !item.is_hidden_due_to_layout)
-        .map(|item| {
-          let text = item.text_slice(&data.text_content);
+        .filter(|item| !item.is_hidden)
+        .filter_map(|item| {
+          let text = item.text().filter(|text| text.shape_result.is_some())?;
 
-          format!(
-            "{text}@{}+{}",
-            item.rect.offset.inline_offset.to_float(),
+          Some(format!(
+            "{}@{}+{}",
+            text.slice(&data.text_content),
+            item.offset.inline_offset.to_float(),
             item.inline_size.to_float()
-          )
+          ))
         })
         .collect()
     })
