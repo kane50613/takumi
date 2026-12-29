@@ -313,9 +313,6 @@ pub struct LayoutTree<'r> {
   /// The boxes that measured or prepared inline items since `release_unplaced` last ran.
   #[cfg(feature = "fragmentation")]
   measured: Vec<usize>,
-  /// The boxes that ended and were released, whose inline items and table parts nothing may read.
-  #[cfg(all(feature = "fragmentation", debug_assertions))]
-  released_boxes: FxHashSet<usize>,
 }
 
 /// What a box's part in a table changes in the styles it is laid out with.
@@ -818,7 +815,8 @@ impl LayoutTree<'_> {
 
   /// Logs that `node`'s cached layouts are finished with, once the boxes that lay their children
   /// out again as they continue have ended.
-  pub(crate) fn log_cache_finished(&mut self, node: NodeId, finished: Finished) {
+  fn log_end(&mut self, node: NodeId) {
+    let finished = Finished::Ended(node);
     let running = |index: usize| self.running.get(index).copied();
     let holder = (0..self.running.len())
       .filter_map(|index| Some((running(index)?, running(index + 1).unwrap_or(node))))
@@ -852,7 +850,7 @@ impl LayoutTree<'_> {
 
     self.node_state_mut(node).ended_by = NonZeroUsize::new(releases.laid()).filter(|_| ends);
     if ends {
-      self.log_cache_finished(node, Finished::Ended(node));
+      self.log_end(node);
     }
   }
 
@@ -923,9 +921,6 @@ impl LayoutTree<'_> {
       Finished::Items { node, fragment } => {
         self.results.node_mut(node).fragments[fragment].items = None;
       }
-      Finished::LayoutsBefore { node, fragment } => {
-        self.node_state_mut(node).cache.release_before(fragment);
-      }
       Finished::Ended(node) => {
         if self.node_state(node).ended_by.map(NonZeroUsize::get) != Some(laid) {
           return;
@@ -936,8 +931,6 @@ impl LayoutTree<'_> {
         self.tables.remove(&usize::from(node));
         self.table_columns.remove(&usize::from(node));
         self.repeated_roots.remove(&node);
-        #[cfg(debug_assertions)]
-        self.released_boxes.insert(usize::from(node));
         for (laid, held) in releases.take_held(node) {
           self.release_finished(releases, laid, held);
         }
@@ -971,8 +964,6 @@ impl<'r> LayoutTree<'r> {
       repeated_roots: FxHashMap::default(),
       #[cfg(feature = "fragmentation")]
       releases: None,
-      #[cfg(all(feature = "fragmentation", debug_assertions))]
-      released_boxes: FxHashSet::default(),
       #[cfg(feature = "fragmentation")]
       measured: Vec::new(),
     };
@@ -1066,7 +1057,7 @@ impl<'r> LayoutTree<'r> {
   fn assert_not_released(&self, index: usize, what: &str) {
     #[cfg(all(feature = "fragmentation", debug_assertions))]
     assert!(
-      !self.released_boxes.contains(&index),
+      !self.node_state(NodeId::new(index)).cache.is_released(),
       "the {what} of box {index} were read after they were released"
     );
   }

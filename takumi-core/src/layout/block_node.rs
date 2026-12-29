@@ -3,7 +3,7 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use std::{collections::VecDeque, mem::take, rc::Rc};
+use std::{mem::take, rc::Rc};
 
 use crate::{
   form_control::is_drop_down_select,
@@ -44,29 +44,23 @@ use crate::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
     fragmentation_utils::{FragmentationChild, fragment_index},
-    releases::Finished,
     tree::FragmentBreak,
   },
   style::{FlexDirection, FlexWrap, Overflow},
 };
 
-/// The layouts a box keeps: Blink's layout result cache, a layout of each fragment that placed its
-/// children and a few measures that did not.
+/// Layout can reuse a candidate for the same inputs. Parents retain their own selections.
 #[derive(Default)]
 pub(crate) struct LayoutCache {
-  /// How many of the first fragments' layouts were released, [`Self::ALL_RELEASED`] once the box
-  /// ended.
-  #[cfg(feature = "fragmentation")]
-  released: usize,
+  #[cfg(all(feature = "fragmentation", any(debug_assertions, test)))]
+  released: bool,
   /// Boxed, as most boxes of a long document keep nothing while layout is on other pages.
   entries: Option<Box<CacheEntries>>,
 }
 
 #[derive(Default)]
 struct CacheEntries {
-  /// Blink's `layout_results_`: the last layout of each fragment, with the break token it resumed
-  /// at, from fragment `released` on.
-  layouts: VecDeque<(ConstraintSpace, ChildBreakToken, Rc<LayoutResult>)>,
+  layout: Option<(ConstraintSpace, ChildBreakToken, Rc<LayoutResult>)>,
   measures: Vec<(ConstraintSpace, Rc<LayoutResult>)>,
   min_max_sizes: Vec<((MinMaxKey, SizeType), MinMaxSizesResult)>,
 }
@@ -95,8 +89,6 @@ impl MinMaxKey {
 
 impl LayoutCache {
   const MEASURES: usize = 8;
-  #[cfg(feature = "fragmentation")]
-  const ALL_RELEASED: usize = usize::MAX;
 
   /// The layout for `space` resumed as `input` says: the last layout of that fragment from the
   /// same break token, which serves a measure too, or a measure of a fresh layout.
@@ -105,9 +97,13 @@ impl LayoutCache {
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> Option<Rc<LayoutResult>> {
-    let index = input.cached_fragment_index()?;
-
-    if let Some((cached, break_token, result)) = self.layout_of(index)
+    #[cfg(all(feature = "fragmentation", debug_assertions))]
+    debug_assert!(!self.released, "layout read after release");
+    if !input.is_cacheable() {
+      return None;
+    }
+    let entries = self.entries.as_deref()?;
+    if let Some((cached, break_token, result)) = &entries.layout
       && input.resumes_at(break_token)
       && cached.lays_out_like(space)
     {
@@ -117,9 +113,7 @@ impl LayoutCache {
       return None;
     }
 
-    self
-      .entries
-      .as_deref()?
+    entries
       .measures
       .iter()
       .find(|(cached, _)| cached == space)
@@ -132,26 +126,12 @@ impl LayoutCache {
     input: &FragmentationLayoutInput,
     result: &Rc<LayoutResult>,
   ) {
-    let Some(index) = input.cached_fragment_index() else {
+    if !input.is_cacheable() {
       return;
-    };
-
+    }
     if space.cache_slot == CacheSlot::Layout {
-      let Some(slot) = self.slot(index) else {
-        return;
-      };
-
-      let layouts = &mut self.entries.get_or_insert_default().layouts;
-
-      // The later fragments resumed from an earlier layout of this one, and lay out anew.
-      layouts.truncate(slot);
-      if layouts.len() == slot {
-        // Most boxes keep one, where a first push would make room for four.
-        if layouts.capacity() == 0 {
-          layouts.reserve_exact(1);
-        }
-        layouts.push_back((space.clone(), input.child_break_token(), Rc::clone(result)));
-      }
+      self.entries.get_or_insert_default().layout =
+        Some((space.clone(), input.child_break_token(), Rc::clone(result)));
       return;
     }
     if !input.is_fresh() {
@@ -189,9 +169,9 @@ impl LayoutCache {
   }
 
   fn min_max_sizes(&self, key: &(MinMaxKey, SizeType)) -> Option<MinMaxSizesResult> {
-    #[cfg(feature = "fragmentation")]
+    #[cfg(all(feature = "fragmentation", debug_assertions))]
     debug_assert!(
-      self.released != Self::ALL_RELEASED,
+      !self.released,
       "the intrinsic sizes of a box were read after it ended and they were released"
     );
 
@@ -207,50 +187,13 @@ impl LayoutCache {
   pub(crate) fn clear(&mut self) {
     *self = Self::default();
   }
-
-  /// Where in `layouts` fragment `index`'s layout is, none when it was released.
-  fn slot(&self, index: usize) -> Option<usize> {
-    #[cfg(feature = "fragmentation")]
-    {
-      let slot = index.checked_sub(self.released);
-
-      debug_assert!(
-        slot.is_some(),
-        "the layout of fragment {index} was used after it was released"
-      );
-      slot
-    }
-    #[cfg(not(feature = "fragmentation"))]
-    return Some(index);
-  }
-
-  fn layout_of(
-    &self,
-    index: usize,
-  ) -> Option<&(ConstraintSpace, ChildBreakToken, Rc<LayoutResult>)> {
-    self.entries.as_deref()?.layouts.get(self.slot(index)?)
-  }
 }
 
 #[cfg(feature = "fragmentation")]
 impl LayoutCache {
-  /// Drops the layouts of the fragments before `fragment`, which are not resumed again.
-  pub(crate) fn release_before(&mut self, fragment: usize) {
-    let Some(entries) = self.entries.as_deref_mut() else {
-      return;
-    };
-    let count = fragment
-      .saturating_sub(self.released)
-      .min(entries.layouts.len());
-
-    entries.layouts.drain(..count);
-    self.released += count;
-  }
-
-  /// Whether the box ended and dropped everything it kept.
-  #[cfg(test)]
+  #[cfg(any(debug_assertions, test))]
   pub(crate) fn is_released(&self) -> bool {
-    self.released == Self::ALL_RELEASED
+    self.released
   }
 
   /// Whether the box keeps a measure.
@@ -268,7 +211,7 @@ impl LayoutCache {
       return;
     };
 
-    if entries.layouts.is_empty() {
+    if entries.layout.is_none() {
       self.entries = None;
     } else {
       entries.measures = Vec::new();
@@ -278,7 +221,10 @@ impl LayoutCache {
 
   /// Drops every layout, measure, and intrinsic size, for a box with no fragment to come.
   pub(crate) fn release_all(&mut self) {
-    self.released = Self::ALL_RELEASED;
+    #[cfg(any(debug_assertions, test))]
+    {
+      self.released = true;
+    }
     self.entries = None;
   }
 }
@@ -987,15 +933,6 @@ impl<'r> LayoutTree<'r> {
     self.running.pop();
     #[cfg(feature = "fragmentation")]
     {
-      if !repeated && fragment_index > 0 {
-        self.log_cache_finished(
-          node,
-          Finished::LayoutsBefore {
-            node,
-            fragment: fragment_index,
-          },
-        );
-      }
       let ends = result.break_info.break_token.is_none();
 
       if !repeated || result.is_repeated() {
@@ -1341,9 +1278,9 @@ mod tests {
     // A fragment resumed elsewhere lays out anew.
     assert!(cache.get(&space, &resumed_after(150)).is_none());
 
-    // A new layout of the first fragment leaves the second stale.
+    // Replacing a candidate leaves the parent's previous selection intact.
     cache.store(&space, &fresh, &first);
-
+    assert_eq!(Rc::strong_count(&second), 1);
     assert!(cache.get(&space, &resumed_after(200)).is_none());
   }
 }
