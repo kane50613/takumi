@@ -267,6 +267,7 @@
       "devDependencies": {
         "@types/bun": "catalog:",
         "@types/react": "catalog:",
+        "csstype": "catalog:",
         "react": "catalog:",
       },
     },
@@ -377,7 +378,6 @@
         "@takumi-rs/bindings-js": "workspace:*",
         "@types/bun": "catalog:",
         "@types/react": "catalog:",
-        "csstype": "catalog:",
         "lucide-react": "catalog:",
         "mitata": "^1.0.34",
         "react": "catalog:",
