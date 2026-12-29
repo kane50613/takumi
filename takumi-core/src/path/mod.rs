@@ -24,6 +24,7 @@ pub use rect_contour::RectContour;
 pub use stroke::Stroke;
 
 use skrifa::outline::OutlinePen;
+use smallvec::{SmallVec, smallvec};
 
 use crate::{
   geometry::{PathCommand, Point, Rect},
@@ -48,8 +49,9 @@ pub enum PathVerb {
 /// A finished, non-empty path with the bounds of its points.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Path {
-  verbs: Vec<PathVerb>,
-  points: Vec<Point<f32>>,
+  // A rectangle fits in place.
+  verbs: SmallVec<[PathVerb; 8]>,
+  points: SmallVec<[Point<f32>; 4]>,
   bounds: Rect<f32>,
 }
 
@@ -57,14 +59,14 @@ impl Path {
   /// The closed outline of `rect`, clockwise from its top left.
   pub fn from_rect(rect: Rect<f32>) -> Self {
     Path {
-      verbs: vec![
+      verbs: smallvec![
         PathVerb::Move,
         PathVerb::Line,
         PathVerb::Line,
         PathVerb::Line,
         PathVerb::Close,
       ],
-      points: vec![
+      points: smallvec![
         Point::new(rect.left, rect.top),
         Point::new(rect.right, rect.top),
         Point::new(rect.right, rect.bottom),
@@ -393,8 +395,8 @@ impl PathBuilder {
 
     Some(Path {
       bounds: Rect::from_points(&self.points)?,
-      verbs: self.verbs,
-      points: self.points,
+      verbs: self.verbs.into(),
+      points: self.points.into(),
     })
   }
 }
