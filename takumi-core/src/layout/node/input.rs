@@ -224,7 +224,7 @@ impl<'de> Visitor<'de> for OptionalAttributes<'_> {
   }
 
   fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-    let mut attributes = Vec::with_capacity(map.size_hint().unwrap_or(0));
+    let mut attributes = Vec::new();
 
     while let Some((name, value)) = map.next_entry::<Box<str>, Box<str>>()? {
       attributes.push((self.0.get(&name), value));
