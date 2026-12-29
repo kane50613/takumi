@@ -1,10 +1,7 @@
 use crate::{pixel_budget::PixelBudget, pixmap::Pixmap, svg::drawing::LayerRoom};
 use takumi_core::{
   geometry::Size,
-  resources::{
-    cache::Cache,
-    image::{ImageError, parse_svg_filter},
-  },
+  resources::image::{ImageError, parse_svg_filter},
   style::Affine,
 };
 
@@ -19,7 +16,7 @@ fn apply_svg_filter(
   markup: &str,
   filter_id: &str,
 ) -> Result<(), ImageError> {
-  let Some(filter) = parse_svg_filter(markup, filter_id, width, height, &Cache::default())? else {
+  let Some(filter) = parse_svg_filter(markup, filter_id, width, height)? else {
     layer.fill(0);
     return Ok(());
   };
@@ -45,9 +42,7 @@ fn filtered_layer(filter: &str, size: u32) -> Vec<u8> {
 fn runs_within(primitives: &str, pixels: u64) -> bool {
   let markup =
     format!(r#"<filter id="f" x="0" y="0" width="100%" height="100%">{primitives}</filter>"#);
-  let filter = parse_svg_filter(&markup, "f", 4, 4, &Cache::default())
-    .unwrap()
-    .unwrap();
+  let filter = parse_svg_filter(&markup, "f", 4, 4).unwrap().unwrap();
 
   apply_to_layer(
     &filter,
@@ -94,7 +89,6 @@ fn lighting_a_layer_larger_than_the_filter_region_stays_in_bounds() {
       "f",
       12,
       12,
-      &Cache::default(),
     )
     .expect("the markup parses")
     .expect("a filter");

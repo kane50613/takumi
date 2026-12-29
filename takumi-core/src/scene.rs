@@ -2008,7 +2008,7 @@ fn filter_bounds(
 ) -> Option<SceneBounds> {
   let filters = &context.style.misc1_data.filter;
 
-  bounds.map(|bounds| expand_filter_bounds(filters, bounds, context, transform))
+  bounds.map(|bounds| expand_filter_bounds(filters, bounds, &context.sizing, transform))
 }
 
 /// How far box shadows and the outline reach past the border box, in local px.

@@ -944,14 +944,23 @@ pub(crate) fn decode_data_uri(src: &str) -> Result<DecodedDataUri, DataUriError>
 
 /// The SVG `<filter>` with `id="{filter_id}"` in `markup`, resolved for a `width` by `height`
 /// layer, or `None` when no element has that id or the filter does not resolve at that size.
-/// `cache` keeps the images it draws and limits their decoding.
 #[cfg(feature = "svg-raster")]
 pub fn parse_svg_filter(
   markup: &str,
   filter_id: &str,
   width: u32,
   height: u32,
-  cache: &Cache,
+) -> Result<Option<Arc<SvgFilter>>, ImageError> {
+  resolve_svg_filter(markup, filter_id, width, height, Some(&Cache::shared()))
+}
+
+#[cfg(feature = "svg-raster")]
+pub(crate) fn resolve_svg_filter(
+  markup: &str,
+  filter_id: &str,
+  width: u32,
+  height: u32,
+  cache: Option<&Cache>,
 ) -> Result<Option<Arc<SvgFilter>>, ImageError> {
   // The markup may come out of a document that declared `xlink` on an outer element.
   let document = SvgDocument::parse(&format!(
@@ -1203,10 +1212,14 @@ mod encoded_tests {
 mod tests {
   use std::assert_matches;
 
+  #[cfg(feature = "png")]
+  use crate::resources::animated::AnimatedFormat;
+  #[cfg(any(feature = "png", feature = "gif"))]
+  use crate::resources::cache::CacheOptions;
   #[cfg(any(feature = "png", feature = "webp"))]
   use crate::resources::image_decoder::DecodeTarget;
-  #[cfg(feature = "png")]
-  use crate::resources::{animated::AnimatedFormat, cache::CacheOptions};
+  #[cfg(feature = "gif")]
+  use crate::resources::image_decoder::gif_frame_infos;
   use crate::style::Color;
   #[cfg(feature = "svg")]
   use crate::{
@@ -1581,6 +1594,7 @@ mod tests {
               height: 4,
               algorithm: ImageScalingAlgorithm::Auto,
             },
+            ImageLimits::default(),
           )
           .unwrap_or_else(|| panic!("{format} frame {index} should seek"));
 
@@ -1661,7 +1675,8 @@ mod tests {
             width: 4,
             height: 4,
             algorithm: ImageScalingAlgorithm::Auto
-          }
+          },
+          ImageLimits::default(),
         )
         .is_none()
     );
@@ -2242,6 +2257,47 @@ mod tests {
   fn gif_source_rejects_undecodable_stream() {
     let result = ImageSource::from_bytes(b"GIF89a\x01\x02\x03");
     assert_matches!(result, Err(_));
+  }
+
+  #[cfg(feature = "gif")]
+  #[test]
+  fn gif_stills_ignore_animation_limits() {
+    let gif = encoded_gif(&[(0, 100)]);
+    for limits in [
+      ImageLimits::builder().max_animation_frames(0).build(),
+      ImageLimits::builder().max_animation_pixels(15).build(),
+    ] {
+      let cache = CacheOptions::builder().image_limits(limits).build();
+      let source = cache.decode_image(&gif, ImageCacheMode::Auto).unwrap();
+      assert_eq!(source.dimensions(), (4.0, 4.0));
+      let ImageSource::Animated(source) = source else {
+        panic!("expected a GIF source");
+      };
+      assert_eq!(source.frame_at_time(0).pixel(0, 0), FRAME_COLORS[0]);
+      assert_eq!(gif_frame_infos(&gif, limits).unwrap().len(), 1);
+      assert!(
+        cache
+          .decode_image(&encoded_gif(&[(0, 100), (1, 100)]), ImageCacheMode::Auto)
+          .is_err()
+      );
+    }
+  }
+
+  #[cfg(feature = "gif")]
+  #[test]
+  fn gif_empty_frames_keep_the_canvas() {
+    for (width, height) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+      let mut gif = *b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
+      gif[24] = width;
+      gif[26] = height;
+      for interlaced in [false, true] {
+        gif[28] = if interlaced { 0x40 } else { 0 };
+        let infos = gif_frame_infos(&gif, ImageLimits::default()).unwrap();
+        assert_eq!(infos.len(), 1);
+        let decodes = (width > 0 && height > 0) || (interlaced && height == 0);
+        assert_eq!(ImageSource::from_bytes(&gif).is_ok(), decodes);
+      }
+    }
   }
 
   #[cfg(feature = "gif")]

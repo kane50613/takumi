@@ -9,7 +9,7 @@ use super::image_decoder::{
 };
 #[cfg(feature = "gif")]
 use super::image_decoder::{
-  decode_gif_frame_alone, decode_gif_frames, gif_dimensions, gif_frame_infos, is_gif,
+  decode_gif_frame_alone, decode_gif_frames, gif_first_frame_size, gif_frame_infos, is_gif,
 };
 #[cfg(feature = "webp")]
 use super::image_decoder::{
@@ -60,14 +60,24 @@ impl AnimatedFormat {
     None
   }
 
-  fn dimensions(self, bytes: &[u8]) -> Result<(u32, u32), DecodeError> {
+  fn validated_dimensions(
+    self,
+    bytes: &[u8],
+    limits: ImageLimits,
+  ) -> Result<Option<(u32, u32)>, DecodeError> {
+    #[cfg(any(feature = "png", feature = "webp"))]
+    let check_first = |size| {
+      self
+        .frame(bytes, 0, None, limits)
+        .map(|frame| frame.map(|_| size))
+    };
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => gif_dimensions(bytes),
+      Self::Gif => gif_first_frame_size(bytes, limits),
       #[cfg(feature = "png")]
-      Self::Apng => apng_dimensions(bytes),
+      Self::Apng => check_first(apng_dimensions(bytes)?),
       #[cfg(feature = "webp")]
-      Self::WebP => webp_dimensions(bytes),
+      Self::WebP => check_first(webp_dimensions(bytes)?),
     }
   }
 
@@ -101,10 +111,13 @@ impl AnimatedFormat {
     bytes: &[u8],
     index: usize,
     target: DecodeTarget,
+    limits: ImageLimits,
   ) -> Option<ImageBuffer> {
+    #[cfg(not(feature = "gif"))]
+    let _ = limits;
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => decode_gif_frame_alone(bytes, index, Some(target)),
+      Self::Gif => decode_gif_frame_alone(bytes, limits, index, Some(target)),
       #[cfg(feature = "png")]
       Self::Apng => decode_apng_frame_alone(bytes, index, Some(target)),
       #[cfg(feature = "webp")]
@@ -173,16 +186,10 @@ impl AnimatedSource {
     bytes: &[u8],
     limits: ImageLimits,
   ) -> Result<Self, ImageError> {
-    let (width, height) = format.dimensions(bytes).map_err(ImageError::decode)?;
-
-    // Decoded only to reject a stream carrying no frame at all; the pixels go.
-    if format
-      .frame(bytes, 0, None, limits)
+    let (width, height) = format
+      .validated_dimensions(bytes, limits)
       .map_err(ImageError::decode)?
-      .is_none()
-    {
-      return Err(ImageError::InvalidAnimation);
-    }
+      .ok_or(ImageError::InvalidAnimation)?;
 
     Ok(Self {
       inner: Arc::new(AnimatedInner {
@@ -225,7 +232,7 @@ impl AnimatedSource {
   /// Whether the frame can be drawn without the frames before it.
   pub(crate) fn stands_alone(&self, index: usize) -> bool {
     index > 0
-      && index < self.inner.limits.max_animation_frames
+      && index < self.timing().frames.len()
       && !needs_previous_frame(
         &self.timing().frames,
         index,
@@ -291,10 +298,11 @@ impl AnimatedSource {
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.
   fn decode_frame(&self, index: usize, target: DecodeTarget) -> Option<Arc<ImageBuffer>> {
     if self.stands_alone(index)
-      && let Some(frame) = self
-        .inner
-        .format
-        .decode_frame_alone(&self.inner.bytes, index, target)
+      && let Some(frame) =
+        self
+          .inner
+          .format
+          .decode_frame_alone(&self.inner.bytes, index, target, self.inner.limits)
     {
       return Some(Arc::new(frame));
     }

@@ -491,7 +491,7 @@ fn layer_placement(
     &context.style.misc1_data.filter,
     viewport.bounds(),
     content,
-    context,
+    &context.sizing,
     context.transform,
     MapDirection::Reverse,
   );
@@ -516,7 +516,7 @@ fn layer_space_surface(
   let read = map_filter_bounds_in_layer(
     &context.style.misc1_data.filter,
     visible,
-    context,
+    &context.sizing,
     scale,
     content,
     MapDirection::Reverse,

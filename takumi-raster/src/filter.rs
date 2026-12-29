@@ -231,7 +231,7 @@ impl Backdrop {
     let read = map_filter_bounds_in_layer(
       &filters,
       desired,
-      context,
+      &context.sizing,
       scale,
       reference_box,
       MapDirection::Reverse,
@@ -448,7 +448,7 @@ pub(crate) fn filter_image(
   for index in (0..filters.len().saturating_sub(1)).rev() {
     wanted_after[index] = filters[index + 1].map_bounds(
       wanted_after[index + 1],
-      context,
+      &context.sizing,
       scale,
       reference_box,
       MapDirection::Reverse,
@@ -478,10 +478,16 @@ pub(crate) fn filter_image(
       Filter::Blur(blur) => {
         let radius = blur.to_px(&context.sizing, 1.0);
         // The blur fills what it writes toward `wanted` from what lies within its reach of it.
-        let reach = filter.map_bounds(wanted, context, scale, reference_box, MapDirection::Reverse);
+        let reach = filter.map_bounds(
+          wanted,
+          &context.sizing,
+          scale,
+          reference_box,
+          MapDirection::Reverse,
+        );
         let written = filter.map_bounds(
           image.bounds(),
-          context,
+          &context.sizing,
           scale,
           reference_box,
           MapDirection::Forward,
@@ -540,7 +546,7 @@ pub(crate) fn filter_image(
       #[cfg(feature = "svg")]
       Filter::Reference(reference) => {
         let Some(svg) = reference
-          .filter(context.cache(), reference_box)
+          .filter_with_cache(context.cache(), reference_box)
           .map_err(Error::ImageResolveError)?
         else {
           // An invalid filter reference hides the element.

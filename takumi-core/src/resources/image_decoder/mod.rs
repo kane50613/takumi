@@ -52,9 +52,11 @@ mod webp;
 pub(crate) use self::frames::covers_canvas;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 pub(crate) use self::frames::{Dispose, FrameInfo, needs_previous_frame};
+#[cfg(all(feature = "gif", feature = "svg"))]
+pub(crate) use self::gif::gif_dimensions;
 #[cfg(feature = "gif")]
 pub(crate) use self::gif::{
-  decode_gif_frame_alone, decode_gif_frames, gif_dimensions, gif_frame_infos, is_gif,
+  decode_gif_frame_alone, decode_gif_frames, gif_first_frame_size, gif_frame_infos, is_gif,
 };
 pub use self::orientation::Orientation;
 #[cfg(feature = "png")]
@@ -173,19 +175,29 @@ pub(super) fn check_pixel_budget(width: u32, height: u32) -> DecodeResult<()> {
 
 /// The raster allocation bound applies even when an image's edge limit is raised.
 pub(super) fn check_dimensions(width: u32, height: u32) -> DecodeResult<()> {
-  if width == 0 || height == 0 {
-    return Err(DecodeError::Empty(width, height));
-  }
+  check_canvas(width, height)?;
   if !within_raster_pixel_budget(width, height) {
     return Err(DecodeError::OverBudget(width, height));
   }
   Ok(())
 }
 
+fn check_canvas(width: u32, height: u32) -> DecodeResult<()> {
+  if width == 0 || height == 0 {
+    return Err(DecodeError::Empty(width, height));
+  }
+  Ok(())
+}
+
 impl ImageLimits {
   pub(crate) fn check(self, width: u32, height: u32) -> DecodeResult<()> {
-    check_dimensions(width, height)?;
-    if width.max(height) > self.max_dimension.unwrap_or(DEFAULT_IMAGE_DIMENSION)
+    check_canvas(width, height)?;
+    self.check_frame(width, height)
+  }
+
+  fn check_frame(self, width: u32, height: u32) -> DecodeResult<()> {
+    if !within_raster_pixel_budget(width, height)
+      || width.max(height) > self.max_dimension.unwrap_or(DEFAULT_IMAGE_DIMENSION)
       || u64::from(width) * u64::from(height) > self.max_pixels
     {
       return Err(DecodeError::OverBudget(width, height));
@@ -199,7 +211,7 @@ impl ImageLimits {
     self
   }
 
-  #[cfg(any(feature = "png", feature = "webp", feature = "gif"))]
+  #[cfg(any(feature = "png", feature = "webp"))]
   fn frame_count(self, width: u32, height: u32) -> DecodeResult<usize> {
     self.check(width, height)?;
     let pixels = u64::from(width) * u64::from(height);
