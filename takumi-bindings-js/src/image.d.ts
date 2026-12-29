@@ -5,6 +5,7 @@ import type {
   CacheOptions,
   CacheStats,
   CssInput,
+  GenericFontFamily,
   Node,
   RendererOptions,
 } from "@takumi-rs/helpers";
@@ -61,20 +62,7 @@ export interface FontDetails {
    * CSS generic family keyword this font resolves for, so stacks ending in e.g.
    * `monospace` reach it without naming the family.
    */
-  generic?:
-    | "serif"
-    | "sans-serif"
-    | "monospace"
-    | "cursive"
-    | "fantasy"
-    | "system-ui"
-    | "ui-serif"
-    | "ui-sans-serif"
-    | "ui-monospace"
-    | "ui-rounded"
-    | "emoji"
-    | "math"
-    | "fangsong";
+  generic?: GenericFontFamily;
 }
 
 export type Font = FontDetails | ByteBuf;
@@ -122,65 +110,6 @@ type FontScope = {
   failed?: Array<string>;
 };
 
-/** Options for rendering a sequential scene animation. */
-export interface RenderAnimationOptions {
-  /** The scenes to render sequentially. */
-  scenes: Array<AnimationScene>;
-  /** Whether to draw debug borders around layout elements. */
-  drawDebugBorder?: boolean;
-  /** The width of each frame in pixels. */
-  width: number;
-  /** The height of each frame in pixels. */
-  height: number;
-  /** The output animation format (WebP, APNG, or GIF). */
-  format?: AnimationOutputFormat;
-  /**
-   * The quality of lossy WebP (0-100). Ignored for APNG and GIF, and when
-   * `lossless` is set.
-   */
-  quality?: number;
-  /**
-   * Encode WebP losslessly. Defaults to lossless when neither `quality` nor
-   * `lossless` is given. Ignored for APNG and GIF.
-   */
-  lossless?: boolean;
-  /** Frames per second for timeline sampling. */
-  fps: number;
-  /** Images keyed by `src`, each carrying raw bytes. */
-  images?: Array<ImageSource>;
-  /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
-  graphemeImages?: Record<string, string>;
-  /**
-   * CSS to apply before rendering: stylesheet text, or a rule written as an
-   * object.
-   */
-  css?: CssInput[];
-  /** @deprecated Use `css` instead. Will be removed in v3. */
-  stylesheets?: Array<string>;
-  /** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-  keyframes?: Keyframes;
-  /**
-   * The device pixel ratio.
-   * @default 1.0
-   */
-  devicePixelRatio?: number;
-  /**
-   * Per-render font stack: ordered family names used as the fallback chain.
-   * Defaults to all registered families in registration order.
-   */
-  fontFamilies?: Array<string>;
-  /** @internal The fonts the render lists and the ones that failed to load. */
-  fontScope?: FontScope;
-  /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
-  lang?: string;
-  /**
-   * The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements
-   * whose `color-scheme` lists it.
-   * @default "light"
-   */
-  colorScheme?: "light" | "dark";
-}
-
 /** Options for rendering an image. */
 export interface RenderOptions {
   /** The width of the image. If not provided, the width will be automatically calculated based on the content. */
@@ -190,8 +119,7 @@ export interface RenderOptions {
   /** The format of the image. */
   format?: OutputFormat;
   /**
-   * The quality of lossy formats (0-100). For JPEG; for WebP it selects lossy
-   * encoding unless `lossless` is set.
+   * JPEG and WebP quality (0–100). Ignored for APNG and GIF.
    */
   quality?: number;
   /**
@@ -240,46 +168,20 @@ export interface RenderOptions {
   colorScheme?: "light" | "dark";
 }
 
-/**
- * Options for rendering a node tree to an SVG document. SVG is a vector
- * format, so the raster-only knobs (`format`, `quality`, `lossless`,
- * `dithering`, `drawDebugBorder`, `devicePixelRatio`) do not apply.
- */
-export interface SvgRenderOptions {
-  /** The width of the viewport. If not provided, it is derived from content. */
-  width?: number;
-  /** The height of the viewport. If not provided, it is derived from content. */
-  height?: number;
-  /** Images keyed by `src`, each carrying raw bytes. */
-  images?: Array<ImageSource>;
-  /** The image `src` each grapheme cluster draws as, in place of its glyphs, resolved as an `<img>`'s `src` is. */
-  graphemeImages?: Record<string, string>;
-  /**
-   * CSS to apply before rendering: stylesheet text, or a rule written as an
-   * object.
-   */
-  css?: CssInput[];
-  /** @deprecated Use `css` instead. Will be removed in v3. */
-  stylesheets?: Array<string>;
-  /** @deprecated Use a `{ keyframes, steps }` entry in `css` instead. Will be removed in v3. */
-  keyframes?: Keyframes;
-  /** The animation timeline time in milliseconds. */
-  timeMs?: number;
-  /**
-   * Per-render font stack: ordered family names used as the fallback chain.
-   * Defaults to all registered families in registration order.
-   */
-  fontFamilies?: Array<string>;
-  /** @internal The fonts the render lists and the ones that failed to load. */
-  fontScope?: FontScope;
-  /** Default BCP-47 language applied to the root, inherited by nodes without their own lang. */
-  lang?: string;
-  /**
-   * The scheme `prefers-color-scheme` matches, and the one `light-dark()` picks on elements
-   * whose `color-scheme` lists it.
-   * @default "light"
-   */
-  colorScheme?: "light" | "dark";
+export interface SvgRenderOptions extends Omit<
+  RenderOptions,
+  "format" | "quality" | "lossless" | "drawDebugBorder" | "devicePixelRatio" | "dithering"
+> {}
+
+export interface RenderAnimationOptions extends Omit<
+  RenderOptions,
+  "format" | "timeMs" | "dithering"
+> {
+  scenes: { node: Node | string | { json: string }; durationMs: number }[];
+  width: number;
+  height: number;
+  fps: number;
+  format?: AnimationOutputFormat;
 }
 
 /**
@@ -288,3 +190,75 @@ export interface SvgRenderOptions {
  * @internal
  */
 export type PdfOptions = Record<string, unknown>;
+
+export type RegisteredFace = {
+  weight: number;
+  style: string;
+  width: number;
+  index: number;
+};
+
+export type RegisteredFamily = {
+  name: string;
+  faces: RegisteredFace[];
+};
+
+export type MeasuredTextRun = {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type MeasuredNode = {
+  width: number;
+  height: number;
+  transform: [number, number, number, number, number, number];
+  children: MeasuredNode[];
+  runs: MeasuredTextRun[];
+};
+
+/** The images a node tree looks up by URL and the listed fonts the render loads, read after the cascade. */
+export type RenderNeeds = {
+  /** The URLs of image elements and computed background, mask, and list marker images, except `data:` URIs and inline SVG, sorted. */
+  images: string[];
+  /** The ids of the listed fonts the render loads, sorted. */
+  fonts: number[];
+  /** The `@font-face` file URLs the render loads, sorted. */
+  fontFiles: string[];
+  /** The URLs of the loaded `@font-face` files the render draws with, sorted. */
+  loadedFontFiles: string[];
+  /** The characters no font in their fallback chain draws, each once in document order. */
+  missingCharacters: string[];
+  /** The graphemes holding a missing character, each once in document order. */
+  fallbacks: Fallback[];
+  /** The families `font-family` or `fontFamilies` names that no font provides, each once. */
+  unresolvedFamilies: string[];
+  /** The declarations and at-rules the style parser dropped, each once. */
+  ignoredDeclarations: IgnoredDeclaration[];
+};
+
+/** A declaration or at-rule the style parser dropped. */
+export type IgnoredDeclaration = {
+  /** The property as written, or the at-rule's name with its `@`. */
+  property: string;
+  /** The value as written, or the at-rule's prelude. */
+  value: string;
+  /** Why it was dropped. */
+  reason: "unknown-property" | "invalid-value" | "unknown-at-rule";
+  /** Where it was written. */
+  origin: "style-attribute" | "style-sheet" | "style-object";
+};
+
+export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; grapheme: string };
+
+/** One fragment's border box in points from the top left of its output page. */
+export type PdfRect = {
+  id: string;
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};

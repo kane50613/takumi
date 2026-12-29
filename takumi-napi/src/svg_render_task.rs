@@ -1,4 +1,5 @@
 use napi::bindgen_prelude::*;
+use takumi_bindings_common::source_cache::Pass;
 use takumi_core::diagnostics::Warnings;
 use takumi_svg::render;
 
@@ -11,7 +12,15 @@ impl Work for SvgRenderTask {
   type JsValue = String;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    render(self.0.svg(warnings)?, warnings).map_err(map_error)
+    render(
+      self
+        .0
+        .image(Pass::Render, warnings)?
+        .svg()
+        .map_err(map_error)?,
+      warnings,
+    )
+    .map_err(map_error)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

@@ -1,9 +1,6 @@
 //! Conditional processing, after Blink's `SVGSwitchElement` and `SVGTests::IsValid`.
 
-use super::{
-  Scope, Styled, SvgLayout,
-  object::{Container, LayoutObject},
-};
+use super::{Scope, Styled, SvgLayout, object::Container};
 use crate::svg::element::SvgElementKind;
 
 /// The languages of the user, which `systemLanguage` is matched against.
@@ -12,17 +9,12 @@ const LANGUAGES: [&str; 1] = ["en"];
 impl SvgLayout<'_> {
   /// Lays out the first child of the `switch` whose conditions pass.
   pub(super) fn convert_switch(&mut self, styled: &Styled, scope: &Scope, parent: &mut Container) {
-    let Some(child) = self
-      .document
-      .element_children(styled.index)
-      .into_iter()
-      .find(|child| {
-        !matches!(
-          self.document.elements[*child].kind,
-          SvgElementKind::Unknown | SvgElementKind::Style | SvgElementKind::ForeignObject
-        ) && self.passes_conditions(*child)
-      })
-    else {
+    let Some(child) = self.document.element_children(styled.index).find(|child| {
+      !matches!(
+        self.document.elements[*child].kind,
+        SvgElementKind::Unknown | SvgElementKind::Style | SvgElementKind::ForeignObject
+      ) && self.passes_conditions(*child)
+    }) else {
       return;
     };
     let group = self.convert_group(styled, scope, false, parent, |layout, group| {
@@ -30,9 +22,7 @@ impl SvgLayout<'_> {
     });
 
     if let Some(group) = group {
-      parent
-        .children
-        .push(LayoutObject::Container(Box::new(group)));
+      parent.push_group(group);
     }
   }
 

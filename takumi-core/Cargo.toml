@@ -30,10 +30,6 @@ selectors.workspace = true
 thin-vec.workspace = true
 rustc-hash.workspace = true
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies.libwebp-sys]
-workspace = true
-optional = true
-
 [dependencies.serde]
 workspace = true
 features = ["rc"]
@@ -98,7 +94,7 @@ image-decoding = ["png", "jpeg", "webp", "gif"]
 png = ["dep:png", "dep:libz-rs-sys", "dep:zlib-rs"]
 jpeg = []
 webp-reader = []
-webp = ["webp-reader", "dep:libwebp-sys"]
+webp = ["webp-reader"]
 gif = []
 # Parsing HTML markup into a node tree, as `html::from_html` does.
 html = []
@@ -128,7 +124,6 @@ workspace = true
 features = ["preserve_order"]
 
 [dev-dependencies]
-image-webp.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies.unicode-bidi]

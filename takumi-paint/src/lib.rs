@@ -16,9 +16,9 @@ use js_sys::Uint8Array;
 use serde::{Deserialize, Serialize};
 use serde_wasm_bindgen::{Serializer, from_value, to_value};
 use takumi_bindings_common::{
-  FontScope, FontStore, NeedsOutput, append_css,
+  FontScope, FontStore, append_css,
   input::{ImageSource, ListedFonts, decode_images, retain_svg},
-  number,
+  listed_needs, number,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
   source_cache::Pass,
@@ -229,7 +229,7 @@ impl Painter {
       )?;
 
       Ok(
-        to_value(&NeedsOutput::new(needs, listed.as_ref()))
+        to_value(&listed_needs(needs, listed.as_ref()))
           .map_err(map_error)?
           .unchecked_into(),
       )

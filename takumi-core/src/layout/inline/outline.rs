@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 
 use super::{
   VisualInlineBox, background::fitted_radii, inline_layout_algorithm::LineBoxFragment,
-  logical_line_item::LineFragment,
+  line_item::LineContent,
 };
 use crate::{
   context::ResolvedStyle,
@@ -124,11 +124,10 @@ impl OutlineOrder {
       .flat_map(|(line_index, line)| {
         line
           .items
-          .children
           .iter()
           .enumerate()
-          .filter_map(move |(index, child)| match &child.layout_result {
-            Some(LineFragment::BlockInInline { node, .. }) => {
+          .filter_map(move |(index, child)| match &child.content {
+            LineContent::BlockInInline { node, .. } => {
               Some((node.order, Self::new(line_index, index, 1)))
             }
             _ => None,
@@ -203,13 +202,13 @@ impl InlineOutlineRect {
     let mut fragments: FxHashMap<usize, Vec<(usize, Range<usize>)>> = FxHashMap::default();
 
     for (line_index, line) in lines.iter().enumerate() {
-      let children = &line.items.children;
+      let children = &line.items;
 
       for (child_index, child) in children.iter().enumerate() {
-        if let Some(LineFragment::InlineBox(fragment)) = &child.layout_result
+        if let LineContent::InlineBox(fragment) = &child.content
           && fragment.node.opens_inline()
         {
-          let end = (child_index + child.children_count).min(children.len());
+          let end = child_index + 1 + fragment.descendants;
 
           fragments
             .entry(fragment.node.order)
@@ -246,10 +245,10 @@ impl InlineOutlineRect {
         x: content.x + line.bfc_line_offset.to_float(),
         y: content.y + line_top.to_float(),
       });
-      let children = &line.items.children;
+      let children = &line.items;
 
       for (child_index, child) in children.iter().enumerate() {
-        let Some(LineFragment::InlineBox(fragment)) = &child.layout_result else {
+        let LineContent::InlineBox(fragment) = &child.content else {
           continue;
         };
         if !fragment.node.opens_inline() {
@@ -267,7 +266,7 @@ impl InlineOutlineRect {
         if first_fragment == (line_index, child_index) {
           paint_order.insert(
             fragment.node.order,
-            OutlineOrder::new(line_index, child_index, child.children_count),
+            OutlineOrder::new(line_index, child_index, fragment.descendants + 1),
           );
         }
         let order = paint_order[&fragment.node.order];
@@ -317,14 +316,14 @@ impl InlineOutlineRect {
           && !fragment.is_opaque
         {
           owned.push(rect(
-            origin.x + child.rect.offset.inline_offset.to_float(),
-            origin.y + child.rect.offset.block_offset.to_float(),
+            origin.x + child.offset.inline_offset.to_float(),
+            origin.y + child.offset.block_offset.to_float(),
             width,
             height,
           ));
         }
 
-        let end = (child_index + child.children_count).min(children.len());
+        let end = child_index + 1 + fragment.descendants;
         let mut index = child_index + 1;
 
         while index < end {
@@ -333,7 +332,7 @@ impl InlineOutlineRect {
           // Approximate: a nested span adds only the boxes inside it, as Blink's
           // `AddOutlineRectsForDescendant` does for an unlayered one. Blink also maps a layered
           // span's own fragment rects to the ancestor, which takumi leaves out.
-          if let Some(LineFragment::InlineBox(nested)) = &item.layout_result {
+          if let LineContent::InlineBox(nested) = &item.content {
             if nested.node.opens_inline() {
               let id = nested.node.order;
 
@@ -345,7 +344,7 @@ impl InlineOutlineRect {
                 );
               }
             }
-            index += item.children_count.max(1);
+            index += nested.descendants + 1;
             continue;
           }
           if let Some(outline_box) = box_rects.get(&(line_index, index)) {

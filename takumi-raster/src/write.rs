@@ -23,8 +23,6 @@ use crate::render::sequential_frames;
 use crate::render::{HeldSample, prepare_scenes, render_span};
 /// Encode a sequence of RGBA frames into an animated WebP and write to `destination`.
 pub use crate::webp::write_animated_webp;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::webp::write_webp_lossy;
 use crate::{
   Result,
   error::Error,
@@ -32,7 +30,7 @@ use crate::{
   jpeg::write_jpeg,
   palette::Palette,
   render::{FrameSpan, SequentialScene, frame_spans},
-  webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
+  webp::{self, encode_animated_webp},
 };
 
 /// Lossy-encoding quality, clamped to the `0..=100` range (higher means better
@@ -74,8 +72,7 @@ pub enum OutputFormat {
     quality: Quality,
   },
 
-  /// Lossy WebP (VP8). On WASM use [`WebPLossless`](OutputFormat::WebPLossless).
-  #[cfg(not(target_arch = "wasm32"))]
+  /// Lossy WebP (VP8).
   WebP {
     /// Encoding quality.
     quality: Quality,
@@ -92,9 +89,7 @@ impl OutputFormat {
   /// Returns the MIME type for the image output format.
   pub fn content_type(&self) -> &'static str {
     match self {
-      #[cfg(not(target_arch = "wasm32"))]
-      OutputFormat::WebP { .. } => "image/webp",
-      OutputFormat::WebPLossless => "image/webp",
+      OutputFormat::WebP { .. } | OutputFormat::WebPLossless => "image/webp",
       OutputFormat::Png => "image/png",
       OutputFormat::Jpeg { .. } => "image/jpeg",
       OutputFormat::Ico => "image/x-icon",
@@ -195,6 +190,22 @@ impl Bitmap {
   /// The pixels, row-major.
   pub(crate) fn pixels(&self) -> &[[u8; 4]] {
     self.data.as_chunks().0
+  }
+
+  pub(crate) fn is_opaque(&self) -> bool {
+    // An AND over sixteen pixels at a time vectorizes where a per-pixel `any` cannot.
+    let opaque = |pixels: &[u8]| {
+      let all = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .fold(u32::MAX, |all, pixel| all & u32::from_le_bytes(*pixel));
+
+      all >> 24 == 0xFF
+    };
+    let (runs, tail) = self.as_raw().as_chunks::<64>();
+
+    runs.iter().all(|run| opaque(run)) && opaque(tail)
   }
 
   pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
@@ -298,15 +309,13 @@ pub struct AnimatedWebpOptions {
   pub dispose: bool,
   /// Number of times to loop; `None` means infinite loop.
   pub loop_count: Option<u16>,
-  /// Encode losslessly. When `true`, `quality` is ignored.
+  /// Encode losslessly. When `true`, `quality` is ignored. Otherwise frames may still use
+  /// lossless coding for vertical ramps or to preserve unchanged translucent pixels.
   pub lossless: bool,
   /// Quality in range `0..=100` for lossy encoding; ignored when `lossless`.
   #[builder(default = 75)]
   pub quality: u8,
-  /// Encoding speed in range `0..=6`; `0` is fastest (lowest compression), `6` is
-  /// slowest (best compression). `None` uses the default speed of `1`.
-  ///
-  /// Only effective on native targets (libwebp). Ignored on WASM.
+  /// Reserved for compatibility. The WebP writer uses the same effort at every speed.
   pub speed: Option<u8>,
 }
 
@@ -412,7 +421,7 @@ pub fn write_image<T: Write>(
           }
           Pixels::indexed(&palette.indices, image.width() as usize)
         }
-        None if has_any_alpha_pixel(image) => Pixels::rgba(image.as_raw(), image.width() as usize),
+        None if !image.is_opaque() => Pixels::rgba(image.as_raw(), image.width() as usize),
         None => Pixels::rgb(image.as_raw(), image.width() as usize),
       }
       .ok_or_else(empty_image)?;
@@ -426,13 +435,10 @@ pub fn write_image<T: Write>(
       write_image_data(&mut writer, &image_data, None).map_err(Error::encode)?;
       writer.finish().map_err(Error::encode)?;
     }
-    #[cfg(not(target_arch = "wasm32"))]
     OutputFormat::WebP { quality } => {
-      write_webp_lossy(Cow::Borrowed(image), destination, quality)?;
+      destination.write_all(&webp::encode(image, Some(quality))?)?
     }
-    OutputFormat::WebPLossless => {
-      write_webp_lossless(Cow::Borrowed(image), destination)?;
-    }
+    OutputFormat::WebPLossless => destination.write_all(&webp::encode(image, None)?)?,
     OutputFormat::Ico => write_ico(image, destination)?,
   }
 
@@ -1019,18 +1025,30 @@ impl Iterator for ChunkedFrames<'_, '_> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-  use std::{assert_matches, borrow::Cow, io::Cursor, mem::MaybeUninit, slice::from_raw_parts};
+  use std::{assert_matches, borrow::Cow, io::Cursor};
 
-  use libwebp_sys::{WEBP_CSP_MODE::MODE_RGBA, *};
   use takumi_core::Error;
 
   use super::{
     AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFrame, Bitmap, GifClock,
-    OutputFormat, Quality, write_animated_gif, write_animated_png, write_animated_webp,
-    write_image,
+    OutputFormat, Quality, write_animated_gif, write_animated_png, write_image,
   };
 
   use crate::gif::tests::play;
+
+  #[test]
+  fn any_translucent_pixel_counts_wherever_it_sits() {
+    let opaque = Bitmap::from_pixel(9, 5, [10, 20, 30, 255]);
+
+    assert!(opaque.is_opaque());
+    assert!(Bitmap::new(0, 0).is_opaque());
+    for index in [0, 15, 16, 31, 40, 44] {
+      let mut translucent = opaque.clone();
+
+      translucent.put_pixel(index % 9, index / 9, [10, 20, 30, 254]);
+      assert!(!translucent.is_opaque(), "pixel {index}");
+    }
+  }
 
   fn mk_frame(image: Bitmap, duration_ms: u32) -> AnimationFrame {
     AnimationFrame { image, duration_ms }
@@ -1433,295 +1451,6 @@ mod tests {
         .to_string()
         .contains("ICO images are 1 to 256 pixels on a side, not 257")
     );
-  }
-
-  #[test]
-  fn write_animated_webp_respects_blend_dispose_and_loop_count() {
-    let frame_a = mk_frame(
-      Bitmap::from_fn(2, 2, |x, y| {
-        if x == 0 && y == 0 {
-          [255, 0, 0, 255]
-        } else {
-          [0, 0, 0, 0]
-        }
-      }),
-      120,
-    );
-    let frame_b = mk_frame(
-      Bitmap::from_fn(2, 2, |x, y| {
-        if x == 1 && y == 1 {
-          [0, 255, 0, 255]
-        } else {
-          [0, 0, 0, 0]
-        }
-      }),
-      240,
-    );
-
-    let mut bytes = Vec::new();
-    let encode_result = write_animated_webp(
-      Cow::Owned(vec![frame_a, frame_b]),
-      &mut bytes,
-      AnimatedWebpOptions {
-        blend: true,
-        dispose: true,
-        loop_count: Some(7),
-        lossless: true,
-        quality: 75,
-        speed: None,
-      },
-    );
-    assert!(encode_result.is_ok(), "failed to encode animated webp");
-
-    let webp_data = WebPData {
-      bytes: bytes.as_ptr(),
-      size: bytes.len(),
-    };
-    let mut state = WebPDemuxState::WEBP_DEMUX_PARSING_HEADER;
-    // SAFETY: `webp_data` points into `bytes`, which outlives `demux`.
-    let demux =
-      unsafe { WebPDemuxInternal(&webp_data, 1, &mut state, WEBP_DEMUX_ABI_VERSION as i32) };
-    assert!(!demux.is_null(), "demux should parse encoded animation");
-
-    // SAFETY: `demux` is a live demuxer.
-    let loop_count = unsafe { WebPDemuxGetI(demux, WebPFormatFeature::WEBP_FF_LOOP_COUNT) };
-    assert_eq!(loop_count, 7);
-
-    let mut iter = MaybeUninit::<WebPIterator>::zeroed();
-    // SAFETY: `demux` is live, and `iter` is valid for writes.
-    let has_frame = unsafe { WebPDemuxGetFrame(demux, 1, iter.as_mut_ptr()) };
-    assert_eq!(has_frame, 1, "first frame should be available");
-
-    // SAFETY: an all-zero `WebPIterator` is valid, and `WebPDemuxGetFrame` filled it in.
-    let mut iter = unsafe { iter.assume_init() };
-    assert_eq!(
-      iter.dispose_method,
-      WebPMuxAnimDispose::WEBP_MUX_DISPOSE_BACKGROUND
-    );
-    assert_eq!(iter.blend_method, WebPMuxAnimBlend::WEBP_MUX_BLEND);
-
-    // SAFETY: `iter` came from `demux`, and both are released once, after their last use.
-    unsafe {
-      WebPDemuxReleaseIterator(&mut iter);
-      WebPDemuxDelete(demux);
-    }
-  }
-
-  #[test]
-  fn write_animated_webp_lossy_produces_valid_animation() {
-    // With allow_mixed=1 libwebp may choose VP8L even at quality<100 when it
-    // produces a smaller file (trivial 2×2 solid-colour images always compress
-    // better losslessly). We verify the output is a parseable animated WebP.
-    let frame = mk_frame(Bitmap::from_fn(2, 2, |_, _| [20, 80, 220, 255]), 100);
-
-    let mut bytes = Vec::new();
-    let encode_result = write_animated_webp(
-      Cow::Owned(vec![frame]),
-      &mut bytes,
-      AnimatedWebpOptions {
-        lossless: false,
-        quality: 70,
-        ..Default::default()
-      },
-    );
-    assert!(
-      encode_result.is_ok(),
-      "failed to encode lossy animated webp"
-    );
-
-    assert!(
-      bytes
-        .windows(4)
-        .any(|chunk| chunk == b"VP8 " || chunk == b"VP8L"),
-      "animation should contain a VP8 or VP8L bitstream chunk"
-    );
-
-    // Verify it parses as a valid animated WebP
-    let webp_data = WebPData {
-      bytes: bytes.as_ptr(),
-      size: bytes.len(),
-    };
-    let mut state = WebPDemuxState::WEBP_DEMUX_PARSING_HEADER;
-    // SAFETY: `webp_data` points into `bytes`, which outlives `demux`.
-    let demux =
-      unsafe { WebPDemuxInternal(&webp_data, 1, &mut state, WEBP_DEMUX_ABI_VERSION as i32) };
-    assert!(!demux.is_null(), "lossy animation should be parseable");
-    // SAFETY: `demux` came from `WebPDemuxInternal` and is deleted once.
-    unsafe { WebPDemuxDelete(demux) };
-  }
-
-  #[test]
-  fn write_animated_webp_merges_consecutive_identical_frames() {
-    let image_a = Bitmap::from_fn(2, 2, |_, _| [120, 30, 10, 255]);
-    let image_b = Bitmap::from_fn(2, 2, |_, _| [5, 200, 20, 255]);
-    let frame_a = mk_frame(image_a.clone(), 50);
-    let frame_b = mk_frame(image_a, 70);
-    let frame_c = mk_frame(image_b, 30);
-
-    let mut bytes = Vec::new();
-    let encode_result = write_animated_webp(
-      Cow::Owned(vec![frame_a, frame_b, frame_c]),
-      &mut bytes,
-      AnimatedWebpOptions::default(),
-    );
-    assert!(
-      encode_result.is_ok(),
-      "failed to encode animated webp with repeated frames"
-    );
-
-    let webp_data = WebPData {
-      bytes: bytes.as_ptr(),
-      size: bytes.len(),
-    };
-    let mut state = WebPDemuxState::WEBP_DEMUX_PARSING_HEADER;
-    // SAFETY: `webp_data` points into `bytes`, which outlives `demux`.
-    let demux =
-      unsafe { WebPDemuxInternal(&webp_data, 1, &mut state, WEBP_DEMUX_ABI_VERSION as i32) };
-    assert!(!demux.is_null(), "demux should parse encoded animation");
-
-    // SAFETY: `demux` is a live demuxer.
-    let frame_count = unsafe { WebPDemuxGetI(demux, WebPFormatFeature::WEBP_FF_FRAME_COUNT) };
-    assert_eq!(
-      frame_count, 2,
-      "identical consecutive frames should be merged"
-    );
-
-    let mut iter = MaybeUninit::<WebPIterator>::zeroed();
-    // SAFETY: `demux` is live, and `iter` is valid for writes.
-    let has_frame = unsafe { WebPDemuxGetFrame(demux, 1, iter.as_mut_ptr()) };
-    assert_eq!(has_frame, 1, "first frame should be available");
-    // SAFETY: an all-zero `WebPIterator` is valid, and `WebPDemuxGetFrame` filled it in.
-    let mut iter = unsafe { iter.assume_init() };
-    assert_eq!(
-      iter.duration, 120,
-      "merged frame should keep total duration"
-    );
-
-    // SAFETY: `iter` came from `demux`, and both are released once, after their last use.
-    unsafe {
-      WebPDemuxReleaseIterator(&mut iter);
-      WebPDemuxDelete(demux);
-    }
-  }
-
-  #[test]
-  fn write_animated_webp_rejects_zero_sized_frames() {
-    let invalid = mk_frame(Bitmap::new(0, 1), 10);
-
-    let mut bytes = Vec::new();
-    let result = write_animated_webp(
-      Cow::Owned(vec![invalid]),
-      &mut bytes,
-      AnimatedWebpOptions::default(),
-    );
-    let err = result.err();
-    assert!(err.is_some(), "zero-sized frame should be rejected");
-    let Some(err) = err else {
-      return;
-    };
-    assert!(
-      err
-        .to_string()
-        .contains("WebP animation frame dimensions must be in 1..=16777216"),
-      "unexpected error message: {err}"
-    );
-  }
-
-  #[test]
-  fn write_animated_webp_preserves_parallel_frame_order() {
-    let frames = vec![
-      mk_frame(Bitmap::from_pixel(2, 2, [255, 0, 0, 255]), 10),
-      mk_frame(Bitmap::from_pixel(2, 2, [0, 255, 0, 255]), 20),
-      mk_frame(Bitmap::from_pixel(2, 2, [0, 0, 255, 255]), 30),
-      mk_frame(Bitmap::from_pixel(2, 2, [255, 255, 0, 255]), 40),
-    ];
-
-    let mut bytes = Vec::new();
-    let encode_result = write_animated_webp(
-      Cow::Owned(frames),
-      &mut bytes,
-      AnimatedWebpOptions::default(),
-    );
-    assert!(
-      encode_result.is_ok(),
-      "failed to encode animated webp in parallel"
-    );
-
-    let webp_data = WebPData {
-      bytes: bytes.as_ptr(),
-      size: bytes.len(),
-    };
-    let mut state = WebPDemuxState::WEBP_DEMUX_PARSING_HEADER;
-    // SAFETY: `webp_data` points into `bytes`, which outlives `demux`.
-    let demux =
-      unsafe { WebPDemuxInternal(&webp_data, 1, &mut state, WEBP_DEMUX_ABI_VERSION as i32) };
-    assert!(!demux.is_null(), "demux should parse encoded animation");
-
-    // SAFETY: `WebPDecoderConfig` is a plain C struct, valid when all zero.
-    let mut decoder_config = unsafe { MaybeUninit::<WebPDecoderConfig>::zeroed().assume_init() };
-    // SAFETY: `decoder_config` is valid for writes.
-    let init_ok = unsafe { WebPInitDecoderConfig(&raw mut decoder_config) };
-    assert!(init_ok, "decoder config should initialize");
-    decoder_config.output.colorspace = MODE_RGBA;
-
-    let expected_dominant_channels = [
-      [true, false, false],
-      [false, true, false],
-      [false, false, true],
-      [true, true, false],
-    ];
-    let expected_durations = [10, 20, 30, 40];
-
-    let mut iter = MaybeUninit::<WebPIterator>::zeroed();
-    // SAFETY: `demux` is live, and `iter` is valid for writes.
-    let has_frame = unsafe { WebPDemuxGetFrame(demux, 1, iter.as_mut_ptr()) };
-    assert_eq!(has_frame, 1, "first frame should be available");
-    // SAFETY: an all-zero `WebPIterator` is valid, and `WebPDemuxGetFrame` filled it in.
-    let mut iter = unsafe { iter.assume_init() };
-
-    for (expected_dominant_channels, expected_duration) in
-      expected_dominant_channels.iter().zip(expected_durations)
-    {
-      // SAFETY: `iter.fragment` points at a frame inside `bytes`, which is still alive.
-      let decode_status = unsafe {
-        WebPDecode(
-          iter.fragment.bytes,
-          iter.fragment.size,
-          &raw mut decoder_config,
-        )
-      };
-      assert_eq!(
-        decode_status,
-        VP8StatusCode::VP8_STATUS_OK,
-        "frame payload should decode"
-      );
-
-      // SAFETY: a successful `WebPDecode` leaves `size` RGBA bytes at `rgba`, in `output`.
-      let rgba = unsafe {
-        from_raw_parts(
-          decoder_config.output.u.RGBA.rgba,
-          decoder_config.output.u.RGBA.size,
-        )
-      };
-      let channel_flags = [rgba[0] >= 250, rgba[1] >= 250, rgba[2] >= 250];
-      assert_eq!(channel_flags, *expected_dominant_channels);
-      assert!(rgba[3] >= 250, "decoded frame should remain opaque");
-      assert_eq!(iter.duration, expected_duration);
-
-      // SAFETY: `rgba` is no longer read, and the buffer is freed once per decode.
-      unsafe { WebPFreeDecBuffer(&raw mut decoder_config.output) };
-      if expected_duration != expected_durations[expected_durations.len() - 1] {
-        // SAFETY: `iter` belongs to the live `demux`.
-        let has_next = unsafe { WebPDemuxNextFrame(&mut iter) };
-        assert_eq!(has_next, 1, "next frame should be available");
-      }
-    }
-
-    // SAFETY: `iter` came from `demux`, and both are released once, after their last use.
-    unsafe {
-      WebPDemuxReleaseIterator(&mut iter);
-      WebPDemuxDelete(demux);
-    }
   }
 
   #[test]

@@ -20,55 +20,29 @@ export type {
   RendererOptions,
 };
 
+import type {
+  FontScope,
+  ListedFont,
+  RegisteredFamily,
+  RenderNeeds,
+  FontDetails as Descriptor,
+} from "@takumi-rs/bindings-js";
+export type {
+  RegisteredFace,
+  RegisteredFamily,
+  RenderNeeds,
+  IgnoredDeclaration,
+  Fallback,
+} from "@takumi-rs/bindings-js";
+
 export type ByteBuf = Uint8Array | ArrayBuffer;
-
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type ImageCacheMode = "auto" | "none";
-
-export type FontDetails = {
-  name?: string;
-  data: ByteBuf;
-  weight?: number;
-  style?: "normal" | "italic" | "oblique" | `oblique ${number}deg` | (string & {});
-  /**
-   * Inclusive codepoint ranges the font serves, as `@font-face` `unicode-range`. Register each
-   * subset of a family under the same `name` with its own ranges.
-   */
-  unicodeRange?: [number, number][];
-  /** CSS generic family keyword this font resolves for. */
+export type ImageCacheMode = CacheMode;
+export type FontDetails = Omit<Descriptor, "generic" | "data" | "subsetOf" | "subsetRank"> & {
   generic?: string;
-};
-
-export type FontInput = FontDetails | ByteBuf;
-
-/** A font of a render's `fonts` list, described before its bytes arrive. */
-type ListedFont = Pick<FontDetails, "name" | "weight" | "style" | "unicodeRange"> & { key: string };
-
-export type RegisteredFace = {
-  weight: number;
-  style: string;
-  width: number;
-  index: number;
-};
-
-export type RegisteredFamily = {
-  name: string;
-  faces: RegisteredFace[];
-};
-
-export type ImageInput = {
-  src: string;
   data: ByteBuf;
-  /** Cache policy for the decoded image. Defaults to `"auto"`. */
-  cache?: ImageCacheMode;
 };
-
-/** @internal The fonts one render sees, by the keys of its `fonts` list in order and the `@font-face` files and optional fonts that failed to load. */
-type FontScope = {
-  listed?: string[];
-  failed?: string[];
-};
-
+export type FontInput = FontDetails | ByteBuf;
+export type ImageInput = { src: string; data: ByteBuf; cache?: ImageCacheMode };
 export type PaintOptions = {
   /** Canvas width in device pixels. Omit to size the canvas to the content. */
   width?: number;
@@ -421,40 +395,6 @@ export type RawPaintStep =
       readonly type: "begin-group" | "end-group" | "begin-clip" | "end-clip";
       readonly node: number;
     };
-
-/** The images a node tree looks up by URL and the listed fonts the render loads, read after the cascade. */
-export type RenderNeeds = {
-  images: string[];
-  /** The ids of the listed fonts the render loads, sorted. */
-  fonts: number[];
-  /** The `@font-face` file URLs the render loads, sorted. */
-  fontFiles: string[];
-  /** The URLs of the loaded `@font-face` files the render draws with, sorted. */
-  loadedFontFiles: string[];
-  /** The characters no font in their fallback chain draws, each once in document order. */
-  missingCharacters: string[];
-  /** The graphemes holding a missing character, each once in document order. */
-  fallbacks: Fallback[];
-  /** The families `font-family` or `fontFamilies` names that no font provides, each once. */
-  unresolvedFamilies: string[];
-  /** The declarations and at-rules the style parser dropped, each once. */
-  ignoredDeclarations: IgnoredDeclaration[];
-};
-
-/** A grapheme no font draws, by the presentation font fallback gives it. */
-export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; grapheme: string };
-
-/** A declaration or at-rule the style parser dropped. */
-export type IgnoredDeclaration = {
-  /** The property as written, or the at-rule's name with its `@`. */
-  property: string;
-  /** The value as written, or the at-rule's prelude. */
-  value: string;
-  /** Why it was dropped. */
-  reason: "unknown-property" | "invalid-value" | "unknown-at-rule";
-  /** Where it was written. */
-  origin: "style-attribute" | "style-sheet" | "style-object";
-};
 
 /** The tree as the wasm module serializes it, nodes and runs named by index. */
 export type RawPaintTree = {

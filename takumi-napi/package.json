@@ -77,11 +77,10 @@
     "@takumi-rs/helpers": "workspace:*"
   },
   "devDependencies": {
-    "@napi-rs/cli": "3.12.0",
+    "@napi-rs/cli": "3.13.0",
     "@takumi-rs/bindings-js": "workspace:*",
     "@types/bun": "catalog:",
     "@types/react": "catalog:",
-    "csstype": "catalog:",
     "lucide-react": "catalog:",
     "mitata": "^1.0.34",
     "react": "catalog:",
@@ -98,7 +97,7 @@
   },
   "napi": {
     "binaryName": "core",
-    "dtsHeaderFile": "./src/dts-header.d.ts",
+    "dtsHeaderFile": "../takumi-bindings-js/src/image.d.ts",
     "targets": [
       "x86_64-apple-darwin",
       "aarch64-apple-darwin",

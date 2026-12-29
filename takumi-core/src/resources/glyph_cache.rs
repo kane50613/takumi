@@ -9,7 +9,7 @@ use std::sync::{
 use crate::{
   geometry::CoverageMask,
   resources::{
-    cache::{KindStore, Weighed},
+    cache::{Pool, Weighed},
     glyph::ResolvedGlyph,
     image::ImageCacheMode,
   },
@@ -60,11 +60,11 @@ pub(crate) type GlyphKey = (u64, GlyphKind);
 /// The glyphs and masks a [`Cache`](crate::Cache) keeps.
 #[doc(hidden)]
 pub struct GlyphCache {
-  store: KindStore<CachedGlyph>,
+  store: Arc<Pool>,
 }
 
 impl GlyphCache {
-  pub(crate) fn new(store: KindStore<CachedGlyph>) -> Self {
+  pub(crate) fn new(store: Arc<Pool>) -> Self {
     Self { store }
   }
 
