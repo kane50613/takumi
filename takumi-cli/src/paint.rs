@@ -1,6 +1,6 @@
 //! `takumi paint`: what painting the document draws, as text or JSON to read instead of an image.
 
-use std::{error::Error, fmt::Write, sync::Arc};
+use std::{error::Error, fmt::Write, io::Write as IoWrite, sync::Arc};
 
 use clap::ValueEnum;
 use serde_json::Value;
@@ -218,7 +218,8 @@ impl Product for PaintProduct {
     _bands: Vec<Document>,
     fonts: &Fonts,
     images: Images,
-  ) -> Result<Vec<u8>, Box<dyn Error>> {
+    writer: &mut dyn IoWrite,
+  ) -> Result<(), Box<dyn Error>> {
     let tree = crate::logger::report(|warnings| {
       paint_tree(self.options(&document, fonts, images), warnings)
     })?;
@@ -227,7 +228,7 @@ impl Product for PaintProduct {
       PaintFormat::Text => self.text(&tree.document),
     };
 
-    Ok(described.into_bytes())
+    Ok(writer.write_all(described.as_bytes())?)
   }
 
   fn is_text(&self) -> bool {

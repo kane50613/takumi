@@ -3015,6 +3015,23 @@ fn tagging_a_long_table_stays_small() {
   assert!(bytes_per_cell < 22, "{bytes_per_cell} bytes for each cell");
 }
 
+/// Page dictionaries follow page order. An image or font can precede the page that uses it.
+fn page_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
+  pdf
+    .split(|b| *b == b'\n')
+    .filter(|dict| dict.starts_with(b"<</Type/Page/"))
+    .map(|dict| {
+      let at = find(dict, b"/Contents ").expect("page contents") + b"/Contents ".len();
+      let id = dict[at..].split(|b| *b == b' ').next().unwrap();
+      let marker = format!("\n{} 0 obj\n", str::from_utf8(id).unwrap());
+      let start = find(pdf, marker.as_bytes()).expect("contents object");
+      let stream = &pdf[start..];
+      let data = &stream[find(stream, b"stream\n").unwrap() + 7..];
+      decompress_to_vec(&data[..find(data, b"endstream").unwrap()]).unwrap()
+    })
+    .collect()
+}
+
 /// Every deflated stream in the document that draws, in file order.
 fn content_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
   inflated_streams(pdf, |dict| {
@@ -3333,7 +3350,7 @@ fn text_shadow_stays_on_its_line_page() {
       .fonts(fonts)
       .build()
   });
-  let streams = content_streams(&pdf);
+  let streams = page_streams(&pdf);
   let page_of = |fill: &[u8]| {
     streams
       .iter()
@@ -3760,7 +3777,7 @@ fn paged_overflow_clip_spans_the_stitched_box() {
       .fonts(fonts)
       .build()
   });
-  let streams = content_streams(&pdf);
+  let streams = page_streams(&pdf);
   let second_page = String::from_utf8_lossy(&streams[1]);
 
   assert_eq!(page_count(&pdf), 2);
@@ -3787,7 +3804,7 @@ fn paged_rounded_clip_waits_for_the_whole_box() {
       .fonts(fonts)
       .build()
   });
-  let streams = content_streams(&pdf);
+  let streams = page_streams(&pdf);
   let first_page = String::from_utf8_lossy(&streams[0]);
 
   assert_eq!(page_count(&pdf), 4);
@@ -3866,7 +3883,7 @@ fn paged_backgrounds_span_the_stitched_box() {
       .fonts(fonts)
       .build()
   });
-  let streams = content_streams(&pdf);
+  let streams = page_streams(&pdf);
 
   assert_eq!(page_count(&pdf), 3);
   // Each page draws the boxes in px from where they start, `above` px over the page's top.

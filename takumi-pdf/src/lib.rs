@@ -137,7 +137,7 @@
 //! [`needs`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.needs.html
 //! [`parse_html`]: https://docs.rs/takumi-core/latest/takumi_core/html/fn.parse_html.html
 //! [`render`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.render.html
-use std::{mem::take, rc::Rc};
+use std::{io::Write, mem::take, rc::Rc};
 
 use takumi_core::{geometry::Size, style::Affine};
 
@@ -294,7 +294,20 @@ pub fn needs(options: MeasureOptions<'_>, warnings: &Warnings) -> Result<RenderN
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
 /// when [`PdfOptions::page`] is set.
 pub fn render(options: PdfOptions<'_>, warnings: &Warnings) -> Result<Vec<u8>, PdfError> {
-  Ok(render_settling(options, false, SETTLED_PAGES, warnings)?.bytes)
+  let mut bytes = Vec::new();
+  render_to(options, &mut bytes, warnings)?;
+  Ok(bytes)
+}
+
+/// [`render`] into a writer. Each page is written as soon as no later page paints on it, so discard
+/// what was written when this fails.
+pub fn render_to(
+  options: PdfOptions<'_>,
+  writer: &mut dyn Write,
+  warnings: &Warnings,
+) -> Result<(), PdfError> {
+  write_settling(options, false, SETTLED_PAGES, writer, warnings)?;
+  Ok(())
 }
 
 /// The PDF and the number of pages written to it.
@@ -320,13 +333,30 @@ pub fn render_document(
 /// [`render`] with `settle`, given the layout, saying how many of the first pages of a document
 /// that streams are safe to draw.
 fn render_settling(
-  mut options: PdfOptions<'_>,
+  options: PdfOptions<'_>,
   collect_rects: bool,
   settle: Settle<'_>,
   warnings: &Warnings,
 ) -> Result<RenderedPdf, PdfError> {
+  let mut bytes = Vec::new();
+  let (page_count, rects) = write_settling(options, collect_rects, settle, &mut bytes, warnings)?;
+  Ok(RenderedPdf {
+    bytes,
+    page_count,
+    rects,
+  })
+}
+
+/// Writes the document, and returns its page count and the rects of its named elements.
+fn write_settling(
+  mut options: PdfOptions<'_>,
+  collect_rects: bool,
+  settle: Settle<'_>,
+  writer: &mut dyn Write,
+  warnings: &Warnings,
+) -> Result<(usize, Vec<PageRect>), PdfError> {
   let attachments = take(&mut options.attachments);
-  let mut pdf = open_document(&options, attachments)?;
+  let mut pdf = open_document(&options, attachments, writer)?;
   let tagged = options.writes_structure();
   let inputs = TreeInputs {
     fonts: options.fonts,
@@ -407,30 +437,32 @@ fn render_settling(
   }
   // The layout and scene are done with; serializing the fonts and objects needs neither.
   drop(rendered);
-  Ok(RenderedPdf {
-    rects: state.finish()?,
-    page_count: pdf.page_count(),
-    bytes: pdf.finish().map_err(PdfError::Writer)?,
-  })
+  let rects = state.finish()?;
+  let page_count = pdf.page_count();
+  pdf.finish()?;
+  Ok((page_count, rects))
 }
 
 /// A document with its validators, metadata and attachments set, before any
 /// page is drawn.
-fn open_document(
+fn open_document<'a>(
   options: &PdfOptions<'_>,
   attachments: Vec<Attachment>,
-) -> Result<Document, PdfError> {
+  writer: &'a mut dyn Write,
+) -> Result<Document<'a>, PdfError> {
   let configuration =
     Configuration::new(options.standard.archival(), options.tagged.accessibility())
       .ok_or(PdfError::InvalidStandard)?;
-  let mut document = Document::new_with(SerializeSettings {
-    configuration,
-    producer: options
-      .producer
-      .clone()
-      .unwrap_or_else(|| PRODUCER.to_string()),
-    ..SerializeSettings::default()
-  });
+  let mut document = Document::new(
+    SerializeSettings {
+      configuration,
+      producer: options
+        .producer
+        .clone()
+        .unwrap_or_else(|| PRODUCER.to_string()),
+    },
+    writer,
+  )?;
 
   if let Some(metadata) = &options.metadata {
     document.set_metadata(metadata.metadata(options.lang)?);
@@ -549,7 +581,7 @@ impl SinglePage {
           .map(|anchor| rendered.destination(anchor.top, &anchor.id))
       },
     );
-    page.finish();
+    page.finish()?;
     Ok(rendered)
   }
 

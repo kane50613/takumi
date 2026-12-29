@@ -3,6 +3,7 @@
 use std::{
   error::Error,
   fs,
+  io::Write as IoWrite,
   path::{Path, PathBuf},
   sync::Arc,
 };
@@ -15,8 +16,7 @@ use takumi::prelude::{
 };
 use takumi_pdf::{
   Attachment, AttachmentRelationship, MeasureOptions, PageOptions, PageRange, PdfDate, PdfError,
-  PdfMetadata, PdfOptions, PdfStandard, Tagging, UncoveredText, needs as pdf_needs,
-  render as render_pdf,
+  PdfMetadata, PdfOptions, PdfStandard, Tagging, UncoveredText, needs as pdf_needs, render_to,
 };
 
 use crate::{
@@ -624,7 +624,8 @@ impl Product for Pdf {
     bands: Vec<Document>,
     fonts: &Fonts,
     images: Images,
-  ) -> Result<Vec<u8>, Box<dyn Error>> {
+    writer: &mut dyn IoWrite,
+  ) -> Result<(), Box<dyn Error>> {
     let metadata = self.metadata(&document);
     let lang = document.language();
     let attachments = self
@@ -655,7 +656,7 @@ impl Product for Pdf {
     options.header = header;
     options.footer = footer;
 
-    crate::logger::report(|warnings| render_pdf(options, warnings)).map_err(|error| match error {
+    crate::logger::report(|warnings| render_to(options, writer, warnings)).map_err(|error| match error {
       PdfError::UncoveredCharacters(characters) => format!(
         "no font draws {characters}. Pass a font that does with `--font`, check the `font-family` of that text, or pass `--uncovered-text placeholder` to render without them."
       )

@@ -91,7 +91,7 @@ pub(crate) fn rasterized_image(
 ) -> Result<Option<PdfImage>, String> {
   if filter.is_none()
     && let ImageSource::Encoded(encoded) = source
-    && let Some(image) = embedded_image(encoded.bytes())
+    && let Some(image) = embedded_image(encoded.clone().into())
   {
     return Ok(Some(image));
   }
@@ -136,20 +136,12 @@ pub(crate) fn rasterized_image(
 /// A decoded bitmap as a straight-alpha PDF image, recolored by `filter`.
 #[cfg(feature = "images")]
 pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -> PdfImage {
-  let mut data = buffer.data().to_vec();
-
-  data
-    .as_chunks_mut::<4>()
-    .0
-    .iter_mut()
-    .for_each(demultiply_pixel);
-  if let Some(filter) = filter {
-    for pixel in data.as_chunks_mut::<4>().0 {
-      *pixel = filter.apply(*pixel);
-    }
-  }
-
-  PdfImage::from_rgba8(data, buffer.width(), buffer.height())
+  let (pixels, _) = buffer.data().as_chunks::<4>();
+  let straight = pixels.iter().copied().map(|mut pixel| {
+    demultiply_pixel(&mut pixel);
+    filter.map_or(pixel, |filter| filter.apply(pixel))
+  });
+  PdfImage::from_pixels(straight, buffer.width(), buffer.height())
 }
 
 /// What a rasterized image depends on: the `src` it resolved from and the filter.
@@ -461,12 +453,7 @@ pub(crate) fn paint_page_background(color: Option<Color>, size: Size<f32>, surfa
 
 /// Draws into a stream of its own, for a pattern tile or a mask.
 pub(crate) fn draw_stream(surface: &mut Surface, draw: impl FnOnce(&mut Surface)) -> Stream {
-  let mut builder = surface.stream_builder();
-  let mut content = builder.surface();
-
-  draw(&mut content);
-  content.finish();
-  builder.finish()
+  Stream::draw(surface.sc, draw)
 }
 
 pub(crate) fn pop_transforms(surface: &mut Surface, pushed: usize) {

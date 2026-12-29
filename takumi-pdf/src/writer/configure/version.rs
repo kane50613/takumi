@@ -1,4 +1,3 @@
-use pdf_writer::Pdf;
 use std::sync::LazyLock;
 use xmp_writer::XmpWriter;
 
@@ -45,13 +44,6 @@ impl PdfVersion {
   /// Whether the version itself supports the `/AF` key.
   pub(crate) fn specifies_associated_files(&self) -> bool {
     *self >= PdfVersion::Pdf20
-  }
-
-  pub(crate) fn set_version(&self, pdf: &mut Pdf) {
-    match self {
-      PdfVersion::Pdf17 => pdf.set_version(1, 7),
-      PdfVersion::Pdf20 => pdf.set_version(2, 0),
-    };
   }
 
   pub(crate) fn deprecates_proc_sets(&self) -> bool {

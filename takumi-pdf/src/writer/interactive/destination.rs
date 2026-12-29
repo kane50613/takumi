@@ -14,8 +14,7 @@ use pdf_writer::{Obj, Ref};
 use takumi_core::geometry::Point;
 
 use crate::writer::{
-  chunk_container::ChunkContainer, interchange::tagging::TagId, page::page_root_transform,
-  serialize::SerializeContext,
+  interchange::tagging::TagId, page::page_root_transform, serialize::SerializeContext,
 };
 
 #[derive(Debug)]
@@ -79,12 +78,7 @@ impl XyzDestination {
     }))
   }
 
-  pub(crate) fn serialize(
-    &self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
+  pub(crate) fn serialize(&self, sc: &mut SerializeContext, root_ref: Ref) {
     // A destination past the last page points at the last page.
     let Some(page_info) = sc
       .page_infos()
@@ -94,19 +88,18 @@ impl XyzDestination {
       return;
     };
 
-    let page_ref = page_info.ref_();
+    let page_ref = page_info.reference;
     let (x, y) =
-      page_root_transform(page_info.size().height).transform_point(self.0.point.x, self.0.point.y);
+      page_root_transform(page_info.height).transform_point(self.0.point.x, self.0.point.y);
 
-    let mut destination = chunk_container
-      .non_stream
-      .destinations
-      .destination(root_ref);
+    let mut chunk = sc.new_chunk();
+    let mut destination = chunk.destination(root_ref);
 
     match self.0.structure.as_ref().and_then(|id| sc.tag_ref(id)) {
       Some(struct_ref) => destination.item(struct_ref),
       None => destination.item(page_ref),
     };
     destination.xyz(x, y, None);
+    sc.output.object(chunk);
   }
 }

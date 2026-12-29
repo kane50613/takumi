@@ -255,3 +255,46 @@ fn an_image_it_cannot_read_warns_once() {
   assert_eq!(messages.lines().count(), 2, "{messages}");
   assert!(!messages.contains("left out the image"), "{messages}");
 }
+
+#[test]
+fn a_failed_pdf_keeps_the_previous_file() {
+  let dir = TempDir::new("pdf-previous");
+  let path = dir.join("report.pdf");
+  fs::write(&path, "previous report").unwrap();
+  fs::write(dir.join("page.html"), PAGE).unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .arg("pdf")
+    .arg(dir.join("page.html"))
+    .arg("-o")
+    .arg(&path)
+    .arg("--deny-warnings")
+    .output()
+    .unwrap();
+  assert!(!output.status.success());
+  assert_eq!(fs::read(path).unwrap(), b"previous report");
+}
+
+#[cfg(unix)]
+#[test]
+fn writing_a_pdf_follows_the_existing_link() {
+  let dir = TempDir::new("pdf-link");
+  let target = dir.join("previous.pdf");
+  let link = dir.join("current.pdf");
+  fs::write(&target, "previous report").unwrap();
+  std::os::unix::fs::symlink(&target, &link).unwrap();
+  fs::write(dir.join("page.html"), "<p>New report</p>").unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .arg("pdf")
+    .arg(dir.join("page.html"))
+    .arg("-o")
+    .arg(&link)
+    .output()
+    .unwrap();
+  assert!(
+    output.status.success(),
+    "{}",
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert!(link.is_symlink());
+  assert!(fs::read(target).unwrap().starts_with(b"%PDF-"));
+}

@@ -4,11 +4,8 @@ use pdf_writer::{Finish, Name, Ref, types::BlendMode};
 use takumi_core::{geometry::Rect, style::Affine};
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
   graphics::mask::Mask,
   num::NormalizedF32,
-  resource,
-  resource::Resourceable,
   serialize::{Cacheable, SerializeContext},
 };
 
@@ -64,13 +61,8 @@ impl ExtGState {
 
   /// Create a new graphics state with a mask.
   #[must_use]
-  pub(crate) fn mask(
-    mut self,
-    mask: Mask,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-  ) -> Self {
-    let mask_ref = sc.register_cacheable(chunk_container, mask);
+  pub(crate) fn mask(mut self, mask: Mask, sc: &mut SerializeContext) -> Self {
+    let mask_ref = sc.register_cacheable(mask);
     self.mask = Some(mask_ref);
     self
   }
@@ -108,13 +100,8 @@ impl ExtGState {
 }
 
 impl Cacheable for ExtGState {
-  fn serialize(
-    self,
-    _: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
-    let chunk = &mut chunk_container.non_stream.ext_g_states;
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
+    let mut chunk = sc.new_chunk();
 
     let mut ext_st = chunk.ext_graphics(root_ref);
     if let Some(nsa) = self.non_stroking_alpha {
@@ -134,11 +121,8 @@ impl Cacheable for ExtGState {
     }
 
     ext_st.finish();
+    sc.output.object(chunk);
   }
-}
-
-impl Resourceable for ExtGState {
-  type Resource = resource::ExtGState;
 }
 
 /// A simulation of the PDF graphics state, so that we

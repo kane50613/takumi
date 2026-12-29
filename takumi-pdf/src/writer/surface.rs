@@ -19,7 +19,6 @@ use crate::writer::graphics::image::Image;
 #[cfg(all(feature = "svg", feature = "images"))]
 use crate::writer::graphics::{graphics_state::ExtGState, xobject::XObject};
 use crate::writer::{
-  chunk_container::ChunkContainer,
   color::rgb,
   content::ContentBuilder,
   graphics::{
@@ -32,7 +31,7 @@ use crate::writer::{
   num::NormalizedF32,
   paint::{InnerPaint, Paint},
   serialize::SerializeContext,
-  stream::{Stream, StreamBuilder},
+  stream::Stream,
   text::{Font, Glyph, draw_glyph},
 };
 
@@ -41,68 +40,36 @@ use crate::writer::{
 /// identifier chosen by you.
 pub type Location = NonZeroU64;
 
-/// A surface.
-///
-/// Represents a drawing area for defining graphical content. The origin of the
-/// coordinate axis is in the top-left corner.
-///
-/// You cannot directly create an instance of a [`Surface`] yourself.
-/// Instead, there are two ways of getting access to a surface, which you can then use to draw on:
-///
-/// - The first way, and also the most common one you will use, is by creating a new document,
-///   adding a page to it and then invoking the [`Page::surface`] method. The surface returned as part of
-///   that represents the drawing area of the page.
-/// - The second way is by calling the [`Surface::stream_builder`] method on the surface, to create a sub-drawing
-///   context. See the documentation of the [`stream`] module for more information.
-///
-/// The surface uses a `push` and `pop` based mechanism for applying certain actions. For example,
-/// there is a [`Surface::push_transform`] method which allows you to concatenate a new transform to the
-/// current transform matrix. There is also a [`Surface::push_clip_path`] method, which allows you to
-/// intersect the current drawing area with a clip path. Once you call such a `push` method,
-/// the action that it invokes will be in place until you call the `pop` method, which will then
-/// revert the last `push` operation. This allows you to, for example, define a clipping path area
-/// or a mask to use only for certain objects.
-///
-/// It is important that, for each `push` method you invoke, there must be a corresponding `pop`
-/// invocation that reverts it. If, at the end of the using the surface, the number of pushes/pops is
-/// uneven, the program will panic.
-///
-/// [`stream`]: crate::writer::stream
-/// [`Page::surface`]: crate::writer::page::Page::surface
-pub struct Surface<'a> {
-  pub(crate) sc: &'a mut SerializeContext,
-  pub(crate) chunk_container: &'a mut ChunkContainer,
+/// A page or nested content stream. Finish it after balancing all pushes.
+#[must_use]
+pub struct Surface<'a, 'w> {
+  pub(crate) sc: &'a mut SerializeContext<'w>,
   fill: Option<Fill>,
   stroke: Option<Stroke>,
-  bd: Builders,
+  content: ContentBuilder,
+  parents: Vec<ContentBuilder>,
   push_instructions: Vec<PushInstruction>,
-  page_identifier: Option<PageTagIdentifier>,
-  finish_fn: Box<dyn FnMut(Stream, i32) + 'a>,
+  page_identifier: Option<(PageTagIdentifier, &'a mut i32)>,
+  target: &'a mut Stream,
 }
 
-impl<'a> Surface<'a> {
+impl<'a, 'w> Surface<'a, 'w> {
   pub(crate) fn new(
-    sc: &'a mut SerializeContext,
-    chunk_container: &'a mut ChunkContainer,
+    sc: &'a mut SerializeContext<'w>,
     root_builder: ContentBuilder,
-    page_identifier: Option<PageTagIdentifier>,
-    finish_fn: Box<dyn FnMut(Stream, i32) + 'a>,
-  ) -> Surface<'a> {
+    page_identifier: Option<(PageTagIdentifier, &'a mut i32)>,
+    target: &'a mut Stream,
+  ) -> Surface<'a, 'w> {
     Self {
       sc,
-      chunk_container,
-      bd: Builders::new(root_builder),
+      content: root_builder,
+      parents: Vec::new(),
       page_identifier,
       fill: None,
       stroke: None,
       push_instructions: vec![],
-      finish_fn,
+      target,
     }
-  }
-
-  /// Return a `StreamBuilder` to allow drawing on a sub-context.
-  pub fn stream_builder(&mut self) -> StreamBuilder<'_> {
-    StreamBuilder::new(self.sc, self.chunk_container)
   }
 
   /// Set the fill that should be used for the next drawing operation.
@@ -133,41 +100,17 @@ impl<'a> Surface<'a> {
 
   /// Draw a path using the currently active fill and/or stroke.
   pub fn draw_path(&mut self, path: &Path) {
-    if self.fill.is_some() || self.stroke.is_some() {
-      if self.has_complex_fill_or_stroke() {
-        self.bd.get_mut().draw_path(
-          path,
-          self.fill.as_ref(),
-          None,
-          self.sc,
-          self.chunk_container,
-        );
-        self.bd.get_mut().draw_path(
-          path,
-          None,
-          self.stroke.as_ref(),
-          self.sc,
-          self.chunk_container,
-        );
-      } else {
-        self.bd.get_mut().draw_path(
-          path,
-          self.fill.as_ref(),
-          self.stroke.as_ref(),
-          self.sc,
-          self.chunk_container,
-        );
-      }
-    } else {
-      // Draw with black by default.
-      self.bd.get_mut().draw_path(
-        path,
-        Some(&Fill::default()),
-        None,
-        self.sc,
-        self.chunk_container,
-      );
+    let default_fill;
+    let mut fill = self.fill.as_ref();
+    let stroke = self.stroke.as_ref();
+    if fill.is_none() && stroke.is_none() {
+      default_fill = Fill::default();
+      fill = Some(&default_fill);
+    } else if self.separate_paints() {
+      self.content.draw_path(path, fill, None, self.sc);
+      fill = None;
     }
+    self.content.draw_path(path, fill, stroke, self.sc);
   }
 
   /// Start a new tagged content section.
@@ -175,7 +118,7 @@ impl<'a> Surface<'a> {
   /// # Panics
   /// Panics if a tagged section has already been started.
   pub fn start_tagged(&mut self, tag: ContentTag) -> Identifier {
-    if let Some(id) = &mut self.page_identifier {
+    if let Some((id, _)) = &mut self.page_identifier {
       match tag {
         // An artifact is actually not really part of tagged PDF and doesn't have
         // a marked content identifier, so we need to return a dummy one here. It's just
@@ -183,14 +126,13 @@ impl<'a> Surface<'a> {
         // for the sake of simplicity. But the user of the library does not need to know
         // about this.
         ContentTag::Artifact => {
-          self.bd.get_mut().start_artifact();
+          self.content.start_artifact();
 
           Identifier::dummy()
         }
         ContentTag::Span(_) | ContentTag::Other => {
           self
-            .bd
-            .get_mut()
+            .content
             .start_marked_content_with_properties(id.mcid, tag);
           id.bump().into()
         }
@@ -206,23 +148,23 @@ impl<'a> Surface<'a> {
   /// Panics if no tagged section has been started.
   pub fn end_tagged(&mut self) {
     if self.page_identifier.is_some() {
-      self.bd.get_mut().end_marked_content();
+      self.content.end_marked_content();
     }
   }
 
   /// Whether this stream has a tagged section or artifact open.
   pub(crate) fn in_marked_content(&self) -> bool {
-    self.bd.get().in_marked_content()
+    self.content.in_marked_content()
   }
 
   /// Opens a span that reads as `text` in place of what it draws.
   pub(crate) fn start_actual_text(&mut self, text: &str) {
-    self.bd.get_mut().start_actual_text(text);
+    self.content.start_actual_text(text);
   }
 
   /// Ends the span [`Self::start_actual_text`] opened.
   pub(crate) fn end_actual_text(&mut self) {
-    self.bd.get_mut().end_actual_text();
+    self.content.end_actual_text();
   }
 
   fn outline_glyphs(
@@ -243,13 +185,7 @@ impl<'a> Surface<'a> {
         font_size / font.units_per_em(),
         -font_size / font.units_per_em(),
       );
-      draw_glyph(
-        font.clone(),
-        context_color,
-        glyph.glyph_id(),
-        base_transform,
-        self,
-      );
+      draw_glyph(&font, context_color, glyph.glyph_id(), base_transform, self);
 
       cur_x += glyph.x_advance(font_size);
       cur_y -= glyph.y_advance(font_size);
@@ -272,10 +208,9 @@ impl<'a> Surface<'a> {
   ) {
     let context_color = self.context_color();
 
-    self.bd.get_mut().draw_invisible_glyphs(
+    self.content.draw_invisible_glyphs(
       start,
       self.sc,
-      self.chunk_container,
       context_color,
       glyphs,
       font,
@@ -296,117 +231,79 @@ impl<'a> Surface<'a> {
     let context_color = self.context_color();
     if outlined {
       self.outline_glyphs(glyphs, context_color, start, font, font_size);
+      return;
+    }
+    let split = self.separate_paints();
+    let default_fill;
+    let fill = if self.fill.is_none() && self.stroke.is_none() {
+      default_fill = Fill::default();
+      Some(&default_fill)
     } else {
-      match (self.fill.as_ref(), self.stroke.as_ref()) {
-        (Some(f), Some(s)) => {
-          if self.has_complex_fill_or_stroke() {
-            // We need to draw fill and stroke separately. In order to avoid embedding
-            // text twice, we fill the text as normal text and then stroke it as a path.
-            self.bd.get_mut().draw_glyphs(
-              start,
-              self.sc,
-              self.chunk_container,
-              Some(f),
-              None,
-              context_color,
-              glyphs,
-              font.clone(),
-              text,
-              font_size,
-            );
-
-            self.outline_glyphs(glyphs, context_color, start, font, font_size);
-          } else {
-            self.bd.get_mut().draw_glyphs(
-              start,
-              self.sc,
-              self.chunk_container,
-              Some(f),
-              Some(s),
-              context_color,
-              glyphs,
-              font,
-              text,
-              font_size,
-            );
-          }
-        }
-        (None, Some(s)) => {
-          self.bd.get_mut().draw_glyphs(
-            start,
-            self.sc,
-            self.chunk_container,
-            None,
-            Some(s),
-            context_color,
-            glyphs,
-            font,
-            text,
-            font_size,
-          );
-        }
-        (Some(f), None) => {
-          self.bd.get_mut().draw_glyphs(
-            start,
-            self.sc,
-            self.chunk_container,
-            Some(f),
-            None,
-            context_color,
-            glyphs,
-            font,
-            text,
-            font_size,
-          );
-        }
-        (None, None) => {
-          // Draw with black by default.
-          self.bd.get_mut().draw_glyphs(
-            start,
-            self.sc,
-            self.chunk_container,
-            Some(&Fill::default()),
-            None,
-            context_color,
-            glyphs,
-            font,
-            text,
-            font_size,
-          );
-        }
-      }
+      self.fill.as_ref()
+    };
+    let stroke = if split { None } else { self.stroke.as_ref() };
+    let outline = split.then(|| font.clone());
+    self.content.draw_glyphs(
+      start,
+      self.sc,
+      fill,
+      stroke,
+      context_color,
+      glyphs,
+      font,
+      text,
+      font_size,
+    );
+    // Only the fill should contribute searchable text.
+    if let Some(font) = outline {
+      self.outline_glyphs(glyphs, context_color, start, font, font_size);
     }
   }
 
   /// The current transformation matrix composed through every open group.
   pub(crate) fn page_transform(&self) -> Affine {
     self
-      .bd
-      .sub_builders
+      .parents
       .iter()
-      .fold(self.bd.root_builder.cur_transform(), |outer, builder| {
-        outer * builder.cur_transform()
-      })
+      .chain(std::iter::once(&self.content))
+      .map(ContentBuilder::cur_transform)
+      .reduce(|outer, inner| outer * inner)
+      .unwrap_or(Affine::IDENTITY)
+  }
+
+  fn begin_group(&mut self) {
+    let child = ContentBuilder::new(Affine::IDENTITY, true, self.sc);
+    self
+      .parents
+      .push(std::mem::replace(&mut self.content, child));
+  }
+
+  fn end_group(&mut self) -> Stream {
+    let parent = self
+      .parents
+      .pop()
+      .unwrap_or_else(|| ContentBuilder::new(Affine::IDENTITY, true, self.sc));
+    std::mem::replace(&mut self.content, parent).finish(self.sc)
   }
 
   /// Concatenate a new transform to the current transformation matrix.
   pub fn push_transform(&mut self, transform: &Affine) {
     self.push_instructions.push(PushInstruction::Transform);
-    self.bd.get_mut().save_graphics_state();
-    self.bd.get_mut().concat_transform(transform);
+    self.content.save_graphics_state();
+    self.content.concat_transform(transform);
   }
 
   /// Push a new blend mode.
   pub fn push_blend_mode(&mut self, blend_mode: BlendMode) {
     self.push_instructions.push(PushInstruction::BlendMode);
-    self.bd.get_mut().save_graphics_state();
-    self.bd.get_mut().set_blend_mode(pdf_blend_mode(blend_mode));
+    self.content.save_graphics_state();
+    self.content.set_blend_mode(pdf_blend_mode(blend_mode));
   }
 
   /// Push a new clip path.
   pub fn push_clip_path(&mut self, path: &Path, clip_rule: &FillRule) {
     self.push_instructions.push(PushInstruction::ClipPath);
-    self.bd.get_mut().push_clip_path(path, clip_rule);
+    self.content.push_clip_path(path, clip_rule);
   }
 
   /// Push a new mask.
@@ -414,10 +311,7 @@ impl<'a> Surface<'a> {
     self
       .push_instructions
       .push(PushInstruction::Mask(Box::new(mask)));
-    self
-      .bd
-      .sub_builders
-      .push(ContentBuilder::new(Affine::IDENTITY, true, self.sc));
+    self.begin_group();
   }
 
   /// Push a new opacity, meaning that each subsequent graphics object will be
@@ -431,20 +325,14 @@ impl<'a> Surface<'a> {
       .push(PushInstruction::Opacity(opacity));
 
     if opacity != NormalizedF32::ONE {
-      self
-        .bd
-        .sub_builders
-        .push(ContentBuilder::new(Affine::IDENTITY, true, self.sc));
+      self.begin_group();
     }
   }
 
   /// Push a new isolated layer.
   pub fn push_isolated(&mut self) {
     self.push_instructions.push(PushInstruction::Isolated);
-    self
-      .bd
-      .sub_builders
-      .push(ContentBuilder::new(Affine::IDENTITY, true, self.sc));
+    self.begin_group();
   }
 
   /// Pop the last `push` instruction. A `pop` without a `push` does nothing.
@@ -455,40 +343,23 @@ impl<'a> Surface<'a> {
     };
 
     match instruction {
-      PushInstruction::Transform => self.bd.get_mut().restore_graphics_state(),
-      PushInstruction::Opacity(o) => {
-        if o != NormalizedF32::ONE {
-          if let Some(builder) = self.bd.sub_builders.pop() {
-            let stream = builder.finish(self.sc);
-
-            self
-              .bd
-              .get_mut()
-              .draw_opacified(self.sc, self.chunk_container, o, stream);
-          }
+      PushInstruction::Transform | PushInstruction::BlendMode => {
+        self.content.restore_graphics_state()
+      }
+      PushInstruction::ClipPath => self.content.pop_clip_path(),
+      PushInstruction::Opacity(opacity) => {
+        if opacity != NormalizedF32::ONE {
+          let stream = self.end_group();
+          self.content.draw_opacified(self.sc, opacity, stream);
         }
       }
-      PushInstruction::ClipPath => self.bd.get_mut().pop_clip_path(),
-      PushInstruction::BlendMode => self.bd.get_mut().restore_graphics_state(),
       PushInstruction::Mask(mask) => {
-        if let Some(builder) = self.bd.sub_builders.pop() {
-          let stream = builder.finish(self.sc);
-
-          self
-            .bd
-            .get_mut()
-            .draw_masked(self.sc, self.chunk_container, *mask, stream);
-        }
+        let stream = self.end_group();
+        self.content.draw_masked(self.sc, *mask, stream);
       }
       PushInstruction::Isolated => {
-        if let Some(builder) = self.bd.sub_builders.pop() {
-          let stream = builder.finish(self.sc);
-
-          self
-            .bd
-            .get_mut()
-            .draw_isolated(self.sc, self.chunk_container, stream);
-        }
+        let stream = self.end_group();
+        self.content.draw_isolated(self.sc, stream);
       }
     }
   }
@@ -496,39 +367,33 @@ impl<'a> Surface<'a> {
   #[cfg(feature = "images")]
   /// Draw a new bitmap image.
   pub fn draw_image(&mut self, image: Image, size: Size<f32>) {
-    self
-      .bd
-      .get_mut()
-      .draw_image(image, size, self.sc, self.chunk_container);
+    self.content.draw_image(image, size, self.sc);
   }
 
   /// Invokes `x_object`, so a document that draws it again writes its content once.
   #[cfg(all(feature = "svg", feature = "images"))]
   pub(crate) fn draw_xobject(&mut self, x_object: XObject) {
     self
-      .bd
-      .get_mut()
-      .draw_xobject(self.sc, self.chunk_container, x_object, &ExtGState::new());
+      .content
+      .draw_xobject(self.sc, x_object, &ExtGState::new());
   }
 
   pub(crate) fn draw_shading(&mut self, shading: &ShadingFunction) {
-    self
-      .bd
-      .get_mut()
-      .draw_shading(shading, self.sc, self.chunk_container);
+    self.content.draw_shading(shading, self.sc);
   }
 
-  /// A convenience method for `std::mem::drop`.
-  ///
-  /// # Panics
-  /// Panics if the push/pop difference is not 0.
-  pub fn finish(self) {}
+  pub fn finish(self) {
+    debug_assert!(self.parents.is_empty());
+    debug_assert!(self.push_instructions.is_empty());
+    debug_assert!(!self.content.active_marked_content);
+    if let Some((id, count)) = self.page_identifier {
+      *count = id.mcid;
+    }
+    *self.target = self.content.finish(self.sc);
+  }
 
   pub(crate) fn draw_opacified_stream(&mut self, opacity: NormalizedF32, stream: Stream) {
-    self
-      .bd
-      .get_mut()
-      .draw_opacified(self.sc, self.chunk_container, opacity, stream)
+    self.content.draw_opacified(self.sc, opacity, stream)
   }
 
   fn context_color(&self) -> rgb::Color {
@@ -540,15 +405,11 @@ impl<'a> Surface<'a> {
       .unwrap_or_default()
   }
 
-  fn has_complex_fill_or_stroke(&self) -> bool {
-    // Things can go wrong and yield inconsistent results in different PDF viewers
-    // for some fill/stroke combinations. So in some cases, we need to fill and stroke
-    // separately.
-    // 1) We have an opacity on the stroke, because they render inconsistently across different
-    // viewers.
-    // 2) We have a linear gradient with opacities in at least one stop, because then we need
-    // to invoke a soft mask, in which case the fill/stroke would both be affected by this.
-
+  fn separate_paints(&self) -> bool {
+    let (Some(fill), Some(stroke)) = (&self.fill, &self.stroke) else {
+      return false;
+    };
+    // A soft mask for either paint would affect both operations.
     let check_paint = |paint: &Paint| match &paint.0 {
       InnerPaint::Color(_) => false,
       InnerPaint::LinearGradient(l) => l.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
@@ -557,61 +418,7 @@ impl<'a> Surface<'a> {
       InnerPaint::Pattern(_) => false,
     };
 
-    let complex_stroke = self
-      .stroke
-      .as_ref()
-      .is_some_and(|s| s.opacity != NormalizedF32::ONE || check_paint(&s.paint));
-
-    let complex_fill = self.fill.as_ref().is_some_and(|f| check_paint(&f.paint));
-
-    complex_fill || complex_stroke
-  }
-}
-
-impl Drop for Surface<'_> {
-  fn drop(&mut self) {
-    let root_builder = std::mem::replace(
-      &mut self.bd.root_builder,
-      ContentBuilder::new(Affine::IDENTITY, false, self.sc),
-    );
-    let num_mcids = match self.page_identifier {
-      Some(pi) => pi.mcid,
-      None => 0,
-    };
-
-    debug_assert!(self.bd.sub_builders.is_empty());
-    debug_assert!(self.push_instructions.is_empty());
-    debug_assert!(!root_builder.active_marked_content);
-
-    (self.finish_fn)(root_builder.finish(self.sc), num_mcids)
-  }
-}
-
-/// Holds the different content streams we are currently building. In the usual case,
-/// this only contains the current page stream as the root builder, but the sub builders
-/// will be used if we are for example creating a mask/pattern, or an XObject.
-struct Builders {
-  pub(crate) root_builder: ContentBuilder,
-  pub(crate) sub_builders: Vec<ContentBuilder>,
-}
-
-impl Builders {
-  fn new(root_builder: ContentBuilder) -> Self {
-    Self {
-      root_builder,
-      sub_builders: vec![],
-    }
-  }
-
-  fn get(&self) -> &ContentBuilder {
-    self.sub_builders.last().unwrap_or(&self.root_builder)
-  }
-
-  fn get_mut(&mut self) -> &mut ContentBuilder {
-    self
-      .sub_builders
-      .last_mut()
-      .unwrap_or(&mut self.root_builder)
+    stroke.opacity != NormalizedF32::ONE || check_paint(&stroke.paint) || check_paint(&fill.paint)
   }
 }
 

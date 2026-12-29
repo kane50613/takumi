@@ -21,7 +21,7 @@ fn get_bitmap_glyph(font: &Font, glyph: GlyphId) -> Option<BitmapGlyph<'_>> {
 }
 
 /// Draw a bitmap-based glyph on a surface.
-pub(crate) fn draw_glyph(font: Font, glyph: GlyphId, surface: &mut Surface) -> Option<()> {
+pub(crate) fn draw_glyph(font: &Font, glyph: GlyphId, surface: &mut Surface) -> Option<()> {
   let metrics = font
     .font_ref()
     .metrics(skrifa::instance::Size::unscaled(), font.location_ref());

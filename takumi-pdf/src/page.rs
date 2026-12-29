@@ -294,14 +294,14 @@ enum Content {
   Counted(Counted),
 }
 
-pub(crate) struct PageDrawing<'d, 'g> {
-  pub(crate) pdf: &'d mut Document,
+pub(crate) struct PageDrawing<'d, 'g, 'w> {
+  pub(crate) pdf: &'d mut Document<'w>,
   pub(crate) inputs: &'d TreeInputs<'g>,
   pub(crate) state: &'d DocumentState<'d>,
   pub(crate) background: Option<Color>,
 }
 
-impl PageDrawing<'_, '_> {
+impl PageDrawing<'_, '_, '_> {
   /// Lays the content out on pages and draws each kept page once no later page paints on it.
   pub(crate) fn render(
     &mut self,
@@ -578,7 +578,7 @@ struct PageComposer<'c, 'g> {
 
 impl<'c, 'g> PageComposer<'c, 'g> {
   fn new(
-    drawing: &PageDrawing<'c, 'g>,
+    drawing: &PageDrawing<'c, 'g, '_>,
     frames: &'c PageFrames,
     bands: &'c PerPage<Rc<Bands>>,
     repeated: &'c RepeatedBoxes,
@@ -730,8 +730,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       None,
       &anchor,
     );
-    pdf_page.finish();
-    Ok(())
+    pdf_page.finish()
   }
 }
 
