@@ -152,8 +152,39 @@ fn animated_webp_image_source() {
 
 #[test]
 fn animated_png_image_source() {
-  let frames = frames(animated_png_bytes());
+  let expected = frames(animated_png_bytes());
+  assert_marker_walks(&expected);
 
-  assert_marker_walks(&frames);
-  run_animation_fixture_test(frames, "animated_png_image_source", DURATION_MS, FPS);
+  // Replace only the middle strip. The first patch restores its predecessor.
+  let mut bytes = Vec::new();
+  let mut encoder = png::Encoder::new(&mut bytes, SOURCE_SIZE, SOURCE_SIZE);
+  encoder.set_color(png::ColorType::Rgba);
+  encoder.set_depth(png::BitDepth::Eight);
+  encoder.set_animated(3, 0).unwrap();
+  let mut writer = encoder.write_header().unwrap();
+  writer
+    .set_frame_delay(SOURCE_FRAME_MS as u16, 1000)
+    .unwrap();
+  writer
+    .write_image_data(marker_frame(0).image.as_raw())
+    .unwrap();
+  let strip = SOURCE_SIZE as usize * MARKER_SIZE as usize * 4;
+  for index in 1..3 {
+    writer
+      .set_frame_dimension(SOURCE_SIZE, MARKER_SIZE as u32)
+      .unwrap();
+    writer.set_frame_position(0, MARKER_SIZE as u32).unwrap();
+    writer.set_blend_op(png::BlendOp::Over).unwrap();
+    writer.set_dispose_op(png::DisposeOp::Previous).unwrap();
+    writer
+      .write_image_data(&marker_frame(index).image.as_raw()[strip..2 * strip])
+      .unwrap();
+  }
+  writer.finish().unwrap();
+  let patches = frames(bytes);
+  assert_eq!(patches.len(), expected.len());
+  for (patch, full) in patches.iter().zip(&expected) {
+    assert_eq!(patch.image.as_raw(), full.image.as_raw());
+  }
+  run_animation_fixture_test(expected, "animated_png_image_source", DURATION_MS, FPS);
 }
