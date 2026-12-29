@@ -339,7 +339,8 @@ Do not use one native micro-benchmark as the gate. Measure a WebAssembly change 
 Measure binary size through the shipped pipeline:
 
 - Build the release WebAssembly package. Its build script runs `wasm-opt` from binaryen [`version_134`](https://github.com/WebAssembly/binaryen/releases/tag/version_134.a), which must be on `PATH`.
-- Compress the resulting `.wasm` file with `gzip -9`.
+- For `takumi-wasm` and `takumi-pdf-js`, measure the file in `pkg` after the build finishes. After `wasm-opt`, the build groups similar functions and renumbers local variables so gzip and Brotli can reuse more of the code. Binaryen then validates the rewritten module.
+- Compress the resulting `.wasm` file with `gzip -9` and Brotli at quality 11.
 - Report the size difference. Do not report only the absolute size.
 
 For `takumi-wasm`, use:
@@ -347,6 +348,7 @@ For `takumi-wasm`, use:
 ```bash
 bun run --filter ./takumi-wasm build
 gzip -9 -c takumi-wasm/pkg/takumi_wasm_bg.wasm | wc -c
+brotli -q 11 -c takumi-wasm/pkg/takumi_wasm_bg.wasm | wc -c
 ```
 
 ## Documentation and changelogs
