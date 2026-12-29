@@ -345,7 +345,16 @@ impl FastMinTextContext {
     item_result: &mut InlineItemResult<'_, '_>,
     items_data: &InlineNodeData<'_>,
   ) {
-    let mut width = shape_result.cached_width(start_offset as u32, end_offset as u32);
+    let mut width = if shape_result.is_ltr()
+      && shape_result.is_start_safe_to_break()
+      && start_offset == shape_result.start_index as usize
+      && end_offset == shape_result.end_index() as usize
+    {
+      shape_result.snapped_width()
+    } else {
+      shape_result.ensure_position_data();
+      shape_result.cached_width(start_offset as u32, end_offset as u32)
+    };
 
     if has_hyphen {
       width += self.hyphen_inline_size(item_result, items_data);
@@ -1618,8 +1627,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       // Earlier items make this break at the first opportunity.
       end_offset = start_offset + char_at(text, start_offset).len_utf8();
     }
-
-    shape_result.ensure_position_data();
 
     let mut context = FastMinTextContext::default();
     let item_style = item.style();

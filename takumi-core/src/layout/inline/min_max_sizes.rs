@@ -1,18 +1,23 @@
 //! Blink's [`InlineNode::ComputeMinMaxSizes`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node.cc),
-//! without initial letters, ruby, SVG text, or `max-content-sizing`. The max-content size takes a
-//! second pass where Blink derives it from the min-content pass, which it checks gives the same
-//! size.
+//! without initial letters, ruby, SVG text, or `max-content-sizing`.
+
+use std::rc::Rc;
 
 use super::{
+  inline_box_state::InlineBoxState,
   inline_item::{InlineItemType, LayoutObject},
   inline_item_result::LineBoxStrut,
   inline_node::InlineNode,
   inline_node_data::InlineNodeData,
   leading_floats::LeadingFloats,
   line_breaker::{AtomicInlineLayout, LineBreaker, LineBreakerMode},
-  line_info::LineInfo,
+  line_info::{LineInfo, is_hanging_space},
 };
 use crate::{
+  fonts::{
+    font_height::FontHeight,
+    shaping::{shape_result::ShapeResult, shape_result_view::ShapeResultView},
+  },
   layout::{
     constraint_space::ConstraintSpace,
     exclusions::{exclusion_space::ExclusionSpace, layout_opportunity::LineLayoutOpportunity},
@@ -22,6 +27,7 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
+  text::character::SOFT_HYPHEN,
 };
 
 /// Blink's `InlineNode::FloatingObject`: a float on a line, by its margin box's max-content size.
@@ -77,6 +83,53 @@ impl FloatsMaxSize {
 }
 
 impl<'c> InlineNode<'c> {
+  /// A single text item whose unbroken width is its shape's width.
+  pub(super) fn unbroken_text<'a>(
+    self,
+    data: &'a InlineNodeData<'c>,
+  ) -> Option<&'a Rc<ShapeResult>> {
+    let [item] = data.items.as_slice() else {
+      return None;
+    };
+    let context = &self.block.context;
+    if item.item_type != InlineItemType::Text
+      || !item.is_normal_text()
+      || context
+        .style
+        .misc_inherited1_data
+        .text_indent
+        .amount
+        .may_be_nonzero(&context.sizing)
+      || !item
+        .style()?
+        .inherited_data
+        .white_space_collapse
+        .should_collapse_white_spaces()
+      || data.text_content.starts_with(' ')
+      || data.text_content.ends_with(is_hanging_space)
+    {
+      return None;
+    }
+    item
+      .shape_result
+      .as_ref()
+      .filter(|shape| shape.is_start_safe_to_break() && !data.text_content.ends_with(SOFT_HYPHEN))
+  }
+
+  /// The height of the line `data`'s only text item fills, when nothing resizes or clamps it.
+  pub(crate) fn unbroken_line(self, data: &InlineNodeData<'c>) -> Option<FontHeight> {
+    let shape = self.unbroken_text(data)?;
+    if self.should_apply_text_fit(data) || self.block.context.style.line_clamp().is_some() {
+      return None;
+    }
+    let mut state = InlineBoxState::new(0, &self.block.context, &data.fonts);
+    state.compute_text_metrics(None);
+    if state.include_used_fonts {
+      state.accumulate_used_fonts(&ShapeResultView::create_from_result(shape), 1.0);
+    }
+    Some(state.metrics)
+  }
+
   /// Blink's `ComputeMinMaxSizes`, kept for text alone.
   pub(crate) fn compute_min_max_sizes(
     self,
@@ -89,8 +142,10 @@ impl<'c> InlineNode<'c> {
 
     let min_size =
       self.compute_content_size(items_data, LineBreakerMode::MinContent, atomic_inline);
-    let max_size =
-      self.compute_content_size(items_data, LineBreakerMode::MaxContent, atomic_inline);
+    let max_size = match self.unbroken_text(items_data) {
+      Some(shape) => shape.snapped_width(),
+      None => self.compute_content_size(items_data, LineBreakerMode::MaxContent, atomic_inline),
+    };
     // A negative `text-indent` can make the min-content size the larger.
     let sizes = MinMaxSizes {
       min_size,

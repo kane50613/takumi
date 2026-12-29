@@ -44,7 +44,7 @@ pub(crate) struct LayoutGrid {
   /// The grid's style and its items', which Blink's `StyleDidChange` marks the placement dirty on
   /// a change of.
   placement_styles: Vec<Rc<LayoutStyle>>,
-  cached_subgrid_min_max_sizes: Option<SubgridMinMaxSizesCache>,
+  cached_subgrid_min_max_sizes: Option<Box<SubgridMinMaxSizesCache>>,
 }
 
 impl LayoutGrid {
@@ -97,8 +97,10 @@ impl LayoutGrid {
     min_max_sizes: MinMaxSizes,
     layout_data: &GridLayoutData,
   ) {
-    self.cached_subgrid_min_max_sizes =
-      Some(SubgridMinMaxSizesCache::new(min_max_sizes, layout_data));
+    self.cached_subgrid_min_max_sizes = Some(Box::new(SubgridMinMaxSizesCache::new(
+      min_max_sizes,
+      layout_data,
+    )));
   }
 
   /// Blink's `ShouldInvalidateSubgridMinMaxSizesCacheFor`.

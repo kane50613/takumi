@@ -10,7 +10,7 @@ use super::{
   inline_break_token::InlineBreakToken,
   inline_child_layout_context::InlineChildLayoutContext,
   inline_item::InlineItemType,
-  inline_item_result::LayoutResult,
+  inline_item_result::{InlineItemResult, LayoutResult},
   inline_node::InlineNode,
   inline_node_data::InlineNodeData,
   justification_utils::apply_justification,
@@ -25,7 +25,7 @@ use super::{
   text_fit_utils::LineFitter,
 };
 use crate::{
-  fonts::font_height::FontHeight,
+  fonts::{font_height::FontHeight, shaping::shape_result_view::ShapeResultView},
   geometry::NodeId,
   layout::{
     bfc_rect::BfcOffset,
@@ -405,32 +405,37 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       }
 
       let mut line_info = LineInfo::new(self.items_data, &self.node.block.context);
-      let mut line_breaker = LineBreaker::new(
-        self.node,
-        self.items_data,
-        LineBreakerMode::Content,
-        space.clone(),
-        line_opportunity,
-        &leading_floats,
-        self.break_token.clone(),
-        &mut *self.atomic_inline,
-        &mut self.container_builder.exclusion_space,
-      );
-
-      // Blink's `LineBreakStrategy::SetupLineBreaker`.
-      if let Some(balanced_available_width) = self.context.balanced_available_width {
-        line_breaker.override_available_width(balanced_available_width);
-      } else if let Some(break_point) = self
-        .context
-        .score_line_break_context
-        .as_ref()
-        .and_then(ScoreLineBreakContext::current_line_break_point)
+      if self.break_token.is_some()
+        || line_break_strategy.needs_to_prepare()
+        || self.apply_text_fit
+        || !self.set_unbroken_line(&line_opportunity, &mut line_info)
       {
-        line_breaker.set_break_at(*break_point);
-      }
+        let mut line_breaker = LineBreaker::new(
+          self.node,
+          self.items_data,
+          LineBreakerMode::Content,
+          space.clone(),
+          line_opportunity,
+          &leading_floats,
+          self.break_token.clone(),
+          &mut *self.atomic_inline,
+          &mut self.container_builder.exclusion_space,
+        );
 
-      line_breaker.next_line(&mut line_info);
-      drop(line_breaker);
+        // Blink's `LineBreakStrategy::SetupLineBreaker`.
+        if let Some(balanced_available_width) = self.context.balanced_available_width {
+          line_breaker.override_available_width(balanced_available_width);
+        } else if let Some(break_point) = self
+          .context
+          .score_line_break_context
+          .as_ref()
+          .and_then(ScoreLineBreakContext::current_line_break_point)
+        {
+          line_breaker.set_break_at(*break_point);
+        }
+
+        line_breaker.next_line(&mut line_info);
+      }
 
       let block_in_inline_result = line_info.block_in_inline_result().cloned();
 
@@ -662,6 +667,41 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
       line_opportunity,
       &mut *self.atomic_inline,
     );
+  }
+
+  /// Fills `line` with the box's only text item when it fits `opportunity` unbroken.
+  fn set_unbroken_line(
+    &self,
+    opportunity: &LineLayoutOpportunity,
+    line: &mut LineInfo<'a, 'c>,
+  ) -> bool {
+    let Some(shape) = self.node.unbroken_text(self.items_data) else {
+      return false;
+    };
+    let width = shape.snapped_width().clamp_negative_to_zero();
+    let available = opportunity.available_inline_size();
+    if width > available
+      || self
+        .constraint_space
+        .line_clamp_data
+        .is_line_clamp_context()
+    {
+      return false;
+    }
+    let item = &self.items_data.items[0];
+    let mut result = InlineItemResult::new(item, 0, 0..item.end_offset(), false, true, false);
+    result.inline_size = width;
+    result.shape_result = Some(Rc::new(ShapeResultView::create_from_result(shape)));
+    line.results.push(result);
+    line.is_first_formatted_line = true;
+    line.is_start_of_paragraph = true;
+    line.is_last_line = true;
+    line.end_item_index = 1;
+    line.base_direction = self.items_data.base_direction;
+    line.bfc_offset = BfcOffset::new(opportunity.line_left_offset, opportunity.bfc_block_offset);
+    line.set_width(available, width);
+    line.update_text_align();
+    true
   }
 
   /// Blink's `PrepareBoxStates`: the boxes open at the line's start, kept from the last line when
@@ -1258,6 +1298,32 @@ mod tests {
       layout_lines(&block, 60.0),
       ["\"ab\" 24@0+12", "\"\" 0@10+60", "\"cd\" 24@30+12"]
     );
+  }
+
+  /// An empty span beside the text takes it through the line breaker.
+  #[test]
+  fn a_trailing_space_separator_hangs_past_the_aligned_text() {
+    for css in [
+      "",
+      "text-align: right",
+      "text-align: center",
+      "direction: rtl",
+    ] {
+      for text in ["a\u{2002}", "a\u{3000}", "a\u{3000}\u{3000}"] {
+        let lines = |children: Vec<Node>| {
+          layout_lines(
+            &render_tree(children, &format!(".container {{ {css} }}")),
+            60.0,
+          )
+        };
+
+        assert_eq!(
+          lines(vec![Node::text(text)]),
+          lines(vec![Node::text(text), span("")]),
+          "{css} {text:?}"
+        );
+      }
+    }
   }
 
   #[test]

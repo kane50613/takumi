@@ -110,6 +110,9 @@ impl RenderNode {
 
   /// The spans `items`, this node's fragment items, paint with.
   pub(crate) fn inline_spans(&self, items: &FragmentItems) -> InlineSpans<'_> {
+    if let Some(spans) = InlineSpans::from_text(self, &items.text) {
+      return spans;
+    }
     let items_data = InlineNode::new(self).collect_inlines();
     let mut spans = InlineSpans::of(self, &items_data, items.content_box.width());
 
