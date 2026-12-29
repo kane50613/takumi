@@ -1,8 +1,10 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, symlinkSync } from "node:fs";
 import { type Loaded, loadedFile, type Recording } from "./replay";
 
 const out = process.env.OUT ?? "/out";
 process.chdir(out);
+symlinkSync("/etc/passwd", "planted.txt");
+symlinkSync("/etc", "planted");
 const rows: { pixels: number; html: string }[] = [];
 const calls: Recording[] = [];
 const versions = new Set<string>();

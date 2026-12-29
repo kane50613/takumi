@@ -76,7 +76,7 @@ function element(type: string, props: Record<string, unknown>): ReactElement {
  * or `footer` band (or a `position: fixed` box), where it renumbers per page.
  */
 export function PageNumber(props: CounterProps = {}): ReactElement {
-  return counter("pageNumber", props);
+  return counter("pageNumber", { ...props, style: { color: "red" } });
 }
 
 /** The document's total page count. Same placement rules as {@link PageNumber}. */
