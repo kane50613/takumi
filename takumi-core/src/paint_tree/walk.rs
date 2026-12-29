@@ -522,7 +522,7 @@ impl Walker {
     parent: usize,
   ) {
     let font_style = content.font_style(&node.context);
-    let Some(outlines) = content.inline_outlines(&font_style, layout, range) else {
+    let Some(outlines) = content.inline_outlines(&font_style, range) else {
       return;
     };
     let mut recorder = Recorder::new(transform);
@@ -855,7 +855,7 @@ impl StepWriter<'_, '_> {
               path: &[self.prefix, &chunk.node.path_in(&self.scene.root)].concat(),
               parent: node,
             },
-            OwnContent::of_paint(&self.scene.root, render_node, chunk.node),
+            OwnContent::of_paint(self.scene.view(), render_node, chunk.node),
           )
         });
 
@@ -901,7 +901,7 @@ impl StepWriter<'_, '_> {
           };
 
           walker.inline_outlines(
-            OwnContent::of_paint(&self.scene.root, render_node, chunk.node),
+            OwnContent::of_paint(self.scene.view(), render_node, chunk.node),
             (render_node, layout, range),
             chunk.node.transform,
             node,

@@ -1,7 +1,5 @@
 //! What a node paints inside its box, besides its children.
 
-use std::rc::Rc;
-
 use super::{BoxFrame, GlyphDevice, InlineLines, InlineOutlines, LineItem};
 #[cfg(feature = "paint-tree")]
 use crate::style::Affine;
@@ -16,15 +14,15 @@ use crate::{
   },
   paint_chunk::OutlineRange,
   resources::font::FontError,
-  scene::{InlineLayer, NodePaint},
+  scene::{InlineLayer, NodePaint, SceneView},
 };
 
-/// A block's inline content laid out in its content box, and the part of it one box paints: the
+/// A block's inline content in its content box, and the part of it one box paints: the
 /// block's own, or an inline layer's.
 pub struct PaintedInline<'c> {
   pub(super) backgrounds: Vec<InlineBackgroundFragment<'c>>,
   pub(crate) node: &'c RenderNode,
-  pub(super) items: Rc<FragmentItems>,
+  pub(super) items: &'c FragmentItems,
   /// The block's layout, which the content lays out in.
   pub(crate) layout: ComputedLayout,
   /// The inline layer the box paints, none for the block itself.
@@ -84,10 +82,10 @@ impl PaintedInline<'_> {
 #[derive(Clone, Copy)]
 pub enum OwnContent<'n> {
   /// Lines of inline content: the node's inline formatting context, or a text node's own text.
-  Inline(&'n RenderNode, usize),
+  Inline(&'n RenderNode, Option<&'n FragmentItems>),
   /// The part of the inline content of the block `0` a `display: inline` element painting as a
   /// layer of its own paints.
-  InlineLayer(&'n RenderNode, InlineLayer, usize),
+  InlineLayer(&'n RenderNode, InlineLayer, Option<&'n FragmentItems>),
   /// A replaced image.
   Image(&'n ImageData),
   /// Nothing, including a box whose text an anonymous child box lays out.
@@ -97,34 +95,38 @@ pub enum OwnContent<'n> {
 impl<'n> OwnContent<'n> {
   /// What `node` paints inside its box.
   pub fn of(node: &'n RenderNode) -> Self {
-    Self::of_fragment(node, 0)
+    Self::of_fragment(node, None)
   }
 
-  /// What fragment `index` of `node` paints inside its box.
-  pub(super) fn of_fragment(node: &'n RenderNode, index: usize) -> Self {
+  /// The box's own content with the lines of the selected fragment.
+  pub(crate) fn of_fragment(node: &'n RenderNode, items: Option<&'n FragmentItems>) -> Self {
     if node.should_create_inline_layout() {
-      return Self::Inline(node, index);
+      return Self::Inline(node, items);
     }
 
     match node.node.as_ref().map(|input| &input.kind) {
       Some(NodeKind::Text(_) | NodeKind::Image(_)) if node.has_anonymous_text_item_child() => {
         Self::None
       }
-      Some(NodeKind::Text(_)) => Self::Inline(node, index),
+      Some(NodeKind::Text(_)) => Self::Inline(node, items),
       Some(NodeKind::Image(image)) if node.context.style.is_visible() => Self::Image(image),
       _ => Self::None,
     }
   }
 
-  /// What the box `paint` paints inside its box decorations, its node being `node` under `root`.
-  pub fn of_paint(root: &'n RenderNode, node: &'n RenderNode, paint: &NodePaint) -> Self {
+  /// The content of the fragment selected for this paint.
+  pub fn of_paint(scene: SceneView<'n>, node: &'n RenderNode, paint: &NodePaint) -> Self {
+    let items = scene
+      .results
+      .fragment_items(paint.node_id, paint.fragment_index);
     let Some(layer) = paint.inline_layer else {
-      return Self::of_fragment(node, paint.fragment_index);
+      return Self::of_fragment(node, items);
     };
 
-    root.box_at(layer.block_order).map_or(Self::None, |block| {
-      Self::InlineLayer(block, layer, paint.fragment_index)
-    })
+    scene
+      .root
+      .box_at(layer.block_order)
+      .map_or(Self::None, |block| Self::InlineLayer(block, layer, items))
   }
 
   /// The style its inline content lays out in: the node's, its context being `context`, or the
@@ -156,21 +158,16 @@ impl<'n> OwnContent<'n> {
       )
   }
 
-  /// The fragment items the inline content lays out to in the content box of `layout`, styled
-  /// by `font_style`, its node's own, without resolving a glyph; `None` when it has none. An
-  /// inline layer's are its block's.
-  pub fn fragment_items(
-    &self,
-    font_style: &SizedFontStyle<'_>,
-    layout: ComputedLayout,
-  ) -> Option<Rc<FragmentItems>> {
-    let (node, layout, index) = self.block(layout)?;
-
-    if !self.has_inline_content(font_style) {
-      return None;
+  /// The committed lines this box or inline layer paints.
+  pub fn fragment_items(&self, font_style: &SizedFontStyle<'_>) -> Option<&'n FragmentItems> {
+    match *self {
+      Self::Inline(_, items) | Self::InlineLayer(_, _, items)
+        if self.has_inline_content(font_style) =>
+      {
+        items
+      }
+      _ => None,
     }
-
-    node.fragment_items_of(index, layout)
   }
 
   /// The span whose layer it paints, none for the block's own content, and where the block's
@@ -185,30 +182,29 @@ impl<'n> OwnContent<'n> {
     }
   }
 
-  /// The outlines in `range` of the elements in the inline content laid out in `layout`'s content
+  /// The outlines in `range` of the elements in the inline content in its content
   /// box, styled by `font_style`, the node's own; `None` when it has none.
   pub fn inline_outlines(
     &self,
     font_style: &SizedFontStyle<'_>,
-    layout: ComputedLayout,
     range: OutlineRange,
   ) -> Option<InlineOutlines> {
-    let items = self.fragment_items(font_style, layout)?;
+    let items = self.fragment_items(font_style)?;
     let (layer, origin) = self.layer_placement();
 
     InlineOutlines::new(range.of(items.outline_rects_in(layer)).to_vec(), origin)
   }
 
   /// The block whose inline content it paints, and the block's layout given the box's `layout`.
-  fn block(&self, layout: ComputedLayout) -> Option<(&'n RenderNode, ComputedLayout, usize)> {
+  fn block(&self, layout: ComputedLayout) -> Option<(&'n RenderNode, ComputedLayout)> {
     match *self {
-      Self::Inline(node, index) => Some((node, layout, index)),
-      Self::InlineLayer(block, layer, index) => Some((block, layer.block, index)),
+      Self::Inline(node, _) => Some((node, layout)),
+      Self::InlineLayer(block, layer, _) => Some((block, layer.block)),
       Self::Image(_) | Self::None => None,
     }
   }
 
-  /// The inline content laid out in `layout`'s content box, `None` when it has none.
+  /// The inline content in its content box, `None` when it has none.
   pub fn lay_out_inline<'c>(
     &self,
     font_style: &'c SizedFontStyle<'c>,
@@ -217,8 +213,8 @@ impl<'n> OwnContent<'n> {
   where
     'n: 'c,
   {
-    let (node, block_layout, _) = self.block(layout)?;
-    let items = self.fragment_items(font_style, layout)?;
+    let (node, block_layout) = self.block(layout)?;
+    let items = self.fragment_items(font_style)?;
     let (layer, origin) = self.layer_placement();
 
     Some(items.validate_fonts().map(|()| PaintedInline {

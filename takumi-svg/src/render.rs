@@ -405,7 +405,7 @@ impl<'n> PlacedBox<'n> {
   ) -> io::Result<()> {
     let font_style = content.font_style(&self.node.context);
 
-    match content.inline_outlines(&font_style, self.frame.layout, range) {
+    match content.inline_outlines(&font_style, range) {
       Some(outlines) => DocumentDevice::paint(doc, |device| {
         outlines.paint(self.frame.origin, |_| true, device);
       }),

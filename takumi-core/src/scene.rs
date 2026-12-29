@@ -15,7 +15,7 @@ use crate::{
   geometry::{ComputedLayout, NodeId, Point, Size, transformed_rect_extents},
   layout::{
     decoration::OutlineGeometry,
-    inline::{InkBox, OutlineOrder},
+    inline::{FragmentItems, InkBox, OutlineOrder},
     layout_view::LayoutView,
     tree::{ContainingBlocks, LayoutResults, OrderedChild, RenderNode, StitchedFragment},
   },
@@ -682,6 +682,7 @@ fn build_layers(
         .push((visit.node_id, visit.fragment_index));
     }
 
+    let items = layout_results.fragment_items(visit.node_id, visit.fragment_index);
     let node_paint = NodePaint {
       subtree: current.subtree(),
       context_fragment: visit.context_fragment,
@@ -696,7 +697,7 @@ fn build_layers(
           .then(|| {
             compute_node_paint_bounds(
               current,
-              visit.fragment_index,
+              items,
               layout,
               current_transform,
               child_base.paint_offset,
@@ -706,13 +707,7 @@ fn build_layers(
       },
       properties: node_properties,
       inline_layer: layer.map(|layer| layer.layer),
-      inline_outlines: inline_outlines(
-        root,
-        current,
-        visit.fragment_index,
-        layout,
-        layer.map(|layer| &layer.layer),
-      ),
+      inline_outlines: inline_outlines(current, items, layer.map(|layer| layer.layer.span)),
       outline: layer.is_none()
         && BoxPainter::new(&current.context, layout)
           .outline()
@@ -865,7 +860,7 @@ fn build_layers(
 
     let layers = inline_layer_visits(
       current,
-      visit.fragment_index,
+      items,
       ComputedLayout {
         location: child_base.paint_offset,
         ..layout
@@ -1060,7 +1055,6 @@ pub struct Scene {
 impl Scene {
   /// Lays `root` out in `viewport` and builds its scene at the origin.
   pub fn lay_out(root: RenderNode, viewport: Viewport, paint_bounds: bool) -> Result<Self> {
-    root.clear_layout_caches();
     let results = LayoutResults::compute_for_paint(&root, viewport.into());
     let container_size = Size::from(viewport.size);
     let size = container_size.zip_map(results.layout(NodeId::ROOT)?.size, Option::unwrap_or);
@@ -1132,13 +1126,10 @@ impl SceneView<'_> {
     let mut seen = FxHashSet::default();
 
     self.for_each_paint(|paint| {
-      let Some(node) = paint.resolve(self.root) else {
-        return;
-      };
-      let Ok(layout) = paint.layout(self.results) else {
-        return;
-      };
-      let Some(items) = node.fragment_items_of(paint.fragment_index, layout) else {
+      let Some(items) = self
+        .results
+        .fragment_items(paint.node_id, paint.fragment_index)
+      else {
         return;
       };
 
@@ -1324,7 +1315,6 @@ impl PagedScene {
     max_pages: usize,
     paint_bounds: bool,
   ) -> Result<Self> {
-    root.clear_layout_caches();
     let (results, sizes) = LayoutResults::compute_pages(&root, sizer, max_pages)?;
     let page_count = sizes.len();
     // A page the root starts after holds none of it.
@@ -1455,9 +1445,8 @@ pub(crate) fn scrollable_block_end(
 
     let fragment = layout.fragment_layout(node.node_id, node.fragment_index)?;
     let content = fragment.content_box_offset();
-    let lines = node
-      .resolve(root)
-      .and_then(|render_node| render_node.fragment_items_of(node.fragment_index, fragment))
+    let lines = layout
+      .fragment_items(node.node_id, node.fragment_index)
       .and_then(|items| {
         let (first, last) = (items.line_boxes().first()?.0, items.line_boxes().last()?.1);
 
@@ -1896,14 +1885,11 @@ fn outset_bounds(
 /// the block's fragment, in tree order.
 fn inline_layer_visits<'a>(
   block: &'a RenderNode,
-  fragment_index: usize,
+  items: Option<&FragmentItems>,
   layout: ComputedLayout,
   visit: impl Fn(&'a RenderNode, InlineLayer) -> StackingContextBuildVisit<'a>,
 ) -> Vec<StackingContextBuildVisit<'a>> {
-  let Some(items) = block
-    .fragment_items_of(fragment_index, layout)
-    .filter(|items| !items.inline_layers().is_empty())
-  else {
+  let Some(items) = items.filter(|items| !items.inline_layers().is_empty()) else {
     return Vec::new();
   };
 
@@ -2028,7 +2014,7 @@ fn box_visual_rect(
 
 fn compute_node_paint_bounds(
   node: &RenderNode,
-  fragment_index: usize,
+  items: Option<&FragmentItems>,
   layout: ComputedLayout,
   transform: Affine,
   paint_offset: Point<f32>,
@@ -2051,7 +2037,7 @@ fn compute_node_paint_bounds(
   let content_offset = layout.content_box_offset();
   let inline_transform = Affine::translation(content_offset.x, content_offset.y) * transform;
 
-  let Some(items) = node.fragment_items_of(fragment_index, layout) else {
+  let Some(items) = items else {
     return bounds;
   };
   let placed = |ink: Option<InkBox>, transform| {
@@ -2074,27 +2060,13 @@ pub(crate) fn has_inline_paint_content(node: &RenderNode) -> bool {
   matches!(OwnContent::of(node), OwnContent::Inline(..))
 }
 
-/// [`NodePaint::inline_outlines`] for the box `node`, which paints its own inline
-/// content at its fragment `fragment_index` laid out at `layout`, or the part `layer` paints of
-/// its block's.
+/// The outlines of this block or the inline layer it contains.
 fn inline_outlines(
-  root: &RenderNode,
   node: &RenderNode,
-  fragment_index: usize,
-  layout: ComputedLayout,
-  layer: Option<&InlineLayer>,
+  items: Option<&FragmentItems>,
+  span: Option<usize>,
 ) -> Option<Vec<(usize, OutlineOrder)>> {
-  let (block, layout, span) = match layer {
-    Some(layer) => (
-      root.box_at(layer.block_order)?,
-      layer.block,
-      Some(layer.span),
-    ),
-    None if has_inline_paint_content(node) => (node, layout, None),
-    None => return None,
-  };
-  let items = block.fragment_items_of(fragment_index, layout)?;
-
+  let items = items?;
   items.outline_rects_in(span).first()?;
 
   let block_in_inlines = items.block_in_inline_outlines();
@@ -2133,12 +2105,40 @@ fn merge_bounds(left: Option<SceneBounds>, right: Option<SceneBounds>) -> Option
 mod tests {
   use super::{Scene, SceneBounds, merge_bounds};
   use crate::{
-    geometry::{Point, Size},
-    layout::{inline::testing::render_tree, node::Node},
+    geometry::{AvailableSpace, NodeId, Point, Size},
+    layout::{inline::testing::render_tree, node::Node, tree::LayoutResults},
     painter::OwnContent,
     style::Affine,
     viewport::Viewport,
   };
+  #[test]
+  fn a_second_layout_leaves_the_first_layouts_lines_intact() {
+    let root = render_tree(
+      [Node::text("one two three four five six")],
+      ".container { font-size: 16px }",
+    );
+    let lay_out = |width| {
+      LayoutResults::compute_document(
+        &root,
+        Size {
+          width: AvailableSpace::Definite(width),
+          height: AvailableSpace::MaxContent,
+        },
+      )
+    };
+    let narrow = lay_out(55.0);
+    let wide = lay_out(500.0);
+    let lines = |layout: &LayoutResults| {
+      layout
+        .view()
+        .fragment_items(NodeId::ROOT, 0)
+        .unwrap()
+        .line_boxes()
+        .len()
+    };
+    assert_eq!(lines(&wide), 1);
+    assert!(lines(&narrow) > lines(&wide));
+  }
 
   #[test]
   fn a_marker_paints_at_its_host_offset() {
@@ -2153,7 +2153,7 @@ mod tests {
     scene.view().for_each_paint(|paint| {
       if paint.subtree.start == item.order {
         let layout = paint.layout(scene.results.view()).expect("host layout");
-        let content = OwnContent::of_paint(&scene.root, item, paint);
+        let content = OwnContent::of_paint(scene.view(), item, paint);
         let style = content.font_style(&item.context);
         let inline = content
           .lay_out_inline(&style, layout)

@@ -55,7 +55,7 @@ pub use self::{
   runs::{MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, RunMetrics, TextFace},
 };
 pub(crate) use self::{
-  fragment_items::{ContentBox, InkBox},
+  fragment_items::InkBox,
   inline_content::InlineContent,
   items::{InlineContentKind, InlineOutOfFlow},
   outline::{ElementOutlineRects, OutlineOrder, RightAngleContour, RightAnglePath},

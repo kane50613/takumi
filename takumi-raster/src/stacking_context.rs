@@ -173,16 +173,15 @@ impl<'s> ScenePainter<'s, '_> {
       ChunkPart::Decorations | ChunkPart::CollapsedBorders => Ok(()),
       ChunkPart::Content => draw_node_content(
         node,
-        OwnContent::of_paint(root, node, chunk.node),
+        OwnContent::of_paint(self.scene, node, chunk.node),
         context,
         canvas,
         layout,
       ),
       ChunkPart::InlineOutlines(range) => draw_inline_outlines(
-        (OwnContent::of_paint(root, node, chunk.node), range),
+        (OwnContent::of_paint(self.scene, node, chunk.node), range),
         context,
         canvas,
-        layout,
       ),
       ChunkPart::Outline => context.draw_outline(layout, canvas),
     }

@@ -84,15 +84,14 @@ pub(crate) fn draw_own_content(
 }
 
 /// Draws the outlines in `range` of the elements in `content`, a node's inline content laid out
-/// at `layout`, in `context`.
+/// in `context`.
 pub(crate) fn draw_inline_outlines(
   (content, range): (OwnContent<'_>, OutlineRange),
   context: RasterContext<'_>,
   canvas: &mut Canvas,
-  layout: Layout,
 ) -> Result<()> {
   let font_style = content.font_style(context.render);
-  let Some(outlines) = content.inline_outlines(&font_style, layout, range) else {
+  let Some(outlines) = content.inline_outlines(&font_style, range) else {
     return Ok(());
   };
 

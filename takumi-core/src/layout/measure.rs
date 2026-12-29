@@ -73,9 +73,10 @@ impl MeasuredNode {
           );
           containing_blocks.record_placement(node_id, local_transform);
 
-          let own_content = OwnContent::of(current);
+          let own_content =
+            OwnContent::of_fragment(current, layout_results.view().fragment_items(node_id, 0));
           let font_style = SizedFontStyle::from_style(&current.context.style, &current.context);
-          let items = own_content.fragment_items(&font_style, layout).filter(|_| {
+          let items = own_content.fragment_items(&font_style).filter(|_| {
             current.should_create_inline_layout()
               || current.context.style.base_data.display != Display::None
           });

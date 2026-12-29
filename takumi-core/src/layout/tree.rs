@@ -1,6 +1,4 @@
-use std::{
-  borrow::Cow, cell::RefCell, collections::VecDeque, mem::take, rc::Rc, sync::Arc, vec::IntoIter,
-};
+use std::{borrow::Cow, collections::VecDeque, mem::take, rc::Rc, sync::Arc, vec::IntoIter};
 #[cfg(feature = "fragmentation")]
 use std::{num::NonZeroUsize, ops::Range};
 
@@ -37,8 +35,8 @@ use crate::{
     floats_utils::Float as LayoutFloat,
     grid::{grid_layout_algorithm::GridGeometry, layout_grid::LayoutGrid},
     inline::{
-      ContentBox, FragmentItems, InlineContentKind, InlineOutOfFlow,
-      inline_node::{InlineNode, ItemShapes},
+      FragmentItems, InlineContentKind, InlineOutOfFlow,
+      inline_node::InlineNode,
       inline_node_data::{InlineData, InlineNodeData},
     },
     layout_result::{OutOfFlowCandidate, PlacedChild, StaticPosition},
@@ -314,10 +312,10 @@ pub struct LayoutTree<'r> {
   releases: Option<Releases>,
   /// The boxes that measured or prepared inline items since `release_unplaced` last ran.
   #[cfg(feature = "fragmentation")]
-  measured: RefCell<Vec<usize>>,
+  measured: Vec<usize>,
   /// The boxes that ended and were released, whose inline items and table parts nothing may read.
   #[cfg(all(feature = "fragmentation", debug_assertions))]
-  released_boxes: RefCell<FxHashSet<usize>>,
+  released_boxes: FxHashSet<usize>,
 }
 
 /// What a box's part in a table changes in the styles it is laid out with.
@@ -424,8 +422,10 @@ pub(crate) struct LayoutInput<'r> {
 pub(crate) type Fragments = SmallVec<[BoxFragment; 1]>;
 
 /// Blink's `PhysicalBoxFragment` as takumi keeps it: where its parent placed one fragment of a box.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Default)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct BoxFragment {
+  pub(crate) items: Option<Rc<FragmentItems>>,
   pub(crate) layout: ComputedLayout,
   /// Blink's `IsLineClampClippedFloat` of the layout that placed it.
   pub(crate) is_line_clamp_clipped_float: bool,
@@ -739,10 +739,6 @@ pub struct RenderNode {
   /// Preorder position in the finished box tree, including anonymous and generated boxes.
   pub order: usize,
   subtree_end: usize,
-  /// The fragment items its inline content last laid out to.
-  pub(crate) fragment_items: FragmentItemsCache,
-  /// The shapes its inline items took when its inline content was last prepared.
-  pub(crate) item_shapes: ItemShapes,
 }
 
 /// Drops the render tree iteratively; recursive drop glue overflows the stack
@@ -760,71 +756,6 @@ impl Drop for RenderNode {
     while let Some(mut node) = stack.pop() {
       collect(&mut node, &mut stack);
     }
-  }
-}
-
-/// The fragment items a node's inline content last laid out to, by fragment index. They belong to
-/// that node, so a clone, which may change its style or content, starts without them.
-#[derive(Default)]
-pub(crate) struct FragmentItemsCache {
-  fragments: RefCell<SmallVec<[Option<Rc<FragmentItems>>; 1]>>,
-  /// The fragments whose items were released, which nothing may read.
-  #[cfg(all(feature = "fragmentation", debug_assertions))]
-  released: RefCell<FxHashSet<usize>>,
-}
-
-impl FragmentItemsCache {
-  /// Keeps `items` as fragment `fragment_index`'s.
-  pub(crate) fn keep(&self, fragment_index: usize, items: Rc<FragmentItems>) {
-    let mut fragments = self.fragments.borrow_mut();
-
-    if fragments.len() <= fragment_index {
-      fragments.resize(fragment_index + 1, None);
-    }
-    fragments[fragment_index] = Some(items);
-    #[cfg(all(feature = "fragmentation", debug_assertions))]
-    self.released.borrow_mut().remove(&fragment_index);
-  }
-
-  /// Fragment `fragment_index`'s items, if it kept any.
-  fn get(&self, fragment_index: usize) -> Option<Rc<FragmentItems>> {
-    #[cfg(all(feature = "fragmentation", debug_assertions))]
-    assert!(
-      !self.released.borrow().contains(&fragment_index),
-      "the fragment items of fragment {fragment_index} were read after they were released"
-    );
-
-    self
-      .fragments
-      .borrow()
-      .get(fragment_index)
-      .cloned()
-      .flatten()
-  }
-
-  /// Forgets what it kept.
-  pub(crate) fn clear(&self) {
-    self.fragments.borrow_mut().clear();
-    #[cfg(all(feature = "fragmentation", debug_assertions))]
-    self.released.borrow_mut().clear();
-  }
-}
-
-#[cfg(feature = "fragmentation")]
-impl FragmentItemsCache {
-  /// Drops fragment `fragment_index`'s items.
-  fn release(&self, fragment_index: usize) {
-    if let Some(items) = self.fragments.borrow_mut().get_mut(fragment_index) {
-      *items = None;
-    }
-    #[cfg(debug_assertions)]
-    self.released.borrow_mut().insert(fragment_index);
-  }
-}
-
-impl Clone for FragmentItemsCache {
-  fn clone(&self) -> Self {
-    Self::default()
   }
 }
 
@@ -948,7 +879,7 @@ impl LayoutTree<'_> {
 
   /// Drops the measures and inline items of the noted boxes that layout neither placed nor runs.
   fn release_unplaced(&mut self) {
-    let mut measured = take(self.measured.get_mut());
+    let mut measured = take(&mut self.measured);
 
     measured.sort_unstable();
     measured.dedup();
@@ -968,14 +899,13 @@ impl LayoutTree<'_> {
       if state.inline_data.can_release() {
         state.inline_data = InlineData::default();
       }
-      self.render_nodes[slot].item_shapes.clear();
     }
   }
 
   /// Notes that the box at `index` measured or prepared its inline items.
-  pub(crate) fn note_measured(&self, index: usize) {
+  pub(crate) fn note_measured(&mut self, index: usize) {
     if self.releases.is_some() {
-      self.measured.borrow_mut().push(index);
+      self.measured.push(index);
     }
   }
 
@@ -983,7 +913,7 @@ impl LayoutTree<'_> {
   pub(crate) fn release_unplaced_batch(&mut self) {
     const BATCH: usize = 4096;
 
-    if self.measured.get_mut().len() >= BATCH {
+    if self.measured.len() >= BATCH {
       self.release_unplaced();
     }
   }
@@ -991,7 +921,7 @@ impl LayoutTree<'_> {
   fn release_finished(&mut self, releases: &mut Releases, laid: usize, finished: Finished) {
     match finished {
       Finished::Items { node, fragment } => {
-        self.render_node(node).fragment_items.release(fragment);
+        self.results.node_mut(node).fragments[fragment].items = None;
       }
       Finished::LayoutsBefore { node, fragment } => {
         self.node_state_mut(node).cache.release_before(fragment);
@@ -1007,7 +937,7 @@ impl LayoutTree<'_> {
         self.table_columns.remove(&usize::from(node));
         self.repeated_roots.remove(&node);
         #[cfg(debug_assertions)]
-        self.released_boxes.borrow_mut().insert(usize::from(node));
+        self.released_boxes.insert(usize::from(node));
         for (laid, held) in releases.take_held(node) {
           self.release_finished(releases, laid, held);
         }
@@ -1042,9 +972,9 @@ impl<'r> LayoutTree<'r> {
       #[cfg(feature = "fragmentation")]
       releases: None,
       #[cfg(all(feature = "fragmentation", debug_assertions))]
-      released_boxes: RefCell::default(),
+      released_boxes: FxHashSet::default(),
       #[cfg(feature = "fragmentation")]
-      measured: RefCell::default(),
+      measured: Vec::new(),
     };
 
     tree.push_subtree(render_root);
@@ -1136,7 +1066,7 @@ impl<'r> LayoutTree<'r> {
   fn assert_not_released(&self, index: usize, what: &str) {
     #[cfg(all(feature = "fragmentation", debug_assertions))]
     assert!(
-      !self.released_boxes.borrow().contains(&index),
+      !self.released_boxes.contains(&index),
       "the {what} of box {index} were read after they were released"
     );
   }
@@ -1533,6 +1463,10 @@ impl<'r> LayoutTree<'r> {
     fragment_index: usize,
     fragment: BoxFragment,
   ) {
+    #[cfg(feature = "fragmentation")]
+    let container = fragment
+      .is_laid_out
+      .then_some(fragment.container_fragment_index);
     let fragments = &mut self.results.node_mut(node).fragments;
 
     if fragment_index < fragments.len() {
@@ -1546,8 +1480,8 @@ impl<'r> LayoutTree<'r> {
       fragments.push(fragment);
     }
     #[cfg(feature = "fragmentation")]
-    if fragment.is_laid_out {
-      self.link_child(node, fragment.container_fragment_index);
+    if let Some(container) = container {
+      self.link_child(node, container);
     }
   }
 
@@ -1789,8 +1723,6 @@ impl RenderNode {
       text_control: None,
       order: 0,
       subtree_end: 0,
-      fragment_items: FragmentItemsCache::default(),
-      item_shapes: ItemShapes::default(),
     }
   }
 
@@ -1829,36 +1761,6 @@ impl RenderNode {
     }
 
     count
-  }
-
-  #[cfg(test)]
-  pub(crate) fn fragment_items_in(&self, layout: ComputedLayout) -> Option<Rc<FragmentItems>> {
-    self.fragment_items_of(0, layout)
-  }
-
-  /// The fragment items fragment `fragment_index` laid out to in the content box of `layout`, if
-  /// that fragment laid out there last.
-  pub(crate) fn fragment_items_of(
-    &self,
-    fragment_index: usize,
-    layout: ComputedLayout,
-  ) -> Option<Rc<FragmentItems>> {
-    self
-      .fragment_items
-      .get(fragment_index)
-      .filter(|items| items.content_box == ContentBox::of(layout))
-  }
-
-  /// Forgets the fragment items and item shapes it and the boxes under it took, which no longer
-  /// hold once the tree may have changed since.
-  pub(crate) fn clear_layout_caches(&self) {
-    let mut stack = vec![self];
-
-    while let Some(node) = stack.pop() {
-      node.fragment_items.clear();
-      node.item_shapes.clear();
-      stack.extend(node.children.iter().flatten());
-    }
   }
 
   /// An anonymous box laid out with `layout_style` instead of its computed style.

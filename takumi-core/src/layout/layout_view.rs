@@ -11,6 +11,7 @@ use crate::{
   Error, Result,
   geometry::{ComputedLayout, NodeId, Size},
   layout::{
+    inline::FragmentItems,
     table::TableFragment,
     tree::{Fragments, LayoutResults, OrderedChild, StitchedFragment},
   },
@@ -404,6 +405,17 @@ impl<'a> LayoutView<'a> {
     self
       .parts(node_id)
       .map(|(fragments, _)| fragments.as_slice())
+  }
+
+  /// The lines of the fragment the parent placed.
+  pub(crate) fn fragment_items(self, node: NodeId, index: usize) -> Option<&'a FragmentItems> {
+    self
+      .results()
+      .get(node)?
+      .fragments
+      .get(index)?
+      .items
+      .as_deref()
   }
 
   fn parts(self, node_id: NodeId) -> Result<(&'a Fragments, &'a [OrderedChild])> {

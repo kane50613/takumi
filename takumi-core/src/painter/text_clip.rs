@@ -116,7 +116,7 @@ impl<'r> TextMask<'r> {
     frame: BoxFrame,
     device: &mut dyn GlyphDevice,
   ) -> Result<()> {
-    self.paint_inline_content(node, context, index, frame, device)?;
+    self.paint_inline_content(node, context, (node_id, index), frame, device)?;
 
     if node.children.is_none() {
       return Ok(());
@@ -186,13 +186,14 @@ impl<'r> TextMask<'r> {
     &self,
     node: &RenderNode,
     context: &RenderContext,
-    index: usize,
+    (node_id, index): (NodeId, usize),
     frame: BoxFrame,
     device: &mut dyn GlyphDevice,
   ) -> Result<()> {
     let layout = frame.layout;
     let font_style = SizedFontStyle::from_style(&context.style, context);
-    let Some(painted) = OwnContent::of_fragment(node, index).lay_out_inline(&font_style, layout)
+    let Some(painted) = OwnContent::of_fragment(node, self.results.fragment_items(node_id, index))
+      .lay_out_inline(&font_style, layout)
     else {
       return Ok(());
     };

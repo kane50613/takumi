@@ -10,7 +10,7 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use takumi_core::{
   font_style::SizedFontStyle,
-  geometry::{ComputedLayout as Layout, Point, Rect, Size, transformed_rect_extents},
+  geometry::{Point, Rect, Size, transformed_rect_extents},
   layout::{layout_view::LayoutView, node::Node, page_sizes::PageSizes, tree::RenderNode},
   painter::OwnContent,
   scene::{NodePaint, PageWindows, SceneRef, SceneView},
@@ -240,7 +240,7 @@ impl PageSummary {
     let PaintedBox {
       node,
       source,
-      layout,
+      size,
       rect,
       repeated,
     } = painted;
@@ -260,11 +260,11 @@ impl PageSummary {
           node
             .context
             .style
-            .local_transform(layout.size.width, layout.size.height, &node.context.sizing)
+            .local_transform(size.width, size.height, &node.context.sizing)
             .invert()
         })
         .flatten()
-        .and_then(|undo| transformed_rect(paint.transform * undo, Point::ZERO, layout.size))
+        .and_then(|undo| transformed_rect(paint.transform * undo, Point::ZERO, size))
         .map(|flow| flow.bottom);
 
       extents
@@ -364,7 +364,7 @@ impl PageSummary {
 struct PaintedBox<'s> {
   node: &'s RenderNode,
   source: &'s Node,
-  layout: Layout,
+  size: Size<f32>,
   rect: Rect<f32>,
   /// Whether a repeated fragment, such as a table header on a later page, paints it.
   repeated: bool,
@@ -383,7 +383,7 @@ impl<'s> PaintedBox<'s> {
     Some(Self {
       node,
       source,
-      layout,
+      size: layout.size,
       rect,
       repeated,
     })
@@ -411,13 +411,7 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
       repeated: painted.repeated,
     }),
     None if painted.node.should_create_inline_layout() => {
-      collect_inline_links(
-        (scene.root, painted.node),
-        painted.layout,
-        paint,
-        painted.repeated,
-        links,
-      );
+      collect_inline_links((scene, painted.node), paint, painted.repeated, links);
     }
     None => {}
   }
@@ -503,15 +497,13 @@ fn allowed_link_uri(uri: &str) -> bool {
 /// Measures a box's inline layout and records one link box per glyph run that
 /// sits inside an anchor.
 fn collect_inline_links(
-  (root, node): (&RenderNode, &RenderNode),
-  layout: Layout,
+  (scene, node): (SceneView<'_>, &RenderNode),
   paint: &NodePaint,
   repeated: bool,
   links: &mut Vec<LinkTarget>,
 ) {
   let font_style = SizedFontStyle::from_style(&node.context.style, &node.context);
-  let Some(items) = OwnContent::of_paint(root, node, paint).fragment_items(&font_style, layout)
-  else {
+  let Some(items) = OwnContent::of_paint(scene, node, paint).fragment_items(&font_style) else {
     return;
   };
   let (runs, _) = items.measure_runs(node);

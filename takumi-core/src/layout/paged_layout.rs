@@ -60,8 +60,6 @@ pub struct PagedLayout<'r> {
 impl<'r> PagedLayout<'r> {
   /// Starts laying `root` out on at most `max_pages` pages sized as `sizer` says.
   pub fn new(root: &'r RenderNode, sizer: PageSizer, max_pages: usize) -> Self {
-    root.clear_layout_caches();
-
     let reach = PaintReach::of(root);
 
     Self {

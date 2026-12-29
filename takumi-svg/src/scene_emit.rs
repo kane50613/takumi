@@ -164,11 +164,11 @@ impl ChunkWriter<'_, '_, '_> {
         }
         ChunkPart::CollapsedBorders => {}
         ChunkPart::Content => placed.emit_own_content(
-          OwnContent::of_paint(&self.emitter.scene.root, placed.node, chunk.node),
+          OwnContent::of_paint(self.emitter.scene.view(), placed.node, chunk.node),
           doc,
         )?,
         ChunkPart::InlineOutlines(range) => placed.emit_inline_outlines(
-          OwnContent::of_paint(&self.emitter.scene.root, placed.node, chunk.node),
+          OwnContent::of_paint(self.emitter.scene.view(), placed.node, chunk.node),
           range,
           doc,
         )?,

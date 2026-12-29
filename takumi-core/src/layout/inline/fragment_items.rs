@@ -70,6 +70,18 @@ pub struct FragmentItems {
   layers: Vec<InlineLayerRect>,
 }
 
+#[cfg(test)]
+impl std::fmt::Debug for FragmentItems {
+  fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fmt
+      .debug_struct("FragmentItems")
+      .field("text", &self.text)
+      .field("line_boxes", &self.line_boxes)
+      .finish_non_exhaustive()
+  }
+}
+
+
 /// A span painting as a layer of its own: the border boxes of its fragments on these lines,
 /// united, in border-box space.
 #[derive(Clone, Copy, Debug)]
@@ -579,9 +591,7 @@ mod tests {
       ".span {color: red} .other { display: inline; color: blue }",
     );
     let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
-    let items = block
-      .fragment_items_in(results.layout(NodeId::ROOT).unwrap())
-      .unwrap();
+    let items = results.view().fragment_items(NodeId::ROOT, 0).unwrap();
     let runs: Vec<_> = items.runs(&block, Point::ZERO).collect();
     assert_eq!(runs.len(), 2);
     assert!(Rc::ptr_eq(&runs[0].face, &runs[1].face));
@@ -605,8 +615,10 @@ mod tests {
         height: AvailableSpace::MaxContent,
       },
     );
-    let layout = results.layout(NodeId::ROOT).expect("the root's layout");
-    let items = block.fragment_items_in(layout).expect("the root's lines");
+    let items = results
+      .view()
+      .fragment_items(NodeId::ROOT, 0)
+      .expect("the root's lines");
 
     let mut faces = Vec::new();
 

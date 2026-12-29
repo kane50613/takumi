@@ -119,7 +119,6 @@ pub(crate) struct InlineItem<'c> {
   pub(crate) is_empty_item: bool,
   pub(crate) is_end_collapsible_newline: bool,
   pub(crate) is_generated_for_line_break: bool,
-  pub(crate) is_unsafe_to_reuse_shape_result: bool,
   /// Blink keeps this on `LayoutInline`, shared by its open and close tags.
   pub(crate) should_create_box_fragment: bool,
 }
@@ -147,7 +146,6 @@ impl<'c> InlineItem<'c> {
       is_empty_item: false,
       is_end_collapsible_newline: false,
       is_generated_for_line_break: false,
-      is_unsafe_to_reuse_shape_result: false,
       should_create_box_fragment: false,
     };
 

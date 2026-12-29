@@ -1,6 +1,6 @@
 //! Blink's [`InlineNode`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node.cc).
 
-use std::{cell::RefCell, mem::take, ptr, rc::Rc};
+use std::{mem::take, ptr, rc::Rc};
 
 use icu_properties::props::Script;
 
@@ -119,72 +119,6 @@ impl<'c> Frame<'c> {
   }
 }
 
-/// The shape results a block's inline items took, which a later preparation of the same items
-/// takes instead of shaping again, as each layout tree holding the block prepares them. Kept from
-/// the second preparation on, so a block prepared once allocates nothing.
-#[derive(Default)]
-pub(crate) struct ItemShapes(RefCell<KeptShapes>);
-
-#[derive(Default)]
-enum KeptShapes {
-  #[default]
-  Unprepared,
-  PreparedOnce,
-  Kept(Rc<[(Option<Rc<ShapeResult>>, bool)]>),
-}
-
-impl ItemShapes {
-  /// Gives `items` the shapes kept from items like them, reporting whether there were any.
-  fn restore(&self, items: &mut [InlineItem<'_>]) -> bool {
-    let kept = self.0.borrow();
-    let KeptShapes::Kept(shapes) = &*kept else {
-      return false;
-    };
-
-    if shapes.len() != items.len() {
-      return false;
-    }
-
-    for (item, (shape_result, unsafe_to_reuse)) in items.iter_mut().zip(shapes.iter()) {
-      item.shape_result.clone_from(shape_result);
-      item.is_unsafe_to_reuse_shape_result = *unsafe_to_reuse;
-    }
-
-    true
-  }
-
-  /// Notes that `items` were shaped, keeping their shapes once they have been shaped before.
-  fn keep(&self, items: &[InlineItem<'_>]) {
-    let mut kept = self.0.borrow_mut();
-
-    *kept = match *kept {
-      KeptShapes::Unprepared => KeptShapes::PreparedOnce,
-      _ => KeptShapes::Kept(
-        items
-          .iter()
-          .map(|item| {
-            (
-              item.shape_result.clone(),
-              item.is_unsafe_to_reuse_shape_result,
-            )
-          })
-          .collect(),
-      ),
-    };
-  }
-
-  /// Forgets the kept shapes, which no longer hold once the tree may have changed.
-  pub(crate) fn clear(&self) {
-    self.0.take();
-  }
-}
-
-impl Clone for ItemShapes {
-  fn clone(&self) -> Self {
-    Self::default()
-  }
-}
-
 /// Blink's `InlineNode`: the inline formatting context `block` establishes.
 #[derive(Clone, Copy)]
 pub(crate) struct InlineNode<'c> {
@@ -278,18 +212,14 @@ impl<'c> InlineNode<'c> {
     builder.finish()
   }
 
-  /// Blink's `PrepareLayout`: the items of the context, segmented and shaped. The shapes of an
-  /// earlier preparation carry over, as Blink keeps `InlineNodeData` on its block.
+  /// Blink's `PrepareLayout`: the items of the context, segmented and shaped.
   pub(crate) fn prepare_layout(self) -> InlineNodeData<'c> {
     let mut data = self.collect_inlines();
 
     self.segment_text(&mut data);
     update_index(&mut data.items);
 
-    if !self.block.item_shapes.restore(&mut data.items) {
-      self.shape_text(&mut data);
-      self.block.item_shapes.keep(&data.items);
-    }
+    self.shape_text(&mut data);
     data
   }
 
@@ -576,24 +506,6 @@ impl<'c> InlineNode<'c> {
         .iter()
         .map(|_| ShapeResult::create_empty(&shape_result))
         .collect();
-      let has_ligatures = shape_result.has_ligatures();
-
-      if has_ligatures {
-        Rc::make_mut(&mut shape_result).ensure_position_data();
-      }
-
-      for &i in &text_items {
-        let item_end = items[i].end_offset() as u32;
-
-        // A result ending in a ligature cannot be reused. <http://crbug.com/1409702>
-        if has_ligatures
-          && item_end < shape_result.end_index()
-          && shape_result.cached_next_safe_to_break_offset(item_end) != item_end
-        {
-          items[i].is_unsafe_to_reuse_shape_result = true;
-        }
-      }
-
       let mut ranges: Vec<ShapeRange<'_>> = text_items
         .iter()
         .zip(&mut item_results)

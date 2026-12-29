@@ -36,7 +36,7 @@ impl<'s> SceneChunks<'s> {
           chunk,
           node,
           content: node.map_or(OwnContent::None, |node| {
-            OwnContent::of_paint(scene.root, node, chunk.node)
+            OwnContent::of_paint(scene, node, chunk.node)
           }),
         }
       })

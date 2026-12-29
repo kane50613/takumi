@@ -255,11 +255,6 @@ impl ShapeResult {
     LayoutUnit::from_float_ceil(self.width.get())
   }
 
-  /// Blink's `HasLigatures`.
-  pub(crate) fn has_ligatures(&self) -> bool {
-    self.runs.iter().any(ShapeResultRun::has_ligatures)
-  }
-
   #[cfg(test)]
   /// Blink's `NumGlyphs`.
   pub(crate) fn num_glyphs(&self) -> u32 {

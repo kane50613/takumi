@@ -1822,10 +1822,7 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
       ChunkPart::InlineOutlines(range) => {
         let font_style = resolved.content.font_style(&node.context);
 
-        if let Some(outlines) = resolved
-          .content
-          .inline_outlines(&font_style, frame.layout, range)
-        {
+        if let Some(outlines) = resolved.content.inline_outlines(&font_style, range) {
           emitter.paint_inline_outlines(&outlines, frame, surface);
         }
         Ok(())
