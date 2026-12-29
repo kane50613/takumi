@@ -1,19 +1,21 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete, impl_length_variant,
+  ComputedValue, FromCss, Length, ParseMode, ParseResult, ToCss, impl_length_variant,
 };
 use cssparser::Parser;
 
-/// Represents the `max-width`/`max-height` value: either `none` (unbounded) or a [`Length`].
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum MaxSize {
-  /// No maximum; the box is unbounded on this axis.
-  #[default]
-  None,
-  /// A concrete maximum length.
-  Length(Length),
+crate::style::impl_css_enum! {
+  /// Represents the `max-width`/`max-height` value: either `none` (unbounded) or a [`Length`].
+  #[derive(Debug, Clone, PartialEq, Default)]
+  pub enum MaxSize {
+    /// No maximum; the box is unbounded on this axis.
+    #[default]
+    None => "none" | "auto",
+    ;
+    /// A concrete maximum length.
+    Length(Length) => &["<length>"],
+  }
 }
 
 impl MaxSize {
@@ -27,66 +29,10 @@ impl MaxSize {
 }
 
 impl_length_variant!(NonNegative for MaxSize);
-impl ComputedValue for MaxSize {
-  impl_length_variant!(make_computed);
-
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from, to) {
-      (Self::Length(from), Self::Length(to)) => Self::Length(Length::interpolated(
-        from,
-        to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      _ => discrete(from, to, progress),
-    };
-  }
-}
-
-impl<'i> FromCss<'i> for MaxSize {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("none"))
-      .is_ok()
-    {
-      return Ok(Self::None);
-    }
-
-    // `auto` is not a valid `max-width`/`max-height` value, but historically
-    // accepted here; keep treating it as `none` to avoid a behavior change.
-    if input
-      .try_parse(|input| input.expect_ident_matching("auto"))
-      .is_ok()
-    {
-      return Ok(Self::None);
-    }
-
-    Length::from_css_in(input, mode).map(Self::Length)
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["none", "auto", "<length>"];
-}
 
 impl From<Length> for MaxSize {
   fn from(length: Length) -> Self {
     Self::Length(length)
-  }
-}
-
-impl ToCss for MaxSize {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::None => dest.write_str("none"),
-      Self::Length(length) => length.to_css(dest),
-    }
   }
 }
 

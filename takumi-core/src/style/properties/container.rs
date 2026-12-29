@@ -47,9 +47,9 @@ impl ContainerName {
   /// A `<custom-ident>` other than a CSS-wide keyword, `none`, `and`, `or`, or `not`, which
   /// `container-name` and `@container` take a name as.
   pub(crate) fn parse_name<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Box<str>> {
-    let token = input.next()?.clone();
+    let token = input.next()?;
 
-    match &token {
+    match token {
       Token::Ident(ident)
         if !is_reserved_custom_ident(ident)
           && !["none", "and", "or", "not"]
@@ -58,7 +58,7 @@ impl ContainerName {
       {
         Ok(ident.as_ref().into())
       }
-      _ => Err(unexpected_token!(&token)),
+      _ => Err(unexpected_token!(token)),
     }
   }
 

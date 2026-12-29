@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
+  ComputedValue, FromCss, InterpolationContext, Length, ParseMode, ParseResult, ToCss,
   impl_length_variant,
 };
 use cssparser::Parser;
@@ -19,24 +19,11 @@ pub enum Gap {
 impl ComputedValue for Gap {
   impl_length_variant!(make_computed);
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from, to) {
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
       (Self::Normal, Self::Normal) => Self::Normal,
-      _ => Self::Length(Length::interpolated(
-        &from.to_length(),
-        &to.to_length(),
-        progress,
-        sizing,
-        current_color,
-      )),
-    };
+      _ => Self::Length(at.between(&from.to_length(), &to.to_length())),
+    }
   }
 }
 

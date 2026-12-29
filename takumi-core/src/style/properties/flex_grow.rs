@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, ValueError,
-  lerp, parse_calc_number_expression,
+  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, ValueError, lerp,
+  parse_calc_number_expression,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -12,15 +12,8 @@ use crate::style::{
 pub struct FlexGrow(pub f32);
 
 impl ComputedValue for FlexGrow {
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    self.0 = lerp(from.0, to.0, progress).max(0.0);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(lerp(from.0, to.0, at.progress).max(0.0))
   }
 }
 

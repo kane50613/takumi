@@ -86,43 +86,20 @@ impl ComputedStyle {
     self.make_computed_values(sizing);
 
     // A `none` or `hidden` border is zero wide when used. `outline-width` keeps its value, as Blink's.
-    let none = LineWidth::Length(Length::zero());
-    let unrendered = |style: BorderStyle, width: LineWidth| !style.is_rendered() && width != none;
-    let box_data = &self.box_data;
-
-    if unrendered(box_data.border_top_style, box_data.border_top_width.clone())
-      || unrendered(
-        box_data.border_right_style,
-        box_data.border_right_width.clone(),
-      )
-      || unrendered(
-        box_data.border_bottom_style,
-        box_data.border_bottom_width.clone(),
-      )
-      || unrendered(
-        box_data.border_left_style,
-        box_data.border_left_width.clone(),
-      )
-    {
-      let box_data = self.box_data_mut();
-
-      for (style, width) in [
-        (box_data.border_top_style, &mut box_data.border_top_width),
-        (
-          box_data.border_right_style,
-          &mut box_data.border_right_width,
-        ),
-        (
-          box_data.border_bottom_style,
-          &mut box_data.border_bottom_width,
-        ),
-        (box_data.border_left_style, &mut box_data.border_left_width),
-      ] {
-        if !style.is_rendered() {
-          *width = none.clone();
+    macro_rules! resolve_border_widths {
+      ($($side:ident),+) => {
+        pastey::paste! {
+          $(
+            if !self.box_data.[<border_ $side _style>].is_rendered()
+              && self.box_data.[<border_ $side _width>] != LineWidth::Length(Length::zero())
+            {
+              self.box_data_mut().[<border_ $side _width>] = LineWidth::Length(Length::zero());
+            }
+          )+
         }
-      }
+      };
     }
+    resolve_border_widths!(top, right, bottom, left);
 
     // `-webkit-legacy` collapses only in a vertical `-webkit-box`, Blink's
     // `IsDeprecatedWebkitBoxWithVerticalLineClamp`.

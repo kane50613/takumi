@@ -3,7 +3,7 @@ use std::{array, fmt};
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, ColorInput, ComputedValue, CssExpectedMessage, FromCss, Length, ParseMode,
+  ColorInput, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, ParseMode,
   ParseResult, Sides, SizingContext, SpacePair, ToCss, impl_css_enum, impl_length_variant,
   unexpected_token,
 };
@@ -101,21 +101,8 @@ impl_length_variant!(NonNegative for LineWidth);
 impl ComputedValue for LineWidth {
   impl_length_variant!(make_computed);
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = Self::Length(Length::interpolated(
-      &Length::from(from.clone()),
-      &Length::from(to.clone()),
-      progress,
-      sizing,
-      current_color,
-    ));
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self::Length(at.between(&Length::from(from.clone()), &Length::from(to.clone())))
   }
 }
 
@@ -198,17 +185,8 @@ impl ComputedValue for BorderRadius {
     self.0.make_computed(sizing);
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    self
-      .0
-      .interpolate(&from.0, &to.0, progress, sizing, current_color);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(at.between(&from.0, &to.0))
   }
 }
 

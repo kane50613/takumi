@@ -155,7 +155,6 @@ impl<'a> SvgPainter<'a> {
           transform: gradient.transform,
           spread_method: gradient.spread,
           stops: self.gradient_stops(gradient),
-          anti_alias: false,
         }
         .into(),
         opacity,
@@ -175,9 +174,7 @@ impl<'a> SvgPainter<'a> {
           fy: focal.y,
           fr: *focal_radius,
           transform: gradient.transform,
-          spread_method: gradient.spread,
           stops: self.gradient_stops(gradient),
-          anti_alias: false,
         }
         .into(),
         opacity,

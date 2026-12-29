@@ -152,16 +152,16 @@ impl Document {
     sandbox: &mut Sandbox,
     warnings: &mut Vec<String>,
   ) -> Result<(), Box<dyn Error>> {
-    loop {
-      let font_files = media.needs(self, fonts)?.font_files;
+    let needed = loop {
+      let needs = media.needs(self, fonts)?;
 
-      if font_files.is_empty() {
-        break;
+      if needs.font_files.is_empty() {
+        break needs.images;
       }
 
       let mut failed = Vec::new();
 
-      for written in font_files {
+      for written in needs.font_files {
         let Some(bytes) = self.read(&written, sandbox, warnings)? else {
           failed.push(written);
           continue;
@@ -177,9 +177,9 @@ impl Document {
       }
 
       *fonts = fonts.with_failed_font_files(&failed);
-    }
+    };
 
-    for written in media.needs(self, fonts)?.images {
+    for written in needed {
       let Ok(url) = self.base.join(&written) else {
         continue;
       };

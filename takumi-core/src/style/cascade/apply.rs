@@ -367,22 +367,22 @@ impl Style {
       style.custom_properties.register_element_state(name);
     }
 
-    let mut animated_custom_properties = animations
-      .map_or(&[][..], AnimationOrigin::custom_properties)
-      .iter();
     let animation = CascadeSource {
       origin: CascadeOrigin::Animation,
       layer: 0,
       rule: usize::MAX,
     };
 
+    let mut animated_custom_properties = animations
+      .map_or(&[][..], AnimationOrigin::custom_properties)
+      .iter()
+      .cloned()
+      .map(|(name, value)| (name, value, animation));
     for (index, declaration) in self.declarations.declarations.into_iter().enumerate() {
       let source = sources.get(index).copied().unwrap_or(CascadeSource::AUTHOR);
 
       if source.origin > CascadeOrigin::Animation {
-        for (name, value) in animated_custom_properties.by_ref() {
-          custom_properties.push((name.clone(), value.clone(), animation));
-        }
+        custom_properties.extend(animated_custom_properties.by_ref());
       }
       match declaration {
         StyleDeclaration::CustomProperty(name, value) => {
@@ -391,9 +391,7 @@ impl Style {
         declaration => declarations.push((declaration, source)),
       }
     }
-    for (name, value) in animated_custom_properties {
-      custom_properties.push((name.clone(), value.clone(), animation));
-    }
+    custom_properties.extend(animated_custom_properties);
 
     if !custom_properties.is_empty() || style.custom_properties.has_registrations() {
       let declared_custom_properties =

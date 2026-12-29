@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult,
+  ComputedValue, FromCss, InterpolationContext, Length, NonNegative, ParseMode, ParseResult,
   SizingContext, ToCss, ValueError, discrete, impl_length_variant, lerp,
 };
 
@@ -42,25 +42,12 @@ impl TabSize {
 impl ComputedValue for TabSize {
   impl_length_variant!(make_computed);
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from, to) {
-      (Self::Spaces(from), Self::Spaces(to)) => Self::Spaces(lerp(*from, *to, progress)),
-      (Self::Length(from), Self::Length(to)) => Self::Length(Length::interpolated(
-        from,
-        to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      _ => discrete(from, to, progress),
-    };
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
+      (Self::Spaces(from), Self::Spaces(to)) => Self::Spaces(lerp(*from, *to, at.progress)),
+      (Self::Length(from), Self::Length(to)) => Self::Length(at.between(from, to)),
+      _ => discrete(from, to, at.progress),
+    }
   }
 }
 

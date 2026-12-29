@@ -1,4 +1,4 @@
-//! The writer [`Glyph`] implementation and its ToUnicode span mapping.
+//! Positioned PDF glyphs and its ToUnicode span mapping.
 
 use std::{borrow::Cow, ops::Range};
 
@@ -21,8 +21,8 @@ use crate::{
   writer::{
     num::NormalizedF32,
     paint::{Fill, Stroke},
-    surface::{Location, Surface},
-    text::{Font, Glyph, GlyphId},
+    surface::Surface,
+    text::{Font, GlyphId},
   },
 };
 
@@ -218,7 +218,11 @@ fn collect_uncovered(
     if glyph.id != 0 {
       continue;
     }
-    for character in run_text.get(cluster.clone()).unwrap_or_default().chars() {
+    for character in run_text
+      .get(cluster.start..cluster.end)
+      .unwrap_or_default()
+      .chars()
+    {
       uncovered.record(character);
     }
   }
@@ -252,18 +256,23 @@ fn run_cluster_spans(
 
 /// Merges overlapping glyph ranges, so the writer emits them under one `/ActualText`.
 fn merge_overlapping_spans(spans: &mut [Range<usize>]) {
-  let mut group = 0;
-
-  for index in 1..spans.len() {
-    if !spans_overlap(&spans[group], &spans[index]) {
-      group = index;
-      continue;
+  let mut remaining = spans;
+  while let Some(first) = remaining.first() {
+    let mut union = first.start..first.end;
+    let mut count = 1;
+    for next in &remaining[1..] {
+      if !spans_overlap(&union, next) {
+        break;
+      }
+      union.start = union.start.min(next.start);
+      union.end = union.end.max(next.end);
+      count += 1;
     }
-    let union = spans[group].start.min(spans[index].start)..spans[group].end.max(spans[index].end);
-
-    for span in &mut spans[group..=index] {
-      *span = union.clone();
+    let (group, tail) = remaining.split_at_mut(count);
+    if count > 1 {
+      group.fill(union);
     }
+    remaining = tail;
   }
 }
 
@@ -278,36 +287,6 @@ pub(crate) struct PdfGlyph {
   pub(crate) x_offset: f32,
   pub(crate) y_offset: f32,
   pub(crate) range: Range<usize>,
-}
-
-impl Glyph for PdfGlyph {
-  fn glyph_id(&self) -> GlyphId {
-    self.id
-  }
-
-  fn text_range(&self) -> Range<usize> {
-    self.range.clone()
-  }
-
-  fn x_advance(&self, _size: f32) -> f32 {
-    0.0
-  }
-
-  fn x_offset(&self, size: f32) -> f32 {
-    self.x_offset * size
-  }
-
-  fn y_offset(&self, size: f32) -> f32 {
-    self.y_offset * size
-  }
-
-  fn y_advance(&self, _size: f32) -> f32 {
-    0.0
-  }
-
-  fn location(&self) -> Option<Location> {
-    None
-  }
 }
 
 /// A run ready to draw: its font, the text its glyphs map to, and where it
