@@ -1,18 +1,18 @@
 #!/bin/sh
-# Appends the raw, gzip, and brotli sizes of a wasm build to the job summary, with the change from
+# Appends the raw, gzip, and brotli sizes of a wasm module or native binary to the job summary, with the change from
 # the same artifact of the PR base branch's latest build.
 # Fails when the raw size grows by more than MAX_DELTA_BYTES, unless the PR has the size-justified label,
 # and when it passes CEILING_BYTES.
-# Usage: report-wasm-size.sh <label> <wasm path> <artifact name>
+# Usage: report-binary-size.sh <label> <file path> <artifact name>
 set -eu
 
 label=$1
-wasm=$2
+file=$2
 artifact=$3
 
-raw=$(wc -c < "$wasm")
-gz=$(gzip -9 -c "$wasm" | wc -c)
-br=$(brotli -q 11 -c "$wasm" | wc -c)
+raw=$(wc -c < "$file")
+gz=$(gzip -9 -c "$file" | wc -c)
+br=$(brotli -q 11 -c "$file" | wc -c)
 base_raw=""
 base_gz=""
 base_br=""
@@ -27,10 +27,10 @@ if [ -n "${BASE_REF:-}" ]; then
 
   if [ -z "$run" ]; then
     echo "::warning::$label has no $BASE_REF build to compare with, so the size gate was not applied"
-  elif gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$wasm" ]; then
-    base_raw=$(wc -c < "$base/$wasm")
-    base_gz=$(gzip -9 -c "$base/$wasm" | wc -c)
-    base_br=$(brotli -q 11 -c "$base/$wasm" | wc -c)
+  elif gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$file" ]; then
+    base_raw=$(wc -c < "$base/$file")
+    base_gz=$(gzip -9 -c "$base/$file" | wc -c)
+    base_br=$(brotli -q 11 -c "$base/$file" | wc -c)
   else
     missing=1
   fi
