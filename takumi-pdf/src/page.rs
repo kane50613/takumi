@@ -445,58 +445,64 @@ impl PageDrawing<'_, '_> {
     }
 
     let markers = self.state.rects.is_some();
-    let sizes = walk_pages(&root, frames.page_sizer(), settle, markers, |stream, index| {
-      let kept = match counted_pages {
-        Some(_) => selection.keeps(index),
-        None => selection.push_page().is_some(),
-      };
-
-      let mut scene = None;
-
-      if reads_summary {
-        let pages = stream.pages_of(index);
-
-        // The summary ignores paint bounds, so a drawing scene of the same pages serves it too.
-        if kept && stream.pages_reaching(index) == pages {
-          let window = scene.insert(stream.window(index)?);
-
-          summary.absorb(PageSummary::collect(window.view(), false));
-        } else {
-          summary.absorb(PageSummary::of_page(
-            &root,
-            stream.view(),
-            stream.sizes(),
-            &pages,
-            false,
-          )?);
-        }
-      }
-      if kept {
-        let scene = match scene {
-          Some(scene) => scene,
-          None => stream.window(index)?,
+    let sizes = walk_pages(
+      &root,
+      frames.page_sizer(),
+      settle,
+      markers,
+      |stream, index| {
+        let kept = match counted_pages {
+          Some(_) => selection.keeps(index),
+          None => selection.push_page().is_some(),
         };
 
-        composer.compose(
-          self.pdf,
-          &PageSlice::of(index, stream.sizes(), stream.is_finished()),
-          counted_pages.unwrap_or_default(),
-          scene.view(),
-          |id| {
-            let counts = counts.as_ref()?;
+        let mut scene = None;
 
-            Destinations {
-              frames: &frames,
-              selection: &selection,
-              sizes: &counts.sizes,
-              structural,
-            }
-            .anchor(&counts.anchors, id)
-          },
-        )?;
-      }
-      Ok(())
-    })?;
+        if reads_summary {
+          let pages = stream.pages_of(index);
+
+          // The summary ignores paint bounds, so a drawing scene of the same pages serves it too.
+          if kept && stream.pages_reaching(index) == pages {
+            let window = scene.insert(stream.window(index)?);
+
+            summary.absorb(PageSummary::collect(window.view(), false));
+          } else {
+            summary.absorb(PageSummary::of_page(
+              &root,
+              stream.view(),
+              stream.sizes(),
+              &pages,
+              false,
+            )?);
+          }
+        }
+        if kept {
+          let scene = match scene {
+            Some(scene) => scene,
+            None => stream.window(index)?,
+          };
+
+          composer.compose(
+            self.pdf,
+            &PageSlice::of(index, stream.sizes(), stream.is_finished()),
+            counted_pages.unwrap_or_default(),
+            scene.view(),
+            |id| {
+              let counts = counts.as_ref()?;
+
+              Destinations {
+                frames: &frames,
+                selection: &selection,
+                sizes: &counts.sizes,
+                structural,
+              }
+              .anchor(&counts.anchors, id)
+            },
+          )?;
+        }
+        Ok(())
+      },
+    )?;
 
     selection.finish()?;
     Ok(PagePlan {
