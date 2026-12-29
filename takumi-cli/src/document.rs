@@ -280,9 +280,11 @@ fn resolve_image_sources(node: &mut Node, base: &Url) {
         resolve_image_sources(child, base);
       }
     }
-    // A `data:` URL is already absolute, and can be far too long to parse again.
+    // An empty `src` names no image, and against the base it would name the document. A `data:` URL
+    // is already absolute, and can be far too long to parse again.
     NodeKind::Image(image) => {
       if let ImageSourceInput::Url(src) = &mut image.src
+        && !src.is_empty()
         && !src.starts_with("data:")
         && let Ok(url) = base.join(src)
       {

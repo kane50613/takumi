@@ -81,7 +81,7 @@ const pdf = await render(<p>Launch 🚀</p>, {
 
 ## Uncovered text
 
-A character that no font covers fails the render, and the error names it. `uncoveredText` changes that.
+A character that no font covers fails the render, and the error names it. `uncoveredText` changes that. A control character, such as the U+000B a word processor leaves, never fails it.
 
 | Value               | Result                                       |
 | ------------------- | -------------------------------------------- |

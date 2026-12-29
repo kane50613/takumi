@@ -8,7 +8,7 @@
     "mark": "bun scripts/mark.tsx",
     "start": "waku start",
     "test": "bun test app/playground",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
