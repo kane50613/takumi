@@ -273,6 +273,12 @@ jobs:
 
     name: Build @takumi-rs/core for ${{ matrix.settings.target }}
     runs-on: ${{ matrix.settings.host }}
+    permissions:
+      contents: read
+      # To read the base branch's binary.
+      actions: read
+      # To read the PR's labels.
+      pull-requests: read
 
     steps: &napi-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -313,9 +319,20 @@ jobs:
           # instead of aborting the host process.
           CARGO_PROFILE_RELEASE_PANIC: unwind
           # Panic messages keep their text but drop the source file, line, and column, which cost
-          # a static and a relocation per panic site.
-          RUSTFLAGS: -Zunstable-options -Zlocation-detail=none
+          # a static and a relocation per panic site. A panic inside a destructor aborts, so that no
+          # call needs cleanup code for the drops around it.
+          RUSTFLAGS: -Zunstable-options -Zlocation-detail=none -Zpanic-in-drop=abort
         run: ${{ matrix.settings.build }} -- --locked && bun build:js
+
+      - name: Report binary size
+        if: matrix.settings.target == 'x86_64-unknown-linux-gnu'
+        working-directory: takumi-napi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MAX_DELTA_BYTES: 65536
+        run: ../.github/scripts/report-binary-size.sh "@takumi-rs/core for Linux x64" core.linux-x64-gnu.node bindings-x86_64-unknown-linux-gnu
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -933,7 +950,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DELTA_BYTES: 20480
-        run: ../.github/scripts/report-wasm-size.sh "takumi wasm" pkg/takumi_wasm_bg.wasm wasm-package
+        run: ../.github/scripts/report-binary-size.sh "takumi wasm" pkg/takumi_wasm_bg.wasm wasm-package
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1023,7 +1040,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MAX_DELTA_BYTES: 20480
-        run: ../.github/scripts/report-wasm-size.sh "takumi-pdf wasm" pkg/takumi_pdf_wasm_bg.wasm pdf-package
+        run: ../.github/scripts/report-binary-size.sh "takumi-pdf wasm" pkg/takumi_pdf_wasm_bg.wasm pdf-package
 
       - name: Test takumi-pdf
         working-directory: takumi-pdf-js

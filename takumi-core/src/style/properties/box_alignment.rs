@@ -74,7 +74,19 @@ where
   Ok((first, second))
 }
 
-impl TailwindPropertyParser for AlignItems {}
+impl TailwindPropertyParser for AlignItems {
+  fn parse_tw(token: &str) -> Option<Self> {
+    parse_alignment(token)
+  }
+}
+
+/// Reads an alignment keyword, whose `center-safe` is CSS's `safe center`.
+fn parse_alignment<T: for<'i> FromCss<'i>>(token: &str) -> Option<T> {
+  match token.strip_suffix("-safe") {
+    Some(position) => T::from_css_str(&format!("safe {position}")).ok(),
+    None => T::from_css_str(token).ok(),
+  }
+}
 
 /// The `justify-content` property.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -162,7 +174,7 @@ impl TailwindPropertyParser for JustifyContent {
       "between" => Some(JustifyContent::SpaceBetween),
       "around" => Some(JustifyContent::SpaceAround),
       "evenly" => Some(JustifyContent::SpaceEvenly),
-      _ => Self::from_css_str(token).ok(),
+      _ => parse_alignment(token),
     }
   }
 }

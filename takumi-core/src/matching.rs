@@ -1156,6 +1156,21 @@ fn record_tw_match<'a>(
   layers: usize,
   bucket: &mut Vec<MatchedRule<'a>>,
 ) {
+  if let Some(preflight) = tw_rule.preflight() {
+    // The lowest key, and in front of the author rules that share it, since the sort is stable.
+    bucket.insert(
+      0,
+      MatchedRule {
+        sort_key: 0,
+        properties: MatchedProperties {
+          block: MatchedBlock::Tw(Arc::clone(preflight)),
+          layer: 0,
+          position: 0,
+        },
+      },
+    );
+  }
+
   bucket.push(MatchedRule::new(
     MatchedProperties {
       block: MatchedBlock::Tw(Arc::clone(tw_rule)),
