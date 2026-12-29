@@ -2,9 +2,11 @@
 packages:
   takumi-raster: patch
   takumi: patch
+  takumi-cli: patch
   "@takumi-rs/core": patch
   "@takumi-rs/wasm": patch
   takumi-js: patch
+  "@takumi-rs/cli": patch
 ---
 
 # Even dithering behind text
