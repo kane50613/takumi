@@ -6,7 +6,7 @@ use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 use cssparser::{Parser, ToCss as _};
 use selectors::parser::{Component, ParseRelative, Selector, SelectorList};
 
-use super::{extract_arbitrary_value, is_ident, rule::TwSelector};
+use super::{extract_arbitrary_value, is_ident, rule::TwSelector, table::theme_variable};
 use crate::{
   style::{
     FromCssStr, Length, ToCss,
@@ -55,14 +55,9 @@ impl Breakpoint {
       });
     }
 
-    let width = match value {
-      "sm" => Some(Length::Rem(40.0)),
-      "md" => Some(Length::Rem(48.0)),
-      "lg" => Some(Length::Rem(64.0)),
-      "xl" => Some(Length::Rem(80.0)),
-      "2xl" => Some(Length::Rem(96.0)),
-      _ => None,
-    };
+    let width = theme_variable(&format!("--breakpoint-{value}"))
+      .as_deref()
+      .and_then(|width| Length::from_css_str(width).ok());
 
     if width.is_none() && !is_ident(value) {
       return None;
@@ -86,7 +81,7 @@ impl Breakpoint {
   /// Where the breakpoint sorts among others: `max-*` first, then the rest, each by its built-in
   /// width as Tailwind's `compareBreakpoints` compares it, then its token. Approximate: Tailwind
   /// compares the widths a theme gives.
-  fn order(&self) -> BreakpointOrder {
+  pub(super) fn order(&self) -> BreakpointOrder {
     let at_least = !self.below;
     let width = self
       .width
@@ -113,7 +108,7 @@ pub(crate) struct ContainerVariant {
 /// Where a breakpoint or container variant sorts: `max-*` first, then the rest, each by its width
 /// as Tailwind's `compareBreakpoints` compares them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct WidthOrder {
+pub(super) struct WidthOrder {
   at_least: bool,
   width: Box<str>,
 }
@@ -194,7 +189,7 @@ impl ContainerVariant {
     let width = match extract_arbitrary_value(value) {
       Some(arbitrary) if arbitrary.contains("var(") => return None,
       Some(arbitrary) => arbitrary.into_owned(),
-      None => Length::container_width(value)?.to_css_string(),
+      None => theme_variable(&format!("--container-{value}"))?.into_owned(),
     };
     let operator = if at_least { ">=" } else { "<" };
     let text = format!("{name} (width {operator} {width})");

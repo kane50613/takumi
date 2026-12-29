@@ -2,10 +2,7 @@ use std::fmt;
 
 use cssparser::Parser;
 
-use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, parse_integer_value,
-  tw::TailwindPropertyParser,
-};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, parse_integer_value};
 
 /// Represents the CSS `z-index` value for stacking order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -49,8 +46,6 @@ impl ToCss for ZIndex {
     }
   }
 }
-
-impl TailwindPropertyParser for ZIndex {}
 
 #[cfg(test)]
 mod tests {

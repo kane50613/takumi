@@ -7,7 +7,7 @@ use cssparser::Parser;
 
 use crate::style::{
   AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, lerp,
-  parse_number_value, parse_percentage_value, tw::TailwindPropertyParser,
+  parse_number_value, parse_percentage_value,
 };
 
 /// Represents a percentage value (0.0-1.0) in CSS parsing.
@@ -51,15 +51,6 @@ impl Neg for PercentageNumber {
 
   fn neg(self) -> Self::Output {
     Self(-self.0)
-  }
-}
-
-impl TailwindPropertyParser for PercentageNumber {
-  fn parse_tw(token: &str) -> Option<Self> {
-    token
-      .parse()
-      .ok()
-      .map(|value: f32| PercentageNumber(value / 100.0))
   }
 }
 

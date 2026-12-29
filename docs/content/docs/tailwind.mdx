@@ -12,7 +12,18 @@ const image = await render(<div tw="bg-blue-500 p-4 text-white text-2xl">Hello</
 await Bun.write("out.png", image);
 ```
 
-Arbitrary values work, but not every class does. The [utility table](https://github.com/kane50613/takumi/blob/master/takumi-core/src/style/tw/utility.rs) lists what is supported.
+Use arbitrary values like `w-[18rem]` and `bg-(--brand)` alongside built-in classes. The [utility table](https://github.com/kane50613/takumi/blob/master/takumi-core/src/style/tw/utilities.txt) lists the names and prefixes Takumi reads from Tailwind 4.
+
+To put space or a border between children, add `space-*` or `divide-*` to their parent. Both apply to every child except the last.
+
+```tsx twoslash
+<div tw="divide-y divide-dashed divide-gray-400">
+  <div tw="p-2">One</div>
+  <div tw="p-2">Two</div>
+</div>
+```
+
+Use `table`, `table-row`, and `table-cell` for table layout. With `border-separate`, `border-spacing-x-2` and `border-spacing-y-1` set the gaps between columns and rows.
 
 ## Variants
 
@@ -103,8 +114,6 @@ const css = { selector: ":root", style: { "--color-brand-500": brandColor } };
 | `--animate-*`                                       | `animate-*`, with your `@keyframes`                 |
 | `--breakpoint-*`                                    | `sm:` to `2xl:`, or new ones. Set in plain `:root`. |
 
-The blur and shadow tokens only change built-in names such as `--shadow-md`. They can't add new ones.
-
 ### Overriding tokens
 
 Tokens follow the normal cascade, so a media query or selector can override them. In a `css` array, the later entry wins.
@@ -149,6 +158,9 @@ A `!` utility beats all of these normal declarations. Class order does not matte
 | Case                               | In Takumi                                  |
 | ---------------------------------- | ------------------------------------------ |
 | `--color-red-500: initial`         | Falls back to the built-in red.            |
+| `max-w-*` with both tokens defined | Prefers `--container-*` to `--spacing-*`.  |
+| `line-clamp-2`                     | Sets `line-clamp` and keeps the display.   |
+| `rounded-full`                     | Uses a radius of 9999px.                   |
 | Bare `rounded`                     | Ignores your `--radius-*`.                 |
 | `--spacing` without a unit         | Counts as pixels.                          |
 | `--color-brand: var(--background)` | Follows overrides without `@theme inline`. |

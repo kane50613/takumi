@@ -2,10 +2,7 @@ use std::fmt;
 
 use cssparser::Parser;
 
-use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, parse_integer_value,
-  tw::TailwindPropertyParser,
-};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, parse_integer_value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 /// Represents the CSS `order` value used for flex/grid item ordering.
@@ -25,8 +22,6 @@ impl ToCss for Order {
     self.0.to_css(dest)
   }
 }
-
-impl TailwindPropertyParser for Order {}
 
 #[cfg(test)]
 mod tests {

@@ -7,7 +7,7 @@ use crate::{
   style::{
     AbsoluteColor, ComputedValue, FromCss, Length, ListInterpolationStrategy, MathExpr, ParseMode,
     ParseResult, SizingContext, SpacePair, ToCss, impl_length_variant, parse_comma_list,
-    tw::TailwindPropertyParser, unexpected_token,
+    unexpected_token,
   },
 };
 
@@ -146,50 +146,6 @@ impl PositionValue {
       Length::from(self.0.x.clone()).to_px(sizing, width),
       Length::from(self.0.y.clone()).to_px(sizing, height),
     )
-  }
-}
-
-impl TailwindPropertyParser for PositionValue {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match token {
-      "top-left" => Some(Self::from_keywords(
-        PositionKeywordX::Left,
-        PositionKeywordY::Top,
-      )),
-      "top" => Some(Self::from_keywords(
-        PositionKeywordX::Center,
-        PositionKeywordY::Top,
-      )),
-      "top-right" => Some(Self::from_keywords(
-        PositionKeywordX::Right,
-        PositionKeywordY::Top,
-      )),
-      "left" => Some(Self::from_keywords(
-        PositionKeywordX::Left,
-        PositionKeywordY::Center,
-      )),
-      "center" => Some(Self::from_keywords(
-        PositionKeywordX::Center,
-        PositionKeywordY::Center,
-      )),
-      "right" => Some(Self::from_keywords(
-        PositionKeywordX::Right,
-        PositionKeywordY::Center,
-      )),
-      "bottom-left" => Some(Self::from_keywords(
-        PositionKeywordX::Left,
-        PositionKeywordY::Bottom,
-      )),
-      "bottom" => Some(Self::from_keywords(
-        PositionKeywordX::Center,
-        PositionKeywordY::Bottom,
-      )),
-      "bottom-right" => Some(Self::from_keywords(
-        PositionKeywordX::Right,
-        PositionKeywordY::Bottom,
-      )),
-      _ => None,
-    }
   }
 }
 
