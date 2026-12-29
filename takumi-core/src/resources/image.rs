@@ -1539,6 +1539,9 @@ mod tests {
       ] {
         let cache = CacheOptions::builder().image_limits(limits).build();
         assert!(cache.decode_image(&data, ImageCacheMode::Auto).is_err());
+        if let Some(size) = bitmap_dimensions(&data, limits) {
+          assert!(size.is_err());
+        }
       }
       for limits in [
         ImageLimits::builder().max_animation_pixels(32).build(),

@@ -90,7 +90,7 @@ test("imageLimits applies before scaling and belongs to one renderer", async () 
     imageLimits: {
       maxDimension: 16384,
       maxPixels: 1,
-      maxAnimationPixels: 32,
+      maxAnimationPixels: Infinity,
       maxAnimationFrames: 2,
     },
   });

@@ -86,6 +86,18 @@ impl Window {
       && (!self.disowns(item) || !self.excludes(line_top, line_bottom))
   }
 
+  /// Whether this page holds a point at height `y` that was laid out on the page starting at
+  /// `page_top`. A point where two pages meet stays on the upper one when it was laid out there.
+  pub(crate) fn holds_point(&self, y: f32, page_top: f32) -> bool {
+    self.lines.is_none_or(|(y0, y1)| {
+      if page_top < y {
+        y > y0 && y <= y1
+      } else {
+        y >= y0 && y < y1
+      }
+    })
+  }
+
   /// Whether the line holding `item` belongs to another page.
   pub(crate) fn disowns_line(&self, item: LineItem) -> bool {
     self.disowns(self.in_window(item))

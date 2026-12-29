@@ -45,25 +45,25 @@ pub struct CacheOptions {
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageLimitOptions {
-  max_dimension: Option<u32>,
-  max_pixels: Option<u64>,
-  max_animation_pixels: Option<u64>,
-  max_animation_frames: Option<usize>,
+  max_dimension: Option<f64>,
+  max_pixels: Option<f64>,
+  max_animation_pixels: Option<f64>,
+  max_animation_frames: Option<f64>,
 }
 
 impl From<ImageLimitOptions> for ImageLimits {
   fn from(options: ImageLimitOptions) -> Self {
     let mut limits = Self::default();
 
-    limits.max_dimension = options.max_dimension;
+    limits.max_dimension = options.max_dimension.map(|edge| edge as u32);
     if let Some(pixels) = options.max_pixels {
-      limits.max_pixels = pixels;
+      limits.max_pixels = pixels as u64;
     }
     if let Some(pixels) = options.max_animation_pixels {
-      limits.max_animation_pixels = pixels;
+      limits.max_animation_pixels = pixels as u64;
     }
     if let Some(frames) = options.max_animation_frames {
-      limits.max_animation_frames = frames;
+      limits.max_animation_frames = frames as usize;
     }
     limits
   }
@@ -216,6 +216,21 @@ mod tests {
       ),
       Some(expected)
     );
+  }
+
+  #[test]
+  fn an_infinite_limit_is_the_largest_one() {
+    let limits = ImageLimits::from(ImageLimitOptions {
+      max_dimension: Some(f64::INFINITY),
+      max_pixels: Some(f64::INFINITY),
+      max_animation_pixels: Some(f64::INFINITY),
+      max_animation_frames: Some(f64::INFINITY),
+    });
+
+    assert_eq!(limits.max_dimension, Some(u32::MAX));
+    assert_eq!(limits.max_pixels, u64::MAX);
+    assert_eq!(limits.max_animation_pixels, u64::MAX);
+    assert_eq!(limits.max_animation_frames, usize::MAX);
   }
 
   #[test]

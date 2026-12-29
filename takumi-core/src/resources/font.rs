@@ -532,7 +532,8 @@ pub(crate) struct RunFace<'a> {
 }
 
 impl Fonts {
-  fn family_faces(
+  /// The faces, loaded or pending, that provide `family`.
+  pub(crate) fn family_faces(
     &self,
     family: &FontFamilyToken,
     description: &FontSelectionDescription,
@@ -563,21 +564,16 @@ impl Fonts {
       .collect()
   }
 
-  /// Missing names and unassigned monospace keywords before the first family with a face.
+  /// The families `key` names that no face, loaded or pending, provides. Generic keywords resolve
+  /// through the fallback families, so they never count.
   pub(crate) fn missing_families<'k>(
     &self,
     key: &'k FontFallbackKey,
   ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
-    key
-      .family
-      .tokens()
-      .iter()
-      .take_while(|family| self.family_faces(family, &key.selection).is_none())
-      .filter_map(|token| match token {
-        FontFamilyToken::Owned(name) => Some(name.as_str()),
-        FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace) => Some(generic.keyword()),
-        FontFamilyToken::Generic(_) => None,
-      })
+    key.family.tokens().iter().filter_map(|token| match token {
+      FontFamilyToken::Owned(name) if !self.has_family(name, &key.selection) => Some(name.as_str()),
+      _ => None,
+    })
   }
 
   /// The families the render falls back through, as its `fontFamilies` names them, that no face

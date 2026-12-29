@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // The `#backend` import map must hand each bundler/runtime the right backend by
@@ -43,10 +43,11 @@ function bundleForReal(opts: { target: string; conditions?: string[] }) {
   }
 
   const result = Bun.spawnSync(["bun", ...args]);
+  const files = readdirSync(outdir);
 
   rmSync(outdir, { recursive: true, force: true });
 
-  return result;
+  return { result, files };
 }
 
 function bundle(opts: { target?: string; conditions?: string[] }): string {
@@ -112,19 +113,20 @@ describe("#backend resolution by import condition", () => {
   // and `edge-light` loaders import the binary with their own bundler's syntax,
   // which only that bundler resolves, so they can't be asserted here.)
   test.each(["node", "bun"])("bundles for %s with only the native addon external", (target) => {
-    const result = bundleForReal({ target });
+    const { result, files } = bundleForReal({ target });
 
     expect(result.stderr.toString()).toBe("");
     expect(result.exitCode).toBe(0);
+    expect(files.filter((file) => file.endsWith(".wasm"))).toEqual([]);
   });
 
-  // `@takumi-rs/wasm/node` reads and instantiates the binary when evaluated, and
-  // a bundler that inlines lazy chunks would evaluate it in every Node bundle.
-  test("node reaches the WASM binary only through its URL", () => {
+  // A bundler or file tracer that can follow a reference to the binary ships its
+  // 4 MB beside the native addon.
+  test("node holds no reference to the WASM binary", () => {
     const code = bundle({ target: "node" });
 
     expect(code).toContain("@takumi-rs/core");
-    expect(code).toContain("@takumi-rs/wasm/wasm-url");
+    expect(code).not.toContain("@takumi-rs/wasm/wasm-url");
     expect(code).not.toContain("@takumi-rs/wasm/node");
   });
 });
