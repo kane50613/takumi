@@ -511,10 +511,9 @@ fn resolve_at_time(
 #[cfg(test)]
 mod tests {
 
-  use takumi_core::{
-    Cache,
-    diagnostics::{Warning, Warnings},
-  };
+  #[cfg(feature = "svg")]
+  use takumi_core::Cache;
+  use takumi_core::diagnostics::{Warning, Warnings};
 
   use super::{
     RenderOptions, SequentialScene, frame_spans, render, render_animation, resolve_at_time,

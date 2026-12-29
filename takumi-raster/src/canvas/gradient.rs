@@ -5,16 +5,13 @@ use std::ops::Range;
 
 use takumi_core::geometry::{Point, Size};
 
-use super::{
-  MaskView,
-  blit::{HighpBlend, OverlayBounds, RowBlend, blit_rows},
-};
+#[cfg(test)]
+use super::MaskView;
 use crate::{
-  BackgroundTile, BoxStyle,
+  BoxStyle,
   gradient::{ConstantAxis, Gradient},
-  pixmap::PixmapMut,
   shader::{ShadedPixel, Shader},
-  style::{Affine, BackgroundImage, BlendMode},
+  style::{Affine, BackgroundImage},
 };
 
 /// A CSS gradient over a tile of whole pixels: its shader, or the solid color a degenerate gradient
@@ -22,16 +19,15 @@ use crate::{
 pub(crate) struct GradientTile {
   size: Size<u32>,
   /// The device pixel the tile's top-left pixel lands on.
-  origin: Point<i32>,
-  shader: Shader<'static>,
+  pub(super) origin: Point<i32>,
+  pub(super) shader: Shader<'static>,
 }
 
 /// A gradient tile's rows of `P` over columns `x_start..x_start + width`.
 pub(crate) struct GradientRows<'a, P = [u8; 4]> {
-  shader: &'a Shader<'static>,
+  shader: &'a Shader<'a>,
   /// The device pixel the tile's top-left pixel lands on.
   origin: Point<i32>,
-  x_start: u32,
   repeat: RowRepeat<P>,
 }
 
@@ -106,18 +102,36 @@ impl GradientTile {
 
   /// The rows over columns `x_start..x_start + width`, what repeats filled once.
   pub(crate) fn rows<P: ShadedPixel>(&self, x_start: u32, width: u32) -> GradientRows<'_, P> {
-    let repeat = match self.shader.constant_axis() {
-      Some((ConstantAxis::Vertical, period)) if self.height() as usize > period => {
+    let origin = Point::new(self.origin.x + x_start as i32, self.origin.y);
+    GradientRows::new(&self.shader, origin, width, self.height())
+  }
+
+  #[cfg(test)]
+  fn overlay(
+    &self,
+    pixmap: &mut crate::pixmap::PixmapMut<'_>,
+    offset: Point<f32>,
+    mode: crate::style::BlendMode,
+    clip: Option<MaskView<'_>>,
+  ) {
+    super::blit::blit_paint_source_translation(
+      pixmap,
+      super::PaintSource::Gradient(self),
+      offset,
+      mode,
+      clip,
+    )
+  }
+}
+impl<'a, P: ShadedPixel> GradientRows<'a, P> {
+  pub(super) fn new(shader: &'a Shader<'a>, origin: Point<i32>, width: u32, height: u32) -> Self {
+    let repeat = match shader.constant_axis() {
+      Some((ConstantAxis::Vertical, period)) if height as usize > period => {
         let width = width as usize;
         let mut rows = vec![P::default(); period * width];
 
         for (y, row) in rows.chunks_exact_mut(width.max(1)).enumerate() {
-          P::shade_row(
-            &self.shader,
-            self.origin.x + x_start as i32,
-            self.origin.y + y as i32,
-            row,
-          );
+          P::shade_row(shader, origin.x, origin.y + y as i32, row);
         }
         RowRepeat::Rows { period, rows }
       }
@@ -126,90 +140,25 @@ impl GradientTile {
     };
 
     GradientRows {
-      shader: &self.shader,
-      origin: self.origin,
-      x_start,
+      shader,
+      origin,
       repeat,
     }
   }
 
-  /// Draws the tile at `offset`, a translation in whole pixels, onto `pixmap`.
-  pub(crate) fn overlay(
-    &self,
-    pixmap: &mut PixmapMut<'_>,
-    offset: Point<f32>,
-    mode: BlendMode,
-    combined_mask: Option<MaskView<'_>>,
-  ) {
-    let width = pixmap.width();
-    let Some(bounds) = OverlayBounds::new(pixmap.size(), offset, self.size) else {
-      return;
-    };
-    let pixels = pixmap.pixels_mut();
-
-    // Skia reduces src-over to src for an opaque shader at full coverage.
-    if mode == BlendMode::Normal && combined_mask.is_none() && self.shader.is_opaque() {
-      let rows = self.rows(bounds.source_x(), bounds.width());
-
-      for y in bounds.y_min..bounds.y_max {
-        rows.fill(
-          (y - bounds.offset_y) as u32,
-          0,
-          bounds.row_mut(pixels, width, y),
-        );
-      }
-    } else if self.shader.draws_in_highp(mode) {
-      let blend = HighpBlend {
-        mode,
-        dithered: self.shader.dithers(),
-      };
-
-      self.blit_rows(pixels, width, bounds, blend, combined_mask);
-    } else {
-      self.blit_rows(pixels, width, bounds, mode, combined_mask);
-    }
-  }
-
-  /// [`Self::overlay`] with rows of `B::Pixel` blended as `blend` has them.
-  fn blit_rows<B: RowBlend>(
-    &self,
-    pixels: &mut [[u8; 4]],
-    width: u32,
-    bounds: OverlayBounds,
-    blend: B,
-    combined_mask: Option<MaskView<'_>>,
-  ) where
-    B::Pixel: ShadedPixel,
-  {
-    let rows = self.rows(bounds.source_x(), bounds.width());
-
-    blit_rows(
-      pixels,
-      width,
-      bounds,
-      blend,
-      combined_mask,
-      |y, span, row| rows.fill_span(y, span, row),
-    );
-  }
-}
-
-impl<P: ShadedPixel> GradientRows<'_, P> {
-  /// Row `y`: the filled row it repeats, or `None` once `out` is filled over `span`.
-  fn fill_span(&self, y: u32, span: Range<usize>, out: &mut [P]) -> Option<&[P]> {
+  pub(super) fn span<'b>(&'b self, y: u32, span: Range<usize>, out: &'b mut [P]) -> &'b [P] {
     if let RowRepeat::Rows { period, rows } = &self.repeat {
-      let width = rows.len() / period;
-
-      return Some(&rows[y as usize % period * width..][..width]);
+      let offset = y as usize % period * (rows.len() / period);
+      return &rows[offset..][span];
     }
-
-    self.fill(y, span.start, &mut out[span]);
-    None
+    let pixels = &mut out[..span.len()];
+    self.fill(y, span.start, pixels);
+    pixels
   }
 
   /// Fills `out` with row `y` from column `x_start + offset` on.
   pub(crate) fn fill(&self, y: u32, offset: usize, out: &mut [P]) {
-    let x = self.origin.x + self.x_start as i32 + offset as i32;
+    let x = self.origin.x + offset as i32;
     let device_y = self.origin.y + y as i32;
 
     match &self.repeat {
@@ -241,28 +190,11 @@ impl<P: ShadedPixel> GradientRows<'_, P> {
   }
 }
 
-/// Overlays a gradient [`BackgroundTile`] at a plain translation, reporting whether the tile was
-/// one. Other tiles are left for the caller's generic overlay path.
-pub(crate) fn try_overlay_gradient_tile(
-  pixmap: &mut PixmapMut<'_>,
-  tile: &BackgroundTile,
-  offset: Point<f32>,
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) -> bool {
-  let BackgroundTile::Gradient(gradient) = tile else {
-    return false;
-  };
-
-  gradient.overlay(pixmap, offset, mode, combined_mask);
-  true
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::{
-    Fonts, PaintSource,
+    BackgroundTile, Fonts, PaintSource,
     blend::blend_highp_pixel,
     gradient::{
       GradientShape, GradientStop,
@@ -271,7 +203,7 @@ mod tests {
     int_rect::IntRect,
     pixmap::Pixmap,
     source_over::composite_premultiplied_over,
-    style::{FromCssStr, ImageScalingAlgorithm, SizingContext},
+    style::{BlendMode, FromCssStr, ImageScalingAlgorithm, SizingContext},
     viewport::Viewport,
   };
   use takumi_core::paint::SpreadMethod;
@@ -633,11 +565,11 @@ mod tests {
       (30, 15, ImageScalingAlgorithm::Auto, true),
       (30, 14, ImageScalingAlgorithm::Auto, false),
     ] {
-      let bounds = OverlayBounds::new(Size::new(width, height), Point::default(), size).unwrap();
       let mut raster = None;
-      let resolved = source.resolve_for_sampling(|| bounds.area(), algorithm, &mut raster);
+      let resolved =
+        source.resolve_for_sampling(|| width as u64 * height as u64, algorithm, &mut raster);
 
-      assert_eq!(resolved.get_pixel(31, 4), tile.get_pixel(31, 4));
+      assert_eq!(resolved.get_pixel(31, 4), source.get_pixel(31, 4));
       assert_eq!(raster.is_some(), cached);
     }
   }
@@ -665,7 +597,11 @@ mod tests {
             let x = rect.left as u32 + i as u32 % rect.width();
             let y = rect.top as u32 + i as u32 / rect.width();
 
-            assert_eq!(pixel, tile.get_pixel(x, y), "{css} ({x}, {y})");
+            assert_eq!(
+              pixel,
+              PaintSource::from(&tile).get_pixel(x, y),
+              "{css} ({x}, {y})"
+            );
           }
         }
       }

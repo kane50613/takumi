@@ -135,7 +135,11 @@ fn draw_mask_with_cache(
       stroke.cloned().map(Style::Stroke),
       Some(canvas.viewport()),
     );
-    canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
+    canvas.paint_mask(
+      &mask.alpha,
+      mask.placement,
+      crate::canvas::Paint::Solid(color.premultiplied()),
+    );
     return;
   }
 
@@ -149,7 +153,11 @@ fn draw_mask_with_cache(
     canvas.viewport(),
   );
 
-  canvas.draw_mask(&mask.alpha, mask.placement, color, BlendMode::Normal);
+  canvas.paint_mask(
+    &mask.alpha,
+    mask.placement,
+    crate::canvas::Paint::Solid(color.premultiplied()),
+  );
 }
 
 /// The mask of `paths`, resolved at `font_size`, drawn under `transform` and placed where the
