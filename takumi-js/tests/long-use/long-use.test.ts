@@ -6,7 +6,7 @@ import { type Backend, documentOf, mix, rendererFactory } from "./documents";
 
 // A renderer's state follows the number of renders, not the clock, so a short run of new documents
 // stands for long use. `LONG_USE_SECONDS=600 bun test tests/long-use` runs it for longer.
-const seconds = Number(process.env.LONG_USE_SECONDS ?? 20);
+const seconds = Number(process.env.LONG_USE_SECONDS ?? 40);
 const allowedGrowth = 64 * 1024 * 1024;
 
 const megabytes = (bytes: number) => Math.round(bytes / 1024 / 1024);
