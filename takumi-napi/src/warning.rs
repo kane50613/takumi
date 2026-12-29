@@ -73,7 +73,7 @@ impl<T: Task> Task for Reported<T> {
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
       if self.receiver.is_none() {
-        return self.task.compute();
+        return diagnostics::logged(|| self.task.compute());
       }
       let (result, warnings) = diagnostics::collect(|| self.task.compute());
       self.warnings = warnings;

@@ -221,6 +221,14 @@ pub fn collect<T>(render: impl FnOnce() -> T) -> (T, Vec<Warning>) {
   (output, collection.warnings)
 }
 
+/// Runs `render` with its warnings going to the logger, even on a thread that collects another
+/// render's: a thread waiting for its own parallel work can take up a whole other render.
+pub fn logged<T>(render: impl FnOnce() -> T) -> T {
+  let _restore = Restore(COLLECTED.with(RefCell::take));
+
+  render()
+}
+
 /// Whether to report a matched declaration to this collection, or once to the logger.
 pub(crate) fn first_use(message: &str, logged: &AtomicBool) -> bool {
   COLLECTED.with(|slot| {
@@ -300,6 +308,16 @@ mod tests {
   use std::panic::catch_unwind;
 
   use super::*;
+
+  #[test]
+  fn a_logged_render_inside_a_collection_leaves_it_alone() {
+    let ((), warnings) = collect(|| {
+      logged(|| warn(decode_failure(1)));
+      warn(decode_failure(2));
+    });
+
+    assert_eq!(warnings, [decode_failure(2)]);
+  }
 
   #[test]
   fn collectors_do_not_consume_the_loggers_first_use() {
