@@ -735,3 +735,33 @@ fn inline_rects_leave_decorated_text_unchanged() {
   assert!(unnamed.rects.is_empty());
   assert!(named.bytes == unnamed.bytes);
 }
+
+#[test]
+fn inline_rects_follow_layer_fragments() {
+  let fonts = fonts();
+  let source = r#"<div style="width:100px">prefix <span id="words">one two three four five six seven eight</span> suffix</div>"#;
+  let plain = render_document(options(source, &fonts)).unwrap();
+  assert!(plain.rects.len() > 1);
+  for style in [
+    "position:relative",
+    "opacity:.9",
+    "position:relative;opacity:.9",
+  ] {
+    let layered = source.replace("<span", &format!(r#"<span style="{style}""#));
+    let result = render_document(options(&layered, &fonts)).unwrap();
+    assert_eq!(result.rects, plain.rects, "{style}");
+  }
+}
+
+#[test]
+fn rects_keep_empty_markers_at_their_layout_position() {
+  let fonts = fonts();
+  let source = r#"<div><div style="height:40px"></div><div id="sign-here" style="transform:translateX(8px)"></div><div style="height:20px"></div></div>"#;
+  let result = render_document(options(source, &fonts)).unwrap();
+  let [marker] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!(marker.id, "sign-here");
+  assert_eq!((marker.page, marker.x, marker.y), (1, 24.0, 48.0));
+  assert_eq!((marker.width, marker.height), (0.0, 0.0));
+}

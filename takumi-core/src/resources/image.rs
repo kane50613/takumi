@@ -1382,21 +1382,15 @@ mod tests {
   /// must be multiples of 10 (GIF stores centiseconds).
   #[cfg(feature = "gif")]
   fn encoded_gif(frames: &[(usize, u32)]) -> Vec<u8> {
-    use gif::{DisposalMethod, Encoder, Frame};
-
-    let mut bytes = Vec::new();
-    let mut encoder = Encoder::new(&mut bytes, 4, 4, &[]).unwrap();
-
+    let mut bytes = b"GIF89a\x04\0\x04\0\0\0\0".to_vec();
     for &(color, delay_ms) in frames {
-      let [r, g, b, _] = FRAME_COLORS[color];
-      let mut frame = Frame::from_palette_pixels(4, 4, [0; 16], [r, g, b], None);
-
-      frame.delay = (delay_ms / 10) as u16;
-      frame.dispose = DisposalMethod::Background;
-      encoder.write_frame(&frame).unwrap();
+      bytes.extend([0x21, 0xf9, 4, 8]);
+      bytes.extend(((delay_ms / 10) as u16).to_le_bytes());
+      bytes.extend(b"\0\0\x2c\0\0\0\0\x04\0\x04\0\x80");
+      bytes.extend(&FRAME_COLORS[color][..3]);
+      bytes.extend(b"\0\0\0\x02\x04\x84\x8f\x09\x05\0");
     }
-    drop(encoder);
-
+    bytes.push(0x3b);
     bytes
   }
 

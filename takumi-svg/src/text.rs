@@ -37,7 +37,7 @@ pub(crate) fn emit_inline_content(
     painted.paint(&font_style, frame.origin, device);
   })?;
 
-  if !matches!(content, OwnContent::Inline(_)) {
+  if !matches!(content, OwnContent::Inline(..)) {
     return Ok(());
   }
 

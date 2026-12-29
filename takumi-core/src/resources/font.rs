@@ -1,7 +1,6 @@
 use std::{
   borrow::Cow,
   cell::OnceCell,
-  collections::hash_map::Entry,
   fmt::{self, Debug, Formatter},
   ops::Deref,
   str::FromStr,
@@ -33,7 +32,7 @@ use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 use std::iter::once;
 
 #[cfg(feature = "svg")]
-use crate::fonts::font_baseline::FontBaseline;
+use crate::{fonts::font_baseline::FontBaseline, resources::glyph::ResolvedGlyph};
 use crate::{
   fonts::{
     css_font_selector::CssFontSelector,
@@ -46,7 +45,7 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   resources::{
-    glyph::{GlyphResolveContext, ResolvedGlyph, ResolvedGlyphs},
+    glyph::{GlyphResolveContext, GlyphTable},
     glyph_cache::GlyphCache,
     unicode_range::UnicodeRangeSet,
   },
@@ -1513,21 +1512,19 @@ impl GlyphCache {
     font_ref: FontRef,
     glyph_id: u32,
   ) -> Option<Arc<ResolvedGlyph>> {
-    let mut resolved = ResolvedGlyphs::default();
+    let mut resolved = GlyphTable::default();
 
-    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id), |_, _| {});
-    resolved.remove(&glyph_id)
+    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id));
+    resolved.remove(&glyph_id).flatten()
   }
 
-  /// Adds the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`, and passes each one
-  /// that draws to `visit` with its place among them.
+  /// Looks up the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`.
   pub(crate) fn resolve_into(
     &self,
-    resolved: &mut ResolvedGlyphs,
+    resolved: &mut GlyphTable,
     face: RunFace<'_>,
     font_ref: FontRef,
     glyph_ids: impl Iterator<Item = u32>,
-    mut visit: impl FnMut(usize, &ResolvedGlyph),
   ) {
     let RunFace {
       font_id,
@@ -1559,20 +1556,12 @@ impl GlyphCache {
       embolden,
       skew,
     );
-    for (index, glyph_id) in glyph_ids.enumerate() {
-      let glyph = match resolved.entry(glyph_id) {
-        Entry::Occupied(slot) => slot.into_mut(),
-        Entry::Vacant(slot) => {
-          let key = resolved_glyph_cache_key(key_prefix, glyph_id);
-          let Some(glyph) = self.resolved_glyph(key, || resolver().resolve_glyph(glyph_id)) else {
-            continue;
-          };
-
-          slot.insert(glyph)
-        }
-      };
-
-      visit(index, glyph);
+    for glyph_id in glyph_ids {
+      resolved.entry(glyph_id).or_insert_with(|| {
+        self.resolved_glyph(resolved_glyph_cache_key(key_prefix, glyph_id), || {
+          resolver().resolve_glyph(glyph_id)
+        })
+      });
     }
   }
 }
