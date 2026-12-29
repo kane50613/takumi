@@ -126,17 +126,6 @@ impl GridLayoutData {
       .and_then(|baselines| baselines.major.get(set_index).copied().flatten())
   }
 
-  /// Blink's `MinorBaseline`.
-  pub(crate) fn minor_baseline(
-    &self,
-    direction: GridTrackSizingDirection,
-    set_index: usize,
-  ) -> Option<LayoutUnit> {
-    self
-      .baselines(direction)
-      .and_then(|baselines| baselines.minor.get(set_index).copied().flatten())
-  }
-
   /// Blink's `SetBaselines`.
   pub(crate) fn set_baselines(
     &mut self,
@@ -163,18 +152,6 @@ impl GridLayoutData {
   ) {
     if let Some(baselines) = self.baselines_mut(direction) {
       grow_baseline(&mut baselines.major, set_index, candidate_baseline);
-    }
-  }
-
-  /// Blink's `SetMinorBaseline`: the set's minor baseline grows to `candidate_baseline`.
-  pub(crate) fn set_minor_baseline(
-    &mut self,
-    direction: GridTrackSizingDirection,
-    set_index: usize,
-    candidate_baseline: LayoutUnit,
-  ) {
-    if let Some(baselines) = self.baselines_mut(direction) {
-      grow_baseline(&mut baselines.minor, set_index, candidate_baseline);
     }
   }
 }

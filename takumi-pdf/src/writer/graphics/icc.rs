@@ -1,36 +1,40 @@
 //! Using ICC profiles.
 
-use std::sync::Arc;
-
 use pdf_writer::{Filter, Finish, Name, Ref};
 
 use crate::writer::{
   serialize::{Cacheable, SerializeContext},
   stream::deflate_encode,
-  util::Prehashed,
+  util::{Prehashed, SipHashable, typed_hash},
 };
 
 /// An ICC profile.
-#[derive(Debug, Eq, PartialEq, Hash, Clone)]
-pub struct ICCProfile<const C: u8>(Arc<Prehashed<Repr>>);
-
-impl<const C: u8> ICCProfile<C> {
+pub(crate) struct ICCProfile(Prehashed<Repr>);
+impl ICCProfile {
   /// Create a new ICC profile.
   ///
   /// Returns `None` if the metadata of the profile couldn't be read or if the
   /// number of channels of the underlying data does not correspond to the one
   /// indicated in the constant parameter.
-  pub fn new(data: &[u8]) -> Option<Self> {
+  pub fn new(data: &[u8], expected: u8) -> Option<Self> {
     let metadata = ICCMetadata::from_data(data)?;
 
-    if metadata.color_space.num_components() != C {
+    let channels = match data.get(16..20)? {
+      b"GRAY" | b"1CLR" => 1,
+      b"CMYK" | b"4CLR" => 4,
+      b"XYZ " | b"Lab " | b"Luv " | b"YCbr" | b"Yxy " | b"LMS " | b"RGB " | b"HSV " | b"HLS "
+      | b"CMY " | b"3CLR" => 3,
+      _ => return None,
+    };
+    if channels != expected {
       return None;
     }
 
-    Some(Self(Arc::new(Prehashed::new(Repr {
+    Some(Self(Prehashed::new(Repr {
+      channels,
       data: deflate_encode(data),
       metadata,
-    }))))
+    })))
   }
 
   pub(crate) fn metadata(&self) -> &ICCMetadata {
@@ -38,53 +42,33 @@ impl<const C: u8> ICCProfile<C> {
   }
 }
 
-impl<const C: u8> Cacheable for ICCProfile<C> {
+impl SipHashable for &ICCProfile {
+  fn sip_hash(&self) -> u128 {
+    self.0.fingerprint()
+  }
+}
+impl Cacheable for &ICCProfile {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let mut chunk = sc.new_chunk();
     let icc_stream = &self.0.data;
 
     let mut icc_profile = chunk.icc_profile(root_ref, &[]);
-    icc_profile.n(C as i32).range([0.0, 1.0].repeat(C as usize));
+    icc_profile
+      .n(self.0.channels as i32)
+      .range([0.0, 1.0].repeat(self.0.channels as usize));
     icc_profile.filter(Filter::FlateDecode);
     icc_profile.finish();
     sc.output.stream(chunk, icc_stream);
   }
 }
 
-#[cfg(feature = "images")]
-#[derive(Debug, Eq, PartialEq, Hash, Clone)]
-pub(crate) enum GenericICCProfile {
-  Luma(ICCProfile<1>),
-  Rgb(ICCProfile<3>),
-  Cmyk(ICCProfile<4>),
-}
-
-#[cfg(feature = "images")]
-impl GenericICCProfile {
-  pub(crate) fn metadata(&self) -> &ICCMetadata {
-    match self {
-      GenericICCProfile::Luma(l) => l.metadata(),
-      GenericICCProfile::Rgb(r) => r.metadata(),
-      GenericICCProfile::Cmyk(c) => c.metadata(),
-    }
+pub(crate) struct ICCBasedColorSpace<'a>(pub(crate) &'a ICCProfile);
+impl SipHashable for ICCBasedColorSpace<'_> {
+  fn sip_hash(&self) -> u128 {
+    typed_hash::<ICCBasedColorSpace<'static>>(&self.0.0)
   }
 }
-
-#[cfg(feature = "images")]
-impl Cacheable for GenericICCProfile {
-  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
-    match self {
-      GenericICCProfile::Luma(l) => l.serialize(sc, root_ref),
-      GenericICCProfile::Rgb(r) => r.serialize(sc, root_ref),
-      GenericICCProfile::Cmyk(c) => c.serialize(sc, root_ref),
-    }
-  }
-}
-
-#[derive(Debug, Eq, PartialEq, Hash, Clone)]
-pub(crate) struct ICCBasedColorSpace<const C: u8>(pub(crate) ICCProfile<C>);
-
-impl<const C: u8> Cacheable for ICCBasedColorSpace<C> {
+impl Cacheable for ICCBasedColorSpace<'_> {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let icc_ref = sc.register_cacheable(self.0);
 
@@ -99,98 +83,22 @@ impl<const C: u8> Cacheable for ICCBasedColorSpace<C> {
 }
 
 #[derive(Clone, Hash, Debug, Eq, PartialEq)]
-pub(crate) enum ICCColorSpace {
-  Xyz,
-  Lab,
-  Luv,
-  Ycbr,
-  Yxy,
-  Lms,
-  Rgb,
-  Gray,
-  Hsv,
-  Hls,
-  Cmyk,
-  Cmy,
-  OneClr,
-  ThreeClr,
-  FourClr,
-  // There are more, but those should be the most important
-  // ones.
-}
-
-impl ICCColorSpace {
-  pub(crate) fn num_components(&self) -> u8 {
-    match self {
-      ICCColorSpace::Xyz => 3,
-      ICCColorSpace::Lab => 3,
-      ICCColorSpace::Luv => 3,
-      ICCColorSpace::Ycbr => 3,
-      ICCColorSpace::Yxy => 3,
-      ICCColorSpace::Lms => 3,
-      ICCColorSpace::Rgb => 3,
-      ICCColorSpace::Gray => 1,
-      ICCColorSpace::Hsv => 3,
-      ICCColorSpace::Hls => 3,
-      ICCColorSpace::Cmyk => 4,
-      ICCColorSpace::Cmy => 3,
-      ICCColorSpace::OneClr => 1,
-      ICCColorSpace::ThreeClr => 3,
-      ICCColorSpace::FourClr => 4,
-    }
-  }
-}
-
-impl TryFrom<u32> for ICCColorSpace {
-  type Error = ();
-
-  fn try_from(value: u32) -> Result<Self, Self::Error> {
-    match value {
-      0x58595A20 => Ok(ICCColorSpace::Xyz),
-      0x4C616220 => Ok(ICCColorSpace::Lab),
-      0x4C757620 => Ok(ICCColorSpace::Luv),
-      0x59436272 => Ok(ICCColorSpace::Ycbr),
-      0x59787920 => Ok(ICCColorSpace::Yxy),
-      0x4C4D5320 => Ok(ICCColorSpace::Lms),
-      0x52474220 => Ok(ICCColorSpace::Rgb),
-      0x47524159 => Ok(ICCColorSpace::Gray),
-      0x48535620 => Ok(ICCColorSpace::Hsv),
-      0x484C5320 => Ok(ICCColorSpace::Hls),
-      0x434D594B => Ok(ICCColorSpace::Cmyk),
-      0x434D5920 => Ok(ICCColorSpace::Cmy),
-      0x31434C52 => Ok(ICCColorSpace::OneClr),
-      0x33434C52 => Ok(ICCColorSpace::ThreeClr),
-      0x34434C52 => Ok(ICCColorSpace::FourClr),
-      _ => Err(()),
-    }
-  }
-}
-
-#[derive(Clone, Hash, Debug, Eq, PartialEq)]
 pub(crate) struct ICCMetadata {
   pub(crate) major: u8,
   pub(crate) minor: u8,
-  pub(crate) color_space: ICCColorSpace,
 }
 
 impl ICCMetadata {
   pub(crate) fn from_data(data: &[u8]) -> Option<Self> {
     let major = *data.get(8)?;
     let minor = *data.get(9)? >> 4;
-    let color_space = {
-      let marker = u32::from_be_bytes(data.get(16..20)?.try_into().ok()?);
-      ICCColorSpace::try_from(marker).ok()?
-    };
-    Some(Self {
-      major,
-      minor,
-      color_space,
-    })
+    Some(Self { major, minor })
   }
 }
 
 #[derive(Clone, Hash, Debug)]
 struct Repr {
+  channels: u8,
   data: Vec<u8>,
   metadata: ICCMetadata,
 }

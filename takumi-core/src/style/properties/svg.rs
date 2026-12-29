@@ -1,5 +1,6 @@
 //! The value types of the SVG presentation properties, named after Blink's.
 
+use crate::style::InterpolationContext;
 use std::{fmt, sync::Arc};
 
 use cssparser::{Parser, Token, serialize_string};
@@ -8,9 +9,9 @@ use crate::{
   geometry::{PathCommand, Point},
   path_data::PathData,
   style::{
-    AbsoluteColor, ColorInput, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult,
-    SizingContext, ToCss, ValueError, discrete, impl_css_enum, impl_length_variant,
-    interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
+    ColorInput, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, SizingContext,
+    ToCss, ValueError, discrete, impl_css_enum, impl_length_variant, interpolate_repeated_list,
+    lerp, parse_nested_block, unexpected_token,
   },
 };
 
@@ -92,24 +93,11 @@ impl ComputedValue for SvgPaint {
     }
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from, to) {
-      (Self::Color(from), Self::Color(to)) => Self::Color(ColorInput::interpolated(
-        from,
-        to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      _ => discrete(from, to, progress),
-    };
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
+      (Self::Color(from), Self::Color(to)) => Self::Color(at.between(from, to)),
+      _ => discrete(from, to, at.progress),
+    }
   }
 }
 
@@ -197,18 +185,11 @@ impl ComputedValue for StrokeDasharray {
   }
 
   /// Repeats both lists to their least common multiple, as Blink's `CSSLengthListInterpolationType`.
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = interpolate_repeated_list(&from.0, &to.0, progress, sizing, current_color).map_or_else(
-      || discrete(from, to, progress),
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    interpolate_repeated_list(&from.0, &to.0, at).map_or_else(
+      || discrete(from, to, at.progress),
       |lengths| Self(lengths.into()),
-    );
+    )
   }
 }
 
@@ -260,15 +241,8 @@ impl Default for StrokeMiterlimit {
 }
 
 impl ComputedValue for StrokeMiterlimit {
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    self.0 = lerp(from.0, to.0, progress);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(lerp(from.0, to.0, at.progress))
   }
 }
 
@@ -644,24 +618,11 @@ impl Default for BaselineShift {
 impl ComputedValue for BaselineShift {
   impl_length_variant!(make_computed);
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from, to) {
-      (Self::Length(from), Self::Length(to)) => Self::Length(Length::interpolated(
-        from,
-        to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      _ => discrete(from, to, progress),
-    };
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
+      (Self::Length(from), Self::Length(to)) => Self::Length(at.between(from, to)),
+      _ => discrete(from, to, at.progress),
+    }
   }
 }
 
@@ -767,17 +728,10 @@ impl SvgPath {
 impl ComputedValue for SvgPath {
   /// Interpolates the absolute commands the path normalizes to, where Blink interpolates the
   /// authored segments, so arcs, which become cubics here, differ.
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    *self = from
-      .lerped(to, progress)
-      .unwrap_or_else(|| discrete(from, to, progress));
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    from
+      .lerped(to, at.progress)
+      .unwrap_or_else(|| discrete(from, to, at.progress))
   }
 }
 
@@ -789,10 +743,10 @@ impl<'i> FromCss<'i> for SvgPath {
       return Ok(Self::default());
     }
 
-    let token = input.next()?.clone();
+    let token = input.next()?;
 
-    let Token::Function(function) = &token else {
-      return Err(unexpected_token!(&token));
+    let Token::Function(function) = token else {
+      return Err(unexpected_token!(token));
     };
 
     if !function.eq_ignore_ascii_case("path") {

@@ -1,10 +1,10 @@
 use std::{
-  collections::{BTreeMap, BTreeSet, HashSet},
+  collections::{BTreeMap, BTreeSet},
   io::Write,
   num::NonZeroU16,
 };
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use pdf_writer::{
   Chunk, Content, Finish, Limits, Name, Obj, Ref, Settings, Str, TextStr,
   types::{StructRole, StructRole2},
@@ -26,8 +26,6 @@ use crate::writer::{
   },
   interactive::destination::XyzDestination,
   interchange::{
-    embed::EmbeddedFile,
-    metadata::Metadata,
     outline::Outline,
     tagging::{AnnotationIdentifier, PageTagIdentifier, TagId, TagTree},
   },
@@ -35,7 +33,6 @@ use crate::writer::{
   output::Output,
   page::{Page, PageSettings},
   stream::Compressor,
-  surface::Location,
   text::{Font, FontContainer},
   util::{NameExt, SipHashable},
 };
@@ -143,12 +140,9 @@ pub(crate) struct SerializeContext<'w> {
   tag_refs: BTreeMap<TagId, Ref>,
   /// All validation errors that are collected as part of the export process
   /// alongside the validators that raised the error.
-  validation_errors: Vec<(ValidationError, Validators)>,
+  validation_errors: IndexSet<(ValidationError, Validators)>,
   /// Settings used for serialization.
   serialize_settings: SerializeSettings,
-
-  /// The current location, if set.
-  pub(crate) location: Option<Location>,
 }
 
 impl<'w> SerializeContext<'w> {
@@ -172,9 +166,9 @@ impl<'w> SerializeContext<'w> {
       cur_ref,
       page_tree_ref,
       page_infos: vec![],
-      location: None,
+
       tag_refs: BTreeMap::new(),
-      validation_errors: vec![],
+      validation_errors: IndexSet::new(),
       serialize_settings,
     })
   }
@@ -184,8 +178,13 @@ impl<'w> SerializeContext<'w> {
     Page::new(self, index, settings)
   }
 
-  pub(crate) fn set_metadata(&mut self, metadata: Metadata) {
+  pub(crate) fn set_metadata(
+    &mut self,
+    metadata: crate::PdfMetadata,
+    lang: Option<takumi_core::style::Lang>,
+  ) {
     self.output.metadata = Some(metadata);
+    self.output.language = lang;
   }
 
   pub(crate) fn page_count(&self) -> usize {
@@ -215,21 +214,15 @@ impl<'w> SerializeContext<'w> {
     }
   }
 
-  pub(crate) fn embed_file(&mut self, file: EmbeddedFile) -> Option<()> {
-    let name = file.path.clone();
-    let ref_ = self.register_cacheable(file);
-    if self
-      .global_objects
-      .embedded_files
-      .insert(name, ref_)
-      .is_some()
-    {
-      None
-    } else {
-      Some(())
+  pub(crate) fn embed_file(&mut self, file: crate::Attachment) -> Result<(), PdfError> {
+    let id = self.new_ref();
+    file.serialize(self, id)?;
+    if self.global_objects.embedded_files.contains_key(&file.name) {
+      return Err(PdfError::DuplicateAttachment(file.name));
     }
+    self.global_objects.embedded_files.insert(file.name, id);
+    Ok(())
   }
-
   pub(crate) fn set_tag_tree(&mut self, root: TagTree) {
     self.global_objects.tag_tree = Some(root);
   }
@@ -259,13 +252,11 @@ impl<'w> SerializeContext<'w> {
   }
 
   pub(crate) fn font(&mut self, font: &Font) -> (&mut FontContainer, &mut Ref) {
-    let fonts = &mut self.global_objects.font_map;
-    let index = fonts.get_index_of(font).unwrap_or_else(|| {
-      fonts
-        .insert_full(font.clone(), FontContainer::new(font.clone()))
-        .0
-    });
-    let container = &mut fonts[index];
+    let container = self
+      .global_objects
+      .font_map
+      .entry(font.id())
+      .or_insert_with(|| FontContainer::new(font.clone()));
 
     (container, &mut self.cur_ref)
   }
@@ -297,18 +288,11 @@ impl<'w> SerializeContext<'w> {
     self.check_validator_limits();
 
     if !self.validation_errors.is_empty() {
-      // Deduplicate errors, while still preserving order.
-      let mut errors = vec![];
-      let mut seen = HashSet::new();
-
-      for error in std::mem::take(&mut self.validation_errors) {
-        if !seen.contains(&error) {
-          seen.insert(error.clone());
-          errors.push(error);
-        }
-      }
-
-      return Err(WriterError::Validation(errors));
+      return Err(WriterError::Validation(
+        std::mem::take(&mut self.validation_errors)
+          .into_iter()
+          .collect(),
+      ));
     }
 
     Ok(())
@@ -319,7 +303,7 @@ impl<'w> SerializeContext<'w> {
 impl SerializeContext<'_> {
   pub(crate) fn register_validation_error(&mut self, error: ValidationError) {
     if let Some(validators) = self.serialize_settings().validators().prohibits(&error) {
-      self.validation_errors.push((error, validators))
+      self.validation_errors.insert((error, validators));
     }
   }
 
@@ -386,12 +370,12 @@ impl SerializeContext<'_> {
 
   pub(crate) fn register_colorspace(&mut self, cs: ColorSpace) -> MaybeDeviceColorSpace {
     match cs {
-      ColorSpace::CieBased(CieBasedColorSpace::Srgb) => MaybeDeviceColorSpace::ColorSpace(
-        self.register_cacheable(ICCBasedColorSpace(SRGB_ICC.clone())),
-      ),
-      ColorSpace::CieBased(CieBasedColorSpace::Luma) => MaybeDeviceColorSpace::ColorSpace(
-        self.register_cacheable(ICCBasedColorSpace(GREY_ICC.clone())),
-      ),
+      ColorSpace::CieBased(CieBasedColorSpace::Srgb) => {
+        MaybeDeviceColorSpace::ColorSpace(self.register_cacheable(ICCBasedColorSpace(&SRGB_ICC)))
+      }
+      ColorSpace::CieBased(CieBasedColorSpace::Luma) => {
+        MaybeDeviceColorSpace::ColorSpace(self.register_cacheable(ICCBasedColorSpace(&GREY_ICC)))
+      }
       ColorSpace::Device(DeviceColorSpace::Gray) => MaybeDeviceColorSpace::DeviceGray,
       ColorSpace::Device(DeviceColorSpace::Rgb) => MaybeDeviceColorSpace::DeviceRgb,
       ColorSpace::Device(DeviceColorSpace::Cmyk) => MaybeDeviceColorSpace::DeviceCMYK,
@@ -412,7 +396,7 @@ impl SerializeContext<'_> {
       let mut oi = chunk.indirect(oi_ref).start::<OutputIntent>();
       let icc_profile = &*SRGB_ICC;
 
-      oi.dest_output_profile(self.register_cacheable(icc_profile.clone()))
+      oi.dest_output_profile(self.register_cacheable(icc_profile))
         .subtype(subtype)
         .output_condition_identifier(TextStr("Custom"))
         .output_condition(TextStr("sRGB"))
@@ -440,9 +424,9 @@ impl SerializeContext<'_> {
 
   fn serialize_outline(&mut self) {
     let outline = self.global_objects.outline.take();
-    if let Some(outline) = &outline {
+    if let Some(outline) = outline {
       let outline_ref = self.new_ref();
-      outline.serialize(self, outline_ref);
+      crate::writer::outline::write(self, outline_ref, outline);
       self.output.outline = Some(outline_ref);
     } else {
       self.register_validation_error(ValidationError::MissingDocumentOutline);
@@ -452,14 +436,7 @@ impl SerializeContext<'_> {
   fn serialize_fonts(&mut self) -> WriterResult<()> {
     let fonts = std::mem::take(&mut self.global_objects.font_map);
     for font in fonts.into_values() {
-      for t3 in font.type3_mapper().fonts() {
-        if let Some(id) = t3.reference {
-          t3.serialize(self, id);
-        }
-      }
-      if let Some(id) = font.cid_font().reference {
-        font.cid_font().serialize(self, id)?;
-      }
+      font.serialize(self)?;
     }
 
     Ok(())
@@ -620,7 +597,7 @@ impl SerializeContext<'_> {
 #[derive(Default)]
 pub(crate) struct GlobalObjects {
   /// A map from fonts to font container.
-  font_map: IndexMap<Font, FontContainer, FxBuildHasher>,
+  font_map: IndexMap<crate::writer::text::FontId, FontContainer, FxBuildHasher>,
   /// All XYZ destinations used in the document. The reason we need to store them
   /// separately is that we can only serialize them in the very end, once all pages
   /// have been written, so that we know the Ref of the page they belong to.

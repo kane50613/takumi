@@ -310,21 +310,28 @@ impl<'i> FromCss<'i> for String {
   }
 }
 
+/// The point between two keyframes and the values needed to resolve their units.
+#[derive(Clone, Copy)]
+pub(crate) struct InterpolationContext<'a> {
+  pub(crate) progress: f32,
+  pub(crate) sizing: &'a SizingContext,
+  pub(crate) current_color: AbsoluteColor,
+}
+
+impl InterpolationContext<'_> {
+  pub(crate) fn between<T: ComputedValue>(&self, from: &T, to: &T) -> T {
+    T::between(from, to, self)
+  }
+}
+
 /// A value a computed style holds. Without methods of its own it computes to itself and animates
 /// discretely.
 pub(crate) trait ComputedValue: Sized + Clone {
   /// Makes a specified value absolute against `sizing`.
   fn make_computed(&mut self, _sizing: &SizingContext) {}
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    *self = discrete(from, to, progress);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    discrete(from, to, at.progress)
   }
 
   /// The value `progress` of the way from `from` to `to`.
@@ -335,10 +342,12 @@ pub(crate) trait ComputedValue: Sized + Clone {
     sizing: &SizingContext,
     current_color: AbsoluteColor,
   ) -> Self {
-    let mut value = from.clone();
-
-    value.interpolate(from, to, progress, sizing, current_color);
-    value
+    InterpolationContext {
+      progress,
+      sizing,
+      current_color,
+    }
+    .between(from, to)
   }
 
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
@@ -376,44 +385,19 @@ impl<T: ComputedValue> ComputedValue for Option<T> {
     }
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from, to) {
-      (Some(start), Some(end)) => {
-        Some(T::interpolated(start, end, progress, sizing, current_color))
-      }
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
+      (Some(start), Some(end)) => Some(at.between(start, end)),
       (Some(start), None) => T::missing_value().map_or_else(
-        || discrete(from, to, progress),
-        |missing| {
-          Some(T::interpolated(
-            start,
-            &missing,
-            progress,
-            sizing,
-            current_color,
-          ))
-        },
+        || discrete(from, to, at.progress),
+        |missing| Some(at.between(start, &missing)),
       ),
       (None, Some(end)) => T::missing_value().map_or_else(
-        || discrete(from, to, progress),
-        |missing| {
-          Some(T::interpolated(
-            &missing,
-            end,
-            progress,
-            sizing,
-            current_color,
-          ))
-        },
+        || discrete(from, to, at.progress),
+        |missing| Some(at.between(&missing, end)),
       ),
       (None, None) => None,
-    };
+    }
   }
 }
 
@@ -464,16 +448,9 @@ macro_rules! impl_list_computed {
         }
       }
 
-      fn interpolate(
-        &mut self,
-        from: &Self,
-        to: &Self,
-        progress: f32,
-        sizing: &SizingContext,
-        current_color: AbsoluteColor,
-      ) {
-        *self = interpolate_list(from, to, progress, sizing, current_color)
-          .map_or_else(|| discrete(from, to, progress), Into::into);
+      fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+interpolate_list(from, to, at)
+          .map_or_else(|| discrete(from, to, at.progress), Into::into)
       }
     }
   )+};
@@ -484,117 +461,42 @@ impl_list_computed!(Box<[T]>, Vec<T>);
 // Blink's `kRepeatableListMaxLength`, bounding the LCM expansion (crbug.com/739197).
 const MAX_INTERPOLATED_LIST_LEN: usize = 1000;
 
-fn interpolate_list<T: ComputedValue, C: AsRef<[T]>>(
-  from: &C,
-  to: &C,
-  progress: f32,
-  sizing: &SizingContext,
-  current_color: AbsoluteColor,
+fn interpolate_list<T: ComputedValue>(
+  from: &[T],
+  to: &[T],
+  at: &InterpolationContext<'_>,
 ) -> Option<Vec<T>> {
-  let from = from.as_ref();
-  let to = to.as_ref();
-
   match T::list_interpolation_strategy() {
     ListInterpolationStrategy::Discrete => {
-      if from.len() != to.len() {
-        return None;
-      }
-
-      Some(interpolate_pairwise_list(
-        from,
-        to,
-        from.len(),
-        progress,
-        sizing,
-        current_color,
-      ))
+      (from.len() == to.len()).then(|| from.iter().zip(to).map(|(a, b)| at.between(a, b)).collect())
     }
-    ListInterpolationStrategy::RepeatToLcm => {
-      interpolate_repeated_list(from, to, progress, sizing, current_color)
-    }
-    ListInterpolationStrategy::PadToLongestWithNeutral => {
-      interpolate_neutral_padded_list(from, to, progress, sizing, current_color)
-    }
+    ListInterpolationStrategy::RepeatToLcm => interpolate_repeated_list(from, to, at),
+    ListInterpolationStrategy::PadToLongestWithNeutral => (0..from.len().max(to.len()))
+      .map(|i| match (from.get(i), to.get(i)) {
+        (Some(a), Some(b)) => Some(at.between(a, b)),
+        (Some(a), None) => Some(at.between(a, &T::neutral_value_like(a)?)),
+        (None, Some(b)) => Some(at.between(&T::neutral_value_like(b)?, b)),
+        (None, None) => None,
+      })
+      .collect(),
   }
 }
 
-/// The lists repeated to their least common multiple and interpolated item by item, none when
-/// either is empty.
+/// Repeat both lists to their least common multiple before pairing items.
 pub(crate) fn interpolate_repeated_list<T: ComputedValue>(
   from: &[T],
   to: &[T],
-  progress: f32,
-  sizing: &SizingContext,
-  current_color: AbsoluteColor,
+  at: &InterpolationContext<'_>,
 ) -> Option<Vec<T>> {
   if from.is_empty() || to.is_empty() {
     return None;
   }
-
-  let output_len = lcm(from.len(), to.len()).min(MAX_INTERPOLATED_LIST_LEN);
-
-  Some(interpolate_pairwise_list(
-    from,
-    to,
-    output_len,
-    progress,
-    sizing,
-    current_color,
-  ))
-}
-
-fn interpolate_pairwise_list<T: ComputedValue>(
-  from: &[T],
-  to: &[T],
-  output_len: usize,
-  progress: f32,
-  sizing: &SizingContext,
-  current_color: AbsoluteColor,
-) -> Vec<T> {
-  (0..output_len)
-    .map(|index| {
-      T::interpolated(
-        &from[index % from.len()],
-        &to[index % to.len()],
-        progress,
-        sizing,
-        current_color,
-      )
-    })
-    .collect()
-}
-
-fn interpolate_neutral_padded_list<T: ComputedValue>(
-  from: &[T],
-  to: &[T],
-  progress: f32,
-  sizing: &SizingContext,
-  current_color: AbsoluteColor,
-) -> Option<Vec<T>> {
-  let output_len = from.len().max(to.len());
-
-  (0..output_len)
-    .map(|index| {
-      let from_value = if index < from.len() {
-        from.get(index).cloned()
-      } else {
-        to.get(index).and_then(T::neutral_value_like)
-      }?;
-      let to_value = if index < to.len() {
-        to.get(index).cloned()
-      } else {
-        from.get(index).and_then(T::neutral_value_like)
-      }?;
-
-      Some(T::interpolated(
-        &from_value,
-        &to_value,
-        progress,
-        sizing,
-        current_color,
-      ))
-    })
-    .collect()
+  let len = lcm(from.len(), to.len()).min(MAX_INTERPOLATED_LIST_LEN);
+  Some(
+    (0..len)
+      .map(|i| at.between(&from[i % from.len()], &to[i % to.len()]))
+      .collect(),
+  )
 }
 
 /// Serialize a style value to its CSS string representation.
@@ -760,6 +662,69 @@ pub(crate) use impl_comma_list_from_css;
 
 /// Treats the first keyword in each group as canonical and the rest as aliases.
 macro_rules! impl_css_enum {
+  (
+    $([$order:ident])?
+    $(#[$attr:meta])+
+    $vis:vis enum $name:ident {
+      $($(#[$variant_attr:meta])* $variant:ident => $canonical:literal $(| $alias:literal)*,)+
+      ;
+      $(#[$field_attr:meta])* $field:ident($ty:ty) => $tokens:expr $(, $parse:expr)?,
+    }
+  ) => {
+    $(#[$attr])*
+    $vis enum $name {
+      $($(#[$variant_attr])* $variant,)+
+      $(#[$field_attr])* $field($ty),
+    }
+
+    impl<'i> FromCss<'i> for $name {
+      const VALID_TOKENS: &'static [&'static str] = {
+        const KEYWORDS: &[&str] = &[$($canonical, $($alias,)*)+];
+        const LISTS: &[&[&str]] = $crate::style::impl_css_enum!(@tokens KEYWORDS, $tokens $(, $order)?);
+        &$crate::style::merge_token_lists::<{ $crate::style::merged_token_len(LISTS) }>(LISTS)
+      };
+
+      fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+        $(
+          if input.try_parse(|p| p.expect_ident_matching($canonical)).is_ok()
+            $(|| input.try_parse(|p| p.expect_ident_matching($alias)).is_ok())* {
+            return Ok(Self::$variant);
+          }
+        )+
+        $crate::style::impl_css_enum!(@parse $ty, input, mode $(, $parse)?).map(Self::$field)
+      }
+    }
+
+    impl ToCss for $name {
+      fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+        match self {
+          $(Self::$variant => dest.write_str($canonical),)+
+          Self::$field(value) => value.to_css(dest),
+        }
+      }
+    }
+
+    impl ComputedValue for $name {
+      fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
+        if let Self::$field(value) = self {
+          value.make_computed(sizing);
+        }
+      }
+
+      fn between(from: &Self, to: &Self, at: &$crate::style::InterpolationContext<'_>) -> Self {
+        match (from, to) {
+          (Self::$field(a), Self::$field(b)) => Self::$field(at.between(a, b)),
+          _ => $crate::style::discrete(from, to, at.progress),
+        }
+      }
+    }
+  };
+
+  (@tokens $keywords:ident, $values:expr) => { &[$keywords, $values] };
+  (@tokens $keywords:ident, $values:expr, value_first) => { &[$values, $keywords] };
+  (@parse $ty:ty, $input:ident, $mode:ident) => { <$ty>::from_css_in($input, $mode) };
+  (@parse $ty:ty, $input:ident, $mode:ident, $parse:expr) => { ($parse)($input, $mode) };
+
   (
     $([$($mode:ident)+])?
     $(#[$attr:meta])+
@@ -973,9 +938,11 @@ mod tests {
     interpolate_list(
       &repeats(from_len, BackgroundRepeatStyle::Repeat),
       &repeats(to_len, BackgroundRepeatStyle::NoRepeat),
-      0.75,
-      &sizing,
-      AbsoluteColor::BLACK,
+      &InterpolationContext {
+        progress: 0.75,
+        sizing: &sizing,
+        current_color: AbsoluteColor::BLACK,
+      },
     )
   }
 

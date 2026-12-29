@@ -1,26 +1,29 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete, impl_length_variant, unexpected_token,
+  ComputedValue, FromCss, Length, ParseMode, ParseResult, ToCss, impl_length_variant,
 };
-use cssparser::{Parser, Token, match_ignore_ascii_case};
+use cssparser::Parser;
 
-/// Represents a `width`/`height` value: a `<length-percentage>`, `auto`, or a CSS Sizing Level 3
-/// keyword. `fit-content(<length-percentage>)` is invalid here, as Chrome leaves it to grid tracks.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum Size {
-  /// A `<length-percentage>` or `auto`.
-  Length(Length),
-  /// `min-content`: the largest minimum content contribution.
-  MinContent,
-  /// `max-content`: the size that takes no soft wrap opportunity.
-  MaxContent,
-  /// `fit-content`: `max(min-content, min(max-content, stretch))`.
-  FitContent,
-  /// `stretch`: the size the box takes when it fills the available space.
-  Stretch,
+crate::style::impl_css_enum! {
+  [value_first]
+  /// Represents a `width`/`height` value: a `<length-percentage>`, `auto`, or a CSS Sizing Level 3
+  /// keyword. `fit-content(<length-percentage>)` is invalid here, as Chrome leaves it to grid tracks.
+  #[derive(Debug, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum Size {
+    /// `min-content`: the largest minimum content contribution.
+    MinContent => "min-content",
+    /// `max-content`: the size that takes no soft wrap opportunity.
+    MaxContent => "max-content",
+    /// `fit-content`: `max(min-content, min(max-content, stretch))`.
+    FitContent => "fit-content",
+    /// `stretch`: the size the box takes when it fills the available space.
+    Stretch => "stretch",
+    ;
+    /// A `<length-percentage>` or `auto`.
+    Length(Length) => &["<length>"],
+  }
 }
 
 impl Default for Size {
@@ -59,75 +62,6 @@ impl_length_variant!(NonNegative for Size);
 impl From<Length> for Size {
   fn from(length: Length) -> Self {
     Self::Length(length)
-  }
-}
-
-impl ComputedValue for Size {
-  impl_length_variant!(make_computed);
-
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from, to) {
-      (Self::Length(from), Self::Length(to)) => Self::Length(Length::interpolated(
-        from,
-        to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      _ => discrete(from, to, progress),
-    };
-  }
-}
-
-impl<'i> FromCss<'i> for Size {
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "<length>",
-    "min-content",
-    "max-content",
-    "fit-content",
-    "stretch",
-  ];
-
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(keyword) = input.try_parse(parse_sizing_keyword) {
-      return Ok(keyword);
-    }
-
-    Length::from_css_in(input, mode).map(Self::Length)
-  }
-}
-
-fn parse_sizing_keyword<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Size> {
-  let token = input.next()?.clone();
-
-  match &token {
-    Token::Ident(ident) => match_ignore_ascii_case! {ident,
-      "min-content" => Ok(Size::MinContent),
-      "max-content" => Ok(Size::MaxContent),
-      "fit-content" => Ok(Size::FitContent),
-      "stretch" => Ok(Size::Stretch),
-      _ => Err(unexpected_token!(Size, &token)),
-    },
-    _ => Err(unexpected_token!(Size, &token)),
-  }
-}
-
-impl ToCss for Size {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Length(length) => length.to_css(dest),
-      Self::MinContent => dest.write_str("min-content"),
-      Self::MaxContent => dest.write_str("max-content"),
-      Self::FitContent => dest.write_str("fit-content"),
-      Self::Stretch => dest.write_str("stretch"),
-    }
   }
 }
 

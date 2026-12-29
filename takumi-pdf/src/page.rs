@@ -313,11 +313,12 @@ impl PageDrawing<'_, '_, '_> {
     settle: Settle<'_>,
   ) -> Result<PagePlan, PdfError> {
     let selection = PageSelection::new(bands.page_ranges)?;
-    let root = PageContext::from_root(&self.inputs.context(page.viewport()), &node);
+    let initial = self.inputs.context(page.viewport());
+    let root = PageContext::from_root(&initial, &node);
     let pages = page.with_page_rules(&self.inputs.stylesheet, &root);
     let media = page.viewport();
     let page_boxes = PageBoxSource {
-      root: root.root_context(&self.inputs.context(media)),
+      root: root.root_context(&initial),
       styles: PerPage::of_names(
         self.inputs.stylesheet.page_names(),
         root.direction(),

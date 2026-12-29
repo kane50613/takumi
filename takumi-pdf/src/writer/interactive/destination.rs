@@ -5,12 +5,9 @@
 //! from a link. To achieve this, you can use destinations, which are associated with a page
 //! and a specific location on that page.
 
-use std::{
-  hash::{Hash, Hasher},
-  sync::Arc,
-};
+use std::hash::{Hash, Hasher};
 
-use pdf_writer::{Obj, Ref};
+use pdf_writer::Ref;
 use takumi_core::geometry::Point;
 
 use crate::writer::{
@@ -18,7 +15,7 @@ use crate::writer::{
 };
 
 #[derive(Debug)]
-struct XyzDestRepr {
+pub struct XyzDestination {
   page_index: usize,
   point: Point<f32>,
   /// The structure element the destination targets, if the caller tagged one.
@@ -27,7 +24,7 @@ struct XyzDestRepr {
   structure: Option<TagId>,
 }
 
-impl Hash for XyzDestRepr {
+impl Hash for XyzDestination {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.page_index.hash(state);
     self.point.x.to_bits().hash(state);
@@ -36,66 +33,39 @@ impl Hash for XyzDestRepr {
   }
 }
 
-impl PartialEq for XyzDestRepr {
-  fn eq(&self, other: &Self) -> bool {
-    self.page_index == other.page_index
-      && self.point.x == other.point.x
-      && self.point.y == other.point.y
-      && self.structure == other.structure
-  }
-}
-
-impl Eq for XyzDestRepr {}
-
-/// A destination pointing to a specific location at a specific page.
-#[derive(Clone, Hash, PartialEq, Eq, Debug)]
-pub struct XyzDestination(Arc<XyzDestRepr>);
-
 impl XyzDestination {
-  /// Writes a reference to the destination, whose object follows the last page.
-  pub(crate) fn write_ref(&self, sc: &mut SerializeContext, buffer: Obj) {
-    buffer.primitive(sc.register_xyz_destination(self.clone()));
-  }
-
-  /// Create a new XYZ destination. `page_index` should be the index (i.e. number) of the
-  /// target page, and point indicates the specific location on that page that should be
-  /// targeted. If the `page_index` is out of range, export will panic.
   pub fn new(page_index: usize, point: Point<f32>) -> Self {
-    Self(Arc::new(XyzDestRepr {
+    Self {
       page_index,
       point,
       structure: None,
-    }))
+    }
   }
 
   /// Targets the structure element carrying `id`, making this a structure
   /// destination. The tag tree must contain the id or export fails.
-  pub fn with_structure(self, id: TagId) -> Self {
-    Self(Arc::new(XyzDestRepr {
-      page_index: self.0.page_index,
-      point: self.0.point,
-      structure: Some(id),
-    }))
+  pub fn with_structure(mut self, id: TagId) -> Self {
+    self.structure = Some(id);
+    self
   }
 
   pub(crate) fn serialize(&self, sc: &mut SerializeContext, root_ref: Ref) {
     // A destination past the last page points at the last page.
     let Some(page_info) = sc
       .page_infos()
-      .get(self.0.page_index)
+      .get(self.page_index)
       .or_else(|| sc.page_infos().last())
     else {
       return;
     };
 
     let page_ref = page_info.reference;
-    let (x, y) =
-      page_root_transform(page_info.height).transform_point(self.0.point.x, self.0.point.y);
+    let (x, y) = page_root_transform(page_info.height).transform_point(self.point.x, self.point.y);
 
     let mut chunk = sc.new_chunk();
     let mut destination = chunk.destination(root_ref);
 
-    match self.0.structure.as_ref().and_then(|id| sc.tag_ref(id)) {
+    match self.structure.as_ref().and_then(|id| sc.tag_ref(id)) {
       Some(struct_ref) => destination.item(struct_ref),
       None => destination.item(page_ref),
     };

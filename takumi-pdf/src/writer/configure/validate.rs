@@ -15,8 +15,7 @@ use crate::{
   writer::{
     configure::PdfVersion,
     interchange::{embed::EmbedError, metadata::write_custom_schemas},
-    surface::Location,
-    text::{Font, GlyphId},
+    text::{FontId, GlyphId},
   },
 };
 
@@ -43,7 +42,7 @@ pub enum ValidationError {
   /// The PDF contains PostScript code, which is forbidden by some export formats.
   ///
   /// Occurs if a gradient with spread method `Repeat`/`Reflect` or a sweep gradient was used.
-  ContainsPostScript(Option<Location>),
+  ContainsPostScript,
   /// No CMYK ICC profile was provided, even though one is necessary.
   ///
   /// Occurs if the export format requires a device-independent color representation,
@@ -54,25 +53,25 @@ pub enum ValidationError {
   /// Can occur if a glyph could not be found in the font for a corresponding codepoint
   /// in the input text, or if it was explicitly mapped that way.
   ///
-  /// The third argument contains the text range of the glyph.
-  ContainsNotDefGlyph(Font, Option<Location>, String),
+  /// The second argument contains the text range of the glyph.
+  ContainsNotDefGlyph(FontId, String),
   /// A glyph was mapped to no codepoint at all, which is forbidden by some
   /// standards.
-  NoCodepointMapping(Font, GlyphId, Option<Location>),
+  NoCodepointMapping(FontId, GlyphId),
   /// A glyph was mapped either to the codepoint 0x0, 0xFEFF or 0xFFFE, which
   /// is forbidden by some standards.
   ///
   /// Can occur if those codepoints appeared in the input text, or were
   /// explicitly mapped to that glyph.
-  InvalidCodepointMapping(Font, GlyphId, char, Option<Location>),
+  InvalidCodepointMapping(FontId, GlyphId, char),
   /// A glyph was mapped to a codepoint in the Unicode private use area, which is forbidden
   /// by some standards, like for example PDF/A-2a.
   // Note that the standard doesn't explicitly forbid it, but instead requires an ActualText
   // attribute to be present. But we just completely forbid it, for simplicity.
-  UnicodePrivateArea(Font, GlyphId, char, Option<Location>),
+  UnicodePrivateArea(FontId, GlyphId, char),
   /// A font has a license that requires explicit permission of the legal owner for embedding
   /// but the standard requires font programs to be legally embeddable for universal rendering.
-  RestrictedLicense(Font),
+  RestrictedLicense(FontId),
   /// No document language was set via the metadata, even though it is required
   /// by the standard.
   NoDocumentLanguage,
@@ -80,21 +79,21 @@ pub enum ValidationError {
   /// the standard.
   NoDocumentTitle,
   /// A figure or formula is missing an alt text.
-  MissingAltText(Option<Location>),
+  MissingAltText,
   /// A heading is missing a title.
   MissingHeadingTitle,
   /// The document does not contain an outline.
   MissingDocumentOutline,
   /// An annotation is missing an alt text.
-  MissingAnnotationAltText(Option<Location>),
+  MissingAnnotationAltText,
   /// The date of the document is missing.
   // We need this because for some standards we need to add the
   // xmp:History attribute.
   MissingDocumentDate,
   /// The PDF contains an image with `interpolate` set to `true`.
-  ImageInterpolation(Option<Location>),
+  ImageInterpolation,
   /// The PDF contains an embedded file.
-  EmbeddedFile(EmbedError, Option<Location>),
+  EmbeddedFile(EmbedError),
   /// The PDF contains no tagging.
   MissingTagging,
 }
@@ -235,7 +234,7 @@ impl Archival {
       | ValidationError::ContainsNotDefGlyph(..)
       | ValidationError::RestrictedLicense(_)
       | ValidationError::MissingDocumentDate
-      | ValidationError::ImageInterpolation(_) => true,
+      | ValidationError::ImageInterpolation => true,
       ValidationError::NoDocumentTitle
       | ValidationError::MissingHeadingTitle
       | ValidationError::MissingDocumentOutline => false,
@@ -243,20 +242,18 @@ impl Archival {
       | ValidationError::TooLongName
       | ValidationError::TooManyIndirectObjects
       | ValidationError::TooHighQNestingLevel
-      | ValidationError::ContainsPostScript(_) => !four,
+      | ValidationError::ContainsPostScript => !four,
       ValidationError::NoDocumentLanguage
-      | ValidationError::MissingAltText(_)
-      | ValidationError::MissingAnnotationAltText(_)
+      | ValidationError::MissingAltText
+      | ValidationError::MissingAnnotationAltText
       | ValidationError::MissingTagging => accessible,
       ValidationError::UnicodePrivateArea(..) => accessible || four,
       ValidationError::NoCodepointMapping(..) | ValidationError::InvalidCodepointMapping(..) => {
         !matches!(self, Self::A2_B | Self::A3_B)
       }
-      ValidationError::EmbeddedFile(EmbedError::Existence, _) => !three && self != Self::A4F,
-      ValidationError::EmbeddedFile(EmbedError::MissingDate | EmbedError::MissingMimeType, _) => {
-        three
-      }
-      ValidationError::EmbeddedFile(EmbedError::MissingDescription, _) => three || self == Self::A4,
+      ValidationError::EmbeddedFile(EmbedError::Existence) => !three && self != Self::A4F,
+      ValidationError::EmbeddedFile(EmbedError::MissingDate | EmbedError::MissingMimeType) => three,
+      ValidationError::EmbeddedFile(EmbedError::MissingDescription) => three || self == Self::A4,
     }
   }
 
@@ -326,23 +323,22 @@ impl Accessibility {
       | ValidationError::InvalidCodepointMapping(..)
       | ValidationError::RestrictedLicense(_)
       | ValidationError::NoDocumentTitle
-      | ValidationError::MissingAltText(_)
+      | ValidationError::MissingAltText
       | ValidationError::MissingHeadingTitle
       | ValidationError::MissingDocumentOutline
-      | ValidationError::MissingAnnotationAltText(_)
-      | ValidationError::EmbeddedFile(EmbedError::MissingDescription, _)
+      | ValidationError::MissingAnnotationAltText
+      | ValidationError::EmbeddedFile(EmbedError::MissingDescription)
       | ValidationError::MissingTagging => true,
       ValidationError::TooLongString
       | ValidationError::TooLongName
       | ValidationError::TooManyIndirectObjects
       | ValidationError::TooHighQNestingLevel
-      | ValidationError::ContainsPostScript(_)
+      | ValidationError::ContainsPostScript
       | ValidationError::MissingCMYKProfile
       | ValidationError::UnicodePrivateArea(..)
-      | ValidationError::ImageInterpolation(_)
+      | ValidationError::ImageInterpolation
       | ValidationError::EmbeddedFile(
         EmbedError::Existence | EmbedError::MissingDate | EmbedError::MissingMimeType,
-        _,
       )
       | ValidationError::MissingDocumentDate => false,
     }

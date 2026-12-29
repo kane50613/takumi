@@ -1,9 +1,6 @@
 //! Paints that can be used for filling and stroking text or paths.
 
-use std::{
-  hash::{Hash, Hasher},
-  sync::Arc,
-};
+use std::sync::Arc;
 
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
 use takumi_core::{
@@ -19,7 +16,7 @@ use crate::writer::{
 };
 
 /// A linear gradient.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct LinearGradient {
   /// The x coordinate of the first point.
   pub x1: f32,
@@ -37,27 +34,10 @@ pub struct LinearGradient {
   ///
   /// Note that all stops need to be in the same color space.
   pub stops: Vec<Stop>,
-  /// Whether the gradient should be anti-aliased.
-  pub anti_alias: bool,
-}
-
-impl Eq for LinearGradient {}
-
-impl Hash for LinearGradient {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    self.x1.to_bits().hash(state);
-    self.y1.to_bits().hash(state);
-    self.x2.to_bits().hash(state);
-    self.y2.to_bits().hash(state);
-    self.transform.hash(state);
-    self.spread_method.hash(state);
-    self.stops.hash(state);
-    self.anti_alias.hash(state);
-  }
 }
 
 /// A radial gradient.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct RadialGradient {
   /// The x coordinate of the start circle.
   pub fx: f32,
@@ -73,40 +53,17 @@ pub struct RadialGradient {
   pub cr: f32,
   /// A transform that should be applied to the radial gradient.
   pub transform: Affine,
-  /// The spread method of the radial gradient.
-  ///
-  /// _Note_: The spread methods `Repeat`/`Reflect` are currently not supported
-  /// for radial gradients, and will fall back to `Pad`.
-  pub spread_method: SpreadMethod,
+
   /// The color stops of the radial gradient.
   ///
   /// Note that all stops need to be in the same color space.
   pub stops: Vec<Stop>,
-  /// Whether the gradient should be anti-aliased.
-  pub anti_alias: bool,
-}
-
-impl Eq for RadialGradient {}
-
-impl Hash for RadialGradient {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    self.fx.to_bits().hash(state);
-    self.fy.to_bits().hash(state);
-    self.fr.to_bits().hash(state);
-    self.cx.to_bits().hash(state);
-    self.cy.to_bits().hash(state);
-    self.cr.to_bits().hash(state);
-    self.transform.hash(state);
-    self.spread_method.hash(state);
-    self.stops.hash(state);
-    self.anti_alias.hash(state);
-  }
 }
 
 /// A sweep gradient.
 ///
 /// Angles start from the right and go counter-clockwise with increasing values.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct SweepGradient {
   /// The x coordinate of the center.
   pub cx: f32,
@@ -124,30 +81,13 @@ pub struct SweepGradient {
   ///
   /// Note that all stops need to be in the same color space.
   pub stops: Vec<Stop>,
-  /// Whether the gradient should be anti-aliased.
-  pub anti_alias: bool,
-}
-
-impl Eq for SweepGradient {}
-
-impl Hash for SweepGradient {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    self.cx.to_bits().hash(state);
-    self.cy.to_bits().hash(state);
-    self.start_angle.to_bits().hash(state);
-    self.end_angle.to_bits().hash(state);
-    self.transform.hash(state);
-    self.spread_method.hash(state);
-    self.stops.hash(state);
-    self.anti_alias.hash(state);
-  }
 }
 
 /// A pattern.
 ///
 /// IMPORTANT: Note that you must only use a mask in the document that you created it with!
 /// If you use it in a different document, you will end up with an invalid PDF file.
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug)]
 pub struct Pattern {
   /// The stream of the pattern.
   pub stream: Stream,
@@ -159,19 +99,8 @@ pub struct Pattern {
   pub height: f32,
 }
 
-impl Eq for Pattern {}
-
-impl Hash for Pattern {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    self.stream.hash(state);
-    self.transform.hash(state);
-    self.width.to_bits().hash(state);
-    self.height.to_bits().hash(state);
-  }
-}
-
-#[derive(Debug, PartialEq, Eq, Hash, Clone)]
-pub(crate) enum InnerPaint {
+#[derive(Debug, Clone)]
+pub enum Paint {
   Color(Color),
   LinearGradient(LinearGradient),
   RadialGradient(RadialGradient),
@@ -179,18 +108,10 @@ pub(crate) enum InnerPaint {
   Pattern(Arc<Pattern>),
 }
 
-/// A paint.
-///
-/// You cannot construct this type directly, but instead can convert
-/// into it by calling `into` on the various types of paint, such as linear
-/// gradients and patterns.
-#[derive(Debug, Hash, Eq, PartialEq, Clone)]
-pub struct Paint(pub(crate) InnerPaint);
-
 impl Paint {
   pub(crate) fn as_rgb(&self) -> Option<rgb::Color> {
-    match &self.0 {
-      InnerPaint::Color(c) => Some(c.as_rgb()),
+    match self {
+      Paint::Color(c) => Some(c.as_rgb()),
       _ => None,
     }
   }
@@ -198,48 +119,48 @@ impl Paint {
 
 impl From<rgb::Color> for Paint {
   fn from(value: rgb::Color) -> Self {
-    Paint(InnerPaint::Color(value.into()))
+    Paint::Color(value.into())
   }
 }
 
 impl From<luma::Color> for Paint {
   fn from(value: luma::Color) -> Self {
-    Paint(InnerPaint::Color(value.into()))
+    Paint::Color(value.into())
   }
 }
 
 impl From<Color> for Paint {
   fn from(value: Color) -> Self {
-    Paint(InnerPaint::Color(value))
+    Paint::Color(value)
   }
 }
 
 impl From<LinearGradient> for Paint {
   fn from(value: LinearGradient) -> Self {
-    Paint(InnerPaint::LinearGradient(value))
+    Paint::LinearGradient(value)
   }
 }
 
 impl From<RadialGradient> for Paint {
   fn from(value: RadialGradient) -> Self {
-    Paint(InnerPaint::RadialGradient(value))
+    Paint::RadialGradient(value)
   }
 }
 
 impl From<SweepGradient> for Paint {
   fn from(value: SweepGradient) -> Self {
-    Paint(InnerPaint::SweepGradient(value))
+    Paint::SweepGradient(value)
   }
 }
 
 impl From<Pattern> for Paint {
   fn from(value: Pattern) -> Self {
-    Paint(InnerPaint::Pattern(Arc::new(value)))
+    Paint::Pattern(Arc::new(value))
   }
 }
 
 /// A color stop in a gradient.
-#[derive(Debug, Hash, Eq, PartialEq, Clone)]
+#[derive(Debug, Hash, Eq, PartialEq, Clone, Copy)]
 pub struct Stop {
   /// The normalized offset of the stop.
   pub offset: NormalizedF32,
@@ -271,7 +192,7 @@ pub(crate) fn line_join_style(join: LineJoin) -> LineJoinStyle {
 pub(crate) const PDF_MITER_LIMIT: f32 = 10.0;
 
 /// A stroke: its paint and opacity, and the outline it draws.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub struct Stroke {
   /// The paint of the stroke.
   pub paint: Paint,
@@ -297,7 +218,7 @@ impl Stroke {
 }
 
 /// A fill.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub struct Fill {
   /// The paint of the fill.
   pub paint: Paint,

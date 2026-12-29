@@ -27,42 +27,26 @@ use crate::writer::{Data, num::FiniteF32, text::GlyphId, util::Prehashed};
 #[derive(Clone, Hash, Eq, PartialEq)]
 pub struct Font(Arc<Prehashed<Repr>>);
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct FontId(u128);
 impl Font {
-  /// Create a new font from some data. If you want to create a variable font at a specific
-  /// location, use [`Font::new_variable`] instead.
-  ///
-  /// The `index` indicates the index that should be
-  /// associated with this font for TrueType collections, otherwise this value should be
-  /// set to 0.
-  ///
-  /// Returns `None` if the index is invalid or the font couldn't be read.
-  pub fn new(data: Data, index: u32) -> Option<Self> {
-    Self::new_variable(data, index, &[])
+  pub(crate) fn id(&self) -> FontId {
+    FontId(self.0.fingerprint())
   }
-
-  /// Like [`Font::new`], creates a new font from some data, but allows you to specify
-  /// variation coordinates in case the font is variable.
   pub fn new_variable(data: Data, index: u32, variation_coords: &[(Tag, f32)]) -> Option<Self> {
     let font_info = FontInfo::new(data.as_ref(), index, variation_coords)?;
 
-    Font::new_with_info(data, Arc::new(font_info))
-  }
-
-  fn new_with_info(data: Data, font_info: Arc<FontInfo>) -> Option<Self> {
-    let yoke_data = YokeData {
-      data,
-      location: font_info.location.clone(),
-    };
+    let yoke_data = YokeData { data, font_info };
 
     let font_ref_yoke = Yoke::<FontRefYoke<'static>, Box<YokeData>>::try_attach_to_cart(
       Box::new(yoke_data),
       |data| {
-        let font_ref = FontRef::from_index(data.data.as_ref(), font_info.index)?;
+        let font_ref = FontRef::from_index(data.data.as_ref(), data.font_info.index)?;
 
         Ok::<_, ReadError>(FontRefYoke {
-          font_ref: font_ref.clone(),
-          glyph_metrics: font_ref.glyph_metrics(Size::unscaled(), &data.location),
+          glyph_metrics: font_ref.glyph_metrics(Size::unscaled(), &data.font_info.location),
           outline_glyphs: font_ref.outline_glyphs(),
+          font_ref,
         })
       },
     )
@@ -70,14 +54,13 @@ impl Font {
 
     Some(Font(Arc::new(Prehashed::new(Repr {
       font_ref_yoke,
-      font_info,
       advance_widths: AdvanceWidths::default(),
       codepoints: OnceLock::new(),
     }))))
   }
 
   pub(crate) fn postscript_name(&self) -> Option<&str> {
-    self.0.font_info.postscript_name.as_deref()
+    self.font_info().postscript_name.as_deref()
   }
 
   /// Return the index of the font.
@@ -85,57 +68,57 @@ impl Font {
     self.font_info().index
   }
 
-  pub(crate) fn font_info(&self) -> Arc<FontInfo> {
-    self.0.font_info.clone()
+  pub(crate) fn font_info(&self) -> &FontInfo {
+    &self.0.font_ref_yoke.backing_cart().font_info
   }
 
   pub(crate) fn variation_coordinates(&self) -> &[(Tag, FiniteF32)] {
-    &self.0.font_info.var_coords
+    &self.font_info().var_coords
   }
 
   pub(crate) fn cap_height(&self) -> Option<f32> {
-    self.0.font_info.cap_height.map(|n| n.get())
+    self.font_info().cap_height.map(|n| n.get())
   }
 
   pub(crate) fn ascent(&self) -> f32 {
-    self.0.font_info.ascent.get()
+    self.font_info().ascent.get()
   }
 
   pub(crate) fn weight(&self) -> f32 {
-    self.0.font_info.weight.get()
+    self.font_info().weight.get()
   }
 
   pub(crate) fn stretch(&self) -> f32 {
-    self.0.font_info.stretch.get()
+    self.font_info().stretch.get()
   }
 
   pub(crate) fn descent(&self) -> f32 {
-    self.0.font_info.descent.get()
+    self.font_info().descent.get()
   }
 
   pub(crate) fn num_glyphs(&self) -> u32 {
-    self.0.font_info.num_glyphs
+    self.font_info().num_glyphs
   }
 
   pub(crate) fn is_monospaced(&self) -> bool {
-    self.0.font_info.is_monospaced
+    self.font_info().is_monospaced
   }
 
   pub(crate) fn italic_angle(&self) -> f32 {
-    self.0.font_info.italic_angle.get()
+    self.font_info().italic_angle.get()
   }
 
   /// The units per em of the font.
   pub fn units_per_em(&self) -> f32 {
-    self.0.font_info.units_per_em as f32
+    self.font_info().units_per_em as f32
   }
 
   pub(crate) fn bbox(&self) -> Rect<f32> {
-    self.0.font_info.global_bbox
+    self.font_info().global_bbox
   }
 
   pub(crate) fn location_ref(&self) -> LocationRef<'_> {
-    (&self.0.font_info.location).into()
+    (&self.font_info().location).into()
   }
 
   pub(crate) fn font_ref(&self) -> &FontRef<'_> {
@@ -208,7 +191,7 @@ impl Debug for Font {
 
 struct YokeData {
   data: Data,
-  location: Location,
+  font_info: FontInfo,
 }
 
 /// `FontInfo` holds basic information about the font which is necessary
@@ -245,7 +228,6 @@ pub(crate) struct FontInfo {
 }
 
 struct Repr {
-  font_info: Arc<FontInfo>,
   font_ref_yoke: Yoke<FontRefYoke<'static>, Box<YokeData>>,
   /// Each glyph's advance once read: a variable font recomputes it from its variation store on
   /// every read, and a document reads the same few glyphs again and again.
@@ -299,7 +281,7 @@ impl Hash for Repr {
     // u32. The proper way would be to hash the whole font data, but this is just too expensive.
     // However, the odds of the checksum AND all font metrics (including font name) being the same
     // with the font being different is diminishingly low.
-    self.font_info.hash(state);
+    self.font_ref_yoke.backing_cart().font_info.hash(state);
   }
 }
 

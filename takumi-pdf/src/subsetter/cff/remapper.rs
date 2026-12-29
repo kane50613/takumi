@@ -1,20 +1,13 @@
 use crate::subsetter::{cff::number::StringId, remapper::Remapper};
-use std::{
-  borrow::Cow,
-  collections::{BTreeMap, HashMap},
-};
+use std::{borrow::Cow, collections::HashMap};
 
+use indexmap::IndexSet;
 pub type FontDictRemapper = Remapper<u8, u8>;
 
 /// Remap old SIDs to new SIDs, and also allow the insertion of
 /// new strings.
 pub struct SidRemapper<'a> {
-  /// Next SID to be assigned.
-  counter: StringId,
-  /// A map from SIDs to their corresponding string.
-  sid_to_string: BTreeMap<StringId, Cow<'a, [u8]>>,
-  /// A map from strings to their corresponding SID (so the reverse of `sid_to_string`).
-  string_to_sid: HashMap<Cow<'a, [u8]>, StringId>,
+  strings: IndexSet<Cow<'a, [u8]>>,
   /// A map from old SIDs to new SIDs.
   old_sid_to_new_sid: HashMap<StringId, StringId>,
 }
@@ -22,15 +15,13 @@ pub struct SidRemapper<'a> {
 impl<'a> SidRemapper<'a> {
   pub fn new() -> Self {
     Self {
-      counter: StringId(StringId::STANDARD_STRING_LEN),
-      sid_to_string: BTreeMap::new(),
-      string_to_sid: HashMap::new(),
+      strings: IndexSet::new(),
       old_sid_to_new_sid: HashMap::new(),
     }
   }
 
   pub fn get(&self, string: &[u8]) -> Option<StringId> {
-    self.string_to_sid.get(string).copied()
+    self.strings.get_index_of(string).map(Self::sid)
   }
 
   /// Get the new SID to a correpsonding old SID.
@@ -39,28 +30,19 @@ impl<'a> SidRemapper<'a> {
   }
 
   /// Remap a string.
-  pub fn remap(&mut self, string: impl Into<Cow<'a, [u8]>> + Clone) -> StringId {
-    *self
-      .string_to_sid
-      .entry(string.clone().into())
-      .or_insert_with(|| {
-        let value = self.counter;
-        self.sid_to_string.insert(value, string.into());
-        // A CFF font addresses at most 65,535 strings, so only strings past that share the last
-        // id.
-        if let Some(next) = self.counter.0.checked_add(1) {
-          self.counter = StringId(next);
-        }
-
-        value
-      })
+  pub fn remap(&mut self, string: impl Into<Cow<'a, [u8]>>) -> StringId {
+    let (index, _) = self.strings.insert_full(string.into());
+    Self::sid(index)
+  }
+  fn sid(index: usize) -> StringId {
+    StringId(StringId::STANDARD_STRING_LEN.saturating_add(u16::try_from(index).unwrap_or(u16::MAX)))
   }
 
   /// Remap an old SID and its corresponding string.
   pub fn remap_with_old_sid(
     &mut self,
     sid: StringId,
-    string: impl Into<Cow<'a, [u8]>> + Clone,
+    string: impl Into<Cow<'a, [u8]>>,
   ) -> StringId {
     if let Some(new_sid) = self.old_sid_to_new_sid.get(&sid) {
       *new_sid
@@ -73,7 +55,10 @@ impl<'a> SidRemapper<'a> {
 
   /// Returns an iterator over the strings, ordered by their new SID.
   pub fn sorted_strings(&self) -> impl Iterator<Item = &Cow<'_, [u8]>> + '_ {
-    self.sid_to_string.values()
+    self
+      .strings
+      .iter()
+      .take(usize::from(u16::MAX - StringId::STANDARD_STRING_LEN) + 1)
   }
 }
 

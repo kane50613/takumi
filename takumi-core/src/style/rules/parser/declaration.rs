@@ -95,7 +95,7 @@ impl StyleDeclarationParser<'_> {
       }
     }
 
-    if lossy {
+    if !dropped.is_empty() {
       let set = block.longhands();
       self
         .warnings
