@@ -1,47 +1,22 @@
 //! Tailwind's utilities and variables as sorted tables, which `scripts/tailwind-table.mts` writes
 //! by asking Tailwind's own compiler.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, cmp::Ordering, iter, ops::Range, sync::LazyLock};
 
 use super::is_ident_byte;
-use crate::style::rules::selector::hash_ascii_case_insensitive;
 
 /// A row for each utility: its name, the values it takes, its CSS, and what it sorts by where its
 /// declarations do not tell.
-static UTILITIES: Table = {
-  const TEXT: &str = include_str!("utilities.txt");
-  static SLOTS: [u16; count_slots(TEXT)] = index(TEXT);
-
-  Table {
-    text: TEXT,
-    slots: &SLOTS,
-  }
-};
+static UTILITIES: LazyLock<Table> = LazyLock::new(|| Table::new(include_str!("utilities.txt")));
 /// A row for each variable of the default theme with its value, the shades of a colour sharing one,
 /// and for each property with its initial value where Tailwind registers it, where it sorts, and
 /// the value many utilities give it, which `=filter` stands for.
-static VARIABLES: Table = {
-  const TEXT: &str = include_str!("variables.txt");
-  static SLOTS: [u16; count_slots(TEXT)] = index(TEXT);
-
-  Table {
-    text: TEXT,
-    slots: &SLOTS,
-  }
-};
-/// How many shades a colour has.
-const SHADES: usize = 11;
+static VARIABLES: LazyLock<Table> = LazyLock::new(|| Table::new(include_str!("variables.txt")));
 /// A row for each variant that selects or asks something of the page: its name, where it sorts, and
 /// the condition, `{}` standing for its value.
-static VARIANTS: Table = {
-  const TEXT: &str = include_str!("variants.txt");
-  static SLOTS: [u16; count_slots(TEXT)] = index(TEXT);
-
-  Table {
-    text: TEXT,
-    slots: &SLOTS,
-  }
-};
+static VARIANTS: LazyLock<Table> = LazyLock::new(|| Table::new(include_str!("variants.txt")));
+/// How many shades a colour has.
+const SHADES: usize = 11;
 /// What Tailwind's own variables start with, which both tables write `$`.
 const REGISTERED_PREFIX: &str = "--tw-";
 
@@ -59,32 +34,44 @@ pub(super) struct UtilityRow {
 
 /// Where the variant `name` sorts, and its condition.
 pub(super) fn variant(name: &str) -> Option<(u8, &'static str)> {
-  let (rank, condition) = VARIANTS.rows(name).next()?.split_once('\t')?;
+  let (rank, condition) = VARIANTS.find(name)?.split_once('\t')?;
 
   Some((rank.parse().ok()?, condition))
 }
 
-/// The rows of the utility `name`.
-pub(super) fn utility(name: &str) -> impl Iterator<Item = UtilityRow> + Clone {
-  UTILITIES.rows(name).map(|row| {
-    let mut columns = row.split('\t');
+/// The utilities whose name is `token`, or what it has before one of its dashes, the longest first:
+/// the length of the name, and its rows.
+pub(super) fn utilities(
+  token: &str,
+) -> impl Iterator<Item = (usize, impl Iterator<Item = UtilityRow> + Clone + use<>)> {
+  UTILITIES.roots(token).map(|(length, rows)| {
+    let rows = rows.map(move |row| {
+      let mut columns = UTILITIES.after_name(row, length).split('\t');
 
-    UtilityRow {
-      values: columns.next().unwrap_or_default(),
-      css: columns.next().unwrap_or_default(),
-      sort: columns.next(),
-    }
+      UtilityRow {
+        values: columns.next().unwrap_or_default(),
+        css: columns.next().unwrap_or_default(),
+        sort: columns.next(),
+      }
+    });
+
+    (length, rows)
   })
+}
+
+/// The columns of the property `name`, which a table may have written with `$`.
+fn property(name: &str) -> Option<impl Iterator<Item = &'static str>> {
+  let row = match name.strip_prefix(REGISTERED_PREFIX) {
+    Some(rest) => VARIABLES.find(&format!("${rest}")),
+    None => VARIABLES.find(name),
+  };
+
+  row.map(|row| row.split('\t'))
 }
 
 /// Where the property `name` sorts.
 pub(super) fn property_order(name: &str) -> Option<u16> {
-  let row = match name.strip_prefix(REGISTERED_PREFIX) {
-    Some(rest) => VARIABLES.rows(&format!("${rest}")).next(),
-    None => VARIABLES.rows(name).next(),
-  };
-
-  row?.split('\t').nth(1)?.parse().ok()
+  property(name)?.nth(1)?.parse().ok()
 }
 
 /// The default theme's value of `name`.
@@ -92,32 +79,32 @@ pub(super) fn theme_variable(name: &str) -> Option<Cow<'static, str>> {
   if !name.starts_with("--") {
     return None;
   }
-  if let Some(value) = VARIABLES.rows(name).next() {
-    return (value.len() != SHADES * 6 || !name.starts_with("--color-")).then_some(value.into());
+
+  let (length, mut rows) = VARIABLES.roots(name).next()?;
+  let value = VARIABLES.after_name(rows.next()?, length);
+  let is_palette = name.starts_with("--color-") && value.len() == SHADES * 6;
+
+  if length == name.len() {
+    return (!is_palette).then_some(value.into());
   }
 
-  if !name.starts_with("--color-") {
-    return None;
-  }
-
-  let (color, shade) = name.rsplit_once('-')?;
-  let shade = match shade {
+  let shade = match &name[length + 1..] {
     "50" => 0,
     "950" => 10,
-    _ => shade
+    shade => shade
       .strip_suffix("00")
+      .filter(|hundreds| hundreds.len() == 1)
       .and_then(|hundreds| hundreds.parse::<usize>().ok())
-      .filter(|hundreds| (1..10).contains(hundreds) && shade.len() == 3)?,
+      .filter(|&hundreds| hundreds > 0)?,
   };
-  let shades = VARIABLES.rows(color).next()?;
 
-  Some(format!("#{}", shades.get(shade * 6..shade * 6 + 6)?).into())
+  is_palette.then(|| format!("#{}", &value[shade * 6..shade * 6 + 6]).into())
 }
 
 /// The name and value of the declaration `text`.
 pub(super) fn declaration(text: &'static str) -> Option<(Cow<'static, str>, Cow<'static, str>)> {
   let (name, value) = match text.strip_prefix('=') {
-    Some(name) => (name, VARIABLES.rows(name).next()?.split('\t').nth(2)?),
+    Some(name) => (name, property(name)?.nth(2)?),
     None => text.split_once(':')?,
   };
   let name = match name.strip_prefix('$') {
@@ -158,146 +145,171 @@ fn written_out(css: &'static str) -> Cow<'static, str> {
 /// The names of the default theme's variables that start with `prefix`.
 pub(super) fn theme_variables(prefix: &str) -> impl Iterator<Item = &'static str> + use<'_> {
   VARIABLES
-    .text
-    .lines()
-    .filter(move |row| row.starts_with(prefix))
-    .filter_map(|row| row.split('\t').next())
+    .names()
+    .filter(move |name| name.starts_with(prefix))
 }
 
 /// The initial value of a variable Tailwind registers with `@property`, none of which inherit,
 /// empty when it has none.
 pub(super) fn registered_variable(name: &str) -> Option<Cow<'static, str>> {
-  let row = VARIABLES
-    .rows(&format!("${}", name.strip_prefix(REGISTERED_PREFIX)?))
-    .next()?;
+  let mut columns = name
+    .starts_with(REGISTERED_PREFIX)
+    .then(|| property(name))??;
 
-  row.split('\t').next().map(written_out)
+  columns.next().map(written_out)
 }
 
-/// Rows of a name, a tab and what the name stands for, those of one name together.
+/// Rows of a name, a tab and what the name stands for, in the order of their names.
 struct Table {
   text: &'static str,
-  /// Where the first row of each name starts, by the name's hash and then the next free slot.
-  slots: &'static [u16],
-}
-
-/// A slot no name takes.
-const EMPTY: u16 = u16::MAX;
-
-/// The end of the name that starts at `at` in `text`.
-const fn name_end(text: &[u8], mut at: usize) -> usize {
-  while text[at] != b'\t' && text[at] != b'\n' {
-    at += 1;
-  }
-  at
-}
-
-/// The start of the first row after `at` in `text` whose name is not the one at `at`.
-const fn next_name(text: &[u8], at: usize) -> usize {
-  let length = name_end(text, at) - at;
-  let mut row = at;
-
-  loop {
-    while text[row] != b'\n' {
-      row += 1;
-    }
-    row += 1;
-
-    let mut same = 0;
-
-    while row < text.len() && same < length && text[row + same] == text[at + same] {
-      same += 1;
-    }
-    if row == text.len() || same < length || name_end(text, row) != row + length {
-      return row;
-    }
-  }
-}
-
-/// How many slots the names of `text` take, at most four in five of them in use.
-const fn count_slots(text: &str) -> usize {
-  let (text, mut names, mut at) = (text.as_bytes(), 0_usize, 0);
-
-  while at < text.len() {
-    names += 1;
-    at = next_name(text, at);
-  }
-  (names * 5 / 4).next_power_of_two()
-}
-
-const fn index<const SLOTS: usize>(text: &str) -> [u16; SLOTS] {
-  assert!(text.len() < EMPTY as usize);
-
-  let (bytes, mut slots, mut at) = (text.as_bytes(), [EMPTY; SLOTS], 0);
-
-  while at < bytes.len() {
-    let (_, name) = text.split_at(at);
-    let (name, _) = name.split_at(name_end(bytes, at) - at);
-    let mut slot = hash_ascii_case_insensitive(name) as usize % SLOTS;
-
-    while slots[slot] != EMPTY {
-      slot = (slot + 1) % SLOTS;
-    }
-    slots[slot] = at as u16;
-    at = next_name(bytes, at);
-  }
-  slots
+  /// Where each row starts, and the end of the text.
+  starts: Box<[u16]>,
 }
 
 impl Table {
-  /// What follows `name` in each of its rows.
-  fn rows(&'static self, name: &str) -> impl Iterator<Item = &'static str> + Clone {
-    let size = self.slots.len();
-    let mut slot = hash_ascii_case_insensitive(name) as usize % size;
-    let mut rest = "";
+  fn new(text: &'static str) -> Self {
+    let ends = text.match_indices('\n').map(|(at, _)| at as u16 + 1);
 
-    while self.slots[slot] != EMPTY {
-      let row = &self.text[usize::from(self.slots[slot])..];
-
-      if after_name(row, name).is_some() {
-        rest = row;
-        break;
-      }
-      slot = (slot + 1) % size;
+    Self {
+      text,
+      starts: iter::once(0).chain(ends).collect(),
     }
+  }
 
-    let length = name.len();
-    let name = &rest[..length.min(rest.len())];
+  fn len(&self) -> usize {
+    self.starts.len() - 1
+  }
 
-    std::iter::from_fn(move || {
-      let row = after_name(rest, name).filter(|_| !rest.is_empty())?;
-      let end = row.bytes().position(|byte| byte == b'\n')?;
+  /// The row `index`.
+  fn row(&self, index: usize) -> &'static str {
+    &self.text[usize::from(self.starts[index])..usize::from(self.starts[index + 1]) - 1]
+  }
 
-      rest = &row[end + 1..];
-      Some(&row[..end])
+  /// What the row `index` has after a name of `length`.
+  fn after_name(&self, index: usize, length: usize) -> &'static str {
+    self.row(index).get(length + 1..).unwrap_or_default()
+  }
+
+  /// The names of the rows.
+  fn names(&self) -> impl Iterator<Item = &'static str> {
+    (0..self.len()).filter_map(|index| self.row(index).split('\t').next())
+  }
+
+  /// What the first row of `name` stands for.
+  fn find(&self, name: &str) -> Option<&'static str> {
+    let (length, mut rows) = self.roots(name).next()?;
+
+    (length == name.len())
+      .then(|| rows.next())?
+      .map(|row| self.after_name(row, length))
+  }
+
+  /// How many of the first `end` rows have a name that is not after `name`.
+  fn count_to(&self, name: &str, end: usize) -> usize {
+    let text = self.text.as_bytes();
+
+    self.starts[..end].partition_point(|&start| {
+      let row = &text[usize::from(start)..];
+      let shared = name.len().min(row.len());
+
+      match row[..shared].cmp(name.as_bytes()) {
+        Ordering::Equal => matches!(row.get(shared), Some(b'\t' | b'\n')),
+        order => order.is_lt(),
+      }
     })
   }
-}
 
-/// What follows `name` and its tab in `rows`, up to the end of the table, if they start with it.
-fn after_name<'t>(rows: &'t str, name: &str) -> Option<&'t str> {
-  let rest = rows.strip_prefix(name)?;
+  /// The names that are `token`, or what it has before one of its dashes, the longest first: the
+  /// length of each, and its rows.
+  fn roots(&self, token: &str) -> impl Iterator<Item = (usize, Range<usize>)> {
+    let mut rest = token.len();
+    let mut end = self.len();
 
-  rest
-    .strip_prefix('\t')
-    .or_else(|| rest.starts_with('\n').then_some(rest))
+    iter::from_fn(move || {
+      while rest > 0 {
+        end = self.count_to(&token[..rest], end);
+
+        // Every name that `token` starts with stands before this one, and is in what they share.
+        let row = self.row(end.checked_sub(1)?).as_bytes();
+        let token = &token.as_bytes()[..rest];
+        let shared = row.iter().zip(token).take_while(|(a, b)| a == b).count();
+        let is_end = |row: &[u8]| row.get(shared).is_none_or(|&byte| byte == b'\t');
+        let is_root = is_end(row) && token.get(shared).is_none_or(|&byte| byte == b'-');
+        let searched = if is_root {
+          shared
+        } else {
+          rest.min(shared + 1)
+        };
+
+        rest = token[..searched]
+          .iter()
+          .rposition(|&byte| byte == b'-')
+          .unwrap_or(0);
+
+        if is_root {
+          let last = end;
+
+          while end > 0
+            && let other = self.row(end - 1).as_bytes()
+            && other.starts_with(&row[..shared])
+            && is_end(other)
+          {
+            end -= 1;
+          }
+          return Some((shared, end..last));
+        }
+      }
+      None
+    })
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
 
-  #[test]
-  fn every_row_is_found_by_its_name() {
-    for table in [&UTILITIES, &VARIABLES, &VARIANTS] {
-      assert!(table.text.is_ascii());
-      for row in table.text.lines() {
-        let (name, rest) = row.split_once('\t').unwrap_or((row, ""));
+  /// The names `token` starts with, found by asking for each.
+  fn expected_roots(table: &Table, token: &str) -> Vec<usize> {
+    let mut lengths: Vec<usize> = table
+      .names()
+      .filter(|name| {
+        token
+          .strip_prefix(name)
+          .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+      })
+      .map(str::len)
+      .collect();
 
-        assert!(table.rows(name).any(|found| found == rest), "{name}");
+    lengths.dedup();
+    lengths.reverse();
+    lengths
+  }
+
+  #[test]
+  fn every_row_is_found_by_its_name_and_by_a_longer_one() {
+    for table in [&*UTILITIES, &*VARIABLES, &*VARIANTS] {
+      assert!(table.text.is_ascii());
+      assert!(table.names().is_sorted());
+      for name in table.names() {
+        for token in [name.to_owned(), format!("{name}-4"), format!("{name}x-a-b")] {
+          let found: Vec<usize> = table.roots(&token).map(|(length, _)| length).collect();
+
+          assert_eq!(found, expected_roots(table, &token), "{token}");
+        }
+
+        let (_, rows) = table.roots(name).next().unwrap();
+        let count = table.names().filter(|other| *other == name).count();
+
+        assert_eq!(rows.len(), count, "{name}");
+        assert!(
+          rows
+            .into_iter()
+            .all(|row| table.names().nth(row) == Some(name)),
+          "{name}"
+        );
       }
-      for name in ["", "nonsense", "~"] {
-        assert!(table.rows(name).next().is_none(), "{name}");
+      for token in ["", "-", "~", "nonsense", "é-ü"] {
+        assert!(table.roots(token).next().is_none(), "{token}");
       }
     }
   }
