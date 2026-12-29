@@ -119,7 +119,7 @@ impl<'c> InlineNode<'c> {
     if self.should_apply_text_fit(data) || self.block.context.style.line_clamp().is_some() {
       return None;
     }
-    let mut state = InlineBoxState::new(0, &self.block.context, &data.fonts);
+    let mut state = InlineBoxState::new(0, &self.block.context);
     state.compute_text_metrics(None);
     if state.include_used_fonts {
       state.accumulate_used_fonts(shape.run_fonts(), 1.0);

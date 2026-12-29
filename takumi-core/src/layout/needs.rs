@@ -366,11 +366,7 @@ impl NeedsCollector {
           self.needs.images.insert(src.to_string());
         }
       } else {
-        self.add_text(
-          context.fonts(),
-          &data.fonts.get(object.context()),
-          item_text,
-        );
+        self.add_text(context.fonts(), &object.context().inline_font(), item_text);
       }
     }
 

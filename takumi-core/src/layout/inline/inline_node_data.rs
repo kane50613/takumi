@@ -3,7 +3,6 @@
 
 use std::{
   cell::{Cell, OnceCell, RefCell},
-  fmt::{self, Debug, Formatter},
   ops::Range,
   ptr,
   rc::Rc,
@@ -20,8 +19,7 @@ use super::{
 };
 use crate::{
   context::RenderContext,
-  font_style::SizedFontStyle,
-  fonts::{font::Font, font_description::FontDescription, font_height::FontHeight},
+  fonts::font_height::FontHeight,
   layout::min_max_sizes::MinMaxSizes,
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
@@ -109,7 +107,6 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) has_out_of_flow_positioned: bool,
   pub(crate) is_bisect_line_break_disabled: bool,
   pub(crate) is_score_line_break_disabled: bool,
-  pub(crate) fonts: StyleFonts,
   /// The soft wrap opportunities of `text_content` per break type, which every line breaking pass
   /// shares.
   pub(crate) break_opportunities: RefCell<BreakOpportunities>,
@@ -278,33 +275,6 @@ impl<'c> InlineNodeData<'c> {
     }
 
     open_items
-  }
-}
-
-/// Blink's `ComputedStyle::GetFont`. Each key names a style borrowed from the same render tree as the items.
-#[derive(Default)]
-pub(crate) struct StyleFonts {
-  fonts: RefCell<FxHashMap<*const RenderContext, Rc<Font>>>,
-}
-
-impl StyleFonts {
-  pub(crate) fn get(&self, context: &RenderContext) -> Rc<Font> {
-    let mut fonts = self.fonts.borrow_mut();
-    let font = fonts.entry(ptr::from_ref(context)).or_insert_with(|| {
-      let description = FontDescription::new(&SizedFontStyle::from_style(&context.style, context));
-
-      Rc::new(context.font(description))
-    });
-
-    Rc::clone(font)
-  }
-}
-
-impl Debug for StyleFonts {
-  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    f.debug_struct("StyleFonts")
-      .field("len", &self.fonts.borrow().len())
-      .finish()
   }
 }
 

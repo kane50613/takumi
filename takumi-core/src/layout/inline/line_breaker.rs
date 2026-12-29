@@ -318,14 +318,10 @@ struct FastMinTextContext {
 }
 
 impl FastMinTextContext {
-  fn hyphen_inline_size(
-    &mut self,
-    item_result: &mut InlineItemResult<'_, '_>,
-    items_data: &InlineNodeData<'_>,
-  ) -> LayoutUnit {
+  fn hyphen_inline_size(&mut self, item_result: &mut InlineItemResult<'_, '_>) -> LayoutUnit {
     *self.hyphen_inline_size.get_or_insert_with(|| {
       if item_result.hyphen.is_none() {
-        item_result.shape_hyphen(&items_data.fonts);
+        item_result.shape_hyphen();
       }
 
       item_result
@@ -343,7 +339,6 @@ impl FastMinTextContext {
     end_offset: usize,
     has_hyphen: bool,
     item_result: &mut InlineItemResult<'_, '_>,
-    items_data: &InlineNodeData<'_>,
   ) {
     let mut width = if shape_result.is_ltr()
       && shape_result.is_start_safe_to_break()
@@ -357,7 +352,7 @@ impl FastMinTextContext {
     };
 
     if has_hyphen {
-      width += self.hyphen_inline_size(item_result, items_data);
+      width += self.hyphen_inline_size(item_result);
     }
 
     self.min_inline_size = self.min_inline_size.max(width);
@@ -709,7 +704,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     let item_result = &mut item_results[index];
 
     if item_result.hyphen.is_none() {
-      item_result.shape_hyphen(&self.items_data.fonts);
+      item_result.shape_hyphen();
       self.has_any_hyphens = true;
     }
 
@@ -1335,7 +1330,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     };
     let text = &items_data.text_content;
     let shaper = HarfBuzzShaper::new(text);
-    let font = items_data.fonts.get(object.context());
+    let font = object.context().inline_font();
     let mut shape_result = match &items_data.segments {
       Some(segments) => {
         segments.shape_text(&shaper, &font, item.direction(), start, end, item.index)
@@ -1685,7 +1680,6 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
           non_hangable_run_end,
           has_hyphen,
           &mut line_info.results[result_index],
-          self.items_data,
         );
       }
 
@@ -2331,19 +2325,13 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
         };
         // The item's font must have a primary font; tab stops come from the block's, as Blink's
         // `InlineNode::FontForTab`.
-        if self
-          .items_data
-          .fonts
-          .get(object.context())
-          .primary_font()
-          .is_none()
-        {
+        if object.context().inline_font().primary_font().is_none() {
           self.handle_empty_text(item_index, line_info);
 
           return;
         }
 
-        let font = self.items_data.fonts.get(self.block_context());
+        let font = self.block_context().inline_font();
         // Tab stops count from the container's edge, not from the floats beside the line.
         let shape_result = Rc::new(ShapeResult::create_for_tabulation_characters(
           &font,
@@ -3826,7 +3814,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
 
     let size = match (hyphen, self.current_style) {
       (Some(hyphen), _) => hyphen.inline_size(),
-      (None, Some(style)) => HyphenResult::new(style, &self.items_data.fonts).inline_size(),
+      (None, Some(style)) => HyphenResult::new(style).inline_size(),
       (None, None) => LayoutUnit::ZERO,
     };
     let advance = if is_ltr { size } else { -size };

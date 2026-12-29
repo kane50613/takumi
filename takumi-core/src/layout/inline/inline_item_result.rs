@@ -7,7 +7,6 @@ use std::{ops::Range, rc::Rc};
 use super::{
   inline_item::{InlineItem, InlineItemType},
   inline_item_text_index::InlineItemTextIndex,
-  inline_node_data::StyleFonts,
   text_fit_scale::{TextFitBlockScale, TextFitScale},
 };
 use crate::{
@@ -148,8 +147,8 @@ pub(crate) struct HyphenResult {
 impl HyphenResult {
   /// Blink's `Shape`: `ComputedStyle::HyphenString`, the `hyphenate-character` string, or U+2010
   /// HYPHEN when the primary font has it, else U+002D HYPHEN-MINUS.
-  pub(crate) fn new(context: &RenderContext, fonts: &StyleFonts) -> Self {
-    let font = fonts.get(context);
+  pub(crate) fn new(context: &RenderContext) -> Self {
+    let font = context.inline_font();
     let text = match &context.style.misc_inherited1_data.hyphenate_character {
       HyphenateCharacter::String(text) => text.to_string(),
       HyphenateCharacter::Auto => {
@@ -281,11 +280,11 @@ impl<'a, 'c> InlineItemResult<'a, 'c> {
   }
 
   /// Blink's `ShapeHyphen`.
-  pub(crate) fn shape_hyphen(&mut self, fonts: &StyleFonts) {
+  pub(crate) fn shape_hyphen(&mut self) {
     debug_assert!(self.hyphen.is_none());
 
     if let Some(object) = self.item.layout_object {
-      self.hyphen = Some(HyphenResult::new(&object.node().context, fonts));
+      self.hyphen = Some(HyphenResult::new(&object.node().context));
     }
   }
 }

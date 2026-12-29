@@ -24,7 +24,7 @@ use crate::{
       },
       inline_item_segment::InlineItemSegments,
       inline_items_builder::InlineItemsBuilder,
-      inline_node_data::{InlineNodeData, StyleFonts},
+      inline_node_data::InlineNodeData,
       previous_character::PreviousCharacter,
     },
     list_marker::width_of_symbol,
@@ -393,7 +393,7 @@ impl<'c> InlineNode<'c> {
         continue;
       };
       let start_context = &layout_object.node().context;
-      let font = data.fonts.get(start_context);
+      let font = start_context.inline_font();
       let direction = start_item.direction();
       let start_offset = start_item.start_offset();
       let mut end_index = index + 1;
@@ -430,7 +430,7 @@ impl<'c> InlineNode<'c> {
             if start_item.is_image_glyph()
               || item.is_symbol_marker()
               || item.is_image_glyph()
-              || should_break_shaping_before_text(item, start_item, &font, &data.fonts)
+              || should_break_shaping_before_text(item, start_item, &font)
               || text[item.start_offset()..].starts_with(ZERO_WIDTH_NON_JOINER)
             {
               break;
@@ -546,7 +546,7 @@ fn is_shape_cache_allowed(data: &InlineNodeData<'_>, spacing: &mut ShapeResultSp
           && item.item_type == InlineItemType::Text
           && let Some(layout_object) = item.layout_object
         {
-          font = Some(data.fonts.get(&layout_object.node().context));
+          font = Some(layout_object.node().context.inline_font());
         }
         if previous_text_end_offset != item.start_offset() {
           return false;
@@ -583,7 +583,6 @@ fn should_break_shaping_before_text(
   item: &InlineItem<'_>,
   start_item: &InlineItem<'_>,
   start_font: &Rc<Font>,
-  fonts: &StyleFonts,
 ) -> bool {
   let context = item.layout_object.map(|object| &object.node().context);
   let start_context = start_item
@@ -593,7 +592,7 @@ fn should_break_shaping_before_text(
   if let Some(context) = context
     && start_context.is_none_or(|start| !ptr::eq(context, start))
   {
-    let font = fonts.get(context);
+    let font = context.inline_font();
 
     if !Rc::ptr_eq(&font, start_font) && font.description != start_font.description {
       return true;

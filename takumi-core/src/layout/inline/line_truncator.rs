@@ -92,7 +92,7 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
     Self {
       text: &items_data.text_content,
       line_style: line_info.line_style,
-      font: items_data.fonts.get(line_info.line_style),
+      font: line_info.line_style.inline_font(),
       available_width: line_info.available_width() - line_info.text_indent,
       line_direction: line_info.base_direction,
       is_ellipsis_caused_by_line_clamp,

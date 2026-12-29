@@ -54,14 +54,6 @@ struct TextLine<'l> {
   span_baselines: &'l FxHashMap<usize, f32>,
 }
 
-/// What the texts of an inline formatting context draw from: its items and its
-/// context.
-#[derive(Clone, Copy)]
-struct TextSource<'s, 'c> {
-  items_data: &'s InlineNodeData<'c>,
-  block: &'c RenderNode,
-}
-
 /// A glyph of a text item, in the order Blink's `ForEachGlyph` visits them.
 struct ItemGlyph<'a> {
   cluster: Range<usize>,
@@ -313,9 +305,10 @@ impl FragmentItems {
             items.push_inline_box(&mut ink.content, visual);
           }
           Some(LineFragment::InlineBox(fragment)) => {
-            let ascent = items_data
-              .fonts
-              .get(&fragment.node.context)
+            let ascent = fragment
+              .node
+              .context
+              .inline_font()
               .primary_font_metrics()
               .map_or(0.0, |metrics| metrics.font_height().ascent.to_float());
 
@@ -336,13 +329,11 @@ impl FragmentItems {
                 span_baselines: &span_baselines,
               };
 
-              let source = TextSource { items_data, block };
-
               let child_insets = insets
                 .get(&(line_index, child_index))
                 .map_or(&[][..], Vec::as_slice);
 
-              items.push_text(&source, child, origin, &text_line, child_insets, &mut ink);
+              items.push_text(block, child, origin, &text_line, child_insets, &mut ink);
             }
           }
         }
@@ -403,14 +394,13 @@ impl FragmentItems {
   /// a run per font.
   fn push_text<'c>(
     &mut self,
-    source: &TextSource<'_, 'c>,
+    block: &'c RenderNode,
     child: &LogicalLineItem<'_, 'c>,
     origin: Point<f32>,
     line: &TextLine<'_>,
     insets: &[DecorationInset],
     ink: &mut Ink,
   ) {
-    let TextSource { items_data, block } = *source;
     let context = &block.context;
     let Some(shape_result) = &child.shape_result else {
       return;
@@ -448,7 +438,7 @@ impl FragmentItems {
       .text_fit_scale
       .as_ref()
       .and_then(|text_fit_scale| text_fit_scale.font.clone())
-      .unwrap_or_else(|| items_data.fonts.get(object.context()));
+      .unwrap_or_else(|| object.context().inline_font());
     let ascent = font
       .primary_font_metrics()
       .map_or(0.0, |metrics| metrics.font_height().ascent.to_float());
