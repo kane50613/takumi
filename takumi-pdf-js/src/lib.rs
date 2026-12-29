@@ -19,8 +19,8 @@ use takumi_bindings_common::{
   pdf::{Band, Document, PdfRenderOptions},
   registrations::Retention,
   renderer::RendererOptions,
-  source::read_source,
-  source_cache::{Pass, SourceCache},
+  source::{JsSourceCache, read_source},
+  source_cache::Pass,
   warning::WarningLog,
 };
 use takumi_core::resources::cache::Cache;
@@ -106,8 +106,8 @@ impl<'de> Deserialize<'de> for BandInput {
 pub struct PdfRenderer {
   fonts: FontStore,
   cache: Cache,
-  sources: SourceCache,
-  bands: SourceCache,
+  sources: JsSourceCache,
+  bands: JsSourceCache,
 }
 
 impl PdfRenderer {
@@ -158,8 +158,8 @@ impl PdfRenderer {
     Ok(PdfRenderer {
       fonts: FontStore::new(cache.clone()).map_err(map_error)?,
       cache,
-      sources: SourceCache::default(),
-      bands: SourceCache::default(),
+      sources: JsSourceCache::default(),
+      bands: JsSourceCache::default(),
     })
   }
 

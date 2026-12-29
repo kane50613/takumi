@@ -21,8 +21,8 @@ use takumi_bindings_common::{
   number,
   registrations::Retention,
   renderer::RendererOptions,
-  source::read_source,
-  source_cache::{Pass, SourceCache},
+  source::{JsSourceCache, read_source},
+  source_cache::Pass,
   stylesheet,
   warning::WarningLog,
 };
@@ -120,7 +120,7 @@ impl RenderOptions {
 pub struct Painter {
   fonts: FontStore,
   cache: Cache,
-  sources: SourceCache,
+  sources: JsSourceCache,
 }
 
 impl Painter {
@@ -187,7 +187,7 @@ impl Painter {
     Ok(Painter {
       fonts: FontStore::new(cache.clone()).map_err(map_error)?,
       cache,
-      sources: SourceCache::default(),
+      sources: JsSourceCache::default(),
     })
   }
 
