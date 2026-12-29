@@ -156,7 +156,7 @@ impl SvgLayout<'_> {
     });
     let origin = NodeOrigin::Authored { source_order: id };
     let mut children = Vec::new();
-    for &i in &self.document.elements[index].children {
+    for i in self.document.children(index) {
       match self.document.elements[i].kind {
         Tag::CharacterData => {
           if let NodeKind::Text(data) = &self.styles.node(i).kind

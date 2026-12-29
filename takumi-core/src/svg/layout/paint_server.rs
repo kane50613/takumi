@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::{
   Scope, SvgLayout,
-  object::{Container, GradientGeometry, GradientPaint, LayoutObject, Paint, PatternPaint, Units},
+  object::{Container, GradientGeometry, GradientPaint, Paint, PatternPaint, Units},
   view_box::PreserveAspectRatio,
 };
 use crate::{
@@ -61,7 +61,7 @@ impl SvgLayout<'_> {
     }
 
     let units = self.units(index, "gradientUnits", Units::ObjectBoundingBox);
-    let number = |layout: &Self, name: &str, default: Length| {
+    let number = |layout: &mut Self, name: &str, default: Length| {
       layout.resolve_number(index, name, units, scope, default)
     };
     let geometry = GradientGeometry::Linear {
@@ -94,7 +94,7 @@ impl SvgLayout<'_> {
     }
 
     let units = self.units(index, "gradientUnits", Units::ObjectBoundingBox);
-    let number =
+    let mut number =
       |name: &str, default: Length| self.resolve_number(index, name, units, scope, default);
     let radius = number("r", Length::Percentage(50.0));
     let focal_radius = number("fr", Length::zero());
@@ -154,7 +154,7 @@ impl SvgLayout<'_> {
     let units = self.units(index, "patternUnits", Units::ObjectBoundingBox);
     let content_units = self.units(index, "patternContentUnits", Units::UserSpaceOnUse);
     let transform = self.own_transform(index, scope);
-    let number = |name: &str| self.resolve_number(index, name, units, scope, Length::zero());
+    let mut number = |name: &str| self.resolve_number(index, name, units, scope, Length::zero());
     let rect =
       Rect::positive_from_xywh(number("x"), number("y"), number("width"), number("height"))?;
     let context = self.styles.in_place(with_children);
@@ -176,7 +176,7 @@ impl SvgLayout<'_> {
       }
 
       group.finish();
-      root.children.push(LayoutObject::Container(Box::new(group)));
+      root.push_group(group);
     } else {
       self.convert_children(with_children, &context, scope, &mut root);
 
@@ -235,7 +235,7 @@ impl SvgLayout<'_> {
         return None;
       }
 
-      if !self.document.elements[link].children.is_empty() {
+      if self.document.elements[link].end > link + 1 {
         return Some(link);
       }
     }
@@ -244,10 +244,10 @@ impl SvgLayout<'_> {
   }
 
   fn has_child_of_kind(&self, index: usize, kind: SvgElementKind) -> bool {
-    self.document.elements[index]
-      .children
-      .iter()
-      .any(|child| self.document.elements[*child].kind == kind)
+    self
+      .document
+      .children(index)
+      .any(|i| self.document.elements[i].kind == kind)
   }
 
   /// The element of the `href` chain that sets the attribute, or the element itself.
@@ -303,14 +303,15 @@ impl SvgLayout<'_> {
   }
 
   /// The element's own `gradientTransform` or `patternTransform`, moved by its transform origin.
-  fn own_transform(&self, index: usize, scope: &Scope) -> Affine {
-    self.resolve_transform(&self.styled_in_place(index), scope)
+  fn own_transform(&mut self, index: usize, scope: &Scope) -> Affine {
+    let styled = self.styled_in_place(index);
+    self.resolve_transform(&styled, scope)
   }
 
   /// A length attribute of the server, read from the nearest element of the `href` chain that
   /// sets it, in user units or in fractions of the bounding box.
   pub(super) fn resolve_number(
-    &self,
+    &mut self,
     index: usize,
     name: &str,
     units: Units,
@@ -348,11 +349,11 @@ impl SvgLayout<'_> {
     Some(stops)
   }
 
-  fn resolve_stops(&self, gradient: usize) -> Vec<SvgGradientStop> {
+  fn resolve_stops(&mut self, gradient: usize) -> Vec<SvgGradientStop> {
     let mut stops: Vec<SvgGradientStop> = Vec::new();
     let mut previous_offset = 0.0_f32;
 
-    for stop in self.document.elements[gradient].children.clone() {
+    for stop in self.document.children(gradient) {
       if self.document.elements[stop].kind != SvgElementKind::Stop {
         continue;
       }
