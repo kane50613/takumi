@@ -39,7 +39,7 @@
   },
   "scripts": {
     "prepublishOnly": "bun ../../scripts/license.mts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check"
   },
   "devDependencies": {
     "@types/bun": "catalog:"
