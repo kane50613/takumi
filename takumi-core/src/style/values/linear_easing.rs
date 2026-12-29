@@ -9,11 +9,11 @@ use std::{
 use cssparser::{ParseError as CssParseError, Parser};
 
 use crate::style::{
-  ParseResult, ToCss,
-  interner::{self, Interner},
-  lerp,
-  number::{DEFAULT_PRECISION, FixedPrecision},
-  parse_comma_separated, parse_number_value, parse_percentage_value,
+  ParseResult, ToCss, lerp, parse_comma_separated, parse_number_value, parse_percentage_value,
+  values::{
+    interner::{self, Interner},
+    number::{DEFAULT_PRECISION, FixedPrecision},
+  },
 };
 
 /// A `linear()` curve, by its index among the interned curves.

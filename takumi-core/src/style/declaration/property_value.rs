@@ -3,7 +3,7 @@
 
 use std::{any::Any, mem};
 
-use crate::style::{SizingContext, properties::*};
+use crate::style::{SizingContext, values::*};
 
 /// Where between two keyframes a value is, and what it resolves against.
 #[derive(Clone, Copy)]

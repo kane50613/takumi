@@ -1,4 +1,4 @@
-use super::LonghandId;
+use crate::style::LonghandId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PropertyMask {

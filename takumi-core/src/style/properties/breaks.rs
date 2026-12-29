@@ -226,7 +226,7 @@ impl ToCss for PageName {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::style::{ToCss, properties::traits::FromCssStr};
+  use crate::style::{ToCss, values::traits::FromCssStr};
 
   #[test]
   fn break_between_round_trips() {

@@ -1,13 +1,12 @@
 use std::borrow::Cow;
 
-use super::ComputedStyle;
 use crate::{
   fonts::{
     font_description::FontSelectionDescription,
     font_selection_types::{FontSelectionRequest, FontSelectionValue},
   },
   geometry::{Point, Size as CoreSize},
-  style::{Lang, SizingContext, properties::*},
+  style::{ComputedStyle, Lang, SizingContext, properties::*, values::*},
   text::{
     capitalize::capitalize,
     case_map::CaseMap,
@@ -71,7 +70,7 @@ impl ComputedStyle {
 
   /// [`Self::make_computed`] on the groups this style owns alone, writing a shared group only
   /// when its value changes.
-  pub(super) fn resolve_computed(&mut self, sizing: &SizingContext) {
+  pub(in crate::style) fn resolve_computed(&mut self, sizing: &SizingContext) {
     // `font-size` computed value is already resolved in `sizing.font_size`.
     // Keep it as css-px in style to avoid re-resolving descendant inheritance.
     let font_size = FontSize::Length(Length::Px(sizing.to_css(sizing.font_size)));

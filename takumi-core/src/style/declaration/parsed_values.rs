@@ -3,8 +3,7 @@ use std::cell::RefCell;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use super::{ParsedDeclarations, PropertyId, RejectedValue};
-use crate::style::CssInput;
+use crate::style::{CssInput, ParsedDeclarations, PropertyId, RejectedValue};
 
 /// The CSS values one node tree's styles parsed, reused where its nodes repeat them.
 #[derive(Default)]

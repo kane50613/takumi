@@ -648,7 +648,7 @@ impl<'i> FromCss<'i> for TextDecoration {
 mod tests {
   use super::*;
   use crate::{
-    style::{Style, StyleDeclarationBlock, properties::Color},
+    style::{Color, Style, StyleDeclarationBlock},
     viewport::Viewport,
   };
 

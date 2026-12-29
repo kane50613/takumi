@@ -6,10 +6,11 @@ use crate::{
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   geometry::{LAYOUT_UNIT_EPSILON, Size},
   style::{
-    ContainerName, FromCss, Length, MathExpr, SizingContext, is_math_function,
-    math_expression::{Unit, numeric_value},
-    math_functions::clamp_to_f32,
-    parse_resolution,
+    ContainerName, FromCss, Length, MathExpr, SizingContext, is_math_function, parse_resolution,
+    values::{
+      math_expression::{Unit, numeric_value},
+      math_functions::clamp_to_f32,
+    },
   },
   viewport::{ColorScheme, MediaTarget, Viewport},
 };

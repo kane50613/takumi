@@ -6,10 +6,8 @@ use std::{
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, MakeComputed, SizingContext, ToCss, lerp, parse_number_value,
-  parse_percentage_value,
-  properties::{FromCss, ParseMode, ParseResult},
-  tw::TailwindPropertyParser,
+  AbsoluteColor, Animatable, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
+  lerp, parse_number_value, parse_percentage_value, tw::TailwindPropertyParser,
 };
 
 /// Represents a percentage value (0.0-1.0) in CSS parsing.

@@ -23,7 +23,7 @@ use crate::{
   resources::cache::{KindStore, Weighed},
   style::{
     StyleSheet,
-    font_face_rule::{FontFaceRule, FontFaceSrc},
+    rules::font_face_rule::{FontFaceRule, FontFaceSrc},
   },
   viewport::Viewport,
 };

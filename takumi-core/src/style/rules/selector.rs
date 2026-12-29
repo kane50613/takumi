@@ -18,13 +18,13 @@ use selectors::parser::{
 };
 
 #[cfg(feature = "font-face")]
-use crate::style::font_face_rule::FontFaceRule;
-pub use crate::style::media_query::MediaQueryList;
-use crate::style::media_query::is_media_length;
+use crate::style::rules::font_face_rule::FontFaceRule;
+pub use crate::style::rules::media_query::MediaQueryList;
+use crate::style::rules::media_query::is_media_length;
 #[cfg(feature = "fragmentation")]
 use crate::style::{
   PageName,
-  page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
+  rules::page_rule::{PageContext, PageDescriptors, PageKind, PageRule, PageSelector, PageStyles},
 };
 use crate::{
   Xxh3HashSet,
@@ -36,7 +36,7 @@ use crate::{
     FromCssStr, IgnoredDeclaration, IgnoredReason, KeyframeRule, KeyframesRule, Length, LonghandId,
     PropertyId, PropertyMask, PropertySyntax, RawDeclaration, RawDeclarationParser, Registrations,
     Stamped, StyleDeclaration, StyleDeclarationBlock, expand_apply, log_unsupported_property,
-    supports::parse_supports_condition,
+    rules::supports::parse_supports_condition,
   },
   viewport::Viewport,
 };

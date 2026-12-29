@@ -13,7 +13,7 @@ use super::color_space::{
 };
 use crate::style::{
   Color, ToCss,
-  number::{DEFAULT_PRECISION, FixedPrecision},
+  values::number::{DEFAULT_PRECISION, FixedPrecision},
 };
 
 /// Blink's `kAchromaticChromaThresholdLch`.

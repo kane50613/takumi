@@ -20,30 +20,17 @@ use crate::{
   error::StyleDeclarationBlockParseError,
   style::{
     CssInput, CssValueSeed, CustomProperties, DeclarationOrigin, DroppedValues, HeldWarning,
-    IgnoredDeclaration, IgnoredReason, SizingContext, Stamped, drop_shows,
+    IgnoredDeclaration, IgnoredReason, ParsedValues, PropertyMask, RejectedValue, SizingContext,
+    Stamped, contains_var_function, contains_var_references,
+    declaration::property_value::{AnyValue, InterpolationContext},
+    drop_shows, important_start, normalize_camel_property_name, normalize_kebab_property_name,
     properties::*,
-    property_value::{AnyValue, InterpolationContext},
-    selector::{StyleDeclarationParser, log_ignored},
-    unexpected_token,
+    resolve_declared_custom_properties, resolve_var_references,
+    rules::selector::{StyleDeclarationParser, log_ignored},
+    skip_to_bang, split_important, unexpected_token,
+    values::*,
   },
   viewport::Viewport,
-};
-#[path = "stylesheets_helpers.rs"]
-mod stylesheets_helpers;
-#[path = "stylesheets_mask.rs"]
-mod stylesheets_mask;
-#[path = "stylesheets_query.rs"]
-mod stylesheets_query;
-#[path = "stylesheets_values.rs"]
-mod stylesheets_values;
-#[path = "stylesheets_vars.rs"]
-mod stylesheets_vars;
-
-use self::{stylesheets_helpers::*, stylesheets_vars::resolve_declared_custom_properties};
-pub(crate) use self::{
-  stylesheets_mask::PropertyMask,
-  stylesheets_values::ParsedValues,
-  stylesheets_vars::{contains_token, contains_var_references, resolve_var_references},
 };
 
 /// Whether a longhand declared `where inherit = true` inherits.
@@ -100,7 +87,7 @@ fn share_group<T: PartialEq>(
   }
 }
 
-type ParsedDeclarations = SmallVec<[StyleDeclaration; 8]>;
+pub(crate) type ParsedDeclarations = SmallVec<[StyleDeclaration; 8]>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeferredDeclaration {
@@ -497,7 +484,7 @@ macro_rules! define_style {
 
       impl LonghandId {
         pub(crate) const COUNT: usize = [$($(Self::[<$longhand:camel>],)*)* $(Self::[<$transient:camel>],)*].len();
-        const ALL: [Self; Self::COUNT] = [
+        pub(super) const ALL: [Self; Self::COUNT] = [
           $($(Self::[<$longhand:camel>],)*)*
           $(Self::[<$transient:camel>],)*
         ];
@@ -708,7 +695,7 @@ macro_rules! define_style {
       }
 
       impl PropertyId {
-        fn from_normalized_name(name: &str) -> Self {
+        pub(super) fn from_normalized_name(name: &str) -> Self {
           match name {
             $($(stringify!($longhand) => Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
             $(stringify!($transient) => Self::Longhand(LonghandId::[<$transient:camel>]),)*
@@ -834,7 +821,7 @@ macro_rules! define_style {
         }
 
         /// Parse-error "expected ..." text for this property's value type.
-        fn expected_message(self, token: &str) -> String {
+        pub(super) fn expected_message(self, token: &str) -> String {
           let (message, valid_tokens) = match self {
             Self::Longhand(property) => property.expect_info(),
             Self::Shorthand(property) => property.expect_info(),
@@ -1340,7 +1327,7 @@ macro_rules! define_style {
 
         /// Points each group still at its initial values to the computed one every such box
         /// shares.
-        fn share_computed_initial_groups(&mut self) {
+        pub(in crate::style) fn share_computed_initial_groups(&mut self) {
           INITIAL_STYLE.with(|initial| {
             $(
               if Rc::ptr_eq(&self.$group, &initial.$group) {
@@ -1352,7 +1339,7 @@ macro_rules! define_style {
 
         /// Resolves relative units in the groups this style owns alone. A shared group came
         /// from the parent or the computed initial style, which resolved it already.
-        fn make_computed_values(&mut self, sizing: &SizingContext) {
+        pub(in crate::style) fn make_computed_values(&mut self, sizing: &SizingContext) {
           $(
             if let Some(group) = Rc::get_mut(&mut self.$group) {
               group.make_computed(sizing);
@@ -1363,7 +1350,7 @@ macro_rules! define_style {
         /// A copy that shares no group, for checking the shared groups against values resolved
         /// in full.
         #[cfg(debug_assertions)]
-        fn unshared(&self) -> Self {
+        pub(in crate::style) fn unshared(&self) -> Self {
           Self {
             $($group: Rc::new((*self.$group).clone()),)*
             ..self.clone()
@@ -3543,7 +3530,3 @@ impl FromStr for Style {
     StyleDeclarationBlock::from_str(input).map(Into::into)
   }
 }
-
-#[cfg(test)]
-#[path = "stylesheets_tests.rs"]
-mod tests;

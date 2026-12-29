@@ -20,16 +20,17 @@ use crate::{
   resources::image_buffer::premultiply_pixel,
   style::{
     Animatable, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode, ParseResult, SizingContext,
-    ToCss, impl_css_enum,
-    math::{interpolate_number, mul_div_255},
-    math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
-    number::NumericLiteral,
-    parse_nested_block,
+    ToCss, impl_css_enum, parse_nested_block,
     tw::{
       Namespace, TailwindPropertyParser, extract_arbitrary_value, parse_opacity_modifier,
       with_opacity,
     },
     unexpected_token,
+    values::{
+      math::{interpolate_number, mul_div_255},
+      math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
+      number::NumericLiteral,
+    },
   },
   viewport::ColorScheme,
 };
@@ -1435,7 +1436,7 @@ impl<'i> FromCss<'i> for Color {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{style::sizing::SizingContext, viewport::Viewport};
+  use crate::{style::values::sizing::SizingContext, viewport::Viewport};
 
   fn sizing() -> SizingContext {
     SizingContext::builder()
@@ -2391,7 +2392,7 @@ mod tests {
 
   #[test]
   fn test_parse_relative_color_in_linear_gradient() {
-    use crate::style::properties::linear_gradient::LinearGradient;
+    use crate::style::values::linear_gradient::LinearGradient;
 
     assert!(
       LinearGradient::from_css_str(
@@ -2403,7 +2404,7 @@ mod tests {
 
   #[test]
   fn test_parse_color_mix_inside_linear_gradient() {
-    use crate::style::properties::linear_gradient::LinearGradient;
+    use crate::style::values::linear_gradient::LinearGradient;
 
     assert!(
       LinearGradient::from_css_str(

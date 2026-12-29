@@ -5,7 +5,7 @@ use cssparser::{
   ToCss as CssParserToCss, Token,
 };
 
-use crate::style::{AbsoluteColor, SizingContext, math::lcm, merge_enum_values};
+use crate::style::{AbsoluteColor, SizingContext, merge_enum_values, values::math::lcm};
 
 /// Parser result type alias for CSS property parsers.
 pub(crate) type ParseResult<'i, T> = Result<T, CssParseError<ValueError<'i>>>;
@@ -753,7 +753,7 @@ impl ToCss for Arc<str> {
 /// Implements `FromCss` for a `Box<[$elem]>` list as a comma-separated list of `$elem`.
 macro_rules! impl_comma_list_from_css {
   ($list:ty, $elem:ty) => {
-    $crate::style::properties::impl_comma_list_from_css!($list, $elem, <$elem>::VALID_TOKENS);
+    $crate::style::impl_comma_list_from_css!($list, $elem, <$elem>::VALID_TOKENS);
   };
   ($list:ty, $elem:ty, $valid:expr) => {
     impl<'i> $crate::style::FromCss<'i> for $list {
@@ -780,8 +780,8 @@ macro_rules! impl_css_enum {
     $enum_type:ty,
     $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?
   ) => {
-    $crate::style::properties::impl_css_enum!(@impl
-      $crate::style::properties::parse_enum_keyword,
+    $crate::style::impl_css_enum!(@impl
+      $crate::style::parse_enum_keyword,
       default,
       $enum_type,
       $($canonical $(| $alias)* => $variant),*
@@ -792,8 +792,8 @@ macro_rules! impl_css_enum {
     custom_animatable $enum_type:ty,
     $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?
   ) => {
-    $crate::style::properties::impl_css_enum!(@impl
-      $crate::style::properties::parse_enum_keyword,
+    $crate::style::impl_css_enum!(@impl
+      $crate::style::parse_enum_keyword,
       custom,
       $enum_type,
       $($canonical $(| $alias)* => $variant),*
@@ -801,8 +801,8 @@ macro_rules! impl_css_enum {
   };
 
   (ident $enum_type:ty, $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?) => {
-    $crate::style::properties::impl_css_enum!(@impl
-      $crate::style::properties::parse_ident_enum_keyword,
+    $crate::style::impl_css_enum!(@impl
+      $crate::style::parse_ident_enum_keyword,
       default,
       $enum_type,
       $($canonical $(| $alias)* => $variant),*
@@ -810,7 +810,7 @@ macro_rules! impl_css_enum {
   };
 
   (ident keyword $enum_type:ty, $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?) => {
-    $crate::style::properties::impl_css_enum!(
+    $crate::style::impl_css_enum!(
       ident $enum_type,
       $($canonical $(| $alias)* => $variant),*
     );
@@ -819,7 +819,7 @@ macro_rules! impl_css_enum {
       fn from_keyword(ident: &str) -> Option<Self> {
         $crate::style::keyword_index(
           ident,
-          <Self as $crate::style::properties::FromCss>::VALID_TOKENS,
+          <Self as $crate::style::FromCss>::VALID_TOKENS,
         )
           .map(|index| Self::KEYWORD_VALUES[index])
       }
@@ -829,13 +829,13 @@ macro_rules! impl_css_enum {
   (@impl $parser:path, $animatable:ident, $enum_type:ty, $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?) => {
     impl $enum_type {
       const KEYWORD_VALUES: &'static [Self] = &[
-        $($variant $(, $crate::style::properties::impl_css_enum!(@value $variant, $alias))*),*
+        $($variant $(, $crate::style::impl_css_enum!(@value $variant, $alias))*),*
       ];
     }
 
     impl crate::style::MakeComputed for $enum_type {}
 
-    $crate::style::properties::impl_css_enum!(@animatable $animatable $enum_type);
+    $crate::style::impl_css_enum!(@animatable $animatable $enum_type);
 
     impl<'i> crate::style::FromCss<'i> for $enum_type {
       const VALID_TOKENS: &'static [&'static str] = &[
@@ -856,9 +856,9 @@ macro_rules! impl_css_enum {
       }
     }
 
-    impl crate::style::properties::ToCss for $enum_type {
+    impl crate::style::ToCss for $enum_type {
       fn to_css<W: std::fmt::Write>(&self, dest: &mut W) -> std::fmt::Result {
-        dest.write_str($crate::style::properties::enum_keyword(
+        dest.write_str($crate::style::enum_keyword(
           self,
           Self::KEYWORD_VALUES,
           <Self as crate::style::FromCss>::VALID_TOKENS,
@@ -931,7 +931,7 @@ macro_rules! declare_box_alignment_enum_impl {
       }
     }
 
-    impl crate::style::properties::ToCss for $enum_type {
+    impl crate::style::ToCss for $enum_type {
       fn to_css<W: std::fmt::Write>(&self, dest: &mut W) -> std::fmt::Result {
         match self {
           $(Self::$plain_variant => dest.write_str($plain_css),)*

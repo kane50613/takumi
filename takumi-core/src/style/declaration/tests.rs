@@ -3,16 +3,18 @@ use std::{rc::Rc, str::FromStr};
 use cssparser::Parser;
 use serde_json::{from_value, json};
 
-use super::{
+use crate::style::{
   CssWideKeyword, DeclarationOrigin, LonghandId, PropertyId, PropertyMask, ShorthandId,
-  StyleDeclarationBlock, stylesheets_vars::resolve_var_references,
+  StyleDeclarationBlock, resolve_var_references,
 };
 use crate::{
   geometry::Size,
   style::{
-    ComputedStyle, CustomProperties, DeferredDeclaration, IgnoredDeclaration, IgnoredReason,
-    SizingContext, Stamped, Style, StyleBaseData, StyleBoxData, StyleDeclaration, StyleSvgData,
+    Angle, Color, ColorInput, ComputedStyle, CustomProperties, DeferredDeclaration, FromCssStr,
+    IgnoredDeclaration, IgnoredReason, Length, ParseMode, PercentageNumber, SizingContext,
+    SpacePair, Stamped, Style, StyleBaseData, StyleBoxData, StyleDeclaration, StyleSvgData, ToCss,
     properties::{Size as SizeValue, *},
+    values::*,
   },
   viewport::Viewport,
 };

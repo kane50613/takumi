@@ -8,9 +8,11 @@ use typed_builder::TypedBuilder;
 
 use crate::style::{
   FromCss, FromCssStr, LinearEasing, MakeComputed, MathExpr, NonNegative, ParseMode, ParseResult,
-  SizingContext, ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function,
-  math_expression::ValueRange, math_functions::clamp_to_f32, next_is_comma, number::NumericLiteral,
-  parse_nested_block, parse_time, tw::TailwindPropertyParser, unexpected_token,
+  SizingContext, ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function, next_is_comma,
+  parse_nested_block, parse_time,
+  tw::TailwindPropertyParser,
+  unexpected_token,
+  values::{math_expression::ValueRange, math_functions::clamp_to_f32, number::NumericLiteral},
 };
 
 /// A CSS `<time>` of an animation.

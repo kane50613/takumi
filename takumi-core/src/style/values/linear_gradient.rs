@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 use typed_builder::TypedBuilder;
 
 use super::gradient_utils::{parse_gradient_function, parse_gradient_stops, write_gradient_css};
-use crate::style::math_functions::sin_cos_degrees;
+use crate::style::values::math_functions::sin_cos_degrees;
 use crate::{
   geometry::Point,
   style::{
@@ -695,7 +695,7 @@ impl ToCss for LinearGradient {
 mod tests {
   use super::*;
   use crate::{
-    style::{ColorSpace, FromCssStr, HueDirection, properties::gradient_utils::red_blue_stops},
+    style::{ColorSpace, FromCssStr, HueDirection, values::gradient_utils::red_blue_stops},
     viewport::Viewport,
   };
   fn sizing() -> SizingContext {
