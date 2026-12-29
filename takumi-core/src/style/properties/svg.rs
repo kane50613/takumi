@@ -10,8 +10,8 @@ use crate::{
   path_data::PathData,
   style::{
     ColorInput, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, SizingContext,
-    ToCss, ValueError, discrete, impl_css_enum, impl_length_variant, interpolate_repeated_list,
-    lerp, parse_nested_block, unexpected_token,
+    ToCss, ValueError, ValueParser, discrete, impl_css_enum, impl_length_variant,
+    interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
   },
 };
 
@@ -45,7 +45,7 @@ impl SvgResource {
 impl ComputedValue for SvgResource {}
 
 impl<'i> FromCss<'i> for SvgResource {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let token = input.next()?;
 
     match token {
@@ -103,7 +103,7 @@ impl ComputedValue for SvgPaint {
 
 impl<'i> FromCss<'i> for SvgPaint {
   /// Blink's `css_parsing_utils::ParsePaintStroke`.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if let Ok(resource) = input.try_parse(SvgResource::from_css) {
       let fallback = input
         .try_parse(|input| {
@@ -172,7 +172,7 @@ impl StrokeDasharray {
   }
 
   fn item<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Length> {
-    Length::from_css_in(input, ParseMode::SvgAttribute)?
+    Length::from_css_in(&mut ParseMode::SvgAttribute.parser(input))?
       .non_negative()
       .filter(|length| !matches!(length, Length::Auto))
       .ok_or_else(|| ValueError::invalid("a dash must be a non-negative length"))
@@ -195,7 +195,7 @@ impl ComputedValue for StrokeDasharray {
 
 impl<'i> FromCss<'i> for StrokeDasharray {
   /// Parses in Blink's `kSVGAttributeMode` in any mode, as `StrokeDasharray::ParseSingleValue`.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut lengths = vec![Self::item(input)?];
 
     while let Ok(length) = input.try_parse(|input| {
@@ -247,7 +247,7 @@ impl ComputedValue for StrokeMiterlimit {
 }
 
 impl<'i> FromCss<'i> for StrokeMiterlimit {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let limit = input.expect_number()?;
 
     if limit < 0.0 {
@@ -364,7 +364,7 @@ impl ComputedValue for PaintOrder {}
 
 impl<'i> FromCss<'i> for PaintOrder {
   /// Blink's `PaintOrder::ParseSingleValue`: the phases not named follow in natural order.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if accepts_keyword(input, "normal") {
       return Ok(Self::Normal);
     }
@@ -628,7 +628,7 @@ impl ComputedValue for BaselineShift {
 
 impl<'i> FromCss<'i> for BaselineShift {
   /// Parses in Blink's `kSVGAttributeMode` in any mode, as `BaselineShift::ParseSingleValue`.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     for (keyword, shift) in [
       ("baseline", Self::default()),
       ("sub", Self::Sub),
@@ -639,7 +639,7 @@ impl<'i> FromCss<'i> for BaselineShift {
       }
     }
 
-    let length = Length::from_css_in(input, ParseMode::SvgAttribute)?;
+    let length = Length::from_css_in(&mut ParseMode::SvgAttribute.parser(input))?;
 
     if matches!(length, Length::Auto) {
       return Err(ValueError::invalid("baseline-shift takes no `auto`"));
@@ -738,7 +738,7 @@ impl ComputedValue for SvgPath {
 impl<'i> FromCss<'i> for SvgPath {
   /// Blink's `ConsumePathOrNone`: `none`, or a `path()` of complete path data, where an empty
   /// string is `none`.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if accepts_keyword(input, "none") {
       return Ok(Self::default());
     }

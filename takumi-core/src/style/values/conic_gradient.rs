@@ -10,8 +10,8 @@ use super::gradient_utils::{
 };
 use crate::style::{
   AbsoluteColor, Angle, ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length,
-  ParseMode, ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
-  parse_nested_block, unexpected_token,
+  ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
+  ValueParser, unexpected_token,
 };
 
 const LUT_INDEX_BOUNDARY_EPSILON: f32 = 0.001;
@@ -161,7 +161,7 @@ impl ConicGradientTile {
 
 impl ConicGradient {
   /// Parses a conic gradient stop position: a percentage, an angle, or a unitless zero.
-  fn parse_stop_position<'i>(input: &mut Parser<'i>) -> ParseResult<'i, StopPosition> {
+  fn parse_stop_position<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, StopPosition> {
     let token = input.next()?;
 
     match token {
@@ -213,10 +213,10 @@ impl ConicGradient {
 }
 
 impl<'i> FromCss<'i> for ConicGradient {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, ConicGradient> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, ConicGradient> {
     let repeating = parse_gradient_function::<Self>(input, Self::FUNCTION_NAMES)?;
 
-    parse_nested_block(input, |input| {
+    input.nested(|input| {
       let mut from_angle: Option<Angle> = None;
       let mut center: Option<PositionValue> = None;
       let mut interpolation = None;
@@ -228,7 +228,7 @@ impl<'i> FromCss<'i> for ConicGradient {
         }
 
         if input.try_parse(|i| i.expect_ident_matching("at")).is_ok() {
-          center = Some(PositionValue::from_css_in(input, mode)?);
+          center = Some(PositionValue::from_css_in(input)?);
           continue;
         }
 

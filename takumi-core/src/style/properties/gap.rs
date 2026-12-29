@@ -1,45 +1,28 @@
 use std::fmt;
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, Length, ParseMode, ParseResult, ToCss,
-  impl_length_variant,
+  ComputedValue, FromCss, InterpolationContext, Length, ParseResult, ToCss, impl_css_enum,
 };
-use cssparser::Parser;
 
-/// Represents the `column-gap`/`row-gap` value: either `normal` (computes to `0`) or a [`Length`].
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum Gap {
-  /// No explicit gap; computes to `0`.
-  #[default]
-  Normal,
-  /// A concrete gap length.
-  Length(Length),
-}
-
-impl ComputedValue for Gap {
-  impl_length_variant!(make_computed);
-
-  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    match (from, to) {
-      (Self::Normal, Self::Normal) => Self::Normal,
-      _ => Self::Length(at.between(&from.to_length(), &to.to_length())),
+impl_css_enum! {
+  /// Represents the `column-gap`/`row-gap` value: either `normal` (computes to `0`) or a [`Length`].
+  #[derive(Debug, Clone, PartialEq, Default)]
+  pub enum Gap {
+    /// No explicit gap; computes to `0`.
+    #[default]
+    Normal => "normal",
+    ;
+    /// A concrete gap length.
+    Length(Length) => &["<length>"], Length::from_css_non_negative,
+  }
+  {
+    fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+      match (from, to) {
+        (Self::Normal, Self::Normal) => Self::Normal,
+        _ => Self::Length(at.between(&from.to_length(), &to.to_length())),
+      }
     }
   }
-}
-
-impl<'i> FromCss<'i> for Gap {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("normal"))
-      .is_ok()
-    {
-      return Ok(Self::Normal);
-    }
-
-    Length::from_css_non_negative(input, mode).map(Self::Length)
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["normal", "<length>"];
 }
 
 impl From<Length> for Gap {
@@ -54,15 +37,6 @@ impl Gap {
     match self {
       Self::Normal => Length::zero(),
       Self::Length(length) => length.clone(),
-    }
-  }
-}
-
-impl ToCss for Gap {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Normal => dest.write_str("normal"),
-      Self::Length(length) => length.to_css(dest),
     }
   }
 }

@@ -3,7 +3,7 @@
 //! against a per-pixel reference in the tests. [`composite_scaled_color_over_run`] restates the
 //! formula in 16-bit lanes, so those tests are what keep it equal to the row form.
 
-use std::{array, slice};
+use std::array;
 
 use crate::{
   canvas::MASK_RUN, mul_div_255, resources::image_buffer::composite_premultiplied_over_row,
@@ -20,7 +20,11 @@ pub(crate) fn scale_premultiplied_pixel(pixel: [u8; 4], alpha: u8) -> [u8; 4] {
 #[inline(always)]
 pub(crate) fn composite_premultiplied_over(dst: &mut [u8; 4], src: [u8; 4]) {
   if src[3] != 0 {
-    composite_premultiplied_over_row(slice::from_mut(dst), &[src]);
+    *dst = if dst[3] == 0 || src[3] == 255 {
+      src
+    } else {
+      array::from_fn(|i| src[i].saturating_add(mul_div_255(dst[i], 255 - src[3])))
+    };
   }
 }
 
@@ -31,13 +35,8 @@ pub(crate) fn composite_premultiplied_over_color(dst: &mut [[u8; 4]], color: [u8
     0 => {}
     u8::MAX => dst.fill(color),
     _ => {
-      let inverse = 255 - color[3];
       for pixel in dst {
-        *pixel = if pixel[3] == 0 {
-          color
-        } else {
-          array::from_fn(|i| color[i].saturating_add(mul_div_255(pixel[i], inverse)))
-        };
+        composite_premultiplied_over(pixel, color);
       }
     }
   }

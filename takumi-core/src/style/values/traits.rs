@@ -247,10 +247,61 @@ pub(crate) enum ParseMode {
   SvgAttribute,
 }
 
+/// A CSS value and the grammar of the attribute or declaration that contains it.
+pub(crate) struct ValueParser<'a, 'i> {
+  input: &'a mut Parser<'i>,
+  pub(crate) mode: ParseMode,
+}
+
+impl ParseMode {
+  pub(crate) fn parser<'a, 'i>(self, input: &'a mut Parser<'i>) -> ValueParser<'a, 'i> {
+    ValueParser { input, mode: self }
+  }
+}
+
+impl<'i> std::ops::Deref for ValueParser<'_, 'i> {
+  type Target = Parser<'i>;
+
+  fn deref(&self) -> &Self::Target {
+    self.input
+  }
+}
+
+impl std::ops::DerefMut for ValueParser<'_, '_> {
+  fn deref_mut(&mut self) -> &mut Self::Target {
+    self.input
+  }
+}
+
+impl<'i> ValueParser<'_, 'i> {
+  pub(crate) fn try_value<T>(
+    &mut self,
+    parse: impl FnOnce(&mut ValueParser<'_, 'i>) -> ParseResult<'i, T>,
+  ) -> ParseResult<'i, T> {
+    self
+      .input
+      .try_parse(|input| parse(&mut self.mode.parser(input)))
+  }
+
+  pub(crate) fn nested<T>(
+    &mut self,
+    mut parse: impl FnMut(&mut ValueParser<'_, 'i>) -> ParseResult<'i, T>,
+  ) -> ParseResult<'i, T> {
+    crate::style::parse_nested_block(self.input, |input| parse(&mut self.mode.parser(input)))
+  }
+
+  pub(crate) fn comma_separated<T>(
+    &mut self,
+    mut parse: impl FnMut(&mut ValueParser<'_, 'i>) -> ParseResult<'i, T>,
+  ) -> ParseResult<'i, Vec<T>> {
+    crate::style::parse_comma_separated(self.input, |input| parse(&mut self.mode.parser(input)))
+  }
+}
+
 /// Trait for types that can be parsed from CSS.
 pub(crate) trait FromCss<'i> {
-  /// Parses the type in `mode`, Blink's `CSSParserMode`.
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self>
+  /// Parses the type in the current grammar.
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self>
   where
     Self: Sized;
 
@@ -259,7 +310,7 @@ pub(crate) trait FromCss<'i> {
   where
     Self: Sized,
   {
-    Self::from_css_in(input, ParseMode::Css)
+    Self::from_css_in(&mut ParseMode::Css.parser(input))
   }
 
   /// The keywords this type accepts, and the `<syntax>` of each other value it takes, for
@@ -276,7 +327,7 @@ impl<'i, T: FromCss<'i>> FromCss<'i> for Option<T> {
 
   const EXPECT_MESSAGE: CssExpectedMessage = CssExpectedMessage::ValueOrNone;
 
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let start = input.state();
 
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
@@ -289,7 +340,7 @@ impl<'i, T: FromCss<'i>> FromCss<'i> for Option<T> {
       // `none, ...` starts a list whose first item is `none`, as `background-image: none, none`.
       input.reset(&start);
 
-      if let Ok(value) = input.try_parse(|input| T::from_css_in(input, mode)) {
+      if let Ok(value) = input.try_value(T::from_css_in) {
         return Ok(Some(value));
       }
 
@@ -298,14 +349,14 @@ impl<'i, T: FromCss<'i>> FromCss<'i> for Option<T> {
       return Ok(None);
     }
 
-    T::from_css_in(input, mode).map(Some)
+    T::from_css_in(input).map(Some)
   }
 }
 
 impl<'i> FromCss<'i> for String {
   const VALID_TOKENS: &'static [&'static str] = &["<string>", "<custom-ident>"];
 
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     Ok(input.expect_ident_or_string()?.to_string())
   }
 }
@@ -607,7 +658,7 @@ impl ComputedValue for u32 {}
 impl<'i> FromCss<'i> for u32 {
   const VALID_TOKENS: &'static [&'static str] = &["<integer>"];
 
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let value = input.expect_integer()?;
     if value < 0 {
       return Err(CssParseError::from_basic_kind(
@@ -644,13 +695,11 @@ macro_rules! impl_comma_list_from_css {
   ($list:ty, $elem:ty, $valid:expr) => {
     impl<'i> $crate::style::FromCss<'i> for $list {
       fn from_css_in(
-        input: &mut cssparser::Parser<'i>,
-        mode: $crate::style::ParseMode,
+        input: &mut $crate::style::ValueParser<'_, 'i>,
       ) -> $crate::style::ParseResult<'i, Self> {
-        $crate::style::parse_comma_separated(input, |input| {
-          <$elem as $crate::style::FromCss>::from_css_in(input, mode)
-        })
-        .map(Vec::into_boxed_slice)
+        input
+          .comma_separated(<$elem as $crate::style::FromCss>::from_css_in)
+          .map(Vec::into_boxed_slice)
       }
 
       const VALID_TOKENS: &'static [&'static str] = $valid;
@@ -666,39 +715,43 @@ macro_rules! impl_css_enum {
     $([$order:ident])?
     $(#[$attr:meta])+
     $vis:vis enum $name:ident {
-      $($(#[$variant_attr:meta])* $variant:ident => $canonical:literal $(| $alias:literal)*,)+
+      $($(#[$variant_attr:meta])* $variant:ident => $canonical:literal $(| $alias:literal)*,)*
       ;
+      $([$(#[$alt_attr:meta])* $alt:ident($alt_ty:ty)])*
       $(#[$field_attr:meta])* $field:ident($ty:ty) => $tokens:expr $(, $parse:expr)?,
     }
+    $($animation:tt)?
   ) => {
     $(#[$attr])*
     $vis enum $name {
-      $($(#[$variant_attr])* $variant,)+
+      $($(#[$variant_attr])* $variant,)*
+      $($(#[$alt_attr])* $alt($alt_ty),)*
       $(#[$field_attr])* $field($ty),
     }
 
     impl<'i> FromCss<'i> for $name {
       const VALID_TOKENS: &'static [&'static str] = {
-        const KEYWORDS: &[&str] = &[$($canonical, $($alias,)*)+];
-        const LISTS: &[&[&str]] = $crate::style::impl_css_enum!(@tokens KEYWORDS, $tokens $(, $order)?);
+        const KEYWORDS: &[&str] = &[$($canonical, $($alias,)*)*];
+        const LISTS: &[&[&str]] = $crate::style::impl_css_enum!(@tokens [$(<$alt_ty>::VALID_TOKENS,)*] KEYWORDS, $tokens $(, $order)?);
         &$crate::style::merge_token_lists::<{ $crate::style::merged_token_len(LISTS) }>(LISTS)
       };
 
-      fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+      fn from_css_in(input: &mut $crate::style::ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
         $(
-          if input.try_parse(|p| p.expect_ident_matching($canonical)).is_ok()
-            $(|| input.try_parse(|p| p.expect_ident_matching($alias)).is_ok())* {
-            return Ok(Self::$variant);
+          if let Ok(value) = input.try_value(<$alt_ty>::from_css_in) {
+            return Ok(Self::$alt(value));
           }
-        )+
-        $crate::style::impl_css_enum!(@parse $ty, input, mode $(, $parse)?).map(Self::$field)
+        )*
+        $crate::style::impl_css_enum!(@keywords input, $($canonical $(| $alias)* => Self::$variant,)*);
+        $crate::style::impl_css_enum!(@parse $ty, input $(, $parse)?).map(Self::$field)
       }
     }
 
     impl ToCss for $name {
       fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
         match self {
-          $(Self::$variant => dest.write_str($canonical),)+
+          $(Self::$variant => dest.write_str($canonical),)*
+          $(Self::$alt(value) => value.to_css(dest),)*
           Self::$field(value) => value.to_css(dest),
         }
       }
@@ -706,24 +759,44 @@ macro_rules! impl_css_enum {
 
     impl ComputedValue for $name {
       fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
-        if let Self::$field(value) = self {
-          value.make_computed(sizing);
+        match self {
+          $(Self::$variant => (),)*
+          $(Self::$alt(value) => value.make_computed(sizing),)*
+          Self::$field(value) => value.make_computed(sizing),
         }
       }
 
-      fn between(from: &Self, to: &Self, at: &$crate::style::InterpolationContext<'_>) -> Self {
-        match (from, to) {
-          (Self::$field(a), Self::$field(b)) => Self::$field(at.between(a, b)),
-          _ => $crate::style::discrete(from, to, at.progress),
-        }
-      }
+      $crate::style::impl_css_enum!(@animate $field $($animation)?);
     }
   };
 
-  (@tokens $keywords:ident, $values:expr) => { &[$keywords, $values] };
-  (@tokens $keywords:ident, $values:expr, value_first) => { &[$values, $keywords] };
-  (@parse $ty:ty, $input:ident, $mode:ident) => { <$ty>::from_css_in($input, $mode) };
-  (@parse $ty:ty, $input:ident, $mode:ident, $parse:expr) => { ($parse)($input, $mode) };
+  (@keywords $input:ident,) => {};
+  (@keywords $input:ident, $($canonical:literal $(| $alias:literal)* => $variant:path,)+) => {
+    if let Ok(keyword) = $input.try_parse(|input| {
+      let ident = input.expect_ident().map_err(|_| ())?;
+      cssparser::match_ignore_ascii_case! { ident,
+        $($canonical $(| $alias)* => Ok($variant),)+
+        _ => Err(()),
+      }
+    }) {
+      return Ok(keyword);
+    }
+  };
+
+  (@animate $field:ident discrete) => {};
+  (@animate $field:ident { $($animation:item)* }) => { $($animation)* };
+  (@animate $field:ident) => {
+    fn between(from: &Self, to: &Self, at: &$crate::style::InterpolationContext<'_>) -> Self {
+      match (from, to) {
+        (Self::$field(a), Self::$field(b)) => Self::$field(at.between(a, b)),
+        _ => $crate::style::discrete(from, to, at.progress),
+      }
+    }
+  };
+  (@tokens [$($alt:expr,)*] $keywords:ident, $values:expr) => { &[$($alt,)* $keywords, $values] };
+  (@tokens [] $keywords:ident, $values:expr, value_first) => { &[$values, $keywords] };
+  (@parse $ty:ty, $input:ident) => { <$ty>::from_css_in($input) };
+  (@parse $ty:ty, $input:ident, $parse:expr) => { ($parse)($input) };
 
   (
     $([$($mode:ident)+])?
@@ -795,7 +868,7 @@ macro_rules! impl_css_enum {
 
   (@impl $parser:path, $computed:ident, $enum_type:ty, $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?) => {
     impl $enum_type {
-      const KEYWORD_VALUES: &'static [Self] = &[
+      pub(crate) const KEYWORD_VALUES: &'static [Self] = &[
         $($variant $(, $crate::style::impl_css_enum!(@value $variant, $alias))*),*
       ];
     }
@@ -810,7 +883,7 @@ macro_rules! impl_css_enum {
         ),*
       ];
 
-      fn from_css_in(input: &mut cssparser::Parser<'i>, _mode: $crate::style::ParseMode) -> crate::style::ParseResult<'i, Self> {
+      fn from_css_in(input: &mut $crate::style::ValueParser<'_, 'i>) -> crate::style::ParseResult<'i, Self> {
         let index = $parser(
           input,
           Self::VALID_TOKENS,
@@ -864,7 +937,7 @@ macro_rules! declare_box_alignment_enum_impl {
         "unsafe",
       ];
 
-      fn from_css_in(input: &mut cssparser::Parser<'i>, _mode: $crate::style::ParseMode) -> crate::style::ParseResult<'i, Self> {
+      fn from_css_in(input: &mut $crate::style::ValueParser<'_, 'i>) -> crate::style::ParseResult<'i, Self> {
         let mut overflow_position = None;
 
         loop {

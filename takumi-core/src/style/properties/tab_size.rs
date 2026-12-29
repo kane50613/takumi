@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, Length, NonNegative, ParseMode, ParseResult,
-  SizingContext, ToCss, ValueError, discrete, impl_length_variant, lerp,
+  ComputedValue, FromCss, InterpolationContext, Length, NonNegative, ParseResult, SizingContext,
+  ToCss, ValueError, ValueParser, discrete, impl_length_variant, lerp,
 };
 
 /// `tab-size`, as Blink's `TabSize`: tab stops a number of space advances, or a length, apart.
@@ -53,7 +53,7 @@ impl ComputedValue for TabSize {
 
 impl<'i> FromCss<'i> for TabSize {
   /// Blink's `TabSize::ParseSingleValue`: a non-negative `<number>` or `<length>`.
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if let Ok(spaces) = input.try_parse(Parser::expect_number) {
       if spaces < 0.0 {
         return Err(ValueError::invalid("tab-size must not be negative"));
@@ -62,7 +62,7 @@ impl<'i> FromCss<'i> for TabSize {
       return Ok(Self::Spaces(spaces));
     }
 
-    Length::from_css_in(input, mode)?
+    Length::from_css_in(input)?
       .non_negative()
       .filter(|length| !matches!(length, Length::Auto) && !length.has_percentage())
       .map(Self::Length)

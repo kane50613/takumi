@@ -1,17 +1,36 @@
-use cssparser::Parser;
-
 use crate::style::{
-  ComputedValue, FromCss, GridPlacement, GridPlacementSpan, ParseMode, ParseResult, SizingContext,
+  ComputedValue, GridPlacement, GridPlacementSpan, SizingContext, values::grammar::css_value,
 };
 
-/// Represents a grid line placement
-#[derive(Debug, Clone, Default, PartialEq)]
-#[non_exhaustive]
-pub struct GridLine {
-  /// The start line placement
-  pub start: GridPlacement,
-  /// The end line placement
-  pub end: GridPlacement,
+css_value! {
+  slash
+  /// A grid row or column: `<grid-line> [ / <grid-line> ]?`.
+  #[derive(Debug, Clone, Default, PartialEq)]
+  #[non_exhaustive]
+  pub struct GridLine {
+    /// The start line placement.
+    start: GridPlacement,
+    /// The end line placement.
+    end: GridPlacement = start.omitted(),
+  }
+  &["span", "<number>", "<ident>"]
+}
+
+css_value! {
+  slash
+  /// `grid-area: <grid-line> [ / <grid-line> ]{0,3}`.
+  #[derive(Debug, Clone, PartialEq, Default)]
+  pub struct GridArea {
+    /// The grid row start line.
+    row_start: GridPlacement,
+    /// The grid column start line.
+    column_start: GridPlacement = row_start.omitted(),
+    /// The grid row end line.
+    row_end: GridPlacement = row_start.omitted(),
+    /// The grid column end line.
+    column_end: GridPlacement = column_start.omitted(),
+  }
+  &["auto", "span", "<ident>", "<number>"]; is_exhausted
 }
 
 impl ComputedValue for GridLine {
@@ -37,16 +56,6 @@ impl GridLine {
       end: GridPlacement::Span(span),
     }
   }
-}
-
-impl<'i> FromCss<'i> for GridLine {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let start = GridPlacement::from_css(input)?;
-    let end = start.following(input)?;
-    Ok(GridLine { start, end })
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["span", "<number>", "<ident>"];
 }
 
 #[cfg(test)]

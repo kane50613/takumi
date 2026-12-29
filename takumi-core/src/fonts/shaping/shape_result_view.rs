@@ -1,6 +1,6 @@
 //! Blink's [`ShapeResultView`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shape_result_view.cc).
 
-use std::{borrow::Cow, ops::Range, rc::Rc};
+use std::{ops::Range, rc::Rc};
 
 use smallvec::SmallVec;
 
@@ -16,93 +16,82 @@ use crate::{
   style::Direction as TextDirection,
 };
 
-/// Blink's `Segment`.
-#[derive(Clone, Copy)]
-pub(crate) struct Segment<'a> {
-  pub(crate) source: SegmentSource<'a>,
-  pub(crate) start_index: u32,
-  pub(crate) end_index: u32,
-}
-
-/// What a [`Segment`] reads.
-#[derive(Clone, Copy)]
-pub(crate) enum SegmentSource<'a> {
-  Result(&'a Rc<ShapeResult>),
-  View(&'a ShapeResultView),
-}
-
-/// Blink's `RunInfoPart`.
+/// Blink's `RunInfoPart`: the glyphs a view takes from one run.
 #[derive(Debug, Clone)]
-struct RunInfoPart {
-  /// The result holding the run, and the run's index in it; none for a part without a run.
-  run: Option<(Rc<ShapeResult>, usize)>,
-  glyph_index: usize,
-  num_glyphs: usize,
-  /// Start index for a partial run, adjusted so runs are continuous.
-  start_index: u32,
-  /// Offset from the start index of the original run.
+struct RunPart {
+  result: Rc<ShapeResult>,
+  run_index: usize,
+  glyphs: Range<usize>,
+  /// The first character, from the run's start.
   offset: u32,
   num_characters: u32,
   width: f32,
 }
 
-impl RunInfoPart {
-  /// The whole of run `run_index` of `result`.
-  fn whole_run(result: &Rc<ShapeResult>, run_index: usize) -> Self {
-    let run = &result.runs[run_index];
+impl RunPart {
+  fn run(&self) -> &ShapeResultRun {
+    &self.result.runs[self.run_index]
+  }
 
-    Self {
-      run: Some((result.clone(), run_index)),
-      glyph_index: 0,
-      num_glyphs: run.glyph_data.size(),
-      start_index: run.start_index,
-      offset: 0,
-      num_characters: run.num_characters,
-      width: run.width,
+  fn start(&self) -> u32 {
+    self.run().start_index + self.offset
+  }
+
+  fn glyph_range(&self) -> GlyphDataRange<'_> {
+    GlyphDataRange::with_range(Some(self.run()), self.glyphs.start, self.glyphs.len())
+  }
+
+  /// The part between the characters `start` and `end` of the text, none when they do not meet.
+  fn slice(&self, start: u32, end: u32) -> Option<Self> {
+    let part_start = self.start();
+    let part_end = part_start + self.num_characters;
+
+    if start <= part_start && part_end <= end {
+      return Some(self.clone());
     }
+
+    let (start, end) = (start.max(part_start), end.min(part_end));
+
+    if start >= end {
+      return None;
+    }
+
+    let run = self.run();
+    let offset = start - run.start_index;
+    let num_characters = end - start;
+    let range =
+      self
+        .glyph_range()
+        .find_glyph_data_range(run.is_rtl(), offset, offset + num_characters);
+    let width = range
+      .glyphs()
+      .iter()
+      .fold(InlineLayoutUnit::ZERO, |sum, glyph| {
+        sum + glyph.advance.into()
+      });
+
+    Some(Self {
+      result: Rc::clone(&self.result),
+      run_index: self.run_index,
+      glyphs: range.index()..range.index() + range.size(),
+      offset,
+      num_characters,
+      width: width.to_float(),
+    })
   }
 
-  /// Blink's `GetRunInfo`.
-  fn run_info(&self) -> Option<&ShapeResultRun> {
-    self
-      .run
-      .as_ref()
-      .map(|(result, run_index)| &result.runs[*run_index])
-  }
-
-  /// Blink's `GetGlyphDataRange`.
-  pub(crate) fn glyph_data_range(&self) -> GlyphDataRange<'_> {
-    GlyphDataRange::with_range(self.run_info(), self.glyph_index, self.num_glyphs)
-  }
-
-  /// The offset of each glyph, zero for a part without offsets.
-  fn glyph_offsets(&self) -> impl Iterator<Item = GlyphOffset> + '_ {
-    let offsets = self.glyph_data_range().offsets();
-
-    (0..self.num_glyphs).map(move |i| offsets.get(i).copied().unwrap_or_default())
-  }
-
-  pub(crate) fn num_glyphs(&self) -> usize {
-    self.num_glyphs
-  }
-
-  /// Blink's `OffsetToRunStartIndex`.
-  fn offset_to_run_start_index(&self) -> u32 {
-    self.offset
-  }
-
-  /// Blink's `PreviousSafeToBreakOffset`.
-  pub(crate) fn previous_safe_to_break_offset(&self, offset: u32) -> u32 {
+  /// The last safe break up to `offset`, both from the part's start.
+  fn previous_safe_to_break_offset(&self, offset: u32) -> u32 {
     if offset >= self.num_characters {
       return self.num_characters;
     }
 
     let offset = offset + self.offset;
-    let glyphs = self.glyph_data_range().glyphs();
+    let glyphs = self.glyph_range().glyphs();
     let is_safe = |glyph: &&HarfBuzzRunGlyphData| {
       glyph.is_safe_to_break_before() && u32::from(glyph.character_index) <= offset
     };
-    let found = if self.run_info().is_some_and(ShapeResultRun::is_ltr) {
+    let found = if self.run().is_ltr() {
       glyphs.iter().rev().find(is_safe)
     } else {
       glyphs.iter().find(is_safe)
@@ -110,249 +99,107 @@ impl RunInfoPart {
 
     found.map_or(0, |glyph| u32::from(glyph.character_index) - self.offset)
   }
-
-  /// Blink's `FindGlyphDataRange`.
-  fn find_glyph_data_range(&self, start_character_index: u32, end_character_index: u32) -> Self {
-    let is_rtl = self.run_info().is_some_and(ShapeResultRun::is_rtl);
-    let range = self.glyph_data_range().find_glyph_data_range(
-      is_rtl,
-      start_character_index,
-      end_character_index,
-    );
-    let mut part = self.clone();
-
-    if range.run().is_none() {
-      part.run = None;
-    }
-
-    part.glyph_index = range.index();
-    part.num_glyphs = range.size();
-    part
-  }
-
-  /// Blink's `ComputeStart`.
-  fn compute_start(&self, offset_for_run: u32, is_ltr: bool) -> u32 {
-    let part_start = self.start_index + offset_for_run;
-
-    if is_ltr {
-      return part_start;
-    }
-
-    part_start.max(self.offset)
-  }
-
-  /// Blink's `ComputeStartEnd`.
-  fn compute_start_end(
-    &self,
-    offset_for_run: u32,
-    is_ltr: bool,
-    segment: &Segment<'_>,
-  ) -> Option<(u32, u32)> {
-    self.run_info()?;
-
-    let part_start = self.compute_start(offset_for_run, is_ltr);
-
-    if segment.end_index <= part_start {
-      return None;
-    }
-
-    if self.num_characters == 0 {
-      return Some((part_start, part_start));
-    }
-
-    let part_end = part_start + self.num_characters;
-
-    if segment.start_index >= part_end {
-      return None;
-    }
-
-    Some((part_start, part_end))
-  }
 }
 
-impl<'a> SegmentSource<'a> {
-  fn direction(self) -> TextDirection {
-    match self {
-      Self::Result(result) => result.direction,
-      Self::View(view) => view.direction,
-    }
-  }
-
-  fn has_vertical_offsets(self) -> bool {
-    match self {
-      Self::Result(result) => result.has_vertical_offsets,
-      Self::View(view) => view.has_vertical_offsets,
-    }
-  }
-
-  fn parts(self) -> impl Iterator<Item = Cow<'a, RunInfoPart>> {
-    let count = match self {
-      Self::Result(result) => result.runs.len(),
-      Self::View(view) => view.parts.len(),
-    };
-    (0..count).map(move |index| match self {
-      Self::Result(result) => Cow::Owned(RunInfoPart::whole_run(result, index)),
-      Self::View(view) => Cow::Borrowed(&view.parts[index]),
-    })
-  }
-}
-
-impl Segment<'_> {
-  fn range(&self) -> Range<u32> {
-    let source = match self.source {
-      SegmentSource::Result(result) => result.start_index..result.end_index(),
-      SegmentSource::View(view) => view.start_index()..view.end_index(),
-    };
-    self.start_index.max(source.start)..self.end_index.min(source.end)
-  }
-}
-
-/// Blink's `ShapeResultView`.
+/// Blink's `ShapeResultView`: a range of the text, read from the results that shaped it.
 #[derive(Debug, Clone)]
 pub(crate) struct ShapeResultView {
-  parts: SmallVec<[RunInfoPart; 1]>,
+  /// In visual order.
+  parts: SmallVec<[RunPart; 1]>,
   start_index: u32,
-  pub(crate) width: f32,
   pub(crate) num_characters: u32,
+  pub(crate) width: f32,
   direction: TextDirection,
   has_vertical_offsets: bool,
-  /// The start offset of the first segment, as `ShapeResult::sub_range` keeps it.
-  char_index_offset: u32,
 }
 
 impl ShapeResultView {
-  /// Blink's `Create` from segments in logical order.
-  pub(crate) fn create(segments: &[Segment<'_>]) -> Self {
-    debug_assert!(!segments.is_empty());
-
-    let first = &segments[0];
-    let direction = first.source.direction();
-    let mut start_index = 0;
-    let mut char_index_offset = 0;
-
-    if direction == TextDirection::Ltr {
-      char_index_offset = first.range().start;
-    } else {
-      start_index = first.range().start;
-    }
-
-    let has_vertical_offsets = segments
-      .iter()
-      .any(|segment| segment.source.has_vertical_offsets());
-    let mut view = Self {
-      parts: SmallVec::new(),
-      start_index,
-      width: 0.0,
-      num_characters: 0,
-      direction,
-      has_vertical_offsets,
-      char_index_offset,
-    };
-
-    if view.is_rtl() {
-      let mut end = segments
-        .iter()
-        .map(|segment| segment.range().len() as u32)
-        .sum::<u32>();
-      for segment in segments.iter().rev() {
-        end -= segment.range().len() as u32;
-        view.populate_run_info_parts(segment, end);
-      }
-    } else {
-      for segment in segments {
-        view.populate_run_info_parts(segment, view.num_characters);
-      }
-    }
-
-    view
-  }
-
   /// Blink's `Create` of a whole result.
   pub(crate) fn create_from_result(result: &Rc<ShapeResult>) -> Self {
-    Self::create(&[Segment {
-      source: SegmentSource::Result(result),
-      start_index: 0,
-      end_index: u32::MAX,
-    }])
+    Self::create_from_result_range(result, 0, u32::MAX)
   }
 
   /// Blink's `Create` of a range of a result.
-  pub(crate) fn create_from_result_range(
-    result: &Rc<ShapeResult>,
-    start_index: u32,
-    end_index: u32,
+  pub(crate) fn create_from_result_range(result: &Rc<ShapeResult>, start: u32, end: u32) -> Self {
+    let start = start.clamp(result.start_index, result.end_index());
+    let end = end.clamp(start, result.end_index());
+    let parts = result
+      .runs
+      .iter()
+      .enumerate()
+      .filter_map(|(run_index, run)| {
+        if run.start_index >= end || run.start_index + run.num_characters <= start {
+          return None;
+        }
+
+        RunPart {
+          result: Rc::clone(result),
+          run_index,
+          glyphs: 0..run.glyph_data.size(),
+          offset: 0,
+          num_characters: run.num_characters,
+          width: run.width,
+        }
+        .slice(start, end)
+      })
+      .collect();
+
+    Self::from_parts(
+      parts,
+      start..end,
+      result.direction,
+      result.has_vertical_offsets,
+    )
+  }
+
+  fn from_parts(
+    parts: SmallVec<[RunPart; 1]>,
+    range: Range<u32>,
+    direction: TextDirection,
+    has_vertical_offsets: bool,
   ) -> Self {
-    Self::create(&[Segment {
-      source: SegmentSource::Result(result),
-      start_index,
-      end_index,
-    }])
+    Self {
+      start_index: range.start,
+      num_characters: range.end - range.start,
+      width: parts.iter().fold(0.0, |width, part| width + part.width),
+      parts,
+      direction,
+      has_vertical_offsets,
+    }
   }
 
-  /// Blink's `Create` of a range of a view.
-  pub(crate) fn create_from_view_range(view: &Self, start_index: u32, end_index: u32) -> Self {
-    Self::create(&[Segment {
-      source: SegmentSource::View(view),
-      start_index,
-      end_index,
-    }])
+  /// The view between the characters `start` and `end` of the text.
+  pub(crate) fn slice(&self, start: u32, end: u32) -> Self {
+    let start = start.clamp(self.start_index, self.end_index());
+    let end = end.clamp(start, self.end_index());
+
+    Self::from_parts(
+      self
+        .parts
+        .iter()
+        .filter_map(|part| part.slice(start, end))
+        .collect(),
+      start..end,
+      self.direction,
+      self.has_vertical_offsets,
+    )
   }
 
-  /// Blink's `PopulateRunInfoParts`, offset by the segment's logical start rather than the
-  /// characters populated so far, which in RTL belong to the logically later segments.
-  fn populate_run_info_parts(&mut self, segment: &Segment<'_>, logical_start: u32) {
-    let range = segment.range();
-    let index_diff = i64::from(self.start_index + logical_start) - i64::from(range.start);
+  /// The view followed by `next`, which starts where it ends.
+  pub(crate) fn join(self, next: Self) -> Self {
+    debug_assert_eq!(self.end_index(), next.start_index);
 
-    self.num_characters += range.end - range.start;
-
-    let is_ltr = segment.source.direction() == TextDirection::Ltr;
-    let offset = match segment.source {
-      SegmentSource::Result(_) => 0,
-      SegmentSource::View(view) => view.char_index_offset,
+    let range = self.start_index..next.end_index();
+    let direction = self.direction;
+    let has_vertical_offsets = self.has_vertical_offsets || next.has_vertical_offsets;
+    let (mut parts, last) = if self.is_rtl() {
+      (next.parts, self.parts)
+    } else {
+      (self.parts, next.parts)
     };
 
-    for run in segment.source.parts() {
-      let Some((part_start, part_end)) = run.compute_start_end(offset, is_ltr, segment) else {
-        continue;
-      };
-
-      debug_assert!(part_start >= run.offset_to_run_start_index());
-
-      let run_start = part_start - run.offset_to_run_start_index();
-      let range_start = if segment.start_index > run_start {
-        segment.start_index.max(part_start) - run_start
-      } else {
-        0
-      };
-      let range_end = segment.end_index.min(part_end) - run_start;
-
-      debug_assert!(range_end > range_start);
-
-      let part_characters = range_end - range_start;
-
-      let mut part = if part_start >= segment.start_index && part_end <= segment.end_index {
-        run.into_owned()
-      } else {
-        let mut part = run.find_glyph_data_range(range_start, range_end);
-        let width = part
-          .glyph_data_range()
-          .glyphs()
-          .iter()
-          .fold(InlineLayoutUnit::ZERO, |sum, glyph| {
-            sum + glyph.advance.into()
-          });
-
-        part.width = width.to_float();
-        part
-      };
-
-      self.width += part.width;
-      part.start_index = (i64::from(run_start + range_start) + index_diff) as u32;
-      part.offset = range_start;
-      part.num_characters = part_characters;
-      self.parts.push(part);
-    }
+    parts.extend(last);
+    Self::from_parts(parts, range, direction, has_vertical_offsets)
   }
 
   /// Blink's `CreateShapeResult`.
@@ -360,28 +207,27 @@ impl ShapeResultView {
     let runs = self
       .parts
       .iter()
-      .filter_map(|part| {
-        let part_run = part.run_info()?;
+      .map(|part| {
+        let run = part.run();
         let mut new_run = ShapeResultRun::new(
-          part_run.font_data.clone(),
-          part_run.direction,
-          part_run.script,
-          part.start_index + self.char_index_offset,
+          run.font_data.clone(),
+          run.direction,
+          run.script,
+          part.start(),
           0,
           part.num_characters,
         );
 
         new_run
           .glyph_data
-          .copy_from_range(part.glyph_data_range(), part.offset);
+          .copy_from_range(part.glyph_range(), part.offset);
         new_run.width = part.width;
-
-        Some(new_run)
+        new_run
       })
       .collect();
 
     ShapeResult::from_runs(
-      self.start_index(),
+      self.start_index,
       self.num_characters,
       self.direction,
       runs,
@@ -391,20 +237,16 @@ impl ShapeResultView {
   }
 
   pub(crate) fn start_index(&self) -> u32 {
-    self.start_index + self.char_index_offset
+    self.start_index
   }
 
   pub(crate) fn end_index(&self) -> u32 {
-    self.start_index() + self.num_characters
+    self.start_index + self.num_characters
   }
 
   /// Blink's `SnappedWidth`.
   pub(crate) fn snapped_width(&self) -> LayoutUnit {
     LayoutUnit::from_float_ceil(self.width)
-  }
-
-  pub(crate) fn is_ltr(&self) -> bool {
-    self.direction == TextDirection::Ltr
   }
 
   pub(crate) fn is_rtl(&self) -> bool {
@@ -413,7 +255,7 @@ impl ShapeResultView {
 
   /// Blink's `NumGlyphs`.
   pub(crate) fn num_glyphs(&self) -> usize {
-    self.parts.iter().map(RunInfoPart::num_glyphs).sum()
+    self.parts.iter().map(|part| part.glyphs.len()).sum()
   }
 
   /// Each run's font. Taking the maximum ascent and descent needs no set of distinct fonts.
@@ -421,42 +263,22 @@ impl ShapeResultView {
     self
       .parts
       .iter()
-      .filter_map(|part| part.run_info()?.font_data.as_deref())
+      .filter_map(|part| part.run().font_data.as_deref())
   }
 
   /// Blink's `PreviousSafeToBreakOffset`.
   pub(crate) fn previous_safe_to_break_offset(&self, index: u32) -> u32 {
-    for (position, part) in self.parts.iter().enumerate().rev() {
-      let run_start = part.start_index + self.char_index_offset;
+    self
+      .parts
+      .iter()
+      .rev()
+      .find_map(|part| {
+        let offset = index.checked_sub(part.start())?;
 
-      if index >= run_start {
-        let offset = index - run_start;
-
-        if offset <= part.num_characters {
-          return part.previous_safe_to_break_offset(offset) + run_start;
-        }
-
-        if self.is_ltr() {
-          return run_start + part.num_characters;
-        }
-      } else if self.is_rtl() {
-        if position == self.parts.len() - 1 {
-          return part.start_index;
-        }
-
-        let previous_run = &self.parts[position + 1];
-
-        return previous_run.start_index + previous_run.num_characters;
-      }
-    }
-
-    self.start_index()
-  }
-
-  /// The offset `HarfBuzzRunGlyphData::character_index` takes to index the source string. It may
-  /// wrap below zero, as Blink's unsigned one does, until a glyph's index is added.
-  fn character_index_offset_for_glyph_data(&self, part: &RunInfoPart) -> u32 {
-    (part.start_index + self.char_index_offset).wrapping_sub(part.offset)
+        (offset <= part.num_characters)
+          .then(|| part.start() + part.previous_safe_to_break_offset(offset))
+      })
+      .unwrap_or_else(|| index.clamp(self.start_index, self.end_index()))
   }
 
   /// Blink's `ForEachGlyph`.
@@ -468,22 +290,15 @@ impl ShapeResultView {
     let mut total_advance = initial_advance;
 
     for part in &self.parts {
-      let Some(run) = part.run_info() else {
-        continue;
-      };
+      let run = part.run();
       let mut advance = InlineLayoutUnit::from_float_round(total_advance);
-      let character_index_offset = self.character_index_offset_for_glyph_data(part);
+      let offsets = part.glyph_range().offsets();
 
-      for (glyph_data, offset) in part
-        .glyph_data_range()
-        .glyphs()
-        .iter()
-        .zip(part.glyph_offsets())
-      {
+      for (index, glyph_data) in part.glyph_range().glyphs().iter().enumerate() {
         glyph_callback(
-          u32::from(glyph_data.character_index).wrapping_add(character_index_offset),
+          u32::from(glyph_data.character_index) + run.start_index,
           glyph_data.glyph,
-          offset,
+          offsets.get(index).copied().unwrap_or_default(),
           advance.to_float(),
           run.font_data.as_deref(),
         );
@@ -558,14 +373,6 @@ mod tests {
     }
   }
 
-  fn segment(result: &Rc<ShapeResult>, start_index: u32, end_index: u32) -> Segment<'_> {
-    Segment {
-      source: SegmentSource::Result(result),
-      start_index,
-      end_index,
-    }
-  }
-
   #[test]
   fn latin_single_view() {
     let (_fonts, font) = geist();
@@ -576,7 +383,7 @@ mod tests {
     let all = glyphs(&ShapeResultView::create_from_result(&result));
 
     for (start, end) in [(0, 22), (14, 41), (33, 56)] {
-      let view = ShapeResultView::create(&[segment(&result, start, end)]);
+      let view = ShapeResultView::create_from_result_range(&result, start, end);
       let view_glyphs = glyphs(&view);
 
       assert_eq!(view.start_index(), start);
@@ -586,127 +393,37 @@ mod tests {
     }
   }
 
+  /// A line with its edges shaped again reads as the text shaped at once.
   #[test]
-  fn latin_multi_run() {
-    let (_fonts, font) = geist();
-    let mut result = ShapeResult::new(0, 0, TextDirection::Ltr);
-
-    for text in ["hello", " w", "orld", "!"] {
-      shape(&font, text).copy_range(0, text.len() as u32, &mut result);
-    }
-
-    let result = Rc::new(result);
-    let ranges = [(0, 8), (7, 8), (10, 11), (5, 8), (9, 12)];
-    let composite_view =
-      ShapeResultView::create(&ranges.map(|(start, end)| segment(&result, start, end)));
-    let view_glyphs = glyphs(&composite_view);
-
-    assert_eq!(composite_view.start_index(), 0);
-    assert_eq!(composite_view.num_characters, 16);
-    assert_eq!(composite_view.num_glyphs(), 16);
-
-    let mut composite_copy = ShapeResult::new(0, 0, TextDirection::Ltr);
-
-    for (start, end) in ranges {
-      result.copy_range(start, end, &mut composite_copy);
-    }
-
-    let composite_copy = Rc::new(composite_copy);
-    let copy_glyphs = glyphs(&ShapeResultView::create_from_result(&composite_copy));
-
-    assert_glyphs_match(&view_glyphs, &copy_glyphs, 0);
-    assert_eq!(composite_view.width, composite_copy.width());
-  }
-
-  #[test]
-  fn latin_composite_view() {
-    let (_fonts, font) = geist();
-    let result = shape(
-      &font,
-      "Test run with multiple words and breaking opportunities.",
-    );
-    let reference_result = shape(&font, "multiple breaking opportunities Test");
-    let ranges = [(14, 23), (33, 55), (4, 5), (0, 4)];
-    let mut composite_copy = ShapeResult::new(0, 0, TextDirection::Ltr);
-
-    for (start, end) in ranges {
-      result.copy_range(start, end, &mut composite_copy);
-    }
-
-    assert_eq!(
-      composite_copy.num_characters,
-      reference_result.num_characters
-    );
-    assert_eq!(composite_copy.num_glyphs(), reference_result.num_glyphs());
-
-    let composite_copy = Rc::new(composite_copy);
-    let composite_view =
-      ShapeResultView::create(&ranges.map(|(start, end)| segment(&result, start, end)));
-    let composite_glyphs = glyphs(&composite_view);
-
-    assert_eq!(composite_view.start_index(), composite_copy.start_index);
-    assert_eq!(
-      composite_view.num_characters,
-      reference_result.num_characters
-    );
-    assert_eq!(
-      composite_view.num_glyphs() as u32,
-      reference_result.num_glyphs()
-    );
-    assert_eq!(composite_glyphs.len(), 36);
-    assert_glyphs_match(
-      &composite_glyphs[..22],
-      &glyphs(&ShapeResultView::create_from_result(&composite_copy)),
-      0,
-    );
-    assert_eq!(composite_view.width, composite_copy.width());
-  }
-
-  #[test]
-  fn mixed_scripts_composite_view() {
+  fn joined_views_read_as_one() {
     let mut fonts = Fonts::default();
 
     register(&mut fonts, GEIST, "Geist");
     register(&mut fonts, NOTO_SANS_TC, "Noto Sans TC");
 
     let font = font(&fonts, "Geist, 'Noto Sans TC'");
-    let string_a = "Test with multiple 字体 ";
-    let string_b = "and 本書.";
-    let result_a = shape(&font, string_a);
-    let result_b = shape(&font, string_b);
-    let reference_result = shape(&font, &format!("{string_a}{string_b}"));
-    let mut composite_copy = ShapeResult::new(0, 0, TextDirection::Ltr);
+    let text = "Test with multiple \u{5B57}\u{4F53} and \u{672C}\u{66F8}.";
+    let result = shape(&font, text);
+    let shape_range = |start: usize, end: usize| {
+      ShapeResultView::create_from_result(&Rc::new(HarfBuzzShaper::new(text).shape(
+        &font,
+        TextDirection::Ltr,
+        start,
+        end,
+      )))
+    };
+    let view = shape_range(0, 5)
+      .join(ShapeResultView::create_from_result_range(&result, 5, 26))
+      .join(shape_range(26, text.len()));
 
-    result_a.copy_range(0, string_a.len() as u32, &mut composite_copy);
-    result_b.copy_range(0, string_b.len() as u32, &mut composite_copy);
-
-    assert_eq!(
-      composite_copy.num_characters,
-      reference_result.num_characters
-    );
-    assert_eq!(composite_copy.num_glyphs(), reference_result.num_glyphs());
-
-    let composite_copy = Rc::new(composite_copy);
-    let composite_view = ShapeResultView::create(&[
-      segment(&result_a, 0, string_a.len() as u32),
-      segment(&result_b, 0, string_b.len() as u32),
-    ]);
-
-    assert_eq!(composite_view.start_index(), 0);
-    assert_eq!(
-      composite_view.num_characters,
-      reference_result.num_characters
-    );
-    assert_eq!(
-      composite_view.num_glyphs() as u32,
-      reference_result.num_glyphs()
-    );
+    assert_eq!(view.start_index(), 0);
+    assert_eq!(view.end_index() as usize, text.len());
     assert_glyphs_match(
-      &glyphs(&composite_view),
-      &glyphs(&ShapeResultView::create_from_result(&composite_copy)),
+      &glyphs(&view),
+      &glyphs(&ShapeResultView::create_from_result(&result)),
       0,
     );
-    assert_eq!(composite_view.width, composite_copy.width());
+    assert_eq!(view.width, result.width());
   }
 
   #[test]
@@ -717,7 +434,7 @@ mod tests {
 
     assert_eq!((view1.num_characters, view1.num_glyphs()), (15, 15));
 
-    let view2 = ShapeResultView::create_from_view_range(&view1, 5, 19);
+    let view2 = view1.slice(5, 19);
 
     assert_eq!((view2.num_characters, view2.num_glyphs()), (14, 14));
   }
@@ -748,7 +465,7 @@ mod tests {
       |text: &str| Rc::new(HarfBuzzShaper::new(text).shape_all(&font, TextDirection::Rtl));
     let result = shape_rtl("\u{639}\u{631}\u{628}\u{649} \u{646}\u{635}");
     let all = glyphs(&ShapeResultView::create_from_result(&result));
-    let first_word = ShapeResultView::create(&[segment(&result, 0, 8)]);
+    let first_word = ShapeResultView::create_from_result_range(&result, 0, 8);
     let first_glyphs = glyphs(&first_word);
     let reference = glyphs(&ShapeResultView::create_from_result(&shape_rtl(
       "\u{639}\u{631}\u{628}\u{649}",
@@ -762,7 +479,7 @@ mod tests {
     assert_glyphs_match(&first_glyphs, &reference, 0);
     assert_glyphs_match(&first_glyphs, &all, 3);
 
-    let last_word = ShapeResultView::create(&[segment(&result, 8, 13)]);
+    let last_word = ShapeResultView::create_from_result_range(&result, 8, 13);
 
     assert_eq!((last_word.start_index(), last_word.num_characters), (8, 5));
     assert_eq!((last_word.num_glyphs(), glyphs(&last_word).len()), (3, 3));
@@ -787,10 +504,11 @@ mod tests {
         .collect::<Vec<_>>()
     };
     let expected = indexed(&ShapeResultView::create_from_result(&result));
-    let view = ShapeResultView::create(&[segment(&line_start, 0, 9), segment(&result, 9, 13)]);
+    let view = ShapeResultView::create_from_result(&line_start)
+      .join(ShapeResultView::create_from_result_range(&result, 9, 13));
     let rebuilt_result = view.create_shape_result();
     let rebuilt = ShapeResultView::create_from_result(&Rc::new(rebuilt_result.clone()));
-    let last_word = ShapeResultView::create_from_view_range(&view, 9, 13);
+    let last_word = view.slice(9, 13);
 
     assert_eq!(
       indexed(&last_word),
