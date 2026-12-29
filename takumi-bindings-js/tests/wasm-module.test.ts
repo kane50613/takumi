@@ -39,6 +39,24 @@ describe("WasmModule", () => {
     expect(asyncLoads).toBe(1);
   });
 
+  test("a source that nothing reads may reject", async () => {
+    const rejected: unknown[] = [];
+    const listen = (reason: unknown) => rejected.push(reason);
+    process.on("unhandledRejection", listen);
+    const module = new WasmModule<string, undefined, string>(
+      async () => "async",
+      () => "sync",
+    );
+    module.initSync({ module: undefined });
+
+    expect(await module.init(Promise.reject(new Error("bare")))).toBe("sync");
+    expect(await module.init({ module_or_path: Promise.reject(new Error("held")) })).toBe("sync");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    process.off("unhandledRejection", listen);
+
+    expect(rejected).toEqual([]);
+  });
+
   test("initSync during a pending load throws instead of replacing the instance", () => {
     const module = new WasmModule(
       () => new Promise<string>(() => {}),

@@ -50,6 +50,15 @@ export async function loadWasm<TInit, TOutput>(
   return initAsync(input === undefined ? undefined : { module_or_path: input });
 }
 
+/** Keeps the rejection of a source that nothing reads from ending the process. */
+function ignoreRejection(source: unknown): void {
+  if (source instanceof Promise) {
+    source.catch(() => {});
+  } else if (typeof source === "object" && source !== null && "module_or_path" in source) {
+    ignoreRejection(source.module_or_path);
+  }
+}
+
 /**
  * A wasm-bindgen module that loads once, from `init`, `initSync`, or a bundler entry that calls
  * `init` without awaiting it. A failed load lets the next `init` try again.
@@ -72,6 +81,8 @@ export class WasmModule<TInit, TSync, TOutput> {
 
   /** Starts loading the module from `source`, unless a load is under way or done. */
   init(source?: WasmSource<TInit>): Promise<TOutput> {
+    ignoreRejection(source);
+
     if (this.output !== undefined) {
       return Promise.resolve(this.output);
     }
@@ -95,14 +106,14 @@ export class WasmModule<TInit, TSync, TOutput> {
   }
 
   /** Loads the module from its bytes or a compiled `WebAssembly.Module`. */
-  initSync(source: { module: TSync } | TSync): TOutput {
+  initSync(source: { module: TSync } | TSync, duringLoad: "throw" | "allow" = "throw"): TOutput {
     if (this.output !== undefined) {
       return this.output;
     }
 
     // wasm-bindgen would replace the instance a pending load finishes with, under any renderer
     // made in between.
-    if (this.loading && !this.failed) {
+    if (duringLoad === "throw" && this.loading && !this.failed) {
       throw new Error("The wasm module is already loading. Await init() instead of initSync()");
     }
 

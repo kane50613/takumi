@@ -2,7 +2,8 @@ export type { TakumiWarning } from "@takumi-rs/bindings-js";
 import initWasm, {
   type InitInput,
   type InitOutput,
-  initSync,
+  type SyncInitInput,
+  initSync as initWasmSync,
   Renderer as RendererInternal,
   type CacheStats,
   type MeasuredNode,
@@ -18,7 +19,7 @@ export * from "../pkg/takumi_wasm";
 
 import {
   FontRegistry,
-  loadWasm,
+  WasmModule,
   Prepared,
   prepareSource,
   needsArgs,
@@ -78,7 +79,7 @@ export type PreparedAnimation = Prepared<
   Omit<RenderAnimationOptionsInternal, "images" | "fontFamilies" | "scenes">
 >;
 
-let loading: Promise<InitOutput> | undefined;
+const wasm = new WasmModule<InitInput, SyncInitInput, InitOutput>(initWasm, initWasmSync);
 
 /**
  * Loads the wasm module from its bytes, a compiled `WebAssembly.Module`, a `Response` or a URL.
@@ -87,10 +88,12 @@ let loading: Promise<InitOutput> | undefined;
 export function init(
   source?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>,
 ): Promise<InitOutput> {
-  return (loading ??= loadWasm(source, initWasm, initSync).catch((error: unknown) => {
-    loading = undefined;
-    throw error;
-  }));
+  return wasm.init(source);
+}
+
+/** Loads the module synchronously, even if a 2.x caller has already started init(). */
+export function initSync(source: { module: SyncInitInput } | SyncInitInput): InitOutput {
+  return wasm.initSync(source, "allow");
 }
 
 export default init;
