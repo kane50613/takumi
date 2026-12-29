@@ -7,7 +7,7 @@ use cssparser::{Parser, Token, serialize_identifier};
 
 use crate::style::{
   Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, impl_css_enum,
-  properties::is_reserved_custom_ident, unexpected_token,
+  is_reserved_custom_ident, unexpected_token,
 };
 
 /// The `container-type` property: which of a box's axes `@container` rules can query, each one

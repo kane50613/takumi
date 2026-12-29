@@ -7,7 +7,6 @@ pub(crate) mod values;
 
 pub use cascade::*;
 pub use declaration::*;
-pub(crate) use properties::unexpected_token;
 pub use properties::*;
 #[cfg(feature = "fragmentation")]
 pub use rules::page_rule;

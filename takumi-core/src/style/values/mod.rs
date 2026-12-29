@@ -17,6 +17,7 @@ pub mod math;
 pub(crate) mod math_expression;
 pub(crate) mod math_functions;
 pub(crate) mod number;
+pub(crate) mod parse;
 mod percentage_number;
 pub(crate) mod radial_gradient;
 mod sides;
@@ -47,6 +48,7 @@ pub(crate) use math_expression::{
   is_math_function, parse_angle, parse_length, parse_number, parse_percentage, parse_resolution,
   parse_time,
 };
+pub(crate) use parse::*;
 pub use percentage_number::*;
 pub use radial_gradient::{RadialGradient, RadialShape, RadialSize};
 pub use sides::*;
