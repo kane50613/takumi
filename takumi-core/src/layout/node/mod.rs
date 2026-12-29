@@ -1570,10 +1570,10 @@ mod matching_tests {
     );
 
     assert_eq!(matched[0].element().normal()[0].len(), 1);
-    assert!(matched[0].element().normal()[0].importance.is_empty());
+    assert!(!matched[0].element().normal()[0].has_important());
 
     assert_eq!(matched[0].element().important()[0].len(), 1);
-    assert!(!matched[0].element().important()[0].importance.is_empty());
+    assert!(matched[0].element().important()[0].has_important());
   }
 
   #[test]

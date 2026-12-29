@@ -10,9 +10,8 @@ use super::{
 use crate::{
   geometry::Size,
   style::{
-    ComputedStyle, CssInput, CustomProperties, DeferredDeclaration, IgnoredDeclaration,
-    IgnoredReason, SizingContext, Stamped, Style, StyleBaseData, StyleBoxData, StyleDeclaration,
-    StyleSvgData,
+    ComputedStyle, CustomProperties, DeferredDeclaration, IgnoredDeclaration, IgnoredReason,
+    SizingContext, Stamped, Style, StyleBaseData, StyleBoxData, StyleDeclaration, StyleSvgData,
     properties::{Size as SizeValue, *},
   },
   viewport::Viewport,
@@ -321,7 +320,7 @@ fn inline_important_reads_as_a_token() -> Result<(), serde_json::Error> {
 #[test]
 fn a_deferred_value_keeps_its_important_marker() {
   let block = StyleDeclarationBlock::parse_loosy("width: var(--w) !important");
-  assert!(!block.importance.is_empty());
+  assert!(block.has_important());
   assert_eq!(
     block.declarations.as_slice(),
     [StyleDeclaration::Deferred(DeferredDeclaration {
@@ -331,7 +330,7 @@ fn a_deferred_value_keeps_its_important_marker() {
   );
 
   let normal = StyleDeclarationBlock::parse_loosy("width: var(--w)");
-  assert!(normal.importance.is_empty());
+  assert!(!normal.has_important());
 }
 
 #[test]
@@ -1067,8 +1066,7 @@ fn style_declaration_block_from_str_tracks_important_declarations() {
   );
   assert!(
     declarations
-      .importance
-      .longhands
+      .important_longhands()
       .contains(&LonghandId::Color)
   );
 }
@@ -1086,7 +1084,7 @@ fn style_attribute_important_after_multi_token_values() {
   );
   for longhand in [LonghandId::BackgroundColor, LonghandId::BorderBottomColor] {
     assert!(
-      block.importance.longhands.contains(&longhand),
+      block.important_longhands().contains(&longhand),
       "{longhand:?} should be important"
     );
   }
@@ -2278,7 +2276,7 @@ fn stroke_dasharray_takes_commas_and_spaces_but_no_negatives() {
   assert!(parse_declarations_is_err("stroke-dasharray", "-1"));
   assert!(
     PropertyId::from_kebab_case("stroke-dasharray")
-      .parse_css_input_declarations(CssInput::Str("1,".into()), ParseMode::Css)
+      .parse_text("1,", ParseMode::Css)
       .is_err()
   );
   assert!(parse_declarations_is_err("stroke-width", "-1"));

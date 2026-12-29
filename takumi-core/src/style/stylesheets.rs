@@ -19,10 +19,10 @@ use crate::{
   Error, Xxh3HashSet,
   error::StyleDeclarationBlockParseError,
   style::{
-    CssInput, CssNumber, CssUnexpected, CssValueSeed, CustomProperties, DeclarationOrigin,
-    DroppedValues, HeldWarning, IgnoredDeclaration, IgnoredReason, SizingContext, Stamped,
-    drop_shows,
+    CssInput, CssValueSeed, CustomProperties, DeclarationOrigin, DroppedValues, HeldWarning,
+    IgnoredDeclaration, IgnoredReason, SizingContext, Stamped, drop_shows,
     properties::*,
+    property_value::{AnyValue, InterpolationContext},
     selector::{StyleDeclarationParser, log_ignored},
     unexpected_token,
   },
@@ -39,10 +39,7 @@ mod stylesheets_values;
 #[path = "stylesheets_vars.rs"]
 mod stylesheets_vars;
 
-use self::{
-  stylesheets_helpers::*,
-  stylesheets_vars::{apply_deferred_declaration, resolve_declared_custom_properties},
-};
+use self::{stylesheets_helpers::*, stylesheets_vars::resolve_declared_custom_properties};
 pub(crate) use self::{
   stylesheets_mask::PropertyMask,
   stylesheets_values::ParsedValues,
@@ -126,7 +123,7 @@ impl StyleDeclaration {
   /// The declarations it stands for once `var()` substitutes into it: a pending substitution its
   /// value, or `unset` on each longhand when it is invalid at computed-value time, and a utility
   /// reference its value, its fallback, or nothing.
-  fn substituted(self, custom_properties: &CustomProperties) -> ParsedDeclarations {
+  pub(crate) fn substituted(self, custom_properties: &CustomProperties) -> ParsedDeclarations {
     match self {
       Self::Deferred(deferred) => deferred
         .substituted(custom_properties)
@@ -160,20 +157,8 @@ impl DeferredDeclaration {
     // svg/styling/css-var-on-length-attributes-02.svg expects.
     self
       .property
-      .parse_css_input_declarations(CssInput::Str(Cow::Owned(resolved_value)), ParseMode::Css)
+      .parse_text(&resolved_value, ParseMode::Css)
       .ok()
-  }
-
-  /// Applies its substituted value, or `unset` when it is
-  /// [invalid at computed-value time](https://drafts.csswg.org/css-variables-1/#invalid-at-computed-value-time).
-  fn apply_with_parent(&self, style: &mut ComputedStyle, parent: &ComputedStyle) {
-    if apply_deferred_declaration(style, Some(parent), self) {
-      return;
-    }
-
-    for declaration in self.property.expand_keyword(CssWideKeyword::Unset) {
-      declaration.apply(style, Some(parent));
-    }
   }
 }
 
@@ -208,22 +193,6 @@ fn snake_to_css_name(name: &&str) -> Box<str> {
   }
 
   kebab.into()
-}
-
-impl TwVarRef {
-  fn apply(&self, style: &mut ComputedStyle, parent: Option<&ComputedStyle>) {
-    let defined = style.custom_properties.contains(self.name.as_ref());
-
-    if defined && apply_deferred_declaration(style, parent, &self.deferred) {
-      return;
-    }
-
-    let Some(fallback) = &self.fallback else {
-      return;
-    };
-
-    (**fallback).clone().apply(style, parent);
-  }
 }
 
 /// An element's `lang` attribute: the language it names, and its text where that is not the
@@ -326,13 +295,6 @@ impl Lang {
 
     (lang, lang.is_none_or(|lang| lang.as_str() != text))
   }
-}
-
-#[derive(Clone, Copy)]
-struct InterpolationContext<'a> {
-  progress: f32,
-  sizing: &'a SizingContext,
-  current_color: AbsoluteColor,
 }
 
 /// The value `progress` of the way from `from` to `to`, standing `missing_from`
@@ -463,7 +425,7 @@ macro_rules! define_style {
   // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
   (@restrict $value:ident, true) => { restrict($value) };
   (@restrict $value:ident) => { true };
-  (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated($value) };
+  (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated(&mut $value) };
   (@clamp_interpolated $value:expr) => {};
   // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
   (@parse $ty:ty, $input:ident, $mode:expr, $parse:path) => { $parse($input, $mode) };
@@ -504,7 +466,6 @@ macro_rules! define_style {
       $(
         $transient:ident: $transient_ty:ty
           $(where non_negative = $transient_non_negative:literal)?
-          $(= $transient_default:expr)?
           => ($ltr_group:ident . $transient_ltr:ident, $rtl_group:ident . $transient_rtl:ident),
       )*
     }
@@ -654,20 +615,12 @@ macro_rules! define_style {
       }
 
       impl LonghandId {
-        fn parse_declarations<'i>(
+        fn parse_value<'i>(
           self,
           input: &mut cssparser::Parser<'i>,
           mode: ParseMode,
-        ) -> ParseResult<'i, ParsedDeclarations> {
-          let state = input.state();
-          let keyword = input.try_parse(CssWideKeyword::parse_whole_value).ok();
-
-          if let Some(keyword) = keyword {
-            return Ok(smallvec![StyleDeclaration::CssWideKeyword(self, keyword)]);
-          }
-
-          input.reset(&state);
-          let declaration = match self {
+        ) -> ParseResult<'i, StyleDeclaration> {
+          Ok(match self {
             $($(
               Self::[<$longhand:camel>] => StyleDeclaration::[<$longhand:camel>](
                 define_style!(
@@ -683,9 +636,7 @@ macro_rules! define_style {
                 <$transient_ty as FromCss>::from_css_in(input, mode)?,
               ),
             )*
-          };
-
-          restrict_to_range(smallvec![declaration])
+          })
         }
 
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]); Self::COUNT] = [
@@ -699,7 +650,7 @@ macro_rules! define_style {
       }
 
       impl ShorthandId {
-        fn parse_declarations<'i>(
+        fn parse_values<'i>(
           self,
           input: &mut cssparser::Parser<'i>,
           mode: ParseMode,
@@ -715,7 +666,7 @@ macro_rules! define_style {
             )*
           }
 
-          restrict_to_range(declarations)
+          Ok(declarations)
         }
 
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]);
@@ -780,6 +731,7 @@ macro_rules! define_style {
           self,
           name: &str,
           input: &mut cssparser::Parser<'i>,
+          mode: ParseMode,
         ) -> ParseResult<'i, ParsedDeclarations> {
           match self {
             Self::Ignored => {
@@ -804,86 +756,64 @@ macro_rules! define_style {
                 input.slice_from(start).trim().to_owned(),
               )])
             }
-            Self::Shorthand(property) => {
-              let state = input.state();
-
+            Self::All => Ok(self.expand_keyword(CssWideKeyword::parse_whole_value(input)?)),
+            Self::Longhand(_) | Self::Shorthand(_) => {
               if let Ok(keyword) = input.try_parse(CssWideKeyword::parse_whole_value) {
                 return Ok(self.expand_keyword(keyword));
               }
 
-              input.reset(&state);
-              property.parse_declarations(input, ParseMode::Css)
+              restrict_to_range(match self {
+                Self::Longhand(property) => smallvec![property.parse_value(input, mode)?],
+                Self::Shorthand(property) => property.parse_values(input, mode)?,
+                _ => ParsedDeclarations::new(),
+              })
             }
-            Self::All => Ok(self.expand_keyword(CssWideKeyword::parse_whole_value(input)?)),
-            Self::Longhand(property) => property.parse_declarations(input, ParseMode::Css),
           }
         }
 
-        pub(crate) fn parse_css_input_declarations<'de>(
-          self,
-          css_input: CssInput<'de>,
-          mode: ParseMode,
-        ) -> Result<ParsedDeclarations, CssInputParseError<'de>> {
-          debug_assert!(
-            !matches!(self, Self::Custom),
-            "custom properties should be handled before parse_css_input_declarations",
-          );
-
-          let css_string = match &css_input {
-            CssInput::Str(value) => Some(value.as_ref()),
-            CssInput::Number(_) | CssInput::Unexpected(_) => None,
-          };
-
-          if css_string.is_some_and(contains_var_function) {
-            return Ok(smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
+        /// The declaration that waits for the `var()` in `text`, when there is one.
+        fn deferred(self, text: &str) -> Option<ParsedDeclarations> {
+          contains_var_function(text).then(|| {
+            smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
               property: self,
-              specified_value: css_input.into_string(),
-            })]);
-          }
+              specified_value: text.to_owned(),
+            })]
+          })
+        }
 
-          if matches!(self, Self::Ignored | Self::Custom) {
+        /// The declarations a value written on its own gives, nothing after it.
+        pub(crate) fn parse_text(
+          self,
+          text: &str,
+          mode: ParseMode,
+        ) -> Result<ParsedDeclarations, RejectedValue> {
+          debug_assert!(self != Self::Custom, "a custom property takes any text");
+
+          if self == Self::Ignored {
             return Ok(ParsedDeclarations::new());
           }
 
-          if let Some(keyword) = CssWideKeyword::from_css_input(&css_input) {
-            return Ok(self.expand_keyword(keyword));
+          if let Some(deferred) = self.deferred(text) {
+            return Ok(deferred);
           }
 
-          if let CssInput::Unexpected(unexpected) = css_input {
-            return Err(CssInputParseError::UnexpectedType {
-              unexpected,
-              expected: self.expected_message("input").into(),
-            });
+          Parser::new(text)
+            .parse_entirely(|input| self.parse_declarations("", input, mode))
+            .map_err(RejectedValue::from)
+        }
+
+        /// The declarations a style object's `input` gives.
+        pub(crate) fn parse_input(
+          self,
+          input: &CssInput<'_>,
+        ) -> Result<ParsedDeclarations, RejectedValue> {
+          match input {
+            CssInput::Text(text) => self.parse_text(text, ParseMode::Css),
+            CssInput::Number(number) => self.parse_text(&self.number_css(*number), ParseMode::Css),
+            CssInput::Bool(_) | CssInput::Nothing | CssInput::Other(_) => {
+              Err(RejectedValue::default())
+            }
           }
-
-          let source: Cow<'_, str> = match &css_input {
-            CssInput::Str(value) => Cow::Borrowed(value.as_ref()),
-            CssInput::Number(number) => Cow::Owned(self.number_css(*number)),
-            CssInput::Unexpected(_) => unreachable!(),
-          };
-
-          let result = {
-            let mut parser = Parser::new(&source);
-
-            // `parse_entirely`, because a declaration list drops a value with
-            // anything left over and a lone value has no `;` to stop at.
-            parser.parse_entirely(|parser| match self {
-              Self::Shorthand(property) => property.parse_declarations(parser, mode),
-              Self::Longhand(property) => property.parse_declarations(parser, mode),
-              Self::All => Ok(self.expand_keyword(CssWideKeyword::from_css(parser)?)),
-              Self::Ignored | Self::Custom => unreachable!(),
-            })
-          }
-          .map_err(|error| {
-            (
-              self.expected_message(&source),
-              CssInputParseFailure::new(&error),
-            )
-          });
-
-          drop(source);
-
-          result.map_err(|(expected, failure)| CssInputParseError::new(css_input, expected, failure))
         }
 
         /// The CSS text a style object's `number` stands for: the number where the property
@@ -891,13 +821,11 @@ macro_rules! define_style {
         ///
         /// Approximate: React writes px after a number for every property outside its
         /// `isUnitlessNumber` list, where this writes it wherever the property rejects the number.
-        pub(crate) fn number_css(self, number: CssNumber) -> String {
+        pub(crate) fn number_css(self, number: f64) -> String {
           let number = number.to_string();
 
           if matches!(self, Self::Ignored | Self::Custom)
-            || self
-              .parse_css_input_declarations(CssInput::Str(Cow::Borrowed(&number)), ParseMode::Css)
-              .is_ok()
+            || self.parse_text(&number, ParseMode::Css).is_ok()
           {
             return number;
           }
@@ -1347,16 +1275,48 @@ macro_rules! define_style {
           }
         )*
 
-        /// Copies `property`'s value from `source`; a logical-axis longhand has no field of its
-        /// own, so it copies nothing.
-        fn copy_longhand(&mut self, property: LonghandId, source: &Self) {
+        /// `property`'s value, `None` for a logical-axis longhand, which has no field of its own.
+        fn value(&self, property: LonghandId) -> Option<&AnyValue> {
+          Some(match property {
+            $($(LonghandId::[<$longhand:camel>] => &self.$group.$longhand,)*)*
+            $(LonghandId::[<$transient:camel>] => return None,)*
+          })
+        }
+
+        /// [`Self::value`] to change in place.
+        fn value_mut(&mut self, property: LonghandId) -> Option<&mut AnyValue> {
+          Some(match property {
+            $($(LonghandId::[<$longhand:camel>] => &mut self.[<$group _mut>]().$longhand,)*)*
+            $(LonghandId::[<$transient:camel>] => return None,)*
+          })
+        }
+
+        /// Brings an interpolated value back into the range of `property`.
+        fn clamp_interpolated(&mut self, property: LonghandId) {
           match property {
             $($(LonghandId::[<$longhand:camel>] => {
-              if self.$group.$longhand != source.$group.$longhand {
-                self.[<$group _mut>]().$longhand.clone_from(&source.$group.$longhand);
-              }
+              define_style!(@clamp_interpolated self.[<$group _mut>]().$longhand $(, $longhand_non_negative)?);
             })*)*
             $(LonghandId::[<$transient:camel>] => {})*
+          }
+        }
+
+        /// Copies `property`'s value from `source`.
+        fn copy_longhand(&mut self, property: LonghandId, source: &Self) {
+          self.copy_value(property, source.value(property));
+        }
+
+        /// Sets `property` to `source` without copying the group when it holds that already.
+        fn copy_value(&mut self, property: LonghandId, source: Option<&AnyValue>) {
+          let (Some(source), Some(value)) = (source, self.value(property)) else {
+            return;
+          };
+
+          if value.equals(source) {
+            return;
+          }
+          if let Some(value) = self.value_mut(property) {
+            value.copy_from(source);
           }
         }
 
@@ -1364,9 +1324,11 @@ macro_rules! define_style {
         /// own, so it always does.
         #[cfg(feature = "svg")]
         pub(crate) fn is_initial_longhand(&self, property: LonghandId) -> bool {
-          INITIAL_STYLE.with(|initial| match property {
-            $($(LonghandId::[<$longhand:camel>] => self.$group.$longhand == initial.$group.$longhand,)*)*
-            $(LonghandId::[<$transient:camel>] => true,)*
+          INITIAL_STYLE.with(|initial| {
+            self
+              .value(property)
+              .zip(initial.value(property))
+              .is_none_or(|(value, initial)| value.equals(initial))
           })
         }
 
@@ -1514,23 +1476,12 @@ macro_rules! define_style {
           };
 
           for property in animated_properties.iter() {
-            match property {
-              $($(
-                LonghandId::[<$longhand:camel>] => {
-                  let value = &mut self.[<$group _mut>]().$longhand;
-
-                  value.interpolate(
-                    &from.$group.$longhand,
-                    &to.$group.$longhand,
-                    progress,
-                    sizing,
-                    current_color,
-                  );
-                  define_style!(@clamp_interpolated value $(, $longhand_non_negative)?);
-                }
-              )*)*
-              $(LonghandId::[<$transient:camel>] => {})*
+            if let (Some(value), Some(from), Some(to)) =
+              (self.value_mut(property), from.value(property), to.value(property))
+            {
+              value.set_between(from, to, &interpolation_context);
             }
+            self.clamp_interpolated(property);
           }
 
           // special cases
@@ -1639,6 +1590,15 @@ macro_rules! define_style {
           fn [<push_ $shorthand>]($value: $shorthand_ty, $target_var: &mut ParsedDeclarations) $expand
         )*
 
+        /// The value it sets its longhand to, when it has one of the longhand's type.
+        fn value_mut(&mut self) -> Option<&mut AnyValue> {
+          Some(match self {
+            $($(Self::[<$longhand:camel>](value) => value,)*)*
+            $(Self::[<$transient:camel>](value) => value,)*
+            _ => return None,
+          })
+        }
+
         /// The longhand this declaration targets.
         pub(crate) fn longhand_id(&self) -> LonghandId {
           match self {
@@ -1686,28 +1646,15 @@ macro_rules! define_style {
                 (_, parent) => parent.filter(|_| LonghandId::INHERITED[property.index()]),
               };
 
-              match property {
-                $(
-                  LonghandId::[<$transient:camel>] => {
-                    let value = match inherited_from {
-                      Some(parent) if parent.inherited_data.direction == Direction::Rtl => {
-                        parent.$rtl_group.$transient_rtl.to_owned()
-                      }
-                      Some(parent) => parent.$ltr_group.$transient_ltr.to_owned(),
-                      None => define_style!(@default $($transient_default)?),
-                    };
+              let target = property.physical(is_rtl);
 
-                    if is_rtl {
-                      style.[<$rtl_group _mut>]().$transient_rtl = value;
-                    } else {
-                      style.[<$ltr_group _mut>]().$transient_ltr = value;
-                    }
-                  }
-                )*
-                _ => match inherited_from {
-                  Some(parent) => style.copy_longhand(property, parent),
-                  None => INITIAL_STYLE.with(|initial| style.copy_longhand(property, initial)),
-                },
+              match inherited_from {
+                Some(parent) => {
+                  let is_rtl = parent.inherited_data.direction == Direction::Rtl;
+
+                  style.copy_value(target, parent.value(property.physical(is_rtl)));
+                }
+                None => INITIAL_STYLE.with(|initial| style.copy_longhand(target, initial)),
               }
             }
             Self::CustomProperty(name, value) => {
@@ -1718,13 +1665,9 @@ macro_rules! define_style {
                 style.custom_properties.enforce_syntax(&[name], parent);
               }
             }
-            Self::Deferred(deferred) => match parent {
-              Some(parent) => deferred.apply_with_parent(style, parent),
-              None => {
-                apply_deferred_declaration(style, None, &deferred);
-              }
-            },
-            Self::VarRef(var_ref) => var_ref.apply(style, parent),
+            Self::Deferred(..) | Self::VarRef(..) => {
+              debug_assert!(false, "`substituted` comes before `apply`");
+            }
             // Blink's `TextAlign::ApplyValue`: `th`'s `-internal-center` gives way to a parent's
             // non-initial alignment. <https://html.spec.whatwg.org/multipage/rendering.html#tables-2>
             Self::TextAlign(TextAlign::InternalCenter) => {
@@ -1738,16 +1681,15 @@ macro_rules! define_style {
                 parent_align
               };
             }
-            $($(Self::[<$longhand:camel>](value) => style.[<$group _mut>]().$longhand = value,)*)*
-            $(
-              Self::[<$transient:camel>](value) => {
-                if is_rtl {
-                  style.[<$rtl_group _mut>]().$transient_rtl = value;
-                } else {
-                  style.[<$ltr_group _mut>]().$transient_ltr = value;
-                }
+            mut declaration => {
+              let property = declaration.longhand_id().physical(is_rtl);
+
+              if let (Some(value), Some(declared)) =
+                (style.value_mut(property), declaration.value_mut())
+              {
+                value.swap_with(declared);
               }
-            )*
+            }
           }
         }
       }
@@ -2108,10 +2050,10 @@ define_style! {
     }
   }
   transient_longhands {
-    margin_inline_start: Length = Length::zero() => (box_data.margin_left, box_data.margin_right),
-    margin_inline_end: Length = Length::zero() => (box_data.margin_right, box_data.margin_left),
-    padding_inline_start: Length where non_negative = true = Length::zero() => (box_data.padding_left, box_data.padding_right),
-    padding_inline_end: Length where non_negative = true = Length::zero() => (box_data.padding_right, box_data.padding_left),
+    margin_inline_start: Length => (box_data.margin_left, box_data.margin_right),
+    margin_inline_end: Length => (box_data.margin_right, box_data.margin_left),
+    padding_inline_start: Length where non_negative = true => (box_data.padding_left, box_data.padding_right),
+    padding_inline_end: Length where non_negative = true => (box_data.padding_right, box_data.padding_left),
     inset_inline_start: Length => (surround_data.left, surround_data.right),
     inset_inline_end: Length => (surround_data.right, surround_data.left),
     border_inline_start_width: LineWidth where non_negative = true => (box_data.border_left_width, box_data.border_right_width),
@@ -2120,10 +2062,10 @@ define_style! {
     border_inline_end_style: BorderStyle => (box_data.border_right_style, box_data.border_left_style),
     border_inline_start_color: ColorInput => (surround_data.border_left_color, surround_data.border_right_color),
     border_inline_end_color: ColorInput => (surround_data.border_right_color, surround_data.border_left_color),
-    border_start_start_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_top_left_radius, surround_data.border_top_right_radius),
-    border_start_end_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_top_right_radius, surround_data.border_top_left_radius),
-    border_end_start_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_left_radius, surround_data.border_bottom_right_radius),
-    border_end_end_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_right_radius, surround_data.border_bottom_left_radius),
+    border_start_start_radius: SpacePair<Length> where non_negative = true => (surround_data.border_top_left_radius, surround_data.border_top_right_radius),
+    border_start_end_radius: SpacePair<Length> where non_negative = true => (surround_data.border_top_right_radius, surround_data.border_top_left_radius),
+    border_end_start_radius: SpacePair<Length> where non_negative = true => (surround_data.border_bottom_left_radius, surround_data.border_bottom_right_radius),
+    border_end_end_radius: SpacePair<Length> where non_negative = true => (surround_data.border_bottom_right_radius, surround_data.border_bottom_left_radius),
   }
   shorthands {
     list_style: ListStyleShorthand => [ListStyleType, ListStylePosition, ListStyleImage] |value, target| {
@@ -2804,55 +2746,16 @@ impl<'i> FromCss<'i> for CssWideKeyword {
   ];
 }
 
-/// The set of properties marked `!important`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DeclarationImportance {
-  pub(crate) longhands: PropertyMask,
-  /// A custom property affects no longhand, so the mask above cannot record
-  /// one and the cascade would read the block as carrying nothing important.
-  has_custom_property: bool,
-}
-
-impl DeclarationImportance {
-  /// Whether no property is marked important.
-  pub fn is_empty(&self) -> bool {
-    !self.has_custom_property && self.longhands.iter().next().is_none()
-  }
-
-  /// Records what a declaration marks important.
-  fn insert_declaration(&mut self, declaration: &StyleDeclaration) {
-    self
-      .longhands
-      .extend(declaration.affected_longhands().iter());
-
-    self.has_custom_property |= matches!(declaration, StyleDeclaration::CustomProperty(..));
-  }
-
-  /// Merges another importance set.
-  fn extend_from(&mut self, other: &Self) {
-    self.longhands.union(&other.longhands);
-    self.has_custom_property |= other.has_custom_property;
-  }
-}
-
-impl<T> From<T> for DeclarationImportance
-where
-  T: IntoIterator<Item = LonghandId>,
-{
-  fn from(value: T) -> Self {
-    Self {
-      longhands: value.into_iter().collect(),
-      has_custom_property: false,
-    }
-  }
-}
-
 /// Which declarations in a block carry `!important`, one bit per position.
 /// Stays unallocated while nothing is important, which is the common block.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct ImportantBits(ThinVec<u64>);
 
 impl ImportantBits {
+  fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
+
   fn get(&self, index: usize) -> bool {
     self
       .0
@@ -3198,11 +3101,8 @@ pub struct StyleDeclarationBlock {
   /// Custom property names a utility engine wrote as the element's own
   /// composition state, which stops at the element that set it.
   pub(crate) element_state: SmallVec<[Box<str>; 2]>,
-  /// Positional against `declarations`, because the mask below unions the block
-  /// and cannot tell `p-2 !p-4` apart once both have marked the same longhand.
+  /// Which of `declarations` are `!important`.
   important: ImportantBits,
-  /// Properties that were marked with `!important`.
-  pub importance: DeclarationImportance,
   /// The declarations parsing dropped from this block.
   pub(crate) ignored: ThinVec<IgnoredDeclaration>,
   /// What to warn of when a style sheet's rule first matches.
@@ -3248,9 +3148,6 @@ impl StyleDeclarationBlock {
 
   /// Appends a declaration and records whether it was important.
   pub fn push(&mut self, declaration: StyleDeclaration, important: bool) {
-    if important {
-      self.importance.insert_declaration(&declaration);
-    }
     self.important.push(self.declarations.len(), important);
     self.declarations.push(declaration);
   }
@@ -3263,8 +3160,7 @@ impl StyleDeclarationBlock {
     css_input: CssInput<'_>,
     values: Option<&ParsedValues>,
   ) -> Option<DroppedObjectValue> {
-    // `undefined` / `null` values are how JS callers express "no declaration".
-    if matches!(css_input, CssInput::Unexpected(CssUnexpected::Unit)) {
+    if matches!(css_input, CssInput::Nothing) {
       return None;
     }
 
@@ -3283,9 +3179,9 @@ impl StyleDeclarationBlock {
     let (css_input, important) = split_important(css_input);
 
     if matches!(property, PropertyId::Custom) {
-      if !matches!(css_input, CssInput::Unexpected(_)) {
+      if matches!(css_input, CssInput::Text(_) | CssInput::Number(_)) {
         self.push(
-          StyleDeclaration::CustomProperty(key.into_owned(), css_input.into_string()),
+          StyleDeclaration::CustomProperty(key.into_owned(), css_input.to_string()),
           important,
         );
       }
@@ -3293,8 +3189,8 @@ impl StyleDeclarationBlock {
       // An invalid value drops only its declaration, as CSS 2.2 4.2 rules for illegal values:
       // https://www.w3.org/TR/CSS22/syndata.html#parsing-errors
       let parsed = match values {
-        Some(values) => values.parse(property, css_input),
-        None => property.parse_css_input_declarations(css_input, ParseMode::Css),
+        Some(values) => values.parse(property, &css_input),
+        None => property.parse_input(&css_input),
       };
 
       match parsed {
@@ -3302,7 +3198,7 @@ impl StyleDeclarationBlock {
           self.append_parsed_declarations(declarations, important);
         }
         Err(error) => {
-          let value = error.value();
+          let value = css_input.to_string();
 
           self.ignored.push(IgnoredDeclaration::new(
             key.as_ref(),
@@ -3312,14 +3208,18 @@ impl StyleDeclarationBlock {
           ));
 
           // `condition && value` gives `false`, and React writes nothing for it or an empty string.
-          if !(error.is_false()
-            || matches!(error, CssInputParseError::Value { .. }) && value.is_empty())
-          {
+          let writes_nothing = match &css_input {
+            CssInput::Bool(value) => !value,
+            CssInput::Text(value) => value.is_empty(),
+            _ => false,
+          };
+
+          if !writes_nothing {
             return Some(DroppedObjectValue {
               key: key.as_ref().to_owned(),
               property,
-              value: value.into_owned(),
-              message: error.message(&key),
+              value,
+              message: error.message(&key, property, &css_input),
             });
           }
         }
@@ -3372,19 +3272,34 @@ impl StyleDeclarationBlock {
     }
   }
 
+  /// Whether a declaration is `!important`.
+  pub fn has_important(&self) -> bool {
+    !self.important.is_empty()
+  }
+
+  /// The longhands its `!important` declarations set.
+  #[cfg(test)]
+  pub(crate) fn important_longhands(&self) -> PropertyMask {
+    let mut longhands = PropertyMask::new();
+
+    for (index, declaration) in self.declarations.iter().enumerate() {
+      if self.important.get(index) {
+        longhands.union(&declaration.affected_longhands());
+      }
+    }
+    longhands
+  }
+
   /// Marks the block `!important`, the way a shorthand hands the marker to
   /// every longhand it expands into.
   pub(crate) fn mark_important(&mut self) {
-    for declaration in &self.declarations {
-      self.importance.insert_declaration(declaration);
-    }
     self.important.set_all(self.declarations.len());
   }
 
   /// Splits the block at the two ends of the cascade: a layer's important
   /// declarations beat the layers that beat its normal ones.
   pub(crate) fn split_importance(self) -> (Self, Self) {
-    if self.importance.is_empty() {
+    if self.important.is_empty() {
       return (self, Self::default());
     }
 
@@ -3422,7 +3337,6 @@ impl StyleDeclarationBlock {
 
   /// Appends another block's declarations and importance.
   pub(crate) fn append(&mut self, other: Self) {
-    self.importance.extend_from(&other.importance);
     self.extend_element_state(other.element_state.iter().map(Box::as_ref));
     self
       .important
@@ -3536,7 +3450,7 @@ impl StyleDeclarationBlock {
     let start = input.position();
 
     if property == PropertyId::Ignored {
-      property.parse_declarations(name, input)?;
+      property.parse_declarations(name, input, ParseMode::Css)?;
 
       let mut block = Self::default();
 
@@ -3554,21 +3468,14 @@ impl StyleDeclarationBlock {
     if property != PropertyId::Custom {
       let state = input.state();
       skip_to_bang(input);
-      let specified_value = input.slice_from(start).trim();
-      if contains_var_function(specified_value) {
-        return Ok(Self::from_parsed_declarations(
-          smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
-            property,
-            specified_value: specified_value.to_owned(),
-          })],
-          false,
-        ));
+      if let Some(deferred) = property.deferred(input.slice_from(start).trim()) {
+        return Ok(Self::from_parsed_declarations(deferred, false));
       }
       input.reset(&state);
     }
 
     property
-      .parse_declarations(name, input)
+      .parse_declarations(name, input, ParseMode::Css)
       .map(|declarations| Self::from_parsed_declarations(declarations, false))
   }
 

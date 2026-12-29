@@ -1,139 +1,57 @@
-use std::{borrow::Cow, fmt::Write};
+use std::borrow::Cow;
 
 use cssparser::{
   Delimiter, ParseError, ParseErrorKind, Parser, ToCss as CssParserToCss, Token, parse_important,
 };
 
 use super::{LonghandId, PropertyId, ShorthandId};
-use crate::style::{
-  CssInput, CssNumber, CssUnexpected, CssWideKeyword, FromCss, ParseResult, ValueError,
-  unexpected_token,
-};
+use crate::style::{CssInput, CssWideKeyword, FromCss, ParseResult, ValueError, unexpected_token};
 
-#[derive(Debug, Clone)]
-pub(crate) struct CssInputParseFailure {
-  detail: Option<String>,
+/// A value its property does not take, and the token the parse stopped at when there is one.
+#[derive(Debug, Default)]
+pub(crate) struct RejectedValue {
+  token: Option<String>,
 }
 
-pub(crate) enum CssInputParseError<'de> {
-  Value {
-    value: Cow<'de, str>,
-    expected: Cow<'static, str>,
-    failure: Option<CssInputParseFailure>,
-  },
-  NumberType {
-    number: CssNumber,
-    expected: Cow<'static, str>,
-  },
-  UnexpectedType {
-    unexpected: CssUnexpected,
-    expected: Cow<'static, str>,
-  },
-}
+impl RejectedValue {
+  /// What to warn when a style object's `key` holds the rejected `input`.
+  pub(crate) fn message(&self, key: &str, property: PropertyId, input: &CssInput<'_>) -> String {
+    let (kind, description, source) = match input {
+      CssInput::Text(value) => (
+        "value",
+        format!("string \"{}\"", value.escape_debug()),
+        value.as_ref().into(),
+      ),
+      CssInput::Number(number) => {
+        let kind = if number.fract() == 0.0 {
+          "integer"
+        } else {
+          "float"
+        };
 
-impl<'de> CssInputParseError<'de> {
-  pub(crate) fn new(
-    css_input: CssInput<'de>,
-    expected: String,
-    failure: CssInputParseFailure,
-  ) -> Self {
-    match css_input {
-      CssInput::Str(value) => Self::Value {
-        value,
-        expected: expected.into(),
-        failure: Some(failure),
-      },
-      CssInput::Number(number) => Self::NumberType {
-        number,
-        expected: expected.into(),
-      },
-      CssInput::Unexpected(unexpected) => Self::UnexpectedType {
-        unexpected,
-        expected: expected.into(),
-      },
-    }
-  }
-
-  /// Whether the input was `false`.
-  pub(crate) fn is_false(&self) -> bool {
-    matches!(
-      self,
-      Self::UnexpectedType {
-        unexpected: CssUnexpected::Bool(false),
-        ..
+        (
+          "type",
+          format!("{kind} `{number}`"),
+          Cow::Owned(property.number_css(*number)),
+        )
       }
+      CssInput::Bool(value) => ("type", format!("boolean `{value}`"), "input".into()),
+      CssInput::Nothing => ("type", "nothing".to_owned(), "input".into()),
+      CssInput::Other(name) => ("type", (*name).to_owned(), "input".into()),
+    };
+    let near = match (input, &self.token) {
+      (CssInput::Text(_), Some(token)) => format!(" near \"{}\"", token.escape_debug()),
+      _ => String::new(),
+    };
+    let expected = property.expected_message(&source);
+
+    format!(
+      "invalid {kind} for {key}{near}: {description}; {expected}; also accepts 'initial', 'unset' or 'inherit'."
     )
-  }
-
-  /// The input as text, as [`CssInput::into_string`] gives it.
-  pub(crate) fn value(&self) -> Cow<'_, str> {
-    match self {
-      Self::Value { value, .. } => Cow::Borrowed(value),
-      Self::NumberType { number, .. } => Cow::Owned(number.to_string()),
-      Self::UnexpectedType { .. } => Cow::Borrowed(""),
-    }
-  }
-
-  pub(crate) fn message(&self, property_name: &str) -> String {
-    let mut message = String::new();
-    let value_kind = match self {
-      Self::Value { .. } => "value",
-      Self::NumberType { .. } | Self::UnexpectedType { .. } => "type",
-    };
-    let _ = write!(message, "invalid {} for {}", value_kind, property_name);
-
-    if let Self::Value { failure, .. } = self
-      && let Some(failure) = failure
-      && let Some(detail) = &failure.detail
-    {
-      let _ = write!(message, " near \"{}\"", detail.escape_debug());
-    }
-
-    let input_description = match self {
-      Self::Value { value, .. } => format!("string \"{}\"", value.escape_debug()),
-      Self::NumberType { number, .. } => match number {
-        CssNumber::Signed(value) => format!("integer `{value}`"),
-        CssNumber::Unsigned(value) => format!("integer `{value}`"),
-        CssNumber::Float(value) => format!("float `{value}`"),
-      },
-      Self::UnexpectedType { unexpected, .. } => match unexpected {
-        CssUnexpected::Bool(value) => format!("boolean `{value}`"),
-        CssUnexpected::Char(value) => format!("char `{value}`"),
-        CssUnexpected::Bytes => "bytes".to_owned(),
-        CssUnexpected::Unit => "unit".to_owned(),
-        CssUnexpected::Seq => "sequence".to_owned(),
-        CssUnexpected::Map => "map".to_owned(),
-        CssUnexpected::Other(kind) => (*kind).to_owned(),
-      },
-    };
-
-    let expected = match self {
-      Self::Value { expected, .. }
-      | Self::NumberType { expected, .. }
-      | Self::UnexpectedType { expected, .. } => expected,
-    };
-
-    let _ = write!(
-      message,
-      ": {}; {}; also accepts 'initial', 'unset' or 'inherit'.",
-      input_description, expected
-    );
-
-    message
   }
 }
 
 impl CssWideKeyword {
-  /// The keyword a string input spells, if it is the whole value.
-  pub(crate) fn from_css_input(css_input: &CssInput<'_>) -> Option<Self> {
-    let CssInput::Str(value) = css_input else {
-      return None;
-    };
-    let mut parser = Parser::new(value.as_ref());
-
-    parser.parse_entirely(Self::from_css).ok()
-  }
-
   /// The keyword when it is the whole value but for a trailing `!important`, which it leaves
   /// unread, as Blink's `CSSPropertyParser::ConsumeCSSWideKeyword` takes one, so `revert-rule
   /// Display` stays a family name.
@@ -160,10 +78,9 @@ impl CssWideKeyword {
   }
 }
 
-impl CssInputParseFailure {
-  /// The token a parse stopped at, when its error names one.
-  pub(crate) fn new(error: &ParseError<ValueError<'_>>) -> Self {
-    let detail = match &error.kind {
+impl From<ParseError<ValueError<'_>>> for RejectedValue {
+  fn from(error: ParseError<ValueError<'_>>) -> Self {
+    let token = match &error.kind {
       ParseErrorKind::Custom(error) => error.token().map(CssParserToCss::to_css_string),
       _ => None,
     }
@@ -175,9 +92,9 @@ impl CssInputParseFailure {
         .take(24)
         .collect::<String>()
     })
-    .filter(|snippet| !snippet.is_empty());
+    .filter(|token| !token.is_empty());
 
-    Self { detail }
+    Self { token }
   }
 }
 
@@ -329,12 +246,12 @@ pub(crate) fn important_start(value: &str) -> Option<usize> {
 
 /// Splits a trailing `!important` off a declaration value.
 pub(crate) fn split_important(css_input: CssInput<'_>) -> (CssInput<'_>, bool) {
-  let CssInput::Str(value) = css_input else {
+  let CssInput::Text(value) = css_input else {
     return (css_input, false);
   };
 
   let Some(end) = important_start(value.as_ref()) else {
-    return (CssInput::Str(value), false);
+    return (CssInput::Text(value), false);
   };
 
   let value = match value {
@@ -345,5 +262,5 @@ pub(crate) fn split_important(css_input: CssInput<'_>) -> (CssInput<'_>, bool) {
     }
   };
 
-  (CssInput::Str(value), true)
+  (CssInput::Text(value), true)
 }

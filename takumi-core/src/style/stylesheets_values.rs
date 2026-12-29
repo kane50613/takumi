@@ -3,108 +3,60 @@ use std::cell::RefCell;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
-use super::{CssInputParseError, ParsedDeclarations, PropertyId};
-use crate::style::{CssInput, CssNumber, ParseMode};
+use super::{ParsedDeclarations, PropertyId, RejectedValue};
+use crate::style::CssInput;
 
 /// The CSS values one node tree's styles parsed, reused where its nodes repeat them.
 #[derive(Default)]
-pub(crate) struct ParsedValues(RefCell<Values>);
+pub(crate) struct ParsedValues {
+  texts: RefCell<FxHashMap<Box<str>, ByProperty>>,
+  /// By the bits of the number.
+  numbers: RefCell<FxHashMap<u64, ByProperty>>,
+}
 
 impl ParsedValues {
   /// `input` parsed as `property`, reused when the tree parsed the same value for it before.
-  pub(crate) fn parse<'i>(
+  pub(crate) fn parse(
     &self,
     property: PropertyId,
-    input: CssInput<'i>,
-  ) -> Result<ParsedDeclarations, CssInputParseError<'i>> {
-    let kept = {
-      let values = self.0.borrow();
-
-      match &input {
-        CssInput::Str(text) => values
-          .texts
-          .get(text.as_ref())
-          .and_then(|by| by.find(property)),
-        CssInput::Number(number) => values
-          .numbers
-          .get(&NumberKey::from(*number))
-          .and_then(|by| by.find(property)),
-        CssInput::Unexpected(_) => None,
-      }
+    input: &CssInput<'_>,
+  ) -> Result<ParsedDeclarations, RejectedValue> {
+    let kept = match input {
+      CssInput::Text(text) => find(self.texts.borrow().get(text.as_ref()), property),
+      CssInput::Number(number) => find(self.numbers.borrow().get(&number.to_bits()), property),
+      _ => None,
     };
 
     if let Some(declarations) = kept {
       return Ok(declarations);
     }
 
-    let key = match &input {
-      CssInput::Str(text) => Some(ValueKey::Text(text.as_ref().into())),
-      CssInput::Number(number) => Some(ValueKey::Number(NumberKey::from(*number))),
-      CssInput::Unexpected(_) => None,
-    };
-    let declarations = property.parse_css_input_declarations(input, ParseMode::Css)?;
+    let declarations = property.parse_input(input)?;
+    let entry = (property, declarations.clone());
 
-    if let Some(key) = key {
-      self
-        .0
-        .borrow_mut()
-        .keep(key, property, declarations.clone());
+    match input {
+      CssInput::Text(text) => {
+        let mut texts = self.texts.borrow_mut();
+
+        texts.entry(text.as_ref().into()).or_default().push(entry);
+      }
+      CssInput::Number(number) => {
+        let mut numbers = self.numbers.borrow_mut();
+
+        numbers.entry(number.to_bits()).or_default().push(entry);
+      }
+      _ => {}
     }
     Ok(declarations)
   }
 }
 
-/// Parsed declarations by value text and by number.
-#[derive(Default)]
-struct Values {
-  texts: FxHashMap<Box<str>, ByProperty>,
-  numbers: FxHashMap<NumberKey, ByProperty>,
-}
-
-impl Values {
-  fn keep(&mut self, key: ValueKey, property: PropertyId, declarations: ParsedDeclarations) {
-    let by_property = match key {
-      ValueKey::Text(text) => self.texts.entry(text).or_default(),
-      ValueKey::Number(number) => self.numbers.entry(number).or_default(),
-    };
-
-    by_property.0.push((property, declarations));
-  }
-}
-
 /// One value's declarations under each property that parsed it.
-#[derive(Default)]
-struct ByProperty(SmallVec<[(PropertyId, ParsedDeclarations); 1]>);
+type ByProperty = SmallVec<[(PropertyId, ParsedDeclarations); 1]>;
 
-impl ByProperty {
-  fn find(&self, property: PropertyId) -> Option<ParsedDeclarations> {
-    self
-      .0
-      .iter()
-      .find(|(parsed_as, _)| *parsed_as == property)
-      .map(|(_, declarations)| declarations.clone())
-  }
-}
-
-enum ValueKey {
-  Text(Box<str>),
-  Number(NumberKey),
-}
-
-/// A [`CssNumber`] as a map key: its variant and its bits, since each variant prints differently.
-#[derive(PartialEq, Eq, Hash)]
-enum NumberKey {
-  Signed(i64),
-  Unsigned(u64),
-  Float(u64),
-}
-
-impl From<CssNumber> for NumberKey {
-  fn from(number: CssNumber) -> Self {
-    match number {
-      CssNumber::Signed(value) => Self::Signed(value),
-      CssNumber::Unsigned(value) => Self::Unsigned(value),
-      CssNumber::Float(value) => Self::Float(value.to_bits()),
-    }
-  }
+fn find(parsed: Option<&ByProperty>, property: PropertyId) -> Option<ParsedDeclarations> {
+  parsed?
+    .iter()
+    .find(|(parsed_as, _)| *parsed_as == property)
+    .map(|(_, declarations)| declarations.clone())
 }

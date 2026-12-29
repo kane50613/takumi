@@ -2,7 +2,6 @@ use std::{collections::HashMap, mem};
 
 use cssparser::{ParseError, Parser, Token, TokenSerializationType};
 
-use super::DeferredDeclaration;
 use crate::style::{ComputedStyle, CssWideKeyword, CustomProperties, FromCssStr, PropertySyntax};
 
 const MAX_VAR_DEPTH: u32 = 100;
@@ -634,24 +633,6 @@ pub(crate) fn resolve_var_references(
 ) -> Option<String> {
   let mut resolver = Resolver::new(custom_properties, None);
   resolver.resolve_value(specified_value, 0)
-}
-
-/// Applies a deferred declaration, reporting whether substitution produced a
-/// value so a caller with a fallback can use it.
-pub(crate) fn apply_deferred_declaration(
-  style: &mut ComputedStyle,
-  parent: Option<&ComputedStyle>,
-  deferred: &DeferredDeclaration,
-) -> bool {
-  let Some(declarations) = deferred.substituted(&style.custom_properties) else {
-    return false;
-  };
-
-  for declaration in declarations {
-    declaration.apply(style, parent);
-  }
-
-  true
 }
 
 #[cfg(test)]
