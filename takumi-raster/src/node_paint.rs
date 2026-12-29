@@ -136,7 +136,7 @@ pub(crate) fn draw_table_box_shell(
         for background in column.cells {
           draw_cell_background(
             RasterContext {
-              render: &column.context,
+              render: &column.node.context,
               ..context
             },
             canvas,

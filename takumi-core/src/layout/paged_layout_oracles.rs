@@ -1,7 +1,7 @@
 //! Checks run on every document of the fragmentation tests: paged layout stepped a page at a time
 //! agrees with the layout driven to the end, and so does the view of it while it steps.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::{
   geometry::{NodeId, Size},
@@ -12,10 +12,7 @@ use crate::{
     tree::{LayoutResults, RenderNode},
   },
   paint_chunk::PaintChunk,
-  scene::{
-    FragmentChildren, NodePaint, PageWindows, PagedScene, SceneBounds, SceneRef,
-    StackingContextNode,
-  },
+  scene::{FragmentChildren, PageWindows, PagedScene, SceneBounds, SceneRef, StackingContextNode},
 };
 
 /// What `view` answers for every box, as text, with the pages up to `page_count` to ask about.
@@ -217,35 +214,7 @@ fn page_chunks(
     .collect()
 }
 
-/// Where a scene's tree has the box at `path` and the inline content under it that no chunk of
-/// `placed` paints, once the scene entered `paint`.
-fn entered(root: &RenderNode, paint: &NodePaint, placed: &FxHashSet<Vec<usize>>) -> Vec<String> {
-  let mut states = Vec::new();
-  let mut stack = vec![(
-    root.node_at_path(&paint.path).expect("node"),
-    paint.path.clone(),
-  )];
-
-  while let Some((node, path)) = stack.pop() {
-    states.push(format!(
-      "{path:?} {:?} {}",
-      node.context.paint_offset(),
-      node.context.fragment_index()
-    ));
-    for (index, child) in node.children.iter().flatten().enumerate() {
-      let mut child_path = path.clone();
-
-      child_path.push(index);
-      if !placed.contains(&child_path) {
-        stack.push((child, child_path));
-      }
-    }
-  }
-  states
-}
-
-/// Paints each page from its window as the pages settle, and checks the chunks and the boxes'
-/// states agree with the scene of every page at once.
+/// Compares each window's chunks and fragment layouts with the scene of every page.
 fn assert_windows(root: &RenderNode, page_size: Size<f32>, streams: bool) {
   let whole = PagedScene::lay_out(
     root.clone(),
@@ -255,10 +224,6 @@ fn assert_windows(root: &RenderNode, page_size: Size<f32>, streams: bool) {
   )
   .expect("pages lay out")
   .into_scene();
-  let placed: FxHashSet<Vec<usize>> = PaintChunk::in_paint_order(&whole.contexts)
-    .iter()
-    .map(|chunk| chunk.node.path.clone())
-    .collect();
   let mut layout = PagedLayout::new(root, PageSizer::uniform(page_size), usize::MAX);
   let mut windows = PageWindows::default();
   let mut emitted = 0;
@@ -289,25 +254,20 @@ fn assert_windows(root: &RenderNode, page_size: Size<f32>, streams: bool) {
         SceneRef::window(root, layout.view(), layout.sizes(), &pages, true).expect("window builds");
       let expected = page_chunks(&whole.contexts, page, page_size.height);
 
-      assert_eq!(
-        page_chunks(&window.contexts, page, page_size.height)
-          .into_iter()
-          .map(|(_, text)| text)
-          .collect::<Vec<_>>(),
-        expected
-          .iter()
-          .map(|(_, text)| text.clone())
-          .collect::<Vec<_>>(),
-        "the chunks of page {page} from the window of pages {pages:?}"
-      );
-      for (chunk, _) in &expected {
-        whole.view().enter(chunk.node).expect("whole scene enters");
-        window.view().enter(chunk.node).expect("window enters");
+      let actual = page_chunks(&window.contexts, page, page_size.height);
+      assert_eq!(actual.len(), expected.len(), "chunks on page {page}");
+      for ((window_chunk, actual), (whole_chunk, expected)) in actual.iter().zip(&expected).rev() {
+        assert_eq!(actual, expected, "page {page} from {pages:?}");
         assert_eq!(
-          entered(root, chunk.node, &placed),
-          entered(&whole.root, chunk.node, &placed),
-          "the boxes of {:?} on page {page}",
-          chunk.node.path
+          window_chunk
+            .node
+            .layout(window.results)
+            .expect("window layout"),
+          whole_chunk
+            .node
+            .layout(whole.results.view())
+            .expect("whole layout"),
+          "fragment on page {page}"
         );
       }
     }

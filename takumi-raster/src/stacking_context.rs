@@ -474,7 +474,7 @@ fn placed<'r>(
   let Some(node) = scene.root.node_at_path(&paint.path) else {
     return Err(Error::InvalidLayoutNode(paint.node_id.into()));
   };
-  let layout = scene.enter(paint)?;
+  let layout = paint.layout(scene.results)?;
 
   Ok((
     node,

@@ -176,12 +176,7 @@ impl NodeMask {
     }
 
     let border = BorderProperties::from_context(context.render, layout.size, layout.border);
-    let mask = BoxBackground::mask(
-      context.render,
-      layout,
-      border,
-      context.render.box_paint_offset(layout),
-    );
+    let mask = BoxBackground::mask(context.render, layout, border, layout.location);
 
     if mask.layers.is_empty() {
       return Ok(None);
@@ -225,7 +220,7 @@ fn composite_layers(
   context: RasterContext<'_>,
   canvas: &mut Canvas,
 ) -> Result<Vec<u8>> {
-  let offset = context.render.box_paint_offset(layout);
+  let offset = layout.location;
   let transform = context.transform * Affine::translation(mask.offset.x, mask.offset.y);
   let mut below = Vec::new();
 

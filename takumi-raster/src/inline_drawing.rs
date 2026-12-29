@@ -22,7 +22,11 @@ fn draw_inline_box(
   canvas: &mut Canvas,
   transform: Affine,
 ) -> Result<()> {
-  let Some(ReplacedInlineBox { node, layout }) = resolve_inline_box(inline_box, item, container)
+  let Some(ReplacedInlineBox {
+    node,
+    layout,
+    offset,
+  }) = resolve_inline_box(inline_box, item, container)
   else {
     return Ok(());
   };
@@ -35,7 +39,7 @@ fn draw_inline_box(
     render: &node.context,
     transform,
   }
-  .translated(layout.location);
+  .translated(offset);
 
   draw_box_shell(
     &BoxPainter::new(context.render, layout),
@@ -80,7 +84,7 @@ pub(crate) fn draw_own_content(
     painted.paint(&font_style, Point::ZERO, device);
   })?;
 
-  if !matches!(content, OwnContent::Inline(_)) {
+  if !matches!(content, OwnContent::Inline(..)) {
     return Ok(());
   }
 
