@@ -57,4 +57,23 @@ describe("WasmModule", () => {
 
     await expect(module.whenLoaded()).rejects.toThrow("Call init()");
   });
+
+  test("compiles bytes itself, whichever way they are handed over", async () => {
+    const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+    const loadBytes = async (source?: BufferSource | { module_or_path: Promise<BufferSource> }) => {
+      const module = new WasmModule<BufferSource, BufferSource, string>(
+        () => Promise.reject(new Error("read by the generated loader")),
+        (source) =>
+          "module" in source && source.module instanceof WebAssembly.Module ? "ok" : "raw",
+        () => Promise.resolve(bytes),
+      );
+
+      return module.init(source);
+    };
+
+    expect(await loadBytes(bytes)).toBe("ok");
+    expect(await loadBytes(bytes.buffer)).toBe("ok");
+    expect(await loadBytes({ module_or_path: Promise.resolve(bytes) })).toBe("ok");
+    expect(await loadBytes()).toBe("ok");
+  });
 });

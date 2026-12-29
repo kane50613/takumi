@@ -138,7 +138,7 @@ async function resolveNode(
   return { node: toNativeSource(node), css };
 }
 
-const wasm = new WasmModule(initWasm, initWasmSync);
+const wasm = new WasmModule<InitInput, SyncInitInput, InitOutput>(initWasm, initWasmSync);
 
 /** Loads the wasm module for `takumi-paint/no-init`. The other entries load it automatically. */
 export default function init(source: {

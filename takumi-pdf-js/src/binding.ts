@@ -49,9 +49,8 @@ export type NativeSource = {
 };
 
 let native: NativeSource | undefined;
-const wasm = new WasmModule<InitInput, SyncInitInput, InitOutput>(
-  (source = native?.wasm()) => initWasm(source),
-  initWasmSync,
+const wasm = new WasmModule<InitInput, SyncInitInput, InitOutput>(initWasm, initWasmSync, () =>
+  native?.wasm(),
 );
 let loading: Promise<void> | undefined;
 let Renderer: (new (options?: RendererOptions) => PdfBinding) | undefined;

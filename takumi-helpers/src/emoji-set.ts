@@ -63,9 +63,12 @@ export function isEmojiImageUrl(url: string): boolean {
   );
 }
 
-const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
+// Building one loads ICU's break data.
+let segmenter: Intl.Segmenter | undefined;
 
 export function getSegments(text: string): Intl.SegmentData[] {
+  segmenter ??= new Intl.Segmenter("en", { granularity: "grapheme" });
+
   return Array.from(segmenter.segment(text));
 }
 
