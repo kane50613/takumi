@@ -5,7 +5,7 @@
 mod counting_allocator;
 mod test_utils;
 
-use counting_allocator::LIVE_BYTES;
+use counting_allocator::{LIVE_BYTES, PEAK_BYTES};
 
 use std::{
   collections::HashMap,
@@ -201,5 +201,45 @@ fn a_streamed_document_keeps_live_bytes_flat_across_pages() {
   assert!(
     late <= early + early / 20,
     "live bytes grew from {early} after page {EARLY_PAGE} to {late} after page {LATE_PAGE}"
+  );
+}
+
+/// The most bytes `run` holds beyond those live before it.
+fn peak_bytes(run: impl FnOnce()) -> isize {
+  let baseline = LIVE_BYTES.load(Ordering::Relaxed);
+
+  PEAK_BYTES.store(baseline, Ordering::Relaxed);
+  run();
+  PEAK_BYTES.load(Ordering::Relaxed) - baseline
+}
+
+#[test]
+fn has_selectors_hold_little_for_each_element() {
+  let _guard = MEASURE_LOCK.lock().unwrap();
+  let render_list = |css: &str| {
+    let items: Vec<Node> = (0..4000)
+      .map(|_| {
+        Node::container([Node::container([]).with_class_name("mark")]).with_class_name("item")
+      })
+      .collect();
+    let node = Node::container(items)
+      .with_style(Style::default().with(StyleDeclaration::display(Display::None)));
+    let options = RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&CONTEXT)
+      .stylesheet(Cache::default().parse_stylesheet(vec![css.to_owned()]))
+      .build();
+
+    peak_bytes(|| {
+      render(options).unwrap();
+    })
+  };
+  let plain = render_list(".item { color: red } .item { color: blue }");
+  let has = render_list(".item:has(.a) { color: red } .item:has(.b) { color: blue }");
+
+  assert!(
+    has - plain < 6 << 20,
+    "`:has()` takes {has} bytes where a class takes {plain}"
   );
 }

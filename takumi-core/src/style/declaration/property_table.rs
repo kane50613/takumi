@@ -2,7 +2,7 @@ use std::{
   fmt,
   ops::DerefMut,
   rc::Rc,
-  sync::{Arc, OnceLock},
+  sync::{Arc, LazyLock, OnceLock},
 };
 
 use pastey::paste;
