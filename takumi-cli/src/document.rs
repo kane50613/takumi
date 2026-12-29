@@ -1,40 +1,58 @@
 //! An HTML document and everything it loads through the sandbox: style sheets, images, and
 //! `@font-face` files.
 
-use std::{collections::HashMap, error::Error, sync::Arc};
+use std::{collections::HashMap, error::Error, path::PathBuf, sync::Arc};
 
+use indexmap::IndexMap;
 use takumi::{
   parse_html,
   prelude::{
     FontSource, Fonts, FromHtmlOptions, ImageSource, ImageSourceInput, Lang, Node, NodeKind,
-    StyleSheet,
+    ParsedHtml, StyleSheet, Viewport,
   },
 };
+use takumi_core::paint_tree::PaintTreeOptions;
 use url::Url;
 
 use crate::{
-  product::{Images, Product},
+  input::read_html_file,
+  product::{Images, Media},
   sandbox::{ResourceError, Sandbox},
   stylesheet::StyleSheetLoader,
 };
 
+/// The page header and footer, in that order. Either may be absent.
+pub(crate) type Bands<T> = [Option<T>; 2];
+
 /// A parsed document, its CSS loaded, and the URL its relative references resolve against.
 pub(crate) struct Document {
   pub(crate) node: Node,
-  /// Its own CSS, in cascade order.
-  pub(crate) css: Vec<String>,
-  /// The style sheet it renders with, which [`Document::share_with`] can widen.
   pub(crate) stylesheet: Arc<StyleSheet>,
   pub(crate) base: Url,
   /// The text of its `<title>`.
   pub(crate) title: Option<String>,
   /// The `lang` of its `<html>`.
-  pub(crate) lang: Option<String>,
+  pub(crate) lang: Option<Lang>,
   /// The `name` and `content` of its `<meta>` elements.
   pub(crate) meta: Vec<(String, String)>,
 }
 
 impl Document {
+  pub(crate) fn paint_options<'a>(
+    &self,
+    viewport: Viewport,
+    fonts: &'a Fonts,
+    images: Images,
+  ) -> PaintTreeOptions<'a> {
+    PaintTreeOptions::builder()
+      .viewport(viewport)
+      .fonts(fonts)
+      .node(self.node.clone())
+      .images(images)
+      .stylesheet(Arc::clone(&self.stylesheet))
+      .build()
+  }
+
   /// The non-empty `content` of each `<meta>` named `name`, in document order.
   pub(crate) fn meta(&self, name: &'static str) -> impl Iterator<Item = &str> {
     self
@@ -45,114 +63,82 @@ impl Document {
       .filter(|content| !content.is_empty())
   }
 
-  /// Parses the HTML file `html` found at `location` as a whole document, as a browser opens it,
-  /// and loads the style sheets it links and imports through `loader`, after `default_css`,
-  /// which they override.
+  /// Page and bands share one cascade, in command-line, page, header, footer order.
   pub(crate) fn load(
     html: &str,
-    location: &Url,
+    location: Url,
     default_css: Option<String>,
+    bands: Bands<PathBuf>,
     loader: &mut StyleSheetLoader<'_>,
-  ) -> Result<Self, Box<dyn Error>> {
-    let options = FromHtmlOptions::builder().document(true).build();
+  ) -> Result<(Self, Bands<Self>), Box<dyn Error>> {
+    let mut css: Vec<_> = default_css.into_iter().collect();
+    let mut parse = |html: &str, location: Url, options| -> Result<_, Box<dyn Error>> {
+      let mut parsed = parse_html(html, options)?;
 
-    Self::parse(html, location, options, default_css, loader)
-  }
+      let base = parsed
+        .base_href
+        .as_deref()
+        .and_then(|href| location.join(href).ok())
+        .unwrap_or(location);
 
-  /// Parses a header or footer file as a fragment, as Chromium inserts a header or footer
-  /// template into an element of its own page, and loads its style sheets through `loader`.
-  pub(crate) fn load_band(
-    html: &str,
-    location: &Url,
-    loader: &mut StyleSheetLoader<'_>,
-  ) -> Result<Self, Box<dyn Error>> {
-    let options = FromHtmlOptions::builder().fragment(true).build();
-
-    Self::parse(html, location, options, None, loader)
-  }
-
-  /// Parses `html` with `options`, then loads the style sheets it links and imports.
-  fn parse(
-    html: &str,
-    location: &Url,
-    options: FromHtmlOptions,
-    default_css: Option<String>,
-    loader: &mut StyleSheetLoader<'_>,
-  ) -> Result<Self, Box<dyn Error>> {
-    let mut parsed = parse_html(html, options)?;
-    let base = parsed
-      .base_href
-      .as_deref()
-      .and_then(|href| location.join(href).ok())
-      .unwrap_or_else(|| location.clone());
-
-    for (css, style) in parsed.css.iter_mut().zip(&mut parsed.styles) {
-      style.text = loader.rewrite(&style.text, &base)?;
-      *css = style.css();
-    }
-
-    resolve_image_sources(&mut parsed.node, &base);
-
-    let mut denied = None;
-    let mut css: Vec<String> = default_css.into_iter().collect();
-
-    css.extend(parsed.css_with_links(|link| {
-      if denied.is_some() {
-        return None;
+      for (css, style) in parsed.css.iter_mut().zip(&mut parsed.styles) {
+        style.text = loader.rewrite(&style.text, &base)?;
+        *css = style.css();
       }
 
-      let url = base.join(&link.href).ok()?;
+      resolve_image_sources(&mut parsed.node, &base);
 
-      loader.load(&url).unwrap_or_else(|error| {
-        denied = Some(error);
-        None
-      })
-    }));
+      let mut denied = None;
 
-    if let Some(error) = denied {
-      return Err(error.into());
-    }
+      css.extend(parsed.css_with_links(|link| {
+        if denied.is_some() {
+          return None;
+        }
 
-    Ok(Self {
+        let url = base.join(&link.href).ok()?;
+
+        loader.load(&url).unwrap_or_else(|error| {
+          denied = Some(error);
+          None
+        })
+      }));
+
+      if let Some(error) = denied {
+        return Err(error.into());
+      }
+
+      Ok((parsed, base))
+    };
+    let page = parse(
+      html,
+      location,
+      FromHtmlOptions::builder().document(true).build(),
+    )?;
+
+    let mut band = |path: PathBuf| {
+      let (html, location) = read_html_file(&path)?;
+      parse(
+        &html,
+        location,
+        FromHtmlOptions::builder().fragment(true).build(),
+      )
+    };
+    let [header, footer] = bands;
+    let bands = [
+      header.map(&mut band).transpose()?,
+      footer.map(band).transpose()?,
+    ];
+    let stylesheet = Arc::new(StyleSheet::parse_owned_list_loosy(css));
+    let lang = page.0.lang.as_deref().and_then(|tag| Lang::parse(tag).ok());
+    let document = |(parsed, base): (ParsedHtml, Url)| Self {
       node: parsed.node,
-      stylesheet: Arc::new(StyleSheet::parse_owned_list_loosy(css.clone())),
-      css,
       base,
       title: parsed.title,
-      lang: parsed.lang,
       meta: parsed.meta,
-    })
-  }
-
-  /// The language its text is in. A `lang` that is not a language tag is ignored.
-  pub(crate) fn language(&self) -> Option<Lang> {
-    self.lang.as_deref().and_then(|tag| Lang::parse(tag).ok())
-  }
-
-  /// Gives `others` this document's language, and all of them one style sheet: this document's CSS, then each of
-  /// theirs in order, as a PDF's header and footer share the page's style sheet.
-  ///
-  /// Approximate: Chromium draws a header or footer template in a frame of its own, so its CSS,
-  /// an `@page` rule included, never reaches the page. This follows takumi-pdf's JS API, which
-  /// joins them.
-  pub(crate) fn share_with(&mut self, others: &mut [Document]) {
-    if others.is_empty() {
-      return;
-    }
-
-    let css = self
-      .css
-      .iter()
-      .chain(others.iter().flat_map(|other| &other.css))
-      .cloned()
-      .collect();
-    let stylesheet = Arc::new(StyleSheet::parse_owned_list_loosy(css));
-
-    for other in others.iter_mut() {
-      other.stylesheet = Arc::clone(&stylesheet);
-      other.lang.clone_from(&self.lang);
-    }
-    self.stylesheet = stylesheet;
+      lang,
+      stylesheet: Arc::clone(&stylesheet),
+    };
+    Ok((document(page), bands.map(|band| band.map(document))))
   }
 
   /// Loads the `@font-face` files the document reaches into `fonts`, then its images into
@@ -160,14 +146,14 @@ impl Document {
   /// reaches.
   pub(crate) fn load_resources(
     &self,
-    product: &impl Product,
+    media: &Media,
     fonts: &mut Fonts,
     images: &mut ImageCache,
-    sandbox: &Sandbox,
-    warnings: &mut Vec<ResourceError>,
+    sandbox: &mut Sandbox,
+    warnings: &mut Vec<String>,
   ) -> Result<(), Box<dyn Error>> {
     loop {
-      let font_files = product.needs(self, fonts, &Images::new())?.font_files;
+      let font_files = media.needs(self, fonts)?.font_files;
 
       if font_files.is_empty() {
         break;
@@ -182,10 +168,7 @@ impl Document {
         };
 
         if let Err(error) = fonts.load_font_file(written.as_str(), FontSource::from(bytes)) {
-          warnings.push(ResourceError::Undecodable {
-            url: written.clone(),
-            reason: error.to_string(),
-          });
+          warnings.push(format!("{written} could not be decoded: {error}"));
           failed.push(written);
           continue;
         }
@@ -196,7 +179,7 @@ impl Document {
       *fonts = fonts.with_failed_font_files(&failed);
     }
 
-    for written in product.needs(self, fonts, &Images::new())?.images {
+    for written in media.needs(self, fonts)?.images {
       let Ok(url) = self.base.join(&written) else {
         continue;
       };
@@ -211,13 +194,13 @@ impl Document {
   /// with whether the sandbox lets it load, tab-separated.
   pub(crate) fn list_resources(
     &self,
-    product: &impl Product,
+    media: &Media,
     fonts: &Fonts,
-    sandbox: &Sandbox,
+    sandbox: &mut Sandbox,
     listing: &mut Vec<String>,
   ) -> Result<(), Box<dyn Error>> {
     let mut fonts = fonts.clone();
-    let images = product.needs(self, &fonts, &Images::new())?.images;
+    let images = media.needs(self, &fonts)?.images;
 
     for written in &images {
       listing.push(self.listing_line("image", written, sandbox));
@@ -225,11 +208,7 @@ impl Document {
 
     // Marking every source failed reaches the next one, as a font that fails to load would.
     loop {
-      let font_files: Vec<String> = product
-        .needs(self, &fonts, &Images::new())?
-        .font_files
-        .into_iter()
-        .collect();
+      let font_files: Vec<String> = media.needs(self, &fonts)?.font_files.into_iter().collect();
 
       if font_files.is_empty() {
         break;
@@ -246,7 +225,7 @@ impl Document {
   }
 
   /// The listing line of the resource written as `written`.
-  fn listing_line(&self, kind: &str, written: &str, sandbox: &Sandbox) -> String {
+  fn listing_line(&self, kind: &str, written: &str, sandbox: &mut Sandbox) -> String {
     match self.base.join(written) {
       Ok(url) => match sandbox.check(&url) {
         Ok(()) => format!("{kind}\tallowed\t{url}"),
@@ -260,8 +239,8 @@ impl Document {
   fn read(
     &self,
     written: &str,
-    sandbox: &Sandbox,
-    warnings: &mut Vec<ResourceError>,
+    sandbox: &mut Sandbox,
+    warnings: &mut Vec<String>,
   ) -> Result<Option<Vec<u8>>, ResourceError> {
     let Ok(url) = self.base.join(written) else {
       return Ok(None);
@@ -299,14 +278,14 @@ fn resolve_image_sources(node: &mut Node, base: &Url) {
 /// [fails the render](ResourceError::fails_render) is an error.
 fn read_or_skip(
   url: &Url,
-  sandbox: &Sandbox,
-  warnings: &mut Vec<ResourceError>,
+  sandbox: &mut Sandbox,
+  warnings: &mut Vec<String>,
 ) -> Result<Option<Vec<u8>>, ResourceError> {
   match sandbox.read(url) {
     Ok(bytes) => Ok(Some(bytes)),
     Err(error) if error.fails_render() => Err(error),
     Err(error) => {
-      warnings.push(error);
+      warnings.push(error.to_string());
       Ok(None)
     }
   }
@@ -315,12 +294,8 @@ fn read_or_skip(
 /// The images of every document in one render, each file read and decoded once.
 #[derive(Default)]
 pub(crate) struct ImageCache {
-  /// Each image by the key the render looks it up by, the URL as a document writes it.
-  images: Images,
-  /// The URL each key resolved to, so a second document writing the same key for another file
-  /// is caught.
-  resolved: HashMap<Arc<str>, Url>,
-  decoded: HashMap<Url, ImageSource>,
+  keys: HashMap<Arc<str>, usize>,
+  decoded: IndexMap<Url, ImageSource>,
 }
 
 impl ImageCache {
@@ -329,55 +304,44 @@ impl ImageCache {
     &mut self,
     written: String,
     url: Url,
-    sandbox: &Sandbox,
-    warnings: &mut Vec<ResourceError>,
+    sandbox: &mut Sandbox,
+    warnings: &mut Vec<String>,
   ) -> Result<(), ResourceError> {
-    let key: Arc<str> = Arc::from(written);
-
-    if let Some(kept) = self.resolved.get(&key) {
+    if let Some(&index) = self.keys.get(written.as_str()) {
+      let (kept, _) = self.decoded.get_index(index).expect("stored image");
       if *kept != url {
-        warnings.push(ResourceError::SharedKey {
-          written: key.to_string(),
-          kept: kept.to_string(),
-          other: url.to_string(),
-        });
+        warnings.push(format!("`{written}` names {kept} in one document and {url} in another, so both draw {kept}. Give the files different names."));
       }
-
       return Ok(());
     }
-
-    let image = match self.decoded.get(&url) {
-      Some(image) => image.clone(),
+    let index = match self.decoded.get_index_of(&url) {
+      Some(index) => index,
       None => {
         let Some(bytes) = read_or_skip(&url, sandbox, warnings)? else {
           return Ok(());
         };
-
-        match ImageSource::from_bytes(&bytes) {
-          Ok(image) => {
-            self.decoded.insert(url.clone(), image.clone());
-            image
-          }
+        let image = match ImageSource::from_bytes(&bytes) {
+          Ok(image) => image,
           Err(error) => {
-            warnings.push(ResourceError::Undecodable {
-              url: url.to_string(),
-              reason: error.to_string(),
-            });
+            warnings.push(format!("{url} could not be decoded: {error}"));
             return Ok(());
           }
-        }
+        };
+        self.decoded.insert_full(url, image).0
       }
     };
-
+    let (url, _) = self.decoded.get_index(index).expect("stored image");
     log::debug!(target: "takumi::image", "loaded {url}");
-    self.resolved.insert(Arc::clone(&key), url);
-    self.images.insert(key, image);
-
+    self.keys.insert(Arc::from(written), index);
     Ok(())
   }
 
   /// The images, keyed as the documents write them.
   pub(crate) fn into_images(self) -> Images {
-    self.images
+    self
+      .keys
+      .into_iter()
+      .map(|(key, index)| (key, self.decoded[index].clone()))
+      .collect()
   }
 }
