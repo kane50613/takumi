@@ -110,10 +110,6 @@ version = "0.3"
 default-features = false
 features = ["std"]
 
-[workspace.dependencies.phf]
-version = "0.14"
-features = ["macros"]
-
 [workspace.dependencies.serde]
 version = "1"
 features = ["derive"]
