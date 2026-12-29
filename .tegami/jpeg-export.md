@@ -1,6 +1,7 @@
 ---
 packages:
   takumi-raster: patch
+  takumi: patch
 ---
 
 # JPEG export takes less time
