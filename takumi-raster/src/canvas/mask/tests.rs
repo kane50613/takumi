@@ -1,8 +1,8 @@
 use takumi_core::{
   Cache,
   layout::border::BorderProperties,
-  path::Stroke,
-  style::{Angle, LineCap, Sides, SpacePair},
+  path::{Stroke, StrokeDash},
+  style::{Angle, LineCap, LineJoin, Sides, SpacePair},
 };
 
 use crate::{int_rect::IntRect, style::FillRule};
@@ -36,6 +36,54 @@ fn a_stroke_under_a_transform_splits_its_caps_at_the_device_scale() {
   let mask = render_mask(&paths, Some(transform), Some(Style::Stroke(stroke)), None).alpha;
 
   assert_eq!(mask, coverage::fill_path(&local, FillRule::NonZero, size));
+}
+
+#[test]
+fn a_culled_dashed_stroke_covers_the_same_pixels() {
+  let paths = [
+    PathCommand::MoveTo(Point::new(0.0, 20.0)),
+    PathCommand::LineTo(Point::new(300.0, 40.0)),
+    PathCommand::QuadTo(Point::new(500.0, 260.0), Point::new(20.0, 200.0)),
+  ];
+  let cull = CanvasViewport {
+    origin: Point { x: 140, y: 30 },
+    size: Size::new(48, 32),
+  };
+
+  for width in [4.0, 40.0, 180.0, 900.0] {
+    let mask = |cull| {
+      let stroke = Stroke {
+        width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        dash: StrokeDash::new(vec![90.0, 170.0], 0.0),
+        ..Stroke::default()
+      };
+
+      render_mask(&paths, None, Some(Style::Stroke(stroke)), cull)
+    };
+    let alphas = |mask: CoverageMask| {
+      let Placement {
+        left,
+        top,
+        width,
+        height,
+      } = mask.placement;
+
+      (30..62)
+        .flat_map(|y| (140..188).map(move |x| (x - left, y - top)))
+        .map(|(x, y)| {
+          if (0..width as i32).contains(&x) && (0..height as i32).contains(&y) {
+            mask.alpha[(y * width as i32 + x) as usize]
+          } else {
+            0
+          }
+        })
+        .collect::<Vec<u8>>()
+    };
+
+    assert_eq!(alphas(mask(Some(cull))), alphas(mask(None)), "{width}");
+  }
 }
 
 #[test]
