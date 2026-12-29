@@ -304,18 +304,15 @@ impl PageSummary {
     }
     let text = text_content(heading);
 
-    if !text.is_empty() {
+    if !text.is_empty()
+      && let Some(path) = scene.root.path_to(heading)
+    {
       self.headings.push(HeadingTarget {
         level,
         text,
         top: rect.top,
         order: heading.order,
-        id: tag_id(
-          &scene
-            .root
-            .path_to(heading)
-            .expect("heading belongs to the scene"),
-        ),
+        id: tag_id(&path),
       });
     }
   }
