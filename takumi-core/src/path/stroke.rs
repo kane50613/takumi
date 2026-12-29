@@ -68,6 +68,23 @@ impl Default for Stroke {
   }
 }
 
+impl Stroke {
+  /// `SkStrokeRec::GetInflationRadius` in Skia's `src/core/SkStrokeRec.cpp`: how far from the path
+  /// the stroke draws at most.
+  fn reach(&self) -> f32 {
+    let mut multiplier = 1.0_f32;
+
+    if self.line_join == LineJoin::Miter {
+      multiplier = multiplier.max(self.miter_limit);
+    }
+    if self.line_cap == LineCap::Square {
+      multiplier = multiplier.max(SQRT_2);
+    }
+
+    self.width / 2.0 * multiplier
+  }
+}
+
 impl RectContour {
   /// `SkStroke::strokeRect`: the outline of a closed rect, grown by half the width with its corners
   /// joined, and the rect shrunk by it turning the other way where the stroke leaves a hole.
@@ -128,20 +145,33 @@ impl RectContour {
 impl Path {
   /// `SkStroke::strokePath`: the outline `stroke` draws around the path, approximated to
   /// `resolution_scale`. None where the stroke has no width or draws nothing.
-  pub fn stroke(&self, stroke: &Stroke, resolution_scale: f32) -> Option<Path> {
+  ///
+  /// `cull` is the part of the path's space that shows, `skpathutils::FillPathWithPaint`'s
+  /// `cullRect`. Only dashing reads it, as in Skia: dashes that draw nothing there are left out.
+  pub fn stroke(
+    &self,
+    stroke: &Stroke,
+    resolution_scale: f32,
+    cull: Option<Rect<f32>>,
+  ) -> Option<Path> {
     if let Some(dashed) = stroke
       .dash
       .as_ref()
       .and_then(|dash| self.dashes(dash, resolution_scale))
     {
-      return dashed?.stroke_outline(stroke, resolution_scale);
+      return dashed?.stroke_outline(stroke, resolution_scale, cull);
     }
 
-    self.stroke_outline(stroke, resolution_scale)
+    self.stroke_outline(stroke, resolution_scale, None)
   }
 
   /// [`Self::stroke`] without the dashes.
-  fn stroke_outline(&self, stroke: &Stroke, resolution_scale: f32) -> Option<Path> {
+  fn stroke_outline(
+    &self,
+    stroke: &Stroke,
+    resolution_scale: f32,
+    cull: Option<Rect<f32>>,
+  ) -> Option<Path> {
     let radius = stroke.width / 2.0;
 
     // Also refuses a NaN width.
@@ -156,10 +186,18 @@ impl Path {
     let mut stroker = Stroker::new(self, radius, stroke, resolution_scale);
     let mut records = Records::new(self);
     let mut last_segment = PathVerb::Move;
+    let reach = stroke.reach();
+    let cull = cull.map(|cull| cull.outset(reach, reach));
 
     while let Some(record) = records.next() {
       match record {
-        Record::Move(point) => stroker.move_to(point),
+        Record::Move(point) => {
+          if cull.is_some_and(|cull| records.skip_contour_outside(point, cull)) {
+            stroker.finish_contour(false, false);
+          } else {
+            stroker.move_to(point);
+          }
+        }
         Record::Line(_, to) => {
           stroker.line_to(to, Some(&records));
           last_segment = PathVerb::Line;
@@ -228,6 +266,41 @@ impl<'a> Records<'a> {
       move_to: Point::ZERO,
       last: Point::ZERO,
     }
+  }
+
+  /// Passes over the rest of the contour that starts at `start` when all of it lies on one side of
+  /// `cull`, and returns whether it did.
+  fn skip_contour_outside(&mut self, start: Point<f32>, cull: Rect<f32>) -> bool {
+    let verbs = self.path.verbs()[self.verb..]
+      .iter()
+      .take_while(|&&verb| verb != PathVerb::Move);
+    let (mut verb_count, mut point_count) = (0, 0);
+
+    for verb in verbs {
+      verb_count += 1;
+      point_count += match verb {
+        PathVerb::Move | PathVerb::Close => 0,
+        PathVerb::Line => 1,
+        PathVerb::Quad => 2,
+        PathVerb::Cubic => 3,
+      };
+    }
+
+    let points = &self.path.points()[self.point..self.point + point_count];
+    let all = |outside: fn(Point<f32>, Rect<f32>) -> bool| {
+      outside(start, cull) && points.iter().all(|&point| outside(point, cull))
+    };
+    let outside = all(|point, cull| point.x < cull.left)
+      || all(|point, cull| point.x > cull.right)
+      || all(|point, cull| point.y < cull.top)
+      || all(|point, cull| point.y > cull.bottom);
+
+    if outside {
+      self.verb += verb_count;
+      self.point += point_count;
+    }
+
+    outside
   }
 
   fn take(&mut self, count: usize) -> &'a [Point<f32>] {

@@ -1,6 +1,6 @@
 //! `takumi image`: a PNG, JPEG, WebP, or SVG of the document.
 
-use std::{error::Error, io::Write as IoWrite, sync::Arc};
+use std::{error::Error, sync::Arc};
 
 use clap::ValueEnum;
 use takumi::{
@@ -242,8 +242,7 @@ impl Product for Image {
     _bands: Vec<Document>,
     fonts: &Fonts,
     images: Images,
-    mut writer: &mut dyn IoWrite,
-  ) -> Result<(), Box<dyn Error>> {
+  ) -> Result<Vec<u8>, Box<dyn Error>> {
     let format = match (self.format, self.quality) {
       (ImageFormat::Svg, _) => {
         let svg = crate::logger::report(|warnings| {
@@ -259,7 +258,7 @@ impl Product for Image {
           )
         })?;
 
-        return Ok(writer.write_all(svg.as_bytes())?);
+        return Ok(svg.into_bytes());
       }
       (ImageFormat::Png, _) => OutputFormat::Png,
       (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
@@ -308,9 +307,11 @@ impl Product for Image {
       Some((selector, tree)) => selector.crop(&tree, &bitmap)?,
       None => bitmap,
     };
-    write_image(&bitmap, &mut writer, format)?;
+    let mut bytes = Vec::new();
 
-    Ok(())
+    write_image(&bitmap, &mut bytes, format)?;
+
+    Ok(bytes)
   }
 
   fn is_text(&self) -> bool {

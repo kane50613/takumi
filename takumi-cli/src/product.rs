@@ -1,6 +1,6 @@
 //! What every product shares: loading the document, its fonts and images, then rendering it.
 
-use std::{collections::HashMap, error::Error, io::Write as IoWrite, path::Path, sync::Arc};
+use std::{collections::HashMap, error::Error, path::Path, sync::Arc};
 
 use takumi::prelude::{Fonts, ImageSource, RenderNeeds};
 
@@ -49,8 +49,7 @@ pub(crate) trait Product {
     bands: Vec<Document>,
     fonts: &Fonts,
     images: Images,
-    writer: &mut dyn IoWrite,
-  ) -> Result<(), Box<dyn Error>>;
+  ) -> Result<Vec<u8>, Box<dyn Error>>;
 
   /// Whether the bytes are text a terminal can show.
   fn is_text(&self) -> bool;
@@ -161,11 +160,11 @@ pub(crate) fn run(
     log::warn!(target: "takumi::render", "{warning}");
   }
 
-  output.write(product.is_text(), |writer| {
-    product.render(document, bands, &fonts, images, writer)?;
-    Logger::deny_warnings(deny_warnings)?;
-    Ok(())
-  })
+  let rendered = product.render(document, bands, &fonts, images)?;
+
+  log::info!(target: "takumi::render", "rendered {} bytes", rendered.len());
+  Logger::deny_warnings(deny_warnings)?;
+  output.write(&rendered, product.is_text())
 }
 
 /// Logs each resource the render went on without.

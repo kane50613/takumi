@@ -4,9 +4,8 @@ use std::{
   env,
   error::Error,
   fs,
-  io::{self, BufWriter, IsTerminal, Read, Write},
+  io::{self, IsTerminal, Read, Write},
   path::{Path, PathBuf},
-  process,
 };
 
 use clap::ValueHint;
@@ -190,21 +189,16 @@ impl OutputArgs {
     output.extension()?.to_str().map(str::to_ascii_lowercase)
   }
 
-  /// Publishes the output only after rendering and the warning check succeed.
-  pub(crate) fn write(
-    &self,
-    is_text: bool,
-    render: impl FnOnce(&mut dyn Write) -> Result<(), Box<dyn Error>>,
-  ) -> Result<(), Box<dyn Error>> {
+  /// Writes `bytes` to the output. `is_text` lets a terminal receive them.
+  pub(crate) fn write(&self, bytes: &[u8], is_text: bool) -> Result<(), Box<dyn Error>> {
     let Some(output) = self.output.as_deref() else {
       return Err(UsageError("the command needs `-o` to write its output.".into()).into());
     };
 
+    log::info!(target: "takumi::output", "writing {}", output.display());
+
     if !self.is_stdout() {
-      let pid = process::id();
-      let mut temporary = output.as_os_str().to_owned();
-      temporary.push(format!(".{pid}.tmp"));
-      let file = fs::File::create_new(&temporary).map_err(|error| {
+      return fs::write(output, bytes).map_err(|error| {
         match output
           .parent()
           .filter(|parent| !parent.as_os_str().is_empty() && !parent.is_dir())
@@ -223,31 +217,8 @@ impl OutputArgs {
           ),
           None => format!("{}: {error}", output.display()),
         }
-      })?;
-      let result = (|| -> Result<(), Box<dyn Error>> {
-        let mut writer = BufWriter::new(file);
-        render(&mut writer)?;
-        writer.flush()?;
-        let bytes = writer.get_ref().metadata()?.len();
-        drop(writer);
-        log::info!(target: "takumi::render", "rendered {bytes} bytes");
-        log::info!(target: "takumi::output", "writing {}", output.display());
-        if fs::symlink_metadata(output).is_ok() {
-          // Keep the existing file's permissions, links and ownership.
-          let mut source = fs::File::open(&temporary)?;
-          let mut dest = fs::File::create(output)?;
-          io::copy(&mut source, &mut dest)?;
-          drop(source);
-          fs::remove_file(&temporary)?;
-        } else {
-          fs::rename(&temporary, output)?;
-        }
-        Ok(())
-      })();
-      if result.is_err() {
-        let _ = fs::remove_file(temporary);
-      }
-      return result;
+        .into()
+      });
     }
 
     let mut stdout = io::stdout().lock();
@@ -256,11 +227,7 @@ impl OutputArgs {
       return Err("the output is binary and standard output is a terminal. Redirect it or pass a file to `-o`.".into());
     }
 
-    let mut bytes = Vec::new();
-    render(&mut bytes)?;
-    log::info!(target: "takumi::render", "rendered {} bytes", bytes.len());
-    log::info!(target: "takumi::output", "writing {}", output.display());
-    stdout.write_all(&bytes)?;
+    stdout.write_all(bytes)?;
 
     Ok(())
   }

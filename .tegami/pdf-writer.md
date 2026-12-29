@@ -6,7 +6,7 @@ packages:
 
 # Write PDFs to a file or stream in Rust
 
-Use `takumi_pdf::render_to` to send a PDF to any `std::io::Write`. The CLI writes pages to disk as it renders them. The pages look the same, but object numbers and file IDs can change.
+Use `takumi_pdf::render_to` to send a PDF to any `std::io::Write`. It sends each page as soon as it is finished. The pages look the same, but object numbers and file IDs can change.
 
 #### Migration
 

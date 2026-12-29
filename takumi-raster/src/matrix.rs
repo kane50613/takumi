@@ -5,6 +5,18 @@ use takumi_core::{
   style::Affine,
 };
 
+/// `SkDraw::computeConservativeLocalClipBounds` in Skia's `src/core/SkDrawBase.cpp`: what
+/// `transform` maps into `clip`, a pixel wider for anti-aliasing. None where it cannot be inverted.
+pub(crate) fn local_clip(transform: Affine, clip: Rect<f32>) -> Option<Rect<f32>> {
+  Rect::from_ltrb(
+    clip.left - 1.0,
+    clip.top - 1.0,
+    clip.right + 1.0,
+    clip.bottom + 1.0,
+  )?
+  .transformed(transform.skia_invert()?)
+}
+
 /// `SkMatrix::mapRect` for a transform that `SkMatrix::rectStaysRect`: `rect` under `transform`,
 /// none where the transform rotates or skews it off the axes.
 pub(crate) fn map_rect(transform: Affine, rect: Rect<f32>) -> Option<Rect<f32>> {
