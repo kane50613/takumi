@@ -144,6 +144,7 @@ impl Style {
   }
 
   /// Merges a matched block declaration by declaration, and takes its element state.
+  #[cfg(feature = "html")]
   pub(crate) fn merge_matched_block(&mut self, declarations: &StyleDeclarationBlock) {
     self
       .declarations

@@ -32,8 +32,6 @@ export type {
   FallbackFontsLoader,
   OutputFormatOptions,
   PrepareImagesInput,
-} from "@takumi-rs/bindings-js";
-export type {
   DefaultFallbacksOptions,
   Fallback,
   FallbackAsset,

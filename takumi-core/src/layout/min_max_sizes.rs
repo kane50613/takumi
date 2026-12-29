@@ -41,12 +41,6 @@ impl MinMaxSizes {
     self.min_size = self.min_size.max(value);
     self.max_size = self.max_size.max(value);
   }
-
-  /// Blink's `Constrain`: both sizes at most `value`.
-  pub(crate) fn constrain(&mut self, value: LayoutUnit) {
-    self.min_size = self.min_size.min(value);
-    self.max_size = self.max_size.min(value);
-  }
 }
 
 impl Add<LayoutUnit> for MinMaxSizes {

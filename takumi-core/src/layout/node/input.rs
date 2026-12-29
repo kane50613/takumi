@@ -10,7 +10,7 @@ use serde::{
 use crate::{
   diagnostics::Warnings,
   layout::node::{
-    ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Name, Names, Node, NodeKind, NodeMetadata,
+    ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, NodeMetadata,
     RgbaImage, Tag, TextData, sorted_attributes,
   },
   style::{Lang, ParsedValues, Style, StyleEntries},
@@ -29,6 +29,7 @@ impl Node {
     warnings: &Warnings,
   ) -> Result<Self, D::Error> {
     NodeSeed {
+      reads_metadata: true,
       depth: 0,
       tree: &mut TreeInput::new(warnings),
     }
@@ -83,7 +84,7 @@ impl<'de> Deserialize<'de> for NodeKind {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     Warnings::logged(|warnings| {
       deserializer
-        .deserialize_map(NodeVisitor {
+        .deserialize_map(NodeSeed {
           reads_metadata: false,
           depth: 0,
           tree: &mut TreeInput::new(warnings),
@@ -110,9 +111,13 @@ impl<'w> TreeInput<'w> {
       values: ParsedValues::default(),
     }
   }
+}
 
-  /// The style object `deserializer` holds, reporting what it drops.
-  fn style<'de, D: Deserializer<'de>>(&mut self, deserializer: D) -> Result<Arc<Style>, D::Error> {
+/// Reads a style object, reporting what it drops.
+impl<'de> DeserializeSeed<'de> for &mut TreeInput<'_> {
+  type Value = Arc<Style>;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
     let style = self.values.style(StyleEntries::deserialize(deserializer)?);
 
     self.warnings.replay(&style.declarations.warnings);
@@ -122,6 +127,7 @@ impl<'w> TreeInput<'w> {
 
 /// A node `depth` levels below the root, refused past [`MAXIMUM_DOM_TREE_DEPTH`].
 struct NodeSeed<'n, 'w> {
+  reads_metadata: bool,
   depth: usize,
   tree: &'n mut TreeInput<'w>,
 }
@@ -136,35 +142,28 @@ impl<'de> DeserializeSeed<'de> for NodeSeed<'_, '_> {
       )));
     }
 
-    let (metadata, kind) = deserializer.deserialize_map(NodeVisitor {
-      reads_metadata: true,
-      depth: self.depth,
-      tree: &mut *self.tree,
-    })?;
-
-    Ok(Node { metadata, kind })
+    deserializer
+      .deserialize_map(self)
+      .map(|(metadata, kind)| Node { metadata, kind })
   }
 }
 
-/// A container's children, one level below it: absent, `null`, or a list.
-struct Children<'n, 'w> {
-  depth: usize,
-  tree: &'n mut TreeInput<'w>,
-}
+/// Read a nullable field with the same seed as its non-null value.
+struct Optional<S>(S);
 
-impl<'de> DeserializeSeed<'de> for Children<'_, '_> {
-  type Value = Option<Vec<Node>>;
+impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for Optional<S> {
+  type Value = Option<S::Value>;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
     deserializer.deserialize_option(self)
   }
 }
 
-impl<'de> Visitor<'de> for Children<'_, '_> {
-  type Value = Option<Vec<Node>>;
+impl<'de, S: DeserializeSeed<'de>> Visitor<'de> for Optional<S> {
+  type Value = Option<S::Value>;
 
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-    formatter.write_str("a sequence")
+    formatter.write_str("an optional node field")
   }
 
   fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
@@ -176,20 +175,38 @@ impl<'de> Visitor<'de> for Children<'_, '_> {
   }
 
   fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    self.0.deserialize(deserializer).map(Some)
+  }
+}
+
+struct Children<'n, 'w>(NodeSeed<'n, 'w>);
+
+impl<'de> DeserializeSeed<'de> for Children<'_, '_> {
+  type Value = Vec<Node>;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
     deserializer.deserialize_seq(self)
+  }
+}
+
+impl<'de> Visitor<'de> for Children<'_, '_> {
+  type Value = Vec<Node>;
+
+  fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+    formatter.write_str("a sequence")
   }
 
   fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+    let NodeSeed { depth, tree, .. } = self.0;
     let mut children = Vec::new();
-
     while let Some(child) = seq.next_element_seed(NodeSeed {
-      depth: self.depth,
-      tree: self.tree,
+      depth,
+      tree,
+      reads_metadata: true,
     })? {
       children.push(child);
     }
-
-    Ok(Some(children))
+    Ok(children)
   }
 }
 
@@ -227,79 +244,34 @@ impl<'de> Visitor<'de> for PresetSeed<'_, '_> {
   }
 
   fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-    self.0.style(MapAccessDeserializer::new(map)).map(Some)
+    self
+      .0
+      .deserialize(MapAccessDeserializer::new(map))
+      .map(Some)
   }
 }
 
-/// A node's `style`: absent, `null`, or a style object.
-struct OptionalStyle<'n, 'w>(&'n mut TreeInput<'w>);
-
-impl<'de> DeserializeSeed<'de> for OptionalStyle<'_, '_> {
-  type Value = Option<Arc<Style>>;
+impl<'de> DeserializeSeed<'de> for &mut Names {
+  type Value = super::Attributes;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    deserializer.deserialize_option(self)
+    deserializer.deserialize_map(self)
   }
 }
 
-impl<'de> Visitor<'de> for OptionalStyle<'_, '_> {
-  type Value = Option<Arc<Style>>;
-
-  fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-    formatter.write_str("a style object")
-  }
-
-  fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
-    Ok(None)
-  }
-
-  fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
-    Ok(None)
-  }
-
-  fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    self.0.style(deserializer).map(Some)
-  }
-}
-
-/// A node's `attributes`: absent, `null`, or a string-to-string map.
-struct OptionalAttributes<'n>(&'n mut Names);
-
-impl<'de> DeserializeSeed<'de> for OptionalAttributes<'_> {
-  type Value = Option<Box<[(Name, Box<str>)]>>;
-
-  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    deserializer.deserialize_option(self)
-  }
-}
-
-impl<'de> Visitor<'de> for OptionalAttributes<'_> {
-  type Value = Option<Box<[(Name, Box<str>)]>>;
+impl<'de> Visitor<'de> for &mut Names {
+  type Value = super::Attributes;
 
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
     formatter.write_str("an attributes map")
   }
 
-  fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
-    Ok(None)
-  }
-
-  fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
-    Ok(None)
-  }
-
-  fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    deserializer.deserialize_map(self)
-  }
-
   fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
     let mut attributes = Vec::new();
-
     while let Some((name, value)) = map.next_entry::<Box<str>, Box<str>>()? {
-      attributes.push((self.0.get(&name), value));
+      attributes.push((self.get(&name), value));
     }
-
-    Ok(Some(sorted_attributes(attributes)))
+    Ok(sorted_attributes(attributes))
   }
 }
 
@@ -325,24 +297,6 @@ enum NodeField {
   Other,
 }
 
-impl NodeField {
-  /// Whether the key belongs to [`NodeMetadata`] rather than to a node type.
-  fn is_metadata(self) -> bool {
-    matches!(
-      self,
-      Self::TagName
-        | Self::ClassName
-        | Self::Id
-        | Self::Attributes
-        | Self::Preset
-        | Self::Style
-        | Self::Tw
-        | Self::Dir
-        | Self::Lang
-    )
-  }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum NodeType {
@@ -351,131 +305,96 @@ enum NodeType {
   Text,
 }
 
-struct NodeVisitor<'n, 'w> {
-  /// Whether metadata keys are read, or skipped unread as a bare [`NodeKind`] ignores them.
-  reads_metadata: bool,
-  /// How many levels below the root the node sits.
-  depth: usize,
-  /// The tree's element and attribute names read so far.
-  tree: &'n mut TreeInput<'w>,
-}
-
-impl<'de> Visitor<'de> for NodeVisitor<'_, '_> {
+impl<'de> Visitor<'de> for NodeSeed<'_, '_> {
   type Value = (NodeMetadata, NodeKind);
-
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
     formatter.write_str("a node")
   }
 
   fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-    let mut fields = NodeFields::default();
+    let mut metadata = NodeMetadata::default();
+    let mut node_type = None;
+    let mut children = None;
+    let mut text = None;
+    let mut src = None;
+    let mut width = None;
+    let mut height = None;
+    let mut lang = None;
 
     while let Some(field) = map.next_key::<NodeField>()? {
       // Once `type` is read, a key another node type owns is skipped unread.
-      let owns = |kind: NodeType| fields.node_type.is_none_or(|known| known == kind);
+      let owns = |kind: NodeType| node_type.is_none_or(|known| known == kind);
 
       match field {
-        _ if field.is_metadata() && !self.reads_metadata => {
-          map.next_value::<IgnoredAny>()?;
-        }
-        NodeField::Type => fields.node_type = Some(map.next_value()?),
+        NodeField::Type => node_type = Some(map.next_value()?),
         NodeField::Children if owns(NodeType::Container) => {
-          fields.children = map.next_value_seed(Children {
+          children = map.next_value_seed(Optional(Children(NodeSeed {
+            reads_metadata: true,
             depth: self.depth + 1,
             tree: &mut *self.tree,
-          })?;
+          })))?;
         }
-        NodeField::Text if owns(NodeType::Text) => fields.text = Some(map.next_value()?),
-        NodeField::Src if owns(NodeType::Image) => fields.src = Some(map.next_value()?),
-        NodeField::Width if owns(NodeType::Image) => fields.width = map.next_value()?,
-        NodeField::Height if owns(NodeType::Image) => fields.height = map.next_value()?,
+        NodeField::Text if owns(NodeType::Text) => text = Some(map.next_value()?),
+        NodeField::Src if owns(NodeType::Image) => src = Some(map.next_value()?),
+        NodeField::Width if owns(NodeType::Image) => width = map.next_value()?,
+        NodeField::Height if owns(NodeType::Image) => height = map.next_value()?,
+        _ if !self.reads_metadata => {
+          map.next_value::<IgnoredAny>()?;
+        }
         NodeField::TagName => {
-          fields.metadata.tag = map
+          metadata.tag = map
             .next_value::<Option<Box<str>>>()?
             .map(|name| Tag::new(self.tree.names.get(&name)));
         }
-        NodeField::ClassName => fields.metadata.class_name = map.next_value()?,
-        NodeField::Id => fields.metadata.id = map.next_value()?,
+        NodeField::ClassName => metadata.class_name = map.next_value()?,
+        NodeField::Id => metadata.id = map.next_value()?,
         NodeField::Attributes => {
-          fields.metadata.attributes =
-            map.next_value_seed(OptionalAttributes(&mut self.tree.names))?;
+          metadata.attributes = map.next_value_seed(Optional(&mut self.tree.names))?;
         }
         NodeField::Preset => {
-          fields.metadata.preset = map.next_value_seed(PresetSeed(self.tree))?;
+          metadata.preset = map.next_value_seed(PresetSeed(self.tree))?;
         }
         NodeField::Style => {
-          fields.metadata.style = map.next_value_seed(OptionalStyle(self.tree))?;
+          metadata.style = map.next_value_seed(Optional(&mut *self.tree))?;
         }
-        NodeField::Tw => fields.metadata.tw = map.next_value()?,
-        NodeField::Dir => fields.metadata.dir = map.next_value()?,
-        NodeField::Lang => fields.lang = map.next_value::<Option<Box<str>>>()?,
+        NodeField::Tw => metadata.tw = map.next_value()?,
+        NodeField::Dir => metadata.dir = map.next_value()?,
+        NodeField::Lang => lang = map.next_value::<Option<Box<str>>>()?,
         _ => {
           map.next_value::<IgnoredAny>()?;
         }
       }
     }
 
-    fields
-      .into_node(&mut self.tree.names)
-      .map_err(Error::missing_field)
-  }
-}
-
-/// What the keys of a node object set.
-#[derive(Default)]
-struct NodeFields {
-  node_type: Option<NodeType>,
-  metadata: NodeMetadata,
-  children: Option<Vec<Node>>,
-  text: Option<String>,
-  src: Option<ImageSourceInput>,
-  width: Option<f32>,
-  height: Option<f32>,
-  lang: Option<Box<str>>,
-}
-
-impl NodeFields {
-  /// The node they make, or the key it lacks.
-  fn into_node(mut self, names: &mut Names) -> Result<(NodeMetadata, NodeKind), &'static str> {
-    if let Some(text) = self.lang {
-      let (lang, keeps_text) = Lang::from_attribute(&text);
-      let has_lang_attribute = self
-        .metadata
-        .attributes
-        .iter()
-        .flatten()
-        .any(|(name, _)| name.as_ref() == "lang");
-
-      self.metadata.lang = lang;
-      if keeps_text && !has_lang_attribute {
-        self.metadata.attributes = Some(
-          self
-            .metadata
-            .attributes
-            .take()
-            .into_iter()
-            .flatten()
-            .chain([(names.get("lang"), text)])
-            .collect(),
-        );
+    if let Some(value) = lang {
+      let (language, keeps_text) = Lang::from_attribute(&value);
+      metadata.lang = language;
+      if keeps_text
+        && !metadata
+          .attributes
+          .iter()
+          .flatten()
+          .any(|(key, _)| key.as_ref() == "lang")
+      {
+        let mut attributes = metadata.attributes.unwrap_or_default().into_vec();
+        attributes.push((self.tree.names.get("lang"), value));
+        metadata.attributes = Some(attributes.into_boxed_slice());
       }
     }
-
-    let kind = match self.node_type.ok_or("type")? {
+    let kind = match node_type.ok_or_else(|| Error::missing_field("type"))? {
       NodeType::Container => NodeKind::Container {
-        children: self.children.unwrap_or_default(),
+        children: children.unwrap_or_default(),
       },
       NodeType::Image => NodeKind::Image(ImageData {
-        src: self.src.ok_or("src")?,
-        width: self.width,
-        height: self.height,
+        src: src.ok_or_else(|| Error::missing_field("src"))?,
+        width,
+        height,
       }),
       NodeType::Text => NodeKind::Text(TextData {
-        text: self.text.ok_or("text")?,
+        text: text.ok_or_else(|| Error::missing_field("text"))?,
       }),
     };
-
-    Ok((self.metadata, kind))
+    Ok((metadata, kind))
   }
 }
 

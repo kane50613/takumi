@@ -128,6 +128,26 @@ describe("Painter.paint", () => {
     );
   });
 
+  it("writes a node on its own as JSON", async () => {
+    const src = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>";
+    const tree = await painter.paint(
+      container({ children: [text("in a box"), image({ src, width: 1, height: 1 })] }),
+      { width: 100, height: 100 },
+    );
+    const { fonts, nodes } = tree.toJSON().tree;
+
+    expect(new Set(tree.nodes.map(({ type }) => type))).toEqual(new Set(["box", "text", "image"]));
+    for (const node of tree.nodes) {
+      const json = JSON.parse(JSON.stringify(node));
+
+      expect(json).toEqual({
+        raw: nodes[json.raw.id],
+        listing: { fonts, files: {} },
+        type: node.type,
+      });
+    }
+  });
+
   it("outlines each glyph of a run on its own", async () => {
     const tree = await painter.paint(text("paint", { fontSize: 32 }), { width: 400, height: 100 });
     const [run] = runs(tree);

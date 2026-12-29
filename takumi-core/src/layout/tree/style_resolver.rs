@@ -1,7 +1,9 @@
 //! Blink's [`StyleResolver`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/resolver/style_resolver.h):
 //! the style an element computes under its parent.
 
-use std::{borrow::Cow, rc::Rc, sync::Arc};
+#[cfg(feature = "fragmentation")]
+use std::sync::Arc;
+use std::{borrow::Cow, rc::Rc};
 
 use crate::{
   context::{BoxStyle, ResolvedStyle},
