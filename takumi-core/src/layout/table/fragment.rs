@@ -7,10 +7,11 @@ use rustc_hash::FxHashMap;
 use crate::{
   geometry::{NodeId, Point, Size},
   layout::{
+    layout_result::PlacedChild,
     table::{
       borders::TableBorders,
       columns::{ColumnLocation, ColumnVisitor, visit_columns},
-      layout::{PlacedSection, TableStructure},
+      constraint_space_data::TableConstraintSpaceData,
     },
     tree::RenderNode,
   },
@@ -60,68 +61,71 @@ pub struct TableFragment {
 }
 
 impl TableFragment {
-  /// Gathers the column geometry and collapsed-border grid of a table fragment laid out with
-  /// `column_locations` and holding `sections`.
-  pub(super) fn finish(
-    &mut self,
+  /// The paint data of the fragment of `table` that holds `sections`, its table box at the block
+  /// offset and of the block size `grid_rect`.
+  pub(super) fn new(
     table: &RenderNode,
-    structure: &TableStructure,
-    sections: &[PlacedSection],
-    column_locations: &[ColumnLocation],
-    rtl: bool,
-  ) {
-    self.rtl = rtl;
-    self.sections = sections.iter().map(|section| section.node).collect();
+    data: &TableConstraintSpaceData,
+    sections: &[PlacedChild],
+    grid_rect: (LayoutUnit, LayoutUnit),
+  ) -> Self {
+    let structure = &data.structure;
+    let locations = &data.column_locations;
+    let mut fragment = Self {
+      grid_rect: (grid_rect.0.to_float(), grid_rect.1.to_float()),
+      cell_columns: Rc::clone(&structure.cell_columns),
+      section_row_offsets: sections
+        .iter()
+        .enumerate()
+        .filter_map(|(index, section)| {
+          let (start_row, offsets) = section.result.table_section_row_offsets.as_ref()?;
 
-    let mut union: Option<(Point<f32>, Size<f32>)> = None;
+          Some((index, *start_row, offsets.clone()))
+        })
+        .collect(),
+      sections: sections.iter().map(|section| section.node).collect(),
+      columns_rect: sections
+        .iter()
+        .map(|section| {
+          let layout = section.result.computed_layout(section.location);
 
-    for section in sections {
-      let origin = section.origin;
-      let size = section.size;
-
-      union = Some(match union {
-        None => (origin, size),
-        Some((union_origin, union_size)) => {
-          let left = union_origin.x.min(origin.x);
-          let top = union_origin.y.min(origin.y);
-          let right = (union_origin.x + union_size.width).max(origin.x + size.width);
-          let bottom = (union_origin.y + union_size.height).max(origin.y + size.height);
+          (layout.location, layout.size)
+        })
+        .reduce(|(origin, size), (other, other_size)| {
+          let left = origin.x.min(other.x);
+          let top = origin.y.min(other.y);
 
           (
             Point { x: left, y: top },
             Size {
-              width: right - left,
-              height: bottom - top,
+              width: (origin.x + size.width).max(other.x + other_size.width) - left,
+              height: (origin.y + size.height).max(other.y + other_size.height) - top,
             },
           )
-        }
-      });
-    }
-    self.columns_rect = union.unwrap_or_default();
+        })
+        .unwrap_or_default(),
+      rtl: data.rtl,
+      ..Self::default()
+    };
 
-    if !structure.grouped.columns.is_empty() && !column_locations.is_empty() {
+    if !structure.grouped.columns.is_empty() && !locations.is_empty() {
       let mut builder = ColumnGeometries {
         geometries: Vec::new(),
-        locations: column_locations,
+        locations,
       };
 
-      visit_columns(
-        table,
-        &structure.grouped,
-        column_locations.len(),
-        &mut builder,
-      );
-      self.columns = builder.into_sorted();
+      visit_columns(table, &structure.grouped, locations.len(), &mut builder);
+      fragment.columns = builder.into_sorted();
     }
-
     if structure.borders.is_collapsed && !structure.borders.edges.is_empty() {
-      self.column_edges = column_locations
+      fragment.column_edges = locations
         .iter()
         .map(|location| location.offset)
-        .chain(column_locations.last().map(|last| last.offset + last.size))
+        .chain(locations.last().map(|last| last.offset + last.size))
         .collect();
-      self.borders = Some(Rc::clone(&structure.borders));
+      fragment.borders = Some(Rc::clone(&structure.borders));
     }
+    fragment
   }
 
   /// The first column of the cell `node`.

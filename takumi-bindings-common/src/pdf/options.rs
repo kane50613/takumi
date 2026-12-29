@@ -7,9 +7,11 @@ use takumi_core::{
   style::{Color, CssSource, FromCssStr},
   viewport::Viewport,
 };
-use takumi_pdf::{PageMargin, PageMargins, PageOptions, PageRange, UncoveredText};
+use takumi_pdf::{
+  Attachment, PageMargin, PageMargins, PageOptions, PageRange, PdfMetadata, UncoveredText,
+};
 
-use super::metadata::{AttachmentInput, MetadataInput, PdfaInput, TaggedInput};
+use super::metadata::{PdfaInput, TaggedInput};
 use crate::{FontScope, input::ImageSource, number};
 
 /// Explicit page or viewport dimensions in CSS px.
@@ -212,7 +214,7 @@ pub struct PdfRenderOptions<B> {
   /// Default BCP-47 language tag applied to the root.
   pub(super) lang: Option<String>,
   /// Document metadata written to the PDF's info dictionary.
-  pub(super) metadata: Option<MetadataInput>,
+  pub(super) metadata: Option<PdfMetadata>,
   /// Generates a PDF outline (bookmarks) from `h1`–`h6` headings.
   pub(super) outline: Option<bool>,
   /// PDF/A conformance level: "2a", "2b", "2u", "3a", "3b", "3u", "4" or
@@ -222,7 +224,7 @@ pub struct PdfRenderOptions<B> {
   /// to also validate against that accessibility standard.
   pub(super) tagged: Option<TaggedInput>,
   /// Files attached to the document.
-  pub(super) attachments: Option<Vec<AttachmentInput>>,
+  pub(super) attachments: Option<Vec<Attachment>>,
   /// What a character no registered font covers turns into: `"error"`
   /// (default), `"placeholder"` or `"blank"`.
   pub(super) uncovered_text: Option<UncoveredTextInput>,

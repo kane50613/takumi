@@ -1,10 +1,6 @@
 //! Style recalc for an SVG document, after Blink's `StyleResolver`.
 
-use std::{
-  cell::{Cell, RefCell},
-  rc::Rc,
-  sync::Arc,
-};
+use std::{rc::Rc, sync::Arc};
 
 use super::{SvgDocument, SvgHost};
 use crate::{
@@ -32,28 +28,28 @@ const ROOT_BOX_EFFECTS: [LonghandId; 8] = [
 ];
 
 /// Resolves the style of the elements of one document.
-pub(super) struct StyleResolver<'a> {
+pub(super) struct StyleResolver<'a, 'doc: 'a> {
   document: &'a SvgDocument,
-  nodes: Vec<&'a Node>,
+  nodes: Vec<&'doc Node>,
   matched: Vec<NodeMatchedDeclarations<'a>>,
   root_context: BoxStyle,
   /// Whether the document is an inline `svg`, whose root the box it is drawn in already paints.
   inline: bool,
   /// The contexts of elements resolved where they stand in the document.
-  in_place: RefCell<FxHashMap<usize, BoxStyle>>,
-  /// Set once a length of the document resolves against the host's font metrics.
-  font_read: Rc<Cell<bool>>,
-  /// Set when a `color` resolves a colour function against its parent's colour.
-  current_color_read: Rc<Cell<bool>>,
+  in_place: FxHashMap<usize, BoxStyle>,
 }
 
-impl<'a> StyleResolver<'a> {
+impl<'a, 'doc: 'a> StyleResolver<'a, 'doc> {
   /// A resolver whose root inherits from `host`, laid out at `viewport`, which the viewport units
   /// of an image measure.
-  pub(super) fn new(document: &'a SvgDocument, host: SvgHost<'a>, viewport: Size<f32>) -> Self {
-    let font_read = Rc::default();
-    let current_color_read: Rc<Cell<bool>> = Rc::default();
-    let (root_context, matched, inline) = match host {
+  pub(super) fn new(document: &'doc SvgDocument, host: SvgHost<'a>, viewport: Size<f32>) -> Self {
+    let track = |s: SizingContext| {
+      s.noting_font_reads(Rc::default())
+        .noting_current_color_reads(Rc::default())
+    };
+    let image = [document.stylesheet.as_ref()];
+    let inline;
+    let (root_context, sheets, viewport, lang) = match host {
       SvgHost::Image {
         current_color,
         fonts,
@@ -64,95 +60,86 @@ impl<'a> StyleResolver<'a> {
           viewport.width.round() as u32,
           viewport.height.round() as u32,
         ));
-        // The parent's `color` stays `currentColor`, so an element whose own `color` is still
-        // `currentColor` takes the host's, which `SvgLayout::resolve_color` notes.
-        let root_context = BoxStyle::builder()
-          .warnings(warnings.clone())
-          .fonts(
-            fonts
-              .cloned()
-              .unwrap_or_else(|| Fonts::default().snapshot()),
-          )
-          .sizing(
-            SizingContext::builder()
-              .viewport(viewport)
-              .build()
-              .noting_font_reads(Rc::clone(&font_read))
-              .noting_current_color_reads(Rc::clone(&current_color_read)),
-          )
-          .current_color(current_color.unwrap_or(AbsoluteColor::BLACK))
-          .style(ComputedStyle::default())
-          .cache(cache.cloned().unwrap_or_else(Cache::shared))
-          .stylesheet(Arc::clone(&document.stylesheet))
-          .build();
-
-        let matched = match_stylesheets_in_containers(
-          (&document.root, MatchRoot::Element),
-          &[&document.stylesheet],
+        (
+          BoxStyle::builder()
+            .warnings(warnings.clone())
+            .fonts(
+              fonts
+                .cloned()
+                .unwrap_or_else(|| Fonts::default().snapshot()),
+            )
+            .sizing(track(SizingContext::builder().viewport(viewport).build()))
+            .current_color(current_color.unwrap_or(AbsoluteColor::BLACK))
+            .style(ComputedStyle::default())
+            .cache(cache.cloned().unwrap_or_else(Cache::shared))
+            .stylesheet(Arc::clone(&document.stylesheet))
+            .build(),
+          image.as_slice(),
           viewport,
-          root_context.resources.cache().tailwind(),
           None,
-          None,
-          root_context.resources.warnings(),
-        );
-
-        (root_context, matched, false)
+        )
       }
       SvgHost::Inline(host) => {
-        let page = host.resources.stylesheet();
-        let mut root_context = BoxStyle::builder()
+        let mut root = BoxStyle::builder()
           .warnings(host.resources.warnings().clone())
           .fonts(host.resources.fonts().clone())
-          .sizing(
-            host
-              .sizing
-              .in_css_pixels()
-              .noting_font_reads(Rc::clone(&font_read))
-              .noting_current_color_reads(Rc::clone(&current_color_read)),
-          )
+          .sizing(track(host.sizing.in_css_pixels()))
           .current_color(host.current_color)
           .style(host.style.clone())
           .cache(host.resources.cache().clone())
-          .stylesheet(Arc::clone(page))
+          .stylesheet(Arc::clone(host.resources.stylesheet()))
           .build();
-
-        root_context.share_clock(host);
-
-        let matched = match_stylesheets_in_containers(
-          (&document.root, MatchRoot::Element),
-          &[page, &document.stylesheet],
+        root.share_clock(host);
+        inline = [
+          host.resources.stylesheet().as_ref(),
+          document.stylesheet.as_ref(),
+        ];
+        (
+          root,
+          inline.as_slice(),
           host.sizing.viewport,
-          root_context.resources.cache().tailwind(),
-          None,
           host.style.inherited_language(),
-          root_context.resources.warnings(),
-        );
-
-        (root_context, matched, true)
+        )
       }
     };
-
+    let matched = match_stylesheets_in_containers(
+      (&document.root, MatchRoot::Element),
+      sheets,
+      viewport,
+      root_context.resources.cache().tailwind(),
+      None,
+      lang,
+      root_context.resources.warnings(),
+    );
     Self {
       document,
       nodes: document.nodes(),
       matched,
       root_context,
-      inline,
-      in_place: RefCell::default(),
-      font_read,
-      current_color_read,
+      inline: matches!(host, SvgHost::Inline(_)),
+      in_place: FxHashMap::default(),
     }
   }
 
   /// Whether a length of the document resolved against the host's font metrics.
   pub(super) fn read_fonts(&self) -> bool {
-    self.font_read.get()
+    self
+      .root_context
+      .sizing
+      .font_read
+      .as_ref()
+      .is_some_and(|read| read.get())
   }
 
   /// Whether a `color` of the document resolved a colour function against its parent's colour,
   /// which can be the host's.
   pub(super) fn read_current_color(&self) -> bool {
-    self.current_color_read.get()
+    self
+      .root_context
+      .sizing
+      .current_color_read
+      .as_ref()
+      .is_some_and(|read| read.get())
   }
 
   /// The context the root element inherits from.
@@ -161,7 +148,7 @@ impl<'a> StyleResolver<'a> {
   }
 
   /// The node of the element at `index`.
-  pub(super) fn node(&self, index: usize) -> &'a Node {
+  pub(super) fn node(&self, index: usize) -> &'doc Node {
     self.nodes[index]
   }
 
@@ -185,17 +172,20 @@ impl<'a> StyleResolver<'a> {
 
   /// The context of the element at `index` where it stands in the document, inheriting along its
   /// ancestors. Resources such as gradients and markers style their content this way.
-  pub(super) fn in_place(&self, index: usize) -> BoxStyle {
-    if let Some(context) = self.in_place.borrow().get(&index) {
+  pub(super) fn in_place(&mut self, index: usize) -> BoxStyle {
+    if let Some(context) = self.in_place.get(&index) {
       return context.clone();
     }
 
     let context = match self.document.elements[index].parent {
-      Some(parent) => self.resolve(index, &self.in_place(parent)),
+      Some(parent) => {
+        let context = self.in_place(parent);
+        self.resolve(index, &context)
+      }
       None => self.resolve(index, &self.root_context),
     };
 
-    self.in_place.borrow_mut().insert(index, context.clone());
+    self.in_place.insert(index, context.clone());
     context
   }
 }

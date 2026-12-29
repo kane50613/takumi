@@ -18,7 +18,7 @@ use xxhash_rust::xxh3::Xxh3Default;
 use xxhash_rust::xxh3::xxh3_64;
 
 #[cfg(feature = "html-svg-nodes")]
-use crate::layout::node::Node;
+use crate::html::dom::NodeRef;
 #[cfg(any(feature = "svg-raster", doc))]
 use crate::resources::cache::Cache;
 pub use crate::resources::image_decoder::{DecodeFailure, Orientation};
@@ -378,7 +378,7 @@ impl SvgSource {
   /// attribute maps, with `markup` its serialization for vector backends to embed.
   #[cfg(feature = "html-svg-nodes")]
   pub(crate) fn from_inline_element(
-    root: &Node,
+    root: NodeRef<'_>,
     markup: &str,
     warnings: &Warnings,
   ) -> Result<Self, ImageError> {
