@@ -76,7 +76,7 @@ A `@page` rule in `css` or `<style>` wins over `size`, `landscape`, and `margin`
 - A rule whose margins leave no page area is ignored. A header or footer that leaves none fails the render.
 - `em`, `rem`, and `var()` read the root element. `vw` and `vh` read the page from your options.
 
-A background on `<html>` or `<body>` covers only that element. Use `@page { background }` or `backgroundColor` for the page.
+A background on `<html>`, or on `<body>` when `<html>` has none, covers the area inside the margins of every page. Use `@page { background }` or `backgroundColor` to color the margins too.
 
 ## Named pages
 

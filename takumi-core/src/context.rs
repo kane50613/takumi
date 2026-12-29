@@ -379,6 +379,17 @@ impl RenderContext {
     Rc::make_mut(&mut self.style)
   }
 
+  /// Blink's `ComputedStyle::HasBackground`.
+  pub(crate) fn has_background(&self) -> bool {
+    self.style.has_background_image()
+      || !self
+        .style
+        .background_data
+        .background_color
+        .resolve(self.current_color)
+        .is_fully_transparent()
+  }
+
   /// Blockifies `display`, leaving a shared style shared when it is already block-level.
   pub(crate) fn blockify(&mut self) {
     let display = self.style.base_data.display.as_blockified();
