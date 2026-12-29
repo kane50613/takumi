@@ -271,6 +271,8 @@ mod tests {
   use std::str::FromStr;
 
   use super::Omissions;
+  #[cfg(feature = "html")]
+  use crate::html::{FromHtmlOptions, from_html};
   use crate::{
     layout::{inline::testing::render_tree, node::Node, tree::RenderNode},
     style::TailwindValues,
@@ -395,6 +397,18 @@ mod tests {
         "left out the image \"/logo.png\" of the `background-image` of a <div>, since nothing provides it and it is not a full URL.",
       ]
     );
+  }
+
+  #[cfg(feature = "html")]
+  #[test]
+  fn names_an_empty_src_of_an_html_string() {
+    let image = |source| from_html(source, FromHtmlOptions::default()).expect("the markup parses");
+
+    assert_eq!(
+      warnings(&render_tree([image(r#"<img src="">"#)], "")),
+      ["left out the image of an <img>, since its `src` is empty."]
+    );
+    assert!(warnings(&render_tree([image("<img>")], "")).is_empty());
   }
 
   #[test]

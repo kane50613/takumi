@@ -18,9 +18,9 @@
   "scripts": {
     "test": "bun --filter '*' test --silent",
     "build": "bun --filter '*' run build",
-    "fmt": "cargo fmt --all && oxfmt --write",
-    "lint": "oxlint --format=github && oxfmt --check && bun scripts/check-skills.mts",
-    "lint:fix": "oxlint --fix && oxfmt --write",
+    "fmt": "cargo fmt --all && bun fmt --no-script",
+    "lint": "bun lint --no-script --format=github && bun fmt --no-script --check && bun scripts/check-skills.mts",
+    "lint:fix": "bun lint --no-script --fix && bun fmt --no-script",
     "tegami": "bun scripts/tegami.mts",
     "knip": "knip-bun --no-config-hints",
     "postinstall": "lefthook install",
@@ -32,8 +32,6 @@
     "@types/bun": "^1.5.0",
     "knip": "^6.57.0",
     "lefthook": "^2.3.3",
-    "oxfmt": "^0.83.0",
-    "oxlint": "^1.98.0",
     "publint": "^0.3.25",
     "tegami": "^1.6.0",
     "typescript": "catalog:"
