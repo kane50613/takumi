@@ -2,18 +2,17 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use log::Level;
 use rustc_hash::FxHashSet;
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
   context::RenderContext,
+  diagnostics::{self, Warning, WarningCode},
   layout::{
     needs::for_each_style_image,
     node::{ImageSourceInput, Node, NodeKind, is_image_reference},
     tree::RenderNode,
   },
-  resources::image::MISSING_IMAGE_LOG_TARGET,
   style::{IgnoredReason, StyleDeclaration, StyleSheet, TwRule, waits_for_interaction},
 };
 
@@ -41,17 +40,19 @@ pub struct Omissions(Rc<RefCell<FxHashSet<String>>>);
 impl Omissions {
   /// Warns about what `tree` leaves out.
   pub fn report(&self, tree: &RenderNode) {
-    if !log::log_enabled!(target: "takumi::style", Level::Warn) {
+    if !diagnostics::wanted(WarningCode::UnknownUtility)
+      && !diagnostics::wanted(WarningCode::MissingImage)
+    {
       return;
     }
 
-    for (target, message) in self.unsaid(tree) {
-      log::warn!(target: target, "{message}");
+    for warning in self.unsaid(tree) {
+      diagnostics::warn(warning);
     }
   }
 
   /// The warnings `tree` raises that this render has not said.
-  fn unsaid(&self, tree: &RenderNode) -> Vec<(&'static str, String)> {
+  fn unsaid(&self, tree: &RenderNode) -> Vec<Warning> {
     let mut messages = Vec::new();
     let mut stack = vec![tree];
 
@@ -70,7 +71,7 @@ impl Omissions {
     messages
   }
 
-  fn unknown_classes(&self, tree_node: &RenderNode, messages: &mut Vec<(&'static str, String)>) {
+  fn unknown_classes(&self, tree_node: &RenderNode, messages: &mut Vec<Warning>) {
     let Some(node) = tree_node.node.as_ref() else {
       return;
     };
@@ -93,20 +94,17 @@ impl Omissions {
         continue;
       }
 
-      messages.push((
-        "takumi::style",
-        format!(
+      messages.push(Warning::UnknownUtility { message: format!(
           "ignored the class `{}` in `tw=\"{}\"` of {}, since takumi does not know it. Check its spelling.",
           shortened(class),
           excerpt(tw.source(), index),
           element(node)
-        ),
-      ));
+        ) });
     }
   }
 
   /// The images the box names that nothing provides, so they never draw.
-  fn missing_images(&self, tree_node: &RenderNode, messages: &mut Vec<(&'static str, String)>) {
+  fn missing_images(&self, tree_node: &RenderNode, messages: &mut Vec<Warning>) {
     let context = &tree_node.context;
     let node = tree_node.node.as_ref();
     let owner = || node.map_or_else(|| "an element".to_owned(), element);
@@ -116,36 +114,31 @@ impl Omissions {
     {
       if src.is_empty() {
         if self.is_new("empty src".to_owned()) {
-          messages.push((
-            "takumi::image",
-            format!(
+          messages.push(Warning::EmptyImageSource {
+            message: format!(
               "left out the image of {}, since its `src` is empty.",
               owner()
             ),
-          ));
+          });
         }
       } else if is_unprovided(src, context) && self.is_new(format!("image {src}")) {
-        messages.push((
-          MISSING_IMAGE_LOG_TARGET,
-          format!(
+        messages.push(Warning::MissingImage {
+          message: format!(
             "left out the image \"{}\" of {}, since nothing provides it and it is not a full URL.",
             shortened(src),
             owner()
           ),
-        ));
+        });
       }
     }
 
     for_each_style_image(context, |property, url| {
       if is_unprovided(url, context) && self.is_new(format!("image {url}")) {
-        messages.push((
-          MISSING_IMAGE_LOG_TARGET,
-          format!(
+        messages.push(Warning::MissingImage { message: format!(
             "left out the image \"{}\" of the `{property}` of {}, since nothing provides it and it is not a full URL.",
             shortened(url),
             owner()
-          ),
-        ));
+          ) });
       }
     });
   }
@@ -287,7 +280,7 @@ mod tests {
     omissions
       .unsaid(tree)
       .into_iter()
-      .map(|(_, message)| message)
+      .map(|warning| warning.to_string())
       .collect()
   }
 

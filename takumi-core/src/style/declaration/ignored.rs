@@ -13,6 +13,7 @@ use cssparser::SourceLocation;
 use rustc_hash::FxHashSet;
 use serde::{Serialize, Serializer};
 
+use crate::diagnostics::{self, Warning};
 use crate::style::{PropertyId, PropertyMask};
 
 /// Why the style parser dropped a declaration.
@@ -177,7 +178,9 @@ pub(crate) struct HeldWarning {
 impl HeldWarning {
   pub(crate) fn say(&self) {
     if !self.said.swap(true, Ordering::Relaxed) {
-      log::warn!(target: "takumi::style", "{}", self.message);
+      diagnostics::warn(Warning::DroppedValue {
+        message: self.message.clone(),
+      });
     }
   }
 }

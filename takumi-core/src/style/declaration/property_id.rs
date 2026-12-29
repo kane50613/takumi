@@ -7,6 +7,7 @@ use cssparser::{
 
 use smallvec::smallvec;
 
+use crate::diagnostics::{self, Warning};
 use crate::style::{
   CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
   ParseMode, ParseResult, ParsedDeclarations, PropertyMask, ShorthandId, StyleDeclaration,
@@ -337,12 +338,11 @@ pub(crate) fn log_unsupported_property(name: &str, location: SourceLocation) {
     return;
   }
 
-  log::warn!(
-    target: "takumi::style",
-    "ignored the property `{name}` at line {}, column {} of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
-    location.line + 1,
-    location.column
-  );
+  diagnostics::warn(Warning::UnsupportedProperty {
+    property: name.to_owned(),
+    line: location.line,
+    column: location.column,
+  });
 }
 
 impl LonghandId {

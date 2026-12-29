@@ -1,5 +1,6 @@
 use std::{borrow::Cow, str::FromStr, sync::Arc};
 
+use crate::diagnostics::{self, Warning};
 use crate::error::StyleDeclarationBlockParseError;
 use cssparser::{Delimiter, Parser, RuleBodyParser};
 use smallvec::SmallVec;
@@ -233,7 +234,7 @@ impl StyleDeclarationBlock {
         .any(|prefix| key.starts_with(prefix));
 
       if !prefixed && drop_shows(&key, property, &value, &set) {
-        log::warn!(target: "takumi::style", "ignoring {message}");
+        diagnostics::warn(Warning::InvalidCss { message });
       }
     }
   }
