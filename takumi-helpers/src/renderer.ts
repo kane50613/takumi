@@ -9,6 +9,7 @@ import type { CacheMode } from "./types";
 import { unicodeRangeOf } from "./unicode-range";
 
 export { type FailedImage, fetchImages, fetchImagesSettled } from "./fetch/images";
+export { fontFromUrl } from "./fonts";
 export { getEmojiUrl } from "./emoji-set";
 export { shownUrl } from "./fetch";
 export { defaultStore } from "./fetch/store";
@@ -473,3 +474,4 @@ export async function withRenderInput<
     },
   );
 }
+export { warn } from "./warning";

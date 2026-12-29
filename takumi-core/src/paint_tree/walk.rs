@@ -154,7 +154,7 @@ impl Walker {
       .style
       .needs_offscreen_compositing()
       .then(|| Box::new(effects(&painter, layout)));
-    let overflow_clip = OverflowClip::of(context, layout, context.box_paint_offset(layout))
+    let overflow_clip = OverflowClip::of(context, layout, layout.location)
       .filter(|_| !inline_layer)
       .map(|clip| {
         let (shape, origin) = clip.shape();
@@ -196,7 +196,7 @@ impl Walker {
   /// Records `content`, the text or image the node at `placed` paints.
   fn own_content(&mut self, placed: Placed<'_>, content: OwnContent<'_>) -> Result<()> {
     match content {
-      OwnContent::Inline(_) | OwnContent::InlineLayer(..) => self.inline(placed, content),
+      OwnContent::Inline(..) | OwnContent::InlineLayer(..) => self.inline(placed, content),
       OwnContent::Image(image) => {
         self.image(image, placed);
         Ok(())
@@ -309,7 +309,7 @@ impl Walker {
       ..
     } = placed;
     let block = match content {
-      OwnContent::InlineLayer(block, layer) => (block, &path[..path.len() - layer.span_depth]),
+      OwnContent::InlineLayer(block, layer, _) => (block, &path[..path.len() - layer.span_depth]),
       _ => (node, path),
     };
     let font_style = content.font_style(&node.context);
@@ -320,7 +320,7 @@ impl Walker {
 
     self.text(placed, block, &painted, &font_style);
 
-    if !matches!(content, OwnContent::Inline(_)) {
+    if !matches!(content, OwnContent::Inline(..)) {
       return Ok(());
     }
 
@@ -336,7 +336,11 @@ impl Walker {
       let Some(relative) = node.path_to(item.render_node) else {
         continue;
       };
-      let Some(ReplacedInlineBox { node, layout }) = resolve_inline_box(inline_box, item, layout)
+      let Some(ReplacedInlineBox {
+        node,
+        layout,
+        offset,
+      }) = resolve_inline_box(inline_box, item, layout)
       else {
         continue;
       };
@@ -347,7 +351,7 @@ impl Walker {
         layout.size.height,
         &node.context.sizing,
       );
-      let placed = transform * Affine::translation(layout.location.x, layout.location.y) * local;
+      let placed = transform * Affine::translation(offset.x, offset.y) * local;
       let id = self.record_box(
         node,
         (layout, false),
@@ -682,27 +686,26 @@ impl Walker {
     self.paths.push(path);
   }
 
-  /// Records a table's collapsed borders as a node of their own inside the table `node`, and
-  /// draws it.
-  fn record_collapsed_borders(&mut self, table: usize, drawables: Vec<Drawable>, path: Vec<usize>) {
+  /// Records what the box at `path` paints apart from its own decorations, such as a table's
+  /// collapsed borders, as a node of its own inside the box's, and draws it.
+  fn record_drawables(
+    &mut self,
+    drawables: Vec<Drawable>,
+    (size, transform): (Size<f32>, Affine),
+    path: Vec<usize>,
+  ) {
     let id = self.nodes.len();
-    let PaintNode {
-      transform,
-      width,
-      height,
-      bounds,
-      ..
-    } = self.nodes[table].clone();
+    let Size { width, height } = size;
 
     self.add(
       PaintNode {
         id,
         parent: None,
         element: None,
-        transform,
+        transform: transform.to_cols_array(),
         width,
         height,
-        bounds,
+        bounds: PaintRect::bounding(width, height, transform),
         drawables,
         children: Vec::new(),
         kind: NodeKind::Box {
@@ -850,12 +853,40 @@ impl StepWriter<'_, '_> {
       return;
     }
 
-    let Some(node) = self.node(chunk.node) else {
+    // The canvas belongs to the root element's node, recorded from the paint of its box.
+    let owner = if chunk.part == ChunkPart::Canvas {
+      self.paints.get(chunk.node.path.as_slice()).copied()
+    } else {
+      Some(chunk.node)
+    };
+    let Some(node) = owner.and_then(|owner| self.node(owner)) else {
       return;
     };
     let walker = &mut *self.walker;
 
     match chunk.part {
+      ChunkPart::Canvas => {
+        let Some(painter) = self
+          .scene
+          .root
+          .node_at_path(&chunk.node.path)
+          .and_then(|root| BoxPainter::of_canvas(chunk.node, root))
+        else {
+          return;
+        };
+        let mut recorder = Recorder::new(chunk.node.transform);
+
+        if let Err(error) = background(&painter, Point::ZERO, None, &mut recorder) {
+          self.error.get_or_insert(error);
+          return;
+        }
+
+        walker.record_drawables(
+          recorder.finish(),
+          (painter.layout().size, chunk.node.transform),
+          [self.prefix, &chunk.node.path].concat(),
+        );
+      }
       ChunkPart::Decorations => {
         if !walker.nodes[node].drawables.is_empty() {
           walker.draw(node);
@@ -908,9 +939,12 @@ impl StepWriter<'_, '_> {
         let drawables = recorder.finish();
 
         if !drawables.is_empty() {
-          walker.record_collapsed_borders(
-            node,
+          let table = &walker.nodes[node];
+          let size = Size::new(table.width, table.height);
+
+          walker.record_drawables(
             drawables,
+            (size, chunk.node.transform),
             [self.prefix, &chunk.node.path].concat(),
           );
         }
@@ -1076,7 +1110,7 @@ fn decorations(
       )?;
       for column in columns {
         for cell in &column.cells {
-          cell_background(&column.context, layout, cell, &mut recorder)?;
+          cell_background(&column.node.context, layout, cell, &mut recorder)?;
         }
       }
     }
@@ -1213,7 +1247,7 @@ fn effects(painter: &BoxPainter<'_>, layout: ComputedLayout) -> Effects {
     .map(|images| {
       let layers = FillLayers::mask(style).resolve(
         images,
-        &BoxBackgroundPaintContext::mask(layout, context.box_paint_offset(layout)),
+        &BoxBackgroundPaintContext::mask(layout, layout.location),
         context,
       );
 

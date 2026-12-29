@@ -93,26 +93,22 @@ bench = false
 # Fuzz what ships: the same forks the root workspace patches in. Keep in sync with ../Cargo.toml.
 [patch.crates-io.png]
 git = "https://github.com/kane50613/image-png"
-rev = "666af62f375c853e3890f8f41075804ca2ee3597"
+rev = "ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a"
 
 [patch.crates-io.skrifa]
 git = "https://github.com/kane50613/fontations"
-rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
 [patch.crates-io.read-fonts]
 git = "https://github.com/kane50613/fontations"
-rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
 [patch.crates-io.font-types]
 git = "https://github.com/kane50613/fontations"
-rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
-
-[patch.crates-io.write-fonts]
-git = "https://github.com/kane50613/fontations"
-rev = "12c50bbc814b2159f6bec58d4188a9e312da15b1"
+rev = "d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 
 # The fork gates the AAT tables (`morx`, `mort`, `kerx`, `ankr`, `trak`) behind `aat`
 # and synthesized legacy Arabic lookups behind `arabic_fallback`, both off in takumi.
 [patch.crates-io.harfrust]
 git = "https://github.com/kane50613/harfrust"
-rev = "e5154572fcbb7fa7c5e9a47b5393f7c309498b72"
+rev = "2492964295bd0607d17ec8153e3e445ff91748ba"

@@ -1,9 +1,7 @@
 use std::{array::from_fn, num::Wrapping};
 
 use crate::{
-  div_255, mul_div_255,
   pipeline::round_byte,
-  resources::image_buffer::premultiply_pixel,
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::BlendMode,
 };
@@ -13,196 +11,6 @@ use crate::{
 pub(crate) fn unorm_to_byte(value: f32) -> u8 {
   (value * 255.0 + 0.5) as u8
 }
-
-#[inline(always)]
-fn composited_alpha(bottom_alpha: u8, top_alpha: u8) -> u32 {
-  u32::from(top_alpha) + u32::from(bottom_alpha) - u32::from(mul_div_255(bottom_alpha, top_alpha))
-}
-
-#[inline(always)]
-fn blend_plus_lighter(bottom: &mut [u8; 4], top: [u8; 4]) {
-  let result_alpha = top[3].saturating_add(bottom[3]);
-  if result_alpha == 0 {
-    return;
-  }
-
-  for i in 0..3 {
-    let top_premul = mul_div_255(top[i], top[3]);
-    let bottom_premul = mul_div_255(bottom[i], bottom[3]);
-    bottom[i] = top_premul.saturating_add(bottom_premul);
-  }
-
-  bottom[3] = result_alpha;
-}
-
-/// Blends straight-alpha pixels in `normal`, `plus-lighter`, or `plus-darker`.
-fn blend_pixel(bottom: &mut [u8; 4], top: [u8; 4], mode: BlendMode) {
-  if top[3] == 0 {
-    return;
-  }
-
-  let top_alpha = top[3];
-  let bottom_alpha = bottom[3];
-
-  if bottom_alpha == 0 {
-    *bottom = top;
-    return;
-  }
-
-  match mode {
-    BlendMode::Normal => {
-      if top_alpha == 255 {
-        *bottom = top;
-        return;
-      }
-
-      if bottom_alpha == 255 {
-        let inverse_alpha = 255 - top_alpha;
-
-        for i in 0..3 {
-          bottom[i] = div_255(
-            u16::from(top[i]) * u16::from(top_alpha)
-              + u16::from(bottom[i]) * u16::from(inverse_alpha),
-          );
-        }
-      } else {
-        blend_normal_partial_transparency(bottom, top);
-      }
-    }
-    BlendMode::PlusLighter => {
-      blend_plus_lighter(bottom, top);
-    }
-    _ => {
-      blend_with_float(bottom, top, mode);
-    }
-  }
-}
-
-#[inline(always)]
-fn blend_normal_partial_transparency(bottom: &mut [u8; 4], top: [u8; 4]) {
-  let top_alpha = top[3] as u32;
-  let bottom_alpha = bottom[3] as u32;
-
-  let result_alpha = composited_alpha(bottom[3], top[3]);
-
-  if result_alpha == 0 {
-    return;
-  }
-
-  let inverse_top_alpha = 255 - top_alpha;
-
-  for i in 0..3 {
-    let top_premul = top[i] as u32 * top_alpha;
-    let bottom_premul = bottom[i] as u32 * bottom_alpha;
-    let result_premul = top_premul + ((bottom_premul * inverse_top_alpha + 127) / 255);
-
-    bottom[i] = ((result_premul + result_alpha / 2) / result_alpha).min(255) as u8;
-  }
-
-  bottom[3] = result_alpha.min(255) as u8;
-}
-
-#[inline(always)]
-fn blend_with_float(bottom: &mut [u8; 4], top: [u8; 4], mode: BlendMode) {
-  let top_normalized = normalize_rgba(top);
-  let bottom_normalized = normalize_rgba(*bottom);
-
-  let result_alpha = top_normalized.alpha + bottom_normalized.alpha * (1.0 - top_normalized.alpha);
-
-  if result_alpha <= 0.0 {
-    *bottom = [0; 4];
-    return;
-  }
-
-  let blended = compute_blend_float(mode, &bottom_normalized, &top_normalized);
-  let composited = composite_float(&bottom_normalized, &top_normalized, &blended);
-
-  for (pixel, composited_pixel) in bottom.iter_mut().zip(composited.iter()) {
-    *pixel = (composited_pixel / result_alpha * 255.0)
-      .round()
-      .clamp(0.0, 255.0) as u8;
-  }
-
-  bottom[3] = (result_alpha * 255.0).round() as u8;
-}
-
-#[derive(Copy, Clone)]
-struct NormalizedColor {
-  channels: [f32; 3],
-  alpha: f32,
-}
-
-impl NormalizedColor {
-  #[inline(always)]
-  fn red(&self) -> f32 {
-    self.channels[0]
-  }
-
-  #[inline(always)]
-  fn green(&self) -> f32 {
-    self.channels[1]
-  }
-
-  #[inline(always)]
-  fn blue(&self) -> f32 {
-    self.channels[2]
-  }
-}
-
-#[inline(always)]
-fn normalize_rgba(color: [u8; 4]) -> NormalizedColor {
-  const INV_255: f32 = 1.0 / 255.0;
-  let [r, g, b, a] = color;
-  NormalizedColor {
-    channels: [r as f32 * INV_255, g as f32 * INV_255, b as f32 * INV_255],
-    alpha: a as f32 * INV_255,
-  }
-}
-
-#[inline(always)]
-fn compute_blend_float(
-  mode: BlendMode,
-  bottom: &NormalizedColor,
-  top: &NormalizedColor,
-) -> [f32; 3] {
-  match mode {
-    BlendMode::PlusDarker => [
-      (bottom.red() + top.red() - 1.0).max(0.0),
-      (bottom.green() + top.green() - 1.0).max(0.0),
-      (bottom.blue() + top.blue() - 1.0).max(0.0),
-    ],
-    _ => top.channels,
-  }
-}
-
-#[inline(always)]
-fn composite_float(
-  bottom: &NormalizedColor,
-  top: &NormalizedColor,
-  blended: &[f32; 3],
-) -> [f32; 3] {
-  let inv_top_alpha = 1.0 - top.alpha;
-  let inv_bottom_alpha = 1.0 - bottom.alpha;
-  let alpha_product = top.alpha * bottom.alpha;
-
-  let mut result = [0.0; 3];
-  for i in 0..3 {
-    result[i] = inv_top_alpha * bottom.alpha * bottom.channels[i]
-      + inv_bottom_alpha * top.alpha * top.channels[i]
-      + alpha_product * blended[i];
-  }
-  result
-}
-
-const DEMUL: [f32; 256] = {
-  let mut t = [0.0f32; 256];
-  let mut i = 1usize;
-  while i < 256 {
-    t[i] = 255.0 / i as f32;
-    i += 1;
-  }
-  t
-};
 
 #[inline(always)]
 pub(crate) fn blend_premultiplied_pixel(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMode) {
@@ -221,6 +29,7 @@ pub(crate) fn blend_premultiplied_pixel(dst: &mut [u8; 4], src: [u8; 4], mode: B
 // Outlined so per-pixel loops only inline the normal-mode fast path; keeps one
 // copy of the non-normal blend machinery in the binary (wasm size).
 #[inline(never)]
+#[optimize(speed)]
 fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMode) {
   // Blink paints `plus-lighter` as Skia's `kPlus`, a premultiplied sum.
   if mode == BlendMode::PlusLighter {
@@ -231,17 +40,8 @@ fn blend_premultiplied_pixel_slow(dst: &mut [u8; 4], src: [u8; 4], mode: BlendMo
     return;
   }
 
-  *dst = match mode {
-    // Chromium has no `plus-darker`, so it keeps the straight-alpha formula.
-    BlendMode::PlusDarker => {
-      let mut current = demultiplied(*dst);
-
-      blend_pixel(&mut current, demultiplied(src), mode);
-      premultiply_pixel(current)
-    }
-    _ => lowp_blend(*dst, src, u8::MAX, mode)
-      .unwrap_or_else(|| store_unorm(highp_blend(unit_pixel(*dst), unit_pixel(src), mode))),
-  };
+  *dst = lowp_blend(*dst, src, u8::MAX, mode)
+    .unwrap_or_else(|| store_unorm(highp_blend(unit_pixel(*dst), unit_pixel(src), mode)));
 }
 
 /// One of Skia's `lowp` 16-bit lanes, whose arithmetic wraps.
@@ -255,6 +55,7 @@ const TWO: Lane = Wrapping(2);
 /// `div255_accurate` is NEON's `div255`. A color past its alpha wraps its lanes and saturates in
 /// `store_8888`, as in Skia.
 /// <https://github.com/google/skia/blob/main/src/opts/SkRasterPipeline_opts.h>
+#[optimize(speed)]
 fn lowp_blend(dst: [u8; 4], src: [u8; 4], coverage: u8, mode: BlendMode) -> Option<[u8; 4]> {
   let channel: fn(Lane, Lane, Lane, Lane) -> Lane = match mode {
     BlendMode::Multiply => |s, d, sa, da| lowp_div(s * inv(da) + d * inv(sa) + s * d),
@@ -302,10 +103,7 @@ pub(crate) fn blend_premultiplied_pixel_covered(
   coverage: u8,
   mode: BlendMode,
 ) {
-  if matches!(
-    mode,
-    BlendMode::Normal | BlendMode::PlusLighter | BlendMode::PlusDarker
-  ) {
+  if matches!(mode, BlendMode::Normal | BlendMode::PlusLighter) {
     blend_premultiplied_pixel(dst, scale_premultiplied_pixel(src, coverage), mode);
     return;
   }
@@ -342,8 +140,7 @@ fn lowp_light(s: Lane, d: Lane, sa: Lane, da: Lane, multiplies: bool) -> Lane {
   lowp_div(s * inv(da) + d * inv(sa) + mixed)
 }
 
-/// Whether Skia's 8-bit `lowp` pipeline has a stage for `mode`. `plus-darker`, which Skia lacks,
-/// keeps its straight-alpha formula on bytes.
+/// Whether Skia's 8-bit `lowp` pipeline has a stage for `mode`.
 pub(crate) fn blends_in_lowp(mode: BlendMode) -> bool {
   !matches!(
     mode,
@@ -354,6 +151,7 @@ pub(crate) fn blends_in_lowp(mode: BlendMode) -> bool {
       | BlendMode::Saturation
       | BlendMode::Color
       | BlendMode::Luminosity
+      | BlendMode::PlusDarker
   )
 }
 
@@ -371,11 +169,10 @@ pub(crate) fn store_unorm(pixel: [f32; 4]) -> [u8; 4] {
 }
 
 /// Skia's `highp` blit of `src`, a premultiplied float color from a shader's color pipeline, which
-/// ends in `clamp_01`, over `dst` under `coverage`: the coverage, the blend, and `store_8888`.
-/// `plus-darker`, which Skia lacks, blends the stored source on bytes. Full coverage blits as
-/// `blitRect` does, and partial coverage as `blitAntiH` does, which scales the source first in the
-/// modes `SkBlendMode_ShouldPreScaleCoverage` allows and lerps from `dst` after the blend in the
-/// rest.
+/// ends in `clamp_01`, over `dst` under `coverage`: the coverage, the blend, and `store_8888`. Full
+/// coverage blits as `blitRect` does, and partial coverage as `blitAntiH` does, which scales the
+/// source first in the modes `SkBlendMode_ShouldPreScaleCoverage` allows and lerps from `dst` after
+/// the blend in the rest.
 #[inline(always)]
 pub(crate) fn blend_highp_pixel(
   dst: &mut [u8; 4],
@@ -388,14 +185,6 @@ pub(crate) fn blend_highp_pixel(
     return;
   }
 
-  if mode == BlendMode::PlusDarker {
-    blend_premultiplied_pixel(
-      dst,
-      scale_premultiplied_pixel(store_unorm(src), coverage),
-      mode,
-    );
-    return;
-  }
   if coverage == u8::MAX {
     *dst = match mode {
       BlendMode::Normal => srcover_highp(*dst, src, dithered),
@@ -448,6 +237,7 @@ pub(crate) fn srcover_highp(dst: [u8; 4], src: [f32; 4], dithered: bool) -> [u8;
 /// estimates the reciprocal and fuses the add on CPUs that can, and a half rounds to even, as
 /// Skia's SIMD `round` does, where its scalar `round` rounds it up. An 8-bit source in a mode
 /// `lowp` has blends with [`lowp_blend`] instead.
+#[optimize(speed)]
 fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
   let [r, g, b, a] = src;
   let [dr, dg, db, da] = dst;
@@ -455,6 +245,8 @@ fn highp_blend(dst: [f32; 4], src: [f32; 4], mode: BlendMode) -> [f32; 4] {
   let separable = |s: f32, d: f32, sa: f32, da: f32| match mode {
     BlendMode::Normal => d * inv(sa) + s,
     BlendMode::PlusLighter => (s + d).min(1.0),
+    // Skia has no `plus-darker`. This is `max(0, cb + cs - 1)` on premultiplied colors.
+    BlendMode::PlusDarker => s * inv(da) + d * inv(sa) + (s * da + d * sa - sa * da).max(0.0),
     BlendMode::Multiply => s * d + (s * inv(da) + d * inv(sa)),
     BlendMode::Screen => (s + d) - s * d,
     BlendMode::Darken => s + d - (s * da).max(d * sa),
@@ -620,21 +412,6 @@ fn clip_color(rgb: [f32; 3], alpha: f32) -> [f32; 3] {
   })
 }
 
-/// Straight alpha from a premultiplied pixel, through the `DEMUL` reciprocal table.
-#[inline(always)]
-fn demultiplied([red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
-  match alpha {
-    0 => [0, 0, 0, 0],
-    u8::MAX => [red, green, blue, alpha],
-    _ => {
-      let inverse = DEMUL[alpha as usize];
-      let scale = |channel: u8| (channel as f32 * inverse + 0.5) as u8;
-
-      [scale(red), scale(green), scale(blue), alpha]
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -642,8 +419,8 @@ mod tests {
 
   use crate::{
     blend::{
-      blend_highp_pixel, blend_pixel, blend_premultiplied_pixel, blend_premultiplied_pixel_covered,
-      highp_blend, store_unorm, unit_pixel, unorm_to_byte,
+      blend_highp_pixel, blend_premultiplied_pixel, blend_premultiplied_pixel_covered, highp_blend,
+      store_unorm, unit_pixel, unorm_to_byte,
     },
     source_over::{scale_premultiplied_pixel, tests::premultiplied_samples},
     style::BlendMode,
@@ -749,6 +526,7 @@ mod tests {
         }
       }
       BlendMode::Difference => (cb - cs).abs(),
+      BlendMode::PlusDarker => (cb + cs - 1.0).max(0.0),
       _ => cb + cs - 2.0 * cb * cs,
     };
     let blended = match mode {
@@ -843,6 +621,7 @@ mod tests {
       (BlendMode::Saturation, 1),
       (BlendMode::Color, 1),
       (BlendMode::Luminosity, 1),
+      (BlendMode::PlusDarker, 1),
     ];
 
     for (mode, tolerance) in modes {
@@ -929,9 +708,9 @@ mod tests {
   #[test]
   fn plus_lighter_issue_447() {
     let mut bottom = [0xF5, 0xB1, 0x2D, 0xFF];
-    let top = [0xFF, 0xFF, 0xFF, 0x7F];
+    let top = [0x7F; 4];
 
-    blend_pixel(&mut bottom, top, BlendMode::PlusLighter);
+    blend_premultiplied_pixel(&mut bottom, top, BlendMode::PlusLighter);
 
     assert_eq!(bottom, [0xFF, 0xFF, 0xAC, 0xFF]);
   }
@@ -942,7 +721,7 @@ mod tests {
     let mut bottom = [0x96, 0x77, 0x00, 0xFF];
     let top = [0xFF, 0xFF, 0xFF, 0xFF];
 
-    blend_pixel(&mut bottom, top, BlendMode::PlusDarker);
+    blend_premultiplied_pixel(&mut bottom, top, BlendMode::PlusDarker);
 
     assert_eq!(bottom, [0x96, 0x77, 0x00, 0xFF]);
   }
@@ -951,9 +730,9 @@ mod tests {
   #[test]
   fn plus_darker_preserves_opaque_backdrop_under_partial_white() {
     let mut bottom = [0x96, 0x77, 0x00, 0xFF];
-    let top = [0xFF, 0xFF, 0xFF, 0x7F];
+    let top = [0x7F; 4];
 
-    blend_pixel(&mut bottom, top, BlendMode::PlusDarker);
+    blend_premultiplied_pixel(&mut bottom, top, BlendMode::PlusDarker);
 
     assert_eq!(bottom, [0x96, 0x77, 0x00, 0xFF]);
   }
@@ -964,7 +743,7 @@ mod tests {
     let mut bottom = [0x96, 0x77, 0x00, 0xFF];
     let top = [0x00, 0x00, 0x00, 0x1A];
 
-    blend_pixel(&mut bottom, top, BlendMode::PlusDarker);
+    blend_premultiplied_pixel(&mut bottom, top, BlendMode::PlusDarker);
 
     assert_eq!(bottom, [0x87, 0x6B, 0x00, 0xFF]);
   }

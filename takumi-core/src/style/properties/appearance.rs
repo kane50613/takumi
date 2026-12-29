@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, ColorInput, FromCss, MakeComputed, ParseMode, ParseResult,
-  SizingContext, ToCss, discrete, impl_css_enum,
+  AbsoluteColor, ColorInput, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss,
+  discrete, impl_css_enum,
   tw::{Namespace, TailwindPropertyParser, extract_arbitrary_value},
 };
 
@@ -37,15 +37,13 @@ pub enum AccentColor {
   Color(ColorInput),
 }
 
-impl MakeComputed for AccentColor {
+impl ComputedValue for AccentColor {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Self::Color(color) = self {
       color.make_computed(sizing);
     }
   }
-}
 
-impl Animatable for AccentColor {
   fn interpolate(
     &mut self,
     from: &Self,

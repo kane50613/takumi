@@ -41,6 +41,7 @@ pub(super) fn apply(
 }
 
 /// The extremum of `src` over the rows around each row, by the van Herk/Gil-Werman algorithm.
+#[optimize(speed)]
 fn sweep_columns(
   operator: MorphologyOperator,
   src: &[[u8; 4]],

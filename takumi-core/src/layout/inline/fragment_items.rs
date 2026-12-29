@@ -7,11 +7,9 @@ mod builder;
 
 pub(super) use builder::line_span_fragments;
 
-use std::{mem::take, ops::Range, rc::Rc};
+use std::{ops::Range, rc::Rc};
 
-use rustc_hash::FxHashMap;
 use skrifa::FontRef;
-use smallvec::SmallVec;
 
 use super::{
   background::BackgroundItem,
@@ -20,11 +18,13 @@ use super::{
   metrics::VisualInlineBox,
   outline::{InlineOutlineRect, OutlineOrder},
   runs::{
-    FaceKey, InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph,
-    PositionedInlineRun, ShapedRun, slice_text_at_char_boundaries,
+    InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, PositionedInlineRun,
+    ShapedRun, TextFace, slice_text_at_char_boundaries,
   },
   text_fit::LineScaleState,
 };
+#[cfg(feature = "fragmentation")]
+use crate::painter::{LineItem, OwnContent};
 #[cfg(feature = "paint-tree")]
 use crate::sort_key::sort_by;
 use crate::{
@@ -57,13 +57,6 @@ pub struct FragmentItems {
   /// How far its spans' decorations, shadows and strokes reach past the glyphs.
   pub(crate) span_ink_reach: f32,
   text_items: Vec<TextItem>,
-  /// The runs' fonts, metrics and brushes, which every run one span shapes in one face shares:
-  /// each a run holding no glyphs at no place.
-  faces: Vec<Rc<ShapedRun>>,
-  /// The indices in [`Self::faces`], in order, of the faces sharing each key.
-  face_indices: FxHashMap<FaceKey, SmallVec<[u32; 1]>>,
-  /// The outlines of the glyphs each of [`Self::faces`] draws, resolved once for ink and paint.
-  face_glyphs: Vec<ResolvedGlyphs>,
   glyphs: GlyphStore,
   /// In-flow and out-of-flow inline boxes, sorted by id.
   inline_boxes: Vec<VisualInlineBox>,
@@ -73,6 +66,17 @@ pub struct FragmentItems {
   block_in_inline_outlines: Vec<(BoxId, OutlineOrder)>,
   backgrounds: Vec<BackgroundItem>,
   layers: Vec<InlineLayerRect>,
+  #[cfg(feature = "fragmentation")]
+  named_rects: Vec<NamedRect>,
+}
+
+#[cfg(feature = "fragmentation")]
+struct NamedRect {
+  layer: Option<usize>,
+  id: Box<str>,
+  origin: Point<f32>,
+  size: Size<f32>,
+  line: LineItem,
 }
 
 /// A span painting as a layer of its own: the border boxes of its fragments on these lines,
@@ -156,8 +160,7 @@ impl ContentBox {
 
 /// A glyph run on its line: Blink's `FragmentItem` of type `kText`.
 struct TextItem {
-  /// The face it draws in, among [`FragmentItems::faces`].
-  face: u32,
+  face: Rc<TextFace>,
   offset: f32,
   baseline: f32,
   advance: f32,
@@ -246,15 +249,10 @@ struct FullGlyph {
 }
 
 impl GlyphStore {
-  /// Moves `run`'s glyphs and cluster ranges into the store.
-  fn push(&mut self, mut run: ShapedRun) -> (ShapedRun, RunGlyphs) {
-    let glyphs = take(&mut run.glyphs);
-    let clusters = take(&mut run.cluster_ranges);
-    let stored = self
-      .push_simple(&glyphs, &clusters)
-      .unwrap_or_else(|| self.push_full(glyphs, &clusters));
-
-    (run, stored)
+  fn push(&mut self, glyphs: Vec<PositionedGlyph>, clusters: &[Range<usize>]) -> RunGlyphs {
+    self
+      .push_simple(&glyphs, clusters)
+      .unwrap_or_else(|| self.push_full(glyphs, clusters))
   }
 
   /// Stores glyphs as [`RunGlyphs::Simple`], or nothing when they do not fit it.
@@ -363,8 +361,6 @@ impl FragmentItems {
     self.text.shrink_to_fit();
     self.line_boxes.shrink_to_fit();
     self.text_items.shrink_to_fit();
-    self.faces.shrink_to_fit();
-    self.face_glyphs.shrink_to_fit();
     self.glyphs.simple.shrink_to_fit();
     self.glyphs.full.shrink_to_fit();
     self.inline_boxes.shrink_to_fit();
@@ -382,50 +378,35 @@ impl FragmentItems {
     placement: RunPlacement,
     mut ink: impl FnMut(&PositionedGlyph, &ResolvedGlyph),
   ) {
-    let key = run.face_key();
-    let existing = self.face_indices.get(&key).and_then(|indices| {
-      indices
-        .iter()
-        .rev()
-        .map(|&index| index as usize)
-        .find(|&index| self.faces[index].same_face(&run))
-    });
-    let face = existing.unwrap_or_else(|| {
-      self.face_glyphs.push(ResolvedGlyphs::default());
-      self.face_glyphs.len() - 1
-    });
-    let resolved = &mut self.face_glyphs[face];
+    let mut table = run.glyph_table.borrow_mut();
 
-    if let Ok(font) = FontRef::from_index(run.font_data(), run.font_index) {
+    if run
+      .glyphs
+      .iter()
+      .any(|glyph| !table.contains_key(&glyph.id))
+      && let Ok(font) = FontRef::from_index(run.font_data(), run.font_index)
+    {
       context.cache().glyphs().resolve_into(
-        resolved,
-        run.face(),
+        &mut table,
+        run.run_face(),
         font,
         run.glyphs.iter().map(|glyph| glyph.id),
-        |index, resolved| ink(&run.glyphs[index], resolved),
       );
     }
-
-    let (mut shaped_face, glyphs) = self.glyphs.push(run);
-    let offset = take(&mut shaped_face.offset);
-    let baseline = take(&mut shaped_face.baseline);
-    let advance = take(&mut shaped_face.advance);
-    let text_range = take(&mut shaped_face.text_range);
-
-    if existing.is_none() {
-      self.face_indices.entry(key).or_default().push(face as u32);
-      self
-        .faces
-        .push(context.inline_cache().share_face(shaped_face));
+    for glyph in &run.glyphs {
+      if let Some(Some(resolved)) = table.get(&glyph.id) {
+        ink(glyph, resolved);
+      }
     }
+    drop(table);
 
     self.text_items.push(TextItem {
-      face: face as u32,
-      offset,
-      baseline,
-      advance,
-      text_range,
-      glyphs,
+      glyphs: self.glyphs.push(run.glyphs, &run.cluster_ranges),
+      face: run.face,
+      offset: run.offset,
+      baseline: run.baseline,
+      advance: run.advance,
+      text_range: run.text_range,
       placement,
     });
   }
@@ -496,6 +477,27 @@ impl FragmentItems {
     &self.layers
   }
 
+  /// Named fragments and their lines in the coordinates of the box that paints them.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn named_rects(
+    &self,
+    content: &OwnContent<'_>,
+  ) -> impl Iterator<Item = (&str, Point<f32>, Size<f32>, LineItem)> {
+    let (layer, offset) = content.layer_placement();
+    let start = self.named_rects.partition_point(|rect| rect.layer < layer);
+    self.named_rects[start..]
+      .iter()
+      .take_while(move |rect| rect.layer == layer)
+      .map(move |rect| {
+        (
+          rect.id.as_ref(),
+          rect.origin + offset,
+          rect.size,
+          rect.line.below(offset.y),
+        )
+      })
+  }
+
   /// Each run's text, link, and box, and each inline box's border box, all in the content box of
   /// `node`, whose inline content these are.
   pub fn measure_runs(
@@ -506,7 +508,7 @@ impl FragmentItems {
     let mut runs = Vec::with_capacity(self.text_items.len());
 
     for item in &self.text_items {
-      let face = &self.faces[item.face as usize];
+      let face = &item.face;
       let span = face
         .brush
         .source_span_id
@@ -583,7 +585,7 @@ impl FragmentItems {
     let mut runs = Vec::with_capacity(self.text_items.len());
 
     for (index, item) in self.text_items.iter().enumerate() {
-      let span = self.faces[item.face as usize].brush.source_span_id;
+      let span = item.face.brush.source_span_id;
       let chain = span.and_then(|span| spans.spans.get(span as usize)?.chain());
 
       if !in_layer(chain) {
@@ -598,14 +600,19 @@ impl FragmentItems {
         baseline: item.baseline,
         advance: item.advance,
         text_range: item.text_range.clone(),
-        ..ShapedRun::clone(&self.faces[item.face as usize])
+        face: Rc::clone(&item.face),
       };
       FontRef::from_index(glyph_run.font_data(), glyph_run.font_index)
         .map_err(|_| FontError::InvalidFontIndex)?;
 
+      let resolved_glyphs = ResolvedGlyphs::among(
+        &item.face.glyph_table.borrow(),
+        glyph_run.glyphs.iter().map(|glyph| glyph.id),
+      );
+
       runs.push(PositionedInlineRun {
         glyph_run,
-        resolved_glyphs: self.face_glyphs[item.face as usize].clone(),
+        resolved_glyphs,
         line_scale: item.placement.line_scale,
         decoration_placement: item.placement.decoration_placement.clone(),
         paint_offset,
@@ -645,6 +652,8 @@ impl FragmentItems {
 
 #[cfg(test)]
 mod tests {
+  use std::rc::Rc;
+
   use crate::{
     geometry::{AvailableSpace, NodeId, Size},
     layout::{
@@ -670,18 +679,15 @@ mod tests {
     let layout = results.layout(NodeId::ROOT).expect("the root's layout");
     let items = block.fragment_items_in(layout).expect("the root's lines");
 
-    assert_eq!(items.faces.len(), 41);
-    assert!(items.text_items.len() > 41);
-    assert_eq!(items.faces.len(), items.face_glyphs.len());
-    for (index, face) in items.faces.iter().enumerate() {
-      assert!(
-        items.faces[..index]
-          .iter()
-          .all(|other| !other.same_face(face))
-      );
-    }
+    let mut faces = Vec::new();
+
     for item in &items.text_items {
-      assert!((item.face as usize) < items.faces.len());
+      if !faces.iter().any(|&face| Rc::ptr_eq(face, &item.face)) {
+        assert!(!faces.iter().any(|face: &&Rc<_>| face.same_face(&item.face)));
+        faces.push(&item.face);
+      }
     }
+    assert_eq!(faces.len(), 41);
+    assert!(items.text_items.len() > 41);
   }
 }

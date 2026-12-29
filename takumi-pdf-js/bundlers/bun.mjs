@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
-import * as wasm from "../dist/export.mjs";
+import { readFile } from "node:fs/promises";
+import { useNative } from "../dist/binding.mjs";
 import wasmPath from "../pkg/takumi_pdf_wasm_bg.wasm";
+import { core } from "./core.mjs";
 
-wasm.initSync({ module: readFileSync(new URL(wasmPath, import.meta.url)) });
+useNative({ core, wasm: () => readFile(new URL(wasmPath, import.meta.url)) });
 
 export * from "../dist/export.mjs";
-export default wasm.default;
+export { default } from "../dist/export.mjs";

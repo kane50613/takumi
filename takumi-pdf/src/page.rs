@@ -24,7 +24,6 @@ use crate::{
   bands::{Bands, RepeatablePage, RepeatedBoxes},
   chunks::SceneChunks,
   emitter::{DocumentState, Emitter},
-  inline::{InlineCache, TextBox},
   interactive::{AnchorTarget, PageSummary, add_link_annotations, collect_links, xyz_destination},
   options::{PT_PER_PX, PageBand, PageOptions, PageRange, PageSelection, PdfError},
   page_kinds::PerPage,
@@ -445,58 +444,65 @@ impl PageDrawing<'_, '_> {
       selection = selection.with_pages(pages)?;
     }
 
-    let sizes = walk_pages(&root, frames.page_sizer(), settle, |stream, index| {
-      let kept = match counted_pages {
-        Some(_) => selection.keeps(index),
-        None => selection.push_page().is_some(),
-      };
-
-      let mut scene = None;
-
-      if reads_summary {
-        let pages = stream.pages_of(index);
-
-        // The summary ignores paint bounds, so a drawing scene of the same pages serves it too.
-        if kept && stream.pages_reaching(index) == pages {
-          let window = scene.insert(stream.window(index)?);
-
-          summary.absorb(PageSummary::collect(window.view(), false));
-        } else {
-          summary.absorb(PageSummary::of_page(
-            &root,
-            stream.view(),
-            stream.sizes(),
-            &pages,
-            false,
-          )?);
-        }
-      }
-      if kept {
-        let scene = match scene {
-          Some(scene) => scene,
-          None => stream.window(index)?,
+    let markers = self.state.rects.is_some();
+    let sizes = walk_pages(
+      &root,
+      frames.page_sizer(),
+      settle,
+      markers,
+      |stream, index| {
+        let kept = match counted_pages {
+          Some(_) => selection.keeps(index),
+          None => selection.push_page().is_some(),
         };
 
-        composer.compose(
-          self.pdf,
-          &PageSlice::of(index, stream.sizes(), stream.is_finished()),
-          counted_pages.unwrap_or_default(),
-          scene.view(),
-          |id| {
-            let counts = counts.as_ref()?;
+        let mut scene = None;
 
-            Destinations {
-              frames: &frames,
-              selection: &selection,
-              sizes: &counts.sizes,
-              structural,
-            }
-            .anchor(&counts.anchors, id)
-          },
-        )?;
-      }
-      Ok(())
-    })?;
+        if reads_summary {
+          let pages = stream.pages_of(index);
+
+          // The summary ignores paint bounds, so a drawing scene of the same pages serves it too.
+          if kept && stream.pages_reaching(index) == pages {
+            let window = scene.insert(stream.window(index)?);
+
+            summary.absorb(PageSummary::collect(window.view(), false));
+          } else {
+            summary.absorb(PageSummary::of_page(
+              &root,
+              stream.view(),
+              stream.sizes(),
+              &pages,
+              false,
+            )?);
+          }
+        }
+        if kept {
+          let scene = match scene {
+            Some(scene) => scene,
+            None => stream.window(index)?,
+          };
+
+          composer.compose(
+            self.pdf,
+            &PageSlice::of(index, stream.sizes(), stream.is_finished()),
+            counted_pages.unwrap_or_default(),
+            scene.view(),
+            |id| {
+              let counts = counts.as_ref()?;
+
+              Destinations {
+                frames: &frames,
+                selection: &selection,
+                sizes: &counts.sizes,
+                structural,
+              }
+              .anchor(&counts.anchors, id)
+            },
+          )?;
+        }
+        Ok(())
+      },
+    )?;
 
     selection.finish()?;
     Ok(PagePlan {
@@ -643,10 +649,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       window: Window::default(),
       artifact: self.state.tags.is_some(),
     }
-    .emit(
-      Emitter::new(tree.view(), self.state, None, None, false),
-      surface,
-    )
+    .emit(Emitter::new(tree.view(), self.state, None, false), surface)
   }
 
   /// Draws one page of `pages`, the content it shows being `scene`. `anchor` says where
@@ -673,9 +676,8 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       })
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
-    let text_boxes = TextBox::collect(scene);
-    let inline = InlineCache::new(&text_boxes);
     let chunks = SceneChunks::new(scene);
+    let page_number = pdf.page_count() + 1;
     let mut pdf_page = pdf.start_page_with(PageSettings::new(frame.page_size));
     let mut surface = pdf_page.surface();
 
@@ -695,10 +697,10 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     for repeatable in resolved.iter().filter(|page| page.draws_before_content()) {
       repeatable.emit(frame, self.state, &mut surface)?;
     }
-    self.emit_content(
-      Emitter::new(scene, self.state, Some(&inline), Some(&chunks), true),
-      frame,
-      slice,
+    let content = frame.content_window(slice);
+    self.state.record_rects(scene, page_number, &content);
+    content.emit(
+      Emitter::new(scene, self.state, Some(&chunks), true),
       &mut surface,
     )?;
     for repeatable in resolved.iter().filter(|page| !page.draws_before_content()) {
@@ -735,26 +737,20 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     pdf_page.finish();
     Ok(())
   }
+}
 
-  /// Emits the content through this page's window: clipped to the page area and translated so
-  /// the page lands at the content origin.
-  fn emit_content(
-    &self,
-    emitter: Emitter<'_>,
-    frame: &PageFrame,
-    slice: &PageSlice,
-    surface: &mut Surface,
-  ) -> Result<(), PdfError> {
+impl PageFrame {
+  fn content_window(&self, slice: &PageSlice) -> ContentWindow {
     ContentWindow {
       clip: (
-        frame.margin.left,
-        frame.margin.top,
-        frame.content_width,
-        frame.window_height,
+        self.margin.left,
+        self.margin.top,
+        self.content_width,
+        self.window_height,
       ),
       translate: Point {
-        x: frame.margin.left,
-        y: frame.margin.top - slice.start,
+        x: self.margin.left,
+        y: self.margin.top - slice.start,
       },
       window: Window {
         y: Some((slice.start, slice.end)),
@@ -763,6 +759,5 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       },
       artifact: false,
     }
-    .emit(emitter, surface)
   }
 }

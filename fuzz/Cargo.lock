@@ -51,12 +51,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
-name = "autocfg"
-version = "1.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -97,12 +91,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
-
-[[package]]
-name = "byteorder-lite"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
 name = "cc"
@@ -176,7 +164,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -256,15 +244,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "euclid"
-version = "0.22.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1a05365e3b1c6d1650318537c7460c6923f1abdd272ad6842baa2b509957a06"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -292,17 +271,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
- "miniz_oxide 0.9.1",
+ "miniz_oxide",
  "zlib-rs",
-]
-
-[[package]]
-name = "float-cmp"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b09cf3155332e944990140d967ff5eceb70df778b34f77d8075db46e4704e6d8"
-dependencies = [
- "num-traits",
 ]
 
 [[package]]
@@ -313,8 +283,8 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "font-types"
-version = "0.12.6"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+version = "0.12.7"
+source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 dependencies = [
  "bytemuck",
 ]
@@ -331,15 +301,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gif"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
-dependencies = [
- "weezl",
-]
-
-[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -347,13 +308,14 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "harfrust"
-version = "0.14.0"
-source = "git+https://github.com/kane50613/harfrust?rev=e5154572fcbb7fa7c5e9a47b5393f7c309498b72#e5154572fcbb7fa7c5e9a47b5393f7c309498b72"
+version = "0.16.2"
+source = "git+https://github.com/kane50613/harfrust?rev=2492964295bd0607d17ec8153e3e445ff91748ba#2492964295bd0607d17ec8153e3e445ff91748ba"
 dependencies = [
  "bitflags",
  "bytemuck",
  "read-fonts",
  "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -520,16 +482,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 
 [[package]]
-name = "image-webp"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
-dependencies = [
- "byteorder-lite",
- "quick-error",
-]
-
-[[package]]
 name = "imagesize"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -559,24 +511,6 @@ checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
 dependencies = [
  "getrandom",
  "libc",
-]
-
-[[package]]
-name = "jpeg-encoder"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
-
-[[package]]
-name = "kurbo"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d81955189231c3ba88324091588384f55ff31b2b651958892675a852cc0237ed"
-dependencies = [
- "arrayvec",
- "euclid",
- "polycool",
- "smallvec",
 ]
 
 [[package]]
@@ -635,16 +569,6 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "miniz_oxide"
-version = "0.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
-dependencies = [
- "adler2",
- "simd-adler32",
-]
-
-[[package]]
-name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
@@ -658,15 +582,6 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
-name = "num-traits"
-version = "0.2.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
-dependencies = [
- "autocfg",
-]
 
 [[package]]
 name = "once_cell"
@@ -744,21 +659,11 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "png"
 version = "0.18.1"
-source = "git+https://github.com/kane50613/image-png?rev=666af62f375c853e3890f8f41075804ca2ee3597#666af62f375c853e3890f8f41075804ca2ee3597"
+source = "git+https://github.com/kane50613/image-png?rev=ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a#ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a"
 dependencies = [
  "bitflags",
  "fdeflate",
  "flate2",
- "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "polycool"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50596ddc09eb5ad5f75cacd40209568e66df71baf86e1499a0e99c4cff12a5a6"
-dependencies = [
- "arrayvec",
 ]
 
 [[package]]
@@ -786,12 +691,6 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
-
-[[package]]
-name = "quick-error"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
 name = "quick_cache"
@@ -840,12 +739,14 @@ dependencies = [
 
 [[package]]
 name = "read-fonts"
-version = "0.45.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+version = "0.47.0"
+source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 dependencies = [
  "bytemuck",
+ "foldhash",
  "font-types",
  "once_cell",
+ "smallvec",
  "yoke",
 ]
 
@@ -963,11 +864,14 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "skrifa"
-version = "0.48.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
+version = "0.50.0"
+source = "git+https://github.com/kane50613/fontations?rev=d493ee3fdfbe7704892c65c8452f826cc57fd44d#d493ee3fdfbe7704892c65c8452f826cc57fd44d"
 dependencies = [
  "bytemuck",
+ "once_cell",
  "read-fonts",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -1026,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "takumi"
-version = "2.24.1"
+version = "2.24.2"
 dependencies = [
  "takumi-core",
  "takumi-raster",
@@ -1034,20 +938,18 @@ dependencies = [
 
 [[package]]
 name = "takumi-core"
-version = "0.41.1"
+version = "0.41.2"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
  "cssparser",
  "data-url",
  "fdeflate",
- "gif",
  "harfrust",
  "icu_casemap",
  "icu_locale_core",
  "icu_properties",
  "icu_segmenter",
- "image-webp",
  "imagesize",
  "libwebp-sys",
  "libz-rs-sys",
@@ -1070,8 +972,6 @@ dependencies = [
  "unicode-bidi",
  "xxhash-rust",
  "zlib-rs",
- "zune-core",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -1090,17 +990,11 @@ dependencies = [
 
 [[package]]
 name = "takumi-pdf"
-version = "0.23.1"
+version = "0.23.3"
 dependencies = [
  "bumpalo",
- "flate2",
- "float-cmp",
  "icu_normalizer",
- "image-webp",
  "indexmap",
- "itoa",
- "kurbo",
- "log",
  "pdf-writer",
  "png",
  "rustc-hash",
@@ -1109,19 +1003,15 @@ dependencies = [
  "smallvec",
  "takumi-core",
  "typed-builder",
- "write-fonts",
  "xmp-writer",
  "yoke",
- "zune-jpeg",
+ "zlib-rs",
 ]
 
 [[package]]
 name = "takumi-raster"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
- "bytemuck",
- "image-webp",
- "jpeg-encoder",
  "libwebp-sys",
  "png",
  "rayon",
@@ -1244,24 +1134,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
-name = "weezl"
-version = "0.1.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
-
-[[package]]
-name = "write-fonts"
-version = "0.54.0"
-source = "git+https://github.com/kane50613/fontations?rev=12c50bbc814b2159f6bec58d4188a9e312da15b1#12c50bbc814b2159f6bec58d4188a9e312da15b1"
-dependencies = [
- "font-types",
- "indexmap",
- "kurbo",
- "log",
- "read-fonts",
-]
-
-[[package]]
 name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1363,18 +1235,3 @@ name = "zlib-rs"
 version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
-
-[[package]]
-name = "zune-core"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
-
-[[package]]
-name = "zune-jpeg"
-version = "0.5.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
-dependencies = [
- "zune-core",
-]

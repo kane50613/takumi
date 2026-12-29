@@ -1,3 +1,4 @@
+export type { TakumiWarning } from "@takumi-rs/bindings-js";
 import type {
   CacheStats,
   MeasuredNode,
@@ -13,6 +14,13 @@ import { Renderer as RendererInternal } from "../index";
 
 export { setGlyphCacheMaxBytes } from "../index";
 
+/**
+ * The renderer without its JavaScript side, for `takumi-pdf`.
+ *
+ * @internal
+ */
+export { Renderer as NativeRenderer } from "../index";
+
 import {
   FontRegistry,
   Prepared,
@@ -21,6 +29,8 @@ import {
   readSource,
   splitExtras,
   renderPrepared,
+  type WarningOptions,
+  withWarnings,
   toNativeSource,
 } from "@takumi-rs/bindings-js";
 import type {
@@ -86,8 +96,8 @@ export class Renderer {
     const { extras, layout } = splitExtras(options ?? {});
     const native = toNativeSource(source);
 
-    return prepareSource(this.fonts, native, layout, extras, (request) =>
-      this.inner.needs(native, ...needsArgs(layout, request), extras.signal),
+    return prepareSource(this.fonts, native, layout, extras, (request, signal) =>
+      this.inner.needs(native, ...needsArgs(layout, request), signal),
     );
   }
 
@@ -97,38 +107,53 @@ export class Renderer {
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
   ): Promise<Buffer<ArrayBuffer>> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "render");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts, signal) => this.inner.render(native, opts, signal),
     );
   }
 
-  renderSvg(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<string>;
+  renderSvg(
+    source: PreparedSource,
+    options?: WarningOptions & { signal?: AbortSignal },
+  ): Promise<string>;
   renderSvg(source: Node | string, options?: SvgRenderOptions): Promise<string>;
   async renderSvg(
     source: PreparedSource | Node | string,
     options: SvgRenderOptions = {},
   ): Promise<string> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "renderSvg");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts, signal) => this.inner.renderSvg(native, opts, signal),
     );
   }
 
-  measure(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<MeasuredNode>;
+  measure(
+    source: PreparedSource,
+    options?: WarningOptions & { signal?: AbortSignal },
+  ): Promise<MeasuredNode>;
   measure(source: Node | string, options?: RenderOptions): Promise<MeasuredNode>;
   async measure(
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
   ): Promise<MeasuredNode> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "measure");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts, signal) => this.inner.measure(native, opts, signal),
     );
   }
@@ -141,8 +166,8 @@ export class Renderer {
     const { extras, layout } = splitExtras(options);
     const native = toNativeSource(source);
 
-    return readSource(this.fonts, native, layout, extras, (request) =>
-      this.inner.needs(native, ...needsArgs(layout, request), extras.signal),
+    return readSource(this.fonts, native, layout, extras, (request, signal) =>
+      this.inner.needs(native, ...needsArgs(layout, request), signal),
     );
   }
 
@@ -153,20 +178,22 @@ export class Renderer {
 
   renderAnimation(
     source: PreparedAnimation,
-    options?: { signal?: AbortSignal },
+    options?: WarningOptions & { signal?: AbortSignal },
   ): Promise<Buffer<ArrayBuffer>>;
   renderAnimation(options: RenderAnimationOptions): Promise<Buffer<ArrayBuffer>>;
   async renderAnimation(
     source: PreparedAnimation | RenderAnimationOptions,
-    options: { signal?: AbortSignal } = {},
+    options: WarningOptions & { signal?: AbortSignal } = {},
   ): Promise<Buffer<ArrayBuffer>> {
+    const input = source instanceof Prepared ? source : withWarnings(source, "renderAnimation");
+    const call = input instanceof Prepared ? options : input;
     const prepared =
-      source instanceof Prepared ? source : await this.readAnimation(source, readSource);
+      input instanceof Prepared ? input : await this.readAnimation(input, readSource);
 
     return renderPrepared(
       this.fonts,
       prepared,
-      { signal: source instanceof Prepared ? options.signal : source.signal },
+      { signal: call.signal, onWarning: call.onWarning },
       (scenes, opts, signal) => this.inner.renderAnimation({ ...opts, scenes }, signal),
     );
   }
@@ -182,11 +209,8 @@ export class Renderer {
     } = splitExtras(options);
     const sources = scenes.map((scene) => ({ ...scene, node: toNativeSource(scene.node) }));
 
-    return collect(this.fonts, sources, layout, extras, (request) =>
-      this.inner.animationNeeds(
-        ...needsArgs({ ...layout, scenes: sources }, request),
-        extras.signal,
-      ),
+    return collect(this.fonts, sources, layout, extras, (request, signal) =>
+      this.inner.animationNeeds(...needsArgs({ ...layout, scenes: sources }, request), signal),
     );
   }
 

@@ -1,6 +1,6 @@
 [package]
 name = "takumi"
-version = "2.24.1"
+version = "2.24.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Render images, animations, and SVG from HTML, CSS, or node trees. No headless browser."
@@ -15,18 +15,18 @@ autotests = false
 
 [dependencies.takumi-core]
 path = "../takumi-core"
-version = "0.41.1"
+version = "0.41.2"
 default-features = false
 
 [dependencies.takumi-raster]
 path = "../takumi-raster"
-version = "0.11.1"
+version = "0.11.2"
 default-features = false
 optional = true
 
 [dependencies.takumi-svg]
 path = "../takumi-svg"
-version = "0.6.1"
+version = "0.6.2"
 default-features = false
 optional = true
 
@@ -54,15 +54,11 @@ font-face = ["takumi-core/font-face"]
 
 [dev-dependencies]
 criterion.workspace = true
-gif.workspace = true
 image-webp.workspace = true
 png.workspace = true
 rayon.workspace = true
-roxmltree.workspace = true
 serde_json.workspace = true
 xxhash-rust.workspace = true
-zune-core.workspace = true
-zune-jpeg.workspace = true
 
 [dev-dependencies.takumi]
 path = "."
@@ -87,6 +83,9 @@ all-features = true
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
+
+[[test]]
+name = "cache_weights"
 
 [[test]]
 name = "memory_retention"

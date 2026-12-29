@@ -22,7 +22,7 @@ pub(crate) use variant::{Breakpoint, BreakpointOverrides, waits_for_interaction}
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
-  resources::cache::{ENTRY_OVERHEAD, KindStore, Weighed},
+  resources::cache::{Allocation, KindStore, Weighed},
   sort_key::sort_by,
   style::*,
   viewport::Viewport,
@@ -92,33 +92,45 @@ pub(crate) type TailwindCache = KindStore<CompiledClasses>;
 #[derive(Clone)]
 pub(crate) struct CompiledClasses {
   /// The class list, which a lookup by its hash compares.
-  source: Box<str>,
+  source: Arc<str>,
   rules: Rules,
+}
+
+impl CompiledClasses {
+  fn estimated_bytes(&self) -> usize {
+    self.source.len()
+      + size_of_val(self.rules.as_ref())
+      + self.rules.allocated_bytes()
+      + self
+        .rules
+        .iter()
+        .map(|rule| {
+          size_of::<TwRule>()
+            + rule.declarations.heap_bytes()
+            + rule.breakpoint.allocated_bytes()
+            + rule.container.allocated_bytes()
+            + rule.media.allocated_bytes()
+        })
+        .sum::<usize>()
+  }
 }
 
 impl TailwindCache {
   /// The rules `source` compiles to, compiled once across the renders that send it.
-  pub(crate) fn compile(&self, source: &str) -> Rules {
+  pub(crate) fn compile(&self, source: &Arc<str>) -> Rules {
     let compiled = self
       .get_or_insert_with(xxh3_64(source.as_bytes()), || {
-        let rules = compile(source);
-        // Counts the compiled rules, not the heap their declarations own.
-        let bytes = source.len()
-          + rules.capacity() * size_of::<Arc<TwRule>>()
-          + rules.len() * size_of::<TwRule>()
-          + ENTRY_OVERHEAD;
+        let compiled = CompiledClasses {
+          source: Arc::clone(source),
+          rules: Arc::new(compile(source)),
+        };
+        let bytes = compiled.estimated_bytes();
 
-        Ok::<_, Infallible>(Weighed::new(
-          CompiledClasses {
-            source: source.into(),
-            rules: Arc::new(rules),
-          },
-          bytes,
-        ))
+        Ok::<_, Infallible>(Weighed::new(compiled, bytes))
       })
       .unwrap_or_else(|never| match never {});
 
-    if *compiled.source == *source {
+    if compiled.source == *source {
       compiled.rules
     } else {
       Arc::new(compile(source))
@@ -162,7 +174,7 @@ impl PartialEq for TailwindValues {
 
 impl TailwindValues {
   /// The class list as written.
-  pub(crate) fn source(&self) -> &str {
+  pub(crate) fn source(&self) -> &Arc<str> {
     &self.source
   }
 

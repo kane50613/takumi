@@ -1,5 +1,7 @@
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
 mod animated;
+#[cfg(feature = "webp-reader")]
+mod bits;
 pub mod cache;
 pub mod color_glyph;
 /// Font loading and processing functionality
@@ -22,3 +24,7 @@ pub mod png_encoder;
 pub(crate) mod svg_size;
 /// `@font-face` `unicode-range` coverage
 pub mod unicode_range;
+#[cfg(feature = "webp-reader")]
+pub mod webp_reader;
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod webp_writer;

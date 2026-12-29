@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, io, rc::Rc, slice, sync::Arc};
 
+use takumi_core::diagnostics::Warnings;
 use takumi_core::{
   Fonts,
   context::RenderContext,
@@ -14,7 +15,7 @@ use takumi_core::{
     inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
-    omissions::Omissions,
+    omissions,
     tree::RenderNode,
   },
   paint_chunk::OutlineRange,
@@ -79,10 +80,11 @@ pub struct SvgOptions<'g> {
 }
 
 /// Renders a node tree to a vector SVG string.
-pub fn render(options: SvgOptions<'_>) -> Result<String> {
+pub fn render(options: SvgOptions<'_>, warnings: &Warnings) -> Result<String> {
   let viewport = options.viewport;
 
   let context = RenderContext::builder()
+    .warnings(warnings.clone())
     .fonts(
       options
         .fonts
@@ -102,7 +104,7 @@ pub fn render(options: SvgOptions<'_>) -> Result<String> {
 
   let root = RenderNode::from_node(&context, options.node);
 
-  Omissions::default().report(&root);
+  omissions::report(&root);
 
   let scene = Scene::lay_out(root, viewport, true)?;
   let mut doc = SvgDocument::new(scene.size.width, scene.size.height)?;
@@ -163,7 +165,7 @@ impl<'n> PlacedBox<'n> {
       match OverflowClip::of(
         &self.node.context,
         self.frame.layout,
-        self.node.context.box_paint_offset(self.frame.layout),
+        self.frame.layout.location,
       )? {
         OverflowClip::Rounded(clip) => shape_path_data(&(*clip).into(), self.frame.origin),
         OverflowClip::Axes(edges) => edges_path_data(Rect {
@@ -202,7 +204,7 @@ impl<'n> PlacedBox<'n> {
       &self.node.context,
       self.frame.layout,
       border,
-      self.node.context.box_paint_offset(self.frame.layout),
+      self.frame.layout.location,
     );
 
     if !mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
@@ -243,7 +245,7 @@ impl<'n> PlacedBox<'n> {
         layer.clip,
         self.frame.layout,
         *self.painter.border(),
-        self.node.context.box_paint_offset(self.frame.layout),
+        self.frame.layout.location,
       );
       let Some(shape) = area.shape(mask.size) else {
         continue;
@@ -353,7 +355,7 @@ impl<'n> PlacedBox<'n> {
         .emit_box(text_clip, paints_border, doc)?;
         for column in columns {
           for background in column.cells {
-            emit_cell_background(&column.context, self.frame, background, doc)?;
+            emit_cell_background(&column.node.context, self.frame, background, doc)?;
           }
         }
         Ok(())
@@ -422,7 +424,7 @@ impl<'n> PlacedBox<'n> {
     doc: &mut SvgDocument,
   ) -> io::Result<()> {
     match content {
-      OwnContent::Inline(_) | OwnContent::InlineLayer(..) => {
+      OwnContent::Inline(..) | OwnContent::InlineLayer(..) => {
         emit_inline_content(content, &self.node.context, self.frame, doc)
       }
       OwnContent::Image(image) => emit_image(
@@ -891,15 +893,15 @@ pub(crate) fn emit_inline_box(
   container: BoxFrame,
   doc: &mut SvgDocument,
 ) -> io::Result<()> {
-  let Some(ReplacedInlineBox { node, layout }) =
-    resolve_inline_box(inline_box, item, container.layout)
+  let Some(ReplacedInlineBox {
+    node,
+    layout,
+    offset,
+  }) = resolve_inline_box(inline_box, item, container.layout)
   else {
     return Ok(());
   };
-  let placed = PlacedBox::new(
-    node,
-    BoxFrame::new(layout, container.origin + layout.location),
-  );
+  let placed = PlacedBox::new(node, BoxFrame::new(layout, container.origin + offset));
   let group_transform = placed.element_transform().unwrap_or(Affine::IDENTITY);
   let groups = EffectGroups::open(&placed, group_transform, doc)?;
 
@@ -962,7 +964,7 @@ fn emit_cell_background(
 
 /// Emits the background `painter` paints at `frame` (color then image layers) clipped to the
 /// region selected by `background-clip`, or through `text_clip` when it has one.
-fn emit_background(
+pub(crate) fn emit_background(
   painter: &BoxPainter<'_>,
   frame: BoxFrame,
   text_clip: Option<&TextClip>,
@@ -1067,6 +1069,27 @@ mod tests {
 
   use super::*;
 
+  /// Asserts that every tag of `svg` is closed by its own end tag, and that no other markup is in it.
+  fn assert_tags_close(svg: &str) {
+    let mut open = Vec::new();
+
+    for markup in svg.split('<').skip(1) {
+      let (tag, text) = markup.split_once('>').expect("a tag ends");
+
+      assert!(
+        !tag.starts_with(['!', '?']) && !text.contains('>'),
+        "{markup}"
+      );
+
+      if let Some(name) = tag.strip_prefix('/') {
+        assert_eq!(open.pop(), Some(name), "{svg}");
+      } else if !tag.ends_with('/') {
+        open.push(tag.split_whitespace().next().expect("a tag has a name"));
+      }
+    }
+    assert!(open.is_empty(), "{open:?} not closed: {svg}");
+  }
+
   /// Text, attribute values, and numbers built to break the markup leave the document well-formed
   /// XML with no character XML 1.0 forbids.
   #[test]
@@ -1097,17 +1120,10 @@ mod tests {
         .viewport(Viewport::new((300, 200)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .expect("renders");
-    let mut reader = quick_xml::Reader::from_str(&svg);
-
-    loop {
-      match reader.read_event() {
-        Ok(quick_xml::events::Event::Eof) => break,
-        Ok(_) => {}
-        Err(error) => panic!("{error} at {}: {svg}", reader.buffer_position()),
-      }
-    }
+    assert_tags_close(&svg);
     assert!(
       svg
         .chars()
@@ -1125,6 +1141,7 @@ mod tests {
         .viewport(Viewport::new((120, 80)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
@@ -1155,6 +1172,7 @@ mod tests {
         .viewport(Viewport::new((32, 32)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let embedded = markup.replacen("<svg", r#"<svg color="rgb(0, 0, 255)""#, 1);
@@ -1180,6 +1198,7 @@ mod tests {
         .viewport(Viewport::new((8, 8)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let definition = svg
@@ -1209,6 +1228,7 @@ mod tests {
           .viewport(Viewport::new((16, 8)))
           .fonts(&fonts)
           .build(),
+        &takumi_core::diagnostics::Warnings::empty(),
       )
       .unwrap()
     };

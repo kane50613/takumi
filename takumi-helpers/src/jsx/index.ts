@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { container, image, text } from "../helpers";
+import type { WarningOptions } from "../warning";
 import { rootResult, type ConvertedNodes } from "../root";
 import type { Node, NodeMetadata, RgbaImage, ReactElementLike } from "../types";
 import { NodeMetadataReader, type HtmlProps } from "./metadata";
@@ -53,7 +54,7 @@ export function Bitmap({
   };
 }
 
-export interface FromJsxOptions {
+export interface FromJsxOptions extends WarningOptions {
   /** Style presets replacing Chromium's defaults, or `false` for none. */
   defaultStyles?: typeof defaultStylePresets | false;
   /**
@@ -77,7 +78,7 @@ export async function fromJsx(
 ): Promise<FromJsxResult> {
   const builder = new NodeBuilder(new NodeMetadataReader(options), new Map(), { current: 0 });
 
-  return rootResult(await builder.build(element));
+  return rootResult(await builder.build(element), options?.onWarning);
 }
 
 const MAX_CONCURRENT_ITERABLE_RESOLUTION = 8;
@@ -113,7 +114,7 @@ class NodeBuilder implements RenderEnv {
     private readonly metadata: NodeMetadataReader,
     readonly contexts: ReadonlyMap<unknown, unknown>,
     readonly ids: { current: number },
-    private readonly selectValue?: unknown,
+    private readonly selectValues?: ReadonlySet<string>,
     private readonly inPicture = false,
   ) {}
 
@@ -242,41 +243,41 @@ class NodeBuilder implements RenderEnv {
       return this;
     }
 
-    return new NodeBuilder(this.metadata, contexts, this.ids, this.selectValue, this.inPicture);
+    return new NodeBuilder(this.metadata, contexts, this.ids, this.selectValues, this.inPicture);
   }
 
   /**
-   * The builder of the children of a `tag` element, with the `<select>` value they see and whether
+   * The builder of the children of a `tag` element, with the `<select>` values they see and whether
    * a `<picture>` is their parent.
    */
   private childBuilder(tag: string, props: unknown): NodeBuilder {
-    let selectValue = this.selectValue;
+    let selectValues = this.selectValues;
     if (tag === "select") {
-      selectValue = getProperty(props, "value") ?? getProperty(props, "defaultValue");
-    } else if (selectValueBoundaries.has(tag) && selectValue != null) {
-      selectValue = undefined;
+      const value = getProperty(props, "value") ?? getProperty(props, "defaultValue");
+      const values: unknown[] = Array.isArray(value) ? value : [value];
+
+      selectValues = value == null ? undefined : new Set(values.map(String));
+    } else if (selectValueBoundaries.has(tag)) {
+      selectValues = undefined;
     }
 
     const inPicture = tag === "picture";
-    if (Object.is(selectValue, this.selectValue) && inPicture === this.inPicture) {
+    if (selectValues === this.selectValues && inPicture === this.inPicture) {
       return this;
     }
 
-    return new NodeBuilder(this.metadata, this.contexts, this.ids, selectValue, inPicture);
+    return new NodeBuilder(this.metadata, this.contexts, this.ids, selectValues, inPicture);
   }
 
   /** Whether an `<option>` is selected, as React DOM's `pushStartOption` decides. */
   private optionSelected(props: HtmlProps): boolean {
-    if (this.selectValue == null) {
+    if (!this.selectValues) {
       return Boolean(props.selected);
     }
 
     const value = props.value == null ? optionText(props.children) : String(props.value);
-    const selectValues: unknown[] = Array.isArray(this.selectValue)
-      ? this.selectValue
-      : [this.selectValue];
 
-    return selectValues.some((selectValue) => String(selectValue) === value);
+    return this.selectValues.has(value);
   }
 
   private async functionComponent(

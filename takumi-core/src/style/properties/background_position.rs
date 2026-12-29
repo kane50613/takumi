@@ -5,8 +5,8 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use crate::{
   context::RenderContext,
   style::{
-    AbsoluteColor, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed, MathExpr,
-    ParseMode, ParseResult, SizingContext, SpacePair, ToCss, parse_comma_list,
+    AbsoluteColor, ComputedValue, FromCss, Length, ListInterpolationStrategy, MathExpr, ParseMode,
+    ParseResult, SizingContext, SpacePair, ToCss, impl_length_variant, parse_comma_list,
     tw::TailwindPropertyParser, unexpected_token,
   },
 };
@@ -54,15 +54,9 @@ impl PositionComponent {
   }
 }
 
-impl MakeComputed for PositionComponent {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl ComputedValue for PositionComponent {
+  impl_length_variant!(make_computed);
 
-impl Animatable for PositionComponent {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -109,13 +103,11 @@ impl From<PositionComponent> for Length {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PositionValue(pub SpacePair<PositionComponent>);
 
-impl MakeComputed for PositionValue {
+impl ComputedValue for PositionValue {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
-}
 
-impl Animatable for PositionValue {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::RepeatToLcm
   }

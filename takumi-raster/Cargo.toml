@@ -1,6 +1,6 @@
 [package]
 name = "takumi-raster"
-version = "0.11.1"
+version = "0.11.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Raster painting backend for takumi."
@@ -10,29 +10,17 @@ rust-version = "1.101"
 
 [dependencies]
 png.workspace = true
-jpeg-encoder.workspace = true
 typed-builder.workspace = true
 smallvec.workspace = true
 skrifa.workspace = true
 xxhash-rust.workspace = true
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-image-webp.workspace = true
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libwebp-sys.workspace = true
 
-[target.'cfg(target_arch = "wasm32")'.dependencies.bytemuck]
-workspace = true
-features = ["wasm_simd"]
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies.bytemuck]
-workspace = true
-features = ["aarch64_simd", "avx512_simd"]
-
 [dependencies.takumi-core]
 path = "../takumi-core"
-version = "0.41.1"
+version = "0.41.2"
 default-features = false
 features = ["png"]
 
@@ -55,12 +43,11 @@ pages = ["takumi-core/fragmentation"]
 
 [dev-dependencies]
 serde_json.workspace = true
-gif.workspace = true
 
 [dev-dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["html-svg-nodes", "png"]
+features = ["html-svg-nodes", "jpeg", "png", "gif"]
 
 [lints]
 workspace = true

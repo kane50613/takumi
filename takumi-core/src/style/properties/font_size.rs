@@ -3,31 +3,33 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
-  SizingContext, ToCss, impl_css_enum, unexpected_token,
+  AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
+  impl_css_enum, impl_length_variant, unexpected_token,
 };
 
-/// Absolute `font-size` keywords.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum FontSizeKeyword {
-  /// Maps to the `xx-small` keyword.
-  XXSmall,
-  /// Maps to the `x-small` keyword.
-  XSmall,
-  /// Maps to the `small` keyword.
-  Small,
-  /// Maps to the `medium` keyword.
-  #[default]
-  Medium,
-  /// Maps to the `large` keyword.
-  Large,
-  /// Maps to the `x-large` keyword.
-  XLarge,
-  /// Maps to the `xx-large` keyword.
-  XXLarge,
-  /// Maps to the `xxx-large` keyword.
-  XXXLarge,
+impl_css_enum! {
+  /// Absolute `font-size` keywords.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum FontSizeKeyword {
+    /// Maps to the `xx-small` keyword.
+    XXSmall => "xx-small",
+    /// Maps to the `x-small` keyword.
+    XSmall => "x-small",
+    /// Maps to the `small` keyword.
+    Small => "small",
+    /// Maps to the `medium` keyword.
+    #[default]
+    Medium => "medium",
+    /// Maps to the `large` keyword.
+    Large => "large",
+    /// Maps to the `x-large` keyword.
+    XLarge => "x-large",
+    /// Maps to the `xx-large` keyword.
+    XXLarge => "xx-large",
+    /// Maps to the `xxx-large` keyword.
+    XXXLarge => "xxx-large" | "-webkit-xxx-large",
+  }
 }
 
 /// Blink's `kStrictFontSizeTable`, the keyword sizes of each `medium` size from 9px to 16px.
@@ -63,18 +65,6 @@ impl FontSizeKeyword {
     Length::Px(FONT_SIZE_FACTORS[column] * medium_size)
   }
 }
-
-impl_css_enum!(
-  FontSizeKeyword,
-  "xx-small" => FontSizeKeyword::XXSmall,
-  "x-small" => FontSizeKeyword::XSmall,
-  "small" => FontSizeKeyword::Small,
-  "medium" => FontSizeKeyword::Medium,
-  "large" => FontSizeKeyword::Large,
-  "x-large" => FontSizeKeyword::XLarge,
-  "xx-large" => FontSizeKeyword::XXLarge,
-  "xxx-large" | "-webkit-xxx-large" => FontSizeKeyword::XXXLarge,
-);
 
 // https://drafts.csswg.org/css-fonts-4/#valdef-font-size-larger
 const RELATIVE_SIZE_RATIO: f32 = 1.2;
@@ -130,20 +120,7 @@ impl FontSize {
   }
 }
 
-impl NonNegative for FontSize {
-  fn non_negative(self) -> Option<Self> {
-    match self {
-      Self::Length(length) => length.non_negative().map(Self::Length),
-      value => Some(value),
-    }
-  }
-
-  fn clamp_interpolated(&mut self) {
-    if let Self::Length(length) = self {
-      length.clamp_interpolated();
-    }
-  }
-}
+impl_length_variant!(NonNegative for FontSize);
 
 impl Default for FontSize {
   fn default() -> Self {
@@ -187,15 +164,9 @@ impl<'i> FromCss<'i> for FontSize {
   ];
 }
 
-impl MakeComputed for FontSize {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl ComputedValue for FontSize {
+  impl_length_variant!(make_computed);
 
-impl Animatable for FontSize {
   fn interpolate(
     &mut self,
     from: &Self,

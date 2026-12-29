@@ -6,7 +6,6 @@
     "@icons-pack/react-simple-icons": "^13.16.0",
     "lucide-react": "catalog:",
     "react": "catalog:",
-    "shiki": "catalog:",
     "takumi-js": "workspace:*",
     "takumi-pdf": "workspace:*"
   },

@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, FromCssStr, MakeComputed, ParseMode, ParseResult,
-  SizingContext, ToCss, discrete, lerp,
+  AbsoluteColor, ComputedValue, FromCss, FromCssStr, ParseMode, ParseResult, SizingContext, ToCss,
+  discrete, lerp,
   tw::{Namespace, TailwindPropertyParser},
 };
 
@@ -54,9 +54,7 @@ impl AspectRatio {
   }
 }
 
-impl MakeComputed for AspectRatio {}
-
-impl Animatable for AspectRatio {
+impl ComputedValue for AspectRatio {
   fn interpolate(
     &mut self,
     from: &Self,

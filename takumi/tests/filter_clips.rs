@@ -42,7 +42,7 @@ fn svg_clips_filter_output_after_blurring() {
     "",
   );
   let fonts = Fonts::default();
-  let svg = takumi_svg::render(
+  let svg = takumi::render_svg(
     takumi_svg::SvgOptions::builder()
       .viewport(Viewport::new((320, 240)))
       .node(node)

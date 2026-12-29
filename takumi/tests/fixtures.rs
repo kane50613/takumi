@@ -6,6 +6,8 @@
 pub mod animated_image_sources;
 #[path = "fixtures/animation.rs"]
 pub mod animation;
+#[path = "fixtures/canvas_background.rs"]
+pub mod canvas_background;
 #[path = "fixtures/deep_nesting.rs"]
 pub mod deep_nesting;
 #[path = "fixtures/gif_transparency.rs"]

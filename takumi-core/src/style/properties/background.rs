@@ -24,7 +24,7 @@ pub struct Background {
   pub origin: BackgroundOrigin,
 }
 
-impl MakeComputed for Background {
+impl ComputedValue for Background {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.image.make_computed(sizing);
     self.position.make_computed(sizing);

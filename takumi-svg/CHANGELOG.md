@@ -1,3 +1,15 @@
+## takumi-svg@0.6.2
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### Inset shadows follow `corner-shape`
+
+An inset `box-shadow` on a box with `corner-shape: bevel`, `scoop` or another shape was cut with round corners. Its inner edge now has the shape of the box.
+
+A mask that uses `mask-composite` or `mask-clip` no longer prepares its layers twice.
+
 ## takumi-svg@0.6.1
 
 ### Inline SVG with a filter now shows in SVG output

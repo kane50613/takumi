@@ -2,9 +2,22 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, spyOn, test } from "bun:test";
 import { container, text } from "@takumi-rs/helpers";
-import { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import init, { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
 
+const native = await import("@takumi-rs/core").then(
+  () => true,
+  () => false,
+);
 const renderer = new PdfRenderer();
+
+// CI sets this where it built the addon, so one that fails to load cannot pass as WebAssembly.
+test.if(process.env.TAKUMI_PDF_EXPECT_NATIVE === "1")("loads the native binding", () => {
+  expect(native).toBe(true);
+});
+
+test("init resolves without a source", async () => {
+  await expect(init()).resolves.toBeDefined();
+});
 
 const decoder = new TextDecoder("latin1");
 
@@ -352,17 +365,21 @@ test.each(["gradient-lossless.webp", "gradient-alpha.webp"])("embeds %s", async 
   expect(decoder.decode(pdf)).toContain("/Subtype/Image");
 });
 
-test("rejects a filter it cannot apply to a JPEG", async () => {
+// The wasm build has no JPEG decoder, so it cannot read the pixels a filter changes.
+test("filters a JPEG where the binding decodes one", async () => {
   const jpeg = new Uint8Array(
     readFileSync(new URL("../../takumi-pdf/tests/images/checker.jpg", import.meta.url)),
   );
+  const rendering = renderer.render(
+    `<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`,
+    { viewport: { width: 48, height: 48 }, images: [{ src: "photo", data: jpeg }] },
+  );
 
-  await expect(
-    renderer.render(`<img src="photo" style="filter:grayscale(1);width:32px;height:32px" />`, {
-      viewport: { width: 48, height: 48 },
-      images: [{ src: "photo", data: jpeg }],
-    }),
-  ).rejects.toThrow("Image could not be decoded");
+  if (native) {
+    expect(pdfHeader(await rendering)).toBe("%PDF-");
+  } else {
+    await expect(rendering).rejects.toThrow("Image could not be decoded");
+  }
 });
 
 test("warns about a filter a PDF cannot draw", async () => {
@@ -512,4 +529,83 @@ test("warns about an option it does not have", async () => {
   } finally {
     warn.mockRestore();
   }
+});
+
+test("onLayout counts the pages written, including prepared documents", async () => {
+  const content = rows(60);
+  const options = { size: { width: 400, height: 300 }, margin: 24 };
+  const counts: number[] = [];
+  const onLayout = async ({ pageCount }: { pageCount: number }) => {
+    await Promise.resolve();
+    counts.push(pageCount);
+  };
+  const full = await renderer.render(content, { ...options, onLayout });
+  const prepared = await renderer.prepare(content, { ...options, pageRanges: [2, 3] });
+  const range = await renderer.render(prepared, { onLayout });
+  const single = await renderer.render("<div></div>", {
+    viewport: { width: 80, height: 40 },
+    onLayout,
+  });
+
+  expect(counts).toEqual([pageCount(full), 2, 1]);
+  expect(pageCount(range)).toBe(2);
+  expect(pageCount(single)).toBe(1);
+  expect(full).toEqual(await renderer.render(content, options));
+  await expect(
+    renderer.render(content, { ...options, pageRanges: [999], onLayout }),
+  ).rejects.toThrow();
+  expect(counts).toHaveLength(3);
+});
+
+test("a rejected onLayout rejects the render", async () => {
+  await expect(
+    renderer.render("<div>Invoice</div>", {
+      onLayout: () => Promise.reject(new Error("too many pages")),
+    }),
+  ).rejects.toThrow("too many pages");
+});
+
+test("onLayout reports only body fragments on the selected pages", async () => {
+  const source =
+    '<div><div id="fixed" style="position:fixed;left:0;top:0;width:20px;height:10px">F</div><div id="body" style="height:400px;background:red"></div></div>';
+  const fragments: string[] = [];
+
+  await renderer.render(source, {
+    size: { width: 280, height: 180 },
+    margin: 30,
+    header: '<div id="head">Header</div>',
+    footer: '<div id="foot">Footer</div>',
+    pageRanges: [2, 4],
+    onLayout({ rects }) {
+      for (const { id, page } of rects) {
+        fragments.push(`${id} on ${page}`);
+      }
+    },
+  });
+
+  expect(fragments).toEqual(["body on 1", "body on 2"]);
+});
+
+test("onLayout clips named boxes to the viewport and ancestor overflow", async () => {
+  const source =
+    '<div style="overflow:hidden;width:60px;height:40px"><div id="wide" style="width:120px;height:80px"></div><div id="below" style="height:20px"></div></div>';
+  const viewport = { width: 200, height: 32 };
+  const onLayout = mock(() => {});
+  const pdf = await renderer.render(source, { viewport, onLayout });
+
+  expect(onLayout).toHaveBeenCalledWith({
+    pageCount: 1,
+    rects: [{ id: "wide", page: 1, x: 0, y: 0, width: 45, height: 24 }],
+  });
+  expect(pdf).toEqual(await renderer.render(source, { viewport }));
+});
+
+test("imageLimits covers a JPEG the PDF can embed without decoding", async () => {
+  const data = readFileSync(new URL("../../takumi-pdf/tests/images/checker.jpg", import.meta.url));
+  const options = { viewport: { width: 48, height: 48 }, images: [{ src: "photo", data }] };
+  const source = '<img src="photo" style="width:32px;height:32px" />';
+  using limited = new PdfRenderer({ imageLimits: { maxDimension: 1 } });
+
+  expect(decoder.decode(await renderer.render(source, options))).toContain("/DCTDecode");
+  expect(decoder.decode(await limited.render(source, options))).not.toContain("/DCTDecode");
 });

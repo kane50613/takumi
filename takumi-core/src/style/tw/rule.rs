@@ -22,8 +22,10 @@ use super::{
 use crate::{
   style::{
     ContentItem, ContentValue, LonghandId, PropertyMask, StyleDeclaration, StyleDeclarationBlock,
-    media_query::{ContainerQuery, MediaQueryList},
-    selector::{PseudoElement, SelectorImpl},
+    rules::{
+      media_query::{ContainerQuery, MediaQueryList},
+      selector::{PseudoElement, SelectorImpl},
+    },
   },
   viewport::Viewport,
 };

@@ -52,6 +52,7 @@ fn render_node(fonts: &Fonts, node: Node) -> Vec<u8> {
       .page(PageOptions::A4)
       .fonts(fonts)
       .build(),
+    &takumi_core::diagnostics::Warnings::empty(),
   )
   .expect("render pdf")
 }

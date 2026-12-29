@@ -9,13 +9,12 @@ use crate::{
 };
 
 /// The rows, sections, and cells of one table layout, Blink's `TableTypes::Rows`, `Sections`, and
-/// `CellBlockConstraints`, with each cell's measure.
+/// `CellBlockConstraints`.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Rows {
   pub(super) rows: Vec<Row>,
   pub(super) sections: Vec<Section>,
   pub(super) cells: Vec<CellBlockConstraint>,
-  pub(super) measures: Vec<CellMeasure>,
   /// Whether any row is collapsed, so a fragment need not look through every row to know.
   pub(super) has_collapsed_rows: bool,
 }

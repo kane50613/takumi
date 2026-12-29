@@ -1,6 +1,6 @@
 {
   "name": "@takumi-rs/cli-win32-x64",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "description": "The takumi command-line binary for Windows on x64.",
   "homepage": "https://takumi.kane.tw/docs/cli",
   "bugs": {
@@ -31,6 +31,6 @@
     "provenance": true
   },
   "scripts": {
-    "prepublishOnly": "bun ../../scripts/stage.ts x86_64-pc-windows-msvc"
+    "prepublishOnly": "bun ../../scripts/stage.ts x86_64-pc-windows-msvc && bun ../../../../scripts/license.mts"
   }
 }

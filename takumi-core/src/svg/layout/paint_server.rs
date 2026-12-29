@@ -54,7 +54,7 @@ impl SvgLayout<'_> {
   }
 
   fn linear_gradient(&mut self, index: usize, scope: &Scope) -> Option<PaintServer> {
-    let stops = self.gradient_stops(self.gradient_with_stops(index)?);
+    let stops = self.gradient_stops(index)?;
 
     if stops.len() < 2 {
       return stops_to_color(&stops);
@@ -87,7 +87,7 @@ impl SvgLayout<'_> {
   }
 
   fn radial_gradient(&mut self, index: usize, scope: &Scope) -> Option<PaintServer> {
-    let stops = self.gradient_stops(self.gradient_with_stops(index)?);
+    let stops = self.gradient_stops(index)?;
 
     if stops.len() < 2 {
       return stops_to_color(&stops);
@@ -334,7 +334,21 @@ impl SvgLayout<'_> {
     self.px(&styled, scope, &length, axis)
   }
 
-  fn gradient_stops(&self, gradient: usize) -> Vec<SvgGradientStop> {
+  /// The stops the gradient at `index` paints with, its own or those its `href` chain reaches.
+  fn gradient_stops(&mut self, index: usize) -> Option<Rc<[SvgGradientStop]>> {
+    let holder = self.gradient_with_stops(index)?;
+
+    if let Some(stops) = self.gradient_stops.get(&holder) {
+      return Some(stops.clone());
+    }
+
+    let stops: Rc<[_]> = self.resolve_stops(holder).into();
+
+    self.gradient_stops.insert(holder, stops.clone());
+    Some(stops)
+  }
+
+  fn resolve_stops(&self, gradient: usize) -> Vec<SvgGradientStop> {
     let mut stops: Vec<SvgGradientStop> = Vec::new();
     let mut previous_offset = 0.0_f32;
 
@@ -390,22 +404,21 @@ fn stops_to_color(stops: &[SvgGradientStop]) -> Option<PaintServer> {
 
 /// Gives the stops that share an offset distinct ones, as usvg does.
 fn spread_equal_offsets(stops: &mut Vec<SvgGradientStop>) {
-  // Remove the stop in the middle of three at one offset.
-  if stops.len() >= 3 {
-    let mut index = 0;
+  // Of three stops at one offset, the middle one goes.
+  let mut kept: Vec<SvgGradientStop> = Vec::with_capacity(stops.len());
 
-    while index < stops.len() - 2 {
-      let first = stops[index].offset;
-      let second = stops[index + 1].offset;
-      let third = stops[index + 2].offset;
-
-      if approx_eq(first, second) && approx_eq(second, third) {
-        stops.remove(index + 1);
-      } else {
-        index += 1;
-      }
+  for stop in stops.drain(..) {
+    if let [.., first, second] = kept.as_slice()
+      && approx_eq(first.offset, second.offset)
+      && approx_eq(second.offset, stop.offset)
+    {
+      kept.pop();
     }
+
+    kept.push(stop);
   }
+
+  *stops = kept;
 
   // Two stops at zero become zero and a hair above it.
   if stops.len() >= 2 {

@@ -1,7 +1,7 @@
 use cssparser::Parser;
 
 use crate::style::{
-  ColorInput, FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
+  ColorInput, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext,
 };
 
 /// A `text-stroke` value, its `color` the element's when absent.
@@ -25,7 +25,7 @@ impl<'i> FromCss<'i> for TextStroke {
   const VALID_TOKENS: &'static [&'static str] = &["<length>", "<color>"];
 }
 
-impl MakeComputed for TextStroke {
+impl ComputedValue for TextStroke {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.width.make_computed(sizing);
   }

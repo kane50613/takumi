@@ -6,19 +6,19 @@ use crate::{
   write::{AnimatedWebpOptions, Bitmap, FrameRegion},
 };
 
-#[cfg(target_arch = "wasm32")]
-mod image_webp;
 #[cfg(not(target_arch = "wasm32"))]
 mod libwebp;
+#[cfg(target_arch = "wasm32")]
+mod portable;
 
-#[cfg(target_arch = "wasm32")]
-pub use image_webp::write_animated_webp;
-#[cfg(target_arch = "wasm32")]
-pub(crate) use image_webp::{encode_animated_webp, write_webp_lossless};
 #[cfg(not(target_arch = "wasm32"))]
 pub use libwebp::write_animated_webp;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use libwebp::{encode_animated_webp, write_webp_lossless, write_webp_lossy};
+#[cfg(target_arch = "wasm32")]
+pub use portable::write_animated_webp;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use portable::{encode_animated_webp, write_webp_lossless};
 
 pub(super) const U24_MAX: u32 = 0xffffff;
 
@@ -93,7 +93,7 @@ impl FramePlacement {
       });
     }
 
-    if same_dimensions && previous.as_raw() == current.as_raw() {
+    if previous.is_same(current) {
       return None;
     }
 

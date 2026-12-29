@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
+use takumi_bindings_common::source_cache::Pass;
 use takumi_bindings_common::{
   css_or_stylesheets,
   input::decode_images,
   options::{Draw, RenderOptions},
 };
-use takumi_core::Fonts;
+use takumi_core::{Fonts, diagnostics::Warnings, layout::node::Node};
 
 use crate::{NodeSource, RenderInput, map_error, renderer::RendererState};
 
@@ -41,13 +42,36 @@ impl RenderJob {
     }
   }
 
-  /// The raster options of the render, its source parsed and its images decoded.
-  pub(crate) fn raster(&mut self) -> Result<takumi_raster::RenderOptions<'_>> {
+  /// The raster options of the render.
+  pub(crate) fn raster(
+    &mut self,
+    pass: Pass,
+    warnings: &Warnings,
+  ) -> Result<takumi_raster::RenderOptions<'_>> {
+    let (options, node, draw) = self.inputs(pass, warnings)?;
+
+    options.raster(node, draw).map_err(map_error)
+  }
+
+  /// The SVG options of the render.
+  pub(crate) fn svg(&mut self, warnings: &Warnings) -> Result<takumi_svg::SvgOptions<'_>> {
+    let (options, node, draw) = self.inputs(Pass::Render, warnings)?;
+
+    options.svg(node, draw).map_err(map_error)
+  }
+
+  /// The options as they were read, the source parsed, and what it draws with.
+  fn inputs(
+    &mut self,
+    pass: Pass,
+    warnings: &Warnings,
+  ) -> Result<(&RenderOptions, Node, Draw<'_>)> {
     let Some(input) = self.input.take() else {
       return Err(Error::from_reason("this render already used its input"));
     };
-    let (node, stylesheet) = input.resolve(&self.state)?;
+    let (node, stylesheet) = input.resolve(&self.state, pass, warnings)?;
     let images = decode_images(
+      warnings,
       &self.state.cache,
       &self.options.images.take().unwrap_or_default(),
     );
@@ -58,6 +82,6 @@ impl RenderJob {
       images,
     };
 
-    self.options.raster(node, draw).map_err(map_error)
+    Ok((&self.options, node, draw))
   }
 }

@@ -21,7 +21,7 @@ use crate::{
   style::{
     Affine, BackgroundImage, BlendMode, ColorInterpolationMethod, ConicGradient, FillRule, Filter,
     ImageScalingAlgorithm, LinearGradient, RadialGradient, ResolvedGradientStop, ToCss,
-    properties::gradient_utils::LutAxis,
+    values::gradient_utils::LutAxis,
   },
 };
 

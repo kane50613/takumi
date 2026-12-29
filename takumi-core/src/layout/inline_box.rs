@@ -1,7 +1,7 @@
 //! What a replaced inline box paints where its line put it.
 
 use crate::{
-  geometry::ComputedLayout,
+  geometry::{ComputedLayout, Point},
   layout::{
     inline::{InlineBoxItem, VisualInlineBox},
     tree::RenderNode,
@@ -12,7 +12,9 @@ use crate::{
 pub struct ReplacedInlineBox<'n> {
   /// The node the box wraps.
   pub node: &'n RenderNode,
-  /// The box's own layout, its location the box's origin in the container's border box.
+  /// The origin in the container's border box.
+  pub offset: Point<f32>,
+  /// The box's layout in the container's snapping space.
   pub layout: ComputedLayout,
 }
 
@@ -28,8 +30,12 @@ pub fn resolve_inline_box<'n>(
     return None;
   }
 
+  let mut layout = item.placed_border_box(positioned, container);
+  let offset = layout.location;
+  layout.location = container.location + offset;
   Some(ReplacedInlineBox {
     node,
-    layout: item.placed_border_box(positioned, container),
+    offset,
+    layout,
   })
 }

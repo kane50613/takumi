@@ -6,27 +6,23 @@ use crate::{
   geometry::{Point, Size},
   path_data::PathData,
   style::{
-    FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult, PositionValue, Sides,
+    ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, PositionValue, Sides,
     SizingContext, SpacePair, SvgResource, ToCss, ValueError, impl_css_enum, parse_comma_separated,
     parse_nested_block, unexpected_token,
   },
 };
 
-/// A `<fill-rule>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum FillRule {
-  /// The default rule - counts the number of times a ray from the point crosses the shape's edges
-  #[default]
-  NonZero,
-  /// Counts the total number of crossings - if even, the point is outside
-  EvenOdd,
+impl_css_enum! {
+  /// A `<fill-rule>`.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+  pub enum FillRule {
+    /// The default rule - counts the number of times a ray from the point crosses the shape's edges
+    #[default]
+    NonZero => "nonzero",
+    /// Counts the total number of crossings - if even, the point is outside
+    EvenOdd => "evenodd",
+  }
 }
-
-impl_css_enum!(
-  FillRule,
-  "nonzero" => FillRule::NonZero,
-  "evenodd" => FillRule::EvenOdd,
-);
 
 /// Represents radius values for circle() and ellipse() functions.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -40,7 +36,7 @@ pub enum ShapeRadius {
   Length(Length),
 }
 
-impl MakeComputed for ShapeRadius {
+impl ComputedValue for ShapeRadius {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let ShapeRadius::Length(length) = self {
       length.make_computed(sizing);
@@ -53,7 +49,7 @@ impl MakeComputed for ShapeRadius {
 #[non_exhaustive]
 pub struct ShapePosition(pub SpacePair<Length>);
 
-impl MakeComputed for ShapePosition {
+impl ComputedValue for ShapePosition {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
@@ -85,7 +81,7 @@ pub struct InsetShape {
   pub border_radius: Option<Sides<Length>>,
 }
 
-impl MakeComputed for InsetShape {
+impl ComputedValue for InsetShape {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.inset.make_computed(sizing);
     self.border_radius.make_computed(sizing);
@@ -102,7 +98,7 @@ pub struct CircleShape {
   pub position: ShapePosition,
 }
 
-impl MakeComputed for CircleShape {
+impl ComputedValue for CircleShape {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.radius.make_computed(sizing);
     self.position.make_computed(sizing);
@@ -121,7 +117,7 @@ pub struct EllipseShape {
   pub position: ShapePosition,
 }
 
-impl MakeComputed for EllipseShape {
+impl ComputedValue for EllipseShape {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.radius_x.make_computed(sizing);
     self.radius_y.make_computed(sizing);
@@ -142,7 +138,7 @@ pub struct PolygonShape {
   pub coordinates: Box<[PolygonCoordinate]>,
 }
 
-impl MakeComputed for PolygonShape {
+impl ComputedValue for PolygonShape {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.coordinates.make_computed(sizing);
   }
@@ -176,7 +172,7 @@ pub enum BasicShape {
   Url(SvgResource),
 }
 
-impl MakeComputed for BasicShape {
+impl ComputedValue for BasicShape {
   fn make_computed(&mut self, sizing: &SizingContext) {
     match self {
       BasicShape::Inset(shape) => shape.make_computed(sizing),

@@ -69,18 +69,18 @@ fn the_color_scheme_picks_the_prefers_color_scheme_rules() {
   body { background: #ffffff }
   @media (prefers-color-scheme: dark) { body { background: #111111 } }
 </style><p>One</p>"#;
-  let body = |arguments: &[&str]| {
+  let canvas = |arguments: &[&str]| {
     let outline = paint_html("color-scheme", html, arguments);
 
     outline
       .lines()
-      .find(|line| line.contains("box body"))
+      .find(|line| line.contains("box (anonymous)"))
       .unwrap_or_default()
       .to_owned()
   };
 
-  assert!(body(&[]).ends_with("background #ffffff"));
-  assert!(body(&["--color-scheme", "dark"]).ends_with("background #111111"));
+  assert!(canvas(&[]).ends_with("background #ffffff"));
+  assert!(canvas(&["--color-scheme", "dark"]).ends_with("background #111111"));
 }
 
 #[test]

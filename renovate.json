@@ -7,7 +7,7 @@
   "packageRules": [
     {
       "matchManagers": ["cargo"],
-      "matchPackageNames": ["phf", "float-cmp"],
+      "matchPackageNames": ["phf"],
       "matchUpdateTypes": ["major", "minor"],
       "enabled": false,
       "description": "Held at the versions cssparser and selectors resolve to. A newer major lands a second copy of the crate in the tree."
@@ -20,7 +20,7 @@
     },
     {
       "matchManagers": ["cargo"],
-      "matchPackageNames": ["harfrust", "skrifa", "read-fonts", "font-types", "write-fonts"],
+      "matchPackageNames": ["harfrust", "skrifa", "read-fonts", "font-types"],
       "enabled": false,
       "description": "The shaping and font stack moves by hand: harfrust and the fontations family resolve to takumi's forks through [patch.crates-io]."
     }

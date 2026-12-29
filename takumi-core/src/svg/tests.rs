@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 
 use super::{SvgDocument, SvgHost};
 use crate::{
+  diagnostics::Warnings,
   fonts::shaping::testing::{GEIST, register},
   geometry::{Point, Rect},
   resources::{
@@ -20,7 +21,7 @@ fn svg(body: &str) -> String {
 }
 
 fn ops(body: &str) -> Vec<SvgOp> {
-  let document = SvgDocument::parse(&svg(body));
+  let document = SvgDocument::parse(&svg(body), &Warnings::empty());
 
   assert!(document.is_ok(), "{document:?}");
 
@@ -33,6 +34,7 @@ fn ops(body: &str) -> Vec<SvgOp> {
             current_color: Some(BLACK.into()),
             fonts: None,
             cache: None,
+            warnings: &Warnings::empty(),
           },
           document.declared_size(),
         )
@@ -97,9 +99,10 @@ fn a_presentation_attribute_beats_the_inherited_value() {
 
 #[test]
 fn the_host_color_is_what_current_color_is() {
-  let document = SvgDocument::parse(&svg(
-    r#"<rect width="10" height="10" fill="currentColor"/>"#,
-  ));
+  let document = SvgDocument::parse(
+    &svg(r#"<rect width="10" height="10" fill="currentColor"/>"#),
+    &Warnings::empty(),
+  );
   let color = Color([10, 20, 30, 255]);
   let ops = document
     .ok()
@@ -110,6 +113,7 @@ fn the_host_color_is_what_current_color_is() {
             current_color: Some(color.into()),
             fonts: None,
             cache: None,
+            warnings: &Warnings::empty(),
           },
           document.declared_size(),
         )
@@ -126,18 +130,21 @@ fn a_colour_function_of_current_color_reads_the_host_color() {
     r#"<rect width="10" height="10" fill="color-mix(in srgb, currentColor, red)"/>"#,
     r#"<rect width="10" height="10" fill="none" stroke="rgb(from currentColor r g b)"/>"#,
   ] {
-    let reads = SvgDocument::parse(&svg(body)).ok().and_then(|document| {
-      document
-        .ops(
-          SvgHost::Image {
-            current_color: Some(Color([10, 20, 30, 255]).into()),
-            fonts: None,
-            cache: None,
-          },
-          document.declared_size(),
-        )
-        .map(|(_, reads)| reads)
-    });
+    let reads = SvgDocument::parse(&svg(body), &Warnings::empty())
+      .ok()
+      .and_then(|document| {
+        document
+          .ops(
+            SvgHost::Image {
+              current_color: Some(Color([10, 20, 30, 255]).into()),
+              fonts: None,
+              cache: None,
+              warnings: &Warnings::empty(),
+            },
+            document.declared_size(),
+          )
+          .map(|(_, reads)| reads)
+      });
 
     assert!(reads.is_some_and(|reads| reads.color), "{body}");
   }
@@ -299,6 +306,62 @@ fn a_mask_referenced_a_hundred_thousand_times_paints_within_the_budget() {
 }
 
 #[test]
+fn a_gradient_of_five_hundred_stops_filled_ten_thousand_times_ends_within_the_budget() {
+  let stops: String = (0..500)
+    .map(|index| {
+      format!(
+        r#"<stop offset="{}" stop-color="red"/>"#,
+        index as f32 / 500.0
+      )
+    })
+    .collect();
+  let defs = format!(r#"<linearGradient id="g">{stops}</linearGradient>"#);
+  let leaf = r#"<rect width="1" height="1" fill="url(#g)"/>"#;
+
+  assert_eq!(draw_count(&ops(&use_pyramid(&defs, leaf, 2, 10))), 100);
+  // The stops outgrow what a document may paint, so it paints nothing.
+  assert!(ops(&use_pyramid(&defs, leaf, 2, 100)).is_empty());
+}
+
+#[test]
+fn gradients_that_share_stops_paint_the_same_ones() {
+  let painted = ops(
+    r##"<linearGradient id="a"><stop offset="0.2" stop-color="red"/><stop offset="0.2" stop-color="lime"/><stop offset="0.2" stop-color="blue"/><stop offset="1"/></linearGradient>
+       <linearGradient id="b" xlink:href="#a"/>
+       <radialGradient id="c" xlink:href="#a"/>
+       <rect width="10" height="10" fill="url(#a)"/>
+       <rect width="10" height="10" fill="url(#b)"/>
+       <rect width="10" height="10" fill="url(#c)"/>"##,
+  );
+  let stops: Vec<Vec<(f32, Color)>> = painted
+    .iter()
+    .filter_map(|op| match op {
+      SvgOp::Draw {
+        fill:
+          Some(SvgFill {
+            paint: SvgOpPaint::Linear { gradient, .. } | SvgOpPaint::Radial { gradient, .. },
+            ..
+          }),
+        ..
+      } => Some(
+        gradient
+          .stops
+          .iter()
+          .map(|stop| (stop.offset, stop.color))
+          .collect(),
+      ),
+      _ => None,
+    })
+    .collect();
+
+  assert_eq!(stops.len(), 3);
+  assert_eq!(stops[0].len(), 3);
+  assert_eq!([Some(stops[0][0].1), Some(stops[0][1].1)], [red(), blue()]);
+  assert_eq!(stops[1], stops[0]);
+  assert_eq!(stops[2], stops[0]);
+}
+
+#[test]
 fn an_image_used_ten_thousand_times_is_decoded_once() {
   let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
   let image = format!(r#"<image width="1" height="1" xlink:href="data:image/png;base64,{png}"/>"#);
@@ -400,13 +463,12 @@ fn an_embedded_image_is_read_under_any_name_of_its_type() {
 #[test]
 fn only_the_presentation_attributes_blink_maps_are_styled() {
   let ops = SvgDocument::parse(
-    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10" background-color="red"><rect width="5" height="5"/></svg>"#,
-  )
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10" background-color="red"><rect width="5" height="5"/></svg>"#, &Warnings::empty())
   .ok()
   .and_then(|document| document.ops(SvgHost::Image {
       current_color: Some(BLACK.into()),
       fonts: None,
-      cache: None,
+      cache: None,warnings: &Warnings::empty(),
     }, document.declared_size()).map(|(ops, _)| ops))
   .unwrap_or_default();
 
@@ -416,8 +478,7 @@ fn only_the_presentation_attributes_blink_maps_are_styled() {
 #[test]
 fn a_root_background_of_current_color_paints() {
   let ops = SvgDocument::parse(
-    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10" style="color: blue; background-color: color-mix(in srgb, currentColor, red)"><rect width="5" height="5"/></svg>"#,
-  )
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10" style="color: blue; background-color: color-mix(in srgb, currentColor, red)"><rect width="5" height="5"/></svg>"#, &Warnings::empty())
   .ok()
   .and_then(|document| {
     document
@@ -425,7 +486,7 @@ fn a_root_background_of_current_color_paints() {
         SvgHost::Image {
           current_color: Some(BLACK.into()),
           fonts: None,
-          cache: None,
+          cache: None,warnings: &Warnings::empty(),
         },
         document.declared_size(),
       )
@@ -579,7 +640,7 @@ fn text_ops(body: &str) -> Vec<SvgOp> {
     r#"<g font-family="Geist" font-size="20">{body}</g>"#
   ));
 
-  SvgDocument::parse(&markup)
+  SvgDocument::parse(&markup, &Warnings::empty())
     .ok()
     .and_then(|document| {
       document
@@ -588,6 +649,7 @@ fn text_ops(body: &str) -> Vec<SvgOp> {
             current_color: Some(BLACK.into()),
             fonts: Some(&geist()),
             cache: None,
+            warnings: &Warnings::empty(),
           },
           document.declared_size(),
         )
@@ -627,7 +689,7 @@ fn extent(ops: &[SvgOp]) -> Option<(f32, f32, f32, f32)> {
 #[test]
 fn text_draws_nothing_without_a_font() {
   let markup = svg(r#"<text x="10" y="50">Hi</text>"#);
-  let ops = SvgDocument::parse(&markup)
+  let ops = SvgDocument::parse(&markup, &Warnings::empty())
     .ok()
     .and_then(|document| {
       document
@@ -636,6 +698,7 @@ fn text_draws_nothing_without_a_font() {
             current_color: Some(BLACK.into()),
             fonts: None,
             cache: None,
+            warnings: &Warnings::empty(),
           },
           document.declared_size(),
         )
@@ -873,7 +936,7 @@ fn bitmap_glyphs_stop_at_the_image_byte_budget() {
   let markup = svg(&format!(
     r#"<text font-family="Emoji" font-size="200" y="50">{emoji}</text>"#
   ));
-  let ops = SvgDocument::parse(&markup)
+  let ops = SvgDocument::parse(&markup, &Warnings::empty())
     .ok()
     .and_then(|document| {
       document
@@ -882,6 +945,7 @@ fn bitmap_glyphs_stop_at_the_image_byte_budget() {
             current_color: Some(BLACK.into()),
             fonts: Some(&fonts.snapshot()),
             cache: None,
+            warnings: &Warnings::empty(),
           },
           document.declared_size(),
         )
@@ -1190,7 +1254,7 @@ fn an_isolated_square_cap_stroke_carries_its_ink_bounds() {
 #[test]
 fn a_root_and_attributes_with_declared_prefixes_resolve() {
   let markup = r##"<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:link="http://www.w3.org/1999/xlink" viewBox="0 0 40 20" width="160" height="80"><s:rect id="r" width="16" height="16" fill="red"/><s:use link:href="#r" x="20"/></s:svg>"##;
-  let document = SvgDocument::parse(markup);
+  let document = SvgDocument::parse(markup, &Warnings::empty());
 
   assert!(document.is_ok(), "{document:?}");
 
@@ -1201,6 +1265,7 @@ fn a_root_and_attributes_with_declared_prefixes_resolve() {
         current_color: Some(BLACK.into()),
         fonts: None,
         cache: None,
+        warnings: &Warnings::empty(),
       },
       document.declared_size(),
     )

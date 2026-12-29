@@ -6,30 +6,25 @@ use std::fmt;
 use cssparser::{Parser, Token, serialize_identifier};
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, impl_css_enum,
-  properties::is_reserved_custom_ident, unexpected_token,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum, is_reserved_custom_ident,
+  unexpected_token,
 };
 
-/// The `container-type` property: which of a box's axes `@container` rules can query, each one
-/// size-contained. <https://drafts.csswg.org/css-contain-3/#container-type>
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum ContainerType {
-  /// Not a size query container.
-  #[default]
-  Normal,
-  /// Both axes, each size-contained.
-  Size,
-  /// The inline axis, inline-size-contained.
-  InlineSize,
+impl_css_enum! {
+  /// The `container-type` property: which of a box's axes `@container` rules can query, each one
+  /// size-contained. <https://drafts.csswg.org/css-contain-3/#container-type>
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum ContainerType {
+    /// Not a size query container.
+    #[default]
+    Normal => "normal",
+    /// Both axes, each size-contained.
+    Size => "size",
+    /// The inline axis, inline-size-contained.
+    InlineSize => "inline-size",
+  }
 }
-
-impl_css_enum!(
-  ContainerType,
-  "normal" => ContainerType::Normal,
-  "size" => ContainerType::Size,
-  "inline-size" => ContainerType::InlineSize,
-);
 
 impl ContainerType {
   /// Whether it contains the box's inline size.
@@ -73,9 +68,7 @@ impl ContainerName {
   }
 }
 
-impl MakeComputed for ContainerName {}
-
-impl Animatable for ContainerName {}
+impl ComputedValue for ContainerName {}
 
 impl<'i> FromCss<'i> for ContainerName {
   const VALID_TOKENS: &'static [&'static str] = &["none", "<custom-ident>"];

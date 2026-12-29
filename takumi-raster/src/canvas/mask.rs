@@ -1,4 +1,4 @@
-use std::{slice, sync::Arc};
+use std::{rc::Rc, slice, sync::Arc};
 
 use crate::pixmap::{Mask, Pixmap};
 use takumi_core::{
@@ -15,12 +15,12 @@ use takumi_core::{
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
-  BorderProperties, Canvas, Placement, RenderContext, Result, Style,
+  BorderProperties, Canvas, Placement, RasterContext, Result, Style,
   background_drawing::{BackgroundTile, ColorTile, TileLayer, tile_layers},
   background_image_layers, checked_area, coverage, draw_border_box_layers,
   matrix::{map_rect, resolution_scale},
   mul_div_255,
-  node_paint::{draw_frame_layers, within_shape},
+  node_paint::{draw_frame_layers, visible_box, within_shape},
   placement_overlap,
   style::{Affine, BlendMode, Color},
 };
@@ -167,7 +167,7 @@ impl NodeMask {
   /// `draw_border_box_layers` rasterizes a layer before the transform, for rounded corners, a
   /// clipped `dest`, or tiles that cannot blit, where Blink paints at device resolution.
   pub(crate) fn of(
-    context: &RenderContext,
+    context: RasterContext<'_>,
     layout: Layout,
     canvas: &mut Canvas,
   ) -> Result<Option<Self>> {
@@ -175,8 +175,8 @@ impl NodeMask {
       return Ok(Some(Self::Hidden));
     }
 
-    let border = BorderProperties::from_context(context, layout.size, layout.border);
-    let mask = BoxBackground::mask(context, layout, border, context.box_paint_offset(layout));
+    let border = BorderProperties::from_context(context.render, layout.size, layout.border);
+    let mask = BoxBackground::mask(context.render, layout, border, layout.location);
 
     if mask.layers.is_empty() {
       return Ok(None);
@@ -191,7 +191,7 @@ impl NodeMask {
       return Ok(Some(Self::Hidden));
     };
     let alpha = if mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
-      let layers = background_image_layers(&mask, mask.border_box(), context)?;
+      let layers = background_image_layers(&mask, visible_box(&mask, context, canvas), context)?;
 
       if layers.is_empty() {
         return Ok(Some(Self::Hidden));
@@ -217,10 +217,10 @@ fn composite_layers(
   layout: Layout,
   border: BorderProperties,
   placement: Placement,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
 ) -> Result<Vec<u8>> {
-  let offset = context.box_paint_offset(layout);
+  let offset = layout.location;
   let transform = context.transform * Affine::translation(mask.offset.x, mask.offset.y);
   let mut below = Vec::new();
 
@@ -232,7 +232,7 @@ fn composite_layers(
     let tiles = tile_layers(
       slice::from_ref(layer),
       mask.border_box(),
-      mask.border_box(),
+      visible_box(mask, context, canvas),
       context,
     )?;
     let source = alpha_of(placement, canvas, |canvas| {
@@ -362,6 +362,8 @@ impl AlphaOverlap {
   }
 }
 
+#[inline(never)]
+#[optimize(speed)]
 pub(crate) fn intersect_alpha_masks(
   lhs: &[u8],
   lhs_placement: Placement,
@@ -448,6 +450,8 @@ pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Optio
   })
 }
 
+#[inline(never)]
+#[optimize(speed)]
 pub(crate) fn attenuate_alpha_by_mask(
   dst: &mut [u8],
   dst_placement: Placement,
@@ -715,7 +719,7 @@ fn rasterize_mask(
 
 #[derive(Clone)]
 pub(crate) struct MaskStackEntry {
-  pub(crate) mask: Arc<Mask>,
+  pub(crate) mask: Rc<Mask>,
   pub(crate) origin: Point<i32>,
 }
 

@@ -456,14 +456,12 @@ fn test_grid_longhand_importance_is_tracked_per_side() {
   );
   assert!(
     declarations
-      .importance
-      .longhands
+      .important_longhands()
       .contains(&LonghandId::GridColumnStart)
   );
   assert!(
     !declarations
-      .importance
-      .longhands
+      .important_longhands()
       .contains(&LonghandId::GridColumnEnd)
   );
 }

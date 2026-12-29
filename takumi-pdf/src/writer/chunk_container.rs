@@ -151,10 +151,7 @@ impl ChunkContainer {
     sc.serialize_settings().pdf_version().set_version(&mut pdf);
 
     if sc.serialize_settings().ascii_compatible
-      && !sc
-        .serialize_settings()
-        .validators()
-        .requires_binary_header()
+      && !sc.serialize_settings().validators().archival().is_some()
     {
       pdf.set_binary_marker(b"AAAA")
     }
@@ -162,23 +159,19 @@ impl ChunkContainer {
     // The structure tree is the bulk of a tagged document and compresses well,
     // so it moves into object streams, which exist from PDF 1.5 onwards like
     // the cross-reference stream that has to point at them.
-    let object_stream = if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf15 {
-      let mut tree = sc.new_chunk();
-      let root = self.non_stream.struct_tree_root.as_ref();
+    let mut tree = sc.new_chunk();
+    let root = self.non_stream.struct_tree_root.as_ref();
 
-      for chunk in self
-        .non_stream
-        .struct_elements
-        .iter()
-        .chain(root.map(|(_, chunk)| chunk))
-      {
-        chunk.renumber_into(&mut tree, |old| remapper.get(old));
-      }
+    for chunk in self
+      .non_stream
+      .struct_elements
+      .iter()
+      .chain(root.map(|(_, chunk)| chunk))
+    {
+      chunk.renumber_into(&mut tree, |old| remapper.get(old));
+    }
 
-      object_stream::pack(&tree, &mut remapped_ref, &mut pdf)
-    } else {
-      None
-    };
+    let object_stream = object_stream::pack(&tree, &mut remapped_ref, &mut pdf);
 
     if object_stream.is_some() {
       self.non_stream.struct_elements = None;
@@ -262,17 +255,12 @@ impl ChunkContainer {
       || self.non_stream.destination_profiles.is_some()
       || self.non_stream.struct_tree_root.is_some()
     {
-      let meta_ref = if sc.serialize_settings().xmp_metadata {
-        let meta_ref = remapped_ref.bump();
-        let xmp_buf = xmp.finish(None);
-        pdf
-          .stream(meta_ref, xmp_buf.as_bytes())
-          .pair(Name(b"Type"), Name(b"Metadata"))
-          .pair(Name(b"Subtype"), Name(b"XML"));
-        Some(meta_ref)
-      } else {
-        None
-      };
+      let meta_ref = remapped_ref.bump();
+      let xmp_buf = xmp.finish(None);
+      pdf
+        .stream(meta_ref, xmp_buf.as_bytes())
+        .pair(Name(b"Type"), Name(b"Metadata"))
+        .pair(Name(b"Subtype"), Name(b"XML"));
 
       let catalog_ref = remapped_ref.bump();
 
@@ -282,9 +270,7 @@ impl ChunkContainer {
         catalog.pages(remapper.get(pt.0));
       }
 
-      if let Some(meta_ref) = meta_ref {
-        catalog.metadata(meta_ref);
-      }
+      catalog.metadata(meta_ref);
 
       if let Some(oi) = &self.non_stream.destination_profiles {
         catalog.pair(Name(b"OutputIntents"), remapper.get(oi.0));
@@ -300,9 +286,7 @@ impl ChunkContainer {
         catalog.pair(Name(b"StructTreeRoot"), remapper.get(st.0));
         let mut mark_info = catalog.mark_info();
         mark_info.marked(true);
-        if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf16
-          && sc.serialize_settings().pdf_version() < PdfVersion::Pdf20
-        {
+        if sc.serialize_settings().pdf_version() < PdfVersion::Pdf20 {
           // We always set suspects to false because it's required by PDF/UA.
           mark_info.suspects(false);
         }
@@ -312,7 +296,8 @@ impl ChunkContainer {
       let write_doc_title = sc
         .serialize_settings()
         .validators()
-        .requires_display_doc_title();
+        .accessibility()
+        .is_some();
 
       if write_doc_title {
         catalog.viewer_preferences().display_doc_title(true);

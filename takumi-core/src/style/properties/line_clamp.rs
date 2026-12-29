@@ -3,8 +3,7 @@ use std::fmt;
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_string};
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, impl_css_enum,
-  tw::TailwindPropertyParser,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum, tw::TailwindPropertyParser,
 };
 
 /// `block-ellipsis`: `no-ellipsis | auto | <string>`. Inherited.
@@ -20,9 +19,7 @@ pub enum BlockEllipsis {
   String(String),
 }
 
-impl MakeComputed for BlockEllipsis {}
-impl Animatable for BlockEllipsis {}
-
+impl ComputedValue for BlockEllipsis {}
 impl<'i> FromCss<'i> for BlockEllipsis {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     if input
@@ -51,30 +48,25 @@ impl ToCss for BlockEllipsis {
   }
 }
 
-/// `continue`: `normal | collapse | -webkit-legacy`. Not inherited.
-///
-/// `collapse` turns the box into a fragmentation context that discards content past `max-lines`;
-/// `line-clamp` sets it. `-webkit-legacy`, which `-webkit-line-clamp` sets, does so only in a
-/// `display: -webkit-box` with `-webkit-box-orient: vertical`.
-/// <https://drafts.csswg.org/css-overflow-4/#continue>
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum Continue {
-  /// Default fragmentation behavior; content is not clamped.
-  #[default]
-  Normal,
-  /// Discard content past the `max-lines` limit.
-  Collapse,
-  /// Discard content past the `max-lines` limit in a vertical legacy `-webkit-box`.
-  WebkitLegacy,
+impl_css_enum! {
+  /// `continue`: `normal | collapse | -webkit-legacy`. Not inherited.
+  ///
+  /// `collapse` turns the box into a fragmentation context that discards content past `max-lines`;
+  /// `line-clamp` sets it. `-webkit-legacy`, which `-webkit-line-clamp` sets, does so only in a
+  /// `display: -webkit-box` with `-webkit-box-orient: vertical`.
+  /// <https://drafts.csswg.org/css-overflow-4/#continue>
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum Continue {
+    /// Default fragmentation behavior; content is not clamped.
+    #[default]
+    Normal => "normal",
+    /// Discard content past the `max-lines` limit.
+    Collapse => "collapse",
+    /// Discard content past the `max-lines` limit in a vertical legacy `-webkit-box`.
+    WebkitLegacy => "-webkit-legacy",
+  }
 }
-
-impl_css_enum!(
-  Continue,
-  "normal" => Continue::Normal,
-  "collapse" => Continue::Collapse,
-  "-webkit-legacy" => Continue::WebkitLegacy,
-);
 
 /// A CSS `<integer [1,∞]>`.
 fn parse_positive_integer<'i>(input: &mut Parser<'i>) -> ParseResult<'i, u32> {
@@ -139,9 +131,7 @@ impl From<Option<u32>> for MaxLines {
   }
 }
 
-impl MakeComputed for MaxLines {}
-impl Animatable for MaxLines {}
-
+impl ComputedValue for MaxLines {}
 impl<'i> FromCss<'i> for MaxLines {
   /// Blink's `MaxLines::ParseSingleValue`.
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
@@ -212,7 +202,7 @@ impl From<u32> for LineClamp {
   }
 }
 
-impl MakeComputed for LineClamp {}
+impl ComputedValue for LineClamp {}
 
 impl<'i> FromCss<'i> for LineClamp {
   /// Blink's `AlternativeLineClampShorthand::ParseShorthand`, with a `<string>` ellipsis too.
@@ -279,7 +269,7 @@ impl<'i> FromCss<'i> for LineClamp {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WebkitLineClamp(pub LineClamp);
 
-impl MakeComputed for WebkitLineClamp {}
+impl ComputedValue for WebkitLineClamp {}
 
 impl<'i> FromCss<'i> for WebkitLineClamp {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

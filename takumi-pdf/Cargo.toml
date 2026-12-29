@@ -1,6 +1,6 @@
 [package]
 name = "takumi-pdf"
-version = "0.23.1"
+version = "0.23.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Vector PDF output backend for takumi. Emits selectable, searchable text with embedded subset fonts."
@@ -10,7 +10,7 @@ rust-version = "1.101"
 
 [features]
 default = ["images", "svg", "font-face"]
-images = ["dep:png", "dep:zune-jpeg", "dep:image-webp"]
+images = ["dep:png", "takumi-core/webp-reader"]
 svg = ["takumi-core/svg"]
 # `@font-face` rules, whose files `needs` reports and `Fonts::load_font_file` takes.
 font-face = ["takumi-core/font-face"]
@@ -18,26 +18,17 @@ font-face = ["takumi-core/font-face"]
 [dependencies]
 typed-builder.workspace = true
 bumpalo.workspace = true
-flate2.workspace = true
-float-cmp.workspace = true
 indexmap.workspace = true
-itoa.workspace = true
 pdf-writer.workspace = true
 rustc-hash.workspace = true
 siphasher.workspace = true
 skrifa.workspace = true
-kurbo.workspace = true
-log.workspace = true
-write-fonts.workspace = true
 xmp-writer.workspace = true
 yoke.workspace = true
+zlib-rs.workspace = true
 
 [dependencies.icu_normalizer]
 workspace = true
-
-[dependencies.image-webp]
-workspace = true
-optional = true
 
 [dependencies.png]
 workspace = true
@@ -47,13 +38,9 @@ optional = true
 workspace = true
 features = ["union", "const_new", "write"]
 
-[dependencies.zune-jpeg]
-workspace = true
-optional = true
-
 [dependencies.takumi-core]
 path = "../takumi-core"
-version = "0.41.1"
+version = "0.41.2"
 default-features = false
 features = ["woff2", "png", "fragmentation"]
 
@@ -67,7 +54,7 @@ features = ["html"]
 
 [dev-dependencies]
 criterion.workspace = true
-pretty_assertions.workspace = true
+fdeflate.workspace = true
 
 [[bench]]
 name = "images"

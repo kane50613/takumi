@@ -5,3 +5,5 @@ dist
 .vercel
 .claude
 skills-lock.json
+/takumi-*/LICENSE
+/takumi-*/npm/**/LICENSE

@@ -10,8 +10,10 @@ use super::{extract_arbitrary_value, is_ident, rule::TwSelector};
 use crate::{
   style::{
     FromCssStr, Length, ToCss,
-    media_query::{ContainerQuery, MediaQueryList, is_media_length, viewport_width_matches},
-    selector::{PseudoClass, PseudoElement, SelectorImpl, TakumiSelectorParser},
+    rules::{
+      media_query::{ContainerQuery, MediaQueryList, is_media_length, viewport_width_matches},
+      selector::{PseudoClass, PseudoElement, SelectorImpl, TakumiSelectorParser},
+    },
   },
   viewport::Viewport,
 };
@@ -820,7 +822,7 @@ fn split_top_level(token: &str, separator: u8) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
   use super::{Breakpoint, Variant, Variants, condition, pseudo_class, split_variant};
-  use crate::{style::selector::PseudoElement, viewport::Viewport};
+  use crate::{style::rules::selector::PseudoElement, viewport::Viewport};
 
   #[test]
   fn structural_variants_compile_to_pseudo_classes() {

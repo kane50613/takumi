@@ -5,9 +5,9 @@ use cssparser::{
 };
 
 use crate::style::{
-  AbsoluteColor, Animatable, AspectRatio, FlexDirection, FromCss, FromCssStr, Length, MakeComputed,
-  NonNegative, ParseMode, ParseResult, Size, SizingContext, ToCss, ValueError, discrete,
-  merge_token_lists, merged_token_len,
+  AbsoluteColor, AspectRatio, ComputedValue, FromCss, FromCssStr, Length, NonNegative, ParseMode,
+  ParseResult, Size, SizingContext, ToCss, ValueError, discrete, impl_css_enum, merge_token_lists,
+  merged_token_len,
   tw::{Namespace, TailwindPropertyParser},
   unexpected_token,
 };
@@ -55,15 +55,13 @@ impl From<Length> for FlexBasis {
   }
 }
 
-impl MakeComputed for FlexBasis {
+impl ComputedValue for FlexBasis {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Self::Size(size) = self {
       size.make_computed(sizing);
     }
   }
-}
 
-impl Animatable for FlexBasis {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -146,9 +144,7 @@ pub enum FlexWrap {
   BalanceReverse,
 }
 
-impl MakeComputed for FlexWrap {}
-
-impl Animatable for FlexWrap {}
+impl ComputedValue for FlexWrap {}
 
 impl<'i> FromCss<'i> for FlexWrap {
   const VALID_TOKENS: &'static [&'static str] = &["nowrap", "wrap", "wrap-reverse", "balance"];
@@ -231,9 +227,7 @@ impl FlexLineCount {
   }
 }
 
-impl MakeComputed for FlexLineCount {}
-
-impl Animatable for FlexLineCount {}
+impl ComputedValue for FlexLineCount {}
 
 impl<'i> FromCss<'i> for FlexLineCount {
   const VALID_TOKENS: &'static [&'static str] = &["<number>"];
@@ -435,9 +429,26 @@ const FLEX_TOKEN_LISTS: &[&[&str]] = &[&["none", "auto", "<number>"], FlexBasis:
 
 const FLEX_TOKENS: [&str; merged_token_len(FLEX_TOKEN_LISTS)] = merge_token_lists(FLEX_TOKEN_LISTS);
 
-impl MakeComputed for Flex {
+impl ComputedValue for Flex {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.basis.make_computed(sizing);
+  }
+}
+
+impl_css_enum! {
+  /// The `flex-direction` property.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum FlexDirection {
+    /// Items are laid out in the same direction as the text direction (left-to-right for English)
+    #[default]
+    Row => "row",
+    /// Items are laid out perpendicular to the text direction (top-to-bottom)
+    Column => "column",
+    /// Items are laid out in the opposite direction to the text direction (right-to-left for English)
+    RowReverse => "row-reverse",
+    /// Items are laid out opposite to the column direction (bottom-to-top)
+    ColumnReverse => "column-reverse",
   }
 }
 

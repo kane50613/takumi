@@ -19,11 +19,10 @@ use self::outlines::Outlines;
 use crate::{
   Fonts,
   context::RenderContext,
+  diagnostics::Warnings,
   error::Result,
   geometry::Size,
-  layout::{
-    inline::GraphemeImages, needs::RenderNeeds, node::Node, omissions::Omissions, tree::RenderNode,
-  },
+  layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node, omissions, tree::RenderNode},
   resources::{cache::Cache, image::ImageSource as DecodedImage},
   scene::Scene,
   style::{Affine, ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
@@ -84,8 +83,9 @@ impl PaintTree {
 
 impl PaintTreeOptions<'_> {
   /// The styled render tree of `node`.
-  fn into_render_tree(self) -> RenderNode {
+  fn into_render_tree(self, warnings: &Warnings) -> RenderNode {
     let context = RenderContext::builder()
+      .warnings(warnings.clone())
       .fonts(
         self
           .fonts
@@ -105,16 +105,16 @@ impl PaintTreeOptions<'_> {
 }
 
 /// What `options.node` needs fetched before it paints; see [`RenderNode::needs`].
-pub fn paint_tree_needs(options: PaintTreeOptions<'_>) -> RenderNeeds {
-  options.into_render_tree().needs()
+pub fn paint_tree_needs(options: PaintTreeOptions<'_>, warnings: &Warnings) -> RenderNeeds {
+  options.into_render_tree(warnings).needs()
 }
 
 /// Lays out `options.node` and records what painting it would draw.
-pub fn paint_tree(options: PaintTreeOptions<'_>) -> Result<PaintTree> {
+pub fn paint_tree(options: PaintTreeOptions<'_>, warnings: &Warnings) -> Result<PaintTree> {
   let viewport = options.viewport;
-  let root = options.into_render_tree();
+  let root = options.into_render_tree(warnings);
 
-  Omissions::default().report(&root);
+  omissions::report(&root);
 
   let scene = Scene::lay_out(root, viewport, false)?;
   let Size { width, height } = scene.size;

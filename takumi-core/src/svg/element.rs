@@ -1,11 +1,11 @@
 //! The SVG elements takumi knows, and the CSS declarations their attributes stand for.
 
-use std::{str::FromStr, sync::Arc};
+use std::sync::Arc;
 
 use crate::{
-  layout::node::Name,
+  layout::{node::Name, preset::Preset},
   path_data::PathData,
-  style::{CssInput, ParseMode, PropertyId, Style, StyleDeclaration, SvgPath, Transforms},
+  style::{ParseMode, PropertyId, Style, StyleDeclaration, SvgPath, Transforms},
 };
 
 /// The SVG elements takumi lays out, and the kinds of node it keeps in the tree for selectors.
@@ -156,13 +156,14 @@ impl SvgElementKind {
   /// Blink's `svg.css` for the element: clipped overflow, and the transform origin that puts
   /// percentages and offsets at the viewport corner.
   pub(crate) fn preset(self, outermost: bool) -> Option<Arc<Style>> {
-    let css = match (self.clips_overflow(outermost), outermost) {
-      (true, _) => "overflow: hidden; transform-origin: 0 0",
-      (false, false) => "transform-origin: 0 0",
-      (false, true) => return None,
-    };
+    static CLIPPED: Preset = Preset::new("overflow: hidden; transform-origin: 0 0");
+    static INNER: Preset = Preset::new("transform-origin: 0 0");
 
-    Style::from_str(css).ok().map(Arc::new)
+    match (self.clips_overflow(outermost), outermost) {
+      (true, _) => Some(CLIPPED.style().clone()),
+      (false, false) => Some(INNER.style().clone()),
+      (false, true) => None,
+    }
   }
 
   /// The declarations the element's presentation attributes stand for, as Blink's
@@ -184,10 +185,7 @@ impl SvgElementKind {
           let white_space = if value == "preserve" { "pre" } else { "nowrap" };
 
           if let Ok(declarations) = PropertyId::from_kebab_case("white-space")
-            .parse_css_input_declarations(
-              CssInput::Str(white_space.into()),
-              ParseMode::SvgAttribute,
-            )
+            .parse_text(white_space, ParseMode::SvgAttribute)
           {
             for declaration in declarations {
               style.push(declaration, false);
@@ -209,8 +207,8 @@ impl SvgElementKind {
             _ => value,
           };
 
-          if let Ok(declarations) = PropertyId::from_kebab_case(name)
-            .parse_css_input_declarations(CssInput::Str(value.into()), ParseMode::SvgAttribute)
+          if let Ok(declarations) =
+            PropertyId::from_kebab_case(name).parse_text(value, ParseMode::SvgAttribute)
           {
             for declaration in declarations {
               style.push(declaration, false);

@@ -422,6 +422,7 @@ fn nearest_texel(coordinate: f32, size: u32) -> usize {
 }
 
 #[inline]
+#[optimize(speed)]
 fn interpolate_bilinear(
   image: ResolvedSource<'_>,
   bilerp: Bilerp,
@@ -446,6 +447,7 @@ fn interpolate_bilinear(
 
 impl Bilerp {
   /// [`bilerp_clamp`] over `pixels`, compiled once per pipeline so the texel reads inline.
+  #[optimize(speed)]
   fn sample(self, pixels: &[[u8; 4]], width: u32, height: u32, x: f32, y: f32) -> [u8; 4] {
     let tap = |x: usize, y: usize| pixels[y * width as usize + x];
 

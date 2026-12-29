@@ -18,7 +18,7 @@ This renders an HTML file to an A4 PDF. It needs `takumi-core` with the `html` f
 use std::{error::Error, fs, sync::Arc};
 
 use takumi_core::{
-  Fonts,
+  Fonts, diagnostics::Warnings,
   html::{FromHtmlOptions, parse_html},
   resources::font::FontResource,
   style::StyleSheet,
@@ -29,7 +29,8 @@ fn main() -> Result<(), Box<dyn Error>> {
   let mut fonts = Fonts::default();
   fonts.register(FontResource::new(fs::read("Geist.woff2")?))?;
 
-  let html = parse_html(&fs::read_to_string("invoice.html")?, FromHtmlOptions::default())?;
+  let warnings = Warnings::empty();
+  let html = parse_html(&fs::read_to_string("invoice.html")?, FromHtmlOptions::default(), &warnings)?;
   let pdf = render(
     PdfOptions::builder()
       .node(html.node)
@@ -37,6 +38,7 @@ fn main() -> Result<(), Box<dyn Error>> {
       .page(PageOptions::A4)
       .fonts(&fonts)
       .build(),
+    &warnings,
   )?;
 
   fs::write("invoice.pdf", pdf)?;

@@ -1,12 +1,16 @@
 use std::mem;
 
-use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
+use crate::{
+  pixel_budget::{PixelBudget, area},
+  pixmap::{Pixmap, PixmapMut, PixmapRef},
+};
 #[cfg(feature = "svg")]
 use takumi_core::Error;
 use takumi_core::{
   filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
   paint::SpreadMethod,
+  resources::image::within_raster_pixel_budget,
   scene::SceneBounds,
 };
 
@@ -22,13 +26,10 @@ use crate::{
   sampler::{ImageFilter, ImageShader},
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
   style::{
-    AbsoluteColor, Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
-    SizingContext, map_filter_bounds_in_layer,
+    Affine, BlendMode, Color, Filter, ImageScalingAlgorithm, MapDirection,
+    map_filter_bounds_in_layer,
   },
-  within_pixmap_pixel_budget,
 };
-#[cfg(feature = "svg")]
-use takumi_core::resources::image::ImageError;
 
 /// Draws the premultiplied `dst` over a shadow pixel of colour `under_rgb` and coverage
 /// `under_alpha`, as source-over does.
@@ -249,11 +250,11 @@ impl Backdrop {
         origin: layer.origin,
       },
       &filters,
-      &context.sizing,
+      context,
       scale,
-      context.current_color,
       reference_box,
       desired,
+      &canvas.budget,
     )?
     else {
       return Ok(None);
@@ -374,7 +375,7 @@ impl FilterImage {
     let target = CanvasViewport::covering(bounds)?.clamp_bounds(bounds)?;
     // Bounds past the pixmap budget keep to the max texture size from their corner, as cc clamps a
     // render surface.
-    let target = if within_pixmap_pixel_budget(Size::new(target.width, target.height)) {
+    let target = if within_raster_pixel_budget(target.width, target.height) {
       target
     } else {
       clamp_to_max_texture_size(target)
@@ -428,11 +429,11 @@ impl FilterImage {
 pub(crate) fn filter_image(
   mut image: FilterImage,
   filters: &[Filter],
-  sizing: &SizingContext,
+  context: &RenderContext,
   scale: Point<f32>,
-  current_color: AbsoluteColor,
   reference_box: SceneBounds,
   desired: SceneBounds,
+  budget: &PixelBudget,
 ) -> Result<Option<FilterImage>> {
   // A scale past `f32` spreads nothing it could bound.
   let scale = scale.map(|axis| if axis.is_finite() { axis } else { 0.0 });
@@ -447,7 +448,7 @@ pub(crate) fn filter_image(
   for index in (0..filters.len().saturating_sub(1)).rev() {
     wanted_after[index] = filters[index + 1].map_bounds(
       wanted_after[index + 1],
-      sizing,
+      &context.sizing,
       scale,
       reference_box,
       MapDirection::Reverse,
@@ -455,6 +456,8 @@ pub(crate) fn filter_image(
   }
 
   for (index, filter) in filters.iter().enumerate() {
+    budget.spend(area(image.pixmap.size()))?;
+
     if let Some(tables) = filter.transfer_tables() {
       color_filters.push_tables(tables);
       continue;
@@ -473,12 +476,18 @@ pub(crate) fn filter_image(
 
     match filter {
       Filter::Blur(blur) => {
-        let radius = blur.to_px(sizing, 1.0);
+        let radius = blur.to_px(&context.sizing, 1.0);
         // The blur fills what it writes toward `wanted` from what lies within its reach of it.
-        let reach = filter.map_bounds(wanted, sizing, scale, reference_box, MapDirection::Reverse);
+        let reach = filter.map_bounds(
+          wanted,
+          &context.sizing,
+          scale,
+          reference_box,
+          MapDirection::Reverse,
+        );
         let written = filter.map_bounds(
           image.bounds(),
-          sizing,
+          &context.sizing,
           scale,
           reference_box,
           MapDirection::Forward,
@@ -494,6 +503,7 @@ pub(crate) fn filter_image(
 
         let (width, height) = (image.pixmap.width(), image.pixmap.height());
 
+        budget.spend(area(image.pixmap.size()))?;
         apply_blur_rgba_bytes(
           image.pixmap.data_mut(),
           width,
@@ -510,8 +520,9 @@ pub(crate) fn filter_image(
           width: image.pixmap.width() as f32,
           height: image.pixmap.height() as f32,
         };
-        let shadow = SizedShadow::from_text_shadow(drop_shadow, sizing, current_color, size);
-        let Some(mask) = ShadowMask::of(image.pixmap.as_ref(), &shadow, scale)? else {
+        let shadow =
+          SizedShadow::from_text_shadow(drop_shadow, &context.sizing, context.current_color, size);
+        let Some(mask) = ShadowMask::of(image.pixmap.as_ref(), &shadow, scale, budget)? else {
           continue;
         };
         let written = mask
@@ -529,12 +540,13 @@ pub(crate) fn filter_image(
         );
 
         image = next;
+        budget.spend(area(image.pixmap.size()))?;
         mask.composite_under(&mut image.pixmap.as_mut(), at, shadow.color);
       }
       #[cfg(feature = "svg")]
       Filter::Reference(reference) => {
         let Some(svg) = reference
-          .filter(reference_box)
+          .filter_with_cache(context.cache(), reference_box)
           .map_err(Error::ImageResolveError)?
         else {
           // An invalid filter reference hides the element.
@@ -562,8 +574,7 @@ pub(crate) fn filter_image(
           reference_box.top - image.origin.y,
         );
 
-        apply_to_layer(&svg, image.pixmap.data_mut(), width, height, at)
-          .ok_or(Error::ImageResolveError(ImageError::InvalidPixmapSize))?;
+        apply_to_layer(&svg, image.pixmap.data_mut(), width, height, at, budget)?;
       }
       _ => {}
     }
@@ -586,7 +597,12 @@ struct ShadowMask {
 
 impl ShadowMask {
   /// The shadow `source`, a layer drawn at `scale`, casts, or none where it casts nothing.
-  fn of(source: PixmapRef<'_>, shadow: &SizedShadow, scale: Point<f32>) -> Result<Option<Self>> {
+  fn of(
+    source: PixmapRef<'_>,
+    shadow: &SizedShadow,
+    scale: Point<f32>,
+    budget: &PixelBudget,
+  ) -> Result<Option<Self>> {
     let (source_width, source_height) = (source.width(), source.height());
     let shadow_alpha = shadow.color.0[3];
 
@@ -614,6 +630,9 @@ impl ShadowMask {
     let Some(area) = checked_area(width, height, 1) else {
       return Ok(None);
     };
+
+    budget.spend(area as u64)?;
+
     let mut alpha = vec![0; area];
 
     for y in 0..bounds.height {
@@ -694,7 +713,7 @@ mod tests {
     Fonts, RenderOptions,
     layout::node::Node,
     render,
-    style::{Angle, Color, Length, PercentageNumber},
+    style::{Angle, Color, Length, PercentageNumber, SizingContext},
     viewport::Viewport,
   };
 
@@ -746,6 +765,7 @@ mod tests {
         .node(node)
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
   }
@@ -768,11 +788,21 @@ mod tests {
     assert_eq!(bounds(&middle_rows), Some((1, 1, 3, 1)));
   }
 
+  /// The context of a box in a viewport `size` wide and high.
+  fn context(size: u32) -> RenderContext {
+    RenderContext::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::new((size, size)))
+          .build(),
+      )
+      .build()
+  }
+
   /// `pixel` once `filters` run over it.
   fn filtered(pixel: [u8; 4], filters: &[Filter]) -> [u8; 4] {
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((1, 1)))
-      .build();
+    let context = context(1);
     let image = FilterImage {
       pixmap: Pixmap::from_vec(pixel.to_vec(), Size::new(1, 1)).unwrap(),
       origin: Point { x: 0, y: 0 },
@@ -782,21 +812,44 @@ mod tests {
     filter_image(
       image,
       filters,
-      &sizing,
+      &context,
       UNSCALED,
-      AbsoluteColor::BLACK,
       bounds,
       bounds,
+      &PixelBudget::default(),
     )
     .unwrap()
     .map_or([0; 4], |image| image.pixmap.as_ref().pixels()[0])
   }
 
+  #[test]
+  fn a_shadow_spends_the_room_its_blur_needs() {
+    let mut pixmap = Pixmap::new(Size::new(4, 4)).unwrap();
+
+    pixmap.data_mut().fill(255);
+
+    let shadow = SizedShadow {
+      offset_x: 0.0,
+      offset_y: 0.0,
+      blur_radius: 100.0,
+      spread_radius: 0.0,
+      color: Color::black(),
+    };
+
+    assert!(
+      ShadowMask::of(
+        pixmap.as_ref(),
+        &shadow,
+        UNSCALED,
+        &PixelBudget::new(10_000)
+      )
+      .is_err()
+    );
+  }
+
   /// A square of red, `blur` run over it in a layer drawn at `scale`.
   fn blurred(blur: f32, scale: Point<f32>) -> Vec<u8> {
-    let sizing = SizingContext::builder()
-      .viewport(Viewport::new((64, 64)))
-      .build();
+    let context = context(64);
     let mut pixels = vec![0u8; 64 * 64 * 4];
 
     for y in 24..40 {
@@ -813,11 +866,11 @@ mod tests {
     let filtered = filter_image(
       image,
       &[Filter::Blur(Length::Px(blur))],
-      &sizing,
+      &context,
       scale,
-      AbsoluteColor::BLACK,
       bounds,
       bounds,
+      &PixelBudget::default(),
     )
     .unwrap()
     .unwrap();
@@ -930,6 +983,7 @@ mod tests {
       PixmapRef::from_bytes(image.as_raw(), Size::new(16, 16)).unwrap(),
       &shadow,
       UNSCALED,
+      &PixelBudget::default(),
     )?;
 
     Ok(())

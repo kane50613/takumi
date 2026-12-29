@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult,
-  SizingContext, ToCss, ValueError, discrete, lerp,
+  AbsoluteColor, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult,
+  SizingContext, ToCss, ValueError, discrete, impl_length_variant, lerp,
 };
 
 /// `tab-size`, as Blink's `TabSize`: tab stops a number of space advances, or a length, apart.
@@ -39,15 +39,9 @@ impl TabSize {
   }
 }
 
-impl MakeComputed for TabSize {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl ComputedValue for TabSize {
+  impl_length_variant!(make_computed);
 
-impl Animatable for TabSize {
   fn interpolate(
     &mut self,
     from: &Self,

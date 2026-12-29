@@ -6,10 +6,11 @@ use std::{
   iter::once,
   ops::Range,
   slice::ChunksExact,
+  sync::Arc,
 };
 
-use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
 use png::chunk::{acTL, fcTL};
+use takumi_core::diagnostics::Warnings;
 use takumi_core::resources::{
   image_buffer::rgba_len,
   png_encoder::{Pixels, PngEncoding, write_image_data},
@@ -28,6 +29,7 @@ use crate::{
   Result,
   error::Error,
   gif::write_gif,
+  jpeg::write_jpeg,
   palette::Palette,
   render::{FrameSpan, SequentialScene, frame_spans},
   webp::{encode_animated_webp, has_any_alpha_pixel, write_webp_lossless},
@@ -72,8 +74,7 @@ pub enum OutputFormat {
     quality: Quality,
   },
 
-  /// Lossy WebP (VP8). Native-only — the wasm `image-webp` backend cannot encode
-  /// lossy WebP; use [`WebPLossless`](OutputFormat::WebPLossless) there.
+  /// Lossy WebP (VP8). On WASM use [`WebPLossless`](OutputFormat::WebPLossless).
   #[cfg(not(target_arch = "wasm32"))]
   WebP {
     /// Encoding quality.
@@ -109,7 +110,7 @@ impl OutputFormat {
 pub struct Bitmap {
   width: u32,
   height: u32,
-  data: Vec<u8>,
+  data: Arc<Vec<u8>>,
 }
 
 impl Bitmap {
@@ -130,16 +131,16 @@ impl Bitmap {
 
   /// Consumes the bitmap into its raw RGBA byte buffer.
   pub fn into_raw(self) -> Vec<u8> {
-    self.data
+    Arc::unwrap_or_clone(self.data)
   }
 
   /// Builds a bitmap from raw RGBA bytes, row-major, 4 bytes per pixel. Returns
   /// `None` when `data.len()` is not `width * height * 4`.
   pub fn from_raw(width: u32, height: u32, data: Vec<u8>) -> Option<Self> {
-    (data.len() == rgba_len(width, height)?).then_some(Self {
+    (data.len() == rgba_len(width, height)?).then(|| Self {
       width,
       height,
-      data,
+      data: Arc::new(data),
     })
   }
 
@@ -157,7 +158,7 @@ impl Bitmap {
     Self {
       width,
       height,
-      data: pixel.repeat(len / 4),
+      data: Arc::new(pixel.repeat(len / 4)),
     }
   }
 
@@ -172,7 +173,7 @@ impl Bitmap {
     Self {
       width,
       height,
-      data,
+      data: Arc::new(data),
     }
   }
 
@@ -197,7 +198,7 @@ impl Bitmap {
   }
 
   pub(crate) fn pixels_mut(&mut self) -> &mut [[u8; 4]] {
-    self.data.as_chunks_mut::<4>().0
+    Arc::make_mut(&mut self.data).as_chunks_mut::<4>().0
   }
 
   /// The pixels with their coordinates, row-major.
@@ -223,7 +224,7 @@ impl Bitmap {
   pub(crate) fn put_pixel(&mut self, x: u32, y: u32, pixel: [u8; 4]) {
     let index = self.index(x, y);
 
-    self.data.as_chunks_mut().0[index] = pixel;
+    self.pixels_mut()[index] = pixel;
   }
 
   /// The `width` by `height` region whose top-left pixel is `(x, y)`, or none when it is empty or
@@ -250,8 +251,14 @@ impl Bitmap {
     Self {
       width,
       height,
-      data,
+      data: Arc::new(data),
     }
+  }
+
+  /// Whether both have the same size and pixels, which a frame shown again shares.
+  pub(crate) fn is_same(&self, other: &Self) -> bool {
+    self.dimensions() == other.dimensions()
+      && (Arc::ptr_eq(&self.data, &other.data) || self.data == other.data)
   }
 
   fn index(&self, x: u32, y: u32) -> usize {
@@ -371,10 +378,6 @@ impl GifClock {
   }
 }
 
-/// Most pixels a JPEG gets optimized Huffman tables for. jpeg-encoder keeps every block of the
-/// image to count its symbols first, about 9 bytes a pixel at 4:4:4, where standard tables stream.
-const OPTIMIZED_JPEG_MAX_PIXELS: u64 = 1 << 22;
-
 /// Clamps a frame duration to the 16-bit APNG delay numerator, in milliseconds.
 fn duration_ms_to_apng_delay(duration_ms: u32) -> u16 {
   duration_ms.min(u16::MAX as u32) as u16
@@ -388,22 +391,15 @@ pub fn write_image<T: Write>(
 ) -> Result<()> {
   match format {
     OutputFormat::Jpeg { quality } => {
-      let mut encoder = JpegEncoder::new(destination, quality.get());
-
-      // 4:2:0 blurs colored text edges, and zune-jpeg 0.5 misreads the
-      // optimized Huffman tables jpeg-encoder writes alongside it.
-      encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
-      encoder.set_optimized_huffman_tables(
-        u64::from(image.width()) * u64::from(image.height()) <= OPTIMIZED_JPEG_MAX_PIXELS,
-      );
-      encoder
-        .encode(
-          image.as_raw(),
+      write_jpeg(
+        image.as_raw(),
+        (
           u16::try_from(image.width()).map_err(Error::encode)?,
           u16::try_from(image.height()).map_err(Error::encode)?,
-          JpegColorType::Rgba,
-        )
-        .map_err(Error::encode)?;
+        ),
+        quality.get(),
+        destination,
+      )?;
     }
     OutputFormat::Png => {
       let mut encoder = png::Encoder::new(destination, image.width(), image.height());
@@ -604,9 +600,7 @@ where
 }
 
 fn shows_same_image<F: Borrow<AnimationFrame>>(a: &F, b: &F) -> bool {
-  let (a, b) = (&a.borrow().image, &b.borrow().image);
-
-  a.dimensions() == b.dimensions() && a.as_raw() == b.as_raw()
+  a.borrow().image.is_same(&b.borrow().image)
 }
 
 /// Encode a sequence of RGBA frames into an animated PNG and write to `destination`.
@@ -778,6 +772,10 @@ impl FrameRegion {
     current: &Bitmap,
     same: impl Fn(&[u8; 4], &[u8; 4]) -> bool,
   ) -> Option<Self> {
+    if Arc::ptr_eq(&previous.data, &current.data) {
+      return None;
+    }
+
     let mut rows: Option<(u32, u32)> = None;
     let (mut left, mut right) = (current.width(), 0);
 
@@ -885,6 +883,7 @@ pub fn write_animation<W: Write>(
   fps: u32,
   format: AnimationFormat,
   destination: &mut W,
+  warnings: &Warnings,
 ) -> Result<()> {
   let max_fps = format.max_fps();
   if fps > max_fps {
@@ -899,7 +898,7 @@ pub fn write_animation<W: Write>(
   #[cfg(feature = "rayon")]
   {
     encode_frames(
-      ChunkedFrames::new(scenes, &spans),
+      ChunkedFrames::new(scenes, &spans, warnings),
       &spans,
       format,
       destination,
@@ -908,7 +907,7 @@ pub fn write_animation<W: Write>(
   #[cfg(not(feature = "rayon"))]
   {
     encode_frames(
-      sequential_frames(scenes, &spans),
+      sequential_frames(scenes, &spans, warnings),
       &spans,
       format,
       destination,
@@ -941,6 +940,7 @@ pub(crate) fn frame_batch_len() -> usize {
 /// and the last painted one paints no more.
 #[cfg(feature = "rayon")]
 struct ChunkedFrames<'a, 'g> {
+  warnings: &'a Warnings,
   scenes: &'a [SequentialScene<'g>],
   spans: &'a [FrameSpan],
   next: usize,
@@ -950,8 +950,13 @@ struct ChunkedFrames<'a, 'g> {
 
 #[cfg(feature = "rayon")]
 impl<'a, 'g> ChunkedFrames<'a, 'g> {
-  fn new(scenes: &'a [SequentialScene<'g>], spans: &'a [FrameSpan]) -> Self {
+  fn new(
+    scenes: &'a [SequentialScene<'g>],
+    spans: &'a [FrameSpan],
+    warnings: &'a Warnings,
+  ) -> Self {
     Self {
+      warnings,
       scenes,
       spans,
       next: 0,
@@ -984,10 +989,11 @@ impl Iterator for ChunkedFrames<'_, '_> {
     self.next += chunk.len();
 
     // `PreparedScene` is not `Send`: each worker prepares and reuses its own copy.
+    let scenes = self.scenes;
     let samples: Vec<_> = chunk
       .par_iter()
       .map_init(
-        || prepare_scenes(self.scenes),
+        || prepare_scenes(scenes),
         |prepared, &span| render_span(prepared, span),
       )
       .collect();
@@ -995,21 +1001,18 @@ impl Iterator for ChunkedFrames<'_, '_> {
     // Only the last sample of a chunk can paint a span not yet rendered.
     let next = self.spans.get(self.next);
 
-    self.ready.extend(
-      chunk
-        .iter()
-        .zip(samples)
-        .enumerate()
-        .map(|(index, (&span, sample))| {
-          let sample = sample?;
+    self.ready.extend(chunk.iter().zip(samples).enumerate().map(
+      |(index, (&span, (sample, frame)))| {
+        self.warnings.replay(&frame);
+        let sample = sample?;
 
-          Ok(if index + 1 == chunk.len() {
-            self.held.keep(span, sample, next)
-          } else {
-            sample.into_frame(span)
-          })
-        }),
-    );
+        Ok(if index + 1 == chunk.len() {
+          self.held.keep(span, sample, next)
+        } else {
+          sample.into_frame(span)
+        })
+      },
+    ));
     self.ready.pop_front()
   }
 }
@@ -1018,8 +1021,6 @@ impl Iterator for ChunkedFrames<'_, '_> {
 mod tests {
   use std::{assert_matches, borrow::Cow, io::Cursor, mem::MaybeUninit, slice::from_raw_parts};
 
-  use gif::{ColorOutput, DecodeOptions};
-  use jpeg_encoder::{ColorType as JpegColorType, Encoder as JpegEncoder, SamplingFactor};
   use libwebp_sys::{WEBP_CSP_MODE::MODE_RGBA, *};
   use takumi_core::Error;
 
@@ -1028,6 +1029,8 @@ mod tests {
     OutputFormat, Quality, write_animated_gif, write_animated_png, write_animated_webp,
     write_image,
   };
+
+  use crate::gif::tests::play;
 
   fn mk_frame(image: Bitmap, duration_ms: u32) -> AnimationFrame {
     AnimationFrame { image, duration_ms }
@@ -1170,21 +1173,10 @@ mod tests {
     )
     .unwrap();
 
-    let mut decoder_options = DecodeOptions::new();
-
-    decoder_options.set_color_output(ColorOutput::RGBA);
-
-    let mut decoder = decoder_options.read_info(Cursor::new(&bytes)).unwrap();
-    let mut shown = Vec::new();
-    let mut corner = Vec::new();
-
-    while let Some(frame) = decoder.read_next_frame().unwrap() {
-      // A transparent pixel leaves the one before it on the canvas.
-      if frame.buffer[3] != 0 {
-        corner = frame.buffer[..4].to_vec();
-      }
-      shown.push((frame.delay, corner.clone()));
-    }
+    let shown: Vec<_> = play(&bytes)
+      .into_iter()
+      .map(|frame| (frame.delay, frame.pixels[0].to_vec()))
+      .collect();
 
     assert_eq!(
       shown,
@@ -1256,45 +1248,8 @@ mod tests {
     );
     assert!(encode_result.is_ok(), "failed to encode animated gif");
 
-    let mut decoder_options = DecodeOptions::new();
-    decoder_options.set_color_output(ColorOutput::RGBA);
-    let decode_result = decoder_options.read_info(Cursor::new(&bytes));
-    assert!(decode_result.is_ok(), "failed to decode animated gif");
-
-    let mut decoder = match decode_result {
-      Ok(decoder) => decoder,
-      Err(_) => return,
-    };
-    let frame_one = decoder.read_next_frame();
-    assert!(frame_one.is_ok(), "missing first decoded gif frame");
-    let frame_one = match frame_one {
-      Ok(frame_one) => frame_one,
-      Err(_) => return,
-    };
-    assert!(frame_one.is_some(), "missing first decoded gif frame");
-    let Some(frame_one) = frame_one else {
-      return;
-    };
-    assert_eq!(frame_one.delay, 5);
-
-    let frame_two = decoder.read_next_frame();
-    assert!(frame_two.is_ok(), "missing second decoded gif frame");
-    let frame_two = match frame_two {
-      Ok(frame_two) => frame_two,
-      Err(_) => return,
-    };
-    assert!(frame_two.is_some(), "missing second decoded gif frame");
-    let Some(frame_two) = frame_two else {
-      return;
-    };
-    assert_eq!(frame_two.delay, 1);
-
-    let frame_three = decoder.read_next_frame();
-    assert!(frame_three.is_ok(), "unexpected decoder error");
-    assert!(
-      frame_three.unwrap_or(None).is_none(),
-      "only two frames should be encoded"
-    );
+    let delays: Vec<_> = play(&bytes).iter().map(|frame| frame.delay).collect();
+    assert_eq!(delays, [5, 1]);
 
     assert!(
       bytes
@@ -1329,38 +1284,18 @@ mod tests {
   }
 
   #[test]
-  fn a_large_jpeg_streams_with_standard_huffman_tables() {
-    let (width, height) = (2048_u16, 2049_u16);
-    let data: Vec<u8> = (0..u32::from(width) * u32::from(height) * 4)
-      .map(|index| (index.wrapping_mul(2_654_435_761) >> 24) as u8 | 0x80)
-      .collect();
-    let image = Bitmap::from_raw(width.into(), height.into(), data.clone()).unwrap();
-    let mut written = Vec::new();
-    let mut standard = Vec::new();
-    let mut encoder = JpegEncoder::new(&mut standard, Quality::default().get());
-
-    write_image(
-      &image,
-      &mut written,
-      OutputFormat::Jpeg {
-        quality: Quality::default(),
-      },
-    )
-    .unwrap();
-    encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
-    encoder
-      .encode(&data, width, height, JpegColorType::Rgba)
-      .unwrap();
-
-    assert!(written == standard);
-  }
-
-  #[test]
-  fn write_png_rejects_an_empty_image() {
+  fn write_image_rejects_an_empty_image() {
     for (width, height) in [(0, 1), (1, 0), (0, 0)] {
       let image = Bitmap::from_raw(width, height, Vec::new()).unwrap();
 
-      assert!(write_image(&image, &mut Vec::new(), OutputFormat::Png).is_err());
+      for format in [
+        OutputFormat::Png,
+        OutputFormat::Jpeg {
+          quality: Quality::default(),
+        },
+      ] {
+        assert!(write_image(&image, &mut Vec::new(), format).is_err());
+      }
     }
   }
 

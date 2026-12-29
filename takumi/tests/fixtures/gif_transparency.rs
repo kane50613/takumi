@@ -1,5 +1,3 @@
-use std::io::Cursor;
-
 use takumi::{prelude::*, write_animated_gif};
 
 use crate::test_utils::generated_path;
@@ -46,15 +44,21 @@ fn gif_transparency_past_256_colors() {
   )
   .expect("write golden");
 
-  let mut options = gif::DecodeOptions::new();
-  options.set_color_output(gif::ColorOutput::RGBA);
-  let mut decoder = options.read_info(Cursor::new(bytes)).expect("gif header");
-  let decoded = decoder
-    .read_next_frame()
-    .expect("gif frame")
-    .expect("one frame");
+  let ImageSource::Animated(gif) = ImageSource::from_bytes(&bytes).unwrap() else {
+    panic!("expected an animation");
+  };
+  let decoded = gif
+    .sample(
+      0,
+      SIZE,
+      SIZE,
+      ImageScalingAlgorithm::Auto,
+      None,
+      &takumi_core::diagnostics::Warnings::empty(),
+    )
+    .0;
   let decoded_alpha: Vec<u8> = decoded
-    .buffer
+    .data()
     .as_chunks::<4>()
     .0
     .iter()

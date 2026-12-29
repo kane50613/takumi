@@ -5,7 +5,7 @@ use std::{
   cell::{Cell, OnceCell, RefCell},
   fmt::{self, Debug, Formatter},
   ops::Range,
-  rc::Rc,
+  rc::{Rc, Weak},
 };
 
 use rustc_hash::FxHashMap;
@@ -14,12 +14,17 @@ use super::{
   inline_break_token::BreakTokenStyle,
   inline_item::{InlineItem, InlineItemType, InlineItems, LayoutObject},
   inline_item_segment::InlineItemSegments,
+  inline_node::InlineNode,
 };
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
-  fonts::{font::Font, font_description::FontDescription},
-  layout::min_max_sizes::MinMaxSizes,
+  fonts::{
+    font::Font, font_description::FontDescription, font_height::FontHeight,
+    shaping::shape_result::ShapeResult,
+  },
+  layout::{min_max_sizes::MinMaxSizes, tree::RenderNode},
+  layout_unit::LayoutUnit,
   style::Direction as TextDirection,
   text::{
     bidi_paragraph::BidiParagraph,
@@ -27,6 +32,83 @@ use crate::{
     line_break_iterator::{BreakOptions, LineBreakIterator},
   },
 };
+
+/// What a box keeps of its inline content between layouts.
+#[derive(Default)]
+pub(crate) enum InlineData<'c> {
+  #[default]
+  Empty,
+  Prepared(Rc<InlineNodeData<'c>>),
+  /// One unchanged text item. Only the font's cache can keep its glyphs alive.
+  Text {
+    source: &'c RenderNode,
+    shape: Weak<ShapeResult>,
+    width: LayoutUnit,
+    metrics: FontHeight,
+  },
+}
+
+impl<'c> InlineData<'c> {
+  /// Keeps only what an unbroken line needs of text that can be prepared again from its node.
+  pub(crate) fn compact(&mut self, node: InlineNode<'c>) {
+    let Self::Prepared(data) = self else {
+      return;
+    };
+    let [item] = data.items.as_slice() else {
+      return;
+    };
+    let Some(LayoutObject::Text(source)) = item.layout_object else {
+      return;
+    };
+    let Some(text) = source.own_text() else {
+      return;
+    };
+    if data.is_bidi_enabled
+      || data.has_non_orc_16bit
+      || data.segments.is_some()
+      || data.is_score_line_break_disabled
+      || data.is_bisect_line_break_disabled
+      || text != data.text_content
+    {
+      return;
+    }
+    if let Some(metrics) = node.unbroken_line(data)
+      && let Some(shape) = &item.shape_result
+    {
+      *self = Self::Text {
+        source,
+        width: shape.snapped_width(),
+        metrics,
+        // A weak reference to an unshared result would only keep its allocation.
+        shape: if Rc::strong_count(shape) > 1 {
+          Rc::downgrade(shape)
+        } else {
+          Weak::new()
+        },
+      };
+    }
+  }
+
+  /// The width and height of the text on one line, when it is all the box holds.
+  pub(crate) fn unbroken_line(&self) -> Option<(LayoutUnit, FontHeight)> {
+    let Self::Text { width, metrics, .. } = self else {
+      return None;
+    };
+    Some((*width, *metrics))
+  }
+
+  /// The prepared items of `node`, kept for its next layout.
+  pub(crate) fn prepare(&mut self, node: InlineNode<'c>) -> Rc<InlineNodeData<'c>> {
+    let data = match self {
+      Self::Prepared(data) => return Rc::clone(data),
+      Self::Text { source, shape, .. } => node.prepare_text(source, shape.upgrade()),
+      Self::Empty => node.prepare_layout(),
+    };
+    let data = Rc::new(data);
+    *self = Self::Prepared(Rc::clone(&data));
+    data
+  }
+}
 
 /// Blink's `InlineNodeData`, without first-line items, SVG text, ruby, initial letters, or text
 /// emphasis.

@@ -20,6 +20,18 @@ export type {
   RendererOptions,
 };
 
+/** One fragment's border box in points from the top left of its output page. */
+export type PdfRect = {
+  id: string;
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type PdfOutput = { data: Uint8Array<ArrayBuffer>; pageCount: number; rects: PdfRect[] };
+
 export type ByteBuf = Uint8Array | ArrayBuffer | Buffer;
 
 /** Cache policy for a decoded image. Defaults to `"auto"`. */

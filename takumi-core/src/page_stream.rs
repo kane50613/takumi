@@ -49,6 +49,12 @@ impl<'r> PageStream<'r> {
     }
   }
 
+  /// [`PageWindows::with_markers`] for the stream's pages.
+  pub fn with_markers(mut self, markers: bool) -> Self {
+    self.windows = self.windows.with_markers(markers);
+    self
+  }
+
   /// Lays out the next page and returns the pages `settle` newly says are safe to paint. The caller
   /// has painted the pages an earlier call returned by now, so this one frees what they held.
   pub fn advance(&mut self, settle: Settle<'_>) -> Result<Settled> {
@@ -122,6 +128,9 @@ impl<'r> PageStream<'r> {
       return Err(Error::PageReleased(released));
     }
 
+    if let Some(layers) = self.windows.take_measured(&pages) {
+      return Ok(SceneRef::of_layers(self.root, self.layout.view(), layers));
+    }
     SceneRef::window(
       self.root,
       self.layout.view(),

@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  FromCss, GridLength, GridMinMaxSize, Length, MakeComputed, ParseMode, ParseResult, SizingContext,
-  ToCss, parse_nested_block, tw::TailwindPropertyParser,
+  ComputedValue, FromCss, GridLength, GridMinMaxSize, Length, ParseMode, ParseResult,
+  SizingContext, ToCss, parse_nested_block, tw::TailwindPropertyParser,
 };
 use cssparser::{Parser, match_ignore_ascii_case};
 
@@ -79,7 +79,7 @@ impl<'i> FromCss<'i> for GridTrackSize {
   const VALID_TOKENS: &'static [&'static str] = &["<minmax()>", "<fit-content()>", "<length>"];
 }
 
-impl MakeComputed for GridTrackSize {
+impl ComputedValue for GridTrackSize {
   fn make_computed(&mut self, sizing: &SizingContext) {
     match self {
       GridTrackSize::MinMax(min_max) => min_max.make_computed(sizing),

@@ -19,6 +19,7 @@ mod name;
 mod post;
 mod read;
 mod remapper;
+mod simple_glyph;
 mod write;
 
 pub use crate::subsetter::remapper::GlyphRemapper;

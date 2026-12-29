@@ -49,12 +49,14 @@ mod gradient;
 mod image_drawing;
 pub(crate) mod inline_drawing;
 mod int_rect;
+mod jpeg;
 mod matrix;
 mod mipmap;
 mod node_paint;
 mod palette;
 mod path;
 mod pipeline;
+mod pixel_budget;
 mod pixmap;
 /// Main image renderer and viewport management
 mod render;
@@ -89,8 +91,4 @@ pub(crate) use takumi_core::geometry::Placement;
 pub(crate) use text_drawing::*;
 pub use write::*;
 
-pub(crate) use crate::{
-  context::RenderContext,
-  font_style::*,
-  style::math::{div_255, mul_div_255},
-};
+pub(crate) use crate::{context::RenderContext, font_style::*, style::math::mul_div_255};

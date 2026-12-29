@@ -3,7 +3,8 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, parse_integer_value,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, parse_integer_value,
+  tw::TailwindPropertyParser,
 };
 
 /// Represents the CSS `z-index` value for stacking order.
@@ -26,9 +27,7 @@ impl ZIndex {
   }
 }
 
-impl MakeComputed for ZIndex {}
-impl Animatable for ZIndex {}
-
+impl ComputedValue for ZIndex {}
 impl<'i> FromCss<'i> for ZIndex {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     if let Ok(value) = input.try_parse(parse_integer_value) {
@@ -50,6 +49,8 @@ impl ToCss for ZIndex {
     }
   }
 }
+
+impl TailwindPropertyParser for ZIndex {}
 
 #[cfg(test)]
 mod tests {

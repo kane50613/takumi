@@ -26,11 +26,11 @@
 
 use std::{borrow::Cow, ops::DerefMut};
 
-use flate2::{Compression, write::ZlibEncoder};
 use pdf_writer::{Array, Dict, Name};
 #[cfg(feature = "images")]
 use pdf_writer::{Finish, Null};
 use takumi_core::{geometry::Rect, style::Affine};
+use zlib_rs::{Deflate, DeflateConfig, DeflateFlush, Status};
 
 use crate::writer::{
   SerializeSettings,
@@ -425,13 +425,20 @@ impl FilterStream<'_> {
 }
 
 pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {
-  use std::io::Write;
+  let mut deflate = Deflate::new_with_config(DeflateConfig::new(6));
+  let mut encoded = Vec::new();
+  let mut chunk = [0; 32 * 1024];
 
-  const COMPRESSION_LEVEL: u8 = 6;
-  let mut e = ZlibEncoder::new(Vec::new(), Compression::new(COMPRESSION_LEVEL as u32));
-  // Writing into a `Vec` cannot fail.
-  let _ = e.write_all(data);
-  e.finish().unwrap_or_default()
+  loop {
+    let (read, written) = (deflate.total_in() as usize, deflate.total_out());
+    let status = deflate.compress(&data[read..], &mut chunk, DeflateFlush::Finish);
+
+    encoded.extend_from_slice(&chunk[..(deflate.total_out() - written) as usize]);
+    // `Ok` asks for more room. Finishing into a fresh chunk cannot fail.
+    if !matches!(status, Ok(Status::Ok)) {
+      return encoded;
+    }
+  }
 }
 
 fn hex_encode(data: &[u8]) -> Vec<u8> {

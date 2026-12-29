@@ -37,7 +37,7 @@ pub(crate) fn emit_inline_content(
     painted.paint(&font_style, frame.origin, device);
   })?;
 
-  if !matches!(content, OwnContent::Inline(_)) {
+  if !matches!(content, OwnContent::Inline(..)) {
     return Ok(());
   }
 
@@ -245,6 +245,7 @@ mod tests {
         .viewport(Viewport::new((200, 80)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     assert!(svg.contains("<path"), "expected glyph <path> elements");

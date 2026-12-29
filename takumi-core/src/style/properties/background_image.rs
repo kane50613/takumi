@@ -3,9 +3,9 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
-  Animatable, ConicGradient, FromCss, LinearGradient, ListInterpolationStrategy, MakeComputed,
-  ParseMode, ParseResult, RadialGradient, SizingContext, ToCss, parse_comma_list,
-  tw::TailwindPropertyParser, unexpected_token,
+  ComputedValue, ConicGradient, FromCss, LinearGradient, ListInterpolationStrategy, ParseMode,
+  ParseResult, RadialGradient, SizingContext, ToCss, parse_comma_list, tw::TailwindPropertyParser,
+  unexpected_token,
 };
 
 /// Background image variants supported by Takumi.
@@ -32,7 +32,7 @@ impl BackgroundImage {
   }
 }
 
-impl MakeComputed for BackgroundImage {
+impl ComputedValue for BackgroundImage {
   fn make_computed(&mut self, sizing: &SizingContext) {
     match self {
       BackgroundImage::Linear(gradient) => gradient.make_computed(sizing),
@@ -41,9 +41,7 @@ impl MakeComputed for BackgroundImage {
       _ => {}
     }
   }
-}
 
-impl Animatable for BackgroundImage {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::RepeatToLcm
   }

@@ -5,9 +5,9 @@ use cssparser::{Parser, Token};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  AbsoluteColor, Animatable, BoxDecorationBreak, Color, ColorInput, ComputedStyle, Float, FromCss,
-  FromCssStr, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, discrete,
-  impl_css_enum, tw::TailwindPropertyParser, unexpected_token, write_keywords,
+  AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
+  FromCss, FromCssStr, Length, ParseMode, ParseResult, SizingContext, ToCss, discrete,
+  impl_css_enum, impl_length_variant, tw::TailwindPropertyParser, unexpected_token, write_keywords,
 };
 
 bitflags! {
@@ -65,7 +65,7 @@ impl<'i> FromCss<'i> for TextDecorationLines {
   const VALID_TOKENS: &'static [&'static str] = &["underline", "line-through", "overline"];
 }
 
-impl MakeComputed for TextDecorationLines {}
+impl ComputedValue for TextDecorationLines {}
 
 /// Represents text decoration thickness options.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,15 +83,9 @@ impl Default for TextDecorationThickness {
   }
 }
 
-impl MakeComputed for TextDecorationThickness {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl ComputedValue for TextDecorationThickness {
+  impl_length_variant!(make_computed);
 
-impl Animatable for TextDecorationThickness {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -131,16 +125,14 @@ impl Default for TextDecorationInset {
   }
 }
 
-impl MakeComputed for TextDecorationInset {
+impl ComputedValue for TextDecorationInset {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Self::Edges(start, end) = self {
       start.make_computed(sizing);
       end.make_computed(sizing);
     }
   }
-}
 
-impl Animatable for TextDecorationInset {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -481,15 +473,9 @@ impl TextUnderlineOffset {
   }
 }
 
-impl MakeComputed for TextUnderlineOffset {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Self::Length(length) = self {
-      length.make_computed(sizing);
-    }
-  }
-}
+impl ComputedValue for TextUnderlineOffset {
+  impl_length_variant!(make_computed);
 
-impl Animatable for TextUnderlineOffset {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -537,51 +523,39 @@ impl ToCss for TextUnderlineOffset {
   }
 }
 
-/// The `text-underline-position` property, without the vertical `left` and `right`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum TextUnderlinePosition {
-  /// Use the font's underline metrics.
-  #[default]
-  Auto,
-  /// Use the font's underline metrics, falling back to `auto` when the font has none.
-  FromFont,
-  /// Place the underline below the text's descenders.
-  Under,
+impl_css_enum! {
+  /// The `text-underline-position` property, without the vertical `left` and `right`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TextUnderlinePosition {
+    /// Use the font's underline metrics.
+    #[default]
+    Auto => "auto",
+    /// Use the font's underline metrics, falling back to `auto` when the font has none.
+    FromFont => "from-font",
+    /// Place the underline below the text's descenders.
+    Under => "under",
+  }
 }
 
-impl_css_enum!(
-  TextUnderlinePosition,
-  "auto" => TextUnderlinePosition::Auto,
-  "from-font" => TextUnderlinePosition::FromFont,
-  "under" => TextUnderlinePosition::Under
-);
-
-/// How a text decoration line is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum TextDecorationStyle {
-  /// One solid line.
-  #[default]
-  Solid,
-  /// Two solid lines.
-  Double,
-  /// A line of dots.
-  Dotted,
-  /// A line of dashes.
-  Dashed,
-  /// A wavy line.
-  Wavy,
+impl_css_enum! {
+  /// How a text decoration line is drawn.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TextDecorationStyle {
+    /// One solid line.
+    #[default]
+    Solid => "solid",
+    /// Two solid lines.
+    Double => "double",
+    /// A line of dots.
+    Dotted => "dotted",
+    /// A line of dashes.
+    Dashed => "dashed",
+    /// A wavy line.
+    Wavy => "wavy",
+  }
 }
-
-impl_css_enum!(
-  TextDecorationStyle,
-  "solid" => TextDecorationStyle::Solid,
-  "double" => TextDecorationStyle::Double,
-  "dotted" => TextDecorationStyle::Dotted,
-  "dashed" => TextDecorationStyle::Dashed,
-  "wavy" => TextDecorationStyle::Wavy
-);
 
 /// Parsed `text-decoration` value.
 #[derive(Debug, Default, Clone, PartialEq, TypedBuilder)]
@@ -598,7 +572,7 @@ pub struct TextDecoration {
   pub thickness: TextDecorationThickness,
 }
 
-impl MakeComputed for TextDecoration {
+impl ComputedValue for TextDecoration {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.color.make_computed(sizing);
     self.thickness.make_computed(sizing);
@@ -666,11 +640,24 @@ impl<'i> FromCss<'i> for TextDecoration {
   ];
 }
 
+impl_css_enum! {
+  /// Controls whether text decoration should skip descenders.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TextDecorationSkipInk {
+    /// Skip descenders and glyph interiors when painting decorations.
+    #[default]
+    Auto => "auto",
+    /// Do not skip ink; paint decoration continuously.
+    None => "none",
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::{
-    style::{Style, StyleDeclarationBlock, properties::Color},
+    style::{Color, Style, StyleDeclarationBlock},
     viewport::Viewport,
   };
 

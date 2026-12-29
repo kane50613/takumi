@@ -537,8 +537,11 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         space.cache_slot = CacheSlot::Measure;
 
         let sizes = tree
-          .min_max_sizes(cell.node, &space, SizeType::Intrinsic)
+          .compute_min_max_sizes(cell.node, &space, SizeType::Intrinsic)
           .sizes;
+        tree.compact_cell_text(cell.node);
+        #[cfg(feature = "fragmentation")]
+        tree.release_unplaced_batch();
 
         (sizes.min_size, sizes.max_size)
       },
@@ -709,6 +712,8 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     space.cache_slot = self.space.cache_slot;
     if let Some(block_offset) = block_offset {
       self.setup_child_space_for_fragmentation(&mut space, caption, block_offset + margins.top);
+    } else if self.involved_in_block_fragmentation() {
+      space.cache_slot = CacheSlot::Measure;
     }
 
     let result = self.lay_out_child(caption, &space, token);
@@ -975,7 +980,6 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         constraint.has_descendant_that_depends_on_percentage_block_size,
       );
       rows.cells.push(constraint);
-      rows.measures.push(measure);
 
       // https://quirks.spec.whatwg.org/#the-table-cell-height-box-sizing-quirk does not apply,
       // as takumi renders in no-quirks mode.
@@ -1063,6 +1067,18 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       percentage_inline_size,
       CacheSlot::Measure,
     );
+    if let Some((width, metrics)) = self.tree.node_state(cell.node).inline_data.unbroken_line() {
+      let border_padding =
+        LengthResolver::new(&space, self.tree.layout_style(cell.node)).border_padding;
+      if width + border_padding.inline_sum() <= inline_size {
+        return CellMeasure {
+          block_size: border_padding.block_start
+            + metrics.line_height().clamp_negative_to_zero()
+            + border_padding.block_end,
+          first_baseline: Some(border_padding.block_start + metrics.ascent),
+        };
+      }
+    }
     let result = self.tree.layout(cell.node, &space);
 
     CellMeasure {
@@ -1257,7 +1273,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
           }
           offset += collapsible_spacing;
 
-          let mut space = data.space(self.space, TablePart::Section(index), self.space.cache_slot);
+          let mut space = data.space(self.space, TablePart::Section(index));
 
           if is_repeated_section {
             self.setup_repeated_section_space(&mut space, may_repeat_again);
@@ -1564,7 +1580,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         block_offset = block_offset.min(end_of_page);
       }
 
-      let mut space = data.space(self.space, TablePart::Section(index), self.space.cache_slot);
+      let mut space = data.space(self.space, TablePart::Section(index));
 
       self.setup_repeated_section_space(&mut space, true);
 

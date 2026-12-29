@@ -25,8 +25,8 @@ use crate::{
   tree::PreparedTree,
   writer::{
     action::LinkAction,
-    annotation::{Annotation, LinkAnnotation, Target},
-    destination::{Destination, XyzDestination},
+    annotation::{Annotation, Target},
+    destination::XyzDestination,
     outline::{Outline, OutlineNode},
     page::Page,
   },
@@ -374,7 +374,7 @@ struct PaintedBox<'s> {
 impl<'s> PaintedBox<'s> {
   fn of(scene: SceneView<'s>, paint: &NodePaint) -> Option<Self> {
     let node = scene.root.node_at_path(&paint.path)?;
-    let layout = scene.enter(paint).ok()?;
+    let layout = paint.layout(scene.results).ok()?;
     let source = node.node.as_ref()?;
     let rect = transformed_rect(paint.transform, Point::ZERO, layout.size)?;
     let repeated = scene
@@ -413,9 +413,9 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
     }),
     None if painted.node.should_create_inline_layout() => {
       collect_inline_links(
-        painted.node,
+        (scene.root, painted.node),
         painted.layout,
-        paint.transform,
+        paint,
         painted.repeated,
         links,
       );
@@ -504,14 +504,15 @@ fn allowed_link_uri(uri: &str) -> bool {
 /// Measures a box's inline layout and records one link box per glyph run that
 /// sits inside an anchor.
 fn collect_inline_links(
-  node: &RenderNode,
+  (root, node): (&RenderNode, &RenderNode),
   layout: Layout,
-  transform: Affine,
+  paint: &NodePaint,
   repeated: bool,
   links: &mut Vec<LinkTarget>,
 ) {
   let font_style = SizedFontStyle::from_style(&node.context.style, &node.context);
-  let Some(items) = OwnContent::of(node).fragment_items(&font_style, layout) else {
+  let Some(items) = OwnContent::of_paint(root, node, paint).fragment_items(&font_style, layout)
+  else {
     return;
   };
   let (runs, _) = items.measure_runs(node);
@@ -521,7 +522,7 @@ fn collect_inline_links(
       continue;
     };
     let Some(rect) = transformed_rect(
-      transform,
+      paint.transform,
       Point { x: run.x, y: run.y },
       Size {
         width: run.width,
@@ -570,7 +571,7 @@ pub(crate) fn add_link_annotations<'l>(
     // clickable box that goes nowhere.
     let target = match link.uri.strip_prefix('#') {
       Some(id) => match anchor(&percent_decode(id)) {
-        Some(destination) => Target::Destination(Destination::Xyz(destination)),
+        Some(destination) => Target::Destination(destination),
         None => continue,
       },
       None => Target::Action(LinkAction::new(link.uri.clone())),
@@ -578,7 +579,8 @@ pub(crate) fn add_link_annotations<'l>(
     // A repeated fragment is an artifact, and its paths do not join the tag tree.
     let tags = tags.filter(|_| !link.repeated);
     let annotation = Annotation::new_link(
-      LinkAnnotation::new(rect, target),
+      rect,
+      target,
       // Tagged output requires alt text on link annotations; the target URI
       // is the honest description available.
       tags.is_some().then(|| link.uri.clone()),

@@ -1,4 +1,40 @@
 import type { Node } from "@takumi-rs/helpers";
+import { defaultStylePresets } from "@takumi-rs/helpers/jsx";
+import groups from "../../takumi-core/src/html/presets.json";
+
+// The helper table is writable and may have changed before the binding loaded.
+const presets = new WeakMap<object, { tag: string; style: object; count: number }>();
+for (const [tags, style] of Object.entries(groups)) {
+  const count = Object.keys(style).length;
+  for (const tag of tags.split(" ")) {
+    const preset: unknown = Reflect.get(defaultStylePresets, tag);
+    if (preset && typeof preset === "object") {
+      presets.set(preset, { tag, style, count });
+    }
+  }
+}
+
+function presetTag(value: object): string | undefined {
+  const preset = presets.get(value);
+  if (!preset) {
+    return undefined;
+  }
+
+  let count = 0;
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) {
+      if (
+        !Object.hasOwn(preset.style, key) ||
+        Reflect.get(value, key) !== Reflect.get(preset.style, key)
+      ) {
+        return undefined;
+      }
+      count++;
+    }
+  }
+
+  return count === preset.count ? preset.tag : undefined;
+}
 
 const LONE_SURROGATE = /\p{Cs}/u;
 
@@ -18,7 +54,7 @@ export type JsonSource = { json: string };
 /**
  * A node tree as {@link JsonSource} when JSON keeps every value in it within {@link MAX_DEPTH} and
  * every string within {@link MAX_JSON_STRING}, a copy of the tree's root otherwise, and HTML as is.
- * The copy gives each read its own object, which a wasm renderer's source cache keys on.
+ * The copy preserves the root fields if the caller replaces them before rendering finishes.
  * @internal
  */
 export function toNativeSource(source: Node | string): Node | string | JsonSource {
@@ -36,6 +72,13 @@ export function toNativeSource(source: Node | string): Node | string | JsonSourc
         }
 
         if (typeof value === "object" && value !== null) {
+          if (key === "preset") {
+            const tag = presetTag(value);
+            if (tag !== undefined) {
+              return tag;
+            }
+          }
+
           const depth = (depths.get(this) ?? 0) + 1;
 
           if (depth > MAX_DEPTH) {

@@ -25,7 +25,7 @@ use takumi_core::{
   geometry::{Point, Rect, Size},
   math::approx_eq,
   resources::{
-    image::{MAX_RASTER_PIXELS, within_raster_pixel_budget},
+    image::{ImageError, MAX_RASTER_PIXELS, within_raster_pixel_budget},
     image_buffer::premultiply_pixel,
   },
   style::{
@@ -36,8 +36,9 @@ use takumi_core::{
 
 use crate::{
   canvas::{PaintSource, blit_paint_source_translation},
+  pixel_budget::{PixelBudget, area},
   source_over::scale_premultiplied_pixel,
-  svg::drawing::draw as draw_svg,
+  svg::drawing::{LayerRoom, draw as draw_svg},
 };
 
 /// A primitive's pixels over the filter region, with `filters` deferred as Skia's `FilterResult`
@@ -171,19 +172,25 @@ struct Run<'a> {
   results: Vec<FilterResult>,
   /// The primitives after the one running.
   later: &'a [Primitive],
+  room: LayerRoom<'a>,
 }
 
 /// Applies the filter to a layer, which `transform` maps the user space of the filter onto. A
-/// filter that cannot run clears the layer.
-pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
+/// filter that cannot run clears the layer, and one past the budget fails the whole render.
+pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap, room: LayerRoom) {
   let width = layer.width();
   let height = layer.height();
+
+  if room.spend(area(layer.size())).is_none() {
+    return;
+  }
+
   let Some(blank) = Pixmap::new(Size::new(width, height)) else {
     return;
   };
   let source = std::mem::replace(layer, blank);
 
-  if let Some((image, region)) = run(filter, transform, source) {
+  if let Some((image, region)) = run(filter, transform, source, room) {
     if region == IntRect::from_size(0, 0, width, height) {
       *layer = image.take();
     } else {
@@ -192,8 +199,27 @@ pub(crate) fn apply(filter: &SvgFilter, transform: Affine, layer: &mut Pixmap) {
   }
 }
 
+/// The kernel cells that cost as much as one pass over a pixel.
+const PASS_CELLS: u64 = 8;
+
+/// The passes over the filter region a primitive takes.
+fn passes(kind: &Kind) -> u64 {
+  match kind {
+    Kind::ConvolveMatrix(fe) => {
+      (u64::from(fe.kernel.columns()) * u64::from(fe.kernel.rows())).div_ceil(PASS_CELLS)
+    }
+    Kind::Turbulence(fe) => u64::from(fe.num_octaves.max(1)),
+    _ => kind.inputs().len().max(1) as u64,
+  }
+}
+
 /// The output of the primitives on the layer, in sRGB, and the part of the layer it covers.
-fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, IntRect)> {
+fn run(
+  filter: &SvgFilter,
+  transform: Affine,
+  source: Pixmap,
+  room: LayerRoom,
+) -> Option<(Image, IntRect)> {
   let region = IntRect::from_size(0, 0, source.width(), source.height());
   let filter_bounds = filter
     .region
@@ -214,10 +240,13 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, 
     source_alpha: alpha,
     results: Vec::new(),
     later: &filter.primitives,
+    room,
   };
 
   for (index, primitive) in filter.primitives.iter().enumerate() {
     run.later = &filter.primitives[index + 1..];
+
+    room.spend(area(region.size()) * passes(&primitive.kind))?;
 
     let image = run.primitive(primitive)?;
 
@@ -239,28 +268,31 @@ fn run(filter: &SvgFilter, transform: Affine, source: Pixmap) -> Option<(Image, 
 }
 
 /// Applies the filter to a premultiplied RGBA layer in place, the reference box its user space
-/// starts at sitting at `reference` in the layer, `None` past the raster budget.
+/// starts at sitting at `reference` in the layer.
 pub(crate) fn apply_to_layer(
   filter: &SvgFilter,
   layer: &mut [u8],
   width: u32,
   height: u32,
   reference: (i32, i32),
-) -> Option<()> {
+  budget: &PixelBudget,
+) -> Result<(), ImageError> {
   if !within_raster_pixel_budget(width, height) {
-    return None;
+    return Err(ImageError::InvalidPixmapSize);
   }
 
-  let mut pixmap = Pixmap::from_vec(layer.to_vec(), Size::new(width, height))?;
+  let mut pixmap = Pixmap::from_vec(layer.to_vec(), Size::new(width, height))
+    .ok_or(ImageError::InvalidPixmapSize)?;
 
   apply(
     filter,
     Affine::translation(reference.0 as f32, reference.1 as f32),
     &mut pixmap,
+    LayerRoom::new(budget),
   );
   layer.copy_from_slice(pixmap.data());
 
-  Some(())
+  budget.spend(0)
 }
 
 /// Most bytes a filter's live results and sources hold at once, takumi's own limit.
@@ -348,23 +380,30 @@ impl Run<'_> {
     let space = primitive.color_space;
     // The part of the result that the subregion keeps, which is all that pointwise primitives run on.
     let window = self.window(subregion);
-    let pointwise = matches!(
+    let deferred = matches!(
       primitive.kind,
       Kind::ColorMatrix { .. } | Kind::ComponentTransfer { .. }
     );
-    let mut inputs = primitive
-      .kind
-      .inputs()
+    // A merge can name any number of inputs, so it reads one at a time from the kept results.
+    let merge = matches!(primitive.kind, Kind::Merge { .. });
+    let names = if merge {
+      Vec::new()
+    } else {
+      primitive.kind.inputs()
+    };
+    let mut inputs = names
       .into_iter()
       .map(|input| {
         let image = self.input(input)?;
 
-        Some(if pointwise { image } else { image.resolved() })
+        Some(if deferred { image } else { image.resolved() })
       })
       .collect::<Option<Vec<_>>>()?
       .into_iter();
 
-    self.release(false);
+    if !merge {
+      self.release(false);
+    }
 
     let mut next = || inputs.next();
 
@@ -464,14 +503,10 @@ impl Run<'_> {
       Kind::Merge { .. } => {
         let mut pixmap = self.blank()?;
 
-        while let Some(input) = next() {
-          draw(
-            &mut pixmap,
-            input.into_color_space(space).view(),
-            0,
-            0,
-            Layer::OVER,
-          );
+        for input in primitive.kind.inputs() {
+          let input = self.input(input)?.resolved().into_color_space(space);
+
+          draw(&mut pixmap, input.view(), 0, 0, Layer::OVER);
         }
         Some(Image::new(pixmap, space))
       }
@@ -492,6 +527,7 @@ impl Run<'_> {
             y: (subregion.top - self.region.top) as f32,
           },
           &mut pixmap.as_mut(),
+          self.room,
         );
         Some(Image::new(pixmap, ColorSpace::Srgb))
       }
@@ -679,6 +715,7 @@ impl Run<'_> {
     Some(Image::new(pixmap, input.color_space))
   }
 
+  #[optimize(speed)]
   fn convolve_matrix(
     &self,
     fe: &ConvolveMatrix,
@@ -776,6 +813,7 @@ impl Run<'_> {
 
   /// Lights `input`, clamping its samples to the edges Skia's `SkLightingImageFilter` picks: the
   /// window's edge where the input ends there, and one pixel past the window elsewhere.
+  #[optimize(speed)]
   fn lighting(
     &self,
     lighting: &dyn Fn(LightSource, Color, f32) -> Lighting,

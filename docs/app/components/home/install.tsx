@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { cn } from "~/lib/utils";
 
 const COMMAND = "bun add takumi-js";
 
-export function InstallCommand() {
+export function InstallCommand({ className }: { className?: string }) {
   const [copied, setCopied] = useState(false);
 
   return (
@@ -16,7 +17,10 @@ export function InstallCommand() {
         setCopied(true);
         setTimeout(() => setCopied(false), 1600);
       }}
-      className="h-11 cursor-pointer font-mono text-[0.9375rem] hover:text-primary"
+      className={cn(
+        "h-12 min-w-[13.5rem] cursor-pointer rounded-full px-6 font-mono text-[0.9375rem] outline-offset-4 transition-colors duration-150 focus-visible:outline-2",
+        className,
+      )}
     >
       {copied ? "Copied" : COMMAND}
     </button>

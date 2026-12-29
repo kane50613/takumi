@@ -1150,8 +1150,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// Blink's `BuildGridLineResolver`: this grid's, a subgrid's in its area of the grid `parent` resolves.
   fn build_grid_line_resolver(
     &self,
-    parent: Option<(&GridLineResolver, GridArea)>,
-  ) -> GridLineResolver {
+    parent: Option<(&Rc<GridLineResolver>, GridArea)>,
+  ) -> Rc<GridLineResolver> {
     let subgrid_area = parent
       .as_ref()
       .map_or_else(GridArea::default, |(_, area)| *area);
@@ -1159,11 +1159,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       self.compute_automatic_repetitions(subgrid_area.columns, ForColumns);
     let row_auto_repetitions = self.compute_automatic_repetitions(subgrid_area.rows, ForRows);
 
-    match parent {
+    Rc::new(match parent {
       Some((parent_line_resolver, subgrid_area)) => GridLineResolver::for_subgrid(
         Rc::clone(&self.grid_style),
         self.direction(),
-        parent_line_resolver,
+        Rc::clone(parent_line_resolver),
         subgrid_area,
         column_auto_repetitions,
         row_auto_repetitions,
@@ -1174,7 +1174,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         column_auto_repetitions,
         row_auto_repetitions,
       ),
-    }
+    })
   }
 
   /// Blink's `GridNode::ConstructGridItems`: the in-flow children as items placed as `line_resolver`
@@ -1182,7 +1182,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// out-of-flow children, and whether an item is a subgrid.
   fn construct_grid_items(
     &mut self,
-    line_resolver: &GridLineResolver,
+    line_resolver: &Rc<GridLineResolver>,
     must_invalidate_placement_cache: &mut bool,
     mut out_of_flow_children: Option<&mut Vec<NodeId>>,
   ) -> (GridItems, Rc<GridPlacementData>, bool) {
@@ -1239,7 +1239,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let placement_data = cached_placement_data.unwrap_or_else(|| {
       let item_styles: Vec<&LayoutStyle> = grid_items.iter().map(|item| &*item.style).collect();
       let placement_data = Rc::new(
-        GridPlacement::new(&self.grid_style, line_resolver.clone())
+        GridPlacement::new(&self.grid_style, Rc::clone(line_resolver))
           .run_auto_placement_algorithm(&item_styles),
       );
 
@@ -1378,7 +1378,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   fn build_grid_sizing_subtree(
     &mut self,
     sizing_tree: &mut GridSizingTree,
-    line_resolver: &GridLineResolver,
+    line_resolver: &Rc<GridLineResolver>,
     out_of_flow_children: Option<&mut Vec<NodeId>>,
     subgrid_data: Option<SubgriddedItemData>,
     mut must_invalidate_placement_cache: bool,
@@ -1388,7 +1388,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       (
         GridItems::default(),
         Rc::new(
-          GridPlacement::new(&self.grid_style, line_resolver.clone())
+          GridPlacement::new(&self.grid_style, Rc::clone(line_resolver))
             .run_auto_placement_algorithm(&[]),
         ),
         false,
@@ -2671,7 +2671,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       .layout_grid
       .last_placement_data()
     {
-      Some(placement_data) => placement_data.line_resolver.clone(),
+      Some(placement_data) => Rc::clone(&placement_data.line_resolver),
       None => self.build_grid_line_resolver(None),
     };
     let mut out_of_flow_children = Vec::new();
@@ -2945,14 +2945,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     offset: LogicalOffset,
     child_inline_size: LayoutUnit,
   ) -> Point<LayoutUnit> {
-    let x = match self.direction() {
-      Direction::Ltr => offset.inline_offset,
-      Direction::Rtl => {
-        self.inline_size.unwrap_or_default() - offset.inline_offset - child_inline_size
-      }
-    };
-
-    Point::new(x, offset.block_offset)
+    offset.to_physical(
+      self.direction(),
+      self.inline_size.unwrap_or_default(),
+      child_inline_size,
+    )
   }
 
   /// Blink's `PlaceOutOfFlowItems`.
@@ -3253,10 +3250,7 @@ impl GridLayoutAlgorithm<'_, '_> {
   }
 
   fn relayout(self, status: LayoutStatus) -> LayoutResult {
-    let mut result = LayoutResult::new(LogicalSize::default());
-
-    result.status = status;
-    result
+    LayoutResult::failed(status)
   }
 
   fn fragment_intrinsic_block_size(&self, intrinsic_block_size: LayoutUnit) -> LayoutUnit {

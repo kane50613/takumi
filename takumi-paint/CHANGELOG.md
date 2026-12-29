@@ -1,3 +1,43 @@
+## takumi-paint@0.9.3
+
+### Keep Next.js routes small
+
+A Node.js route that imports `takumi-pdf/next` no longer packs the whole project when Next.js builds it with Turbopack. Such a route could pass the size limit of the host and fail to deploy.
+
+## takumi-paint@0.9.2
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### Smaller WebAssembly files
+
+The WASM files of `takumi-pdf` and `takumi-paint` are smaller. The output is unchanged.
+
+### Renders with bitmaps read the styles once
+
+A render given or fetching PNG, JPEG, WebP or GIF images resolved the styles a second time, and WASM copied every image for it. Only SVG images need that now.
+
+The first render also loads the renderer and runs your components at the same time.
+
+### `RenderNeeds` lists the font files
+
+The type now has `fontFiles` and `loadedFontFiles`, which the value already had.
+
+### An option with a wrong name is reported
+
+`takumi-pdf` and `takumi-paint` now print a warning for an option they do not have, and suggest one whose name is close. The option is still ignored.
+
+```ts
+await render(html, { heder: "Draft" });
+
+// Before
+// Nothing was printed, and the PDF had no header.
+
+// After
+// takumi: ignored the option `heder`, since `render` has no option of that name. Did you mean `header`?
+```
+
 ## takumi-paint@0.9.1
 
 ### `tabular-nums` works with the built-in font

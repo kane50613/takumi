@@ -3,6 +3,8 @@ reviews:
   profile: chill
   poem: false
   sequence_diagrams: false
+  review_status: false
+  in_progress_fortune: false
   # Stacked pull requests target the branch below them, not the default one,
   # and would otherwise go unreviewed until the stack lands.
   auto_review:
@@ -46,11 +48,19 @@ reviews:
         - A doc or comment that contradicts the code is a fault. Flag a comment that narrates the change or restates the code. An item doc is one line unless it cites a reference.
         - `use` statements sit at the top of the file, and new expressions name items without a path.
         - rustfmt and Clippy run in CI. Leave formatting and lints to them.
+    - path: "takumi-{core,raster,pdf,svg}/src/**/*.rs"
+      instructions: |
+        Performance:
+        - Speed, memory, and WASM size are features here. Look for what this change leaves slow in the code it touches, and for a caller that still takes the slow path after an optimization. Follow the default options first.
+        - Look for these: a buffer copied or cleared that is then overwritten, an allocation inside a loop over pixels, glyphs, or nodes, work repeated for each frame or page, a whole picture decoded or converted when a part or a smaller size is drawn, a scan of a list inside a loop, a bounds check or branch that keeps a pixel loop from vectorizing, and a hash or comparison of bytes that a pointer or key already settles.
+        - A finding names the loop or call, the input and options that reach it, what it costs there in bytes, passes, or allocations, and the change that removes the cost. Say whether output bytes stay the same.
+        - When an established implementation solves the same step with less work, such as libwebp, libjpeg-turbo, zlib-ng, libdeflate, Skia, or Blink, name its function and the idea. A suggestion of this kind may go beyond the diff when the change is itself about speed. Post at most three, the largest first.
+        - Withhold threads on WebAssembly, `unsafe`, relaxed SIMD, a new dependency, a lower compression level, and a cost that only a few hundred bytes or a single call per render reaches.
     - path: "**/*.{ts,tsx,mts}"
       instructions: |
         - Flag type assertions, non-null assertions, `any`, `@ts-ignore`, and `@ts-expect-error`. A type error is fixed at its source.
         - Check that both backends, native and WebAssembly, accept an option the shared code passes, and that a rejected promise reaches the caller.
-        - oxlint, oxfmt, and `tsc` run in CI. Leave style, missing braces, and missing types to them.
+        - `bun lint`, `bun fmt`, and `bun check` run in CI. Leave style, missing braces, and missing types to them.
     - path: "docs/**"
       instructions: |
         Check each claim, option name, default, error message, import path, and command against the code in this repository. Flag what the code does not do, and a claim that is broader than what it does. Withhold comments on tone and layout.

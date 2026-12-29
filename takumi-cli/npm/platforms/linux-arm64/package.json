@@ -1,6 +1,6 @@
 {
   "name": "@takumi-rs/cli-linux-arm64",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "description": "The takumi command-line binary for Linux on arm64.",
   "homepage": "https://takumi.kane.tw/docs/cli",
   "bugs": {
@@ -31,6 +31,6 @@
     "provenance": true
   },
   "scripts": {
-    "prepublishOnly": "bun ../../scripts/stage.ts aarch64-unknown-linux-musl"
+    "prepublishOnly": "bun ../../scripts/stage.ts aarch64-unknown-linux-musl && bun ../../../../scripts/license.mts"
   }
 }

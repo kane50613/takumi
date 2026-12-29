@@ -1,3 +1,15 @@
+## @takumi-rs/helpers@2.24.2
+
+### Every package ships its license
+
+Each npm package now has a `LICENSE` file with the MIT and Apache 2.0 terms. The packages with a native binary or WebAssembly also list the crates inside, the Geist font and the code ported from other projects, each with its notice. The CLI downloads on GitHub hold the same list, and the crates on crates.io carry both license texts.
+
+### Hooks, context and async components work inside an SVG
+
+- A component inside an `<svg>` that called a hook such as `useContext` or `useMemo` threw an error. An async component there, or a child of a context provider, was left out. They now render as they do outside an SVG.
+- An `<svg>` no longer gets attributes for `ref`, event handlers and `false` props, and it draws `dangerouslySetInnerHTML`.
+- `{true}` as a child drew the word "true". It now draws nothing, as in React.
+
 ## @takumi-rs/helpers@2.24.0
 
 ### Spaces around a link or image URL are ignored

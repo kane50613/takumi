@@ -422,7 +422,11 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
 
     #[cfg_attr(not(feature = "fragmentation"), allow(unused_mut))]
     let mut algorithm = Self {
-      exclusion_space: (*space.exclusion_space).clone(),
+      exclusion_space: space
+        .exclusion_space
+        .as_deref()
+        .cloned()
+        .unwrap_or_default(),
       #[cfg(feature = "fragmentation")]
       builder: BoxFragmentBuilder::new(space, &style, border_padding, input.break_token.clone()),
       tree,
@@ -1197,12 +1201,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     offset: LogicalOffset,
     child_inline_size: LayoutUnit,
   ) -> Point<LayoutUnit> {
-    let x = match self.direction() {
-      Direction::Ltr => offset.inline_offset,
-      Direction::Rtl => self.inline_size - offset.inline_offset - child_inline_size,
-    };
-
-    Point::new(x, offset.block_offset)
+    offset.to_physical(self.direction(), self.inline_size, child_inline_size)
   }
 
   /// Blink's `BoxFragmentBuilder::AddResult`: the child moved by `position: relative`, its
@@ -2138,7 +2137,11 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       self.add_parallel_flow_break_tokens(inline_child);
     }
 
-    self.exclusion_space = (*result.exclusion_space).clone();
+    self.exclusion_space = result
+      .exclusion_space
+      .as_deref()
+      .cloned()
+      .unwrap_or_default();
     self.adjoining_object_types = result.adjoining_object_types;
 
     if self.bfc_block_offset.is_none() {
@@ -2433,7 +2436,10 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
 
     let available_inline_size = self.child_available_inline_size();
     // The scale takes every line of the paragraph into account, not this page's alone.
-    let space = self.space.without_fragmentation();
+    let space = ConstraintSpace {
+      cache_slot: CacheSlot::Measure,
+      ..self.space.without_fragmentation()
+    };
     let input = FragmentationLayoutInput::default();
     let mut measuring = BlockLayoutAlgorithm::new(&mut *self.tree, self.node, &space, &input);
     let mut inline_child = InlineChild::new(node, items_data);

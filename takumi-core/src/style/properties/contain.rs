@@ -5,8 +5,7 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, unexpected_token,
-  write_keywords,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, unexpected_token, write_keywords,
 };
 
 /// A `contain` value: `none | content | [ layout || style || paint ]`.
@@ -34,9 +33,7 @@ impl Contain {
   }
 }
 
-impl MakeComputed for Contain {}
-
-impl Animatable for Contain {}
+impl ComputedValue for Contain {}
 
 impl<'i> FromCss<'i> for Contain {
   const VALID_TOKENS: &'static [&'static str] = &["none", "content", "layout", "style", "paint"];

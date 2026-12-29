@@ -4,7 +4,7 @@ use cssparser::{Parser, Token};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, impl_css_enum, unexpected_token,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum, unexpected_token,
 };
 
 /// Controls whether inline contents are scaled to fit their line box.
@@ -20,9 +20,7 @@ pub struct TextFit {
   pub limit: Option<f32>,
 }
 
-impl MakeComputed for TextFit {}
-impl Animatable for TextFit {}
-
+impl ComputedValue for TextFit {}
 impl<'i> FromCss<'i> for TextFit {
   // Syntax: [ none | grow | shrink ] [ consistent | per-line | per-line-all ]? <percentage>?
   // The type keyword is mandatory and must appear first, matching the spec and Chromium.
@@ -62,44 +60,34 @@ impl<'i> FromCss<'i> for TextFit {
   ];
 }
 
-/// Text fitting direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextFitMode {
-  /// Do not scale inline contents.
-  #[default]
-  None,
-  /// Scale inline contents up to fit.
-  Grow,
-  /// Scale inline contents down to fit.
-  Shrink,
+impl_css_enum! {
+  /// Text fitting direction.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  pub enum TextFitMode {
+    /// Do not scale inline contents.
+    #[default]
+    None => "none",
+    /// Scale inline contents up to fit.
+    Grow => "grow",
+    /// Scale inline contents down to fit.
+    Shrink => "shrink",
+  }
 }
 
-impl_css_enum!(
-  TextFitMode,
-  "none" => TextFitMode::None,
-  "grow" => TextFitMode::Grow,
-  "shrink" => TextFitMode::Shrink,
-);
-
-/// Text fitting scale target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum TextFitTarget {
-  /// Use one scale for all lines.
-  #[default]
-  Consistent,
-  /// Use a separate scale for each line except the last.
-  PerLine,
-  /// Use a separate scale for each line including the last.
-  PerLineAll,
+impl_css_enum! {
+  /// Text fitting scale target.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum TextFitTarget {
+    /// Use one scale for all lines.
+    #[default]
+    Consistent => "consistent",
+    /// Use a separate scale for each line except the last.
+    PerLine => "per-line",
+    /// Use a separate scale for each line including the last.
+    PerLineAll => "per-line-all",
+  }
 }
-
-impl_css_enum!(
-  TextFitTarget,
-  "consistent" => TextFitTarget::Consistent,
-  "per-line" => TextFitTarget::PerLine,
-  "per-line-all" => TextFitTarget::PerLineAll,
-);
 
 impl ToCss for TextFit {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {

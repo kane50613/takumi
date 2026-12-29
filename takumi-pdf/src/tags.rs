@@ -184,7 +184,7 @@ impl Walk<'_> {
     let is_target = self.targets.contains(path);
 
     if is_target {
-      kind.set_id(Some(tag_id(path)));
+      kind.id = Some(tag_id(path));
     }
     is_target
   }

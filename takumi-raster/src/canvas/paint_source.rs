@@ -1,6 +1,5 @@
-use takumi_core::geometry::Size;
+use takumi_core::{geometry::Size, resources::image::within_raster_pixel_budget};
 
-use super::within_pixmap_pixel_budget;
 use crate::{
   BackgroundTile, BilinearRows, ColorTile, GradientRows, SampledBitmapView,
   pixmap::{Pixmap, PixmapRef},
@@ -40,7 +39,7 @@ impl<'a> PaintSource<'a> {
     let size = Size::new(tile.width(), tile.height());
 
     if u64::from(size.width) * u64::from(size.height) <= samples() * taps
-      && within_pixmap_pixel_budget(size)
+      && within_raster_pixel_budget(size.width, size.height)
       && let Some(pixmap) = tile.rasterize()
     {
       return raster.insert(pixmap).as_ref().into();
@@ -88,9 +87,7 @@ impl<'a> PaintSource<'a> {
     };
 
     match tile {
-      BackgroundTile::Pixmap(source) => {
-        ResolvedSource::Direct(Self::Pixmap(source.as_ref().as_ref()))
-      }
+      BackgroundTile::Pixmap(source) => ResolvedSource::Direct(Self::Pixmap(source.as_ref())),
       _ => match tile.sampled_bitmap_view() {
         Some(view) => match view.identity_source() {
           Some(source) => ResolvedSource::Direct(Self::Pixmap(source)),
@@ -220,7 +217,7 @@ impl<'a> PaddedTile<'a> {
     let width = self.width();
     let size = Size::new(width, self.height());
 
-    if !within_pixmap_pixel_budget(size) {
+    if !within_raster_pixel_budget(size.width, size.height) {
       return None;
     }
 

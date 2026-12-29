@@ -4,8 +4,8 @@ use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  AbsoluteColor, Animatable, Color, ColorInput, FromCss, Length, ListInterpolationStrategy,
-  MakeComputed, NonNegative, ParseMode, ParseResult, SizingContext, ToCss, ValueError, discrete,
+  AbsoluteColor, Color, ColorInput, ComputedValue, FromCss, Length, ListInterpolationStrategy,
+  NonNegative, ParseMode, ParseResult, SizingContext, ToCss, ValueError, discrete,
   impl_comma_list_from_css, next_is_comma, tw::TailwindPropertyParser,
 };
 
@@ -147,7 +147,7 @@ impl<'i> FromCss<'i> for BoxShadow {
 
 impl TailwindPropertyParser for BoxShadow {}
 
-impl MakeComputed for BoxShadow {
+impl ComputedValue for BoxShadow {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.offset_x.make_computed(sizing);
     self.offset_y.make_computed(sizing);
@@ -155,9 +155,7 @@ impl MakeComputed for BoxShadow {
     self.spread_radius.make_computed(sizing);
     self.color.make_computed(sizing);
   }
-}
 
-impl Animatable for BoxShadow {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::PadToLongestWithNeutral
   }

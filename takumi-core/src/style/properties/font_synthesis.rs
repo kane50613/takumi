@@ -2,7 +2,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  FromCss, MakeComputed, ParseMode, ParseResult, impl_css_enum, unexpected_token,
+  ComputedValue, FromCss, ParseMode, ParseResult, impl_css_enum, unexpected_token,
 };
 
 /// Controls synthetic font behaviors.
@@ -17,7 +17,7 @@ pub struct FontSynthesis {
   pub small_caps: FontSynthesic,
 }
 
-impl MakeComputed for FontSynthesis {}
+impl ComputedValue for FontSynthesis {}
 
 impl<'i> FromCss<'i> for FontSynthesis {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
@@ -57,15 +57,17 @@ impl<'i> FromCss<'i> for FontSynthesis {
   const VALID_TOKENS: &'static [&'static str] = &["none", "weight", "style", "small-caps"];
 }
 
-/// Control mode for synthetic.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum FontSynthesic {
-  /// Synthetic is allowed.
-  #[default]
-  Auto,
-  /// Synthetic is disabled.
-  None,
+impl_css_enum! {
+  /// Control mode for synthetic.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum FontSynthesic {
+    /// Synthetic is allowed.
+    #[default]
+    Auto => "auto",
+    /// Synthetic is disabled.
+    None => "none",
+  }
 }
 
 impl FontSynthesic {
@@ -74,12 +76,6 @@ impl FontSynthesic {
     self == FontSynthesic::Auto
   }
 }
-
-impl_css_enum!(
-  FontSynthesic,
-  "auto" => FontSynthesic::Auto,
-  "none" => FontSynthesic::None,
-);
 
 #[cfg(test)]
 mod tests {

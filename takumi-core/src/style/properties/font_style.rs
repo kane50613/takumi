@@ -2,7 +2,9 @@ use std::fmt;
 
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
 
-use crate::style::{Angle, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, unexpected_token};
+use crate::style::{
+  Angle, ComputedValue, FromCss, ParseMode, ParseResult, ToCss, unexpected_token,
+};
 
 /// Controls the slant (italic/oblique) of text rendering.
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
@@ -23,7 +25,7 @@ const DEFAULT_OBLIQUE_ANGLE: f32 = 14.0;
 /// The steepest angle `oblique` takes. <https://drafts.csswg.org/css-fonts-4/#valdef-font-style-oblique-angle--90deg-90deg>
 const MAX_OBLIQUE_ANGLE: f32 = 90.0;
 
-impl MakeComputed for FontStyle {}
+impl ComputedValue for FontStyle {}
 
 /// An `oblique` angle in degrees, within ±90deg.
 pub(crate) fn oblique_angle<'i>(input: &mut Parser<'i>) -> ParseResult<'i, f32> {

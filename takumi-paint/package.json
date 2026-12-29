@@ -1,6 +1,6 @@
 {
   "name": "takumi-paint",
-  "version": "0.9.1",
+  "version": "0.9.3",
   "description": "Turn JSX, HTML, and CSS into a paint tree: shapes, paints, text runs, and images with every CSS value resolved.",
   "keywords": [
     "css",
@@ -108,6 +108,9 @@
     },
     "./next": {
       "types": "./bundlers/node.d.ts",
+      "edge-light": "./bundlers/next.mjs",
+      "webpack": "./bundlers/next.mjs",
+      "node": "./bundlers/node.mjs",
       "default": "./bundlers/next.mjs"
     },
     "./no-init": {
@@ -138,8 +141,9 @@
   "scripts": {
     "build": "wasm-pack build . --no-pack --release --out-dir pkg --target web -- --locked --config 'profile.release.package.takumi-core.opt-level=\"z\"' --config 'profile.release.package.\"*\".opt-level=\"s\"' && bun ../scripts/wasm-opt.mts pkg/takumi_paint_wasm_bg.wasm && bun build:js",
     "build:js": "tsdown",
+    "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check"
   },
   "dependencies": {
     "@takumi-rs/helpers": "workspace:*"

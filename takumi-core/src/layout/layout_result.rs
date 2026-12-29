@@ -299,7 +299,7 @@ pub(crate) struct LayoutResult {
   pub(crate) line_clamp_after_layout_object: Option<NodeId>,
   pub(crate) end_margin_strut: MarginStrut,
   /// The floats of the block formatting context after the box.
-  pub(crate) exclusion_space: Rc<ExclusionSpace>,
+  pub(crate) exclusion_space: Option<Rc<ExclusionSpace>>,
   pub(crate) adjoining_object_types: AdjoiningObjectTypes,
   pub(crate) is_self_collapsing: bool,
   pub(crate) is_pushed_by_floats: bool,
@@ -414,6 +414,14 @@ impl LayoutResult {
     return false;
   }
 
+  /// A layout that ended with `status` before it had a size.
+  pub(crate) fn failed(status: LayoutStatus) -> Self {
+    Self {
+      status,
+      ..Self::new(LogicalSize::default())
+    }
+  }
+
   /// A successful layout of a border box `size`.
   pub(crate) fn new(size: LogicalSize) -> Self {
     Self {
@@ -429,7 +437,7 @@ impl LayoutResult {
       lines_until_clamp: None,
       line_clamp_after_layout_object: None,
       end_margin_strut: MarginStrut::default(),
-      exclusion_space: ExclusionSpace::empty(),
+      exclusion_space: None,
       adjoining_object_types: AdjoiningObjectTypes::empty(),
       is_self_collapsing: false,
       is_pushed_by_floats: false,

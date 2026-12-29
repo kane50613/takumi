@@ -1,8 +1,10 @@
 //! Bitmap images: JPEG bytes embedded as they came, the IDAT data of a non-interlaced
 //! grayscale, RGB, or indexed PNG passed through, other PNGs and WebP decoded, and raw RGBA.
 
+mod jpeg;
 mod png;
 
+use self::jpeg::JpegHeader;
 use std::{
   fmt::{Debug, Formatter},
   hash::{Hash, Hasher},
@@ -13,8 +15,7 @@ use std::{
 
 use ::png::{BitDepth, ColorType, Transformations};
 use pdf_writer::{Dict, Finish, Name, Ref, Str};
-use takumi_core::resources::image::Orientation;
-use zune_jpeg::{JpegDecoder, zune_core::colorspace::ColorSpace};
+use takumi_core::resources::{image::Orientation, webp_reader::WebpReader};
 
 use crate::writer::{
   Data,
@@ -77,23 +78,6 @@ impl ImageColorspace {
   }
 }
 
-impl TryFrom<ColorSpace> for ImageColorspace {
-  type Error = ();
-
-  fn try_from(value: ColorSpace) -> Result<Self, Self::Error> {
-    match value {
-      ColorSpace::RGB => Ok(ImageColorspace::Rgb),
-      ColorSpace::RGBA => Ok(ImageColorspace::Rgb),
-      ColorSpace::YCbCr => Ok(ImageColorspace::Rgb),
-      ColorSpace::Luma => Ok(ImageColorspace::Luma),
-      ColorSpace::LumaA => Ok(ImageColorspace::Luma),
-      ColorSpace::YCCK => Ok(ImageColorspace::Cmyk),
-      ColorSpace::CMYK => Ok(ImageColorspace::Cmyk),
-      _ => Err(()),
-    }
-  }
-}
-
 struct SampledRepr {
   color_channel: Arc<[u8]>,
   alpha_channel: Option<Arc<[u8]>>,
@@ -136,7 +120,6 @@ struct ImageMetadata {
   orientation: Orientation,
   color_space: ImageColorspace,
   has_alpha: bool,
-  bits_per_component: BitsPerComponent,
   icc: Option<GenericICCProfile>,
 }
 
@@ -257,7 +240,6 @@ impl Image {
       has_alpha: true,
       size: (width, height),
       orientation: Orientation::default(),
-      bits_per_component: BitsPerComponent::Eight,
       color_space: ImageColorspace::Rgb,
       icc: None,
     };
@@ -281,13 +263,12 @@ impl Image {
       has_alpha: true,
       size: (width, height),
       orientation: Orientation::default(),
-      bits_per_component: BitsPerComponent::Eight,
       color_space: ImageColorspace::Rgb,
       icc: None,
     };
 
     let (color_channel, alpha_channel, bits_per_component) =
-      handle_u8_image(&data, ColorSpace::RGBA);
+      handle_u8_image(&data, ColorType::Rgba);
 
     Self(Arc::new(ImageRepr {
       inner: Ok(Repr::Sampled(SampledRepr {
@@ -341,10 +322,7 @@ impl Image {
     chunk_container: &mut ChunkContainer,
     root_ref: Ref,
   ) {
-    let soft_mask_id = self.0.metadata.has_alpha.then(|| {
-      sc.register_validation_error(ValidationError::Transparency(sc.location));
-      sc.new_ref()
-    });
+    let soft_mask_id = self.0.metadata.has_alpha.then(|| sc.new_ref());
 
     let icc_ref = self.icc().and_then(|ic| {
       if sc
@@ -381,11 +359,11 @@ impl Image {
 
     let cs = {
       let cs = match self.color_space() {
-        ImageColorspace::Rgb => rgb::color_space(sc.serialize_settings().no_device_cs).into(),
-        ImageColorspace::Luma => luma::color_space(sc.serialize_settings().no_device_cs).into(),
+        ImageColorspace::Rgb => rgb::color_space(sc.serialize_settings().no_device_cs()).into(),
+        ImageColorspace::Luma => luma::color_space(sc.serialize_settings().no_device_cs()).into(),
         // A device-independent PDF, such as PDF/A, needs a CMYK profile no image is given.
         ImageColorspace::Cmyk => {
-          if sc.serialize_settings().no_device_cs {
+          if sc.serialize_settings().no_device_cs() {
             sc.register_validation_error(ValidationError::MissingCMYKProfile);
           }
 
@@ -396,21 +374,8 @@ impl Image {
       sc.register_colorspace(chunk_container, cs)
     };
 
-    let supports_bit_depth = sc
-      .serialize_settings()
-      .configuration
-      .version()
-      .supports_bit_depth(self.0.metadata.bits_per_component);
     let location = sc.location;
     let mut chunk = sc.new_chunk();
-
-    if !supports_bit_depth {
-      chunk_container
-        .streams
-        .images
-        .push(Err(WriterError::SixteenBitImage(self.clone(), location)));
-      return;
-    }
 
     let repr = match &self.0.inner {
       Ok(repr) => repr,
@@ -525,12 +490,7 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
   let info = reader.info();
 
   let size = (info.width, info.height);
-  let (color_type, bit_depth) = reader.output_color_type();
-  let bits_per_component = match bit_depth {
-    // We will normalize to 8 when decoding.
-    BitDepth::One | BitDepth::Two | BitDepth::Four | BitDepth::Eight => BitsPerComponent::Eight,
-    BitDepth::Sixteen => BitsPerComponent::Sixteen,
-  };
+  let (color_type, _) = reader.output_color_type();
 
   let (image_color_space, has_alpha) = match color_type {
     ColorType::Grayscale => (ImageColorspace::Luma, false),
@@ -550,7 +510,6 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
     has_alpha,
     size,
     orientation,
-    bits_per_component,
     color_space: image_color_space,
     icc,
   })
@@ -579,17 +538,9 @@ fn decode_png(data: &[u8]) -> Result<Repr, String> {
     .map_err(|e| e.to_string())?;
   let (color_type, bit_depth) = reader.output_color_type();
 
-  let color_space = match color_type {
-    ColorType::Rgb => ColorSpace::RGB,
-    ColorType::Rgba => ColorSpace::RGBA,
-    ColorType::Grayscale => ColorSpace::Luma,
-    ColorType::GrayscaleAlpha => ColorSpace::LumaA,
-    ColorType::Indexed => return Err("unsupported PNG color type Indexed".into()),
-  };
-
   let (color_channel, alpha_channel, bits_per_component) = match bit_depth {
-    BitDepth::Eight => handle_u8_image(&img_data, color_space),
-    BitDepth::Sixteen => handle_u16_image(&img_data, color_space),
+    BitDepth::Eight => handle_u8_image(&img_data, color_type),
+    BitDepth::Sixteen => handle_u16_image(&img_data, color_type),
     _ => return Err("image has an unsupported bit-depth".to_string()),
   };
 
@@ -621,65 +572,39 @@ fn set_indexed_colorspace(
 }
 
 fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
-  let reader = Cursor::new(data);
-  let mut decoder = JpegDecoder::new(reader);
-  decoder
-    .decode_headers()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-
-  let size = {
-    let dimensions = decoder
-      .dimensions()
-      .ok_or("failed to read image dimensions".to_string())?;
-    (dimensions.0 as u32, dimensions.1 as u32)
+  let header = JpegHeader::read(data)?;
+  let color_space = match header.components {
+    1 => ImageColorspace::Luma,
+    3 => ImageColorspace::Rgb,
+    4 => ImageColorspace::Cmyk,
+    _ => return Err("image has an unknown color space".to_string()),
   };
-
-  let input_color_space = decoder
-    .input_colorspace()
-    .ok_or("failed to read image colorspace".to_string())?;
-  if !matches!(
-    input_color_space,
-    ColorSpace::Luma | ColorSpace::YCbCr | ColorSpace::RGB | ColorSpace::CMYK | ColorSpace::YCCK
-  ) {
-    return Err("image has an unknown color space".to_string());
-  }
-
-  let image_color_space: ImageColorspace = input_color_space
-    .try_into()
-    .map_err(|()| "failed to read image colorspace".to_string())?;
-  let invert_cmyk = matches!(input_color_space, ColorSpace::YCCK | ColorSpace::CMYK);
-
-  let icc = decoder
-    .icc_profile()
-    .and_then(|d| get_icc_profile_type(&d, image_color_space));
 
   Ok((
     ImageMetadata {
       has_alpha: false,
-      size,
+      size: header.size,
       orientation: Orientation::read(data),
-      bits_per_component: BitsPerComponent::Eight,
-      color_space: image_color_space,
-      icc,
+      color_space,
+      icc: header
+        .icc_profile
+        .and_then(|profile| get_icc_profile_type(&profile, color_space)),
     },
-    invert_cmyk,
+    color_space == ImageColorspace::Cmyk,
   ))
 }
 
 fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
-  let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data))
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-  let size = decoder.dimensions();
+  let decoder = WebpReader::new(data).map_err(|e| e.to_string())?;
+  let size = decoder.size();
   let color_space = ImageColorspace::Rgb;
   let icc = decoder
-    .icc_profile()
-    .map_err(|e| e.to_string().to_ascii_lowercase())?
-    .and_then(|d| get_icc_profile_type(&d, color_space));
+    .icc_profile
+    .and_then(|d| get_icc_profile_type(d, color_space));
 
   Ok(ImageMetadata {
-    has_alpha: decoder.has_alpha(),
+    has_alpha: decoder.has_alpha,
     orientation: Orientation::read(data),
-    bits_per_component: BitsPerComponent::Eight,
     size,
     color_space,
     icc,
@@ -687,21 +612,11 @@ fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
 }
 
 fn decode_webp(data: Data) -> Result<Repr, String> {
-  let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data.as_ref()))
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-  let mut first_frame = vec![0; decoder.output_buffer_size().ok_or("image is too large")?];
-  decoder
-    .read_image(&mut first_frame)
-    .map_err(|e| e.to_string().to_ascii_lowercase())?;
-
-  let color_space = if decoder.has_alpha() {
-    ColorSpace::RGBA
-  } else {
-    ColorSpace::RGB
-  };
-
+  let first_frame = WebpReader::new(data.as_ref())
+    .and_then(WebpReader::read_rgba)
+    .map_err(|e| e.to_string())?;
   let (color_channel, alpha_channel, bits_per_component) =
-    handle_u8_image(&first_frame, color_space);
+    handle_u8_image(&first_frame, ColorType::Rgba);
 
   Ok(Repr::Sampled(SampledRepr {
     color_channel: color_channel.into(),
@@ -710,16 +625,19 @@ fn decode_webp(data: Data) -> Result<Repr, String> {
   }))
 }
 
-fn handle_u8_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, BitsPerComponent) {
-  let mut alphas = if cs.has_alpha() {
-    Vec::with_capacity(data.len() / cs.num_components())
+fn handle_u8_image(
+  data: &[u8],
+  color_type: ColorType,
+) -> (Vec<u8>, Option<Vec<u8>>, BitsPerComponent) {
+  let mut alphas = if matches!(color_type, ColorType::Rgba | ColorType::GrayscaleAlpha) {
+    Vec::with_capacity(data.len() / color_type.samples())
   } else {
     Vec::new()
   };
 
-  let color_channel = match cs {
-    ColorSpace::RGB => deflate_encode(data),
-    ColorSpace::RGBA => {
+  let color_channel = match color_type {
+    ColorType::Rgb => deflate_encode(data),
+    ColorType::Rgba => {
       let mut buf = Vec::with_capacity(data.len() * 3 / 4);
       data.chunks_exact(4).for_each(|data| {
         buf.extend_from_slice(&data[0..3]);
@@ -727,8 +645,8 @@ fn handle_u8_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, Bi
       });
       deflate_encode(&buf)
     }
-    ColorSpace::Luma => deflate_encode(data),
-    ColorSpace::LumaA => {
+    ColorType::Grayscale => deflate_encode(data),
+    ColorType::GrayscaleAlpha => {
       let mut buf = Vec::with_capacity(data.len() / 2);
       data.chunks_exact(2).for_each(|data| {
         buf.push(data[0]);
@@ -736,9 +654,8 @@ fn handle_u8_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, Bi
       });
       deflate_encode(&buf)
     }
-    // The decoders here hand over only RGB, RGBA, luma, and luma with alpha, so any other space
-    // is kept whole.
-    _ => deflate_encode(data),
+    // The decoders expand a palette before it gets here.
+    ColorType::Indexed => deflate_encode(data),
   };
 
   let alpha_channel = if !alphas.is_empty() && alphas.iter().any(|v| *v != 255) {
@@ -750,16 +667,19 @@ fn handle_u8_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, Bi
   (color_channel, alpha_channel, BitsPerComponent::Eight)
 }
 
-fn handle_u16_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, BitsPerComponent) {
-  let mut alphas = if cs.has_alpha() {
-    Vec::with_capacity(data.len() / cs.num_components())
+fn handle_u16_image(
+  data: &[u8],
+  color_type: ColorType,
+) -> (Vec<u8>, Option<Vec<u8>>, BitsPerComponent) {
+  let mut alphas = if matches!(color_type, ColorType::Rgba | ColorType::GrayscaleAlpha) {
+    Vec::with_capacity(data.len() / color_type.samples())
   } else {
     Vec::new()
   };
 
-  let encoded_image = match cs {
-    ColorSpace::RGB => deflate_encode(data),
-    ColorSpace::RGBA => {
+  let encoded_image = match color_type {
+    ColorType::Rgb => deflate_encode(data),
+    ColorType::Rgba => {
       let mut buf = Vec::with_capacity(data.len() * 3 / 4);
       data.chunks_exact(8).for_each(|data| {
         buf.extend_from_slice(&data[0..6]);
@@ -767,8 +687,8 @@ fn handle_u16_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, B
       });
       deflate_encode(&buf)
     }
-    ColorSpace::Luma => deflate_encode(data),
-    ColorSpace::LumaA => {
+    ColorType::Grayscale => deflate_encode(data),
+    ColorType::GrayscaleAlpha => {
       let mut buf = Vec::with_capacity(data.len() / 2);
       data.chunks_exact(4).for_each(|data| {
         buf.extend_from_slice(&data[0..2]);
@@ -776,9 +696,8 @@ fn handle_u16_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, B
       });
       deflate_encode(&buf)
     }
-    // The decoders here hand over only RGB, RGBA, luma, and luma with alpha, so any other space
-    // is kept whole.
-    _ => deflate_encode(data),
+    // The decoders expand a palette before it gets here.
+    ColorType::Indexed => deflate_encode(data),
   };
 
   let encoded_mask = if !alphas.is_empty() {
@@ -809,6 +728,28 @@ mod tests {
   fn invalid_png_image() {
     let e = Image::from_png(Arc::new(b"dfngiudfg".to_vec()).into(), false);
     assert!(e.is_err());
+  }
+
+  #[test]
+  fn only_a_jpeg_a_viewer_reads_is_embedded() {
+    let jpeg = include_bytes!("../../../../../takumi-core/tests/jpeg/420.jpg");
+    let frame = jpeg
+      .windows(2)
+      .position(|marker| marker == [0xFF, 0xC0])
+      .expect("a baseline frame");
+    let with = |offset: usize, bytes: &[u8]| {
+      let mut jpeg = jpeg.to_vec();
+
+      jpeg[frame + offset..frame + offset + bytes.len()].copy_from_slice(bytes);
+      Image::from_jpeg(Arc::new(jpeg).into(), false)
+    };
+
+    assert_eq!(with(0, &[]).expect("a baseline image").size(), (35, 21));
+    assert!(with(1, &[0xC3]).is_err(), "lossless");
+    assert!(with(1, &[0xC9]).is_err(), "arithmetic coding");
+    assert!(with(4, &[12]).is_err(), "12 bits a sample");
+    assert!(with(5, &[0, 0]).is_err(), "no height");
+    assert!(with(9, &[2]).is_err(), "two components");
   }
 
   #[test]
