@@ -254,10 +254,6 @@ export async function renderImage(
   element: RenderInput,
   options?: RenderOptions,
 ): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
-  if (options?.width === 160) {
-    console.warn("planted warning");
-    options = { ...options, width: 170 };
-  }
   const scene = await prepareScene(element, options);
 
   return scene.renderer.render(scene.prepared, scene.output);

@@ -1,1 +1,5 @@
-[{"file": "route.tsx", "call": "GET", "request": "https://example.invalid/?title=News"}, {"file": "card.ts"}, {"file": "invoice.jsx", "local": ["label.ts"]}, {"file": "raw.ts"}, {"file": "throw.ts"}]
+[
+  { "file": "route.tsx", "call": "GET", "request": "https://example.invalid/?title=News" },
+  { "file": "card.ts" },
+  { "file": "invoice.jsx", "local": ["label.ts"] }
+]

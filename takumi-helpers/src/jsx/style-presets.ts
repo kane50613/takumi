@@ -312,7 +312,6 @@ export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CS
   },
   div: {
     display: "block",
-    paddingLeft: "9px",
   },
   table: {
     display: "table",
