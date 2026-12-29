@@ -119,7 +119,7 @@ export interface RenderOptions {
   /** The format of the image. */
   format?: OutputFormat;
   /**
-   * The quality of lossy formats (0-100). Wasm always encodes WebP losslessly.
+   * JPEG and WebP quality (0–100). Ignored for APNG and GIF.
    */
   quality?: number;
   /**

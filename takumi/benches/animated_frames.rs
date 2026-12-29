@@ -2,6 +2,7 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use takumi::prelude::{ImageScalingAlgorithm, ImageSource};
+use takumi_core::resources::webp_writer::encode_webp_lossless;
 
 mod common;
 
@@ -70,8 +71,6 @@ fn encoded_apng_frames(frames: usize, subframe: Option<u32>) -> Vec<u8> {
 /// A `VP8X` canvas with the animation flag, then one `ANMF` per frame wrapping
 /// a lossless still.
 fn encoded_animated_webp(frames: usize) -> Vec<u8> {
-  use image_webp::{ColorType, WebPEncoder};
-
   fn chunk(id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     let mut bytes = id.to_vec();
     bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
@@ -83,15 +82,12 @@ fn encoded_animated_webp(frames: usize) -> Vec<u8> {
   }
 
   fn still(color: [u8; 4]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    WebPEncoder::new(&mut bytes)
-      .encode(
-        &color.repeat((SIZE * SIZE) as usize),
-        SIZE,
-        SIZE,
-        ColorType::Rgba8,
-      )
-      .unwrap();
+    let bytes = encode_webp_lossless(
+      &color.repeat((SIZE * SIZE) as usize),
+      (SIZE, SIZE),
+      color[3] != 255,
+    )
+    .unwrap();
     bytes[12..].to_vec()
   }
 

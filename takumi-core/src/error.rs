@@ -20,10 +20,10 @@ pub enum WebPError {
   #[error("WebP encode failed")]
   EncodeFailed,
 
-  /// Encoding failed with a libwebp error code.
+  /// Encoding failed with an encoder error code.
   #[error("WebP encode failed ({error_code})")]
   EncodeFailedWithCode {
-    /// The libwebp error code rendered as text.
+    /// The encoder error code rendered as text.
     error_code: String,
   },
 
