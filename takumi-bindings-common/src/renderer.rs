@@ -141,92 +141,6 @@ fn bytes(value: f64) -> u64 {
   value.max(0.0) as u64
 }
 
-#[cfg(test)]
-mod tests {
-  use std::sync::Arc;
-
-  use super::*;
-  use takumi_core::geometry::CoverageMask;
-
-  fn options(json: &str) -> RendererOptions {
-    serde_json::from_str(json).unwrap()
-  }
-
-  /// Whether a cache built from `json` keeps a stylesheet across renders.
-  fn keeps_stylesheets(json: &str) -> bool {
-    let cache = options(json).cache();
-    let sheet = || cache.parse_stylesheet(vec!["p { color: red }".to_owned()]);
-
-    Arc::ptr_eq(&sheet(), &sheet())
-  }
-
-  // JavaScript's `{ cache: undefined }` reaches serde as a unit value, as JSON's `null` does.
-  #[test]
-  fn an_absent_cache_keeps_every_default() {
-    let options = options(r#"{ "cache": null }"#);
-
-    assert!(options.cache.is_none());
-    assert!(keeps_stylesheets(r#"{ "cache": null }"#));
-    assert!(keeps_stylesheets(r#"{ "cache": { "images": null } }"#));
-  }
-
-  #[test]
-  fn max_bytes_sets_the_pool() {
-    assert!(keeps_stylesheets(r#"{ "cache": { "maxBytes": 1024 } }"#));
-    assert!(!keeps_stylesheets(r#"{ "cache": { "maxBytes": 0 } }"#));
-  }
-
-  #[test]
-  fn a_mode_of_none_keeps_none_of_its_kind() {
-    let json = r#"{ "cache": { "images": "none", "glyphs": "none" } }"#;
-    let cache = options(json).cache();
-
-    cache.glyphs().glyph_mask(0, || CoverageMask {
-      alpha: vec![0; 64],
-      ..CoverageMask::default()
-    });
-
-    assert_eq!(cache.stats().glyphs.current, 0);
-    assert!(keeps_stylesheets(json));
-  }
-
-  #[test]
-  fn the_old_cache_size_sets_max_bytes() {
-    assert!(!keeps_stylesheets(r#"{ "cacheMaxBytes": 0 }"#));
-    assert!(keeps_stylesheets(
-      r#"{ "cacheMaxBytes": 0, "cache": { "maxBytes": 2048 } }"#
-    ));
-  }
-
-  #[test]
-  fn an_old_font_bound_of_zero_keeps_no_fonts() {
-    let keeps_fonts = |json| {
-      let cache = options(json).cache();
-
-      drop(cache.fonts().keep(1, 64));
-      cache.stats().fonts.current > 0
-    };
-
-    assert!(keeps_fonts(r#"{ "fontCacheMaxBytes": 2 }"#));
-    assert!(!keeps_fonts(r#"{ "fontCacheMaxBytes": 0 }"#));
-    assert!(keeps_fonts(
-      r#"{ "cache": { "fonts": "auto" }, "fontCacheMaxBytes": 0 }"#
-    ));
-    assert!(!keeps_fonts(r#"{ "cache": { "fonts": "none" } }"#));
-  }
-
-  #[test]
-  fn stats_report_under_the_option_keys() {
-    let options = options(r#"{ "cache": { "images": "none" } }"#);
-    let stats = serde_json::to_value(CacheStats::new(&options.cache())).unwrap();
-
-    assert_eq!(stats["memory"]["current"], 0.0);
-    assert_eq!(stats["images"]["current"], 0.0);
-    assert_eq!(stats["fonts"]["hits"], 0.0);
-    assert_eq!(stats["glyphs"]["hits"], 0.0);
-  }
-}
-
 /// Exposes the same constructor, font leases and cache methods on each WASM renderer.
 /// The binding supplies its own wasm-bindgen extern types and any extra source caches.
 #[cfg(feature = "wasm")]
@@ -356,4 +270,90 @@ macro_rules! wasm_renderer {
       }
     }
   };
+}
+
+#[cfg(test)]
+mod tests {
+  use std::sync::Arc;
+
+  use super::*;
+  use takumi_core::geometry::CoverageMask;
+
+  fn options(json: &str) -> RendererOptions {
+    serde_json::from_str(json).unwrap()
+  }
+
+  /// Whether a cache built from `json` keeps a stylesheet across renders.
+  fn keeps_stylesheets(json: &str) -> bool {
+    let cache = options(json).cache();
+    let sheet = || cache.parse_stylesheet(vec!["p { color: red }".to_owned()]);
+
+    Arc::ptr_eq(&sheet(), &sheet())
+  }
+
+  // JavaScript's `{ cache: undefined }` reaches serde as a unit value, as JSON's `null` does.
+  #[test]
+  fn an_absent_cache_keeps_every_default() {
+    let options = options(r#"{ "cache": null }"#);
+
+    assert!(options.cache.is_none());
+    assert!(keeps_stylesheets(r#"{ "cache": null }"#));
+    assert!(keeps_stylesheets(r#"{ "cache": { "images": null } }"#));
+  }
+
+  #[test]
+  fn max_bytes_sets_the_pool() {
+    assert!(keeps_stylesheets(r#"{ "cache": { "maxBytes": 1024 } }"#));
+    assert!(!keeps_stylesheets(r#"{ "cache": { "maxBytes": 0 } }"#));
+  }
+
+  #[test]
+  fn a_mode_of_none_keeps_none_of_its_kind() {
+    let json = r#"{ "cache": { "images": "none", "glyphs": "none" } }"#;
+    let cache = options(json).cache();
+
+    cache.glyphs().glyph_mask(0, || CoverageMask {
+      alpha: vec![0; 64],
+      ..CoverageMask::default()
+    });
+
+    assert_eq!(cache.stats().glyphs.current, 0);
+    assert!(keeps_stylesheets(json));
+  }
+
+  #[test]
+  fn the_old_cache_size_sets_max_bytes() {
+    assert!(!keeps_stylesheets(r#"{ "cacheMaxBytes": 0 }"#));
+    assert!(keeps_stylesheets(
+      r#"{ "cacheMaxBytes": 0, "cache": { "maxBytes": 2048 } }"#
+    ));
+  }
+
+  #[test]
+  fn an_old_font_bound_of_zero_keeps_no_fonts() {
+    let keeps_fonts = |json| {
+      let cache = options(json).cache();
+
+      drop(cache.fonts().keep(1, 64));
+      cache.stats().fonts.current > 0
+    };
+
+    assert!(keeps_fonts(r#"{ "fontCacheMaxBytes": 2 }"#));
+    assert!(!keeps_fonts(r#"{ "fontCacheMaxBytes": 0 }"#));
+    assert!(keeps_fonts(
+      r#"{ "cache": { "fonts": "auto" }, "fontCacheMaxBytes": 0 }"#
+    ));
+    assert!(!keeps_fonts(r#"{ "cache": { "fonts": "none" } }"#));
+  }
+
+  #[test]
+  fn stats_report_under_the_option_keys() {
+    let options = options(r#"{ "cache": { "images": "none" } }"#);
+    let stats = serde_json::to_value(CacheStats::new(&options.cache())).unwrap();
+
+    assert_eq!(stats["memory"]["current"], 0.0);
+    assert_eq!(stats["images"]["current"], 0.0);
+    assert_eq!(stats["fonts"]["hits"], 0.0);
+    assert_eq!(stats["glyphs"]["hits"], 0.0);
+  }
 }
