@@ -51,14 +51,14 @@ impl Font {
 
   fn new_with_info(data: Data, font_info: Arc<FontInfo>) -> Option<Self> {
     let yoke_data = YokeData {
-      data: data.0.clone(),
+      data: data.clone(),
       location: font_info.location.clone(),
     };
 
     let font_ref_yoke = Yoke::<FontRefYoke<'static>, Box<YokeData>>::try_attach_to_cart(
       Box::new(yoke_data),
       |data| {
-        let font_ref = FontRef::from_index(data.data.as_ref().as_ref(), font_info.index)?;
+        let font_ref = FontRef::from_index(data.data.as_ref(), font_info.index)?;
 
         Ok::<_, ReadError>(FontRefYoke {
           font_ref: font_ref.clone(),
@@ -209,7 +209,7 @@ impl Debug for Font {
 }
 
 struct YokeData {
-  data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+  data: Data,
   location: Location,
 }
 

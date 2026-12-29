@@ -91,7 +91,7 @@ pub(crate) fn rasterized_image(
 ) -> Result<Option<PdfImage>, String> {
   if filter.is_none()
     && let ImageSource::Encoded(encoded) = source
-    && let Some(image) = embedded_image(encoded.bytes())
+    && let Some(image) = embedded_image(encoded.clone().into())
   {
     return Ok(Some(image));
   }
@@ -136,20 +136,18 @@ pub(crate) fn rasterized_image(
 /// A decoded bitmap as a straight-alpha PDF image, recolored by `filter`.
 #[cfg(feature = "images")]
 pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -> PdfImage {
-  let mut data = buffer.data().to_vec();
-
-  data
-    .as_chunks_mut::<4>()
-    .0
-    .iter_mut()
-    .for_each(demultiply_pixel);
-  if let Some(filter) = filter {
-    for pixel in data.as_chunks_mut::<4>().0 {
-      *pixel = filter.apply(*pixel);
+  let (pixels, _) = buffer.data().as_chunks::<4>();
+  let mut rgb = Vec::with_capacity(pixels.len() * 3);
+  let mut alpha = Vec::with_capacity(pixels.len());
+  for mut pixel in pixels.iter().copied() {
+    demultiply_pixel(&mut pixel);
+    if let Some(filter) = filter {
+      pixel = filter.apply(pixel);
     }
+    rgb.extend_from_slice(&pixel[..3]);
+    alpha.push(pixel[3]);
   }
-
-  PdfImage::from_rgba8(data, buffer.width(), buffer.height())
+  PdfImage::from_rgb8_and_alpha(&rgb, &alpha, buffer.width(), buffer.height())
 }
 
 /// What a rasterized image depends on: the `src` it resolved from and the filter.

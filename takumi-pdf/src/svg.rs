@@ -96,7 +96,7 @@ impl<'a> SvgPainter<'a> {
   /// An encoded bitmap embeds as it came, unless the filter recolors it or it does not embed.
   fn image(&self, data: &SvgImageData) -> Option<PdfImage> {
     if let (SvgImageData::Encoded(bytes), None) = (data, self.filter)
-      && let Some(image) = embedded_image(bytes)
+      && let Some(image) = embedded_image(bytes.clone().into())
     {
       return Some(image);
     }
