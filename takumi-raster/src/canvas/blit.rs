@@ -1,38 +1,21 @@
 //! Free blitters and the image/mask overlay dispatchers that paint onto a
 //! [`DrawTarget`].
 
-use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
+use crate::pixmap::{Pixmap, PixmapMut};
 use std::ops::Range;
-use takumi_core::geometry::{CoverageMask, Point, Rect, Size};
+use takumi_core::geometry::{Point, Size};
 
 use super::{
-  DrawTarget, MASK_RUN, MaskSamplingOptions, MaskView, OverlayOptions, PaintSource,
-  SamplingOptions, composite, composite::PixelSampler, mask::render_cached_mask,
-  paint_source::RowSource,
+  CanvasViewport, DrawTarget, Fill, MASK_RUN, MaskView, Paint, PaintSource, SamplingOptions,
+  mask::render_cached_mask, whole_pixel_translation,
 };
 use crate::{
-  Placement,
+  BorderProperties, Placement,
   blend::*,
-  resources::image_buffer::{
-    composite_premultiplied_over_row, premultiplied_or_transparent, premultiply_pixel,
-  },
-  sampler::{Bilerp, ScaledRows},
-  source_over::{
-    composite_premultiplied_over_color, composite_premultiplied_over_run, scale_premultiplied_pixel,
-  },
-  style::{Affine, BlendMode, ImageScalingAlgorithm},
+  resources::image_buffer::composite_premultiplied_over_row,
+  source_over::{composite_premultiplied_over_run, scale_premultiplied_pixel},
+  style::{Affine, BlendMode},
 };
-
-/// The clipped canvas region an overlay writes, with the overlay's top-left.
-#[derive(Clone, Copy)]
-pub(crate) struct OverlayBounds {
-  pub offset_x: i32,
-  pub offset_y: i32,
-  pub x_min: i32,
-  pub x_max: i32,
-  pub y_min: i32,
-  pub y_max: i32,
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct PlacementOverlap {
@@ -60,142 +43,6 @@ pub(crate) fn placement_overlap(lhs: Placement, rhs: Placement) -> Option<Placem
     ),
     placement,
   })
-}
-
-impl OverlayBounds {
-  /// Clips a `size` overlay at `offset` to a `canvas`-sized pixmap, or `None`
-  /// when nothing of it lands inside.
-  #[inline(always)]
-  pub(crate) fn new(canvas: Size<u32>, offset: Point<f32>, size: Size<u32>) -> Option<Self> {
-    Self::at_whole_pixel(
-      canvas,
-      Point {
-        x: offset.x.trunc() as i32,
-        y: offset.y.trunc() as i32,
-      },
-      size,
-    )
-  }
-
-  /// [`Self::new`] for an `offset` already in whole pixels, which `f32` cannot hold past 2^24.
-  #[inline(always)]
-  fn at_whole_pixel(canvas: Size<u32>, offset: Point<i32>, size: Size<u32>) -> Option<Self> {
-    if size.width == 0 || size.height == 0 {
-      return None;
-    }
-
-    let clipped = Placement {
-      left: offset.x,
-      top: offset.y,
-      width: size.width,
-      height: size.height,
-    }
-    .clamp_to(canvas)?;
-
-    Some(Self {
-      offset_x: offset.x,
-      offset_y: offset.y,
-      x_min: clipped.left,
-      x_max: clipped.right(),
-      y_min: clipped.top,
-      y_max: clipped.bottom(),
-    })
-  }
-
-  pub(super) fn width(self) -> u32 {
-    (self.x_max - self.x_min) as u32
-  }
-
-  pub(super) fn area(self) -> u64 {
-    u64::from(self.width()) * (self.y_max - self.y_min) as u64
-  }
-
-  pub(super) fn source_x(self) -> u32 {
-    (self.x_min - self.offset_x) as u32
-  }
-
-  pub(super) fn row_mut(self, pixels: &mut [[u8; 4]], width: u32, y: i32) -> &mut [[u8; 4]] {
-    let start = y as usize * width as usize + self.x_min as usize;
-
-    &mut pixels[start..][..self.width() as usize]
-  }
-}
-
-#[inline(never)]
-#[optimize(speed)]
-fn blit_sampled_paint_source_translation(
-  pixmap: &mut PixmapMut<'_>,
-  source: PaintSource<'_>,
-  size: Size<u32>,
-  offset: Point<f32>,
-  sampling: SamplingOptions,
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) {
-  if sampling.logical_to_source.is_identity()
-    && size.width == source.width()
-    && size.height == source.height()
-  {
-    blit_paint_source_translation(pixmap, source, offset, mode, combined_mask);
-    return;
-  }
-
-  let canvas_width = pixmap.width();
-  let Some(bounds) = OverlayBounds::new(pixmap.size(), offset, size) else {
-    return;
-  };
-
-  let pixels = pixmap.pixels_mut();
-  let mut raster = None;
-  let resolved = source.resolve_for_sampling(|| bounds.area(), sampling.algorithm, &mut raster);
-  let bilerp = Bilerp::for_draw(
-    Rect::from_xywh(0.0, 0.0, size.width as f32, size.height as f32),
-    sampling.logical_to_source,
-  );
-
-  if let Some(rows) = ScaledRows::new(
-    resolved,
-    sampling.logical_to_source,
-    sampling.algorithm,
-    bilerp,
-    bounds.source_x() as f32 + 0.5,
-    bounds.width() as usize,
-  ) {
-    blit_rows(
-      pixels,
-      canvas_width,
-      bounds,
-      mode,
-      combined_mask,
-      |src_y, _, row| {
-        rows.fill(src_y as f32 + 0.5, row);
-        None
-      },
-    );
-
-    return;
-  }
-
-  PixelSampler {
-    resolved,
-    transform: sampling.logical_to_source,
-    algorithm: sampling.algorithm,
-    bilerp,
-    mode,
-    combined_mask,
-  }
-  .sample_into(
-    pixels,
-    canvas_width as usize,
-    bounds,
-    |dest_y| {
-      sampling.logical_to_source.transform_point(
-        bounds.source_x() as f32 + 0.5,
-        (dest_y - bounds.offset_y) as f32 + 0.5,
-      )
-    },
-    |_| None,
-  );
 }
 
 /// How a row of premultiplied source pixels blends over the destination's bytes.
@@ -267,55 +114,6 @@ pub(super) fn active_span(alphas: &[u8]) -> Range<usize> {
   };
 
   leading * MASK_RUN..end
-}
-
-/// Blends `bounds` row by row. `fill` produces each source-local row, premultiplied: into the
-/// buffer it is handed, over the span the mask covers, or as a row it already holds.
-pub(super) fn blit_rows<'source, B: RowBlend>(
-  pixels: &mut [[u8; 4]],
-  canvas_width: u32,
-  bounds: OverlayBounds,
-  blend: B,
-  combined_mask: Option<MaskView<'_>>,
-  mut fill: impl FnMut(u32, Range<usize>, &mut [B::Pixel]) -> Option<&'source [B::Pixel]>,
-) where
-  B::Pixel: 'source,
-{
-  let mut buffer = vec![B::Pixel::default(); bounds.width() as usize];
-
-  for dest_y in bounds.y_min..bounds.y_max {
-    let mask_row = combined_mask.map(|view| view.row(dest_y, bounds.x_min));
-    if mask_row.is_some_and(|row| row.is_empty()) {
-      continue;
-    }
-
-    // Only pixels under a nonzero mask alpha read the row, so runs of zero at either end need no
-    // fill.
-    let span = mask_row.map_or(0..buffer.len(), |mask_row| {
-      let (first, alphas) = mask_row.covered(buffer.len());
-      let span = active_span(alphas);
-
-      first + span.start..first + span.end
-    });
-
-    let row = match fill((dest_y - bounds.offset_y) as u32, span, &mut buffer) {
-      Some(row) => row,
-      None => &buffer,
-    };
-    let dst = bounds.row_mut(pixels, canvas_width, dest_y);
-
-    let Some(mask_row) = mask_row else {
-      blend.blend_row(dst, row);
-      continue;
-    };
-    let (first, alphas) = mask_row.covered(row.len());
-
-    blend.blend_row_masked(
-      &mut dst[first..first + alphas.len()],
-      &row[first..first + alphas.len()],
-      alphas,
-    );
-  }
 }
 
 /// `row` blended over `dst` in `mode` under `alphas`, a [`MASK_RUN`] at a time: a clear run
@@ -407,59 +205,19 @@ pub(crate) fn blit_paint_source_translation(
   mode: BlendMode,
   combined_mask: Option<MaskView<'_>>,
 ) {
-  if let Some(color) = source.premultiplied_constant() {
-    blit_solid_translation(
-      pixmap,
-      source.width(),
-      source.height(),
-      color,
-      offset,
-      mode,
-      combined_mask,
-    );
-    return;
+  let size = source.size();
+  Fill {
+    placement: Placement {
+      left: offset.x as i32,
+      top: offset.y as i32,
+      width: size.width,
+      height: size.height,
+    },
+    coverage: None,
+    clip: combined_mask,
+    mode,
   }
-
-  let canvas_width = pixmap.width();
-  let Some(bounds) = OverlayBounds::new(
-    pixmap.size(),
-    offset,
-    Size::new(source.width(), source.height()),
-  ) else {
-    return;
-  };
-
-  let pixels = pixmap.pixels_mut();
-  let rows = source.rows(bounds.source_x(), bounds.width());
-
-  match rows {
-    RowSource::Copy { source, x_start } if mode == BlendMode::Normal && combined_mask.is_none() => {
-      let source_pixels = source.pixels();
-      let source_width = source.width() as usize;
-      let copy_width = bounds.width() as usize;
-
-      for dest_y in bounds.y_min..bounds.y_max {
-        let src_start = (dest_y - bounds.offset_y) as usize * source_width + x_start as usize;
-
-        blend_row(
-          bounds.row_mut(pixels, canvas_width, dest_y),
-          &source_pixels[src_start..src_start + copy_width],
-          BlendMode::Normal,
-        );
-      }
-    }
-    rows => blit_rows(
-      pixels,
-      canvas_width,
-      bounds,
-      mode,
-      combined_mask,
-      |src_y, _, row| {
-        rows.fill(src_y, row);
-        None
-      },
-    ),
-  }
+  .paint(pixmap, Paint::Tile(source));
 }
 
 /// Composites `layer` with its top left at `offset` in `mode`, at `opacity` and through `clip`, as
@@ -467,7 +225,7 @@ pub(crate) fn blit_paint_source_translation(
 #[optimize(speed)]
 pub(crate) fn composite_layer(
   pixmap: &mut PixmapMut<'_>,
-  layer: &mut Pixmap,
+  layer: &Pixmap,
   offset: Point<i32>,
   mode: BlendMode,
   opacity: f32,
@@ -478,648 +236,77 @@ pub(crate) fn composite_layer(
     return;
   }
 
-  if mode == BlendMode::Normal && opacity != 1.0 && clip.is_none() {
-    blit_translucent_translation(pixmap, layer.as_ref(), offset, opacity);
-    return;
-  }
-
-  if opacity != 1.0 {
-    let alpha = unorm_to_byte(opacity);
-
-    for pixel in layer.pixels_mut() {
-      *pixel = scale_premultiplied_pixel(*pixel, alpha);
-    }
-  }
-
-  blit_paint_source_translation(
-    pixmap,
-    PaintSource::Pixmap(layer.as_ref()),
-    Point::new(offset.x as f32, offset.y as f32),
-    mode,
+  let placement = Placement {
+    left: offset.x,
+    top: offset.y,
+    width: layer.width(),
+    height: layer.height(),
+  };
+  Fill {
+    placement,
+    coverage: None,
     clip,
-  );
+    mode,
+  }
+  .paint(pixmap, Paint::Layer(layer.as_ref(), unorm_to_byte(opacity)));
 }
 
-/// Composites `source` at `offset` and `opacity` as Skia's 8-bit pipeline draws an image under a
-/// paint alpha: `scale_1_float`, then `srcover`. Approximate: `div255` rounds to nearest on every
-/// target, as Skia does only on NEON, where elsewhere Skia's `(v + 255) / 256` can come out one higher.
-#[optimize(speed)]
-fn blit_translucent_translation(
-  pixmap: &mut PixmapMut<'_>,
-  source: PixmapRef<'_>,
-  offset: Point<i32>,
-  opacity: f32,
-) {
-  let canvas_width = pixmap.width();
-  let Some(bounds) = OverlayBounds::at_whole_pixel(pixmap.size(), offset, source.size()) else {
-    return;
-  };
-  let pixels = pixmap.pixels_mut();
-  let source_pixels = source.pixels();
-  let source_width = source.width() as usize;
-  let width = bounds.width() as usize;
-  let alpha = unorm_to_byte(opacity);
-  let mut scaled = vec![[0; 4]; width];
-
-  for dest_y in bounds.y_min..bounds.y_max {
-    let source_start =
-      (dest_y - bounds.offset_y) as usize * source_width + bounds.source_x() as usize;
-
-    for (dest, &source) in scaled
-      .iter_mut()
-      .zip(&source_pixels[source_start..source_start + width])
+impl DrawTarget<'_> {
+  pub(crate) fn overlay(
+    mut self,
+    source: PaintSource<'_>,
+    size: Size<u32>,
+    border: BorderProperties,
+    transform: Affine,
+    mut sampling: SamplingOptions,
+    mode: BlendMode,
+  ) {
+    let mask;
+    let (placement, coverage, paint) = if border.is_zero()
+      && let Some(at) = whole_pixel_translation(transform)
     {
-      *dest = scale_premultiplied_pixel(source, alpha);
-    }
-
-    blend_row(
-      bounds.row_mut(pixels, canvas_width, dest_y),
-      &scaled,
-      BlendMode::Normal,
-    );
-  }
-}
-
-#[optimize(speed)]
-fn blit_solid_translation(
-  pixmap: &mut PixmapMut<'_>,
-  source_width: u32,
-  source_height: u32,
-  color: [u8; 4],
-  offset: Point<f32>,
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) {
-  if color[3] == 0 {
-    return;
-  }
-
-  let canvas_width = pixmap.width();
-  let Some(bounds) = OverlayBounds::new(
-    pixmap.size(),
-    offset,
-    Size::new(source_width, source_height),
-  ) else {
-    return;
-  };
-
-  let pixels = pixmap.pixels_mut();
-
-  if mode == BlendMode::Normal && combined_mask.is_none() {
-    for dest_y in bounds.y_min..bounds.y_max {
-      let row = bounds.row_mut(pixels, canvas_width, dest_y);
-
-      if color[3] == u8::MAX {
-        row.fill(color);
+      let placement = Placement {
+        left: at.x as i32,
+        top: at.y as i32,
+        width: size.width,
+        height: size.height,
+      };
+      let paint = if sampling.logical_to_source.is_identity() && size == source.size() {
+        Paint::Tile(source)
       } else {
-        composite_premultiplied_over_color(row, premultiplied_or_transparent(color));
-      }
-    }
-    return;
-  }
-
-  blit_rows(
-    pixels,
-    canvas_width,
-    bounds,
-    mode,
-    combined_mask,
-    |_, span, row| {
-      row[span].fill(color);
-      None
-    },
-  );
-}
-
-#[optimize(speed)]
-pub(crate) fn draw_mask(
-  pixmap: &mut PixmapMut<'_>,
-  mask: &[u8],
-  placement: Placement,
-  color: [u8; 4],
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) {
-  if mask.is_empty() {
-    return;
-  }
-
-  assert_eq!(
-    mask.len(),
-    placement.width as usize * placement.height as usize,
-  );
-
-  composite::constant(
-    pixmap,
-    mask,
-    placement,
-    premultiply_pixel(color),
-    mode,
-    combined_mask,
-  );
-}
-
-pub(crate) fn overlay_image<'a, I: Into<PaintSource<'a>>>(
-  target: &mut DrawTarget,
-  image: I,
-  options: OverlayOptions,
-) {
-  let image = image.into();
-  let content_size = Size {
-    width: image.width(),
-    height: image.height(),
-  };
-
-  if let Some(offset) = options.whole_pixel_translation() {
-    blit_paint_source_translation(
-      target.pixmap,
-      image,
-      offset,
-      options.mode,
-      target.combined_mask,
-    );
-    return;
-  }
-
-  composite_bordered_source(
-    target,
-    image,
-    content_size,
-    Affine::IDENTITY,
-    options.algorithm,
-    options,
-  );
-}
-
-/// Composites a bordered or transformed overlay through its border mask.
-fn composite_bordered_source(
-  target: &mut DrawTarget,
-  source: PaintSource<'_>,
-  size: Size<u32>,
-  logical_to_source: Affine,
-  algorithm: ImageScalingAlgorithm,
-  options: OverlayOptions,
-) {
-  let mut paths = Vec::new();
-  options
-    .border
-    .append_mask_commands(&mut paths, size.map(|v| v as f32), Point::ZERO);
-
-  let CoverageMask {
-    alpha: mask,
-    placement,
-  } = render_cached_mask(
-    target.glyphs,
-    &paths,
-    size.map(|v| v as f32),
-    options.transform,
-    target.viewport(),
-  );
-  let canvas_to_source =
-    if options.transform.is_identity() && placement.left >= 0 && placement.top >= 0 {
-      Some(logical_to_source)
+        Paint::Image(source, sampling)
+      };
+      (placement, None, paint)
     } else {
-      options
-        .transform
-        .skia_invert()
-        .map(|inverse| logical_to_source * inverse)
+      let Some(inverse) = transform.skia_invert() else {
+        return;
+      };
+      let mut path = Vec::new();
+      let size = size.map(|v| v as f32);
+      border.append_mask_commands(&mut path, size, Point::ZERO);
+      mask = render_cached_mask(
+        self.glyphs,
+        &path,
+        size,
+        transform,
+        CanvasViewport::local(self.pixmap.size()),
+      );
+      sampling.logical_to_source *= inverse;
+      (
+        mask.placement,
+        Some(mask.alpha.as_slice()),
+        Paint::Image(source, sampling),
+      )
     };
-
-  if let Some(canvas_to_source) = canvas_to_source {
-    composite::source(
-      target.pixmap,
-      &mask,
-      source,
-      composite::Options {
-        placement,
-        sampling: MaskSamplingOptions {
-          canvas_to_source,
-          sample_bias: Point { x: 0.5, y: 0.5 },
-          algorithm,
-        },
-        mode: options.mode,
-        combined_mask: target.combined_mask,
-      },
-    );
+    Fill {
+      placement,
+      coverage,
+      clip: self.clip,
+      mode,
+    }
+    .paint(&mut self.pixmap, paint);
   }
-}
-
-pub(crate) fn overlay_sampled_paint_source(
-  target: &mut DrawTarget,
-  source: PaintSource<'_>,
-  size: Size<u32>,
-  options: OverlayOptions,
-  sampling: SamplingOptions,
-) {
-  // A whole-pixel translation copies row spans directly.
-  if let Some(offset) = options.whole_pixel_translation() {
-    blit_sampled_paint_source_translation(
-      target.pixmap,
-      source,
-      size,
-      offset,
-      sampling,
-      options.mode,
-      target.combined_mask,
-    );
-    return;
-  }
-
-  composite_bordered_source(
-    target,
-    source,
-    size,
-    sampling.logical_to_source,
-    sampling.algorithm,
-    options,
-  );
 }
 
 #[cfg(test)]
-mod tests {
-  use crate::{
-    Bitmap,
-    pixmap::{Mask, Pixmap, PixmapRef},
-  };
-  use takumi_core::geometry::Size;
-
-  use super::*;
-  use crate::{
-    BorderProperties, Canvas, PaintSource, PlacedMask, Result, canvas::noise,
-    resources::image_buffer::ImageBuffer, source_over::composite_premultiplied_over,
-    style::ImageScalingAlgorithm,
-  };
-
-  #[test]
-  fn an_opaque_row_blends_to_the_bytes_it_copies() {
-    // Destinations of every alpha, under rows that are opaque, opaque but for one pixel, and
-    // translucent throughout.
-    for (case, width) in [1, 7, 8, 9, 64, 97].into_iter().enumerate() {
-      for translucent_at in [None, Some(0), Some(width / 2), Some(width - 1)] {
-        let dst: Vec<[u8; 4]> = (0..width)
-          .map(|index| {
-            let alpha = noise(index + case, 3);
-
-            [
-              noise(index, 4) % alpha.saturating_add(1),
-              noise(index, 5) % alpha.saturating_add(1),
-              noise(index, 6) % alpha.saturating_add(1),
-              alpha,
-            ]
-          })
-          .collect();
-        let row: Vec<[u8; 4]> = (0..width)
-          .map(|index| {
-            let alpha = if translucent_at == Some(index) {
-              noise(index, 7) / 2
-            } else {
-              u8::MAX
-            };
-
-            [
-              noise(index, 8) % alpha.saturating_add(1),
-              noise(index, 9) % alpha.saturating_add(1),
-              noise(index, 10) % alpha.saturating_add(1),
-              alpha,
-            ]
-          })
-          .collect();
-        let mut blended = dst.clone();
-        let mut composited = dst.clone();
-
-        blend_row(&mut blended, &row, BlendMode::Normal);
-        composite_premultiplied_over_row(&mut composited, &row);
-        assert_eq!(alpha_bits(&row).0 == u8::MAX, translucent_at.is_none());
-        assert_eq!(
-          blended, composited,
-          "width {width}, hole {translucent_at:?}"
-        );
-      }
-    }
-  }
-
-  #[test]
-  fn mixed_alpha_runs_match_source_over() {
-    let source: Vec<_> = (0..277)
-      .map(|x| match x / 64 {
-        0 => [32, 16, 4, 255],
-        1 => [0; 4],
-        2 => [10, 42, 60, 80],
-        3 => [41, 31, 22, x as u8],
-        _ => [128, 40, 50, 0],
-      })
-      .collect();
-    let mut result = vec![[20, 5, 80, 90]; source.len()];
-    let mut expected = result.clone();
-
-    blend_row(&mut result, &source, BlendMode::Normal);
-    composite_premultiplied_over_row(&mut expected, &source);
-    assert_eq!(result, expected);
-  }
-
-  #[test]
-  fn normal_rows_match_the_pixel_path() {
-    let canvas = Size::new(29, 13);
-    let clip = Mask::from_vec(
-      (0..24 * 11)
-        .map(|index| match noise(index / 12, 1) % 3 {
-          0 => 0,
-          1 => u8::MAX,
-          _ => noise(index, 2),
-        })
-        .collect(),
-      Pixmap::checked_size(24, 11).unwrap(),
-    )
-    .unwrap();
-    let view = MaskView {
-      mask: &clip,
-      origin: Point { x: 1, y: 0 },
-      canvas_origin: Point { x: 0, y: 0 },
-    };
-    // Sources and destinations both include transparent pixels that keep colour.
-    let pixel = |index: usize, salt: u32| {
-      let [red, green, blue, alpha] = [0, 1, 2, 3].map(|lane| noise(index * 4 + lane, salt));
-
-      [
-        red,
-        green,
-        blue,
-        if index.is_multiple_of(6) { 0 } else { alpha },
-      ]
-    };
-    let bounds = OverlayBounds::new(canvas, Point { x: -2.0, y: 1.0 }, Size::new(27, 14)).unwrap();
-    let start: Vec<[u8; 4]> = (0..29 * 13).map(|index| pixel(index, 3)).collect();
-    let fill = |y: u32, row: &mut [[u8; 4]]| {
-      for (x, src) in row.iter_mut().enumerate() {
-        *src = pixel(y as usize * 31 + x, 4);
-      }
-    };
-
-    for clip in [None, Some(view)] {
-      let mut actual = start.clone();
-      let mut expected = start.clone();
-
-      blit_rows(
-        &mut actual,
-        canvas.width,
-        bounds,
-        BlendMode::Normal,
-        clip,
-        |y, _, row| {
-          fill(y, row);
-          None
-        },
-      );
-      for dest_y in bounds.y_min..bounds.y_max {
-        let mut row = vec![[0; 4]; bounds.width() as usize];
-
-        fill((dest_y - bounds.offset_y) as u32, &mut row);
-        for (offset, &src) in row.iter().enumerate() {
-          let dst = &mut expected[dest_y as usize * 29 + bounds.x_min as usize + offset];
-          let alpha = clip.map_or(u8::MAX, |view| {
-            view.row(dest_y, bounds.x_min).alpha_at_offset(offset)
-          });
-
-          if src[3] != 0 && alpha != 0 {
-            composite_premultiplied_over(dst, scale_premultiplied_pixel(src, alpha));
-          }
-        }
-      }
-      assert_eq!(actual, expected, "clipped: {}", clip.is_some());
-    }
-  }
-
-  /// A pixmap of valid premultiplied pixels, varied by `seed`.
-  fn noisy_pixmap(width: u32, height: u32, seed: u32) -> Pixmap {
-    let mut pixmap = Pixmap::new(Size::new(width, height)).unwrap();
-    let mut state = seed;
-
-    for pixel in pixmap.pixels_mut() {
-      let mut next = || {
-        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-        (state >> 16) as u8
-      };
-      let alpha = next();
-
-      *pixel = [
-        next() % (alpha.saturating_add(1)),
-        next() % (alpha.saturating_add(1)),
-        next() % (alpha.saturating_add(1)),
-        alpha,
-      ];
-    }
-    pixmap
-  }
-
-  #[test]
-  fn whole_pixel_bounds_keep_offsets_past_f32_precision() {
-    let bounds = OverlayBounds::at_whole_pixel(
-      Size::new(16_777_218, 1),
-      Point {
-        x: 16_777_217,
-        y: 0,
-      },
-      Size::new(1, 1),
-    )
-    .unwrap();
-
-    assert_eq!((bounds.x_min, bounds.x_max), (16_777_217, 16_777_218));
-  }
-
-  #[test]
-  fn translucent_blit_scales_then_composites_as_skia_neon_does() {
-    let rounded = |v: u32| ((v + 127) / 255) as u8;
-    let source = noisy_pixmap(37, 23, 7);
-
-    for (offset, opacity) in [
-      (Point { x: 3, y: 4 }, 0.1),
-      (Point { x: -5, y: 2 }, 1.0 / 3.0),
-      (Point { x: 20, y: -6 }, 0.5),
-      (Point { x: 30, y: 30 }, 0.731),
-      (Point { x: 0, y: 0 }, 0.999),
-    ] {
-      let before = noisy_pixmap(50, 40, 11);
-      let mut ours = before.clone();
-      let alpha = u32::from(unorm_to_byte(opacity));
-
-      blit_translucent_translation(&mut ours.as_mut(), source.as_ref(), offset, opacity);
-
-      for y in 0..40 {
-        for x in 0..50 {
-          let index = (y * 50 + x) as usize * 4;
-          let dest = &before.data()[index..index + 4];
-          let from = Point::new(x, y) - offset;
-          let expected: [u8; 4] = if (0..37).contains(&from.x) && (0..23).contains(&from.y) {
-            let at = (from.y * 37 + from.x) as usize * 4;
-            let scaled: [u8; 4] =
-              std::array::from_fn(|lane| rounded(u32::from(source.data()[at + lane]) * alpha));
-
-            std::array::from_fn(|lane| {
-              scaled[lane] + rounded(u32::from(dest[lane]) * u32::from(255 - scaled[3]))
-            })
-          } else {
-            [dest[0], dest[1], dest[2], dest[3]]
-          };
-
-          assert_eq!(
-            &ours.data()[index..index + 4],
-            expected,
-            "({x}, {y}) at {opacity}"
-          );
-        }
-      }
-    }
-  }
-
-  #[test]
-  fn placement_overlap_tracks_both_source_offsets() {
-    let overlap = placement_overlap(
-      Placement {
-        left: 0,
-        top: 0,
-        width: 4,
-        height: 3,
-      },
-      Placement {
-        left: -1,
-        top: 1,
-        width: 4,
-        height: 3,
-      },
-    )
-    .unwrap();
-
-    assert_eq!(
-      overlap.placement,
-      Placement {
-        left: 0,
-        top: 1,
-        width: 3,
-        height: 2,
-      }
-    );
-    assert_eq!(overlap.lhs_offset, Point::new(0, 1));
-    assert_eq!(overlap.rhs_offset, Point::new(1, 0));
-    assert!(
-      placement_overlap(
-        Placement {
-          left: 0,
-          top: 0,
-          width: 1,
-          height: 1,
-        },
-        Placement {
-          left: 1,
-          top: 0,
-          width: 1,
-          height: 1,
-        },
-      )
-      .is_none()
-    );
-  }
-
-  #[test]
-  fn test_subcanvas_overlay_sampled_image_matches_direct_render() -> Result<()> {
-    let source = Bitmap::from_fn(2, 1, |x, _| {
-      if x == 0 {
-        [255, 0, 0, 255]
-      } else {
-        [0, 0, 255, 255]
-      }
-    });
-    let source_buffer =
-      ImageBuffer::from_rgba_bytes(source.as_raw().to_vec(), source.width(), source.height())
-        .expect("fixture image buffer");
-    let source_pixmap = Pixmap::try_from(&source_buffer).expect("fixture pixmap conversion");
-
-    let mut direct = Canvas::new(Size {
-      width: 8,
-      height: 6,
-    });
-    direct.overlay_sampled_pixmap(
-      source_pixmap.as_ref(),
-      Size {
-        width: 4,
-        height: 2,
-      },
-      BorderProperties::default(),
-      Affine::translation(2.0, 2.0),
-      SamplingOptions {
-        logical_to_source: Affine::scale(0.5, 0.5),
-        algorithm: ImageScalingAlgorithm::Pixelated,
-      },
-      BlendMode::Normal,
-    );
-
-    let mut isolated = Canvas::new(Size {
-      width: 8,
-      height: 6,
-    });
-    let subcanvas = isolated.begin_subcanvas(Placement {
-      left: 2,
-      top: 2,
-      width: 4,
-      height: 2,
-    })?;
-    isolated.overlay_sampled_pixmap(
-      source_pixmap.as_ref(),
-      Size {
-        width: 4,
-        height: 2,
-      },
-      BorderProperties::default(),
-      Affine::translation(2.0, 2.0),
-      SamplingOptions {
-        logical_to_source: Affine::scale(0.5, 0.5),
-        algorithm: ImageScalingAlgorithm::Pixelated,
-      },
-      BlendMode::Normal,
-    );
-    isolated.composite_subcanvas(subcanvas, BlendMode::Normal, 1.0);
-
-    assert_eq!(
-      direct.into_inner()?.into_raw(),
-      isolated.into_inner()?.into_raw()
-    );
-    Ok(())
-  }
-
-  #[test]
-  fn test_overlay_image_with_parent_mask() {
-    use takumi_core::style::{Sides, SpacePair};
-
-    let mut canvas = Canvas::new(Size {
-      width: 10,
-      height: 10,
-    });
-
-    let mut parent_mask = Mask::new(Size::new(10, 10)).unwrap();
-    parent_mask.data_mut()[0..50].fill(255);
-    canvas.push_mask(PlacedMask::covering(canvas.viewport(), parent_mask));
-
-    let image_data = [0u8, 255, 0, 255].repeat(16);
-    let image_pixmap = PixmapRef::from_bytes(&image_data, Size::new(4, 4)).unwrap();
-    let paint_source = PaintSource::Pixmap(image_pixmap);
-
-    let border = BorderProperties {
-      radius: Sides([SpacePair::from_single(1.0); 4]),
-      ..Default::default()
-    };
-
-    canvas.overlay_image(
-      paint_source,
-      border,
-      Affine::translation(1.0, 1.0),
-      ImageScalingAlgorithm::Pixelated,
-      BlendMode::Normal,
-    );
-
-    canvas.pop_mask();
-
-    let output = canvas.into_inner().unwrap();
-    let pixel = output.get_pixel(2, 2);
-    assert_eq!(pixel[1], 255);
-    assert_eq!(pixel[3], 255);
-  }
-}
+mod tests;

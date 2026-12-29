@@ -15,9 +15,43 @@ mod rect;
 mod scan;
 
 use crate::style::FillRule;
-use takumi_core::{geometry::Size, path::Path, style::Affine};
+use takumi_core::{
+  geometry::{CoverageMask, Placement, Rect, Size},
+  path::Path,
+  style::Affine,
+};
 
 use blitter::{Coverage, IntBounds, round_out};
+
+/// A shape on the device grid. The caller chooses the area to rasterize so that
+/// reusable masks keep their origin and immediate fills can clip to the target.
+pub(crate) enum Shape {
+  Rect(Rect<f32>),
+  Path(Path, FillRule, bool),
+}
+
+impl Shape {
+  pub(crate) fn mask(self, placement: Placement) -> Option<CoverageMask> {
+    let size = Size::new(placement.width, placement.height);
+    let x = placement.left as f32;
+    let y = placement.top as f32;
+    let alpha = match self {
+      Self::Rect(rect) => fill_rect(
+        [rect.left - x, rect.top - y, rect.right - x, rect.bottom - y],
+        size,
+      )?,
+      Self::Path(path, rule, anti_alias) => {
+        let local = path.transform(Affine::translation(-x, -y))?;
+        if anti_alias {
+          fill_path(&local, rule, size)
+        } else {
+          fill_path_aliased(&local, rule, size)
+        }
+      }
+    };
+    Some(CoverageMask { alpha, placement })
+  }
+}
 
 /// `SkDrawTiler`'s `kMaxDim`: the widest and tallest a fill scans at once, whose supersampled
 /// edges still fit 16.16 fixed point.
