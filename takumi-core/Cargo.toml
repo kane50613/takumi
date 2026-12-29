@@ -124,6 +124,10 @@ font-face = []
 # turns it on.
 fragmentation = []
 
+[build-dependencies.serde_json]
+workspace = true
+features = ["preserve_order"]
+
 [dev-dependencies]
 image-webp.workspace = true
 serde_json.workspace = true
