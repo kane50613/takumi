@@ -234,10 +234,7 @@ write_image(&image, &mut output, OutputFormat::WebP { quality: Quality::new(80) 
 
 In the JavaScript bindings, `format` is a string with separate `quality` and `lossless` fields.
 
-| Binding | `quality`           | `lossless`                             |
-| :------ | :------------------ | :------------------------------------- |
-| napi    | JPEG and lossy WebP | WebP                                   |
-| wasm    | JPEG only           | Ignored, since WebP is always lossless |
+On both native and WebAssembly, `quality` controls JPEG and lossy WebP. WebP defaults to lossless. Set `quality` to enable lossy WebP, or set `lossless: false` for quality `75`. An explicit `lossless` takes precedence.
 
 ### Renamed entry points
 

@@ -1,0 +1,425 @@
+//! Writes WebP files. The lossless
+//! [data](https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification)
+//! uses transforms, color caches and backward references.
+
+mod code;
+mod matches;
+mod tokens;
+mod transforms;
+
+use code::Bits;
+use tokens::Tokens;
+use transforms::{
+  Palette, block_modes, color_factors, green_explains, is_smooth, subtract_colors, subtract_green,
+  subtract_predictions,
+};
+
+type Pixel = [u8; 4];
+
+/// The symbols of green are 256 levels, then 24 lengths of runs.
+const LEVELS: usize = 256;
+/// The side of the squares with predictors, color factors and codes of their own.
+const BLOCK: usize = 32;
+
+/// Whether to look for the smallest file. WebAssembly takes one quick way instead, whose code is
+/// small too: differences from the row above, and runs.
+const THOROUGH: bool = !cfg!(target_arch = "wasm32");
+
+/// The most pixels a file has across or down.
+pub const MAX_SIDE: u32 = 1 << 14;
+
+/// A WebP file of rows of RGBA, of which `has_alpha` says whether some pixels are not opaque. `None`
+/// unless the rows have 1 to [`MAX_SIDE`] pixels across and down.
+pub fn encode_webp_lossless(
+  rgba: &[u8],
+  (width, height): (u32, u32),
+  has_alpha: bool,
+) -> Option<Vec<u8>> {
+  let sides = 1..=MAX_SIDE;
+
+  if !sides.contains(&width)
+    || !sides.contains(&height)
+    || rgba.len() != width as usize * height as usize * 4
+  {
+    return None;
+  }
+
+  let solid = rgba[4..] == rgba[..rgba.len() - 4];
+  let source = if solid { &rgba[..4] } else { rgba };
+  let pixels = source.as_chunks::<4>().0.to_vec();
+
+  let width = width as usize;
+  let mut bits = Bits::new(b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0".to_vec());
+
+  bits.write(0x2F, 8);
+  bits.write(width as u32 - 1, 14);
+  bits.write(height - 1, 14);
+  bits.write(has_alpha as u32, 4);
+
+  // A one-symbol prefix code consumes no bits, so one literal fills the entire canvas.
+  if solid {
+    bits.write(0, 1);
+    Tokens::new(&pixels, 1).write(&mut bits, width, true);
+    return Some(seal(bits));
+  }
+
+  let Trial {
+    mut bits,
+    pixels,
+    width,
+    tokens,
+  } = Trial::best(&bits, &pixels, width)?;
+
+  bits.write(0, 1);
+  tokens.refined(&pixels, width).write(&mut bits, width, true);
+  Some(seal(bits))
+}
+
+/// The transforms that make a picture's pixels repeat or lie near 0.
+#[derive(Clone, Copy)]
+enum Way {
+  /// Indices into a palette.
+  Palette,
+  Plain,
+  /// Red and blue as differences from green.
+  LessGreen,
+  /// Residuals of one predictor for the whole picture, which keeps repeated differences in one run
+  /// across block boundaries.
+  Above,
+  /// Residuals of a predictor for each block, less what their colors share where that pays.
+  Blocks,
+}
+
+impl Way {
+  /// Whether every pixel stays on its own, only with its color under another name.
+  fn renames(self, palette: Option<&Palette>) -> bool {
+    match self {
+      Self::Plain | Self::LessGreen => true,
+      Self::Palette => palette.is_some_and(|palette| palette.packing() == 0),
+      Self::Above | Self::Blocks => false,
+    }
+  }
+
+  /// `copies` has the tokens of the pixels as they are. They also fit ways that only rename colors.
+  fn apply(
+    self,
+    mut bits: Bits,
+    palette: Option<&Palette>,
+    pixels: &[Pixel],
+    mut width: usize,
+    copies: Option<&Tokens>,
+  ) -> Trial {
+    let mut pixels = pixels.to_vec();
+
+    match self {
+      Self::Palette => {
+        if let Some(palette) = palette {
+          palette.write(&mut bits);
+          pixels = palette.indices(&pixels, width);
+          width = width.div_ceil(1 << palette.packing());
+        }
+      }
+      Self::Plain => {}
+      Self::LessGreen => subtract_green(&mut pixels, &mut bits),
+      Self::Above | Self::Blocks => {
+        let by_block = THOROUGH && matches!(self, Self::Blocks);
+        let modes = if by_block {
+          block_modes(&pixels, width)
+        } else {
+          vec![[0, 2, 0, 255]]
+        };
+        let stride = width.div_ceil(BLOCK);
+
+        // A single-symbol code repeats the same predictor over the entire map.
+        bits.write(1 | ((BLOCK.ilog2() - 2) << 3), 6);
+        bits.picture(&modes, stride.min(modes.len()));
+        subtract_predictions(&mut pixels, width, &modes);
+
+        if green_explains(&pixels) {
+          subtract_green(&mut pixels, &mut bits);
+        }
+        if by_block && let Some(factors) = color_factors(&pixels, width) {
+          bits.write(0b011 | ((BLOCK.ilog2() - 2) << 3), 6);
+          bits.picture(&factors, stride);
+          subtract_colors(&mut pixels, width, &factors);
+        }
+      }
+    }
+
+    let mut tokens = match copies {
+      Some(copies) if self.renames(palette) => copies.renamed(&pixels),
+      _ => Tokens::new(&pixels, width),
+    };
+
+    tokens.cache(&pixels, width);
+    Trial {
+      bits,
+      pixels,
+      width,
+      tokens,
+    }
+  }
+}
+
+/// A picture after its transforms, which `bits` holds.
+struct Trial {
+  bits: Bits,
+  pixels: Vec<Pixel>,
+  width: usize,
+  tokens: Tokens,
+}
+
+impl Trial {
+  /// Codes the picture in every way and keeps the one that takes the fewest bits.
+  fn best(bits: &Bits, pixels: &[Pixel], width: usize) -> Option<Self> {
+    const SMALL: usize = 1 << 16;
+
+    if !THOROUGH {
+      return Some(Way::Above.apply(bits.clone(), None, pixels, width, None));
+    }
+
+    let palette = Palette::new(pixels);
+
+    // Bytes that hold several pixels win over every other way, save in a small picture.
+    if pixels.len() > SMALL
+      && palette
+        .as_ref()
+        .is_some_and(|palette| palette.packing() > 0)
+    {
+      return Some(Way::Palette.apply(bits.clone(), palette.as_ref(), pixels, width, None));
+    }
+
+    let copies = Tokens::new(pixels, width);
+    let predicted: &[_] = if is_smooth(pixels, width) {
+      &[Way::Above, Way::Blocks]
+    } else {
+      &[]
+    };
+
+    [Way::Plain, Way::LessGreen]
+      .iter()
+      .chain(predicted)
+      .copied()
+      .chain(palette.as_ref().map(|_| Way::Palette))
+      .map(|way| way.apply(bits.clone(), palette.as_ref(), pixels, width, Some(&copies)))
+      .map(|trial| (trial.cost(), trial))
+      .min_by(|a, b| a.0.total_cmp(&b.0))
+      .map(|(_, trial)| trial)
+  }
+
+  /// The bits this takes, by estimate.
+  fn cost(&self) -> f64 {
+    self.bits.len() as f64 + self.tokens.histogram().bits()
+  }
+}
+
+/// Fills in the sizes in the headers.
+fn seal(bits: Bits) -> Vec<u8> {
+  let mut file = bits.finish();
+  let data = file.len() - 20;
+
+  if data % 2 == 1 {
+    file.push(0);
+  }
+
+  let size = file.len() - 8;
+
+  file[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+  file[16..20].copy_from_slice(&(data as u32).to_le_bytes());
+  file
+}
+
+#[cfg(feature = "webp-reader")]
+pub use super::webp_reader::lossy::writer::encode_webp_lossy;
+
+#[cfg(feature = "webp-reader")]
+pub(crate) fn alpha_stream(rgba: &[Pixel], width: usize) -> Vec<u8> {
+  let pixels: Vec<_> = rgba.iter().map(|pixel| [0, pixel[3], 0, 255]).collect();
+  let mut bits = Bits::new(vec![1]);
+  bits.write(0, 1);
+  let mut tokens = Tokens::new(&pixels, width);
+  tokens.cache(&pixels, width);
+  tokens.refined(&pixels, width).write(&mut bits, width, true);
+  bits.finish()
+}
+
+#[cfg(test)]
+mod tests {
+  #[cfg(feature = "webp-reader")]
+  use super::tokens::MAX_RUN;
+  use super::{MAX_SIDE, encode_webp_lossless};
+  #[cfg(feature = "webp-reader")]
+  use crate::resources::webp_reader::WebpReader;
+
+  #[test]
+  fn an_unused_last_group_does_not_shift_the_pixels() {
+    let mut state = 1_u32;
+    let rgba: Vec<u8> = (0..96 * 32)
+      .flat_map(|index| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [red, green, blue, _] = state.to_be_bytes();
+
+        match index % 96 / 32 {
+          0 => [0, 0, 0, 255],
+          1 => [red & 1, green & 1, blue & 1, 255],
+          _ => [red, green, blue, 255],
+        }
+      })
+      .collect();
+    let encoded = encode_webp_lossless(&rgba, (96, 32), false).unwrap();
+    #[cfg(feature = "webp-reader")]
+    assert_eq!(
+      WebpReader::new(&encoded).unwrap().read_rgba().unwrap(),
+      rgba
+    );
+    assert_eq!(
+      encoded,
+      include_bytes!("../../../tests/webp/three-groups.webp")
+    );
+  }
+
+  #[test]
+  fn a_single_literal_fills_the_canvas() {
+    let pixel = [12, 128, 255, 37];
+    let encoded = encode_webp_lossless(&pixel.repeat(257 * 33), (257, 33), true).unwrap();
+    #[cfg(feature = "webp-reader")]
+    assert_eq!(
+      WebpReader::new(&encoded).unwrap().read_rgba().unwrap(),
+      pixel.repeat(257 * 33)
+    );
+    assert_eq!(encoded, include_bytes!("../../../tests/webp/solid.webp"));
+  }
+
+  #[test]
+  fn repeated_tiles() {
+    let rgba: Vec<u8> = (0..32 * 12)
+      .flat_map(|index| {
+        if (index % 32 / 4 + index / 128) % 2 == 0 {
+          [12, 128, 255, 255]
+        } else {
+          [index as u8, 42, 255, 0]
+        }
+      })
+      .collect();
+    assert_eq!(
+      encode_webp_lossless(&rgba, (32, 12), true).unwrap(),
+      include_bytes!("../../../tests/webp/tiles.webp")
+    );
+  }
+
+  #[test]
+  fn halves_with_other_colors_have_codes_of_their_own() {
+    let mut state = 1_u32;
+    let rgba: Vec<u8> = (0..256 * 256)
+      .flat_map(|index| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+
+        let level = (state >> 28) as u8;
+
+        [
+          0,
+          if index % 256 < 128 {
+            level * 9
+          } else {
+            200 + level / 8 * 50
+          },
+          0,
+          255,
+        ]
+      })
+      .collect();
+    let encoded = encode_webp_lossless(&rgba, (256, 256), false).unwrap();
+
+    // Four bits and one bit tell the colors of each half apart. One code needs five and two.
+    assert!(encoded.len() < 256 * 256 * 3 / 8);
+    #[cfg(feature = "webp-reader")]
+    assert_eq!(
+      WebpReader::new(&encoded).unwrap().read_rgba().unwrap(),
+      rgba
+    );
+  }
+
+  #[test]
+  fn slanted_stripes_repeat() {
+    // Each row is the one above, moved by one pixel.
+    let rgba: Vec<u8> = (0..400_usize)
+      .flat_map(|y| (0..640).map(move |x| (640 + x - y) % 28 < 14))
+      .flat_map(|dark| [255, if dark { 158 } else { 191 }, 11, 255])
+      .collect();
+
+    assert!(
+      encode_webp_lossless(&rgba, (640, 400), false)
+        .unwrap()
+        .len()
+        < 2000
+    );
+  }
+
+  #[test]
+  #[cfg(feature = "webp-reader")]
+  fn lossless_patterns_round_trip() {
+    let noise = |index: usize| (index as u32).wrapping_mul(2_654_435_761) >> 11;
+    // Numbers whose levels come ever half as often, which need the longest codes there are.
+    let rare = |index: usize| (noise(index) | 1 << 24).trailing_zeros() * 9;
+    let few = |index: usize, colors: usize| (index * index / 7 % colors) as u32 * 0x0103_0507;
+    let patterns: [&dyn Fn(usize) -> u32; 11] = [
+      &|_| 0x4080_C0FF,
+      &|index| (index as u32 / 9).wrapping_mul(0x0102_0304),
+      &|index| if index % 5000 < 4600 { 7 } else { noise(index) },
+      &noise,
+      &|index| rare(index) | rare(index * 3) << 8 | rare(index * 7) << 16,
+      &|index| [0x00FF_FFFF, 0x7F00_0000][index / 3 % 2],
+      &|index| few(index, 4),
+      &|index| few(index, 13),
+      &|index| few(index, 200),
+      &|index| (index % 640 / 3 + index / 640) as u32 * 0x0001_0101,
+      &|index| ((index % 641 / 7) as u32 * 0x0001_0002) | ((index / 5000) as u32 * 0x100),
+    ];
+
+    for (pattern, pixel) in patterns.iter().enumerate() {
+      for size in [
+        (1, 1),
+        (7, 1),
+        (1, 9),
+        (61, 43),
+        (MAX_RUN as u32 + 90, 3),
+        (640, 400),
+      ] {
+        let count = size.0 as usize * size.1 as usize;
+
+        for has_alpha in [true, false] {
+          let rgba: Vec<u8> = (0..count)
+            .flat_map(|index| {
+              let [r, g, b, a] = pixel(index).to_le_bytes();
+
+              [r, g, b, if has_alpha { a } else { 255 }]
+            })
+            .collect();
+
+          let encoded = encode_webp_lossless(&rgba, size, has_alpha).unwrap();
+          let reader = WebpReader::new(&encoded).unwrap();
+          assert_eq!(reader.size(), size);
+          let decoded = reader.read_rgba().unwrap();
+          assert!(
+            decoded == rgba,
+            "pattern {pattern}, {size:?}, alpha {has_alpha}"
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn rows_that_do_not_fill_an_image_give_no_file() {
+    for (length, size) in [
+      (0, (1, 1)),
+      (0, (0, 0)),
+      (4, (0, 1)),
+      (7, (2, 1)),
+      (12, (2, 1)),
+      (4 * (MAX_SIDE as usize + 1), (MAX_SIDE + 1, 1)),
+    ] {
+      assert!(encode_webp_lossless(&vec![0; length], size, true).is_none());
+    }
+  }
+}
