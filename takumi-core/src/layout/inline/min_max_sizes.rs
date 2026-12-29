@@ -9,15 +9,14 @@ use super::{
   inline_item_result::LineBoxStrut,
   inline_node::InlineNode,
   inline_node_data::InlineNodeData,
-  leading_floats::LeadingFloats,
   line_breaker::{AtomicInlineLayout, LineBreaker, LineBreakerMode},
-  line_info::{LineInfo, is_hanging_space},
+  line_info::is_hanging_space,
 };
 use crate::{
   fonts::{font_height::FontHeight, shaping::shape_result::ShapeResult},
   layout::{
     constraint_space::ConstraintSpace,
-    exclusions::{exclusion_space::ExclusionSpace, layout_opportunity::LineLayoutOpportunity},
+    exclusions::layout_opportunity::LineLayoutOpportunity,
     floats_utils::{Clear, Float},
     min_max_sizes::MinMaxSizes,
     tree::RenderNode,
@@ -108,8 +107,6 @@ impl<'c> InlineNode<'c> {
       LineBreakerMode::MaxContent | LineBreakerMode::Content => LayoutUnit::MAX,
     };
     let space = ConstraintSpace::new(None, direction);
-    let leading_floats = LeadingFloats::default();
-    let mut exclusion_space = ExclusionSpace::default();
     let mut result = LayoutUnit::ZERO;
     // Float sizes need the layout object borrowed by the breaker.
     let mut float_lines = Vec::new();
@@ -117,18 +114,14 @@ impl<'c> InlineNode<'c> {
       self,
       items_data,
       mode,
-      space,
+      &space,
       LineLayoutOpportunity::new(available_inline_size),
-      &leading_floats,
       None,
       &mut *atomic_inline,
-      &mut exclusion_space,
     );
 
     loop {
-      let mut line_info = LineInfo::new(items_data, &self.block.context);
-
-      line_breaker.next_line(&mut line_info);
+      let line_info = line_breaker.next_line();
 
       if line_info.results.is_empty() {
         break;
