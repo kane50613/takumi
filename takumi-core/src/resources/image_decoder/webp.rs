@@ -412,6 +412,7 @@ fn decode_animated_webp_first_frame(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
 #[cfg(feature = "webp")]
 pub(crate) fn decode_webp_frame_alone(
   bytes: &[u8],
+  limits: ImageLimits,
   index: usize,
   target: Option<DecodeTarget>,
 ) -> Option<ImageBuffer> {
@@ -441,17 +442,19 @@ pub(crate) fn decode_webp_frame_alone(
   }
 
   let (canvas_width, canvas_height) = canvas?;
-  check_pixel_budget(canvas_width, canvas_height).ok()?;
+  let limits = limits.webp();
+  limits.check(canvas_width, canvas_height).ok()?;
   let payload = payload?;
   let rect = anmf_rect(anmf_header(payload)?);
+  limits.check(rect.2, rect.3).ok()?;
 
   let still = webp_frame_as_still(payload.get(16..)?, rect.2, rect.3)?;
-  let frame = decode_webp(&still).ok()?;
 
   // The `ANMF` rectangle only claims a size; the bitstream is what has one.
-  if frame.width() != rect.2 || frame.height() != rect.3 {
+  if webp_dimensions(&still).ok()? != (rect.2, rect.3) {
     return None;
   }
+  let frame = decode_webp(&still).ok()?;
 
   // A frame filling the canvas is the canvas; a smaller one lands on a cleared
   // canvas, which is what its predecessors would have left behind.
@@ -684,6 +687,39 @@ mod tests {
     bytes.extend_from_slice(&10_u32.to_le_bytes());
     bytes.extend_from_slice(&[0b0000_0010, 0, 0, 0, 3, 0, 0, 3, 0, 0]);
     bytes
+  }
+
+  /// An animation on a 4×4 canvas whose one frame claims to fill it with `picture`.
+  #[cfg(not(target_arch = "wasm32"))]
+  fn animated_with(picture: &[u8]) -> Vec<u8> {
+    let mut bytes = animated_head(0);
+
+    bytes.extend_from_slice(b"ANMF");
+    bytes.extend_from_slice(&(picture.len() as u32 + 16).to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 3, 0, 0, 3, 0, 0, 100, 0, 0, 0b10]);
+    bytes.extend_from_slice(picture);
+
+    let riff_size = bytes.len() as u32 - 8;
+    bytes[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    bytes
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn a_frame_alone_keeps_to_the_limits_and_its_claimed_size() {
+    // The picture follows the 12-byte RIFF header.
+    let fitting = animated_with(&encode_test_webp(4, 4)[12..]);
+    let larger = animated_with(&encode_test_webp(1024, 1024)[12..]);
+    let limits = ImageLimits::default();
+    let tight = ImageLimits {
+      max_pixels: 15,
+      ..limits
+    };
+
+    assert!(decode_webp_frame_alone(&fitting, limits, 0, None).is_some());
+    assert!(decode_webp_frame_alone(&fitting, tight, 0, None).is_none());
+    assert!(decode_webp_frame_alone(&larger, limits, 0, None).is_none());
+    assert!(decode_webp_frames(&larger, limits, 0, None, None, &mut |_| {}).is_err());
   }
 
   #[cfg(not(target_arch = "wasm32"))]
