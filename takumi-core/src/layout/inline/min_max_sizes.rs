@@ -11,7 +11,7 @@ use super::{
   inline_node_data::InlineNodeData,
   leading_floats::LeadingFloats,
   line_breaker::{AtomicInlineLayout, LineBreaker, LineBreakerMode},
-  line_info::LineInfo,
+  line_info::{LineInfo, is_hanging_space},
 };
 use crate::{
   fonts::{
@@ -106,7 +106,7 @@ impl<'c> InlineNode<'c> {
         .white_space_collapse
         .should_collapse_white_spaces()
       || data.text_content.starts_with(' ')
-      || data.text_content.ends_with(' ')
+      || data.text_content.ends_with(is_hanging_space)
     {
       return None;
     }

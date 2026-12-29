@@ -1300,6 +1300,32 @@ mod tests {
     );
   }
 
+  /// An empty span beside the text takes it through the line breaker.
+  #[test]
+  fn a_trailing_space_separator_hangs_past_the_aligned_text() {
+    for css in [
+      "",
+      "text-align: right",
+      "text-align: center",
+      "direction: rtl",
+    ] {
+      for text in ["a\u{2002}", "a\u{3000}", "a\u{3000}\u{3000}"] {
+        let lines = |children: Vec<Node>| {
+          layout_lines(
+            &render_tree(children, &format!(".container {{ {css} }}")),
+            60.0,
+          )
+        };
+
+        assert_eq!(
+          lines(vec![Node::text(text)]),
+          lines(vec![Node::text(text), span("")]),
+          "{css} {text:?}"
+        );
+      }
+    }
+  }
+
   #[test]
   fn lines_stack_below_each_other() {
     let block = render_tree([Node::text("abc def")], "");
