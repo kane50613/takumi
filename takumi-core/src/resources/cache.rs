@@ -97,7 +97,11 @@ pub struct CacheOptions {
 
 impl CacheOptions {
   /// The bytes a cache keeps unless its builder sets `max_bytes`.
-  pub const DEFAULT_MAX_BYTES: u64 = 128 << 20;
+  pub const DEFAULT_MAX_BYTES: u64 = if cfg!(target_family = "wasm") {
+    8 << 20
+  } else {
+    128 << 20
+  };
 
   /// Whether each kind is kept.
   fn kept(&self) -> PerKind<bool> {

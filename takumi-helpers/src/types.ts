@@ -127,7 +127,7 @@ export interface CacheOptions {
    * The bytes the renderer keeps for later renders, shared by every kind of data. When it is full,
    * the entries used least recently go first, whatever their kind. `0` keeps nothing but the fonts
    * from `registerFont`. Sizes are estimates, and the process uses memory this does not count.
-   * @default 128 MiB
+   * @default 8 MiB in WebAssembly, 128 MiB on native targets
    */
   maxBytes?: number;
   /**
