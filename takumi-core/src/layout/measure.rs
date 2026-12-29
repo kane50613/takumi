@@ -80,42 +80,18 @@ impl MeasuredNode {
             current.should_create_inline_layout()
               || current.context.style.base_data.display != Display::None
           });
-          let (runs, leading) = match items {
-            Some(items) => {
-              let (runs, inline_boxes) = items.measure_runs(current);
-              let runs = runs
-                .into_iter()
-                .map(|run| MeasuredTextRun {
-                  text: run.text.to_string(),
-                  x: run.x,
-                  y: run.y,
-                  width: run.width,
-                  height: run.height,
-                })
-                .collect();
-              // Inline layout places boxes against the content box, while every measured node's
-              // transform is absolute.
-              let content_offset = layout.content_box_offset();
-              let children = inline_boxes
-                .into_iter()
-                .map(|inline_box| MeasuredNode {
-                  width: inline_box.width,
-                  height: inline_box.height,
-                  transform: (local_transform
-                    * Affine::translation(
-                      inline_box.x + content_offset.x,
-                      inline_box.y + content_offset.y,
-                    ))
-                  .to_cols_array(),
-                  children: Vec::new(),
-                  runs: Vec::new(),
-                })
-                .collect();
-
-              (runs, children)
-            }
-            None => (Vec::new(), Vec::new()),
-          };
+          let runs = items
+            .map(|items| items.measure_runs(current))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|run| MeasuredTextRun {
+              text: run.text.to_string(),
+              x: run.x,
+              y: run.y,
+              width: run.width,
+              height: run.height,
+            })
+            .collect();
 
           let layout_children = if current.children.is_some() {
             layout_results.box_children(node_id)?
@@ -126,7 +102,7 @@ impl MeasuredNode {
           if layout_children.is_empty() {
             measured_by_node_id.insert(
               usize::from(node_id),
-              MeasuredNode::from_layout(layout, local_transform, leading, runs),
+              MeasuredNode::from_layout(layout, local_transform, Vec::new(), runs),
             );
             continue;
           }
@@ -136,7 +112,6 @@ impl MeasuredNode {
             layout,
             local_transform,
             runs,
-            leading,
             child_ids: layout_children.iter().map(|child| child.node_id).collect(),
           }));
 
@@ -161,12 +136,10 @@ impl MeasuredNode {
           layout,
           local_transform,
           runs,
-          leading,
           child_ids,
         }) => {
-          let mut children = leading;
+          let mut children = Vec::with_capacity(child_ids.len());
 
-          children.reserve(child_ids.len());
           for child_id in child_ids {
             let Some(child) = measured_by_node_id.remove(&usize::from(child_id)) else {
               return Err(Error::InvalidLayoutNode(child_id.into()));
@@ -219,7 +192,5 @@ struct MeasureExit {
   layout: Layout,
   local_transform: Affine,
   runs: Vec<MeasuredTextRun>,
-  /// The inline boxes an inline formatting context measured, ahead of its layout children.
-  leading: Vec<MeasuredNode>,
   child_ids: Vec<NodeId>,
 }

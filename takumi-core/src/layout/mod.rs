@@ -39,7 +39,6 @@ pub(crate) mod grid;
 /// Inline-level layout: text shaping, line breaking, and text fitting.
 pub mod inline;
 /// Resolving what an inline box paints.
-pub mod inline_box;
 /// Where a glyph outline crosses a horizontal band.
 pub mod intercept;
 pub(crate) mod layout_result;

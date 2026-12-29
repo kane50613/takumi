@@ -19,10 +19,9 @@ use super::{
 use crate::{
   font_style::SizedFontStyle,
   fonts::{font::Font, simple_font_data::SimpleFontData},
-  geometry::{AvailableSpace, ComputedLayout, Point, Size},
+  geometry::{ComputedLayout, Point, Size},
   layout::{
     inline::{
-      atomic_inline::BoxAtomicInline,
       background::{SpanFragment, resolve_span_fragments},
       decorations::{
         BoxFont, DecoratedLeaf, DecoratedLeaves, DecorationInset, DecorationPlacement,
@@ -33,16 +32,13 @@ use crate::{
       inline_node_data::InlineNodeData,
       items::InlineDecoration,
       line_item::{LineContent, LineText, PlacedItem},
-      metrics::VisualInlineBox,
       outline::{InlineOutlineRect, OutlineBox, OutlineOrder},
       runs::{PositionedGlyph, RunMetrics, TextFace, glyph_skips_ink},
       text_fit::LineScaleState,
-      unpositioned_list_marker::UnpositionedListMarker,
     },
     list_marker::SymbolMarker,
     tree::RenderNode,
   },
-  layout_unit::LayoutUnit,
   resources::glyph::ResolvedGlyph,
   scene::text_ink_reach,
   sort_key::{sort_by_key, sort_order},
@@ -150,7 +146,6 @@ impl FragmentItems {
     lines: &[LineBoxFragment<'_, 'c>],
     block: &'c RenderNode,
     layout: ComputedLayout,
-    atomic_inline: &mut BoxAtomicInline<'_, 'c>,
   ) -> Self {
     let context = &block.context;
     let texts = lines
@@ -164,12 +159,10 @@ impl FragmentItems {
       #[cfg(feature = "paint-tree")]
       generated_text_start: items_data.text_content.len(),
       line_boxes: Vec::with_capacity(lines.len()),
-      baselines: None,
       ink: Ink::default(),
       span_ink_reach: 0.0,
       text_items: Vec::with_capacity(texts),
       glyphs: GlyphStore::default(),
-      inline_boxes: Vec::new(),
       outline_rects: Vec::new(),
       block_in_inline_outlines: Vec::new(),
       backgrounds: Vec::new(),
@@ -182,8 +175,6 @@ impl FragmentItems {
     #[cfg(feature = "fragmentation")]
     let mut bounds = BTreeMap::new();
     let mut ink = Ink::default();
-    let mut first_baseline = None;
-    let mut last_baseline = None;
     let content = layout.content_box_offset();
     let root_font = BoxFont::of(context);
     let mut outline_boxes = Vec::new();
@@ -214,11 +205,6 @@ impl FragmentItems {
         items.line_boxes.push(line_box);
       }
 
-      if let Some(line_baseline) = line.bfc_baseline().map(LayoutUnit::to_float) {
-        first_baseline.get_or_insert(line_baseline);
-        last_baseline = Some(line_baseline);
-      }
-
       for (child_index, child) in line.items.iter().enumerate() {
         // Blink's `PhysicalFragment::IsHiddenDueToLayout` also reads the `IsTruncated` that
         // `LineTruncator::HideChild` sets on an atomic inline's layout object.
@@ -230,23 +216,6 @@ impl FragmentItems {
           x: line_left + child.offset.inline_offset.to_float(),
           y: line_top + child.offset.block_offset.to_float(),
         };
-
-        if let LineContent::OutOfFlow { node, .. } = &child.content {
-          // A box inside an inline box is that box's own.
-          if child.parent.is_none() {
-            items.inline_boxes.push(VisualInlineBox {
-              id: node.order,
-              x: origin.x,
-              y: origin.y,
-              width: 0.0,
-              height: 0.0,
-              line_baseline: Some(baseline),
-              kind: node.inline_box_kind(),
-            });
-          }
-
-          continue;
-        }
 
         #[cfg(feature = "fragmentation")]
         if !named.is_empty()
@@ -279,70 +248,40 @@ impl FragmentItems {
           LineContent::AtomicInline {
             node,
             layout_result,
-          }
-          | LineContent::BlockInInline {
-            node,
-            layout_result,
-            ..
           } => {
             let (paint_offset, paint_block_size) = layout_result.paint_block_extent();
-            let margin = node.margin_px(items.content_box.width());
-            let size = Size::new(
-              layout_result.inline_size.to_float() + margin.left + margin.right,
-              paint_block_size.to_float() + margin.top + margin.bottom,
-            );
-            let visual = VisualInlineBox {
-              id: node.order,
-              x: origin.x - margin.left,
-              y: origin.y - margin.top - paint_offset.to_float(),
-              width: size.width,
-              height: size.height,
-              line_baseline: Some(baseline),
-              kind: node.inline_box_kind(),
-            };
 
-            // A block in an inline sits in an anonymous block, which adds no outline rect.
-            if matches!(child.content, LineContent::AtomicInline { .. })
-              && let Some(rect) = visual.outline_rect(node, layout)
-            {
-              outline_boxes.push(OutlineBox {
-                line_index,
-                child_index,
-                span: node.order,
-                rect,
-              });
-            }
-            items.push_inline_box(&mut ink.content, visual);
+            outline_boxes.extend(OutlineBox::new(
+              (line_index, child_index),
+              node,
+              content
+                + Point {
+                  x: origin.x,
+                  y: origin.y - paint_offset.to_float(),
+                },
+              Size::new(
+                layout_result.inline_size.to_float(),
+                paint_block_size.to_float(),
+              ),
+            ));
           }
           LineContent::Float {
             node,
             positioned_float,
           } => {
+            let offset = positioned_float.bfc_offset;
             let size = positioned_float.layout_result.size;
-            let margin = node.margin_px(items.content_box.width());
-            let size = Size::new(
-              size.inline_size.to_float() + margin.left + margin.right,
-              size.block_size.to_float() + margin.top + margin.bottom,
-            );
-            let visual = VisualInlineBox {
-              id: node.order,
-              x: positioned_float.bfc_offset.line_offset.to_float() - margin.left,
-              y: positioned_float.bfc_offset.block_offset.to_float() - margin.top,
-              width: size.width,
-              height: size.height,
-              line_baseline: None,
-              kind: node.inline_box_kind(),
-            };
 
-            if let Some(rect) = visual.outline_rect(node, layout) {
-              outline_boxes.push(OutlineBox {
-                line_index,
-                child_index,
-                span: node.order,
-                rect,
-              });
-            }
-            items.push_inline_box(&mut ink.content, visual);
+            outline_boxes.extend(OutlineBox::new(
+              (line_index, child_index),
+              node,
+              content
+                + Point {
+                  x: offset.line_offset.to_float(),
+                  y: offset.block_offset.to_float(),
+                },
+              Size::new(size.inline_size.to_float(), size.block_size.to_float()),
+            ));
           }
           LineContent::InlineBox(fragment) => {
             if fragment.is_opaque || !fragment.node.opens_inline() {
@@ -384,20 +323,14 @@ impl FragmentItems {
               );
             }
           }
-          LineContent::UnpositionedFloat { .. }
+          LineContent::BlockInInline { .. }
+          | LineContent::UnpositionedFloat { .. }
           | LineContent::OutOfFlow { .. }
           | LineContent::BidiControl => {}
         }
       }
     }
 
-    items.place_outside_list_marker(
-      items_data,
-      lines,
-      (layout, context.style.inherited_data.direction),
-      &mut ink.content,
-      atomic_inline,
-    );
     let span_fragments = line_span_fragments(lines, layout);
 
     items.layers = InlineLayerRect::of(&span_fragments);
@@ -452,9 +385,7 @@ impl FragmentItems {
     for (decoration, _) in &span_fragments {
       items.span_ink_reach = items.span_ink_reach.max(decoration.reach());
     }
-    items.baselines = first_baseline.zip(last_baseline);
     items.ink = ink;
-    sort_by_key(&mut items.inline_boxes, |inline_box| inline_box.id);
     items.shrink_to_fit();
     items
   }
@@ -817,62 +748,6 @@ fn same_font(left: Option<&SimpleFontData>, right: Option<&SimpleFontData>) -> b
     (Some(left), Some(right)) => ptr::eq(left, right),
     (None, None) => true,
     _ => false,
-  }
-}
-
-impl FragmentItems {
-  /// Blink's `BlockLayoutAlgorithm::PositionOrPropagateListMarker`: the outside list marker beside
-  /// the line it aligns with, in the content box of `layout` laid out in `direction`.
-  fn place_outside_list_marker<'c>(
-    &mut self,
-    items_data: &InlineNodeData<'c>,
-    lines: &[LineBoxFragment<'_, 'c>],
-    (layout, direction): (ComputedLayout, Direction),
-    ink: &mut Option<InkBox>,
-    atomic_inline: &mut BoxAtomicInline<'_, 'c>,
-  ) {
-    let Some(marker) = UnpositionedListMarker::of(items_data) else {
-      return;
-    };
-    let Some(line) = UnpositionedListMarker::line_beside(lines) else {
-      return;
-    };
-    atomic_inline.available_space = Size {
-      width: AvailableSpace::Definite(self.content_box.size.width),
-      height: AvailableSpace::MaxContent,
-    };
-
-    let result = marker.layout(atomic_inline);
-    let node = marker.node;
-    let margin = node.margin_px(self.content_box.width());
-    let size = Size::new(
-      result.inline_size.to_float() + margin.left + margin.right,
-      result.block_size.to_float() + margin.top + margin.bottom,
-    );
-    let offset = marker.offset(&result, line, layout, direction);
-
-    self.push_inline_box(
-      ink,
-      VisualInlineBox {
-        id: node.order,
-        x: offset.x,
-        y: offset.y,
-        width: size.width,
-        height: size.height,
-        line_baseline: line.0.bfc_baseline().map(LayoutUnit::to_float),
-        kind: marker.node.inline_box_kind(),
-      },
-    );
-  }
-
-  /// Places `inline_box`, growing `ink` to take it.
-  fn push_inline_box(&mut self, ink: &mut Option<InkBox>, inline_box: VisualInlineBox) {
-    InkBox::include(
-      ink,
-      Point::new(inline_box.x, inline_box.y),
-      Size::new(inline_box.width, inline_box.height),
-    );
-    self.inline_boxes.push(inline_box);
   }
 }
 

@@ -20,7 +20,7 @@ use takumi_core::{
 
 use crate::{
   GroupToken, SvgDocument,
-  render::{DocumentDevice, EffectGroups, PlacedBox, emit_background},
+  render::{DocumentDevice, PlacedBox, emit_background, open_effect_stage},
 };
 
 /// A scene, emitted in paint order.
@@ -210,7 +210,7 @@ impl ChunkWriter<'_, '_, '_> {
       self.emit_backdrop(&placed, paint, group_transform)?;
     }
 
-    Ok(EffectGroups::open_stage(&placed, group_transform, kind, self.doc)?.into_tokens())
+    open_effect_stage(&placed, group_transform, kind, self.doc)
   }
 
   /// Emits `placed`'s backdrop: the chunks before its own, filtered and clipped to its border box,

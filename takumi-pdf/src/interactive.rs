@@ -504,9 +504,7 @@ fn collect_inline_links(
   let Some(items) = OwnContent::of_paint(scene, node, paint).fragment_items(&font_style) else {
     return;
   };
-  let (runs, _) = items.measure_runs(node);
-
-  for run in runs {
+  for run in items.measure_runs(node) {
     let Some(uri) = run.link.filter(|uri| allowed_link_uri(uri)) else {
       continue;
     };

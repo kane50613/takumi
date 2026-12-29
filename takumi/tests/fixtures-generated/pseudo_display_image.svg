@@ -801,7 +801,7 @@
     <stop offset="1" stop-color="#00f"/>
   </linearGradient>
   <rect x="612" y="361" width="240" height="60" fill="url(#lg30)"/>
-  <linearGradient id="lg31" gradientUnits="userSpaceOnUse" x1="732" y1="421" x2="732" y2="481">
+  <linearGradient id="lg31" gradientUnits="userSpaceOnUse" x1="732" y1="426" x2="732" y2="486">
     <stop offset="0" stop-color="#008000"/>
     <stop offset=".016" stop-color="#048200"/>
     <stop offset=".032" stop-color="#088400"/>
@@ -867,7 +867,7 @@
     <stop offset=".984" stop-color="#fbfd00"/>
     <stop offset="1" stop-color="#ff0"/>
   </linearGradient>
-  <rect x="612" y="421" width="240" height="60" fill="url(#lg31)"/>
+  <rect x="612" y="426" width="240" height="60" fill="url(#lg31)"/>
   <clipPath id="cp32">
     <path d="M-1000000-1000000H1000000V1000000H-1000000ZM900 313h266c3.87 0 7 3.13 7 7v122c0 3.87-3.13 7-7 7h-266c-3.87 0-7-3.13-7-7v-122c0-3.87 3.13-7 7-7Z" clip-rule="evenodd"/>
   </clipPath>

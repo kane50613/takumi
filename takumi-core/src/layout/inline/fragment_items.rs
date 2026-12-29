@@ -20,10 +20,9 @@ use super::{
   ImageGlyph,
   background::{BackgroundItem, InlineBackgroundFragment},
   decorations::DecorationPlacement,
-  metrics::VisualInlineBox,
   outline::{InlineOutlineRect, OutlineOrder},
   runs::{
-    MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, TextFace, slice_text_at_char_boundaries,
+    MeasuredInlineRun, PositionedGlyph, TextFace, slice_text_at_char_boundaries,
   },
   text_fit::LineScaleState,
 };
@@ -53,17 +52,12 @@ pub struct FragmentItems {
   pub(crate) generated_text_start: usize,
   /// Each line box's top and bottom, below the content box's top.
   line_boxes: Vec<(f32, f32)>,
-  /// The first and last shown line's baselines, below the content box's top; `None` when it has
-  /// no lines.
-  baselines: Option<(f32, f32)>,
   /// What its ink covers.
   pub(crate) ink: Ink,
   /// How far its spans' decorations, shadows and strokes reach past the glyphs.
   pub(crate) span_ink_reach: f32,
   text_items: Vec<TextItem>,
   glyphs: GlyphStore,
-  /// In-flow and out-of-flow inline boxes, sorted by id.
-  inline_boxes: Vec<VisualInlineBox>,
   outline_rects: Vec<InlineOutlineRect>,
   /// Each block-in-inline, with where the outline phase paints its outline among the
   /// outline rects' elements.
@@ -107,7 +101,7 @@ pub(crate) struct InlineLayerRect {
 /// What an inline formatting context's ink covers.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Ink {
-  /// Its runs, glyph ink and inline boxes, in content-box space.
+  /// Its runs, glyph ink, span backgrounds and outlines, in content-box space.
   pub(crate) content: Option<InkBox>,
   /// Its decoration lines, in border-box space.
   pub(crate) decorations: Option<InkBox>,
@@ -371,7 +365,6 @@ impl FragmentItems {
     self.text_items.shrink_to_fit();
     self.glyphs.simple.shrink_to_fit();
     self.glyphs.full.shrink_to_fit();
-    self.inline_boxes.shrink_to_fit();
     self.outline_rects.shrink_to_fit();
     self.block_in_inline_outlines.shrink_to_fit();
     self.backgrounds.shrink_to_fit();
@@ -433,11 +426,6 @@ impl FragmentItems {
     &self.line_boxes
   }
 
-  /// The in-flow and out-of-flow inline boxes, sorted by id.
-  pub fn inline_boxes(&self) -> &[VisualInlineBox] {
-    &self.inline_boxes
-  }
-
   #[cfg(feature = "paint-tree")]
   /// The baseline of each line its runs sit on, top first, below the content box's top.
   pub(crate) fn run_baselines(&self) -> Vec<f32> {
@@ -494,12 +482,8 @@ impl FragmentItems {
       })
   }
 
-  /// Each run's text, link, and box, and each inline box's border box, all in the content box of
-  /// `node`, whose inline content these are.
-  pub fn measure_runs(
-    &self,
-    node: &RenderNode,
-  ) -> (Vec<MeasuredInlineRun<'_>>, Vec<MeasuredInlineBox>) {
+  /// Each run's text, link, and box, in the content box of `node`, whose inline content these are.
+  pub fn measure_runs(&self, node: &RenderNode) -> Vec<MeasuredInlineRun<'_>> {
     let mut runs = Vec::with_capacity(self.text_items.len());
 
     for item in &self.text_items {
@@ -534,24 +518,7 @@ impl FragmentItems {
       });
     }
 
-    // An atomic inline container measures as a box of the layout tree.
-    let inline_boxes = self
-      .inline_boxes
-      .iter()
-      .filter(|inline_box| {
-        !node
-          .box_at(inline_box.id)
-          .is_some_and(RenderNode::is_inline_content_box)
-      })
-      .map(|inline_box| MeasuredInlineBox {
-        x: inline_box.x,
-        y: inline_box.y,
-        width: inline_box.width,
-        height: inline_box.height,
-      })
-      .collect();
-
-    (runs, inline_boxes)
+    runs
   }
 
   pub(crate) fn validate_fonts(&self) -> Result<(), FontError> {
@@ -660,7 +627,7 @@ mod tests {
     assert_eq!(runs.len(), 2);
     assert!(Rc::ptr_eq(&runs[0].face, &runs[1].face));
     assert_ne!(runs[0].style.color, runs[1].style.color);
-    let (measured, _) = items.measure_runs(&block);
+    let measured = items.measure_runs(&block);
     assert_eq!(measured[0].link.as_deref(), Some("https://example.com"));
     assert_eq!(measured[1].link, None);
   }

@@ -95,41 +95,31 @@ impl RenderNode {
     parent_context: &BoxStyle,
     image: BackgroundImage,
   ) -> Self {
-    // Cap image content to the parent pseudo's box so explicit `width` / `height`
-    // on the pseudo wins over intrinsic / default sizing.
-    let max_size = Size::all(LayoutLength::Percent(1.0));
-
-    match image {
-      BackgroundImage::Url(url) => Self::anonymous(
-        BoxStyle::for_anonymous(parent_context),
-        Some(Node::image(url)),
-        None,
-        Rc::new(LayoutStyle {
-          max_size,
-          ..LayoutStyle::default()
-        }),
-      ),
+    let mut context = BoxStyle::for_anonymous(parent_context);
+    let mut layout_style = LayoutStyle {
+      // Cap image content to the parent pseudo's box so explicit `width` / `height`
+      // on the pseudo wins over intrinsic / default sizing.
+      max_size: Size::all(LayoutLength::Percent(1.0)),
+      ..LayoutStyle::default()
+    };
+    // Blink's `LayoutImage` for generated content sits in the lines beside the text.
+    let (node, display) = match image {
+      BackgroundImage::Url(url) => (Node::image(url), Display::Inline),
       gradient => {
-        let mut context = BoxStyle::for_anonymous(parent_context);
-
+        // css-images-3 §5.1 default object size when the parent is auto.
+        layout_style.size = Size {
+          width: LayoutLength::Fixed(300.0),
+          height: LayoutLength::Fixed(150.0),
+        };
         context.style_mut().background_data_mut().background_image =
           Some(BackgroundImages::from([gradient]));
-        Self::anonymous(
-          context,
-          Some(Node::container([])),
-          None,
-          // css-images-3 §5.1 default object size when the parent is auto.
-          Rc::new(LayoutStyle {
-            size: Size {
-              width: LayoutLength::Fixed(300.0),
-              height: LayoutLength::Fixed(150.0),
-            },
-            max_size,
-            ..LayoutStyle::default()
-          }),
-        )
+        (Node::container([]), Display::InlineBlock)
       }
-    }
+    };
+
+    layout_style.display = display;
+    context.style_mut().base_data_mut().display = display;
+    Self::anonymous(context, Some(node), None, Rc::new(layout_style))
   }
 
   /// An element's own text, moved into a child so generated content can precede it or its
@@ -173,22 +163,10 @@ impl RenderNode {
 
     counters.enter_page_object(&context.style, PageObject::MarginBox);
 
-    let mut children =
+    let children =
       Self::pseudo_content_children(&Node::container([]), context, items.clone(), counters);
 
     counters.leave_page_object(&context.style, PageObject::MarginBox);
-
-    // The box is a block container, where generated images sit in the text's lines.
-    for child in &mut children {
-      if child.anonymous_text_content.is_none() {
-        child.context.style_mut().base_data_mut().display = Display::Inline;
-
-        if let Some(style) = &mut child.layout_style_override {
-          Rc::make_mut(style).display = Display::Inline;
-        }
-      }
-    }
-
     Some(children)
   }
 

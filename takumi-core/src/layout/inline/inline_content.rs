@@ -88,7 +88,7 @@ impl RenderNode {
     let available_space = atomic_inline.available_space;
     let geometry = self.inline_geometry(items_data, lines, layout, containers, atomic_inline);
     let fragment_items =
-      paints.then(|| FragmentItems::from_lines(items_data, lines, self, layout, atomic_inline));
+      paints.then(|| FragmentItems::from_lines(items_data, lines, self, layout));
 
     InlineContent {
       geometry,

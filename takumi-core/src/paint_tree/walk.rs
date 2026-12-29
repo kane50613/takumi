@@ -18,7 +18,6 @@ use crate::{
   layout::{
     background_image_geometry::{BoxBackgroundPaintContext, FillLayers},
     inline::InlineBackgroundFragment,
-    inline_box::ReplacedInlineBox,
     node::{ImageData, ImageSourceInput},
     tree::RenderNode,
   },
@@ -327,15 +326,10 @@ impl<'s> Walker<'s> {
     self.draw(id);
   }
 
-  /// Records the inline `content` the node at `placed` paints: its text, then the block's own
-  /// inline boxes.
+  /// Records the inline `content` the node at `placed` paints: its span fragments and
+  /// its text.
   fn inline(&mut self, placed: Placed<'_>, content: OwnContent<'_>) -> Result<()> {
-    let Placed {
-      node,
-      layout,
-      transform,
-      ..
-    } = placed;
+    let Placed { node, layout, .. } = placed;
     let block = match content {
       OwnContent::InlineLayer(block, ..) => block,
       _ => node,
@@ -347,76 +341,10 @@ impl<'s> Walker<'s> {
     let painted = painted?;
 
     self.text(placed, block, &painted);
-
-    if !matches!(content, OwnContent::Inline(..)) {
-      return Ok(());
-    }
-
-    for (
-      _,
-      ReplacedInlineBox {
-        node,
-        offset,
-        layout,
-      },
-    ) in painted.replaced_boxes()
-    {
-      let local = node.context.style.local_transform(
-        layout.size.width,
-        layout.size.height,
-        &node.context.sizing,
-      );
-      let placed = transform * Affine::translation(offset.x, offset.y) * local;
-      let id = self.record_box(node, (layout, false), placed, None, &TableDecorations::None)?;
-      let (group, clip, outline) = match &self.nodes[id].kind {
-        NodeKind::Box {
-          effects,
-          overflow_clip,
-          outline,
-          ..
-        } => (
-          effects.is_some(),
-          overflow_clip.is_some(),
-          !outline.is_empty(),
-        ),
-        _ => (false, false, false),
-      };
-
-      if group {
-        self.steps.push(PaintStep::BeginGroup { node: id });
-      }
-      if !self.nodes[id].drawables.is_empty() {
-        self.draw(id);
-      }
-      if clip {
-        self.steps.push(PaintStep::BeginClip { node: id });
-      }
-      self.own_content(
-        Placed {
-          node,
-          layout,
-          transform: placed,
-          parent: id,
-        },
-        OwnContent::of(node),
-      )?;
-      if clip {
-        self.steps.push(PaintStep::EndClip { node: id });
-      }
-      if outline {
-        self.steps.push(PaintStep::Draw {
-          node: id,
-          part: DrawPart::Outline,
-        });
-      }
-      if group {
-        self.steps.push(PaintStep::EndGroup { node: id });
-      }
-    }
     Ok(())
   }
 
-  /// Records each painted inline box and then the text of the block.
+  /// Records each painted span fragment and then the text of the block.
   fn text(&mut self, placed: Placed<'_>, block: &RenderNode, painted: &PaintedInline<'_>) {
     let lines = painted.lines(|_| true);
     let (transform, frame) = painted.block_placement(placed.transform);

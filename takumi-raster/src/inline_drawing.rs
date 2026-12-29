@@ -1,48 +1,15 @@
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Point},
-  layout::{inline_box::ReplacedInlineBox, tree::RenderNode},
+  layout::tree::RenderNode,
   paint_chunk::OutlineRange,
 };
 
 use crate::{
-  Canvas, CanvasDevice, RasterContext, Result, draw_box_shell,
-  node_paint::draw_image_node_content,
-  painter::{BoxPainter, OwnContent},
-  style::Affine,
+  Canvas, CanvasDevice, RasterContext, Result, node_paint::draw_image_node_content,
+  painter::OwnContent,
 };
 
-fn draw_inline_box(
-  ReplacedInlineBox {
-    node,
-    layout,
-    offset,
-  }: ReplacedInlineBox<'_>,
-  canvas: &mut Canvas,
-  transform: Affine,
-) -> Result<()> {
-  if !node.paints_own_box() {
-    return Ok(());
-  }
-
-  let context = RasterContext {
-    render: &node.context,
-    transform,
-  }
-  .translated(offset);
-
-  draw_box_shell(
-    &BoxPainter::new(context.render, layout),
-    context,
-    canvas,
-    None,
-    true,
-  )?;
-  draw_own_content(node, OwnContent::of(node), context, canvas, layout)?;
-  context.draw_outline(layout, canvas)
-}
-
-/// Draws `content`, a node's own image or inline content, in `context`, then the inline boxes the
-/// content places.
+/// Draws `content`, a node's own image or inline content, in `context`.
 pub(crate) fn draw_own_content(
   node: &RenderNode,
   content: OwnContent<'_>,
@@ -71,16 +38,7 @@ pub(crate) fn draw_own_content(
 
   CanvasDevice::paint(canvas, context, |device| {
     painted.paint(Point::ZERO, device);
-  })?;
-
-  if !matches!(content, OwnContent::Inline(..)) {
-    return Ok(());
-  }
-
-  for (_, replaced) in painted.replaced_boxes() {
-    draw_inline_box(replaced, canvas, context.transform)?;
-  }
-  Ok(())
+  })
 }
 
 /// Draws the outlines in `range` of the elements in `content`, a node's inline content laid out

@@ -29,7 +29,6 @@ pub(crate) mod line_info;
 pub(crate) mod line_item;
 pub(crate) mod line_truncator;
 pub(crate) mod line_widths;
-mod metrics;
 pub(crate) mod min_max_sizes;
 mod outline;
 pub(crate) mod paragraph_line_breaker;
@@ -48,9 +47,8 @@ pub use self::{
   decorations::DecorationLine,
   fragment_items::{FragmentItems, TextFragment, TextItem},
   image_glyph::{GraphemeImages, ImageGlyph},
-  metrics::{InlineBoxKind, VisualInlineBox},
   outline::InlineOutlineRect,
-  runs::{MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, RunMetrics, TextFace},
+  runs::{MeasuredInlineRun, PositionedGlyph, RunMetrics, TextFace},
 };
 pub(crate) use self::{
   fragment_items::InkBox,

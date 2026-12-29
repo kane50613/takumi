@@ -11,7 +11,7 @@ use takumi_core::{
   paint_chunk::{ChunkPart, ConversionContext, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{
-    BoxFrame, BoxPainter, FillShape, InlineOutlines, LineItem, OwnContent, PaintedInline,
+    BoxFrame, BoxPainter, FillShape, InlineOutlines, OwnContent, PaintedInline,
     PendingOutline, TableDecorations, TextClip, paint_collapsed_borders,
   },
   scene::{NodePaint, SceneView},
@@ -341,7 +341,7 @@ impl Emitter<'_> {
     }
   }
 
-  /// Draws a text-bearing box's runs and the replaced boxes among them.
+  /// Draws a text-bearing box's runs.
   fn emit_node_text(
     &mut self,
     (node, content): (&RenderNode, OwnContent<'_>),
@@ -350,10 +350,6 @@ impl Emitter<'_> {
   ) -> Result<(), PdfError> {
     visit_inline_layout((node, content), frame.layout, |painted| {
       self.draw_runs(node, painted, frame, surface);
-
-      if let OwnContent::Inline(..) = content {
-        self.emit_inline_boxes(node, painted, frame, surface);
-      }
     })?;
     Ok(())
   }
@@ -374,116 +370,6 @@ impl Emitter<'_> {
     let mut device = self.device(surface).with_text(node, painted.text());
 
     lines.paint(frame, &mut device);
-  }
-
-  /// Paints the inline layout's replaced boxes.
-  fn emit_inline_boxes(
-    &mut self,
-    owner: &RenderNode,
-    painted: &PaintedInline<'_>,
-    frame: BoxFrame,
-    surface: &mut Surface,
-  ) {
-    let BoxFrame {
-      layout,
-      origin: Point { y, .. },
-    } = frame;
-
-    // Marked content does not nest, so each box takes the caller's region over and hands it back.
-    let owner_tagged = self.tagged && draws(&OwnContent::of(owner));
-
-    for (positioned, replaced) in painted.replaced_boxes() {
-      let node = replaced.node;
-      // An in-flow box belongs to the page that owns its line, like the glyph
-      // runs beside it.
-      if positioned.line_baseline.is_some_and(|baseline| {
-        let content_y = y + layout.content_box_offset().y;
-        let top = content_y + positioned.y;
-
-        !self.window.shows_line_item(LineItem::spanning(
-          content_y + baseline,
-          top,
-          top + positioned.height,
-        ))
-      }) {
-        continue;
-      }
-      // The opacity and `filter` `emit_box` would apply.
-      let opacity = node.context.style.svg_data.opacity.0;
-      let faded = opacity < 1.0;
-      // Marked content cannot nest, so the region wraps the whole box only inside an opacity group.
-      let box_tagged = cfg!(feature = "images") && self.tagged;
-      let box_wrapped = box_tagged && faded;
-
-      if owner_tagged {
-        surface.end_tagged();
-      }
-      if box_wrapped {
-        self.start_tagged_node(node, surface);
-      }
-
-      if faded {
-        surface.push_opacity(normalized(opacity));
-      }
-      let filter = self.composed_filter(node);
-      let outer_filter = replace(&mut self.color_filter, filter);
-
-      #[cfg(feature = "images")]
-      self.emit_inline_replaced(
-        replaced.node,
-        BoxFrame::new(replaced.layout, frame.origin + replaced.offset),
-        box_tagged && !box_wrapped,
-        surface,
-      );
-      #[cfg(not(feature = "images"))]
-      let _ = replaced;
-
-      self.color_filter = outer_filter;
-      if faded {
-        surface.pop();
-      }
-      if box_wrapped {
-        surface.end_tagged();
-      }
-      if owner_tagged {
-        self.start_tagged_node(owner, surface);
-      }
-    }
-  }
-
-  /// Paints a replaced inline box: its decorations, then its content, which
-  /// `tagged` wraps in the box's own region.
-  #[cfg(feature = "images")]
-  fn emit_inline_replaced(
-    &mut self,
-    node: &RenderNode,
-    frame: BoxFrame,
-    tagged: bool,
-    surface: &mut Surface,
-  ) {
-    self.emit_decorations(
-      node,
-      &BoxPainter::new(&node.context, frame.layout),
-      frame,
-      None,
-      TableDecorations::None,
-      surface,
-    );
-    if tagged {
-      self.start_tagged_node(node, surface);
-    }
-    if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|source| &source.kind) {
-      self.emit_image(image, &node.image_context(&node.context), frame, surface);
-    }
-    if tagged {
-      surface.end_tagged();
-    }
-    self.paint_outline(
-      BoxPainter::new(&node.context, frame.layout)
-        .pending_outline(frame.origin)
-        .as_ref(),
-      surface,
-    );
   }
 
   /// Opens the marked-content region for a box or a decorative image.

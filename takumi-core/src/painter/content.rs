@@ -8,7 +8,7 @@ use crate::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point},
   layout::{
-    inline::{FragmentItems, InlineBackgroundFragment, VisualInlineBox},
+    inline::{FragmentItems, InlineBackgroundFragment},
     node::{ImageData, NodeKind},
     tree::RenderNode,
   },
@@ -56,15 +56,6 @@ impl PaintedInline<'_> {
   /// The baseline of each line of the block, top first, which numbers its lines.
   pub(crate) fn line_baselines(&self) -> Vec<f32> {
     self.items.run_baselines()
-  }
-
-  /// The boxes placed by the block, in source order.
-  pub fn inline_boxes(&self) -> &[VisualInlineBox] {
-    if self.layer.is_some() {
-      &[]
-    } else {
-      self.items.inline_boxes()
-    }
   }
 
   /// The lines whose items the box paints.
