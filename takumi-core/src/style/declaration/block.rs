@@ -1,15 +1,15 @@
 use std::{borrow::Cow, str::FromStr, sync::Arc};
 
 use crate::error::StyleDeclarationBlockParseError;
-use cssparser::{Delimiter, Parser, RuleBodyParser};
+use cssparser::{Delimiter, Parser};
 use smallvec::SmallVec;
 use thin_vec::ThinVec;
 
 use crate::style::{
-  BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, DroppedValues,
+  BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin,
   HeldWarning, IgnoredDeclaration, IgnoredReason, LonghandId, ParseMode, ParseResult,
   ParsedDeclarations, ParsedValues, PropertyId, PropertyMask, Style, StyleDeclaration, drop_shows,
-  rules::parser::{StyleDeclarationParser, log_ignored},
+  rules::parser::StyleDeclarationParser,
   skip_to_bang, split_important,
 };
 
@@ -404,12 +404,11 @@ impl StyleDeclarationBlock {
   /// Parses a declaration's value, which ends at its first top-level `!` unless the property is
   /// custom or unknown.
   pub(crate) fn parse_declaration_value<'i>(
+    property: PropertyId,
     name: &str,
     input: &mut Parser<'i>,
     origin: DeclarationOrigin,
   ) -> ParseResult<'i, Self> {
-    let property = PropertyId::from_kebab_case(name);
-
     if matches!(property, PropertyId::Custom | PropertyId::Ignored) {
       return Self::parse_property(property, name, input, origin);
     }
@@ -424,7 +423,7 @@ impl StyleDeclarationBlock {
   }
 
   /// Parses one declaration block for `property`, which `name` names.
-  fn parse_property<'i>(
+  pub(in crate::style) fn parse_property<'i>(
     property: PropertyId,
     name: &str,
     input: &mut Parser<'i>,
@@ -468,39 +467,16 @@ impl StyleDeclarationBlock {
   }
 
   fn parse_list(input: &str, lossy: bool) -> Result<Self, StyleDeclarationBlockParseError> {
-    let origin = DeclarationOrigin::StyleAttribute;
-    let mut parser = Parser::new(input);
-    let mut declaration_parser = StyleDeclarationParser {
-      origin,
+    StyleDeclarationParser {
+      origin: DeclarationOrigin::StyleAttribute,
       takes_important: true,
-    };
-    let mut block = Self::default();
-    let mut dropped = DroppedValues::default();
-
-    for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
-      match result {
-        Ok(declarations) => block.append(declarations),
-        Err((_, source, location)) if lossy => {
-          log_ignored(source, location);
-          dropped.push(source, origin, location);
-        }
-        Err((error, context, _)) => {
-          return Err(StyleDeclarationBlockParseError::InvalidDeclarationBlock {
-            input: input.to_owned(),
-            context: context.to_owned(),
-            reason: error.to_string(),
-          });
-        }
-      }
     }
-
-    if lossy {
-      let set = block.longhands();
-      for warning in dropped.report(&set, &mut block.ignored) {
-        warning.say();
-      }
-    }
-    Ok(block)
+    .parse_list(&mut Parser::new(input), lossy)
+    .map_err(|(error, context)| StyleDeclarationBlockParseError::InvalidDeclarationBlock {
+      input: input.to_owned(),
+      context: context.to_owned(),
+      reason: error.to_string(),
+    })
   }
 }
 
