@@ -5,19 +5,25 @@ use std::{collections::HashMap, sync::Arc};
 use serde::Deserialize;
 use takumi_core::{
   Error, Fonts,
+  diagnostics::Warnings,
   keyframes::deserialize_optional_keyframes,
+  layout::needs::RenderNeeds,
   layout::{inline::GraphemeImages, node::Node},
   resources::{cache::Cache, image::ImageSource as DecodedImage},
-  style::{CssSource, FontFamily, KeyframesRule, StyleSheet},
+  style::{CssSource, CssSourceError, FontFamily, KeyframesRule, StyleSheet},
   viewport::{ColorScheme, Viewport},
 };
 use takumi_raster::{
   AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, DitheringAlgorithm,
   OutputFormat as RasterOutputFormat, Quality, RenderOptions as RasterRenderOptions,
+  SequentialScene, needs, render, write_animation, write_image,
 };
 use takumi_svg::SvgOptions;
 
-use crate::{FontScope, device_pixel_ratio, input::ImageSource, number, parse_lang, time_ms};
+use crate::{
+  FontScope, append_css, css_or_stylesheets, device_pixel_ratio, input::ImageSource,
+  input::decode_images, number, parse_lang, source_cache::ParsedSource, stylesheet, time_ms,
+};
 
 /// Options for rendering an image or an SVG document.
 #[derive(Deserialize, Default)]
@@ -69,62 +75,97 @@ pub struct RenderOptions {
 }
 
 impl RenderOptions {
+  pub fn stylesheet(
+    &mut self,
+    cache: &Cache,
+    document: Vec<String>,
+    warnings: &Warnings,
+  ) -> Result<Arc<StyleSheet>, CssSourceError> {
+    let css = css_or_stylesheets(self.css.take(), self.stylesheets.take());
+    stylesheet(
+      warnings,
+      cache,
+      append_css(css, document),
+      self.keyframes.take().unwrap_or_default(),
+    )
+  }
+
+  pub fn encoding(&self) -> Option<RasterOutputFormat> {
+    self
+      .format
+      .unwrap_or_default()
+      .raster(self.quality, self.lossless)
+  }
+
   /// The viewport the width, height, device pixel ratio, and color scheme describe.
   pub fn viewport(&self) -> Viewport {
     Viewport::new((self.width, self.height))
       .with_device_pixel_ratio(device_pixel_ratio(self.device_pixel_ratio))
       .with_color_scheme(self.color_scheme.unwrap_or_default())
   }
-
-  /// The raster options for drawing `node` under these options.
-  pub fn raster<'f>(&self, node: Node, draw: Draw<'f>) -> Result<RasterRenderOptions<'f>, Error> {
-    Ok(
-      RasterRenderOptions::builder()
-        .viewport(self.viewport())
-        .draw_debug_border(self.draw_debug_border.unwrap_or_default())
-        .dithering(self.dithering.unwrap_or_default())
-        .time_ms(time_ms(self.time_ms))
-        .font_families(self.font_families.clone().map(FontFamily::from_names))
-        .lang(parse_lang(self.lang.as_deref())?)
-        .images(draw.images)
-        .grapheme_images(self.grapheme_images.clone().unwrap_or_default())
-        .cache(draw.cache.clone())
-        .stylesheet(draw.stylesheet)
-        .fonts(draw.fonts)
-        .node(node)
-        .build(),
-    )
-  }
-
-  /// The SVG options for drawing `node` under these options, which draw at a device pixel ratio
-  /// of 1.
-  pub fn svg<'f>(&self, node: Node, draw: Draw<'f>) -> Result<SvgOptions<'f>, Error> {
-    Ok(
-      SvgOptions::builder()
-        .viewport(
-          Viewport::new((self.width, self.height))
-            .with_color_scheme(self.color_scheme.unwrap_or_default()),
-        )
-        .time_ms(time_ms(self.time_ms))
-        .font_families(self.font_families.clone().map(FontFamily::from_names))
-        .lang(parse_lang(self.lang.as_deref())?)
-        .images(draw.images)
-        .grapheme_images(self.grapheme_images.clone().unwrap_or_default())
-        .cache(draw.cache.clone())
-        .stylesheet(draw.stylesheet)
-        .fonts(draw.fonts)
-        .node(node)
-        .build(),
-    )
-  }
 }
-
-/// What a render draws with besides its options: the fonts, the stylesheet, and the images.
-pub struct Draw<'f> {
+/// A parsed source and its resources for one layout or render.
+pub struct Image<'f> {
+  pub options: RenderOptions,
+  pub node: Node,
   pub fonts: &'f Fonts,
   pub cache: &'f Cache,
   pub stylesheet: Arc<StyleSheet>,
   pub images: HashMap<Arc<str>, DecodedImage>,
+}
+
+impl<'f> Image<'f> {
+  pub fn encode(self, warnings: &Warnings) -> Result<Vec<u8>, Error> {
+    let format = self.options.encoding();
+    let image = render(self.raster()?, warnings)?;
+    let Some(format) = format else {
+      return Ok(image.into_raw());
+    };
+    let mut bytes = Vec::new();
+    write_image(&image, &mut bytes, format)?;
+    Ok(bytes)
+  }
+  /// The raster options for drawing the source under these options.
+  pub fn raster(self) -> Result<RasterRenderOptions<'f>, Error> {
+    Ok(
+      RasterRenderOptions::builder()
+        .viewport(self.options.viewport())
+        .draw_debug_border(self.options.draw_debug_border.unwrap_or_default())
+        .dithering(self.options.dithering.unwrap_or_default())
+        .time_ms(time_ms(self.options.time_ms))
+        .font_families(self.options.font_families.map(FontFamily::from_names))
+        .lang(parse_lang(self.options.lang.as_deref())?)
+        .images(self.images)
+        .grapheme_images(self.options.grapheme_images.unwrap_or_default())
+        .cache(self.cache.clone())
+        .stylesheet(self.stylesheet)
+        .fonts(self.fonts)
+        .node(self.node)
+        .build(),
+    )
+  }
+
+  /// The SVG options for drawing the source under these options, which draw at a device pixel ratio
+  /// of 1.
+  pub fn svg(self) -> Result<SvgOptions<'f>, Error> {
+    Ok(
+      SvgOptions::builder()
+        .viewport(
+          Viewport::new((self.options.width, self.options.height))
+            .with_color_scheme(self.options.color_scheme.unwrap_or_default()),
+        )
+        .time_ms(time_ms(self.options.time_ms))
+        .font_families(self.options.font_families.map(FontFamily::from_names))
+        .lang(parse_lang(self.options.lang.as_deref())?)
+        .images(self.images)
+        .grapheme_images(self.options.grapheme_images.unwrap_or_default())
+        .cache(self.cache.clone())
+        .stylesheet(self.stylesheet)
+        .fonts(self.fonts)
+        .node(self.node)
+        .build(),
+    )
+  }
 }
 
 /// Options for rendering an animation whose scenes each binding reads as `S`.
@@ -176,42 +217,99 @@ pub struct RenderAnimationOptions<S> {
   pub color_scheme: Option<ColorScheme>,
 }
 
+pub struct Animation<'f> {
+  frames: Vec<(RasterRenderOptions<'f>, u32)>,
+  fps: u32,
+  format: AnimationFormat,
+}
+
+impl Animation<'_> {
+  pub fn needs(self, warnings: &Warnings) -> RenderNeeds {
+    self
+      .frames
+      .into_iter()
+      .map(|(options, _)| needs(options, warnings))
+      .collect()
+  }
+
+  pub fn encode(self, warnings: &Warnings) -> Result<Vec<u8>, Error> {
+    let scenes = self
+      .frames
+      .into_iter()
+      .map(|(options, duration_ms)| {
+        SequentialScene::builder()
+          .duration_ms(duration_ms)
+          .options(options)
+          .build()
+      })
+      .collect::<Vec<_>>();
+    let mut bytes = Vec::new();
+    write_animation(&scenes, self.fps, self.format, &mut bytes, warnings)?;
+    Ok(bytes)
+  }
+}
+
 impl<S> RenderAnimationOptions<S> {
-  /// The raster options of each scene's node and how long it shows, every frame drawing with
-  /// `draw`.
-  pub fn frames<'f>(
-    &self,
-    scenes: Vec<(Node, u32)>,
-    draw: Draw<'f>,
-  ) -> Result<Vec<(RasterRenderOptions<'f>, u32)>, Error> {
+  /// Decode images before reading scene trees. Each HTML scene contributes to the same stylesheet.
+  pub fn animation<'f, T, E>(
+    &mut self,
+    fonts: &'f Fonts,
+    cache: &Cache,
+    warnings: &Warnings,
+    scenes: impl IntoIterator<Item = (T, u32)>,
+    read: impl Fn(T) -> Result<ParsedSource, E>,
+    error: impl Fn(String) -> E,
+  ) -> Result<Animation<'f>, E> {
+    let images = decode_images(warnings, cache, &self.images.take().unwrap_or_default());
+    let mut document = Vec::new();
+    let nodes = scenes
+      .into_iter()
+      .map(|(source, duration)| {
+        let (node, css) = read(source)?;
+        document.extend(css);
+        Ok((node, duration))
+      })
+      .collect::<Result<Vec<_>, E>>()?;
+    let css = css_or_stylesheets(self.css.take(), self.stylesheets.take());
+    let sheet = stylesheet(
+      warnings,
+      cache,
+      append_css(css, document),
+      self.keyframes.take().unwrap_or_default(),
+    )
+    .map_err(|e| error(e.to_string()))?;
     let viewport = Viewport::new((self.width, self.height))
       .with_device_pixel_ratio(device_pixel_ratio(self.device_pixel_ratio))
       .with_color_scheme(self.color_scheme.unwrap_or_default());
-    let font_families = self.font_families.clone().map(FontFamily::from_names);
-    let lang = parse_lang(self.lang.as_deref())?;
-    let grapheme_images = self.grapheme_images.clone().unwrap_or_default();
-
-    Ok(
-      scenes
-        .into_iter()
-        .map(|(node, duration_ms)| {
-          let options = RasterRenderOptions::builder()
-            .viewport(viewport)
-            .draw_debug_border(self.draw_debug_border.unwrap_or_default())
-            .font_families(font_families.clone())
-            .lang(lang)
-            .images(draw.images.clone())
-            .grapheme_images(grapheme_images.clone())
-            .cache(draw.cache.clone())
-            .stylesheet(Arc::clone(&draw.stylesheet))
-            .fonts(draw.fonts)
-            .node(node)
-            .build();
-
-          (options, duration_ms)
-        })
-        .collect(),
-    )
+    let font_families = self.font_families.take().map(FontFamily::from_names);
+    let lang = parse_lang(self.lang.as_deref()).map_err(|e| error(e.to_string()))?;
+    let grapheme_images = self.grapheme_images.take().unwrap_or_default();
+    let frames = nodes
+      .into_iter()
+      .map(|(node, duration)| {
+        let options = RasterRenderOptions::builder()
+          .viewport(viewport)
+          .draw_debug_border(self.draw_debug_border.unwrap_or_default())
+          .font_families(font_families.clone())
+          .lang(lang)
+          .images(images.clone())
+          .grapheme_images(grapheme_images.clone())
+          .cache(cache.clone())
+          .stylesheet(Arc::clone(&sheet))
+          .fonts(fonts)
+          .node(node)
+          .build();
+        (options, duration)
+      })
+      .collect();
+    Ok(Animation {
+      frames,
+      fps: self.fps,
+      format: self
+        .format
+        .unwrap_or_default()
+        .raster(self.quality, self.lossless),
+    })
   }
 }
 

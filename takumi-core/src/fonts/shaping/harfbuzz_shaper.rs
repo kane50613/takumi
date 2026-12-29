@@ -196,7 +196,7 @@ fn shape_range(
   language: Option<&Language>,
 ) -> Option<()> {
   // Text without marks asks for no outline, and only a face with a `unicode-range` hides glyphs.
-  let needs_funcs = current_font.face.unicode_range.is_some()
+  let needs_funcs = !current_font.face.unicode_range.is_entire_range()
     || buffer.glyph_infos().iter().any(|info| info.glyph_id > 0x7F);
   let shaper_font = ShaperFont::new(current_font.shaping_font()?)
     .with_font_funcs(needs_funcs.then_some(current_font as &dyn FontFuncs));

@@ -14,11 +14,11 @@ use takumi_core::{
   resources::cache::Cache,
   style::FontFamily,
 };
-use takumi_pdf::{
-  Attachment, MeasureOptions, PageOverride, PageRange, PageRules, PdfMetadata, PdfOptions,
-  PdfStandard, Tagging, UncoveredText,
-};
 pub use takumi_pdf::{Band, MeasuredSize, RenderedPdf};
+use takumi_pdf::{
+  MeasureOptions, PageOverride, PageRange, PageRules, PdfOptions, PdfStandard, Tagging,
+  UncoveredText,
+};
 
 use crate::{
   append_css,
@@ -118,17 +118,12 @@ impl<B> Document<B> {
       pages: self.pages,
       font_families: options.font_families.map(FontFamily::from_names),
       lang: parse_lang(options.lang.as_deref()).map_err(|error| error.to_string())?,
-      metadata: options.metadata.map(PdfMetadata::try_from).transpose()?,
+      metadata: options.metadata,
       producer: None,
       outline: options.outline.unwrap_or(false),
       standard: options.pdfa.map(PdfStandard::from).unwrap_or_default(),
       tagged: options.tagged.map(Tagging::from).unwrap_or_default(),
-      attachments: options
-        .attachments
-        .unwrap_or_default()
-        .into_iter()
-        .map(Attachment::try_from)
-        .collect::<Result<_, _>>()?,
+      attachments: options.attachments.unwrap_or_default(),
       uncovered_text: options
         .uncovered_text
         .map(UncoveredText::from)

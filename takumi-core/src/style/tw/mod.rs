@@ -17,7 +17,7 @@ pub(crate) use variant::{Breakpoint, BreakpointOverrides, waits_for_interaction}
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
-  resources::cache::{Allocation, KindStore, Weighed},
+  resources::cache::{Allocation, Pool, Weighed},
   sort_key::sort_by,
   style::*,
   viewport::Viewport,
@@ -103,7 +103,7 @@ pub struct TailwindValues {
 type Rules = Arc<Vec<Arc<TwRule>>>;
 
 /// The rules a [`Cache`](crate::Cache) keeps, by the class list they compile from.
-pub(crate) type TailwindCache = KindStore<CompiledClasses>;
+pub(crate) type TailwindCache = Pool;
 
 #[derive(Clone)]
 pub(crate) struct CompiledClasses {

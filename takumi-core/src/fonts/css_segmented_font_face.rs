@@ -15,18 +15,11 @@ use super::{
 };
 use crate::resources::unicode_range::UnicodeRangeSet;
 
-/// Blink's `FontDataForRangeSet` before its face becomes a `SimpleFontData`.
-#[derive(Clone, Debug)]
-pub(crate) struct FontPlatformDataForRangeSet {
-  pub(crate) font_platform_data: FontPlatformData,
-  pub(crate) range_set: UnicodeRangeSet,
-}
-
-impl FaceData<FontPlatformDataForRangeSet> {
+impl FaceData<FontPlatformData> {
   /// Blink's `FontDataForRangeSet::Ranges`.
   pub(crate) fn range_set(&self) -> &UnicodeRangeSet {
     match self {
-      Self::Loaded(face) => &face.range_set,
+      Self::Loaded(face) => &face.unicode_range,
       Self::Pending(face) => &face.range_set,
     }
   }
@@ -128,7 +121,7 @@ impl CssSegmentedFontFace {
   pub(crate) fn get_font_data(
     &self,
     font_description: &FontSelectionDescription,
-  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+  ) -> Option<Vec<FaceData<FontPlatformData>>> {
     let mut requested_font_description = font_description.clone();
     let font_selection_request = font_description.font_selection_request;
     let capabilities = self.font_selection_capabilities;
@@ -141,17 +134,10 @@ impl CssSegmentedFontFace {
       && font_selection_request.slope >= ITALIC_SLOPE_VALUE
       && font_description.synthetic_italic_allowed;
 
-    let created_font_data: Vec<FaceData<FontPlatformDataForRangeSet>> = self
+    let created_font_data: Vec<FaceData<FontPlatformData>> = self
       .font_faces
       .reverse()
-      .map(|font_face| {
-        font_face
-          .get_font_data(&requested_font_description)
-          .map(|font_platform_data| FontPlatformDataForRangeSet {
-            font_platform_data,
-            range_set: font_face.ranges().clone(),
-          })
-      })
+      .map(|face| face.get_font_data(&requested_font_description))
       .collect();
 
     (!created_font_data.is_empty()).then_some(created_font_data)

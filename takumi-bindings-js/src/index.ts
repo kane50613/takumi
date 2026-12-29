@@ -13,3 +13,24 @@ export {
   warnUnknownOptions,
   withWarnings,
 } from "./warning";
+export type {
+  RenderOptions as ImageOptions,
+  RenderAnimationOptions as AnimationOptions,
+  SvgRenderOptions as VectorOptions,
+  Keyframes,
+  KeyframesMap,
+  KeyframesRuleList,
+  AnimationOutputFormat,
+  DitheringAlgorithm,
+  OutputFormat,
+  ImageCacheMode,
+  RegisteredFace,
+  PdfRect,
+  RegisteredFamily,
+  MeasuredNode,
+  MeasuredTextRun,
+  RenderNeeds,
+  IgnoredDeclaration,
+} from "./image";
+
+export * from "./image-renderer";
