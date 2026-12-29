@@ -13,13 +13,14 @@ use crate::{
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     content_alignment::BlockContentAlignment,
     flex::FlexLayoutAlgorithm,
-    fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
+    fragmentation_layout_input::FragmentationLayoutInput,
     frame::LayoutFrame,
-    grid::{grid_layout_algorithm::GridLayoutAlgorithm, grid_sizing_tree::GridLayoutSubtree},
+    grid::grid_layout_algorithm::GridLayoutAlgorithm,
     inline::{
       InlineContent, atomic_inline::BoxAtomicInline, inline_layout_algorithm::LineBoxFragment,
       inline_node::InlineNode, inline_node_data::InlineNodeData,
     },
+    layout_cache::MinMaxKey,
     layout_result::{
       FragmentContent, HorizontalEdge, LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild,
       StaticPosition, VerticalEdge,
@@ -31,7 +32,7 @@ use crate::{
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
     table::TableLayoutAlgorithm,
     text_control::TextControlBox,
-    tree::{BoxFragment, LayoutTree, NodeOrigin, push_tight},
+    tree::{BoxFragment, LayoutTree, NodeOrigin},
     widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
@@ -48,182 +49,6 @@ use crate::{
   },
   style::{FlexDirection, FlexWrap, Overflow},
 };
-
-/// Layout can reuse a candidate for the same inputs. Parents retain their own selections.
-#[derive(Default)]
-pub(crate) struct LayoutCache {
-  #[cfg(all(feature = "fragmentation", any(debug_assertions, test)))]
-  released: bool,
-  /// Boxed, as most boxes of a long document keep nothing while layout is on other pages.
-  entries: Option<Box<CacheEntries>>,
-}
-
-#[derive(Default)]
-struct CacheEntries {
-  layout: Option<(ConstraintSpace, ChildBreakToken, Rc<LayoutResult>)>,
-  measures: Vec<(ConstraintSpace, Rc<LayoutResult>)>,
-  min_max_sizes: Vec<((MinMaxKey, SizeType), MinMaxSizesResult)>,
-}
-
-/// What a box's intrinsic inline sizes depend on in the space it is sized in.
-#[derive(Clone, PartialEq)]
-struct MinMaxKey {
-  percentage_resolution_inline_size: Option<LayoutUnit>,
-  percentage_resolution_block_size: Option<LayoutUnit>,
-  available_block_size: Option<LayoutUnit>,
-  is_new_formatting_context: bool,
-  grid_layout_subtree: Option<GridLayoutSubtree>,
-}
-
-impl MinMaxKey {
-  fn of(space: &ConstraintSpace) -> Self {
-    Self {
-      percentage_resolution_inline_size: space.percentage_resolution_inline_size,
-      percentage_resolution_block_size: space.percentage_resolution_block_size,
-      available_block_size: space.available_block_size,
-      is_new_formatting_context: space.is_new_formatting_context,
-      grid_layout_subtree: space.grid_layout_subtree.clone(),
-    }
-  }
-}
-
-impl LayoutCache {
-  const MEASURES: usize = 8;
-
-  /// The layout for `space` resumed as `input` says: the last layout of that fragment from the
-  /// same break token, which serves a measure too, or a measure of a fresh layout.
-  fn get(
-    &self,
-    space: &ConstraintSpace,
-    input: &FragmentationLayoutInput,
-  ) -> Option<Rc<LayoutResult>> {
-    #[cfg(all(feature = "fragmentation", debug_assertions))]
-    debug_assert!(!self.released, "layout read after release");
-    if !input.is_cacheable() {
-      return None;
-    }
-    let entries = self.entries.as_deref()?;
-    if let Some((cached, break_token, result)) = &entries.layout
-      && input.resumes_at(break_token)
-      && cached.lays_out_like(space)
-    {
-      return Some(Rc::clone(result));
-    }
-    if space.cache_slot == CacheSlot::Layout || !input.is_fresh() {
-      return None;
-    }
-
-    entries
-      .measures
-      .iter()
-      .find(|(cached, _)| cached == space)
-      .map(|(_, result)| Rc::clone(result))
-  }
-
-  fn store(
-    &mut self,
-    space: &ConstraintSpace,
-    input: &FragmentationLayoutInput,
-    result: &Rc<LayoutResult>,
-  ) {
-    if !input.is_cacheable() {
-      return;
-    }
-    if space.cache_slot == CacheSlot::Layout {
-      self.entries.get_or_insert_default().layout =
-        Some((space.clone(), input.child_break_token(), Rc::clone(result)));
-      return;
-    }
-    if !input.is_fresh() {
-      return;
-    }
-
-    let measures = &mut self.entries.get_or_insert_default().measures;
-
-    if measures.len() == Self::MEASURES {
-      measures.remove(0);
-    }
-    push_tight(measures, (space.clone(), Rc::clone(result)));
-  }
-
-  /// The measures kept from a space that differs from `space` only in its sizes, the latest first.
-  fn measures_sized_apart(
-    &self,
-    space: &ConstraintSpace,
-  ) -> Vec<(ConstraintSpace, Rc<LayoutResult>)> {
-    self
-      .entries
-      .as_deref()
-      .into_iter()
-      .flat_map(|entries| entries.measures.iter().rev())
-      .filter(|(cached, _)| cached.differs_only_in_size(space))
-      .cloned()
-      .collect()
-  }
-
-  fn store_min_max_sizes(&mut self, key: (MinMaxKey, SizeType), sizes: MinMaxSizesResult) {
-    push_tight(
-      &mut self.entries.get_or_insert_default().min_max_sizes,
-      (key, sizes),
-    );
-  }
-
-  fn min_max_sizes(&self, key: &(MinMaxKey, SizeType)) -> Option<MinMaxSizesResult> {
-    #[cfg(all(feature = "fragmentation", debug_assertions))]
-    debug_assert!(
-      !self.released,
-      "the intrinsic sizes of a box were read after it ended and they were released"
-    );
-
-    self
-      .entries
-      .as_deref()?
-      .min_max_sizes
-      .iter()
-      .find(|(cached, _)| cached == key)
-      .map(|&(_, sizes)| sizes)
-  }
-}
-
-#[cfg(feature = "fragmentation")]
-impl LayoutCache {
-  #[cfg(any(debug_assertions, test))]
-  pub(crate) fn is_released(&self) -> bool {
-    self.released
-  }
-
-  /// Whether the box keeps a measure.
-  #[cfg(test)]
-  pub(crate) fn has_measures(&self) -> bool {
-    self
-      .entries
-      .as_deref()
-      .is_some_and(|entries| !entries.measures.is_empty())
-  }
-
-  /// Drops the measures and intrinsic sizes, which the box computes again when asked.
-  pub(crate) fn release_measures(&mut self) {
-    let Some(entries) = self.entries.as_deref_mut() else {
-      return;
-    };
-
-    if entries.layout.is_none() {
-      self.entries = None;
-    } else {
-      entries.measures = Vec::new();
-      entries.min_max_sizes = Vec::new();
-    }
-  }
-
-  /// Drops every layout, measure, and intrinsic size, for a box with no fragment to come.
-  pub(crate) fn release_all(&mut self) {
-    #[cfg(any(debug_assertions, test))]
-    {
-      self.released = true;
-    }
-    self.entries = None;
-  }
-}
 
 /// Which algorithm lays a box out, as Blink's `DetermineAlgorithmAndRun` picks it.
 enum Algorithm {
@@ -291,12 +116,10 @@ impl<'r> LayoutTree<'r> {
       .cache
       .measures_sized_apart(&measure_space);
 
-    for (cached, result) in measures {
-      if self.size_matches(node, &cached, &result, &measure_space) {
-        return Some(result);
-      }
-    }
-    None
+    measures
+      .into_iter()
+      .find(|(cached, result)| self.size_matches(node, cached, result, &measure_space))
+      .map(|(_, result)| result)
   }
 
   /// Blink's `CalculateSizeBasedLayoutCacheStatus` returning `kHit`: whether `space` gives `node`
@@ -348,65 +171,56 @@ impl<'r> LayoutTree<'r> {
 
     let is_flex_or_grid = matches!(algorithm, Algorithm::Flex | Algorithm::Grid);
     let initial_block_size = resolver.initial_block_size_for_fragment(None, Some(inline_size));
-    let block_size = match initial_block_size {
-      Some(block_size) => Some(block_size),
-      None => {
-        #[cfg(feature = "fragmentation")]
-        if !result.break_info.is_first_for_node || result.break_info.break_token.is_some() {
-          return false;
-        }
-
-        // Flex and grid items can size against the final block size of a box that stretched or
-        // had a fixed one, or resolve the %-block-size, so its intrinsic block size no longer
-        // predicts it.
-        if is_flex_or_grid
-          && (cached.is_fixed_block_size
-            || (cached.is_block_auto_behavior_stretch() && style.size.height.is_auto())
-            || (depends_on_percentage_block_size && percentage_block_size_changed))
-        {
-          return false;
-        }
-        resolver.block_size_for_fragment(Some(result.intrinsic_block_size), Some(inline_size))
+    let block_size = if initial_block_size.is_some() {
+      initial_block_size
+    } else {
+      #[cfg(feature = "fragmentation")]
+      if !result.break_info.is_first_for_node || result.break_info.break_token.is_some() {
+        return false;
       }
+      // Flex and grid items can size against the final block size of a box that stretched or had a
+      // fixed one, or resolve the %-block-size, so its intrinsic block size no longer predicts it.
+      if is_flex_or_grid
+        && (cached.is_fixed_block_size
+          || (cached.is_block_auto_behavior_stretch() && style.size.height.is_auto())
+          || (depends_on_percentage_block_size && percentage_block_size_changed))
+      {
+        return false;
+      }
+      resolver.block_size_for_fragment(Some(result.intrinsic_block_size), Some(inline_size))
     };
 
     if block_size != Some(result.size.block_size) {
       return false;
     }
 
-    let has_descendant_that_depends_on_percentage_block_size =
+    let has_dependent_descendant =
       render_node.has_descendant_that_depends_on_percentage_block_size();
     let was_initial_block_size_indefinite = cached_resolver
       .initial_block_size_for_fragment(None, Some(result.size.inline_size))
       .is_none();
     let is_initial_block_size_indefinite = initial_block_size.is_none();
 
-    if was_initial_block_size_indefinite != is_initial_block_size_indefinite
-      && (is_flex_or_grid || has_descendant_that_depends_on_percentage_block_size)
+    if (was_initial_block_size_indefinite != is_initial_block_size_indefinite
+      && (is_flex_or_grid || has_dependent_descendant))
+      || (has_dependent_descendant
+        && is_initial_block_size_indefinite
+        && depends_on_percentage_block_size
+        && percentage_block_size_changed)
     {
       return false;
     }
 
-    if has_descendant_that_depends_on_percentage_block_size
-      && is_initial_block_size_indefinite
-      && depends_on_percentage_block_size
-      && percentage_block_size_changed
-    {
-      return false;
-    }
+    let (baseline, cached_baseline) = (
+      space.table_cell_alignment_baseline,
+      cached.table_cell_alignment_baseline,
+    );
 
     !space.is_table_cell
       || BlockContentAlignment::for_table_cell(&render_node.context.style)
         != BlockContentAlignment::Baseline
-      || match (
-        space.table_cell_alignment_baseline,
-        cached.table_cell_alignment_baseline,
-      ) {
-        (None, None) => true,
-        (None, Some(_)) => false,
-        (Some(baseline), None) => Some(baseline) == result.first_baseline,
-        (Some(baseline), Some(cached_baseline)) => baseline == cached_baseline,
-      }
+      || baseline == cached_baseline
+      || (cached_baseline.is_none() && baseline.is_some() && baseline == result.first_baseline)
   }
 
   /// Blink's `DetermineAlgorithmAndRun`.
@@ -460,22 +274,15 @@ impl<'r> LayoutTree<'r> {
   }
 
   fn algorithm(&self, node: NodeId) -> Algorithm {
-    if self.layout_style(node).display == Display::None {
-      return Algorithm::Hidden;
-    }
-    if self.is_table(node) {
-      return Algorithm::Table;
-    }
-    // An inline replaced box among blocks lays out in the anonymous block CSS 2.2 §9.2.1.1 wraps
-    // it in.
-    if self.has_inline_children(node) {
-      return Algorithm::Block;
-    }
-    if self.layout_style(node).is_replaced {
-      return Algorithm::Replaced;
-    }
+    let style = self.layout_style(node);
 
-    match self.layout_style(node).display {
+    match style.display {
+      Display::None => Algorithm::Hidden,
+      display if display.is_table() => Algorithm::Table,
+      // An inline replaced box among blocks lays out in the anonymous block CSS 2.2 §9.2.1.1 wraps
+      // it in.
+      _ if self.has_inline_children(node) => Algorithm::Block,
+      _ if style.is_replaced => Algorithm::Replaced,
       display if display.is_flex() => Algorithm::Flex,
       display if display.is_grid() => Algorithm::Grid,
       _ => Algorithm::Block,
@@ -525,32 +332,30 @@ impl<'r> LayoutTree<'r> {
       .any(LayoutLength::has_percent_or_stretch)
       || (style.size.height.is_auto() && space.is_block_auto_behavior_stretch());
 
-    match algorithm {
-      Algorithm::Hidden => return MinMaxSizesResult::default(),
-      // Size containment treats a replaced element as having no natural size.
-      Algorithm::Replaced if style.contains_inline_size() => {
-        return MinMaxSizesResult::new(
-          MinMaxSizes::both(resolver.border_padding.inline_sum()),
-          depends_on_block_constraints,
-        );
-      }
-      Algorithm::Replaced => {
-        let mut replaced_space = space.clone();
+    let border_padding = resolver.border_padding.inline_sum();
 
-        replaced_space.available_inline_size = None;
-        let inline_size = LengthResolver::new(&replaced_space, style)
+    if matches!(algorithm, Algorithm::Hidden) {
+      return MinMaxSizesResult::default();
+    }
+    if matches!(algorithm, Algorithm::Replaced) {
+      // Size containment treats a replaced element as having no natural size.
+      let inline_size = if style.contains_inline_size() {
+        border_padding
+      } else {
+        let space = ConstraintSpace {
+          available_inline_size: None,
+          ..space.clone()
+        };
+
+        LengthResolver::new(&space, style)
           .replaced_size(
             self.natural_size(node),
             ReplacedSizeMode::IgnoreInlineLengths,
           )
-          .inline_size;
+          .inline_size
+      };
 
-        return MinMaxSizesResult::new(
-          MinMaxSizes::both(inline_size),
-          depends_on_block_constraints,
-        );
-      }
-      _ => {}
+      return MinMaxSizesResult::new(MinMaxSizes::both(inline_size), depends_on_block_constraints);
     }
 
     // An aspect ratio and a definite block size give the inline size.
@@ -570,59 +375,39 @@ impl<'r> LayoutTree<'r> {
 
     let render_node = self.render_node(node);
 
-    if let Some(size) = default_checkable_size(&render_node.context) {
-      return MinMaxSizesResult::new(
-        MinMaxSizes::both(size + resolver.border_padding.inline_sum()),
-        false,
-      );
-    }
+    // Blink's `CalculateMinMaxSizesIgnoringChildren`: a text control takes the size its attributes
+    // give, and an inline-size-contained box no inline size from its content. A grid sizes its
+    // explicit columns without its items in its own algorithm.
+    let own_size = if let Some(size) = default_checkable_size(&render_node.context) {
+      Some((size, false))
+    } else if let Some(TextControlBox::Host(control)) = render_node.text_control {
+      Some((control.default_inline_size(&render_node.context), false))
+    } else if style.contains_inline_size() && !matches!(algorithm, Algorithm::Grid) {
+      Some((LayoutUnit::ZERO, depends_on_block_constraints))
+    } else {
+      None
+    };
 
-    // Blink's `CalculateMinMaxSizesIgnoringChildren`: a text control takes the size its
-    // attributes give.
-    if let Some(TextControlBox::Host(control)) = render_node.text_control {
+    if let Some((size, depends_on_block_constraints)) = own_size {
       return MinMaxSizesResult::new(
-        MinMaxSizes::both(
-          control.default_inline_size(&render_node.context) + resolver.border_padding.inline_sum(),
-        ),
-        false,
-      );
-    }
-
-    // Blink's `CalculateMinMaxSizesIgnoringChildren`, after a text control's default size: an
-    // inline-size-contained box takes no inline size from its content. A grid sizes its explicit
-    // columns without its items in its own algorithm.
-    if style.contains_inline_size() && !matches!(algorithm, Algorithm::Grid) {
-      return MinMaxSizesResult::new(
-        MinMaxSizes::both(resolver.border_padding.inline_sum()),
+        MinMaxSizes::both(size + border_padding),
         depends_on_block_constraints,
       );
     }
 
+    let input = FragmentationLayoutInput::default();
     let mut result = match algorithm {
       Algorithm::Flex => {
-        let input = FragmentationLayoutInput::default();
-
         FlexLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), true)
           .compute_min_max_sizes()
       }
-      Algorithm::Grid => GridLayoutAlgorithm::new(
-        self,
-        node,
-        space,
-        true,
-        &FragmentationLayoutInput::default(),
-      )
-      .compute_min_max_sizes(),
-      Algorithm::Table => {
-        let input = FragmentationLayoutInput::default();
-
-        TableLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input)).map_or_else(
-          MinMaxSizesResult::default,
-          TableLayoutAlgorithm::compute_min_max_sizes,
-        )
+      Algorithm::Grid => {
+        GridLayoutAlgorithm::new(self, node, space, true, &input).compute_min_max_sizes()
       }
+      Algorithm::Table => TableLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input))
+        .map(TableLayoutAlgorithm::compute_min_max_sizes)
+        .unwrap_or_default(),
       _ if self.has_inline_children(node) => {
-        let render_node = self.render_node(node);
         let items_data = self.inline_node_data(usize::from(node));
         let content_block_size = initial_block_size.map(|block_size| {
           (block_size - resolver.border_padding.block_sum()).clamp_negative_to_zero()
@@ -646,19 +431,14 @@ impl<'r> LayoutTree<'r> {
         let sizes =
           InlineNode::new(render_node).compute_min_max_sizes(&items_data, &mut atomic_inline);
 
-        MinMaxSizesResult::new(sizes + resolver.border_padding.inline_sum(), false)
+        MinMaxSizesResult::new(sizes + border_padding, false)
       }
       _ => block_min_max_sizes(self, node, space),
     };
 
     // Blink's `MenuListIntrinsicInlineSize` sizes a drop-down box ignoring its children, its
     // min-content as wide as its max-content.
-    if self
-      .render_node(node)
-      .node
-      .as_ref()
-      .is_some_and(is_drop_down_select)
-    {
+    if render_node.node.as_ref().is_some_and(is_drop_down_select) {
       result.sizes.min_size = result.sizes.max_size;
     }
 
@@ -1089,15 +869,14 @@ impl<'r> LayoutTree<'r> {
           ..StaticPosition::default()
         },
       );
-      let Some(container) = self.inline_container(child) else {
-        candidates.push(candidate);
-        continue;
-      };
-      let padding_box = containers
-        .iter()
-        .position(|known| known.order == container.order)
-        .map(|index| geometry.containing_block(index, layout));
-      let Some(padding_box) = padding_box else {
+      let container = self.inline_container(child).and_then(|container| {
+        let index = containers
+          .iter()
+          .position(|known| known.order == container.order)?;
+
+        Some((container, geometry.containing_block(index, layout)))
+      });
+      let Some((container, padding_box)) = container else {
         candidates.push(candidate);
         continue;
       };
@@ -1137,33 +916,28 @@ impl<'r> LayoutTree<'r> {
     let fits_content = self.is_table(NodeId::ROOT)
       || style.is_replaced
       || !matches!(available_space.width, AvailableSpace::Definite(_));
-    let mut space = ConstraintSpace::new(Some(available_inline_size), style.direction);
 
-    space.available_block_size = available_space.height.definite();
-    space.percentage_resolution_inline_size = available_space.width.definite();
-    space.percentage_resolution_block_size = available_space.height.definite();
-    space.inline_auto_behavior = if fits_content {
-      AutoSizeBehavior::FitContent
-    } else {
-      AutoSizeBehavior::StretchImplicit
-    };
-    space.is_new_formatting_context = true;
-    space.cache_slot = CacheSlot::Layout;
-    space
+    ConstraintSpace {
+      available_block_size: available_space.height.definite(),
+      percentage_resolution_inline_size: available_space.width.definite(),
+      percentage_resolution_block_size: available_space.height.definite(),
+      inline_auto_behavior: if fits_content {
+        AutoSizeBehavior::FitContent
+      } else {
+        AutoSizeBehavior::StretchImplicit
+      },
+      is_new_formatting_context: true,
+      ..ConstraintSpace::new(Some(available_inline_size), style.direction)
+    }
   }
 }
 
 #[cfg(all(test, feature = "fragmentation"))]
 mod tests {
-  use std::rc::Rc;
-
-  use super::LayoutCache;
   use crate::{
     geometry::NodeId,
     layout::{
-      block_break_token::BlockBreakToken, constraint_space::ConstraintSpace,
-      fragmentation_layout_input::FragmentationLayoutInput, inline::testing::render_tree,
-      layout_result::LayoutResult, logical_rect::LogicalSize, node::Node, tree::LayoutTree,
+      constraint_space::ConstraintSpace, inline::testing::render_tree, node::Node, tree::LayoutTree,
     },
     layout_unit::LayoutUnit,
     style::Direction,
@@ -1205,43 +979,6 @@ mod tests {
       tree.output(positioned.node).fragments[0].layout,
       positioned.result.computed_layout(positioned.location)
     );
-  }
-
-  /// A layout resumed after the first fragment, which took `consumed_block_size`.
-  fn resumed_after(consumed_block_size: i32) -> FragmentationLayoutInput {
-    FragmentationLayoutInput {
-      break_token: Some(Rc::new(BlockBreakToken {
-        consumed_block_size: LayoutUnit::from_int(consumed_block_size),
-        is_break_before: false,
-        ..BlockBreakToken::break_before(NodeId::ROOT, false)
-      })),
-      early_break: None,
-    }
-  }
-
-  #[test]
-  fn a_fragment_layout_is_kept_for_the_break_token_it_resumed_at() {
-    let space = ConstraintSpace::new(Some(LayoutUnit::from_int(100)), Direction::Ltr);
-    let fresh = FragmentationLayoutInput::default();
-    let first = Rc::new(LayoutResult::new(LogicalSize::default()));
-    let second = Rc::new(LayoutResult::new(LogicalSize::default()));
-    let mut cache = LayoutCache::default();
-
-    cache.store(&space, &fresh, &first);
-    cache.store(&space, &resumed_after(200), &second);
-
-    assert!(
-      cache
-        .get(&space, &resumed_after(200))
-        .is_some_and(|result| Rc::ptr_eq(&result, &second))
-    );
-    // A fragment resumed elsewhere lays out anew.
-    assert!(cache.get(&space, &resumed_after(150)).is_none());
-
-    // Replacing a candidate leaves the parent's previous selection intact.
-    cache.store(&space, &fresh, &first);
-    assert_eq!(Rc::strong_count(&second), 1);
-    assert!(cache.get(&space, &resumed_after(200)).is_none());
   }
 }
 
