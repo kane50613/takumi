@@ -378,7 +378,7 @@ impl<'s> ScenePainter<'s, '_> {
         Some(desired) => filter_image(
           image,
           filters,
-          &context.render,
+          context.render,
           scale,
           reference_box,
           desired,
