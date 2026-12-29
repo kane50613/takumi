@@ -49,3 +49,23 @@ test("renders when console.warn throws", async () => {
     warn.mockRestore();
   }
 });
+
+test("a worker prints its own warnings", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const owner = new Renderer();
+  const worker = new Worker(new URL("./fixtures/warning-worker.ts", import.meta.url));
+
+  try {
+    const message = await new Promise<unknown>((resolve, reject) => {
+      worker.onmessage = (event) => resolve(event.data);
+      worker.onerror = reject;
+    });
+
+    expect(message).toContain("worker-property");
+    expect(warn.mock.calls.flat().join(" ")).not.toContain("worker-property");
+    owner.cacheStats();
+  } finally {
+    worker.terminate();
+    warn.mockRestore();
+  }
+});

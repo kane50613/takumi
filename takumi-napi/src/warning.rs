@@ -1,57 +1,24 @@
 //! Takumi's warnings, printed with `console.warn` on the JS thread.
 
-use std::{ptr, sync::Arc};
-
-use arc_swap::ArcSwapOption;
-use napi::{
-  Env,
-  bindgen_prelude::*,
-  sys,
-  threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
-};
-use takumi_bindings_common::warning::WarningLog;
+use napi::{Env, bindgen_prelude::*, sys, threadsafe_function::ThreadsafeFunction};
+use std::ptr;
 
 /// Calls into the JS thread with a warning, without keeping its event loop alive.
-type PrintWarning = ThreadsafeFunction<String, (), String, Status, false, true>;
+pub(crate) type PrintWarning = ThreadsafeFunction<String, (), String, Status, false, true>;
 
-/// The function warnings logged on any thread reach a live JS thread through.
-static PRINT: ArcSwapOption<PrintWarning> = ArcSwapOption::const_empty();
+/// The JS function that prints warnings in this environment.
+pub(crate) fn printer(env: &Env) -> Result<PrintWarning> {
+  env
+    .create_function_from_closure("printTakumiWarning", |ctx| {
+      // A `console.warn` that throws must not fail the render that logged the warning.
+      let _ = console_warn(ctx.env, ctx.first_arg()?);
 
-/// Prints takumi's warnings, such as an unsupported CSS property, with `console.warn`.
-pub(crate) fn forward_warnings(env: &Env) -> Result<()> {
-  if PRINT.load().is_some() {
-    return Ok(());
-  }
-
-  let print = Arc::new(
-    env
-      .create_function_from_closure("printTakumiWarning", |ctx| {
-        // A `console.warn` that throws must not fail the render that logged the warning.
-        let _ = console_warn(ctx.env, ctx.first_arg()?);
-
-        Ok(())
-      })?
-      .build_threadsafe_function()
-      .weak::<true>()
-      .callee_handled::<false>()
-      .build()?,
-  );
-
-  PRINT.store(Some(Arc::clone(&print)));
-  // An exiting environment, such as a worker thread, takes its function back, so the next renderer
-  // in a live one installs its own.
-  env.add_env_cleanup_hook(Some(print), |print| {
-    PRINT.compare_and_swap(&print, None);
-  })?;
-  WarningLog::install(send);
-
-  Ok(())
-}
-
-fn send(message: String) {
-  if let Some(print) = PRINT.load().as_ref() {
-    print.call(message, ThreadsafeFunctionCallMode::NonBlocking);
-  }
+      Ok(())
+    })?
+    .build_threadsafe_function()
+    .weak::<true>()
+    .callee_handled::<false>()
+    .build()
 }
 
 fn console_warn(env: &Env, message: String) -> Result<()> {

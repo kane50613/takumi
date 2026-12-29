@@ -1802,7 +1802,6 @@ dependencies = [
 name = "takumi-napi"
 version = "0.0.0"
 dependencies = [
- "arc-swap",
  "napi",
  "napi-build",
  "napi-derive",
