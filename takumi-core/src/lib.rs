@@ -36,6 +36,7 @@ pub mod layout;
 pub mod blur;
 /// Render context threading style, sizing, and resources through layout.
 pub mod context;
+mod cpu;
 /// A CSS `filter` function as a colour matrix.
 pub mod filter;
 /// Font style resolved against a sizing context.
