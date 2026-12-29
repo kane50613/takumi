@@ -1513,7 +1513,7 @@ macro_rules! define_style {
             if let (Some(value), Some(from), Some(to)) =
               (self.value_mut(property), from.value(property), to.value(property))
             {
-              value.set_between(from, to, interpolation_context);
+              value.set_between(from, to, &interpolation_context);
             }
             self.clamp_interpolated(property);
           }
