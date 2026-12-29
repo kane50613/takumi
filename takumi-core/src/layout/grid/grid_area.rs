@@ -111,11 +111,6 @@ impl GridSpan {
     );
   }
 
-  /// Blink's `Contains`: whether `line` is one of the span's lines, its end line included.
-  pub(crate) fn contains(&self, line: usize) -> bool {
-    self.start_line() <= line && line <= self.end_line()
-  }
-
   /// Blink's `Intersects`.
   pub(crate) fn intersects(&self, span: GridSpan) -> bool {
     self.start_line < span.end_line && self.end_line >= span.start_line
