@@ -12,9 +12,9 @@ use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_identifier, se
 use crate::{
   layout::layout_style::LayoutLength,
   style::{
-    AbsoluteColor, Animatable, AnimationTime, BackgroundImage, ColorInput, FromCss, Length,
-    MakeComputed, SizingContext, ToCss, Transform, Transforms, contains_token,
-    contains_var_references, is_math_function, is_reserved_custom_ident, lerp, parse_resolution,
+    AbsoluteColor, AnimationTime, BackgroundImage, ColorInput, ComputedValue, FromCss, Length,
+    SizingContext, ToCss, Transform, Transforms, contains_token, contains_var_references,
+    is_math_function, is_reserved_custom_ident, lerp, parse_resolution,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
       math::interpolate_number,

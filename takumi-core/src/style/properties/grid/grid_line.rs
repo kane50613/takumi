@@ -1,7 +1,7 @@
 use cssparser::Parser;
 
 use crate::style::{
-  FromCss, GridPlacement, GridPlacementSpan, MakeComputed, ParseMode, ParseResult, SizingContext,
+  ComputedValue, FromCss, GridPlacement, GridPlacementSpan, ParseMode, ParseResult, SizingContext,
   tw::TailwindPropertyParser,
 };
 
@@ -15,7 +15,7 @@ pub struct GridLine {
   pub end: GridPlacement,
 }
 
-impl MakeComputed for GridLine {
+impl ComputedValue for GridLine {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.start.make_computed(sizing);
     self.end.make_computed(sizing);

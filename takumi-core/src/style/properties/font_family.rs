@@ -9,7 +9,7 @@ use std::{
 use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
-  FromCss, MakeComputed, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
   parse_comma_separated,
   tw::{Namespace, TailwindPropertyParser},
 };
@@ -97,7 +97,7 @@ pub(crate) enum FontFamilyToken {
   Generic(GenericFamilyType),
 }
 
-impl MakeComputed for FontFamily {}
+impl ComputedValue for FontFamily {}
 
 impl FontFamily {
   /// Named families ending in `sans-serif` as the last resort.

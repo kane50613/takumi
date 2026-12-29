@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, FromCss, ListInterpolationStrategy, MakeComputed, ParseMode, ParseResult, ToCss,
-  impl_css_enum, parse_comma_list,
+  ComputedValue, FromCss, ListInterpolationStrategy, ParseMode, ParseResult, ToCss, impl_css_enum,
+  parse_comma_list,
 };
 
 /// Per-axis repeat style.
@@ -33,9 +33,7 @@ impl_css_enum!(
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BackgroundRepeat(pub BackgroundRepeatStyle, pub BackgroundRepeatStyle);
 
-impl MakeComputed for BackgroundRepeat {}
-
-impl Animatable for BackgroundRepeat {
+impl ComputedValue for BackgroundRepeat {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::RepeatToLcm
   }

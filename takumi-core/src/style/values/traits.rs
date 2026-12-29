@@ -310,13 +310,12 @@ impl<'i> FromCss<'i> for String {
   }
 }
 
-/// Converts a parsed/inherited value into a computed value for the current node context.
-pub(crate) trait MakeComputed {
-  /// Default no-op for types that do not need computed-value normalization.
+/// A value a computed style holds. Without methods of its own it computes to itself and animates
+/// discretely.
+pub(crate) trait ComputedValue: Sized + Clone {
+  /// Makes a specified value absolute against `sizing`.
   fn make_computed(&mut self, _sizing: &SizingContext) {}
-}
 
-pub(crate) trait Animatable: Sized + Clone {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -370,31 +369,13 @@ pub(crate) enum ListInterpolationStrategy {
   PadToLongestWithNeutral,
 }
 
-impl<T: MakeComputed> MakeComputed for Option<T> {
+impl<T: ComputedValue> ComputedValue for Option<T> {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Some(value) = self.as_mut() {
       value.make_computed(sizing);
     }
   }
-}
 
-impl<T: MakeComputed> MakeComputed for Box<[T]> {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    for value in self.iter_mut() {
-      value.make_computed(sizing);
-    }
-  }
-}
-
-impl<T: MakeComputed> MakeComputed for Vec<T> {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    for value in self.iter_mut() {
-      value.make_computed(sizing);
-    }
-  }
-}
-
-impl<T: Animatable + Clone> Animatable for Option<T> {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -436,14 +417,13 @@ impl<T: Animatable + Clone> Animatable for Option<T> {
   }
 }
 
-/// Implements a trait for an enum whose `Length` variant is the only one it touches.
+/// Implements a trait, or `ComputedValue::make_computed`, for an enum whose `Length` variant is the
+/// only one it touches.
 macro_rules! impl_length_variant {
-  (MakeComputed for $type:ty) => {
-    impl $crate::style::MakeComputed for $type {
-      fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
-        if let Self::Length(length) = self {
-          length.make_computed(sizing);
-        }
+  (make_computed) => {
+    fn make_computed(&mut self, sizing: &$crate::style::SizingContext) {
+      if let Self::Length(length) = self {
+        length.make_computed(sizing);
       }
     }
   };
@@ -467,9 +447,15 @@ macro_rules! impl_length_variant {
 
 pub(crate) use impl_length_variant;
 
-macro_rules! impl_list_animatable {
+macro_rules! impl_list_computed {
   ($($list:ty),+) => {$(
-    impl<T: Animatable + Clone> Animatable for $list {
+    impl<T: ComputedValue> ComputedValue for $list {
+      fn make_computed(&mut self, sizing: &SizingContext) {
+        for value in self.iter_mut() {
+          value.make_computed(sizing);
+        }
+      }
+
       fn missing_value() -> Option<Self> {
         match T::list_interpolation_strategy() {
           ListInterpolationStrategy::Discrete => None,
@@ -493,12 +479,12 @@ macro_rules! impl_list_animatable {
   )+};
 }
 
-impl_list_animatable!(Box<[T]>, Arc<[T]>, Vec<T>);
+impl_list_computed!(Box<[T]>, Vec<T>);
 
 // Blink's `kRepeatableListMaxLength`, bounding the LCM expansion (crbug.com/739197).
 const MAX_INTERPOLATED_LIST_LEN: usize = 1000;
 
-fn interpolate_list<T: Animatable + Clone, C: AsRef<[T]>>(
+fn interpolate_list<T: ComputedValue, C: AsRef<[T]>>(
   from: &C,
   to: &C,
   progress: f32,
@@ -534,7 +520,7 @@ fn interpolate_list<T: Animatable + Clone, C: AsRef<[T]>>(
 
 /// The lists repeated to their least common multiple and interpolated item by item, none when
 /// either is empty.
-pub(crate) fn interpolate_repeated_list<T: Animatable + Clone>(
+pub(crate) fn interpolate_repeated_list<T: ComputedValue>(
   from: &[T],
   to: &[T],
   progress: f32,
@@ -557,7 +543,7 @@ pub(crate) fn interpolate_repeated_list<T: Animatable + Clone>(
   ))
 }
 
-fn interpolate_pairwise_list<T: Animatable + Clone>(
+fn interpolate_pairwise_list<T: ComputedValue>(
   from: &[T],
   to: &[T],
   output_len: usize,
@@ -578,7 +564,7 @@ fn interpolate_pairwise_list<T: Animatable + Clone>(
     .collect()
 }
 
-fn interpolate_neutral_padded_list<T: Animatable + Clone>(
+fn interpolate_neutral_padded_list<T: ComputedValue>(
   from: &[T],
   to: &[T],
   progress: f32,
@@ -715,9 +701,7 @@ impl ToCss for u32 {
   }
 }
 
-impl MakeComputed for u32 {}
-impl Animatable for u32 {}
-
+impl ComputedValue for u32 {}
 impl<'i> FromCss<'i> for u32 {
   const VALID_TOKENS: &'static [&'static str] = &["<integer>"];
 
@@ -789,7 +773,7 @@ macro_rules! impl_css_enum {
   };
 
   (
-    custom_animatable $enum_type:ty,
+    custom_computed $enum_type:ty,
     $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?
   ) => {
     $crate::style::impl_css_enum!(@impl
@@ -826,16 +810,14 @@ macro_rules! impl_css_enum {
     }
   };
 
-  (@impl $parser:path, $animatable:ident, $enum_type:ty, $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?) => {
+  (@impl $parser:path, $computed:ident, $enum_type:ty, $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?) => {
     impl $enum_type {
       const KEYWORD_VALUES: &'static [Self] = &[
         $($variant $(, $crate::style::impl_css_enum!(@value $variant, $alias))*),*
       ];
     }
 
-    impl crate::style::MakeComputed for $enum_type {}
-
-    $crate::style::impl_css_enum!(@animatable $animatable $enum_type);
+    $crate::style::impl_css_enum!(@computed $computed $enum_type);
 
     impl<'i> crate::style::FromCss<'i> for $enum_type {
       const VALID_TOKENS: &'static [&'static str] = &[
@@ -868,11 +850,11 @@ macro_rules! impl_css_enum {
 
   };
 
-  (@animatable default $enum_type:ty) => {
-    impl $crate::style::Animatable for $enum_type {}
+  (@computed default $enum_type:ty) => {
+    impl $crate::style::ComputedValue for $enum_type {}
   };
 
-  (@animatable custom $enum_type:ty) => {};
+  (@computed custom $enum_type:ty) => {};
 
   (@value $variant:path, $alias:literal) => {
     $variant
@@ -889,7 +871,7 @@ macro_rules! declare_box_alignment_enum_impl {
     safe { $($safe_css:literal => $base_variant:ident / $safe_variant:ident $(/ $unsafe_variant:ident)?),+ $(,)? },
     plain { $($plain_css:literal => $plain_variant:ident),* $(,)? }
   ) => {
-    impl crate::style::MakeComputed for $enum_type {}
+    impl $crate::style::ComputedValue for $enum_type {}
 
     impl<'i> crate::style::FromCss<'i> for $enum_type {
       const VALID_TOKENS: &'static [&'static str] = &[

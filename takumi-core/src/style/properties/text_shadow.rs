@@ -5,9 +5,9 @@ use typed_builder::TypedBuilder;
 
 use super::box_shadow::parse_offsets_blur;
 use crate::style::{
-  AbsoluteColor, Animatable, Color, ColorInput, FromCss, Length, ListInterpolationStrategy,
-  MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, impl_comma_list_from_css,
-  next_is_comma, tw::TailwindPropertyParser,
+  AbsoluteColor, Color, ColorInput, ComputedValue, FromCss, Length, ListInterpolationStrategy,
+  ParseMode, ParseResult, SizingContext, ToCss, impl_comma_list_from_css, next_is_comma,
+  tw::TailwindPropertyParser,
 };
 
 /// Represents a text shadow with all its properties.
@@ -84,16 +84,14 @@ impl<'i> FromCss<'i> for TextShadow {
 
 impl TailwindPropertyParser for TextShadow {}
 
-impl MakeComputed for TextShadow {
+impl ComputedValue for TextShadow {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.offset_x.make_computed(sizing);
     self.offset_y.make_computed(sizing);
     self.blur_radius.make_computed(sizing);
     self.color.make_computed(sizing);
   }
-}
 
-impl Animatable for TextShadow {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::PadToLongestWithNeutral
   }

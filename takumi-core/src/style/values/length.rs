@@ -7,13 +7,14 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    AspectRatio, CalculationValue, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode,
-    ParseResult, SizingContext, ToCss, ValueError, is_math_function, parse_length,
+    AbsoluteColor, AspectRatio, CalculationValue, ComputedValue, FromCss, FromCssStr, MathExpr,
+    ParseMode, ParseResult, SizingContext, ToCss, ValueError, discrete, is_math_function, lerp,
+    parse_length,
     tw::{Namespace, TW_VAR_SPACING, TailwindPropertyParser},
     unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
-      math_expression::{Unit, ValueRange},
+      math_expression::{Operator, Unit, ValueRange},
       number::NumericLiteral,
     },
   },
@@ -730,7 +731,7 @@ impl Length {
   }
 }
 
-impl MakeComputed for Length {
+impl ComputedValue for Length {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Self::Em(em) = *self {
       *self = Self::Px(em * sizing.to_css(sizing.font_size));
@@ -786,6 +787,75 @@ impl MakeComputed for Length {
       *self = expr.make_computed(sizing);
     }
   }
+
+  /// `translate: none`, which interpolates as no movement.
+  fn missing_value() -> Option<Self> {
+    Some(Self::zero())
+  }
+
+  fn interpolate(
+    &mut self,
+    from: &Self,
+    to: &Self,
+    progress: f32,
+    sizing: &SizingContext,
+    _current_color: AbsoluteColor,
+  ) {
+    *self = interpolate_length(from, to, progress)
+      .or_else(|| interpolate_mixed_length(from, to, progress, sizing))
+      .unwrap_or_else(|| discrete(from, to, progress));
+  }
+}
+
+fn interpolate_length(from: &Length, to: &Length, progress: f32) -> Option<Length> {
+  macro_rules! lerp_variants {
+    ($($variant:ident),+ $(,)?) => {
+      match (from, to) {
+        $(
+          (Length::$variant(lhs), Length::$variant(rhs)) => {
+            Some(Length::$variant(lerp(*lhs, *rhs, progress)))
+          }
+        )+
+        (Length::Auto, Length::Auto) => Some(Length::Auto),
+        _ => None,
+      }
+    };
+  }
+  lerp_variants!(
+    Percentage, Rem, Em, Vh, Vw, CqH, CqW, CqMin, CqMax, VMin, VMax, Cm, Mm, In, Q, Pt, Pc, Px, Vi,
+    Vb, Svw, Svh, Svi, Svb, SvMin, SvMax, Lvw, Lvh, Lvi, Lvb, LvMin, LvMax, Dvw, Dvh, Dvi, Dvb,
+    DvMin, DvMax, CqI, CqB,
+  )
+}
+
+/// Blink's `InterpolableLength::Interpolate`: px and percentages blend apart, since what a
+/// percentage is of is known only in layout.
+fn interpolate_mixed_length(
+  from: &Length,
+  to: &Length,
+  progress: f32,
+  sizing: &SizingContext,
+) -> Option<Length> {
+  let weighted = |length: &Length, weight: f32| {
+    Some(CalculationNode::simplified(
+      vec![
+        length.to_calculation_node(sizing)?,
+        CalculationNode::Number(weight),
+      ],
+      Operator::Multiply,
+    ))
+  };
+  let blended = CalculationNode::simplified(
+    vec![weighted(from, 1.0 - progress)?, weighted(to, progress)?],
+    Operator::Add,
+  );
+
+  Some(match blended {
+    CalculationNode::PixelsAndPercent(value) if !value.has_explicit_percent => {
+      Length::Px(value.pixels)
+    }
+    blended => Length::Calculated(CalculationValue::new(blended, ValueRange::All)),
+  })
 }
 
 /// Builds a [`Length`] from a number, as in `32.0.px()`.

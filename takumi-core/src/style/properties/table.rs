@@ -4,8 +4,8 @@ use cssparser::ParseError as CssParseError;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, NonNegative,
-  ParseMode, ParseResult, SizingContext, SpacePair, ToCss, impl_css_enum,
+  AbsoluteColor, ComputedValue, CssExpectedMessage, FromCss, Length, NonNegative, ParseMode,
+  ParseResult, SizingContext, SpacePair, ToCss, impl_css_enum,
 };
 
 /// Defines which side of the table a caption renders on.
@@ -86,13 +86,11 @@ impl Default for BorderSpacing {
   }
 }
 
-impl MakeComputed for BorderSpacing {
+impl ComputedValue for BorderSpacing {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
-}
 
-impl Animatable for BorderSpacing {
   fn interpolate(
     &mut self,
     from: &Self,

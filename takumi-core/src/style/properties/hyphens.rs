@@ -2,9 +2,7 @@ use std::{fmt, sync::Arc};
 
 use cssparser::{ParseError as CssParseError, Parser, Token, serialize_string};
 
-use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, impl_css_enum,
-};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum};
 
 /// `hyphens`: where a line may break inside a word with a hyphen.
 /// <https://drafts.csswg.org/css-text-3/#hyphenation>
@@ -40,9 +38,7 @@ pub enum HyphenateCharacter {
   String(Arc<str>),
 }
 
-impl MakeComputed for HyphenateCharacter {}
-
-impl Animatable for HyphenateCharacter {}
+impl ComputedValue for HyphenateCharacter {}
 
 impl<'i> FromCss<'i> for HyphenateCharacter {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

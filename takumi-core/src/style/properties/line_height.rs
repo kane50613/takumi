@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, match_ignore_ascii_case};
 
 use crate::style::{
-  FromCss, Length, MakeComputed, NonNegative, ParseMode, ParseResult, SizingContext, ToCss,
+  ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, SizingContext, ToCss,
   parse_calc_number_expression,
   tw::{Namespace, TailwindPropertyParser},
 };
@@ -107,7 +107,7 @@ impl NonNegative for LineHeight {
   }
 }
 
-impl MakeComputed for LineHeight {
+impl ComputedValue for LineHeight {
   fn make_computed(&mut self, sizing: &SizingContext) {
     // Blink's `StyleBuilderConverter::ConvertLineHeight` computes a length, a percentage, or a
     // calculation to pixels against the element's own font size.
@@ -131,7 +131,7 @@ impl ToCss for LineHeight {
 mod tests {
   use crate::{
     style::{
-      FromCssStr, Length, LineHeight, MakeComputed, SizingContext, tw::TailwindPropertyParser,
+      ComputedValue, FromCssStr, Length, LineHeight, SizingContext, tw::TailwindPropertyParser,
     },
     viewport::Viewport,
   };

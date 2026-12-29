@@ -1,8 +1,8 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, NonNegative,
-  Overflow, ParseMode, ParseResult, SizingContext, ToCss,
+  AbsoluteColor, ComputedValue, CssExpectedMessage, FromCss, Length, NonNegative, Overflow,
+  ParseMode, ParseResult, SizingContext, ToCss,
 };
 use cssparser::Parser;
 
@@ -52,14 +52,12 @@ impl<T> SpacePair<T> {
   }
 }
 
-impl<T: MakeComputed> MakeComputed for SpacePair<T> {
+impl<T: ComputedValue> ComputedValue for SpacePair<T> {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.x.make_computed(sizing);
     self.y.make_computed(sizing);
   }
-}
 
-impl<T: Animatable> Animatable for SpacePair<T> {
   fn missing_value() -> Option<Self> {
     Some(Self::from_pair(T::missing_value()?, T::missing_value()?))
   }

@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, FontFeature, FromCss, MakeComputed, ParseMode, ParseResult, Tag, ToCss,
-  impl_css_enum, merge_token_lists, merged_token_len, unexpected_token, write_keywords,
+  ComputedValue, FontFeature, FromCss, ParseMode, ParseResult, Tag, ToCss, impl_css_enum,
+  merge_token_lists, merged_token_len, unexpected_token, write_keywords,
 };
 
 /// Tri-state for one `font-variant-ligatures` group.
@@ -74,9 +74,7 @@ impl FontVariantLigatures {
   }
 }
 
-impl MakeComputed for FontVariantLigatures {}
-impl Animatable for FontVariantLigatures {}
-
+impl ComputedValue for FontVariantLigatures {}
 impl<'i> FromCss<'i> for FontVariantLigatures {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     parse_keyword_set(input, Self::set_keyword)
@@ -198,9 +196,7 @@ impl FontVariantNumeric {
   }
 }
 
-impl MakeComputed for FontVariantNumeric {}
-impl Animatable for FontVariantNumeric {}
-
+impl ComputedValue for FontVariantNumeric {}
 impl<'i> FromCss<'i> for FontVariantNumeric {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     parse_keyword_set(input, Self::set_keyword)
@@ -314,9 +310,7 @@ impl FontVariantEastAsian {
   }
 }
 
-impl MakeComputed for FontVariantEastAsian {}
-impl Animatable for FontVariantEastAsian {}
-
+impl ComputedValue for FontVariantEastAsian {}
 impl<'i> FromCss<'i> for FontVariantEastAsian {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     parse_keyword_set(input, Self::set_keyword)

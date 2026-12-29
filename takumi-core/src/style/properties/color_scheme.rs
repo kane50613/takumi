@@ -4,7 +4,7 @@ use cssparser::{Parser, Token, parse_important, serialize_identifier};
 
 use crate::{
   style::{
-    Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
+    ComputedValue, FromCss, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
     unexpected_token,
   },
   viewport::ColorScheme,
@@ -41,9 +41,7 @@ impl ColorSchemes {
   }
 }
 
-impl MakeComputed for ColorSchemes {}
-
-impl Animatable for ColorSchemes {}
+impl ComputedValue for ColorSchemes {}
 
 impl<'i> FromCss<'i> for ColorSchemes {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

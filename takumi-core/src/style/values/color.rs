@@ -19,8 +19,8 @@ use super::{
 use crate::{
   resources::image_buffer::premultiply_pixel,
   style::{
-    Animatable, FromCss, FromCssStr, MakeComputed, MathExpr, ParseMode, ParseResult, SizingContext,
-    ToCss, impl_css_enum, parse_nested_block,
+    ComputedValue, FromCss, FromCssStr, MathExpr, ParseMode, ParseResult, SizingContext, ToCss,
+    impl_css_enum, parse_nested_block,
     tw::{
       Namespace, TailwindPropertyParser, extract_arbitrary_value, parse_opacity_modifier,
       with_opacity,
@@ -218,15 +218,13 @@ pub enum ColorInput {
   RelativeColor(Arc<RelativeColorValue>),
 }
 
-impl MakeComputed for ColorInput {
+impl ComputedValue for ColorInput {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if !matches!(self, ColorInput::CurrentColor | ColorInput::Value(_)) {
       *self = self.resolve_color_value(sizing.color_scheme);
     }
   }
-}
 
-impl Animatable for ColorInput {
   /// Blink's `CSSColorInterpolationType`: an unresolved colour function blends as
   /// `InterpolableStyleColor`, and any other colour as `InterpolableColor`.
   fn interpolate(

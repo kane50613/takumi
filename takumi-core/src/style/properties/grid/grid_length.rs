@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, Token};
 
 use crate::style::{
-  FromCss, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, merge_token_lists,
+  ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss, merge_token_lists,
   merged_token_len, unexpected_token,
 };
 
@@ -63,7 +63,7 @@ const BREADTH_TOKEN_LISTS: &[&[&str]] = &[
 const BREADTH_TOKENS: [&str; merged_token_len(BREADTH_TOKEN_LISTS)] =
   merge_token_lists(BREADTH_TOKEN_LISTS);
 
-impl MakeComputed for GridLength {
+impl ComputedValue for GridLength {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let GridLength::Unit(unit) = self {
       unit.make_computed(sizing);

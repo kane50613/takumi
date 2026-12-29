@@ -13,9 +13,9 @@ use crate::style::values::math_functions::sin_cos_degrees;
 use crate::{
   geometry::Point,
   style::{
-    AbsoluteColor, Animatable, Color, ColorInput, ColorInterpolationMethod, FromCss, Length,
-    MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, is_math_function,
-    lerp, parse_angle, parse_nested_block, tw::TailwindPropertyParser, unexpected_token,
+    AbsoluteColor, Color, ColorInput, ColorInterpolationMethod, ComputedValue, FromCss, Length,
+    ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum, is_math_function, lerp,
+    parse_angle, parse_nested_block, tw::TailwindPropertyParser, unexpected_token,
   },
 };
 
@@ -37,7 +37,7 @@ pub struct LinearGradient {
   pub stops: Box<[GradientStop]>,
 }
 
-impl MakeComputed for LinearGradient {
+impl ComputedValue for LinearGradient {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.stops.make_computed(sizing);
   }
@@ -192,7 +192,7 @@ impl LinearGradientGeometry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StopPosition(pub Length);
 
-impl MakeComputed for StopPosition {
+impl ComputedValue for StopPosition {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
@@ -213,7 +213,7 @@ pub enum GradientStop {
   Hint(StopPosition),
 }
 
-impl MakeComputed for GradientStop {
+impl ComputedValue for GradientStop {
   fn make_computed(&mut self, sizing: &SizingContext) {
     match self {
       GradientStop::ColorHint { color, hint } => {
@@ -286,15 +286,13 @@ impl<'i> FromCss<'i> for GradientStop {
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Angle(f32);
 
-impl MakeComputed for Angle {}
-
 impl ToCss for Angle {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     write!(dest, "{degrees}deg", degrees = self.0)
   }
 }
 
-impl Animatable for Angle {
+impl ComputedValue for Angle {
   fn missing_value() -> Option<Self> {
     Some(Angle::zero())
   }

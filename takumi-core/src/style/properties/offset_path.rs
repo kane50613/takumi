@@ -7,8 +7,8 @@ use crate::{
   path::{Path, PathMeasure},
   path_data::PathData,
   style::{
-    AbsoluteColor, Angle, Animatable, BasicShape, FromCss, Length, MakeComputed, ParseMode,
-    ParseResult, ShapePosition, SizingContext, ToCss, discrete, impl_css_enum, parse_nested_block,
+    AbsoluteColor, Angle, BasicShape, ComputedValue, FromCss, Length, ParseMode, ParseResult,
+    ShapePosition, SizingContext, ToCss, discrete, impl_css_enum, parse_nested_block,
   },
 };
 
@@ -146,7 +146,7 @@ pub enum OffsetPath {
   CoordBox(CoordBox),
 }
 
-impl MakeComputed for OffsetPath {
+impl ComputedValue for OffsetPath {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let OffsetPath::Shape(shape) = self {
       shape.make_computed(sizing);
@@ -203,7 +203,7 @@ pub enum OffsetAnchor {
   Position(ShapePosition),
 }
 
-impl MakeComputed for OffsetAnchor {
+impl ComputedValue for OffsetAnchor {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let OffsetAnchor::Position(position) = self {
       position.make_computed(sizing);
@@ -261,7 +261,7 @@ pub enum OffsetPosition {
   Position(ShapePosition),
 }
 
-impl MakeComputed for OffsetPosition {
+impl ComputedValue for OffsetPosition {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let OffsetPosition::Position(position) = self {
       position.make_computed(sizing);
@@ -340,9 +340,7 @@ impl OffsetRotate {
   }
 }
 
-impl MakeComputed for OffsetRotate {}
-
-impl Animatable for OffsetRotate {
+impl ComputedValue for OffsetRotate {
   fn interpolate(
     &mut self,
     from: &Self,

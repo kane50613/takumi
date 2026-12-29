@@ -5,8 +5,8 @@ use cssparser::{Parser, Token};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  AbsoluteColor, Animatable, BoxDecorationBreak, Color, ColorInput, ComputedStyle, Float, FromCss,
-  FromCssStr, Length, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, discrete,
+  AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
+  FromCss, FromCssStr, Length, ParseMode, ParseResult, SizingContext, ToCss, discrete,
   impl_css_enum, impl_length_variant, tw::TailwindPropertyParser, unexpected_token, write_keywords,
 };
 
@@ -65,7 +65,7 @@ impl<'i> FromCss<'i> for TextDecorationLines {
   const VALID_TOKENS: &'static [&'static str] = &["underline", "line-through", "overline"];
 }
 
-impl MakeComputed for TextDecorationLines {}
+impl ComputedValue for TextDecorationLines {}
 
 /// Represents text decoration thickness options.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,9 +83,9 @@ impl Default for TextDecorationThickness {
   }
 }
 
-impl_length_variant!(MakeComputed for TextDecorationThickness);
+impl ComputedValue for TextDecorationThickness {
+  impl_length_variant!(make_computed);
 
-impl Animatable for TextDecorationThickness {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -125,16 +125,14 @@ impl Default for TextDecorationInset {
   }
 }
 
-impl MakeComputed for TextDecorationInset {
+impl ComputedValue for TextDecorationInset {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Self::Edges(start, end) = self {
       start.make_computed(sizing);
       end.make_computed(sizing);
     }
   }
-}
 
-impl Animatable for TextDecorationInset {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -465,9 +463,9 @@ impl TextUnderlineOffset {
   }
 }
 
-impl_length_variant!(MakeComputed for TextUnderlineOffset);
+impl ComputedValue for TextUnderlineOffset {
+  impl_length_variant!(make_computed);
 
-impl Animatable for TextUnderlineOffset {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -576,7 +574,7 @@ pub struct TextDecoration {
   pub thickness: TextDecorationThickness,
 }
 
-impl MakeComputed for TextDecoration {
+impl ComputedValue for TextDecoration {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.color.make_computed(sizing);
     self.thickness.make_computed(sizing);

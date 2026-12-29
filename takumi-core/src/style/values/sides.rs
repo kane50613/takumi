@@ -5,8 +5,8 @@ use cssparser::Parser;
 use crate::{
   geometry::Rect,
   style::{
-    AbsoluteColor, Animatable, CssExpectedMessage, FromCss, Length, MakeComputed, NonNegative,
-    ParseMode, ParseResult, SizingContext, ToCss,
+    AbsoluteColor, ComputedValue, CssExpectedMessage, FromCss, Length, NonNegative, ParseMode,
+    ParseResult, SizingContext, ToCss,
   },
 };
 
@@ -80,15 +80,13 @@ impl<T: Clone> From<T> for Sides<T> {
   }
 }
 
-impl<T: MakeComputed> MakeComputed for Sides<T> {
+impl<T: ComputedValue> ComputedValue for Sides<T> {
   fn make_computed(&mut self, sizing: &SizingContext) {
     for value in &mut self.0 {
       value.make_computed(sizing);
     }
   }
-}
 
-impl<T: Animatable> Animatable for Sides<T> {
   fn interpolate(
     &mut self,
     from: &Self,

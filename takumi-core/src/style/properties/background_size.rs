@@ -3,9 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed, ParseMode,
-  ParseResult, SizingContext, ToCss, discrete, parse_comma_list, tw::TailwindPropertyParser,
-  unexpected_token,
+  AbsoluteColor, ComputedValue, FromCss, Length, ListInterpolationStrategy, ParseMode, ParseResult,
+  SizingContext, ToCss, discrete, parse_comma_list, tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// Parsed `background-size` for one layer.
@@ -71,16 +70,14 @@ impl<'i> FromCss<'i> for BackgroundSize {
   const VALID_TOKENS: &'static [&'static str] = &["cover", "contain", "<length>"];
 }
 
-impl MakeComputed for BackgroundSize {
+impl ComputedValue for BackgroundSize {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Self::Explicit { width, height } = self {
       width.make_computed(sizing);
       height.make_computed(sizing);
     }
   }
-}
 
-impl Animatable for BackgroundSize {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::RepeatToLcm
   }

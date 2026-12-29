@@ -4,8 +4,8 @@ use cssparser::Parser;
 
 use super::write_space_separated;
 use crate::style::{
-  FromCss, GridRepeatTrack, GridRepetitionCount, GridRepetitionKeyword, GridTrackSize,
-  MakeComputed, ParseMode, ParseResult, SizingContext, ToCss, parse_nested_block,
+  ComputedValue, FromCss, GridRepeatTrack, GridRepetitionCount, GridRepetitionKeyword,
+  GridTrackSize, ParseMode, ParseResult, SizingContext, ToCss, parse_nested_block,
 };
 
 /// An ordered list of [`GridTemplateComponent`] values.
@@ -39,7 +39,7 @@ pub enum GridTemplateComponent {
   NameRepeat(GridRepetitionCount, Vec<Vec<String>>),
 }
 
-impl MakeComputed for GridTemplateComponent {
+impl ComputedValue for GridTemplateComponent {
   fn make_computed(&mut self, sizing: &SizingContext) {
     match self {
       GridTemplateComponent::Single(size) => size.make_computed(sizing),
