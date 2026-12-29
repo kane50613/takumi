@@ -80,3 +80,16 @@ test("each render and prepare reads its own root when a string is too long for J
   expect(await renderer.render(preparedB, { format: "raw" })).toEqual(b);
   expect(await renderer.render(preparedA, { format: "raw" })).toEqual(a);
 });
+
+test("a prepared tree keeps the child it read during preparation", async () => {
+  const child = text("A");
+  const tree = container({
+    children: [text("x".repeat(65537), { display: "none" }), child],
+  });
+  const prepared = await renderer.prepare(tree, { width: 64, height: 32 });
+  child.text = "B";
+  const actual = await renderer.render(prepared, { format: "raw" });
+
+  expect(actual).toEqual(await renderer.render(container({ children: [text("A")] }), options));
+  expect(actual).not.toEqual(await renderer.render(tree, options));
+});

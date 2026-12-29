@@ -23,7 +23,7 @@ use takumi_bindings_common::{
   source_cache::Pass,
   warning::WarningLog,
 };
-use takumi_core::resources::cache::Cache;
+use takumi_core::{layout::node::Node, resources::cache::Cache};
 use wasm_bindgen::prelude::*;
 
 /// The heap, grown a part of the memory at a time.
@@ -119,15 +119,23 @@ impl PdfRenderer {
   ) -> Result<Document<BandInput>, js_sys::Error> {
     let source = read_source(node.into(), &self.sources, pass)?;
 
-    Document::read(source, options, |BandInput(value)| match value.as_bool() {
-      Some(false) => Ok((Band::Off, Vec::new())),
-      Some(true) => Err(js_sys::Error::new(
-        "a band is a node, HTML, or false; true names nothing",
-      )),
-      None => {
-        let (node, css) = read_source(value.clone(), &self.bands, pass)?;
+    Document::read(source, options, |BandInput(value)| {
+      match value.as_bool() {
+        Some(false) => Ok((Band::Off, Vec::new())),
+        Some(true) => Err(js_sys::Error::new(
+          "a band is a node, HTML, or false; true names nothing",
+        )),
+        None if value.is_string() => {
+          let (node, css) = read_source(value.clone(), &self.bands, pass)?;
 
-        Ok((node.into(), css))
+          Ok((node.into(), css))
+        }
+        // Read anew each time, since a caller may change the object between renders.
+        None => {
+          let node: Node = from_value(value.clone()).map_err(map_error)?;
+
+          Ok((node.into(), Vec::new()))
+        }
       }
     })
   }
