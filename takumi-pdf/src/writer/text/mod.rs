@@ -37,28 +37,18 @@ pub(crate) enum FontSlot {
   Type3(Type3ID),
 }
 
-const UNMAPPED_CID: u32 = u32::MAX;
-
 /// A container that holds all PDF fonts belonging to an OTF font.
 pub(crate) struct FontContainer {
-  font: Font,
   type3_mapper: Type3FontMapper,
   cid_font: CIDFont,
-  /// Direct lookup from 16-bit GID to CID (`UNMAPPED_CID` when absent).
-  cid_cache: Vec<u32>,
-  /// Fallback for any GID exceeding `u16::MAX`.
-  cid_cache_overflow: FxHashMap<u32, Cid>,
   type3_cache: FxHashMap<ColoredGlyph, (Type3ID, Gid)>,
 }
 
 impl FontContainer {
   pub(crate) fn new(font: Font) -> Self {
     Self {
-      font: font.clone(),
       type3_mapper: Type3FontMapper::new(font.clone()),
       cid_font: CIDFont::new(font),
-      cid_cache: Vec::new(),
-      cid_cache_overflow: FxHashMap::default(),
       type3_cache: FxHashMap::default(),
     }
   }
@@ -78,15 +68,12 @@ impl FontContainer {
 
   #[inline]
   pub(crate) fn is_cached_cid(&self, glyph_id: GlyphId) -> bool {
-    let raw_id = glyph_id.to_u32();
-    if raw_id <= u16::MAX as u32 {
-      self
-        .cid_cache
-        .get(raw_id as usize)
-        .is_some_and(|&v| v != UNMAPPED_CID)
-    } else {
-      self.cid_cache_overflow.contains_key(&raw_id)
-    }
+    self.cached_cid(glyph_id).is_some()
+  }
+
+  // The subset reserves .notdef even for fonts whose glyphs belong in Type 3.
+  fn cached_cid(&self, glyph: GlyphId) -> Option<Cid> {
+    self.cid_font.get_cid(glyph).filter(|&cid| cid != 0)
   }
 
   #[inline]
@@ -126,7 +113,7 @@ impl FontContainer {
     text: &str,
     location: Option<crate::writer::surface::Location>,
   ) -> Option<Cid> {
-    if glyph_id.to_u32() == 0 || !should_outline(&self.font, glyph_id) {
+    if glyph_id.to_u32() == 0 || !should_outline(self.cid_font.font(), glyph_id) {
       return None;
     }
 
@@ -137,7 +124,8 @@ impl FontContainer {
       // Only the character the font's `cmap` gives the glyph may claim its own CID.
       None
         if self
-          .font
+          .cid_font
+          .font()
           .codepoint(glyph_id)
           .is_some_and(|character| text.chars().eq([character])) =>
       {
@@ -151,34 +139,17 @@ impl FontContainer {
 
   #[inline]
   pub(crate) fn add_glyph_slot(&mut self, glyph: ColoredGlyph) -> (FontSlot, PDFGlyph) {
-    let raw_id = glyph.glyph_id.to_u32();
-    if raw_id <= u16::MAX as u32 {
-      if let Some(&cid) = self.cid_cache.get(raw_id as usize)
-        && cid != UNMAPPED_CID
-      {
-        return (FontSlot::Cid, PDFGlyph::Cid(cid as Cid));
-      }
-    } else if let Some(&cid) = self.cid_cache_overflow.get(&raw_id) {
+    if let Some(cid) = self.cached_cid(glyph.glyph_id) {
       return (FontSlot::Cid, PDFGlyph::Cid(cid));
     }
-
     if !self.type3_cache.is_empty()
       && let Some(&(type3_id, gid)) = self.type3_cache.get(&glyph)
     {
       return (FontSlot::Type3(type3_id), PDFGlyph::Type3(gid));
     }
 
-    if should_outline(&self.font, glyph.glyph_id) {
+    if should_outline(self.cid_font.font(), glyph.glyph_id) {
       let cid = self.cid_font.add_glyph(glyph.glyph_id);
-      if raw_id <= u16::MAX as u32 {
-        let idx = raw_id as usize;
-        if idx >= self.cid_cache.len() {
-          self.cid_cache.resize(idx + 1, UNMAPPED_CID);
-        }
-        self.cid_cache[idx] = u32::from(cid);
-      } else {
-        self.cid_cache_overflow.insert(raw_id, cid);
-      }
       (FontSlot::Cid, PDFGlyph::Cid(cid))
     } else {
       let (type3_id, gid) = self.type3_mapper.add_glyph_slot(glyph);

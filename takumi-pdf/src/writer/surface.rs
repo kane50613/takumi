@@ -215,13 +215,7 @@ impl<'a, 'w> Surface<'a, 'w> {
         font_size / font.units_per_em(),
         -font_size / font.units_per_em(),
       );
-      draw_glyph(
-        font.clone(),
-        context_color,
-        glyph.glyph_id(),
-        base_transform,
-        self,
-      );
+      draw_glyph(&font, context_color, glyph.glyph_id(), base_transform, self);
 
       cur_x += glyph.x_advance(font_size);
       cur_y -= glyph.y_advance(font_size);

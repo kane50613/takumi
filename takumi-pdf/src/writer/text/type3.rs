@@ -139,7 +139,7 @@ impl Type3Font {
 
         // In case this returns `None`, the surface is guaranteed to be empty.
         let drawn_color_glyph = text::draw_color_glyph(
-          self.font.clone(),
+          &self.font,
           glyph.context_color,
           glyph.glyph_id,
           Affine::IDENTITY,
@@ -162,7 +162,7 @@ impl Type3Font {
           // exists or an error occurred, the surface is guaranteed to be empty.
           // So we can just safely draw the outline glyph instead without having to
           // worry about the surface being "dirty".
-          if let Some(path) = glyph_path(self.font.clone(), glyph.glyph_id) {
+          if let Some(path) = glyph_path(&self.font, glyph.glyph_id) {
             surface.set_fill(Some(Fill::default()));
             surface.set_stroke(None);
             surface.draw_path(&path);
