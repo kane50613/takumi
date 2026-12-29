@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, test } from "bun:test";
+import { createElement } from "react";
 import { PdfRenderer, prepare, render } from "takumi-pdf";
 
 const renderer = new PdfRenderer();
@@ -104,4 +105,34 @@ test("loads the font subsets only the bands' text uses", async () => {
   expect(cyrillic.data).toHaveBeenCalledTimes(1);
   expect(greek.data).toHaveBeenCalledTimes(1);
   expect(armenian.data).not.toHaveBeenCalled();
+});
+
+test("fonts and jsx apply to measurement, body, and page bands", async () => {
+  const jsx = { tailwindClassesProperty: "classes" };
+  const fonts = Promise.resolve([
+    readFileSync(join(import.meta.dir, "../../assets/fonts/geist/GeistMono[wght].woff2")),
+  ]);
+  const body = createElement("div", { classes: "w-[80px] h-[40px]" });
+  const header = createElement("div", { classes: "bg-red-500 h-[12px]" }, "A");
+  const footer = createElement("div", { classes: "bg-blue-500 h-[12px]" }, "B");
+  const options = { jsx, fonts, header, pages: { first: { footer } } };
+
+  expect(await renderer.measure(body, { jsx, fonts })).toEqual({ width: 80, height: 40 });
+  const prepared = await renderer.prepare(body, options);
+  const pdf = await renderer.render(body, options);
+
+  expect(await renderer.render(prepared)).toEqual(pdf);
+  expect(pdf).not.toEqual(await renderer.render(body, { ...options, jsx: {} }));
+  expect(pdf).not.toEqual(
+    await renderer.render(body, { ...options, header: createElement("div", null, "A") }),
+  );
+  expect(pdf).not.toEqual(
+    await renderer.render(body, {
+      ...options,
+      pages: { first: { footer: createElement("div", null, "B") } },
+    }),
+  );
+  await expect(
+    renderer.measure(body, { fonts: Promise.reject(new Error("fonts failed")) }),
+  ).rejects.toThrow("fonts failed");
 });

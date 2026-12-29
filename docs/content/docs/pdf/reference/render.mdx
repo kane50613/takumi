@@ -81,8 +81,21 @@ These can't be combined with `viewport`.
         "Stylesheets applied before layout, cascading in order. `@page` rules here set the page.",
       typeDescriptionLink: "/docs/styles#css",
     },
+    jsx: {
+      type: "FromJsxOptions",
+      description: "JSX conversion options for the document, header, footer, and page overrides.",
+    },
+    loadFallbacks: {
+      type: "FallbacksLoader",
+      description:
+        "Supplies fonts or images for missing characters. Use prepare to download images.",
+    },
+    graphemeImages: {
+      type: "Record<string, string>",
+      description: "Maps a grapheme to the image URL it should draw.",
+    },
     fonts: {
-      type: "FontLoader[]",
+      type: "FontLoader[] | Promise<FontLoader[]>",
       description: "URLs, bytes, descriptors, or `googleFonts()` entries.",
       typeDescriptionLink: "/docs/pdf/assets#fonts",
     },

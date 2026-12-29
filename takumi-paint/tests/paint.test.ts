@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createElement } from "react";
 import { container, image, text } from "@takumi-rs/helpers";
 import {
   type BoxNode,
@@ -383,4 +384,17 @@ it("imageLimits skips intrinsic sizing and preserves explicit image boxes", asyn
   expect(small.nodes.some((node) => node.type === "image")).toBe(false);
   const picture = sized.nodes.find((node) => node.type === "image");
   expect(picture?.image.width).toBe(32);
+});
+
+it("paint and prepare share jsx and promised fonts", async () => {
+  const fonts = Promise.resolve([
+    await readFile(new URL("../../assets/fonts/geist/GeistMono[wght].woff2", import.meta.url)),
+  ]);
+  const node = createElement("div", { classes: "w-[80px] h-[40px]" }, "A");
+  const options = { fonts, jsx: { tailwindClassesProperty: "classes" } };
+  using direct = await painter.paint(node, options);
+  using prepared = await painter.paint(await painter.prepare(node, options));
+
+  expect([direct.width, direct.height]).toEqual([80, 40]);
+  expect(prepared.toJSON()).toEqual(direct.toJSON());
 });
