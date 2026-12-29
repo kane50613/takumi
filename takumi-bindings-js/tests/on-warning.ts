@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import type { Node } from "@takumi-rs/helpers";
 import type { TakumiWarning } from "../src";
 
 type Draw = (
@@ -6,7 +7,11 @@ type Draw = (
   options: { css: string[]; onWarning?: (warning: TakumiWarning) => void },
 ) => Promise<unknown>;
 
-export function testWarnings(draw: Draw, name = "render"): void {
+export function testWarnings(
+  draw: Draw,
+  name = "render",
+  initialWarnings: TakumiWarning[] = [],
+): void {
   test(`${name} keeps concurrent warnings apart even if the receiver throws`, async () => {
     const printed = spyOn(console, "warn").mockImplementation(() => {});
     const drawOne = async (property: string) => {
@@ -19,6 +24,7 @@ export function testWarnings(draw: Draw, name = "render"): void {
         },
       });
       expect(warnings).toEqual([
+        ...initialWarnings,
         { code: "unsupported-css", message: expect.stringContaining(property) },
         { code: "invalid-css", message: expect.stringContaining("invalid-color") },
       ]);
@@ -51,7 +57,7 @@ type Options = {
 };
 
 export function testRasterWarnings<Source>(renderer: {
-  render(source: string, options: Options): Promise<unknown>;
+  render(source: Node | string, options: Options): Promise<unknown>;
   prepare(source: string, options: Options): Promise<Source>;
   measure(source: Source, options: Pick<Options, "onWarning">): Promise<unknown>;
 }): void {
@@ -96,12 +102,30 @@ export function testRasterWarnings<Source>(renderer: {
     expect(read).toHaveLength(1);
   });
 
-  test("only a missing image with a name gets the binding hint", async () => {
+  test("HTML represents an empty image as a loaded image with no pixels", async () => {
     const warnings: TakumiWarning[] = [];
-    await renderer.render('<div><img src="logo"><img src=""></div>', {
+    await renderer.render('<img src="">', {
       ...size,
       onWarning: (warning) => warnings.push(warning),
     });
+    expect(warnings).toEqual([]);
+  });
+
+  test("only a missing image with a name gets the binding hint", async () => {
+    const warnings: TakumiWarning[] = [];
+    await renderer.render(
+      {
+        type: "container",
+        children: [
+          { type: "image", src: "logo" },
+          { type: "image", src: "" },
+        ],
+      },
+      {
+        ...size,
+        onWarning: (warning) => warnings.push(warning),
+      },
+    );
     expect(warnings).toContainEqual({
       code: "missing-image",
       message: expect.stringContaining("Pass its bytes in `images`"),
