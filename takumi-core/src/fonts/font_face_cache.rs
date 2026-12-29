@@ -10,7 +10,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use super::{
-  css_segmented_font_face::{CssSegmentedFontFace, FontPlatformDataForRangeSet},
+  css_segmented_font_face::CssSegmentedFontFace,
+  font_custom_platform_data::FontPlatformData,
   font_description::FontSelectionDescription,
   font_face::{FaceData, FontFace},
   font_selection_algorithm::FontSelectionAlgorithm,
@@ -102,7 +103,7 @@ impl FontFaceCache {
     &self,
     font_description: &FontSelectionDescription,
     family: &str,
-  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+  ) -> Option<Vec<FaceData<FontPlatformData>>> {
     let ranked = self.get_ranked(font_description.font_selection_request, family);
     let (best, others) = ranked.split_first()?;
     let mut faces = best.get_font_data(font_description)?;

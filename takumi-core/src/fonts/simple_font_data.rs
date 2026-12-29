@@ -7,10 +7,7 @@ use std::{
   sync::Arc,
 };
 
-use harfrust::{
-  Direction, Feature, Language, Script, ShapePlan,
-  font::{Font as ShapingFont, Variation},
-};
+use harfrust::{Direction, Feature, Language, Script, ShapePlan, font::Font as ShapingFont};
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   instance::{Location, Size},
@@ -19,11 +16,14 @@ use skrifa::{
 };
 
 use crate::{
-  fonts::{font_description::FontDescription, font_face::FontMetricsOverride},
+  fonts::{
+    font_custom_platform_data::FontPlatformData, font_description::FontDescription,
+    font_face::FontMetricsOverride,
+  },
   geometry::Rect,
   path::PathBuilder,
   resources::{
-    font::{MatchedFace, PrimaryFontMetrics, RunSynthesis},
+    font::{PrimaryFontMetrics, RunSynthesis},
     glyph::{draw_outline, synthesis_embolden_strength},
   },
   style::Affine,
@@ -38,12 +38,11 @@ const SYNTHETIC_ITALIC_SKEW: f32 = 14.036_243;
 
 /// Blink's `SimpleFontData`.
 pub(crate) struct SimpleFontData {
-  pub(crate) face: MatchedFace,
+  pub(crate) face: FontPlatformData,
   /// Blink's `FontPlatformData::size`.
   pub(crate) size: f32,
   /// The size `trak` reads, which Blink passes to `hb_font_set_ptem`.
   pub(crate) specified_size: f32,
-  variations: Vec<Variation>,
   pub(crate) units_per_em: u16,
   /// Blink's `SpaceGlyph`.
   pub(crate) space_glyph: u16,
@@ -54,7 +53,7 @@ pub(crate) struct SimpleFontData {
 
 impl SimpleFontData {
   /// `face` at `size`, scaled by its `size-adjust`; none for a face that does not parse.
-  pub(crate) fn new(face: MatchedFace, size: f32, specified_size: f32) -> Option<Self> {
+  pub(crate) fn new(mut face: FontPlatformData, size: f32, specified_size: f32) -> Option<Self> {
     let size = face
       .size_adjust
       .map_or(size, |size_adjust| size * size_adjust);
@@ -64,38 +63,32 @@ impl SimpleFontData {
       .charmap()
       .map(' ')
       .map_or(0, |glyph| glyph.to_u32() as u16);
-    let axes = font.axes();
-    let mut variations: Vec<Variation> = Vec::new();
-
-    // A setting on an axis the face lacks does nothing, and a later one on an axis replaces an
-    // earlier one, as skrifa resolves a location.
-    for &variation in face
-      .variations
-      .iter()
-      .filter(|variation| axes.iter().any(|axis| axis.tag() == variation.tag))
-    {
-      match variations
-        .iter_mut()
-        .find(|existing| existing.tag == variation.tag)
-      {
-        Some(existing) => *existing = variation,
-        None => variations.push(variation),
+    let axes = &face.typeface.axes;
+    // Preserve the order of first appearance while letting the last value win.
+    let variations = &mut face.variations;
+    variations.retain(|value| axes.iter().any(|axis| axis.tag == value.tag));
+    let mut used = 0;
+    for index in 0..variations.len() {
+      let value = variations[index];
+      if let Some(previous) = variations[..used].iter_mut().find(|v| v.tag == value.tag) {
+        *previous = value;
+      } else {
+        variations[used] = value;
+        used += 1;
       }
     }
-
-    // A setting at its axis's default leaves the default instance, which the face draws without.
-    variations.retain(|variation| {
+    variations.truncate(used);
+    variations.retain(|value| {
       axes
         .iter()
-        .find(|axis| axis.tag() == variation.tag)
-        .is_some_and(|axis| axis.default_value() != variation.value)
+        .find(|axis| axis.tag == value.tag)
+        .is_some_and(|axis| axis.default != value.value)
     });
 
     Some(Self {
       face,
       size,
       specified_size,
-      variations,
       units_per_em,
       space_glyph,
       font_metrics: OnceCell::new(),
@@ -115,13 +108,12 @@ impl SimpleFontData {
   /// carry over, and makes plain font data, without the metrics the face overrides.
   fn create_scaled_font_data(&self, font_description: &FontDescription, scale_factor: f32) -> Self {
     Self {
-      face: MatchedFace {
+      face: FontPlatformData {
         metrics_override: FontMetricsOverride::default(),
         ..self.face.clone()
       },
       size: (font_description.fallback.computed_size * scale_factor).round(),
       specified_size: self.specified_size,
-      variations: self.variations.clone(),
       units_per_em: self.units_per_em,
       space_glyph: self.space_glyph,
       font_metrics: OnceCell::new(),
@@ -145,6 +137,7 @@ impl SimpleFontData {
   /// The variation coordinates the face is instanced at, as user-space `(tag, value)` pairs.
   pub(crate) fn variation_settings(&self) -> Vec<([u8; 4], f32)> {
     self
+      .face
       .variations
       .iter()
       .map(|variation| (variation.tag.to_be_bytes(), variation.value))
@@ -155,6 +148,7 @@ impl SimpleFontData {
   fn location(&self, font: &FontRef<'_>) -> Location {
     font.axes().location(
       self
+        .face
         .variations
         .iter()
         .map(|variation| (variation.tag, variation.value)),
@@ -250,12 +244,12 @@ impl SimpleFontData {
       .get_or_init(|| {
         let font = self.face.typeface.shaping_font()?;
 
-        Some(if self.variations.is_empty() {
+        Some(if self.face.variations.is_empty() {
           font.clone()
         } else {
           font
             .instance_builder()
-            .variations(self.variations.iter().copied())
+            .variations(self.face.variations.iter().copied())
             .build()
         })
       })
