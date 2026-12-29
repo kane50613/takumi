@@ -1755,19 +1755,21 @@ mod tests {
     let animated_properties: PropertyMask =
       [LonghandId::WebkitTextStrokeWidth].into_iter().collect();
 
-    base_style.apply_interpolated_properties(
-      &from,
-      &to,
-      &animated_properties,
-      0.5,
-      &sizing(),
-      current_color().into(),
-    );
+    for (progress, expected) in [(0.5, 3.0), (-0.5, 0.0)] {
+      base_style.apply_interpolated_properties(
+        &from,
+        &to,
+        &animated_properties,
+        progress,
+        &sizing(),
+        current_color().into(),
+      );
 
-    assert_eq!(
-      base_style.misc_inherited1_data.webkit_text_stroke_width,
-      Some(Length::Px(3.0))
-    );
+      assert_eq!(
+        base_style.misc_inherited1_data.webkit_text_stroke_width,
+        Some(Length::Px(expected))
+      );
+    }
   }
 
   #[test]
