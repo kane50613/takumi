@@ -47,7 +47,7 @@ use crate::{
     },
     node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData, select_image_sources},
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
-    table::{ColumnConstraints, HiddenParts, TABLE_CELL_TAGS, TableStructure},
+    table::{ColumnConstraints, TABLE_CELL_TAGS, TableStructure},
     text_control::{TextControl, TextControlBox},
   },
   layout_unit::{BoxStrut, LayoutUnit},
@@ -156,8 +156,6 @@ pub struct LayoutResults {
   /// can share their block's lines without taking a layout input or fragment.
   slots: Vec<u32>,
   pub(in crate::layout) nodes: Vec<LayoutResultNode>,
-  /// The cells and rows layout hid, which paint nothing.
-  pub(in crate::layout) hidden: FxHashSet<usize>,
   /// The boxes each box positioned as their containing block.
   pub(in crate::layout) hoisted_children: FxHashMap<NodeId, Vec<NodeId>>,
 }
@@ -289,8 +287,6 @@ pub struct LayoutTree<'r> {
   tables: FxHashMap<usize, Rc<TableStructure>>,
   /// Each table's column constraints, measured on its first layout.
   table_columns: FxHashMap<usize, Rc<ColumnConstraints>>,
-  /// The cells and rows each table's layout hid, which every fragment of it shares.
-  table_hidden: FxHashMap<NodeId, Rc<HiddenParts>>,
   pub(in crate::layout) running: Vec<NodeId>,
   /// The layout styles the latest table parts took, which an equal part's shares.
   table_part_styles: RecentStyles<LayoutStyle>,
@@ -393,7 +389,7 @@ pub(crate) struct LayoutInput<'r> {
   /// its inline content.
   pub(crate) children: Rc<[NodeId]>,
   /// What a grid keeps across its layouts, Blink's `LayoutGrid`.
-  pub(crate) layout_grid: LayoutGrid,
+  pub(crate) layout_grid: Option<Box<LayoutGrid>>,
   /// The out-of-flow boxes this node is the containing block for.
   pub(crate) claims: ContainingBlockClaims,
   /// The pages laid out when its last fragment was placed, none while it has fragments to come
@@ -421,9 +417,6 @@ pub(crate) struct BoxFragment {
   /// fragment's children says.
   #[cfg(feature = "fragmentation")]
   pub(crate) container_fragment_index: usize,
-  /// Whether layout placed or hid the box, as a box the layout has not reached is not.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) is_laid_out: bool,
   /// Blink's `PhysicalBoxFragment::GetBreakToken`, none once the box ended.
   #[cfg(feature = "fragmentation")]
   pub(crate) break_token: Option<FragmentBreak>,
@@ -658,6 +651,7 @@ impl LayoutInput<'_> {
     layout_style: Rc<LayoutStyle>,
     is_inline_children: bool,
     claims: ContainingBlockClaims,
+    children: Rc<[NodeId]>,
   ) -> Self {
     Self {
       layout_style,
@@ -666,8 +660,8 @@ impl LayoutInput<'_> {
       is_inline_children,
       is_atomic_inline: false,
       table_box: TableBoxStyle::default(),
-      children: Rc::new([]),
-      layout_grid: LayoutGrid::default(),
+      children,
+      layout_grid: None,
       claims,
       #[cfg(feature = "fragmentation")]
       ended_by: None,
@@ -878,10 +872,7 @@ impl LayoutTree<'_> {
       let slot = self.results.slot(NodeId::new(index));
       let state = &mut self.nodes[slot];
 
-      if self.results.nodes[slot]
-        .fragments
-        .iter()
-        .any(|fragment| fragment.is_laid_out)
+      if !self.results.nodes[slot].fragments.is_empty()
         || self.running.iter().any(|run| usize::from(*run) == index)
       {
         continue;
@@ -947,7 +938,6 @@ impl<'r> LayoutTree<'r> {
       inline_containers: FxHashMap::default(),
       tables: FxHashMap::default(),
       table_columns: FxHashMap::default(),
-      table_hidden: FxHashMap::default(),
       running: Vec::new(),
       table_part_styles: RecentStyles::default(),
       #[cfg(feature = "fragmentation")]
@@ -1119,7 +1109,6 @@ impl<'r> LayoutTree<'r> {
       inline_container: Option<&'r RenderNode>,
       next_child_index: usize,
       children: PendingChildren<'r>,
-      child_ids: Vec<NodeId>,
       box_children: Vec<OrderedChild>,
     }
 
@@ -1128,6 +1117,7 @@ impl<'r> LayoutTree<'r> {
       results: &mut LayoutResults,
       render_nodes: &mut Vec<&'r RenderNode>,
       recent_styles: &mut RecentStyles<LayoutStyle>,
+      empty_children: &Rc<[NodeId]>,
       InlineOutOfFlow {
         render_index,
         node: render_node,
@@ -1151,7 +1141,7 @@ impl<'r> LayoutTree<'r> {
       render_nodes.push(render_node);
       results.nodes.push(LayoutResultNode {
         id: node_id,
-        fragments: SmallVec::from_buf([BoxFragment::default()]),
+        fragments: Fragments::new(),
         box_children: Box::new([]),
         #[cfg(feature = "fragmentation")]
         child_links: None,
@@ -1163,6 +1153,7 @@ impl<'r> LayoutTree<'r> {
         recent_styles.share(layout_style),
         is_inline_children,
         ContainingBlockClaims::of(&render_node.context.style),
+        Rc::clone(empty_children),
       ));
 
       let capacity = children.len();
@@ -1172,7 +1163,6 @@ impl<'r> LayoutTree<'r> {
         inline_container,
         next_child_index: 0,
         children,
-        child_ids: Vec::with_capacity(capacity),
         box_children: Vec::with_capacity(capacity),
       }
     }
@@ -1185,11 +1175,13 @@ impl<'r> LayoutTree<'r> {
       ..
     } = self;
     let mut recent_styles = RecentStyles::default();
+    let empty_children: Rc<[NodeId]> = Rc::new([]);
     let root = push_node_state(
       nodes,
       results,
       render_nodes,
       &mut recent_styles,
+      &empty_children,
       InlineOutOfFlow {
         render_index: 0,
         node: render_root,
@@ -1201,7 +1193,14 @@ impl<'r> LayoutTree<'r> {
     while let Some(current) = stack.last_mut() {
       if let Some(child) = current.children.get(current.next_child_index) {
         current.next_child_index += 1;
-        let pending = push_node_state(nodes, results, render_nodes, &mut recent_styles, child);
+        let pending = push_node_state(
+          nodes,
+          results,
+          render_nodes,
+          &mut recent_styles,
+          &empty_children,
+          child,
+        );
 
         stack.push(pending);
         continue;
@@ -1211,32 +1210,35 @@ impl<'r> LayoutTree<'r> {
         break;
       };
       let index = results.slot(finished.node_id);
-      let mut child_ids = finished.child_ids;
-
-      let display = nodes[index].layout_style.display;
-
-      if display.is_flex() || display.is_grid() {
-        sort_by_key(&mut child_ids, |&child_id| {
-          render_nodes
-            .get(results.slot(child_id))
-            .map_or(0, |child| child.context.style.misc3_data.order.0)
-        });
+      if !finished.box_children.is_empty() {
+        let mut children: Rc<[NodeId]> = finished
+          .box_children
+          .iter()
+          .map(|child| child.node_id)
+          .collect();
+        let display = nodes[index].layout_style.display;
+        if display.is_flex() || display.is_grid() {
+          sort_by_key(Rc::make_mut(&mut children), |&child| {
+            render_nodes[results.slot(child)]
+              .context
+              .style
+              .misc3_data
+              .order
+              .0
+          });
+        }
+        nodes[index].children = children;
       }
-      nodes[index].children = child_ids.into();
       results.nodes[index].box_children = finished.box_children.into_boxed_slice();
 
       if let Some(parent) = stack.last_mut() {
         if let Some(container) = finished.inline_container {
           inline_containers.insert(usize::from(finished.node_id), container);
         }
-        parent.child_ids.push(finished.node_id);
-
-        {
-          nodes[index].box_parent = Some((
-            usize::from(parent.node_id) as u32,
-            parent.box_children.len() as u32,
-          ));
-        }
+        nodes[index].box_parent = Some((
+          usize::from(parent.node_id) as u32,
+          parent.box_children.len() as u32,
+        ));
         parent.box_children.push(OrderedChild {
           render_index: finished.render_index,
           node_id: finished.node_id,
@@ -1382,25 +1384,6 @@ impl<'r> LayoutTree<'r> {
       .map_or(&[], Vec::as_slice)
   }
 
-  pub(in crate::layout) fn hidden_parts(&self, table: NodeId) -> Option<&Rc<HiddenParts>> {
-    self.table_hidden.get(&table)
-  }
-
-  /// Keeps `parts` as the cells and rows the layout of the table `table` hid, in place of the ones
-  /// it hid before.
-  pub(in crate::layout) fn set_hidden_parts(&mut self, table: NodeId, parts: Rc<HiddenParts>) {
-    let before = self.table_hidden.get(&table).map(|before| &before.nodes);
-
-    for &node in before.into_iter().flatten() {
-      self.results.hidden.remove(&usize::from(node));
-    }
-    self
-      .results
-      .hidden
-      .extend(parts.nodes.iter().map(|&node| usize::from(node)));
-    self.table_hidden.insert(table, parts);
-  }
-
   /// The layout so far, for reading while it lays out more pages.
   #[cfg(feature = "fragmentation")]
   pub fn view(&self) -> LayoutView<'_> {
@@ -1424,9 +1407,7 @@ impl<'r> LayoutTree<'r> {
     fragment: BoxFragment,
   ) {
     #[cfg(feature = "fragmentation")]
-    let container = fragment
-      .is_laid_out
-      .then_some(fragment.container_fragment_index);
+    let container = fragment.container_fragment_index;
     #[cfg(feature = "fragmentation")]
     if fragment_index == 1 && self.output(node).child_links.is_none() {
       let mut links = Box::<ChildLinks>::default();
@@ -1435,9 +1416,7 @@ impl<'r> LayoutTree<'r> {
           links.link_hoisted(position as u32);
         } else {
           for placed in &self.output(child.node_id).fragments {
-            if placed.is_laid_out {
-              links.link(placed.container_fragment_index, position as u32);
-            }
+            links.link(placed.container_fragment_index, position as u32);
           }
         }
       }
@@ -1456,9 +1435,7 @@ impl<'r> LayoutTree<'r> {
       fragments.push(fragment);
     }
     #[cfg(feature = "fragmentation")]
-    if let Some(container) = container {
-      self.link_child(node, container);
-    }
+    self.link_child(node, container);
   }
 
   /// Logs that `child`'s box parent's fragment `container_fragment_index` holds it.
@@ -2716,39 +2693,6 @@ impl RenderNode {
   pub fn path_to(&self, node: &RenderNode) -> Option<Vec<usize>> {
     let path = self.inline_child_path(node.order)?;
     std::ptr::eq(self.node_at_path(&path)?, node).then(|| path.into_vec())
-  }
-
-  /// The child-index path to the first node in preorder, `self` included, that `matches` accepts.
-  pub fn path_where(&self, matches: impl Fn(&RenderNode) -> bool) -> Option<Vec<usize>> {
-    let mut path = Vec::new();
-    // Each open node with the index of the next child to visit, so a deep tree never recurses.
-    let mut open = vec![(self, 0)];
-
-    if matches(self) {
-      return Some(path);
-    }
-
-    while let Some((node, next)) = open.last_mut() {
-      let Some(child) = node
-        .children
-        .as_deref()
-        .and_then(|children| children.get(*next))
-      else {
-        open.pop();
-        path.pop();
-        continue;
-      };
-
-      path.push(*next);
-      *next += 1;
-
-      if matches(child) {
-        return Some(path);
-      }
-      open.push((child, 0));
-    }
-
-    None
   }
 
   /// Used border widths in pixels.

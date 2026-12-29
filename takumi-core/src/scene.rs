@@ -101,9 +101,6 @@ pub struct InlineLayer {
   /// The element's decoration id among the spans its block's inline content opens.
   pub(crate) span: usize,
   pub(crate) block_order: usize,
-  #[cfg(feature = "paint-tree")]
-  /// How far the element's path runs past its block's.
-  pub(crate) span_depth: usize,
   /// The union of its fragments' border boxes, placed in its block's border box.
   pub(crate) layout: ComputedLayout,
   /// The layout of its block's fragment, whose inline content it paints part of.
@@ -985,7 +982,7 @@ fn build_layers(
         })),
       },
     );
-    let mut children = Vec::new();
+    let first_child = visits.len();
 
     for position in positions {
       let child = &layout_children[position];
@@ -1046,7 +1043,7 @@ fn build_layers(
           None => node_properties.contents.clip,
         };
 
-        children.push(child_visit(
+        visits.push(child_visit(
           child_fragment_index,
           base,
           base_container,
@@ -1068,7 +1065,10 @@ fn build_layers(
         }
       }
     }
-    visits.extend(nest_in_layers(layers, children));
+    if !layers.is_empty() {
+      let children = visits.split_off(first_child);
+      visits.extend(nest_in_layers(layers, children));
+    }
   }
 
   for context in &mut contexts {
@@ -1650,9 +1650,7 @@ impl SceneLayers {
   fn reach(&self, markers: Option<(&RenderNode, LayoutView<'_>)>) -> PageReach {
     let mut reach = PageReach::Empty;
 
-    for chunk in PaintChunk::in_paint_order(&self.contexts) {
-      let mut effect = chunk.state().effect;
-      let mut bounds = vec![chunk.node.paint_bounds];
+    PaintChunk::visit(&self.contexts, &mut |chunk| {
       if let Some((root, layout)) = markers
         && chunk.part == ChunkPart::Content
       {
@@ -1671,25 +1669,23 @@ impl SceneLayers {
         });
       }
 
-      while let Some(id) = effect {
-        let node = self.properties.effect(id);
-
-        bounds.push(node.bounds);
-        effect = node.parent;
-      }
-      for bounds in bounds {
-        match bounds {
-          None => return PageReach::Unbounded,
-          Some(bounds) if bounds.is_empty() => {}
-          Some(bounds) => {
-            reach = reach.union(PageReach::Span {
-              top: bounds.top,
-              bottom: bounds.bottom,
-            });
-          }
+      let effects = self
+        .properties
+        .effect_chain(chunk.state().effect)
+        .map(|id| self.properties.effect(id).bounds);
+      for bounds in std::iter::once(chunk.node.paint_bounds).chain(effects) {
+        let Some(bounds) = bounds else {
+          reach = PageReach::Unbounded;
+          return;
+        };
+        if !bounds.is_empty() {
+          reach = reach.union(PageReach::Span {
+            top: bounds.top,
+            bottom: bounds.bottom,
+          });
         }
       }
-    }
+    });
     reach
   }
 }
@@ -1908,6 +1904,9 @@ fn set_effect_bounds(
   contexts: &[StackingContextNode],
   properties: &mut PropertyTrees,
 ) {
+  if properties.effect_count() == 0 {
+    return;
+  }
   let chunks = PaintChunk::in_paint_order(contexts);
   let owners = PaintChunk::effect_owners(&chunks, properties);
   let mut bounds = vec![(None, false); properties.effect_count()];
@@ -2043,13 +2042,9 @@ fn inline_layer_visits<'a>(
     .iter()
     .filter_map(|rect| {
       let owner = block.box_at(rect.span)?;
-      #[cfg(feature = "paint-tree")]
-      let span_depth = block.box_path(owner.order).skip(1).count();
       let layer = InlineLayer {
         span: rect.span,
         block_order: block.order,
-        #[cfg(feature = "paint-tree")]
-        span_depth,
         layout: ComputedLayout::new(
           rect.origin,
           rect.size,
@@ -2070,10 +2065,6 @@ fn nest_in_layers<'a>(
   layers: Vec<StackingContextBuildVisit<'a>>,
   children: Vec<StackingContextBuildVisit<'a>>,
 ) -> Vec<StackingContextBuildVisit<'a>> {
-  if layers.is_empty() {
-    return children;
-  }
-
   let mut layers: Vec<Option<StackingContextBuildVisit<'a>>> =
     layers.into_iter().map(Some).collect();
   let innermost = |layers: &[Option<StackingContextBuildVisit<'a>>], order: usize| {

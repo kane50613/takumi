@@ -868,12 +868,11 @@ impl<'r> LayoutTree<'r> {
     if self.has_inline_children(node) && !result.children.is_empty() {
       self.add_inline_box_children(node, &result.children);
     }
-    if let Some(FragmentContent::Table(data)) = &result.content {
-      self.set_hidden_parts(node, Rc::clone(&data.1));
-      if let Some(structure) = self.table_structure(node) {
-        for &column in &structure.columns {
-          self.hide(column);
-        }
+    if matches!(result.content, Some(FragmentContent::Table(_)))
+      && let Some(structure) = self.table_structure(node)
+    {
+      for &column in &structure.columns {
+        self.hide(column);
       }
     }
     self.set_fragment(
@@ -886,8 +885,6 @@ impl<'r> LayoutTree<'r> {
         is_hidden_due_to_layout: result.is_hidden_due_to_layout,
         #[cfg(feature = "fragmentation")]
         container_fragment_index,
-        #[cfg(feature = "fragmentation")]
-        is_laid_out: true,
         #[cfg(feature = "fragmentation")]
         break_token: result
           .break_info
@@ -1008,15 +1005,8 @@ impl<'r> LayoutTree<'r> {
 
     while let Some(node) = stack.pop() {
       stack.extend(self.node_state(node).children.iter().copied());
-      let state = self.results.node_mut(node);
-      state.fragments[0].layout = ComputedLayout::default();
-      #[cfg(feature = "fragmentation")]
-      {
-        state.fragments[0].is_laid_out = true;
-
-        let container_fragment_index = state.fragments[0].container_fragment_index;
-
-        self.link_child(node, container_fragment_index);
+      if self.output(node).fragments.is_empty() {
+        self.set_fragment(node, 0, BoxFragment::default());
       }
     }
   }
@@ -1216,8 +1206,7 @@ mod tests {
     assert_ne!(text.result.size, wide.children[0].result.size);
     assert_ne!(positioned.location, wide.children[1].location);
     assert!(tree.hoisted_children_of(NodeId::ROOT).is_empty());
-    assert!(!tree.output(text.node).fragments[0].is_laid_out);
-    assert!(tree.output(text.node).fragments[0].content.is_none());
+    assert!(tree.output(text.node).fragments.is_empty());
     tree.place_child(NodeId::ROOT, 0, 0, Default::default(), &narrow);
     let fragment = &tree.output(text.node).fragments[0];
     assert_eq!(fragment.layout, text.result.computed_layout(text.location));

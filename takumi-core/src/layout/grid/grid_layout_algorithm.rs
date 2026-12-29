@@ -66,6 +66,7 @@ use crate::{
   style::{Direction, Display, Position},
 };
 
+use super::layout_grid::LayoutGrid;
 use GridTrackSizingDirection::{ForColumns, ForRows};
 
 /// The grid tracks and item placement used by one fragment's out-of-flow boxes.
@@ -153,7 +154,9 @@ fn validate_min_max_sizes_cache(
     .layout_data
     .is_subgrid_with_standalone_axis(direction)
   {
-    let layout_grid = &mut tree.node_state_mut(tree_node.node).layout_grid;
+    let Some(layout_grid) = &mut tree.node_state_mut(tree_node.node).layout_grid else {
+      return should_invalidate_min_max_sizes_cache;
+    };
 
     if !should_invalidate_min_max_sizes_cache {
       should_invalidate_min_max_sizes_cache =
@@ -986,7 +989,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     if let Some(sizes) = tree
       .node_state(node)
       .layout_grid
-      .cached_subgrid_min_max_sizes()
+      .as_deref()
+      .and_then(LayoutGrid::cached_subgrid_min_max_sizes)
     {
       return sizes;
     }
@@ -1003,6 +1007,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     tree
       .node_state_mut(node)
       .layout_grid
+      .get_or_insert_default()
       .set_subgrid_min_max_sizes_cache(sizes, &sizing_tree.node(index).layout_data);
     sizes
   }
@@ -1020,7 +1025,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     if let Some(sizes) = tree
       .node_state(node)
       .layout_grid
-      .cached_subgrid_min_max_sizes()
+      .as_deref()
+      .and_then(LayoutGrid::cached_subgrid_min_max_sizes)
     {
       return sizes.max_size;
     }
@@ -1038,6 +1044,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     tree
       .node_state_mut(node)
       .layout_grid
+      .get_or_insert_default()
       .set_subgrid_min_max_sizes_cache(
         MinMaxSizes::both(block_size),
         &sizing_tree.node(index).layout_data,
@@ -1215,7 +1222,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       .tree
       .node_state(self.node)
       .layout_grid
-      .cached_placement_data(&placement_styles)
+      .as_deref()
+      .and_then(|grid| grid.cached_placement_data(&placement_styles))
       .filter(|placement_data| {
         !*must_invalidate_placement_cache && placement_data.line_resolver == *line_resolver
       })
@@ -1235,6 +1243,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         .tree
         .node_state_mut(self.node)
         .layout_grid
+        .get_or_insert_default()
         .set_cached_placement_data(Rc::clone(&placement_data), placement_styles);
       placement_data
     });
@@ -2657,7 +2666,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       .tree
       .node_state(self.node)
       .layout_grid
-      .last_placement_data()
+      .as_deref()
+      .and_then(|grid| grid.last_placement_data())
     {
       Some(placement_data) => Rc::clone(&placement_data.line_resolver),
       None => self.build_grid_line_resolver(None),
