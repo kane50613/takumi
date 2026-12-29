@@ -14,7 +14,7 @@ use crate::writer::{
   graphics::{paint::Fill, xobject::XObject},
   resource::{Resource, ResourceDictionaryBuilder, ResourceName},
   serialize::SerializeContext,
-  stream::StreamBuilder,
+  stream::Stream,
   surface::Location,
   text::{
     self, Font, GlyphId,
@@ -134,43 +134,23 @@ impl Type3Font {
       .iter()
       .enumerate()
       .map(|(index, glyph)| {
-        let mut stream_surface = StreamBuilder::new(sc);
-        let mut surface = stream_surface.surface();
-
-        // In case this returns `None`, the surface is guaranteed to be empty.
-        let drawn_color_glyph = text::draw_color_glyph(
-          &self.font,
-          glyph.context_color,
-          glyph.glyph_id,
-          Affine::IDENTITY,
-          &mut surface,
-        );
-
-        if drawn_color_glyph.is_none() {
-          // If this code path is reached, either we are dealing with a glyph that has no outline
-          // (like .notdef), or it means we tried to create a Type3
-          // font from a font that does not have any (valid) color/bitmap/svg table.
-          // Therefore, as a last resort we draw the outline glyph as a black glyph.
-          // PDF does have the concept of shape glyphs which take the color or where
-          // they are drawn from.
-          // The problem with those is that they seemingly have very bad viewer support. For
-          // example, filled glyphs with gradients become broken in some viewers,
-          // and stroking does not work at all consistently. Because of this,
-          // we don't bother trying to implement it for now.
-
-          // If this is the case (i.e. no color glyph was drawn, either because no table
-          // exists or an error occurred, the surface is guaranteed to be empty.
-          // So we can just safely draw the outline glyph instead without having to
-          // worry about the surface being "dirty".
-          if let Some(path) = glyph_path(&self.font, glyph.glyph_id) {
+        let stream = Stream::draw(sc, |surface| {
+          if text::draw_color_glyph(
+            &self.font,
+            glyph.context_color,
+            glyph.glyph_id,
+            Affine::IDENTITY,
+            surface,
+          )
+          .is_none()
+            && let Some(path) = glyph_path(&self.font, glyph.glyph_id)
+          {
+            // Viewers disagree on the paint inherited by uncolored Type 3 glyphs.
             surface.set_fill(Some(Fill::default()));
             surface.set_stroke(None);
             surface.draw_path(&path);
           }
-        };
-
-        surface.finish();
-        let stream = stream_surface.finish();
+        });
         let mut content = sc.new_content();
 
         // I considered writing into the stream directly instead of creating an XObject

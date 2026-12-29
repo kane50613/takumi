@@ -107,14 +107,11 @@ impl<'a, 'w> Page<'a, 'w> {
   pub fn surface(&mut self) -> Surface<'_, 'w> {
     let root_builder = ContentBuilder::new(self.root_transform(), false, self.sc);
 
-    let finish_fn = Box::new(|stream, num_mcids| {
-      self.page_stream = stream;
-      self.num_mcids = num_mcids;
-    });
-
-    let page_identifier = Some(PageTagIdentifier::new(self.page_index, 0));
-
-    Surface::new(self.sc, root_builder, page_identifier, finish_fn)
+    let tags = (
+      PageTagIdentifier::new(self.page_index, 0),
+      &mut self.num_mcids,
+    );
+    Surface::new(self.sc, root_builder, Some(tags), &mut self.page_stream)
   }
 
   /// Writes this page and reports any failed resource or page write.

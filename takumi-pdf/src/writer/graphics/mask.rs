@@ -12,7 +12,7 @@ use crate::writer::{
     xobject::XObject,
   },
   serialize::{Cacheable, SerializeContext},
-  stream::{Stream, StreamBuilder},
+  stream::Stream,
 };
 
 /// A mask. Can be a luminance mask or an alpha mask.
@@ -66,15 +66,11 @@ impl Mask {
 
     let shading_function = ShadingFunction::new(gradient_properties, true);
 
-    let shading_stream = {
-      let mut builder = StreamBuilder::new(serializer_context);
-      let mut surface = builder.surface();
+    let shading_stream = Stream::draw(serializer_context, |surface| {
       surface.push_transform(&shading_transform);
       surface.draw_shading(&shading_function);
       surface.pop();
-      surface.finish();
-      builder.finish()
-    };
+    });
 
     Some(Self {
       stream: shading_stream,

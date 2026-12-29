@@ -453,12 +453,7 @@ pub(crate) fn paint_page_background(color: Option<Color>, size: Size<f32>, surfa
 
 /// Draws into a stream of its own, for a pattern tile or a mask.
 pub(crate) fn draw_stream(surface: &mut Surface, draw: impl FnOnce(&mut Surface)) -> Stream {
-  let mut builder = surface.stream_builder();
-  let mut content = builder.surface();
-
-  draw(&mut content);
-  content.finish();
-  builder.finish()
+  Stream::draw(surface.sc, draw)
 }
 
 pub(crate) fn pop_transforms(surface: &mut Surface, pushed: usize) {

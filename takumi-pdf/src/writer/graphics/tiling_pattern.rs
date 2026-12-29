@@ -11,7 +11,7 @@ use takumi_core::style::Affine;
 use crate::writer::{
   num::NormalizedF32,
   serialize::{Cacheable, SerializeContext},
-  stream::{Stream, StreamBuilder},
+  stream::Stream,
 };
 
 #[derive(Debug, PartialEq)]
@@ -49,15 +49,9 @@ impl TilingPattern {
     let pattern_stream = if base_opacity == NormalizedF32::ONE {
       stream
     } else {
-      let stream = {
-        let mut builder = StreamBuilder::new(serializer_context);
-        let mut surface = builder.surface();
+      Stream::draw(serializer_context, |surface| {
         surface.draw_opacified_stream(base_opacity, stream);
-        surface.finish();
-        builder.finish()
-      };
-
-      stream
+      })
     };
 
     Self {
