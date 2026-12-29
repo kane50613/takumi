@@ -22,7 +22,6 @@ use crate::{
   tags::{TagCollector, tag_id, text_content},
   tree::PreparedTree,
   writer::{
-    action::LinkAction,
     annotation::{Annotation, Target},
     destination::XyzDestination,
     outline::{Outline, OutlineNode},
@@ -353,12 +352,11 @@ impl PageSummary {
 
         match destination(heading) {
           Some(dest) => {
-            let mut node = OutlineNode::new(heading.text.clone(), dest);
-
-            for child in children {
-              node.push_child(child);
-            }
-            nodes.push(node);
+            nodes.push(OutlineNode {
+              text: heading.text.clone(),
+              destination: dest,
+              children,
+            });
           }
           None => nodes.extend(children),
         }
@@ -366,13 +364,7 @@ impl PageSummary {
       nodes
     }
 
-    let mut outline = Outline::new();
-    let mut index = 0;
-
-    for node in take(&self.headings, &mut index, 1, &destination) {
-      outline.push_child(node);
-    }
-    outline
+    take(&self.headings, &mut 0, 1, &destination)
   }
 }
 
@@ -571,7 +563,7 @@ pub(crate) fn add_link_annotations<'l>(
         Some(destination) => Target::Destination(destination),
         None => continue,
       },
-      None => Target::Action(LinkAction::new(link.uri.clone())),
+      None => Target::Uri(&link.uri),
     };
     // A repeated fragment is an artifact, and its paths do not join the tag tree.
     let tags = tags.as_deref_mut().filter(|_| !link.repeated);
@@ -580,7 +572,7 @@ pub(crate) fn add_link_annotations<'l>(
       target,
       // Tagged output requires alt text on link annotations; the target URI
       // is the honest description available.
-      tags.is_some().then(|| link.uri.clone()),
+      tags.is_some().then_some(link.uri.as_str()),
     );
 
     match tags {

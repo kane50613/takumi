@@ -1,5 +1,3 @@
-use std::ops::Range;
-
 use skrifa::{MetadataProvider, raw::TableProvider};
 use takumi_core::style::Affine;
 
@@ -94,39 +92,25 @@ pub(crate) fn draw_glyph(
     .or_else(|| outline::draw_glyph(font, glyph, base_transform, surface))
 }
 
-/// A glyph with certain properties.
-pub trait Glyph {
-  /// The glyph ID of the glyph.
-  fn glyph_id(&self) -> GlyphId;
-  /// The range of bytes in the original text covered by the cluster that the glyph
-  /// belongs to.
-  fn text_range(&self) -> Range<usize>;
-  /// The advance in the x direction of the glyph, at the given font size.
-  fn x_advance(&self, size: f32) -> f32;
-  /// The offset in the x direction of the glyph, at the given font size.
-  fn x_offset(&self, size: f32) -> f32;
-  /// The offset in the y direction of the glyph, at the given font size.
-  fn y_offset(&self, size: f32) -> f32;
-  /// The advance in the y direction of the glyph, at the given font size.
-  fn y_advance(&self, size: f32) -> f32;
-  /// A location identifying the glyph. If set, the writer will automatically call
-  /// `set_location` before processing the glyph.
-  fn location(&self) -> Option<crate::writer::surface::Location>;
-}
-
 /// A glyph that belongs either to a CID font or a Type 3 font.
 #[derive(Clone, Copy)]
 pub(crate) enum PDFGlyph {
-  Type3(u8),
+  Type3(usize),
   Cid(u16),
 }
 
 impl PDFGlyph {
+  pub(crate) fn slot(self) -> super::FontSlot {
+    match self {
+      Self::Cid(_) => super::FontSlot::Cid,
+      Self::Type3(index) => super::FontSlot::Type3(index / 256),
+    }
+  }
   /// Encode the glyph into a content stream.
   #[inline(always)]
   pub(crate) fn encode_into(&self, slice: &mut Vec<u8>) {
     match self {
-      PDFGlyph::Type3(cg) => slice.push(*cg),
+      PDFGlyph::Type3(index) => slice.push(index.to_le_bytes()[0]),
       PDFGlyph::Cid(cid) => {
         slice.push((cid >> 8) as u8);
         slice.push((cid & 0xff) as u8);

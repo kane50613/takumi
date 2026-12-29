@@ -239,7 +239,7 @@ pub fn measure(options: MeasureOptions<'_>, warnings: &Warnings) -> Result<Measu
     cache: options.cache,
     font_families: options.font_families,
     lang: options.lang,
-    warnings: warnings.clone(),
+    warnings,
   };
   let tree = match (options.page, options.viewport) {
     (Some(page), _) => inputs.prepare_band(
@@ -276,7 +276,7 @@ pub fn needs(options: MeasureOptions<'_>, warnings: &Warnings) -> Result<RenderN
     cache: options.cache,
     font_families: options.font_families,
     lang: options.lang,
-    warnings: warnings.clone(),
+    warnings,
   };
   let viewport = match (options.page, options.viewport) {
     (Some(page), _) => band_viewport(
@@ -363,7 +363,7 @@ fn write_settling(
   warnings: &Warnings,
 ) -> Result<(usize, Vec<PageRect>), PdfError> {
   let attachments = take(&mut options.attachments);
-  let mut pdf = open_document(&options, attachments, writer)?;
+  let mut pdf = open_document(&mut options, attachments, writer)?;
   let tagged = options.writes_structure();
   let inputs = TreeInputs {
     fonts: options.fonts,
@@ -373,7 +373,7 @@ fn write_settling(
     cache: options.cache,
     font_families: options.font_families,
     lang: options.lang,
-    warnings: warnings.clone(),
+    warnings,
   };
   let uncovered = Uncovered::new(
     options.uncovered_text,
@@ -448,7 +448,7 @@ fn write_settling(
 /// A document with its validators, metadata and attachments set, before any
 /// page is drawn.
 fn open_document<'a>(
-  options: &PdfOptions<'_>,
+  options: &mut PdfOptions<'_>,
   attachments: Vec<Attachment>,
   writer: &'a mut dyn Write,
 ) -> Result<Document<'a>, PdfError> {
@@ -460,27 +460,23 @@ fn open_document<'a>(
       configuration,
       producer: options
         .producer
-        .clone()
+        .take()
         .unwrap_or_else(|| PRODUCER.to_string()),
     },
     writer,
   )?;
 
-  if let Some(metadata) = &options.metadata {
-    document.set_metadata(metadata.metadata(options.lang)?);
-  } else if options.writes_structure() && options.lang.is_some() {
-    // Tagged standards check the document language even without metadata.
-    document.set_metadata(PdfMetadata::default().metadata(options.lang)?);
-  }
-
   let fallback_date = options.metadata.as_ref().and_then(|m| m.creation_date);
-
-  for attachment in attachments {
-    let name = attachment.name.clone();
-
-    document
-      .embed_file(attachment.embedded_file(fallback_date)?)
-      .ok_or(PdfError::DuplicateAttachment(name))?;
+  if let Some(metadata) = options
+    .metadata
+    .take()
+    .or_else(|| (options.writes_structure() && options.lang.is_some()).then(PdfMetadata::default))
+  {
+    document.set_metadata(metadata.validate()?, options.lang);
+  }
+  for mut attachment in attachments {
+    attachment.modification_date = attachment.modification_date.or(fallback_date);
+    document.embed_file(attachment)?;
   }
   Ok(document)
 }

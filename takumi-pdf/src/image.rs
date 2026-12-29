@@ -22,10 +22,7 @@ use takumi_core::{
 };
 
 #[cfg(feature = "svg")]
-use crate::{
-  document::PictureDraws, filter::ColorFilter, paint::draw_stream, svg::SvgPainter,
-  writer::xobject::XObject,
-};
+use crate::{document::PictureDraws, filter::ColorFilter, paint::draw_stream, svg::SvgPainter};
 use crate::{
   emitter::Emitter,
   options::PdfError,
@@ -188,25 +185,21 @@ impl Emitter<'_> {
         }
         Entry::Occupied(mut entry) => {
           let graphic = match entry.get() {
-            PictureDraws::Shared(graphic) => Some(graphic.clone()),
+            PictureDraws::Shared(graphic) => Some(*graphic),
             PictureDraws::InPlace => None,
             PictureDraws::Once => {
               let stream = draw_stream(surface, |content| {
                 paint_picture(&picture, viewport, filter, content);
               });
-              let graphic = (!stream.uses_mask).then(|| XObject::new(stream, false, false, None));
+              let graphic = (!stream.uses_mask).then(|| surface.form(stream));
 
-              entry.insert(
-                graphic
-                  .clone()
-                  .map_or(PictureDraws::InPlace, PictureDraws::Shared),
-              );
+              entry.insert(graphic.map_or(PictureDraws::InPlace, PictureDraws::Shared));
               graphic
             }
           };
 
           match graphic {
-            Some(graphic) => surface.draw_xobject(graphic),
+            Some(graphic) => surface.draw_form(graphic),
             None => paint_picture(&picture, viewport, filter, surface),
           }
         }

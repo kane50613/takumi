@@ -44,9 +44,9 @@ pub fn subset(
   data: &[u8],
   index: u32,
   variation_coordinates: &[(Tag, f32)],
-  mapper: &GlyphRemapper,
+  mapper: GlyphRemapper,
 ) -> Result<Vec<u8>> {
-  let context = prepare_context(data, index, variation_coordinates, mapper.clone())?;
+  let context = prepare_context(data, index, variation_coordinates, mapper)?;
 
   _subset(context)
 }
@@ -570,7 +570,7 @@ mod tests {
     font.extend(4u32.to_be_bytes());
     font.extend([2, 0, 4, 4]);
 
-    let result = subset(&font, 0, &[], &GlyphRemapper::new());
+    let result = subset(&font, 0, &[], GlyphRemapper::new());
 
     assert_eq!(result, Err(Error::CFFError));
   }

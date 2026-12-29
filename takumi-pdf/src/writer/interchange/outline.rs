@@ -1,234 +1,58 @@
-//! Building outlines for the navigation of the document.
-//!
-//! An outline is a tree-like structure that stores the hierarchical structure of a document.
-//! In particular, in most cases it is used to define the hierarchy of headings in the document.
-//! For example, your document might consist of two first-level headings, which in turn have
-//! more nested headings, which in turn might be nested even further, and so on. The [`Outline`]
-//! allows you to encode this behavior, and makes it easier to navigate the document in PDF
-//! viewers that support this feature.
-//!
-//! The intended usage is to create a new, empty outline in the very beginning. It represents
-//! the root of the tree. Then, you can create new outline nodes, which you can recursively
-//! nest in any way you wish while processing your document. In the end, you need to push
-//! the first layer of children to the [`Outline`] object.
-//!
-//! Finally, once you are done building your outline tree, you can use the [`Document::set_outline`]
-//! function of [`Document`] to store the outline in the document.
-//!
-//! [`Document`]: crate::writer::Document
-//! [`Document::set_outline`]: crate::writer::Document::set_outline
-
-use pdf_writer::{Finish, Name, Ref, TextStr, writers::OutlineItem};
-
+//! The outline is a forest of closed headings. Only immediate children count as visible.
 use crate::writer::{interactive::destination::XyzDestination, serialize::SerializeContext};
+use pdf_writer::{Finish, Name, Ref, TextStr};
 
-/// An outline.
-///
-/// This represents the root of the outline tree.
-#[derive(Debug, Clone)]
-pub struct Outline {
-  children: Vec<OutlineNode>,
+pub(crate) type Outline = Vec<OutlineNode>;
+pub(crate) struct OutlineNode {
+  pub(crate) text: String,
+  pub(crate) destination: XyzDestination,
+  pub(crate) children: Outline,
 }
 
-impl Outline {
-  pub(crate) fn is_empty(&self) -> bool {
-    self.children.is_empty()
+pub(crate) fn write(sc: &mut SerializeContext, root: Ref, headings: Outline) {
+  let mut chunk = sc.new_chunk();
+  let mut outline = chunk.outline(root);
+  if let Some((first, last, count)) = children(sc, root, headings) {
+    outline.first(first).last(last).count(count);
   }
+  outline.finish();
+  sc.output.object(chunk);
 }
 
-impl Default for Outline {
-  fn default() -> Self {
-    Self::new()
-  }
-}
-
-trait Outlineable {
-  fn first(&mut self, item: Ref) -> &mut Self;
-  fn last(&mut self, item: Ref) -> &mut Self;
-  fn count(&mut self, count: i32) -> &mut Self;
-}
-
-impl Outlineable for pdf_writer::writers::Outline<'_> {
-  fn first(&mut self, item: Ref) -> &mut Self {
-    self.first(item)
-  }
-
-  fn last(&mut self, item: Ref) -> &mut Self {
-    self.last(item)
-  }
-
-  fn count(&mut self, count: i32) -> &mut Self {
-    self.count(count)
-  }
-}
-
-impl Outlineable for OutlineItem<'_> {
-  fn first(&mut self, item: Ref) -> &mut Self {
-    self.first(item)
-  }
-
-  fn last(&mut self, item: Ref) -> &mut Self {
-    self.last(item)
-  }
-
-  fn count(&mut self, count: i32) -> &mut Self {
-    self.count(count)
-  }
-}
-
-struct SerializedChildren {
-  first: Ref,
-  last: Ref,
-  visible_count: usize,
-}
-
-impl SerializedChildren {
-  fn write(&self, outlineable: &mut impl Outlineable, negate_count: bool) {
-    outlineable.first(self.first);
-    outlineable.last(self.last);
-
-    let mut count = i32::try_from(self.visible_count).unwrap_or(i32::MAX);
-    if negate_count {
-      count = -count;
-    }
-    outlineable.count(count);
-  }
-}
-
-impl Outline {
-  /// Create a new, empty outline.
-  pub fn new() -> Self {
-    Self { children: vec![] }
-  }
-
-  /// Push a new child (which may in turn contain other children) to the outline.
-  pub fn push_child(&mut self, node: OutlineNode) {
-    self.children.push(node)
-  }
-
-  pub(crate) fn serialize(&self, sc: &mut SerializeContext, root: Ref) {
-    let mut chunk = sc.new_chunk();
-    let children = serialize_children(&self.children, root, sc);
-
-    let mut outline = chunk.outline(root);
-    if let Some(children) = &children {
-      children.write(&mut outline, false);
-    }
-    outline.finish();
-
-    sc.output.object(chunk);
-  }
-}
-
-/// An outline node.
-///
-/// This represents either an intermediate node in the outline tree, or a leaf node
-/// if it does not contain any further children itself.
-#[derive(Debug, Clone)]
-pub struct OutlineNode {
-  /// The children of the outline node.
-  children: Vec<OutlineNode>,
-  /// The text of the outline entry.
-  text: String,
-  /// The destination of the outline entry.
-  destination: XyzDestination,
-  /// Whether this node is initially open (children shown expanded).
-  open: bool,
-}
-
-impl OutlineNode {
-  /// Create a new outline node.
-  ///
-  /// `text` is the string that should be displayed in the outline tree, and
-  /// `destination` is the destination that should be jumped to when clicking on
-  /// the outline entry.
-  pub fn new(text: String, destination: XyzDestination) -> Self {
-    Self {
-      children: vec![],
-      text,
-      destination,
-      open: false,
-    }
-  }
-
-  /// Add a new child to the outline node.
-  pub fn push_child(&mut self, node: OutlineNode) {
-    self.children.push(node)
-  }
-
-  pub(crate) fn serialize(
-    &self,
-    sc: &mut SerializeContext,
-    parent: Ref,
-    root: Ref,
-    next: Option<Ref>,
-    prev: Option<Ref>,
-  ) -> usize {
-    let children = serialize_children(&self.children, root, sc);
-    let mut chunk = sc.new_chunk();
-    let mut outline_entry = chunk.outline_item(root);
-    outline_entry.parent(parent);
-
-    if let Some(next) = next {
-      outline_entry.next(next);
-    }
-
-    if let Some(prev) = prev {
-      outline_entry.prev(prev);
-    }
-
-    if let Some(children) = &children {
-      children.write(&mut outline_entry, !self.open);
-    }
-
-    outline_entry.title(TextStr(&self.text));
-
-    let dest_ref = sc.register_xyz_destination(self.destination.clone());
-    outline_entry.pair(Name(b"Dest"), dest_ref);
-
-    outline_entry.finish();
-    sc.output.object(chunk);
-
-    // See the algorithm described in the PDF spec. When recursing down, we
-    // do not go into nodes that whose count is negative (i.e. nodes that are
-    // closed). Therefore, in case the node is closed, the visible count is
-    // just the node itself, so 1.
-
-    if self.open {
-      1 + children.map_or(0, |children| children.visible_count)
-    } else {
-      1
-    }
-  }
-}
-
-fn serialize_children(
-  children: &[OutlineNode],
-  parent: Ref,
-  sc: &mut SerializeContext,
-) -> Option<SerializedChildren> {
-  if children.is_empty() {
+fn children(sc: &mut SerializeContext, parent: Ref, headings: Outline) -> Option<(Ref, Ref, i32)> {
+  if headings.is_empty() {
     return None;
   }
-
+  let count = i32::try_from(headings.len()).unwrap_or(i32::MAX);
   let first = sc.new_ref();
-  let mut cur = first;
-  let mut prev = None;
-  let mut visible_count = 0;
-
-  for (index, child) in children.iter().enumerate() {
-    let next = (index + 1 < children.len()).then(|| sc.new_ref());
-
-    visible_count += child.serialize(sc, parent, cur, next, prev);
-    prev = Some(cur);
-    if let Some(next) = next {
-      cur = next;
+  let mut current = first;
+  let mut previous = None;
+  let mut iter = headings.into_iter();
+  while let Some(heading) = iter.next() {
+    let next = (iter.len() != 0).then(|| sc.new_ref());
+    let nested = children(sc, current, heading.children);
+    let mut chunk = sc.new_chunk();
+    let mut item = chunk.outline_item(current);
+    item.parent(parent);
+    if let Some(id) = next {
+      item.next(id);
+    }
+    if let Some(id) = previous {
+      item.prev(id);
+    }
+    if let Some((start, end, n)) = nested {
+      item.first(start).last(end).count(-n);
+    }
+    item.title(TextStr(&heading.text)).pair(
+      Name(b"Dest"),
+      sc.register_xyz_destination(heading.destination),
+    );
+    item.finish();
+    sc.output.object(chunk);
+    previous = Some(current);
+    if let Some(id) = next {
+      current = id;
     }
   }
-
-  Some(SerializedChildren {
-    first,
-    last: cur,
-    visible_count,
-  })
+  Some((first, current, count))
 }

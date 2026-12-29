@@ -1,5 +1,3 @@
-use std::{hash::Hash, sync::Arc};
-
 use pdf_writer::{Finish, Name, Ref};
 use takumi_core::style::Affine;
 
@@ -8,41 +6,26 @@ use crate::writer::{
   serialize::{Cacheable, SerializeContext},
 };
 
-#[derive(Debug, PartialEq)]
-struct Repr {
-  shading_function: ShadingFunction,
-  shading_transform: Affine,
+use crate::writer::util::{SipHashable, typed_hash};
+pub(crate) struct ShadingPattern<'a> {
+  pub(crate) properties: &'a GradientProperties<'a>,
+  pub(crate) transform: Affine,
 }
-
-impl Eq for Repr {}
-
-impl Hash for Repr {
-  fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-    self.shading_function.hash(state);
-    self.shading_transform.hash(state);
+impl SipHashable for ShadingPattern<'_> {
+  fn sip_hash(&self) -> u128 {
+    typed_hash::<ShadingPattern<'static>>(&(self.properties, self.transform))
   }
 }
-
-#[derive(Debug, Hash, Eq, PartialEq, Clone)]
-pub(crate) struct ShadingPattern(Arc<Repr>);
-
-impl ShadingPattern {
-  pub fn new(gradient_properties: GradientProperties, shading_transform: Affine) -> Self {
-    Self(Arc::new(Repr {
-      // CTM doesn't need to be included to calculate the domain of the shading function
-      shading_function: ShadingFunction::new(gradient_properties, false),
-      shading_transform,
-    }))
-  }
-}
-
-impl Cacheable for ShadingPattern {
+impl Cacheable for ShadingPattern<'_> {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
-    let shading_ref = sc.register_cacheable(self.0.shading_function.clone());
+    let shading_ref = sc.register_cacheable(ShadingFunction {
+      properties: self.properties,
+      use_opacities: false,
+    });
     let mut chunk = sc.new_chunk();
     let mut shading_pattern = chunk.shading_pattern(root_ref);
     shading_pattern.pair(Name(b"Shading"), shading_ref);
-    shading_pattern.matrix(self.0.shading_transform.to_cols_array());
+    shading_pattern.matrix(self.transform.to_cols_array());
 
     shading_pattern.finish();
     sc.output.object(chunk);
