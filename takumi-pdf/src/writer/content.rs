@@ -99,21 +99,19 @@ fn is_solid(fill: &Fill) -> bool {
 }
 
 /// `bytes` without the ascending, separate `ranges`.
-fn without_ranges(bytes: Vec<u8>, ranges: &[Range<usize>]) -> Vec<u8> {
-  if ranges.is_empty() {
-    return bytes;
-  }
-
-  let mut kept = Vec::with_capacity(bytes.len());
+fn without_ranges(mut bytes: Vec<u8>, ranges: &[Range<usize>]) -> Vec<u8> {
   let mut from = 0;
-
+  let mut kept = 0;
   for range in ranges {
-    kept.extend_from_slice(&bytes[from..range.start]);
+    bytes.copy_within(from..range.start, kept);
+    kept += range.start - from;
     from = range.end;
   }
-
-  kept.extend_from_slice(&bytes[from..]);
-  kept
+  if from != 0 {
+    bytes.copy_within(from.., kept);
+    bytes.truncate(kept + bytes.len() - from);
+  }
+  bytes
 }
 
 impl ContentBuilder {
@@ -298,135 +296,75 @@ impl ContentBuilder {
       return;
     }
 
-    // See issue 199.
-    let is_line = matches!(path.verbs(), [PathVerb::Move, PathVerb::Line]);
-    let dont_fill = bounds.width() == 0.0 || bounds.height() == 0.0 || is_line;
-
-    if dont_fill {
-      match stroke.is_some() {
-        // Some PDF viewers have bugs where they slightly fill zero-sized lines, so
-        // don't draw them in the first place.
-        false => return,
-        // Don't fill, but we still want to draw the stroke, so don't return.
-        true => {
-          fill = None;
-        }
+    // Some viewers fill even a zero-area line.
+    if bounds.width() == 0.0
+      || bounds.height() == 0.0
+      || matches!(path.verbs(), [PathVerb::Move, PathVerb::Line])
+    {
+      if stroke.is_none() {
+        return;
       }
+      fill = None;
     }
 
-    let bbox_important = self.bbox_important;
-    let calculate_bbox = |is_solid: bool| bbox_important || !is_solid;
-
-    let stroke_bbox = |stroke: &Stroke| {
-      if calculate_bbox(matches!(&stroke.paint.0, InnerPaint::Color(_))) {
-        calculate_stroke_bbox(stroke, path).unwrap_or(bounds)
-      } else {
-        bounds
+    let stroke_bounds = match stroke {
+      Some(s) if self.bbox_important || !matches!(s.paint.0, InnerPaint::Color(_)) => {
+        calculate_stroke_bbox(s, path).unwrap_or(bounds)
       }
+      _ => bounds,
     };
+    self.apply_isolated_op(
+      stroke.is_none() && fill.is_some_and(is_solid),
+      |sb, _| {
+        if fill.is_some() {
+          sb.expand_bbox(bounds);
+        }
+        if stroke.is_some() {
+          sb.expand_bbox(stroke_bounds);
+        }
+        sb.paint_opacity(fill, stroke, false);
+      },
+      |sb, sc| {
+        sb.paint_properties(fill, stroke, bounds, stroke_bounds, sc);
+        sb.content_draw_path(path.segments());
+        match (fill.map(|f| f.rule), stroke.is_some()) {
+          (Some(FillRule::NonZero), false) => sb.content.fill_nonzero(),
+          (Some(FillRule::EvenOdd), false) => sb.content.fill_even_odd(),
+          (Some(FillRule::NonZero), true) => sb.content.fill_nonzero_and_stroke(),
+          (Some(FillRule::EvenOdd), true) => sb.content.fill_even_odd_and_stroke(),
+          (None, _) => sb.content.stroke(),
+        };
+      },
+      sc,
+    );
+  }
 
-    let fill_prep = |sb: &mut ContentBuilder, fill: &Fill| {
-      let has_pattern = matches!(fill.paint.0, InnerPaint::Pattern(_));
-      let fill_opacity = fill.opacity;
-      sb.expand_bbox(bounds);
-
-      // PDF viewers don't show patterns with fill/stroke opacities consistently.
-      // Because of this, the opacity is accounted for in the pattern itself.
-      if !has_pattern {
-        sb.set_fill_opacity(fill_opacity);
+  // Patterns carry their own opacity because viewers disagree on combining the two.
+  fn paint_opacity(&mut self, fill: Option<&Fill>, stroke: Option<&Stroke>, text: bool) {
+    if let Some(f) = fill.filter(|f| !matches!(f.paint.0, InnerPaint::Pattern(_))) {
+      self.set_fill_opacity(f.opacity);
+    }
+    if let Some(s) = stroke.filter(|s| !matches!(s.paint.0, InnerPaint::Pattern(_))) {
+      self.set_stroke_opacity(s.opacity);
+      if text {
+        self.set_fill_opacity(s.opacity);
       }
-    };
+    }
+  }
 
-    let stroke_prep = |sb: &mut ContentBuilder, stroke: &Stroke, stroke_bbox: Rect<f32>| {
-      let is_pattern = matches!(stroke.paint.0, InnerPaint::Pattern(_));
-      let stroke_opacity = stroke.opacity;
-      sb.expand_bbox(stroke_bbox);
-
-      // See comment in `set_fill_properties`
-      if !is_pattern {
-        sb.set_stroke_opacity(stroke_opacity);
-      }
-    };
-
-    let fill_op = |sb: &mut ContentBuilder, sc: &mut SerializeContext, fill: &Fill| {
-      let fill_rule = fill.rule;
-      sb.content_set_fill_properties(bounds, fill, sc);
-      sb.content_draw_path(path.segments());
-
-      match fill_rule {
-        FillRule::NonZero => sb.content.fill_nonzero(),
-        FillRule::EvenOdd => sb.content.fill_even_odd(),
-      };
-    };
-
-    let stroke_op = |sb: &mut ContentBuilder,
-                     sc: &mut SerializeContext,
-                     stroke: &Stroke,
-                     stroke_bbox: Rect<f32>| {
-      sb.content_set_stroke_properties(stroke_bbox, stroke, sc);
-      sb.content_draw_path(path.segments());
-      sb.content.stroke();
-    };
-
-    let fill_stroke_op = |sb: &mut ContentBuilder,
-                          sc: &mut SerializeContext,
-                          fill: &Fill,
-                          stroke: &Stroke,
-                          stroke_bbox: Rect<f32>| {
-      let fill_rule = fill.rule;
-      sb.content_set_fill_properties(bounds, fill, sc);
-      sb.content_set_stroke_properties(stroke_bbox, stroke, sc);
-      sb.content_draw_path(path.segments());
-
-      match fill_rule {
-        FillRule::NonZero => sb.content.fill_nonzero_and_stroke(),
-        FillRule::EvenOdd => sb.content.fill_even_odd_and_stroke(),
-      };
-    };
-
-    match (fill, stroke) {
-      (Some(fill), None) => {
-        self.apply_isolated_op(
-          is_solid(fill),
-          |sb, _| {
-            fill_prep(sb, fill);
-          },
-          |sb, sc| {
-            fill_op(sb, sc, fill);
-          },
-          sc,
-        );
-      }
-      (None, Some(stroke)) => {
-        let stroke_bbox = stroke_bbox(stroke);
-
-        self.apply_isolated_op(
-          false,
-          |sb, _| {
-            stroke_prep(sb, stroke, stroke_bbox);
-          },
-          |sb, sc| {
-            stroke_op(sb, sc, stroke, stroke_bbox);
-          },
-          sc,
-        );
-      }
-      (Some(fill), Some(stroke)) => {
-        let stroke_bbox = stroke_bbox(stroke);
-
-        self.apply_isolated_op(
-          false,
-          |sb, _| {
-            fill_prep(sb, fill);
-            stroke_prep(sb, stroke, stroke_bbox);
-          },
-          |sb, sc| {
-            fill_stroke_op(sb, sc, fill, stroke, stroke_bbox);
-          },
-          sc,
-        );
-      }
-      (None, None) => {}
+  fn paint_properties(
+    &mut self,
+    fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
+    bounds: Rect<f32>,
+    stroke_bounds: Rect<f32>,
+    sc: &mut SerializeContext,
+  ) {
+    if let Some(f) = fill {
+      self.content_set_fill_properties(bounds, f, sc);
+    }
+    if let Some(s) = stroke {
+      self.content_set_stroke_properties(stroke_bounds, s, sc);
     }
   }
 
@@ -499,127 +437,41 @@ impl ContentBuilder {
     text: &str,
     font_size: f32,
   ) {
-    if fill.is_none() && stroke.is_none() {
+    if glyphs.is_empty() {
       return;
     }
 
-    let (x, y) = (start.x, start.y);
+    let mode = match (fill, stroke) {
+      (Some(_), Some(_)) => TextRenderingMode::FillStroke,
+      (Some(_), None) => TextRenderingMode::Fill,
+      (None, Some(_)) => TextRenderingMode::Stroke,
+      (None, None) => return,
+    };
     self.graphics_states.save_state();
-
-    // Calculating the glyphs bbox is very expensive but not always necessary, so omit
-    // if not needed.
-    let bbox_important = self.bbox_important;
-    let calculate_bbox = |is_solid: bool| bbox_important || !is_solid;
-
-    let fill_action = |sb: &mut ContentBuilder, sc: &mut SerializeContext, fill: &Fill| {
-      let bbox = if calculate_bbox(matches!(&fill.paint.0, InnerPaint::Color(_))) {
-        let bbox = get_glyphs_bbox(glyphs, x, y, font_size, font.clone());
-        sb.expand_bbox(bbox);
-        bbox
-      } else {
-        UNIT_RECT
-      };
-
-      sb.content_set_fill_properties(bbox, fill, sc)
+    self.paint_opacity(fill, stroke, true);
+    let bounds = if self.bbox_important
+      || fill.is_some_and(|f| !is_solid(f))
+      || stroke.is_some_and(|s| !matches!(s.paint.0, InnerPaint::Color(_)))
+    {
+      let bounds = get_glyphs_bbox(glyphs, start.x, start.y, font_size, &font);
+      self.expand_bbox(bounds);
+      bounds
+    } else {
+      UNIT_RECT
     };
-
-    let stroke_action = |sb: &mut ContentBuilder, sc: &mut SerializeContext, stroke: &Stroke| {
-      let bbox = if calculate_bbox(matches!(&stroke.paint.0, InnerPaint::Color(_))) {
-        // TODO: Bbox should also account for stroke.
-        let bbox = get_glyphs_bbox(glyphs, x, y, font_size, font.clone());
-        sb.expand_bbox(bbox);
-        bbox
-      } else {
-        UNIT_RECT
-      };
-
-      sb.content_set_stroke_properties(bbox, stroke, sc);
-    };
-
-    let set_fill_opacity = |sb: &mut ContentBuilder, fill: &Fill| {
-      // PDF viewers don't show patterns with fill/stroke opacities consistently.
-      // Because of this, the opacity is accounted for in the pattern itself.
-      if !matches!(&fill.paint.0, &InnerPaint::Pattern(_)) {
-        sb.set_fill_opacity(fill.opacity);
-      }
-    };
-
-    let set_stroke_opacity = |sb: &mut ContentBuilder, stroke: &Stroke| {
-      // PDF viewers don't show patterns with fill/stroke opacities consistently.
-      // Because of this, the opacity is accounted for in the pattern itself.
-      if !matches!(&stroke.paint.0, &InnerPaint::Pattern(_)) {
-        // PDF viewers don't show patterns with fill/stroke opacities consistently.
-        // Because of this, the opacity is accounted for in the pattern itself.
-        sb.set_stroke_opacity(stroke.opacity);
-
-        // See the comment in `stroke-action` for why we also set the fill opacity.
-        sb.set_fill_opacity(stroke.opacity);
-      }
-    };
-
-    match (fill, stroke) {
-      (Some(f), Some(s)) => {
-        set_fill_opacity(self, f);
-        set_stroke_opacity(self, s);
-
-        self.fill_stroke_glyph_run(
-          x,
-          y,
-          sc,
-          TextRenderingMode::FillStroke,
-          false,
-          |sb, sc| {
-            fill_action(sb, sc, f);
-            stroke_action(sb, sc, s);
-          },
-          glyphs,
-          font.clone(),
-          context_color,
-          text,
-          font_size,
-        );
-      }
-      (Some(f), None) => {
-        set_fill_opacity(self, f);
-
-        self.fill_stroke_glyph_run(
-          x,
-          y,
-          sc,
-          TextRenderingMode::Fill,
-          is_solid(f),
-          |sb, sc| {
-            fill_action(sb, sc, f);
-          },
-          glyphs,
-          font.clone(),
-          context_color,
-          text,
-          font_size,
-        );
-      }
-      (None, Some(s)) => {
-        set_stroke_opacity(self, s);
-
-        self.fill_stroke_glyph_run(
-          x,
-          y,
-          sc,
-          TextRenderingMode::Stroke,
-          false,
-          |sb, sc| {
-            stroke_action(sb, sc, s);
-          },
-          glyphs,
-          font.clone(),
-          context_color,
-          text,
-          font_size,
-        );
-      }
-      (None, None) => {}
-    }
-
+    self.fill_stroke_glyph_run(
+      start.x,
+      start.y,
+      sc,
+      mode,
+      stroke.is_none() && fill.is_some_and(is_solid),
+      |sb, sc| sb.paint_properties(fill, stroke, bounds, bounds, sc),
+      glyphs,
+      font,
+      context_color,
+      text,
+      font_size,
+    );
     self.graphics_states.restore_state();
   }
 
@@ -1552,7 +1404,7 @@ fn closing_spacing(glyphs: &[impl Glyph], font: &Font, x: f32, size: f32) -> Opt
 
 // The font's bounding box at every glyph's origin: it can overestimate, but it covers every glyph
 // whatever the advances, which takumi's glyphs leave at zero and carry in their offsets instead.
-fn get_glyphs_bbox(glyphs: &[impl Glyph], x: f32, y: f32, size: f32, font: Font) -> Rect<f32> {
+fn get_glyphs_bbox(glyphs: &[impl Glyph], x: f32, y: f32, size: f32, font: &Font) -> Rect<f32> {
   let (fl, ft, fr, fb) = font
     .bbox()
     .transformed(Affine::scale(

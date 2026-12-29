@@ -129,29 +129,17 @@ impl<'a, 'w> Surface<'a, 'w> {
 
   /// Draw a path using the currently active fill and/or stroke.
   pub fn draw_path(&mut self, path: &Path) {
-    if self.fill.is_some() || self.stroke.is_some() {
-      if self.has_complex_fill_or_stroke() {
-        self
-          .bd
-          .get_mut()
-          .draw_path(path, self.fill.as_ref(), None, self.sc);
-        self
-          .bd
-          .get_mut()
-          .draw_path(path, None, self.stroke.as_ref(), self.sc);
-      } else {
-        self
-          .bd
-          .get_mut()
-          .draw_path(path, self.fill.as_ref(), self.stroke.as_ref(), self.sc);
-      }
-    } else {
-      // Draw with black by default.
-      self
-        .bd
-        .get_mut()
-        .draw_path(path, Some(&Fill::default()), None, self.sc);
+    let default_fill;
+    let mut fill = self.fill.as_ref();
+    let stroke = self.stroke.as_ref();
+    if fill.is_none() && stroke.is_none() {
+      default_fill = Fill::default();
+      fill = Some(&default_fill);
+    } else if self.separate_paints() {
+      self.bd.get_mut().draw_path(path, fill, None, self.sc);
+      fill = None;
     }
+    self.bd.get_mut().draw_path(path, fill, stroke, self.sc);
   }
 
   /// Start a new tagged content section.
@@ -279,80 +267,32 @@ impl<'a, 'w> Surface<'a, 'w> {
     let context_color = self.context_color();
     if outlined {
       self.outline_glyphs(glyphs, context_color, start, font, font_size);
+      return;
+    }
+    let split = self.separate_paints();
+    let default_fill;
+    let fill = if self.fill.is_none() && self.stroke.is_none() {
+      default_fill = Fill::default();
+      Some(&default_fill)
     } else {
-      match (self.fill.as_ref(), self.stroke.as_ref()) {
-        (Some(f), Some(s)) => {
-          if self.has_complex_fill_or_stroke() {
-            // We need to draw fill and stroke separately. In order to avoid embedding
-            // text twice, we fill the text as normal text and then stroke it as a path.
-            self.bd.get_mut().draw_glyphs(
-              start,
-              self.sc,
-              Some(f),
-              None,
-              context_color,
-              glyphs,
-              font.clone(),
-              text,
-              font_size,
-            );
-
-            self.outline_glyphs(glyphs, context_color, start, font, font_size);
-          } else {
-            self.bd.get_mut().draw_glyphs(
-              start,
-              self.sc,
-              Some(f),
-              Some(s),
-              context_color,
-              glyphs,
-              font,
-              text,
-              font_size,
-            );
-          }
-        }
-        (None, Some(s)) => {
-          self.bd.get_mut().draw_glyphs(
-            start,
-            self.sc,
-            None,
-            Some(s),
-            context_color,
-            glyphs,
-            font,
-            text,
-            font_size,
-          );
-        }
-        (Some(f), None) => {
-          self.bd.get_mut().draw_glyphs(
-            start,
-            self.sc,
-            Some(f),
-            None,
-            context_color,
-            glyphs,
-            font,
-            text,
-            font_size,
-          );
-        }
-        (None, None) => {
-          // Draw with black by default.
-          self.bd.get_mut().draw_glyphs(
-            start,
-            self.sc,
-            Some(&Fill::default()),
-            None,
-            context_color,
-            glyphs,
-            font,
-            text,
-            font_size,
-          );
-        }
-      }
+      self.fill.as_ref()
+    };
+    let stroke = if split { None } else { self.stroke.as_ref() };
+    let outline = split.then(|| font.clone());
+    self.bd.get_mut().draw_glyphs(
+      start,
+      self.sc,
+      fill,
+      stroke,
+      context_color,
+      glyphs,
+      font,
+      text,
+      font_size,
+    );
+    // Only the fill should contribute searchable text.
+    if let Some(font) = outline {
+      self.outline_glyphs(glyphs, context_color, start, font, font_size);
     }
   }
 
@@ -500,15 +440,11 @@ impl<'a, 'w> Surface<'a, 'w> {
       .unwrap_or_default()
   }
 
-  fn has_complex_fill_or_stroke(&self) -> bool {
-    // Things can go wrong and yield inconsistent results in different PDF viewers
-    // for some fill/stroke combinations. So in some cases, we need to fill and stroke
-    // separately.
-    // 1) We have an opacity on the stroke, because they render inconsistently across different
-    // viewers.
-    // 2) We have a linear gradient with opacities in at least one stop, because then we need
-    // to invoke a soft mask, in which case the fill/stroke would both be affected by this.
-
+  fn separate_paints(&self) -> bool {
+    let (Some(fill), Some(stroke)) = (&self.fill, &self.stroke) else {
+      return false;
+    };
+    // A soft mask for either paint would affect both operations.
     let check_paint = |paint: &Paint| match &paint.0 {
       InnerPaint::Color(_) => false,
       InnerPaint::LinearGradient(l) => l.stops.iter().any(|s| s.opacity != NormalizedF32::ONE),
@@ -517,14 +453,7 @@ impl<'a, 'w> Surface<'a, 'w> {
       InnerPaint::Pattern(_) => false,
     };
 
-    let complex_stroke = self
-      .stroke
-      .as_ref()
-      .is_some_and(|s| s.opacity != NormalizedF32::ONE || check_paint(&s.paint));
-
-    let complex_fill = self.fill.as_ref().is_some_and(|f| check_paint(&f.paint));
-
-    complex_fill || complex_stroke
+    stroke.opacity != NormalizedF32::ONE || check_paint(&stroke.paint) || check_paint(&fill.paint)
   }
 }
 
