@@ -505,17 +505,12 @@ fn decode_png(data: Data) -> Result<Repr, String> {
     .map_err(|e| e.to_string())?;
   let (color_type, bit_depth) = reader.output_color_type();
 
-  let (color_channel, alpha_channel, bits_per_component) = match bit_depth {
-    BitDepth::Eight => handle_u8_image(&img_data, color_type),
-    BitDepth::Sixteen => handle_u16_image(&img_data, color_type),
+  let depth = match bit_depth {
+    BitDepth::Eight => BitsPerComponent::Eight,
+    BitDepth::Sixteen => BitsPerComponent::Sixteen,
     _ => return Err("image has an unsupported bit-depth".to_string()),
   };
-
-  Ok(Repr::Sampled(SampledRepr {
-    color_channel,
-    alpha_channel,
-    bits_per_component,
-  }))
+  Ok(Repr::sampled(img_data, color_type, depth))
 }
 
 fn set_indexed_colorspace(
@@ -580,98 +575,39 @@ fn decode_webp(data: Data) -> Result<Repr, String> {
   let first_frame = WebpReader::new(data.as_ref())
     .and_then(WebpReader::read_rgba)
     .map_err(|e| e.to_string())?;
-  let (color_channel, alpha_channel, bits_per_component) =
-    handle_u8_image(&first_frame, ColorType::Rgba);
-
-  Ok(Repr::Sampled(SampledRepr {
-    color_channel,
-    alpha_channel,
-    bits_per_component,
-  }))
+  Ok(Repr::sampled(
+    first_frame,
+    ColorType::Rgba,
+    BitsPerComponent::Eight,
+  ))
 }
 
-fn handle_u8_image(
-  data: &[u8],
-  color_type: ColorType,
-) -> (Vec<u8>, Option<Vec<u8>>, BitsPerComponent) {
-  let mut alphas = if matches!(color_type, ColorType::Rgba | ColorType::GrayscaleAlpha) {
-    Vec::with_capacity(data.len() / color_type.samples())
-  } else {
-    Vec::new()
-  };
-
-  let color_channel = match color_type {
-    ColorType::Rgb => deflate_encode(data),
-    ColorType::Rgba => {
-      let mut buf = Vec::with_capacity(data.len() * 3 / 4);
-      data.chunks_exact(4).for_each(|data| {
-        buf.extend_from_slice(&data[0..3]);
-        alphas.push(data[3]);
-      });
-      deflate_encode(&buf)
-    }
-    ColorType::Grayscale => deflate_encode(data),
-    ColorType::GrayscaleAlpha => {
-      let mut buf = Vec::with_capacity(data.len() / 2);
-      data.chunks_exact(2).for_each(|data| {
-        buf.push(data[0]);
-        alphas.push(data[1]);
-      });
-      deflate_encode(&buf)
-    }
-    // The decoders expand a palette before it gets here.
-    ColorType::Indexed => deflate_encode(data),
-  };
-
-  let alpha_channel = if !alphas.is_empty() && alphas.iter().any(|v| *v != 255) {
-    Some(deflate_encode(&alphas))
-  } else {
-    None
-  };
-
-  (color_channel, alpha_channel, BitsPerComponent::Eight)
-}
-
-fn handle_u16_image(
-  data: &[u8],
-  color_type: ColorType,
-) -> (Vec<u8>, Option<Vec<u8>>, BitsPerComponent) {
-  let mut alphas = if matches!(color_type, ColorType::Rgba | ColorType::GrayscaleAlpha) {
-    Vec::with_capacity(data.len() / color_type.samples())
-  } else {
-    Vec::new()
-  };
-
-  let encoded_image = match color_type {
-    ColorType::Rgb => deflate_encode(data),
-    ColorType::Rgba => {
-      let mut buf = Vec::with_capacity(data.len() * 3 / 4);
-      data.chunks_exact(8).for_each(|data| {
-        buf.extend_from_slice(&data[0..6]);
-        alphas.extend_from_slice(&data[6..]);
-      });
-      deflate_encode(&buf)
-    }
-    ColorType::Grayscale => deflate_encode(data),
-    ColorType::GrayscaleAlpha => {
-      let mut buf = Vec::with_capacity(data.len() / 2);
-      data.chunks_exact(4).for_each(|data| {
-        buf.extend_from_slice(&data[0..2]);
-        alphas.extend_from_slice(&data[2..]);
-      });
-      deflate_encode(&buf)
-    }
-    // The decoders expand a palette before it gets here.
-    ColorType::Indexed => deflate_encode(data),
-  };
-
-  let encoded_mask = if !alphas.is_empty() {
-    Some(deflate_encode(&alphas))
-  } else {
-    None
-  };
-
-  (encoded_image, encoded_mask, BitsPerComponent::Sixteen)
+impl Repr {
+  fn sampled(mut pixels: Vec<u8>, color: ColorType, bits_per_component: BitsPerComponent) -> Self {
+    let alpha_channel = if matches!(color, ColorType::Rgba | ColorType::GrayscaleAlpha) {
+      let sample = usize::from(bits_per_component.as_u8() / 8);
+      let stride = color.samples() * sample;
+      let colors = stride - sample;
+      let mut alpha = Vec::with_capacity(pixels.len() / stride * sample);
+      let mut dest = 0;
+      // The destination can only trail the next unread pixel.
+      for start in (0..pixels.len()).step_by(stride) {
+        alpha.extend_from_slice(&pixels[start + colors..start + stride]);
+        pixels.copy_within(start..start + colors, dest);
+        dest += colors;
+      }
+      pixels.truncate(dest);
+      (bits_per_component == BitsPerComponent::Sixteen || alpha.iter().any(|&a| a != 255))
+        .then(|| deflate_encode(&alpha))
+    } else {
+      None
+    };
+    Self::Sampled(SampledRepr {
+      color_channel: deflate_encode(&pixels),
+      alpha_channel,
+      bits_per_component,
+    })
+  }
 }
 
 fn get_icc_profile_type(data: &[u8], color_space: ImageColorspace) -> Option<GenericICCProfile> {
@@ -686,8 +622,52 @@ fn get_icc_profile_type(data: &[u8], color_space: ImageColorspace) -> Option<Gen
 
 #[cfg(test)]
 mod tests {
-  use crate::writer::image::Image;
+  use super::{BitsPerComponent, ColorType, Image, Repr, deflate_encode};
   use std::sync::Arc;
+
+  #[test]
+  fn split_samples_preserves_channel_order_and_depth() {
+    for (color, depth, input, pixels, alpha) in [
+      (
+        ColorType::Rgba,
+        BitsPerComponent::Eight,
+        &[1, 2, 3, 4, 5, 6, 7, 8][..],
+        &[1, 2, 3, 5, 6, 7][..],
+        &[4, 8][..],
+      ),
+      (
+        ColorType::GrayscaleAlpha,
+        BitsPerComponent::Eight,
+        &[1, 255, 2, 255],
+        &[1, 2],
+        &[],
+      ),
+      (
+        ColorType::GrayscaleAlpha,
+        BitsPerComponent::Sixteen,
+        &[1, 2, 3, 4, 5, 6, 7, 8],
+        &[1, 2, 5, 6],
+        &[3, 4, 7, 8],
+      ),
+      (
+        ColorType::Rgba,
+        BitsPerComponent::Sixteen,
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255, 255],
+        &[1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14],
+        &[7, 8, 255, 255],
+      ),
+    ] {
+      let Repr::Sampled(image) = Repr::sampled(input.to_vec(), color, depth) else {
+        unreachable!()
+      };
+      assert_eq!(image.color_channel, deflate_encode(pixels));
+      assert_eq!(
+        image.alpha_channel,
+        (!alpha.is_empty()).then(|| deflate_encode(alpha))
+      );
+      assert_eq!(image.bits_per_component, depth);
+    }
+  }
 
   #[test]
   fn invalid_png_image() {
