@@ -90,11 +90,11 @@ impl LineHeight {
 
 impl NonNegative for LineHeight {
   /// Blink's `ConsumeLineHeight`, which takes a non-negative number or length.
-  fn non_negative(self) -> Option<Self> {
+  fn restrict(&mut self) -> bool {
     match self {
-      Self::Unitless(value) if value < 0.0 => None,
-      Self::Length(length) => length.non_negative().map(Self::Length),
-      value => Some(value),
+      Self::Unitless(value) if *value < 0.0 => false,
+      Self::Length(length) => length.restrict(),
+      _ => true,
     }
   }
 

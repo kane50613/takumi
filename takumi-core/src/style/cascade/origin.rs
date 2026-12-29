@@ -47,7 +47,7 @@ impl CascadeSource {
   /// Whether `keyword` declared here rolls back to `earlier`, a weaker declaration of the same
   /// property, as Blink's `ResolveRevert`, `ResolveRevertLayer`, and `ResolveRevertRule` find it.
   /// Without a user origin, `revert` reaches the user agent's.
-  pub(in crate::style) fn reverts_to(self, keyword: CssWideKeyword, earlier: Self) -> bool {
+  fn reverts_to(self, keyword: CssWideKeyword, earlier: Self) -> bool {
     match keyword {
       CssWideKeyword::Revert => {
         self.origin != CascadeOrigin::UserAgent && earlier.origin == CascadeOrigin::UserAgent
@@ -62,23 +62,15 @@ impl CascadeSource {
   }
 }
 
-/// The index among `declarations` of what the one at `index` cascades to: itself, or for a revert
-/// keyword the weaker declaration it rolls back to, `None` when there is none and it acts as
-/// `unset`. `keyword` reads a declaration's revert keyword, and `same` whether it sets the same
-/// property.
-pub(in crate::style) fn revert_target<T>(
-  declarations: &[T],
-  mut index: usize,
-  source: impl Fn(&T) -> CascadeSource,
+/// Follows revert keywords from the winner down the same property's cascade, strongest first.
+/// The caller can expand deferred shorthands lazily as the search reaches them.
+pub(super) fn revert_target<T>(
+  mut winner: (T, CascadeSource),
+  mut earlier: impl Iterator<Item = (T, CascadeSource)>,
   keyword: impl Fn(&T) -> Option<CssWideKeyword>,
-  same: impl Fn(&T) -> bool,
-) -> Option<usize> {
-  while let Some(reverting) = keyword(&declarations[index]).filter(|keyword| keyword.reverts()) {
-    let from = source(&declarations[index]);
-
-    index = (0..index).rev().find(|&earlier| {
-      same(&declarations[earlier]) && from.reverts_to(reverting, source(&declarations[earlier]))
-    })?;
+) -> Option<(T, CascadeSource)> {
+  while let Some(reverting) = keyword(&winner.0).filter(|keyword| keyword.reverts()) {
+    winner = earlier.find(|(_, source)| winner.1.reverts_to(reverting, *source))?;
   }
-  Some(index)
+  Some(winner)
 }

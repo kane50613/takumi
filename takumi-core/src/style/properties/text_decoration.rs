@@ -513,51 +513,39 @@ impl ToCss for TextUnderlineOffset {
   }
 }
 
-/// The `text-underline-position` property, without the vertical `left` and `right`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum TextUnderlinePosition {
-  /// Use the font's underline metrics.
-  #[default]
-  Auto,
-  /// Use the font's underline metrics, falling back to `auto` when the font has none.
-  FromFont,
-  /// Place the underline below the text's descenders.
-  Under,
+impl_css_enum! {
+  /// The `text-underline-position` property, without the vertical `left` and `right`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TextUnderlinePosition {
+    /// Use the font's underline metrics.
+    #[default]
+    Auto => "auto",
+    /// Use the font's underline metrics, falling back to `auto` when the font has none.
+    FromFont => "from-font",
+    /// Place the underline below the text's descenders.
+    Under => "under",
+  }
 }
 
-impl_css_enum!(
-  TextUnderlinePosition,
-  "auto" => TextUnderlinePosition::Auto,
-  "from-font" => TextUnderlinePosition::FromFont,
-  "under" => TextUnderlinePosition::Under
-);
-
-/// How a text decoration line is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum TextDecorationStyle {
-  /// One solid line.
-  #[default]
-  Solid,
-  /// Two solid lines.
-  Double,
-  /// A line of dots.
-  Dotted,
-  /// A line of dashes.
-  Dashed,
-  /// A wavy line.
-  Wavy,
+impl_css_enum! {
+  /// How a text decoration line is drawn.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TextDecorationStyle {
+    /// One solid line.
+    #[default]
+    Solid => "solid",
+    /// Two solid lines.
+    Double => "double",
+    /// A line of dots.
+    Dotted => "dotted",
+    /// A line of dashes.
+    Dashed => "dashed",
+    /// A wavy line.
+    Wavy => "wavy",
+  }
 }
-
-impl_css_enum!(
-  TextDecorationStyle,
-  "solid" => TextDecorationStyle::Solid,
-  "double" => TextDecorationStyle::Double,
-  "dotted" => TextDecorationStyle::Dotted,
-  "dashed" => TextDecorationStyle::Dashed,
-  "wavy" => TextDecorationStyle::Wavy
-);
 
 /// Parsed `text-decoration` value.
 #[derive(Debug, Default, Clone, PartialEq, TypedBuilder)]
@@ -642,22 +630,18 @@ impl<'i> FromCss<'i> for TextDecoration {
   ];
 }
 
-/// Controls whether text decoration should skip descenders.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum TextDecorationSkipInk {
-  /// Skip descenders and glyph interiors when painting decorations.
-  #[default]
-  Auto,
-  /// Do not skip ink; paint decoration continuously.
-  None,
+impl_css_enum! {
+  /// Controls whether text decoration should skip descenders.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TextDecorationSkipInk {
+    /// Skip descenders and glyph interiors when painting decorations.
+    #[default]
+    Auto => "auto",
+    /// Do not skip ink; paint decoration continuously.
+    None => "none",
+  }
 }
-
-impl_css_enum!(
-  TextDecorationSkipInk,
-  "auto" => TextDecorationSkipInk::Auto,
-  "none" => TextDecorationSkipInk::None
-);
 
 #[cfg(test)]
 mod tests {

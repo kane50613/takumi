@@ -7,10 +7,19 @@ use crate::style::{
   BaselineSource, CascadeOrigin, CascadeSource, ComputedStyle, CssWideKeyword, DeferredDeclaration,
   Direction, FromCssStr, LangAttribute, LonghandId, PropertyMask, Style, StyleDeclaration,
   TextAlign, cascade::computed_style::INITIAL_STYLE, contains_var_references,
-  resolve_declared_custom_properties, revert_target,
+  resolve_declared_custom_properties,
 };
 
+use super::origin::revert_target;
+
 impl StyleDeclaration {
+  fn wide_keyword(&self) -> Option<CssWideKeyword> {
+    match self {
+      Self::CssWideKeyword(_, keyword) => Some(*keyword),
+      _ => None,
+    }
+  }
+
   /// Blink's `StyleCascade::ApplyWideOverlapping` for `vertical-align`.
   fn apply_wide_overlapping(&self, style: &mut ComputedStyle) {
     if matches!(
@@ -61,35 +70,19 @@ pub(in crate::style) fn rollback_value(
   index: usize,
   keyword: Option<CssWideKeyword>,
 ) -> String {
-  let name = &declarations[index].0;
-  let keyword_of =
-    |(_, value, _): &(String, String, CascadeSource)| CssWideKeyword::from_css_str(value).ok();
-  let start = match keyword {
-    // Roll back once by hand, as the declaration holds `var()` rather than the keyword.
-    Some(keyword) => {
-      let from = declarations[index].2;
-      let Some(earlier) = (0..index).rev().find(|&earlier| {
-        declarations[earlier].0 == *name && from.reverts_to(keyword, declarations[earlier].2)
-      }) else {
-        return "unset".to_owned();
-      };
-
-      earlier
-    }
-    None => index,
-  };
+  let (name, value, source) = &declarations[index];
+  let earlier = declarations[..index]
+    .iter()
+    .rev()
+    .filter(|(other, ..)| other == name)
+    .map(|(_, value, source)| ((value, None), *source));
 
   revert_target(
-    declarations,
-    start,
-    |(.., source)| *source,
-    keyword_of,
-    |(other, ..)| other == name,
+    ((value, keyword), *source),
+    earlier,
+    |(value, substituted)| substituted.or_else(|| CssWideKeyword::from_css_str(value).ok()),
   )
-  .map_or_else(
-    || "unset".to_owned(),
-    |target| declarations[target].1.clone(),
-  )
+  .map_or_else(|| "unset".to_owned(), |((value, _), _)| value.clone())
 }
 
 /// The custom properties whose winning declaration's `var()` substituted a revert keyword, each
@@ -167,33 +160,26 @@ pub(in crate::style) fn apply_winning_declarations(
         (declaration, source, longhand)
       })
   };
-  let resolve = |mut declaration: StyleDeclaration,
-                 mut source: CascadeSource,
-                 earlier: &[(StyleDeclaration, CascadeSource)],
-                 target: LonghandId,
-                 rtl: bool| {
-    let mut before = earlier.len();
-
-    while let StyleDeclaration::CssWideKeyword(_, keyword) = declaration
-      && keyword.reverts()
-    {
-      let rollback = (0..before).rev().find_map(|i| {
-        expand(&earlier[i], rtl)
+  let resolve =
+    |declaration, source, earlier: &[(StyleDeclaration, CascadeSource)], target, rtl| {
+      let candidates = earlier.iter().rev().filter_map(|candidate| {
+        expand(candidate, rtl)
           .find(|(_, _, longhand)| *longhand == target)
-          .filter(|(_, candidate, _)| source.reverts_to(keyword, *candidate))
-          .map(|(candidate, candidate_source, _)| (i, candidate, candidate_source))
+          .map(|(declaration, source, _)| (declaration, source))
       });
-      let Some((index, candidate, candidate_source)) = rollback else {
-        return (
+
+      match revert_target(
+        (declaration, source),
+        candidates,
+        StyleDeclaration::wide_keyword,
+      ) {
+        Some((value, landed)) => (value, Some(landed)),
+        None => (
           StyleDeclaration::CssWideKeyword(target, CssWideKeyword::Unset),
           None,
-        );
-      };
-
-      (before, declaration, source) = (index, candidate, candidate_source);
-    }
-    (declaration, Some(source))
-  };
+        ),
+      }
+    };
   if let Some((index, (declaration, source, _))) = (0..declarations.len())
     .rev()
     .filter(|&index| declarations[index].0.affects(LonghandId::Direction))
@@ -410,21 +396,15 @@ impl Style {
       // reads through its font-relative units, a revert keyword's taken from what it rolls back
       // to.
       let fonts = [LonghandId::FontSize, LonghandId::LineHeight].map(|longhand| {
-        let sets =
-          |(declaration, _): &(StyleDeclaration, CascadeSource)| declaration.affects(longhand);
-        let winner = declarations.iter().rposition(sets)?;
-        let target = revert_target(
-          &declarations,
-          winner,
-          |(_, source)| *source,
-          |(declaration, _)| match declaration {
-            StyleDeclaration::CssWideKeyword(_, keyword) => Some(*keyword),
-            _ => None,
-          },
-          sets,
-        )?;
+        let mut candidates = declarations
+          .iter()
+          .rev()
+          .filter(|(declaration, _)| declaration.affects(longhand))
+          .map(|(declaration, source)| (declaration, *source));
+        let (target, _) =
+          revert_target(candidates.next()?, candidates, |value| value.wide_keyword())?;
 
-        declarations[target].0.deferred()
+        target.deferred()
       });
       let font_values =
         fonts.map(|deferred| deferred.map(|deferred| deferred.specified_value.as_str()));

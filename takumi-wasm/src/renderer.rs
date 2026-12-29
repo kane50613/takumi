@@ -7,10 +7,10 @@ use takumi_bindings_common::{
   FontStore, NeedsOutput, Scenes, append_css, css_or_stylesheets,
   input::{decode_images, retain_svg},
   options::Draw,
-  registrations::Retention,
   source::{JsSourceCache, read_source},
   stylesheet,
   warning::WarningLog,
+  wasm_renderer,
 };
 use takumi_core::{
   Fonts,
@@ -64,127 +64,10 @@ fn raster_options<'fonts>(
     .map_err(map_error)
 }
 
+wasm_renderer!(Renderer);
+
 #[wasm_bindgen]
 impl Renderer {
-  /// Creates a new Renderer instance.
-  #[wasm_bindgen(constructor)]
-  pub fn new(options: Option<RendererOptionsType>) -> Result<Renderer, js_sys::Error> {
-    WarningLog::print_to_console();
-
-    let options: RendererOptions = options
-      .map(|options| from_value(options.into()).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default();
-
-    let cache = options.cache();
-
-    Ok(Renderer {
-      fonts: FontStore::new(cache.clone()).map_err(map_error)?,
-      cache,
-      sources: JsSourceCache::default(),
-    })
-  }
-
-  /// Registers fonts into the renderer, returning the families each font produced.
-  #[wasm_bindgen(js_name = registerFont)]
-  pub fn register_font(
-    &self,
-    font: FontType,
-    key: Option<String>,
-  ) -> Result<RegisteredFamiliesType, js_sys::Error> {
-    self
-      .fonts
-      .register_value(font, key.as_deref(), Retention::Pinned, None)
-  }
-
-  /// Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease` and
-  /// evicted once no lease holds it and the renderer's cache needs the room.
-  #[wasm_bindgen(js_name = cacheFont)]
-  pub fn cache_font(
-    &self,
-    font: FontType,
-    key: &str,
-    lease: Option<u32>,
-  ) -> Result<RegisteredFamiliesType, js_sys::Error> {
-    self
-      .fonts
-      .register_value(font, Some(key), Retention::Evictable, lease)
-  }
-
-  /// The families a registration under `key` added, while the renderer holds its file. Leases the
-  /// file to `lease`, or with `pin` keeps it from eviction for good.
-  #[wasm_bindgen(js_name = cachedFonts)]
-  pub fn cached_fonts(
-    &self,
-    key: &str,
-    pin: bool,
-    lease: Option<u32>,
-  ) -> Result<Option<RegisteredFamiliesType>, js_sys::Error> {
-    self.fonts.cached_value(key, pin, lease)
-  }
-
-  /// Loads the `@font-face` file `url` names, as `needs` reported it, leased to `lease` and evicted
-  /// once no lease holds it and the renderer's cache needs the room.
-  #[wasm_bindgen(js_name = cacheFontFile)]
-  pub fn cache_font_file(
-    &self,
-    url: &str,
-    data: Vec<u8>,
-    lease: Option<u32>,
-  ) -> Result<(), js_sys::Error> {
-    self
-      .fonts
-      .cache_font_file(url, data, lease)
-      .map_err(map_error)
-  }
-
-  /// Whether the renderer still holds the `@font-face` file `url`, leasing it to `lease` when it
-  /// does.
-  #[wasm_bindgen(js_name = cachedFontFile)]
-  pub fn cached_font_file(&self, url: &str, lease: u32) -> bool {
-    self.fonts.cached_font_file(url, lease)
-  }
-
-  /// Opens a set of leases that keeps the font files a render uses from eviction until
-  /// `releaseFonts`.
-  #[wasm_bindgen(js_name = leaseFonts)]
-  pub fn lease_fonts(&self) -> u32 {
-    self.fonts.lease_fonts()
-  }
-
-  /// Releases the leases of the set `lease` names, evicting what no longer fits.
-  #[wasm_bindgen(js_name = releaseFonts)]
-  pub fn release_fonts(&self, lease: u32) {
-    self.fonts.release_fonts(lease);
-  }
-
-  /// Forgets the fonts registered under `keys` whose files no render leases, as a font with
-  /// `cache: "none"` asks once its render settles, returning those keys and the ones nothing is
-  /// registered under.
-  #[wasm_bindgen(js_name = dropFonts)]
-  pub fn drop_fonts(&self, keys: Vec<String>) -> Vec<String> {
-    self.fonts.drop_fonts(&keys)
-  }
-
-  /// What the renderer's caches hold and how their lookups went since it was created.
-  #[wasm_bindgen(js_name = cacheStats)]
-  pub fn cache_stats(&self) -> Result<CacheStatsType, js_sys::Error> {
-    self.fonts.cache_stats_value()
-  }
-
-  /// Removes every face registered under `family`, each `unicodeRange` subset alike, returning
-  /// whether it had any.
-  #[wasm_bindgen(js_name = unregisterFont)]
-  pub fn unregister_font(&self, family: &str) -> bool {
-    self.fonts.unregister_family(family)
-  }
-
-  /// Removes every registered font, leaving the bundled fallback font.
-  #[wasm_bindgen(js_name = clearFonts)]
-  pub fn clear_fonts(&self) -> Result<(), js_sys::Error> {
-    self.fonts.reset().map_err(map_error)
-  }
-
   /// Renders a node tree, or HTML, into an image buffer.
   #[wasm_bindgen(unchecked_return_type = "Uint8Array<ArrayBuffer>")]
   pub fn render(
