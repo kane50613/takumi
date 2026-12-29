@@ -45,7 +45,7 @@ use takumi_bindings_common::{
   append_css,
   input::{FontOptions, node_from_json},
   renderer::set_default_glyph_mode,
-  source_cache::{ParsedSource, SourceCache, SourceKind},
+  source_cache::{ParsedSource, Pass, SourceCache, SourceKind},
   stylesheet,
 };
 use takumi_core::{
@@ -217,16 +217,16 @@ impl NodeSource {
 
   /// The node tree and the CSS of an HTML source's `<style>` elements. JSON fails with the
   /// message the object path reports for the same input.
-  /// HTML and JSON come from `sources` when they are the text it parsed last.
-  pub(crate) fn into_parts(self, sources: &SourceCache) -> Result<ParsedSource> {
+  /// A render takes the tree its needs pass left in `sources`.
+  pub(crate) fn into_parts(self, sources: &SourceCache, pass: Pass) -> Result<ParsedSource> {
     match self {
       Self::Tree(node) => Ok((*node, Vec::new())),
-      Self::Html(html) => sources.parse(SourceKind::Html, &html, |html| {
+      Self::Html(html) => sources.parse(SourceKind::Html, html, pass, |html| {
         let parsed = parse_html(html, FromHtmlOptions::default()).map_err(map_error)?;
 
         Ok((parsed.node, parsed.css))
       }),
-      Self::Json(json) => sources.parse(SourceKind::Json, &json, |json| {
+      Self::Json(json) => sources.parse(SourceKind::Json, json, pass, |json| {
         let node = node_from_json(json)
           .map_err(|message| Error::from_reason(format!("{}, {message}", Status::InvalidArg)))?;
 
@@ -257,8 +257,12 @@ impl RenderInput {
   }
 
   /// The node tree and the stylesheet the render uses, `<style>` elements of HTML included.
-  pub(crate) fn resolve(self, state: &RendererState) -> Result<(Node, Arc<StyleSheet>)> {
-    let (node, document_css) = self.source.into_parts(&state.sources)?;
+  pub(crate) fn resolve(
+    self,
+    state: &RendererState,
+    pass: Pass,
+  ) -> Result<(Node, Arc<StyleSheet>)> {
+    let (node, document_css) = self.source.into_parts(&state.sources, pass)?;
     let stylesheet = stylesheet(
       &state.cache,
       append_css(self.css, document_css),

@@ -1,4 +1,5 @@
 use napi::bindgen_prelude::*;
+use takumi_bindings_common::source_cache::Pass;
 use takumi_raster::{render, write_image};
 
 use crate::{map_error, render_job::RenderJob};
@@ -17,7 +18,7 @@ impl Task for RenderTask {
       .raster(options.quality, options.lossless);
 
     self.0.state.pool()?.install(|| {
-      let image = render(self.0.raster()?).map_err(map_error)?;
+      let image = render(self.0.raster(Pass::Render)?).map_err(map_error)?;
       let Some(format) = format else {
         return Ok(image.into_raw());
       };

@@ -19,7 +19,6 @@ members = [
 exclude = ["**/node_modules/**", "fuzz"]
 
 [workspace.dependencies]
-arc-swap = "1"
 bitflags = "2.13"
 bumpalo = "3.20"
 criterion = "0.8"

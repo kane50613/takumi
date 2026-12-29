@@ -1,8 +1,6 @@
-//! The last source text a renderer parsed, so a render after `needs` reads it once.
+//! The parse a needs pass leaves for the render that follows.
 
-use std::sync::Arc;
-
-use arc_swap::ArcSwapOption;
+use std::sync::{Mutex, PoisonError};
 use takumi_core::layout::node::Node;
 
 /// What a source text holds: the node tree, and the CSS of its `<style>` elements.
@@ -20,61 +18,104 @@ pub enum SourceKind {
 /// A source text, how it reads, and what it parsed to.
 struct CachedSource {
   kind: SourceKind,
-  text: Box<str>,
-  parsed: ParsedSource,
+  text: String,
+  parsed: Option<ParsedSource>,
+  repeated: bool,
 }
 
-/// The one source text a renderer parsed last.
+/// Whether the binding still has a render to run after this pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pass {
+  /// Keep the parse for the following render.
+  Needs,
+  /// Consume the tree the needs pass left.
+  Render,
+}
+
+/// The last source. A single render keeps just its text. A repeated document
+/// keeps the parse too, since the layout tree consumes and edits its input.
 #[derive(Default)]
-pub struct SourceCache(ArcSwapOption<CachedSource>);
+pub struct SourceCache(Mutex<Option<CachedSource>>);
 
 impl SourceCache {
-  /// `text` read as `kind`, parsed with `parse` unless it is the text parsed last.
+  /// A needs pass and the render following it count as one use of a document.
   pub fn parse<E>(
     &self,
     kind: SourceKind,
-    text: &str,
+    text: String,
+    pass: Pass,
     parse: impl FnOnce(&str) -> Result<ParsedSource, E>,
   ) -> Result<ParsedSource, E> {
-    if let Some(held) = &*self.0.load()
-      && held.kind == kind
-      && *held.text == *text
-    {
-      return Ok(held.parsed.clone());
-    }
-
-    let parsed = parse(text)?;
-
-    self.0.store(Some(Arc::new(CachedSource {
+    let previous = self
+      .0
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .take_if(|held| held.kind == kind && held.text == text);
+    let repeated = previous.is_some();
+    let mut held = previous.unwrap_or(CachedSource {
       kind,
-      text: text.into(),
-      parsed: parsed.clone(),
-    })));
+      text,
+      parsed: None,
+      repeated: false,
+    });
 
+    let parsed = match held.parsed.take() {
+      Some(tree) if pass == Pass::Render && !held.repeated => tree,
+      cached => {
+        let tree = match cached {
+          Some(tree) => tree,
+          None => parse(&held.text)?,
+        };
+        held.repeated = repeated;
+        if repeated || pass == Pass::Needs {
+          held.parsed = Some(tree.clone());
+        }
+        tree
+      }
+    };
+    let _old = self
+      .0
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .replace(held);
     Ok(parsed)
   }
 }
 
 #[cfg(test)]
 mod tests {
+  use super::*;
   use std::cell::Cell;
 
-  use super::*;
-
   #[test]
-  fn parses_the_same_text_once() {
+  fn transfers_a_single_document_and_reuses_a_repeated_one() {
     let cache = SourceCache::default();
     let parses = Cell::new(0);
-    let parse = |text: &str| -> Result<ParsedSource, ()> {
-      parses.set(parses.get() + 1);
-      Ok((Node::text(text), Vec::new()))
+    let read = |kind, text: &str, pass| {
+      cache
+        .parse(kind, text.to_owned(), pass, |s| {
+          parses.set(parses.get() + 1);
+          Ok::<_, ()>((Node::text(s), Vec::new()))
+        })
+        .unwrap();
     };
-
-    cache.parse(SourceKind::Json, "a", parse).unwrap();
-    cache.parse(SourceKind::Json, "a", parse).unwrap();
-    cache.parse(SourceKind::Html, "a", parse).unwrap();
-    cache.parse(SourceKind::Json, "b", parse).unwrap();
-
-    assert_eq!(parses.get(), 3);
+    let retains_tree = || cache.0.lock().unwrap().as_ref().unwrap().parsed.is_some();
+    read(SourceKind::Html, "a", Pass::Needs);
+    assert!(retains_tree());
+    read(SourceKind::Html, "a", Pass::Render);
+    assert!(!retains_tree());
+    assert_eq!(parses.get(), 1);
+    read(SourceKind::Html, "a", Pass::Needs);
+    read(SourceKind::Html, "a", Pass::Render);
+    read(SourceKind::Html, "a", Pass::Render);
+    assert_eq!(parses.get(), 2);
+    read(SourceKind::Json, "a", Pass::Render);
+    assert!(!retains_tree());
+    read(SourceKind::Json, "a", Pass::Render);
+    read(SourceKind::Json, "a", Pass::Render);
+    assert_eq!(parses.get(), 4);
+    read(SourceKind::Json, "b", Pass::Render);
+    assert!(!retains_tree());
+    assert_eq!(parses.get(), 5);
   }
 }
