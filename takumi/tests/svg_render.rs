@@ -266,3 +266,28 @@ fn filtered_inline_svg_embeds_as_a_standalone_document() {
   assert!(embedded.contains(r#" xmlns="http://www.w3.org/2000/svg""#));
   assert!(embedded.contains(r#" xmlns:xlink="http://www.w3.org/1999/xlink""#));
 }
+
+#[test]
+fn animated_image_uses_the_frame_at_the_svg_time() {
+  let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+  // One black pixel for 100 ms, then a white one for 100 ms.
+  for pixel in [0x44, 0x4c] {
+    gif.extend_from_slice(b"\x21\xf9\x04\0\x0a\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02");
+    gif.extend_from_slice(&[pixel, 1, 0]);
+  }
+  gif.push(0x3b);
+  let fonts = Fonts::default();
+  let image = ImageSource::from_bytes(&gif).expect("two valid frames");
+  let svg = render(
+    SvgOptions::builder()
+      .node(Node::image("a.gif"))
+      .images([("a.gif".into(), image)].into())
+      .viewport(Viewport::new((1, 1)))
+      .time_ms(100)
+      .fonts(&fonts)
+      .build(),
+  )
+  .expect("render the second frame");
+  fs::write(generated_path("svg_export_animation.svg"), &svg).expect("write golden");
+  assert_eq!(pixel(&rasterize_svg(svg, 1, 1), 0, 0), [255; 4]);
+}
