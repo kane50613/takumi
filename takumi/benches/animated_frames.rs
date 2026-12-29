@@ -13,23 +13,18 @@ fn frame_color(index: usize) -> [u8; 4] {
 }
 
 fn encoded_gif(frames: usize) -> Vec<u8> {
-  use gif::{DisposalMethod, Encoder, Frame};
-
-  let side = SIZE as u16;
+  use takumi::{
+    prelude::{AnimatedGifOptions, AnimationFrame, Bitmap},
+    write_animated_gif,
+  };
   let mut bytes = Vec::new();
-  let mut encoder = Encoder::new(&mut bytes, side, side, &[]).unwrap();
-
-  for index in 0..frames {
-    let [r, g, b, _] = frame_color(index);
-    let pixels = vec![0; SIZE as usize * SIZE as usize];
-    let mut frame = Frame::from_palette_pixels(side, side, pixels, [r, g, b], None);
-
-    frame.delay = 10;
-    frame.dispose = DisposalMethod::Background;
-    encoder.write_frame(&frame).unwrap();
-  }
-  drop(encoder);
-
+  let frames: Vec<_> = (0..frames)
+    .map(|index| {
+      let pixels = frame_color(index).repeat((SIZE * SIZE) as usize);
+      AnimationFrame::new(Bitmap::from_raw(SIZE, SIZE, pixels).unwrap(), 100)
+    })
+    .collect();
+  write_animated_gif(frames.into(), &mut bytes, AnimatedGifOptions::default()).unwrap();
   bytes
 }
 
