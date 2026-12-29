@@ -770,6 +770,8 @@ pub struct RenderNode {
   pub(crate) is_text_run: bool,
   /// The part it plays in a text control, if any.
   pub(crate) text_control: Option<TextControlBox>,
+  /// Preorder position in the finished box tree, including anonymous and generated boxes.
+  pub(crate) order: usize,
   /// The fragment items its inline content last laid out to.
   pub(crate) fragment_items: FragmentItemsCache,
   /// The shapes its inline items took when its inline content was last prepared.
@@ -1941,6 +1943,7 @@ impl RenderNode {
       is_flex_or_grid_item: false,
       is_text_run: false,
       text_control: None,
+      order: 0,
       fragment_items: FragmentItemsCache::default(),
       item_shapes: ItemShapes::default(),
     }
@@ -2127,12 +2130,14 @@ impl RenderNode {
     children: Box<[Self]>,
     layout_style: LayoutStyle,
   ) -> Self {
-    Self::anonymous(
+    let mut page = Self::anonymous(
       context,
       Some(Node::container([])),
       Some(children),
       Rc::new(layout_style),
-    )
+    );
+    page.number_boxes();
+    page
   }
 
   /// Blink's `CreateBlockNodeIfNeeded`: the children the `content` of a page-margin box styled
@@ -2374,6 +2379,7 @@ impl RenderNode {
   }
 
   /// Whether it is a text node without a tag, whose text belongs to its parent element.
+  #[cfg(feature = "paint-tree")]
   pub(crate) fn is_untagged_text(&self) -> bool {
     self
       .node
@@ -2386,6 +2392,16 @@ impl RenderNode {
     match self.origin {
       NodeOrigin::Authored { source_order } => Some(source_order),
       _ => None,
+    }
+  }
+
+  fn number_boxes(&mut self) {
+    let mut stack = vec![self];
+    let mut order = 0;
+    while let Some(node) = stack.pop() {
+      node.order = order;
+      order += 1;
+      stack.extend(node.children.iter_mut().flatten().rev());
     }
   }
 
@@ -2568,6 +2584,7 @@ impl RenderNode {
       &mut list_item_counts,
     );
 
+    tree.number_boxes();
     tree.make_root_element();
     if blockifies_children {
       for child in tree.children.iter_mut().flatten() {

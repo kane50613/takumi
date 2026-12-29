@@ -10,12 +10,10 @@ use super::{
 use crate::{
   Cache,
   context::RenderContext,
-  font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Size},
   layout::{
     inline::{
-      DecorationLine, DecorationLink, FragmentBackground, ImageGlyph, InlineBackgroundFragment,
-      ProcessedInlineSpan, TextFragment,
+      DecorationLine, FragmentBackground, ImageGlyph, InlineBackgroundFragment, TextFragment,
     },
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
     tree::RenderNode,
@@ -60,13 +58,7 @@ pub trait GlyphDevice: PaintDevice {
   fn write_hidden_text(&mut self, _run: &TextFragment<'_>, _frame: BoxFrame) {}
 
   /// Draws `run`'s glyphs in the block at `frame`, filled as `fill` says.
-  fn draw_glyph_run(
-    &mut self,
-    run: &TextFragment<'_>,
-    style: &SizedFontStyle,
-    fill: GlyphFill,
-    frame: BoxFrame,
-  );
+  fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame);
 
   /// Paints `background`'s `background-image` layers, clipped to `clip` under `transform`.
   fn fill_background_layers(
@@ -115,9 +107,6 @@ impl StripBackground<'_> {
 struct PaintedRun<'r> {
   run: &'r TextFragment<'r>,
   decorations: Vec<DecorationLine>,
-  style: &'r SizedFontStyle<'r>,
-  /// The spans around the run, innermost first.
-  chain: Option<&'r DecorationLink<'r>>,
 }
 
 /// A pass over a line's runs, and which of their pieces it draws.
@@ -211,7 +200,7 @@ impl PaintedInline<'_> {
       cache: self.node.context.cache(),
       runs: self
         .items
-        .runs(self.node.context.box_paint_offset(layout))
+        .runs(self.node, self.node.context.box_paint_offset(layout))
         .filter(|run| LineItem::of_run(run, layout).is_none_or(&keep))
         .collect(),
       background_fragments: self
@@ -230,19 +219,14 @@ impl PaintedInline<'_> {
 }
 
 impl InlineLines<'_> {
-  /// The items the layer of the span `layer` among `spans` paints, or the block itself for
-  /// `None`: those whose innermost span painting as a layer of its own is that one.
-  pub(crate) fn in_layer(
-    mut self,
-    spans: &[ProcessedInlineSpan<'_>],
-    layer: Option<usize>,
-  ) -> Self {
+  /// The items whose nearest enclosing layer is the one being painted.
+  pub(crate) fn in_layer(mut self, block: &RenderNode, layer: Option<usize>) -> Self {
     self
       .runs
-      .retain(|run| run.span_chain(spans).and_then(DecorationLink::layer) == layer);
+      .retain(|run| block.inline_layer(run.owner) == layer);
     self
       .background_fragments
-      .retain(|fragment| fragment.link.layer() == layer);
+      .retain(|fragment| block.inline_layer(fragment.owner().order) == layer);
     self
   }
 
@@ -253,14 +237,8 @@ impl InlineLines<'_> {
 
   /// Paints the text of the block at `frame`: span backgrounds, then every shadow before any
   /// glyph, as css-text-decor-3 asks.
-  pub fn paint(
-    &self,
-    spans: &[ProcessedInlineSpan<'_>],
-    style: &SizedFontStyle,
-    frame: BoxFrame,
-    device: &mut dyn GlyphDevice,
-  ) {
-    let runs = self.painted_runs(spans, style, frame, device, None);
+  pub fn paint(&self, frame: BoxFrame, device: &mut dyn GlyphDevice) {
+    let runs = self.painted_runs(frame, device, None);
 
     for fragment in &self.background_fragments {
       Self::paint_fragment(fragment, &runs, frame, device);
@@ -280,8 +258,6 @@ impl InlineLines<'_> {
   pub fn paint_background(
     &self,
     fragment: &InlineBackgroundFragment,
-    spans: &[ProcessedInlineSpan<'_>],
-    style: &SizedFontStyle,
     frame: BoxFrame,
     device: &mut dyn GlyphDevice,
   ) {
@@ -291,7 +267,7 @@ impl InlineLines<'_> {
       .background
       .is_some_and(|background| background.clips_text())
     {
-      self.painted_runs(spans, style, frame, device, Some(fragment))
+      self.painted_runs(frame, device, Some(fragment))
     } else {
       Vec::new()
     };
@@ -324,14 +300,8 @@ impl InlineLines<'_> {
 
   #[cfg(feature = "paint-tree")]
   /// Paints the text of the block at `frame`, shadows then glyphs, without the span backgrounds.
-  pub(crate) fn paint_glyphs(
-    &self,
-    spans: &[ProcessedInlineSpan<'_>],
-    style: &SizedFontStyle,
-    frame: BoxFrame,
-    device: &mut dyn GlyphDevice,
-  ) {
-    let runs = self.painted_runs(spans, style, frame, device, None);
+  pub(crate) fn paint_glyphs(&self, frame: BoxFrame, device: &mut dyn GlyphDevice) {
+    let runs = self.painted_runs(frame, device, None);
 
     Self::paint_runs(&runs, frame, device);
   }
@@ -343,16 +313,17 @@ impl InlineLines<'_> {
     for batch in runs.chunk_by(|left, right| {
       left.run.line_scale.scale == right.run.line_scale.scale
         && left
+          .run
           .style
           .painted_text_shadows()
-          .eq(right.style.painted_text_shadows())
+          .eq(right.run.style.painted_text_shadows())
     }) {
       let Some(first) = batch.first() else {
         continue;
       };
       let scale = first.run.line_scale.scale;
 
-      for shadow in first.style.painted_text_shadows() {
+      for shadow in first.run.style.painted_text_shadows() {
         device.set_role(PaintRole::TextShadow);
 
         // Blink paints a scaled line's glyphs, shadows included, through `text-fit`'s scale, and
@@ -387,25 +358,17 @@ impl InlineLines<'_> {
 impl InlineLines<'_> {
   /// Paints the glyphs and decorations of the visible runs of the block at `frame` into a
   /// [`GlyphDevice::fill_text_clip`] mask.
-  pub(crate) fn paint_mask(
-    &self,
-    spans: &[ProcessedInlineSpan<'_>],
-    style: &SizedFontStyle,
-    frame: BoxFrame,
-    device: &mut dyn GlyphDevice,
-  ) {
-    for painted in self.painted_runs(spans, style, frame, device, None) {
+  pub(crate) fn paint_mask(&self, frame: BoxFrame, device: &mut dyn GlyphDevice) {
+    for painted in self.painted_runs(frame, device, None) {
       painted.paint_mask(frame, device);
     }
   }
 
-  /// The runs that paint, `visibility: hidden` ones left out, each in its span's style or `style`.
+  /// The runs that paint, `visibility: hidden` ones left out.
   /// With `within`, only the runs that lie in that fragment, left out before their decorations are
   /// built.
   fn painted_runs<'r>(
     &'r self,
-    spans: &'r [ProcessedInlineSpan<'_>],
-    style: &'r SizedFontStyle,
     frame: BoxFrame,
     device: &dyn GlyphDevice,
     within: Option<&InlineBackgroundFragment>,
@@ -417,24 +380,20 @@ impl InlineLines<'_> {
       .runs
       .iter()
       .filter_map(|run| {
-        let style = run.style(spans).unwrap_or(style);
+        let style = &run.style;
 
         // A run of `visibility: hidden` text keeps its place on the line but paints nothing.
         if !style.parent.is_visible() {
           return None;
         }
 
-        let chain = run.span_chain(spans);
-
-        if within.is_some_and(|fragment| !PaintedRun::lies_within(chain, run.line_box, fragment)) {
+        if within.is_some_and(|fragment| !run.lies_in(fragment)) {
           return None;
         }
 
         Some(PaintedRun {
           run,
           decorations: run.decorations(self.cache, frame.layout, at, device_transform),
-          style,
-          chain,
         })
       })
       .collect()
@@ -488,7 +447,7 @@ impl<'c> FragmentBackground<'c> {
         &FillShape::Rect(snapped.size()),
         transform,
         &mut |mask| {
-          for painted in runs.iter().filter(|painted| painted.lies_in(fragment)) {
+          for painted in runs.iter().filter(|painted| painted.run.lies_in(fragment)) {
             painted.paint_mask(frame, mask);
           }
         },
@@ -505,47 +464,16 @@ impl<'c> FragmentBackground<'c> {
 }
 
 impl TextFragment<'_> {
-  /// The style of the span the run came from, when it came from one.
-  pub(crate) fn style<'s>(
-    &self,
-    spans: &'s [ProcessedInlineSpan<'_>],
-  ) -> Option<&'s SizedFontStyle<'s>> {
-    let span_id = self.brush.source_span_id?;
-
-    match spans.get(span_id as usize)? {
-      ProcessedInlineSpan::Text { style, .. } => Some(style),
-      _ => None,
-    }
-  }
-
-  /// The spans around the run, innermost first.
-  fn span_chain<'s, 'c>(
-    &self,
-    spans: &'s [ProcessedInlineSpan<'c>],
-  ) -> Option<&'s DecorationLink<'c>> {
-    spans.get(self.brush.source_span_id? as usize)?.chain()
+  fn lies_in(&self, fragment: &InlineBackgroundFragment) -> bool {
+    self.line_box == fragment.line_box
+      && self
+        .block
+        .inline_ancestors(self.owner)
+        .any(|node| node.order == fragment.owner().order)
   }
 }
 
 impl PaintedRun<'_> {
-  /// Whether the run sits inside `fragment`: within its span, on its line.
-  fn lies_in(&self, fragment: &InlineBackgroundFragment) -> bool {
-    Self::lies_within(self.chain, self.run.line_box, fragment)
-  }
-
-  /// Whether a run around `chain` on the line of `line_box` sits inside `fragment`.
-  fn lies_within(
-    chain: Option<&DecorationLink>,
-    line_box: (f32, f32),
-    fragment: &InlineBackgroundFragment,
-  ) -> bool {
-    chain.is_some_and(|chain| {
-      chain
-        .ancestors()
-        .any(|link| link.decoration.id == fragment.link.decoration.id)
-    }) && line_box == fragment.line_box
-  }
-
   /// Paints the run's glyphs and decorations into a `background-clip: text` mask, as Blink's
   /// `kTextClip` phase does: in black, without shadows or opacity.
   fn paint_mask(&self, frame: BoxFrame, device: &mut dyn GlyphDevice) {
@@ -558,18 +486,13 @@ impl PaintedRun<'_> {
     }
     match &self.run.image_glyph {
       Some(glyph) => paint_image_glyph(self.run, glyph, GlyphFill::Mask, frame, device),
-      None => device.draw_glyph_run(self.run, self.style, GlyphFill::Mask, frame),
+      None => device.draw_glyph_run(self.run, GlyphFill::Mask, frame),
     }
   }
 
   /// Paints what `pass` draws of the run: underline and overline, glyphs, then line-through.
   fn paint(&self, fill: GlyphFill, frame: BoxFrame, pass: RunPass, device: &mut dyn GlyphDevice) {
-    let PaintedRun {
-      run,
-      decorations,
-      style,
-      ..
-    } = self;
+    let PaintedRun { run, decorations } = self;
     let shadow_pass = pass != RunPass::Proper;
     let paints_decorations = pass.paints_decorations();
 
@@ -578,7 +501,7 @@ impl PaintedRun<'_> {
     if let Some(symbol_marker) = run.symbol_marker {
       if !shadow_pass {
         device.set_role(PaintRole::Text);
-        symbol_marker.paint(run, run.brush.color, frame, device);
+        symbol_marker.paint(run, run.style.color, frame, device);
       }
       return;
     }
@@ -603,7 +526,7 @@ impl PaintedRun<'_> {
             device.write_hidden_text(run, frame);
           }
         }
-        None => device.draw_glyph_run(run, style, fill, frame),
+        None => device.draw_glyph_run(run, fill, frame),
       }
     }
 

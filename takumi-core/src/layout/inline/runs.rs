@@ -2,7 +2,7 @@
 
 use crate::{
   geometry::{ComputedLayout, PathCommand},
-  layout::{intercept::skips_ink, list_marker::SymbolMarker},
+  layout::intercept::skips_ink,
   resources::{
     cache::Cache,
     font::{
@@ -14,10 +14,10 @@ use crate::{
   style::{Affine, Color},
 };
 use skrifa::{FontRef, MetadataProvider, instance::LocationRef, raw::types::F2Dot14};
-use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::RefCell, ops::Range, sync::Arc};
 
 use super::{
-  ImageGlyph, InlineBrush, TextFragment,
+  TextFragment,
   decorations::{DecorationLine, DecorationSpace},
 };
 
@@ -59,10 +59,8 @@ pub(super) fn glyph_skips_ink(text: &str, cluster: Range<usize>) -> bool {
     .is_none_or(skips_ink)
 }
 
-/// The font, metrics and brush runs draw in, which every run of a render drawing alike shares.
+/// The font and metrics runs draw in, which every run of a render drawing alike shares.
 pub struct TextFace {
-  /// Paint attributes carried by the run.
-  pub brush: InlineBrush,
   /// Vertical font metrics for the run.
   pub metrics: RunMetrics,
   /// Font size the run was shaped at, in pixels.
@@ -78,11 +76,6 @@ pub struct TextFace {
   pub synthetic_skew: Option<f32>,
   /// Normalized variation coordinates the run was shaped at.
   pub(crate) normalized_coords: Vec<F2Dot14>,
-  /// The shape a symbol marker's run paints instead of its glyphs, which are spaces.
-  pub(crate) symbol_marker: Option<SymbolMarker>,
-  /// The image a grapheme cluster the render draws as an image paints instead of its glyphs,
-  /// which are spaces.
-  pub(crate) image_glyph: Option<Rc<ImageGlyph>>,
   // Accessor, not a `pub` field: the backing font bytes stay out of the public API.
   pub(super) font_data: FontBlob,
   /// The glyphs its runs draw, resolved once for ink and paint.
@@ -104,10 +97,9 @@ impl TextFace {
     }
   }
 
-  /// Whether `other` draws in the same face, metrics, brush and symbol, wherever it draws.
+  /// Whether `other` draws in the same face and metrics, wherever it draws.
   pub(super) fn same_face(&self, other: &Self) -> bool {
     self.font_id() == other.font_id()
-      && self.brush == other.brush
       && self.metrics == other.metrics
       && self.font_size == other.font_size
       && self.font_index == other.font_index
@@ -115,9 +107,6 @@ impl TextFace {
       && self.synthetic_bold == other.synthetic_bold
       && self.synthetic_skew == other.synthetic_skew
       && self.normalized_coords == other.normalized_coords
-      && self.symbol_marker == other.symbol_marker
-      && self.image_glyph.is_none()
-      && other.image_glyph.is_none()
   }
 
   /// Font bytes for `skrifa::FontRef::from_index`, paired with [`Self::font_index`].

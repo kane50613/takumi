@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use super::outlines::{OutlineGlyph, RunOutline};
 use crate::{
   geometry::{ComputedLayout, PathCommand, Point},
-  layout::inline::{ProcessedInlineSpan, TextFragment},
+  layout::inline::TextFragment,
   resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
   style::{Affine, Color},
 };
@@ -72,7 +72,7 @@ impl TextFragment<'_> {
       let resolved = self.resolved_glyph(glyph.id)?;
       let paint = match resolved.as_ref() {
         ResolvedGlyph::Outline(outline) => {
-          let layers = self.resolve_color_layers(outline, self.brush.color);
+          let layers = self.resolve_color_layers(outline, self.style.color);
 
           if layers.is_empty() {
             GlyphPaint::Outline {
@@ -124,33 +124,33 @@ impl TextFragment<'_> {
       })
   }
 
-  /// Source order of the element the run's text belongs to.
-  pub(super) fn element(&self, spans: &[ProcessedInlineSpan<'_>]) -> Option<usize> {
-    let span_id = self.brush.source_span_id?;
-
-    match spans.get(span_id as usize)? {
-      ProcessedInlineSpan::Text { element, .. } => *element,
-      _ => None,
-    }
+  /// The element owning this text, excluding the formatting context itself.
+  pub(super) fn element(&self) -> Option<usize> {
+    self
+      .text_node()?
+      .source_order()
+      .filter(|_| !self.node.is_untagged_text())
+      .or_else(|| {
+        self
+          .block
+          .inline_ancestors(self.owner)
+          .last()?
+          .source_order()
+      })
   }
 
   /// The run's text without the bidi marks layout inserts.
-  pub(super) fn text(&self, text: &str, spans: &[ProcessedInlineSpan<'_>]) -> String {
-    let (_, slice) = self.text_slice(text, spans);
+  pub(super) fn text(&self) -> String {
+    let (_, slice) = self.text_slice();
 
     slice.chars().filter(|c| !is_bidi_mark(*c)).collect()
   }
 
-  /// Where each glyph's cluster starts in [`Self::text`], in UTF-16 code units; every glyph is
-  /// `None` when the shaper's clusters could not be matched to the glyphs.
-  pub(super) fn glyph_clusters(
-    &self,
-    text: &str,
-    spans: &[ProcessedInlineSpan<'_>],
-  ) -> Vec<Option<u32>> {
+  /// Where each glyph's cluster starts in [`Self::text`], in UTF-16 code units; every glyph outside the source slice is `None`.
+  pub(super) fn glyph_clusters(&self) -> Vec<Option<u32>> {
     let clusters = self.clusters();
 
-    let (start, slice) = self.text_slice(text, spans);
+    let (start, slice) = self.text_slice();
     let mut units = vec![0; slice.len() + 1];
     let mut count = 0;
 
@@ -172,29 +172,16 @@ impl TextFragment<'_> {
   }
 
   /// The run's slice of `text` and the byte offset it starts at.
-  fn text_slice<'t>(&self, text: &'t str, spans: &[ProcessedInlineSpan<'_>]) -> (usize, &'t str) {
-    let Range { start, end } = self.text_range(spans);
+  fn text_slice(&self) -> (usize, &str) {
+    let text = self.items.text();
+    let Range { start, end } = self.text_range.clone();
+    if start >= self.items.generated_text_start && self.has_text_owner {
+      return (start, "");
+    }
     let end = end.min(text.len());
     let start = text.ceil_char_boundary(start.min(end));
     let end = text.floor_char_boundary(end);
 
     (start, &text[start..end])
-  }
-
-  /// The run's byte range narrowed to the span it was shaped for, since several spans can share
-  /// one run.
-  fn text_range(&self, spans: &[ProcessedInlineSpan<'_>]) -> Range<usize> {
-    let range = self.text_range.clone();
-
-    match self
-      .brush
-      .source_span_id
-      .and_then(|id| spans.get(id as usize))
-    {
-      Some(ProcessedInlineSpan::Text { byte_range, .. }) => {
-        range.start.max(byte_range.start)..range.end.min(byte_range.end)
-      }
-      _ => range,
-    }
   }
 }

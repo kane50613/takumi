@@ -430,7 +430,7 @@ impl DecorationPlacement {
   /// root box, or the spans of `spans`, outermost first, that decorate it. Each box comes with
   /// its baseline.
   pub(super) fn for_run(
-    (run, span): (&TextItem, Range<f32>),
+    (run, applied, span): (&TextItem, &AppliedTextDecorations, Range<f32>),
     glyphs: Affine,
     content: Point<f32>,
     (text_font, scale): (BoxFont, f32),
@@ -438,7 +438,7 @@ impl DecorationPlacement {
     spans: &[(BoxFont, f32)],
     insets: Vec<DecorationInset>,
   ) -> Self {
-    let decorations = run.brush.decorations.as_slice();
+    let decorations = applied.as_slice();
 
     if decorations.is_empty() {
       return Self::default();
@@ -509,6 +509,7 @@ impl TextFragment<'_> {
     } = space;
     let content = layout.content_box_offset();
     let mut lines = self.decoration_lines(
+      &self.node.context.text_decorations,
       placement,
       transform,
       device * transform,
@@ -516,7 +517,13 @@ impl TextFragment<'_> {
       false,
     );
 
-    if self.brush.decoration_skip_ink == TextDecorationSkipInk::None {
+    if self
+      .style
+      .parent
+      .misc_inherited_data
+      .text_decoration_skip_ink
+      == TextDecorationSkipInk::None
+    {
       return lines;
     }
 
@@ -551,6 +558,7 @@ impl TextItem {
   /// The run's decoration lines at `placement`, uncut, or the reach of their ink for overflow.
   pub(crate) fn decoration_lines(
     &self,
+    applied: &AppliedTextDecorations,
     placement: &DecorationPlacement,
     transform: Affine,
     output: Affine,
@@ -561,9 +569,7 @@ impl TextItem {
       return Vec::new();
     }
 
-    self
-      .brush
-      .decorations
+    applied
       .as_slice()
       .iter()
       .zip(&placement.boxes)

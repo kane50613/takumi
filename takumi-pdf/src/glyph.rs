@@ -45,7 +45,7 @@ impl<'r> ColorGlyphs<'r> {
 
       match run.resolved_glyph(glyph.id).map(AsRef::as_ref) {
         Some(ResolvedGlyph::Outline(outline)) => {
-          for (color, paths) in run.resolve_color_layers(outline, run.brush.color) {
+          for (color, paths) in run.resolve_color_layers(outline, run.style.color) {
             let placed = paths
               .iter()
               .map(|command| command.map_points(|point| point + at));

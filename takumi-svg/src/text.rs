@@ -6,8 +6,7 @@ use std::io;
 
 use takumi_core::{
   context::RenderContext,
-  font_style::SizedFontStyle,
-  layout::inline::{InlineBoxKind, ProcessedInlineSpan, TextFragment},
+  layout::inline::TextFragment,
   painter::{BoxFrame, OwnContent},
   path_data::path_data,
   resources::{font::FontError, glyph::ResolvedGlyph, image::to_data_url},
@@ -34,37 +33,28 @@ pub(crate) fn emit_inline_content(
   let painted = painted.map_err(font_error)?;
 
   DocumentDevice::paint(doc, |device| {
-    painted.paint(&font_style, frame.origin, device);
+    painted.paint(frame.origin, device);
   })?;
 
   if !matches!(content, OwnContent::Inline(..)) {
     return Ok(());
   }
 
-  for inline_box in painted
-    .inline_boxes()
-    .iter()
-    .filter(|inline_box| inline_box.kind == InlineBoxKind::InFlow)
-  {
-    if let Some(ProcessedInlineSpan::Box(item)) = painted.spans.get(inline_box.id as usize) {
-      emit_inline_box(inline_box, item, frame, doc)?;
-    }
+  for (_, replaced) in painted.replaced_boxes() {
+    emit_inline_box(replaced, frame, doc)?;
   }
   Ok(())
 }
 
 /// The `-webkit-text-stroke` a run carries. A span may set it for itself, so it
 /// comes off the run; the join is a box-level property and stays with the node.
-pub(crate) fn run_stroke(
-  run: &TextFragment<'_>,
-  font_style: &SizedFontStyle,
-) -> Option<GlyphStroke> {
-  let brush = &run.brush;
+pub(crate) fn run_stroke(run: &TextFragment<'_>) -> Option<GlyphStroke> {
+  let text_style = &run.style;
 
-  (brush.stroke_width > 0.0 && brush.stroke_color.0[3] != 0).then_some(GlyphStroke {
-    color: Rgba(brush.stroke_color.0),
-    width: brush.stroke_width,
-    join: font_style.parent.misc_inherited_data.stroke_linejoin,
+  (text_style.stroke_width > 0.0 && text_style.text_stroke_color.0[3] != 0).then_some(GlyphStroke {
+    color: Rgba(text_style.text_stroke_color.0),
+    width: text_style.stroke_width,
+    join: run.style.parent.misc_inherited_data.stroke_linejoin,
   })
 }
 
@@ -110,14 +100,13 @@ pub(crate) fn emit_run_strokes(
 /// suppresses bitmaps/COLR; `stroke` adds `-webkit-text-stroke` to outlines.
 pub(crate) fn emit_run_glyphs(
   run: &TextFragment<'_>,
-  font_style: &SizedFontStyle,
   frame: BoxFrame,
   color_override: Option<Rgba>,
   stroke: Option<GlyphStroke>,
   doc: &mut SvgDocument,
 ) -> io::Result<()> {
-  let fill_color = run.brush.color;
-  let bold_join = font_style.parent.misc_inherited_data.stroke_linejoin;
+  let fill_color = run.style.color;
+  let bold_join = run.style.parent.misc_inherited_data.stroke_linejoin;
 
   // Outline glyphs become `<use>` references to interned outlines, other glyphs paint their own.
   let fill = color_override.unwrap_or(Rgba(fill_color.0));

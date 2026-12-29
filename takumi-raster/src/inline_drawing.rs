@@ -1,36 +1,25 @@
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Point},
-  layout::{
-    inline_box::{ReplacedInlineBox, resolve_inline_box},
-    tree::RenderNode,
-  },
+  layout::{inline_box::ReplacedInlineBox, tree::RenderNode},
   paint_chunk::OutlineRange,
 };
 
 use crate::{
   Canvas, CanvasDevice, RasterContext, Result, draw_box_shell,
-  layout::inline::{InlineBoxItem, InlineBoxKind, ProcessedInlineSpan, VisualInlineBox},
   node_paint::draw_image_node_content,
   painter::{BoxPainter, OwnContent},
   style::Affine,
 };
 
 fn draw_inline_box(
-  inline_box: &VisualInlineBox,
-  item: &InlineBoxItem<'_>,
-  container: Layout,
-  canvas: &mut Canvas,
-  transform: Affine,
-) -> Result<()> {
-  let Some(ReplacedInlineBox {
+  ReplacedInlineBox {
     node,
     layout,
     offset,
-  }) = resolve_inline_box(inline_box, item, container)
-  else {
-    return Ok(());
-  };
-
+  }: ReplacedInlineBox<'_>,
+  canvas: &mut Canvas,
+  transform: Affine,
+) -> Result<()> {
   if !node.paints_own_box() {
     return Ok(());
   }
@@ -81,21 +70,15 @@ pub(crate) fn draw_own_content(
   let painted = painted?;
 
   CanvasDevice::paint(canvas, context, |device| {
-    painted.paint(&font_style, Point::ZERO, device);
+    painted.paint(Point::ZERO, device);
   })?;
 
   if !matches!(content, OwnContent::Inline(..)) {
     return Ok(());
   }
 
-  for positioned in painted
-    .inline_boxes()
-    .iter()
-    .filter(|positioned| positioned.kind == InlineBoxKind::InFlow)
-  {
-    if let Some(ProcessedInlineSpan::Box(item)) = painted.spans.get(positioned.id as usize) {
-      draw_inline_box(positioned, item, layout, canvas, context.transform)?;
-    }
+  for (_, replaced) in painted.replaced_boxes() {
+    draw_inline_box(replaced, canvas, context.transform)?;
   }
   Ok(())
 }

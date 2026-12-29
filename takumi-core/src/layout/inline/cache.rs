@@ -14,10 +14,6 @@ impl InlineLayoutCache {
   pub(crate) fn share_face(&self, face: TextFace) -> Rc<TextFace> {
     const RECENT_FACES: usize = 16;
 
-    if face.image_glyph.is_some() {
-      return Rc::new(face);
-    }
-
     let mut faces = self.faces.borrow_mut();
     let held = faces.iter().rposition(|shared| shared.same_face(&face));
     let face = held

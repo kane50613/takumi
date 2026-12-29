@@ -19,13 +19,11 @@ use takumi_core::{
   style::BlurType,
 };
 use takumi_core::{
-  font_style::SizedFontStyle,
   geometry::{ComputedLayout as Layout, PathCommand, Point, Rect, Size},
   layout::{
     background_image_geometry::{BackgroundLayer, ImageTiling},
     border::BorderProperties,
-    inline::{ImageGlyph, InlineBoxKind, ProcessedInlineSpan, TextFragment},
-    inline_box::resolve_inline_box,
+    inline::{ImageGlyph, TextFragment},
     tree::{NodeOrigin, RenderNode},
   },
   paint::{ConicGradientTile, SpreadMethod},
@@ -1291,8 +1289,8 @@ impl Emitter<'_> {
     frame: BoxFrame,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
-    visit_inline_layout((node, content), frame.layout, |painted, font_style| {
-      self.draw_runs(node, painted, frame, font_style, surface);
+    visit_inline_layout((node, content), frame.layout, |painted| {
+      self.draw_runs(node, painted, frame, surface);
 
       if let OwnContent::Inline(..) = content {
         self.emit_inline_boxes(node, painted, frame, surface);
@@ -1308,7 +1306,6 @@ impl Emitter<'_> {
     node: &RenderNode,
     painted: &PaintedInline<'_>,
     frame: BoxFrame,
-    font_style: &SizedFontStyle,
     surface: &mut Surface,
   ) {
     let frame = painted.frame(frame.origin);
@@ -1320,13 +1317,10 @@ impl Emitter<'_> {
       text: Some(painted.text()),
       shadow: None,
       through: None,
-      content: Some(PaintedContent {
-        owner: node,
-        spans: &painted.spans,
-      }),
+      content: Some(node),
     };
 
-    lines.paint(&painted.spans, font_style, frame, &mut device);
+    lines.paint(frame, &mut device);
   }
 
   /// Paints the inline layout's replaced boxes.
@@ -1345,16 +1339,8 @@ impl Emitter<'_> {
     // Marked content does not nest, so each box takes the caller's region over and hands it back.
     let owner_tagged = self.tagged && draws(&OwnContent::of(owner));
 
-    for positioned in painted
-      .inline_boxes()
-      .iter()
-      .filter(|positioned| positioned.kind == InlineBoxKind::InFlow)
-    {
-      let Some(ProcessedInlineSpan::Box(item)) = painted.spans.get(positioned.id as usize) else {
-        continue;
-      };
-      let node = item.render_node;
-
+    for (positioned, replaced) in painted.replaced_boxes() {
+      let node = replaced.node;
       // An in-flow box belongs to the page that owns its line, like the glyph
       // runs beside it.
       if positioned.line_baseline.is_some_and(|baseline| {
@@ -1369,10 +1355,6 @@ impl Emitter<'_> {
       }) {
         continue;
       }
-      let Some(replaced) = resolve_inline_box(positioned, item, layout) else {
-        continue;
-      };
-
       // The opacity and `filter` `emit_box` would apply.
       let opacity = node.context.style.svg_data.opacity.0;
       let faded = opacity < 1.0;
@@ -2391,13 +2373,7 @@ struct TextDevice<'e, 'x, 's, 'a> {
   /// in place of its own paint.
   through: Option<Rc<[GlyphBackground]>>,
   /// Where the glyphs come from, unless they only draw a mask.
-  content: Option<PaintedContent<'e>>,
-}
-
-/// The inline content a [`TextDevice`] paints for `owner`.
-struct PaintedContent<'e> {
-  owner: &'e RenderNode,
-  spans: &'e [ProcessedInlineSpan<'e>],
+  content: Option<&'e RenderNode>,
 }
 
 impl TextDevice<'_, '_, '_, '_> {
@@ -2471,21 +2447,23 @@ impl TextDevice<'_, '_, '_, '_> {
 
   /// A run's visible `-webkit-text-stroke`, in `color` when a shadow recolours it.
   fn text_stroke(&self, shaped: &TextFragment<'_>, color: Option<Color>) -> Option<Stroke> {
-    let brush = &shaped.brush;
+    let text_style = &shaped.style;
 
-    if brush.stroke_width <= 0.0 || brush.stroke_color.0[3] == 0 {
+    if text_style.stroke_width <= 0.0 || text_style.text_stroke_color.0[3] == 0 {
       return None;
     }
 
     let stroke_fill = fill_from_rgba(
-      self.emitter.filtered(color.unwrap_or(brush.stroke_color)),
+      self
+        .emitter
+        .filtered(color.unwrap_or(text_style.text_stroke_color)),
       1.0,
     );
 
     Some(Stroke::solid(
       stroke_fill.paint,
       stroke_fill.opacity,
-      brush.stroke_width,
+      text_style.stroke_width,
     ))
   }
 }
@@ -2710,13 +2688,7 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
     }
   }
 
-  fn draw_glyph_run(
-    &mut self,
-    run: &TextFragment<'_>,
-    _style: &SizedFontStyle,
-    fill: GlyphFill,
-    frame: BoxFrame,
-  ) {
+  fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
     let (fills, with_paint) = match (fill, &self.through) {
       (GlyphFill::Mask, Some(through)) => (Some(Rc::clone(through)), false),
       (GlyphFill::Text | GlyphFill::Mask, _) => (None, true),
@@ -2756,17 +2728,11 @@ impl TextDevice<'_, '_, '_, '_> {
   /// one makes the run an artifact. Only a run that `speaks` carries it, so a shadow does not.
   fn read_run(&mut self, run: &TextFragment<'_>, speaks: bool, draw: impl FnOnce(&mut Self)) {
     let emitter = self.emitter;
-    let alternative = self.content.as_ref().and_then(|content| {
-      let id = run.brush.source_span_id?;
-      let ProcessedInlineSpan::Text {
-        alternative_text, ..
-      } = content.spans.get(id as usize)?
-      else {
-        return None;
-      };
-
-      Some((content.owner, alternative_text.as_ref()?))
-    });
+    let alternative = self.content.zip(
+      run
+        .text_node()
+        .and_then(|node| node.alternative_text.as_ref()),
+    );
     let Some((owner, alternative)) = alternative.filter(|_| emitter.tagged) else {
       return draw(self);
     };
@@ -2825,7 +2791,7 @@ impl TextDevice<'_, '_, '_, '_> {
     let shadow_color = self.shadow.map(|shadow| shadow.color);
     let rgba = self
       .emitter
-      .filtered(shadow_color.unwrap_or(run.brush.color));
+      .filtered(shadow_color.unwrap_or(run.style.color));
     let paint = fill_from_rgba(rgba, 1.0);
     let colors = shadow_color.map(|_| {
       ColorGlyphs::of(
@@ -2916,7 +2882,13 @@ impl TextDevice<'_, '_, '_, '_> {
         None => match text_stroke {
           Some(text_stroke) => {
             // The stroke pass is outlined, so the text layer holds the text once.
-            for phase in run.brush.paint_order.text_phases() {
+            for phase in run
+              .style
+              .parent
+              .svg_inherited_data
+              .paint_order
+              .text_phases()
+            {
               match phase {
                 PaintPhase::Fill => {
                   surface.set_fill(Some(paint.clone()));
@@ -3126,7 +3098,7 @@ fn background_stroke(shaped: &TextFragment<'_>, fill: &Fill) -> Option<Stroke> {
   let width = shaped
     .synthetic_bold
     .unwrap_or(0.0)
-    .max(shaped.brush.stroke_width);
+    .max(shaped.style.stroke_width);
 
   (width > 0.0).then(|| Stroke::solid(fill.paint.clone(), fill.opacity, width))
 }

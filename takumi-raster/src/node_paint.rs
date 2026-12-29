@@ -32,8 +32,8 @@ use crate::{
 
 use super::{
   BackgroundTile, BorderProperties, Canvas, CanvasViewport, ColorTile, PaintSource, RenderContext,
-  SizedFontStyle, TileLayer, TileLayers, background_image_layers, collect_background_layers,
-  draw_image, rasterize_layers,
+  TileLayer, TileLayers, background_image_layers, collect_background_layers, draw_image,
+  rasterize_layers,
 };
 
 use crate::{
@@ -539,7 +539,6 @@ impl<'c> CanvasDevice<'c> {
   fn draw_glyphs(
     &mut self,
     run: &TextFragment<'_>,
-    style: &SizedFontStyle,
     fill: GlyphFill,
     frame: BoxFrame,
   ) -> Result<()> {
@@ -547,10 +546,10 @@ impl<'c> CanvasDevice<'c> {
     let offset = frame.layout.content_box_offset();
     let (color, stroke_color) = match fill {
       GlyphFill::Mask => (Color::black(), Color::black()),
-      GlyphFill::Text => (run.brush.color, run.brush.stroke_color),
+      GlyphFill::Text => (run.style.color, run.style.text_stroke_color),
     };
     // A span may set `-webkit-text-stroke` for itself, so it comes off the run.
-    let stroke = (run.brush.stroke_width, stroke_color);
+    let stroke = (run.style.stroke_width, stroke_color);
     let placed = |glyph: &PositionedGlyph| Point {
       x: offset.x + glyph.x,
       y: offset.y + glyph.y,
@@ -564,7 +563,7 @@ impl<'c> CanvasDevice<'c> {
       let cast = self.transform * Affine::translation(shadow.offset_x, shadow.offset_y);
       let text_stroke = (stroke.0 > 0.0).then(|| Stroke {
         width: stroke.0,
-        line_join: style.parent.misc_inherited_data.stroke_linejoin,
+        line_join: run.style.parent.misc_inherited_data.stroke_linejoin,
         ..Stroke::default()
       });
       let mut coverages = Vec::with_capacity(run.glyphs().len());
@@ -622,7 +621,13 @@ impl<'c> CanvasDevice<'c> {
     let palettes = font.color_palettes();
     let palette = palettes.get(0);
 
-    for phase in run.brush.paint_order.text_phases() {
+    for phase in run
+      .style
+      .parent
+      .svg_inherited_data
+      .paint_order
+      .text_phases()
+    {
       if phase == PaintPhase::Stroke && stroke.0 <= 0.0 {
         continue;
       }
@@ -633,7 +638,7 @@ impl<'c> CanvasDevice<'c> {
             phase,
             content,
             self.canvas,
-            style,
+            &run.style,
             stroke,
             run.font_size,
             transform,
@@ -982,14 +987,8 @@ impl GlyphDevice for CanvasDevice<'_> {
     self.shadow = None;
   }
 
-  fn draw_glyph_run(
-    &mut self,
-    run: &TextFragment<'_>,
-    style: &SizedFontStyle,
-    fill: GlyphFill,
-    frame: BoxFrame,
-  ) {
-    if let Err(error) = self.draw_glyphs(run, style, fill, frame) {
+  fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
+    if let Err(error) = self.draw_glyphs(run, fill, frame) {
       self.error.get_or_insert(error);
     }
   }

@@ -17,9 +17,9 @@ use std::{
 use skrifa::FontRef;
 
 use super::{
+  ImageGlyph,
   background::{BackgroundItem, InlineBackgroundFragment},
   decorations::DecorationPlacement,
-  items::{InlineSpans, ProcessedInlineSpan},
   metrics::VisualInlineBox,
   outline::{InlineOutlineRect, OutlineOrder},
   runs::{
@@ -31,8 +31,9 @@ use super::{
 use crate::sort_key::sort_by;
 use crate::{
   context::{BoxId, RenderContext},
+  font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Size},
-  layout::tree::RenderNode,
+  layout::{list_marker::SymbolMarker, node::Node, tree::RenderNode},
   resources::{
     font::FontError,
     glyph::{GlyphTable, ResolvedGlyph},
@@ -46,7 +47,8 @@ pub struct FragmentItems {
   /// The text layout shaped, then the ellipses and hyphens it generated.
   pub(crate) text: String,
   /// Where the generated text starts in `text`.
-  generated_text_start: usize,
+  #[cfg(feature = "paint-tree")]
+  pub(crate) generated_text_start: usize,
   /// Each line box's top and bottom, below the content box's top.
   line_boxes: Vec<(f32, f32)>,
   /// The first and last shown line's baselines, below the content box's top; `None` when it has
@@ -149,6 +151,11 @@ impl ContentBox {
 
 /// A glyph run on its line: Blink's `FragmentItem` of type `kText`.
 pub struct TextItem {
+  /// An ellipsis next to a replaced box takes its font but has no text owner.
+  pub(crate) has_text_owner: bool,
+  pub(crate) owner: usize,
+  pub(crate) symbol_marker: Option<SymbolMarker>,
+  pub(crate) image_glyph: Option<Rc<ImageGlyph>>,
   /// Font instance that shaped these glyphs.
   pub face: Rc<TextFace>,
   /// Start of the run from the line origin.
@@ -174,8 +181,13 @@ impl Deref for TextItem {
 
 /// A text item and its glyphs borrowed for one paint pass.
 pub struct TextFragment<'a> {
+  /// The box whose style paints this fragment.
+  pub node: &'a RenderNode,
+  /// The resolved text style of the box.
+  pub style: SizedFontStyle<'a>,
+  pub(crate) block: &'a RenderNode,
   item: &'a TextItem,
-  store: &'a GlyphStore,
+  pub(crate) items: &'a FragmentItems,
   resolved: Ref<'a, GlyphTable>,
   pub(crate) paint_offset: Point<f32>,
   #[cfg(feature = "paint-tree")]
@@ -190,14 +202,19 @@ impl Deref for TextFragment<'_> {
 }
 
 impl TextFragment<'_> {
+  /// The text node, absent when an atomic box lends its style to an ellipsis.
+  pub fn text_node(&self) -> Option<&RenderNode> {
+    self.has_text_owner.then_some(self.node)
+  }
+
   /// Positioned glyphs in visual order.
   pub fn glyphs(&self) -> impl ExactSizeIterator<Item = PositionedGlyph> {
-    self.store.glyphs(&self.item.glyphs)
+    self.items.glyphs.glyphs(&self.item.glyphs)
   }
 
   /// Source bytes of each glyph in visual order.
   pub fn clusters(&self) -> impl ExactSizeIterator<Item = Range<usize>> {
-    self.store.clusters(&self.item.glyphs)
+    self.items.glyphs.clusters(&self.item.glyphs)
   }
 
   /// The glyph outline or bitmap resolved during layout.
@@ -438,24 +455,11 @@ impl FragmentItems {
     &self,
     node: &RenderNode,
   ) -> (Vec<MeasuredInlineRun<'_>>, Vec<MeasuredInlineBox>) {
-    let spans = node.inline_spans(self);
     let mut runs = Vec::with_capacity(self.text_items.len());
 
     for item in &self.text_items {
       let face = &item.face;
-      let span = face
-        .brush
-        .source_span_id
-        .and_then(|id| spans.spans.get(id as usize));
-      let text_range = match span {
-        Some(ProcessedInlineSpan::Text { byte_range, .. })
-          if item.text_range.start < self.generated_text_start =>
-        {
-          item.text_range.start.max(byte_range.start)..item.text_range.end.min(byte_range.end)
-        }
-        _ => item.text_range.clone(),
-      };
-      let text = slice_text_at_char_boundaries(&self.text, text_range);
+      let text = slice_text_at_char_boundaries(&self.text, item.text_range.clone());
 
       if text.is_empty() {
         continue;
@@ -465,9 +469,14 @@ impl FragmentItems {
       let scale = line_scale.scale;
       let origin = line_scale.layout_origin - self.content_box.offset;
       let top = item.baseline - face.metrics.ascent;
-      let link = match span {
-        Some(ProcessedInlineSpan::Text { link, .. }) => link.clone(),
-        _ => None,
+      let link = if item.has_text_owner {
+        node
+          .box_path(item.owner)
+          .filter_map(|ancestor| ancestor.node.as_ref().and_then(Node::href))
+          .last()
+          .map(Arc::from)
+      } else {
+        None
       };
 
       runs.push(MeasuredInlineRun {
@@ -485,10 +494,9 @@ impl FragmentItems {
       .inline_boxes
       .iter()
       .filter(|inline_box| {
-        !matches!(
-          spans.spans.get(inline_box.id as usize),
-          Some(ProcessedInlineSpan::Box(item)) if item.render_node.is_inline_content_box()
-        )
+        !node
+          .box_at(inline_box.id)
+          .is_some_and(RenderNode::is_inline_content_box)
       })
       .map(|inline_box| MeasuredInlineBox {
         x: inline_box.x,
@@ -509,55 +517,82 @@ impl FragmentItems {
     Ok(())
   }
 
-  pub(crate) fn runs(&self, paint_offset: Point<f32>) -> impl Iterator<Item = TextFragment<'_>> {
+  pub(crate) fn runs<'a>(
+    &'a self,
+    block: &'a RenderNode,
+    paint_offset: Point<f32>,
+  ) -> impl Iterator<Item = TextFragment<'a>> {
     self
       .text_items
       .iter()
       .enumerate()
-      .map(move |(index, item)| {
+      .filter_map(move |(index, item)| {
         #[cfg(not(feature = "paint-tree"))]
         let _ = index;
-        TextFragment {
+        let node = block.box_at(item.owner)?;
+        Some(TextFragment {
+          node,
+          block,
+          style: SizedFontStyle::from_style(&node.context.style, &node.context),
           item,
-          store: &self.glyphs,
+          items: self,
           resolved: item.glyph_table.borrow(),
           paint_offset,
           #[cfg(feature = "paint-tree")]
           index,
-        }
+        })
       })
   }
 
-  pub(crate) fn backgrounds<'c>(
-    &self,
-    spans: &InlineSpans<'c>,
-  ) -> Vec<InlineBackgroundFragment<'c>> {
-    if self.backgrounds.is_empty() {
-      return Vec::new();
-    }
-    let links = spans.links();
+  pub(crate) fn backgrounds<'c>(&self, block: &'c RenderNode) -> Vec<InlineBackgroundFragment<'c>> {
     self
       .backgrounds
       .iter()
-      .filter_map(|item| Some(item.resolve(Rc::clone(links.get(&item.span)?))))
+      .filter_map(|item| Some(item.resolve(block.box_at(item.span)?)))
       .collect()
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use std::rc::Rc;
+  use std::{collections::BTreeMap, rc::Rc};
 
   use crate::{
-    geometry::{AvailableSpace, NodeId, Size},
+    geometry::{AvailableSpace, NodeId, Point, Size},
     layout::{
       inline::testing::{render_tree, span},
+      node::Node,
       tree::LayoutResults,
     },
   };
 
   #[test]
-  fn spans_share_a_face_only_when_their_runs_draw_alike() {
+  fn a_shared_face_preserves_colors_and_links() {
+    let link = Node::container([span("inside")])
+      .with_class_name("span")
+      .with_attributes(BTreeMap::from([(
+        "href".into(),
+        "https://example.com".into(),
+      )]));
+    let block = render_tree(
+      [link, span("outside").with_class_name("other")],
+      ".span {color: red} .other { display: inline; color: blue }",
+    );
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let items = block
+      .fragment_items_in(results.layout(NodeId::ROOT).unwrap())
+      .unwrap();
+    let runs: Vec<_> = items.runs(&block, Point::ZERO).collect();
+    assert_eq!(runs.len(), 2);
+    assert!(Rc::ptr_eq(&runs[0].face, &runs[1].face));
+    assert_ne!(runs[0].style.color, runs[1].style.color);
+    let (measured, _) = items.measure_runs(&block);
+    assert_eq!(measured[0].link.as_deref(), Some("https://example.com"));
+    assert_eq!(measured[1].link, None);
+  }
+
+  #[test]
+  fn items_with_different_owners_share_the_same_face() {
     let mut spans: Vec<_> = (0..40).map(|_| span("a ")).collect();
 
     spans.push(span("aa bb cc dd ee ff"));
@@ -581,7 +616,7 @@ mod tests {
         faces.push(&item.face);
       }
     }
-    assert_eq!(faces.len(), 41);
+    assert_eq!(faces.len(), 1);
     assert!(items.text_items.len() > 41);
   }
 }

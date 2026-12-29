@@ -201,9 +201,7 @@ impl<'r> TextMask<'r> {
     };
     let painted = painted?;
 
-    painted
-      .all_lines(|_| true)
-      .paint_mask(&painted.spans, &font_style, frame, device);
+    painted.all_lines(|_| true).paint_mask(frame, device);
 
     Ok(())
   }

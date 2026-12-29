@@ -1891,14 +1891,12 @@ fn inline_layer_visits(
   else {
     return Vec::new();
   };
-  let spans = block.inline_spans(&items);
-  let links = spans.links();
 
   items
     .inline_layers()
     .iter()
     .filter_map(|rect| {
-      let owner = links.get(&rect.span)?.decoration.owner;
+      let owner = block.box_at(rect.span)?;
       let relative = block.path_to(owner)?;
       let layer = InlineLayer {
         span: rect.span,

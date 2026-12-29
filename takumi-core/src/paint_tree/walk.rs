@@ -14,12 +14,11 @@ use super::{
 use crate::{
   context::RenderContext,
   error::{Error, Result},
-  font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Size},
   layout::{
     background_image_geometry::{BoxBackgroundPaintContext, FillLayers},
-    inline::{InlineBackgroundFragment, InlineBoxKind, ProcessedInlineSpan},
-    inline_box::{ReplacedInlineBox, resolve_inline_box},
+    inline::InlineBackgroundFragment,
+    inline_box::ReplacedInlineBox,
     node::{ImageData, ImageSourceInput},
     tree::RenderNode,
   },
@@ -42,9 +41,7 @@ use rustc_hash::FxHashMap;
 struct InlineText<'t> {
   block: &'t RenderNode,
   block_path: &'t [usize],
-  painted: &'t PaintedInline<'t>,
   lines: &'t InlineLines<'t>,
-  font_style: &'t SizedFontStyle<'t>,
   /// Maps the block's border box onto the page.
   transform: Affine,
   /// The block, at its border box's origin.
@@ -318,31 +315,25 @@ impl Walker {
     };
     let painted = painted?;
 
-    self.text(placed, block, &painted, &font_style);
+    self.text(placed, block, &painted);
 
     if !matches!(content, OwnContent::Inline(..)) {
       return Ok(());
     }
 
-    for inline_box in painted
-      .inline_boxes()
-      .iter()
-      .filter(|inline_box| inline_box.kind == InlineBoxKind::InFlow)
-    {
-      let Some(ProcessedInlineSpan::Box(item)) = painted.spans.get(inline_box.id as usize) else {
-        continue;
-      };
-      let Some(relative) = node.path_to(item.render_node) else {
-        continue;
-      };
-      let Some(ReplacedInlineBox {
-        node,
-        layout,
+    for (
+      _,
+      ReplacedInlineBox {
+        node: child,
         offset,
-      }) = resolve_inline_box(inline_box, item, layout)
-      else {
+        layout,
+      },
+    ) in painted.replaced_boxes()
+    {
+      let Some(relative) = node.path_to(child) else {
         continue;
       };
+      let node = child;
       let box_path = [path, &relative].concat();
 
       let local = node.context.style.local_transform(
@@ -409,14 +400,12 @@ impl Walker {
   }
 
   /// Records the inline content `painted` the box at `placed` paints of the block `block` at
-  /// `block_path`: each span fragment with a background or border as a box, then the text, in the
-  /// style `font_style`.
+  /// `block_path`: each span fragment with a background or border as a box, then the text.
   fn text(
     &mut self,
     placed: Placed<'_>,
     (block, block_path): (&RenderNode, &[usize]),
     painted: &PaintedInline<'_>,
-    font_style: &SizedFontStyle,
   ) {
     let lines = painted.lines(|_| true);
     let (transform, frame) = painted.block_placement(placed.transform);
@@ -424,9 +413,7 @@ impl Walker {
     let inline = InlineText {
       block,
       block_path,
-      painted,
       lines: &lines,
-      font_style,
       transform,
       frame,
       baselines: &baselines,
@@ -434,7 +421,7 @@ impl Walker {
     let mut fragments = Vec::new();
 
     for &fragment in lines.background_fragments() {
-      let parent = enclosing_fragment(fragment, &fragments).unwrap_or(placed.parent);
+      let parent = enclosing_fragment(block, fragment, &fragments).unwrap_or(placed.parent);
 
       if let Some(id) = self.inline_fragment(&inline, fragment, parent) {
         fragments.push((fragment, id));
@@ -458,9 +445,7 @@ impl Walker {
     let InlineText {
       block,
       block_path,
-      painted,
       lines,
-      font_style,
       transform,
       frame,
       ..
@@ -471,8 +456,6 @@ impl Walker {
     // The fragment draws at the block's origin, so shift the frame to put it at its own.
     lines.paint_background(
       fragment,
-      &painted.spans,
-      font_style,
       BoxFrame::new(frame.layout, Point::new(-fragment.x, -fragment.y)),
       &mut recorder,
     );
@@ -586,21 +569,17 @@ impl Walker {
     let InlineText {
       block,
       block_path,
-      painted,
       lines,
-      font_style,
       transform,
       frame,
       baselines,
     } = *inline;
     let layout = frame.layout;
-    let spans = &painted.spans;
-    let text = painted.text();
     let context = &block.context;
     let runs = lines.runs();
     let mut recorder = Recorder::text(transform, runs.iter().map(|run| run.index).collect());
 
-    lines.paint_glyphs(spans, font_style, frame, &mut recorder);
+    lines.paint_glyphs(frame, &mut recorder);
 
     let drawables = recorder.finish();
 
@@ -613,11 +592,11 @@ impl Walker {
       .map(|run| {
         let origin = run.origin(layout);
         let line_scale = run.transform(Affine::IDENTITY);
-        let style = run.style(spans).unwrap_or(font_style);
+        let style = &run.style;
 
         TextRun {
-          text: run.text(text, spans),
-          element: ElementInfo::authored(block, run.element(spans), block_path),
+          text: run.text(),
+          element: ElementInfo::authored(block, run.element(), block_path),
           x: origin.x,
           y: origin.y,
           width: run.advance,
@@ -633,7 +612,7 @@ impl Walker {
           letter_spacing: style.letter_spacing,
           glyphs: run
             .glyphs()
-            .zip(run.glyph_clusters(text, spans))
+            .zip(run.glyph_clusters())
             .map(|(glyph, cluster)| PaintGlyph {
               id: glyph.id,
               x: glyph.x - run.offset,
@@ -1335,27 +1314,26 @@ impl ElementInfo {
 /// The node of the fragment, among `fragments`, of the innermost span around `fragment` on its
 /// line, looking no further out than the inline layer `fragment` paints in.
 fn enclosing_fragment(
+  block: &RenderNode,
   fragment: &InlineBackgroundFragment<'_>,
   fragments: &[(&InlineBackgroundFragment<'_>, usize)],
 ) -> Option<usize> {
   // A span broken by bidi has several fragments on one line, none inside another.
-  if fragment.link.decoration.layer {
-    return None;
-  }
-
-  for link in fragment.link.parent.as_deref()?.ancestors() {
-    let enclosing = fragments.iter().rev().find(|(outer, _)| {
-      outer.link.decoration.id == link.decoration.id && outer.line_box == fragment.line_box
-    });
-
-    if let Some(&(_, id)) = enclosing {
-      return Some(id);
+  let mut parent = None;
+  for node in block.inline_ancestors(fragment.owner().order) {
+    if node.context.style.paints_inline_layer() {
+      parent = None;
     }
-
-    if link.decoration.layer {
-      return None;
+    if node.order == fragment.owner().order {
+      break;
+    }
+    if let Some((_, id)) = fragments
+      .iter()
+      .rev()
+      .find(|(outer, _)| outer.owner().order == node.order && outer.line_box == fragment.line_box)
+    {
+      parent = Some(*id);
     }
   }
-
-  None
+  parent
 }

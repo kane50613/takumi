@@ -260,7 +260,7 @@ impl<'c> InlineNode<'c> {
             }
 
             previous_character.pass_box(node);
-          } else if node.context.style.base_data.display == Display::Inline && !node.is_dom_text() {
+          } else if node.opens_inline() {
             builder.enter_inline(node);
             stack.push(Frame::new(node, Some(parent), true));
           } else if node.is_block_in_inline {
@@ -747,6 +747,15 @@ impl RenderNode {
       NodeKind::Text(text) => Some(&text.text),
       _ => None,
     }
+  }
+
+  pub(super) fn opens_inline(&self) -> bool {
+    self.context.style.base_data.display == Display::Inline
+      && !self.is_dom_text()
+      && !self.is_atomic_inline()
+      && !self.is_wbr()
+      && !self.is_out_of_flow()
+      && self.context.style.base_data.float == Float::None
   }
 
   /// Whether this is a DOM text node, without a box of its own: Blink's `LayoutText` alone.

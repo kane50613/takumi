@@ -13,12 +13,11 @@ use crate::{
   context::RenderContext,
   fonts::font::Font,
   geometry::Size,
-  layout::inline::InlineBrush,
   layout_unit::LayoutUnit,
   resources::font::PrimaryFontMetrics,
   shadow::SizedShadow,
   style::{
-    AppliedTextDecorations, Color, ComputedStyle, FontFamily, FontFamilyToken, FontVariantCaps,
+    Color, ComputedStyle, FontFamily, FontFamilyToken, FontVariantCaps,
     LineHeight as CssLineHeight, SizingContext,
   },
 };
@@ -111,28 +110,15 @@ pub struct SizedFontStyle<'s> {
   pub(crate) word_spacing: f32,
   /// Resolved text shadows.
   pub text_shadow: SmallVec<[SizedShadow; 4]>,
-  pub(crate) color: Color,
+  /// Resolved text fill.
+  pub color: Color,
   /// Text stroke color.
-  pub(crate) text_stroke_color: Color,
-  pub(crate) text_decorations: AppliedTextDecorations,
+  pub text_stroke_color: Color,
   /// Resolved sizing context (font size, etc.).
   pub sizing: SizingContext,
 }
 
 impl SizedFontStyle<'_> {
-  /// The paint attributes a run in this style carries.
-  pub(crate) fn brush(&self) -> InlineBrush {
-    InlineBrush {
-      source_span_id: None,
-      color: self.color,
-      decorations: self.text_decorations.clone(),
-      decoration_skip_ink: self.parent.misc_inherited_data.text_decoration_skip_ink,
-      stroke_color: self.text_stroke_color,
-      stroke_width: self.stroke_width,
-      paint_order: self.parent.svg_inherited_data.paint_order,
-    }
-  }
-
   /// The visible `text-shadow` layers back to front, as Blink's `TextPainter` walks them.
   pub fn painted_text_shadows(&self) -> impl Iterator<Item = &SizedShadow> {
     self
@@ -278,7 +264,6 @@ impl<'s> SizedFontStyle<'s> {
           color.resolve(context.current_color)
         })
         .to_rgba8(),
-      text_decorations: context.text_decorations.clone(),
     }
   }
 }

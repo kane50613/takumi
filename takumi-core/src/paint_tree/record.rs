@@ -13,7 +13,6 @@ use crate::layout::inline::ImageGlyph;
 #[cfg(feature = "png")]
 use crate::resources::image::to_data_url;
 use crate::{
-  font_style::SizedFontStyle,
   geometry::{PathCommand, Point, Size},
   layout::{border::BorderProperties, inline::TextFragment},
   painter::{
@@ -415,16 +414,10 @@ impl GlyphDevice for Recorder {
     self.shadow = None;
   }
 
-  fn draw_glyph_run(
-    &mut self,
-    run: &TextFragment<'_>,
-    style: &SizedFontStyle,
-    fill: GlyphFill,
-    frame: BoxFrame,
-  ) {
+  fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
     match fill {
-      GlyphFill::Text => self.record_glyph_run(run, style, frame),
-      GlyphFill::Mask => self.record_glyph_mask(run, style, frame),
+      GlyphFill::Text => self.record_glyph_run(run, frame),
+      GlyphFill::Mask => self.record_glyph_mask(run, frame),
     }
   }
 }
@@ -459,11 +452,11 @@ impl Recorder {
   }
 
   /// Records `run`'s glyphs, or their shadow while one is open.
-  fn record_glyph_run(&mut self, run: &TextFragment<'_>, style: &SizedFontStyle, frame: BoxFrame) {
+  fn record_glyph_run(&mut self, run: &TextFragment<'_>, frame: BoxFrame) {
     let Ok(index) = self.runs.binary_search(&run.index) else {
       return;
     };
-    let text_stroke = self.text_stroke(run, style);
+    let text_stroke = self.text_stroke(run);
 
     if let Some(shadow) = self.shadow {
       let Some(color) = self.visible(shadow.color) else {
@@ -493,23 +486,23 @@ impl Recorder {
       return;
     }
 
-    self.record_glyph_paint(run, index, style, frame);
+    self.record_glyph_paint(run, index, frame);
   }
 
   /// Records `run`'s glyphs in their own paint: the fill and the text stroke each over the whole
   /// run, in the order `paint-order` gives.
-  fn record_glyph_paint(
-    &mut self,
-    run: &TextFragment<'_>,
-    index: usize,
-    style: &SizedFontStyle,
-    frame: BoxFrame,
-  ) {
-    for phase in run.brush.paint_order.text_phases() {
+  fn record_glyph_paint(&mut self, run: &TextFragment<'_>, index: usize, frame: BoxFrame) {
+    for phase in run
+      .style
+      .parent
+      .svg_inherited_data
+      .paint_order
+      .text_phases()
+    {
       match phase {
-        PaintPhase::Fill => self.record_glyph_fill(run, index, style, frame),
+        PaintPhase::Fill => self.record_glyph_fill(run, index, frame),
         PaintPhase::Stroke => {
-          if let Some((stroke, color)) = self.text_stroke(run, style) {
+          if let Some((stroke, color)) = self.text_stroke(run) {
             self.glyphs(
               Role::TextStroke,
               index,
@@ -526,18 +519,12 @@ impl Recorder {
   }
 
   /// Records `run`'s glyph fills, with any faux bold, color layers, and bitmaps.
-  fn record_glyph_fill(
-    &mut self,
-    run: &TextFragment<'_>,
-    index: usize,
-    style: &SizedFontStyle,
-    frame: BoxFrame,
-  ) {
-    let brush = &run.brush;
-    let join = style.parent.misc_inherited_data.stroke_linejoin;
+  fn record_glyph_fill(&mut self, run: &TextFragment<'_>, index: usize, frame: BoxFrame) {
+    let text_style = &run.style;
+    let join = run.style.parent.misc_inherited_data.stroke_linejoin;
     let origin = PaintPoint { x: 0.0, y: 0.0 };
 
-    if let Some(color) = self.visible(brush.color) {
+    if let Some(color) = self.visible(text_style.color) {
       self.glyphs(self.role, index, Paint::Color { color }, origin, 0.0, None);
       if let Some(embolden) = run.embolden(frame.layout) {
         self.glyphs(
@@ -579,10 +566,10 @@ impl Recorder {
 
   /// Records `run`'s glyphs, their stroke and faux bold in opaque black, as outlines any node can
   /// hold, for a mask.
-  fn record_glyph_mask(&mut self, run: &TextFragment<'_>, style: &SizedFontStyle, frame: BoxFrame) {
+  fn record_glyph_mask(&mut self, run: &TextFragment<'_>, frame: BoxFrame) {
     let paint = Paint::Color { color: MASK_INK };
-    let join = style.parent.misc_inherited_data.stroke_linejoin;
-    let stroke_width = run.brush.stroke_width;
+    let join = run.style.parent.misc_inherited_data.stroke_linejoin;
+    let stroke_width = run.style.stroke_width;
 
     for glyph in run.placed_glyphs(frame.layout) {
       let placed = frame.place(glyph.transform);
@@ -660,20 +647,16 @@ impl Recorder {
   fn record_bitmap(&mut self, _bitmap: &ResolvedBitmapGlyph, _transform: Affine) {}
 
   /// The run's `-webkit-text-stroke` and its colour, when it shows.
-  fn text_stroke(
-    &self,
-    run: &TextFragment<'_>,
-    style: &SizedFontStyle,
-  ) -> Option<(Stroke, [u8; 4])> {
-    let brush = &run.brush;
+  fn text_stroke(&self, run: &TextFragment<'_>) -> Option<(Stroke, [u8; 4])> {
+    let text_style = &run.style;
 
-    (brush.stroke_width > 0.0)
+    (text_style.stroke_width > 0.0)
       .then(|| {
         Stroke::outline(
-          brush.stroke_width,
-          style.parent.misc_inherited_data.stroke_linejoin,
+          text_style.stroke_width,
+          run.style.parent.misc_inherited_data.stroke_linejoin,
         )
       })
-      .zip(self.visible(brush.stroke_color))
+      .zip(self.visible(text_style.text_stroke_color))
   }
 }

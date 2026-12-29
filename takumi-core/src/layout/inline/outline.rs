@@ -6,13 +6,13 @@ use std::{cmp::Reverse, collections::VecDeque, ops::Range};
 use rustc_hash::FxHashMap;
 
 use super::{
-  InlineBoxItem, VisualInlineBox, background::fitted_radii,
-  inline_layout_algorithm::LineBoxFragment, items::InlineSpans, logical_line_item::LineFragment,
+  VisualInlineBox, background::fitted_radii, inline_layout_algorithm::LineBoxFragment,
+  logical_line_item::LineFragment,
 };
 use crate::{
   context::{BoxId, RenderContext},
   geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
-  layout::corner_shape::KAPPA,
+  layout::{corner_shape::KAPPA, tree::RenderNode},
   layout_unit::UnitRect,
   sort_key::{sort_by, sort_by_key},
   style::{AbsoluteColor, Affine, BorderStyle, Sides, SpacePair},
@@ -148,18 +148,18 @@ pub(super) struct OutlineBox {
   pub(super) rect: UnitRect,
 }
 
-impl InlineBoxItem<'_> {
+impl VisualInlineBox {
   /// The rect the box adds to the outlines of the spans around it: its border box, where
   /// `positioned` places its margin box in the container laid out at `container`, mapped through
   /// its transform as Blink's `LocalToAncestorRect` maps it.
   pub(super) fn outline_rect(
     &self,
-    positioned: &VisualInlineBox,
+    node: &RenderNode,
     container: ComputedLayout,
   ) -> Option<UnitRect> {
-    let border_box = self.placed_border_box(positioned, container);
+    let border_box = self.placed_border_box(node, container);
     let Size { width, height } = border_box.size;
-    let context = &self.render_node.context;
+    let context = &node.context;
     let placed = Affine::translation(border_box.location.x, border_box.location.y)
       * context
         .style
@@ -186,10 +186,11 @@ impl InlineOutlineRect {
   /// order, as `LayoutBoxModelObject::AddOutlineRectsForNormalChildren` walks them.
   pub(super) fn collect(
     lines: &[LineBoxFragment<'_, '_>],
-    spans: &InlineSpans<'_>,
-    content: Point<f32>,
+    block: &RenderNode,
+    layout: ComputedLayout,
     boxes: &[OutlineBox],
   ) -> Vec<Self> {
+    let content = layout.content_box_offset();
     let box_rects: FxHashMap<(usize, usize), &OutlineBox> = boxes
       .iter()
       .map(|outline_box| {
@@ -206,12 +207,12 @@ impl InlineOutlineRect {
 
       for (child_index, child) in children.iter().enumerate() {
         if let Some(LineFragment::InlineBox(fragment)) = &child.layout_result
-          && let Some(link) = spans.decoration_of(fragment.node)
+          && fragment.node.opens_inline()
         {
           let end = (child_index + child.children_count).min(children.len());
 
           fragments
-            .entry(link.decoration.id)
+            .entry(fragment.node.order)
             .or_default()
             .push((line_index, child_index + 1..end));
         }
@@ -251,38 +252,39 @@ impl InlineOutlineRect {
         let Some(LineFragment::InlineBox(fragment)) = &child.layout_result else {
           continue;
         };
-        let Some(link) = spans.decoration_of(fragment.node) else {
+        if !fragment.node.opens_inline() {
           continue;
-        };
-        let decoration = &link.decoration;
+        }
+        let decoration = fragment
+          .node
+          .inline_decoration(layout.content_box_size().width);
 
         let first_fragment = *first_fragments
-          .entry(decoration.id)
+          .entry(fragment.node.order)
           .or_insert((line_index, child_index));
 
         // Blink paints an element's outline from its first fragment.
         if first_fragment == (line_index, child_index) {
           paint_order.insert(
-            decoration.id,
+            fragment.node.order,
             OutlineOrder::new(line_index, child_index, child.children_count),
           );
         }
-        let order = paint_order[&decoration.id];
+        let order = paint_order[&fragment.node.order];
 
         let Some(outline) = decoration.outline.filter(|_| decoration.paints) else {
           continue;
         };
-        let layer = link.layer();
-        let rounded = decoration.radius.0.iter().any(|corner| !corner.x.is_zero());
+        let layer = block.inline_layer(fragment.node.order);
+        let rounded = decoration
+          .corners()
+          .iter()
+          .any(|corner| !corner.x.is_zero());
         let rect = |x: f32, y: f32, width: f32, height: f32| {
-          let radii = decoration.radius.0.clone().map(|radius| {
-            let radius = radius.to_px(&decoration.sizing, width, height);
-
-            (radius.x, radius.y)
-          });
+          let radii = decoration.radii(width, height);
 
           Self {
-            owner: decoration.id,
+            owner: fragment.node.order,
             x,
             y,
             width,
@@ -304,7 +306,7 @@ impl InlineOutlineRect {
 
           rect(left, top, right - left, bottom - top)
         };
-        let owned = rects.entry(decoration.id).or_default();
+        let owned = rects.entry(fragment.node.order).or_default();
         let (width, height) = (
           fragment.size.inline_size.to_float(),
           fragment.size.block_size.to_float(),
@@ -332,8 +334,8 @@ impl InlineOutlineRect {
           // `AddOutlineRectsForDescendant` does for an unlayered one. Blink also maps a layered
           // span's own fragment rects to the ancestor, which takumi leaves out.
           if let Some(LineFragment::InlineBox(nested)) = &item.layout_result {
-            if let Some(nested) = spans.decoration_of(nested.node) {
-              let id = nested.decoration.id;
+            if nested.node.opens_inline() {
+              let id = nested.node.order;
 
               if *first_fragments.entry(id).or_insert((line_index, index)) == (line_index, index) {
                 owned.extend(
