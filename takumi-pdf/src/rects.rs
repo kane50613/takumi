@@ -64,7 +64,7 @@ impl DocumentState<'_> {
 
 impl PageRects<'_> {
   fn record(&mut self, scene: SceneView<'_>, paint: &NodePaint) {
-    paint.for_each_named_rect(scene.root, scene.results, |id, origin, size, line| {
+    paint.for_each_named_rect(scene, |id, origin, size, line| {
       if let Some((line, width)) = line {
         let frame = LineFrame {
           transform: paint.transform,

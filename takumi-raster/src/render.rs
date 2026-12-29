@@ -20,7 +20,7 @@ use typed_builder::TypedBuilder;
 use crate::stacking_context::ScenePaint;
 
 use crate::{
-  AnimationFrame, Bitmap, Canvas, DitheringAlgorithm, Error, Fonts, RenderContext, Result,
+  AnimationFrame, Bitmap, BoxStyle, Canvas, DitheringAlgorithm, Error, Fonts, Result,
   layout::{
     inline::GraphemeImages,
     node::Node,
@@ -124,11 +124,7 @@ pub struct SequentialScene<'g> {
 
 impl RenderOptions<'_> {
   /// The render context a node lays out under, taking these options' images.
-  pub fn take_render_context(&mut self) -> RenderContext {
-    self.take_context(&Warnings::empty())
-  }
-
-  fn take_context(&mut self, warnings: &Warnings) -> RenderContext {
+  pub(crate) fn take_render_context(&mut self, warnings: &Warnings) -> BoxStyle {
     let images = Rc::new(mem::take(&mut self.images));
 
     self.render_context(self.fonts_snapshot(), images, self.time_ms, warnings)
@@ -148,8 +144,8 @@ impl RenderOptions<'_> {
     images: Rc<HashMap<Arc<str>, ImageSource>>,
     time_ms: u64,
     warnings: &Warnings,
-  ) -> RenderContext {
-    RenderContext::builder()
+  ) -> BoxStyle {
+    BoxStyle::builder()
       .warnings(warnings.clone())
       .fonts(fonts)
       .sizing(SizingContext::builder().viewport(self.viewport).build())
@@ -170,7 +166,7 @@ impl RenderOptions<'_> {
 
 /// Measures the layout of a node.
 pub fn measure<'g>(mut options: RenderOptions<'g>, warnings: &Warnings) -> Result<MeasuredNode> {
-  let render_context = options.take_context(warnings);
+  let render_context = options.take_render_context(warnings);
   let root = RenderNode::from_node(&render_context, options.node);
   let layout_results = LayoutResults::compute_document(&root, options.viewport.into());
 
@@ -183,7 +179,7 @@ pub fn uncovered_characters<'g>(
   mut options: RenderOptions<'g>,
   warnings: &Warnings,
 ) -> Result<Vec<char>> {
-  let render_context = options.take_context(warnings);
+  let render_context = options.take_render_context(warnings);
   let root = RenderNode::from_node(&render_context, options.node);
 
   Ok(
@@ -195,14 +191,14 @@ pub fn uncovered_characters<'g>(
 
 /// What a node needs before it renders: the images it looks up by URL and the pending fonts its text loads.
 pub fn needs(mut options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
-  let render_context = options.take_context(warnings);
+  let render_context = options.take_render_context(warnings);
 
   RenderNode::from_node(&render_context, options.node).needs()
 }
 
 /// Renders a node to an image.
 pub fn render<'g>(mut options: RenderOptions<'g>, warnings: &Warnings) -> Result<Bitmap> {
-  let render_context = options.take_context(warnings);
+  let render_context = options.take_render_context(warnings);
 
   render_with_context(&render_context, options.node, options.viewport)
 }
@@ -215,8 +211,8 @@ pub fn render_scene(scene: &Scene) -> Result<Bitmap> {
     return Err(Error::InvalidViewport);
   }
 
-  let mut canvas =
-    Canvas::try_new(size, scene.root.context.cache().clone()).ok_or(Error::InvalidViewport)?;
+  let mut canvas = Canvas::try_new(size, scene.root.context.resources.cache().clone())
+    .ok_or(Error::InvalidViewport)?;
 
   paint_scene(scene, &mut canvas)?;
   canvas.into_inner()
@@ -260,7 +256,7 @@ pub(crate) fn render_pages_settling<'g>(
   settle: Settle<'_>,
   mut page: impl FnMut(Bitmap) -> Result<()>,
 ) -> Result<()> {
-  let render_context = options.take_context(warnings);
+  let render_context = options.take_render_context(warnings);
   let root = RenderNode::from_node(&render_context, options.node);
 
   omissions::report(&root);
@@ -271,11 +267,11 @@ pub(crate) fn render_pages_settling<'g>(
     let Settled { pages, laid } = stream.advance(settle)?;
 
     for index in pages {
-      let scene = stream.window(index)?;
       let sizes = stream.sizes();
       let size = sizes.size(index).map(|length| length.round() as u32);
       let origin = sizes.origin(index).map(|length| length.round() as i32);
-      let mut canvas = Canvas::try_new(size, scene.view().root.context.cache().clone())
+      let scene = stream.window(index)?;
+      let mut canvas = Canvas::try_new(size, scene.view().root.context.resources.cache().clone())
         .ok_or(Error::InvalidViewport)?
         .with_origin(origin);
 
@@ -288,9 +284,9 @@ pub(crate) fn render_pages_settling<'g>(
   }
 }
 
-/// Rasterizes `node` under a [`RenderContext`] frames share.
+/// Rasterizes `node` under a [`BoxStyle`] frames share.
 fn render_with_context(
-  render_context: &RenderContext,
+  render_context: &BoxStyle,
   node: Node,
   viewport: Viewport,
 ) -> Result<Bitmap> {
@@ -327,7 +323,7 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
 
     Ok(Sample {
       image,
-      valid_until_ms: render_context.valid_until_ms(),
+      valid_until_ms: render_context.resources.valid_until_ms(),
     })
   }
 }

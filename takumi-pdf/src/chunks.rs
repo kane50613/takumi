@@ -30,13 +30,13 @@ impl<'s> SceneChunks<'s> {
     let chunks = chunks
       .into_iter()
       .map(|chunk| {
-        let node = scene.root.node_at_path(&chunk.node.path);
+        let node = chunk.node.resolve(scene.root);
 
         ResolvedChunk {
           chunk,
           node,
           content: node.map_or(OwnContent::None, |node| {
-            OwnContent::of_paint(scene.root, node, chunk.node)
+            OwnContent::of_paint(scene, node, chunk.node)
           }),
         }
       })

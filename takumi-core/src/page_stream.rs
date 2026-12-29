@@ -121,7 +121,7 @@ impl<'r> PageStream<'r> {
 
   /// The scene that paints the settled page `page`. Fails with [`Error::PageReleased`] when it
   /// needs a page that was released.
-  pub fn window(&self, page: usize) -> Result<SceneRef<'_>> {
+  pub fn window(&mut self, page: usize) -> Result<SceneRef<'_>> {
     let pages = self.pages_reaching(page);
 
     if let Some(&released) = pages.iter().find(|&&reached| reached < self.released) {

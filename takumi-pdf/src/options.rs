@@ -1128,7 +1128,7 @@ mod tests {
 
   use takumi_core::{
     Fonts,
-    context::RenderContext,
+    context::BoxStyle,
     geometry::Rect,
     layout::node::Node,
     style::{PageName, SizingContext, StyleSheet, page_rule::PageContext},
@@ -1141,7 +1141,7 @@ mod tests {
   fn side_margins(css: &str) -> Vec<(f32, f32)> {
     let stylesheet = Arc::new(StyleSheet::parse(css).expect("parses"));
     let page = PageOptions::A4;
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(SizingContext::builder().viewport(page.viewport()).build())
       .stylesheet(Arc::clone(&stylesheet))

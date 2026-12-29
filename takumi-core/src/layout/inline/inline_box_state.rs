@@ -1,12 +1,11 @@
 //! Blink's [`InlineBoxState`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_box_state.cc),
 //! without ruby, SVG text, `text-box-trim`, `text-emphasis`, or quirks mode.
 
-use std::{mem, rc::Rc};
+use std::{mem, ptr, rc::Rc};
 
 use super::{
   inline_item::{InlineItem, InlineItemType},
   inline_item_result::{InlineItemResult, LineBoxStrut},
-  inline_node_data::StyleFonts,
   line_info::LineInfo,
   logical_line_item::{
     InlineBoxFragment, LineFragment, LogicalLineItem, LogicalLineItems, OutOfFlowInlineChild,
@@ -14,12 +13,12 @@ use super::{
   text_fit_scale::TextFitBlockScale,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   font_style::BoxLineHeight,
   fonts::{
     font::Font,
     font_height::{FontHeight, calculate_leading_space},
-    shaping::shape_result_view::ShapeResultView,
+    simple_font_data::SimpleFontData,
   },
   layout::{
     constraint_space::ConstraintSpace,
@@ -36,7 +35,7 @@ use crate::{
 };
 
 /// Blink's `ComputedLineHeightAsFixed` of `context` against `font`.
-fn computed_line_height_as_fixed(context: &RenderContext, font: &Font) -> LayoutUnit {
+fn computed_line_height_as_fixed(context: &ResolvedStyle, font: &Font) -> LayoutUnit {
   BoxLineHeight::of(&context.style, context).computed_as_fixed(font)
 }
 
@@ -79,7 +78,7 @@ struct PendingPositions {
 pub(crate) struct InlineBoxState<'a, 'c> {
   pub(crate) fragment_start: usize,
   pub(crate) item: Option<&'a InlineItem<'c>>,
-  pub(crate) style: &'c RenderContext,
+  pub(crate) style: &'c BoxStyle,
   pub(crate) font: Rc<Font>,
   /// Everything in the box, aligned by `vertical-align`.
   pub(crate) metrics: FontHeight,
@@ -101,12 +100,12 @@ pub(crate) struct InlineBoxState<'a, 'c> {
 }
 
 impl<'a, 'c> InlineBoxState<'a, 'c> {
-  pub(crate) fn new(fragment_start: usize, style: &'c RenderContext, fonts: &StyleFonts) -> Self {
+  pub(crate) fn new(fragment_start: usize, style: &'c BoxStyle) -> Self {
     Self {
       fragment_start,
       item: None,
       style,
-      font: fonts.get(style),
+      font: style.inline_font(),
       metrics: FontHeight::empty(),
       text_metrics: FontHeight::empty(),
       text_top: LayoutUnit::ZERO,
@@ -124,9 +123,9 @@ impl<'a, 'c> InlineBoxState<'a, 'c> {
   }
 
   /// Blink's `ResetStyle`.
-  fn reset_style(&mut self, style: &'c RenderContext, fonts: &StyleFonts) {
+  fn reset_style(&mut self, style: &'c BoxStyle) {
     self.style = style;
-    self.font = fonts.get(style);
+    self.font = style.inline_font();
   }
 
   /// Blink's `ComputeTextMetrics`: the box's font with its leading, which every text in the box
@@ -193,8 +192,12 @@ impl<'a, 'c> InlineBoxState<'a, 'c> {
 
   /// Blink's `AccumulateUsedFonts`: under `line-height: normal`, each font the text used grows the
   /// box to its own leaded height.
-  pub(crate) fn accumulate_used_fonts(&mut self, shape_result: &ShapeResultView, scale: f32) {
-    for used_font in shape_result.used_fonts() {
+  pub(crate) fn accumulate_used_fonts<'font>(
+    &mut self,
+    fonts: impl Iterator<Item = &'font SimpleFontData>,
+    scale: f32,
+  ) {
+    for used_font in fonts {
       let Some(font_metrics) = used_font.font_metrics() else {
         continue;
       };
@@ -430,13 +433,12 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
     line_box: &mut LogicalLineItems<'a, 'c>,
   ) {
     let line_style = line_info.line_style;
-    let fonts = &line_info.items_data.fonts;
     let is_first_line = self.stack.is_empty();
 
     self.has_block_in_inline = false;
 
     if is_first_line {
-      self.stack.push(InlineBoxState::new(0, line_style, fonts));
+      self.stack.push(InlineBoxState::new(0, line_style));
     } else {
       // The states not shared across lines clear.
       for index in 0..self.stack.len() {
@@ -479,11 +481,11 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
     let text_fit = line_style.style.misc_inherited1_data.text_fit;
 
     if is_first_line
-      || line_box_state.style.box_id() != line_style.box_id()
+      || !ptr::eq(line_box_state.style, line_style)
       || line_height_mode == LineHeightMode::LineClampDisplacedEllipsis
       || (text_fit.mode != TextFitMode::None && text_fit.target != TextFitTarget::Consistent)
     {
-      line_box_state.reset_style(line_style, fonts);
+      line_box_state.reset_style(line_style);
 
       let text_scale = TextFitBlockScale {
         paint_scale: line_info.text_fit_scale,
@@ -499,10 +501,9 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
   pub(crate) fn on_open_tag(
     &mut self,
     item: &'a InlineItem<'c>,
-    style: &'c RenderContext,
+    style: &'c BoxStyle,
     item_result: &InlineItemResult<'a, 'c>,
     line_box: &LogicalLineItems<'a, 'c>,
-    fonts: &StyleFonts,
   ) -> &mut InlineBoxState<'a, 'c> {
     let text_fit_scale = self
       .stack
@@ -516,7 +517,7 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
       borders: item_result.borders,
       padding: item_result.padding,
       text_fit_scale,
-      ..InlineBoxState::new(line_box.len(), style, fonts)
+      ..InlineBoxState::new(line_box.len(), style)
     });
     self.current()
   }
@@ -525,13 +526,12 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
   pub(crate) fn on_open_tag_with_placeholder(
     &mut self,
     item: &'a InlineItem<'c>,
-    style: &'c RenderContext,
+    style: &'c BoxStyle,
     item_result: &InlineItemResult<'a, 'c>,
     text_scale: &TextFitBlockScale,
     line_box: &mut LogicalLineItems<'a, 'c>,
-    fonts: &StyleFonts,
   ) -> &mut InlineBoxState<'a, 'c> {
-    self.on_open_tag(item, style, item_result, line_box, fonts);
+    self.on_open_tag(item, style, item_result, line_box);
 
     let index = self.stack.len() - 1;
     let box_state = &mut self.stack[index];

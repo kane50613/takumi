@@ -1,7 +1,7 @@
 //! Where `object-fit` and `object-position` put replaced content in its box.
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{Point, Size},
   style::ObjectFit,
 };
@@ -28,7 +28,7 @@ pub struct ClippedPlacement {
 
 impl ReplacedPlacement {
   /// Sizes and places `intrinsic` content in a `content` box.
-  pub fn new(context: &RenderContext, content: Size<f32>, intrinsic: Size<f32>) -> Self {
+  pub fn new(context: &BoxStyle, content: Size<f32>, intrinsic: Size<f32>) -> Self {
     let intrinsic = Size {
       width: intrinsic.width / context.image_density,
       height: intrinsic.height / context.image_density,
@@ -101,7 +101,7 @@ mod tests {
   use super::ReplacedPlacement;
   use crate::{
     Fonts,
-    context::RenderContext,
+    context::BoxStyle,
     geometry::{Point, Size},
     style::{Length, PositionComponent, PositionKeywordX, SizingContext},
     viewport::Viewport,
@@ -109,7 +109,7 @@ mod tests {
 
   fn axis(component: PositionComponent, available: f32) -> f32 {
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot_with_fallbacks(None))
       .sizing(
         SizingContext::builder()

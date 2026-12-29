@@ -27,7 +27,7 @@ use cssparser::match_ignore_ascii_case;
 
 use crate::{
   Xxh3HashSet,
-  context::RenderContext,
+  context::BoxStyle,
   form_control::Control,
   layout::{inline::InlineContentKind, length_utils::NaturalSize},
   resources::{
@@ -214,14 +214,14 @@ impl ImageSourceInput {
   }
 
   /// Resolve this input to image bytes using the render context.
-  pub fn resolve(&self, context: &RenderContext) -> ImageResult {
+  pub fn resolve(&self, context: &BoxStyle) -> ImageResult {
     match self {
-      Self::Url(src) => resolve_image(src, context),
-      Self::Buffer(data) => context.cache().decode_image_with_warnings(
+      Self::Url(src) => resolve_image(src, &context.resources),
+      Self::Buffer(data) => context.resources.cache().decode_image_with_warnings(
         data,
         ImageCacheMode::Auto,
         None,
-        context.warnings(),
+        context.resources.warnings(),
       ),
       Self::Rgba(raw) => Ok(raw.source.clone()),
       Self::Loaded(source) => Ok(source.clone()),
@@ -787,7 +787,7 @@ impl Node {
   }
 
   /// The natural size of the replaced content it lays out, none for other content.
-  pub(crate) fn natural_size(&self, context: &RenderContext) -> NaturalSize {
+  pub(crate) fn natural_size(&self, context: &BoxStyle) -> NaturalSize {
     match &self.kind {
       NodeKind::Image(image) => image.natural_size(context),
       NodeKind::Container { .. } | NodeKind::Text(_) => NaturalSize::default(),

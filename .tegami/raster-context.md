@@ -12,6 +12,6 @@ If you draw a scene with `takumi-core`, read each transform from `NodePaint`. Th
 ```diff
 - let context = RenderContext::builder().fonts(fonts).sizing(sizing).transform(space).build();
 - let transform = context.transform;
-+ let context = RenderContext::builder().fonts(fonts).sizing(sizing).build();
++ let context = BoxStyle::builder().fonts(fonts).sizing(sizing).build();
 + let transform = space * paint.transform;
 ```

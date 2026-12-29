@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::{TextContent, attributes::SvgInlineNodeData};
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::{
     font_baseline::FontBaseline,
     shaping::{shape_result::ShapeResult, shape_result_view::ShapeResultView},
@@ -71,7 +71,7 @@ struct BoxState {
 
 impl BoxState {
   /// Blink's `ResetStyle`, `ComputeTextMetrics`, and `ApplyBaselineShift` for SVG text.
-  fn new(context: &RenderContext, parent: Option<&Self>, line_baseline: FontBaseline) -> Self {
+  fn new(context: &BoxStyle, parent: Option<&Self>, line_baseline: FontBaseline) -> Self {
     let style = &context.style;
     let metrics = context.primary_font_metrics(style, context.sizing.font_size);
     let dominant = style.svg_inherited_data.dominant_baseline;

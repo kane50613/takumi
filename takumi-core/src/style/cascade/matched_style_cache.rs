@@ -1,18 +1,15 @@
 //! Blink's `MatchedPropertiesCache`: boxes that match the same rules under parents with equal
 //! inherited values share one resolved style, as the cells of one table column do.
 
-use std::{
-  cell::{Cell, RefCell},
-  rc::Rc,
-  sync::Arc,
-};
+use std::{rc::Rc, sync::Arc};
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::{
+  context::ResolvedStyle,
   matching::{MatchedDeclarationsView, RuleId},
-  style::{AbsoluteColor, AbsoluteColorKey, ComputedStyle, SizingContext, Style},
+  style::{AbsoluteColor, AbsoluteColorKey, SizingContext, Style},
 };
 
 /// Past this many entries the cache starts over, as a tree whose boxes share nothing would fill it
@@ -49,34 +46,28 @@ impl MatchedStyleKey {
 
 /// A style resolved once, with the parent and preset it resolved against.
 struct MatchedStyle {
-  parent: Rc<ComputedStyle>,
-  parent_sizing: SizingContext,
+  parent: Rc<ResolvedStyle>,
   preset: Option<Arc<Style>>,
   inherits_explicitly: bool,
-  resolved: (Rc<ComputedStyle>, SizingContext, AbsoluteColor),
+  resolved: Rc<ResolvedStyle>,
 }
 
 impl MatchedStyle {
   /// Whether a box with `preset` resolves to this under `parent`, as Blink's
   /// `MatchedPropertiesCache::Find` decides.
-  fn holds_for(
-    &self,
-    parent: &ComputedStyle,
-    parent_sizing: &SizingContext,
-    preset: Option<&Style>,
-  ) -> bool {
+  fn holds_for(&self, parent: &ResolvedStyle, preset: Option<&Style>) -> bool {
     self.preset.as_deref() == preset
-      && self.parent_sizing.resolves_like(parent_sizing)
-      && self.parent.inherited_equal(parent)
-      && (!self.inherits_explicitly || self.parent.non_inherited_equal(parent))
+      && self.parent.sizing.resolves_like(&parent.sizing)
+      && self.parent.style.inherited_equal(&parent.style)
+      && (!self.inherits_explicitly || self.parent.style.non_inherited_equal(&parent.style))
   }
 }
 
 /// The styles boxes resolved, by matched declarations.
 #[derive(Default)]
 pub(crate) struct MatchedStyleCache {
-  entries: RefCell<FxHashMap<MatchedStyleKey, Vec<MatchedStyle>>>,
-  len: Cell<usize>,
+  by_key: FxHashMap<MatchedStyleKey, Vec<MatchedStyle>>,
+  len: usize,
 }
 
 impl MatchedStyleCache {
@@ -85,43 +76,37 @@ impl MatchedStyleCache {
   pub(crate) fn get(
     &self,
     key: &MatchedStyleKey,
-    parent: &ComputedStyle,
-    parent_sizing: &SizingContext,
+    parent: &ResolvedStyle,
     preset: Option<&Style>,
-  ) -> Option<(Rc<ComputedStyle>, SizingContext, AbsoluteColor)> {
+  ) -> Option<Rc<ResolvedStyle>> {
     self
-      .entries
-      .borrow()
+      .by_key
       .get(key)?
       .iter()
       .rev()
-      .find(|entry| entry.holds_for(parent, parent_sizing, preset))
-      .map(|entry| entry.resolved.clone())
+      .find(|entry| entry.holds_for(parent, preset))
+      .map(|entry| Rc::clone(&entry.resolved))
   }
 
   /// Keeps what a box with `preset` resolved to under `parent`.
   pub(crate) fn insert(
-    &self,
+    &mut self,
     key: MatchedStyleKey,
-    parent: Rc<ComputedStyle>,
-    parent_sizing: SizingContext,
+    parent: Rc<ResolvedStyle>,
     preset: Option<Arc<Style>>,
     inherits_explicitly: bool,
-    resolved: (Rc<ComputedStyle>, SizingContext, AbsoluteColor),
+    resolved: Rc<ResolvedStyle>,
   ) {
-    let mut entries = self.entries.borrow_mut();
-
-    if self.len.get() >= MAX_ENTRIES {
-      entries.clear();
-      self.len.set(0);
+    if self.len >= MAX_ENTRIES {
+      self.by_key.clear();
+      self.len = 0;
     }
-    entries.entry(key).or_default().push(MatchedStyle {
+    self.by_key.entry(key).or_default().push(MatchedStyle {
       parent,
-      parent_sizing,
       preset,
       inherits_explicitly,
       resolved,
     });
-    self.len.set(self.len.get() + 1);
+    self.len += 1;
   }
 }

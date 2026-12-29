@@ -3,7 +3,7 @@
 use std::{f32::consts::TAU, io, sync::Arc};
 
 use takumi_core::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{Point, Size},
   layout::background_image_geometry::{BackgroundLayer, ImageTiling},
   paint::{ConicGradientTile, SrgbStop},
@@ -23,12 +23,12 @@ const CONIC_WEDGES: usize = 180;
 
 /// Emits background/mask image layers for one node into an SVG document.
 pub(crate) struct LayerEmitter<'a, 'd> {
-  context: &'a RenderContext,
+  context: &'a BoxStyle,
   doc: &'d mut SvgDocument,
 }
 
 impl<'a, 'd> LayerEmitter<'a, 'd> {
-  pub(crate) fn new(context: &'a RenderContext, doc: &'d mut SvgDocument) -> Self {
+  pub(crate) fn new(context: &'a BoxStyle, doc: &'d mut SvgDocument) -> Self {
     Self { context, doc }
   }
 

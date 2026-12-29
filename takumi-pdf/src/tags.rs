@@ -6,9 +6,8 @@ use std::{
   rc::Rc,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use takumi_core::{
-  context::BoxId,
   layout::{node::NodeKind, tree::RenderNode},
   style::{CaptionSide, Display, FlexDirection, ListStyleType},
 };
@@ -29,7 +28,7 @@ pub(crate) struct TagCollector {
 
 /// One identifier a source node recorded, `None` once the structure tree took it.
 struct Record {
-  node: BoxId,
+  node: usize,
   kind: RecordKind,
   identifier: Option<Identifier>,
 }
@@ -65,19 +64,19 @@ impl TagCollector {
     }
   }
 
-  pub(crate) fn record(&mut self, node: BoxId, identifier: Identifier) {
+  pub(crate) fn record(&mut self, node: usize, identifier: Identifier) {
     self.push(node, RecordKind::Content, identifier);
   }
 
-  pub(crate) fn record_label(&mut self, node: BoxId, identifier: Identifier) {
+  pub(crate) fn record_label(&mut self, node: usize, identifier: Identifier) {
     self.push(node, RecordKind::Label, identifier);
   }
 
-  pub(crate) fn record_annotation(&mut self, node: BoxId, identifier: Identifier) {
+  pub(crate) fn record_annotation(&mut self, node: usize, identifier: Identifier) {
     self.push(node, RecordKind::Annotation, identifier);
   }
 
-  fn push(&mut self, node: BoxId, kind: RecordKind, identifier: Identifier) {
+  fn push(&mut self, node: usize, kind: RecordKind, identifier: Identifier) {
     self.records.push(Record {
       node,
       kind,
@@ -86,7 +85,7 @@ impl TagCollector {
   }
 
   /// What `node` recorded and the tree has not taken yet, with the records sorted by node.
-  fn take(&mut self, node: BoxId) -> Recorded {
+  fn take(&mut self, node: usize) -> Recorded {
     let start = self.records.partition_point(|record| record.node < node);
     let mut recorded = Recorded::default();
 
@@ -113,7 +112,7 @@ impl TagCollector {
     &mut self,
     root: &RenderNode,
     lang: Option<&str>,
-    targets: &FxHashSet<Vec<usize>>,
+    targets: &FxHashMap<usize, &TagId>,
   ) -> TagTree {
     // Stable, so each node's identifiers keep the order they were drawn in.
     self.records.sort_by_key(|record| record.node);
@@ -127,14 +126,7 @@ impl TagCollector {
       targets,
     };
 
-    build_node(
-      root,
-      &mut Vec::new(),
-      &mut walk,
-      &mut top,
-      &mut pending,
-      Nesting::default(),
-    );
+    build_node(root, &mut walk, &mut top, &mut pending, Nesting::default());
     flush_paragraph(&mut pending, &mut top);
     for group in top {
       tree.push(group);
@@ -174,19 +166,16 @@ struct Walk<'c> {
   collector: &'c mut TagCollector,
   headings: Vec<u8>,
   /// Paths a destination points at, whose structure elements need an id.
-  targets: &'c FxHashSet<Vec<usize>>,
+  targets: &'c FxHashMap<usize, &'c TagId>,
 }
 
 impl Walk<'_> {
-  /// Gives `kind` the id a destination names it by when one points at
-  /// `path`, returning whether one does.
-  fn name_target(&self, path: &[usize], kind: &mut Tag) -> bool {
-    let is_target = self.targets.contains(path);
-
-    if is_target {
-      kind.id = Some(tag_id(path));
-    }
-    is_target
+  fn name_target(&self, node: &RenderNode, kind: &mut Tag) -> bool {
+    let Some(&id) = self.targets.get(&node.order) else {
+      return false;
+    };
+    kind.id = Some(id.clone());
+    true
   }
 
   /// Heading levels by nesting depth, which PDF/UA accepts where HTML's may skip.
@@ -212,7 +201,6 @@ struct Nesting {
 
 fn build_node(
   node: &RenderNode,
-  path: &mut Vec<usize>,
   walk: &mut Walk,
   parent: &mut Vec<TagGroup>,
   pending: &mut Vec<Identifier>,
@@ -220,12 +208,12 @@ fn build_node(
 ) {
   if node.context.style.base_data.display.is_table() {
     flush_paragraph(pending, parent);
-    build_table(node, path, walk, parent, nesting);
+    build_table(node, walk, parent, nesting);
     return;
   }
   let mut role = role(node, walk, nesting);
 
-  if role.is_none() && walk.targets.contains(path.as_slice()) {
+  if role.is_none() && walk.targets.contains_key(&node.order) {
     // A link target keeps its structure element, as PDF/UA-2 asks.
     role = Some(Tag::P);
   }
@@ -235,7 +223,7 @@ fn build_node(
       flush_paragraph(pending, parent);
       let is_list_item = kind.is_list_item();
 
-      if let Some(group) = build_element(node, path, walk, kind, nesting, false) {
+      if let Some(group) = build_element(node, walk, kind, nesting, false) {
         // An `LI` outside a list is invalid on its own, so it brings a list
         // of its own along.
         if is_list_item && !nesting.in_list {
@@ -253,7 +241,7 @@ fn build_node(
         identifiers,
         labels,
         annotations,
-      } = walk.collector.take(node.context.box_id());
+      } = walk.collector.take(node.order);
       // Items of a row-direction flex container read as one visual line, so
       // their block boundaries do not split the paragraph run.
       let block = is_block(node) && !nesting.in_row;
@@ -262,7 +250,7 @@ fn build_node(
         flush_paragraph(pending, parent);
       }
       pending.extend(labels.into_iter().chain(identifiers));
-      build_children(node, path, walk, parent, pending, nesting);
+      build_children(node, walk, parent, pending, nesting);
       if block {
         flush_paragraph(pending, parent);
       }
@@ -279,7 +267,6 @@ fn build_node(
 /// One structure element of `kind`, `None` when empty unless named or `keep_empty`.
 fn build_element(
   node: &RenderNode,
-  path: &mut Vec<usize>,
   walk: &mut Walk,
   mut kind: Tag,
   nesting: Nesting,
@@ -289,12 +276,12 @@ fn build_element(
     identifiers,
     labels,
     mut annotations,
-  } = walk.collector.take(node.context.box_id());
+  } = walk.collector.take(node.order);
   let is_link = kind.is_link();
   let is_list_item = kind.is_list_item();
   let is_list = kind.is_list();
   let is_figure = kind.is_figure();
-  let is_target = walk.name_target(path, &mut kind);
+  let is_target = walk.name_target(node, &mut kind);
   let mut group = TagGroup::new(kind);
   let mut children = Vec::new();
   let mut child_pending = Vec::new();
@@ -315,7 +302,6 @@ fn build_element(
   }
   build_children(
     node,
-    path,
     walk,
     &mut children,
     &mut child_pending,
@@ -392,20 +378,14 @@ fn cell_kind(cell: &RenderNode, in_header: bool, rows_left: usize) -> Tag {
 }
 
 /// A table's structure, one `Table` across pages as ISO 14289-2:2024 §8.2.2 requires.
-fn build_table(
-  node: &RenderNode,
-  path: &mut Vec<usize>,
-  walk: &mut Walk,
-  parent: &mut Vec<TagGroup>,
-  nesting: Nesting,
-) {
+fn build_table(node: &RenderNode, walk: &mut Walk, parent: &mut Vec<TagGroup>, nesting: Nesting) {
   let Recorded {
     identifiers,
     mut annotations,
     ..
-  } = walk.collector.take(node.context.box_id());
+  } = walk.collector.take(node.order);
   let mut kind = Tag::TABLE;
-  let is_target = walk.name_target(path, &mut kind);
+  let is_target = walk.name_target(node, &mut kind);
   let mut groups = Vec::new();
   // A list or flex row outside the table does not reach into its cells; an
   // enclosing `Figure` does.
@@ -415,28 +395,18 @@ fn build_table(
     in_figure: nesting.in_figure,
   };
   let children = node.children.as_deref().unwrap_or_default();
-  let captions =
-    |side: CaptionSide, path: &mut Vec<usize>, walk: &mut Walk, groups: &mut Vec<TagGroup>| {
-      for (index, child) in children.iter().enumerate() {
-        if child.context.style.base_data.display != Display::TableCaption
-          || child.context.style.inherited_data.caption_side != side
-        {
-          continue;
-        }
-        path.push(index);
-        groups.extend(build_element(
-          child,
-          path,
-          walk,
-          Tag::CAPTION,
-          nesting,
-          false,
-        ));
-        path.pop();
+  let captions = |side: CaptionSide, walk: &mut Walk, groups: &mut Vec<TagGroup>| {
+    for child in children.iter() {
+      if child.context.style.base_data.display != Display::TableCaption
+        || child.context.style.inherited_data.caption_side != side
+      {
+        continue;
       }
-    };
+      groups.extend(build_element(child, walk, Tag::CAPTION, nesting, false));
+    }
+  };
 
-  captions(CaptionSide::Top, path, walk, &mut groups);
+  captions(CaptionSide::Top, walk, &mut groups);
 
   // The table box itself has no content slot in the model, so anything
   // recorded against it rides in a row of its own.
@@ -456,36 +426,29 @@ fn build_table(
     let display = section.context.style.base_data.display;
     let in_header = display == Display::TableHeaderGroup;
     let row_count = section.children.as_deref().map_or(0, <[RenderNode]>::len);
-    let section_links = walk.collector.take(section.context.box_id()).annotations;
+    let section_links = walk.collector.take(section.order).annotations;
     let mut rows = Vec::new();
 
-    path.push(index);
     for (row_index, row) in section.children.iter().flatten().enumerate() {
-      let row_links = walk.collector.take(row.context.box_id()).annotations;
+      let row_links = walk.collector.take(row.order).annotations;
       let mut cells = Vec::new();
 
-      path.push(row_index);
-      for (cell_index, cell) in row.children.iter().flatten().enumerate() {
-        path.push(cell_index);
+      for cell in row.children.iter().flatten() {
         // An empty cell still holds its place in the row, so the row keeps
         // the cell count the spec's regularity asks for.
         cells.extend(build_element(
           cell,
-          path,
           walk,
           cell_kind(cell, in_header, row_count - row_index),
           nesting,
           true,
         ));
-        path.pop();
       }
-      path.pop();
       push_row_links(row_links, cells.last_mut(), &mut annotations);
       if !cells.is_empty() {
         rows.push(cells);
       }
     }
-    path.pop();
     push_row_links(
       section_links,
       rows.last_mut().and_then(|cells| cells.last_mut()),
@@ -506,7 +469,7 @@ fn build_table(
     }
   }
 
-  captions(CaptionSide::Bottom, path, walk, &mut groups);
+  captions(CaptionSide::Bottom, walk, &mut groups);
 
   if !groups.is_empty() || is_target {
     parent.push(tag_group(kind, groups));
@@ -538,7 +501,6 @@ fn push_row_links(
 
 fn build_children(
   node: &RenderNode,
-  path: &mut Vec<usize>,
   walk: &mut Walk,
   parent: &mut Vec<TagGroup>,
   pending: &mut Vec<Identifier>,
@@ -552,10 +514,8 @@ fn build_children(
     ..nesting
   };
 
-  for (index, child) in children.iter().enumerate() {
-    path.push(index);
-    build_node(child, path, walk, parent, pending, nesting);
-    path.pop();
+  for child in children.iter() {
+    build_node(child, walk, parent, pending, nesting);
   }
 }
 

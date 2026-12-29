@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::shaping::testing::{GEIST, register},
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Size},
   layout::{
@@ -33,7 +33,7 @@ fn render(root: Node, css: &str) -> RenderNode {
   let mut fonts = Fonts::default();
 
   register(&mut fonts, GEIST, "Geist");
-  let context = RenderContext::builder()
+  let context = BoxStyle::builder()
     .fonts(fonts.snapshot())
     .sizing(
       SizingContext::builder()
@@ -84,7 +84,7 @@ fn boxes(root: &RenderNode, width: f32) -> BTreeMap<String, Placed> {
         .as_deref()
         .unwrap_or_default()
         .get(child.render_index)
-        && child.inline_path.is_none()
+        && render.order - node.order == usize::from(child.node_id) - usize::from(node_id)
       {
         collect(render, child.node_id, at, results, boxes);
       }

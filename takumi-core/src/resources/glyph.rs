@@ -25,36 +25,11 @@ use crate::resources::{
 use crate::{
   geometry::{PathCommand as Command, Placement, Point},
   resources::image_buffer::{ImageBuffer, rgba_len},
-  sort_key::sort_by_key,
   style::{Affine, Color},
 };
 
 /// The glyphs of a face looked up so far, by glyph id, `None` for one that draws nothing.
 pub(crate) type GlyphTable = FxHashMap<u32, Option<Arc<ResolvedGlyph>>>;
-
-/// A run's resolved glyphs, in order of glyph id.
-#[derive(Clone, Default)]
-pub struct ResolvedGlyphs(Vec<(u32, Arc<ResolvedGlyph>)>);
-
-impl ResolvedGlyphs {
-  /// The glyphs `table` holds among `ids`.
-  pub(crate) fn among(table: &GlyphTable, ids: impl Iterator<Item = u32>) -> Self {
-    let mut glyphs: Vec<_> = ids
-      .filter_map(|id| Some((id, Arc::clone(table.get(&id)?.as_ref()?))))
-      .collect();
-
-    sort_by_key(&mut glyphs, |&(id, _)| id);
-    glyphs.dedup_by_key(|&mut (id, _)| id);
-    Self(glyphs)
-  }
-
-  /// The glyph `id`, when it resolved.
-  pub fn get(&self, id: &u32) -> Option<&Arc<ResolvedGlyph>> {
-    let index = self.0.binary_search_by_key(id, |&(id, _)| id).ok()?;
-
-    Some(&self.0[index].1)
-  }
-}
 
 /// A resolved glyph, either an embedded bitmap or a vector outline.
 #[derive(Clone)]

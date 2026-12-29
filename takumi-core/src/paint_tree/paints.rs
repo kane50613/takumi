@@ -10,7 +10,7 @@ use super::document::{
   Sampling, Shape, Spread,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   filter::{ColorMatrix, ColorMatrixChain},
   geometry::{Point, Rect, Size},
   layout::{background_image_geometry::BackgroundLayer, node::resolve_image},
@@ -228,7 +228,7 @@ impl Paint {
     image: &BackgroundImage,
     width: f32,
     height: f32,
-    context: &RenderContext,
+    context: &BoxStyle,
   ) -> Option<Self> {
     match image {
       BackgroundImage::None => None,
@@ -236,7 +236,9 @@ impl Paint {
       BackgroundImage::Radial(gradient) => Self::radial(gradient, width, height, context),
       BackgroundImage::Conic(gradient) => Self::conic(gradient, width, height, context),
       BackgroundImage::Url(src) => {
-        let (width, height) = resolve_image(src, context).ok()?.size(&context.sizing);
+        let (width, height) = resolve_image(src, &context.resources)
+          .ok()?
+          .size(&context.sizing);
 
         Some(Self::Image {
           image: ImageSource {
@@ -254,7 +256,7 @@ impl Paint {
     gradient: &LinearGradient,
     width: f32,
     height: f32,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Option<Self> {
     let geometry = gradient.resolve_geometry(width, height, &context.sizing, context.current_color);
     let line = geometry.axis_length;
@@ -295,7 +297,7 @@ impl Paint {
     gradient: &RadialGradient,
     width: f32,
     height: f32,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Option<Self> {
     let geometry = gradient.resolve_geometry(width, height, &context.sizing, context.current_color);
     let scale = geometry.radius_scale.max(1e-6);
@@ -353,7 +355,7 @@ impl Paint {
     gradient: &ConicGradient,
     width: f32,
     height: f32,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Option<Self> {
     let resolved = gradient.resolve_stops(&context.sizing, context.current_color);
     let (x, y) = gradient.resolve_center(width, height, &context.sizing);
@@ -418,7 +420,7 @@ impl Paint {
   /// Background or mask `layers`, each with its `background-blend-mode`.
   pub(super) fn layers(
     layers: &[BackgroundLayer<'_>],
-    context: &RenderContext,
+    context: &BoxStyle,
   ) -> Vec<(Self, Option<String>)> {
     layers
       .iter()
@@ -458,7 +460,7 @@ impl Sampling {
 impl PaintFilter {
   /// `filters` resolved for a box of `size`, neighbouring colour matrices folded into one where
   /// they compose exactly.
-  pub(super) fn chain(filters: &[Filter], size: Size<f32>, context: &RenderContext) -> Vec<Self> {
+  pub(super) fn chain(filters: &[Filter], size: Size<f32>, context: &ResolvedStyle) -> Vec<Self> {
     let mut resolved = Vec::with_capacity(filters.len());
     let mut matrices = ColorMatrixChain::default();
 

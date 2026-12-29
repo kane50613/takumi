@@ -9,7 +9,7 @@
 use std::{io, rc::Rc, sync::Arc};
 
 use takumi_core::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   geometry::Size,
   layout::{
     inline::ImageGlyph,
@@ -28,7 +28,7 @@ pub(crate) const PRESERVE_ASPECT_NONE: &str = "none";
 /// paints at `frame`, clipped to the content box's curve or edge where it has to be.
 pub(crate) fn emit_image(
   image: &ImageData,
-  context: &RenderContext,
+  context: &BoxStyle,
   painter: &BoxPainter,
   frame: BoxFrame,
   doc: &mut SvgDocument,
@@ -89,7 +89,7 @@ pub(crate) fn emit_image(
   })
 }
 
-fn intrinsic_size(source: &ImageSource, context: &RenderContext) -> Option<(f32, f32)> {
+fn intrinsic_size(source: &ImageSource, context: &ResolvedStyle) -> Option<(f32, f32)> {
   let (width, height) = source.size(&context.sizing);
   (width > 0.0 && height > 0.0).then_some((width, height))
 }
@@ -114,10 +114,10 @@ impl Drawing {
     url: &Arc<str>,
     tile: Frame,
     image_size: Size<f32>,
-    context: &RenderContext,
+    context: &BoxStyle,
     doc: &mut SvgDocument,
   ) -> Option<Self> {
-    let source = resolve_image(url, context).ok()?;
+    let source = resolve_image(url, &context.resources).ok()?;
 
     if !source.is_drawable_at(tile.w.round() as u32, tile.h.round() as u32) {
       return None;
@@ -156,7 +156,7 @@ impl Drawing {
   fn raster_of(
     src: &Arc<str>,
     source: &ImageSource,
-    context: &RenderContext,
+    context: &BoxStyle,
     viewport: Size<f32>,
     doc: &mut SvgDocument,
   ) -> Option<Self> {
@@ -187,7 +187,7 @@ impl Drawing {
 fn raster(
   src: &ImageSourceInput,
   source: Option<&ImageSource>,
-  context: &RenderContext,
+  context: &BoxStyle,
   viewport: Size<f32>,
   doc: &mut SvgDocument,
 ) -> Option<Drawing> {
@@ -233,7 +233,7 @@ fn pixel_size(source: &ImageSource) -> Option<(f32, f32)> {
 
 /// `svg`'s ops laid out at `viewport`, Blink's container size, when SVG elements can express every
 /// op.
-fn vector_ops(svg: &SvgSource, context: &RenderContext, viewport: Size<f32>) -> Option<Drawing> {
+fn vector_ops(svg: &SvgSource, context: &BoxStyle, viewport: Size<f32>) -> Option<Drawing> {
   let picture = svg.picture(context, viewport);
 
   (viewport.width > 0.0 && viewport.height > 0.0 && is_vector(picture.ops())).then(|| {
@@ -279,7 +279,7 @@ impl SvgDocument {
 
 fn loaded_data_url(
   source: &ImageSource,
-  context: &RenderContext,
+  context: &BoxStyle,
   viewport: Size<f32>,
 ) -> Option<String> {
   match source {
@@ -293,12 +293,12 @@ fn loaded_data_url(
       let (width, height) = animated.dimensions();
       animated
         .sample(
-          context.time_ms(),
+          context.resources.time_ms(),
           width,
           height,
           ImageScalingAlgorithm::Auto,
-          Some(context.cache()),
-          context.warnings(),
+          Some(context.resources.cache()),
+          context.resources.warnings(),
         )
         .0
         .encode_png()

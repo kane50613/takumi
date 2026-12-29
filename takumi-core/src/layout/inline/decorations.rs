@@ -1,14 +1,14 @@
 //! Text decoration lines and where skip-ink cuts them.
 
 use crate::{
-  context::{BoxId, RenderContext},
+  context::BoxStyle,
   geometry::{ComputedLayout, Point},
   layout::intercept::{Spans, skip_ink_ranges},
   layout_unit::LayoutUnit,
   resources::{
     cache::Cache,
     font::PrimaryFontMetrics,
-    glyph::{ResolvedGlyph, ResolvedGlyphs, ResolvedOutlineGlyph},
+    glyph::{ResolvedGlyph, ResolvedOutlineGlyph},
   },
   style::{
     Affine, AppliedTextDecoration, AppliedTextDecorations, BoxDecorationBreak, Color,
@@ -18,7 +18,7 @@ use crate::{
 };
 use std::{iter::repeat_n, ops::Range};
 
-use super::runs::ShapedRun;
+use super::{TextFragment, TextItem};
 
 /// The font a box aligns its children against.
 #[derive(Clone, Copy, Debug)]
@@ -31,7 +31,7 @@ pub(crate) struct BoxFont {
 
 impl BoxFont {
   /// The font of the box `context` styles.
-  pub(crate) fn of(context: &RenderContext) -> Self {
+  pub(crate) fn of(context: &BoxStyle) -> Self {
     Self {
       size: context.sizing.font_size,
       metrics: context.primary_font_metrics(&context.style, context.sizing.font_size),
@@ -131,7 +131,7 @@ pub(crate) struct DecoratedLeaf {
   pub(crate) width: LayoutUnit,
   pub(crate) decorations: AppliedTextDecorations,
   /// The box whose text it holds, which its other fragments share.
-  pub(crate) object: Option<BoxId>,
+  pub(crate) object: Option<usize>,
   /// Whether its text runs right to left, which swaps its start and end.
   pub(crate) rtl: bool,
 }
@@ -299,7 +299,7 @@ impl DecorationFont {
 
   /// The font of a box styled with `font`, scaled by `scale`, or of `run` when the box has no
   /// primary font.
-  fn of(font: BoxFont, scale: f32, run: &ShapedRun) -> Self {
+  fn of(font: BoxFont, scale: f32, run: &TextItem) -> Self {
     Self {
       metrics: font.metrics.unwrap_or_else(|| run.primary_metrics()),
       size: font.size,
@@ -430,7 +430,7 @@ impl DecorationPlacement {
   /// root box, or the spans of `spans`, outermost first, that decorate it. Each box comes with
   /// its baseline.
   pub(super) fn for_run(
-    (run, span): (&ShapedRun, Range<f32>),
+    (run, applied, span): (&TextItem, &AppliedTextDecorations, Range<f32>),
     glyphs: Affine,
     content: Point<f32>,
     (text_font, scale): (BoxFont, f32),
@@ -438,7 +438,7 @@ impl DecorationPlacement {
     spans: &[(BoxFont, f32)],
     insets: Vec<DecorationInset>,
   ) -> Self {
-    let decorations = run.brush.decorations.as_slice();
+    let decorations = applied.as_slice();
 
     if decorations.is_empty() {
       return Self::default();
@@ -471,19 +471,14 @@ impl DecorationPlacement {
   }
 }
 
-impl ShapedRun {
+impl TextFragment<'_> {
   /// The outlines `skip-ink` gives way to, positioned from `origin`.
-  fn ink_outlines<'g>(
-    &self,
-    resolved_glyphs: &'g ResolvedGlyphs,
-    origin: Point<f32>,
-  ) -> Vec<(Point<f32>, &'g ResolvedOutlineGlyph)> {
+  fn ink_outlines(&self, origin: Point<f32>) -> Vec<(Point<f32>, &ResolvedOutlineGlyph)> {
     self
-      .glyphs
-      .iter()
+      .glyphs()
       .filter(|glyph| glyph.skips_ink)
       .filter_map(|glyph| {
-        let ResolvedGlyph::Outline(outline) = resolved_glyphs.get(&glyph.id)?.as_ref() else {
+        let ResolvedGlyph::Outline(outline) = self.resolved_glyph(glyph.id)?.as_ref() else {
           return None;
         };
 
@@ -500,10 +495,9 @@ impl ShapedRun {
 
   /// The lines the run's `text-decoration` paints at `placement`, cut by `skip-ink`, as Blink's
   /// `TextPainter::ClipDecorationsStripe` cuts them from the unscaled glyphs.
-  pub(crate) fn decorations(
+  pub(super) fn placed_decorations(
     &self,
     cache: &Cache,
-    resolved_glyphs: &ResolvedGlyphs,
     layout: ComputedLayout,
     placement: &DecorationPlacement,
     space: DecorationSpace,
@@ -515,6 +509,7 @@ impl ShapedRun {
     } = space;
     let content = layout.content_box_offset();
     let mut lines = self.decoration_lines(
+      &self.node.context.text_decorations,
       placement,
       transform,
       device * transform,
@@ -522,7 +517,13 @@ impl ShapedRun {
       false,
     );
 
-    if self.brush.decoration_skip_ink == TextDecorationSkipInk::None {
+    if self
+      .style
+      .parent
+      .misc_inherited_data
+      .text_decoration_skip_ink
+      == TextDecorationSkipInk::None
+    {
       return lines;
     }
 
@@ -531,7 +532,7 @@ impl ShapedRun {
 
     for decoration in lines.iter_mut().filter(|decoration| !decoration.over) {
       let band = decoration.bounds();
-      let outlines = outlines.get_or_insert_with(|| self.ink_outlines(resolved_glyphs, content));
+      let outlines = outlines.get_or_insert_with(|| self.ink_outlines(content));
 
       decoration.skips = skip_ink_ranges(
         cache.intercepts(),
@@ -551,10 +552,13 @@ impl ShapedRun {
     }
     lines
   }
+}
 
+impl TextItem {
   /// The run's decoration lines at `placement`, uncut, or the reach of their ink for overflow.
   pub(crate) fn decoration_lines(
     &self,
+    applied: &AppliedTextDecorations,
     placement: &DecorationPlacement,
     transform: Affine,
     output: Affine,
@@ -565,9 +569,7 @@ impl ShapedRun {
       return Vec::new();
     }
 
-    self
-      .brush
-      .decorations
+    applied
       .as_slice()
       .iter()
       .zip(&placement.boxes)

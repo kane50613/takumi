@@ -801,11 +801,9 @@ impl<'s, 'a, 'c> InlineLayoutAlgorithm<'s, 'a, 'c> {
     {
       let is_ellipsis_caused_by_line_clamp = line_clamp_state == LineClampState::LineClampEllipsis;
 
-      inline_size = LineTruncator::new(line_info, is_ellipsis_caused_by_line_clamp).truncate_line(
-        inline_size,
-        line_box,
-        self.context.box_states(),
-      );
+      inline_size =
+        LineTruncator::new(self.node.block, line_info, is_ellipsis_caused_by_line_clamp)
+          .truncate_line(inline_size, line_box, self.context.box_states());
     }
 
     if line_clamp_state == LineClampState::Hide {

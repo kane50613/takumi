@@ -14,7 +14,7 @@ use std::rc::Rc;
 pub(super) use self::{attributes::PositionLists, text_path::TextPathShape};
 use super::{Container, Fill, Scope, Stroke, Styled, SvgLayout};
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   layout::{
     inline::inline_node::InlineNode,
     node::{Node, NodeKind},
@@ -376,9 +376,9 @@ impl SvgLayout<'_> {
 
 /// The box of a text node in the element `element`, with its line breaks and tabs as spaces, as
 /// Blink's `LayoutSVGInlineText` normalizes them.
-fn text_box(parent: &RenderContext, element: usize, text: &str) -> RenderNode {
+fn text_box(parent: &BoxStyle, element: usize, text: &str) -> RenderNode {
   let mut node = RenderNode::new(
-    RenderContext::for_anonymous(parent),
+    BoxStyle::for_anonymous(parent),
     NodeOrigin::Authored {
       source_order: element,
     },
@@ -392,7 +392,7 @@ fn text_box(parent: &RenderContext, element: usize, text: &str) -> RenderNode {
 
 /// `context` as an inline box, which an element of a `text` is whatever its `display`, `position`,
 /// or `float`.
-fn inline_context(mut context: RenderContext) -> RenderContext {
+fn inline_context(mut context: BoxStyle) -> BoxStyle {
   let base = &context.style.base_data;
 
   if base.display != Display::Inline

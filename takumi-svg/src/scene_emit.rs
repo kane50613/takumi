@@ -71,7 +71,7 @@ impl<'a> SceneEmitter<'a> {
   /// The box `paint` names, placed relative to `current`, with the transform its group needs
   /// beyond a translation.
   fn place(&self, paint: &NodePaint, current: Affine) -> Option<(PlacedBox<'a>, Affine)> {
-    let node = self.scene.root.node_at_path(&paint.path)?;
+    let node = paint.resolve(&self.scene.root)?;
     let layout = paint.layout(self.scene.results.view()).ok()?;
     let relative = current.invert().unwrap_or(Affine::IDENTITY) * paint.transform;
     let (origin, group_transform) = if relative.only_translation() {
@@ -171,11 +171,11 @@ impl ChunkWriter<'_, '_, '_> {
         }
         ChunkPart::CollapsedBorders => {}
         ChunkPart::Content => placed.emit_own_content(
-          OwnContent::of_paint(&self.emitter.scene.root, placed.node, chunk.node),
+          OwnContent::of_paint(self.emitter.scene.view(), placed.node, chunk.node),
           doc,
         )?,
         ChunkPart::InlineOutlines(range) => placed.emit_inline_outlines(
-          OwnContent::of_paint(&self.emitter.scene.root, placed.node, chunk.node),
+          OwnContent::of_paint(self.emitter.scene.view(), placed.node, chunk.node),
           range,
           doc,
         )?,
@@ -265,7 +265,7 @@ impl ChunkWriter<'_, '_, '_> {
     let start = self
       .chunks
       .iter()
-      .position(|chunk| chunk.node.path == paint.path)
+      .position(|chunk| chunk.node.subtree == paint.subtree)
       .unwrap_or(self.chunks.len());
 
     self

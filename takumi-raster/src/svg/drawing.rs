@@ -917,7 +917,7 @@ mod tests {
   use super::{LayerRoom, PixelBudget, SvgPixmapRasterizer, Target};
   use takumi_core::{
     Fonts,
-    context::RenderContext,
+    context::BoxStyle,
     geometry::Size,
     resources::{
       cache::Cache,
@@ -931,8 +931,8 @@ mod tests {
   const NS: &str = r#"xmlns="http://www.w3.org/2000/svg""#;
   const XLINK: &str = r#"xmlns:xlink="http://www.w3.org/1999/xlink""#;
 
-  fn context(current_color: Color) -> RenderContext {
-    RenderContext::builder()
+  fn context(current_color: Color) -> BoxStyle {
+    BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -1345,7 +1345,7 @@ mod tests {
     image: &ImageSource,
     width: u32,
     height: u32,
-    host: &RenderContext,
+    host: &BoxStyle,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
     let ImageSource::Svg(svg) = image else {
       panic!("expected an svg");
@@ -1367,7 +1367,7 @@ mod tests {
   fn rasterized(
     image: &ImageSource,
     size: u32,
-    host: &RenderContext,
+    host: &BoxStyle,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
     rasterized_at(image, size, size, host)
   }
@@ -1392,7 +1392,7 @@ mod tests {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect x="0" y="0" width="4" height="4" fill="currentColor"/></svg>"#;
     let image = ImageSource::from_bytes(svg.as_bytes())?;
     let host = context(Color([255, 0, 0, 255]));
-    let render = |host: &RenderContext| rasterized(&image, 4, host);
+    let render = |host: &BoxStyle| rasterized(&image, 4, host);
 
     assert_eq!(
       render(&host.for_svg_element())?.pixel(2, 2),
@@ -1426,7 +1426,7 @@ mod tests {
     let cache = Cache::default();
     let image = cache.decode_image(svg, ImageCacheMode::Auto)?;
     let draw = |color: Color| {
-      let host = RenderContext::builder()
+      let host = BoxStyle::builder()
         .fonts(Fonts::default().snapshot())
         .sizing(
           SizingContext::builder()

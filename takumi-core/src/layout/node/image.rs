@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, RenderResources},
   layout::{
     length_utils::NaturalSize,
     node::{ImageData, ImageSourceInput, Node, NodeKind, html_dimension::parse_dimension_value},
@@ -27,7 +27,7 @@ impl ImageData {
 
   /// The natural size and ratio its source states, per css-images-3 5, in device pixels at the
   /// image's density. A source that fails to load has a natural size of zero.
-  pub(crate) fn natural_size(&self, context: &RenderContext) -> NaturalSize {
+  pub(crate) fn natural_size(&self, context: &BoxStyle) -> NaturalSize {
     let Ok(image_source) = self.src.resolve(context) else {
       return NaturalSize {
         inline_size: Some(LayoutUnit::ZERO),
@@ -121,31 +121,31 @@ pub(crate) fn size_attribute(tag: &str, value: &str) -> Option<Length> {
 const DATA_URI_PREFIX: &str = "data:";
 
 /// Resolve an image source string (data URI, SVG, or registered URL) to its bytes.
-pub fn resolve_image(src: &str, context: &RenderContext) -> ImageResult {
+pub fn resolve_image(src: &str, resources: &RenderResources) -> ImageResult {
   if src.starts_with(DATA_URI_PREFIX) {
     let decoded = decode_data_uri(src).map_err(|_| ImageError::InvalidDataUriFormat)?;
 
-    return context.cache().decode_image_with_warnings(
+    return resources.cache().decode_image_with_warnings(
       &decoded.bytes,
       ImageCacheMode::Auto,
       None,
-      context.warnings(),
+      resources.warnings(),
     );
   }
 
   if is_svg_like(src) {
     #[cfg(feature = "svg-sizing")]
-    return context.cache().decode_image_with_warnings(
+    return resources.cache().decode_image_with_warnings(
       src.as_bytes(),
       ImageCacheMode::Auto,
       None,
-      context.warnings(),
+      resources.warnings(),
     );
     #[cfg(not(feature = "svg-sizing"))]
     return Err(ImageError::SvgParseNotSupported);
   }
 
-  if let Some(img) = context.images().get(src) {
+  if let Some(img) = resources.images().get(src) {
     return Ok(img.clone());
   }
 
@@ -187,8 +187,7 @@ mod tests {
   use super::resolve_image;
   #[cfg(any(feature = "svg", feature = "png"))]
   use crate::{
-    Fonts, context::RenderContext, resources::cache::Cache, style::SizingContext,
-    viewport::Viewport,
+    Fonts, context::BoxStyle, resources::cache::Cache, style::SizingContext, viewport::Viewport,
   };
   use crate::{
     layout::node::{ImageData, ImageSourceInput},
@@ -197,8 +196,8 @@ mod tests {
 
   /// A context with an empty cache.
   #[cfg(any(feature = "svg", feature = "png"))]
-  fn context() -> RenderContext {
-    RenderContext::builder()
+  fn context() -> BoxStyle {
+    BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -214,7 +213,7 @@ mod tests {
   fn parse_data_uri_svg_with_unescaped_hash() {
     let source = resolve_image(
       "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='#f00'/></svg>",
-      &context(),
+      &context().resources,
     )
     .unwrap();
 
@@ -235,8 +234,8 @@ mod tests {
 
     let uri = to_data_url("image/png", &png);
     let context = context();
-    let first = resolve_image(&uri, &context).unwrap();
-    let second = resolve_image(&uri, &context).unwrap();
+    let first = resolve_image(&uri, &context.resources).unwrap();
+    let second = resolve_image(&uri, &context.resources).unwrap();
 
     assert_matches!(
       (first, second),
@@ -251,8 +250,8 @@ mod tests {
 
     let context = context();
     let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10'/></svg>";
-    let first = resolve_image(svg, &context).unwrap();
-    let second = resolve_image(svg, &context).unwrap();
+    let first = resolve_image(svg, &context.resources).unwrap();
+    let second = resolve_image(svg, &context.resources).unwrap();
 
     assert_matches!(
       (first, second),
@@ -266,8 +265,8 @@ mod tests {
     use std::{collections::HashMap, rc::Rc};
 
     let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>";
-    let source = resolve_image(svg, &context()).unwrap();
-    let context = RenderContext::builder()
+    let source = resolve_image(svg, &context().resources).unwrap();
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -278,8 +277,8 @@ mod tests {
       .images(Rc::new(HashMap::from([(" a.svg\n".into(), source)])))
       .build();
 
-    assert!(resolve_image("a.svg", &context).is_ok());
-    assert!(resolve_image(" a.svg\n", &context).is_ok());
+    assert!(resolve_image("a.svg", &context.resources).is_ok());
+    assert!(resolve_image(" a.svg\n", &context.resources).is_ok());
   }
 
   #[test]

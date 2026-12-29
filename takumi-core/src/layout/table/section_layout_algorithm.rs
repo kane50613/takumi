@@ -20,7 +20,7 @@ use crate::{
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
-    layout_result::{LayoutResult, LayoutStatus},
+    layout_result::{LayoutResult, LayoutStatus, PlacedChild},
     logical_rect::LogicalSize,
     table::constraint_space_data::{TableConstraintSpaceData, TablePart},
     tree::LayoutTree,
@@ -100,6 +100,7 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
     let mut first_baseline = None;
     let mut row_offsets = vec![LayoutUnit::ZERO];
     let mut actual_start_row = start_row;
+    let mut children = Vec::new();
     let mut out_of_flow = Vec::new();
     let mut entries = self.row_entries();
     let mut breaks_before_row = false;
@@ -140,7 +141,24 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
 
       let location = Point::new(LayoutUnit::ZERO, offset);
 
-      self.place_row(row.node, &token, location, &result);
+      #[cfg(feature = "fragmentation")]
+      self.builder.add_result(
+        self.space,
+        self.tree.layout_style(row.node),
+        &result,
+        location.y,
+      );
+      if self.space.cache_slot == CacheSlot::Layout {
+        children.push(PlacedChild {
+          node: row.node,
+          #[cfg(feature = "fragmentation")]
+          fragment_index: fragment_index(token.as_deref()),
+          #[cfg(not(feature = "fragmentation"))]
+          fragment_index: 0,
+          location,
+          result: Rc::clone(&result),
+        });
+      }
       out_of_flow.extend(result.out_of_flow_moved_by(location));
       offset += result.size.block_size;
       is_first_non_collapsed_row &= is_row_collapsed;
@@ -172,6 +190,7 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
 
     result.first_baseline = first_baseline;
     result.out_of_flow = out_of_flow;
+    result.children = children;
     if row_offsets.len() > 1 {
       result.table_section_row_offsets = Some((actual_start_row, row_offsets));
     }
@@ -318,29 +337,6 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
     )
   }
 
-  fn place_row(
-    &mut self,
-    row: NodeId,
-    token: &ChildBreakToken,
-    location: Point<LayoutUnit>,
-    result: &LayoutResult,
-  ) {
-    if self.space.cache_slot == CacheSlot::Layout {
-      self.tree.place_child(
-        row,
-        fragment_index(token.as_deref()),
-        fragment_index(self.input.break_token.as_deref()),
-        location,
-        result,
-      );
-    }
-    let style = Rc::clone(self.tree.layout_style_rc(row));
-
-    self
-      .builder
-      .add_result(self.space, &style, result, location.y);
-  }
-
   fn resumes_past_block_end(token: &ChildBreakToken) -> bool {
     token.as_deref().is_some_and(|token| token.is_at_block_end)
   }
@@ -442,18 +438,6 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
     _has_container_separation: bool,
   ) -> Result<bool, LayoutStatus> {
     Ok(false)
-  }
-
-  fn place_row(
-    &mut self,
-    row: NodeId,
-    _token: &ChildBreakToken,
-    location: Point<LayoutUnit>,
-    result: &LayoutResult,
-  ) {
-    if self.space.cache_slot == CacheSlot::Layout {
-      self.tree.place_child(row, 0, 0, location, result);
-    }
   }
 
   fn resumes_past_block_end(_token: &ChildBreakToken) -> bool {

@@ -9,9 +9,12 @@ use crate::{
     constraint_space::{AdjoiningObjectTypes, ConstraintSpace},
     exclusions::exclusion_space::ExclusionSpace,
     fragmentation_layout_input::FragmentationLayoutInput,
+    grid::grid_layout_algorithm::GridGeometry,
+    inline::FragmentItems,
     layout_style::LayoutStyle,
     logical_rect::{LogicalOffset, LogicalSize},
     margin_strut::MarginStrut,
+    table::{HiddenParts, TableFragment},
   },
   layout_unit::LayoutUnit,
   style::{BaselineSource, Direction},
@@ -274,6 +277,48 @@ impl OutOfFlowCandidate {
   }
 }
 
+/// The child selected by its container, with its offset in the container's border box.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlacedChild {
+  pub(crate) node: NodeId,
+  pub(crate) fragment_index: usize,
+  pub(crate) location: Point<LayoutUnit>,
+  pub(crate) result: Rc<LayoutResult>,
+}
+
+/// The paint data that belongs to this result alone.
+#[derive(Clone)]
+pub(crate) enum FragmentContent {
+  Grid(Rc<GridGeometry>),
+  Inline(Rc<FragmentItems>),
+  Table(Rc<(TableFragment, Rc<HiddenParts>)>),
+}
+
+impl std::fmt::Debug for FragmentContent {
+  fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    #[cfg(test)]
+    if let Self::Inline(items) = self {
+      return items.fmt(fmt);
+    }
+    fmt.write_str(match self {
+      Self::Grid(_) => "Grid",
+      Self::Inline(_) => "Inline",
+      Self::Table(_) => "Table",
+    })
+  }
+}
+
+impl PartialEq for FragmentContent {
+  fn eq(&self, other: &Self) -> bool {
+    match (self, other) {
+      (Self::Grid(a), Self::Grid(b)) => Rc::ptr_eq(a, b),
+      (Self::Inline(a), Self::Inline(b)) => Rc::ptr_eq(a, b),
+      (Self::Table(a), Self::Table(b)) => Rc::ptr_eq(a, b),
+      _ => false,
+    }
+  }
+}
+
 /// Blink's `LayoutResult` with its `PhysicalBoxFragment`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LayoutResult {
@@ -319,12 +364,8 @@ pub(crate) struct LayoutResult {
   pub(crate) table_section_row_offsets: Option<(usize, Vec<LayoutUnit>)>,
   #[cfg(feature = "fragmentation")]
   pub(crate) break_info: BreakInfo,
-  /// The run of the box's algorithm that made the layout, which the fragments it placed name.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) run: u32,
-  /// Whether the layout ran inside a measure or a provisional layout, so its boxes ended nowhere.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) is_provisional: bool,
+  pub(crate) children: Vec<PlacedChild>,
+  pub(crate) content: Option<FragmentContent>,
 }
 
 /// What Blink's `LayoutResult` and its fragment tell the container about breaking.
@@ -450,10 +491,8 @@ impl LayoutResult {
       table_section_row_offsets: None,
       #[cfg(feature = "fragmentation")]
       break_info: BreakInfo::default(),
-      #[cfg(feature = "fragmentation")]
-      run: 0,
-      #[cfg(feature = "fragmentation")]
-      is_provisional: false,
+      children: Vec::new(),
+      content: None,
     }
   }
 

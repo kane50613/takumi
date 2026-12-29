@@ -1277,7 +1277,7 @@ mod tests {
 
   use super::{MatchRoot, ScopeRoots, StyleArena};
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{node::Node, tree::RenderNode},
     matching::element::{StyleNode, lang_matches},
     resources::{cache::Cache, font::Fonts},
@@ -1285,8 +1285,8 @@ mod tests {
     viewport::Viewport,
   };
 
-  fn context(css: &str) -> RenderContext {
-    RenderContext::builder()
+  fn context(css: &str) -> BoxStyle {
+    BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

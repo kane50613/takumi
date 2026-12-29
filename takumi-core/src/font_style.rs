@@ -10,15 +10,14 @@ use smallvec::SmallVec;
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
-  context::RenderContext,
+  context::{RenderResources, ResolvedStyle},
   fonts::font::Font,
   geometry::Size,
-  layout::inline::InlineBrush,
   layout_unit::LayoutUnit,
   resources::font::PrimaryFontMetrics,
   shadow::SizedShadow,
   style::{
-    AppliedTextDecorations, Color, ComputedStyle, FontFamily, FontFamilyToken, FontVariantCaps,
+    AbsoluteColor, Color, ComputedStyle, FontFamily, FontFamilyToken, FontVariantCaps,
     LineHeight as CssLineHeight, SizingContext,
   },
 };
@@ -90,7 +89,7 @@ impl ExpandedFontFamily {
 #[derive(Default)]
 pub(crate) struct ExpandedFamilies(RefCell<FxHashMap<u64, Rc<ExpandedFontFamily>>>);
 
-impl RenderContext {
+impl RenderResources {
   pub(crate) fn expand_font_family(&self, family: &FontFamily) -> Rc<ExpandedFontFamily> {
     let mut expanded = self.font_families().0.borrow_mut();
     let expanded = expanded
@@ -116,28 +115,15 @@ pub struct SizedFontStyle<'s> {
   pub(crate) word_spacing: f32,
   /// Resolved text shadows.
   pub text_shadow: SmallVec<[SizedShadow; 4]>,
-  pub(crate) color: Color,
+  /// Resolved text fill.
+  pub color: Color,
   /// Text stroke color.
-  pub(crate) text_stroke_color: Color,
-  pub(crate) text_decorations: AppliedTextDecorations,
+  pub text_stroke_color: Color,
   /// Resolved sizing context (font size, etc.).
   pub sizing: SizingContext,
 }
 
 impl SizedFontStyle<'_> {
-  /// The paint attributes a run in this style carries.
-  pub(crate) fn brush(&self) -> InlineBrush {
-    InlineBrush {
-      source_span_id: None,
-      color: self.color,
-      decorations: self.text_decorations.clone(),
-      decoration_skip_ink: self.parent.misc_inherited_data.text_decoration_skip_ink,
-      stroke_color: self.text_stroke_color,
-      stroke_width: self.stroke_width,
-      paint_order: self.parent.svg_inherited_data.paint_order,
-    }
-  }
-
   /// The visible `text-shadow` layers back to front, as Blink's `TextPainter` walks them.
   pub fn painted_text_shadows(&self) -> impl Iterator<Item = &SizedShadow> {
     self
@@ -149,9 +135,18 @@ impl SizedFontStyle<'_> {
 }
 
 #[inline]
-fn resolved_text_shadows(
+pub(crate) fn stroke_width(style: &ComputedStyle, sizing: &SizingContext) -> f32 {
+  style
+    .misc_inherited1_data
+    .webkit_text_stroke_width
+    .as_ref()
+    .map_or(0.0, |width| width.to_px(sizing, sizing.font_size))
+}
+
+pub(crate) fn resolved_text_shadows(
   style: &ComputedStyle,
-  context: &RenderContext,
+  sizing: &SizingContext,
+  current_color: AbsoluteColor,
 ) -> SmallVec<[SizedShadow; 4]> {
   style
     .misc_inherited1_data
@@ -163,9 +158,9 @@ fn resolved_text_shadows(
         .map(|shadow| {
           SizedShadow::from_text_shadow(
             shadow,
-            &context.sizing,
-            context.current_color,
-            Size::new(context.sizing.font_size, context.sizing.font_size),
+            sizing,
+            current_color,
+            Size::new(sizing.font_size, sizing.font_size),
           )
         })
         .collect()
@@ -185,7 +180,7 @@ pub(crate) enum BoxLineHeight {
 
 impl BoxLineHeight {
   /// The line height of a box styled `style` in `context`.
-  pub(crate) fn of(style: &ComputedStyle, context: &RenderContext) -> Self {
+  pub(crate) fn of(style: &ComputedStyle, context: &ResolvedStyle) -> Self {
     let sizing = &context.sizing;
 
     match style.inherited_data.line_height {
@@ -247,18 +242,15 @@ fn number_line_height(value: f32, font_size: f32) -> LayoutUnit {
 
 impl<'s> SizedFontStyle<'s> {
   /// Resolves a sized font style from a computed style and render context.
-  pub fn from_style(style: &'s ComputedStyle, context: &RenderContext) -> Self {
+  pub fn from_style(style: &'s ComputedStyle, context: &ResolvedStyle) -> Self {
     Self {
       sizing: context.sizing.to_owned(),
       parent: style,
-      font_family: context.expand_font_family(&style.inherited_data.font_family),
+      font_family: context
+        .resources
+        .expand_font_family(&style.inherited_data.font_family),
       caps: style.inherited_data.font_variant_caps,
-      stroke_width: style
-        .misc_inherited1_data
-        .webkit_text_stroke_width
-        .clone()
-        .unwrap_or_default()
-        .to_px(&context.sizing, context.sizing.font_size),
+      stroke_width: stroke_width(style, &context.sizing),
       letter_spacing: style
         .inherited_data
         .letter_spacing
@@ -267,7 +259,7 @@ impl<'s> SizedFontStyle<'s> {
         .inherited_data
         .word_spacing
         .to_px(&context.sizing, context.sizing.font_size),
-      text_shadow: resolved_text_shadows(style, context),
+      text_shadow: resolved_text_shadows(style, &context.sizing, context.current_color),
       color: style
         .misc_inherited1_data
         .webkit_text_fill_color
@@ -283,7 +275,6 @@ impl<'s> SizedFontStyle<'s> {
           color.resolve(context.current_color)
         })
         .to_rgba8(),
-      text_decorations: context.text_decorations.clone(),
     }
   }
 }

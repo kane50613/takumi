@@ -3,12 +3,12 @@
 
 use std::{
   cell::{Cell, OnceCell, RefCell},
-  fmt::{self, Debug, Formatter},
   ops::Range,
-  rc::{Rc, Weak},
+  rc::Rc,
 };
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
 use super::{
   inline_break_token::BreakTokenStyle,
@@ -17,13 +17,9 @@ use super::{
   inline_node::InlineNode,
 };
 use crate::{
-  context::{BoxId, RenderContext},
-  font_style::SizedFontStyle,
-  fonts::{
-    font::Font, font_description::FontDescription, font_height::FontHeight,
-    shaping::shape_result::ShapeResult,
-  },
-  layout::{min_max_sizes::MinMaxSizes, tree::RenderNode},
+  context::BoxStyle,
+  fonts::font_height::FontHeight,
+  layout::min_max_sizes::MinMaxSizes,
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
   text::{
@@ -35,23 +31,15 @@ use crate::{
 
 /// What a box keeps of its inline content between layouts.
 #[derive(Default)]
-pub(crate) enum InlineData<'c> {
-  #[default]
-  Empty,
-  Prepared(Rc<InlineNodeData<'c>>),
-  /// One unchanged text item. Only the font's cache can keep its glyphs alive.
-  Text {
-    source: &'c RenderNode,
-    shape: Weak<ShapeResult>,
-    width: LayoutUnit,
-    metrics: FontHeight,
-  },
+pub(crate) struct InlineData<'c> {
+  data: Option<Rc<InlineNodeData<'c>>>,
+  line: Option<(LayoutUnit, FontHeight)>,
 }
 
 impl<'c> InlineData<'c> {
-  /// Keeps only what an unbroken line needs of text that can be prepared again from its node.
-  pub(crate) fn compact(&mut self, node: InlineNode<'c>) {
-    let Self::Prepared(data) = self else {
+  /// Keep the measured line with the items that supplied its metrics until the cell is laid out.
+  pub(crate) fn measure_line(&mut self, node: InlineNode<'c>) {
+    let Some(data) = &self.data else {
       return;
     };
     let [item] = data.items.as_slice() else {
@@ -75,40 +63,33 @@ impl<'c> InlineData<'c> {
     if let Some(metrics) = node.unbroken_line(data)
       && let Some(shape) = &item.shape_result
     {
-      *self = Self::Text {
-        source,
-        width: shape.snapped_width(),
-        metrics,
-        // A weak reference to an unshared result would only keep its allocation.
-        shape: if Rc::strong_count(shape) > 1 {
-          Rc::downgrade(shape)
-        } else {
-          Weak::new()
-        },
-      };
+      self.line = Some((shape.snapped_width(), metrics));
     }
   }
 
   /// The width and height of the text on one line, when it is all the box holds.
   pub(crate) fn unbroken_line(&self) -> Option<(LayoutUnit, FontHeight)> {
-    let Self::Text { width, metrics, .. } = self else {
-      return None;
-    };
-    Some((*width, *metrics))
+    self.line
+  }
+
+  /// A measured cell still needs its items until layout takes the line.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn can_release(&self) -> bool {
+    self.data.is_some() && self.line.is_none()
   }
 
   /// The prepared items of `node`, kept for its next layout.
   pub(crate) fn prepare(&mut self, node: InlineNode<'c>) -> Rc<InlineNodeData<'c>> {
-    let data = match self {
-      Self::Prepared(data) => return Rc::clone(data),
-      Self::Text { source, shape, .. } => node.prepare_text(source, shape.upgrade()),
-      Self::Empty => node.prepare_layout(),
-    };
-    let data = Rc::new(data);
-    *self = Self::Prepared(Rc::clone(&data));
-    data
+    self.line = None;
+    Rc::clone(
+      self
+        .data
+        .get_or_insert_with(|| Rc::new(node.prepare_layout())),
+    )
   }
 }
+
+type BreakOpportunities = SmallVec<[(BreakOptions, Rc<[bool]>); 1]>;
 
 /// Blink's `InlineNodeData`, without first-line items, SVG text, ruby, initial letters, or text
 /// emphasis.
@@ -125,18 +106,15 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) has_out_of_flow_positioned: bool,
   pub(crate) is_bisect_line_break_disabled: bool,
   pub(crate) is_score_line_break_disabled: bool,
-  pub(crate) fonts: StyleFonts,
   /// The soft wrap opportunities of `text_content` per break type, which every line breaking pass
   /// shares.
-  pub(crate) break_opportunities: RefCell<FxHashMap<BreakOptions, Rc<[bool]>>>,
+  pub(crate) break_opportunities: RefCell<BreakOpportunities>,
   /// Where each paragraph after a line feed starts, and the direction its first strong character
   /// gives it, for `unicode-bidi: plaintext`.
   pub(crate) plaintext_paragraphs: OnceCell<Vec<(usize, TextDirection)>>,
   /// The min-content and max-content sizes, kept once no box inside can make them depend on the
   /// available space.
   pub(crate) min_max_sizes: Cell<Option<MinMaxSizes>>,
-  /// The first item each inline box's style belongs to, which names it in a break token.
-  pub(crate) break_token_styles: OnceCell<FxHashMap<BoxId, usize>>,
   /// The open tag of the box enclosing each close tag's box, absent for the block's own children.
   pub(crate) close_tag_parents: OnceCell<FxHashMap<usize, usize>>,
 }
@@ -175,14 +153,15 @@ impl<'c> InlineNodeData<'c> {
   /// An iterator over the soft wrap opportunities of `text_content` under `options`, computed
   /// once.
   pub(crate) fn break_iterator(&self, options: BreakOptions) -> LineBreakIterator<'_> {
-    let breakable = Rc::clone(
-      self
-        .break_opportunities
-        .borrow_mut()
-        .entry(options)
-        .or_insert_with(|| LineBreakIterator::opportunities(&self.text_content, options)),
-    );
-
+    let mut cache = self.break_opportunities.borrow_mut();
+    let breakable = match cache.iter().find(|(key, _)| *key == options) {
+      Some((_, breaks)) => Rc::clone(breaks),
+      None => {
+        let breaks = LineBreakIterator::opportunities(&self.text_content, options);
+        cache.push((options, Rc::clone(&breaks)));
+        breaks
+      }
+    };
     LineBreakIterator::with_opportunities(&self.text_content, breakable, options)
   }
 
@@ -206,42 +185,12 @@ impl<'c> InlineNodeData<'c> {
     self.has_floats || self.has_out_of_flow_positioned
   }
 
-  /// How a break token names `context`, the style of `block` or of an inline box inside.
-  pub(crate) fn break_token_style(
-    &self,
-    context: &RenderContext,
-    block: &RenderContext,
-  ) -> BreakTokenStyle {
-    if context.box_id() == block.box_id() {
-      return BreakTokenStyle::Block;
-    }
-
-    let styles = self.break_token_styles.get_or_init(|| {
-      let mut styles = FxHashMap::default();
-
-      for (index, item) in self.items.iter().enumerate() {
-        if let Some(layout_object) = item.layout_object {
-          styles
-            .entry(layout_object.context().box_id())
-            .or_insert(index);
-        }
-      }
-      styles
-    });
-
-    styles
-      .get(&context.box_id())
-      .map_or(BreakTokenStyle::Block, |&index| {
-        BreakTokenStyle::Item(index)
-      })
-  }
-
   /// The style a break token's `style` names, inside `block`.
   pub(crate) fn break_token_context(
     &self,
     style: BreakTokenStyle,
-    block: &'c RenderContext,
-  ) -> &'c RenderContext {
+    block: &'c BoxStyle,
+  ) -> &'c BoxStyle {
     match style {
       BreakTokenStyle::Block => block,
       BreakTokenStyle::Item(index) => self.items[index]
@@ -251,8 +200,8 @@ impl<'c> InlineNodeData<'c> {
   }
 
   /// The style an item after the close tag at `index` takes: the box enclosing that tag's box,
-  /// else `block`, as Blink reads `LayoutObject::Parent`.
-  pub(crate) fn parent_context(&self, index: usize, block: &'c RenderContext) -> &'c RenderContext {
+  /// else the block, as Blink reads `LayoutObject::Parent`.
+  pub(crate) fn parent_style(&self, index: usize) -> BreakTokenStyle {
     let parents = self.close_tag_parents.get_or_init(|| {
       let mut open_tags = Vec::new();
       let mut parents = FxHashMap::default();
@@ -274,8 +223,9 @@ impl<'c> InlineNodeData<'c> {
 
     parents
       .get(&index)
-      .and_then(|&parent| self.items[parent].layout_object)
-      .map_or(block, LayoutObject::context)
+      .map_or(BreakTokenStyle::Block, |&parent| {
+        BreakTokenStyle::Item(parent)
+      })
   }
 
   /// Blink's `GetOpenTagItems`: the tags `items[range]` leaves open.
@@ -296,29 +246,23 @@ impl<'c> InlineNodeData<'c> {
   }
 }
 
-/// The font of each style the context shapes with: Blink's `ComputedStyle::GetFont`.
-#[derive(Default)]
-pub(crate) struct StyleFonts {
-  fonts: RefCell<FxHashMap<BoxId, Rc<Font>>>,
-}
+#[cfg(test)]
+mod tests {
+  use std::rc::Rc;
 
-impl StyleFonts {
-  pub(crate) fn get(&self, context: &RenderContext) -> Rc<Font> {
-    let mut fonts = self.fonts.borrow_mut();
-    let font = fonts.entry(context.box_id()).or_insert_with(|| {
-      let description = FontDescription::new(&SizedFontStyle::from_style(&context.style, context));
+  use super::{InlineData, InlineNode};
+  use crate::layout::{inline::testing::render_tree, node::Node};
 
-      Rc::new(context.font(description))
-    });
-
-    Rc::clone(font)
-  }
-}
-
-impl Debug for StyleFonts {
-  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    f.debug_struct("StyleFonts")
-      .field("len", &self.fonts.borrow().len())
-      .finish()
+  #[test]
+  fn laying_out_a_measured_cell_reuses_its_items() {
+    let block = render_tree([Node::text("Ledger")], "");
+    let node = InlineNode::new(&block);
+    let mut inline = InlineData::default();
+    let measured = inline.prepare(node);
+    inline.measure_line(node);
+    assert!(inline.unbroken_line().is_some());
+    let laid_out = inline.prepare(node);
+    assert!(Rc::ptr_eq(&measured, &laid_out));
+    assert!(inline.unbroken_line().is_none());
   }
 }
