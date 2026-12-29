@@ -9,9 +9,9 @@ use std::{
 
 use super::{
   CurveRoots, Path, PathBuilder, PathVerb, Point, RectContour, StrokeDash, chop_cubic_at,
-  conic::{CONIC_TOLERANCE, Conic, ROOT_2_OVER_2, can_normalize, with_length},
+  conic::{CONIC_TOLERANCE, Conic, ConicSplit, ROOT_2_OVER_2, can_normalize, with_length},
   eval_cubic_derivative, eval_cubic_pos_at, eval_cubic_tangent, eval_quad_at, eval_quad_tangent,
-  find_unit_quad_roots,
+  find_unit_quad_roots, outside,
 };
 use crate::{
   geometry::Rect,
@@ -104,7 +104,12 @@ impl RectContour {
     match stroke.line_join {
       LineJoin::Miter if stroke.miter_limit >= SQRT_2 => builder.push_rect(outer, clockwise),
       LineJoin::Round => {
-        builder.push_round_rect(outer, radius, clockwise, CONIC_TOLERANCE / resolution_scale)
+        let split = ConicSplit {
+          tolerance: CONIC_TOLERANCE / resolution_scale,
+          cull: None,
+        };
+
+        builder.push_round_rect(outer, radius, clockwise, split)
       }
       LineJoin::Miter | LineJoin::Bevel => {
         // `addBevel`: the outer rect with its corners cut at the rect's edges.
@@ -183,7 +188,7 @@ impl Path {
       return contour.stroke(stroke, resolution_scale);
     }
 
-    let mut stroker = Stroker::new(self, radius, stroke, resolution_scale);
+    let mut stroker = Stroker::new(self, radius, stroke, resolution_scale, cull);
     let mut records = Records::new(self);
     let mut last_segment = PathVerb::Move;
     let reach = stroke.reach();
@@ -192,7 +197,7 @@ impl Path {
     while let Some(record) = records.next() {
       match record {
         Record::Move(point) => {
-          if cull.is_some_and(|cull| records.skip_contour_outside(point, cull)) {
+          if cull.is_some_and(|cull| records.skip_contour_outside(cull)) {
             stroker.finish_contour(false, false);
           } else {
             stroker.move_to(point);
@@ -268,9 +273,9 @@ impl<'a> Records<'a> {
     }
   }
 
-  /// Passes over the rest of the contour that starts at `start` when all of it lies on one side of
-  /// `cull`, and returns whether it did.
-  fn skip_contour_outside(&mut self, start: Point<f32>, cull: Rect<f32>) -> bool {
+  /// Passes over the rest of the contour just started when all of it lies on one side of `cull`,
+  /// and returns whether it did.
+  fn skip_contour_outside(&mut self, cull: Rect<f32>) -> bool {
     let verbs = self.path.verbs()[self.verb..]
       .iter()
       .take_while(|&&verb| verb != PathVerb::Move);
@@ -286,14 +291,9 @@ impl<'a> Records<'a> {
       };
     }
 
-    let points = &self.path.points()[self.point..self.point + point_count];
-    let all = |outside: fn(Point<f32>, Rect<f32>) -> bool| {
-      outside(start, cull) && points.iter().all(|&point| outside(point, cull))
-    };
-    let outside = all(|point, cull| point.x < cull.left)
-      || all(|point, cull| point.x > cull.right)
-      || all(|point, cull| point.y < cull.top)
-      || all(|point, cull| point.y > cull.bottom);
+    // The start is the point before, which the move has taken.
+    let points = &self.path.points()[self.point - 1..self.point + point_count];
+    let outside = outside(points, cull);
 
     if outside {
       self.verb += verb_count;
@@ -489,8 +489,8 @@ struct Stroker {
   inv_res_scale: f32,
   /// How far the quads of the curve being stroked may lie from its outline.
   curve_tolerance: f32,
-  /// How finely caps, joins, and cusps split their conics, a quarter of a device pixel.
-  conic_tolerance: f32,
+  /// How caps, joins, and cusps split their conics, to a quarter of a device pixel.
+  conic_split: ConicSplit,
   first_normal: Point<f32>,
   prev_normal: Point<f32>,
   first_unit_normal: Point<f32>,
@@ -513,7 +513,13 @@ struct Stroker {
 }
 
 impl Stroker {
-  fn new(source: &Path, radius: f32, stroke: &Stroke, res_scale: f32) -> Self {
+  fn new(
+    source: &Path,
+    radius: f32,
+    stroke: &Stroke,
+    res_scale: f32,
+    cull: Option<Rect<f32>>,
+  ) -> Self {
     let mut join = stroke.line_join;
     let mut inv_miter_limit = 0.0;
 
@@ -538,7 +544,10 @@ impl Stroker {
       res_scale,
       inv_res_scale,
       curve_tolerance: inv_res_scale,
-      conic_tolerance: CONIC_TOLERANCE / res_scale,
+      conic_split: ConicSplit {
+        tolerance: CONIC_TOLERANCE / res_scale,
+        cull,
+      },
       first_normal: Point::ZERO,
       prev_normal: Point::ZERO,
       first_unit_normal: Point::ZERO,
@@ -794,9 +803,7 @@ impl Stroker {
     if let Some(cusp) = find_cubic_cusp(&cubic) {
       let at = eval_cubic_pos_at(&cubic, cusp);
 
-      self
-        .cusper
-        .push_circle(at, self.radius, self.conic_tolerance);
+      self.cusper.push_circle(at, self.radius, self.conic_split);
     }
 
     // `setCubicEndNormal`.
@@ -1209,19 +1216,14 @@ impl Stroker {
         let first = center + normal;
         let second = center - normal;
 
-        let tolerance = self.conic_tolerance;
+        let split = self.conic_split;
 
-        self.outer.conic_to_within(
-          first.x,
-          first.y,
-          center.x,
-          center.y,
-          ROOT_2_OVER_2,
-          tolerance,
-        );
         self
           .outer
-          .conic_to_within(second.x, second.y, stop.x, stop.y, ROOT_2_OVER_2, tolerance);
+          .conic_to(first.x, first.y, center.x, center.y, ROOT_2_OVER_2, split);
+        self
+          .outer
+          .conic_to(second.x, second.y, stop.x, stop.y, ROOT_2_OVER_2, split);
       }
       LineCap::Square => {
         let parallel = Point::new(-normal.y, normal.x);
@@ -1320,13 +1322,13 @@ impl Stroker {
 
     after = after.scale(radius);
 
-    let tolerance = self.conic_tolerance;
+    let split = self.conic_split;
     let (outer, inner) = self.sides(ccw);
 
     for conic in conics {
       let [_, control, to] = conic.points;
 
-      outer.conic_to_within(control.x, control.y, to.x, to.y, conic.weight, tolerance);
+      outer.conic_to(control.x, control.y, to.x, to.y, conic.weight, split);
     }
 
     inner.handle_inner_join(pivot, after);
@@ -1489,9 +1491,9 @@ impl PathBuilder {
   }
 
   /// `SkPathBuilder::addRRect` of `SkRRect::MakeRectXY(rect, radius, radius)` from its default start,
-  /// the bottom of its left side clockwise and the top of it counterclockwise, its corners split
-  /// within `tolerance`.
-  fn push_round_rect(&mut self, rect: Rect<f32>, radius: f32, clockwise: bool, tolerance: f32) {
+  /// the bottom of its left side clockwise and the top of it counterclockwise, its corners made
+  /// quads as `split` says.
+  fn push_round_rect(&mut self, rect: Rect<f32>, radius: f32, clockwise: bool, split: ConicSplit) {
     let Rect {
       left,
       top,
@@ -1532,13 +1534,13 @@ impl PathBuilder {
       let conic_end = end(2 * side + 2);
 
       self.line_to(line_end.x, line_end.y);
-      self.conic_to_within(
+      self.conic_to(
         corner.x,
         corner.y,
         conic_end.x,
         conic_end.y,
         ROOT_2_OVER_2,
-        tolerance,
+        split,
       );
     }
 
@@ -1546,7 +1548,7 @@ impl PathBuilder {
   }
 
   /// `SkPathBuilder::addCircle`: a clockwise circle of four conics from its right.
-  fn push_circle(&mut self, center: Point<f32>, radius: f32, tolerance: f32) {
+  fn push_circle(&mut self, center: Point<f32>, radius: f32, split: ConicSplit) {
     let left = center.x - radius;
     let top = center.y - radius;
     let right = center.x + radius;
@@ -1554,10 +1556,10 @@ impl PathBuilder {
     let middle = Point::new(left * 0.5 + right * 0.5, top * 0.5 + bottom * 0.5);
 
     self.move_to(right, middle.y);
-    self.conic_to_within(right, bottom, middle.x, bottom, ROOT_2_OVER_2, tolerance);
-    self.conic_to_within(left, bottom, left, middle.y, ROOT_2_OVER_2, tolerance);
-    self.conic_to_within(left, top, middle.x, top, ROOT_2_OVER_2, tolerance);
-    self.conic_to_within(right, top, right, middle.y, ROOT_2_OVER_2, tolerance);
+    self.conic_to(right, bottom, middle.x, bottom, ROOT_2_OVER_2, split);
+    self.conic_to(left, bottom, left, middle.y, ROOT_2_OVER_2, split);
+    self.conic_to(left, top, middle.x, top, ROOT_2_OVER_2, split);
+    self.conic_to(right, top, right, middle.y, ROOT_2_OVER_2, split);
     self.close();
   }
 }

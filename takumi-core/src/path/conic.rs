@@ -1,8 +1,8 @@
 //! Skia's rational quadratics, `SkConic` in `src/core/SkGeometry.cpp`: the arcs strokes round their
 //! caps and joins with, and their split into the quads a [`Path`](super::Path) holds.
 
-use super::Point;
-use crate::{math::NEARLY_ZERO, style::Affine};
+use super::{Point, outside};
+use crate::{geometry::Rect, math::NEARLY_ZERO, style::Affine};
 
 /// `SK_ScalarRoot2Over2`, the weight of a quarter circle.
 pub(crate) const ROOT_2_OVER_2: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -12,6 +12,16 @@ const MAX_CONIC_TO_QUAD_POW2: u32 = 5;
 
 /// The tolerance `SkEdgeBuilder` splits conics into quads to, a quarter pixel.
 pub(crate) const CONIC_TOLERANCE: f32 = 0.25;
+
+/// How a conic becomes quads.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct ConicSplit {
+  /// How far the quads may lie from the conic.
+  pub(crate) tolerance: f32,
+  /// The part of the path that shows. A piece on one side of it is a line, as `SkEdgeClipper`
+  /// makes it.
+  pub(crate) cull: Option<Rect<f32>>,
+}
 
 /// A conic through `points`, its middle point pulled by `weight`.
 #[derive(Copy, Clone, Debug)]
@@ -117,10 +127,15 @@ impl Conic {
   }
 
   /// `subdivide` in `SkGeometry.cpp`: the control and end points of `2^level` quads, keeping a
-  /// y-monotonic conic's quads monotonic.
-  fn subdivide(&self, level: u32, out: &mut Vec<Point<f32>>) {
+  /// y-monotonic conic's quads monotonic. A piece on one side of `cull` is one quad along its chord.
+  fn subdivide(&self, level: u32, cull: Option<Rect<f32>>, out: &mut Vec<Point<f32>>) {
     if level == 0 {
       out.extend_from_slice(&self.points[1..]);
+      return;
+    }
+
+    if cull.is_some_and(|cull| outside(&self.points, cull)) {
+      out.extend([self.points[2]; 2]);
       return;
     }
 
@@ -151,14 +166,14 @@ impl Conic {
       }
     }
 
-    halves[0].subdivide(level - 1, out);
-    halves[1].subdivide(level - 1, out);
+    halves[0].subdivide(level - 1, cull, out);
+    halves[1].subdivide(level - 1, cull, out);
   }
 
-  /// `SkAutoConicToQuads::computeQuads`: the conic as quads within `tolerance`, their points after
-  /// the start, two per quad.
-  pub(crate) fn to_quads(self, tolerance: f32) -> Vec<Point<f32>> {
-    let mut pow2 = self.quad_pow2(tolerance);
+  /// `SkAutoConicToQuads::computeQuads`: the conic as quads, their points after the start, two per
+  /// quad.
+  pub(crate) fn to_quads(self, split: ConicSplit) -> Vec<Point<f32>> {
+    let mut pow2 = self.quad_pow2(split.tolerance);
     let mut out = Vec::with_capacity(2 << pow2);
 
     if pow2 == MAX_CONIC_TO_QUAD_POW2 {
@@ -175,7 +190,7 @@ impl Conic {
     }
 
     if out.is_empty() {
-      self.subdivide(pow2, &mut out);
+      self.subdivide(pow2, split.cull, &mut out);
     }
 
     if !out.iter().all(|point| point.is_finite()) {
