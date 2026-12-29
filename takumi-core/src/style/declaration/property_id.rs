@@ -1,12 +1,16 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::OnceLock};
 
 use cssparser::{
-  Delimiter, ParseError, ParseErrorKind, Parser, ToCss as CssParserToCss, Token, parse_important,
+  Delimiter, ParseError, ParseErrorKind, Parser, SourceLocation, ToCss as CssParserToCss, Token,
+  parse_important,
 };
 
+use smallvec::smallvec;
+
 use crate::style::{
-  CssInput, CssWideKeyword, FromCss, LonghandId, ParseResult, PropertyId, ShorthandId, ValueError,
-  unexpected_token,
+  CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
+  ParseMode, ParseResult, ParsedDeclarations, PropertyMask, ShorthandId, StyleDeclaration,
+  ValueError, declaration::property_table::restrict_to_range, merge_enum_values, unexpected_token,
 };
 
 /// A value its property does not take, and the token the parse stopped at when there is one.
@@ -265,4 +269,292 @@ pub(crate) fn split_important(css_input: CssInput<'_>) -> (CssInput<'_>, bool) {
   };
 
   (CssInput::Text(value), true)
+}
+
+/// Identifies any property: longhand, shorthand, custom, or ignored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub(crate) enum PropertyId {
+  /// An unrecognized property that is dropped.
+  Ignored,
+  /// A custom property (`--name`).
+  Custom,
+  /// A longhand property.
+  Longhand(LonghandId),
+  /// A shorthand property.
+  Shorthand(ShorthandId),
+  /// The `all` shorthand, which takes only a CSS-wide keyword.
+  All,
+}
+
+/// `webkit_text_fill_color` → `-webkit-text-fill-color`.
+pub(in crate::style) fn snake_to_css_name(name: &&str) -> Box<str> {
+  let mut kebab = name.replace("r#", "").replace('_', "-");
+
+  if kebab.starts_with("webkit-") {
+    kebab.insert(0, '-');
+  }
+
+  kebab.into()
+}
+
+/// Whether an unsupported property changes nothing in a render, which has no pointer, scrolling, or elapsed time.
+pub(in crate::style) fn is_inert_property(name: &str) -> bool {
+  let name = name.to_ascii_lowercase();
+
+  // `scroll-` leaves out `scrollbar-gutter` and `scrollbar-width`, which change the layout.
+  ["transition", "scroll-", "overscroll-behavior"]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+    || matches!(
+      name.as_str(),
+      "cursor"
+        | "pointer-events"
+        | "user-select"
+        | "touch-action"
+        | "resize"
+        | "caret-color"
+        | "text-size-adjust"
+        | "print-color-adjust"
+        | "forced-color-adjust"
+        | "interpolate-size"
+        | "overflow-anchor"
+    )
+}
+
+/// Logs the declaration of a property takumi has no support for, as a warning when it could change the render.
+pub(crate) fn log_unsupported_property(name: &str, location: SourceLocation) {
+  // A vendor-prefixed property is written for another engine, not by mistake.
+  if name.starts_with('-') {
+    return;
+  }
+
+  if is_inert_property(name) {
+    log::debug!(
+      target: "takumi::style",
+      "ignored the property `{name}`, which changes nothing in a render"
+    );
+    return;
+  }
+
+  log::warn!(
+    target: "takumi::style",
+    "ignored the property `{name}` at line {}, column {} of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
+    location.line + 1,
+    location.column
+  );
+}
+
+impl LonghandId {
+  pub(crate) const fn index(self) -> usize {
+    self as usize
+  }
+
+  /// The `animation` longhands, which an element's animations leave as its style without
+  /// them decided them.
+  pub(crate) fn animation() -> PropertyMask {
+    [
+      Self::AnimationName,
+      Self::AnimationDuration,
+      Self::AnimationDelay,
+      Self::AnimationTimingFunction,
+      Self::AnimationIterationCount,
+      Self::AnimationDirection,
+      Self::AnimationFillMode,
+      Self::AnimationPlayState,
+    ]
+    .into_iter()
+    .collect()
+  }
+
+  /// Blink's high-priority longhands by their `priority` in `css_properties.json5`, the
+  /// highest first. Each group applies before the next, and all before the other longhands.
+  pub(crate) fn high_priority() -> [PropertyMask; 2] {
+    [
+      [Self::ColorScheme, Self::Position].into_iter().collect(),
+      [
+        Self::Color,
+        Self::Direction,
+        Self::FontFamily,
+        Self::FontFeatureSettings,
+        Self::FontKerning,
+        Self::FontLanguageOverride,
+        Self::FontOpticalSizing,
+        Self::FontSize,
+        Self::FontStretch,
+        Self::FontStyle,
+        Self::FontSynthesisSmallCaps,
+        Self::FontSynthesisStyle,
+        Self::FontSynthesisWeight,
+        Self::FontVariantCaps,
+        Self::FontVariantEastAsian,
+        Self::FontVariantLigatures,
+        Self::FontVariantNumeric,
+        Self::FontVariantPosition,
+        Self::FontVariationSettings,
+        Self::FontWeight,
+      ]
+      .into_iter()
+      .collect(),
+    ]
+  }
+
+  /// The property's CSS name, e.g. `-webkit-text-fill-color`.
+  pub(crate) fn css_name(self) -> &'static str {
+    static NAMES: OnceLock<Box<[Box<str>]>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+      LonghandId::SNAKE_NAMES
+        .iter()
+        .map(snake_to_css_name)
+        .collect()
+    });
+
+    &names[self.index()]
+  }
+
+  pub(in crate::style) fn expect_info(self) -> (CssExpectedMessage, &'static [&'static str]) {
+    Self::EXPECT_INFO[self.index()]
+  }
+}
+
+impl ShorthandId {
+  pub(in crate::style) fn expect_info(self) -> (CssExpectedMessage, &'static [&'static str]) {
+    Self::EXPECT_INFO[self as usize]
+  }
+}
+
+impl PropertyId {
+  pub(crate) fn from_kebab_case(name: &str) -> Self {
+    PropertyId::from_name(name, normalize_kebab_property_name)
+  }
+
+  /// Resolves a property from a camelCase name.
+  pub(crate) fn from_camel_case(name: &str) -> Self {
+    PropertyId::from_name(name, normalize_camel_property_name)
+  }
+
+  pub(in crate::style) fn parse_declarations<'i>(
+    self,
+    name: &str,
+    input: &mut cssparser::Parser<'i>,
+    mode: ParseMode,
+  ) -> ParseResult<'i, ParsedDeclarations> {
+    match self {
+      Self::Ignored => {
+        while input.next_including_whitespace_and_comments().is_ok() {}
+        Ok(ParsedDeclarations::new())
+      }
+      Self::Custom => {
+        // A custom property keeps its value verbatim, `!` included, so
+        // only an exact trailing `!important` is left for the caller.
+        let start = input.position();
+        let state = input.state();
+
+        while input.next_including_whitespace_and_comments().is_ok() {}
+
+        if important_start(input.slice_from(start)).is_some() {
+          input.reset(&state);
+          skip_to_bang(input);
+        }
+
+        Ok(smallvec![StyleDeclaration::CustomProperty(
+          name.to_owned(),
+          input.slice_from(start).trim().to_owned(),
+        )])
+      }
+      Self::All => Ok(self.expand_keyword(CssWideKeyword::parse_whole_value(input)?)),
+      Self::Longhand(_) | Self::Shorthand(_) => {
+        if let Ok(keyword) = input.try_parse(CssWideKeyword::parse_whole_value) {
+          return Ok(self.expand_keyword(keyword));
+        }
+
+        restrict_to_range(match self {
+          Self::Longhand(property) => smallvec![property.parse_value(input, mode)?],
+          Self::Shorthand(property) => property.parse_values(input, mode)?,
+          _ => ParsedDeclarations::new(),
+        })
+      }
+    }
+  }
+
+  /// The declaration that waits for the `var()` in `text`, when there is one.
+  pub(in crate::style) fn deferred(self, text: &str) -> Option<ParsedDeclarations> {
+    contains_var_function(text).then(|| {
+      smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
+        property: self,
+        specified_value: text.to_owned(),
+      })]
+    })
+  }
+
+  /// The declarations a value written on its own gives, nothing after it.
+  pub(crate) fn parse_text(
+    self,
+    text: &str,
+    mode: ParseMode,
+  ) -> Result<ParsedDeclarations, RejectedValue> {
+    debug_assert!(self != Self::Custom, "a custom property takes any text");
+
+    if self == Self::Ignored {
+      return Ok(ParsedDeclarations::new());
+    }
+
+    if let Some(deferred) = self.deferred(text) {
+      return Ok(deferred);
+    }
+
+    Parser::new(text)
+      .parse_entirely(|input| self.parse_declarations("", input, mode))
+      .map_err(RejectedValue::from)
+  }
+
+  /// The declarations a style object's `input` gives.
+  pub(crate) fn parse_input(
+    self,
+    input: &CssInput<'_>,
+  ) -> Result<ParsedDeclarations, RejectedValue> {
+    match input {
+      CssInput::Text(text) => self.parse_text(text, ParseMode::Css),
+      CssInput::Number(number) => self.parse_text(&self.number_css(*number), ParseMode::Css),
+      CssInput::Bool(_) | CssInput::Nothing | CssInput::Other(_) => Err(RejectedValue::default()),
+    }
+  }
+
+  /// The CSS text a style object's `number` stands for: the number where the property
+  /// takes it, else the number in px.
+  ///
+  /// Approximate: React writes px after a number for every property outside its
+  /// `isUnitlessNumber` list, where this writes it wherever the property rejects the number.
+  pub(crate) fn number_css(self, number: f64) -> String {
+    let number = number.to_string();
+
+    if matches!(self, Self::Ignored | Self::Custom)
+      || self.parse_text(&number, ParseMode::Css).is_ok()
+    {
+      return number;
+    }
+
+    format!("{number}px")
+  }
+
+  /// Parse-error "expected ..." text for this property's value type.
+  pub(super) fn expected_message(self, token: &str) -> String {
+    let (message, valid_tokens) = match self {
+      Self::Longhand(property) => property.expect_info(),
+      Self::Shorthand(property) => property.expect_info(),
+      Self::All => (CssExpectedMessage::OneValue, CssWideKeyword::VALID_TOKENS),
+      Self::Ignored | Self::Custom => return String::new(),
+    };
+
+    message.build_message(token, merge_enum_values(valid_tokens))
+  }
+
+  /// `keyword` set on every longhand this property expands into.
+  pub(in crate::style) fn expand_keyword(self, keyword: CssWideKeyword) -> ParsedDeclarations {
+    self
+      .target_longhands()
+      .iter()
+      .map(|longhand| StyleDeclaration::CssWideKeyword(longhand, keyword))
+      .collect()
+  }
 }

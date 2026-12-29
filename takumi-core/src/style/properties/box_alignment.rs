@@ -1,6 +1,9 @@
 use cssparser::Parser;
 
-use crate::style::{AlignItems, FromCss, JustifyContent, ParseMode, ParseResult, unexpected_token};
+use crate::style::{
+  FromCss, FromCssStr, ParseMode, ParseResult, declare_box_alignment_enum_impl,
+  tw::TailwindPropertyParser, unexpected_token,
+};
 
 /// Represents the `place-items` shorthand.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -70,6 +73,158 @@ where
 
   Ok((first, second))
 }
+
+impl TailwindPropertyParser for AlignItems {}
+
+/// The `justify-content` property.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
+pub enum JustifyContent {
+  /// The items are distributed using the normal flow of the flex container.
+  #[default]
+  Normal,
+  /// Items are packed toward the start of the line.
+  Start,
+  /// Items are packed toward the end of the line.
+  End,
+  /// `flex-start`, the end in a reversed flex direction.
+  FlexStart,
+  /// `flex-end`, the start in a reversed flex direction.
+  FlexEnd,
+  /// Items are packed toward the center of the line.
+  Center,
+  /// Items are stretched to fill the container (only applies to flex containers)
+  Stretch,
+  /// Items are evenly distributed in the line; first item is on the start line,
+  /// last item on the end line.
+  SpaceBetween,
+  /// Items are evenly distributed in the line with equal space around them.
+  SpaceEvenly,
+  /// `space-around`.
+  SpaceAround,
+  /// `safe start`: like `Start`, falling back to start-edge alignment on overflow.
+  SafeStart,
+  /// `safe end`: like `End`, falling back to start-edge alignment on overflow.
+  SafeEnd,
+  /// `safe flex-start`: like `FlexStart`, falling back to start-edge alignment on overflow.
+  SafeFlexStart,
+  /// `safe flex-end`: like `FlexEnd`, falling back to start-edge alignment on overflow.
+  SafeFlexEnd,
+  /// `safe center`: like `Center`, falling back to start-edge alignment on overflow.
+  SafeCenter,
+  /// Items are packed toward the start of the flow: the main-start side in a flex container.
+  FlowStart,
+  /// Items are packed toward the end of the flow: the main-end side in a flex container.
+  FlowEnd,
+  /// `safe flow-start`.
+  SafeFlowStart,
+  /// `safe flow-end`.
+  SafeFlowEnd,
+  /// `unsafe start`.
+  UnsafeStart,
+  /// `unsafe end`: like `End`, overflowing past the start edge.
+  UnsafeEnd,
+  /// `unsafe flex-start`.
+  UnsafeFlexStart,
+  /// `unsafe flex-end`.
+  UnsafeFlexEnd,
+  /// `unsafe flow-start`.
+  UnsafeFlowStart,
+  /// `unsafe flow-end`.
+  UnsafeFlowEnd,
+  /// `unsafe center`: like `Center`, overflowing past both edges.
+  UnsafeCenter,
+}
+
+declare_box_alignment_enum_impl!(
+  JustifyContent,
+  safe {
+    "start" => Start / SafeStart / UnsafeStart,
+    "end" => End / SafeEnd / UnsafeEnd,
+    "flex-start" => FlexStart / SafeFlexStart / UnsafeFlexStart,
+    "flex-end" => FlexEnd / SafeFlexEnd / UnsafeFlexEnd,
+    "flow-start" => FlowStart / SafeFlowStart / UnsafeFlowStart,
+    "flow-end" => FlowEnd / SafeFlowEnd / UnsafeFlowEnd,
+    "center" => Center / SafeCenter / UnsafeCenter,
+  },
+  plain {
+    "normal" => Normal,
+    "stretch" => Stretch,
+    "space-between" => SpaceBetween,
+    "space-around" => SpaceAround,
+    "space-evenly" => SpaceEvenly,
+  }
+);
+
+impl TailwindPropertyParser for JustifyContent {
+  fn parse_tw(token: &str) -> Option<Self> {
+    match token {
+      "between" => Some(JustifyContent::SpaceBetween),
+      "around" => Some(JustifyContent::SpaceAround),
+      "evenly" => Some(JustifyContent::SpaceEvenly),
+      _ => Self::from_css_str(token).ok(),
+    }
+  }
+}
+
+/// The `align-items` property.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
+pub enum AlignItems {
+  /// The items are distributed using the normal flow of the flex container.
+  #[default]
+  Normal,
+  /// Items are aligned to the start of the line in the cross axis
+  Start,
+  /// Items are aligned to the end of the line in the cross axis
+  End,
+  /// Items are aligned to the flex container's cross-start side
+  FlexStart,
+  /// Items are aligned to the flex container's cross-end side
+  FlexEnd,
+  /// Items are aligned to the start of their own writing mode's cross axis
+  SelfStart,
+  /// Items are aligned to the end of their own writing mode's cross axis
+  SelfEnd,
+  /// Items are centered in the cross axis
+  Center,
+  /// Items are aligned so that their baselines align
+  Baseline,
+  /// Items are stretched to fill the container in the cross axis
+  Stretch,
+  /// `safe start`: like `Start`, falling back to start-edge alignment on overflow.
+  SafeStart,
+  /// `safe end`: like `End`, falling back to start-edge alignment on overflow.
+  SafeEnd,
+  /// `safe flex-start`: like `FlexStart`, falling back to start-edge alignment on overflow.
+  SafeFlexStart,
+  /// `safe flex-end`: like `FlexEnd`, falling back to start-edge alignment on overflow.
+  SafeFlexEnd,
+  /// `safe self-start`: like `SelfStart`, falling back to start-edge alignment on overflow.
+  SafeSelfStart,
+  /// `safe self-end`: like `SelfEnd`, falling back to start-edge alignment on overflow.
+  SafeSelfEnd,
+  /// `safe center`: like `Center`, falling back to start-edge alignment on overflow.
+  SafeCenter,
+}
+
+declare_box_alignment_enum_impl!(
+  AlignItems,
+  safe {
+    "start" => Start / SafeStart,
+    "end" => End / SafeEnd,
+    "flex-start" => FlexStart / SafeFlexStart,
+    "flex-end" => FlexEnd / SafeFlexEnd,
+    "self-start" => SelfStart / SafeSelfStart,
+    "self-end" => SelfEnd / SafeSelfEnd,
+    "center" => Center / SafeCenter,
+  },
+  plain {
+    "normal" => Normal,
+    "baseline" => Baseline,
+    "stretch" => Stretch,
+  }
+);
 
 #[cfg(test)]
 mod tests {

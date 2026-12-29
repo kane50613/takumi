@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, rc::Rc};
 
 use crate::{
   fonts::{
@@ -6,7 +6,10 @@ use crate::{
     font_selection_types::{FontSelectionRequest, FontSelectionValue},
   },
   geometry::{Point, Size as CoreSize},
-  style::{ComputedStyle, Lang, SizingContext, properties::*, values::*},
+  style::{
+    ComputedStyle, Lang, LonghandId, PropertyMask, SizingContext, Stamped,
+    declaration::property_value::AnyValue, properties::*, values::*,
+  },
   text::{
     capitalize::capitalize,
     case_map::CaseMap,
@@ -15,6 +18,7 @@ use crate::{
     },
     character_variants::{full_size_kana_variant, full_width_variant},
   },
+  viewport::Viewport,
 };
 
 impl ComputedStyle {
@@ -559,5 +563,81 @@ impl ComputedStyle {
 
     features.extend_from_slice(&self.inherited_data.font_feature_settings);
     Cow::Owned(features)
+  }
+}
+
+thread_local! {
+  /// Every longhand at its initial value, which `initial` and `unset` copy from.
+  pub(in crate::style) static INITIAL_STYLE: ComputedStyle = ComputedStyle::default();
+  /// Every longhand at its initial value made computed, which a box that sets nothing in a
+  /// group shares.
+  pub(in crate::style) static COMPUTED_INITIAL_STYLE: ComputedStyle = {
+    let mut style = ComputedStyle::default();
+
+    style.resolve_computed(&SizingContext::builder().viewport(Viewport::new((0, 0))).build());
+    style
+  };
+}
+
+/// `group`, or the parent's or the initial one when it holds the same values.
+pub(in crate::style) fn share_group<T: PartialEq>(
+  group: T,
+  parent: &Rc<Stamped<T>>,
+  initial: &Rc<Stamped<T>>,
+) -> Rc<Stamped<T>> {
+  if group == ***parent {
+    Rc::clone(parent)
+  } else if group == ***initial {
+    Rc::clone(initial)
+  } else {
+    Rc::new(Stamped::new(group))
+  }
+}
+
+impl ComputedStyle {
+  /// Copies each of `longhands` from `source`.
+  pub(crate) fn copy_longhands(&mut self, longhands: &PropertyMask, source: &Self) {
+    for longhand in longhands.iter() {
+      self.copy_longhand(longhand, source);
+    }
+  }
+}
+
+impl ComputedStyle {
+  /// Copies `property`'s value from `source`.
+  pub(in crate::style) fn copy_longhand(&mut self, property: LonghandId, source: &Self) {
+    self.copy_value(property, source.value(property));
+  }
+
+  /// Sets `property` to `source` without copying the group when it holds that already.
+  pub(in crate::style) fn copy_value(&mut self, property: LonghandId, source: Option<&AnyValue>) {
+    let (Some(source), Some(value)) = (source, self.value(property)) else {
+      return;
+    };
+
+    if value.equals(source) {
+      return;
+    }
+    if let Some(value) = self.value_mut(property) {
+      value.copy_from(source);
+    }
+  }
+
+  /// Whether `property` holds its initial value; a logical-axis longhand has no field of its
+  /// own, so it always does.
+  #[cfg(feature = "svg")]
+  pub(crate) fn is_initial_longhand(&self, property: LonghandId) -> bool {
+    INITIAL_STYLE.with(|initial| {
+      self
+        .value(property)
+        .zip(initial.value(property))
+        .is_none_or(|(value, initial)| value.equals(initial))
+    })
+  }
+
+  /// Sets `property` back to its initial value.
+  #[cfg(feature = "svg")]
+  pub(crate) fn reset_longhand(&mut self, property: LonghandId) {
+    INITIAL_STYLE.with(|initial| self.copy_longhand(property, initial));
   }
 }

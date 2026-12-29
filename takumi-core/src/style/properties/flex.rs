@@ -5,8 +5,8 @@ use cssparser::{
 };
 
 use crate::style::{
-  AbsoluteColor, Animatable, AspectRatio, FlexDirection, FromCss, FromCssStr, Length, MakeComputed,
-  NonNegative, ParseMode, ParseResult, Size, SizingContext, ToCss, ValueError, discrete,
+  AbsoluteColor, Animatable, AspectRatio, FromCss, FromCssStr, Length, MakeComputed, NonNegative,
+  ParseMode, ParseResult, Size, SizingContext, ToCss, ValueError, discrete, impl_css_enum,
   merge_token_lists, merged_token_len,
   tw::{Namespace, TailwindPropertyParser},
   unexpected_token,
@@ -440,6 +440,29 @@ impl MakeComputed for Flex {
     self.basis.make_computed(sizing);
   }
 }
+
+/// The `flex-direction` property.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
+pub enum FlexDirection {
+  /// Items are laid out in the same direction as the text direction (left-to-right for English)
+  #[default]
+  Row,
+  /// Items are laid out perpendicular to the text direction (top-to-bottom)
+  Column,
+  /// Items are laid out in the opposite direction to the text direction (right-to-left for English)
+  RowReverse,
+  /// Items are laid out opposite to the column direction (bottom-to-top)
+  ColumnReverse,
+}
+
+impl_css_enum!(
+  FlexDirection,
+  "row" => FlexDirection::Row,
+  "column" => FlexDirection::Column,
+  "row-reverse" => FlexDirection::RowReverse,
+  "column-reverse" => FlexDirection::ColumnReverse
+);
 
 #[cfg(test)]
 mod tests {

@@ -1,11 +1,11 @@
-use std::fmt;
+use std::{array, fmt};
 
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, BorderStyle, ColorInput, FromCss, Length, MakeComputed, ParseMode,
-  ParseResult, SizingContext, ToCss, impl_css_enum, impl_length_variant,
-  tw::TailwindPropertyParser, unexpected_token,
+  AbsoluteColor, Animatable, ColorInput, CssExpectedMessage, FromCss, Length, MakeComputed,
+  ParseMode, ParseResult, Sides, SizingContext, SpacePair, ToCss, impl_css_enum,
+  impl_length_variant, tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// CSSWG `<line-width>` keyword (`thin | medium | thick`).
@@ -194,6 +194,118 @@ impl MakeComputed for Border {
     self.width.make_computed(sizing);
   }
 }
+
+impl TailwindPropertyParser for BorderStyle {}
+
+/// The `border-radius` property, each corner with its own horizontal and vertical radius.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BorderRadius(pub Sides<SpacePair<Length>>);
+
+impl From<f32> for BorderRadius {
+  fn from(value: f32) -> Self {
+    Self(Sides(array::from_fn(|_| {
+      SpacePair::from_single(Length::Px(value))
+    })))
+  }
+}
+
+impl MakeComputed for BorderRadius {
+  fn make_computed(&mut self, sizing: &SizingContext) {
+    self.0.make_computed(sizing);
+  }
+}
+
+impl Animatable for BorderRadius {
+  fn interpolate(
+    &mut self,
+    from: &Self,
+    to: &Self,
+    progress: f32,
+    sizing: &SizingContext,
+    current_color: AbsoluteColor,
+  ) {
+    self
+      .0
+      .interpolate(&from.0, &to.0, progress, sizing, current_color);
+  }
+}
+
+impl<'i> FromCss<'i> for BorderRadius {
+  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+    let widths: Sides<Length> = Sides::from_css_in(input, mode)?;
+
+    let heights = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
+      Sides::from_css_in(input, mode)?
+    } else {
+      widths.clone()
+    };
+    let [top_left, top_right, bottom_right, bottom_left] = heights.0;
+    let [
+      width_top_left,
+      width_top_right,
+      width_bottom_right,
+      width_bottom_left,
+    ] = widths.0;
+
+    Ok(BorderRadius(Sides([
+      SpacePair::from_pair(width_top_left, top_left),
+      SpacePair::from_pair(width_top_right, top_right),
+      SpacePair::from_pair(width_bottom_right, bottom_right),
+      SpacePair::from_pair(width_bottom_left, bottom_left),
+    ])))
+  }
+
+  const EXPECT_MESSAGE: CssExpectedMessage = CssExpectedMessage::BorderRadius;
+
+  const VALID_TOKENS: &'static [&'static str] = &["<length>"];
+}
+
+/// Represents border style options.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum BorderStyle {
+  /// No border will be rendered.
+  #[default]
+  None,
+  /// Forces the border to be hidden.
+  Hidden,
+  /// Dotted border style.
+  Dotted,
+  /// Dashed border style.
+  Dashed,
+  /// Solid border style.
+  Solid,
+  /// Double border style.
+  Double,
+  /// Groove border style.
+  Groove,
+  /// Ridge border style.
+  Ridge,
+  /// Inset border style.
+  Inset,
+  /// Outset border style.
+  Outset,
+}
+
+impl BorderStyle {
+  /// Returns whether this border style should paint and reserve border width.
+  pub const fn is_rendered(self) -> bool {
+    !matches!(self, Self::None | Self::Hidden)
+  }
+}
+
+impl_css_enum!(
+  BorderStyle,
+  "none" => BorderStyle::None,
+  "hidden" => BorderStyle::Hidden,
+  "dotted" => BorderStyle::Dotted,
+  "dashed" => BorderStyle::Dashed,
+  "solid" => BorderStyle::Solid,
+  "double" => BorderStyle::Double,
+  "groove" => BorderStyle::Groove,
+  "ridge" => BorderStyle::Ridge,
+  "inset" => BorderStyle::Inset,
+  "outset" => BorderStyle::Outset,
+);
 
 #[cfg(test)]
 mod tests {

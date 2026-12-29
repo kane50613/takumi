@@ -644,6 +644,23 @@ impl<'i> FromCss<'i> for TextDecoration {
   ];
 }
 
+/// Controls whether text decoration should skip descenders.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
+pub enum TextDecorationSkipInk {
+  /// Skip descenders and glyph interiors when painting decorations.
+  #[default]
+  Auto,
+  /// Do not skip ink; paint decoration continuously.
+  None,
+}
+
+impl_css_enum!(
+  TextDecorationSkipInk,
+  "auto" => TextDecorationSkipInk::Auto,
+  "none" => TextDecorationSkipInk::None
+);
+
 #[cfg(test)]
 mod tests {
   use super::*;

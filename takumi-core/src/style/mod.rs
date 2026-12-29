@@ -1,5 +1,6 @@
 mod cascade;
 mod declaration;
+mod lang;
 pub(crate) mod properties;
 pub(crate) mod rules;
 pub(crate) mod tw;
@@ -7,7 +8,7 @@ pub(crate) mod values;
 
 pub use cascade::*;
 pub use declaration::*;
-pub(crate) use properties::unexpected_token;
+pub use lang::*;
 pub use properties::*;
 #[cfg(feature = "fragmentation")]
 pub use rules::page_rule;

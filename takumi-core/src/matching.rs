@@ -26,8 +26,9 @@ use crate::{
   style::{
     BreakpointOverrides, ContainerName, ContainerQuery, ContainerType, Direction, FontUnits,
     LonghandId, MediaQueryList, SizingContext, StyleDeclarationBlock, TwRule,
-    rules::selector::{
-      CssRule, FormState, Ident, PseudoClass, PseudoElement, Scope, SelectorImpl, StyleSheet,
+    rules::{
+      selector::{FormState, Ident, PseudoClass, PseudoElement, SelectorImpl},
+      stylesheet::{Scope, StyleRule, StyleSheet},
     },
     tw::{TailwindCache, TwSelector},
   },
@@ -936,7 +937,7 @@ pub(crate) struct RuleIndex {
 }
 
 impl RuleIndex {
-  pub(crate) fn build(rules: &[CssRule]) -> Self {
+  pub(crate) fn build(rules: &[StyleRule]) -> Self {
     let mut index = Self {
       rule_media: Vec::with_capacity(rules.len()),
       ancestor_hashes: Vec::with_capacity(rules.len()),
@@ -1615,7 +1616,7 @@ fn selector_target(selector: &Selector<SelectorImpl>) -> Option<SelectorTarget> 
 /// Records `rule`'s blocks in `bucket` at the specificity and scope proximity it matched with,
 /// when one of its selectors matched.
 fn record_matches<'a>(
-  rule: &'a CssRule,
+  rule: &'a StyleRule,
   source_order: usize,
   layer_offset: usize,
   layers: usize,
