@@ -5,7 +5,7 @@
 //! `FIXTURE=text_sup,inline` renders only the fixtures whose names contain one
 //! of those comma-separated fragments.
 //!
-//! `oxfmt` formats the fixtures under `htmlWhitespaceSensitivity: strict`
+//! `bun fmt` formats the fixtures under `htmlWhitespaceSensitivity: strict`
 //! (see `.oxfmtrc.json`), so it never adds or removes whitespace between
 //! elements. Whitespace that is itself test content (preserve spans,
 //! tab-size) is written as `&#9;`/`&#10;`/`&#32;` entities, which the
