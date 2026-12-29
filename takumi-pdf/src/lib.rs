@@ -180,7 +180,7 @@ use takumi_core::{
   geometry::Point,
   layout::{needs::RenderNeeds, omissions::Omissions, tree::RenderNode},
   page_stream::{SETTLED_PAGES, Settle},
-  style::{Color, Lang, rules::page_rule::PageContext},
+  style::{Color, Lang, page_rule::PageContext},
   viewport::MediaTarget,
 };
 

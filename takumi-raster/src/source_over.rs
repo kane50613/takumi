@@ -7,7 +7,7 @@ use std::{array, slice};
 
 use crate::{
   canvas::MASK_RUN, mul_div_255, resources::image_buffer::composite_premultiplied_over_row,
-  style::values::math::div_255,
+  style::math::div_255,
 };
 
 /// `pixel` scaled by `alpha`, without a branch so a loop over pixels vectorizes.

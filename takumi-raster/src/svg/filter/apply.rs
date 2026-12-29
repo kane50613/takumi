@@ -30,7 +30,7 @@ use takumi_core::{
   },
   style::{
     Affine, BlendMode, Color,
-    values::math::{div_255, mul_div_255},
+    math::{div_255, mul_div_255},
   },
 };
 

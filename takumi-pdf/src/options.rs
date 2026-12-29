@@ -17,7 +17,7 @@ use takumi_core::{
   resources::{cache::Cache, font::FontError, image::ImageSource},
   style::{
     Color, FontFamily, Lang, Length, SizingContext, StyleSheet,
-    rules::page_rule::{PageContext, PageSize},
+    page_rule::{PageContext, PageSize},
   },
   units::{ONE_IN_PX, ONE_MM_IN_PX, ONE_PT_IN_PX},
   viewport::Viewport,
@@ -1131,7 +1131,7 @@ mod tests {
     context::RenderContext,
     geometry::Rect,
     layout::node::Node,
-    style::{PageName, SizingContext, StyleSheet, rules::page_rule::PageContext},
+    style::{PageName, SizingContext, StyleSheet, page_rule::PageContext},
   };
 
   use super::{PageMargin, PageOptions, PdfError, TakumiError};

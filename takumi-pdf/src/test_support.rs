@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 use takumi_core::{
   Fonts,
   resources::font::FontResource,
-  style::{Direction, rules::page_rule::PageKind},
+  style::{Direction, page_rule::PageKind},
 };
 
 use crate::page_kinds::PerPage;
