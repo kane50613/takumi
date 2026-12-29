@@ -7,11 +7,10 @@ use cssparser::Parser;
 
 use super::{
   Scope, Styled, SvgLayout,
-  object::{Container, ContextSource, LayoutClip, LayoutObject},
+  object::{Container, ContextSource, LayoutClip},
   view_box::PreserveAspectRatio,
 };
 use crate::{
-  context::BoxStyle,
   geometry::{Rect, Size},
   resources::svg_size::ViewBox,
   style::{Affine, Length, Overflow, ParseMode},
@@ -38,17 +37,13 @@ impl SvgLayout<'_> {
     }
 
     // None of the target's descendants may be a `use` of this one or of the target.
-    let mut stack = self.document.element_children(target);
-
-    while let Some(descendant) = stack.pop() {
+    for descendant in target + 1..self.document.elements[target].end {
       if self.document.elements[descendant].kind == SvgElementKind::Use
         && let Some(inner) = self.first_id_target(descendant)
         && (inner == use_index || inner == target)
       {
         return None;
       }
-
-      stack.extend(self.document.element_children(descendant));
     }
 
     Some(target)
@@ -58,7 +53,7 @@ impl SvgLayout<'_> {
   fn first_id_target(&self, index: usize) -> Option<usize> {
     let fragment = self.attribute(index, "href")?.trim().strip_prefix('#')?;
 
-    self.document.first_ids.get(fragment).copied()
+    self.document.ids.get(fragment).map(|id| id.first)
   }
 
   pub(super) fn convert_use(&mut self, styled: &Styled, scope: &Scope, parent: &mut Container) {
@@ -67,9 +62,7 @@ impl SvgLayout<'_> {
     };
 
     // A `symbol` is not drawn in a clip path, which saves making a clip path for its viewport.
-    if scope.parent_clip_path.is_some()
-      && self.document.elements[target].kind == SvgElementKind::Symbol
-    {
+    if scope.in_clip_path && self.document.elements[target].kind == SvgElementKind::Symbol {
       return;
     }
 
@@ -91,165 +84,86 @@ impl SvgLayout<'_> {
 
     use_scope.context_paints = Some((fill, stroke));
 
-    // The original transform is needed to set up the clip path.
-    let mut original_transform = self.resolve_transform(styled, scope);
+    let transform = self.resolve_transform(styled, scope);
     let geometry = &styled.style().svg_geometry_data;
-    let x = self.px(styled, &use_scope, &geometry.x, LengthAxis::X);
-    let y = self.px(styled, &use_scope, &geometry.y, LengthAxis::Y);
-    let mut new_transform = Affine::translation(x, y);
-    let linked_to_symbol = self.document.elements[target].kind == SvgElementKind::Symbol;
+    let x = self.px(styled, scope, &geometry.x, LengthAxis::X);
+    let y = self.px(styled, scope, &geometry.y, LengthAxis::Y);
+    let mut placement = Affine::translation(x, y);
+    let kind = self.document.elements[target].kind;
 
-    if linked_to_symbol {
-      let symbol = self.styled(target, &styled.context);
+    if matches!(kind, SvgElementKind::Symbol | SvgElementKind::Svg) {
+      let dimension = |name, axis| {
+        self
+          .has_attribute(styled.index, name)
+          .then(|| self.attribute_px(styled, scope, name, axis, Length::Percentage(100.)))
+      };
+      let width = dimension("width", LengthAxis::X);
+      let height = dimension("height", LengthAxis::Y);
 
-      // Relative units resolve against the size of the `use`, not of the viewport around it.
-      let width = if self.has_attribute(styled.index, "width") {
-        self.attribute_px(
+      if kind == SvgElementKind::Symbol {
+        let symbol = self.styled(target, &styled.context);
+        let view = scope.view_box;
+        use_scope.view_box = Rect::positive_from_xywh(
+          view.left,
+          view.top,
+          width.unwrap_or(view.width()),
+          height.unwrap_or(view.height()),
+        )
+        .unwrap_or(view);
+        if let Some(mapping) = self.view_box_transform(styled, &symbol, scope) {
+          placement *= mapping;
+        }
+
+        // The viewport clips before the symbol's viewBox transform.
+        let mut clip = match self.clip_rect(styled, &symbol, scope) {
+          Some(rect) => {
+            let Some(clip) = self.clip_container(transform, rect, parent) else {
+              return;
+            };
+            Some(clip)
+          }
+          None => {
+            placement = transform * placement;
+            None
+          }
+        };
+        let Some(mut group) = self.convert_group(
           styled,
           &use_scope,
-          "width",
-          LengthAxis::X,
-          Length::Percentage(100.0),
-        )
-      } else {
-        use_scope.view_box.width()
-      };
-      let height = if self.has_attribute(styled.index, "height") {
-        self.attribute_px(
-          styled,
-          &use_scope,
-          "height",
-          LengthAxis::Y,
-          Length::Percentage(100.0),
-        )
-      } else {
-        use_scope.view_box.height()
-      };
-
-      use_scope.view_box = Rect::positive_from_xywh(
-        use_scope.view_box.left,
-        use_scope.view_box.top,
-        width,
-        height,
-      )
-      .unwrap_or(use_scope.view_box);
-
-      if let Some(transform) = self.view_box_transform(styled, &symbol, scope) {
-        new_transform *= transform;
-      }
-
-      if let Some(clip_rect) = self.clip_rect(styled, &symbol, scope) {
-        let Some(mut clipped) = self.clip_container(original_transform, clip_rect, parent) else {
+          true,
+          clip.as_mut().unwrap_or(parent),
+          |layout, group| {
+            layout.convert_use_content(&symbol, placement, &use_scope, group);
+          },
+        ) else {
           return;
         };
-
-        clipped.abs_transform = parent.abs_transform;
-
-        let group = self.convert_group(styled, &use_scope, true, &mut clipped, |layout, group| {
-          layout.convert_use_content(
-            &symbol,
-            &symbol.context,
-            new_transform,
-            &use_scope,
-            false,
-            group,
-          );
-        });
-
-        if let Some(mut group) = group {
-          // The clip container carries the transform already.
-          clipped.context_element = true;
-          group.transform = Affine::IDENTITY;
-          clipped
-            .children
-            .push(LayoutObject::Container(Box::new(group)));
+        group.transform = Affine::IDENTITY;
+        if let Some(mut clipped) = clip {
+          clipped.push_group(group);
+          clipped.finish();
+          group = clipped;
         }
-
-        if clipped.children.is_empty() {
-          return;
-        }
-
-        clipped.finish();
-        clipped.settle_use_paints();
-        parent
-          .children
-          .push(LayoutObject::Container(Box::new(clipped)));
+        group.settle_use_paints();
+        parent.push_group(group);
         return;
       }
-    }
-
-    original_transform *= new_transform;
-
-    if linked_to_symbol {
-      let symbol = self.styled(target, &styled.context);
-      let group = self.convert_group(styled, &use_scope, false, parent, |layout, group| {
-        layout.convert_use_content(
-          &symbol,
-          &symbol.context,
-          original_transform,
-          &use_scope,
-          false,
-          group,
-        );
-      });
-
-      if let Some(mut group) = group {
-        group.context_element = true;
-        group.transform = Affine::IDENTITY;
-        group.settle_use_paints();
-        parent
-          .children
-          .push(LayoutObject::Container(Box::new(group)));
-      }
-
-      return;
-    }
-
-    if self.document.elements[target].kind == SvgElementKind::Svg {
-      // The size of the `use` stands in for the size of the `svg`, and each `use` starts afresh.
-      use_scope.use_size = (None, None);
-
-      if self.has_attribute(styled.index, "width") {
-        use_scope.use_size.0 = Some(self.attribute_px(
-          styled,
-          &use_scope,
-          "width",
-          LengthAxis::X,
-          Length::Percentage(100.0),
-        ));
-      }
-
-      if self.has_attribute(styled.index, "height") {
-        use_scope.use_size.1 = Some(self.attribute_px(
-          styled,
-          &use_scope,
-          "height",
-          LengthAxis::Y,
-          Length::Percentage(100.0),
-        ));
-      }
+      use_scope.use_size = (width, height);
     }
 
     let group = self.convert_use_group(
       styled,
-      original_transform,
+      transform * placement,
       &use_scope,
-      true,
       parent,
       |layout, group| {
-        if use_scope.parent_clip_path.is_some() {
-          layout.convert_clip_path_child(target, &styled.context, &use_scope, group);
-        } else {
-          layout.convert_element(target, &styled.context, &use_scope, group);
-        }
+        layout.convert_element(target, &styled.context, &use_scope, group);
       },
     );
 
     if let Some(mut group) = group {
       group.settle_use_paints();
-      parent
-        .children
-        .push(LayoutObject::Container(Box::new(group)));
+      parent.push_group(group);
     }
   }
 
@@ -260,7 +174,6 @@ impl SvgLayout<'_> {
     styled: &Styled,
     transform: Affine,
     scope: &Scope,
-    is_context_element: bool,
     parent: &mut Container,
     fill: impl FnOnce(&mut Self, &mut Container),
   ) -> Option<Container> {
@@ -270,7 +183,6 @@ impl SvgLayout<'_> {
     self.convert_group(styled, scope, required, parent, |layout, group| {
       group.transform = transform;
       group.abs_transform = parent_abs_transform * transform;
-      group.context_element = is_context_element;
       fill(layout, group);
     })
   }
@@ -280,31 +192,16 @@ impl SvgLayout<'_> {
   fn convert_use_content(
     &mut self,
     source: &Styled,
-    children_context: &BoxStyle,
     transform: Affine,
     scope: &Scope,
-    is_context_element: bool,
     parent: &mut Container,
   ) {
-    let group = self.convert_use_group(
-      source,
-      transform,
-      scope,
-      is_context_element,
-      parent,
-      |layout, group| {
-        if scope.parent_clip_path.is_some() {
-          layout.convert_clip_path_children(source.index, children_context, scope, group);
-        } else {
-          layout.convert_children(source.index, children_context, scope, group);
-        }
-      },
-    );
+    let group = self.convert_use_group(source, transform, scope, parent, |layout, group| {
+      layout.convert_children(source.index, &source.context, scope, group);
+    });
 
     if let Some(group) = group {
-      parent
-        .children
-        .push(LayoutObject::Container(Box::new(group)));
+      parent.push_group(group);
     }
   }
 
@@ -352,28 +249,12 @@ impl SvgLayout<'_> {
       };
 
       clipped.abs_transform = parent.abs_transform * original_transform;
-      self.convert_use_content(
-        styled,
-        &styled.context,
-        new_transform,
-        &inner_scope,
-        false,
-        &mut clipped,
-      );
+      self.convert_use_content(styled, new_transform, &inner_scope, &mut clipped);
       clipped.finish();
-      parent
-        .children
-        .push(LayoutObject::Container(Box::new(clipped)));
+      parent.push_group(clipped);
     } else {
       original_transform *= new_transform;
-      self.convert_use_content(
-        styled,
-        &styled.context,
-        original_transform,
-        &inner_scope,
-        false,
-        parent,
-      );
+      self.convert_use_content(styled, original_transform, &inner_scope, parent);
     }
   }
 
@@ -406,7 +287,8 @@ impl SvgLayout<'_> {
     // A nested `svg` with only a `viewBox` has no rectangle to clip to, unless a `use` sizes it.
     if viewport.kind == SvgElementKind::Svg
       && scope.use_size == (None, None)
-      && !(self.has_size(viewport, LengthAxis::X) && self.has_size(viewport, LengthAxis::Y))
+      && (self.svg_length_attribute(viewport, "width").is_none()
+        || self.svg_length_attribute(viewport, "height").is_none())
     {
       return None;
     }
@@ -424,21 +306,6 @@ impl SvgLayout<'_> {
     }
 
     Rect::positive_from_xywh(x, y, width, height)
-  }
-
-  /// Whether the element sets its width or height.
-  fn has_size(&self, styled: &Styled, axis: LengthAxis) -> bool {
-    let name = if axis == LengthAxis::X {
-      "width"
-    } else {
-      "height"
-    };
-
-    if styled.kind == SvgElementKind::Svg {
-      return self.svg_length_attribute(styled, name).is_some();
-    }
-
-    self.has_attribute(styled.index, name)
   }
 
   /// The width and height of a `use` or `svg`, a hundred percent of the viewport where unset.

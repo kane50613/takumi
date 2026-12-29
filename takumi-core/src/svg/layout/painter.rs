@@ -33,10 +33,7 @@ impl<'b> SvgPainter<'b> {
       exhausted: false,
     };
 
-    painter.container(root);
-    if has_bounded_layer(&painter.ops) {
-      annotate_isolation_bounds(&mut painter.ops);
-    }
+    painter.container(root, false);
     (!painter.exhausted).then_some(painter.ops)
   }
 
@@ -45,13 +42,7 @@ impl<'b> SvgPainter<'b> {
     let outer = mem::take(&mut self.ops);
 
     fill(self);
-    let mut nested = mem::replace(&mut self.ops, outer);
-
-    if has_bounded_layer(&nested) {
-      annotate_isolation_bounds(&mut nested);
-    }
-
-    nested
+    mem::replace(&mut self.ops, outer)
   }
 
   /// Appends an op, charging the budget for it and the path it carries.
@@ -89,7 +80,7 @@ impl<'b> SvgPainter<'b> {
     self.ops.push(op);
   }
 
-  fn push_clip(&mut self, path: Vec<PathCommand>, evenodd: bool) {
+  fn push_clip(&mut self, path: Vec<PathCommand>, evenodd: bool) -> Option<Rect<f32>> {
     let bounds = PathCommand::normalize(&path).map(|path| path.bounds);
 
     self.push(SvgOp::PushClip {
@@ -97,29 +88,27 @@ impl<'b> SvgPainter<'b> {
       evenodd,
       bounds,
     });
+    bounds
   }
 
-  fn container(&mut self, container: &Container) {
+  /// Each container closes its own effects. Only descendants of an isolated layer need bounds.
+  fn container(&mut self, container: &Container, bounded: bool) -> ScopeBounds {
     if self.exhausted {
-      return;
+      return ScopeBounds::Empty;
     }
-
-    let mut pop_count = 0;
-
+    let start = self.ops.len();
     if container.transform.to_cols_array() != Affine::IDENTITY.to_cols_array() {
       self.push(SvgOp::PushTransform(container.transform));
-      pop_count += 1;
     }
 
     if let Some(clip_path) = &container.clip_path {
-      pop_count += self.push_clip_path(clip_path);
+      self.push_clip_path(clip_path);
     }
 
     if let Some(mask) = &container.mask {
       let op = self.mask_op(mask);
 
       self.push(op);
-      pop_count += 1;
     }
 
     if container.blend_mode != BlendMode::Normal {
@@ -127,10 +116,8 @@ impl<'b> SvgPainter<'b> {
         blend: container.blend_mode,
         bounds: None,
       });
-      pop_count += 1;
     } else if container.isolate && container.opacity >= 1.0 {
       self.push(SvgOp::PushIsolation { bounds: None });
-      pop_count += 1;
     }
 
     if container.opacity < 1.0 {
@@ -138,7 +125,6 @@ impl<'b> SvgPainter<'b> {
         opacity: container.opacity,
         bounds: None,
       });
-      pop_count += 1;
     }
 
     #[cfg(feature = "svg-raster")]
@@ -146,14 +132,40 @@ impl<'b> SvgPainter<'b> {
       self.push(SvgOp::PushFilter(SvgFilters::new(
         container.filters.clone(),
       )));
-      pop_count += 1;
     }
 
+    let end = self.ops.len();
+    let track = bounded
+      || container.blend_mode != BlendMode::Normal
+      || container.opacity < 1.0
+      || container.isolate;
+    let mut bounds = ScopeBounds::Empty;
     for child in &container.children {
-      self.object(child);
+      if self.exhausted {
+        return ScopeBounds::Empty;
+      }
+      let child = match child {
+        LayoutObject::Container(group) => self.container(group, track),
+        LayoutObject::Shape(shape) => self.shape(shape, track),
+        LayoutObject::Picture(picture) => self.picture(picture, track),
+      };
+      bounds = bounds.union(child);
     }
-
-    self.pop(pop_count);
+    if track {
+      for op in self.ops[start..end].iter_mut().rev() {
+        match op {
+          SvgOp::PushTransform(transform) => bounds = bounds.transformed(*transform),
+          SvgOp::PushClip { bounds: clip, .. } => bounds = bounds.clipped(*clip),
+          SvgOp::PushBlend { bounds: layer, .. }
+          | SvgOp::PushOpacity { bounds: layer, .. }
+          | SvgOp::PushIsolation { bounds: layer } => *layer = bounds.rect(),
+          SvgOp::PushMask { .. } | SvgOp::PushFilter(_) => bounds = ScopeBounds::Unknown,
+          SvgOp::Draw { .. } | SvgOp::Image { .. } | SvgOp::Pop => {}
+        }
+      }
+    }
+    self.pop(end - start);
+    bounds
   }
 
   /// Closes the innermost `count` open layers.
@@ -163,91 +175,70 @@ impl<'b> SvgPainter<'b> {
     }
   }
 
-  fn object(&mut self, object: &LayoutObject) {
-    match object {
-      LayoutObject::Container(container) => self.container(container),
-      LayoutObject::Shape(shape) => self.shape(shape),
-      LayoutObject::Picture(picture) => self.picture(picture),
-    }
-  }
-
-  fn shape(&mut self, shape: &Shape) {
+  fn shape(&mut self, shape: &Shape, track: bool) -> ScopeBounds {
     if !shape.visible || shape.commands.is_empty() {
-      return;
+      return ScopeBounds::Empty;
     }
-
     let fill = shape.fill.as_ref().map(|fill| self.fill(fill));
     let stroke = shape.stroke.as_ref().map(|stroke| self.stroke(stroke));
-
-    if fill.is_none() && stroke.is_none() {
-      return;
-    }
-
-    let anti_alias = shape.anti_alias;
-
-    if shape.stroke_first {
-      if let Some(stroke) = stroke {
-        self.push(SvgOp::Draw {
-          path: shape.commands.clone(),
-          fill: None,
-          stroke: Some(stroke),
-          anti_alias,
-          rect: shape.rectangle,
-        });
+    let mut draw = |fill: Option<SvgFill>, stroke: Option<SvgStrokeStyle>| {
+      if fill.is_none() && stroke.is_none() {
+        return ScopeBounds::Empty;
       }
-
-      if let Some(fill) = fill {
-        self.push(SvgOp::Draw {
-          path: shape.commands.clone(),
-          fill: Some(fill),
-          stroke: None,
-          anti_alias,
-          rect: shape.rectangle,
-        });
-      }
-    } else {
+      let bounds = if track {
+        draw_bounds(&shape.commands, stroke.as_ref())
+      } else {
+        ScopeBounds::Empty
+      };
       self.push(SvgOp::Draw {
         path: shape.commands.clone(),
         fill,
         stroke,
-        anti_alias,
+        anti_alias: shape.anti_alias,
         rect: shape.rectangle,
       });
+      bounds
+    };
+    if shape.stroke_first {
+      draw(None, stroke).union(draw(fill, None))
+    } else {
+      draw(fill, stroke)
     }
   }
 
-  fn picture(&mut self, picture: &Picture) {
+  fn picture(&mut self, picture: &Picture, track: bool) -> ScopeBounds {
     if !picture.visible {
-      return;
+      return ScopeBounds::Empty;
     }
-
     match &picture.content {
       PictureContent::Svg(document) => {
-        self.push_clip(
-          PathCommand::rectangle(0.0, 0.0, document.width, document.height),
-          false,
-        );
-        self.container(&document.root);
+        let path = PathCommand::rectangle(0.0, 0.0, document.width, document.height);
+        let clip = self.push_clip(path, false);
+        let bounds = self.container(&document.root, track);
         self.push(SvgOp::Pop);
+        bounds.clipped(clip)
       }
-      PictureContent::Bitmap(data) => {
-        if let Some(data) = data {
-          self.push(SvgOp::Image {
-            data: SvgImageData::clone(data),
-            width: picture.width,
-            height: picture.height,
-            rendering: picture.rendering,
-          });
-        }
+      PictureContent::Bitmap(Some(data)) => {
+        self.push(SvgOp::Image {
+          data: SvgImageData::clone(data),
+          width: picture.width,
+          height: picture.height,
+          rendering: picture.rendering,
+        });
+        Rect::positive_from_xywh(0.0, 0.0, picture.width, picture.height)
+          .map_or(ScopeBounds::Empty, ScopeBounds::Known)
       }
+      PictureContent::Bitmap(None) => ScopeBounds::Empty,
     }
   }
 
   fn fill(&mut self, fill: &Fill) -> SvgFill {
     SvgFill {
-      paint: fill
-        .paint
-        .to_op(|root| self.nested(|tile| tile.container(root))),
+      paint: fill.paint.to_op(|root| {
+        self.nested(|tile| {
+          tile.container(root, false);
+        })
+      }),
       opacity: fill.opacity,
       evenodd: fill.evenodd,
     }
@@ -255,9 +246,11 @@ impl<'b> SvgPainter<'b> {
 
   fn stroke(&mut self, stroke: &Stroke) -> SvgStrokeStyle {
     SvgStrokeStyle {
-      paint: stroke
-        .paint
-        .to_op(|root| self.nested(|tile| tile.container(root))),
+      paint: stroke.paint.to_op(|root| {
+        self.nested(|tile| {
+          tile.container(root, false);
+        })
+      }),
       opacity: stroke.opacity,
       width: stroke.width,
       miter_limit: stroke.miter_limit,
@@ -267,39 +260,20 @@ impl<'b> SvgPainter<'b> {
     }
   }
 
-  /// Pushes the clip layers of `clip_path` as krilla-svg does, and returns how many.
-  fn push_clip_path(&mut self, clip_path: &LayoutClip) -> usize {
-    let mut rules = Vec::new();
-
-    clip_path.root.collect_clip_rules(&mut rules);
-
-    // Uniform nonzero rules always convert, even-odd only as a single shape (overlapping even-odd
-    // shapes render differently in PDF).
-    let simple = clip_path.root.is_simple_clip_path()
-      && match rules.as_slice() {
-        [true] => true,
-        rules => rules.iter().all(|evenodd| !evenodd),
-      };
-
-    if simple {
-      let evenodd = rules.first().copied().unwrap_or(false);
-
-      self.push_simple_clips(clip_path, evenodd)
+  fn push_clip_path(&mut self, clip_path: &LayoutClip) {
+    let mut rule = None;
+    if clip_path.root.simple_clip(&mut rule) {
+      self.push_simple_clips(clip_path, rule.unwrap_or(false));
     } else {
       let op = self.complex_clip_op(clip_path);
-
       self.push(op);
-      1
     }
   }
 
-  fn push_simple_clips(&mut self, clip_path: &LayoutClip, evenodd: bool) -> usize {
-    let mut pushed = 0;
-
+  fn push_simple_clips(&mut self, clip_path: &LayoutClip, evenodd: bool) {
     if let Some(nested) = &clip_path.clip_path {
-      pushed += self.push_simple_clips(nested, evenodd);
+      self.push_simple_clips(nested, evenodd);
     }
-
     let mut commands = Vec::new();
 
     clip_path
@@ -313,26 +287,22 @@ impl<'b> SvgPainter<'b> {
     }
 
     self.push_clip(commands, evenodd);
-    pushed + 1
   }
 
   fn complex_clip_op(&mut self, clip_path: &LayoutClip) -> SvgOp {
     let ops = self.nested(|mask| {
-      let mut pop_count = 0;
-
       if let Some(nested) = &clip_path.clip_path {
         let op = mask.complex_clip_op(nested);
 
         mask.push(op);
-        pop_count += 1;
       }
 
       if clip_path.transform.to_cols_array() != Affine::IDENTITY.to_cols_array() {
         mask.push(SvgOp::PushTransform(clip_path.transform));
-        pop_count += 1;
       }
 
-      mask.container(&clip_path.root);
+      let pop_count = mask.ops.len();
+      mask.container(&clip_path.root, false);
       mask.pop(pop_count);
     });
 
@@ -344,13 +314,10 @@ impl<'b> SvgPainter<'b> {
 
   fn mask_op(&mut self, mask: &LayoutMask) -> SvgOp {
     let ops = self.nested(|painter| {
-      let mut pop_count = 0;
-
       if let Some(nested) = &mask.mask {
         let op = painter.mask_op(nested);
 
         painter.push(op);
-        pop_count += 1;
       }
 
       painter.push_clip(
@@ -362,8 +329,9 @@ impl<'b> SvgPainter<'b> {
         ),
         false,
       );
-      pop_count += 1;
-      painter.container(&mask.root);
+
+      let pop_count = painter.ops.len();
+      painter.container(&mask.root, false);
       painter.pop(pop_count);
     });
 
@@ -424,90 +392,6 @@ impl ScopeBounds {
   }
 }
 
-fn annotate_isolation_bounds(ops: &mut [SvgOp]) {
-  let mut index = 0;
-
-  let _ = scope_bounds(ops, &mut index);
-}
-
-fn has_bounded_layer(ops: &[SvgOp]) -> bool {
-  ops.iter().any(|op| match op {
-    SvgOp::PushBlend { .. } | SvgOp::PushIsolation { .. } | SvgOp::PushOpacity { .. } => true,
-    SvgOp::PushMask { ops, .. } => has_bounded_layer(ops),
-    _ => false,
-  })
-}
-
-fn scope_bounds(ops: &mut [SvgOp], index: &mut usize) -> ScopeBounds {
-  let mut bounds = ScopeBounds::Empty;
-
-  while *index < ops.len() {
-    let op_index = *index;
-
-    *index += 1;
-    let current = match &ops[op_index] {
-      SvgOp::Pop => return bounds,
-      SvgOp::PushTransform(transform) => {
-        let transform = *transform;
-
-        scope_bounds(ops, index).transformed(transform)
-      }
-      SvgOp::PushClip { bounds, .. } => {
-        let clip = *bounds;
-
-        scope_bounds(ops, index).clipped(clip)
-      }
-      SvgOp::PushBlend { .. } => {
-        let child = scope_bounds(ops, index);
-
-        if let SvgOp::PushBlend { bounds, .. } = &mut ops[op_index] {
-          *bounds = child.rect();
-        }
-
-        child
-      }
-      SvgOp::PushIsolation { .. } => {
-        let child = scope_bounds(ops, index);
-
-        if let SvgOp::PushIsolation { bounds } = &mut ops[op_index] {
-          *bounds = child.rect();
-        }
-
-        child
-      }
-      SvgOp::PushOpacity { .. } => {
-        let child = scope_bounds(ops, index);
-
-        if let SvgOp::PushOpacity { bounds, .. } = &mut ops[op_index] {
-          *bounds = child.rect();
-        }
-
-        child
-      }
-      SvgOp::PushMask { .. } => {
-        if let SvgOp::PushMask { ops: mask_ops, .. } = &mut ops[op_index] {
-          annotate_isolation_bounds(mask_ops);
-        }
-        let _ = scope_bounds(ops, index);
-
-        ScopeBounds::Unknown
-      }
-      SvgOp::PushFilter(_) => {
-        let _ = scope_bounds(ops, index);
-
-        ScopeBounds::Unknown
-      }
-      SvgOp::Draw { path, stroke, .. } => draw_bounds(path, stroke.as_ref()),
-      SvgOp::Image { width, height, .. } => Rect::positive_from_xywh(0.0, 0.0, *width, *height)
-        .map_or(ScopeBounds::Empty, ScopeBounds::Known),
-    };
-
-    bounds = bounds.union(current);
-  }
-
-  bounds
-}
-
 fn draw_bounds(path: &[PathCommand], stroke: Option<&SvgStrokeStyle>) -> ScopeBounds {
   let Some(path) = PathCommand::normalize(path) else {
     return ScopeBounds::Empty;
@@ -543,27 +427,16 @@ fn stop_count(paint: &SvgOpPaint) -> usize {
 }
 
 impl Container {
-  /// The fill rules of the shapes below, `true` for even-odd.
-  fn collect_clip_rules(&self, rules: &mut Vec<bool>) {
-    for child in &self.children {
-      match child {
-        LayoutObject::Shape(shape) => {
-          if let Some(fill) = &shape.fill {
-            rules.push(fill.evenodd);
-          }
-        }
-        LayoutObject::Container(container) => container.collect_clip_rules(rules),
-        LayoutObject::Picture(_) => {}
-      }
-    }
-  }
-
-  fn is_simple_clip_path(&self) -> bool {
+  /// A single even-odd shape or any number of nonzero fills can share one clip.
+  fn simple_clip(&self, rule: &mut Option<bool>) -> bool {
     self.children.iter().all(|child| match child {
-      LayoutObject::Container(container) => {
-        container.clip_path.is_none() && container.is_simple_clip_path()
-      }
-      _ => true,
+      LayoutObject::Container(child) => child.clip_path.is_none() && child.simple_clip(rule),
+      LayoutObject::Shape(shape) => shape.fill.as_ref().is_none_or(|fill| {
+        rule
+          .replace(fill.evenodd)
+          .is_none_or(|previous| !previous && !fill.evenodd)
+      }),
+      LayoutObject::Picture(_) => true,
     })
   }
 
