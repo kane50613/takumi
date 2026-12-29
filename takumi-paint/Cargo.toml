@@ -5,6 +5,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [lib]
+test = false
 crate-type = ["cdylib"]
 
 [dependencies]

@@ -3,6 +3,8 @@
   reason = "each test binary compiles this module and uses a subset"
 )]
 
+mod svg_parity;
+
 use std::{
   borrow::Cow,
   collections::HashMap,
@@ -285,7 +287,7 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
 /// Writes the raster golden and, when the SVG backend can draw the fixture, the
 /// vector one. The SVG backend does not cover every paint feature yet.
 pub fn write_goldens(options: RenderOptions<'_>, fixture_name: &str) -> Result<(), String> {
-  if let Ok(svg) = svg_render(
+  let svg = svg_render(
     SvgOptions::builder()
       .node(options.node().clone())
       .viewport(*options.viewport())
@@ -294,16 +296,26 @@ pub fn write_goldens(options: RenderOptions<'_>, fixture_name: &str) -> Result<(
       .images(options.images().clone())
       .grapheme_images(options.grapheme_images().clone())
       .build(),
-  ) {
+  );
+  if let Ok(svg) = &svg {
     fs::write(generated_path(&format!("{fixture_name}.svg")), svg)
       .map_err(|error| error.to_string())?;
   }
 
   let image = render(options).map_err(|error| format!("render: {error:?}"))?;
-  let mut file = File::create(generated_path(&format!("{fixture_name}.webp")))
-    .map_err(|error| error.to_string())?;
+  let path = generated_path(&format!("{fixture_name}.webp"));
+  let mut file = File::create(&path).map_err(|error| error.to_string())?;
 
-  write_image(&image, &mut file, OutputFormat::WebPLossless).map_err(|error| format!("{error:?}"))
+  write_image(&image, &mut file, OutputFormat::WebPLossless)
+    .map_err(|error| format!("{error:?}"))?;
+  if let Ok(svg) = svg {
+    svg_parity::check(
+      fixture_name,
+      svg,
+      &fs::read(path).map_err(|error| error.to_string())?,
+    );
+  }
+  Ok(())
 }
 
 /// Runs the repo's formatter over a generated fixture, so a test run leaves the

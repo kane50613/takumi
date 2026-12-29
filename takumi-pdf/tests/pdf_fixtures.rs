@@ -5,6 +5,8 @@
 //! committed; CI's dirty-tree check catches drift, so a changed .pdf in `git
 //! diff` is a real rendering change to review.
 
+mod window_scenes;
+
 use std::{
   collections::{HashMap, HashSet},
   fs, iter,

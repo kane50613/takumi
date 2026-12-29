@@ -10,12 +10,7 @@
 //! meant to shrink. A fixture that climbs back above the floor must leave the list
 //! (the test fails if a listed fixture now passes), so the debt can't go stale.
 
-mod test_utils;
-
-use std::{collections::HashMap, convert::identity, fs, path::Path};
-
-use rayon::{iter::Either, prelude::*};
-use test_utils::{GENERATED_DIR, decode_rgba, rasterize_svg};
+use super::{decode_rgba, rasterize_svg};
 
 /// Per-channel tolerance counted as "matching".
 const TOL: i32 = 16;
@@ -59,15 +54,8 @@ fn within(a: [u8; 4], b: [u8; 4]) -> bool {
     .all(|(x, y)| (*x as i32 - *y as i32).abs() <= TOL)
 }
 
-/// Share of pixels within tolerance, or `None` if the fixture can't be compared.
-fn parity(svg_path: &Path, webp_path: &Path) -> Option<f32> {
-  let svg = fs::read_to_string(svg_path).ok()?;
-  let (width, height, webp) = decode_rgba(&fs::read(webp_path).ok()?);
-
-  if width == 0 || height == 0 {
-    return None;
-  }
-
+pub(super) fn check(name: &str, svg: String, encoded: &[u8]) {
+  let (width, height, webp) = decode_rgba(encoded);
   let bitmap = rasterize_svg(svg, width, height);
   let pixels = bitmap.as_raw().as_chunks::<4>().0;
   let matching = pixels
@@ -76,54 +64,14 @@ fn parity(svg_path: &Path, webp_path: &Path) -> Option<f32> {
     .filter(|&(&svg, &raster)| within(svg, raster))
     .count();
 
-  Some(matching as f32 / pixels.len() as f32 * 100.0)
-}
-
-#[test]
-fn svg_matches_raster_within_tolerance() {
-  let known: HashMap<&str, &str> = KNOWN_DIVERGENT.iter().copied().collect();
-  let dir = Path::new(GENERATED_DIR);
-
-  let svgs: Vec<_> = fs::read_dir(dir)
-    .unwrap()
-    .filter_map(|e| {
-      let path = e.ok()?.path();
-      (path.extension().and_then(|x| x.to_str()) == Some("svg")).then_some(path)
-    })
-    .collect();
-
-  let (mut below_floor, recovered): (Vec<(String, f32)>, Vec<String>) = svgs
-    .par_iter()
-    .filter_map(|svg_path| {
-      let name = svg_path.file_stem()?.to_str()?.to_string();
-      let pct = parity(svg_path, &dir.join(format!("{name}.webp")))?;
-      let listed = known.contains_key(name.as_str());
-      match (pct < FLOOR, listed) {
-        (true, false) => Some(Either::Left((name, pct))),
-        (false, true) => Some(Either::Right(name)),
-        _ => None,
-      }
-    })
-    .partition_map(identity);
-
-  below_floor.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-  let mut msg = String::new();
-  if !below_floor.is_empty() {
-    msg.push_str(&format!(
-      "\n{} fixture(s) below the {FLOOR}% parity floor (svg diverges from raster):\n",
-      below_floor.len()
-    ));
-    for (name, pct) in &below_floor {
-      msg.push_str(&format!("  {pct:6.2}%  {name}\n"));
-    }
-    msg.push_str("Fix the svg backend, or add to KNOWN_DIVERGENT with a reason.\n");
-  }
-  if !recovered.is_empty() {
-    msg.push_str(&format!(
-      "\n{} fixture(s) now meet the floor and must leave KNOWN_DIVERGENT:\n  {}\n",
-      recovered.len(),
-      recovered.join(", ")
-    ));
-  }
-  assert!(msg.is_empty(), "{msg}");
+  let pct = matching as f32 / pixels.len() as f32 * 100.0;
+  let listed = KNOWN_DIVERGENT.iter().any(|&(fixture, _)| name == fixture);
+  assert!(
+    listed || pct >= FLOOR,
+    "{name} matches at {pct:.2}%, below {FLOOR}%"
+  );
+  assert!(
+    !listed || pct < FLOOR,
+    "{name} matches at {pct:.2}%, remove from KNOWN_DIVERGENT"
+  );
 }
