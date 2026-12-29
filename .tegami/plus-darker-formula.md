@@ -1,8 +1,9 @@
 ---
 packages:
+  takumi: patch
   takumi-raster: patch
 ---
 
-# `mix-blend-mode: plus-darker` rounds once
+# `plus-darker` blends translucent colors more precisely
 
-Some translucent pixels of an element with `plus-darker` change by one level out of 255.
+Translucent pixels drawn with `mix-blend-mode: plus-darker` or `background-blend-mode: plus-darker` can change by a few levels out of 255.
