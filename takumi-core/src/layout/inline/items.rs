@@ -189,8 +189,6 @@ pub enum ProcessedInlineSpan<'c> {
   Text {
     /// Byte range within the laid-out text.
     byte_range: Range<usize>,
-    /// Processed text content.
-    text: String,
     /// Resolved font style.
     style: Box<SizedFontStyle<'c>>,
     /// URI of the nearest enclosing anchor's `href`, if any.
@@ -426,10 +424,9 @@ struct OpenSpan<'c> {
 
 impl<'c> OpenSpan<'c> {
   /// The span `node`'s `range` of `text` paints as inside this one.
-  fn text(&self, node: &'c RenderNode, text: &str, range: Range<usize>) -> ProcessedInlineSpan<'c> {
+  fn text(&self, node: &'c RenderNode, byte_range: Range<usize>) -> ProcessedInlineSpan<'c> {
     ProcessedInlineSpan::Text {
-      text: text[range.clone()].to_owned(),
-      byte_range: range,
+      byte_range,
       style: Box::new(SizedFontStyle::from_style(
         &node.context.style,
         &node.context,
@@ -457,7 +454,7 @@ impl<'c> InlineSpans<'c> {
       element: None,
     };
     Some(Self {
-      spans: vec![root.text(block, text, 0..text.len())],
+      spans: vec![root.text(block, 0..text.len())],
       item_spans: Vec::new(),
       node_spans: FxHashMap::default(),
       node_decorations: FxHashMap::default(),
@@ -527,18 +524,14 @@ impl<'c> InlineSpans<'c> {
           let range = item.start_offset()..item.end_offset();
           let span_index = match last_text {
             Some((last_node, index)) if last_node == node.context.box_id() => {
-              if let Some(ProcessedInlineSpan::Text {
-                byte_range, text, ..
-              }) = spans.get_mut(index)
-              {
+              if let Some(ProcessedInlineSpan::Text { byte_range, .. }) = spans.get_mut(index) {
                 byte_range.end = range.end;
-                text.push_str(&items_data.text_content[range]);
               }
 
               index
             }
             _ => {
-              spans.push(current.text(node, &items_data.text_content, range));
+              spans.push(current.text(node, range));
               node_spans
                 .entry(node.context.box_id())
                 .or_insert(spans.len() - 1);
