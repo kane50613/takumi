@@ -6,7 +6,9 @@ use cssparser::{
 use super::log_ignored;
 use crate::{
   error::StyleSheetParseError,
-  style::{DeclarationOrigin, DroppedValues, PropertyId, StyleDeclarationBlock, log_unsupported_property},
+  style::{
+    DeclarationOrigin, DroppedValues, PropertyId, StyleDeclarationBlock, log_unsupported_property,
+  },
 };
 
 /// Parses one declaration, recording a property takumi does not support as written in `origin`.
@@ -33,7 +35,8 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
     }
 
     if !self.takes_important {
-      return StyleDeclarationBlock::parse_property(property, &name, input, self.origin).map_err(ParseError::into);
+      return StyleDeclarationBlock::parse_property(property, &name, input, self.origin)
+        .map_err(ParseError::into);
     }
 
     let mut declarations =
@@ -58,7 +61,9 @@ impl<'i> AtRuleParser<'i> for StyleDeclarationParser {
   type Error = StyleSheetParseError;
 }
 
-impl<'i> RuleBodyItemParser<'i, StyleDeclarationBlock, StyleSheetParseError> for StyleDeclarationParser {
+impl<'i> RuleBodyItemParser<'i, StyleDeclarationBlock, StyleSheetParseError>
+  for StyleDeclarationParser
+{
   fn parse_qualified(&self) -> bool {
     false
   }

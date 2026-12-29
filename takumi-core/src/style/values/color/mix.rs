@@ -38,10 +38,7 @@ impl ColorMixValue {
     let (shares, total) = shares(percentages, 1.0);
     let divisor = total.max(1.0);
 
-    (
-      shares.map(|share| share / divisor),
-      total.min(1.0) as f32,
-    )
+    (shares.map(|share| share / divisor), total.min(1.0) as f32)
   }
 
   /// Blink's `ResolveColorValueImpl` for a `CSSColorMixValue`.
@@ -217,7 +214,10 @@ impl ToCss for ColorMixValue {
     let specified = [self.percentage1.as_ref(), self.percentage2.as_ref()];
     // Blink's `PercentageValuesForSerialization` keeps a math function as specified.
     let literals;
-    let percentages = if specified.iter().any(|p| matches!(p, Some(MixPercentage::Math(_)))) {
+    let percentages = if specified
+      .iter()
+      .any(|p| matches!(p, Some(MixPercentage::Math(_))))
+    {
       specified
     } else {
       let (values, _) = shares(specified.map(|p| p.map(MixPercentage::value)), 100.0);

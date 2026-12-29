@@ -6,11 +6,10 @@ use smallvec::SmallVec;
 use thin_vec::ThinVec;
 
 use crate::style::{
-  BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin,
-  HeldWarning, IgnoredDeclaration, IgnoredReason, LonghandId, ParseMode, ParseResult,
-  ParsedDeclarations, ParsedValues, PropertyId, PropertyMask, Style, StyleDeclaration, drop_shows,
-  rules::parser::StyleDeclarationParser,
-  skip_to_bang, split_important,
+  BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, HeldWarning,
+  IgnoredDeclaration, IgnoredReason, LonghandId, ParseMode, ParseResult, ParsedDeclarations,
+  ParsedValues, PropertyId, PropertyMask, Style, StyleDeclaration, drop_shows,
+  rules::parser::StyleDeclarationParser, skip_to_bang, split_important,
 };
 
 impl<'de> serde::Deserialize<'de> for StyleDeclarationBlock {
@@ -472,11 +471,13 @@ impl StyleDeclarationBlock {
       takes_important: true,
     }
     .parse_list(&mut Parser::new(input), lossy)
-    .map_err(|(error, context)| StyleDeclarationBlockParseError::InvalidDeclarationBlock {
-      input: input.to_owned(),
-      context: context.to_owned(),
-      reason: error.to_string(),
-    })
+    .map_err(
+      |(error, context)| StyleDeclarationBlockParseError::InvalidDeclarationBlock {
+        input: input.to_owned(),
+        context: context.to_owned(),
+        reason: error.to_string(),
+      },
+    )
   }
 }
 

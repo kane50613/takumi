@@ -1,6 +1,8 @@
 use std::mem::take;
 
-use cssparser::{AtRuleParser, ParseError, Parser, ParserState, QualifiedRuleParser, StyleSheetParser};
+use cssparser::{
+  AtRuleParser, ParseError, Parser, ParserState, QualifiedRuleParser, StyleSheetParser,
+};
 
 use super::{NestingContext, StyleDeclarationParser, StyleSheetFragment, recover};
 use crate::{

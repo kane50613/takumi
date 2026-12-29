@@ -264,7 +264,10 @@ impl<'a> StyleNode<'a> {
   }
 
   fn hashes(&self) -> impl Iterator<Item = u32> {
-    self.node.tag_name().into_iter()
+    self
+      .node
+      .tag_name()
+      .into_iter()
       .chain(self.node.id())
       .chain(self.classes.iter().copied())
       .map(hash_ascii_case_insensitive)

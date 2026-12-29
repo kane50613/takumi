@@ -8,6 +8,7 @@ use crate::{
   },
 };
 
+// Blink separates the standard and prefixed keywords. Both properties accept both sets here.
 impl_css_enum! {
   /// Blink's `CompositingOperator`: how a mask layer meets the layers below it.
   #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -40,24 +41,6 @@ impl_css_enum! {
     PlusLighter => "plus-lighter",
   }
 }
-
-// Approximate: Blink takes the first four names in `mask-composite` alone and the others in
-// `-webkit-mask-composite` alone. Both properties take both here.
-impl_css_enum!(
-  CompositeOperator,
-  "add" | "source-over" => CompositeOperator::SourceOver,
-  "subtract" | "source-out" => CompositeOperator::SourceOut,
-  "intersect" | "source-in" => CompositeOperator::SourceIn,
-  "exclude" | "xor" => CompositeOperator::Xor,
-  "clear" => CompositeOperator::Clear,
-  "copy" => CompositeOperator::Copy,
-  "source-atop" => CompositeOperator::SourceAtop,
-  "destination-over" => CompositeOperator::DestinationOver,
-  "destination-in" => CompositeOperator::DestinationIn,
-  "destination-out" => CompositeOperator::DestinationOut,
-  "destination-atop" => CompositeOperator::DestinationAtop,
-  "plus-lighter" => CompositeOperator::PlusLighter
-);
 
 impl CompositeOperator {
   /// The alpha of `source` composited with this operator over `destination`.

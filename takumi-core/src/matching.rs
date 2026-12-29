@@ -3,10 +3,7 @@
 mod element;
 
 use element::{ArenaElement, StyleArena, StyleNode, text_of};
-use std::{
-  borrow::Borrow, collections::HashMap, iter::successors, ops::Deref,
-  sync::Arc,
-};
+use std::{borrow::Borrow, collections::HashMap, iter::successors, ops::Deref, sync::Arc};
 
 use rustc_hash::FxHashMap;
 use selectors::{
@@ -23,8 +20,8 @@ use crate::{
   layout::node::Node,
   sort_key::{sort_by, sort_by_key},
   style::{
-    BreakpointOverrides, ContainerName, ContainerQuery, ContainerType, FontUnits,
-    LonghandId, MediaQueryList, SizingContext, StyleDeclarationBlock, TwRule,
+    BreakpointOverrides, ContainerName, ContainerQuery, ContainerType, FontUnits, LonghandId,
+    MediaQueryList, SizingContext, StyleDeclarationBlock, TwRule,
     rules::{
       selector::{PseudoElement, SelectorImpl},
       stylesheet::{Scope, StyleRule, StyleSheet},
@@ -536,11 +533,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     for placement in &placements {
       let rule_index = placement.sheet.rule_index();
 
-      rule_index.candidates(
-        &arena.nodes[i],
-        &placement.matching_media,
-        &mut candidates,
-      );
+      rule_index.candidates(&arena.nodes[i], &placement.matching_media, &mut candidates);
 
       for &position in &candidates {
         let rule = &placement.sheet.rules()[position];
@@ -1210,14 +1203,21 @@ mod tests {
     let mut out = Vec::new();
 
     let element = StyleNode::new(node, None, None);
-    index.candidates(&element, &index.matching_media(Viewport::default()), &mut out);
+    index.candidates(
+      &element,
+      &index.matching_media(Viewport::default()),
+      &mut out,
+    );
     out
   }
 
   #[test]
   fn repeated_classes_collect_each_rule_once() {
     let node = Node::container([]).with_class_name("b a b a");
-    assert_eq!(candidates(".a { color: red } .b { color: blue }", &node), [0, 1]);
+    assert_eq!(
+      candidates(".a { color: red } .b { color: blue }", &node),
+      [0, 1]
+    );
   }
 
   #[test]
