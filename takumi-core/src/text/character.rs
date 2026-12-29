@@ -159,13 +159,8 @@ pub(crate) fn is_mandatory_break(c: char) -> bool {
 }
 
 /// LINE SEPARATOR or PARAGRAPH SEPARATOR.
-fn is_separator(c: char) -> bool {
+pub(crate) fn is_separator(c: char) -> bool {
   matches!(c, '\u{2028}' | '\u{2029}')
-}
-
-/// Whether `c` draws as a space in a font without a glyph for it.
-pub(crate) fn is_blank(c: char) -> bool {
-  c.is_control() || is_separator(c)
 }
 
 /// Blink's `HasLikelyScript`.

@@ -27,7 +27,7 @@ use crate::{
     image::{ImageSource, is_svg_like},
   },
   style::{BackgroundImage, Display, Float, FontVariantCaps, IgnoredDeclaration, find_keyframes},
-  text::character::{is_blank, treat_as_space, treat_as_zero_width_space},
+  text::character::{treat_as_space, treat_as_zero_width_space},
 };
 
 /// The images a render tree looks up by URL and the pending fonts its text loads.
@@ -516,10 +516,7 @@ impl FontFiles {
 /// Whether shaping draws `character` as a space or as nothing, whatever font it reaches.
 /// Approximate: shaping also falls back to a decomposition the font covers, which this does not try.
 fn is_invisible(character: char) -> bool {
-  character.is_whitespace()
-    || is_blank(character)
-    || treat_as_space(character)
-    || treat_as_zero_width_space(character)
+  character.is_whitespace() || treat_as_space(character) || treat_as_zero_width_space(character)
 }
 
 /// Whether `character` picks a glyph variant of the one before it.
