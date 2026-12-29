@@ -1,28 +1,22 @@
 //! `takumi pdf`: the document paged into a PDF.
 
-use std::{
-  error::Error,
-  fs,
-  path::{Path, PathBuf},
-  sync::Arc,
-};
+use std::{error::Error, fs, path::PathBuf};
 
 use clap::ValueEnum;
 use cssparser::{Parser, Token};
 use takumi::prelude::{
-  AbsoluteColor, Color, ColorInput, Fonts, FromCssStr, PageName, RenderNeeds, StyleSheet, Viewport,
+  AbsoluteColor, Color, ColorInput, FromCssStr, PageName, StyleSheet, Viewport,
   page_rule::{PageContext, PageKind},
 };
 use takumi_pdf::{
-  Attachment, AttachmentRelationship, MeasureOptions, PageOptions, PageRange, PdfDate, PdfError,
-  PdfMetadata, PdfOptions, PdfStandard, Tagging, UncoveredText, needs as pdf_needs,
-  render as render_pdf,
+  Attachment, AttachmentRelationship, PageOptions, PageRange, PdfDate, PdfError, PdfMetadata,
+  PdfOptions, PdfStandard, Tagging, UncoveredText, render as render_pdf,
 };
 
 use crate::{
   document::Document,
-  input::{InputArgs, OutputArgs, UsageError},
-  product::{Images, Product},
+  input::UsageError,
+  product::{Files, Loaded, Media},
 };
 
 /// Renders an HTML file to a paged PDF.
@@ -44,11 +38,14 @@ with the page number or the page count, as in
   <div style=\"text-align: center\"><span class=\"pageNumber\"></span> / <span class=\"totalPages\"></span></div>")]
 pub(crate) struct PdfArgs {
   #[command(flatten)]
-  pub(crate) input: InputArgs,
+  files: Files,
 
   #[command(flatten)]
-  pub(crate) output: OutputArgs,
+  flags: PdfFlags,
+}
 
+#[derive(clap::Args)]
+struct PdfFlags {
   /// The CSS `size` of each page, such as `A4`, `A1`, or `letter landscape`. Defaults to A4.
   #[arg(
     long,
@@ -187,27 +184,9 @@ impl From<UncoveredTextArg> for UncoveredText {
 #[derive(Clone)]
 struct PageRanges(Vec<PageRange>);
 
-/// A PDF product with its settings checked.
-pub(crate) struct Pdf {
-  page_css: Option<String>,
-  header: Option<PathBuf>,
-  footer: Option<PathBuf>,
-  page_ranges: Option<Vec<PageRange>>,
-  background: Option<Color>,
-  title: Option<String>,
-  authors: Vec<String>,
-  creation_date: Option<PdfDate>,
-  standard: PdfStandard,
-  tagged: Tagging,
-  attachments: Vec<AttachmentArg>,
-  outline: bool,
-  uncovered_text: UncoveredText,
-}
-
 impl PdfArgs {
-  /// The PDF product these flags describe, refusing an output named for another format.
-  pub(crate) fn product(&self) -> Result<Pdf, Box<dyn Error>> {
-    if let Some(extension) = self.output.extension()
+  pub(crate) fn run(self, deny_warnings: bool) -> Result<(), Box<dyn Error>> {
+    if let Some(extension) = self.files.output.extension()
       && extension != "pdf"
     {
       return Err(Box::new(UsageError(format!(
@@ -215,7 +194,8 @@ impl PdfArgs {
       ))));
     }
 
-    let declarations: Vec<String> = [("size", &self.page), ("margin", &self.margin)]
+    let mut flags = self.flags;
+    let declarations: Vec<String> = [("size", &flags.page), ("margin", &flags.margin)]
       .into_iter()
       .filter_map(|(property, value)| {
         value.as_ref().map(|value| {
@@ -226,27 +206,24 @@ impl PdfArgs {
       })
       .collect::<Result<_, _>>()
       .map_err(UsageError)?;
-    let (standard, tagged) = self.conformance().map_err(UsageError)?;
+    let (standard, tagged) = flags.conformance().map_err(UsageError)?;
 
-    Ok(Pdf {
-      header: self.header.clone(),
-      footer: self.footer.clone(),
-      // Ahead of the document's CSS, so its `@page` rule wins, as over Chromium's print dialog: https://www.w3.org/TR/css-page-3/
-      page_css: (!declarations.is_empty())
-        .then(|| format!("@page {{ {} }}", declarations.join("; "))),
-      page_ranges: self.pages.clone().map(|ranges| ranges.0),
-      background: self.background,
-      title: self.title.clone(),
-      authors: self.authors.clone(),
-      creation_date: self.creation_date,
-      standard,
-      tagged,
-      attachments: self.attachments.clone(),
-      outline: self.outline,
-      uncovered_text: self.uncovered_text.into(),
-    })
+    let page_css =
+      (!declarations.is_empty()).then(|| format!("@page {{ {} }}", declarations.join("; ")));
+
+    self.files.run(
+      Media::Print {
+        css: page_css,
+        bands: [flags.header.take(), flags.footer.take()],
+      },
+      deny_warnings,
+      false,
+      |loaded| flags.render(loaded, standard, tagged),
+    )
   }
+}
 
+impl PdfFlags {
   /// The PDF/A level and the tagging `--standard` and `--no-tagged` ask for.
   fn conformance(&self) -> Result<(PdfStandard, Tagging), String> {
     let mut archival = None;
@@ -293,19 +270,17 @@ impl PdfArgs {
 
     Ok((standard, Tagging::Off))
   }
-}
 
-impl Pdf {
   /// What the PDF says about itself: the flags, then what the document's head says.
-  fn metadata(&self, document: &Document) -> Option<PdfMetadata> {
+  fn metadata(&mut self, document: &mut Document) -> Option<PdfMetadata> {
     let title = self
       .title
-      .clone()
-      .or_else(|| document.title.clone().filter(|title| !title.is_empty()));
+      .take()
+      .or_else(|| document.title.take().filter(|title| !title.is_empty()));
     let authors = if self.authors.is_empty() {
       document.meta("author").map(str::to_owned).collect()
     } else {
-      self.authors.clone()
+      std::mem::take(&mut self.authors)
     };
     let description = document.meta("description").next().map(str::to_owned);
     let keywords: Vec<String> = document
@@ -339,13 +314,13 @@ impl Pdf {
 }
 
 impl AttachmentArg {
-  fn read(&self) -> Result<Attachment, String> {
+  fn read(self) -> Result<Attachment, String> {
     let data = fs::read(&self.path)
       .map_err(|error| format!("`--attach {}`: {error}", self.path.display()))?;
 
     Ok(Attachment {
       data,
-      ..self.attachment.clone()
+      ..self.attachment
     })
   }
 }
@@ -583,75 +558,43 @@ fn parse_color(value: &str) -> Result<Color, String> {
     .map_err(|_| format!("`{value}` is not a CSS color."))
 }
 
-impl Product for Pdf {
-  fn default_css(&self) -> Option<String> {
-    self.page_css.clone()
-  }
-
-  fn band_files(&self) -> Vec<&Path> {
-    self
-      .header
-      .iter()
-      .chain(&self.footer)
-      .map(PathBuf::as_path)
-      .collect()
-  }
-
-  fn needs(
-    &self,
-    document: &Document,
-    fonts: &Fonts,
-    images: &Images,
-  ) -> Result<RenderNeeds, Box<dyn Error>> {
-    Ok(crate::logger::report(|warnings| {
-      pdf_needs(
-        MeasureOptions::builder()
-          .fonts(fonts)
-          .node(document.node.clone())
-          .stylesheet(Arc::clone(&document.stylesheet))
-          .images(images.clone())
-          .page(PageOptions::A4)
-          .lang(document.language())
-          .build(),
-        warnings,
-      )
-    })?)
-  }
-
+impl PdfFlags {
   fn render(
-    &self,
-    document: Document,
-    bands: Vec<Document>,
-    fonts: &Fonts,
-    images: Images,
+    mut self,
+    Loaded {
+      mut document,
+      bands,
+      fonts,
+      images,
+    }: Loaded,
+    standard: PdfStandard,
+    tagged: Tagging,
   ) -> Result<Vec<u8>, Box<dyn Error>> {
-    let metadata = self.metadata(&document);
-    let lang = document.language();
+    let metadata = self.metadata(&mut document);
+    let lang = document.lang;
     let attachments = self
       .attachments
-      .iter()
+      .into_iter()
       .map(AttachmentArg::read)
       .collect::<Result<Vec<_>, _>>()?;
-    let mut bands = bands.into_iter().map(|band| band.node);
-    let header = self.header.as_ref().and_then(|_| bands.next());
-    let footer = self.footer.as_ref().and_then(|_| bands.next());
+    let [header, footer] = bands.map(|band| band.map(|document| document.node));
     let mut options = PdfOptions::builder()
-      .fonts(fonts)
+      .fonts(&fonts)
       .node(document.node)
       .stylesheet(document.stylesheet)
       .images(images)
       .page(PageOptions::A4)
       .build();
 
-    options.page_ranges = self.page_ranges.clone();
+    options.page_ranges = self.pages.map(|ranges| ranges.0);
     options.background_color = self.background;
     options.metadata = metadata;
     options.lang = lang;
-    options.standard = self.standard;
-    options.tagged = self.tagged;
+    options.standard = standard;
+    options.tagged = tagged;
     options.attachments = attachments;
     options.outline = self.outline;
-    options.uncovered_text = self.uncovered_text;
+    options.uncovered_text = self.uncovered_text.into();
     options.header = header;
     options.footer = footer;
 
@@ -662,10 +605,6 @@ impl Product for Pdf {
       .into(),
       error => error.into(),
     })
-  }
-
-  fn is_text(&self) -> bool {
-    false
   }
 }
 

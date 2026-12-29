@@ -10,7 +10,7 @@ use cssparser::{
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
 use url::{Position, Url};
 
-use crate::sandbox::{ResourceError, Sandbox};
+use crate::sandbox::{Failure, ResourceError, Sandbox};
 
 /// How deep `@import` rules may nest.
 ///
@@ -30,7 +30,7 @@ pub(crate) struct LoadReport {
 
 /// Loads style sheets for one document through a sandbox.
 pub(crate) struct StyleSheetLoader<'s> {
-  sandbox: &'s Sandbox,
+  sandbox: &'s mut Sandbox,
   report: LoadReport,
   /// Whether a read that [fails the render](ResourceError::fails_render) fails the load, rather
   /// than being skipped and reported as `--list-resources` wants.
@@ -39,7 +39,7 @@ pub(crate) struct StyleSheetLoader<'s> {
 
 impl<'s> StyleSheetLoader<'s> {
   /// A loader that fails on a read that [fails the render](ResourceError::fails_render).
-  pub(crate) fn new(sandbox: &'s Sandbox) -> Self {
+  pub(crate) fn new(sandbox: &'s mut Sandbox) -> Self {
     Self {
       sandbox,
       report: LoadReport::default(),
@@ -48,7 +48,7 @@ impl<'s> StyleSheetLoader<'s> {
   }
 
   /// A loader that skips and reports every sheet that fails to load.
-  pub(crate) fn lenient(sandbox: &'s Sandbox) -> Self {
+  pub(crate) fn lenient(sandbox: &'s mut Sandbox) -> Self {
     Self {
       strict: false,
       ..Self::new(sandbox)
@@ -81,22 +81,22 @@ impl<'s> StyleSheetLoader<'s> {
     &mut self,
     url: &Url,
     environment: &'static Encoding,
-    importing: &mut Vec<Url>,
+    importing: &mut Vec<usize>,
   ) -> Result<Option<String>, ResourceError> {
     // A sheet that imports itself, directly or not, imports nothing the second time, whatever
     // the fragment, as Blink's `StyleRuleImport::RequestStyleSheet` checks.
     if importing
       .iter()
-      .any(|sheet| same_ignoring_fragment(sheet, url))
+      .any(|sheet| same_ignoring_fragment(&self.report.loaded[*sheet], url))
     {
       return Ok(Some(String::new()));
     }
 
     if importing.len() >= MAX_IMPORT_DEPTH {
-      self
-        .report
-        .skipped
-        .push(ResourceError::ImportTooDeep(url.clone()));
+      self.report.skipped.push(ResourceError {
+        url: url.clone(),
+        reason: Failure::ImportTooDeep,
+      });
       return Ok(Some(String::new()));
     }
 
@@ -113,7 +113,7 @@ impl<'s> StyleSheetLoader<'s> {
     let encoding = stylesheet_encoding::<EncodingRs>(&bytes, None, Some(environment));
     let (text, _, _) = encoding.decode(&bytes);
 
-    importing.push(url.clone());
+    importing.push(self.report.loaded.len() - 1);
     let css = self.rewrite_nested(&text, url, encoding, importing);
     importing.pop();
 
@@ -127,7 +127,7 @@ impl<'s> StyleSheetLoader<'s> {
     css: &str,
     base: &Url,
     encoding: &'static Encoding,
-    importing: &mut Vec<Url>,
+    importing: &mut Vec<usize>,
   ) -> Result<String, ResourceError> {
     let mut parser = Parser::new(css);
     let mut out = String::with_capacity(css.len());
@@ -138,7 +138,6 @@ impl<'s> StyleSheetLoader<'s> {
       let Ok(token) = parser.next_including_whitespace_and_comments() else {
         break;
       };
-      let token = token.clone();
 
       match token {
         Token::WhiteSpace(_) | Token::Comment(_) | Token::CDO | Token::CDC => {
@@ -314,7 +313,7 @@ impl Import {
   /// The prelude after `@import`, none when it names no URL or a Tailwind entry point such as
   /// `tailwindcss/theme`, which takumi reads itself.
   fn parse(input: &mut Parser<'_>, base: &Url) -> Option<Self> {
-    let target = match input.next().ok()?.clone() {
+    let target = match input.next().ok()? {
       Token::QuotedString(url) | Token::UnquotedUrl(url) => url.to_string(),
       Token::Function(name) if name.eq_ignore_ascii_case("url") => input
         .parse_nested_block(|input| input.expect_string_cloned().map_err(ParseError::<()>::from))
@@ -378,16 +377,16 @@ impl Import {
   }
 
   /// Writes `sheet` to `out` inside the rules that apply this import's conditions.
-  fn wrap(&self, sheet: String, out: &mut String) {
+  fn wrap(self, sheet: String, out: &mut String) {
     let mut closing = 0;
 
     if !self.media.is_empty() {
       let _ = write!(out, "@media {} {{", self.media);
       closing += 1;
     }
-    if let Some(supports) = &self.supports {
+    if let Some(supports) = self.supports {
       let condition = if supports.trim_start().starts_with('(') {
-        supports.clone()
+        supports
       } else {
         format!("({supports})")
       };
@@ -466,9 +465,9 @@ mod tests {
     )
     .unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let base = directory_url(&root).unwrap();
-    let css = StyleSheetLoader::new(&sandbox)
+    let css = StyleSheetLoader::new(&mut sandbox)
       .load(&base.join("css/a.css").unwrap())
       .unwrap()
       .unwrap();
@@ -500,9 +499,9 @@ mod tests {
     fs::write(root.join("css/c.css"), "@import 'main.css'; c{}").unwrap();
     fs::write(root.join("css/late.css"), "late{}").unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let base = directory_url(&root).unwrap();
-    let css = StyleSheetLoader::new(&sandbox)
+    let css = StyleSheetLoader::new(&mut sandbox)
       .load(&base.join("css/main.css").unwrap())
       .unwrap()
       .unwrap();
@@ -526,9 +525,9 @@ mod tests {
     bytes.extend(b"{}");
     fs::write(root.join("css/latin.css"), bytes).unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let base = directory_url(&root).unwrap();
-    let css = StyleSheetLoader::new(&sandbox)
+    let css = StyleSheetLoader::new(&mut sandbox)
       .load(&base.join("css/latin.css").unwrap())
       .unwrap()
       .unwrap();
@@ -550,9 +549,9 @@ mod tests {
     )
     .unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let base = directory_url(&root).unwrap();
-    let css = StyleSheetLoader::new(&sandbox)
+    let css = StyleSheetLoader::new(&mut sandbox)
       .load(&base.join("css/parent.css").unwrap())
       .unwrap()
       .unwrap();
@@ -562,9 +561,9 @@ mod tests {
 
   #[test]
   fn a_tailwind_entry_point_is_left_for_takumi_without_a_grant() {
-    let sandbox = Sandbox::new([]).unwrap();
+    let mut sandbox = Sandbox::new([]).unwrap();
     let base = Url::parse("file:///nowhere/").unwrap();
-    let css = StyleSheetLoader::new(&sandbox)
+    let css = StyleSheetLoader::new(&mut sandbox)
       .rewrite(
         r#"@import "tailwindcss"; @import "tailwindcss/theme.css" layer(theme);"#,
         &base,
@@ -581,9 +580,9 @@ mod tests {
 
     fs::write(root.join("css/b.css"), "b{}").unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let base = directory_url(&root).unwrap().join("css/").unwrap();
-    let css = StyleSheetLoader::new(&sandbox)
+    let css = StyleSheetLoader::new(&mut sandbox)
       .rewrite(
         r#"@import "b.css" supports(display: grid) layer(base);"#,
         &base,
@@ -599,9 +598,9 @@ mod tests {
   #[test]
   fn an_import_with_a_block_ends_at_the_block() {
     let root = temp_dir("import-block");
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let base = directory_url(&root).unwrap().join("css/").unwrap();
-    let css = StyleSheetLoader::new(&sandbox)
+    let css = StyleSheetLoader::new(&mut sandbox)
       .rewrite(
         r#"@import "a.css" {} .hero { background: url(img.png) }"#,
         &base,
@@ -617,9 +616,9 @@ mod tests {
 
     fs::write(root.join("css/a.css"), "@import \"a.css#again\"; a{}").unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let base = directory_url(&root).unwrap();
-    let css = StyleSheetLoader::new(&sandbox)
+    let css = StyleSheetLoader::new(&mut sandbox)
       .load(&base.join("css/a.css").unwrap())
       .unwrap()
       .unwrap();
@@ -639,32 +638,35 @@ mod tests {
       .unwrap();
     }
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let base = directory_url(&root).unwrap();
-    let mut loader = StyleSheetLoader::new(&sandbox);
+    let mut loader = StyleSheetLoader::new(&mut sandbox);
 
     loader.load(&base.join("css/0.css").unwrap()).unwrap();
 
-    assert!(
-      loader
-        .into_report()
-        .skipped
-        .iter()
-        .any(|error| matches!(error, ResourceError::ImportTooDeep(_)))
-    );
+    assert!(loader.into_report().skipped.iter().any(|error| matches!(
+      error,
+      ResourceError {
+        reason: Failure::ImportTooDeep,
+        ..
+      }
+    )));
   }
 
   #[test]
   fn an_import_outside_the_roots_fails_the_load() {
     let root = temp_dir("denied");
-    let sandbox = Sandbox::new([root.join("css")]).unwrap();
+    let mut sandbox = Sandbox::new([root.join("css")]).unwrap();
     let base = directory_url(&root.join("css")).unwrap();
 
     fs::write(root.join("secret.css"), "s{}").unwrap();
 
     assert!(matches!(
-      StyleSheetLoader::new(&sandbox).rewrite(r#"@import "../secret.css";"#, &base),
-      Err(ResourceError::Denied { .. })
+      StyleSheetLoader::new(&mut sandbox).rewrite(r#"@import "../secret.css";"#, &base),
+      Err(ResourceError {
+        reason: Failure::Denied { .. },
+        ..
+      })
     ));
   }
 }

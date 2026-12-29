@@ -2,15 +2,13 @@
 //! footer, or both, and writes each PDF to `tests/fixtures-generated/`. The goldens pin which
 //! band the CLI draws in which margin.
 
-mod golden;
-
 use std::{
   fs,
   path::{Path, PathBuf},
   process::Command,
 };
 
-use golden::zero_producer_version;
+use crate::golden::zero_producer_version;
 
 fn fixture(name: &str) -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR"))

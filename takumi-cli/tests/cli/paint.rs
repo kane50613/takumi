@@ -2,9 +2,7 @@
 
 use std::{env, fs, path::Path, process::Command};
 
-mod common;
-
-use common::TempDir;
+use crate::common::TempDir;
 
 const PAGE: &str = r#"<style>
   body { margin: 0 }
@@ -233,4 +231,27 @@ fn drawables_open_groups_and_name_each_draw_part() {
     "{full}"
   );
   assert!(line(" draw outline ").ends_with("box div"), "{full}");
+}
+
+#[test]
+fn a_table_keeps_its_row_paint_and_inline_mask() {
+  let html = r#"<style>
+table { border-collapse: collapse; width: 240px }
+tr { background: radial-gradient(circle, red, blue) }
+td { border: 2px dashed black; padding: 4px }
+span { background: linear-gradient(red, blue); background-clip: text; color: transparent; text-shadow: 1px 2px 3px black }
+div { width: 120px; height: 30px; border-radius: 8px; border: 3px double teal; background: linear-gradient(blue,red) yellow; background-blend-mode: multiply }
+</style>
+<table><tr><td><span>Hello</span></td><td>world</td></tr></table>
+<div></div><img width="8" height="8" src="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='8'%20height='8'/%3E">"#;
+  let json = paint_html(
+    "table-paint",
+    html,
+    &["--format", "json", "--detail", "full"],
+  );
+  for name in ["radial", "masked", "text-shadow", "multiply"] {
+    assert!(json.contains(name), "missing {name} in {json}");
+  }
+  let outline = paint_html("image-source", html, &["--detail", "drawables"]);
+  assert!(outline.contains("data:image/svg+xml,… ("), "{outline}");
 }
