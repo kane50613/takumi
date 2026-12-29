@@ -24,7 +24,6 @@ use crate::{
   bands::{Bands, RepeatablePage, RepeatedBoxes},
   chunks::SceneChunks,
   emitter::{DocumentState, Emitter},
-  inline::{InlineCache, TextBox},
   interactive::{AnchorTarget, PageSummary, add_link_annotations, collect_links, xyz_destination},
   options::{PT_PER_PX, PageBand, PageOptions, PageRange, PageSelection, PdfError},
   page_kinds::PerPage,
@@ -643,10 +642,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       window: Window::default(),
       artifact: self.state.tags.is_some(),
     }
-    .emit(
-      Emitter::new(tree.view(), self.state, None, None, false),
-      surface,
-    )
+    .emit(Emitter::new(tree.view(), self.state, None, false), surface)
   }
 
   /// Draws one page of `pages`, the content it shows being `scene`. `anchor` says where
@@ -673,8 +669,6 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       })
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
-    let text_boxes = TextBox::collect(scene);
-    let inline = InlineCache::new(&text_boxes);
     let chunks = SceneChunks::new(scene);
     let mut pdf_page = pdf.start_page_with(PageSettings::new(frame.page_size));
     let mut surface = pdf_page.surface();
@@ -696,7 +690,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       repeatable.emit(frame, self.state, &mut surface)?;
     }
     self.emit_content(
-      Emitter::new(scene, self.state, Some(&inline), Some(&chunks), true),
+      Emitter::new(scene, self.state, Some(&chunks), true),
       frame,
       slice,
       &mut surface,

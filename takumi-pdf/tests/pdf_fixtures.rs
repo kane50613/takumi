@@ -1896,8 +1896,15 @@ fn a_fractional_column_paints_the_lines_layout_reserved() {
   .expect("render the doc");
   let mut baselines: Vec<String> = content_lines(&pdf)
     .map(|line| String::from_utf8_lossy(&line).into_owned())
-    .filter(|line| line.starts_with("BT ") && line.contains(" Tm"))
-    .filter_map(|line| line.split_whitespace().nth(10).map(str::to_owned))
+    .filter(|line| line.starts_with("BT"))
+    .filter_map(|line| {
+      let tokens: Vec<&str> = line.split_whitespace().collect();
+      let matrix_end = tokens.iter().position(|token| token.starts_with("Tm"))?;
+
+      tokens
+        .get(matrix_end.checked_sub(1)?)
+        .map(|&y| y.to_owned())
+    })
     .collect();
 
   baselines.sort();
