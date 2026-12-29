@@ -238,8 +238,6 @@ pub(crate) struct CanvasDevice<'c> {
   layers: Vec<Option<(CanvasSubcanvas, f32)>>,
   /// The shadow every draw becomes while one is open.
   shadow: Option<SizedShadow>,
-  /// The span background strips already rasterized, reused on every line.
-  strip_tiles: Vec<(StripTileKey, Option<BackgroundTile>)>,
   /// The first error a draw hit.
   error: Option<Error>,
 }
@@ -266,7 +264,6 @@ impl<'c> CanvasDevice<'c> {
       clips: Vec::new(),
       layers: Vec::new(),
       shadow: None,
-      strip_tiles: Vec::new(),
       error: None,
     }
   }
@@ -851,9 +848,6 @@ impl PaintDevice for CanvasDevice<'_> {
   }
 }
 
-/// A strip background's id, size, and subpixel origin, then the window of it a fill shows.
-type StripTileKey = ((usize, u32, u32, u32, u32), (i32, i32, u32, u32));
-
 /// The part of a fill the clips leave, with the canvas pixels it covers.
 struct VisibleFill {
   mask: Vec<u8>,
@@ -911,13 +905,6 @@ impl GlyphDevice for CanvasDevice<'_> {
       width: (background.strip.layout.size.width + fraction.x).ceil() as u32,
       height: (background.strip.layout.size.height + fraction.y).ceil() as u32,
     };
-    let key = (
-      background.id,
-      size.width,
-      size.height,
-      device.x.to_bits(),
-      device.y.to_bits(),
-    );
     let box_to_strip = Affine::translation(fraction.x - origin.x, fraction.y - origin.y);
     let Some(fill) = self.visible_fill(clip, transform) else {
       return;
@@ -926,44 +913,35 @@ impl GlyphDevice for CanvasDevice<'_> {
     let Some(window) = fill.source_window(box_to_strip, size) else {
       return;
     };
-    let key = (key, (window.left, window.top, window.width, window.height));
-    let cached = self
-      .strip_tiles
-      .iter()
-      .position(|(cached, _)| *cached == key)
-      .map(|index| self.strip_tiles.swap_remove(index).1);
-    let tile = match cached {
-      Some(tile) => tile,
-      None => background_image_layers(
-        &background.background,
-        Rect {
-          left: window.left as f32 - fraction.x,
-          top: window.top as f32 - fraction.y,
-          right: window.right() as f32 - fraction.x,
-          bottom: window.bottom() as f32 - fraction.y,
-        },
-        RasterContext {
-          render: context,
-          transform: self.transform * Affine::translation(origin.x, origin.y),
-        },
+    let tile = background_image_layers(
+      &background.background,
+      Rect {
+        left: window.left as f32 - fraction.x,
+        top: window.top as f32 - fraction.y,
+        right: window.right() as f32 - fraction.x,
+        bottom: window.bottom() as f32 - fraction.y,
+      },
+      RasterContext {
+        render: context,
+        transform: self.transform * Affine::translation(origin.x, origin.y),
+      },
+    )
+    .and_then(|layers| {
+      rasterize_layers(
+        layers,
+        Size::new(window.width, window.height),
+        context,
+        BorderProperties::default(),
+        Affine::translation(
+          fraction.x - window.left as f32,
+          fraction.y - window.top as f32,
+        ),
       )
-      .and_then(|layers| {
-        rasterize_layers(
-          layers,
-          Size::new(window.width, window.height),
-          context,
-          BorderProperties::default(),
-          Affine::translation(
-            fraction.x - window.left as f32,
-            fraction.y - window.top as f32,
-          ),
-        )
-      })
-      .unwrap_or_else(|error| {
-        self.error.get_or_insert(error);
-        None
-      }),
-    };
+    })
+    .unwrap_or_else(|error| {
+      self.error.get_or_insert(error);
+      None
+    });
 
     if let Some(tile) = &tile {
       self.composite_fill(
@@ -973,7 +951,6 @@ impl GlyphDevice for CanvasDevice<'_> {
         context.style.misc_inherited_data.image_rendering,
       );
     }
-    self.strip_tiles.push((key, tile));
   }
 
   fn fill_text_clip(

@@ -1025,12 +1025,11 @@ fn image_glyph_records_its_src_as_an_image() {
 
 #[test]
 fn a_moved_span_keeps_its_dither_on_the_pixel_grid() {
-  let draw = |left: u32| {
+  let draw = |angle: &str, (left, top): (u32, u32), (x, y): (u32, u32)| {
     let html = format!(
-      r#"<div style="padding: 5px 0 0 {left}px; font-size: 32px"><span style="background: linear-gradient(#101010, #131313); color: transparent">Dither</span></div>"#
+      r#"<div style="transform: translate({x}px, {y}px)"><div style="padding: {top}px 0 0 {left}px; font-size: 32px"><span style="background: linear-gradient({angle}, #101010, #131313); color: transparent">Dither</span></div></div>"#
     );
-
-    takumi::render(
+    let image = takumi::render(
       RenderOptions::builder()
         .viewport(Viewport::new((160, 60)))
         .node(Node::from_html(&html, FromHtmlOptions::default()).unwrap())
@@ -1038,15 +1037,19 @@ fn a_moved_span_keeps_its_dither_on_the_pixel_grid() {
         .dithering(DitheringAlgorithm::OrderedBayer)
         .build(),
     )
-    .unwrap()
-  };
-  let rows = |image: Bitmap| -> Vec<Vec<u8>> {
-    (12..36)
-      .map(|y| image.as_raw()[(y * 160 + 10) * 4..(y * 160 + 70) * 4].to_vec())
-      .collect()
-  };
-  let still = rows(draw(0));
+    .unwrap();
 
-  assert_eq!(still, rows(draw(3)));
-  assert!(still.iter().any(|row| row[..4] != row[4..8]));
+    (12..32)
+      .map(|y| image.as_raw()[(y * 160 + 10) * 4..(y * 160 + 70) * 4].to_vec())
+      .collect::<Vec<_>>()
+  };
+
+  // A step along a gradient's lines of one colour leaves every shared pixel as it was.
+  for (angle, step) in [("180deg", (3, 0)), ("90deg", (0, 3))] {
+    let still = draw(angle, (0, 0), (0, 0));
+
+    assert_eq!(still, draw(angle, step, (0, 0)), "{angle}, laid out");
+    assert_eq!(still, draw(angle, (0, 0), step), "{angle}, transformed");
+    assert!(still.iter().any(|row| row[..4] != row[4..8]), "{angle}");
+  }
 }
