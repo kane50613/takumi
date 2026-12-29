@@ -36,14 +36,6 @@ pub struct ColumnGeometry {
 /// table row it starts at, and each row's block-start edge then the last row's block-end edge.
 type SectionRowOffsets = (usize, usize, Vec<LayoutUnit>);
 
-/// The cells and rows a table's layout hid: collapsed, in collapsed columns, or empty with
-/// `empty-cells: hide`.
-pub(crate) struct HiddenParts {
-  /// Which columns were collapsed, the only input that can differ between the table's layouts.
-  pub(crate) collapsed_columns: Vec<bool>,
-  pub(crate) nodes: Vec<NodeId>,
-}
-
 /// A laid-out table's paint data.
 #[derive(Clone, Default, Debug)]
 pub struct TableFragment {

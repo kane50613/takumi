@@ -1,6 +1,6 @@
 use crate::{
   layout::floats_utils::{Clear as PhysicalClear, Float as PhysicalFloat},
-  style::{Direction, FromCssStr, impl_css_enum, tw::TailwindPropertyParser},
+  style::{Direction, impl_css_enum},
 };
 
 impl_css_enum! {
@@ -70,26 +70,6 @@ impl Clear {
       Self::Both => PhysicalClear::Both,
       Self::InlineStart => start,
       Self::InlineEnd => end,
-    }
-  }
-}
-
-impl TailwindPropertyParser for Float {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match token {
-      "start" => Some(Float::InlineStart),
-      "end" => Some(Float::InlineEnd),
-      _ => Self::from_css_str(token).ok(),
-    }
-  }
-}
-
-impl TailwindPropertyParser for Clear {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match token {
-      "start" => Some(Clear::InlineStart),
-      "end" => Some(Clear::InlineEnd),
-      _ => Self::from_css_str(token).ok(),
     }
   }
 }

@@ -183,10 +183,6 @@ impl LayoutCache {
       .find(|(cached, _)| cached == key)
       .map(|&(_, sizes)| sizes)
   }
-
-  pub(crate) fn clear(&mut self) {
-    *self = Self::default();
-  }
 }
 
 #[cfg(feature = "fragmentation")]
@@ -324,9 +320,9 @@ impl<'r> LayoutTree<'r> {
       return false;
     }
 
-    let style = Rc::clone(self.layout_style_rc(node));
-    let resolver = LengthResolver::new(space, &style);
-    let cached_resolver = LengthResolver::new(cached, &style);
+    let style = self.layout_style(node);
+    let resolver = LengthResolver::new(space, style);
+    let cached_resolver = LengthResolver::new(cached, style);
 
     if resolver.border_padding != cached_resolver.border_padding {
       return false;
@@ -340,14 +336,14 @@ impl<'r> LayoutTree<'r> {
     }
 
     let render_node = self.render_node(node);
-    let depends_on_percentage_block_size = render_node.depends_on_percentage_block_size(&style);
+    let depends_on_percentage_block_size = render_node.depends_on_percentage_block_size(style);
     let percentage_block_size_changed =
       cached.percentage_resolution_block_size != space.percentage_resolution_block_size;
 
     // A table's block size is known only after layout, so it hits only on equal constraints.
     if matches!(algorithm, Algorithm::Table) {
       return space.are_block_size_constraints_equal(cached)
-        && !space.block_size_may_change(cached, &style, depends_on_percentage_block_size);
+        && !space.block_size_may_change(cached, style, depends_on_percentage_block_size);
     }
 
     let is_flex_or_grid = matches!(algorithm, Algorithm::Flex | Algorithm::Grid);
@@ -467,12 +463,10 @@ impl<'r> LayoutTree<'r> {
   }
 
   fn algorithm(&self, node: NodeId) -> Algorithm {
-    let state = self.node_state(node);
-
-    if state.table_box.hidden || state.layout_style.display == Display::None {
+    if self.layout_style(node).display == Display::None {
       return Algorithm::Hidden;
     }
-    if state.table_box.is_table {
+    if self.is_table(node) {
       return Algorithm::Table;
     }
     // An inline replaced box among blocks lays out in the anonymous block CSS 2.2 §9.2.1.1 wraps
@@ -480,11 +474,11 @@ impl<'r> LayoutTree<'r> {
     if self.has_inline_children(node) {
       return Algorithm::Block;
     }
-    if state.layout_style.is_replaced {
+    if self.layout_style(node).is_replaced {
       return Algorithm::Replaced;
     }
 
-    match state.layout_style.display {
+    match self.layout_style(node).display {
       display if display.is_flex() => Algorithm::Flex,
       display if display.is_grid() => Algorithm::Grid,
       _ => Algorithm::Block,
@@ -526,8 +520,8 @@ impl<'r> LayoutTree<'r> {
     size_type: SizeType,
   ) -> MinMaxSizesResult {
     let algorithm = self.algorithm(node);
-    let style = Rc::clone(self.layout_style_rc(node));
-    let resolver = LengthResolver::new(space, &style);
+    let style = self.layout_style(node);
+    let resolver = LengthResolver::new(space, style);
     let depends_on_block_constraints = style.size.height.has_percent_or_stretch()
       || style.min_size.height.has_percent_or_stretch()
       || style.max_size.height.has_percent_or_stretch()
@@ -546,7 +540,7 @@ impl<'r> LayoutTree<'r> {
         let mut replaced_space = space.clone();
 
         replaced_space.available_inline_size = None;
-        let inline_size = LengthResolver::new(&replaced_space, &style)
+        let inline_size = LengthResolver::new(&replaced_space, style)
           .replaced_size(
             self.natural_size(node),
             ReplacedSizeMode::IgnoreInlineLengths,
@@ -698,8 +692,8 @@ impl<'r> LayoutTree<'r> {
     node: NodeId,
     space: &ConstraintSpace,
   ) -> MinMaxSizesResult {
-    let style = Rc::clone(self.layout_style_rc(node));
-    let resolver = LengthResolver::new(space, &style);
+    let style = self.layout_style(node);
+    let resolver = LengthResolver::new(space, style);
 
     if matches!(self.algorithm(node), Algorithm::Replaced) {
       return resolver.min_and_max_content_contribution_for_replaced(self.natural_size(node));
@@ -732,14 +726,14 @@ impl<'r> LayoutTree<'r> {
 
   /// Blink's `LayoutReplaced` sizing a replaced box in `space`.
   fn lay_out_replaced(&mut self, node: NodeId, space: &ConstraintSpace) -> LayoutResult {
-    let style = Rc::clone(self.layout_style_rc(node));
-    let size = LengthResolver::new(space, &style)
+    let style = self.layout_style(node);
+    let size = LengthResolver::new(space, style)
       .replaced_size(self.natural_size(node), ReplacedSizeMode::Normal);
 
     LayoutResult {
       bfc_line_offset: space.bfc_offset.line_offset,
       bfc_block_offset: Some(space.bfc_offset.block_offset),
-      ..LayoutResult::of_box(size, &style, space)
+      ..LayoutResult::of_box(size, style, space)
     }
   }
 
@@ -750,10 +744,9 @@ impl<'r> LayoutTree<'r> {
 
   /// Blink's `CreatesNewFormattingContext`.
   pub(crate) fn creates_new_formatting_context(&self, node: NodeId) -> bool {
-    let state = self.node_state(node);
-    let style = &state.layout_style;
+    let style = self.layout_style(node);
 
-    state.table_box.is_table
+    self.is_table(node)
       || self.render_node(node).is_root_element
       || style.is_replaced
       || style.is_floating()
@@ -775,7 +768,7 @@ impl<'r> LayoutTree<'r> {
   pub(crate) fn fragmentation_child(&self, node: NodeId) -> FragmentationChild<'_> {
     FragmentationChild {
       is_monolithic: self.is_monolithic(node),
-      page_name: Some(&self.node_state(node).layout_style.breaks.page),
+      page_name: Some(&self.layout_style(node).breaks.page),
     }
   }
 
@@ -783,7 +776,7 @@ impl<'r> LayoutTree<'r> {
   #[cfg(feature = "fragmentation")]
   pub(crate) fn is_monolithic(&self, node: NodeId) -> bool {
     let state = self.node_state(node);
-    let style = &state.layout_style;
+    let style = self.layout_style(node);
 
     style.is_replaced
       || (state.is_atomic_inline && style.display.is_inline_level() && !style.is_floating())
@@ -806,7 +799,8 @@ impl<'r> LayoutTree<'r> {
     // A replaced atomic inline lays out as itself, not as the block wrapping one.
     state.is_inline_children
       || (state.children.is_empty()
-        && !(state.layout_style.is_replaced && (state.is_atomic_inline || node == NodeId::ROOT))
+        && !(self.layout_style(node).is_replaced
+          && (state.is_atomic_inline || node == NodeId::ROOT))
         && self.render_node(node).measures_as_inline_content())
   }
 
@@ -816,7 +810,7 @@ impl<'r> LayoutTree<'r> {
   }
 
   pub(crate) fn is_table(&self, node: NodeId) -> bool {
-    self.node_state(node).table_box.is_table
+    self.layout_style(node).display.is_table()
   }
 
   /// The out-of-flow boxes `node` is the containing block for.
@@ -854,7 +848,7 @@ impl<'r> LayoutTree<'r> {
     repeated: bool,
   ) {
     let display = self.layout_style(node).display;
-    if display == Display::None || self.node_state(node).table_box.hidden {
+    if display == Display::None {
       self.hide(node);
       return;
     }
@@ -868,12 +862,11 @@ impl<'r> LayoutTree<'r> {
     if self.has_inline_children(node) && !result.children.is_empty() {
       self.add_inline_box_children(node, &result.children);
     }
-    if let Some(FragmentContent::Table(data)) = &result.content {
-      self.set_hidden_parts(node, Rc::clone(&data.1));
-      if let Some(structure) = self.table_structure(node) {
-        for &column in &structure.columns {
-          self.hide(column);
-        }
+    if matches!(result.content, Some(FragmentContent::Table(_)))
+      && let Some(structure) = self.table_structure(node)
+    {
+      for &column in &structure.columns {
+        self.hide(column);
       }
     }
     self.set_fragment(
@@ -886,8 +879,6 @@ impl<'r> LayoutTree<'r> {
         is_hidden_due_to_layout: result.is_hidden_due_to_layout,
         #[cfg(feature = "fragmentation")]
         container_fragment_index,
-        #[cfg(feature = "fragmentation")]
-        is_laid_out: true,
         #[cfg(feature = "fragmentation")]
         break_token: result
           .break_info
@@ -1008,15 +999,8 @@ impl<'r> LayoutTree<'r> {
 
     while let Some(node) = stack.pop() {
       stack.extend(self.node_state(node).children.iter().copied());
-      let state = self.results.node_mut(node);
-      state.fragments[0].layout = ComputedLayout::default();
-      #[cfg(feature = "fragmentation")]
-      {
-        state.fragments[0].is_laid_out = true;
-
-        let container_fragment_index = state.fragments[0].container_fragment_index;
-
-        self.link_child(node, container_fragment_index);
+      if self.output(node).fragments.is_empty() {
+        self.set_fragment(node, 0, BoxFragment::default());
       }
     }
   }
@@ -1216,8 +1200,7 @@ mod tests {
     assert_ne!(text.result.size, wide.children[0].result.size);
     assert_ne!(positioned.location, wide.children[1].location);
     assert!(tree.hoisted_children_of(NodeId::ROOT).is_empty());
-    assert!(!tree.output(text.node).fragments[0].is_laid_out);
-    assert!(tree.output(text.node).fragments[0].content.is_none());
+    assert!(tree.output(text.node).fragments.is_empty());
     tree.place_child(NodeId::ROOT, 0, 0, Default::default(), &narrow);
     let fragment = &tree.output(text.node).fragments[0];
     assert_eq!(fragment.layout, text.result.computed_layout(text.location));

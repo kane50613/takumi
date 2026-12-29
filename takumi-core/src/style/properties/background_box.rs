@@ -1,6 +1,4 @@
-use cssparser::match_ignore_ascii_case;
-
-use crate::style::{impl_css_enum, tw::TailwindPropertyParser};
+use crate::style::impl_css_enum;
 
 impl_css_enum! {
   /// Defines how the background is clipped.
@@ -21,18 +19,6 @@ impl_css_enum! {
   }
 }
 
-impl TailwindPropertyParser for BackgroundClip {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "border" => Some(BackgroundClip::BorderBox),
-      "padding" => Some(BackgroundClip::PaddingBox),
-      "content" => Some(BackgroundClip::ContentBox),
-      "text" => Some(BackgroundClip::Text),
-      _ => None,
-    }
-  }
-}
-
 impl_css_enum! {
   /// Defines the positioning area that `background-position` and `background-size`
   /// resolve against.
@@ -46,17 +32,6 @@ impl_css_enum! {
     PaddingBox => "padding-box",
     /// Position against the content box.
     ContentBox => "content-box",
-  }
-}
-
-impl TailwindPropertyParser for BackgroundOrigin {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "border" => Some(BackgroundOrigin::BorderBox),
-      "padding" => Some(BackgroundOrigin::PaddingBox),
-      "content" => Some(BackgroundOrigin::ContentBox),
-      _ => None,
-    }
   }
 }
 

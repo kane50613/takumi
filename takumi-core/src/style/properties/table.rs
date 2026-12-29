@@ -5,7 +5,7 @@ use cssparser::Parser;
 
 use crate::style::{
   AbsoluteColor, ComputedValue, CssExpectedMessage, FromCss, Length, NonNegative, ParseMode,
-  ParseResult, SizingContext, SpacePair, ToCss, impl_css_enum, tw::TailwindPropertyParser,
+  ParseResult, SizingContext, SpacePair, ToCss, impl_css_enum,
 };
 
 impl_css_enum! {
@@ -113,8 +113,6 @@ impl ToCss for BorderSpacing {
     self.0.to_css(dest)
   }
 }
-
-impl TailwindPropertyParser for CaptionSide {}
 
 #[cfg(test)]
 mod tests {

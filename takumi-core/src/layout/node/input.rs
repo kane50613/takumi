@@ -30,7 +30,7 @@ impl Node {
   ) -> Result<Self, D::Error> {
     NodeSeed {
       depth: 0,
-      tree: &TreeInput::new(warnings),
+      tree: &mut TreeInput::new(warnings),
     }
     .deserialize(deserializer)
   }
@@ -86,7 +86,7 @@ impl<'de> Deserialize<'de> for NodeKind {
         .deserialize_map(NodeVisitor {
           reads_metadata: false,
           depth: 0,
-          tree: &TreeInput::new(warnings),
+          tree: &mut TreeInput::new(warnings),
         })
         .map(|(_, kind)| kind)
     })
@@ -113,12 +113,12 @@ impl<'w> TreeInput<'w> {
 }
 
 /// A node `depth` levels below the root, refused past [`MAXIMUM_DOM_TREE_DEPTH`].
-struct NodeSeed<'n> {
+struct NodeSeed<'n, 'w> {
   depth: usize,
-  tree: &'n TreeInput<'n>,
+  tree: &'n mut TreeInput<'w>,
 }
 
-impl<'de> DeserializeSeed<'de> for NodeSeed<'_> {
+impl<'de> DeserializeSeed<'de> for NodeSeed<'_, '_> {
   type Value = Node;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Node, D::Error> {
@@ -131,7 +131,7 @@ impl<'de> DeserializeSeed<'de> for NodeSeed<'_> {
     let (metadata, kind) = deserializer.deserialize_map(NodeVisitor {
       reads_metadata: true,
       depth: self.depth,
-      tree: self.tree,
+      tree: &mut *self.tree,
     })?;
 
     Ok(Node { metadata, kind })
@@ -139,12 +139,12 @@ impl<'de> DeserializeSeed<'de> for NodeSeed<'_> {
 }
 
 /// A container's children, one level below it: absent, `null`, or a list.
-struct Children<'n> {
+struct Children<'n, 'w> {
   depth: usize,
-  tree: &'n TreeInput<'n>,
+  tree: &'n mut TreeInput<'w>,
 }
 
-impl<'de> DeserializeSeed<'de> for Children<'_> {
+impl<'de> DeserializeSeed<'de> for Children<'_, '_> {
   type Value = Option<Vec<Node>>;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
@@ -152,7 +152,7 @@ impl<'de> DeserializeSeed<'de> for Children<'_> {
   }
 }
 
-impl<'de> Visitor<'de> for Children<'_> {
+impl<'de> Visitor<'de> for Children<'_, '_> {
   type Value = Option<Vec<Node>>;
 
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -185,9 +185,9 @@ impl<'de> Visitor<'de> for Children<'_> {
   }
 }
 
-struct PresetSeed<'v>(&'v TreeInput<'v>);
+struct PresetSeed<'n, 'w>(&'n TreeInput<'w>);
 
-impl<'de> DeserializeSeed<'de> for PresetSeed<'_> {
+impl<'de> DeserializeSeed<'de> for PresetSeed<'_, '_> {
   type Value = Option<Arc<Style>>;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
@@ -195,7 +195,7 @@ impl<'de> DeserializeSeed<'de> for PresetSeed<'_> {
   }
 }
 
-impl<'de> Visitor<'de> for PresetSeed<'_> {
+impl<'de> Visitor<'de> for PresetSeed<'_, '_> {
   type Value = Option<Arc<Style>>;
 
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -229,9 +229,9 @@ impl<'de> Visitor<'de> for PresetSeed<'_> {
 }
 
 /// A node's `style`: absent, `null`, or a style object.
-struct OptionalStyle<'v>(&'v TreeInput<'v>);
+struct OptionalStyle<'n, 'w>(&'n TreeInput<'w>);
 
-impl<'de> DeserializeSeed<'de> for OptionalStyle<'_> {
+impl<'de> DeserializeSeed<'de> for OptionalStyle<'_, '_> {
   type Value = Option<Style>;
 
   fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
@@ -239,7 +239,7 @@ impl<'de> DeserializeSeed<'de> for OptionalStyle<'_> {
   }
 }
 
-impl<'de> Visitor<'de> for OptionalStyle<'_> {
+impl<'de> Visitor<'de> for OptionalStyle<'_, '_> {
   type Value = Option<Style>;
 
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -266,7 +266,7 @@ impl<'de> Visitor<'de> for OptionalStyle<'_> {
 }
 
 /// A node's `attributes`: absent, `null`, or a string-to-string map.
-struct OptionalAttributes<'n>(&'n Names);
+struct OptionalAttributes<'n>(&'n mut Names);
 
 impl<'de> DeserializeSeed<'de> for OptionalAttributes<'_> {
   type Value = Option<Box<[(Name, Box<str>)]>>;
@@ -354,16 +354,16 @@ enum NodeType {
   Text,
 }
 
-struct NodeVisitor<'n> {
+struct NodeVisitor<'n, 'w> {
   /// Whether metadata keys are read, or skipped unread as a bare [`NodeKind`] ignores them.
   reads_metadata: bool,
   /// How many levels below the root the node sits.
   depth: usize,
   /// The tree's element and attribute names read so far.
-  tree: &'n TreeInput<'n>,
+  tree: &'n mut TreeInput<'w>,
 }
 
-impl<'de> Visitor<'de> for NodeVisitor<'_> {
+impl<'de> Visitor<'de> for NodeVisitor<'_, '_> {
   type Value = (NodeMetadata, NodeKind);
 
   fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -385,7 +385,7 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
         NodeField::Children if owns(NodeType::Container) => {
           fields.children = map.next_value_seed(Children {
             depth: self.depth + 1,
-            tree: self.tree,
+            tree: &mut *self.tree,
           })?;
         }
         NodeField::Text if owns(NodeType::Text) => fields.text = Some(map.next_value()?),
@@ -400,7 +400,8 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
         NodeField::ClassName => fields.metadata.class_name = map.next_value()?,
         NodeField::Id => fields.metadata.id = map.next_value()?,
         NodeField::Attributes => {
-          fields.metadata.attributes = map.next_value_seed(OptionalAttributes(&self.tree.names))?;
+          fields.metadata.attributes =
+            map.next_value_seed(OptionalAttributes(&mut self.tree.names))?;
         }
         NodeField::Preset => {
           fields.metadata.preset = map.next_value_seed(PresetSeed(self.tree))?;
@@ -418,7 +419,7 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
     }
 
     fields
-      .into_node(&self.tree.names)
+      .into_node(&mut self.tree.names)
       .map_err(Error::missing_field)
   }
 }
@@ -438,7 +439,7 @@ struct NodeFields {
 
 impl NodeFields {
   /// The node they make, or the key it lacks.
-  fn into_node(mut self, names: &Names) -> Result<(NodeMetadata, NodeKind), &'static str> {
+  fn into_node(mut self, names: &mut Names) -> Result<(NodeMetadata, NodeKind), &'static str> {
     if let Some(text) = self.lang {
       let (lang, keeps_text) = Lang::from_attribute(&text);
       let has_lang_attribute = self

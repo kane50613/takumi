@@ -15,7 +15,8 @@ use takumi_core::{
 
 use crate::{
   counters::{has_page_counters, substitute_page_counters},
-  emitter::{DocumentState, Emitter},
+  document::DocumentState,
+  emitter::Emitter,
   interactive::{Interactive, LinkTarget},
   options::{BAND_EDGE_PADDING, PageBand, PdfError},
   page::{PageBands, PageFrame},
@@ -300,7 +301,7 @@ impl RepeatablePage<'_> {
   pub(crate) fn emit(
     &self,
     frame: &PageFrame,
-    state: &DocumentState<'_>,
+    state: &mut DocumentState,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
     if self.hidden {

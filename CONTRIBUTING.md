@@ -175,6 +175,10 @@ Apply JavaScript and TypeScript fixes when needed:
 bun run lint:fix
 ```
 
+### Tailwind tables
+
+After updating `tailwindcss`, run `bun scripts/tailwind-table.mts`, review what it changed in `takumi-core/src/style/tw/`, and commit that with the update. CI runs it with `--check`.
+
 ### Focused test commands
 
 Run commands for the affected crate or package. A whole-workspace build is slow.

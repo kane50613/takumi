@@ -2,9 +2,7 @@ use std::fmt;
 
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_string};
 
-use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum, tw::TailwindPropertyParser,
-};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum};
 
 /// `block-ellipsis`: `no-ellipsis | auto | <string>`. Inherited.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -290,21 +288,6 @@ impl<'i> FromCss<'i> for WebkitLineClamp {
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["none", "<integer>"];
-}
-
-impl TailwindPropertyParser for WebkitLineClamp {}
-
-impl TailwindPropertyParser for LineClamp {
-  fn parse_tw(token: &str) -> Option<Self> {
-    if token.eq_ignore_ascii_case("none") {
-      return Some(Self::default());
-    }
-    let count = token.parse::<u32>().ok()?;
-    if count == 0 {
-      return None;
-    }
-    Some(Self::clamp(count))
-  }
 }
 
 #[cfg(test)]

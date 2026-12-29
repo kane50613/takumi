@@ -4,7 +4,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
   AbsoluteColor, ComputedValue, FromCss, Length, ListInterpolationStrategy, ParseMode, ParseResult,
-  SizingContext, ToCss, discrete, parse_comma_list, tw::TailwindPropertyParser, unexpected_token,
+  SizingContext, ToCss, discrete, parse_comma_list, unexpected_token,
 };
 
 /// Parsed `background-size` for one layer.
@@ -22,20 +22,6 @@ pub enum BackgroundSize {
     /// Height value for the background image.
     height: Length,
   },
-}
-
-impl TailwindPropertyParser for BackgroundSize {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "auto" => Some(BackgroundSize::Explicit {
-        width: Length::Auto,
-        height: Length::Auto,
-      }),
-      "cover" => Some(BackgroundSize::Cover),
-      "contain" => Some(BackgroundSize::Contain),
-      _ => None,
-    }
-  }
 }
 
 impl Default for BackgroundSize {

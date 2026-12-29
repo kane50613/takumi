@@ -4,7 +4,6 @@ use pdf_writer::{Finish, Name, Ref, TextStr, types::AnnotationFlags};
 use takumi_core::geometry::Rect;
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
   configure::ValidationError,
   geom::pdf_rect,
   interactive::{action::LinkAction, destination::XyzDestination},
@@ -42,14 +41,8 @@ impl Annotation {
     }
   }
 
-  pub(crate) fn serialize(
-    &self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-    page_height: f32,
-  ) {
-    let chunk = &mut chunk_container.non_stream.annotations;
+  pub(crate) fn serialize(&self, sc: &mut SerializeContext, root_ref: Ref, page_height: f32) {
+    let mut chunk = sc.new_chunk();
     let mut annotation = chunk
       .indirect(root_ref)
       .start::<pdf_writer::writers::Annotation>();
@@ -85,5 +78,6 @@ impl Annotation {
     }
 
     annotation.finish();
+    sc.output.object(chunk);
   }
 }
