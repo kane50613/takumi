@@ -1,10 +1,16 @@
 export type Backend = "native" | "wasm";
 
-export async function rendererClass(backend: Backend) {
+async function rendererClass(backend: Backend) {
   if (backend === "native") {
     return (await import("@takumi-rs/core")).Renderer;
   }
   return (await import("@takumi-rs/wasm/node")).Renderer;
+}
+
+/** A renderer whose cache fills up early in the run. */
+export async function rendererFactory(backend: Backend) {
+  const Renderer = await rendererClass(backend);
+  return () => new Renderer({ cache: { maxBytes: 8 * 1024 * 1024 } });
 }
 
 /** Spreads `value` over 32 bits, the same way in every run. */

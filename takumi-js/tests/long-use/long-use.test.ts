@@ -2,12 +2,11 @@ import { expect, test } from "bun:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { render, renderAnimation } from "../../src";
-import { type Backend, documentOf, mix, rendererClass } from "./documents";
+import { type Backend, documentOf, mix, rendererFactory } from "./documents";
 
 // A renderer's state follows the number of renders, not the clock, so a short run of new documents
 // stands for long use. `LONG_USE_SECONDS=600 bun test tests/long-use` runs it for longer.
 const seconds = Number(process.env.LONG_USE_SECONDS ?? 20);
-const cacheBytes = 8 * 1024 * 1024;
 const allowedGrowth = 64 * 1024 * 1024;
 
 const megabytes = (bytes: number) => Math.round(bytes / 1024 / 1024);
@@ -18,8 +17,7 @@ function memory(): number {
 }
 
 async function useRoughly(backend: Backend) {
-  const Renderer = await rendererClass(backend);
-  const create = () => new Renderer({ cache: { maxBytes: cacheBytes } });
+  const create = await rendererFactory(backend);
   let renderer = create();
 
   const draw = (seed: number, signal?: AbortSignal) => {
