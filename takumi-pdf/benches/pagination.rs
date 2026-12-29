@@ -2,7 +2,7 @@ use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use takumi_core::{
-  Fonts,
+  Fonts, RenderOptions,
   html::{FromHtmlOptions, from_html},
   layout::node::Node,
   resources::font::FontResource,
@@ -48,9 +48,8 @@ fn parse(html: &str) -> Node {
 fn render_node(fonts: &Fonts, node: Node) -> Vec<u8> {
   render(
     PdfOptions::builder()
-      .node(node)
+      .document(RenderOptions::new(fonts, node))
       .page(PageOptions::A4)
-      .fonts(fonts)
       .build(),
     &takumi_core::diagnostics::Warnings::empty(),
   )

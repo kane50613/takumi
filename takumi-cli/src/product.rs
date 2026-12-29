@@ -3,7 +3,7 @@ use std::{collections::HashMap, error::Error, path::PathBuf, sync::Arc};
 
 use takumi::prelude::{Fonts, ImageSource, RenderNeeds, Viewport};
 use takumi_core::paint_tree::paint_tree_needs;
-use takumi_pdf::{MeasureOptions, PageOptions, needs as pdf_needs};
+use takumi_pdf::{PageOptions, needs as pdf_needs};
 
 use crate::{
   document::{Bands, Document, ImageCache},
@@ -31,28 +31,18 @@ pub(crate) enum Media {
 }
 
 impl Media {
-  pub(crate) fn needs(
-    &self,
-    document: &Document,
-    fonts: &Fonts,
-  ) -> Result<RenderNeeds, Box<dyn Error>> {
-    report(|warnings| {
-      Ok(match self {
-        Self::Screen(viewport) => paint_tree_needs(
-          document.paint_options(*viewport, fonts, Images::new()),
-          warnings,
-        ),
-        Self::Print { .. } => pdf_needs(
-          MeasureOptions::builder()
-            .fonts(fonts)
-            .node(document.node.clone())
-            .stylesheet(Arc::clone(&document.stylesheet))
-            .page(PageOptions::A4)
-            .lang(document.lang)
-            .build(),
-          warnings,
-        )?,
-      })
+  pub(crate) fn needs(&self, document: &Document, fonts: &Fonts) -> RenderNeeds {
+    report(|warnings| match self {
+      Self::Screen(viewport) => paint_tree_needs(
+        document.render_options(*viewport, fonts, Images::new()),
+        warnings,
+      ),
+      Self::Print { .. } => {
+        let mut options = document.render_options(Viewport::default(), fonts, Images::new());
+
+        options.lang = document.lang;
+        pdf_needs(options, Some(PageOptions::A4), warnings)
+      }
     })
   }
 }

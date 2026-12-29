@@ -1658,7 +1658,6 @@ dependencies = [
  "takumi-core",
  "takumi-pdf",
  "takumi-raster",
- "takumi-svg",
  "wasm-bindgen",
 ]
 
@@ -1791,7 +1790,6 @@ version = "0.11.2"
 dependencies = [
  "png",
  "rayon",
- "serde",
  "serde_json",
  "skrifa",
  "smallvec",
@@ -1806,7 +1804,6 @@ version = "0.6.2"
 dependencies = [
  "rustc-hash",
  "takumi-core",
- "typed-builder",
  "xxhash-rust",
 ]
 
