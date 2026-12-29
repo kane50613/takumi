@@ -8,7 +8,7 @@ use crate::{
   sort_key::sort_by,
   style::{
     StyleDeclarationBlock,
-    rules::selector::{MediaQueryList, StyleSheet},
+    rules::{media_query::MediaQueryList, stylesheet::StyleSheet},
     values::{
       calculation::CalculationNode,
       math_expression::{Operator, ValueRange},

@@ -15,8 +15,9 @@ use crate::{
   style::{
     CssInput, CssValueSeed, ParseMode, PropertyId,
     rules::{
+      layer::parse_layer_name,
       media_query::MediaQueryList,
-      selector::{SelectorImpl, TakumiSelectorParser, parse_layer_name},
+      selector::{SelectorImpl, TakumiSelectorParser},
       supports::parse_supports_condition,
     },
   },

@@ -18,7 +18,7 @@ use crate::{
     FontStretch, FontStyle, FromCss, GenericFamilyType, MediaQueryList, RawDeclaration,
     RawDeclarationParser, is_reserved_custom_ident,
     properties::{FontFeatureSettings, FontVariationSettings, oblique_angle},
-    rules::selector::LayerPath,
+    rules::layer::LayerPath,
   },
 };
 

@@ -9,7 +9,7 @@ use std::{
 use super::hash_trie::HashTrie;
 use crate::style::{
   CssWideKeyword, FromCssStr, PropertySyntax, SizingContext, Stamped, contains_var_references,
-  rules::selector::PropertyRule,
+  rules::property_rule::PropertyRule,
 };
 
 /// The `@property` rules in force, by name, shared by every element they reach.

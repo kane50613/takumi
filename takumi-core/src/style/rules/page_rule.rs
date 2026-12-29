@@ -18,7 +18,7 @@ use crate::{
     ContentItem, ContentValue, CustomProperties, Direction, FromCss, Length, MediaQueryList,
     PageName, RawDeclaration, RawDeclarationParser, SizingContext, StyleDeclaration,
     StyleDeclarationBlock, contains_var_references, resolve_var_references,
-    rules::selector::LayerPath,
+    rules::layer::LayerPath,
   },
   units::{ONE_IN_PX, ONE_MM_IN_PX},
   viewport::Viewport,

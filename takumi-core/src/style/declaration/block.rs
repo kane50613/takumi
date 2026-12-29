@@ -9,7 +9,7 @@ use crate::style::{
   BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, DroppedValues,
   HeldWarning, IgnoredDeclaration, IgnoredReason, LonghandId, ParseMode, ParseResult,
   ParsedDeclarations, ParsedValues, PropertyId, PropertyMask, Style, StyleDeclaration, drop_shows,
-  rules::selector::{StyleDeclarationParser, log_ignored},
+  rules::parser::{StyleDeclarationParser, log_ignored},
   skip_to_bang, split_important,
 };
 
