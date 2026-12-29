@@ -306,7 +306,7 @@ impl Resourceable for ShadingFunction {
 
 fn shading_color_space(sc: &mut SerializeContext, color: Color, use_opacities: bool) -> ColorSpace {
   if use_opacities {
-    luma::color_space(sc.serialize_settings().no_device_cs).into()
+    luma::color_space(sc.serialize_settings().no_device_cs()).into()
   } else {
     color.color_space(sc)
   }

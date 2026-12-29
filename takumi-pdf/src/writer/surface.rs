@@ -114,16 +114,16 @@ impl<'a> Surface<'a> {
     self.fill = fill;
   }
 
-  /// Get the currently active fill.
-  pub fn get_fill(&mut self) -> Option<&Fill> {
-    self.fill.as_ref()
-  }
-
   /// Set the stroke that should be used for drawing operations.
   ///
   /// You can set it to `None` if you want to disable stroking.
   pub fn set_stroke(&mut self, stroke: Option<Stroke>) {
     self.stroke = stroke;
+  }
+
+  /// Get the currently active fill.
+  pub fn get_fill(&mut self) -> Option<&Fill> {
+    self.fill.as_ref()
   }
 
   /// Get the currently active stroke.

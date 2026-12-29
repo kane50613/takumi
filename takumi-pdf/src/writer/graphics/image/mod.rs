@@ -120,7 +120,6 @@ struct ImageMetadata {
   orientation: Orientation,
   color_space: ImageColorspace,
   has_alpha: bool,
-  bits_per_component: BitsPerComponent,
   icc: Option<GenericICCProfile>,
 }
 
@@ -241,7 +240,6 @@ impl Image {
       has_alpha: true,
       size: (width, height),
       orientation: Orientation::default(),
-      bits_per_component: BitsPerComponent::Eight,
       color_space: ImageColorspace::Rgb,
       icc: None,
     };
@@ -265,7 +263,6 @@ impl Image {
       has_alpha: true,
       size: (width, height),
       orientation: Orientation::default(),
-      bits_per_component: BitsPerComponent::Eight,
       color_space: ImageColorspace::Rgb,
       icc: None,
     };
@@ -325,10 +322,7 @@ impl Image {
     chunk_container: &mut ChunkContainer,
     root_ref: Ref,
   ) {
-    let soft_mask_id = self.0.metadata.has_alpha.then(|| {
-      sc.register_validation_error(ValidationError::Transparency(sc.location));
-      sc.new_ref()
-    });
+    let soft_mask_id = self.0.metadata.has_alpha.then(|| sc.new_ref());
 
     let icc_ref = self.icc().and_then(|ic| {
       if sc
@@ -365,11 +359,11 @@ impl Image {
 
     let cs = {
       let cs = match self.color_space() {
-        ImageColorspace::Rgb => rgb::color_space(sc.serialize_settings().no_device_cs).into(),
-        ImageColorspace::Luma => luma::color_space(sc.serialize_settings().no_device_cs).into(),
+        ImageColorspace::Rgb => rgb::color_space(sc.serialize_settings().no_device_cs()).into(),
+        ImageColorspace::Luma => luma::color_space(sc.serialize_settings().no_device_cs()).into(),
         // A device-independent PDF, such as PDF/A, needs a CMYK profile no image is given.
         ImageColorspace::Cmyk => {
-          if sc.serialize_settings().no_device_cs {
+          if sc.serialize_settings().no_device_cs() {
             sc.register_validation_error(ValidationError::MissingCMYKProfile);
           }
 
@@ -380,21 +374,8 @@ impl Image {
       sc.register_colorspace(chunk_container, cs)
     };
 
-    let supports_bit_depth = sc
-      .serialize_settings()
-      .configuration
-      .version()
-      .supports_bit_depth(self.0.metadata.bits_per_component);
     let location = sc.location;
     let mut chunk = sc.new_chunk();
-
-    if !supports_bit_depth {
-      chunk_container
-        .streams
-        .images
-        .push(Err(WriterError::SixteenBitImage(self.clone(), location)));
-      return;
-    }
 
     let repr = match &self.0.inner {
       Ok(repr) => repr,
@@ -509,12 +490,7 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
   let info = reader.info();
 
   let size = (info.width, info.height);
-  let (color_type, bit_depth) = reader.output_color_type();
-  let bits_per_component = match bit_depth {
-    // We will normalize to 8 when decoding.
-    BitDepth::One | BitDepth::Two | BitDepth::Four | BitDepth::Eight => BitsPerComponent::Eight,
-    BitDepth::Sixteen => BitsPerComponent::Sixteen,
-  };
+  let (color_type, _) = reader.output_color_type();
 
   let (image_color_space, has_alpha) = match color_type {
     ColorType::Grayscale => (ImageColorspace::Luma, false),
@@ -534,7 +510,6 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
     has_alpha,
     size,
     orientation,
-    bits_per_component,
     color_space: image_color_space,
     icc,
   })
@@ -610,7 +585,6 @@ fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
       has_alpha: false,
       size: header.size,
       orientation: Orientation::read(data),
-      bits_per_component: BitsPerComponent::Eight,
       color_space,
       icc: header
         .icc_profile
@@ -631,7 +605,6 @@ fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
   Ok(ImageMetadata {
     has_alpha: decoder.has_alpha,
     orientation: Orientation::read(data),
-    bits_per_component: BitsPerComponent::Eight,
     size,
     color_space,
     icc,

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use skrifa::MetadataProvider;
+use skrifa::{MetadataProvider, raw::TableProvider};
 use takumi_core::style::Affine;
 
 use crate::writer::{color::rgb, surface::Surface, text::Font};
@@ -8,7 +8,6 @@ use crate::writer::{color::rgb, surface::Surface, text::Font};
 #[cfg(feature = "images")]
 pub(crate) mod bitmap;
 pub(crate) mod outline;
-pub(crate) mod svg;
 
 /// A glyph ID.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
@@ -49,7 +48,6 @@ pub(crate) fn draw_color_glyph(
     context_color,
     surface,
   )
-  .or_else(|| svg::draw_glyph(font.clone(), context_color, glyph, surface))
   .or_else(|| {
     #[cfg(feature = "images")]
     let res = bitmap::draw_glyph(font.clone(), glyph, surface);
@@ -67,7 +65,11 @@ pub(crate) fn draw_color_glyph(
 }
 
 pub(crate) fn should_outline(font: &Font, glyph: GlyphId) -> bool {
-  let has_svg = svg::has_svg_data(font, glyph);
+  // SVG glyphs are not drawn, yet they keep a font out of the CID path.
+  let has_svg = font
+    .font_ref()
+    .svg()
+    .is_ok_and(|table| table.glyph_data(glyph.to_skrifa()).is_some());
   let has_colr = font
     .font_ref()
     .color_glyphs()

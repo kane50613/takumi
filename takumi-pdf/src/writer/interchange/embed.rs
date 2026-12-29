@@ -7,7 +7,7 @@ use pdf_writer::{Finish, Name, Ref, Str, TextStr};
 use crate::writer::{
   Data,
   chunk_container::ChunkContainer,
-  configure::{PdfVersion, ValidationError},
+  configure::ValidationError,
   interchange::metadata::pdf_date,
   metadata::DateTime,
   serialize::{Cacheable, SerializeContext},
@@ -107,17 +107,11 @@ impl Cacheable for EmbeddedFile {
 
     let mut file_spec = chunk.file_spec(root_ref);
     file_spec.path(Str(self.path.as_bytes()));
-
-    if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf17 {
-      file_spec.unic_file(TextStr(&self.path));
-    }
+    file_spec.unic_file(TextStr(&self.path));
 
     let mut ef = file_spec.insert(Name(b"EF")).dict();
     ef.pair(Name(b"F"), stream_ref);
-
-    if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf17 {
-      ef.pair(Name(b"UF"), stream_ref);
-    }
+    ef.pair(Name(b"UF"), stream_ref);
 
     ef.finish();
 

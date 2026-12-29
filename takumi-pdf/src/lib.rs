@@ -203,7 +203,7 @@ use crate::{
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs, fill_root},
   writer::{
-    Document, SerializeSettings, configure::ConfigurationBuilder, destination::XyzDestination,
+    Document, SerializeSettings, configure::Configuration, destination::XyzDestination,
     page::PageSettings,
   },
 };
@@ -385,34 +385,17 @@ fn open_document(
   options: &PdfOptions<'_>,
   attachments: Vec<Attachment>,
 ) -> Result<Document, PdfError> {
-  let mut builder = ConfigurationBuilder::new();
-  let mut validated = false;
-
-  if let Some(archival) = options.standard.archival() {
-    builder = builder.with_archival_validator(archival);
-    validated = true;
-  }
-  if let Some(accessibility) = options.tagged.accessibility() {
-    builder = builder.with_accessibility_validator(accessibility);
-    validated = true;
-  }
-  let settings = SerializeSettings {
+  let configuration =
+    Configuration::new(options.standard.archival(), options.tagged.accessibility())
+      .ok_or(PdfError::InvalidStandard)?;
+  let mut document = Document::new_with(SerializeSettings {
+    configuration,
     producer: options
       .producer
       .clone()
       .unwrap_or_else(|| PRODUCER.to_string()),
     ..SerializeSettings::default()
-  };
-  let mut document = if validated {
-    let configuration = builder.finish().map_err(|_| PdfError::InvalidStandard)?;
-
-    Document::new_with(SerializeSettings {
-      configuration,
-      ..settings
-    })
-  } else {
-    Document::new_with(settings)
-  };
+  });
 
   if let Some(metadata) = &options.metadata {
     document.set_metadata(metadata.metadata(options.lang)?);

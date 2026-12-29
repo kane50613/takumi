@@ -10,7 +10,6 @@ use takumi_core::{
 
 use crate::writer::{
   chunk_container::ChunkContainer,
-  configure::{ValidationError, validate::VersionedFeature},
   content::ContentBuilder,
   error::WriterResult,
   geom::{UNIT_RECT, pdf_rect},
@@ -106,13 +105,10 @@ impl<'a> Page<'a> {
     let annot_index = self.annotations.len();
     let ai = AnnotationIdentifier::new(self.page_index, annot_index);
     let struct_parent = self.sc.register_annotation_parent(ai);
-    annotation.struct_parent = struct_parent;
+    annotation.struct_parent = Some(struct_parent);
     self.add_annotation(annotation);
 
-    match struct_parent {
-      None => Identifier::dummy(),
-      Some(_) => Identifier::new_annotation(self.page_index, annot_index),
-    }
+    Identifier::new_annotation(self.page_index, annot_index)
   }
 
   /// Get the surface of the page to draw on. Calling this multiple times
@@ -125,11 +121,7 @@ impl<'a> Page<'a> {
       self.num_mcids = num_mcids;
     });
 
-    let page_identifier = if self.sc.serialize_settings().enable_tagging {
-      Some(PageTagIdentifier::new(self.page_index, 0))
-    } else {
-      None
-    };
+    let page_identifier = Some(PageTagIdentifier::new(self.page_index, 0));
 
     Surface::new(
       self.sc,
@@ -280,33 +272,11 @@ impl InternalPage {
     // accessibility validator or one requiring tags to decide whether to
     // force the key.
     //
-    // Since forcing `/Tabs S` unconditionally for PDF/A and PDF/UA files
-    // targeting PDF 1.4 and below would unconditionally raise a
-    // `RequiresNewerPdfVersion(StructureOrderTabbing, _)` error, we also
-    // check the target version.
-    //
     // [1]: https://helpx.adobe.com/acrobat/using/create-verify-pdf-accessibility.html#TabOrder "Create and verify PDF accessibility (Acrobat Pro): Tab order"
-    if (!self.annotations.is_empty()
-      || ((sc
-        .serialize_settings()
-        .validators()
-        .accessibility()
-        .is_some()
-        || sc.serialize_settings().validators().requires_tagging())
-        && sc.serialize_settings().pdf_version()
-          >= VersionedFeature::StructureOrderTabbing.minimum_pdf_version()))
-      && sc.serialize_settings().enable_tagging
-    {
-      if sc.serialize_settings().pdf_version()
-        >= VersionedFeature::StructureOrderTabbing.minimum_pdf_version()
-      {
-        page.tab_order(TabOrder::StructureOrder);
-      } else {
-        sc.register_validation_error(ValidationError::RequiresNewerPdfVersion(
-          VersionedFeature::StructureOrderTabbing,
-          sc.location,
-        ));
-      }
+    let validators = sc.serialize_settings().validators();
+
+    if !self.annotations.is_empty() || validators.requires_tagging() {
+      page.tab_order(TabOrder::StructureOrder);
     }
 
     page.parent(sc.page_tree_ref());
