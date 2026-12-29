@@ -22,8 +22,7 @@ use crate::{
     break_appeal::BreakAppeal,
     break_token_algorithm_data::BreakTokenAlgorithmData,
     fragmentation_utils::{
-      FlexItemBreak, break_before_child, is_avoid_break_inside_value, is_break_inside,
-      move_past_breakpoint,
+      break_before_child, is_avoid_break_inside_value, is_break_inside, move_past_breakpoint,
     },
     table::{constraint_space_data::TablePart, structure::TableChild},
   },
@@ -247,7 +246,7 @@ impl TableLayoutAlgorithm<'_, '_> {
           &result,
           offset,
           BreakAppeal::LastResort,
-          &mut FlexItemBreak::default(),
+          false,
         )
       };
 

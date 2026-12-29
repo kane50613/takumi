@@ -221,6 +221,7 @@ pub(crate) fn padding(space: &ConstraintSpace, style: &LayoutStyle) -> LogicalBo
 
 /// A box's style and border box resolved under a constraint space, which resolve its sizes: the
 /// arguments every Blink `length_utils` function shares.
+#[derive(Clone, Copy)]
 pub(crate) struct LengthResolver<'a> {
   pub(crate) space: &'a ConstraintSpace,
   pub(crate) style: &'a LayoutStyle,
