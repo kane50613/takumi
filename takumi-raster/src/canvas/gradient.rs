@@ -206,18 +206,18 @@ mod tests {
     style::{BlendMode, FromCssStr, ImageScalingAlgorithm, SizingContext},
     viewport::Viewport,
   };
-  use takumi_core::paint::SpreadMethod;
+  use takumi_core::{context::RenderResources, paint::SpreadMethod};
 
   fn context(size: Size<u32>, dither: bool) -> BoxStyle {
-    BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((size.width, size.height)))
-          .build(),
-      )
-      .dither_gradients(dither)
-      .build()
+    BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .dither_gradients(dither)
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((size.width, size.height)))
+        .build(),
+    )
   }
 
   fn tile(css: &str, size: Size<u32>, dither: bool) -> GradientTile {

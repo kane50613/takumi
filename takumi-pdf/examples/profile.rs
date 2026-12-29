@@ -5,7 +5,7 @@
 use std::{fs, hint::black_box, path::Path, time::Instant};
 
 use takumi_core::{
-  Fonts,
+  Fonts, RenderOptions,
   html::{FromHtmlOptions, from_html},
   resources::font::FontResource,
 };
@@ -35,9 +35,8 @@ fn main() {
     let node = from_html(&source, FromHtmlOptions::default()).expect("parse fixture");
     let pdf = render(
       PdfOptions::builder()
-        .node(node)
+        .document(RenderOptions::new(&fonts, node))
         .page(PageOptions::A4.with_margin(36.0))
-        .fonts(&fonts)
         .build(),
       &takumi_core::diagnostics::Warnings::empty(),
     )

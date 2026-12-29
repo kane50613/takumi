@@ -811,14 +811,14 @@ mod tests {
 
   /// The context of a box in a viewport `size` wide and high.
   fn context(size: u32) -> takumi_core::context::BoxStyle {
-    takumi_core::context::BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((size, size)))
-          .build(),
-      )
-      .build()
+    takumi_core::context::BoxStyle::root(
+      takumi_core::context::RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((size, size)))
+        .build(),
+    )
   }
 
   /// `pixel` once `filters` run over it.

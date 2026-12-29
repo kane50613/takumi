@@ -29,7 +29,7 @@ use takumi_bindings_common::{
 use takumi_core::{
   diagnostics::Warnings,
   layout::inline::GraphemeImages,
-  paint_tree::{PaintTree, PaintTreeOptions, paint_tree, paint_tree_needs},
+  paint_tree::{PaintTree, paint_tree, paint_tree_needs},
   resources::cache::Cache,
   style::{CssSource, FontFamily, Lang},
   viewport::{ColorScheme, DEFAULT_DEVICE_PIXEL_RATIO, Viewport},
@@ -133,7 +133,7 @@ impl Painter {
     listed: Option<&ListedFonts>,
     pass: Pass,
     warnings: &Warnings,
-    run: impl FnOnce(PaintTreeOptions<'_>, &Warnings) -> T,
+    run: impl FnOnce(takumi_core::RenderOptions<'_>, &Warnings) -> T,
   ) -> Result<T, js_sys::Error> {
     let (node, document_css) = read_source(node.into(), &self.sources, pass, warnings)?;
 
@@ -153,7 +153,7 @@ impl Painter {
       .fonts
       .for_needs(&mut options.font_families, listed, &options.font_scope);
     Ok(run(
-      PaintTreeOptions::builder()
+      takumi_core::RenderOptions::builder()
         .viewport(
           Viewport::new((options.width, options.height))
             .with_device_pixel_ratio(

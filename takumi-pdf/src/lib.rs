@@ -34,7 +34,7 @@
 //! use std::{error::Error, fs, sync::Arc};
 //!
 //! use takumi_core::{
-//!   Fonts, diagnostics::Warnings,
+//!   Fonts, RenderOptions, diagnostics::Warnings,
 //!   html::{FromHtmlOptions, parse_html},
 //!   resources::font::FontResource,
 //!   style::StyleSheet,
@@ -49,10 +49,14 @@
 //!   let html = parse_html(&fs::read_to_string("invoice.html")?, FromHtmlOptions::default(), &warnings)?;
 //!   let pdf = render(
 //!     PdfOptions::builder()
-//!       .node(html.node)
-//!       .stylesheet(Arc::new(StyleSheet::parse_owned_list_loosy(html.css)))
+//!       .document(
+//!         RenderOptions::builder()
+//!           .node(html.node)
+//!           .stylesheet(Arc::new(StyleSheet::parse_owned_list_loosy(html.css)))
+//!           .fonts(&fonts)
+//!           .build(),
+//!       )
 //!       .page(PageOptions::A4)
-//!       .fonts(&fonts)
 //!       .build(),
 //!     &warnings,
 //!   )?;
@@ -65,8 +69,8 @@
 //! [`parse_html`] returns the tree in `node` and the CSS of the document's `<style>` elements in
 //! `css`, which the example passes as the stylesheet.
 //!
-//! Without [`PdfOptions::page`], the document is a single page the size of
-//! [`PdfOptions::viewport`]. [`measure`] lays out a tree without writing a PDF, for example to find
+//! [`PdfOptions::document`] takes the same options as an image render. Without
+//! [`PdfOptions::page`], it is a single page the size of its viewport. [`measure`] lays out a tree without writing a PDF, for example to find
 //! how tall a header band is. [`needs`] lists the images and fonts a tree needs fetched before it
 //! renders.
 //!
@@ -132,12 +136,12 @@
 //! [`PdfOptions::page_ranges`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.page_ranges
 //! [`PdfOptions::standard`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.standard
 //! [`PdfOptions::tagged`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.tagged
-//! [`PdfOptions::viewport`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.viewport
+//! [`PdfOptions::document`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/struct.PdfOptions.html#structfield.document
 //! [`measure`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.measure.html
 //! [`needs`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.needs.html
 //! [`parse_html`]: https://docs.rs/takumi-core/latest/takumi_core/html/fn.parse_html.html
 //! [`render`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.render.html
-use std::{io::Write, mem::take, rc::Rc};
+use std::{io::Write, mem::take};
 
 use takumi_core::{geometry::Size, style::Affine};
 
@@ -186,21 +190,22 @@ mod subsetter;
 mod writer;
 
 use takumi_core::{
+  RenderOptions,
   diagnostics::Warnings,
   geometry::Point,
   layout::{needs::RenderNeeds, tree::RenderNode},
   page_stream::{SETTLED_PAGES, Settle},
   style::{Color, Lang, page_rule::PageContext},
-  viewport::MediaTarget,
+  viewport::{MediaTarget, Viewport},
 };
 
 /// Written as `/Producer` and `pdf:Producer` in every document takumi renders.
 pub const PRODUCER: &str = concat!("takumi-pdf ", env!("CARGO_PKG_VERSION"));
 
 pub use crate::options::{
-  Attachment, AttachmentRelationship, Band, MeasureOptions, MeasuredSize, PageBand, PageMargin,
-  PageMargins, PageOptions, PageOverride, PageRange, PageRules, PdfDate, PdfError, PdfMetadata,
-  PdfOptions, PdfStandard, Tagging, UncoveredText, XmpProperty, XmpSchema,
+  Attachment, AttachmentRelationship, Band, MeasuredSize, PageBand, PageMargin, PageMargins,
+  PageOptions, PageOverride, PageRange, PageRules, PdfDate, PdfError, PdfMetadata, PdfOptions,
+  PdfStandard, Tagging, UncoveredText, XmpProperty, XmpSchema,
 };
 pub use crate::rects::PageRect;
 use crate::{
@@ -222,80 +227,58 @@ use crate::{
 
 /// Lays out a node tree without rendering and returns its size.
 ///
-/// With [`MeasureOptions::page`] set the tree lays out like a header/footer
-/// band in [`render`]: full page width, unbounded height, `pageNumber` /
-/// `totalPages` class hooks filled with three-digit counters. The returned
-/// height is the band height a page margin needs to accommodate. With a
-/// viewport the tree is measured as-is, counter hooks untouched.
+/// With `page` set the tree lays out like a header/footer band in [`render`]: full page width,
+/// unbounded height, `pageNumber` / `totalPages` class hooks filled with three-digit counters. The
+/// returned height is the band height a page margin needs to accommodate. Without it the tree is
+/// measured as-is in the document's viewport, counter hooks untouched.
 ///
 /// The size is the tree's own, not the space it laid out against: a box with
 /// `width: 100px` measures 100 wide on any page.
-pub fn measure(options: MeasureOptions<'_>, warnings: &Warnings) -> Result<MeasuredSize, PdfError> {
-  let inputs = TreeInputs {
-    fonts: options.fonts,
-    stylesheet: options.stylesheet,
-    images: Rc::new(options.images),
-    grapheme_images: options.grapheme_images,
-    cache: options.cache,
-    font_families: options.font_families,
-    lang: options.lang,
-    warnings,
+pub fn measure(
+  mut document: RenderOptions<'_>,
+  page: Option<PageOptions>,
+  warnings: &Warnings,
+) -> Result<MeasuredSize, PdfError> {
+  let node = take(&mut document.node);
+  let viewport = measured_viewport(&document, page);
+  let inputs = TreeInputs { document, warnings };
+  let tree = match page {
+    Some(_) => inputs.prepare_band(&node, 999, 999, viewport)?,
+    None => inputs.prepare(node, viewport)?,
   };
-  let tree = match (options.page, options.viewport) {
-    (Some(page), _) => inputs.prepare_band(
-      &options.node,
-      999,
-      999,
-      band_viewport(
-        page
-          .with_page_rules(&inputs.stylesheet, &PageContext::default())
-          .first(),
-      ),
-    )?,
-    (None, Some(viewport)) => {
-      inputs.prepare(options.node, viewport.with_media_target(MediaTarget::Print))?
-    }
-    (None, None) => return Err(PdfError::MissingViewport),
-  };
+  let Size { width, height } = tree.content_size();
 
-  let size = tree.content_size();
-
-  Ok(MeasuredSize {
-    width: size.width,
-    height: size.height,
-  })
+  Ok(MeasuredSize { width, height })
 }
 
-/// What a node tree needs fetched before it renders, with page counter hooks filled. See [`RenderNode::needs`].
-pub fn needs(options: MeasureOptions<'_>, warnings: &Warnings) -> Result<RenderNeeds, PdfError> {
-  let inputs = TreeInputs {
-    fonts: options.fonts,
-    stylesheet: options.stylesheet,
-    images: Rc::new(options.images),
-    grapheme_images: options.grapheme_images,
-    cache: options.cache,
-    font_families: options.font_families,
-    lang: options.lang,
-    warnings,
-  };
-  let viewport = match (options.page, options.viewport) {
-    (Some(page), _) => band_viewport(
-      page
-        .with_page_rules(&inputs.stylesheet, &PageContext::default())
-        .first(),
-    ),
-    (None, Some(viewport)) => viewport.with_media_target(MediaTarget::Print),
-    (None, None) => return Err(PdfError::MissingViewport),
-  };
-
-  let mut node = options.node;
+/// What a node tree needs fetched before it renders, with page counter hooks filled, laid out as
+/// [`measure`] does. See [`RenderNode::needs`].
+pub fn needs(
+  mut document: RenderOptions<'_>,
+  page: Option<PageOptions>,
+  warnings: &Warnings,
+) -> RenderNeeds {
+  let mut node = take(&mut document.node);
+  let viewport = measured_viewport(&document, page);
 
   substitute_counter_characters(&mut node);
-
-  Ok(
-    RenderNode::from_initial_containing_block(&inputs.context(viewport), fill_root(node, viewport))
-      .needs(),
+  RenderNode::from_initial_containing_block(
+    &document.root_style(viewport, warnings),
+    fill_root(node, viewport),
   )
+  .needs()
+}
+
+/// The viewport a tree is measured in: a band's on `page`, else the document's own.
+fn measured_viewport(document: &RenderOptions<'_>, page: Option<PageOptions>) -> Viewport {
+  match page {
+    Some(page) => band_viewport(
+      page
+        .with_page_rules(&document.stylesheet, &PageContext::default())
+        .first(),
+    ),
+    None => document.viewport.with_media_target(MediaTarget::Print),
+  }
 }
 
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
@@ -365,14 +348,10 @@ fn write_settling(
   let attachments = take(&mut options.attachments);
   let mut pdf = open_document(&mut options, attachments, writer)?;
   let tagged = options.writes_structure();
+  let lang = options.document.lang;
+  let node = take(&mut options.document.node);
   let inputs = TreeInputs {
-    fonts: options.fonts,
-    stylesheet: options.stylesheet,
-    images: Rc::new(options.images),
-    grapheme_images: options.grapheme_images,
-    cache: options.cache,
-    font_families: options.font_families,
-    lang: options.lang,
+    document: options.document,
     warnings,
   };
   let uncovered = Uncovered::new(
@@ -382,7 +361,7 @@ fn write_settling(
       .forbids_placeholder()
       .or_else(|| options.tagged.forbids_placeholder()),
   );
-  let mut state = DocumentState::new(tagged, collect_rects, options.lang, uncovered);
+  let mut state = DocumentState::new(tagged, collect_rects, lang, uncovered);
   let structural = options.tagged.names_structure_destinations();
   let rendered = match options.page {
     Some(page) => {
@@ -397,18 +376,15 @@ fn write_settling(
         state: &mut state,
         background: options.background_color,
       }
-      .render(page, bands, options.node, structural, settle)?;
+      .render(page, bands, node, structural, settle)?;
 
       Rendered::Paged(Box::new(plan))
     }
     None => {
       // A viewport render is one page, so the ranges only have page 1 to keep.
       PageSelection::resolve(options.page_ranges.as_deref(), 1)?;
-      let viewport = options
-        .viewport
-        .ok_or(PdfError::MissingViewport)?
-        .with_media_target(MediaTarget::Print);
-      let content = inputs.prepare(options.node, viewport)?;
+      let viewport = measured_viewport(&inputs.document, None);
+      let content = inputs.prepare(node, viewport)?;
       let page = SinglePage::compose(
         &mut pdf,
         content,
@@ -467,12 +443,10 @@ fn open_document<'a>(
   )?;
 
   let fallback_date = options.metadata.as_ref().and_then(|m| m.creation_date);
-  if let Some(metadata) = options
-    .metadata
-    .take()
-    .or_else(|| (options.writes_structure() && options.lang.is_some()).then(PdfMetadata::default))
-  {
-    document.set_metadata(metadata.validate()?, options.lang);
+  if let Some(metadata) = options.metadata.take().or_else(|| {
+    (options.writes_structure() && options.document.lang.is_some()).then(PdfMetadata::default)
+  }) {
+    document.set_metadata(metadata.validate()?, options.document.lang);
   }
   for mut attachment in attachments {
     attachment.modification_date = attachment.modification_date.or(fallback_date);

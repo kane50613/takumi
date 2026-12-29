@@ -78,9 +78,9 @@ impl Bands {
     pages: usize,
   ) -> Result<Self, PdfError> {
     let band = |template: Option<&PageBand>, bounds| {
-      template
-        .map(|template| Repeatable::band(inputs, template, viewport, bounds, pages))
-        .transpose()
+      template.map_or(Ok(None), |template| {
+        Repeatable::band(inputs, template, viewport, bounds, pages)
+      })
     };
 
     Ok(Self {
@@ -169,7 +169,7 @@ impl Repeatable {
     viewport: Viewport,
     bounds: RepeatBounds,
     pages: usize,
-  ) -> Result<Self, PdfError> {
+  ) -> Result<Option<Self>, PdfError> {
     let mut tallest: Option<PreparedTree> = None;
 
     for node in template.nodes() {
@@ -184,12 +184,12 @@ impl Repeatable {
     }
     let dynamic = template.varies() || template.nodes().any(has_page_counters);
 
-    Ok(Self {
-      prepared: tallest.ok_or(PdfError::MissingViewport)?,
+    Ok(tallest.map(|prepared| Self {
+      prepared,
       template: dynamic.then(|| RepeatTemplate::Band(Box::new(template.clone()))),
       bounds,
       links: Vec::new(),
-    })
+    }))
   }
 
   /// Wraps a repeated `fixed` box, caching its links when it never re-lays out.
