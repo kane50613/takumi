@@ -23,3 +23,13 @@ const renderer = new Renderer({
   imageLimits: { maxDimension: 12000, maxPixels: 24_000_000, maxAnimationFrames: 30 },
 });
 ```
+
+In `takumi-core`, `parse_svg_filter` and `FilterReference::filter` now take the `Cache` whose limits apply to the images inside the filter.
+
+```rust
+// Before
+parse_svg_filter(markup, "blur", 200, 100)?;
+
+// After
+parse_svg_filter(markup, "blur", 200, 100, &cache)?;
+```
