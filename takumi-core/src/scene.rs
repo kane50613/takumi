@@ -1621,32 +1621,12 @@ impl SceneLayers {
   }
 }
 
-#[cfg(feature = "fragmentation")]
-impl RenderNode {
-  fn has_ids(&self) -> bool {
-    let mut stack = vec![self];
-    while let Some(node) = stack.pop() {
-      if node
-        .node
-        .as_ref()
-        .is_some_and(|source| source.id().is_some())
-      {
-        return true;
-      }
-      if let Some(children) = &node.children {
-        stack.extend(children.iter());
-      }
-    }
-    false
-  }
-}
-
 /// Which root fragments paint on each page of a paged layout, kept up to date by [`Self::refresh`].
 #[cfg(feature = "fragmentation")]
 #[derive(Default)]
 pub struct PageWindows {
-  /// Whether any box in this tree can contribute a named marker.
-  has_ids: bool,
+  /// Whether a page also reaches the pages its named boxes without area land on.
+  markers: bool,
   /// How far each page's root fragment paints.
   reaches: Vec<PageReach>,
   /// The pages each page's scene needs to paint the boxes they defer to its containing blocks.
@@ -1662,6 +1642,13 @@ pub struct PageWindows {
 
 #[cfg(feature = "fragmentation")]
 impl PageWindows {
+  /// Whether to keep a page for the named boxes without area that a transform moves to another,
+  /// which only a caller that reports where they are needs.
+  pub fn with_markers(mut self, markers: bool) -> Self {
+    self.markers = markers;
+    self
+  }
+
   /// Brings the pages up to the `sizes` laid out in `layout`, measuring again those added before
   /// their fragments were final.
   pub fn refresh(
@@ -1671,9 +1658,6 @@ impl PageWindows {
     sizes: &PageSizes,
     final_pages: usize,
   ) -> Result<()> {
-    if self.reaches.is_empty() {
-      self.has_ids = root.has_ids();
-    }
     let laid = sizes.len();
     let stable = self.stable.min(self.reaches.len());
 
@@ -1712,7 +1696,7 @@ impl PageWindows {
       &page_roots(layout, sizes, &[page]),
       Some(&mut trace),
     )?;
-    let markers = self.has_ids.then_some((root, layout));
+    let markers = self.markers.then_some((root, layout));
     let mut reach = layers.reach(markers);
     // Every fragment of a parent visits the boxes it hoists, so this page reaches those of the
     // parents it visits itself.
