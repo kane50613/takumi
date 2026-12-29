@@ -2,7 +2,7 @@
 
 use std::mem::take;
 use takumi_core::{geometry::Rect, style::Affine};
-use zlib_rs::{Deflate, DeflateConfig, DeflateFlush, Status};
+use zlib_rs::{Deflate, DeflateConfig, DeflateFlush, Status, compress_bound};
 
 use crate::writer::{
   configure::ValidationError, content::ContentBuilder, resource::ResourceDictionary,
@@ -91,7 +91,6 @@ pub(crate) fn deflate_encode(data: &[u8]) -> Vec<u8> {
 
 pub(super) struct Compressor {
   deflate: Deflate,
-  scratch: Box<[u8]>,
   encoded: Vec<u8>,
 }
 
@@ -99,7 +98,6 @@ impl Compressor {
   pub(super) fn new() -> Self {
     Self {
       deflate: Deflate::new_with_config(DeflateConfig::new(6)),
-      scratch: vec![0; 32 * 1024].into_boxed_slice(),
       encoded: Vec::new(),
     }
   }
@@ -110,18 +108,27 @@ impl Compressor {
 
   pub(super) fn complete(&mut self, tail: &[u8]) -> Vec<u8> {
     self.encode(tail, DeflateFlush::Finish);
+    self.encoded.truncate(self.deflate.total_out() as usize);
     take(&mut self.encoded)
   }
 
   fn encode(&mut self, mut input: &[u8], flush: DeflateFlush) {
     let deflate = &mut self.deflate;
-    let chunk = &mut self.scratch;
-    loop {
-      let (read, written) = (deflate.total_in(), deflate.total_out());
-      let status = deflate.compress(input, chunk, flush);
+    // Deflate writes straight into the returned allocation. Keep its spare
+    // output across rows until Finish, including when a row emits no bytes.
+    if self.encoded.is_empty() {
       self
         .encoded
-        .extend_from_slice(&chunk[..(deflate.total_out() - written) as usize]);
+        .resize(compress_bound(input.len().min(32 * 1024)), 0);
+    }
+    loop {
+      let written = deflate.total_out() as usize;
+      if written == self.encoded.len() {
+        self.encoded.reserve(1);
+        self.encoded.resize(self.encoded.capacity(), 0);
+      }
+      let read = deflate.total_in();
+      let status = deflate.compress(input, &mut self.encoded[written..], flush);
       input = &input[(deflate.total_in() - read) as usize..];
       if !matches!(status, Ok(Status::Ok)) || (flush == DeflateFlush::NoFlush && input.is_empty()) {
         break;
