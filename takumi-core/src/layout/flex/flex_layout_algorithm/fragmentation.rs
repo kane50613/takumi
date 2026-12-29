@@ -280,8 +280,8 @@ impl FlexLayoutAlgorithm<'_, '_> {
 
     let intrinsic_block_size =
       self.fragmentation.intrinsic_block_size + self.builder.border_padding.block_end;
-    let style = Rc::clone(&self.style);
-    let mut resolver = LengthResolver::new(self.space, &style);
+    let style = self.style;
+    let mut resolver = LengthResolver::new(self.space, style);
 
     resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
 
@@ -357,8 +357,8 @@ impl FlexLayoutAlgorithm<'_, '_> {
     let should_process_block_end = !self.builder.should_break();
 
     if should_process_block_end {
-      let style = Rc::clone(&self.style);
-      let mut resolver = LengthResolver::new(self.space, &style);
+      let style = self.style;
+      let mut resolver = LengthResolver::new(self.space, style);
 
       resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
       self.total_block_size = resolver
@@ -503,13 +503,13 @@ impl FlexLayoutAlgorithm<'_, '_> {
     is_first_for_row: bool,
   ) -> Result<bool, LayoutStatus> {
     let fragmentainer_block_offset = self.builder.fragmentainer_offset(true) + row_block_offset;
-    let child_style = Rc::clone(self.tree.layout_style_rc(child));
+    let child_style = self.tree.layout_style(child);
 
     if has_container_separation && is_forced_break_value(self.space, row_break_between) {
       break_before_child(
         self.space,
         &mut self.builder,
-        Some((child, &child_style)),
+        Some((child, child_style)),
         None,
         BreakAppeal::Perfect,
         true,
@@ -548,7 +548,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
     if !attempt_soft_break(
       self.space,
       &mut self.builder,
-      Some((child, &child_style)),
+      Some((child, child_style)),
       None,
       appeal_before,
       &FlexItemBreak::default(),
@@ -870,9 +870,9 @@ impl FlexLayoutAlgorithm<'_, '_> {
       }
 
       let item = flex_lines[line_index].line_items_data[item_index].clone();
-      let item_style = Rc::clone(self.tree.layout_style_rc(node));
+      let item_style = self.tree.layout_style(node);
       let mut child_space = self.space_for_layout(
-        &item_style,
+        item_style,
         item.alignment,
         item.is_initial_block_size_indefinite,
         None,
@@ -988,7 +988,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
         let breaks = break_before_child_if_needed(
           self.space,
           &mut self.builder,
-          (node, &item_style),
+          (node, item_style),
           &result,
           fragmentainer_block_offset,
           has_container_separation,
@@ -1146,7 +1146,7 @@ impl FlexLayoutAlgorithm<'_, '_> {
         self.fragmentation.intrinsic_block_size.max(item_block_end);
       self
         .builder
-        .add_result(self.space, &item_style, &result, offset.block_offset);
+        .add_result(self.space, item_style, &result, offset.block_offset);
       if let Some(index) = column_index {
         column_break_info[index].break_after = self.builder.previous_break_after;
       }

@@ -1,9 +1,7 @@
-use cssparser::{Parser, match_ignore_ascii_case};
+use cssparser::Parser;
 use typed_builder::TypedBuilder;
 
-use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, impl_css_enum, tw::TailwindPropertyParser,
-};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, impl_css_enum};
 
 /// Controls how text should be wrapped.
 /// Construct with [`TextWrap::builder`].
@@ -18,30 +16,6 @@ pub struct TextWrap {
 }
 
 impl ComputedValue for TextWrap {}
-
-impl TailwindPropertyParser for TextWrap {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "wrap" => Some(TextWrap {
-        mode: TextWrapMode::Wrap,
-        style: TextWrapStyle::default(),
-      }),
-      "nowrap" => Some(TextWrap {
-        mode: TextWrapMode::NoWrap,
-        style: TextWrapStyle::default(),
-      }),
-      "balance" => Some(TextWrap {
-        mode: TextWrapMode::default(),
-        style: TextWrapStyle::Balance,
-      }),
-      "pretty" => Some(TextWrap {
-        mode: TextWrapMode::default(),
-        style: TextWrapStyle::Pretty,
-      }),
-      _ => None,
-    }
-  }
-}
 
 impl<'i> FromCss<'i> for TextWrap {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

@@ -146,7 +146,7 @@ impl<'r> AtomicInlineLayout<'r> for BoxAtomicInline<'_, 'r> {
 
     unpositioned_float.fragmentation = Some(FloatFragmentation {
       node,
-      style: Rc::clone(self.tree.layout_style_rc(node)),
+      style: self.tree.layout_style(node),
       break_token: input.break_token.clone(),
       fragmentainer_block_size: block_fragmentation.fragmentainer_block_size,
       fragmentainer_offset_at_bfc: block_fragmentation.fragmentainer_offset

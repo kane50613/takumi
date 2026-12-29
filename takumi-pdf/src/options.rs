@@ -5,6 +5,7 @@ use std::{
   collections::HashMap,
   error::Error,
   fmt::{self, Display, Formatter},
+  io,
   sync::Arc,
 };
 
@@ -34,7 +35,7 @@ use crate::{
   },
 };
 
-/// Errors from [`crate::render`].
+/// Errors from [`crate::render`] and [`crate::render_to`].
 #[derive(Debug)]
 pub enum PdfError {
   /// Layout or resource resolution failed in takumi-core.
@@ -43,6 +44,8 @@ pub enum PdfError {
   Font(FontError),
   /// PDF serialization failed.
   Writer(WriterError),
+  /// The output writer failed.
+  Io(io::Error),
   /// The computed page size is empty or non-finite.
   InvalidPageSize,
   /// Single-page output ([`PdfOptions::page`] unset) needs a viewport.
@@ -85,6 +88,7 @@ impl Display for PdfError {
     match self {
       Self::Render(error) => write!(f, "{error}"),
       Self::Font(error) => write!(f, "Font error: {error}"),
+      Self::Io(error) => write!(f, "Writing the PDF failed: {error}"),
       Self::Writer(error) => write!(f, "Writing the PDF failed: {error}"),
       Self::InvalidPageSize => f.write_str("Page size must be finite and larger than zero"),
       Self::MissingViewport => {
@@ -139,6 +143,7 @@ impl Error for PdfError {
       Self::Render(error) => Some(error),
       Self::Font(error) => Some(error),
       Self::Writer(error) => Some(error),
+      Self::Io(error) => Some(error),
       _ => None,
     }
   }

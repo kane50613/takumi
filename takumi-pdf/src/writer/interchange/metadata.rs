@@ -4,9 +4,9 @@
 //! you can simply create a [`Metadata`] object, set the data, and then include it
 //! in the document via [`Document::set_metadata`].
 //!
-//! [`Document::set_metadata`]: crate::writer::document::Document::set_metadata
-use pdf_writer::{Finish, Pdf, Ref, TextStr};
-use std::cell::LazyCell;
+//! [`Document::set_metadata`]: crate::writer::Document::set_metadata
+use pdf_writer::{Finish, Ref, TextStr, writers::DocumentInfo};
+
 use xmp_writer::{
   CustomNamespace, LangId, Namespace, Timezone, XmpWriter, pdfa::PdfAExtSchemasWriter,
 };
@@ -14,7 +14,7 @@ use xmp_writer::{
 use crate::options::XmpSchema;
 
 use crate::writer::{
-  configure::{Configuration, PdfVersion, ValidationError},
+  configure::{PdfVersion, ValidationError},
   serialize::SerializeContext,
 };
 
@@ -242,19 +242,19 @@ impl Metadata {
   /// document carries metadata, so every render names its renderer.
   pub(crate) fn serialize_document_info(
     metadata: Option<&Self>,
-    producer: &str,
-    ref_: &mut Ref,
-    pdf: &mut Pdf,
-    config: Configuration,
-  ) {
-    if config.validators().prohibits_info_dict() {
-      return;
+    sc: &mut SerializeContext,
+  ) -> Option<Ref> {
+    let config = sc.serialize_settings().configuration;
+    if config.validators().prohibits_info_dict()
+      || (config.version() >= PdfVersion::Pdf20 && metadata.and_then(|m| m.creation_date).is_none())
+    {
+      return None;
     }
-
-    let ref_ = ref_.bump();
-    let mut document_info = LazyCell::new(|| pdf.document_info(ref_));
-
-    // ALl of those are deprecated in PDF 2.0 and will only be written
+    let id = sc.new_ref();
+    let mut chunk = sc.new_chunk();
+    let mut document_info = chunk.indirect(id).start::<DocumentInfo>();
+    let producer = &sc.serialize_settings().producer;
+    // All of those are deprecated in PDF 2.0 and will only be written
     // to the XMP metadata.
     if config.version() < PdfVersion::Pdf20 {
       document_info.producer(TextStr(producer));
@@ -286,6 +286,9 @@ impl Metadata {
       document_info.modified_date(pdf_date(date_time));
       document_info.creation_date(pdf_date(date_time));
     }
+    document_info.finish();
+    sc.output.object(chunk);
+    Some(id)
   }
 }
 

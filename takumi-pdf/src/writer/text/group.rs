@@ -1,4 +1,4 @@
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::ops::Range;
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
 
@@ -69,7 +69,6 @@ where
   context_color: rgb::Color,
   reversed: bool,
   forbid_invalid_codepoints: bool,
-  font_container: Rc<RefCell<FontContainer>>,
   text: &'a str,
   /// The [`cluster_unicode`] of the whole run.
   unicode: Vec<Option<String>>,
@@ -89,16 +88,10 @@ where
     reversed: bool,
     forbid_invalid_codepoints: bool,
     context_color: rgb::Color,
-    font_container: Rc<RefCell<FontContainer>>,
+    font_container: &mut FontContainer,
   ) -> Self {
-    let (unicode, reordered) =
-      cluster_unicode(slice, text, font_container.borrow().cid_font().font());
-    let aliases = cluster_aliases(
-      slice,
-      &unicode,
-      &reordered,
-      &mut font_container.borrow_mut(),
-    );
+    let (unicode, reordered) = cluster_unicode(slice, text, font_container.cid_font().font());
+    let aliases = cluster_aliases(slice, &unicode, &reordered, font_container);
 
     Self {
       slice,
@@ -106,22 +99,14 @@ where
       reversed,
       forbid_invalid_codepoints,
       text,
-      font_container,
       unicode,
       aliases,
       offset: 0,
     }
   }
-}
-
-impl<'a, T> Iterator for GlyphSpanner<'a, T>
-where
-  T: Glyph,
-{
-  type Item = GlyphSpan<'a, T>;
 
   #[inline]
-  fn next(&mut self) -> Option<Self::Item> {
+  pub(crate) fn next(&mut self, font_container: &mut FontContainer) -> Option<GlyphSpan<'a, T>> {
     fn func<U>(
       g: &U,
       context_color: rgb::Color,
@@ -164,7 +149,6 @@ where
     }
 
     let first_glyph = self.slice.first()?;
-    let mut font_container = self.font_container.borrow_mut();
     let mut use_span = None;
     let mut count = 1;
     let aliases = self.aliases.get(self.offset..).unwrap_or_default();
@@ -188,7 +172,7 @@ where
         None,
         unicode.first().and_then(Option::as_deref),
         self.forbid_invalid_codepoints,
-        &mut font_container,
+        font_container,
         self.text,
       )
     };
@@ -205,7 +189,7 @@ where
           Some(&prev_range),
           unicode.get(index).and_then(Option::as_deref),
           self.forbid_invalid_codepoints,
-          &mut font_container,
+          font_container,
           self.text,
         )
       };
@@ -483,7 +467,6 @@ pub(crate) struct GlyphGrouper<'a, T>
 where
   T: Glyph,
 {
-  font_container: Rc<RefCell<FontContainer>>,
   context_color: rgb::Color,
   slice: &'a [T],
   aliases: &'a [Option<Cid>],
@@ -493,44 +476,25 @@ impl<'a, T> GlyphGrouper<'a, T>
 where
   T: Glyph,
 {
-  pub fn new(
-    font_container: Rc<RefCell<FontContainer>>,
-    context_color: rgb::Color,
-    slice: &'a [T],
-    aliases: &'a [Option<Cid>],
-  ) -> Self {
+  pub fn new(context_color: rgb::Color, slice: &'a [T], aliases: &'a [Option<Cid>]) -> Self {
     Self {
-      font_container,
       context_color,
       slice,
       aliases,
     }
   }
-}
-
-impl<'a, T> Iterator for GlyphGrouper<'a, T>
-where
-  T: Glyph,
-{
-  type Item = GlyphGroup<'a, T>;
 
   #[inline]
-  fn next(&mut self) -> Option<Self::Item> {
+  pub(crate) fn next(&mut self, font_container: &mut FontContainer) -> Option<GlyphGroup<'a, T>> {
     // Guarantees: All glyphs in `head` have the font slot that is given in
     // `props`, the same size and the same y offset.
     let (head, tail, props) = {
       let mut iter = self.slice.iter();
       let first_glyph = iter.next()?;
-      let mut font_container = self.font_container.borrow_mut();
       let mut count = 1;
 
       let aliased = |index: usize| self.aliases.get(index).is_some_and(Option::is_some);
-      let first = get_glyph_props(
-        first_glyph,
-        aliased(0),
-        self.context_color,
-        &mut font_container,
-      );
+      let first = get_glyph_props(first_glyph, aliased(0), self.context_color, font_container);
 
       if !font_container.has_type3() && first.font_slot == FontSlot::Cid && first.y_advance == 0.0 {
         for (index, next) in iter.enumerate() {
@@ -551,12 +515,8 @@ where
         }
       } else {
         for (index, next) in iter.enumerate() {
-          let temp_glyph = get_glyph_props(
-            next,
-            aliased(index + 1),
-            self.context_color,
-            &mut font_container,
-          );
+          let temp_glyph =
+            get_glyph_props(next, aliased(index + 1), self.context_color, font_container);
 
           // If either of those is different, we need to start a new subrun.
           if first.font_slot != temp_glyph.font_slot

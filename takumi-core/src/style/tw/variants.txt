@@ -1,0 +1,69 @@
+*	1	:is(& > *)
+**	2	:is(& *)
+active	46	&:active
+after	15	&::after
+any-pointer-coarse	80	@media (any-pointer: coarse)
+any-pointer-fine	81	@media (any-pointer: fine)
+any-pointer-none	79	@media (any-pointer: none)
+aria	52	&[aria-{}]	&[aria-{}="true"]
+autofill	31	&:autofill
+before	14	&::before
+checked	28	&:checked
+contrast-less	62	@media (prefers-contrast: less)
+contrast-more	61	@media (prefers-contrast: more)
+dark	71	@media (prefers-color-scheme: dark)
+data	53	&[data-{}]
+default	27	&:default
+disabled	48	&:disabled
+empty	41	&:empty
+enabled	47	&:enabled
+even	20	&:nth-child(even)
+first	16	&:first-child
+first-of-type	21	&:first-of-type
+focus	44	&:focus
+focus-visible	45	&:focus-visible
+focus-within	42	&:focus-within
+forced-colors	74	@media (forced-colors: active)
+group	4	~:is({marker} &)
+has	51	~&:has({})
+hover	43	&:hover
+in	50	~:where({}) &
+in-range	38	&:in-range
+indeterminate	29	&:indeterminate
+inert	49	&:is([inert], [inert] *)
+invalid	35	&:invalid
+inverted-colors	75	@media (inverted-colors: inverted)
+landscape	68	@media (orientation: landscape)
+last	17	&:last-child
+last-of-type	22	&:last-of-type
+ltr	69	&:where(:dir(ltr), [dir="ltr"], [dir="ltr"] *)
+motion-reduce	60	@media (prefers-reduced-motion: reduce)
+motion-safe	59	@media (prefers-reduced-motion: no-preference)
+noscript	82	@media (scripting: none)
+not	3	~&:not({})
+nth	54	&:nth-child({})
+nth-last	55	&:nth-last-child({})
+nth-last-of-type	57	&:nth-last-of-type({})
+nth-of-type	56	&:nth-of-type({})
+odd	19	&:nth-child(odd)
+only	18	&:only-child
+only-of-type	23	&:only-of-type
+open	26	&:is([open], :popover-open, :open)
+optional	32	&:optional
+out-of-range	39	&:out-of-range
+peer	5	~:is({marker} ~ &)
+placeholder-shown	30	&:placeholder-shown
+pointer-coarse	77	@media (pointer: coarse)
+pointer-fine	78	@media (pointer: fine)
+pointer-none	76	@media (pointer: none)
+portrait	67	@media (orientation: portrait)
+print	73	@media print
+read-only	40	&:read-only
+required	33	&:required
+rtl	70	&:where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)
+supports	58	@supports ({}: var(--tw))
+target	25	&:target
+user-invalid	37	&:user-invalid
+user-valid	36	&:user-valid
+valid	34	&:valid
+visited	24	&:visited

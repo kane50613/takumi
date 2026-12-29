@@ -7,10 +7,8 @@ use crate::{
   layout::layout_style::LayoutLength,
   layout_unit::LayoutUnit,
   style::{
-    AbsoluteColor, AspectRatio, CalculationValue, ComputedValue, FromCss, FromCssStr, MathExpr,
-    ParseMode, ParseResult, SizingContext, ToCss, ValueError, discrete, is_math_function, lerp,
-    parse_length,
-    tw::{Namespace, TW_VAR_SPACING, TailwindPropertyParser},
+    AbsoluteColor, CalculationValue, ComputedValue, FromCss, MathExpr, ParseMode, ParseResult,
+    SizingContext, ToCss, ValueError, discrete, is_math_function, lerp, parse_length,
     unexpected_token,
     values::{
       calculation::{CalculationNode, PixelsAndPercent},
@@ -248,79 +246,6 @@ impl Length {
   /// Blink's `Length::IsZero`: a zero that no math function computes.
   pub(crate) fn is_zero(&self) -> bool {
     self.literal().is_some_and(|(value, _)| value == 0.0)
-  }
-
-  /// Construct a length from a Tailwind spacing-scale multiplier.
-  #[inline]
-  pub(crate) fn from_spacing(units: f32) -> Self {
-    Length::Rem(units * TW_VAR_SPACING)
-  }
-}
-
-impl Length {
-  /// Tailwind's default `--container-*` width `token` names, which `max-w-*` and the `@` container
-  /// variants read.
-  pub(crate) fn container_width(token: &str) -> Option<Self> {
-    match token {
-      "3xs" => Some(Length::Rem(16.0)),
-      "2xs" => Some(Length::Rem(18.0)),
-      "xs" => Some(Length::Rem(20.0)),
-      "sm" => Some(Length::Rem(24.0)),
-      "md" => Some(Length::Rem(28.0)),
-      "lg" => Some(Length::Rem(32.0)),
-      "xl" => Some(Length::Rem(36.0)),
-      "2xl" => Some(Length::Rem(42.0)),
-      "3xl" => Some(Length::Rem(48.0)),
-      "4xl" => Some(Length::Rem(56.0)),
-      "5xl" => Some(Length::Rem(64.0)),
-      "6xl" => Some(Length::Rem(72.0)),
-      "7xl" => Some(Length::Rem(80.0)),
-      "prose" => Some(Length::Ch(65.0)),
-      _ => None,
-    }
-  }
-}
-
-impl TailwindPropertyParser for Length {
-  const NAMESPACES: &'static [Namespace] = &[Namespace::Spacing];
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    if let Ok(value) = token.parse::<f32>() {
-      return Some(Length::from_spacing(value));
-    }
-
-    match AspectRatio::from_css_str(token) {
-      Ok(AspectRatio::Ratio(ratio)) => return Some(Length::Percentage(ratio * 100.0)),
-      Ok(AspectRatio::Auto) => return Some(Length::Auto),
-      _ => {}
-    }
-
-    if let Some(width) = Self::container_width(token) {
-      return Some(width);
-    }
-
-    match_ignore_ascii_case! {token,
-      "auto" => Some(Length::Auto),
-      "dvw" => Some(Length::Dvw(100.0)),
-      "svw" => Some(Length::Svw(100.0)),
-      "lvw" => Some(Length::Lvw(100.0)),
-      "cqw" => Some(Length::CqW(100.0)),
-      "cqi" => Some(Length::CqI(100.0)),
-      "vi" => Some(Length::Vi(100.0)),
-      "dvh" => Some(Length::Dvh(100.0)),
-      "svh" => Some(Length::Svh(100.0)),
-      "lvh" => Some(Length::Lvh(100.0)),
-      "cqh" => Some(Length::CqH(100.0)),
-      "cqb" => Some(Length::CqB(100.0)),
-      "vb" => Some(Length::Vb(100.0)),
-      "vmin" => Some(Length::VMin(100.0)),
-      "cqmin" => Some(Length::CqMin(100.0)),
-      "vmax" => Some(Length::VMax(100.0)),
-      "cqmax" => Some(Length::CqMax(100.0)),
-      "px" => Some(Length::Px(1.0)),
-      "full" => Some(Length::Percentage(100.0)),
-      _ => None,
-    }
   }
 }
 
@@ -938,6 +863,7 @@ impl NonNegative for Length {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::style::FromCssStr;
   use crate::{geometry::Size, viewport::Viewport};
 
   fn svg_attribute_length(css: &str) -> ParseResult<'_, Length> {

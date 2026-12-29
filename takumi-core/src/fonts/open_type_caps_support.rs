@@ -1,7 +1,5 @@
 //! Blink's [`OpenTypeCapsSupport`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/opentype/open_type_caps_support.cc).
 
-use std::cell::Cell;
-
 use harfrust::{Script, Tag};
 use skrifa::{
   FontRef,
@@ -36,6 +34,23 @@ enum FontFormat {
   Aat,
 }
 
+impl FontFormat {
+  /// Blink's `GetFontFormat`: AAT for a font with `morx` or `mort` and no `GSUB`.
+  fn of(font: &FontRef<'_>) -> Self {
+    let has_table = |tag| {
+      font
+        .table_data(Tag::new(tag))
+        .is_some_and(|data| !data.is_empty())
+    };
+
+    if (has_table(b"morx") || has_table(b"mort")) && !has_table(b"GSUB") {
+      Self::Aat
+    } else {
+      Self::OpenType
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FontSupport {
   Full,
@@ -60,7 +75,7 @@ pub(crate) struct OpenTypeCapsSupport<'a> {
   font_synthesis_small_caps: FontSynthesic,
   font_support: FontSupport,
   caps_synthesis: CapsSynthesis,
-  font_format: Cell<Option<FontFormat>>,
+  font_format: FontFormat,
 }
 
 impl Default for OpenTypeCapsSupport<'_> {
@@ -71,7 +86,7 @@ impl Default for OpenTypeCapsSupport<'_> {
       font_synthesis_small_caps: FontSynthesic::Auto,
       font_support: FontSupport::Full,
       caps_synthesis: CapsSynthesis::None,
-      font_format: Cell::new(None),
+      font_format: FontFormat::OpenType,
     }
   }
 }
@@ -84,6 +99,7 @@ impl<'a> OpenTypeCapsSupport<'a> {
     script: Script,
   ) -> Self {
     let mut caps_support = Self {
+      font_format: FontFormat::of(&font),
       font: Some(font),
       requested_caps,
       font_synthesis_small_caps,
@@ -171,33 +187,9 @@ impl<'a> OpenTypeCapsSupport<'a> {
     }
   }
 
-  /// Blink's `GetFontFormat`: AAT for a font with `morx` or `mort` and no `GSUB`.
-  fn font_format(&self) -> FontFormat {
-    if let Some(font_format) = self.font_format.get() {
-      return font_format;
-    }
-
-    let has_table = |tag: &[u8; 4]| {
-      self
-        .font
-        .as_ref()
-        .and_then(|font| font.table_data(Tag::new(tag)))
-        .is_some_and(|data| !data.is_empty())
-    };
-    let font_format = if (has_table(b"morx") || has_table(b"mort")) && !has_table(b"GSUB") {
-      FontFormat::Aat
-    } else {
-      FontFormat::OpenType
-    };
-
-    self.font_format.set(Some(font_format));
-
-    font_format
-  }
-
   /// Blink's `SupportsFeature`.
   fn supports_feature(&self, script: Script, tag: &[u8; 4]) -> bool {
-    match self.font_format() {
+    match self.font_format {
       FontFormat::Aat => self.supports_aat_feature(tag),
       FontFormat::OpenType => self.supports_open_type_feature(script, Tag::new(tag)),
     }

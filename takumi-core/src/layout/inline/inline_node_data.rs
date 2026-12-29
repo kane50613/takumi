@@ -1,13 +1,8 @@
 //! Blink's [`InlineNodeData`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/inline_node_data.h),
 //! with `InlineItemsData` folded in.
 
-use std::{
-  cell::{Cell, OnceCell, RefCell},
-  ops::Range,
-  rc::Rc,
-};
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use super::{
@@ -19,12 +14,11 @@ use super::{
 use crate::{
   context::BoxStyle,
   fonts::font_height::FontHeight,
-  layout::min_max_sizes::MinMaxSizes,
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
   text::{
     bidi_paragraph::BidiParagraph,
-    character::{LINE_FEED, is_8bit},
+    character::LINE_FEED,
     line_break_iterator::{BreakOptions, LineBreakIterator},
   },
 };
@@ -39,32 +33,10 @@ pub(crate) struct InlineData<'c> {
 impl<'c> InlineData<'c> {
   /// Keep the measured line with the items that supplied its metrics until the cell is laid out.
   pub(crate) fn measure_line(&mut self, node: InlineNode<'c>) {
-    let Some(data) = &self.data else {
-      return;
-    };
-    let [item] = data.items.as_slice() else {
-      return;
-    };
-    let Some(LayoutObject::Text(source)) = item.layout_object else {
-      return;
-    };
-    let Some(text) = source.own_text() else {
-      return;
-    };
-    if data.is_bidi_enabled
-      || data.has_non_orc_16bit
-      || data.segments.is_some()
-      || data.is_score_line_break_disabled
-      || data.is_bisect_line_break_disabled
-      || text != data.text_content
-    {
-      return;
-    }
-    if let Some(metrics) = node.unbroken_line(data)
-      && let Some(shape) = &item.shape_result
-    {
-      self.line = Some((shape.snapped_width(), metrics));
-    }
+    self.line = self
+      .data
+      .as_deref()
+      .and_then(|data| node.unbroken_line(data));
   }
 
   /// The width and height of the text on one line, when it is all the box holds.
@@ -111,43 +83,55 @@ pub(crate) struct InlineNodeData<'c> {
   pub(crate) break_opportunities: RefCell<BreakOpportunities>,
   /// Where each paragraph after a line feed starts, and the direction its first strong character
   /// gives it, for `unicode-bidi: plaintext`.
-  pub(crate) plaintext_paragraphs: OnceCell<Vec<(usize, TextDirection)>>,
-  /// The min-content and max-content sizes, kept once no box inside can make them depend on the
-  /// available space.
-  pub(crate) min_max_sizes: Cell<Option<MinMaxSizes>>,
-  /// The open tag of the box enclosing each close tag's box, absent for the block's own children.
-  pub(crate) close_tag_parents: OnceCell<FxHashMap<usize, usize>>,
+  pub(crate) plaintext_paragraphs: Vec<(usize, TextDirection)>,
+  /// Each close tag whose box another box encloses, with that box's open tag, in item order.
+  pub(crate) close_tag_parents: Vec<(usize, usize)>,
 }
 
 impl<'c> InlineNodeData<'c> {
   /// The base direction `unicode-bidi: plaintext` gives the paragraph `offset` is in, or none in
-  /// the first paragraph, whose direction the block's bidi paragraph resolved. Computed once, as
-  /// each line's line breaker asks again.
+  /// the first paragraph, whose direction the block's bidi paragraph resolved.
   pub(crate) fn plaintext_paragraph_direction(&self, offset: usize) -> Option<TextDirection> {
-    let paragraphs = self.plaintext_paragraphs.get_or_init(|| {
-      // Latin-1 text has no right-to-left character.
-      if is_8bit(&self.text_content) {
-        return Vec::new();
-      }
-
-      self
-        .text_content
-        .match_indices(LINE_FEED)
-        .map(|(line_feed, _)| {
-          let start = line_feed + LINE_FEED.len_utf8();
-          let direction = BidiParagraph::base_direction_for_string(
-            &self.text_content[start..],
-            Some(|c| c == LINE_FEED),
-          );
-
-          // UAX #9 rules P2 and P3 make a paragraph without a strong character left-to-right.
-          (start, direction.unwrap_or(TextDirection::Ltr))
-        })
-        .collect()
-    });
+    let paragraphs = &self.plaintext_paragraphs;
     let index = paragraphs.partition_point(|&(start, _)| start <= offset);
 
     index.checked_sub(1).map(|index| paragraphs[index].1)
+  }
+
+  /// Resolves the direction of each paragraph after the first.
+  pub(super) fn resolve_plaintext_paragraphs(&mut self) {
+    self.plaintext_paragraphs = self
+      .text_content
+      .match_indices(LINE_FEED)
+      .map(|(line_feed, _)| {
+        let start = line_feed + LINE_FEED.len_utf8();
+        let direction = BidiParagraph::base_direction_for_string(
+          &self.text_content[start..],
+          Some(|c| c == LINE_FEED),
+        );
+
+        // UAX #9 rules P2 and P3 make a paragraph without a strong character left-to-right.
+        (start, direction.unwrap_or(TextDirection::Ltr))
+      })
+      .collect();
+  }
+
+  /// Pairs each close tag with the box around its box, once no step splits items any more.
+  pub(super) fn link_close_tags(&mut self) {
+    let mut open_tags = Vec::new();
+
+    for (index, item) in self.items.iter().enumerate() {
+      match item.item_type {
+        InlineItemType::OpenTag => open_tags.push(index),
+        InlineItemType::CloseTag => {
+          open_tags.pop();
+          if let Some(&parent) = open_tags.last() {
+            self.close_tag_parents.push((index, parent));
+          }
+        }
+        _ => {}
+      }
+    }
   }
 
   /// An iterator over the soft wrap opportunities of `text_content` under `options`, computed
@@ -163,21 +147,6 @@ impl<'c> InlineNodeData<'c> {
       }
     };
     LineBreakIterator::with_opportunities(&self.text_content, breakable, options)
-  }
-
-  /// Whether only text and inline boxes lay out inside, with no atomic inline, block, float,
-  /// positioned box, or marker sized against the available space.
-  pub(crate) fn holds_only_text(&self) -> bool {
-    self.items.iter().all(|item| {
-      matches!(
-        item.item_type,
-        InlineItemType::Text
-          | InlineItemType::Control
-          | InlineItemType::OpenTag
-          | InlineItemType::CloseTag
-          | InlineItemType::BidiControl
-      )
-    })
   }
 
   /// Blink's `HasFloatingOrOutOfFlowPositioned`.
@@ -202,29 +171,11 @@ impl<'c> InlineNodeData<'c> {
   /// The style an item after the close tag at `index` takes: the box enclosing that tag's box,
   /// else the block, as Blink reads `LayoutObject::Parent`.
   pub(crate) fn parent_style(&self, index: usize) -> BreakTokenStyle {
-    let parents = self.close_tag_parents.get_or_init(|| {
-      let mut open_tags = Vec::new();
-      let mut parents = FxHashMap::default();
-
-      for (index, item) in self.items.iter().enumerate() {
-        match item.item_type {
-          InlineItemType::OpenTag => open_tags.push(index),
-          InlineItemType::CloseTag => {
-            open_tags.pop();
-            if let Some(&parent) = open_tags.last() {
-              parents.insert(index, parent);
-            }
-          }
-          _ => {}
-        }
-      }
-      parents
-    });
-
-    parents
-      .get(&index)
-      .map_or(BreakTokenStyle::Block, |&parent| {
-        BreakTokenStyle::Item(parent)
+    self
+      .close_tag_parents
+      .binary_search_by_key(&index, |&(close_tag, _)| close_tag)
+      .map_or(BreakTokenStyle::Block, |position| {
+        BreakTokenStyle::Item(self.close_tag_parents[position].1)
       })
   }
 
@@ -252,6 +203,32 @@ mod tests {
 
   use super::{InlineData, InlineNode};
   use crate::layout::{inline::testing::render_tree, node::Node};
+
+  #[test]
+  fn a_measured_line_uses_the_collapsed_text() {
+    let block = render_tree([Node::text("Ledger   total")], "");
+    let node = InlineNode::new(&block);
+    let mut inline = InlineData::default();
+    let measured = inline.prepare(node);
+    assert_eq!(measured.text_content, "Ledger total");
+    inline.measure_line(node);
+    let (width, _) = inline.unbroken_line().expect("one unbroken line");
+    assert_eq!(
+      width,
+      node.unbroken_text(&measured).unwrap().snapped_width()
+    );
+    assert!(Rc::ptr_eq(&measured, &inline.prepare(node)));
+  }
+
+  #[test]
+  fn an_indent_still_needs_line_layout() {
+    let block = render_tree([Node::text("Ledger")], ".container { text-indent: 2px }");
+    let node = InlineNode::new(&block);
+    let mut inline = InlineData::default();
+    inline.prepare(node);
+    inline.measure_line(node);
+    assert!(inline.unbroken_line().is_none());
+  }
 
   #[test]
   fn laying_out_a_measured_cell_reuses_its_items() {

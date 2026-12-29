@@ -2,9 +2,9 @@ use std::fmt;
 
 use crate::style::{
   ComputedValue, FromCss, GridLength, GridMinMaxSize, Length, ParseMode, ParseResult,
-  SizingContext, ToCss, parse_nested_block, tw::TailwindPropertyParser,
+  SizingContext, ToCss, parse_nested_block,
 };
-use cssparser::{Parser, match_ignore_ascii_case};
+use cssparser::Parser;
 
 /// A list of `GridTrackSize`
 pub(crate) type GridTrackSizes = Vec<GridTrackSize>;
@@ -35,16 +35,6 @@ pub enum GridTrackSize {
 }
 
 impl GridTrackSize {}
-
-impl TailwindPropertyParser for GridTrackSize {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "auto" => Some(GridTrackSize::Fixed(GridLength::Unit(Length::Auto))),
-      "fr" => Some(GridTrackSize::Fixed(GridLength::Fr(1.0))),
-      _ => None,
-    }
-  }
-}
 
 impl<'i> FromCss<'i> for GridTrackSize {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {

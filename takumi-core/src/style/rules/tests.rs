@@ -6,6 +6,7 @@ use crate::diagnostics::Warnings;
 use crate::{
   style::{
     Color, ColorInput, ComputedStyle, Length, Style, StyleDeclaration, StyleDeclarationBlock,
+    ToCss as _,
   },
   viewport::{ColorScheme, MediaTarget, Viewport},
 };
@@ -1790,8 +1791,9 @@ fn test_apply_expands_utilities_in_place() {
   assert_eq!(
     computed_style_from_declarations(&sheet.rules[1].normal_declarations)
       .box_data
-      .margin_top,
-    Length::Rem(1.0)
+      .margin_top
+      .to_css_string(),
+    "calc(1rem)"
   );
 }
 
@@ -1801,8 +1803,11 @@ fn test_apply_treats_comments_as_separators() {
 
   assert_eq!(sheet.rules.len(), 1);
   let computed = computed_style_from_declarations(&sheet.rules[0].normal_declarations);
-  assert_eq!(computed.box_data.margin_top, Length::Rem(1.0));
-  assert_eq!(computed.box_data.padding_top, Length::Rem(0.5));
+  assert_eq!(computed.box_data.margin_top.to_css_string(), "calc(1rem)");
+  assert_eq!(
+    computed.box_data.padding_top.to_css_string(),
+    "calc(0.5rem)"
+  );
 }
 
 #[test]

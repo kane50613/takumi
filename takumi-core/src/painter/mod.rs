@@ -249,7 +249,7 @@ impl OverflowClip {
     {
       let mut commands = Vec::new();
       let mut position = Point::ZERO;
-      for part in results.placed_fragments(node, index)? {
+      for part in results.fragments(node)? {
         if let Some(clip) = Self::of(context, part.layout, origin + position) {
           let (shape, inset) = clip.shape();
           commands.extend(

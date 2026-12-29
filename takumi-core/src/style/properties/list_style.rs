@@ -4,7 +4,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
   BackgroundImage, ComputedValue, Direction, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum,
-  merge_token_lists, merged_token_len, tw::TailwindPropertyParser, unexpected_token,
+  merge_token_lists, merged_token_len, unexpected_token,
 };
 
 /// The `list-style-type` property.
@@ -325,12 +325,6 @@ impl<'i> FromCss<'i> for ListStyleShorthand {
 
   const VALID_TOKENS: &'static [&'static str] = LIST_STYLE_TYPE_TOKENS;
 }
-
-impl TailwindPropertyParser for ListStyleType {}
-
-impl TailwindPropertyParser for ListStylePosition {}
-
-impl TailwindPropertyParser for ListStyleImage {}
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]
