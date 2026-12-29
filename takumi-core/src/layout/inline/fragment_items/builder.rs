@@ -32,7 +32,7 @@ use crate::{
       inline_layout_algorithm::LineBoxFragment,
       inline_node_data::InlineNodeData,
       items::InlineDecoration,
-      logical_line_item::{LineFragment, LogicalLineItem},
+      line_item::{LineContent, LineText, PlacedItem},
       metrics::VisualInlineBox,
       outline::{InlineOutlineRect, OutlineBox, OutlineOrder},
       runs::{PositionedGlyph, RunMetrics, TextFace, glyph_skips_ink},
@@ -155,8 +155,8 @@ impl FragmentItems {
     let context = &block.context;
     let texts = lines
       .iter()
-      .flat_map(|line| &line.items.children)
-      .filter(|child| child.shape_result.is_some())
+      .flat_map(|line| &line.items)
+      .filter(|child| child.text().is_some())
       .count();
     let mut items = Self {
       content_box: ContentBox::of(layout),
@@ -219,28 +219,31 @@ impl FragmentItems {
         last_baseline = Some(line_baseline);
       }
 
-      for (child_index, child) in line.items.children.iter().enumerate() {
+      for (child_index, child) in line.items.iter().enumerate() {
         // Blink's `PhysicalFragment::IsHiddenDueToLayout` also reads the `IsTruncated` that
         // `LineTruncator::HideChild` sets on an atomic inline's layout object.
-        if child.is_hidden_due_to_layout || child.is_truncated {
+        if child.is_hidden {
           continue;
         }
 
         let origin = Point {
-          x: line_left + child.rect.offset.inline_offset.to_float(),
-          y: line_top + child.rect.offset.block_offset.to_float(),
+          x: line_left + child.offset.inline_offset.to_float(),
+          y: line_top + child.offset.block_offset.to_float(),
         };
 
-        if let Some(node) = child.out_of_flow_positioned_box {
-          items.inline_boxes.push(VisualInlineBox {
-            id: node.order,
-            x: origin.x,
-            y: origin.y,
-            width: 0.0,
-            height: 0.0,
-            line_baseline: Some(baseline),
-            kind: node.inline_box_kind(),
-          });
+        if let LineContent::OutOfFlow { node, .. } = &child.content {
+          // A box inside an inline box is that box's own.
+          if child.parent.is_none() {
+            items.inline_boxes.push(VisualInlineBox {
+              id: node.order,
+              x: origin.x,
+              y: origin.y,
+              width: 0.0,
+              height: 0.0,
+              line_baseline: Some(baseline),
+              kind: node.inline_box_kind(),
+            });
+          }
 
           continue;
         }
@@ -257,7 +260,7 @@ impl FragmentItems {
           // A box precedes its contents in the line. Its baseline marks where a descendant
           // stops contributing, as in Blink's InlineCursor::MoveToIncludingCulledInline.
           for span in spans.into_iter().rev() {
-            let own = child.is_inline_box() && span == node.order;
+            let own = child.inline_box().is_some() && span == node.order;
             if !own && span_baselines.contains_key(&span) {
               break;
             }
@@ -272,18 +275,16 @@ impl FragmentItems {
           }
         }
 
-        match &child.layout_result {
-          Some(
-            LineFragment::AtomicInline {
-              node,
-              layout_result,
-            }
-            | LineFragment::BlockInInline {
-              node,
-              layout_result,
-              ..
-            },
-          ) => {
+        match &child.content {
+          LineContent::AtomicInline {
+            node,
+            layout_result,
+          }
+          | LineContent::BlockInInline {
+            node,
+            layout_result,
+            ..
+          } => {
             let (paint_offset, paint_block_size) = layout_result.paint_block_extent();
             let margin = node.margin_px(items.content_box.width());
             let size = Size::new(
@@ -301,7 +302,7 @@ impl FragmentItems {
             };
 
             // A block in an inline sits in an anonymous block, which adds no outline rect.
-            if matches!(child.layout_result, Some(LineFragment::AtomicInline { .. }))
+            if matches!(child.content, LineContent::AtomicInline { .. })
               && let Some(rect) = visual.outline_rect(node, layout)
             {
               outline_boxes.push(OutlineBox {
@@ -313,10 +314,10 @@ impl FragmentItems {
             }
             items.push_inline_box(&mut ink.content, visual);
           }
-          Some(LineFragment::Float {
+          LineContent::Float {
             node,
             positioned_float,
-          }) => {
+          } => {
             let size = positioned_float.layout_result.size;
             let margin = node.margin_px(items.content_box.width());
             let size = Size::new(
@@ -343,7 +344,7 @@ impl FragmentItems {
             }
             items.push_inline_box(&mut ink.content, visual);
           }
-          Some(LineFragment::InlineBox(fragment)) => {
+          LineContent::InlineBox(fragment) => {
             if fragment.is_opaque || !fragment.node.opens_inline() {
               continue;
             }
@@ -356,13 +357,11 @@ impl FragmentItems {
 
             span_baselines.insert(
               fragment.node.order,
-              origin.y
-                + (fragment.borders.line_over + fragment.padding.line_over).to_float()
-                + ascent,
+              origin.y + fragment.line_over_edge.to_float() + ascent,
             );
           }
-          None => {
-            if child.shape_result.is_some() {
+          LineContent::Text(text) => {
+            if text.shape_result.is_some() {
               let text_line = TextLine {
                 content,
                 baseline,
@@ -375,9 +374,19 @@ impl FragmentItems {
                 .get(&(line_index, child_index))
                 .map_or(&[][..], Vec::as_slice);
 
-              items.push_text(block, child, origin, &text_line, child_insets, &mut ink);
+              items.push_text(
+                block,
+                (child, text),
+                origin,
+                &text_line,
+                child_insets,
+                &mut ink,
+              );
             }
           }
+          LineContent::UnpositionedFloat { .. }
+          | LineContent::OutOfFlow { .. }
+          | LineContent::BidiControl => {}
         }
       }
     }
@@ -455,17 +464,14 @@ impl FragmentItems {
   fn push_text<'c>(
     &mut self,
     block: &'c RenderNode,
-    child: &LogicalLineItem<'_, 'c>,
+    (child, text): (&PlacedItem<'_, 'c>, &LineText<'_, 'c>),
     origin: Point<f32>,
     line: &TextLine<'_>,
     insets: &[DecorationInset],
     ink: &mut Ink,
   ) {
     let context = &block.context;
-    let Some(shape_result) = &child.shape_result else {
-      return;
-    };
-    let Some(object) = DecoratedLeaf::object_of(child) else {
+    let (Some(shape_result), Some(object)) = (&text.shape_result, text.object) else {
       return;
     };
     let node = object.node();
@@ -493,11 +499,8 @@ impl FragmentItems {
         decorating.push((text_font, baseline));
       }
     }
-    let scale = child
-      .text_fit_scale
-      .as_ref()
-      .map_or(1.0, |text_fit_scale| text_fit_scale.scale);
-    let font: Rc<Font> = child
+    let scale = text.scale();
+    let font: Rc<Font> = text
       .text_fit_scale
       .as_ref()
       .and_then(|text_fit_scale| text_fit_scale.font.clone())
@@ -506,18 +509,18 @@ impl FragmentItems {
       .primary_font_metrics()
       .map_or(0.0, |metrics| metrics.font_height().ascent.to_float());
     let baseline = origin.y + ascent * scale;
-    let symbol_marker = if child.inline_item.is_some_and(InlineItem::is_symbol_marker) {
+    let symbol_marker = if text.item.is_some_and(InlineItem::is_symbol_marker) {
       SymbolMarker::of(object.context())
     } else {
       None
     };
-    let image_glyph = child
-      .inline_item
+    let image_glyph = text
+      .item
       .is_some_and(InlineItem::is_image_glyph)
-      .then(|| ImageGlyph::of(child.text_slice(&self.text), object.context()))
+      .then(|| ImageGlyph::of(text.slice(&self.text), object.context()))
       .flatten()
       .map(Rc::new);
-    let index_offset = match &child.text_content {
+    let index_offset = match &text.generated {
       // An ellipsis or hyphen counts its offsets from its own start, and takes the text's end.
       Some(generated) => {
         let start = self.text.len() as u32;
@@ -542,10 +545,10 @@ impl FragmentItems {
           font_data,
         });
       });
-    let text_end = if child.text_content.is_some() {
+    let text_end = if text.generated.is_some() {
       self.text.len()
     } else {
-      child.text_offset.end
+      text.range.end
     };
     ItemGlyph::finish_clusters(&mut glyphs, text_end);
 
@@ -600,10 +603,7 @@ impl FragmentItems {
         metrics: RunMetrics {
           ascent: metrics.map_or(0.0, |metrics| metrics.exact.ascent),
           descent: metrics.map_or(0.0, |metrics| metrics.exact.descent),
-          line_height: child.line_height.map_or_else(
-            || child.rect.size.block_size.to_float(),
-            |line_height| line_height.of_run(metrics, scale),
-          ),
+          line_height: text.line_height.of_run(metrics, scale),
           underline_offset: metrics
             .and_then(|metrics| metrics.underline)
             .map_or(0.0, |underline| -underline.position),
@@ -722,13 +722,15 @@ impl DecoratedLeaves {
   ) -> FxHashMap<(usize, usize), Vec<DecorationInset>> {
     let children = || {
       lines.iter().enumerate().flat_map(|(line, fragment)| {
-        let children = fragment.items.children.iter().enumerate();
+        let children = fragment.items.iter().enumerate();
 
         children.map(move |(index, child)| ((line, index), child))
       })
     };
     let decorated = children().any(|(_, child)| {
-      DecoratedLeaf::object_of(child)
+      child
+        .text()
+        .and_then(|text| text.object)
         .is_some_and(|object| !object.context().text_decorations.as_slice().is_empty())
     });
 
@@ -745,38 +747,32 @@ impl DecoratedLeaves {
 }
 
 impl DecoratedLeaf {
-  fn object_of<'c>(child: &LogicalLineItem<'_, 'c>) -> Option<LayoutObject<'c>> {
-    child
-      .layout_object
-      .or_else(|| child.inline_item?.layout_object)
-  }
-
   /// `child` of the line at `line` as a leaf of Blink's `InlineCursor`, none for a box that is not
   /// one: an inline box, a float, an out-of-flow box, or one a line hides.
-  fn of(child: &LogicalLineItem<'_, '_>, line: usize) -> Option<Self> {
-    if child.is_hidden_due_to_layout
-      || child.is_truncated
-      || child.out_of_flow_positioned_box.is_some()
-      || child.unpositioned_float.is_some()
-    {
+  fn of(child: &PlacedItem<'_, '_>, line: usize) -> Option<Self> {
+    if child.is_hidden {
       return None;
     }
 
-    let line_break = child
-      .inline_item
-      .is_some_and(InlineItem::is_forced_line_break);
-    let text = match &child.layout_result {
-      Some(LineFragment::InlineBox(_) | LineFragment::Float { .. }) => return None,
-      Some(_) => false,
-      None if child.shape_result.is_some() || line_break => true,
-      None => return None,
+    let text = match &child.content {
+      LineContent::Text(text) => Some(text),
+      LineContent::AtomicInline { .. } | LineContent::BlockInInline { .. } => None,
+      _ => return None,
     };
-    let object = Self::object_of(child);
+    let line_break = text
+      .and_then(|text| text.item)
+      .is_some_and(InlineItem::is_forced_line_break);
+
+    if text.is_some_and(|text| text.shape_result.is_none() && !line_break) {
+      return None;
+    }
+
+    let object = text.and_then(|text| text.object);
     let context = object.map(LayoutObject::context);
 
     Some(Self {
       line,
-      text,
+      text: text.is_some(),
       line_break,
       width: child.inline_size,
       decorations: context
@@ -901,31 +897,27 @@ fn named_spans<'c>(
 }
 
 #[cfg(feature = "fragmentation")]
-impl<'c> LogicalLineItem<'_, 'c> {
+impl<'c> PlacedItem<'_, 'c> {
   /// The box and border-box size this item contributes to named spans.
   fn named_rect_source(&self) -> Option<(&'c RenderNode, Size<f32>)> {
-    let (node, width, height) = match &self.layout_result {
-      Some(LineFragment::InlineBox(fragment)) if !fragment.is_opaque => (
+    let (node, width, height) = match &self.content {
+      LineContent::InlineBox(fragment) if !fragment.is_opaque => (
         fragment.node,
         fragment.size.inline_size,
         fragment.size.block_size,
       ),
-      Some(
-        LineFragment::AtomicInline {
-          node,
-          layout_result,
-        }
-        | LineFragment::BlockInInline {
-          node,
-          layout_result,
-          ..
-        },
-      ) => (*node, layout_result.inline_size, layout_result.block_size),
-      None if self.shape_result.is_some() => (
-        DecoratedLeaf::object_of(self)?.node(),
-        self.inline_size,
-        self.rect.size.block_size,
-      ),
+      LineContent::AtomicInline {
+        node,
+        layout_result,
+      }
+      | LineContent::BlockInInline {
+        node,
+        layout_result,
+        ..
+      } => (*node, layout_result.inline_size, layout_result.block_size),
+      LineContent::Text(text) if text.shape_result.is_some() => {
+        (text.object?.node(), self.inline_size, self.block_size)
+      }
       _ => return None,
     };
     node
@@ -982,8 +974,8 @@ pub(in crate::layout::inline) fn line_span_fragments<'c>(
     let line_left = line.bfc_line_offset.to_float();
     let baseline = line_top + line.metrics.ascent.to_float();
 
-    for child in &line.items.children {
-      let Some(LineFragment::InlineBox(fragment)) = &child.layout_result else {
+    for child in &line.items {
+      let LineContent::InlineBox(fragment) = &child.content else {
         continue;
       };
 
@@ -1007,8 +999,8 @@ pub(in crate::layout::inline) fn line_span_fragments<'c>(
         SpanFragment {
           id: fragment.node.order,
           line_index,
-          x: content.x + line_left + child.rect.offset.inline_offset.to_float(),
-          y: content.y + line_top + child.rect.offset.block_offset.to_float(),
+          x: content.x + line_left + child.offset.inline_offset.to_float(),
+          y: content.y + line_top + child.offset.block_offset.to_float(),
           width: fragment.size.inline_size.to_float(),
           height: fragment.size.block_size.to_float(),
           baseline: content.y + baseline,

@@ -46,7 +46,7 @@ impl LineWidths {
     // The strut's metrics, which every line has when the block uses one font.
     // <https://drafts.csswg.org/css2/visudet.html#strut>
     let block_context = &node.block.context;
-    let mut line_box = InlineBoxState::new(0, block_context);
+    let mut line_box = InlineBoxState::new(block_context);
 
     line_box.compute_text_metrics(None);
 
@@ -69,7 +69,7 @@ impl LineWidths {
           // Another font may make the line taller than the strut.
           if shape_result.has_fallback_fonts(&primary_font) {
             let object = item.layout_object?;
-            let mut text_box = InlineBoxState::new(0, object.context());
+            let mut text_box = InlineBoxState::new(object.context());
 
             text_box.compute_text_metrics(None);
 
