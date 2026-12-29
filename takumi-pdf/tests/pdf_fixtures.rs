@@ -8,14 +8,12 @@
 use std::{
   cell::RefCell,
   collections::{HashMap, HashSet},
-  fs,
-  io::Read,
-  iter,
+  fs, iter,
   path::Path,
   sync::Arc,
 };
 
-use flate2::read::ZlibDecoder;
+use fdeflate::decompress_to_vec;
 use takumi_core::{
   Fonts,
   html::{FromHtmlOptions, from_html},
@@ -2942,12 +2940,9 @@ fn inflated_streams(pdf: &[u8], keep: impl Fn(&[u8]) -> bool) -> Vec<Vec<u8>> {
     let Some(end) = find(body, b"endstream") else {
       break;
     };
-    let mut decoded = Vec::new();
 
     if keep(&rest[..start])
-      && ZlibDecoder::new(&body[..end])
-        .read_to_end(&mut decoded)
-        .is_ok()
+      && let Ok(decoded) = decompress_to_vec(&body[..end])
     {
       streams.push(decoded);
     }

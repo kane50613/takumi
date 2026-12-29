@@ -1,4 +1,8 @@
-use std::{fmt::Debug, hash::Hash, marker::PhantomData};
+use std::{
+  fmt::{Debug, NumBuffer},
+  hash::Hash,
+  marker::PhantomData,
+};
 
 use pdf_writer::{Chunk, Dict, Finish, Name, Ref, types::ProcSet, writers};
 use rustc_hash::FxHashMap;
@@ -246,8 +250,8 @@ pub(crate) struct ResourceName {
 
 impl ResourceName {
   pub(crate) fn from_prefix_and_number(prefix: &str, num: ResourceNumber) -> Self {
-    let mut number = itoa::Buffer::new();
-    let digits = number.format(num).as_bytes();
+    let mut number = NumBuffer::new();
+    let digits = num.format_into(&mut number).as_bytes();
     let mut buf = [0u8; 16];
     let len = prefix.len() + digits.len();
 

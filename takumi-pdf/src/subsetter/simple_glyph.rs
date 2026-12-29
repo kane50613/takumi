@@ -1,7 +1,7 @@
 //! A glyph description of the `glyf` table made of contours.
 //! <https://learn.microsoft.com/en-us/typography/opentype/spec/glyf#simple-glyph-description>
 
-use kurbo::{Point, Rect};
+use takumi_core::geometry::Point;
 
 const ON_CURVE_POINT: u8 = 0x01;
 const X_SHORT_VECTOR: u8 = 0x02;
@@ -13,7 +13,7 @@ const Y_IS_SAME_OR_POSITIVE: u8 = 0x20;
 /// A point of an outline in font units, before it is rounded.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct OutlinePoint {
-  pub(crate) point: Point,
+  pub(crate) point: Point<f64>,
   pub(crate) on_curve: bool,
 }
 
@@ -31,8 +31,15 @@ impl SimpleGlyph {
     let bounds = contours
       .iter()
       .flatten()
-      .map(|point| Rect::from_points(point.point, point.point))
-      .reduce(|bounds, point| bounds.union(point))
+      .map(|&OutlinePoint { point, .. }| [point.x, point.y, point.x, point.y])
+      .reduce(|a, b| {
+        [
+          a[0].min(b[0]),
+          a[1].min(b[1]),
+          a[2].max(b[2]),
+          a[3].max(b[3]),
+        ]
+      })
       .unwrap_or_default();
     let mut contour_ends = Vec::with_capacity(contours.len());
     let mut points = Vec::new();
@@ -51,7 +58,7 @@ impl SimpleGlyph {
     }
 
     Self {
-      bounds: [bounds.x0, bounds.y0, bounds.x1, bounds.y1].map(|edge| round(edge) as i16),
+      bounds: bounds.map(|edge| round(edge) as i16),
       contour_ends,
       points,
     }
@@ -161,9 +168,8 @@ fn is_implied(contour: &[OutlinePoint], index: usize) -> bool {
   }
 
   let (before, after) = (before.point, after.point);
-  let middle = before.midpoint(after);
 
-  (is_close(middle.x, point.x) && is_close(middle.y, point.y))
+  (is_close((before.x + after.x) * 0.5, point.x) && is_close((before.y + after.y) * 0.5, point.y))
     || (round(before.x) + round(after.x) == round(point.x) * 2.0
       && round(before.y) + round(after.y) == round(point.y) * 2.0)
 }
@@ -174,7 +180,7 @@ fn is_close(a: f64, b: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-  use kurbo::Point;
+  use takumi_core::geometry::Point;
 
   use super::{OutlinePoint, SimpleGlyph};
 

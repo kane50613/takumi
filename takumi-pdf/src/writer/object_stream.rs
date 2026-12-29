@@ -9,7 +9,7 @@
 //! and occupied rows. [`ObjectStreams::patch_xref`] rewrites the rows afterwards,
 //! which the fixed row layout of a cross-reference stream makes exact.
 
-use std::iter::repeat_n;
+use std::{fmt::NumBuffer, iter::repeat_n};
 
 use pdf_writer::{Chunk, Filter, Finish, Name, Pdf, Ref};
 
@@ -51,7 +51,7 @@ pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<O
     let mut bodies = Vec::with_capacity(bodies_cap);
 
     for (index, (id, body)) in batch.iter().enumerate() {
-      push_decimal(&mut header, id.get());
+      push_decimal(&mut header, id.get() as usize);
       header.push(b' ');
       push_decimal(&mut header, bodies.len());
       header.push(b' ');
@@ -172,14 +172,14 @@ fn split(chunk: &Chunk) -> Option<Vec<(Ref, &[u8])>> {
 }
 
 /// `value` in decimal ASCII, appended to `out`.
-fn push_decimal(out: &mut Vec<u8>, value: impl itoa::Integer) {
-  out.extend_from_slice(itoa::Buffer::new().format(value).as_bytes());
+fn push_decimal(out: &mut Vec<u8>, value: usize) {
+  out.extend_from_slice(value.format_into(&mut NumBuffer::new()).as_bytes());
 }
 
 /// `<id> 0 obj`, the header an object in a chunk opens with, written into `buf`.
 fn format_obj_header(id: i32, buf: &mut [u8; 20]) -> &[u8] {
-  let mut number = itoa::Buffer::new();
-  let digits = number.format(id).as_bytes();
+  let mut number = NumBuffer::new();
+  let digits = id.format_into(&mut number).as_bytes();
   let len = digits.len() + b" 0 obj".len();
 
   buf[..digits.len()].copy_from_slice(digits);
