@@ -25,12 +25,12 @@ const renderer = new Renderer({
 });
 ```
 
-| `cache` option | Default  | Effect                                               |
-| :------------- | :------- | :--------------------------------------------------- |
+| `cache` option | Default                                         | Effect                                               |
+| :------------- | :---------------------------------------------- | :--------------------------------------------------- |
 | `maxBytes`     | 8 MiB in WebAssembly, 128 MiB on native targets | The pool size. `0` keeps only `registerFont` fonts.  |
-| `images`       | `"auto"` | `"none"` keeps no decoded images.                    |
-| `glyphs`       | `"auto"` | `"none"` keeps no glyph outlines or masks.           |
-| `fonts`        | `"auto"` | `"none"` [releases fonts](#release-fonts) after use. |
+| `images`       | `"auto"`                                        | `"none"` keeps no decoded images.                    |
+| `glyphs`       | `"auto"`                                        | `"none"` keeps no glyph outlines or masks.           |
+| `fonts`        | `"auto"`                                        | `"none"` [releases fonts](#release-fonts) after use. |
 
 Pass the renderer to `ImageResponse` with the `renderer` option. `PdfRenderer` and `Painter` take the same `cache` option. You can't change it after creation.
 
