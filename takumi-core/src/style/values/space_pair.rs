@@ -108,11 +108,8 @@ impl<T: ToCss> ToCss for SpacePair<T> {
 }
 
 impl<T: NonNegative> NonNegative for SpacePair<T> {
-  fn non_negative(self) -> Option<Self> {
-    Some(Self::from_pair(
-      self.x.non_negative()?,
-      self.y.non_negative()?,
-    ))
+  fn restrict(&mut self) -> bool {
+    self.x.restrict() && self.y.restrict()
   }
 
   fn clamp_interpolated(&mut self) {

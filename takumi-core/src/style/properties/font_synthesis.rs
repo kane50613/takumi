@@ -57,15 +57,17 @@ impl<'i> FromCss<'i> for FontSynthesis {
   const VALID_TOKENS: &'static [&'static str] = &["none", "weight", "style", "small-caps"];
 }
 
-/// Control mode for synthetic.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum FontSynthesic {
-  /// Synthetic is allowed.
-  #[default]
-  Auto,
-  /// Synthetic is disabled.
-  None,
+impl_css_enum! {
+  /// Control mode for synthetic.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum FontSynthesic {
+    /// Synthetic is allowed.
+    #[default]
+    Auto => "auto",
+    /// Synthetic is disabled.
+    None => "none",
+  }
 }
 
 impl FontSynthesic {
@@ -74,12 +76,6 @@ impl FontSynthesic {
     self == FontSynthesic::Auto
   }
 }
-
-impl_css_enum!(
-  FontSynthesic,
-  "auto" => FontSynthesic::Auto,
-  "none" => FontSynthesic::None,
-);
 
 #[cfg(test)]
 mod tests {

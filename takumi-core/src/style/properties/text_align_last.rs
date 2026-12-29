@@ -1,37 +1,28 @@
 use crate::style::{TextAlign, impl_css_enum};
 
-/// `text-align-last`: how the last line, and a line before a forced break, aligns.
-/// <https://drafts.csswg.org/css-text-3/#text-align-last-property>
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum TextAlignLast {
-  /// As `text-align`, except that `justify` aligns to the start.
-  #[default]
-  Auto,
-  /// To the start edge.
-  Start,
-  /// To the end edge.
-  End,
-  /// To the left edge.
-  Left,
-  /// To the right edge.
-  Right,
-  /// Centered.
-  Center,
-  /// Justified.
-  Justify,
+impl_css_enum! {
+  /// `text-align-last`: how the last line, and a line before a forced break, aligns.
+  /// <https://drafts.csswg.org/css-text-3/#text-align-last-property>
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum TextAlignLast {
+    /// As `text-align`, except that `justify` aligns to the start.
+    #[default]
+    Auto => "auto",
+    /// To the start edge.
+    Start => "start",
+    /// To the end edge.
+    End => "end",
+    /// To the left edge.
+    Left => "left",
+    /// To the right edge.
+    Right => "right",
+    /// Centered.
+    Center => "center",
+    /// Justified.
+    Justify => "justify",
+  }
 }
-
-impl_css_enum!(
-  TextAlignLast,
-  "auto" => TextAlignLast::Auto,
-  "start" => TextAlignLast::Start,
-  "end" => TextAlignLast::End,
-  "left" => TextAlignLast::Left,
-  "right" => TextAlignLast::Right,
-  "center" => TextAlignLast::Center,
-  "justify" => TextAlignLast::Justify,
-);
 
 impl TextAlignLast {
   /// The alignment of a last line whose block has `text_align`.
