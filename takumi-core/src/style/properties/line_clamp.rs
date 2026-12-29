@@ -48,30 +48,25 @@ impl ToCss for BlockEllipsis {
   }
 }
 
-/// `continue`: `normal | collapse | -webkit-legacy`. Not inherited.
-///
-/// `collapse` turns the box into a fragmentation context that discards content past `max-lines`;
-/// `line-clamp` sets it. `-webkit-legacy`, which `-webkit-line-clamp` sets, does so only in a
-/// `display: -webkit-box` with `-webkit-box-orient: vertical`.
-/// <https://drafts.csswg.org/css-overflow-4/#continue>
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum Continue {
-  /// Default fragmentation behavior; content is not clamped.
-  #[default]
-  Normal,
-  /// Discard content past the `max-lines` limit.
-  Collapse,
-  /// Discard content past the `max-lines` limit in a vertical legacy `-webkit-box`.
-  WebkitLegacy,
+impl_css_enum! {
+  /// `continue`: `normal | collapse | -webkit-legacy`. Not inherited.
+  ///
+  /// `collapse` turns the box into a fragmentation context that discards content past `max-lines`;
+  /// `line-clamp` sets it. `-webkit-legacy`, which `-webkit-line-clamp` sets, does so only in a
+  /// `display: -webkit-box` with `-webkit-box-orient: vertical`.
+  /// <https://drafts.csswg.org/css-overflow-4/#continue>
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum Continue {
+    /// Default fragmentation behavior; content is not clamped.
+    #[default]
+    Normal => "normal",
+    /// Discard content past the `max-lines` limit.
+    Collapse => "collapse",
+    /// Discard content past the `max-lines` limit in a vertical legacy `-webkit-box`.
+    WebkitLegacy => "-webkit-legacy",
+  }
 }
-
-impl_css_enum!(
-  Continue,
-  "normal" => Continue::Normal,
-  "collapse" => Continue::Collapse,
-  "-webkit-legacy" => Continue::WebkitLegacy,
-);
 
 /// A CSS `<integer [1,∞]>`.
 fn parse_positive_integer<'i>(input: &mut Parser<'i>) -> ParseResult<'i, u32> {

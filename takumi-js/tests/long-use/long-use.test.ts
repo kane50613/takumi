@@ -45,8 +45,7 @@ async function useRoughly(backend: Backend) {
   const count = { renders: 0, aborted: 0, refused: 0, workers: 0, renderers: 1 };
   const wrong = new Set<number>();
   const failures: unknown[] = [];
-  const start = performance.now();
-  const end = start + seconds * 1000;
+  let end = 0;
   const running = () => failures.length === 0 && performance.now() < end;
   let next = known.length;
 
@@ -127,34 +126,28 @@ async function useRoughly(backend: Backend) {
     }
   };
 
-  // One reading depends on what is being drawn at that moment. A leak also lifts the lowest one.
-  const lowest = async (from: number, to: number) => {
-    let bytes = Infinity;
-    await sleep(Math.max(0, start + from * seconds * 1000 - performance.now()));
-    do {
-      bytes = Math.min(bytes, memory());
-      await sleep(seconds * 5);
-    } while (failures.length === 0 && performance.now() < start + to * seconds * 1000);
-    return bytes;
-  };
-  const measure = async () => {
-    settled = await lowest(1 / 3, 2 / 3);
-    ended = await lowest(2 / 3, 1);
-  };
-  let settled = 0;
-  let ended = 0;
+  // Every round ends in the same state: no render or worker is left, and a new renderer has drawn
+  // the same documents. What a round leaves behind beyond that is a leak. The first one fills the
+  // allocator and the engine's own caches.
+  const round = async () => {
+    end = performance.now() + (seconds * 1000) / 3;
+    const tasks = [user(), user(), user(), user(), terminateWorkers()];
+    await Promise.all(tasks.map((task) => task.catch((error) => failures.push(error))));
 
-  // Every task ends before the test does, so a failure cannot disturb the next one.
-  const tasks = [user(), user(), user(), user(), terminateWorkers(), measure()];
-  await Promise.all(tasks.map((task) => task.catch((error) => failures.push(error))));
-  const growth = ended - settled;
+    renderer = create();
+    for (const seed of known.keys()) {
+      await compare(seed);
+    }
+    await sleep(100);
+    return memory();
+  };
 
-  for (const seed of known.keys()) {
-    await compare(seed);
-  }
+  await round();
+  const settled = await round();
+  const growth = (await round()) - settled;
 
   console.log(
-    `${backend}: ${JSON.stringify(count)}, at least ${megabytes(settled)} MB in the second third, ${megabytes(growth)} MB more in the last`,
+    `${backend}: ${JSON.stringify(count)}, ${megabytes(settled)} MB after the second round, ${megabytes(growth)} MB more after the third`,
   );
   return { wrong: [...wrong], failures, growth };
 }
