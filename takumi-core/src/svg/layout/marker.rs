@@ -8,7 +8,7 @@ use std::{
 
 use super::{
   Scope, Styled, SvgLayout,
-  object::{Container, LayoutClip, LayoutObject},
+  object::{Container, LayoutClip},
   view_box::PreserveAspectRatio,
 };
 use crate::{
@@ -46,7 +46,7 @@ impl SvgLayout<'_> {
   /// Whether the shape has markers to lay out: none inside a clip path, and one at least that
   /// names an element.
   pub(super) fn has_markers(&self, styled: &Styled, scope: &Scope) -> bool {
-    if scope.parent_clip_path.is_some() {
+    if scope.in_clip_path {
       return false;
     }
 
@@ -199,9 +199,7 @@ impl SvgLayout<'_> {
       group.finish();
 
       if group.has_children() {
-        parent
-          .children
-          .push(LayoutObject::Container(Box::new(group)));
+        parent.push_group(group);
       }
     }
 

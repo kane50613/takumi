@@ -5,9 +5,7 @@ use std::{
   array,
   convert::Infallible,
   hash::{BuildHasher, Hash},
-  marker::PhantomData,
   mem::take,
-  ops::{Index, IndexMut},
   sync::{
     Arc, LazyLock, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -52,21 +50,8 @@ use crate::{geometry::Size, resources::image::SvgPicture, svg::HostReads};
 pub struct Cache(Arc<Caches>);
 
 struct Caches {
-  image_limits: ImageLimits,
   pool: Arc<Pool>,
-  images: KindStore<ImageSource>,
-  sized_images: KindStore<Arc<ImageBuffer>>,
-  encoded_images: KindStore<EncodedImage>,
-  #[cfg(feature = "svg")]
-  pictures: KindStore<Arc<SvgPicture>>,
-  #[cfg(feature = "svg")]
-  host_reads: KindStore<HostReads>,
-  stylesheets: KindStore<(Arc<StyleSheet>, Vec<Warning>)>,
-  tailwind: TailwindCache,
   glyphs: GlyphCache,
-  intercepts: InterceptCache,
-  #[cfg(feature = "font-face")]
-  font_faces: DocumentRegistries,
   fonts: HeldFonts,
 }
 
@@ -103,20 +88,6 @@ impl CacheOptions {
   } else {
     128 << 20
   };
-
-  /// Whether each kind is kept.
-  fn kept(&self) -> PerKind<bool> {
-    PerKind::from_fn(|kind| {
-      let mode = match kind {
-        Kind::Images => self.images,
-        Kind::Glyphs => self.glyphs,
-        Kind::Fonts => self.fonts,
-        Kind::Other => ImageCacheMode::Auto,
-      };
-
-      matches!(mode, ImageCacheMode::Auto)
-    })
-  }
 }
 
 impl Default for CacheOptions {
@@ -136,21 +107,8 @@ impl From<CacheOptions> for Cache {
     let pool = Arc::new(Pool::new(options));
 
     Self(Arc::new(Caches {
-      image_limits: options.image_limits,
-      images: KindStore::new(&pool),
-      sized_images: KindStore::new(&pool),
-      encoded_images: KindStore::new(&pool),
-      #[cfg(feature = "svg")]
-      pictures: KindStore::new(&pool),
-      #[cfg(feature = "svg")]
-      host_reads: KindStore::new(&pool),
-      stylesheets: KindStore::new(&pool),
-      tailwind: KindStore::new(&pool),
-      glyphs: GlyphCache::new(KindStore::new(&pool)),
-      intercepts: KindStore::new(&pool),
-      #[cfg(feature = "font-face")]
-      font_faces: KindStore::new(&pool),
-      fonts: HeldFonts::new(KindStore::new(&pool)),
+      glyphs: GlyphCache::new(Arc::clone(&pool)),
+      fonts: HeldFonts::new(Arc::clone(&pool)),
       pool,
     }))
   }
@@ -177,7 +135,7 @@ impl Cache {
 
   /// The decode limits of this cache.
   pub(crate) fn image_limits(&self) -> ImageLimits {
-    self.0.image_limits
+    self.0.pool.options.image_limits
   }
 
   /// The image `bytes` hold, decoded once across concurrent misses, and kept unless `mode` is
@@ -214,13 +172,13 @@ impl Cache {
     let hash = xxh3_64(bytes);
 
     if matches!(mode, ImageCacheMode::None) {
-      return match self.0.images.get(hash) {
+      return match self.0.pool.get(hash) {
         Some(source) => Ok(source),
         None => ImageSource::read(bytes, self.image_limits(), None, || None),
       };
     }
 
-    self.0.images.get_or_insert_with(hash, || {
+    self.0.pool.get_or_insert_with(hash, || {
       let source = ImageSource::read(bytes, self.image_limits(), Some(hash), || Some(hash))?;
       let bytes = source.estimated_bytes();
 
@@ -248,7 +206,7 @@ impl Cache {
 
     let (sheet, warnings) = self
       .0
-      .stylesheets
+      .pool
       .get_or_insert_with(hasher.digest(), || {
         let parsed = Warnings::collect(|warnings| {
           Arc::new(StyleSheet::parse_with_warnings(sources, warnings))
@@ -269,7 +227,7 @@ impl Cache {
   pub(crate) fn picture(&self, key: u64, lay_out: impl FnOnce() -> SvgPicture) -> Arc<SvgPicture> {
     self
       .0
-      .pictures
+      .pool
       .get_or_insert_with(key, || {
         let picture = Arc::new(lay_out());
         let bytes = picture.estimated_bytes();
@@ -290,7 +248,7 @@ impl Cache {
   ) -> Option<HostReads> {
     self
       .0
-      .host_reads
+      .pool
       .get(host_reads_key(source, viewport, svg_element))
   }
 
@@ -304,7 +262,7 @@ impl Cache {
     svg_element: bool,
     reads: HostReads,
   ) {
-    self.0.host_reads.insert(
+    self.0.pool.insert(
       host_reads_key(source, viewport, svg_element),
       Weighed::new(reads, 0),
     );
@@ -317,16 +275,16 @@ impl Cache {
   }
 
   pub(crate) fn tailwind(&self) -> &TailwindCache {
-    &self.0.tailwind
+    &self.0.pool
   }
 
   pub(crate) fn intercepts(&self) -> &InterceptCache {
-    &self.0.intercepts
+    &self.0.pool
   }
 
   #[cfg(feature = "font-face")]
   pub(crate) fn font_faces(&self) -> &DocumentRegistries {
-    &self.0.font_faces
+    &self.0.pool
   }
 
   /// The font files a host holds, such as the fonts a binding registers.
@@ -347,7 +305,7 @@ impl Cache {
       return compute();
     };
 
-    self.0.sized_images.get_or_insert_with((source, sized), || {
+    self.0.pool.get_or_insert_with((source, sized), || {
       let buffer = compute()?;
       let bytes = buffer.data().len() + size_of::<ImageBuffer>();
 
@@ -377,7 +335,7 @@ impl Cache {
     let mut encode = Some(encode);
     let encoded = self
       .0
-      .encoded_images
+      .pool
       .get_or_insert_with(key, || {
         let encode = encode.take().ok_or(())?;
         let (value, bytes) = encode().ok_or(())?;
@@ -458,34 +416,7 @@ pub(crate) enum Kind {
   Other,
 }
 
-const KINDS: usize = 4;
-
-impl Kind {
-  const ALL: [Self; KINDS] = [Self::Images, Self::Glyphs, Self::Fonts, Self::Other];
-}
-
-/// One value for each kind of data.
-struct PerKind<T>([T; KINDS]);
-
-impl<T> PerKind<T> {
-  fn from_fn(mut value: impl FnMut(Kind) -> T) -> Self {
-    Self(array::from_fn(|index| value(Kind::ALL[index])))
-  }
-}
-
-impl<T> Index<Kind> for PerKind<T> {
-  type Output = T;
-
-  fn index(&self, kind: Kind) -> &T {
-    &self.0[kind as usize]
-  }
-}
-
-impl<T> IndexMut<Kind> for PerKind<T> {
-  fn index_mut(&mut self, kind: Kind) -> &mut T {
-    &mut self.0[kind as usize]
-  }
-}
+const KINDS: usize = Kind::Other as usize + 1;
 
 /// How lookups of one kind went, and how many of its entries were evicted.
 #[derive(Default)]
@@ -515,10 +446,9 @@ impl KindCounts {
 type PoolStore = Store<PoolKey, Weighed<PoolEntry>, ByBytes, DefaultHashBuilder, PoolLifecycle>;
 
 /// The bytes every kind shares, in one store keyed by kind.
-struct Pool {
+pub(crate) struct Pool {
   store: PoolStore,
-  max_bytes: u64,
-  kept: PerKind<bool>,
+  options: CacheOptions,
   /// The bytes of the fonts in use, which are not in the store and count toward no limit.
   held_fonts: AtomicU64,
   /// The most bytes the pool and the fonts in use took after either grew.
@@ -532,8 +462,7 @@ impl Pool {
 
     Self {
       store: store(options.max_bytes, &lifecycle),
-      max_bytes: options.max_bytes,
-      kept: options.kept(),
+      options,
       held_fonts: AtomicU64::new(0),
       high: AtomicU64::new(0),
       lifecycle,
@@ -549,119 +478,80 @@ impl Pool {
 
   fn stats(&self) -> CacheStats {
     let kinds = self.kind_stats();
-    let current = kinds.0.iter().map(|kind| kind.current).sum();
+    let current = kinds.iter().map(|kind| kind.current).sum();
 
     CacheStats {
       memory: CacheMemoryStats {
         current,
         high: self.high.fetch_max(current, Ordering::Relaxed).max(current),
       },
-      images: kinds[Kind::Images],
-      glyphs: kinds[Kind::Glyphs],
-      fonts: kinds[Kind::Fonts],
+      images: kinds[Kind::Images as usize],
+      glyphs: kinds[Kind::Glyphs as usize],
+      fonts: kinds[Kind::Fonts as usize],
     }
   }
 
   /// What each kind holds and how its lookups went.
-  fn kind_stats(&self) -> PerKind<CacheKindStats> {
-    let mut held = PerKind::from_fn(|_| 0);
-
-    held[Kind::Fonts] = self.held_fonts.load(Ordering::Relaxed);
-
+  fn kind_stats(&self) -> [CacheKindStats; KINDS] {
+    let mut held = [0; KINDS];
+    held[Kind::Fonts as usize] = self.held_fonts.load(Ordering::Relaxed);
     for (key, entry) in self.store.iter() {
-      held[key.kind()] += ByBytes.weight(&key, &entry);
+      held[key.kind() as usize] += ByBytes.weight(&key, &entry);
     }
-
-    PerKind::from_fn(|kind| self.lifecycle.counts[kind].stats(held[kind]))
-  }
-}
-
-/// Where one kind of data is kept in the pool, keeping nothing when its mode is
-/// [`ImageCacheMode::None`].
-pub(crate) struct KindStore<V> {
-  pool: Arc<Pool>,
-  kind: PhantomData<fn() -> V>,
-}
-
-impl<V> Clone for KindStore<V> {
-  fn clone(&self) -> Self {
-    Self {
-      pool: Arc::clone(&self.pool),
-      kind: PhantomData,
-    }
-  }
-}
-
-impl<V: Kept> KindStore<V> {
-  fn new(pool: &Arc<Pool>) -> Self {
-    Self {
-      pool: Arc::clone(pool),
-      kind: PhantomData,
-    }
+    array::from_fn(|index| self.lifecycle.counts[index].stats(held[index]))
   }
 
-  /// Whether the cache keeps this kind.
-  fn kept(&self) -> bool {
-    self.pool.kept[V::KIND]
+  fn kept(&self, kind: Kind) -> bool {
+    let mode = match kind {
+      Kind::Images => self.options.images,
+      Kind::Glyphs => self.options.glyphs,
+      Kind::Fonts => self.options.fonts,
+      Kind::Other => return true,
+    };
+    mode == ImageCacheMode::Auto
   }
 
-  fn counts(&self) -> &KindCounts {
-    &self.pool.lifecycle.counts[V::KIND]
+  fn counts(&self, kind: Kind) -> &KindCounts {
+    &self.lifecycle.counts[kind as usize]
   }
 
-  /// The bytes the whole cache keeps.
   pub(crate) fn max_bytes(&self) -> u64 {
-    self.pool.max_bytes
+    self.options.max_bytes
   }
 
   /// The value kept under `key`.
-  pub(crate) fn get(&self, key: V::Key) -> Option<V> {
-    if !self.kept() {
+  pub(crate) fn get<V: Kept>(&self, key: V::Key) -> Option<V> {
+    if !self.kept(V::KIND) {
       return None;
     }
 
     let value = self
-      .pool
       .store
       .get(&V::pool_key(key))
       .and_then(|entry| V::from_entry(entry.value));
 
-    self.counts().looked_up(value.is_some());
+    self.counts(V::KIND).looked_up(value.is_some());
 
     value
   }
 
-  /// The value kept under `key`, without counting a lookup or marking it used.
-  pub(crate) fn peek(&self, key: V::Key) -> Option<V> {
-    self
-      .pool
-      .store
-      .peek(&V::pool_key(key))
-      .and_then(|entry| V::from_entry(entry.value))
-  }
-
-  /// Drops the value kept under `key`, which counts as no eviction.
-  pub(crate) fn remove(&self, key: V::Key) {
-    self.pool.store.remove(&V::pool_key(key));
-  }
-
   /// Keeps `value` under `key`.
-  pub(crate) fn insert(&self, key: V::Key, value: Weighed<V>) {
-    if !self.kept() {
+  pub(crate) fn insert<V: Kept>(&self, key: V::Key, value: Weighed<V>) {
+    if !self.kept(V::KIND) {
       return;
     }
 
-    self.pool.store.insert(V::pool_key(key), value.into_entry());
-    self.pool.kept_one();
+    self.store.insert(V::pool_key(key), value.into_entry());
+    self.kept_one();
   }
 
   /// The value kept under `key`, `compute`d once across concurrent misses and kept unless it fails.
-  pub(crate) fn get_or_insert_with<E>(
+  pub(crate) fn get_or_insert_with<V: Kept, E>(
     &self,
     key: V::Key,
     compute: impl FnOnce() -> Result<Weighed<V>, E>,
   ) -> Result<V, E> {
-    if !self.kept() {
+    if !self.kept(V::KIND) {
       return compute().map(|weighed| weighed.value);
     }
 
@@ -669,15 +559,15 @@ impl<V: Kept> KindStore<V> {
     // A wasm module without threads has no concurrent miss to wait on, so it skips quick_cache's
     // placeholder and the thread parking that comes with it.
     #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
-    let found = self.pool.store.get(&pool_key).ok_or(pool_key);
+    let found = self.store.get(&pool_key).ok_or(pool_key);
     #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
-    let found = match self.pool.store.get_value_or_guard(&pool_key, guard_wait()) {
+    let found = match self.store.get_value_or_guard(&pool_key, guard_wait()) {
       GuardResult::Value(entry) => Ok(entry),
       GuardResult::Guard(guard) => Err(guard),
       GuardResult::Timeout => return compute().map(|weighed| weighed.value),
     };
 
-    self.counts().looked_up(found.is_ok());
+    self.counts(V::KIND).looked_up(found.is_ok());
 
     match found {
       Ok(entry) => match V::from_entry(entry.value) {
@@ -689,66 +579,64 @@ impl<V: Kept> KindStore<V> {
         let value = weighed.value.clone();
 
         #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
-        self.pool.store.insert(slot, weighed.into_entry());
+        self.store.insert(slot, weighed.into_entry());
         #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
         let _ = slot.insert(weighed.into_entry());
 
-        self.pool.kept_one();
+        self.kept_one();
         Ok(value)
       }
     }
   }
 }
 
-impl KindStore<IdleFont> {
+impl Pool {
+  pub(crate) fn has_idle(&self, id: u64) -> bool {
+    self.store.peek(&PoolKey::Font(id)).is_some()
+  }
+
   pub(crate) fn looked_up(&self, found: bool) {
-    self.counts().looked_up(found);
+    self.counts(Kind::Fonts).looked_up(found);
   }
 
   /// Counts a font of `bytes` as in use, outside what the pool may evict.
   pub(crate) fn hold(&self, bytes: usize) {
-    self
-      .pool
-      .held_fonts
-      .fetch_add(bytes as u64, Ordering::Relaxed);
-    self.pool.kept_one();
+    self.held_fonts.fetch_add(bytes as u64, Ordering::Relaxed);
+    self.kept_one();
   }
 
   /// Stops counting a font of `bytes` as in use.
   pub(crate) fn release(&self, bytes: usize) {
-    self
-      .pool
-      .held_fonts
-      .fetch_sub(bytes as u64, Ordering::Relaxed);
+    self.held_fonts.fetch_sub(bytes as u64, Ordering::Relaxed);
   }
 
   /// Takes the font `id` names out of the pool, returning its bytes.
   pub(crate) fn take(&self, id: u64) -> Option<usize> {
-    let (_, entry) = self.pool.store.remove(&PoolKey::Font(id))?;
+    let (_, entry) = self.store.remove(&PoolKey::Font(id))?;
 
     Some(entry.bytes)
   }
 
   /// Keeps the font `id` names, no longer in use, as long as the pool has room for it.
   pub(crate) fn keep_idle(&self, id: u64, bytes: usize) {
-    if self.kept() {
+    if self.kept(Kind::Fonts) {
       self.insert(id, Weighed::new(IdleFont, bytes));
     } else {
-      self.pool.lifecycle.evicted(&PoolKey::Font(id));
+      self.lifecycle.evicted(&PoolKey::Font(id));
     }
   }
 
   /// The ids of the fonts evicted since the last call.
   pub(crate) fn take_evicted(&self) -> Vec<u64> {
-    self.pool.lifecycle.evicted_fonts.take()
+    self.lifecycle.evicted_fonts.take()
   }
 }
 
 /// Counts the entries each kind loses to eviction, records the fonts evicted, and releases entries
 /// as `quick_cache`'s default lifecycle does.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct PoolLifecycle {
-  counts: Arc<PerKind<KindCounts>>,
+  counts: Arc<[KindCounts; KINDS]>,
   evicted_fonts: Arc<EvictedFonts>,
   release: DefaultLifecycle<PoolKey, Weighed<PoolEntry>>,
 }
@@ -786,19 +674,9 @@ impl EvictedFonts {
   }
 }
 
-impl Default for PoolLifecycle {
-  fn default() -> Self {
-    Self {
-      counts: Arc::new(PerKind::from_fn(|_| KindCounts::default())),
-      evicted_fonts: Arc::default(),
-      release: DefaultLifecycle::default(),
-    }
-  }
-}
-
 impl PoolLifecycle {
   fn evicted(&self, key: &PoolKey) {
-    self.counts[key.kind()]
+    self.counts[key.kind() as usize]
       .evictions
       .fetch_add(1, Ordering::Relaxed);
 
@@ -1047,531 +925,4 @@ fn guard_wait() -> Option<Duration> {
 }
 
 #[cfg(all(test, feature = "png"))]
-mod tests {
-  use std::{hash::Hasher, sync::Arc};
-
-  use super::*;
-  use crate::geometry::{CoverageMask, Placement};
-  #[cfg(feature = "svg-raster")]
-  use crate::{
-    Fonts,
-    context::BoxStyle,
-    geometry::Size,
-    resources::image::{SvgOp, SvgRaster, SvgRasterizer},
-    style::{Affine, SizingContext},
-    viewport::Viewport,
-  };
-
-  /// PNG bytes that decode to a tiny bitmap.
-  fn png_bytes() -> Vec<u8> {
-    ImageBuffer::new(2, 2).unwrap().encode_png().unwrap()
-  }
-
-  fn sized(width: u32, height: u32) -> SizedKey {
-    SizedKey::new(0, width, height, ImageScalingAlgorithm::Auto)
-  }
-
-  /// Keeps a `side`×`side` buffer for `source`, `width × height × 4` bytes.
-  fn keep_buffer(cache: &Cache, source: u64, side: u32) {
-    let _ = cache.sized(Some(source), sized(side, side), || {
-      Ok(Arc::new(ImageBuffer::new(side, side).unwrap()))
-    });
-  }
-
-  /// A miss on a rayon worker whose same-key computation sits below it on the stack computes its
-  /// own copy instead of waiting for itself.
-  #[cfg(feature = "rayon")]
-  #[test]
-  fn a_worker_never_waits_on_a_key_below_it_on_its_stack() {
-    let (done, finished) = std::sync::mpsc::channel();
-
-    std::thread::spawn(move || {
-      let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .unwrap();
-      let cache = Cache::default();
-
-      pool.install(|| {
-        let _ = cache.sized(Some(1), sized(2, 2), || {
-          rayon::scope(|scope| scope.spawn(|_| keep_buffer(&cache, 1, 2)));
-          Ok(Arc::new(ImageBuffer::new(2, 2).unwrap()))
-        });
-      });
-      let _ = done.send(());
-    });
-
-    assert!(
-      finished
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .is_ok()
-    );
-  }
-
-  /// A sheet large enough to compete with images for the pool.
-  fn keep_sheet(cache: &Cache, seed: u64) -> Arc<StyleSheet> {
-    let source = (0..128)
-      .map(|i| format!(".s{seed}-{i} {{ color: red; padding: 4px }}"))
-      .collect();
-    cache.parse_stylesheet(vec![source])
-  }
-
-  /// Keeps a glyph mask of about `bytes` bytes, unique to `seed`.
-  fn keep_mask(cache: &Cache, seed: u64, bytes: usize) {
-    let placement = Placement {
-      left: 0,
-      top: 0,
-      width: 1,
-      height: 1,
-    };
-
-    cache.glyphs().glyph_mask(seed, || CoverageMask {
-      alpha: vec![0; bytes - ENTRY_OVERHEAD],
-      placement,
-    });
-  }
-
-  /// What `cache` holds of the kinds no mode covers, such as stylesheets.
-  fn other(cache: &Cache) -> CacheKindStats {
-    cache.0.pool.kind_stats()[Kind::Other]
-  }
-
-  fn pool_weight(cache: &Cache) -> u64 {
-    cache.0.pool.store.weight()
-  }
-
-  /// Whether `cache` still keeps the buffer [`keep_buffer`] kept for `source`.
-  fn keeps_buffer(cache: &Cache, source: u64, side: u32) -> bool {
-    cache
-      .0
-      .sized_images
-      .get((source, sized(side, side)))
-      .is_some()
-  }
-
-  #[test]
-  fn decodes_and_reuses_on_hit() {
-    let cache = Cache::default();
-    let bytes = png_bytes();
-
-    let first = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-    let second = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-
-    match (&first, &second) {
-      (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(Arc::ptr_eq(x, y)),
-      _ => panic!("expected encoded bitmaps"),
-    }
-  }
-
-  #[test]
-  fn an_uncached_decode_keeps_nothing() {
-    let cache = Cache::default();
-    let bytes = png_bytes();
-
-    let a = cache.decode_image(&bytes, ImageCacheMode::None).unwrap();
-    let b = cache.decode_image(&bytes, ImageCacheMode::None).unwrap();
-
-    match (&a, &b) {
-      (ImageSource::Bitmap(x), ImageSource::Bitmap(y)) => assert!(!Arc::ptr_eq(x, y)),
-      _ => panic!("expected bitmaps"),
-    }
-  }
-
-  /// A rasterizer that draws nothing, for tests of what the cache keeps.
-  #[cfg(feature = "svg-raster")]
-  struct BlankRasterizer;
-
-  #[cfg(feature = "svg-raster")]
-  impl SvgRasterizer for BlankRasterizer {
-    fn rasterize(
-      &self,
-      _ops: &[SvgOp],
-      _transform: Affine,
-      width: u32,
-      height: u32,
-    ) -> Option<ImageBuffer> {
-      ImageBuffer::new(width, height)
-    }
-  }
-
-  /// The raster an SVG draws is kept in the cache of the render that draws it, not the one that
-  /// decoded it.
-  #[cfg(feature = "svg-raster")]
-  #[test]
-  fn an_svg_raster_is_kept_by_the_render_that_draws_it() {
-    let decoding = Cache::default();
-    let drawing = Cache::default();
-    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
-    let source = decoding.decode_image(svg, ImageCacheMode::Auto).unwrap();
-    let raster = |cache: &Cache| {
-      let host = BoxStyle::builder()
-        .fonts(Fonts::default().snapshot())
-        .sizing(
-          SizingContext::builder()
-            .viewport(Viewport::new((4, 4)))
-            .build(),
-        )
-        .cache(cache.clone())
-        .build();
-
-      let ImageSource::Svg(svg) = &source else {
-        panic!("expected an svg");
-      };
-      let viewport = Size {
-        width: 4.0,
-        height: 4.0,
-      };
-
-      svg
-        .rasterize_cached(
-          SvgRaster::whole(viewport, 4, 4),
-          ImageScalingAlgorithm::Auto,
-          &host,
-          &BlankRasterizer,
-        )
-        .unwrap()
-    };
-
-    assert!(Arc::ptr_eq(&raster(&drawing), &raster(&drawing)));
-    assert!(!Arc::ptr_eq(&raster(&drawing), &raster(&Cache::default())));
-  }
-
-  #[cfg(feature = "svg-raster")]
-  #[test]
-  fn an_svg_raster_without_pixels_is_refused_before_the_rasterizer_runs() {
-    let cache = Cache::default();
-    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
-    let ImageSource::Svg(source) = cache.decode_image(svg, ImageCacheMode::Auto).unwrap() else {
-      panic!("expected an svg");
-    };
-    let host = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((4, 4)))
-          .build(),
-      )
-      .cache(cache.clone())
-      .build();
-    let viewport = Size {
-      width: 4.0,
-      height: 4.0,
-    };
-    let raster = source.rasterize_cached(
-      SvgRaster::whole(viewport, 0, 4),
-      ImageScalingAlgorithm::Auto,
-      &host,
-      &BlankRasterizer,
-    );
-
-    assert!(matches!(raster, Err(ImageError::InvalidPixmapSize)));
-  }
-
-  #[test]
-  #[cfg(feature = "svg")]
-  fn a_cached_svg_reports_its_styles_to_each_render() {
-    let cache = Cache::default();
-    let svg=br#"<svg width="10" height="10"><style>rect { unknown-sheet: 1 }</style><rect style="unknown-attr: 2"/></svg>"#;
-    for _ in 0..2 {
-      let (image, received) = Warnings::collect(|warnings| {
-        cache.decode_image_with_warnings(svg, ImageCacheMode::Auto, None, warnings)
-      });
-      image.unwrap();
-      assert_eq!(received.len(), 2);
-      assert!(received[0].to_string().contains("unknown-attr"));
-      assert!(received[1].to_string().contains("unknown-sheet"));
-    }
-  }
-
-  /// The nested document is read when the outer one is laid out.
-  #[test]
-  #[cfg(feature = "svg")]
-  fn a_kept_svg_layout_repeats_its_warnings_to_each_render() {
-    let cache = Cache::default();
-    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><image width='4' height='4' href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect style='unknown-nested: 1'/></svg>\"/></svg>";
-    let Ok(ImageSource::Svg(source)) = cache.decode_image(svg.as_bytes(), ImageCacheMode::Auto)
-    else {
-      unreachable!("valid svg");
-    };
-
-    for _ in 0..3 {
-      let ((), warnings) = Warnings::collect(|warnings| {
-        let host = BoxStyle::builder()
-          .warnings(warnings.clone())
-          .fonts(Fonts::default().snapshot())
-          .sizing(
-            SizingContext::builder()
-              .viewport(Viewport::new((10, 10)))
-              .build(),
-          )
-          .cache(cache.clone())
-          .build();
-
-        source.picture(
-          &host,
-          Size {
-            width: 10.0,
-            height: 10.0,
-          },
-        );
-      });
-
-      assert_eq!(warnings.len(), 1, "{warnings:?}");
-      assert!(warnings[0].to_string().contains("unknown-nested"));
-    }
-  }
-
-  #[test]
-  fn a_stylesheet_counts_its_parse_warnings() {
-    let cache = Cache::default();
-    let css = "div { unknown: 1 }";
-    cache.parse_stylesheet(vec![css.to_owned()]);
-    assert!(
-      other(&cache).current as usize >= css.len() * 3 + size_of::<Warning>() + "unknown".len()
-    );
-  }
-
-  #[test]
-  fn a_stylesheet_is_parsed_once() {
-    let cache = Cache::default();
-    let sources = vec![".a { color: red; }".to_string()];
-
-    let first = cache.parse_stylesheet(sources.clone());
-    let second = cache.parse_stylesheet(sources);
-
-    assert!(Arc::ptr_eq(&first, &second));
-  }
-
-  #[test]
-  fn an_image_is_encoded_once_for_its_pixels_and_variant() {
-    let cache = Cache::default();
-    let image = |pixel: u8| ImageBuffer::from_premultiplied_rgba(vec![pixel; 16], 2, 2).unwrap();
-    let encode = |label: &'static str| move || Some((label, 1));
-
-    assert_eq!(
-      cache.encoded_image(&image(0), 0, encode("first")),
-      Some("first")
-    );
-    assert_eq!(
-      cache.encoded_image(&image(0), 0, || unreachable!()),
-      Some("first")
-    );
-    assert_eq!(
-      cache.encoded_image(&image(0), 1, encode("variant")),
-      Some("variant")
-    );
-    assert_eq!(
-      cache.encoded_image(&image(1), 0, encode("pixels")),
-      Some("pixels")
-    );
-    assert_eq!(
-      cache.encoded_image(&image(2), 0, || None::<(u8, usize)>),
-      None
-    );
-  }
-
-  /// Two variants that hash alike still encode apart, since a hit compares the variant itself.
-  #[test]
-  fn a_variant_hash_collision_encodes_anew() {
-    #[derive(PartialEq, Eq)]
-    struct Colliding(u8);
-
-    impl Hash for Colliding {
-      fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u8(0);
-      }
-    }
-
-    let cache = Cache::default();
-    let image = ImageBuffer::from_premultiplied_rgba(vec![0; 4], 1, 1).unwrap();
-
-    assert_eq!(
-      cache.encoded_image(&image, Colliding(1), || Some(("one", 1))),
-      Some("one")
-    );
-    assert_eq!(
-      cache.encoded_image(&image, Colliding(2), || Some(("two", 1))),
-      Some("two")
-    );
-    assert_eq!(
-      cache.encoded_image(&image, Colliding(1), || unreachable!()),
-      Some("one")
-    );
-  }
-
-  #[test]
-  fn an_entry_can_fill_the_entire_budget() {
-    let probe = Cache::default();
-
-    keep_buffer(&probe, 1, 5000);
-
-    let cache = CacheOptions::builder()
-      .max_bytes(pool_weight(&probe))
-      .build();
-
-    keep_buffer(&cache, 1, 5000);
-
-    assert!(keeps_buffer(&cache, 1, 5000));
-  }
-
-  #[test]
-  fn pinned_and_leased_fonts_leave_the_budget_available_for_images() {
-    let cache = CacheOptions::builder().max_bytes(2 << 20).build();
-    let lease = cache.fonts().keep(1, 64 << 20);
-
-    drop(cache.fonts().keep(2, 64 << 20));
-    drop(cache.fonts().keep(3, 1 << 20));
-    assert!(cache.fonts().pin(3, true));
-    keep_buffer(&cache, 1, 700);
-
-    assert!(keeps_buffer(&cache, 1, 700));
-    assert!(cache.fonts().is_held(1));
-    assert_eq!(cache.stats().fonts.current, 65 << 20);
-
-    drop(lease);
-
-    assert!(keeps_buffer(&cache, 1, 700));
-    assert_eq!(cache.fonts().take_evicted(), [1, 2]);
-    assert_eq!(cache.stats().fonts.current, 1 << 20);
-  }
-
-  #[test]
-  fn a_zero_size_keeps_nothing() {
-    let cache = CacheOptions::builder().max_bytes(0).build();
-    let bytes = png_bytes();
-    let sheet = || cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
-
-    let a = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-    let b = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-
-    match (&a, &b) {
-      (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(!Arc::ptr_eq(x, y)),
-      _ => panic!("expected encoded bitmaps"),
-    }
-    assert!(!Arc::ptr_eq(&sheet(), &sheet()));
-  }
-
-  #[test]
-  fn a_kind_of_mode_none_keeps_none_of_its_kind() {
-    let cache = CacheOptions::builder().images(ImageCacheMode::None).build();
-    let bytes = png_bytes();
-    let sheet = || cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
-
-    let a = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-    let b = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-
-    match (&a, &b) {
-      (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(!Arc::ptr_eq(x, y)),
-      _ => panic!("expected encoded bitmaps"),
-    }
-    assert!(Arc::ptr_eq(&sheet(), &sheet()));
-  }
-
-  #[test]
-  fn eviction_stays_within_the_size() {
-    let max_bytes = 4096;
-    let cache = CacheOptions::builder().max_bytes(max_bytes).build();
-
-    for source in 0..64 {
-      keep_buffer(&cache, source, 16);
-    }
-
-    assert!(pool_weight(&cache) <= max_bytes);
-  }
-
-  #[test]
-  fn kinds_share_the_pool() {
-    let max_bytes = 4 << 20;
-    let cache = CacheOptions::builder().max_bytes(max_bytes).build();
-    let images_kept = || {
-      (0..4)
-        .filter(|&source| keeps_buffer(&cache, source, 512))
-        .count()
-    };
-
-    for source in 0..4 {
-      keep_buffer(&cache, source, 512);
-    }
-    assert!(pool_weight(&cache) > 3 << 20);
-
-    for seed in 0..64 {
-      keep_sheet(&cache, seed);
-    }
-
-    assert!(images_kept() < 4);
-    assert!(Arc::ptr_eq(
-      &keep_sheet(&cache, 63),
-      &keep_sheet(&cache, 63)
-    ));
-    assert!(pool_weight(&cache) <= max_bytes);
-  }
-
-  #[test]
-  fn stats_count_each_kind_apart() {
-    let cache = CacheOptions::builder().max_bytes(1 << 20).build();
-    let bytes = png_bytes();
-
-    for _ in 0..2 {
-      cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-      keep_sheet(&cache, 0);
-    }
-
-    let stats = cache.stats();
-
-    assert_eq!((stats.images.hits, stats.images.misses), (1, 1));
-    let sheets = other(&cache);
-
-    assert_eq!((sheets.hits, sheets.misses), (1, 1));
-    assert_eq!(sheets.evictions, 0);
-    assert!(sheets.current > 0);
-    assert_eq!(stats.memory.current, stats.images.current + sheets.current);
-
-    for source in 0..8 {
-      keep_buffer(&cache, source, 256);
-    }
-
-    let stats = cache.stats();
-
-    assert!(stats.images.evictions >= 4, "{}", stats.images.evictions);
-    assert!(stats.memory.current <= 1 << 20);
-    assert!(stats.memory.high >= stats.memory.current);
-  }
-
-  /// Sets the old process-wide glyph size, which every cache built after it in this process takes.
-  #[test]
-  fn the_old_glyph_setter_turns_glyphs_off_at_zero() {
-    let keeps_glyphs = |cache: Cache| {
-      keep_mask(&cache, 0, 4 << 10);
-      cache.stats().glyphs.current > 0
-    };
-
-    #[allow(deprecated)]
-    glyph_cache::set_glyph_cache_max_bytes(0);
-
-    let off = keeps_glyphs(Cache::default());
-    let kept = keeps_glyphs(CacheOptions::builder().glyphs(ImageCacheMode::Auto).build());
-
-    #[allow(deprecated)]
-    glyph_cache::set_glyph_cache_max_bytes(8 << 20);
-
-    assert!(!off);
-    assert!(kept);
-    assert!(keeps_glyphs(Cache::default()));
-  }
-
-  #[test]
-  fn a_shared_cache_is_one_cache() {
-    let bytes = png_bytes();
-    let first = Cache::shared()
-      .decode_image(&bytes, ImageCacheMode::Auto)
-      .unwrap();
-    let second = Cache::shared()
-      .decode_image(&bytes, ImageCacheMode::Auto)
-      .unwrap();
-
-    match (&first, &second) {
-      (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(Arc::ptr_eq(x, y)),
-      _ => panic!("expected encoded bitmaps"),
-    }
-  }
-}
+mod tests;

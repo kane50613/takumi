@@ -31,10 +31,13 @@ pub(crate) fn composite_premultiplied_over_color(dst: &mut [[u8; 4]], color: [u8
     0 => {}
     u8::MAX => dst.fill(color),
     _ => {
-      let run = [color; MASK_RUN];
-
-      for chunk in dst.chunks_mut(MASK_RUN) {
-        composite_premultiplied_over_row(chunk, &run[..chunk.len()]);
+      let inverse = 255 - color[3];
+      for pixel in dst {
+        *pixel = if pixel[3] == 0 {
+          color
+        } else {
+          array::from_fn(|i| color[i].saturating_add(mul_div_255(pixel[i], inverse)))
+        };
       }
     }
   }

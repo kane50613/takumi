@@ -86,6 +86,24 @@ pub(crate) fn join_fragmentainer_break_values(
   }
 }
 
+/// The break values before and after a child of `style` laid out as `result`, joined with those its
+/// content propagated, for children that sit side by side.
+pub(crate) fn child_break_values(
+  style: &LayoutStyle,
+  result: &LayoutResult,
+) -> (BreakBetween, BreakBetween) {
+  (
+    join_fragmentainer_break_values(
+      style.breaks.break_before,
+      result.break_info.initial_break_before.unwrap_or_default(),
+    ),
+    join_fragmentainer_break_values(
+      style.breaks.break_after,
+      result.break_info.final_break_after.unwrap_or_default(),
+    ),
+  )
+}
+
 /// Blink's `IsForcedBreakValue`, for pages.
 pub(crate) fn is_forced_break_value(space: &ConstraintSpace, value: BreakBetween) -> bool {
   space.has_block_fragmentation() && value.forces_page_break()

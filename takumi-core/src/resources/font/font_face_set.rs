@@ -19,7 +19,7 @@ use crate::{
     font_custom_platform_data::{FontCustomPlatformData, UNITS_PER_EM_RANGE},
     font_face::{FontFace, PendingSource},
   },
-  resources::cache::{Allocation, KindStore, Weighed},
+  resources::cache::{Allocation, Pool, Weighed},
   style::{
     StyleSheet,
     rules::font_face_rule::{FontFaceRule, FontFaceSrc},
@@ -36,7 +36,7 @@ pub(super) enum FontFile {
 
 /// Registries made from local or pending sources. Only the host's file list and active
 /// renders hold downloaded faces, so forgetting the last URL releases the file.
-pub(crate) type DocumentRegistries = KindStore<Arc<FontRegistry>>;
+pub(crate) type DocumentRegistries = Pool;
 
 /// What a document's faces are made of: the registry they extend, and each face's descriptors,
 /// the source it reaches as written, and the id of the file that source loaded.

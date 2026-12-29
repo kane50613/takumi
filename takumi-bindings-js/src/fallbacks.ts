@@ -1,9 +1,10 @@
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import { getEmojiUrl } from "@takumi-rs/helpers/renderer";
+import type { Fallback } from "./image";
 import type { Awaitable, FontLoader } from "./renderer";
 
 /** A grapheme no font of a render draws, by the presentation font fallback gives it. */
-export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; grapheme: string };
+export type { Fallback } from "./image";
 
 /** A font that loads with the render, or the image a grapheme draws as. */
 export type FallbackAsset =

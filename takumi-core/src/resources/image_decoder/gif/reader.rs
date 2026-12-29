@@ -124,7 +124,7 @@ impl<'a> Reader<'a> {
     Ok(())
   }
 
-  pub(super) fn at_end(&self) -> bool {
+  fn at_end(&self) -> bool {
     self.rest.first() == Some(&0x3B)
   }
 

@@ -4,6 +4,7 @@ use std::{cell::OnceCell, rc::Rc};
 
 use super::{
   font_cache::FontCache,
+  font_custom_platform_data::FontPlatformData,
   font_data_for_range_set::FontDataForRangeSet,
   font_description::FontFallbackKey,
   font_face::{FaceData, PendingSource},
@@ -14,7 +15,7 @@ use super::{
 };
 use crate::{
   diagnostics::{WarningKind, Warnings},
-  resources::font::{Fonts, MatchedFace},
+  resources::font::Fonts,
   style::{FontFamilyToken, GenericFamilyType},
 };
 
@@ -80,16 +81,16 @@ pub(crate) struct FontFallbackList {
 
 impl FontFallbackList {
   pub(crate) fn new(fonts: &Fonts, key: &FontFallbackKey, warnings: &Warnings) -> Self {
-    let simple_font_data = |face: MatchedFace| {
+    let simple_font_data = |face: FontPlatformData| {
       SimpleFontData::new(face, key.computed_size, key.specified_size).map(Rc::new)
     };
-    let font_data = |face: FaceData<MatchedFace>| match face {
+    let font_data = |face: FaceData<FontPlatformData>| match face {
       FaceData::Loaded(face) => simple_font_data(face).map(FaceData::Loaded),
       FaceData::Pending(face) => Some(FaceData::Pending(face)),
     };
-    let resolve = |faces: Vec<FaceData<MatchedFace>>| {
+    let resolve = |faces: Vec<FaceData<FontPlatformData>>| {
       if let [FaceData::Loaded(face)] = faces.as_slice()
-        && face.unicode_range.is_none()
+        && face.unicode_range.is_entire_range()
       {
         return simple_font_data(face.clone()).map(FontData::Simple);
       }

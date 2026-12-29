@@ -1,48 +1,30 @@
-export type { TakumiWarning } from "@takumi-rs/bindings-js";
 import initWasm, {
   type InitInput,
   type InitOutput,
   type SyncInitInput,
   initSync as initWasmSync,
   Renderer as RendererInternal,
-  type CacheStats,
-  type MeasuredNode,
   type Node,
-  type RegisteredFamily,
   type RendererOptions,
-  type RenderAnimationOptions as RenderAnimationOptionsInternal,
-  type RenderOptions as RenderOptionsInternal,
-  type SvgRenderOptions as SvgRenderOptionsInternal,
 } from "../pkg/takumi_wasm";
-
-export * from "../pkg/takumi_wasm";
-
 import {
-  FontRegistry,
+  ImageRenderer,
   WasmModule,
-  Prepared,
-  prepareSource,
-  needsArgs,
-  readSource,
-  splitExtras,
-  renderPrepared,
-  type WarningOptions,
-  withWarnings,
-  toNativeSource,
+  type PreparedRenderOptions,
+  type PreparedSource,
+  type RenderOptions,
 } from "@takumi-rs/bindings-js";
-import type {
-  BackendAnimationOptions,
-  BackendPrepareAnimationOptions,
-  BackendPreparedRenderOptions,
-  BackendPrepareOptions,
-  BackendRenderOptions,
-  BackendSvgOptions,
-  FontLoader,
-  JsonSource,
-  RegisteredFamilyLike,
-} from "@takumi-rs/bindings-js";
-
+export type { TakumiWarning } from "@takumi-rs/bindings-js";
+export * from "../pkg/takumi_wasm";
 export type {
+  RenderOptions,
+  RenderAnimationOptions,
+  SvgRenderOptions,
+  PrepareOptions,
+  PreparedRenderOptions,
+  PrepareAnimationOptions,
+  PreparedSource,
+  PreparedAnimation,
   AnimationOutputFormatOptions,
   FontLoader,
   ImageLoader,
@@ -58,26 +40,6 @@ export type {
   FallbacksLoader,
 } from "@takumi-rs/bindings-js";
 export { defaultFallbacks, Prepared } from "@takumi-rs/bindings-js";
-
-export type RenderOptions = BackendRenderOptions<RenderOptionsInternal>;
-export type RenderAnimationOptions = BackendAnimationOptions<RenderAnimationOptionsInternal>;
-export type SvgRenderOptions = BackendSvgOptions<SvgRenderOptionsInternal>;
-export type PrepareOptions = BackendPrepareOptions<RenderOptionsInternal>;
-export type PreparedRenderOptions = BackendPreparedRenderOptions<RenderOptionsInternal>;
-export type PrepareAnimationOptions =
-  BackendPrepareAnimationOptions<RenderAnimationOptionsInternal>;
-
-/** A source {@link Renderer.prepare} readied, with its fonts and images loaded. */
-export type PreparedSource = Prepared<
-  Node | string | JsonSource,
-  Omit<RenderOptionsInternal, "images" | "fontFamilies">
->;
-
-/** An animation {@link Renderer.prepareAnimation} readied, with its fonts and images loaded. */
-export type PreparedAnimation = Prepared<
-  RenderAnimationOptionsInternal["scenes"],
-  Omit<RenderAnimationOptionsInternal, "images" | "fontFamilies" | "scenes">
->;
 
 const wasm = new WasmModule<InitInput, SyncInitInput, InitOutput>(initWasm, initWasmSync);
 
@@ -98,178 +60,20 @@ export function initSync(source: { module: SyncInitInput } | SyncInitInput): Ini
 
 export default init;
 
-export class Renderer {
-  private inner: RendererInternal;
-  private fonts: FontRegistry<RegisteredFamily>;
-
+export class Renderer extends ImageRenderer<Uint8Array<ArrayBuffer>, RendererInternal> {
   constructor(options?: RendererOptions) {
-    this.inner = new RendererInternal(options);
-    this.fonts = new FontRegistry(this.inner);
+    super(new RendererInternal(options));
   }
-
-  /** Reads what `source` needs under `options`, then loads its font subsets and fetches its images. */
-  prepare(source: Node | string, options?: PrepareOptions): Promise<PreparedSource> {
-    const { extras, layout } = splitExtras(options ?? {});
-    const native = toNativeSource(source);
-
-    return prepareSource(this.fonts, native, layout, extras, (request) =>
-      this.inner.needs(native, ...needsArgs(layout, request)),
-    );
-  }
-
-  render(source: PreparedSource, options?: PreparedRenderOptions): Promise<Uint8Array<ArrayBuffer>>;
-  render(source: Node | string, options?: RenderOptions): Promise<Uint8Array<ArrayBuffer>>;
-  async render(
-    source: PreparedSource | Node | string,
-    options: RenderOptions = {},
-  ): Promise<Uint8Array<ArrayBuffer>> {
-    options = withWarnings(options, source instanceof Prepared ? undefined : "render");
-    return renderPrepared(
-      this.fonts,
-      source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared
-        ? options
-        : { signal: options.signal, onWarning: options.onWarning },
-      (native, opts) => this.inner.render(native, opts),
-    );
-  }
-
   renderAsDataUrl(source: PreparedSource, options?: PreparedRenderOptions): Promise<string>;
   renderAsDataUrl(source: Node | string, options?: RenderOptions): Promise<string>;
-  async renderAsDataUrl(
+  renderAsDataUrl(
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
   ): Promise<string> {
-    options = withWarnings(options, source instanceof Prepared ? undefined : "renderAsDataUrl");
-    return renderPrepared(
-      this.fonts,
-      source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared
-        ? options
-        : { signal: options.signal, onWarning: options.onWarning },
-      (native, opts) => this.inner.renderAsDataUrl(native, opts),
+    return this.draw("renderAsDataUrl", source, options, (native, opts) =>
+      this.inner.renderAsDataUrl(native, opts),
     );
   }
-
-  renderSvg(
-    source: PreparedSource,
-    options?: WarningOptions & { signal?: AbortSignal },
-  ): Promise<string>;
-  renderSvg(source: Node | string, options?: SvgRenderOptions): Promise<string>;
-  async renderSvg(
-    source: PreparedSource | Node | string,
-    options: SvgRenderOptions = {},
-  ): Promise<string> {
-    options = withWarnings(options, source instanceof Prepared ? undefined : "renderSvg");
-    return renderPrepared(
-      this.fonts,
-      source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared
-        ? options
-        : { signal: options.signal, onWarning: options.onWarning },
-      (native, opts) => this.inner.renderSvg(native, opts),
-    );
-  }
-
-  measure(
-    source: PreparedSource,
-    options?: WarningOptions & { signal?: AbortSignal },
-  ): Promise<MeasuredNode>;
-  measure(source: Node | string, options?: RenderOptions): Promise<MeasuredNode>;
-  async measure(
-    source: PreparedSource | Node | string,
-    options: RenderOptions = {},
-  ): Promise<MeasuredNode> {
-    options = withWarnings(options, source instanceof Prepared ? undefined : "measure");
-    return renderPrepared(
-      this.fonts,
-      source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared
-        ? options
-        : { signal: options.signal, onWarning: options.onWarning },
-      (native, opts) => this.inner.measure(native, opts),
-    );
-  }
-
-  /** `source` read under `options` without fetching, for {@link render} and its siblings. */
-  private read(
-    source: Node | string,
-    options: RenderOptions | SvgRenderOptions,
-  ): Promise<PreparedSource> {
-    const { extras, layout } = splitExtras(options);
-    const native = toNativeSource(source);
-
-    return readSource(this.fonts, native, layout, extras, (request) =>
-      this.inner.needs(native, ...needsArgs(layout, request)),
-    );
-  }
-
-  /** Reads what every scene needs under `options`, then loads their font subsets and fetches their images. */
-  prepareAnimation(options: PrepareAnimationOptions): Promise<PreparedAnimation> {
-    return this.readAnimation(options, prepareSource);
-  }
-
-  renderAnimation(
-    source: PreparedAnimation,
-    options?: WarningOptions & { signal?: AbortSignal },
-  ): Promise<Uint8Array<ArrayBuffer>>;
-  renderAnimation(options: RenderAnimationOptions): Promise<Uint8Array<ArrayBuffer>>;
-  async renderAnimation(
-    source: PreparedAnimation | RenderAnimationOptions,
-    options: WarningOptions & { signal?: AbortSignal } = {},
-  ): Promise<Uint8Array<ArrayBuffer>> {
-    const input = source instanceof Prepared ? source : withWarnings(source, "renderAnimation");
-    const call = input instanceof Prepared ? options : input;
-    const prepared =
-      input instanceof Prepared ? input : await this.readAnimation(input, readSource);
-
-    return renderPrepared(
-      this.fonts,
-      prepared,
-      { signal: call.signal, onWarning: call.onWarning },
-      (scenes, opts) => this.inner.renderAnimation({ ...opts, scenes }),
-    );
-  }
-
-  /** The scenes of `options` read with `collect`, which fetches their images when it prepares them. */
-  private readAnimation(
-    options: PrepareAnimationOptions | RenderAnimationOptions,
-    collect: typeof prepareSource,
-  ): Promise<PreparedAnimation> {
-    const {
-      extras,
-      layout: { scenes, ...layout },
-    } = splitExtras(options);
-    const sources = scenes.map((scene) => ({ ...scene, node: toNativeSource(scene.node) }));
-
-    return collect(this.fonts, sources, layout, extras, (request) =>
-      this.inner.animationNeeds(...needsArgs({ ...layout, scenes: sources }, request)),
-    );
-  }
-
-  registerFont(font: FontLoader): Promise<RegisteredFamily[]> {
-    return this.fonts.register(font);
-  }
-
-  /**
-   * Removes every face registered under the family `name`, from any `registerFont` call and each
-   * `unicodeRange` subset alike; returns whether it had any. Takes a family `registerFont` returned
-   * as well. A later render that lists one of its fonts registers it again.
-   */
-  unregisterFont(family: RegisteredFamilyLike): boolean {
-    return this.inner.unregisterFont(family.name);
-  }
-
-  /** What the renderer's caches hold and how their lookups went since it was created. */
-  cacheStats(): CacheStats {
-    return this.inner.cacheStats();
-  }
-
-  /** Removes every registered font, leaving the bundled fallback font. */
-  clearFonts(): void {
-    this.inner.clearFonts();
-  }
-
   /** Releases the underlying wasm renderer's memory. */
   free(): void {
     this.inner.free();

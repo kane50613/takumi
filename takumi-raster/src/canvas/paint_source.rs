@@ -1,7 +1,7 @@
 use takumi_core::{geometry::Size, resources::image::within_raster_pixel_budget};
 
 use crate::{
-  BackgroundTile, BilinearRows, ColorTile, GradientRows, SampledBitmapView,
+  BackgroundTile, BilinearRows, GradientRows, GradientTile, SampledBitmapView,
   pixmap::{Pixmap, PixmapRef},
   style::ImageScalingAlgorithm,
 };
@@ -9,8 +9,10 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(crate) enum PaintSource<'a> {
   Pixmap(PixmapRef<'a>),
-  BackgroundTile(&'a BackgroundTile),
-  ColorTile(&'a ColorTile),
+  Color([u8; 4], Size<u32>),
+  Gradient(&'a GradientTile),
+  Bitmap(SampledBitmapView<'a>),
+  Padded(&'a PaddedTile<'a>),
 }
 
 impl<'a> PaintSource<'a> {
@@ -21,154 +23,74 @@ impl<'a> PaintSource<'a> {
     samples: impl FnOnce() -> u64,
     algorithm: ImageScalingAlgorithm,
     raster: &'a mut Option<Pixmap>,
-  ) -> ResolvedSource<'a> {
-    let resolved = self.resolve();
-    let Self::BackgroundTile(tile) = self else {
-      return resolved;
-    };
-
-    if !tile.needs_sampling() || matches!(resolved, ResolvedSource::Direct(Self::Pixmap(_))) {
-      return resolved;
+  ) -> Self {
+    if !matches!(self, Self::Gradient(_) | Self::Bitmap(_)) {
+      return self;
     }
-
     let taps = if matches!(algorithm, ImageScalingAlgorithm::Pixelated) {
       1
     } else {
       4
     };
-    let size = Size::new(tile.width(), tile.height());
+    let size = self.size();
 
     if u64::from(size.width) * u64::from(size.height) <= samples() * taps
       && within_raster_pixel_budget(size.width, size.height)
-      && let Some(pixmap) = tile.rasterize()
+      && let Some(pixmap) = self.rasterize(size)
     {
       return raster.insert(pixmap).as_ref().into();
     }
 
-    resolved
+    self
   }
 
-  pub(crate) fn width(self) -> u32 {
-    match self {
-      Self::Pixmap(pixmap) => pixmap.width(),
-      Self::BackgroundTile(tile) => tile.width(),
-      Self::ColorTile(tile) => tile.width(),
+  fn rasterize(self, size: Size<u32>) -> Option<Pixmap> {
+    let mut pixmap = Pixmap::new(size)?;
+    self.fill(&mut pixmap, 0, 0);
+    Some(pixmap)
+  }
+
+  pub(crate) fn fill(self, pixmap: &mut Pixmap, left: u32, top: u32) {
+    let width = pixmap.width();
+    let rows = self.rows(left, width);
+    for (y, row) in pixmap
+      .pixels_mut()
+      .chunks_exact_mut(width as usize)
+      .enumerate()
+    {
+      rows.fill(top + y as u32, row);
     }
   }
 
-  pub(crate) fn height(self) -> u32 {
+  pub(crate) fn size(self) -> Size<u32> {
     match self {
-      Self::Pixmap(pixmap) => pixmap.height(),
-      Self::BackgroundTile(tile) => tile.height(),
-      Self::ColorTile(tile) => tile.height(),
+      Self::Pixmap(p) => p.size(),
+      Self::Color(_, size) => size,
+      Self::Gradient(tile) => Size::new(tile.width(), tile.height()),
+      Self::Bitmap(view) => view.size(),
+      Self::Padded(tile) => Size::new(tile.width(), tile.height()),
     }
   }
 
   pub(crate) fn get_pixel(self, x: u32, y: u32) -> [u8; 4] {
     match self {
-      Self::Pixmap(pixmap) => {
-        let width = pixmap.width();
-        let height = pixmap.height();
-        if x >= width || y >= height {
-          return [0; 4];
-        }
-        let index = (y * width + x) as usize;
-        pixmap.pixels()[index]
-      }
-      Self::BackgroundTile(tile) => tile.get_pixel(x, y),
-      Self::ColorTile(tile) => tile.get_pixel(x, y),
-    }
-  }
-
-  /// The form pixel loops sample from, resolved once. Loops reading more than one pixel resolve first.
-  pub(crate) fn resolve(self) -> ResolvedSource<'a> {
-    let Self::BackgroundTile(tile) = self else {
-      return ResolvedSource::Direct(self);
-    };
-
-    match tile {
-      BackgroundTile::Pixmap(source) => ResolvedSource::Direct(Self::Pixmap(source.as_ref())),
-      _ => match tile.sampled_bitmap_view() {
-        Some(view) => match view.identity_source() {
-          Some(source) => ResolvedSource::Direct(Self::Pixmap(source)),
-          None => ResolvedSource::Bitmap(view),
-        },
-        None => ResolvedSource::Direct(self),
-      },
-    }
-  }
-
-  /// Rows for destination columns `x_start..x_start + width`, resolved once so
-  /// every row fill reads pixels the cheapest way the source allows.
-  pub(crate) fn rows(self, x_start: u32, width: u32) -> RowSource<'a> {
-    if let Some(color) = self.premultiplied_constant() {
-      return RowSource::Constant(color);
-    }
-
-    match self.resolve() {
-      ResolvedSource::Direct(Self::Pixmap(source)) => RowSource::Copy { source, x_start },
-      ResolvedSource::Direct(Self::BackgroundTile(BackgroundTile::Gradient(tile))) => {
-        RowSource::Gradient(tile.rows(x_start, width))
-      }
-      ResolvedSource::Bitmap(view) => {
-        if let Some(rows) = view.bilinear_rows(x_start, width) {
-          return RowSource::Bilinear(rows);
-        }
-        RowSource::Sampled {
-          source: ResolvedSource::Bitmap(view),
-          x_start,
-        }
-      }
-      source => RowSource::Sampled { source, x_start },
-    }
-  }
-
-  pub(crate) fn as_pixmap_ref(self) -> Option<PixmapRef<'a>> {
-    match self.resolve() {
-      ResolvedSource::Direct(Self::Pixmap(source)) => Some(source),
-      _ => None,
-    }
-  }
-
-  pub(crate) fn premultiplied_constant(self) -> Option<[u8; 4]> {
-    match self {
-      Self::ColorTile(tile) => Some(tile.get_pixel(0, 0)),
-      Self::BackgroundTile(BackgroundTile::Color(tile)) => Some(tile.get_pixel(0, 0)),
-      _ => None,
-    }
-  }
-}
-
-/// A [`PaintSource`] after [`PaintSource::resolve`].
-#[derive(Clone, Copy)]
-pub(crate) enum ResolvedSource<'a> {
-  Direct(PaintSource<'a>),
-  Bitmap(SampledBitmapView<'a>),
-  Padded(PaddedTile<'a>),
-}
-
-impl ResolvedSource<'_> {
-  pub(crate) fn width(self) -> u32 {
-    match self {
-      Self::Direct(source) => source.width(),
-      Self::Bitmap(view) => view.size().width,
-      Self::Padded(tile) => tile.width(),
-    }
-  }
-
-  pub(crate) fn height(self) -> u32 {
-    match self {
-      Self::Direct(source) => source.height(),
-      Self::Bitmap(view) => view.size().height,
-      Self::Padded(tile) => tile.height(),
-    }
-  }
-
-  pub(crate) fn get_pixel(self, x: u32, y: u32) -> [u8; 4] {
-    match self {
-      Self::Direct(source) => source.get_pixel(x, y),
+      Self::Pixmap(p) => p.pixels()[y as usize * p.width() as usize + x as usize],
+      Self::Color(color, _) => color,
+      Self::Gradient(tile) => tile.get_pixel(x, y),
       Self::Bitmap(view) => view.sample(x, y),
       Self::Padded(tile) => tile.get_pixel(x, y),
+    }
+  }
+
+  pub(crate) fn rows(self, x_start: u32, width: u32) -> RowSource<'a> {
+    match self {
+      Self::Color(color, _) => RowSource::Constant(color),
+      Self::Pixmap(source) => RowSource::Copy { source, x_start },
+      Self::Gradient(tile) => RowSource::Gradient(tile.rows(x_start, width)),
+      Self::Bitmap(view) if let Some(rows) = view.bilinear_rows(x_start, width) => {
+        RowSource::Bilinear(rows)
+      }
+      source => RowSource::Sampled { source, x_start },
     }
   }
 }
@@ -187,11 +109,11 @@ impl<'a> PaddedTile<'a> {
   }
 
   pub(crate) fn width(self) -> u32 {
-    self.source.width() + 2
+    self.source.size().width + 2
   }
 
   pub(crate) fn height(self) -> u32 {
-    self.source.height() + 2
+    self.source.size().height + 2
   }
 
   pub(crate) fn get_pixel(self, x: u32, y: u32) -> [u8; 4] {
@@ -203,8 +125,8 @@ impl<'a> PaddedTile<'a> {
       index if index > len => None,
       index => Some(index - 1),
     };
-    let x = wrap(x, self.source.width(), self.spacing.width);
-    let y = wrap(y, self.source.height(), self.spacing.height);
+    let x = wrap(x, self.source.size().width, self.spacing.width);
+    let y = wrap(y, self.source.size().height, self.spacing.height);
 
     match x.zip(y) {
       Some((x, y)) => self.source.get_pixel(x, y),
@@ -241,7 +163,7 @@ pub(crate) enum RowSource<'a> {
   Constant([u8; 4]),
   Gradient(GradientRows<'a>),
   Sampled {
-    source: ResolvedSource<'a>,
+    source: PaintSource<'a>,
     x_start: u32,
   },
 }
@@ -266,12 +188,6 @@ impl RowSource<'_> {
   }
 }
 
-impl<'a> From<PixmapRef<'a>> for ResolvedSource<'a> {
-  fn from(value: PixmapRef<'a>) -> Self {
-    Self::Direct(PaintSource::Pixmap(value))
-  }
-}
-
 impl<'a> From<PixmapRef<'a>> for PaintSource<'a> {
   fn from(value: PixmapRef<'a>) -> Self {
     Self::Pixmap(value)
@@ -286,12 +202,16 @@ impl<'a> From<&'a Pixmap> for PaintSource<'a> {
 
 impl<'a> From<&'a BackgroundTile> for PaintSource<'a> {
   fn from(value: &'a BackgroundTile) -> Self {
-    Self::BackgroundTile(value)
-  }
-}
-
-impl<'a> From<&'a ColorTile> for PaintSource<'a> {
-  fn from(value: &'a ColorTile) -> Self {
-    Self::ColorTile(value)
+    match value {
+      BackgroundTile::Color(color, size) => Self::Color(*color, *size),
+      BackgroundTile::Gradient(tile) => Self::Gradient(tile),
+      BackgroundTile::Pixmap(pixmap) => pixmap.into(),
+      BackgroundTile::SampledBitmap { .. } => match value.sampled_bitmap_view() {
+        Some(view) => view
+          .identity_source()
+          .map_or(Self::Bitmap(view), Self::Pixmap),
+        None => Self::Color([0; 4], Size::new(value.width(), value.height())),
+      },
+    }
   }
 }

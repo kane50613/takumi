@@ -31,7 +31,10 @@ use super::{
   },
 };
 use crate::{
-  resources::font::{FontBlob, SharedBytes, has_color_table},
+  resources::{
+    font::{FontBlob, SharedBytes, has_color_table},
+    unicode_range::UnicodeRangeSet,
+  },
   style::FontOpticalSizing,
 };
 
@@ -119,6 +122,7 @@ pub(crate) struct FontCustomPlatformData {
 /// Blink's `FontPlatformData`, as far as a registered face's instance goes.
 #[derive(Clone, Debug)]
 pub(crate) struct FontPlatformData {
+  pub(crate) unicode_range: UnicodeRangeSet,
   pub(crate) typeface: Arc<FontCustomPlatformData>,
   pub(crate) synthetic_bold: bool,
   pub(crate) synthetic_italic: bool,
@@ -457,6 +461,7 @@ impl FontCustomPlatformData {
     }
 
     FontPlatformData {
+      unicode_range: UnicodeRangeSet::default(),
       typeface: Arc::clone(self),
       synthetic_bold: synthetic_bold && !self.is_bold(),
       synthetic_italic: synthetic_italic && !self.is_italic(),

@@ -10,7 +10,7 @@ use std::{
 
 use rustc_hash::FxHashMap;
 
-use crate::resources::cache::KindStore;
+use crate::resources::cache::Pool;
 
 /// The font files a host holds, each evicted on its own once no lease or pin keeps it. The cache
 /// never touches a registry. The host takes what was evicted with [`Self::take_evicted`] and
@@ -18,7 +18,7 @@ use crate::resources::cache::KindStore;
 #[derive(Clone)]
 pub struct HeldFonts {
   held: Arc<Mutex<HeldById>>,
-  idle: KindStore<IdleFont>,
+  idle: Arc<Pool>,
 }
 
 type HeldById = FxHashMap<u64, HeldFont>;
@@ -59,7 +59,7 @@ impl Drop for FontLease {
 }
 
 impl HeldFonts {
-  pub(crate) fn new(idle: KindStore<IdleFont>) -> Self {
+  pub(crate) fn new(idle: Arc<Pool>) -> Self {
     Self {
       held: Arc::default(),
       idle,
@@ -164,7 +164,9 @@ impl HeldFonts {
   pub fn forget(&self, id: u64) {
     match self.lock().remove(&id) {
       Some(font) => self.idle.release(font.bytes),
-      None => self.idle.remove(id),
+      None => {
+        self.idle.take(id);
+      }
     }
   }
 
@@ -181,7 +183,7 @@ impl HeldFonts {
 
     evicted.sort_unstable();
     evicted.dedup();
-    evicted.retain(|id| !held.contains_key(id) && self.idle.peek(*id).is_none());
+    evicted.retain(|id| !held.contains_key(id) && !self.idle.has_idle(*id));
 
     evicted
   }
@@ -198,7 +200,7 @@ mod tests {
 
   /// Whether `cache` holds the font `id` names, which counts as no lookup.
   fn holds(cache: &Cache, id: u64) -> bool {
-    cache.fonts().is_held(id) || cache.fonts().idle.peek(id).is_some()
+    cache.fonts().is_held(id) || cache.fonts().idle.has_idle(id)
   }
 
   fn cache(max_bytes: u64, fonts: ImageCacheMode) -> Cache {
