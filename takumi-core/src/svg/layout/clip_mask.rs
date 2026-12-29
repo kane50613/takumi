@@ -4,7 +4,7 @@ use std::{collections::HashSet, rc::Rc};
 
 use super::{
   Scope, SvgLayout,
-  object::{Container, LayoutClip, LayoutMask, LayoutObject, Units},
+  object::{Container, LayoutClip, LayoutMask, Units},
 };
 use crate::{
   geometry::Rect,
@@ -99,11 +99,11 @@ impl SvgLayout<'_> {
     };
     let mut clip_scope = scope.clone();
 
-    clip_scope.parent_clip_path = Some(link);
+    clip_scope.in_clip_path = true;
 
     let mut root = Container::new(Affine::IDENTITY);
 
-    self.convert_clip_path_children(link, &styled.context, &clip_scope, &mut root);
+    self.convert_children(link, &styled.context, &clip_scope, &mut root);
 
     // A clip path without children is invalid.
     if !root.has_children() {
@@ -171,7 +171,7 @@ impl SvgLayout<'_> {
   }
 
   /// Whether the resource at `id` is in bounding box units, and the resource it chains to.
-  fn bounding_box_step(&self, resource: Resource, id: usize) -> (bool, Option<usize>) {
+  fn bounding_box_step(&mut self, resource: Resource, id: usize) -> (bool, Option<usize>) {
     match resource {
       Resource::ClipPath => {
         let own = self.attribute(id, "clipPathUnits") == Some("objectBoundingBox");
@@ -187,7 +187,8 @@ impl SvgLayout<'_> {
         let own = self.attribute(id, "maskUnits") != Some("userSpaceOnUse")
           || self.attribute(id, "maskContentUnits") == Some("objectBoundingBox");
 
-        (own, self.mask_reference(self.styled_in_place(id).style()))
+        let styled = self.styled_in_place(id);
+        (own, self.mask_reference(styled.style()))
       }
     }
   }
@@ -318,7 +319,7 @@ impl SvgLayout<'_> {
 
     if let Some(mut group) = sub_root {
       group.finish();
-      root.children.push(LayoutObject::Container(Box::new(group)));
+      root.push_group(group);
     }
 
     root.finish();

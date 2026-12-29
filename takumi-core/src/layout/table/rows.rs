@@ -2,7 +2,7 @@
 //! [`table_layout_utils.cc`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/table/table_layout_utils.cc),
 //! under the notice in LICENSE-CHROMIUM.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, slice};
 
 use crate::{
   layout::content_alignment::BlockContentAlignment, layout_unit::LayoutUnit, sort_key::sort_by_key,
@@ -88,7 +88,6 @@ pub(crate) struct Section {
   pub(crate) percent: Option<f32>,
   pub(crate) is_constrained: bool,
   pub(crate) is_tbody: bool,
-  pub(super) needs_redistribution: bool,
 }
 
 /// Blink's `ComputeCellBlockSize`: the block size the rows a cell spans give it, and whether that
@@ -126,187 +125,133 @@ pub(super) fn cell_block_size(
   (block_size, !is_initial_block_size_definite)
 }
 
-/// Blink's `DistributeExcessBlockSizeToRows`.
-fn distribute_excess_block_size_to_rows(
-  start_row: usize,
-  row_count: usize,
-  desired_block_size: LayoutUnit,
-  is_rowspan_distribution: bool,
-  block_border_spacing: LayoutUnit,
-  percentage_resolution_block_size: Option<LayoutUnit>,
-  rows: &mut [Row],
+/// Hands `amount` out to the `targets` among `boxes`, each its `share`, and what rounding leaves to
+/// the last.
+fn share_out<T>(
+  boxes: &mut [T],
+  targets: &[usize],
+  amount: LayoutUnit,
+  block_size: impl Fn(&mut T) -> &mut LayoutUnit,
+  share: impl Fn(&T) -> LayoutUnit,
 ) {
-  if row_count == 0 {
+  let Some(&last) = targets.last() else {
     return;
-  }
-  let end_row = start_row + row_count;
-  let deficit = |row: &Row, basis: LayoutUnit| {
-    (LayoutUnit::from_float(row.percent.unwrap_or_default() * basis.to_float() / 100.0)
-      - row.block_size)
-      .clamp_negative_to_zero()
   };
-  let mut rows_with_originating_rowspan = Vec::new();
-  let mut percent_rows_with_deficit = Vec::new();
-  let mut unconstrained_non_empty_rows = Vec::new();
-  let mut empty_rows = Vec::new();
-  let mut non_empty_rows = Vec::new();
-  let mut unconstrained_empty_rows = Vec::new();
-  let mut constrained_non_empty_row_count = 0;
-  let mut total_block_size = LayoutUnit::ZERO;
-  let mut percent_block_size_deficit = LayoutUnit::ZERO;
-  let mut unconstrained_non_empty_row_block_size = LayoutUnit::ZERO;
+  let mut remaining = amount;
 
-  for (offset, row) in rows[start_row..end_row].iter().enumerate() {
-    let index = start_row + offset;
+  for &index in targets {
+    let delta = share(&boxes[index]);
 
-    total_block_size += row.block_size;
-    if is_rowspan_distribution && index != start_row && row.has_rowspan_start {
-      rows_with_originating_rowspan.push(index);
-    }
-
-    let mut is_row_empty = row.block_size == LayoutUnit::ZERO;
-
-    if let (Some(percent), Some(basis)) = (row.percent, percentage_resolution_block_size)
-      && percent != 0.0
-    {
-      let row_deficit = deficit(row, basis);
-
-      if row_deficit != LayoutUnit::ZERO {
-        percent_rows_with_deficit.push(index);
-        percent_block_size_deficit += row_deficit;
-        is_row_empty = false;
-      }
-    }
-
-    // Only percent rows that resolve count as constrained.
-    let is_row_constrained =
-      row.is_constrained && (row.percent.is_none() || percentage_resolution_block_size.is_some());
-
-    if is_row_empty {
-      empty_rows.push(index);
-      if !is_row_constrained {
-        unconstrained_empty_rows.push(index);
-      }
-    } else {
-      non_empty_rows.push(index);
-      if is_row_constrained {
-        constrained_non_empty_row_count += 1;
-      } else {
-        unconstrained_non_empty_rows.push(index);
-        unconstrained_non_empty_row_block_size += row.block_size;
-      }
-    }
+    *block_size(&mut boxes[index]) += delta;
+    remaining -= delta;
   }
+  *block_size(&mut boxes[last]) += remaining;
+}
 
-  let mut distributable =
-    (desired_block_size - block_border_spacing * (row_count as i32 - 1)) - total_block_size;
+/// Blink's `DistributeExcessBlockSizeToRows`: grows `rows` to `desired_block_size` with the spacing
+/// between them. Percentages resolve against `percentage_basis`, none for a cell that spans them.
+/// <https://www.w3.org/TR/css-tables-3/#height-distribution-algorithm>
+fn distribute_excess_block_size_to_rows(
+  rows: &mut [Row],
+  desired_block_size: LayoutUnit,
+  block_border_spacing: LayoutUnit,
+  percentage_basis: Option<LayoutUnit>,
+) {
+  let is_rowspan_distribution = percentage_basis.is_none();
+  let deficit = |row: &Row| match (row.percent, percentage_basis) {
+    (Some(percent), Some(basis)) => (LayoutUnit::from_float(percent * basis.to_float() / 100.0)
+      - row.block_size)
+      .clamp_negative_to_zero(),
+    _ => LayoutUnit::ZERO,
+  };
+  let is_empty = |row: &Row| row.block_size == LayoutUnit::ZERO && deficit(row) == LayoutUnit::ZERO;
+  // Only percent rows that resolve count as constrained.
+  let is_constrained =
+    |row: &Row| row.is_constrained && (row.percent.is_none() || percentage_basis.is_some());
+  let rows_that = |rows: &[Row], holds: &dyn Fn(usize, &Row) -> bool| -> Vec<usize> {
+    let matching = rows
+      .iter()
+      .enumerate()
+      .filter(|&(index, row)| holds(index, row));
 
-  if distributable <= LayoutUnit::ZERO {
+    matching.map(|(index, _)| index).collect()
+  };
+  let sum = |rows: &[Row], indices: &[usize], size: &dyn Fn(&Row) -> LayoutUnit| {
+    indices
+      .iter()
+      .fold(LayoutUnit::ZERO, |total, &index| total + size(&rows[index]))
+  };
+  let size = |row: &Row| row.block_size;
+  let grow = |rows: &mut [Row], targets: &[usize], amount, share: &dyn Fn(&Row) -> LayoutUnit| {
+    share_out(rows, targets, amount, |row| &mut row.block_size, share);
+  };
+  let total = rows
+    .iter()
+    .fold(LayoutUnit::ZERO, |total, row| total + row.block_size);
+  let spacing = block_border_spacing * (rows.len() as i32 - 1);
+  let mut distributable = desired_block_size - spacing - total;
+
+  if rows.is_empty() || distributable <= LayoutUnit::ZERO {
     return;
   }
+
+  let non_empty = rows_that(rows, &|_, row| !is_empty(row));
+  let unconstrained = rows_that(rows, &|_, row| !is_empty(row) && !is_constrained(row));
+  let unconstrained_size = sum(rows, &unconstrained, &size);
+  let empty = rows_that(rows, &|_, row| is_empty(row));
+  let percent = rows_that(rows, &|_, row| deficit(row) != LayoutUnit::ZERO);
 
   // Step 1: percentage rows grow to no more than their percentage size.
-  if let (Some(&last), Some(basis)) = (
-    percent_rows_with_deficit.last(),
-    percentage_resolution_block_size,
-  ) {
-    let percent_distributable = percent_block_size_deficit.min(distributable);
-    let mut remaining_deficit = percent_distributable;
+  if !percent.is_empty() {
+    let total_deficit = sum(rows, &percent, &deficit);
+    let amount = total_deficit.min(distributable);
 
-    for &index in &percent_rows_with_deficit {
-      let delta =
-        percent_distributable.mul_div(deficit(&rows[index], basis), percent_block_size_deficit);
-
-      rows[index].block_size += delta;
-      distributable -= delta;
-      remaining_deficit -= delta;
-    }
-    rows[last].block_size += remaining_deficit;
-    distributable -= remaining_deficit;
-
-    // Rounding may distribute more than there was.
+    grow(rows, &percent, amount, &|row| {
+      amount.mul_div(deficit(row), total_deficit)
+    });
+    distributable -= amount;
     if distributable <= LayoutUnit::ZERO {
       return;
     }
   }
 
   // Step 2: rows a rowspan starts in.
-  if let Some(&last) = rows_with_originating_rowspan.last() {
-    let mut remaining_deficit = distributable;
+  let spanned = rows_that(rows, &|index, row| {
+    is_rowspan_distribution && index != 0 && row.has_rowspan_start
+  });
 
-    for &index in &rows_with_originating_rowspan {
-      let delta = distributable / rows_with_originating_rowspan.len() as i32;
+  if !spanned.is_empty() {
+    let share = distributable / spanned.len() as i32;
 
-      rows[index].block_size += delta;
-      remaining_deficit -= delta;
-    }
-    rows[last].block_size += remaining_deficit;
-    rows[last].block_size = rows[last].block_size.max(LayoutUnit::ZERO);
-    return;
+    return grow(rows, &spanned, distributable, &|_| share);
   }
 
   // Step 3: unconstrained rows with content, in proportion to their block size.
-  if let Some(&last) = unconstrained_non_empty_rows.last() {
-    let mut remaining_deficit = distributable;
-
-    for &index in &unconstrained_non_empty_rows {
-      let delta = distributable.mul_div(
-        rows[index].block_size,
-        unconstrained_non_empty_row_block_size,
-      );
-
-      rows[index].block_size += delta;
-      remaining_deficit -= delta;
-    }
-    rows[last].block_size += remaining_deficit;
-    return;
+  if !unconstrained.is_empty() {
+    return grow(rows, &unconstrained, distributable, &|row| {
+      distributable.mul_div(row.block_size, unconstrained_size)
+    });
   }
 
-  // Step 4: empty rows, once every row is empty or constrained.
-  if !empty_rows.is_empty() {
-    let has_only_empty_rows = empty_rows.len() == row_count;
+  // Step 4: empty rows, once every row is empty or constrained. A rowspan over only empty rows hands
+  // everything to the last of them. Of constrained and unconstrained empty rows, only the
+  // unconstrained ones grow.
+  if !empty.is_empty() && (!is_rowspan_distribution || non_empty.is_empty()) {
+    let unconstrained = rows_that(rows, &|_, row| is_empty(row) && !is_constrained(row));
+    let targets = match empty.last() {
+      Some(last) if is_rowspan_distribution => slice::from_ref(last),
+      _ if unconstrained.is_empty() => &empty,
+      _ => &unconstrained,
+    };
+    let share = distributable / targets.len() as i32;
 
-    if is_rowspan_distribution {
-      // A rowspan over only empty rows hands everything to the last of them.
-      if let Some(&last) = empty_rows.last().filter(|_| has_only_empty_rows) {
-        rows[last].block_size += distributable;
-        return;
-      }
-    } else if has_only_empty_rows || empty_rows.len() + constrained_non_empty_row_count == row_count
-    {
-      // Of constrained and unconstrained empty rows, only the unconstrained ones grow.
-      let rows_to_grow = if unconstrained_empty_rows.is_empty() {
-        &empty_rows
-      } else {
-        &unconstrained_empty_rows
-      };
-      let mut remaining_deficit = distributable;
-
-      for &index in rows_to_grow {
-        let delta = distributable / rows_to_grow.len() as i32;
-
-        rows[index].block_size = delta;
-        remaining_deficit -= delta;
-      }
-      if let Some(&last) = rows_to_grow.last() {
-        rows[last].block_size += remaining_deficit;
-      }
-      return;
-    }
+    return grow(rows, targets, distributable, &|_| share);
   }
 
   // Step 5: every row with content, constrained or not, in proportion to its block size.
-  if let Some(&last) = non_empty_rows.last() {
-    let mut remaining_deficit = distributable;
-
-    for &index in &non_empty_rows {
-      let delta = distributable.mul_div(rows[index].block_size, total_block_size);
-
-      rows[index].block_size += delta;
-      remaining_deficit -= delta;
-    }
-    rows[last].block_size += remaining_deficit;
-  }
+  grow(rows, &non_empty, distributable, &|row| {
+    distributable.mul_div(row.block_size, total)
+  });
 }
 
 /// Blink's `DistributeRowspanCellToRows`.
@@ -316,33 +261,31 @@ pub(super) fn distribute_rowspan_cell_to_rows(
   rows: &mut [Row],
 ) {
   distribute_excess_block_size_to_rows(
-    cell.start_row,
-    cell.effective_rowspan,
+    &mut rows[cell.start_row..][..cell.effective_rowspan],
     cell.min_block_size,
-    true,
     block_border_spacing,
     None,
-    rows,
   );
 }
 
-/// Blink's `DistributeSectionFixedBlockSizeToRows`.
-pub(super) fn distribute_section_fixed_block_size_to_rows(
-  start_row: usize,
-  row_count: usize,
-  section_fixed_block_size: LayoutUnit,
-  block_border_spacing: LayoutUnit,
-  rows: &mut [Row],
-) {
-  distribute_excess_block_size_to_rows(
-    start_row,
-    row_count,
-    section_fixed_block_size,
-    false,
-    block_border_spacing,
-    Some(section_fixed_block_size),
-    rows,
-  );
+impl Section {
+  /// Blink's `DistributeSectionFixedBlockSizeToRows`: grows the section's rows to its block size.
+  pub(super) fn distribute_to_rows(&self, block_border_spacing: LayoutUnit, rows: &mut [Row]) {
+    distribute_excess_block_size_to_rows(
+      &mut rows[self.start_row..][..self.row_count],
+      self.block_size,
+      block_border_spacing,
+      Some(self.block_size),
+    );
+  }
+
+  /// Which sections grow first: auto ones, then fixed ones, then percent ones.
+  fn growth_rank(&self) -> u8 {
+    match self.percent {
+      Some(_) => 2,
+      None => u8::from(self.is_constrained),
+    }
+  }
 }
 
 /// Blink's `DistributeTableBlockSizeToSections`.
@@ -352,152 +295,92 @@ pub(super) fn distribute_table_block_size_to_sections(
   sections: &mut [Section],
   rows: &mut [Row],
 ) {
-  if sections.is_empty() {
-    return;
-  }
-
   let undistributable = block_border_spacing * (sections.len() as i32 + 1);
-  let distributable_table_block_size =
-    (table_block_size - undistributable).clamp_negative_to_zero();
-  let percentage_size = |section: &Section| {
-    section.block_size.max(LayoutUnit::from_float(
-      section.percent.unwrap_or_default() * distributable_table_block_size.to_float() / 100.0,
-    ))
+  let available = (table_block_size - undistributable).clamp_negative_to_zero();
+  let total = |sections: &[Section], size: &dyn Fn(&Section) -> LayoutUnit| {
+    sections
+      .iter()
+      .fold(LayoutUnit::ZERO, |total, section| total + size(section))
   };
-  let mut minimum_size_guess = LayoutUnit::ZERO;
-  let mut percent_size_guess = LayoutUnit::ZERO;
-  let mut has_tbody = false;
-  let (mut auto, mut fixed, mut percent) = (Vec::new(), Vec::new(), Vec::new());
-  let (mut tbody_auto, mut tbody_fixed, mut tbody_percent) = (Vec::new(), Vec::new(), Vec::new());
-  let mut auto_size = LayoutUnit::ZERO;
-  let mut fixed_size = LayoutUnit::ZERO;
-  let mut percent_size = LayoutUnit::ZERO;
-  let mut tbody_auto_size = LayoutUnit::ZERO;
-  let mut tbody_fixed_size = LayoutUnit::ZERO;
-  let mut tbody_percent_size = LayoutUnit::ZERO;
+  let deficit = |section: &Section| {
+    let percent = section.percent.unwrap_or_default();
 
-  for (index, section) in sections.iter().enumerate() {
-    minimum_size_guess += section.block_size;
-    percent_size_guess += if section.percent.is_some() {
-      percentage_size(section)
-    } else {
-      section.block_size
-    };
-    has_tbody |= section.is_tbody;
-
-    if section.percent.is_some() {
-      percent.push(index);
-      if section.is_tbody {
-        tbody_percent.push(index);
-      }
-    } else if section.is_constrained {
-      fixed.push(index);
-      fixed_size += section.block_size;
-      if section.is_tbody {
-        tbody_fixed.push(index);
-        tbody_fixed_size += section.block_size;
-      }
-    } else {
-      auto.push(index);
-      auto_size += section.block_size;
-      if section.is_tbody {
-        tbody_auto.push(index);
-        tbody_auto_size += section.block_size;
-      }
-    }
-  }
+    (LayoutUnit::from_float(percent * available.to_float() / 100.0) - section.block_size)
+      .clamp_negative_to_zero()
+  };
+  let minimum_size = total(sections, &|section| section.block_size);
+  let mut distributable = available - minimum_size;
 
   // No free space past the sections' minimums.
-  if distributable_table_block_size <= minimum_size_guess {
+  if distributable <= LayoutUnit::ZERO {
     return;
   }
 
-  // Percent sections grow to their percentage, in proportion to how far that is past their
-  // minimum.
-  if let Some(&last) = percent.last()
-    && percent_size_guess > minimum_size_guess
-  {
-    let distributable = percent_size_guess.min(distributable_table_block_size) - minimum_size_guess;
-    let percent_minimum_difference = percent_size_guess - minimum_size_guess;
-    let mut remaining_deficit = distributable;
+  // Percent sections grow to their percentage, in proportion to how far that is past their minimum.
+  let total_deficit = total(sections, &deficit);
+  let mut grown = Vec::new();
 
-    for &index in &percent {
-      let section = &mut sections[index];
-      let delta = distributable.mul_div(
-        percentage_size(section) - section.block_size,
-        percent_minimum_difference,
-      );
+  if total_deficit > LayoutUnit::ZERO {
+    let amount = total_deficit.min(distributable);
 
-      section.block_size += delta;
-      section.needs_redistribution = true;
-      remaining_deficit -= delta;
-      minimum_size_guess += delta;
-      percent_size += section.block_size;
-      if section.is_tbody {
-        tbody_percent_size += section.block_size;
-      }
-    }
-    sections[last].block_size += remaining_deficit;
-    percent_size += remaining_deficit;
-    minimum_size_guess += remaining_deficit;
-    if sections[last].is_tbody {
-      tbody_percent_size += remaining_deficit;
-    }
-  }
-
-  // Bodies grow before headers and footers; of either, auto sections before fixed ones, fixed
-  // before percent.
-  let (sections_to_grow, sections_size) = if has_tbody {
-    if !tbody_auto.is_empty() {
-      (tbody_auto, tbody_auto_size)
-    } else if !tbody_fixed.is_empty() {
-      (tbody_fixed, tbody_fixed_size)
-    } else {
-      (tbody_percent, tbody_percent_size)
-    }
-  } else if !auto.is_empty() {
-    (auto, auto_size)
-  } else if !fixed.is_empty() {
-    (fixed, fixed_size)
-  } else {
-    (percent, percent_size)
-  };
-
-  let distributable = distributable_table_block_size - minimum_size_guess;
-
-  if distributable > LayoutUnit::ZERO
-    && let Some(&last) = sections_to_grow.last()
-  {
-    let mut remaining_deficit = distributable;
-
-    for &index in &sections_to_grow {
-      let section = &mut sections[index];
-      let delta = if sections_size > LayoutUnit::ZERO {
-        distributable.mul_div(section.block_size, sections_size)
-      } else {
-        distributable / sections_to_grow.len() as i32
-      };
-
-      section.block_size += delta;
-      section.needs_redistribution = true;
-      remaining_deficit -= delta;
-    }
-    sections[last].block_size += remaining_deficit;
-  }
-
-  for section in sections
-    .iter()
-    .filter(|section| section.needs_redistribution)
-  {
-    distribute_excess_block_size_to_rows(
-      section.start_row,
-      section.row_count,
-      section.block_size,
-      false,
-      block_border_spacing,
-      Some(section.block_size),
-      rows,
+    grown = (0..sections.len())
+      .filter(|&index| sections[index].percent.is_some())
+      .collect();
+    share_out(
+      sections,
+      &grown,
+      amount,
+      |section| &mut section.block_size,
+      |section| amount.mul_div(deficit(section), total_deficit),
     );
+    distributable -= amount;
+  }
+
+  // Bodies grow before headers and footers.
+  let has_tbody = sections.iter().any(|section| section.is_tbody);
+  let may_grow = |section: &Section| section.is_tbody || !has_tbody;
+  let first_rank = sections
+    .iter()
+    .filter(|section| may_grow(section))
+    .map(Section::growth_rank)
+    .min();
+
+  if distributable > LayoutUnit::ZERO {
+    let targets: Vec<usize> = (0..sections.len())
+      .filter(|&index| {
+        may_grow(&sections[index]) && Some(sections[index].growth_rank()) == first_rank
+      })
+      .collect();
+    // Percent sections already past their percentage share evenly, as Blink sizes only those it
+    // grew.
+    let size = if first_rank == Some(2) && grown.is_empty() {
+      LayoutUnit::ZERO
+    } else {
+      targets.iter().fold(LayoutUnit::ZERO, |total, &index| {
+        total + sections[index].block_size
+      })
+    };
+
+    share_out(
+      sections,
+      &targets,
+      distributable,
+      |section| &mut section.block_size,
+      |section| {
+        if size > LayoutUnit::ZERO {
+          distributable.mul_div(section.block_size, size)
+        } else {
+          distributable / targets.len() as i32
+        }
+      },
+    );
+    grown.extend(targets);
+  }
+
+  grown.sort_unstable();
+  grown.dedup();
+  for index in grown {
+    sections[index].distribute_to_rows(block_border_spacing, rows);
   }
 }
 
@@ -684,7 +567,6 @@ mod tests {
         percent: None,
         is_constrained: false,
         is_tbody: false,
-        needs_redistribution: false,
       },
       Section {
         start_row: 1,
@@ -693,7 +575,6 @@ mod tests {
         percent: None,
         is_constrained: false,
         is_tbody: true,
-        needs_redistribution: false,
       },
     ];
 

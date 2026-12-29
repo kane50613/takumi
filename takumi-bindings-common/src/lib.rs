@@ -52,25 +52,21 @@ use input::{Font, ListedFont, ListedFonts, RegisteredFont, load_font};
 use registrations::{FontRegistrations, RenderLeases, Retention};
 #[cfg(feature = "wasm")]
 use renderer::CacheStats;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 #[cfg(feature = "wasm")]
 use serde_wasm_bindgen::{from_value, to_value};
-use source_cache::{ParsedSource, Pass};
 #[cfg(feature = "wasm")]
 use wasm_bindgen::{JsCast, JsValue};
 
 use takumi_core::{
   Error as CoreError, Fonts,
   diagnostics::Warnings,
-  layout::{
-    needs::{Fallback, RenderNeeds},
-    node::Node,
-  },
+  layout::needs::RenderNeeds,
   resources::{
     cache::Cache,
     font::{FontError, FontOverride, FontResource, FontSource, RegisteredFamily},
   },
-  style::{CssSource, CssSourceError, IgnoredDeclaration, KeyframesRule, Lang, StyleSheet},
+  style::{CssSource, CssSourceError, KeyframesRule, Lang, StyleSheet},
   viewport::DEFAULT_DEVICE_PIXEL_RATIO,
 };
 
@@ -471,40 +467,6 @@ pub fn append_css(css: Option<Vec<CssSource>>, document: Vec<String>) -> Option<
   Some(css)
 }
 
-/// An animation's scene trees, each with how long it shows, and the CSS every scene renders with.
-pub struct Scenes {
-  /// Each scene's tree and its duration in milliseconds.
-  pub nodes: Vec<(Node, u32)>,
-  /// The render's CSS followed by the CSS of each HTML scene's `<style>` elements.
-  pub css: Option<Vec<CssSource>>,
-}
-
-impl Scenes {
-  /// `scenes` with each source parsed by `read`, styled by `css` and every scene's `<style>`.
-  pub fn read<S, C: Default, E>(
-    scenes: impl IntoIterator<Item = (S, u32)>,
-    css: Option<Vec<CssSource>>,
-    read: impl Fn(S, &C, Pass) -> Result<ParsedSource, E>,
-  ) -> Result<Self, E> {
-    let mut document_css = Vec::new();
-    let nodes = scenes
-      .into_iter()
-      .map(|(source, duration_ms)| {
-        let (node, css) = read(source, &C::default(), Pass::Render)?;
-
-        document_css.extend(css);
-
-        Ok((node, duration_ms))
-      })
-      .collect::<Result<Vec<_>, E>>()?;
-
-    Ok(Self {
-      nodes,
-      css: append_css(css, document_css),
-    })
-  }
-}
-
 /// The stylesheet for a render: the loose-parsed sheet list with its keyframes.
 /// Parsed sheets are cached by source text in `cache`; per-render keyframes are
 /// grafted onto a copy so the cached parse stays pristine.
@@ -531,32 +493,8 @@ pub fn stylesheet(
   Ok(Arc::new(extended))
 }
 
-/// What a node tree needs fetched, as a wasm binding hands it to JavaScript.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NeedsOutput {
-  images: Vec<String>,
-  fonts: Vec<usize>,
-  font_files: Vec<String>,
-  loaded_font_files: Vec<String>,
-  missing_characters: Vec<char>,
-  fallbacks: Vec<Fallback>,
-  unresolved_families: Vec<String>,
-  ignored_declarations: Vec<IgnoredDeclaration>,
-}
-
-impl NeedsOutput {
-  /// What `needs` reports, with the ids of the `listed` fonts the render loads.
-  pub fn new(needs: RenderNeeds, listed: Option<&ListedFonts>) -> Self {
-    Self {
-      fonts: listed.map_or_else(Vec::new, |listed| listed.to_load(&needs.faces)),
-      images: needs.images.into_iter().collect(),
-      font_files: needs.font_files.into_iter().collect(),
-      loaded_font_files: needs.loaded_font_files.into_iter().collect(),
-      missing_characters: needs.missing_characters,
-      fallbacks: needs.fallbacks,
-      unresolved_families: needs.unresolved_families,
-      ignored_declarations: needs.ignored_declarations,
-    }
-  }
+/// Report listed font ids, including fonts without a unicode range.
+pub fn listed_needs(mut needs: RenderNeeds, listed: Option<&ListedFonts>) -> RenderNeeds {
+  needs.faces = listed.map_or_else(Default::default, |fonts| fonts.to_load(&needs.faces));
+  needs
 }

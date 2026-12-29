@@ -9,10 +9,10 @@ use takumi_bindings_common::{
   renderer::{CacheStats, RendererOptions},
   source_cache::SourceCache,
 };
-use takumi_core::{Cache, diagnostics::Warnings, layout::needs::Fallback as NeedsFallback};
+use takumi_core::{Cache, diagnostics::Warnings};
 
 use crate::{
-  JsBytes, NodeSource, RegisteredFamily, deserialize_with_tracing,
+  JsBytes, NodeSource, deserialize_with_tracing,
   load_font_file_task::LoadFontFileTask,
   load_font_task::LoadFontTask,
   map_error,
@@ -27,179 +27,6 @@ use crate::{
   warning::Reported,
 };
 
-/// Represents a single run of text in a measured node.
-#[napi(object)]
-pub struct MeasuredTextRun {
-  /// The text content of the run.
-  pub text: String,
-  /// The inline x-coordinate of the run.
-  pub x: f64,
-  /// The inline y-coordinate of the run.
-  pub y: f64,
-  /// The width of the run.
-  pub width: f64,
-  /// The height of the run.
-  pub height: f64,
-}
-
-impl From<takumi_raster::MeasuredTextRun> for MeasuredTextRun {
-  fn from(run: takumi_raster::MeasuredTextRun) -> Self {
-    Self {
-      text: run.text,
-      x: run.x as f64,
-      y: run.y as f64,
-      width: run.width as f64,
-      height: run.height as f64,
-    }
-  }
-}
-
-/// Represents a node that has been measured, including its layout information.
-#[napi(object)]
-pub struct MeasuredNode {
-  /// The measured width of the node.
-  pub width: f64,
-  /// The measured height of the node.
-  pub height: f64,
-  /// The transformation matrix of the node.
-  #[napi(ts_type = "[number, number, number, number, number, number]")]
-  pub transform: Vec<f64>,
-  /// The children of the node.
-  pub children: Vec<MeasuredNode>,
-  /// The text runs within the node.
-  pub runs: Vec<MeasuredTextRun>,
-}
-
-impl From<takumi_raster::MeasuredNode> for MeasuredNode {
-  fn from(node: takumi_raster::MeasuredNode) -> Self {
-    Self {
-      width: node.width as f64,
-      height: node.height as f64,
-      transform: node.transform.iter().map(|&x| x as f64).collect(),
-      children: node.children.into_iter().map(Into::into).collect(),
-      runs: node.runs.into_iter().map(Into::into).collect(),
-    }
-  }
-}
-
-/// The images a node tree looks up by URL and the listed fonts the render loads.
-#[napi(object)]
-pub struct RenderNeeds {
-  /// The image URLs the tree looks up, except `data:` URIs and inline SVG, sorted.
-  pub images: Vec<String>,
-  /// The ids of the listed fonts the render loads, sorted.
-  pub fonts: Vec<u32>,
-  /// The `@font-face` file URLs the render loads, sorted.
-  pub font_files: Vec<String>,
-  /// The URLs of the loaded `@font-face` files the render draws with, sorted.
-  pub loaded_font_files: Vec<String>,
-  /// The characters no font in their fallback chain draws, each once in document order.
-  pub missing_characters: Vec<String>,
-  /// The graphemes holding a missing character, each once in document order.
-  pub fallbacks: Vec<Fallback>,
-  /// The families `font-family` or `fontFamilies` names that no font provides, each once.
-  pub unresolved_families: Vec<String>,
-  /// The declarations and at-rules the style parser dropped, each once.
-  pub ignored_declarations: Vec<IgnoredDeclaration>,
-}
-
-/// A grapheme no font draws, by the presentation font fallback gives it.
-#[napi(object)]
-pub struct Fallback {
-  /// The presentation.
-  #[napi(js_name = "type", ts_type = "\"emoji\" | \"text\"")]
-  pub presentation: String,
-  /// The grapheme.
-  pub grapheme: String,
-}
-
-impl From<NeedsFallback> for Fallback {
-  fn from(fallback: NeedsFallback) -> Self {
-    let (presentation, grapheme) = match fallback {
-      NeedsFallback::Emoji { grapheme } => ("emoji", grapheme),
-      NeedsFallback::Text { grapheme } => ("text", grapheme),
-    };
-
-    Self {
-      presentation: presentation.to_owned(),
-      grapheme,
-    }
-  }
-}
-
-/// A declaration or at-rule the style parser dropped.
-#[napi(object)]
-pub struct IgnoredDeclaration {
-  /// The property as written, or the at-rule's name with its `@`.
-  pub property: String,
-  /// The value as written, or the at-rule's prelude.
-  pub value: String,
-  /// Why it was dropped.
-  #[napi(ts_type = "\"unknown-property\" | \"invalid-value\" | \"unknown-at-rule\"")]
-  pub reason: String,
-  /// Where it was written.
-  #[napi(ts_type = "\"style-attribute\" | \"style-sheet\" | \"style-object\"")]
-  pub origin: String,
-}
-
-impl From<takumi_core::style::IgnoredDeclaration> for IgnoredDeclaration {
-  fn from(declaration: takumi_core::style::IgnoredDeclaration) -> Self {
-    Self {
-      reason: declaration.reason.as_str().to_owned(),
-      origin: declaration.origin.as_str().to_owned(),
-      property: declaration.property,
-      value: declaration.value,
-    }
-  }
-}
-
-impl RenderNeeds {
-  /// What `needs` reports, with the ids of the `listed` fonts the render loads.
-  pub(crate) fn new(needs: takumi_raster::RenderNeeds, listed: Option<&ListedFonts>) -> Self {
-    Self {
-      fonts: listed.map_or_else(Vec::new, |listed| {
-        listed
-          .to_load(&needs.faces)
-          .into_iter()
-          .map(|id| id as u32)
-          .collect()
-      }),
-      images: needs.images.into_iter().collect(),
-      font_files: needs.font_files.into_iter().collect(),
-      loaded_font_files: needs.loaded_font_files.into_iter().collect(),
-      missing_characters: needs
-        .missing_characters
-        .into_iter()
-        .map(String::from)
-        .collect(),
-      fallbacks: needs.fallbacks.into_iter().map(Into::into).collect(),
-      unresolved_families: needs.unresolved_families,
-      ignored_declarations: needs
-        .ignored_declarations
-        .into_iter()
-        .map(Into::into)
-        .collect(),
-    }
-  }
-}
-
-/// One named fragment on an output page, in points.
-#[napi(object, object_from_js = false)]
-pub struct PdfRect {
-  /// The element id.
-  pub id: String,
-  /// One-based output page.
-  pub page: u32,
-  /// Left edge.
-  pub x: f64,
-  /// Top edge.
-  pub y: f64,
-  /// Horizontal extent.
-  pub width: f64,
-  /// Vertical extent.
-  pub height: f64,
-}
-
 /// The PDF with its layout.
 #[napi(object, object_from_js = false)]
 pub struct PdfOutput {
@@ -209,7 +36,8 @@ pub struct PdfOutput {
   /// Pages in the file.
   pub page_count: u32,
   /// Named fragments on the pages in the file.
-  pub rects: Vec<PdfRect>,
+  #[napi(ts_type = "PdfRect[]")]
+  pub rects: Unknown<'static>,
 }
 
 /// A PDF document's laid-out size in CSS px.
@@ -328,16 +156,19 @@ impl Renderer {
 
   /// The families a registration under `key` added, while the renderer holds its file. Leases the
   /// file to `lease`, or with `pin` keeps it from eviction for good.
-  #[napi(js_name = "cachedFonts")]
+  #[napi(js_name = "cachedFonts", ts_return_type = "RegisteredFamily[] | null")]
   pub fn cached_fonts(
     &self,
+    env: Env,
     key: String,
     pin: bool,
     lease: Option<u32>,
-  ) -> Result<Option<Vec<RegisteredFamily>>> {
+  ) -> Result<Option<Unknown<'static>>> {
     let registered = self.state.fonts.cached(&key, pin, lease);
 
-    Ok(registered.map(|registered| registered.into_iter().map(Into::into).collect()))
+    registered
+      .map(|families| env.to_js_value(&families))
+      .transpose()
   }
 
   /// Loads the `@font-face` file `url` names, as `needs` reported it, leased to `lease` and evicted

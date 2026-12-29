@@ -41,12 +41,8 @@ use crate::{
     rules::stylesheet::STYLE_OWNER_RULE,
   },
 };
-#[cfg(feature = "html-svg-nodes")]
-use std::borrow::Cow;
 use typed_builder::TypedBuilder;
 
-#[cfg(feature = "html-svg-nodes")]
-use self::dom::{Attribute, AttributeNamespace};
 use self::dom::{Namespace, NodeData, NodeRef};
 
 /// Tags whose subtree never reaches the tree, unlike the `display: none` presets.
@@ -862,17 +858,13 @@ impl NodeBuilder<'_> {
   /// The source of an inline `<svg>`: its subtree as nodes, which the page's stylesheet reaches,
   /// or its markup when the nodes do not form a document.
   #[cfg(feature = "html-svg-nodes")]
-  fn inline_svg(
-    &mut self,
-    handle: NodeRef<'_>,
-    depth: usize,
-  ) -> Result<ImageSourceInput, HtmlError> {
-    let markup = handle.outer_xml();
-    let root = self.svg_node(handle, depth)?;
+  fn inline_svg(&self, handle: NodeRef<'_>, depth: usize) -> Result<ImageSourceInput, HtmlError> {
+    let markup = handle
+      .outer_xml(self.max_depth - depth)
+      .ok_or(HtmlError::MaxDepthExceeded(self.max_depth))?;
     let source = str::from_utf8(&markup)
       .ok()
-      .zip(root)
-      .and_then(|(markup, root)| SvgSource::from_inline_element(&root, markup, self.warnings).ok());
+      .and_then(|markup| SvgSource::from_inline_element(handle, markup, self.warnings).ok());
 
     Ok(match source {
       Some(source) => ImageSourceInput::Loaded(ImageSource::from(source)),
@@ -881,42 +873,11 @@ impl NodeBuilder<'_> {
   }
 
   #[cfg(not(feature = "html-svg-nodes"))]
-  fn inline_svg(
-    &mut self,
-    handle: NodeRef<'_>,
-    _depth: usize,
-  ) -> Result<ImageSourceInput, HtmlError> {
-    Ok(ImageSourceInput::Buffer(handle.outer_xml()))
-  }
-
-  /// An inline `<svg>` element with its attributes under their qualified names, or a text.
-  #[cfg(feature = "html-svg-nodes")]
-  fn svg_node(&mut self, handle: NodeRef<'_>, depth: usize) -> Result<Option<Node>, HtmlError> {
-    if depth >= self.max_depth {
-      return Err(HtmlError::MaxDepthExceeded(self.max_depth));
-    }
-
-    Ok(match handle.data() {
-      NodeData::Text(contents) => Some(Node::text(contents.clone())),
-      NodeData::Element { name, attrs, .. } => {
-        let attributes = attrs
-          .iter()
-          .map(|attr| (self.names.get(&qualified_name(attr)), attr.value.clone()))
-          .collect();
-        let mut children = Vec::new();
-
-        for child in handle.children() {
-          children.extend(self.svg_node(child, depth + 1)?);
-        }
-
-        Some(
-          Node::container(children)
-            .with_tag_name(self.names.get(&name.local))
-            .with_named_attributes(attributes),
-        )
-      }
-      _ => None,
-    })
+  fn inline_svg(&self, handle: NodeRef<'_>, _depth: usize) -> Result<ImageSourceInput, HtmlError> {
+    handle
+      .outer_xml(usize::MAX)
+      .map(ImageSourceInput::Buffer)
+      .ok_or(HtmlError::MaxDepthExceeded(self.max_depth))
   }
 
   /// The style a `style` attribute of `css` sets.
@@ -965,20 +926,6 @@ fn pixels(handle: NodeRef<'_>, tag: &str, name: &str) -> Option<f32> {
   match size_attribute(tag, handle.attribute(name)?)? {
     Length::Px(pixels) => Some(pixels),
     _ => None,
-  }
-}
-
-/// An attribute's name as SVG markup writes it, its namespace prefix included, as fragment
-/// serialization names it. <https://html.spec.whatwg.org/multipage/parsing.html#attribute's-serialized-name>
-#[cfg(feature = "html-svg-nodes")]
-fn qualified_name(attr: &Attribute) -> Cow<'_, str> {
-  let local = &*attr.local;
-
-  match attr.ns {
-    AttributeNamespace::Xlink => format!("xlink:{local}").into(),
-    AttributeNamespace::Xml => format!("xml:{local}").into(),
-    AttributeNamespace::Xmlns if local != "xmlns" => format!("xmlns:{local}").into(),
-    AttributeNamespace::None | AttributeNamespace::Xmlns => local.into(),
   }
 }
 
@@ -1039,6 +986,8 @@ mod tests {
   #[cfg(feature = "html-svg-nodes")]
   #[test]
   fn an_svg_attribute_keeps_its_namespace_prefix() {
+    use super::dom::{Attribute, AttributeNamespace};
+    let qualified_name = |attr: &Attribute| format!("{}{}", attr.prefix(), attr.local);
     let attribute = |ns, local: &str| Attribute {
       ns,
       local: local.into(),

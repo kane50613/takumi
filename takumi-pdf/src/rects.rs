@@ -1,5 +1,6 @@
 //! Border boxes of the main document's named fragments on the pages that draw them.
 
+use serde::Serialize;
 use takumi_core::{
   geometry::{Point, Rect, Size},
   paint_property::{ClipId, ClipKind, PropertyTrees},
@@ -16,7 +17,7 @@ use crate::{
 };
 
 /// The clipped border box of one element fragment, in points from the top left of its page.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct PageRect {
   /// The element's HTML id.

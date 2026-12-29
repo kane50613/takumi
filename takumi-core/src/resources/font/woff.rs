@@ -3,6 +3,7 @@
 //! overlapping tables whose compressed lengths still fit in the file all decode, and the sfnt's
 //! `checksumAdjustment` is left as the font had it.
 
+use super::sfnt;
 use fdeflate::Decompressor;
 use thiserror::Error;
 
@@ -12,9 +13,6 @@ const MAX_SFNT_LEN: u64 = 128 << 20;
 const MAX_DEFLATE_RATIO: u64 = 1032;
 const HEADER_LEN: usize = 44;
 const TABLE_ENTRY_LEN: usize = 20;
-const SFNT_HEADER_LEN: usize = 12;
-const SFNT_TABLE_RECORD_LEN: usize = 16;
-
 /// Why a WOFF file failed to decode.
 #[derive(Debug, Error)]
 pub(crate) enum WoffError {
@@ -29,168 +27,82 @@ pub(crate) enum WoffError {
   Deflate,
 }
 
-/// A table directory entry.
-struct WoffTable {
-  tag: [u8; 4],
-  offset: u32,
-  compressed_len: u32,
-  original_len: u32,
-  checksum: u32,
-}
-
-impl WoffTable {
-  fn parse(entry: &[u8; TABLE_ENTRY_LEN]) -> Result<Self, WoffError> {
-    Ok(Self {
-      tag: read(entry, 0)?,
-      offset: read_u32(entry, 4)?,
-      compressed_len: read_u32(entry, 8)?,
-      original_len: read_u32(entry, 12)?,
-      checksum: read_u32(entry, 16)?,
-    })
+/// Validate every input span and the entire expansion before allocating the sfnt.
+pub(super) fn decode(data: &[u8]) -> Result<Vec<u8>, WoffError> {
+  let header = data
+    .first_chunk::<HEADER_LEN>()
+    .ok_or(WoffError::Malformed)?;
+  let words = header.as_chunks::<4>().0;
+  let count = u16::from_be_bytes([header[12], header[13]]) as usize;
+  if words[0] != *b"wOFF"
+    || u32::from_be_bytes(words[2]) as usize != data.len()
+    || count == 0
+    || header[14..16] != [0, 0]
+  {
+    return Err(WoffError::Malformed);
   }
-
-  fn is_compressed(&self) -> bool {
-    self.compressed_len < self.original_len
-  }
-
-  fn padded_original_len(&self) -> u64 {
-    u64::from(self.original_len).next_multiple_of(4)
-  }
-
-  fn check(&self, file_len: usize) -> Result<(), WoffError> {
-    let end = u64::from(self.offset) + u64::from(self.compressed_len);
-
-    if self.compressed_len > self.original_len || end > file_len as u64 {
+  for at in [6, 9] {
+    let offset = u32::from_be_bytes(words[at]);
+    let len = u32::from_be_bytes(words[at + 1]);
+    if len != 0 && u64::from(offset) + u64::from(len) > data.len() as u64 {
       return Err(WoffError::Malformed);
     }
-
-    if self.is_compressed()
-      && u64::from(self.original_len) > u64::from(self.compressed_len) * MAX_DEFLATE_RATIO
-    {
-      return Err(WoffError::TooLarge);
-    }
-
-    Ok(())
   }
-}
 
-/// A WOFF 1.0 file whose tables fit its data and decode to at most 1032 times its size and 128 MiB.
-pub(crate) struct Woff<'a> {
-  data: &'a [u8],
-  flavor: [u8; 4],
-  /// Sorted by tag, the order the sfnt table directory takes.
-  tables: Vec<WoffTable>,
-  sfnt_len: usize,
-}
-
-impl<'a> Woff<'a> {
-  pub(crate) fn parse(data: &'a [u8]) -> Result<Self, WoffError> {
-    let num_tables = usize::from(read_u16(data, 12)?);
-
-    if read::<4>(data, 0)? != *b"wOFF"
-      || read_u32(data, 8)? as usize != data.len()
-      || num_tables == 0
-      || read_u16(data, 14)? != 0
-    {
-      return Err(WoffError::Malformed);
-    }
-
-    // The metadata and private blocks, which decoding drops but the spec still bounds.
-    for at in [24, 36] {
-      let offset = u64::from(read_u32(data, at)?);
-      let len = u64::from(read_u32(data, at + 4)?);
-
-      if len != 0 && offset + len > data.len() as u64 {
-        return Err(WoffError::Malformed);
-      }
-    }
-
-    let directory = data
-      .get(HEADER_LEN..HEADER_LEN + TABLE_ENTRY_LEN * num_tables)
+  let entries = data[HEADER_LEN..]
+    .get(..count * TABLE_ENTRY_LEN)
+    .ok_or(WoffError::Malformed)?;
+  let mut tables = Vec::with_capacity(count);
+  let mut compressed = 0u64;
+  let mut total = sfnt::directory_len(count) as u64;
+  for entry in entries.as_chunks::<TABLE_ENTRY_LEN>().0 {
+    let fields = entry.as_chunks::<4>().0;
+    let offset = u32::from_be_bytes(fields[1]) as usize;
+    let stored = u32::from_be_bytes(fields[2]);
+    let len = u32::from_be_bytes(fields[3]);
+    let bytes = data
+      .get(offset..)
+      .and_then(|rest| rest.get(..stored as usize))
       .ok_or(WoffError::Malformed)?;
-    let mut tables = directory
-      .as_chunks::<TABLE_ENTRY_LEN>()
-      .0
-      .iter()
-      .map(WoffTable::parse)
-      .collect::<Result<Vec<_>, _>>()?;
-
-    for table in &tables {
-      table.check(data.len())?;
+    if stored > len {
+      return Err(WoffError::Malformed);
     }
-
-    // Overlapping tables would otherwise each expand the same compressed bytes.
-    if tables
-      .iter()
-      .map(|table| u64::from(table.compressed_len))
-      .sum::<u64>()
-      > data.len() as u64
-    {
+    if u64::from(len) > u64::from(stored) * MAX_DEFLATE_RATIO {
       return Err(WoffError::TooLarge);
     }
-
-    tables.sort_unstable_by_key(|table| table.tag);
-
-    let sfnt_len = (SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * num_tables) as u64
-      + tables
-        .iter()
-        .map(WoffTable::padded_original_len)
-        .sum::<u64>();
-
-    if sfnt_len > MAX_SFNT_LEN {
-      return Err(WoffError::TooLarge);
-    }
-
-    Ok(Self {
-      data,
-      flavor: read(data, 4)?,
-      tables,
-      sfnt_len: sfnt_len as usize,
-    })
+    compressed += u64::from(stored);
+    total += u64::from(len).next_multiple_of(4);
+    tables.push((
+      fields[0],
+      u32::from_be_bytes(fields[4]),
+      bytes,
+      len as usize,
+    ));
   }
-
-  pub(crate) fn into_sfnt(self) -> Result<Vec<u8>, WoffError> {
-    let num_tables = self.tables.len() as u16;
-    let entry_selector = num_tables.ilog2() as u16;
-    let search_range = (1u16 << entry_selector).wrapping_mul(16);
-    let mut sfnt = vec![0; self.sfnt_len];
-
-    sfnt[0..4].copy_from_slice(&self.flavor);
-    sfnt[4..6].copy_from_slice(&num_tables.to_be_bytes());
-    sfnt[6..8].copy_from_slice(&search_range.to_be_bytes());
-    sfnt[8..10].copy_from_slice(&entry_selector.to_be_bytes());
-    sfnt[10..12].copy_from_slice(
-      &num_tables
-        .wrapping_mul(16)
-        .wrapping_sub(search_range)
-        .to_be_bytes(),
-    );
-
-    let mut offset = SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * self.tables.len();
-
-    for (index, table) in self.tables.iter().enumerate() {
-      let record =
-        &mut sfnt[SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * index..][..SFNT_TABLE_RECORD_LEN];
-
-      record[0..4].copy_from_slice(&table.tag);
-      record[4..8].copy_from_slice(&table.checksum.to_be_bytes());
-      record[8..12].copy_from_slice(&(offset as u32).to_be_bytes());
-      record[12..16].copy_from_slice(&table.original_len.to_be_bytes());
-
-      let data = &self.data[table.offset as usize..][..table.compressed_len as usize];
-      let out = &mut sfnt[offset..][..table.original_len as usize];
-
-      if table.is_compressed() {
-        inflate(data, out)?;
-      } else {
-        out.copy_from_slice(data);
-      }
-
-      offset += table.padded_original_len() as usize;
-    }
-
-    Ok(sfnt)
+  // Overlapping tables still count once per expansion.
+  if compressed > data.len() as u64 || total > MAX_SFNT_LEN {
+    return Err(WoffError::TooLarge);
   }
+  tables.sort_unstable_by_key(|table| table.0);
+  let mut output = vec![0; total as usize];
+  let mut offset = sfnt::directory_len(count);
+  let (header, mut payload) = output.split_at_mut(offset);
+  for (record, (tag, checksum, bytes, len)) in sfnt::directory(header, words[1], count)
+    .iter_mut()
+    .zip(tables)
+  {
+    sfnt::record(record, tag, checksum, offset, len);
+    let padded = len.next_multiple_of(4);
+    let (table, rest) = payload.split_at_mut(padded);
+    if bytes.len() == len {
+      table[..len].copy_from_slice(bytes);
+    } else {
+      inflate(bytes, &mut table[..len])?;
+    }
+    payload = rest;
+    offset += padded;
+  }
+  Ok(output)
 }
 
 /// Decompresses the zlib stream `compressed` into exactly `out`.
@@ -217,21 +129,6 @@ fn inflate(compressed: &[u8], out: &mut [u8]) -> Result<(), WoffError> {
   } else {
     Err(WoffError::Deflate)
   }
-}
-
-fn read<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], WoffError> {
-  bytes
-    .get(at..at + N)
-    .and_then(|value| value.try_into().ok())
-    .ok_or(WoffError::Malformed)
-}
-
-fn read_u32(bytes: &[u8], at: usize) -> Result<u32, WoffError> {
-  read(bytes, at).map(u32::from_be_bytes)
-}
-
-fn read_u16(bytes: &[u8], at: usize) -> Result<u16, WoffError> {
-  read(bytes, at).map(u16::from_be_bytes)
 }
 
 #[cfg(test)]
@@ -315,7 +212,7 @@ mod tests {
     let sfnt = geist();
     let woff = encode(&sfnt, true);
 
-    assert_same_tables(&sfnt, &Woff::parse(&woff).unwrap().into_sfnt().unwrap());
+    assert_same_tables(&sfnt, &decode(&woff).unwrap());
   }
 
   #[test]
@@ -323,7 +220,7 @@ mod tests {
     let sfnt = geist();
     let woff = encode(&sfnt, false);
 
-    assert_same_tables(&sfnt, &Woff::parse(&woff).unwrap().into_sfnt().unwrap());
+    assert_same_tables(&sfnt, &decode(&woff).unwrap());
   }
 
   #[test]
@@ -350,7 +247,7 @@ mod tests {
       0x00, 0x00,
     ];
 
-    assert!(matches!(Woff::parse(&woff), Err(WoffError::TooLarge)));
+    assert!(matches!(decode(&woff), Err(WoffError::TooLarge)));
   }
 
   #[test]
@@ -376,7 +273,7 @@ mod tests {
 
     woff.resize(len, 0);
 
-    assert!(matches!(Woff::parse(&woff), Err(WoffError::TooLarge)));
+    assert!(matches!(decode(&woff), Err(WoffError::TooLarge)));
   }
 
   #[test]
@@ -387,7 +284,7 @@ mod tests {
     woff[24..28].copy_from_slice(&metadata_offset.to_be_bytes());
     woff[28..32].copy_from_slice(&100u32.to_be_bytes());
 
-    assert!(matches!(Woff::parse(&woff), Err(WoffError::Malformed)));
+    assert!(matches!(decode(&woff), Err(WoffError::Malformed)));
   }
 
   #[test]
@@ -395,7 +292,7 @@ mod tests {
     let woff = encode(&geist(), true);
 
     assert!(matches!(
-      Woff::parse(&woff[..HEADER_LEN - 1]),
+      decode(&woff[..HEADER_LEN - 1]),
       Err(WoffError::Malformed)
     ));
   }
