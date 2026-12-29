@@ -1,21 +1,18 @@
 //! `takumi paint`: what painting the document draws, as text or JSON to read instead of an image.
 
-use std::{error::Error, fmt::Write, sync::Arc};
+use std::{error::Error, fmt::Write};
 
 use clap::ValueEnum;
 use serde_json::Value;
-use takumi::prelude::{Fonts, RenderNeeds};
+
 use takumi_core::paint_tree::{
   DrawPart, Drawable, Effects, ElementInfo, NodeKind, Paint, PaintDocument, PaintNode, PaintRect,
   PaintStep, PaintTreeOptions, Rgba, Role, Shape, TextRun, UnpaintedReason, paint_tree,
-  paint_tree_needs,
 };
 
 use crate::{
-  document::Document,
   image::ViewportArgs,
-  input::{InputArgs, OutputArgs},
-  product::{Images, Product},
+  product::{Files, Loaded, Media},
 };
 
 /// How far a box may cross a canvas edge before it counts as cut off, absorbing float error.
@@ -40,10 +37,7 @@ listed under `not painted`. Each declaration or at-rule the style parser dropped
 `ignored`, with why and where it was written.")]
 pub(crate) struct PaintArgs {
   #[command(flatten)]
-  pub(crate) input: InputArgs,
-
-  #[command(flatten)]
-  pub(crate) output: OutputArgs,
+  files: Files,
 
   #[command(flatten)]
   viewport: ViewportArgs,
@@ -72,48 +66,49 @@ enum PaintFormat {
   Json,
 }
 
-/// A paint description with its format settled.
-pub(crate) struct PaintProduct {
-  viewport: takumi::prelude::Viewport,
-  detail: Detail,
-  format: PaintFormat,
-}
-
 impl PaintArgs {
-  /// The product these flags describe, its format read from `--format` or the output's extension.
-  pub(crate) fn product(&self) -> PaintProduct {
+  pub(crate) fn run(&self, deny_warnings: bool) -> Result<(), Box<dyn Error>> {
+    let viewport = self.viewport.device_viewport();
     let format = self.format.unwrap_or_else(|| {
-      if self.output.extension().as_deref() == Some("json") {
+      if self.files.output.extension().as_deref() == Some("json") {
         PaintFormat::Json
       } else {
         PaintFormat::Text
       }
     });
 
-    PaintProduct {
-      viewport: self.viewport.device_viewport(),
-      detail: self.detail,
-      format,
-    }
+    self.files.run(
+      Media::Screen(viewport),
+      deny_warnings,
+      true,
+      |Loaded {
+         document,
+         fonts,
+         images,
+         ..
+       }| {
+        let tree = crate::logger::report(|warnings| {
+          paint_tree(
+            PaintTreeOptions::builder()
+              .viewport(viewport)
+              .node(document.node)
+              .fonts(&fonts)
+              .images(images)
+              .stylesheet(document.stylesheet)
+              .build(),
+            warnings,
+          )
+        })?;
+        Ok(
+          match format {
+            PaintFormat::Json => self.json(&tree.document)?,
+            PaintFormat::Text => self.text(&tree.document),
+          }
+          .into_bytes(),
+        )
+      },
+    )
   }
-}
-
-impl PaintProduct {
-  fn options<'f>(
-    &self,
-    document: &Document,
-    fonts: &'f Fonts,
-    images: Images,
-  ) -> PaintTreeOptions<'f> {
-    PaintTreeOptions::builder()
-      .viewport(self.viewport)
-      .node(document.node.clone())
-      .fonts(fonts)
-      .images(images)
-      .stylesheet(Arc::clone(&document.stylesheet))
-      .build()
-  }
-
   /// The document as JSON, without what `self.detail` leaves out: the drawables and the paint
   /// order below `drawables`, and the glyphs below `full`.
   fn json(&self, document: &PaintDocument) -> Result<String, Box<dyn Error>> {
@@ -197,41 +192,6 @@ impl PaintProduct {
     }
 
     outline.text
-  }
-}
-
-impl Product for PaintProduct {
-  fn needs(
-    &self,
-    document: &Document,
-    fonts: &Fonts,
-    images: &Images,
-  ) -> Result<RenderNeeds, Box<dyn Error>> {
-    Ok(crate::logger::report(|warnings| {
-      paint_tree_needs(self.options(document, fonts, images.clone()), warnings)
-    }))
-  }
-
-  fn render(
-    &self,
-    document: Document,
-    _bands: Vec<Document>,
-    fonts: &Fonts,
-    images: Images,
-  ) -> Result<Vec<u8>, Box<dyn Error>> {
-    let tree = crate::logger::report(|warnings| {
-      paint_tree(self.options(&document, fonts, images), warnings)
-    })?;
-    let described = match self.format {
-      PaintFormat::Json => self.json(&tree.document)?,
-      PaintFormat::Text => self.text(&tree.document),
-    };
-
-    Ok(described.into_bytes())
-  }
-
-  fn is_text(&self) -> bool {
-    true
   }
 }
 

@@ -25,15 +25,6 @@ use crate::{
   },
 };
 
-impl From<Point<f32>> for PaintPoint {
-  fn from(point: Point<f32>) -> Self {
-    Self {
-      x: point.x,
-      y: point.y,
-    }
-  }
-}
-
 impl From<Rect<f32>> for PaintRect {
   fn from(edges: Rect<f32>) -> Self {
     Self {
@@ -167,17 +158,11 @@ impl ColorStop {
 }
 
 /// How a gradient's stops lay over its line, after Blink's `NormalizeAndAddStops`.
-enum GradientStops {
-  /// Once over the whole line, padded past its ends.
-  Once(Vec<ColorStop>),
-  /// Over one period, repeated both ways along the line.
-  Repeating {
-    stops: Vec<ColorStop>,
-    /// Where the period starts on the line.
-    start: f32,
-    /// The period's length.
-    length: f32,
-  },
+struct GradientStops {
+  stops: Vec<ColorStop>,
+  start: f32,
+  end: f32,
+  spread: Spread,
 }
 
 impl GradientStops {
@@ -194,14 +179,20 @@ impl GradientStops {
     let axis = LutAxis::new(repeating, resolved.iter().cloned().collect(), line);
     let stops = compact(SrgbStop::sampled(&axis.stops, axis.length, interpolation));
 
-    Some(if axis.repeating {
-      Self::Repeating {
-        stops,
-        start: axis.repeat_start,
-        length: axis.repeat_period,
-      }
+    let (start, end, spread) = if axis.repeating {
+      (
+        axis.repeat_start,
+        axis.repeat_start + axis.repeat_period,
+        Spread::Repeat,
+      )
     } else {
-      Self::Once(stops)
+      (0.0, line, Spread::Pad)
+    };
+    Some(Self {
+      stops,
+      start,
+      end,
+      spread,
     })
   }
 }
@@ -224,12 +215,7 @@ fn compact(stops: Vec<SrgbStop>) -> Vec<ColorStop> {
 impl Paint {
   /// One `width` × `height` tile of `image`, in the tile's space, or `None` when it paints
   /// nothing.
-  pub(super) fn tile(
-    image: &BackgroundImage,
-    width: f32,
-    height: f32,
-    context: &BoxStyle,
-  ) -> Option<Self> {
+  fn tile(image: &BackgroundImage, width: f32, height: f32, context: &BoxStyle) -> Option<Self> {
     match image {
       BackgroundImage::None => None,
       BackgroundImage::Linear(gradient) => Self::linear(gradient, width, height, context),
@@ -266,31 +252,18 @@ impl Paint {
       y: height / 2.0 + (t - half) * geometry.dir_y,
     };
 
-    Some(
-      match GradientStops::of(
-        geometry.stops(),
-        line,
-        gradient.repeating,
-        gradient.interpolation,
-      )? {
-        GradientStops::Once(stops) => Self::LinearGradient {
-          start: at(0.0),
-          end: at(line),
-          stops,
-          spread: Spread::Pad,
-        },
-        GradientStops::Repeating {
-          stops,
-          start,
-          length,
-        } => Self::LinearGradient {
-          start: at(start),
-          end: at(start + length),
-          stops,
-          spread: Spread::Repeat,
-        },
-      },
-    )
+    let axis = GradientStops::of(
+      geometry.stops(),
+      line,
+      gradient.repeating,
+      gradient.interpolation,
+    )?;
+    Some(Self::LinearGradient {
+      start: at(axis.start),
+      end: at(axis.end),
+      stops: axis.stops,
+      spread: axis.spread,
+    })
   }
 
   fn radial(
@@ -307,48 +280,32 @@ impl Paint {
       y: geometry.cy,
     };
 
-    Some(
-      match GradientStops::of(
-        geometry.stops(),
-        scale,
-        gradient.repeating,
-        gradient.interpolation,
-      )? {
-        GradientStops::Once(stops) => Self::RadialGradient {
-          center,
-          radius_x,
-          radius_y,
-          start: 0.0,
-          stops,
-          spread: Spread::Pad,
-        },
-        GradientStops::Repeating {
-          stops,
-          start,
-          length,
-        } => {
-          // Blink's `AdjustGradientRadiiForOffsetRange`: a period starting inside the centre
-          // moves out by whole periods, which repeating hides.
-          let [inner, outer] = [start, start + length].map(|position| position / scale);
-          let span = outer - inner;
-          let shift = if inner < 0.0 {
-            span * (-inner / span).ceil()
-          } else {
-            0.0
-          };
-          let [inner, outer] = [inner + shift, outer + shift];
-
-          Self::RadialGradient {
-            center,
-            radius_x: radius_x * outer,
-            radius_y: radius_y * outer,
-            start: inner / outer,
-            stops,
-            spread: Spread::Repeat,
-          }
-        }
-      },
-    )
+    let axis = GradientStops::of(
+      geometry.stops(),
+      scale,
+      gradient.repeating,
+      gradient.interpolation,
+    )?;
+    // Move a negative inner radius out by whole periods.
+    let [inner, outer] = match axis.spread {
+      Spread::Pad => [0.0, 1.0],
+      Spread::Repeat => [axis.start, axis.end].map(|position| position / scale),
+    };
+    let span = outer - inner;
+    let shift = if inner < 0.0 {
+      span * (-inner / span).ceil()
+    } else {
+      0.0
+    };
+    let outer = outer + shift;
+    Some(Self::RadialGradient {
+      center,
+      radius_x: radius_x * outer,
+      radius_y: radius_y * outer,
+      start: (inner + shift) / outer,
+      stops: axis.stops,
+      spread: axis.spread,
+    })
   }
 
   fn conic(
@@ -362,64 +319,25 @@ impl Paint {
     let center = PaintPoint { x, y };
     let from = gradient.from_angle.normalized().to_radians() - FRAC_PI_2;
 
-    Some(
-      match GradientStops::of(
-        &resolved,
-        TAU.to_degrees(),
-        gradient.repeating,
-        gradient.interpolation,
-      )? {
-        GradientStops::Once(stops) => Self::ConicGradient {
-          center,
-          start_angle: from,
-          end_angle: from + TAU,
-          stops,
-          spread: Spread::Pad,
-        },
-        GradientStops::Repeating {
-          stops,
-          start,
-          length,
-        } => Self::ConicGradient {
-          center,
-          start_angle: from + start.to_radians(),
-          end_angle: from + (start + length).to_radians(),
-          stops,
-          spread: Spread::Repeat,
-        },
-      },
-    )
-  }
-
-  /// The paint moved by `offset`, its tiles with it.
-  pub(super) fn shifted(self, offset: Point<f32>) -> Self {
-    match self {
-      Self::Pattern {
-        tile,
-        tile_width,
-        tile_height,
-        x,
-        y,
-        area,
-      } => Self::Pattern {
-        tile,
-        tile_width,
-        tile_height,
-        x: x.into_iter().map(|x| x + offset.x).collect(),
-        y: y.into_iter().map(|y| y + offset.y).collect(),
-        area: PaintRect {
-          x: area.x + offset.x,
-          y: area.y + offset.y,
-          ..area
-        },
-      },
-      paint => paint,
-    }
+    let axis = GradientStops::of(
+      &resolved,
+      TAU.to_degrees(),
+      gradient.repeating,
+      gradient.interpolation,
+    )?;
+    Some(Self::ConicGradient {
+      center,
+      start_angle: from + axis.start.to_radians(),
+      end_angle: from + axis.end.to_radians(),
+      stops: axis.stops,
+      spread: axis.spread,
+    })
   }
 
   /// Background or mask `layers`, each with its `background-blend-mode`.
   pub(super) fn layers(
     layers: &[BackgroundLayer<'_>],
+    offset: Point<f32>,
     context: &BoxStyle,
   ) -> Vec<(Self, Option<String>)> {
     layers
@@ -427,7 +345,18 @@ impl Paint {
       .filter_map(|layer| {
         let tiling = layer.tiling;
         let tile = Self::tile(layer.image, tiling.tile.width, tiling.tile.height, context)?;
-        let (x, y) = tiling.origins();
+        let (mut x, mut y) = tiling.origins();
+        let mut area = PaintRect::from(tiling.dest);
+        if offset != Point::ZERO {
+          for origin in &mut x {
+            *origin += offset.x;
+          }
+          for origin in &mut y {
+            *origin += offset.y;
+          }
+          area.x += offset.x;
+          area.y += offset.y;
+        }
         let blend_mode =
           (layer.blend_mode != BlendMode::Normal).then(|| layer.blend_mode.to_css_string());
 
@@ -438,7 +367,7 @@ impl Paint {
             tile_height: tiling.tile.height,
             x: x.into_vec(),
             y: y.into_vec(),
-            area: tiling.dest.into(),
+            area,
           },
           blend_mode,
         ))

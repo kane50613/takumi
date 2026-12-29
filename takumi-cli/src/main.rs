@@ -73,19 +73,10 @@ fn main() -> ExitCode {
     return ExitCode::FAILURE;
   }
 
-  let result = match &cli.command {
-    Command::Image(args) => args
-      .product()
-      .and_then(|image| product::run(&image, &args.input, &args.output, cli.deny_warnings)),
-    Command::Pdf(args) => args
-      .product()
-      .and_then(|pdf| product::run(&pdf, &args.input, &args.output, cli.deny_warnings)),
-    Command::Paint(args) => product::run(
-      &args.product(),
-      &args.input,
-      &args.output,
-      cli.deny_warnings,
-    ),
+  let result = match cli.command {
+    Command::Image(args) => args.run(cli.deny_warnings),
+    Command::Pdf(args) => args.run(cli.deny_warnings),
+    Command::Paint(args) => args.run(cli.deny_warnings),
     Command::Upgrade(args) => args.run(),
     Command::Completions(args) => args.run(Cli::command()),
   };
@@ -108,7 +99,7 @@ fn exit_code(error: &(dyn Error + 'static)) -> ExitCode {
   }
 
   match error.downcast_ref::<ResourceError>() {
-    Some(ResourceError::Denied { .. } | ResourceError::Escapes(_)) => ExitCode::from(3),
+    Some(error) if error.denied() => ExitCode::from(3),
     _ => ExitCode::FAILURE,
   }
 }

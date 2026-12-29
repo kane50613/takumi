@@ -3,9 +3,7 @@
 
 use std::{env, fs, process::Command};
 
-mod common;
-
-use common::TempDir;
+use crate::common::TempDir;
 
 #[test]
 fn a_file_that_would_not_load_is_listed_as_blocked_or_missing() {

@@ -2,9 +2,7 @@
 
 use std::{env, fs, process::Command};
 
-mod common;
-
-use common::TempDir;
+use crate::common::TempDir;
 
 #[test]
 fn a_file_without_html_and_body_still_matches_body_rules() {
@@ -121,4 +119,29 @@ fn a_style_element_with_media_loads_its_imports() {
   assert!(output.status.success());
   assert!(listing.contains("theme.css"), "{listing}");
   assert!(listing.contains("brand.woff2"), "{listing}");
+}
+
+#[test]
+fn a_missing_font_source_falls_back_to_the_next_file() {
+  let dir = TempDir::new("font-fallback");
+  fs::write(dir.join("page.html"),r#"<style>@font-face { font-family: Brand; src: url(missing.woff2), url(brand.woff2) } body { font-family: Brand }</style>Hello"#).unwrap();
+  fs::write(
+    dir.join("brand.woff2"),
+    include_bytes!("../../assets/Geist[wght].woff2"),
+  )
+  .unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .arg("image")
+    .arg(dir.join("page.html"))
+    .arg("-o")
+    .arg(dir.join("page.png"))
+    .args(["--log", "debug"])
+    .output()
+    .unwrap();
+  let log = String::from_utf8_lossy(&output.stderr);
+  assert!(output.status.success(), "{log}");
+  assert!(
+    log.contains("missing.woff2") && log.contains("brand.woff2"),
+    "{log}"
+  );
 }

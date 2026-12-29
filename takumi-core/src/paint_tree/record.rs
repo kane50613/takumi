@@ -13,11 +13,14 @@ use crate::layout::inline::ImageGlyph;
 #[cfg(feature = "png")]
 use crate::resources::image::to_data_url;
 use crate::{
-  geometry::{PathCommand, Point, Size},
+  context::BoxStyle,
+  error::Result,
+  geometry::{ComputedLayout, PathCommand, Point, Size},
   layout::{border::BorderProperties, inline::TextFragment},
   painter::{
-    BoxBorderPainter, BoxFrame, FillShape, GlyphDevice, GlyphFill, LayerBounds, PaintDevice,
-    PaintRole, ShadowShape, StripBackground, StrokeStyle,
+    BoxBorderPainter, BoxFrame, BoxPainter, CellArea, CellBackground, FillShape, GlyphDevice,
+    GlyphFill, LayerBounds, PaintDevice, PaintRole, ShadowShape, StripBackground, StrokeStyle,
+    TableDecorations, TextClip,
   },
   path_data::path_data,
   resources::glyph::ResolvedBitmapGlyph,
@@ -27,12 +30,9 @@ use crate::{
 
 /// A clip the painters pushed.
 struct Clip {
-  /// The region it keeps, as a shape to clip to.
-  shape: Shape,
-  /// The shape it keeps the inside or outside of.
   region: Shape,
-  /// Whether it keeps the outside of `region`.
-  outside: bool,
+  /// The complement of an exclusion clip, when the inside is cut out.
+  outside: Option<Shape>,
 }
 
 /// The paint a mask's drawables take, which shows its content wherever they draw.
@@ -83,11 +83,6 @@ impl Recorder {
     self.drawables
   }
 
-  /// Records `drawable` directly.
-  pub(super) fn push(&mut self, drawable: Drawable) {
-    self.drawables.push(drawable);
-  }
-
   /// `color`, or `None` when it shows nothing.
   fn visible(&self, color: Color) -> Option<[u8; 4]> {
     (color.0[3] > 0).then_some(color.0)
@@ -103,15 +98,19 @@ impl Recorder {
   }
 
   /// The open clips, as shapes to clip to at once.
-  pub(super) fn clips(&self) -> Vec<Shape> {
-    self.clips.iter().map(|clip| clip.shape.clone()).collect()
+  fn clips(&self) -> Vec<Shape> {
+    self
+      .clips
+      .iter()
+      .map(|clip| clip.outside.as_ref().unwrap_or(&clip.region).clone())
+      .collect()
   }
 
   /// The side of the innermost clip a shadow shows on, or everywhere when nothing clips it.
   fn shadow_side(&self) -> (ShadowSide, Shape) {
     match self.clips.last() {
       Some(clip) => (
-        if clip.outside {
+        if clip.outside.is_some() {
           ShadowSide::Outside
         } else {
           ShadowSide::Inside
@@ -121,12 +120,7 @@ impl Recorder {
       None => (
         ShadowSide::Outside,
         Shape::Rect {
-          rect: PaintRect {
-            x: 0.0,
-            y: 0.0,
-            width: 0.0,
-            height: 0.0,
-          },
+          rect: PaintRect::sized(Point::ZERO, Size::ZERO),
         },
       ),
     }
@@ -280,9 +274,8 @@ impl PaintDevice for Recorder {
     let region = Shape::of(shape, self.shadow_moved(transform));
 
     self.clips.push(Clip {
-      shape: region.clone(),
       region,
-      outside: false,
+      outside: None,
     });
   }
 
@@ -290,9 +283,8 @@ impl PaintDevice for Recorder {
     let transform = self.shadow_moved(transform);
 
     self.clips.push(Clip {
-      shape: Shape::outside(shape, transform),
+      outside: Some(Shape::outside(shape, transform)),
       region: Shape::of(shape, transform),
-      outside: true,
     });
   }
 
@@ -380,17 +372,12 @@ impl GlyphDevice for Recorder {
     clip: &FillShape,
     transform: Affine,
   ) {
-    let shape = Shape::of(clip, transform);
-
-    for (paint, blend_mode) in strip_layers(background) {
-      self.drawables.push(Drawable::Fill {
-        role: self.role,
-        shape: shape.clone(),
-        paint,
-        blend_mode,
-        clips: self.clips(),
-      });
-    }
+    let layers = Paint::layers(
+      &background.background.layers,
+      background.strip.origin,
+      &background.node.context,
+    );
+    self.layers(self.role, Shape::of(clip, transform), layers);
   }
 
   fn fill_text_clip(
@@ -417,17 +404,9 @@ impl GlyphDevice for Recorder {
   fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
     match fill {
       GlyphFill::Text => self.record_glyph_run(run, frame),
-      GlyphFill::Mask => self.record_glyph_mask(run, frame),
+      GlyphFill::Mask => self.record_glyph_paths(run, frame, fill),
     }
   }
-}
-
-/// `background`'s `background-image` layers, each with its `background-blend-mode`, placed in the block.
-fn strip_layers(background: &StripBackground<'_>) -> Vec<(Paint, Option<String>)> {
-  Paint::layers(&background.background.layers, &background.node.context)
-    .into_iter()
-    .map(|(paint, blend_mode)| (paint.shifted(background.strip.origin), blend_mode))
-    .collect()
 }
 
 impl Recorder {
@@ -538,62 +517,44 @@ impl Recorder {
       }
     }
 
-    for glyph in run.placed_glyphs(frame.layout) {
-      match glyph.paint {
-        GlyphPaint::Outline { .. } => {}
-        GlyphPaint::Layers(layers) => {
-          for (color, paths) in layers {
-            let Some(color) = self.visible(color) else {
-              continue;
-            };
-
-            self.drawables.push(Drawable::Fill {
-              role: self.role,
-              shape: Shape::Path {
-                d: path_data(paths, frame.place(glyph.transform)),
-                fill_rule: FillRuleName::Nonzero,
-              },
-              paint: Paint::Color { color },
-              blend_mode: None,
-              clips: Vec::new(),
-            });
-          }
-        }
-        GlyphPaint::Bitmap(bitmap) => self.record_bitmap(bitmap, frame.place(glyph.transform)),
-      }
-    }
+    self.record_glyph_paths(run, frame, GlyphFill::Text);
   }
 
-  /// Records `run`'s glyphs, their stroke and faux bold in opaque black, as outlines any node can
-  /// hold, for a mask.
-  fn record_glyph_mask(&mut self, run: &TextFragment<'_>, frame: BoxFrame) {
-    let paint = Paint::Color { color: MASK_INK };
-    let join = run.style.parent.misc_inherited_data.stroke_linejoin;
-    let stroke_width = run.style.stroke_width;
-
+  /// Text keeps ordinary glyphs in the run. A mask needs their paths and strokes in black.
+  fn record_glyph_paths(&mut self, run: &TextFragment<'_>, frame: BoxFrame, fill: GlyphFill) {
+    let role = self.role;
     for glyph in run.placed_glyphs(frame.layout) {
       let placed = frame.place(glyph.transform);
       let shape = |paths: &[PathCommand]| Shape::Path {
         d: path_data(paths, placed),
         fill_rule: FillRuleName::Nonzero,
       };
-
+      let layer = |paths: &[PathCommand], color| Drawable::Fill {
+        role,
+        shape: shape(paths),
+        paint: Paint::Color { color },
+        blend_mode: None,
+        clips: Vec::new(),
+      };
       match glyph.paint {
         GlyphPaint::Outline { paths, embolden } => {
-          self.drawables.push(Drawable::Fill {
-            role: self.role,
-            shape: shape(paths),
-            paint: paint.clone(),
-            blend_mode: None,
-            clips: Vec::new(),
-          });
-          for width in [Some(stroke_width), embolden].into_iter().flatten() {
+          if fill == GlyphFill::Text {
+            continue;
+          }
+          self.drawables.push(layer(paths, MASK_INK));
+          for width in [Some(run.style.stroke_width), embolden]
+            .into_iter()
+            .flatten()
+          {
             if width > 0.0 {
               self.drawables.push(Drawable::Stroke {
-                role: self.role,
+                role,
                 shape: shape(paths),
-                stroke: Stroke::outline(width, join),
-                paint: paint.clone(),
+                stroke: Stroke::outline(
+                  width,
+                  run.style.parent.misc_inherited_data.stroke_linejoin,
+                ),
+                paint: Paint::Color { color: MASK_INK },
                 clips: Vec::new(),
               });
             }
@@ -601,14 +562,15 @@ impl Recorder {
         }
         GlyphPaint::Layers(layers) => {
           for (color, paths) in layers {
-            if self.visible(color).is_some() {
-              self.drawables.push(Drawable::Fill {
-                role: self.role,
-                shape: shape(paths),
-                paint: paint.clone(),
-                blend_mode: None,
-                clips: Vec::new(),
-              });
+            if let Some(color) = self.visible(color) {
+              self.drawables.push(layer(
+                paths,
+                if fill == GlyphFill::Mask {
+                  MASK_INK
+                } else {
+                  color
+                },
+              ));
             }
           }
         }
@@ -658,5 +620,136 @@ impl Recorder {
         )
       })
       .zip(self.visible(text_style.text_stroke_color))
+  }
+}
+
+impl Recorder {
+  pub(super) fn decorations(
+    mut self,
+    painter: &BoxPainter<'_>,
+    text_clip: Option<&TextClip>,
+    table: &TableDecorations,
+  ) -> Result<Vec<Drawable>> {
+    let context = painter.context();
+    let location = painter.layout().location;
+    let paint_box =
+      |device: &mut Self, painter: &BoxPainter<'_>, origin, border: bool| -> Result<()> {
+        painter.paint_normal_box_shadows(origin, device);
+        device.background(painter, origin, text_clip)?;
+        painter.paint_inset_box_shadows(origin, device);
+        if border {
+          painter.paint_border(origin, device);
+        }
+        Ok(())
+      };
+    match table {
+      TableDecorations::None => paint_box(&mut self, painter, Point::ZERO, true)?,
+      TableDecorations::Cell {
+        paints_border,
+        clip,
+      } => {
+        if let Some(clip) = clip {
+          self.clip_cell(*clip);
+        }
+        paint_box(&mut self, painter, Point::ZERO, *paints_border)?;
+      }
+      TableDecorations::Table {
+        grid,
+        grid_offset,
+        paints_border,
+        columns,
+      } => {
+        let grid = BoxPainter::of_fragment(context, *grid);
+        paint_box(&mut self, &grid, *grid_offset, *paints_border)?;
+        for column in columns {
+          self.cells(&column.node.context, location, &column.cells)?;
+        }
+      }
+      TableDecorations::Part { cells } => {
+        painter.paint_normal_box_shadows(Point::ZERO, &mut self);
+        self.cells(context, location, cells)?;
+        painter.paint_inset_box_shadows(Point::ZERO, &mut self);
+      }
+    }
+    Ok(self.finish())
+  }
+
+  fn clip_cell(&mut self, cell: CellArea) {
+    self.push_clip(
+      &FillShape::Rect(cell.size),
+      Affine::translation(cell.offset.x, cell.offset.y),
+    );
+  }
+
+  fn cells(
+    &mut self,
+    context: &BoxStyle,
+    location: Point<f32>,
+    cells: &[CellBackground],
+  ) -> Result<()> {
+    for &CellBackground { cell, area } in cells {
+      let layout = ComputedLayout::new(
+        location + area.offset,
+        area.size,
+        Default::default(),
+        Default::default(),
+      );
+      self.clip_cell(cell);
+      self.background(&BoxPainter::new(context, layout), area.offset, None)?;
+      self.pop_clip();
+    }
+    Ok(())
+  }
+
+  fn layers(&mut self, role: Role, shape: Shape, layers: Vec<(Paint, Option<String>)>) {
+    for (paint, blend_mode) in layers {
+      self.drawables.push(Drawable::Fill {
+        role,
+        shape: shape.clone(),
+        paint,
+        blend_mode,
+        clips: self.clips(),
+      });
+    }
+  }
+
+  /// The background the box `painter` paints with its border box at `origin`, shown through
+  /// `text_clip` when it has one.
+  pub(super) fn background(
+    &mut self,
+    painter: &BoxPainter<'_>,
+    origin: Point<f32>,
+    text_clip: Option<&TextClip>,
+  ) -> Result<()> {
+    let background = painter.background();
+    let layers = Paint::layers(&background.layers, Point::ZERO, painter.context());
+    // Blink's `BoxPainterBase::PaintFillLayers` paints a background that blends in a layer of its
+    // own, so its layers blend only with its colour and one another.
+    let isolated = layers.iter().any(|(_, blend_mode)| blend_mode.is_some());
+
+    if isolated {
+      self.begin_layer(1.0, None);
+    }
+    painter.background_color(origin, self);
+    if let Some(clip) = background.clip.shape(background.size) {
+      let mask = background.clip.border_mask();
+      let offset = origin + background.offset;
+      let shape = Shape::of(
+        &mask.map_or(clip, |_| FillShape::Rect(background.size)),
+        Affine::translation(offset.x, offset.y),
+      );
+      let fill = |device: &mut Self| device.layers(Role::Background, shape, layers);
+      match mask {
+        Some(mask) => self.with_border_mask(&mask, background.size, offset, fill),
+        None => fill(self),
+      }
+    }
+    if let Some(text_clip) = text_clip {
+      text_clip.paint_background(origin, self)?;
+    }
+    if isolated {
+      self.end_layer();
+    }
+    Ok(())
   }
 }
