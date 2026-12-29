@@ -8,7 +8,8 @@ use takumi_bindings_common::{
   input::{decode_images, retain_svg},
   options::Draw,
   registrations::Retention,
-  source::{JsSourceCache, read_source},
+  source::read_source,
+  source_cache::SourceCache,
   stylesheet,
   warning::WarningLog,
 };
@@ -34,7 +35,7 @@ use crate::{helper::map_error, model::*};
 pub struct Renderer {
   fonts: FontStore,
   cache: Cache,
-  sources: JsSourceCache,
+  sources: SourceCache,
 }
 
 fn raster_options<'fonts>(
@@ -81,7 +82,7 @@ impl Renderer {
     Ok(Renderer {
       fonts: FontStore::new(cache.clone()).map_err(map_error)?,
       cache,
-      sources: JsSourceCache::default(),
+      sources: SourceCache::default(),
     })
   }
 

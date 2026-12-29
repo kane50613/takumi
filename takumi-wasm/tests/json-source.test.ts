@@ -62,3 +62,19 @@ describe("a JSON source", () => {
     },
   );
 });
+
+test("reads edits to a child between calls on the same tree", () => {
+  const child = text("A");
+  const tree = container({ children: [child] });
+  const first = inner.render(tree, options);
+
+  child.text = "B";
+  const second = inner.render(tree, options);
+
+  expect(second).toEqual(inner.render(container({ children: [text("B")] }), options));
+  expect(second).not.toEqual(first);
+
+  inner.needs(tree, options);
+  child.text = "A";
+  expect(inner.render(tree, options)).toEqual(first);
+});

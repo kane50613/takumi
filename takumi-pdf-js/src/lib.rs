@@ -19,10 +19,11 @@ use takumi_bindings_common::{
   pdf::{Band, Document, PdfRenderOptions},
   registrations::Retention,
   renderer::RendererOptions,
-  source::{JsSourceCache, read_source},
+  source::read_source,
+  source_cache::SourceCache,
   warning::WarningLog,
 };
-use takumi_core::{layout::node::Node, resources::cache::Cache};
+use takumi_core::resources::cache::Cache;
 use wasm_bindgen::prelude::*;
 
 /// The heap, grown a part of the memory at a time.
@@ -105,8 +106,8 @@ impl<'de> Deserialize<'de> for BandInput {
 pub struct PdfRenderer {
   fonts: FontStore,
   cache: Cache,
-  sources: JsSourceCache,
-  bands: JsSourceCache,
+  sources: SourceCache,
+  bands: SourceCache,
 }
 
 impl PdfRenderer {
@@ -117,23 +118,15 @@ impl PdfRenderer {
   ) -> Result<Document<BandInput>, js_sys::Error> {
     let source = read_source(node.into(), &self.sources)?;
 
-    Document::read(source, options, |BandInput(value)| {
-      match value.as_bool() {
-        Some(false) => Ok((Band::Off, Vec::new())),
-        Some(true) => Err(js_sys::Error::new(
-          "a band is a node, HTML, or false; true names nothing",
-        )),
-        None if value.is_string() => {
-          let (node, css) = read_source(value.clone(), &self.bands)?;
+    Document::read(source, options, |BandInput(value)| match value.as_bool() {
+      Some(false) => Ok((Band::Off, Vec::new())),
+      Some(true) => Err(js_sys::Error::new(
+        "a band is a node, HTML, or false; true names nothing",
+      )),
+      None => {
+        let (node, css) = read_source(value.clone(), &self.bands)?;
 
-          Ok((node.into(), css))
-        }
-        // Read anew each time, since a caller may change the object between renders.
-        None => {
-          let node: Node = from_value(value.clone()).map_err(map_error)?;
-
-          Ok((node.into(), Vec::new()))
-        }
+        Ok((node.into(), css))
       }
     })
   }
@@ -164,8 +157,8 @@ impl PdfRenderer {
     Ok(PdfRenderer {
       fonts: FontStore::new(cache.clone()).map_err(map_error)?,
       cache,
-      sources: JsSourceCache::default(),
-      bands: JsSourceCache::default(),
+      sources: SourceCache::default(),
+      bands: SourceCache::default(),
     })
   }
 
