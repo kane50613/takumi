@@ -294,6 +294,7 @@ export function linkTree(raw: RawPaintTree, painted: PaintedFiles): PaintTree {
     ...font,
     data: lazy(() => files().fontData(index) ?? new Uint8Array()),
   }));
+  const listing = { fonts, files: {} };
   const childrenOf = raw.nodes.map((): PaintNode[] => []);
   const nodes = raw.nodes.map((node, index): PaintNode & { parent: BoxNode | undefined } => {
     const { element, transform, width, height, bounds } = node;
@@ -313,6 +314,8 @@ export function linkTree(raw: RawPaintTree, painted: PaintedFiles): PaintTree {
       bounds,
       parent: undefined,
       drawables: withRuns(node.drawables, runs),
+      // `parent` makes a cycle, so a node writes its serialized form, which names nodes by index.
+      toJSON: () => ({ raw: node, listing, type: node.type }),
     };
 
     switch (node.type) {

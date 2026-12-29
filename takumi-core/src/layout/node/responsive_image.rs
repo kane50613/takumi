@@ -378,7 +378,7 @@ mod tests {
   use super::{Candidate, parse_srcset, pick_best, source_size};
   use crate::{
     Fonts,
-    context::BoxStyle,
+    context::{BoxStyle, RenderResources},
     geometry::Size,
     layout::{node::Node, replaced::ReplacedPlacement, tree::RenderNode},
     style::{ObjectFit, SizingContext},
@@ -634,10 +634,12 @@ mod tests {
   }
 
   fn needed(node: Node, viewport: Viewport) -> BTreeSet<String> {
-    let context = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(SizingContext::builder().viewport(viewport).build())
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .build(),
+      SizingContext::builder().viewport(viewport).build(),
+    );
 
     RenderNode::from_node(&context, node).needs().images
   }
@@ -704,14 +706,14 @@ mod tests {
 
     super::select_image_sources(&mut node, Viewport::new((800, 600)));
 
-    let mut context = BoxStyle::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((800, 600)))
-          .build(),
-      )
-      .build();
+    let mut context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(Fonts::default().snapshot())
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((800, 600)))
+        .build(),
+    );
 
     context.image_density = node.image_density();
     context.style_mut().misc_data_mut().object_fit = ObjectFit::Contain;

@@ -5,7 +5,7 @@ use std::fs;
 
 use takumi::prelude::*;
 use takumi_core::{
-  context::BoxStyle,
+  context::{BoxStyle, RenderResources},
   geometry::Size,
   resources::{
     cache::Cache,
@@ -40,14 +40,12 @@ fn decode(cache: &Cache, svg: &str) -> ImageSource {
 }
 
 fn raster(source: &ImageSource, fonts: &Fonts) -> Vec<u8> {
-  let host = BoxStyle::builder()
-    .fonts(fonts.snapshot())
-    .sizing(
-      SizingContext::builder()
-        .viewport(Viewport::new((200, 80)))
-        .build(),
-    )
-    .build();
+  let host = BoxStyle::root(
+    RenderResources::builder().fonts(fonts.snapshot()).build(),
+    SizingContext::builder()
+      .viewport(Viewport::new((200, 80)))
+      .build(),
+  );
   let ImageSource::Svg(svg) = source else {
     panic!("expected an svg");
   };
