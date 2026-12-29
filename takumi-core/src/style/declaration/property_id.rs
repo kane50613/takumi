@@ -1,7 +1,7 @@
 use std::{borrow::Cow, sync::OnceLock};
 
 use cssparser::{
-  Delimiter, ParseError, ParseErrorKind, Parser, SourceLocation, ToCss as CssParserToCss, Token,
+  Delimiter, ParseError, ParseErrorKind, Parser, SourceLocation, ToCss as CssParserToCss,
   parse_important,
 };
 
@@ -10,7 +10,8 @@ use smallvec::smallvec;
 use crate::style::{
   CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
   ParseMode, ParseResult, ParsedDeclarations, PropertyMask, ShorthandId, StyleDeclaration,
-  ValueError, declaration::property_table::restrict_to_range, merge_enum_values, unexpected_token,
+  ValueError, contains_var_references, declaration::property_table::restrict_to_range,
+  merge_enum_values, rules::selector::hash_ascii_case_insensitive, unexpected_token,
 };
 
 /// A value its property does not take, and the token the parse stopped at when there is one.
@@ -117,14 +118,42 @@ impl PropertyId {
       .unwrap_or(PropertyId::Ignored)
   }
 
-  fn resolve(normalized: &str) -> Option<PropertyId> {
-    if let Some(property) = legacy_alias_property_id(normalized) {
-      return Some(property);
+  const fn normalized_name(self) -> &'static str {
+    match self {
+      Self::Longhand(id) => LonghandId::SNAKE_NAMES[id.index()],
+      Self::Shorthand(id) => ShorthandId::SNAKE_NAMES[id as usize],
+      Self::All => "all",
+      Self::Custom | Self::Ignored => "",
     }
+  }
 
-    match PropertyId::from_normalized_name(normalized) {
-      PropertyId::Ignored => None,
-      property => Some(property),
+  fn resolve(normalized: &str) -> Option<PropertyId> {
+    // At most half full, so an unsuccessful probe always reaches an empty slot.
+    const SLOTS: usize = (PropertyId::NAMED.len() * 2).next_power_of_two();
+    static INDEX: [PropertyId; SLOTS] = {
+      let mut entries = [PropertyId::Ignored; SLOTS];
+      let mut names = PropertyId::NAMED;
+      while let [property, rest @ ..] = names {
+        let mut slot = hash_ascii_case_insensitive(property.normalized_name()) as usize % SLOTS;
+        while !matches!(entries[slot], PropertyId::Ignored) {
+          slot = (slot + 1) % SLOTS;
+        }
+        entries[slot] = *property;
+        names = rest;
+      }
+      entries
+    };
+
+    let mut slot = hash_ascii_case_insensitive(normalized) as usize % SLOTS;
+    loop {
+      let property = INDEX[slot];
+      if property == Self::Ignored {
+        return legacy_alias_property_id(normalized);
+      }
+      if property.normalized_name() == normalized {
+        return Some(property);
+      }
+      slot = (slot + 1) % SLOTS;
     }
   }
 }
@@ -194,37 +223,6 @@ fn without_leading_underscores(mut normalized: String) -> Cow<'static, str> {
 
   normalized.drain(..leading);
   Cow::Owned(normalized)
-}
-
-pub(crate) fn contains_var_function(specified_value: &str) -> bool {
-  fn contains_in_parser(input: &mut Parser<'_>) -> bool {
-    loop {
-      let should_check_nested_block = match input.next_including_whitespace_and_comments() {
-        Ok(Token::Function(name)) if name.eq_ignore_ascii_case("var") => return true,
-        Ok(
-          Token::Function(_)
-          | Token::ParenthesisBlock
-          | Token::SquareBracketBlock
-          | Token::CurlyBracketBlock,
-        ) => true,
-        Ok(_) => false,
-        Err(_) => break,
-      };
-
-      if should_check_nested_block
-        && input
-          .parse_nested_block(|input| Ok::<_, ParseError<Cow<'_, str>>>(contains_in_parser(input)))
-          .unwrap_or(true)
-      {
-        return true;
-      }
-    }
-
-    false
-  }
-
-  let mut parser = Parser::new(specified_value);
-  contains_in_parser(&mut parser)
 }
 
 /// Advances to the first top-level `!`, leaving it unread.
@@ -479,7 +477,7 @@ impl PropertyId {
 
   /// The declaration that waits for the `var()` in `text`, when there is one.
   pub(in crate::style) fn deferred(self, text: &str) -> Option<ParsedDeclarations> {
-    contains_var_function(text).then(|| {
+    contains_var_references(text).then(|| {
       smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
         property: self,
         specified_value: text.to_owned(),
@@ -556,5 +554,18 @@ impl PropertyId {
       .iter()
       .map(|longhand| StyleDeclaration::CssWideKeyword(longhand, keyword))
       .collect()
+  }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+  use super::PropertyId;
+
+  #[test]
+  fn all_property_names_resolve_to_their_own_ids() {
+    for &property in PropertyId::NAMED {
+      let name = property.normalized_name();
+      assert_eq!(PropertyId::resolve(name), Some(property), "{name}");
+    }
   }
 }

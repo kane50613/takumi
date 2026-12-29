@@ -1,28 +1,23 @@
 use crate::style::impl_css_enum;
 
-/// `text-justify`: which opportunities `text-align: justify` stretches.
-/// <https://drafts.csswg.org/css-text-4/#text-justify-property>
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum TextJustify {
-  /// Spaces, and between CJK characters.
-  #[default]
-  Auto,
-  /// No justification.
-  None,
-  /// Spaces only.
-  InterWord,
-  /// Between characters, other than within cursive scripts.
-  InterCharacter,
+impl_css_enum! {
+  [ident]
+  /// `text-justify`: which opportunities `text-align: justify` stretches.
+  /// <https://drafts.csswg.org/css-text-4/#text-justify-property>
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum TextJustify {
+    /// Spaces, and between CJK characters.
+    #[default]
+    Auto => "auto",
+    /// No justification.
+    None => "none",
+    /// Spaces only.
+    InterWord => "inter-word",
+    /// Between characters, other than within cursive scripts.
+    InterCharacter => "inter-character" | "distribute",
+  }
 }
-
-impl_css_enum!(
-  ident TextJustify,
-  "auto" => TextJustify::Auto,
-  "none" => TextJustify::None,
-  "inter-word" => TextJustify::InterWord,
-  "inter-character" | "distribute" => TextJustify::InterCharacter,
-);
 
 #[cfg(test)]
 mod tests {

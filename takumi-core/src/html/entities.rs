@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use super::named_references::NAMED_REFERENCES;
+use super::named_references::{self, LONGEST_NAME, LONGEST_UNTERMINATED_NAME};
 
 /// Decodes the character references in text content.
 pub(crate) fn decode(text: &str) -> Cow<'_, str> {
@@ -57,8 +57,9 @@ fn named(text: &str, in_attribute: bool) -> Option<(&'static str, &str)> {
     .take_while(u8::is_ascii_alphanumeric)
     .count();
 
-  if let Some((name, after)) = text.split_at_checked(run + 1)
-    && let Some(characters) = name.strip_suffix(';').and(NAMED_REFERENCES.get(name))
+  if let Some((name, after)) = text.split_at_checked(run)
+    && let Some(after) = after.strip_prefix(';')
+    && let Some(characters) = named_references::get(name, true)
   {
     return Some((characters, after));
   }
@@ -68,7 +69,7 @@ fn named(text: &str, in_attribute: bool) -> Option<(&'static str, &str)> {
     .find_map(|length| {
       let (name, after) = text.split_at_checked(length)?;
 
-      Some((NAMED_REFERENCES.get(name)?, after))
+      Some((named_references::get(name, false)?, after))
     })
     .filter(|&(_, after)| {
       !in_attribute
@@ -119,12 +120,6 @@ fn code_point_character(code_point: u32) -> char {
       .unwrap_or(char::REPLACEMENT_CHARACTER),
   }
 }
-
-/// The longest name in [`NAMED_REFERENCES`], `;` included.
-const LONGEST_NAME: usize = 32;
-
-/// The longest name in [`NAMED_REFERENCES`] the tokenizer decodes without a `;`.
-const LONGEST_UNTERMINATED_NAME: usize = 6;
 
 /// The characters a C1 numeric reference resolves to, 0x80 to 0x9f.
 const WINDOWS_1252_C1: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ";
