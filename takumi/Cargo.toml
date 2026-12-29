@@ -54,7 +54,6 @@ font-face = ["takumi-core/font-face"]
 
 [dev-dependencies]
 criterion.workspace = true
-gif.workspace = true
 image-webp.workspace = true
 png.workspace = true
 rayon.workspace = true
