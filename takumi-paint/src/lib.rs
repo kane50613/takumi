@@ -21,6 +21,7 @@ use takumi_bindings_common::{
   number,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
+  source_cache::Pass,
   stylesheet,
   warning::WarningLog,
   wasm_renderer,
@@ -129,9 +130,10 @@ impl Painter {
     node: NodeType,
     mut options: RenderOptions,
     listed: Option<&ListedFonts>,
+    pass: Pass,
     run: impl FnOnce(PaintTreeOptions<'_>) -> T,
   ) -> Result<T, js_sys::Error> {
-    let (node, document_css) = read_source(node.into(), &self.sources)?;
+    let (node, document_css) = read_source(node.into(), &self.sources, pass)?;
 
     options.css = append_css(options.css.take(), document_css);
     let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
@@ -179,7 +181,13 @@ impl Painter {
     options: Option<RenderOptionsType>,
   ) -> Result<RenderedPaint, js_sys::Error> {
     let mut tree = self
-      .with_tree_options(node, RenderOptions::read(options)?, None, paint_tree)?
+      .with_tree_options(
+        node,
+        RenderOptions::read(options)?,
+        None,
+        Pass::Render,
+        paint_tree,
+      )?
       .map_err(map_error)?;
     let raw = take(&mut tree.document)
       .serialize(&Serializer::json_compatible())
@@ -200,7 +208,13 @@ impl Painter {
 
     retain_svg(&mut options.images);
 
-    let needs = self.with_tree_options(node, options, listed.as_ref(), paint_tree_needs)?;
+    let needs = self.with_tree_options(
+      node,
+      options,
+      listed.as_ref(),
+      Pass::Needs,
+      paint_tree_needs,
+    )?;
 
     Ok(
       to_value(&NeedsOutput::new(needs, listed.as_ref()))

@@ -87,9 +87,7 @@ impl<'a> PaintSource<'a> {
     };
 
     match tile {
-      BackgroundTile::Pixmap(source) => {
-        ResolvedSource::Direct(Self::Pixmap(source.as_ref().as_ref()))
-      }
+      BackgroundTile::Pixmap(source) => ResolvedSource::Direct(Self::Pixmap(source.as_ref())),
       _ => match tile.sampled_bitmap_view() {
         Some(view) => match view.identity_source() {
           Some(source) => ResolvedSource::Direct(Self::Pixmap(source)),

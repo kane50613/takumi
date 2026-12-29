@@ -9,7 +9,7 @@ mod paint_source;
 use std::{
   io,
   mem::{replace, take},
-  sync::Arc,
+  rc::Rc,
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
@@ -394,7 +394,7 @@ impl Canvas {
     let PlacedMask { mask, origin } = self.intersect_with_constraint_mask(mask);
 
     self.constraint_mask_stack.push(MaskStackEntry {
-      mask: Arc::new(mask),
+      mask: Rc::new(mask),
       origin,
     });
   }
