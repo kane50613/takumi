@@ -51,17 +51,18 @@ impl AnimationTime {
 }
 
 impl NonNegative for AnimationTime {
-  fn non_negative(self) -> Option<Self> {
+  fn restrict(&mut self) -> bool {
     match self {
-      Self::Math(expr) => Some(Self::Math(expr.in_range(ValueRange::NonNegative))),
-      Self::Milliseconds(value) | Self::Seconds(value) if value < 0.0 => None,
-      time => Some(time),
+      Self::Math(expr) => expr.set_range(ValueRange::NonNegative),
+      Self::Milliseconds(value) | Self::Seconds(value) if *value < 0.0 => return false,
+      _ => {}
     }
+    true
   }
 
   fn clamp_interpolated(&mut self) {
     match self {
-      Self::Math(expr) => *expr = expr.clone().in_range(ValueRange::NonNegative),
+      Self::Math(expr) => expr.set_range(ValueRange::NonNegative),
       Self::Milliseconds(value) | Self::Seconds(value) => *value = value.max(0.0),
     }
   }
@@ -261,78 +262,62 @@ pub(crate) type AnimationIterationCounts = Box<[AnimationIterationCount]>;
 
 impl_comma_list_from_css!(AnimationIterationCounts, AnimationIterationCount);
 
-/// Supported values for `animation-direction`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum AnimationDirection {
-  #[default]
-  /// Plays from the first keyframe to the last keyframe.
-  Normal,
-  /// Plays from the last keyframe to the first keyframe.
-  Reverse,
-  /// Alternates between forward and reverse playback.
-  Alternate,
-  /// Alternates between reverse and forward playback.
-  AlternateReverse,
+impl_css_enum! {
+  /// Supported values for `animation-direction`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum AnimationDirection {
+    #[default]
+    /// Plays from the first keyframe to the last keyframe.
+    Normal => "normal",
+    /// Plays from the last keyframe to the first keyframe.
+    Reverse => "reverse",
+    /// Alternates between forward and reverse playback.
+    Alternate => "alternate",
+    /// Alternates between reverse and forward playback.
+    AlternateReverse => "alternate-reverse",
+  }
 }
-
-impl_css_enum!(
-  AnimationDirection,
-  "normal" => AnimationDirection::Normal,
-  "reverse" => AnimationDirection::Reverse,
-  "alternate" => AnimationDirection::Alternate,
-  "alternate-reverse" => AnimationDirection::AlternateReverse,
-);
 
 /// Parsed values for `animation-direction`.
 pub(crate) type AnimationDirections = Box<[AnimationDirection]>;
 
 impl_comma_list_from_css!(AnimationDirections, AnimationDirection);
 
-/// Supported values for `animation-fill-mode`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum AnimationFillMode {
-  #[default]
-  /// Does not apply keyframe values outside the active interval.
-  None,
-  /// Keeps the final keyframe value after completion.
-  Forwards,
-  /// Applies the starting keyframe value during delay.
-  Backwards,
-  /// Applies both backwards and forwards fill behavior.
-  Both,
+impl_css_enum! {
+  /// Supported values for `animation-fill-mode`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum AnimationFillMode {
+    #[default]
+    /// Does not apply keyframe values outside the active interval.
+    None => "none",
+    /// Keeps the final keyframe value after completion.
+    Forwards => "forwards",
+    /// Applies the starting keyframe value during delay.
+    Backwards => "backwards",
+    /// Applies both backwards and forwards fill behavior.
+    Both => "both",
+  }
 }
-
-impl_css_enum!(
-  AnimationFillMode,
-  "none" => AnimationFillMode::None,
-  "forwards" => AnimationFillMode::Forwards,
-  "backwards" => AnimationFillMode::Backwards,
-  "both" => AnimationFillMode::Both,
-);
 
 /// Parsed values for `animation-fill-mode`.
 pub(crate) type AnimationFillModes = Box<[AnimationFillMode]>;
 
 impl_comma_list_from_css!(AnimationFillModes, AnimationFillMode);
 
-/// Supported values for `animation-play-state`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum AnimationPlayState {
-  #[default]
-  /// The animation is actively progressing with time.
-  Running,
-  /// The animation is frozen and does not advance.
-  Paused,
+impl_css_enum! {
+  /// Supported values for `animation-play-state`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum AnimationPlayState {
+    #[default]
+    /// The animation is actively progressing with time.
+    Running => "running",
+    /// The animation is frozen and does not advance.
+    Paused => "paused",
+  }
 }
-
-impl_css_enum!(
-  AnimationPlayState,
-  "running" => AnimationPlayState::Running,
-  "paused" => AnimationPlayState::Paused,
-);
 
 /// Parsed values for `animation-play-state`.
 pub(crate) type AnimationPlayStates = Box<[AnimationPlayState]>;
@@ -371,11 +356,11 @@ impl<'i> FromCss<'i> for Animation {
     let (mut has_duration, mut has_delay) = (false, false);
 
     while !input.is_exhausted() && !next_is_comma(input) {
-      if let Ok(value) = input.try_parse(AnimationTime::from_css) {
+      if let Ok(mut value) = input.try_parse(AnimationTime::from_css) {
         // Blink's `ConsumeAnimationShorthand` offers a time to `animation-duration`, which takes
         // no negative literal, before `animation-delay`.
-        if !has_duration && let Some(duration) = value.clone().non_negative() {
-          animation.duration = duration;
+        if !has_duration && value.restrict() {
+          animation.duration = value;
           has_duration = true;
         } else if !has_delay {
           animation.delay = value;

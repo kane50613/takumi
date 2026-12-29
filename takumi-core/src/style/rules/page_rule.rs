@@ -17,7 +17,7 @@ use crate::{
   sort_key::sort_by,
   style::{
     ContentItem, ContentValue, CustomProperties, Direction, FromCss, Length, MediaQueryList,
-    PageName, RawDeclaration, RawDeclarationParser, SizingContext, StyleDeclaration,
+    PageName, RawDeclaration, RawDeclarationParser, Sides, SizingContext, StyleDeclaration,
     StyleDeclarationBlock, contains_var_references, resolve_var_references,
     rules::layer::LayerPath,
   },
@@ -325,7 +325,9 @@ impl PageSize {
     }
 
     if let Ok(width) = input.try_parse(sheet_length) {
-      let height = input.try_parse(sheet_length).unwrap_or(width.clone());
+      let height = input
+        .try_parse(sheet_length)
+        .unwrap_or_else(|_| width.clone());
 
       return Some(Self {
         sheet: Some(PageSheet::Lengths { width, height }),
@@ -388,42 +390,6 @@ fn sheet_length(input: &mut Parser) -> Result<Length, ()> {
   }
 }
 
-/// `margin: <length>{1,4}`, expanded as the `margin` shorthand is.
-fn margin_shorthand(input: &mut Parser) -> Option<Rect<Option<Length>>> {
-  let mut values = Vec::with_capacity(4);
-
-  while values.len() < 4
-    && let Ok(length) = input.try_parse(Length::from_css)
-  {
-    values.push(length);
-  }
-
-  let (top, right, bottom, left) = match values.as_slice() {
-    [all] => (all.clone(), all.clone(), all.clone(), all.clone()),
-    [vertical, horizontal] => (
-      vertical.clone(),
-      horizontal.clone(),
-      vertical.clone(),
-      horizontal.clone(),
-    ),
-    [top, horizontal, bottom] => (
-      top.clone(),
-      horizontal.clone(),
-      bottom.clone(),
-      horizontal.clone(),
-    ),
-    [top, right, bottom, left] => (top.clone(), right.clone(), bottom.clone(), left.clone()),
-    _ => return None,
-  };
-
-  Some(Rect {
-    top: Some(top),
-    right: Some(right),
-    bottom: Some(bottom),
-    left: Some(left),
-  })
-}
-
 /// The descriptors an `@page` rule sets, or those that win the cascade.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PageDescriptors {
@@ -435,16 +401,16 @@ pub struct PageDescriptors {
 
 impl PageDescriptors {
   /// Overrides each descriptor `other` sets.
-  fn apply(&mut self, other: &Self) {
+  fn apply(&mut self, other: Self) {
     if other.size.is_some() {
-      self.size = other.size.clone();
+      self.size = other.size;
     }
 
     for (side, value) in [
-      (&mut self.margin.top, other.margin.top.clone()),
-      (&mut self.margin.right, other.margin.right.clone()),
-      (&mut self.margin.bottom, other.margin.bottom.clone()),
-      (&mut self.margin.left, other.margin.left.clone()),
+      (&mut self.margin.top, other.margin.top),
+      (&mut self.margin.right, other.margin.right),
+      (&mut self.margin.bottom, other.margin.bottom),
+      (&mut self.margin.left, other.margin.left),
     ] {
       if value.is_some() {
         *side = value;
@@ -459,7 +425,7 @@ impl PageDescriptors {
     let margin = |margin| Self { size: None, margin };
     let parsed = match_ignore_ascii_case! { name,
       "size" => PageSize::parse(input).map(|size| Self { size: Some(size), ..Self::default() }),
-      "margin" => margin_shorthand(input).map(margin),
+      "margin" => Sides::<Length>::from_css(input).ok().map(|sides| margin(Rect::from(sides).map(Some))),
       "margin-top" => side(input).map(|top| margin(Rect { top, ..Rect::default() })),
       "margin-right" => side(input).map(|right| margin(Rect { right, ..Rect::default() })),
       "margin-bottom" => side(input).map(|bottom| margin(Rect { bottom, ..Rect::default() })),
@@ -933,7 +899,7 @@ impl PageRule {
         &rule.normal
       }
     }) {
-      winners.apply(&declaration.descriptors(&context.custom_properties));
+      winners.apply(declaration.descriptors(&context.custom_properties));
     }
 
     winners
