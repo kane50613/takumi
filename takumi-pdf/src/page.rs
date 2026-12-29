@@ -452,17 +452,11 @@ impl PageDrawing<'_, '_> {
         None => selection.push_page().is_some(),
       };
 
-      let mut scene = None;
-
+      let mut collect_from_window = false;
       if reads_summary {
         let pages = stream.pages_of(index);
-
-        // The summary ignores paint bounds, so a drawing scene of the same pages serves it too.
-        if kept && stream.pages_reaching(index) == pages {
-          let window = scene.insert(stream.window(index)?);
-
-          summary.absorb(PageSummary::collect(window.view(), false));
-        } else {
+        collect_from_window = kept && stream.pages_reaching(index) == pages;
+        if !collect_from_window {
           summary.absorb(PageSummary::of_page(
             &root,
             stream.view(),
@@ -473,14 +467,14 @@ impl PageDrawing<'_, '_> {
         }
       }
       if kept {
-        let scene = match scene {
-          Some(scene) => scene,
-          None => stream.window(index)?,
-        };
-
+        let slice = PageSlice::of(index, stream.sizes(), stream.is_finished());
+        let scene = stream.window(index)?;
+        if collect_from_window {
+          summary.absorb(PageSummary::collect(scene.view(), false));
+        }
         composer.compose(
           self.pdf,
-          &PageSlice::of(index, stream.sizes(), stream.is_finished()),
+          &slice,
           counted_pages.unwrap_or_default(),
           scene.view(),
           |id| {

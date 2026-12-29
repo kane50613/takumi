@@ -44,7 +44,7 @@ pub(crate) fn walk_pages(
   root: &RenderNode,
   sizer: PageSizer,
   settle: Settle<'_>,
-  mut visit: impl FnMut(&PageStream<'_>, usize) -> Result<(), PdfError>,
+  mut visit: impl FnMut(&mut PageStream<'_>, usize) -> Result<(), PdfError>,
 ) -> Result<PageSizes, PdfError> {
   let mut stream = PageStream::new(root, sizer, MAX_PAGES);
 
@@ -52,7 +52,7 @@ pub(crate) fn walk_pages(
     let Settled { pages, laid } = stream.advance(settle)?;
 
     for index in pages {
-      visit(&stream, index)?;
+      visit(&mut stream, index)?;
     }
     if !laid {
       return Ok(stream.sizes().clone());

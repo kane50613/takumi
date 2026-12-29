@@ -257,10 +257,10 @@ pub(crate) fn render_pages_settling<'g>(
     let Settled { pages, laid } = stream.advance(settle)?;
 
     for index in pages {
-      let scene = stream.window(index)?;
       let sizes = stream.sizes();
       let size = sizes.size(index).map(|length| length.round() as u32);
       let origin = sizes.origin(index).map(|length| length.round() as i32);
+      let scene = stream.window(index)?;
       let mut canvas = Canvas::try_new(size, scene.view().root.context.resources.cache().clone())
         .ok_or(Error::InvalidViewport)?
         .with_origin(origin);
