@@ -9,6 +9,7 @@ pub use options::PdfRenderOptions;
 use options::{PageOverrideInput, page_background};
 use takumi_core::{
   Fonts,
+  diagnostics::Warnings,
   layout::{needs::RenderNeeds, node::Node},
   resources::cache::Cache,
   style::FontFamily,
@@ -89,7 +90,12 @@ impl<B> Document<B> {
   }
 
   /// The document ready for the PDF writer.
-  fn into_options<'f>(self, fonts: &'f Fonts, cache: &Cache) -> Result<PdfOptions<'f>, String> {
+  fn into_options<'f>(
+    self,
+    fonts: &'f Fonts,
+    cache: &Cache,
+    warnings: &Warnings,
+  ) -> Result<PdfOptions<'f>, String> {
     let options = self.options;
     let (viewport, page) = options.geometry()?;
 
@@ -97,8 +103,9 @@ impl<B> Document<B> {
       viewport,
       fonts,
       node: self.node,
-      stylesheet: stylesheet(cache, options.css, Vec::new()).map_err(|error| error.to_string())?,
-      images: decode_images(cache, &options.images.unwrap_or_default()),
+      stylesheet: stylesheet(warnings, cache, options.css, Vec::new())
+        .map_err(|error| error.to_string())?,
+      images: decode_images(warnings, cache, &options.images.unwrap_or_default()),
       grapheme_images: options.grapheme_images.unwrap_or_default(),
       cache: cache.clone(),
       page,
@@ -130,24 +137,46 @@ impl<B> Document<B> {
   }
 
   /// The document as PDF bytes, drawn with `fonts`.
-  pub fn render(self, fonts: &Fonts, cache: &Cache) -> Result<Vec<u8>, String> {
-    takumi_pdf::render(self.into_options(fonts, cache)?).map_err(|error| error.to_string())
+  pub fn render(
+    self,
+    fonts: &Fonts,
+    cache: &Cache,
+    warnings: &Warnings,
+  ) -> Result<Vec<u8>, String> {
+    takumi_pdf::render(self.into_options(fonts, cache, warnings)?, warnings)
+      .map_err(|error| error.to_string())
   }
 
   /// The PDF and its layout from the same render.
-  pub fn render_document(self, fonts: &Fonts, cache: &Cache) -> Result<RenderedPdf, String> {
-    takumi_pdf::render_document(self.into_options(fonts, cache)?).map_err(|error| error.to_string())
+  pub fn render_document(
+    self,
+    fonts: &Fonts,
+    cache: &Cache,
+    warnings: &Warnings,
+  ) -> Result<RenderedPdf, String> {
+    takumi_pdf::render_document(self.into_options(fonts, cache, warnings)?, warnings)
+      .map_err(|error| error.to_string())
   }
 
   /// The main tree's laid-out size in CSS px.
-  pub fn measure(self, fonts: &Fonts, cache: &Cache) -> Result<MeasuredSize, String> {
-    let options = measure_options(self.node, self.options, fonts, cache)?;
+  pub fn measure(
+    self,
+    fonts: &Fonts,
+    cache: &Cache,
+    warnings: &Warnings,
+  ) -> Result<MeasuredSize, String> {
+    let options = measure_options(self.node, self.options, fonts, cache, warnings)?;
 
-    takumi_pdf::measure(options).map_err(|error| error.to_string())
+    takumi_pdf::measure(options, warnings).map_err(|error| error.to_string())
   }
 
   /// The images the document and its bands look up, and the pending fonts their text loads.
-  pub fn needs(mut self, fonts: &Fonts, cache: &Cache) -> Result<RenderNeeds, String> {
+  pub fn needs(
+    mut self,
+    fonts: &Fonts,
+    cache: &Cache,
+    warnings: &Warnings,
+  ) -> Result<RenderNeeds, String> {
     retain_svg(&mut self.options.images);
 
     let PageRules {
@@ -162,7 +191,7 @@ impl<B> Document<B> {
       .flatten()
       .filter_map(Band::node);
     let trees = self.header.into_iter().chain(self.footer).chain(bands);
-    let main = measure_options(self.node, self.options, fonts, cache)?;
+    let main = measure_options(self.node, self.options, fonts, cache, warnings)?;
     let bands = trees
       .map(|node| MeasureOptions {
         node,
@@ -180,7 +209,7 @@ impl<B> Document<B> {
 
     once(main)
       .chain(bands)
-      .map(takumi_pdf::needs)
+      .map(|options| takumi_pdf::needs(options, warnings))
       .collect::<Result<RenderNeeds, _>>()
       .map_err(|error| error.to_string())
   }
@@ -192,6 +221,7 @@ fn measure_options<'g, B>(
   options: PdfRenderOptions<B>,
   fonts: &'g Fonts,
   cache: &Cache,
+  warnings: &Warnings,
 ) -> Result<MeasureOptions<'g>, String> {
   let (viewport, page) = options.geometry()?;
 
@@ -199,8 +229,9 @@ fn measure_options<'g, B>(
     viewport,
     fonts,
     node,
-    stylesheet: stylesheet(cache, options.css, Vec::new()).map_err(|error| error.to_string())?,
-    images: decode_images(cache, &options.images.unwrap_or_default()),
+    stylesheet: stylesheet(warnings, cache, options.css, Vec::new())
+      .map_err(|error| error.to_string())?,
+    images: decode_images(warnings, cache, &options.images.unwrap_or_default()),
     grapheme_images: options.grapheme_images.unwrap_or_default(),
     cache: cache.clone(),
     page,

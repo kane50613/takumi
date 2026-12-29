@@ -292,12 +292,15 @@ fn loaded_data_url(
     ImageSource::Animated(animated) => {
       let (width, height) = animated.dimensions();
       animated
-        .frame_at_time_covering(
+        .sample(
           context.time_ms(),
           width,
           height,
           ImageScalingAlgorithm::Auto,
+          Some(context.cache()),
+          context.warnings(),
         )
+        .0
         .encode_png()
         .map(|png| to_data_url("image/png", &png))
     }

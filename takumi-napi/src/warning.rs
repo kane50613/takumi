@@ -1,56 +1,99 @@
 //! Takumi's warnings, printed with `console.warn` on the JS thread.
 
-use std::{ptr, sync::Arc};
+use std::{mem::take, ptr};
 
-use arc_swap::ArcSwapOption;
-use napi::{
-  Env,
-  bindgen_prelude::*,
-  sys,
-  threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
-};
-use takumi_bindings_common::warning::WarningLog;
+use napi::{Env, bindgen_prelude::*, sys};
+use takumi_bindings_common::warning::{print, report};
+use takumi_core::diagnostics::{Warning, Warnings};
 
-/// Calls into the JS thread with a warning, without keeping its event loop alive.
-type PrintWarning = ThreadsafeFunction<String, (), String, Status, false, true>;
+use crate::pool::install;
 
-/// The function warnings logged on any thread reach a live JS thread through.
-static PRINT: ArcSwapOption<PrintWarning> = ArcSwapOption::const_empty();
-
-/// Prints takumi's warnings, such as an unsupported CSS property, with `console.warn`.
-pub(crate) fn forward_warnings(env: &Env) -> Result<()> {
-  if PRINT.load().is_some() {
-    return Ok(());
-  }
-
-  let print = Arc::new(
-    env
-      .create_function_from_closure("printTakumiWarning", |ctx| {
-        // A `console.warn` that throws must not fail the render that logged the warning.
-        let _ = console_warn(ctx.env, ctx.first_arg()?);
-
-        Ok(())
-      })?
-      .build_threadsafe_function()
-      .weak::<true>()
-      .callee_handled::<false>()
-      .build()?,
-  );
-
-  PRINT.store(Some(Arc::clone(&print)));
-  // An exiting environment, such as a worker thread, takes its function back, so the next renderer
-  // in a live one installs its own.
-  env.add_env_cleanup_hook(Some(print), |print| {
-    PRINT.compare_and_swap(&print, None);
-  })?;
-  WarningLog::install(send);
-
-  Ok(())
+/// A render run by the owning N-API task, with its own receiver.
+pub trait Work: Send {
+  /// The result that crosses the worker boundary.
+  type Output: Send + 'static;
+  /// The JavaScript result.
+  type JsValue: ToNapiValue + TypeName;
+  /// Compute on the worker.
+  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output>;
+  /// Convert on the calling thread.
+  fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue>;
 }
 
-fn send(message: String) {
-  if let Some(print) = PRINT.load().as_ref() {
-    print.call(message, ThreadsafeFunctionCallMode::NonBlocking);
+type Receiver = FunctionRef<FnArgs<(String, String)>, ()>;
+
+/// Carries a render's warnings from the pool back to the JS thread.
+pub struct Reported<T> {
+  task: T,
+  receiver: Option<Receiver>,
+  warnings: Vec<Warning>,
+}
+
+fn deliver(env: &Env, receiver: Option<&Receiver>, warnings: Vec<Warning>) {
+  let Some(receiver) = receiver else {
+    print(warnings, |message| {
+      let _ = console_warn(env, message);
+    });
+    return;
+  };
+  if let Ok(callback) = receiver.borrow_back(env) {
+    report(warnings, &mut |code, message| {
+      let _ = callback.call((code.to_owned(), message).into());
+    });
+  }
+}
+
+impl<T: Work> Reported<T> {
+  pub(crate) fn start(
+    env: Env,
+    options: Option<Object>,
+    signal: Option<AbortSignal>,
+    read: impl FnOnce(&Warnings) -> Result<T>,
+  ) -> Result<AsyncTask<Self>> {
+    let receiver: Option<Receiver> = match options {
+      Some(options) => options.get_named_property("reportWarning")?,
+      None => None,
+    };
+    let (task, warnings) = Warnings::collect(read);
+
+    deliver(&env, receiver.as_ref(), warnings);
+    let task = task?;
+    Ok(AsyncTask::with_optional_signal(
+      Self {
+        task,
+        receiver,
+        warnings: Vec::new(),
+      },
+      signal,
+    ))
+  }
+
+  fn flush(&mut self, env: &Env) {
+    deliver(env, self.receiver.as_ref(), take(&mut self.warnings));
+  }
+}
+
+impl<T: Work> Task for Reported<T> {
+  type Output = T::Output;
+  type JsValue = T::JsValue;
+
+  fn compute(&mut self) -> Result<Self::Output> {
+    install(|| {
+      let (result, warnings) = Warnings::collect(|warnings| self.task.compute(warnings));
+
+      self.warnings = warnings;
+      result
+    })
+  }
+
+  fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+    self.flush(&env);
+    self.task.resolve(env, output)
+  }
+
+  fn reject(&mut self, env: Env, error: Error) -> Result<Self::JsValue> {
+    self.flush(&env);
+    Err(error)
   }
 }
 

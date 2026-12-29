@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { container, image, text } from "../helpers";
+import type { WarningOptions } from "../warning";
 import { rootResult, type ConvertedNodes } from "../root";
 import type { Node, NodeMetadata, RgbaImage, ReactElementLike } from "../types";
 import { NodeMetadataReader, type HtmlProps } from "./metadata";
@@ -53,7 +54,7 @@ export function Bitmap({
   };
 }
 
-export interface FromJsxOptions {
+export interface FromJsxOptions extends WarningOptions {
   /** Style presets replacing Chromium's defaults, or `false` for none. */
   defaultStyles?: typeof defaultStylePresets | false;
   /**
@@ -77,7 +78,7 @@ export async function fromJsx(
 ): Promise<FromJsxResult> {
   const builder = new NodeBuilder(new NodeMetadataReader(options), new Map(), { current: 0 });
 
-  return rootResult(await builder.build(element));
+  return rootResult(await builder.build(element), options?.onWarning);
 }
 
 const MAX_CONCURRENT_ITERABLE_RESOLUTION = 8;

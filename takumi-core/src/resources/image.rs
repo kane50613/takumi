@@ -20,8 +20,6 @@ use xxhash_rust::xxh3::xxh3_64;
 #[cfg(feature = "svg-raster")]
 use crate::geometry::Point;
 #[cfg(feature = "svg")]
-use crate::geometry::Size;
-#[cfg(feature = "svg")]
 use crate::layout::node::Node;
 #[cfg(feature = "webp")]
 use crate::resources::image_decoder::DetectedImageFormat;
@@ -58,10 +56,11 @@ use crate::{
   },
   style::{ImageScalingAlgorithm, IntrinsicSizing, SizingContext},
 };
-
-/// The log target of the warning that nothing provides an image a box names.
-#[doc(hidden)]
-pub const MISSING_IMAGE_LOG_TARGET: &str = "takumi::image::missing";
+#[cfg(feature = "svg")]
+use crate::{
+  diagnostics::{Warning, Warnings},
+  geometry::Size,
+};
 
 /// The most pixels an image, a canvas or a filter buffer may hold, 256 MiB at 4 bytes per pixel.
 pub const MAX_RASTER_PIXELS: u64 = 64 << 20;
@@ -128,6 +127,8 @@ pub struct SvgSource {
   /// The document, drawn through the CSS cascade.
   #[cfg(feature = "svg")]
   document: Arc<SvgDocument>,
+  #[cfg(feature = "svg")]
+  pub(crate) warnings: Vec<Warning>,
   /// Whether the document is an inline `svg` element, which draws in the style of its box.
   #[cfg(feature = "svg")]
   inline: bool,
@@ -142,6 +143,8 @@ pub struct SvgSource {
 #[cfg(feature = "svg")]
 #[derive(Debug)]
 pub struct SvgPicture {
+  warnings: Vec<Warning>,
+  reads: HostReads,
   ops: Vec<SvgOp>,
   key: Option<u64>,
 }
@@ -202,7 +205,7 @@ impl SvgPicture {
 
   /// The bytes the picture retains, for cache budgeting.
   pub(crate) fn estimated_bytes(&self) -> usize {
-    size_of::<Self>() + SvgOp::estimated_bytes(&self.ops)
+    size_of::<Self>() + SvgOp::estimated_bytes(&self.ops) + Warning::list_bytes(&self.warnings)
   }
 
   /// The key of the source `source` laid out at `viewport` in `host`, from the host state `reads`
@@ -290,10 +293,7 @@ impl SvgSource {
   /// Whether the layout at `viewport` in `host` reads the host's color, from the reads a cached
   /// picture recorded when the source has one, so a repeated image is not laid out again.
   fn reads_color(&self, host: &RenderContext, viewport: Size<f32>) -> bool {
-    self
-      .laid_out(host, viewport, self.known(host, viewport))
-      .1
-      .color
+    self.picture(host, viewport).reads.color
   }
 
   /// The markup with `color` as a root presentation attribute, unless the root sets one, which a
@@ -319,73 +319,51 @@ impl SvgSource {
 
   /// The parsed SVG tree and its stylesheet.
   fn document_bytes(&self) -> usize {
-    self.document.estimated_bytes()
+    self.document.estimated_bytes() + Warning::list_bytes(&self.warnings)
   }
 
   /// The SVG laid out at `viewport`, the size it is drawn at in device pixels, in the box `host`
   /// styles, from `host`'s cache when a box that draws it the same laid it out before.
   pub fn picture(&self, host: &RenderContext, viewport: Size<f32>) -> Arc<SvgPicture> {
-    self.laid_out(host, viewport, self.known(host, viewport)).0
-  }
-
-  /// [`Self::picture`] with what its layout read from `host`, found in the cache under the key
-  /// `known` gives when a layout at `viewport` said what it reads.
-  fn laid_out(
-    &self,
-    host: &RenderContext,
-    viewport: Size<f32>,
-    known: Option<(HostReads, u64)>,
-  ) -> (Arc<SvgPicture>, HostReads) {
-    let lay_out = || {
-      self
-        .document
-        .ops(self.host(host), viewport)
-        .unwrap_or_default()
-    };
-
-    let Some(source) = self.key else {
-      let (ops, reads) = lay_out();
-
-      return (Arc::new(SvgPicture { ops, key: None }), reads);
-    };
-
     let cache = host.cache();
-
-    if let Some((reads, key)) = known {
-      let picture = cache.picture(key, || SvgPicture {
-        ops: lay_out().0,
-        key: Some(key),
+    let lay_out = || {
+      let ((ops, reads), warnings) = Warnings::collect(|warnings| {
+        self
+          .document
+          .ops(self.host(host, warnings), viewport)
+          .unwrap_or_default()
       });
-
-      return (picture, reads);
-    }
-
-    let (ops, reads) = lay_out();
-    let key = SvgPicture::key_of(source, viewport, reads, host);
-
-    cache.keep_host_reads(source, viewport, host.svg_element, reads);
-
-    let picture = cache.picture(key, || SvgPicture {
-      ops,
-      key: Some(key),
-    });
-
-    (picture, reads)
+      let key = self
+        .key
+        .map(|source| SvgPicture::key_of(source, viewport, reads, host));
+      SvgPicture {
+        ops,
+        reads,
+        warnings,
+        key,
+      }
+    };
+    let picture = if let Some(source) = self.key {
+      if let Some(reads) = cache.host_reads(source, viewport, host.svg_element) {
+        cache.picture(SvgPicture::key_of(source, viewport, reads, host), lay_out)
+      } else {
+        let picture = lay_out();
+        cache.keep_host_reads(source, viewport, host.svg_element, picture.reads);
+        cache.picture(
+          SvgPicture::key_of(source, viewport, picture.reads, host),
+          || picture,
+        )
+      }
+    } else {
+      Arc::new(lay_out())
+    };
+    host.warnings().replay(&picture.warnings);
+    picture
   }
 
-  /// What a layout at `viewport` in `host` read from it and the key of its picture, once one has
-  /// said.
-  fn known(&self, host: &RenderContext, viewport: Size<f32>) -> Option<(HostReads, u64)> {
-    let source = self.key?;
-    let reads = host
-      .cache()
-      .host_reads(source, viewport, host.svg_element)?;
-
-    Some((reads, SvgPicture::key_of(source, viewport, reads, host)))
-  }
-
-  /// The box the document draws in when the box `host` styles shows it.
-  fn host<'a>(&self, host: &'a RenderContext) -> SvgHost<'a> {
+  /// The box the document draws in when the box `host` styles shows it, `warnings` taking what an
+  /// image gives.
+  fn host<'a>(&self, host: &'a RenderContext, warnings: &'a Warnings) -> SvgHost<'a> {
     if self.inline {
       SvgHost::Inline(host)
     } else {
@@ -393,19 +371,25 @@ impl SvgSource {
         current_color: host.svg_element.then_some(host.current_color),
         fonts: Some(host.fonts()),
         cache: Some(host.cache()),
+        warnings,
       }
     }
   }
 
   /// The text the document's `text` elements draw in `host`; approximate, white space uncollapsed.
   pub(crate) fn text_runs(&self, host: &RenderContext) -> Vec<(RenderContext, &str)> {
-    self.document.text_runs(self.host(host))
+    self.document.text_runs(self.host(host, host.warnings()))
   }
 
   /// An inline `svg` element of an HTML document and its subtree, every attribute kept in the
   /// attribute maps, with `markup` its serialization for vector backends to embed.
-  pub fn from_inline_element(root: &Node, markup: &str) -> Result<Self, ImageError> {
-    let document = SvgDocument::from_element(root)?;
+  #[cfg(feature = "html-svg-nodes")]
+  pub(crate) fn from_inline_element(
+    root: &Node,
+    markup: &str,
+    warnings: &Warnings,
+  ) -> Result<Self, ImageError> {
+    let document = SvgDocument::from_element(root, warnings)?;
 
     Ok(Self {
       inline: true,
@@ -415,9 +399,11 @@ impl SvgSource {
 
   /// Parses SVG markup, whose rasters a cache keeps under `key`.
   fn parse(src: &str, key: Option<u64>) -> Result<Self, ImageError> {
+    let (document, warnings) = Warnings::collect(|warnings| SvgDocument::parse(src, warnings));
     Ok(Self {
       key,
-      ..Self::from_document(SvgDocument::parse(src)?, src)
+      warnings,
+      ..Self::from_document(document?, src)
     })
   }
 
@@ -425,6 +411,7 @@ impl SvgSource {
   fn from_document(document: SvgDocument, src: &str) -> Self {
     Self {
       document: Arc::new(document),
+      warnings: Vec::new(),
       inline: false,
       source: Box::from(src),
       key: None,
@@ -442,17 +429,7 @@ impl SvgSource {
     rasterizer: &dyn SvgRasterizer,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
     let sized = SizedKey::new(raster.hash(), raster.width, raster.height, image_rendering);
-    let known = self.known(host, raster.viewport);
-    let picture = || self.laid_out(host, raster.viewport, known).0;
-
-    // A known key finds a kept raster without laying the document out again.
-    if let Some((_, key)) = known {
-      return host
-        .cache()
-        .sized(Some(key), sized, || picture().rasterize(raster, rasterizer));
-    }
-
-    let picture = picture();
+    let picture = self.picture(host, raster.viewport);
 
     host.cache().sized(picture.key(), sized, || {
       picture.rasterize(raster, rasterizer)
@@ -605,7 +582,10 @@ impl FromStr for SvgSource {
   type Err = ImageError;
 
   fn from_str(src: &str) -> Result<Self, Self::Err> {
-    Self::parse(src, Some(xxh3_64(src.as_bytes())))
+    let svg = Self::parse(src, Some(xxh3_64(src.as_bytes())))?;
+    #[cfg(feature = "svg")]
+    Warnings::logged(|warnings| warnings.replay(&svg.warnings));
+    Ok(svg)
   }
 }
 
@@ -626,7 +606,12 @@ impl ImageSource {
 
   /// Loads an image from bytes, as an SVG document when they look like one.
   pub fn from_bytes(bytes: &[u8]) -> ImageResult {
-    Self::read(bytes, ImageLimits::default(), None, || Some(xxh3_64(bytes)))
+    let source = Self::read(bytes, ImageLimits::default(), None, || Some(xxh3_64(bytes)))?;
+    #[cfg(feature = "svg")]
+    if let Self::Svg(svg) = &source {
+      Warnings::logged(|warnings| warnings.replay(&svg.warnings));
+    }
+    Ok(source)
   }
 
   /// A bitmap with a cache key decodes at draw size, one without a key decodes immediately.
@@ -754,8 +739,16 @@ impl ImageSource {
       }),
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
       ImageSource::Animated(animated) => {
-        let sample =
-          |time_ms| animated.sample(time_ms, width, height, image_rendering, Some(host.cache()));
+        let sample = |time_ms| {
+          animated.sample(
+            time_ms,
+            width,
+            height,
+            image_rendering,
+            Some(host.cache()),
+            host.warnings(),
+          )
+        };
         let source = match time_ms {
           Some(time_ms) => sample(time_ms).0,
           None => host.sample_time(sample),
@@ -964,11 +957,16 @@ pub(crate) fn resolve_svg_filter(
   cache: Option<&Cache>,
 ) -> Result<Option<Arc<SvgFilter>>, ImageError> {
   // The markup may come out of a document that declared `xlink` on an outer element.
-  let document = SvgDocument::parse(&format!(
-    r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">{markup}</svg>"#
-  ))?;
+  Warnings::logged(|warnings| {
+    let document = SvgDocument::parse(
+      &format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">{markup}</svg>"#
+      ),
+      warnings,
+    )?;
 
-  Ok(document.filter(filter_id, width as f32, height as f32, cache))
+    Ok(document.filter(filter_id, width as f32, height as f32, warnings, cache))
+  })
 }
 
 /// The MIME type encoded image `bytes` announce, `application/octet-stream` when none matches.
@@ -1468,7 +1466,16 @@ mod tests {
   #[test]
   fn apng_frames_cover_the_draw_box() {
     let apng = apng_source(&[(0, 100), (1, 100)]);
-    let smaller = apng.frame_at_time_covering(150, 2, 2, ImageScalingAlgorithm::Auto);
+    let smaller = apng
+      .sample(
+        150,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
 
     assert_eq!((smaller.width(), smaller.height()), (2, 2));
     assert_eq!(smaller.pixel(1, 1), FRAME_COLORS[1]);
@@ -1847,7 +1854,16 @@ mod tests {
   #[test]
   fn animated_webp_frames_cover_the_draw_box() {
     let webp = animated_webp_source(&[(0, 100), (1, 100)]);
-    let smaller = webp.frame_at_time_covering(150, 2, 2, ImageScalingAlgorithm::Auto);
+    let smaller = webp
+      .sample(
+        150,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
 
     assert_eq!((smaller.width(), smaller.height()), (2, 2));
     assert_eq!(smaller.pixel(1, 1), FRAME_COLORS[1]);
@@ -2368,13 +2384,40 @@ mod tests {
   fn gif_later_frame_decodes_at_draw_size() {
     let gif = gif_source(&[(0, 10), (1, 10), (2, 10)]);
 
-    let scaled = gif.frame_at_time_covering(15, 2, 2, ImageScalingAlgorithm::Auto);
+    let scaled = gif
+      .sample(
+        15,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
     assert_eq!((scaled.width(), scaled.height()), (2, 2));
 
-    let smaller = gif.frame_at_time_covering(15, 1, 1, ImageScalingAlgorithm::Auto);
+    let smaller = gif
+      .sample(
+        15,
+        1,
+        1,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
     assert_eq!((smaller.width(), smaller.height()), (1, 1));
 
-    let larger = gif.frame_at_time_covering(15, 4, 4, ImageScalingAlgorithm::Auto);
+    let larger = gif
+      .sample(
+        15,
+        4,
+        4,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
     assert_eq!((larger.width(), larger.height()), (4, 4));
   }
 
@@ -2383,7 +2426,16 @@ mod tests {
   fn first_frame_covers_the_draw_box() {
     let gif = gif_source(&[(0, 10), (1, 10)]);
 
-    let first = gif.frame_at_time_covering(0, 2, 2, ImageScalingAlgorithm::Auto);
+    let first = gif
+      .sample(
+        0,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
     assert_eq!((first.width(), first.height()), (2, 2));
   }
 
@@ -2394,9 +2446,26 @@ mod tests {
 
     let source = gif_source(&[(0, 10), (1, 10)]);
     let (width, height) = source.dimensions();
-    let native = source.frame_at_time_covering(15, width, height, ImageScalingAlgorithm::Auto);
-    let scaled =
-      gif_source(&[(0, 10), (1, 10)]).frame_at_time_covering(15, 2, 2, ImageScalingAlgorithm::Auto);
+    let native = source
+      .sample(
+        15,
+        width,
+        height,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
+    let scaled = gif_source(&[(0, 10), (1, 10)])
+      .sample(
+        15,
+        2,
+        2,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0;
 
     let expected = resample_premultiplied(
       native.data(),

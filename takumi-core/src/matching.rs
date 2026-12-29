@@ -17,6 +17,7 @@ use selectors::{
 use smallvec::SmallVec;
 
 use crate::{
+  diagnostics::Warnings,
   form_control::InputType,
   geometry::Size,
   layout::node::Node,
@@ -440,13 +441,13 @@ pub(crate) fn match_stylesheets_view<'a>(
   tailwind: &TailwindCache,
 ) -> Vec<NodeMatchedDeclarations<'a>> {
   match_stylesheets_in_containers(
-    root,
+    (root, MatchRoot::Element),
     stylesheets,
     viewport,
     tailwind,
     None,
     None,
-    MatchRoot::Element,
+    &Warnings::empty(),
   )
 }
 
@@ -455,13 +456,13 @@ pub(crate) fn match_stylesheets_view<'a>(
 /// `root`, without which no container query holds.
 /// Approximate: same-named layers of different sheets stay apart.
 pub(crate) fn match_stylesheets_in_containers<'a>(
-  root: &Node,
+  (root, root_kind): (&Node, MatchRoot),
   stylesheets: &[&'a StyleSheet],
   viewport: Viewport,
   tailwind: &TailwindCache,
   containers: Option<&QueryContainers>,
   document_lang: Option<&str>,
-  root_kind: MatchRoot,
+  warnings: &Warnings,
 ) -> Vec<NodeMatchedDeclarations<'a>> {
   let mut placements = Vec::with_capacity(stylesheets.len());
   let (mut rule_offset, mut layer_offset) = (0, 0);
@@ -655,6 +656,7 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
 
         for (best, bucket) in best.into_iter().zip(node_rules.iter_mut()) {
           record_matches(
+            warnings,
             rule,
             source_order,
             placement.layer_offset,
@@ -1110,6 +1112,7 @@ fn selector_target(selector: &Selector<SelectorImpl>) -> Option<SelectorTarget> 
 /// Records `rule`'s blocks in `bucket` at the specificity and scope proximity it matched with,
 /// when one of its selectors matched.
 fn record_matches<'a>(
+  warnings: &Warnings,
   rule: &'a StyleRule,
   source_order: usize,
   layer_offset: usize,
@@ -1122,9 +1125,7 @@ fn record_matches<'a>(
   };
   let layer = rule.layer_order.map(|layer| layer_offset + layer);
 
-  for warning in &rule.normal_declarations.warnings {
-    warning.say();
-  }
+  warnings.replay(&rule.normal_declarations.warnings);
 
   for (important, declarations) in [
     (false, &rule.normal_declarations),

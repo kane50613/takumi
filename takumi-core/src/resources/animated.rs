@@ -1,7 +1,10 @@
 //! An animated image kept as its encoded bytes plus frame timing: a GIF, APNG or animated WebP
 //! decoded one frame at a time, at the size it is drawn.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+  Arc, OnceLock,
+  atomic::{AtomicU64, Ordering},
+};
 
 #[cfg(feature = "png")]
 use super::image_decoder::{
@@ -21,7 +24,10 @@ use super::{
   image_buffer::ImageBuffer,
   image_decoder::{DecodeError, DecodeTarget, FrameInfo, Orientation, needs_previous_frame},
 };
-use crate::style::ImageScalingAlgorithm;
+use crate::{
+  diagnostics::{WarningKind, Warnings},
+  style::ImageScalingAlgorithm,
+};
 
 /// An animated image kept encoded, each frame decoding at draw size on demand.
 #[derive(Debug, Clone)]
@@ -142,6 +148,7 @@ impl AnimatedFormat {
 #[derive(Debug)]
 struct AnimatedInner {
   limits: ImageLimits,
+  id: u64,
   format: AnimatedFormat,
   bytes: Box<[u8]>,
   /// The canvas as the file stores it, which frames decode and composite in.
@@ -195,9 +202,11 @@ impl AnimatedSource {
       .map_err(ImageError::decode)?
       .ok_or(ImageError::InvalidAnimation)?;
 
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     Ok(Self {
       inner: Arc::new(AnimatedInner {
         limits,
+        id: NEXT.fetch_add(1, Ordering::Relaxed),
         format,
         bytes: bytes.into(),
         width,
@@ -249,30 +258,27 @@ impl AnimatedSource {
   #[cfg(test)]
   pub(crate) fn frame_at_time(&self, time_ms: u64) -> Arc<ImageBuffer> {
     let (width, height) = self.dimensions();
-    self.frame_at_time_covering(time_ms, width, height, ImageScalingAlgorithm::Auto)
+    self
+      .sample(
+        time_ms,
+        width,
+        height,
+        ImageScalingAlgorithm::Auto,
+        None,
+        &crate::diagnostics::Warnings::empty(),
+      )
+      .0
   }
 
-  /// Frame shown at the given playback time, looping over total duration,
-  /// decoded to cover a `width` x `height` draw box (never upscaled).
-  pub fn frame_at_time_covering(
-    &self,
-    time_ms: u64,
-    width: u32,
-    height: u32,
-    algorithm: ImageScalingAlgorithm,
-  ) -> Arc<ImageBuffer> {
-    self.sample(time_ms, width, height, algorithm, None).0
-  }
-
-  /// [`Self::frame_at_time_covering`] with the playback time the next frame replaces it. The frame
-  /// comes from `cache`, if one is given.
-  pub(crate) fn sample(
+  /// The frame at this playback time, decoded to cover the draw box, and the time of the next frame.
+  pub fn sample(
     &self,
     time_ms: u64,
     width: u32,
     height: u32,
     algorithm: ImageScalingAlgorithm,
     cache: Option<&Cache>,
+    warnings: &Warnings,
   ) -> (Arc<ImageBuffer>, u64) {
     let (index, until) = self.timing().frame_at(time_ms);
     let orientation = self.inner.orientation;
@@ -285,7 +291,7 @@ impl AnimatedSource {
     let frame = |index| {
       let decode = || {
         let frame = self
-          .decode_frame(index, target)
+          .decode_frame(index, target, warnings)
           .ok_or(ImageError::InvalidAnimation)?;
 
         if orientation == Orientation::default() {
@@ -306,18 +312,27 @@ impl AnimatedSource {
         None => decode(),
       }
     };
-    let image = frame(index)
-      .or_else(|_| frame(0))
-      .unwrap_or_else(|_| {
-        log::warn!(target: "takumi::image", "Failed to decode any frame of an animated image, drawing nothing.");
-        Arc::new(ImageBuffer::transparent_pixel())
+    let image = frame(index).or_else(|_| frame(0)).unwrap_or_else(|_| {
+      warnings.push_once(("frame", self.inner.id, None::<usize>), || {
+        WarningKind::ImageDecodeFailed {
+          src: None,
+          frame: None,
+          error: String::new(),
+        }
       });
+      Arc::new(ImageBuffer::transparent_pixel())
+    });
 
     (image, until)
   }
 
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.
-  fn decode_frame(&self, index: usize, target: DecodeTarget) -> Option<Arc<ImageBuffer>> {
+  fn decode_frame(
+    &self,
+    index: usize,
+    target: DecodeTarget,
+    warnings: &Warnings,
+  ) -> Option<Arc<ImageBuffer>> {
     if self.stands_alone(index)
       && let Some(frame) =
         self
@@ -328,14 +343,24 @@ impl AnimatedSource {
       return Some(Arc::new(frame));
     }
 
-    self
+    // A decoder can stop at the last intact frame even when the timeline lists more.
+    match self
       .inner
       .format
       .frame(&self.inner.bytes, index, Some(target), self.inner.limits)
-      .unwrap_or_else(|error| {
-        log::warn!(target: "takumi::image", "Failed to decode frame {index} of an animated image: {error}");
+    {
+      Ok(frame) => frame,
+      Err(error) => {
+        warnings.push_once(("frame", self.inner.id, Some(index)), || {
+          WarningKind::ImageDecodeFailed {
+            src: None,
+            frame: Some(index),
+            error: error.to_string(),
+          }
+        });
         None
-      })
+      }
+    }
   }
 
   /// Bytes retained for cache budgeting: a cache weighs the frames it keeps on their own.

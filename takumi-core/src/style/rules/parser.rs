@@ -17,6 +17,7 @@ use crate::style::rules::font_face_rule::FontFaceRule;
 #[cfg(feature = "fragmentation")]
 use crate::style::rules::page_rule::{PageRule, PageSelector};
 use crate::{
+  diagnostics::Warnings,
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   style::{
     ContainerQuery, DeclarationOrigin, DroppedValues, IgnoredDeclaration, IgnoredReason,
@@ -138,6 +139,7 @@ impl RuleDeclarations {
 /// container queries gating it, and whether invalid items are dropped.
 #[derive(Clone, Copy)]
 pub(super) struct NestingContext<'a> {
+  pub(super) warnings: &'a Warnings,
   pub(super) media_queries: &'a [MediaQueryList],
   pub(super) layer: Option<&'a LayerPath>,
   /// The scope of an `@scope` rule nested in a style rule around it.
@@ -179,11 +181,13 @@ pub(super) struct NestedStyleRuleParser<'a> {
 
 /// One declaration of a rule body, which a style sheet wrote.
 pub(super) fn parse_body_declaration<'i>(
+  warnings: &Warnings,
   name: CowRcStr<'i>,
   input: &mut Parser<'i>,
   state: &ParserState,
 ) -> Result<StyleRuleBodyItem, ParseError<StyleSheetParseError>> {
   let mut parser = StyleDeclarationParser {
+    warnings,
     origin: DeclarationOrigin::StyleSheet,
     takes_important: true,
   };
@@ -203,7 +207,7 @@ impl<'i> DeclarationParser<'i> for NestedStyleRuleParser<'_> {
     input: &mut Parser<'i>,
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(name, input, state)
+    parse_body_declaration(self.context.warnings, name, input, state)
   }
 }
 
@@ -306,6 +310,7 @@ impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>
 }
 
 pub(super) struct RuleParser {
+  pub(super) warnings: Warnings,
   pub(super) current_layer: Option<LayerPath>,
   /// The owner the sheet's [`STYLE_OWNER_RULE`] names.
   pub(super) style_owner: Option<u32>,
@@ -321,6 +326,7 @@ impl RuleParser {
   /// The parser for a block gated by an at-rule, filling `current_layer`.
   pub(super) fn nested(&self, current_layer: Option<LayerPath>) -> Self {
     Self {
+      warnings: self.warnings.clone(),
       current_layer,
       style_owner: self.style_owner,
       lossy: self.lossy,
@@ -332,6 +338,7 @@ impl RuleParser {
   /// What a rule at this level hands the rules nested in it.
   pub(super) fn context(&self) -> NestingContext<'_> {
     NestingContext {
+      warnings: &self.warnings,
       media_queries: &[],
       layer: self.current_layer.as_ref(),
       scope: None,
@@ -364,9 +371,9 @@ impl RuleParser {
     for nested in recover(StyleSheetParser::new(input, self), lossy, &mut dropped) {
       fragment.extend(nested?);
     }
-    for warning in dropped.report(&PropertyMask::new(), &mut fragment.ignored) {
-      warning.say();
-    }
+    self
+      .warnings
+      .replay(&dropped.report(&PropertyMask::new(), &mut fragment.ignored));
 
     Ok(fragment)
   }
@@ -417,7 +424,7 @@ impl<'i> DeclarationParser<'i> for ThemeBlockParser<'_> {
     input: &mut Parser<'i>,
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(name, input, state)
+    parse_body_declaration(self.context.warnings, name, input, state)
   }
 }
 
@@ -1032,7 +1039,7 @@ impl<'i> AtRuleParser<'i> for RuleParser {
       AtRulePrelude::Page(selector) => Ok(StyleSheetFragment {
         page_rules: vec![PageRule {
           layer: self.current_layer.clone(),
-          ..PageRule::parse(selector, input)
+          ..PageRule::parse(selector, input, &self.warnings)
         }],
         ..StyleSheetFragment::default()
       }),
@@ -1083,7 +1090,7 @@ impl<'i> DeclarationParser<'i> for ScopeBodyParser {
     input: &mut Parser<'i>,
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(name, input, state)
+    parse_body_declaration(&self.0.warnings, name, input, state)
   }
 }
 

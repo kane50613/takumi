@@ -34,8 +34,7 @@ fuzz_target!(|data: &[u8]| {
           margin: PageMargins::uniform(8.0),
         })
         .fonts(&fonts)
-        .build(),
-    )
+        .build(), &takumi_core::diagnostics::Warnings::empty())
   };
 
   if let (Ok(first), Ok(second)) = (render(), render()) {

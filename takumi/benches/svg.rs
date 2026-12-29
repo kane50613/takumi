@@ -5,7 +5,7 @@ use takumi::prelude::{
   BorderRadius, BorderStyle, Color, ColorInput, Display, FlexWrap, FontResource, Fonts, FromCssStr,
   ImageSource, Length::Px, LengthUnit, Node, Sides, Style, StyleDeclaration, Viewport,
 };
-use takumi_svg::{SvgOptions, render};
+use takumi::{prelude::SvgOptions, render_svg as render};
 
 const BENCH_WIDTH: u32 = 1200;
 const BENCH_HEIGHT: u32 = 630;

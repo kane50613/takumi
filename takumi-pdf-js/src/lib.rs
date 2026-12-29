@@ -21,10 +21,10 @@ use takumi_bindings_common::{
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
   source_cache::Pass,
-  warning::WarningLog,
+  warning::Reporter,
   wasm_renderer,
 };
-use takumi_core::{layout::node::Node, resources::cache::Cache};
+use takumi_core::{diagnostics::Warnings, layout::node::Node, resources::cache::Cache};
 use wasm_bindgen::prelude::*;
 
 /// The heap, grown a part of the memory at a time.
@@ -138,8 +138,9 @@ impl PdfRenderer {
     node: NodeType,
     options: PdfRenderOptions<BandInput>,
     pass: Pass,
+    warnings: &Warnings,
   ) -> Result<Document<BandInput>, js_sys::Error> {
-    let source = read_source(node.into(), &self.sources, pass)?;
+    let source = read_source(node.into(), &self.sources, pass, warnings)?;
 
     Document::read(source, options, |BandInput(value)| {
       match value.as_bool() {
@@ -148,13 +149,17 @@ impl PdfRenderer {
           "a band is a node, HTML, or false; true names nothing",
         )),
         None if value.is_string() => {
-          let (node, css) = read_source(value.clone(), &self.bands, pass)?;
+          let (node, css) = read_source(value.clone(), &self.bands, pass, warnings)?;
 
           Ok((node.into(), css))
         }
         // Read anew each time, since a caller may change the object between renders.
         None => {
-          let node: Node = from_value(value.clone()).map_err(map_error)?;
+          let node = Node::deserialize_with_warnings(
+            serde_wasm_bindgen::Deserializer::from(value.clone()),
+            warnings,
+          )
+          .map_err(map_error)?;
 
           Ok((node.into(), Vec::new()))
         }
@@ -187,13 +192,15 @@ impl PdfRenderer {
     node: NodeType,
     options: Option<PdfRenderOptionsType>,
   ) -> Result<Vec<u8>, js_sys::Error> {
-    let options: PdfRenderOptions<_> = read_options(options)?;
-    let fonts = self.fonts.for_render(&options.font_scope);
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let options: PdfRenderOptions<_> = read_options(options)?;
+      let fonts = self.fonts.for_render(&options.font_scope);
 
-    self
-      .read_document(node, options, Pass::Render)?
-      .render(&fonts, &self.cache)
-      .map_err(map_error)
+      self
+        .read_document(node, options, Pass::Render, warnings)?
+        .render(&fonts, &self.cache, warnings)
+        .map_err(map_error)
+    })
   }
 
   /// Renders a PDF with its layout.
@@ -203,30 +210,32 @@ impl PdfRenderer {
     node: NodeType,
     options: Option<PdfRenderOptionsType>,
   ) -> Result<PdfOutputType, js_sys::Error> {
-    let options: PdfRenderOptions<_> = read_options(options)?;
-    let fonts = self.fonts.for_render(&options.font_scope);
-    let rendered = self
-      .read_document(node, options, Pass::Render)?
-      .render_document(&fonts, &self.cache)
-      .map_err(map_error)?;
-    let output: PdfOutputType = Object::new().unchecked_into();
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let options: PdfRenderOptions<_> = read_options(options)?;
+      let fonts = self.fonts.for_render(&options.font_scope);
+      let rendered = self
+        .read_document(node, options, Pass::Render, warnings)?
+        .render_document(&fonts, &self.cache, warnings)
+        .map_err(map_error)?;
+      let output: PdfOutputType = Object::new().unchecked_into();
 
-    output.set_data(Uint8Array::from(rendered.bytes.as_slice()));
-    output.set_page_count(rendered.page_count as u32);
-    let rects = rendered
-      .rects
-      .iter()
-      .map(|rect| PdfRect {
-        id: &rect.id,
-        page: rect.page,
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-      })
-      .collect::<Vec<_>>();
-    output.set_rects(to_value(&rects).map_err(map_error)?);
-    Ok(output)
+      output.set_data(Uint8Array::from(rendered.bytes.as_slice()));
+      output.set_page_count(rendered.page_count as u32);
+      let rects = rendered
+        .rects
+        .iter()
+        .map(|rect| PdfRect {
+          id: &rect.id,
+          page: rect.page,
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+        })
+        .collect::<Vec<_>>();
+      output.set_rects(to_value(&rects).map_err(map_error)?);
+      Ok(output)
+    })
   }
 
   /// Lays out a node tree without rendering and returns its size in CSS px.
@@ -238,21 +247,23 @@ impl PdfRenderer {
     node: NodeType,
     options: Option<MeasureOptionsType>,
   ) -> Result<MeasuredSizeType, js_sys::Error> {
-    let options: PdfRenderOptions<_> = read_options(options)?;
-    let fonts = self.fonts.for_render(&options.font_scope);
-    let measured = self
-      .read_document(node, options, Pass::Render)?
-      .measure(&fonts, &self.cache)
-      .map_err(map_error)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let options: PdfRenderOptions<_> = read_options(options)?;
+      let fonts = self.fonts.for_render(&options.font_scope);
+      let measured = self
+        .read_document(node, options, Pass::Render, warnings)?
+        .measure(&fonts, &self.cache, warnings)
+        .map_err(map_error)?;
 
-    Ok(
-      to_value(&MeasuredSizeOutput {
-        width: measured.width,
-        height: measured.height,
-      })
-      .map_err(map_error)?
-      .unchecked_into(),
-    )
+      Ok(
+        to_value(&MeasuredSizeOutput {
+          width: measured.width,
+          height: measured.height,
+        })
+        .map_err(map_error)?
+        .unchecked_into(),
+      )
+    })
   }
 
   /// Reads the images a document and its bands look up and the pending fonts their text loads.
@@ -263,22 +274,24 @@ impl PdfRenderer {
     options: Option<PdfRenderOptionsType>,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, js_sys::Error> {
-    let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let mut options: PdfRenderOptions<_> = read_options(options)?;
-    let fonts = self.fonts.for_needs(
-      &mut options.font_families,
-      listed.as_ref(),
-      &options.font_scope,
-    );
-    let needs = self
-      .read_document(node, options, Pass::Needs)?
-      .needs(&fonts, &self.cache)
-      .map_err(map_error)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let listed = self.fonts.listed(fonts.map(Into::into))?;
+      let mut options: PdfRenderOptions<_> = read_options(options)?;
+      let fonts = self.fonts.for_needs(
+        &mut options.font_families,
+        listed.as_ref(),
+        &options.font_scope,
+      );
+      let needs = self
+        .read_document(node, options, Pass::Needs, warnings)?
+        .needs(&fonts, &self.cache, warnings)
+        .map_err(map_error)?;
 
-    Ok(
-      to_value(&NeedsOutput::new(needs, listed.as_ref()))
-        .map_err(map_error)?
-        .unchecked_into(),
-    )
+      Ok(
+        to_value(&NeedsOutput::new(needs, listed.as_ref()))
+          .map_err(map_error)?
+          .unchecked_into(),
+      )
+    })
   }
 }

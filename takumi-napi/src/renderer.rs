@@ -9,7 +9,7 @@ use takumi_bindings_common::{
   renderer::{CacheStats, RendererOptions},
   source_cache::SourceCache,
 };
-use takumi_core::{Cache, layout::needs::Fallback as NeedsFallback};
+use takumi_core::{Cache, diagnostics::Warnings, layout::needs::Fallback as NeedsFallback};
 
 use crate::{
   JsBytes, NodeSource, RegisteredFamily, deserialize_with_tracing,
@@ -24,7 +24,7 @@ use crate::{
   render_job::RenderJob,
   render_task::RenderTask,
   svg_render_task::SvgRenderTask,
-  warning::forward_warnings,
+  warning::Reported,
 };
 
 /// Represents a single run of text in a measured node.
@@ -271,7 +271,6 @@ impl Renderer {
   )]
   pub fn new(env: Env, options: Option<Object>) -> Result<Self> {
     crate::pool::register_cleanup(&env);
-    forward_warnings(&env)?;
 
     let options: RendererOptions = read_options(options)?;
     let cache = options.cache();
@@ -444,14 +443,14 @@ impl Renderer {
   )]
   pub fn render(
     &self,
+    env: Env,
     source: Either<String, Object>,
     options: Option<Object>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<RenderTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      RenderTask(self.job(source, options)?),
-      signal,
-    ))
+  ) -> Result<AsyncTask<Reported<RenderTask>>> {
+    Reported::start(env, options, signal, |warnings| {
+      Ok(RenderTask(self.job(source, options, warnings)?))
+    })
   }
 
   /// Renders a node tree, or HTML, into an SVG document string asynchronously.
@@ -461,14 +460,14 @@ impl Renderer {
   )]
   pub fn render_svg(
     &self,
+    env: Env,
     source: Either<String, Object>,
     options: Option<Object>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<SvgRenderTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      SvgRenderTask(self.job(source, options)?),
-      signal,
-    ))
+  ) -> Result<AsyncTask<Reported<SvgRenderTask>>> {
+    Reported::start(env, options, signal, |warnings| {
+      Ok(SvgRenderTask(self.job(source, options, warnings)?))
+    })
   }
 
   /// Measures a node tree, or HTML, and returns layout information asynchronously.
@@ -478,14 +477,14 @@ impl Renderer {
   )]
   pub fn measure(
     &self,
+    env: Env,
     source: Either<String, Object>,
     options: Option<Object>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<MeasureTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      MeasureTask(self.job(source, options)?),
-      signal,
-    ))
+  ) -> Result<AsyncTask<Reported<MeasureTask>>> {
+    Reported::start(env, options, signal, |warnings| {
+      Ok(MeasureTask(self.job(source, options, warnings)?))
+    })
   }
 
   /// Reads what a node tree, or HTML, needs fetched before it renders, asynchronously.
@@ -495,20 +494,20 @@ impl Renderer {
   )]
   pub fn needs(
     &self,
+    env: Env,
     source: Either<String, Object>,
     options: Option<Object>,
     fonts: Option<Object>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<NeedsTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      NeedsTask::new(
-        NodeSource::from_js(source)?,
+  ) -> Result<AsyncTask<Reported<NeedsTask>>> {
+    Reported::start(env, options, signal, |warnings| {
+      Ok(NeedsTask::new(
+        NodeSource::from_js(source, warnings)?,
         read_options(options)?,
         fonts.map(deserialize_with_tracing).transpose()?,
         Arc::clone(&self.state),
-      ),
-      signal,
-    ))
+      ))
+    })
   }
 
   /// Reads what every scene of an animation needs fetched before it renders, asynchronously.
@@ -519,18 +518,19 @@ impl Renderer {
   )]
   pub fn animation_needs(
     &self,
+    env: Env,
     options: Object,
     fonts: Option<Object>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<AnimationNeedsTask>> {
-    Ok(AsyncTask::with_optional_signal(
+  ) -> Result<AsyncTask<Reported<AnimationNeedsTask>>> {
+    Reported::start(env, Some(options), signal, |warnings| {
       AnimationNeedsTask::read(
+        warnings,
         options,
         fonts.map(deserialize_with_tracing).transpose()?,
         Arc::clone(&self.state),
-      )?,
-      signal,
-    ))
+      )
+    })
   }
 
   /// Renders a sequential scene animation into a buffer asynchronously.
@@ -540,17 +540,18 @@ impl Renderer {
   )]
   pub fn render_animation(
     &self,
+    env: Env,
     options: Object,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<RenderAnimationTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      RenderAnimationTask(AnimationInput::read(
+  ) -> Result<AsyncTask<Reported<RenderAnimationTask>>> {
+    Reported::start(env, Some(options), signal, |warnings| {
+      Ok(RenderAnimationTask(AnimationInput::read(
+        warnings,
         options,
         |_| {},
         Arc::clone(&self.state),
-      )?),
-      signal,
-    ))
+      )?))
+    })
   }
 
   /// Renders a document to PDF bytes, for `takumi-pdf`.
@@ -561,14 +562,14 @@ impl Renderer {
   )]
   pub fn render_pdf(
     &self,
+    env: Env,
     source: Either<String, Object>,
     options: Option<Object>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<PdfRenderTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      PdfRenderTask(self.pdf_job(source, options)?),
-      signal,
-    ))
+  ) -> Result<AsyncTask<Reported<PdfRenderTask>>> {
+    Reported::start(env, options, signal, |warnings| {
+      Ok(PdfRenderTask(self.pdf_job(source, options, warnings)?))
+    })
   }
 
   /// Renders a document and reports its layout, for `takumi-pdf`.
@@ -579,14 +580,14 @@ impl Renderer {
   )]
   pub fn render_pdf_with_layout(
     &self,
+    env: Env,
     source: Either<String, Object>,
     options: Option<Object>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<PdfLayoutTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      PdfLayoutTask(self.pdf_job(source, options)?),
-      signal,
-    ))
+  ) -> Result<AsyncTask<Reported<PdfLayoutTask>>> {
+    Reported::start(env, options, signal, |warnings| {
+      Ok(PdfLayoutTask(self.pdf_job(source, options, warnings)?))
+    })
   }
 
   /// Lays out a document's main tree as a PDF does and returns its size, for `takumi-pdf`.
@@ -597,14 +598,14 @@ impl Renderer {
   )]
   pub fn measure_pdf(
     &self,
+    env: Env,
     source: Either<String, Object>,
     options: Option<Object>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<PdfMeasureTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      PdfMeasureTask(self.pdf_job(source, options)?),
-      signal,
-    ))
+  ) -> Result<AsyncTask<Reported<PdfMeasureTask>>> {
+    Reported::start(env, options, signal, |warnings| {
+      Ok(PdfMeasureTask(self.pdf_job(source, options, warnings)?))
+    })
   }
 
   /// Reads what a PDF document and its bands need fetched, for `takumi-pdf`.
@@ -615,36 +616,46 @@ impl Renderer {
   )]
   pub fn pdf_needs(
     &self,
+    env: Env,
     source: Either<String, Object>,
     options: Option<Object>,
     fonts: Option<Object>,
     signal: Option<AbortSignal>,
-  ) -> Result<AsyncTask<PdfNeedsTask>> {
-    Ok(AsyncTask::with_optional_signal(
-      PdfNeedsTask::new(
-        NodeSource::from_js(source)?,
+  ) -> Result<AsyncTask<Reported<PdfNeedsTask>>> {
+    Reported::start(env, options, signal, |warnings| {
+      Ok(PdfNeedsTask::new(
+        NodeSource::from_js(source, warnings)?,
         read_options(options)?,
         fonts.map(deserialize_with_tracing).transpose()?,
         Arc::clone(&self.state),
-      ),
-      signal,
-    ))
+      ))
+    })
   }
 }
 
 impl Renderer {
   /// A render of `source` under `options`.
-  fn pdf_job(&self, source: Either<String, Object>, options: Option<Object>) -> Result<PdfJob> {
+  fn pdf_job(
+    &self,
+    source: Either<String, Object>,
+    options: Option<Object>,
+    warnings: &Warnings,
+  ) -> Result<PdfJob> {
     Ok(PdfJob::new(
-      NodeSource::from_js(source)?,
+      NodeSource::from_js(source, warnings)?,
       read_options(options)?,
       Arc::clone(&self.state),
     ))
   }
 
-  fn job(&self, source: Either<String, Object>, options: Option<Object>) -> Result<RenderJob> {
+  fn job(
+    &self,
+    source: Either<String, Object>,
+    options: Option<Object>,
+    warnings: &Warnings,
+  ) -> Result<RenderJob> {
     Ok(RenderJob::new(
-      NodeSource::from_js(source)?,
+      NodeSource::from_js(source, warnings)?,
       read_options(options)?,
       Arc::clone(&self.state),
     ))

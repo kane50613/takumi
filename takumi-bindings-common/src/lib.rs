@@ -61,6 +61,7 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use takumi_core::{
   Error as CoreError, Fonts,
+  diagnostics::Warnings,
   layout::{
     needs::{Fallback, RenderNeeds},
     node::Node,
@@ -508,6 +509,7 @@ impl Scenes {
 /// Parsed sheets are cached by source text in `cache`; per-render keyframes are
 /// grafted onto a copy so the cached parse stays pristine.
 pub fn stylesheet(
+  warnings: &Warnings,
   cache: &Cache,
   css: Option<Vec<CssSource>>,
   keyframes: Vec<KeyframesRule>,
@@ -518,14 +520,14 @@ pub fn stylesheet(
     .map(CssSource::into_css)
     .collect::<Result<Vec<_>, _>>()?;
 
-  let sheet = cache.parse_stylesheet(sheets);
+  let sheet = cache.parse_stylesheet_with_warnings(sheets, warnings);
 
   if keyframes.is_empty() {
     return Ok(sheet);
   }
 
   let mut extended = (*sheet).clone();
-  extended.extend_keyframes(keyframes);
+  extended.extend_keyframes_with_warnings(keyframes, warnings);
   Ok(Arc::new(extended))
 }
 

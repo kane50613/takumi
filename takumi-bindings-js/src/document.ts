@@ -9,7 +9,7 @@ import { type JsonSource, toNativeSource } from "./node-source";
 /** The resources and JSX settings shared by PDF and paint documents. @internal */
 export type DocumentOptions = Pick<
   SourceExtras,
-  "fontFamilies" | "signal" | "loadFallbacks" | "graphemeImages"
+  "fontFamilies" | "onWarning" | "signal" | "loadFallbacks" | "graphemeImages"
 > & {
   /** Fonts to register before layout, deduped across calls. */
   fonts?: FontLoader[];

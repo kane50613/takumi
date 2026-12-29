@@ -7,7 +7,7 @@ import type {
 import { defaultStore, fetchImagesSettled, fontFromUrl } from "@takumi-rs/helpers/renderer";
 import type { JsonSource } from "./node-source";
 import type { ListedFont, PrepareExtras } from "./prepared";
-import { warnFontLoadFailed } from "./warning";
+import { type WarningOptions, warnFontLoadFailed } from "./warning";
 import { unicodeRangeOf } from "./unicode-range";
 
 /**
@@ -343,7 +343,7 @@ export type HeldFontFiles = {
 };
 
 /** How {@link FontRegistry.resolveResources} loads and hands over fonts. */
-type ResolveOptions = {
+type ResolveOptions = WarningOptions & {
   /** The `@font-face` files a prepared render loaded, leased again or loaded again. */
   files?: HeldFontFiles;
   /** The fonts join the renderer's registered fallback chain instead of naming the render's families. */
@@ -371,7 +371,7 @@ export type FontFetch = FetchOptions & { fetchCache?: ImageFetchCache };
  *
  * @internal
  */
-export type FontLoad = { lease: number; failed: string[] };
+export type FontLoad = WarningOptions & { lease: number; failed: string[] };
 
 /**
  * The store a render's downloads go through. A caller's own `fetch` may send its credentials, so
@@ -485,7 +485,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       const key = this.keyOf(loader);
 
       load.failed.push(key);
-      warnFontLoadFailed(key, error);
+      warnFontLoadFailed(key, error, load.onWarning);
 
       return [];
     }
@@ -659,7 +659,7 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
 
     for (const [url, error] of failures.flat()) {
       load.failed.push(url);
-      warnFontLoadFailed(url, error);
+      warnFontLoadFailed(url, error, load.onWarning);
     }
   }
 
@@ -681,13 +681,13 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
     images: ImagesInput | undefined,
     fontFamilies: string[] | undefined,
     use: (resources: ResolvedResources) => Awaitable<T>,
-    { files, implicitFamilies = false }: ResolveOptions = {},
+    { files, implicitFamilies = false, onWarning }: ResolveOptions = {},
   ): Promise<T> {
     const resolvedImages = images ? await resolveImageLoaders(images) : undefined;
     const loaders = fonts?.map((font) => toLoader(font)) ?? [];
 
     return this.leased(async (lease) => {
-      const load: FontLoad = { lease, failed: [] };
+      const load: FontLoad = { lease, failed: [], onWarning };
       const families = await Promise.all(loaders.map((loader) => this.admit(loader, load)));
       const failed = [...load.failed, ...(files ? await this.holdFiles(files, lease) : [])];
       const registered =
