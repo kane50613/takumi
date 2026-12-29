@@ -1,6 +1,6 @@
 #!/bin/sh
 # Appends the raw, gzip, and brotli sizes of a wasm build to the job summary, with the change from
-# the same artifact of the PR base branch's latest successful run.
+# the same artifact of the PR base branch's latest build.
 # Fails when the raw size grows by more than MAX_DELTA_BYTES, unless the PR has the size-justified label,
 # and when it passes CEILING_BYTES.
 # Usage: report-wasm-size.sh <label> <wasm path> <artifact name>
@@ -20,13 +20,13 @@ missing=""
 
 if [ -n "${BASE_REF:-}" ]; then
   base="$RUNNER_TEMP/base-$artifact"
-  run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$BASE_REF" --status success -L 1 --json databaseId -q '.[0].databaseId') || {
-    echo "::error::$label could not look up the latest successful $BASE_REF run, so the size gate could not run."
+  run=$("$(dirname "$0")/base-run.sh" "$artifact") || {
+    echo "::error::$label could not look up the latest $BASE_REF build, so the size gate could not run."
     exit 1
   }
 
   if [ -z "$run" ]; then
-    echo "::warning::$label has no successful $BASE_REF run to compare with, so the size gate was not applied"
+    echo "::warning::$label has no $BASE_REF build to compare with, so the size gate was not applied"
   elif gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact" -D "$base" > /dev/null 2>&1 && [ -f "$base/$wasm" ]; then
     base_raw=$(wc -c < "$base/$wasm")
     base_gz=$(gzip -9 -c "$base/$wasm" | wc -c)

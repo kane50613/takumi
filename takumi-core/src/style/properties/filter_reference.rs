@@ -13,7 +13,7 @@ use crate::{
 use crate::{
   resources::{
     cache::Cache,
-    image::{ImageError, parse_svg_filter},
+    image::{ImageError, resolve_svg_filter},
   },
   scene::SceneBounds,
   style::MapDirection,
@@ -78,12 +78,25 @@ impl FilterReference {
 impl FilterReference {
   /// The filter resolved against `reference_box`, Blink's `FilterReferenceBox`, none where the
   /// reference is invalid, which hides the element.
-  pub fn filter(
+  pub fn filter(&self, reference_box: SceneBounds) -> Result<Option<Arc<SvgFilter>>, ImageError> {
+    self.filter_with_cache(&Cache::shared(), reference_box)
+  }
+
+  /// The filter with the image limits of the renderer's cache.
+  pub fn filter_with_cache(
     &self,
     cache: &Cache,
     reference_box: SceneBounds,
   ) -> Result<Option<Arc<SvgFilter>>, ImageError> {
-    parse_svg_filter(
+    self.resolve(Some(cache), reference_box)
+  }
+
+  fn resolve(
+    &self,
+    cache: Option<&Cache>,
+    reference_box: SceneBounds,
+  ) -> Result<Option<Arc<SvgFilter>>, ImageError> {
+    resolve_svg_filter(
       &self.markup,
       Self::ID,
       reference_box.right.abs_diff(reference_box.left),
@@ -100,11 +113,10 @@ impl FilterReference {
   pub(crate) fn map_bounds(
     &self,
     bounds: SceneBounds,
-    cache: &Cache,
     reference_box: SceneBounds,
     direction: MapDirection,
   ) -> SceneBounds {
-    let Ok(Some(filter)) = self.filter(cache, reference_box) else {
+    let Ok(Some(filter)) = self.resolve(None, reference_box) else {
       return bounds;
     };
 
@@ -378,7 +390,10 @@ mod tests {
     let filter = |limits| {
       let cache = CacheOptions::builder().image_limits(limits).build();
 
-      format!("{:?}", reference.filter(&cache, reference_box).unwrap())
+      format!(
+        "{:?}",
+        reference.filter_with_cache(&cache, reference_box).unwrap()
+      )
     };
 
     assert_ne!(
