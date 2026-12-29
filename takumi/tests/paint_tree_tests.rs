@@ -355,6 +355,26 @@ fn paint_tree_records_used_values() {
   assert_eq!(depth, Some(0));
 }
 
+#[test]
+fn reordered_flex_items_link_in_document_order() {
+  let document = build_with(
+    Node::container([
+      Node::container([Node::container([]).with_id("grandchild")]).with_id("first"),
+      Node::container([]).with_id("second"),
+    ])
+    .with_id("row"),
+    "#row {display:flex} #second {order:-1} #first, #second, #grandchild {display:block;width:20px;height:20px;background:blue}",
+  );
+  let row = find(&document, "row");
+  let first = find(&document, "first");
+  let second = find(&document, "second");
+  let grandchild = find(&document, "grandchild");
+  assert_eq!(row.children, [first.id, second.id]);
+  assert_eq!(grandchild.parent, Some(first.id));
+  assert_eq!(grandchild.element.as_ref().unwrap().path, [0, 0]);
+  assert_eq!(second.element.as_ref().unwrap().path, [1]);
+}
+
 /// An image inside a line records its own element, not the box whose inline content holds it.
 #[test]
 fn an_inline_image_records_its_own_element() {
