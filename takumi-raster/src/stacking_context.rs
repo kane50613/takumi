@@ -7,9 +7,9 @@ use takumi_core::{
 };
 
 use crate::{
-  Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport,
-  DeferredOutline, Error, FilterImage, NodeMask, PlacedMask, RenderContext, Result,
-  draw_debug_border, draw_table_box_shell, filter_image,
+  Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport, Error,
+  FilterImage, NodeMask, PlacedMask, RasterContext, Result, draw_debug_border,
+  draw_table_box_shell, filter_image,
   inline_drawing::{draw_inline_outlines, draw_own_content},
   layout::tree::RenderNode,
   style::{
@@ -64,17 +64,17 @@ impl<'s> ScenePaint<'s> {
 }
 
 /// An effect group open on the canvas.
-enum OpenEffect {
+enum OpenEffect<'s> {
   Hidden,
-  Group(Box<EffectGroup>),
+  Group(Box<EffectGroup<'s>>),
 }
 
-struct EffectGroup {
+struct EffectGroup<'s> {
   layer: CanvasSubcanvas,
   /// Keeps nested effects from sampling the already filtered backdrop.
   content_layer: Option<CanvasSubcanvas>,
   masks: usize,
-  context: RenderContext,
+  context: RasterContext<'s>,
   kind: EffectKind,
   /// Where the group's layer sits in the space it draws in.
   origin: Point<i32>,
@@ -106,13 +106,13 @@ struct ScenePainter<'s, 'c> {
   scene: SceneView<'s>,
   canvas: &'c mut Canvas,
   owners: &'c [Option<&'s NodePaint>],
-  effects: Vec<OpenEffect>,
+  effects: Vec<OpenEffect<'s>>,
   /// Device space to the space the open layers draw in.
   space: Affine,
   error: Option<Error>,
 }
 
-impl ScenePainter<'_, '_> {
+impl<'s> ScenePainter<'s, '_> {
   /// Draws one chunk under the clips and effects already entered.
   fn paint(&mut self, chunk: &PaintChunk<'_>) {
     if self.error.is_some()
@@ -133,7 +133,7 @@ impl ScenePainter<'_, '_> {
     }
 
     let result = placed(self.scene, chunk.node, self.space)
-      .and_then(|(node, layout, context)| self.paint_part(chunk, node, &context, layout));
+      .and_then(|(node, layout, context)| self.paint_part(chunk, node, context, layout));
 
     self.record(result);
   }
@@ -143,20 +143,20 @@ impl ScenePainter<'_, '_> {
     &mut self,
     chunk: &PaintChunk<'_>,
     node: &RenderNode,
-    context: &RenderContext,
+    context: RasterContext<'_>,
     layout: Layout,
   ) -> Result<()> {
     let SceneView { root, results, .. } = self.scene;
-    let transform = self.space * chunk.node.transform;
     let canvas = &mut *self.canvas;
 
     match chunk.part {
       ChunkPart::Decorations if node.paints_own_box() => {
-        let text_clip = TextClip::of(root, results, chunk.node, context)?;
+        let text_clip = TextClip::of(root, results, chunk.node, context.render)?;
         let table = TableDecorations::of(root, results, chunk.node)?;
 
         draw_table_box_shell(
-          &BoxPainter::of(results, chunk.node, context)?,
+          &BoxPainter::of(results, chunk.node, context.render)?,
+          context,
           canvas,
           text_clip.as_ref(),
           table,
@@ -177,7 +177,6 @@ impl ScenePainter<'_, '_> {
         context,
         canvas,
         layout,
-        transform,
       ),
       ChunkPart::InlineOutlines(range) => draw_inline_outlines(
         (OwnContent::of_paint(root, node, chunk.node), range),
@@ -185,9 +184,7 @@ impl ScenePainter<'_, '_> {
         canvas,
         layout,
       ),
-      ChunkPart::Outline => {
-        DeferredOutline::of(context, layout).map_or(Ok(()), |outline| outline.paint(canvas))
-      }
+      ChunkPart::Outline => context.draw_outline(layout, canvas),
     }
   }
 
@@ -208,7 +205,7 @@ impl ScenePainter<'_, '_> {
   }
 
   /// Opens the group's source layer inside its output clips and masks.
-  fn open_effect(&mut self, paint: &NodePaint, effect: &EffectNode) -> Result<OpenEffect> {
+  fn open_effect(&mut self, paint: &NodePaint, effect: &EffectNode) -> Result<OpenEffect<'s>> {
     if self.error.is_some() {
       return Ok(OpenEffect::Hidden);
     }
@@ -223,20 +220,26 @@ impl ScenePainter<'_, '_> {
       .then(|| context.transform.decompose_layer())
       .filter(|(_, residual)| !residual.is_translation());
     let canvas = &mut *self.canvas;
-    let style = &context.style;
+    let style = &context.render.style;
 
     let backdrop =
       if effect.kind == EffectKind::Group && !style.misc1_data.backdrop_filter.is_empty() {
-        let border = BorderProperties::from_context(&context, layout.size, layout.border);
+        let border = BorderProperties::from_context(context.render, layout.size, layout.border);
 
-        Backdrop::new(canvas, border, layout.size, context.transform, &context)?
+        Backdrop::new(
+          canvas,
+          border,
+          layout.size,
+          context.transform,
+          context.render,
+        )?
       } else {
         None
       };
 
     let viewport = canvas.viewport();
     let surface = match layer_space {
-      Some((scale, _)) => match layer_space_surface(viewport, content, &context, scale) {
+      Some((scale, _)) => match layer_space_surface(viewport, content, context, scale) {
         None => return Ok(OpenEffect::Hidden),
         surface => surface,
       },
@@ -245,7 +248,7 @@ impl ScenePainter<'_, '_> {
     let placement = match surface {
       Some(surface) => surface.placement(),
       None if effect.kind == EffectKind::Filter => content
-        .and_then(|content| layer_placement(viewport, content, &context))
+        .and_then(|content| layer_placement(viewport, content, context))
         .unwrap_or_else(|| viewport.placement()),
       None => bounds
         .and_then(|bounds| viewport.clamp_bounds(bounds))
@@ -254,7 +257,7 @@ impl ScenePainter<'_, '_> {
     let mut count = 0;
 
     if effect.kind == EffectKind::Group {
-      match NodeMask::of(&context, layout, canvas)? {
+      match NodeMask::of(context, layout, canvas)? {
         Some(NodeMask::Hidden) => return Ok(OpenEffect::Hidden),
         Some(NodeMask::Masked(mask)) => {
           canvas.push_mask(mask);
@@ -332,7 +335,7 @@ impl ScenePainter<'_, '_> {
   }
 
   /// Filters the source before compositing it through the group's output masks.
-  fn close_effect(&mut self, effect: OpenEffect) -> Result<()> {
+  fn close_effect(&mut self, effect: OpenEffect<'_>) -> Result<()> {
     let canvas = &mut *self.canvas;
 
     let OpenEffect::Group(group) = effect else {
@@ -356,7 +359,7 @@ impl ScenePainter<'_, '_> {
         pixmap: canvas.take_subcanvas(layer),
         origin,
       };
-      let filters = &context.style.misc1_data.filter;
+      let filters = &context.render.style.misc1_data.filter;
       let (scale, to_parent, desired) = match &layer_space {
         Some(space) => (space.scale, space.to_parent, space.visible),
         None => (
@@ -375,9 +378,9 @@ impl ScenePainter<'_, '_> {
         Some(desired) => filter_image(
           image,
           filters,
-          &context.sizing,
+          &context.render.sizing,
           scale,
-          context.current_color,
+          context.render.current_color,
           reference_box,
           desired,
           &canvas.budget,
@@ -402,8 +405,8 @@ impl ScenePainter<'_, '_> {
     }
     canvas.composite_subcanvas(
       layer,
-      context.style.misc_data.mix_blend_mode,
-      context.style.svg_data.opacity.0,
+      context.render.style.misc_data.mix_blend_mode,
+      context.render.style.svg_data.opacity.0,
     );
 
     for _ in 0..masks {
@@ -467,16 +470,20 @@ fn placed<'r>(
   scene: SceneView<'r>,
   paint: &NodePaint,
   space: Affine,
-) -> Result<(&'r RenderNode, Layout, RenderContext)> {
+) -> Result<(&'r RenderNode, Layout, RasterContext<'r>)> {
   let Some(node) = scene.root.node_at_path(&paint.path) else {
     return Err(Error::InvalidLayoutNode(paint.node_id.into()));
   };
-  let layout = scene.enter(paint)?;
-  let mut context = node.context.clone();
+  let layout = paint.layout(scene.results)?;
 
-  context.transform = space * paint.transform;
-
-  Ok((node, layout, context))
+  Ok((
+    node,
+    layout,
+    RasterContext {
+      render: &node.context,
+      transform: space * paint.transform,
+    },
+  ))
 }
 
 /// cc's `RenderSurfaceImpl::CalculateClippedAccumulatedContentRect`: the group's source
@@ -486,13 +493,13 @@ fn placed<'r>(
 fn layer_placement(
   viewport: CanvasViewport,
   content: SceneBounds,
-  context: &RenderContext,
+  context: RasterContext<'_>,
 ) -> Option<Placement> {
   let read = map_filter_bounds(
-    &context.style.misc1_data.filter,
+    &context.render.style.misc1_data.filter,
     viewport.bounds(),
     content,
-    &context.sizing,
+    &context.render.sizing,
     context.transform,
     MapDirection::Reverse,
   );
@@ -506,7 +513,7 @@ fn layer_placement(
 fn layer_space_surface(
   viewport: CanvasViewport,
   content: Option<SceneBounds>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   scale: Point<f32>,
 ) -> Option<CanvasViewport> {
   let to_layer = context.transform.invert_layer_residual()?;
@@ -515,9 +522,9 @@ fn layer_space_surface(
     .and_then(|content| content.mapped(to_layer))
     .unwrap_or(visible);
   let read = map_filter_bounds_in_layer(
-    &context.style.misc1_data.filter,
+    &context.render.style.misc1_data.filter,
     visible,
-    &context.sizing,
+    &context.render.sizing,
     scale,
     content,
     MapDirection::Reverse,
@@ -531,22 +538,18 @@ fn layer_space_surface(
 fn draw_node_content(
   node: &RenderNode,
   content: OwnContent<'_>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
   layout: Layout,
-  transform: Affine,
 ) -> Result<()> {
+  let debug = context.render.draw_debug_border();
   let inline = node.should_create_inline_layout();
-  let own_context = node.image_context(context);
-
-  if !inline {
-    draw_own_content(content, &own_context, canvas, layout)?;
+  if debug && inline {
+    draw_debug_border(canvas, layout, context.transform);
   }
-  if context.draw_debug_border() {
-    draw_debug_border(canvas, layout, transform);
-  }
-  if inline {
-    draw_own_content(content, &own_context, canvas, layout)?;
+  draw_own_content(node, content, context, canvas, layout)?;
+  if debug && !inline {
+    draw_debug_border(canvas, layout, context.transform);
   }
   Ok(())
 }

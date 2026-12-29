@@ -8,10 +8,10 @@ use crate::{
   context::RenderContext,
   error::{Error, Result},
   font_style::SizedFontStyle,
-  geometry::{ComputedLayout, NodeId, Point},
+  geometry::{NodeId, Point},
   layout::{
     layout_view::LayoutView,
-    tree::{ContainingBlocks, RenderNode},
+    tree::{ContainingBlocks, RenderNode, StitchedFragment},
   },
   scene::NodePaint,
   style::{Affine, BackgroundClip, Display},
@@ -22,7 +22,8 @@ pub struct TextClip<'s> {
   node: &'s RenderNode,
   context: &'s RenderContext,
   node_id: NodeId,
-  layout: ComputedLayout,
+  fragment_index: usize,
+  fragment: StitchedFragment,
   results: LayoutView<'s>,
 }
 
@@ -49,7 +50,8 @@ impl<'s> TextClip<'s> {
       node,
       context,
       node_id: owner.node_id,
-      layout: results.layout(owner.node_id)?,
+      fragment: owner.stitched_fragment(results)?,
+      fragment_index: owner.fragment_index,
       results,
     }))
   }
@@ -58,15 +60,15 @@ impl<'s> TextClip<'s> {
   /// decorations of its text.
   pub fn paint_background(&self, origin: Point<f32>, device: &mut dyn GlyphDevice) -> Result<()> {
     let context = self.context;
-    let background = BoxPainter::new(context, self.layout).background();
+    let frame = BoxFrame::new(self.fragment.layout, origin);
+    let background = BoxPainter::of_fragment(context, self.fragment).background();
     let at = origin + background.offset;
     let clip = FillShape::Rect(background.size);
     let background = StripBackground {
       node: self.node,
       context,
-      id: usize::MAX,
       background,
-      strip: BoxFrame::new(self.layout, origin),
+      strip: frame,
     };
     let mut result = Ok(());
 
@@ -76,8 +78,13 @@ impl<'s> TextClip<'s> {
       Affine::translation(at.x, at.y),
       &mut |mask| {
         if result.is_ok() {
-          result =
-            TextMask::new(self.results).paint(self.node, self.context, self.node_id, origin, mask);
+          result = TextMask::new(self.results).paint(
+            self.node,
+            self.context,
+            (self.node_id, self.fragment_index),
+            frame,
+            mask,
+          );
         }
       },
     );
@@ -89,7 +96,8 @@ impl<'s> TextClip<'s> {
 /// The boxes drawing their text into a text clip, as Blink's `kTextClip` reaches them.
 struct TextMask<'r> {
   results: LayoutView<'r>,
-  containing_blocks: ContainingBlocks<Point<f32>>,
+  /// The frame and fragment index of each box whose children may be hoisted to it.
+  containing_blocks: ContainingBlocks<(BoxFrame, usize)>,
 }
 
 impl<'r> TextMask<'r> {
@@ -106,11 +114,11 @@ impl<'r> TextMask<'r> {
     &mut self,
     node: &RenderNode,
     context: &RenderContext,
-    node_id: NodeId,
-    origin: Point<f32>,
+    (node_id, index): (NodeId, usize),
+    frame: BoxFrame,
     device: &mut dyn GlyphDevice,
   ) -> Result<()> {
-    self.paint_inline_content(node, context, node_id, origin, device)?;
+    self.paint_inline_content(node, context, index, frame, device)?;
 
     if node.children.is_none() {
       return Ok(());
@@ -118,7 +126,9 @@ impl<'r> TextMask<'r> {
 
     let is_inline_formatting_context = node.should_create_inline_layout();
 
-    self.containing_blocks.record_placement(node_id, origin);
+    self
+      .containing_blocks
+      .record_placement(node_id, (frame, index));
 
     let is_flex_or_grid_item = node
       .context
@@ -128,9 +138,9 @@ impl<'r> TextMask<'r> {
       .should_blockify_children();
 
     for child in self.results.box_children(node_id)? {
-      let Some(base) = self
+      let Some((base, container_index)) = self
         .containing_blocks
-        .recorded_placement_for(self.results.hoisted_cb(node_id, child), origin)
+        .recorded_placement_for(self.results.hoisted_cb(node_id, child), (frame, index))
       else {
         continue;
       };
@@ -147,7 +157,10 @@ impl<'r> TextMask<'r> {
         continue;
       }
 
-      let child_layout = self.results.layout(child.node_id)?;
+      let Some(fragment) = self.results.fragment_in(child.node_id, container_index) else {
+        continue;
+      };
+      let child_layout = self.results.fragment_layout(child.node_id, fragment)?;
       let child_context = &child_node.context;
 
       if child_context.style.base_data.display == Display::None
@@ -161,8 +174,11 @@ impl<'r> TextMask<'r> {
       self.paint(
         child_node,
         child_context,
-        child.node_id,
-        base + child_layout.location,
+        (child.node_id, fragment),
+        BoxFrame::new(
+          child_node.paint_layout(base.layout.location, child_layout),
+          base.origin + child_layout.location,
+        ),
         device,
       )?;
     }
@@ -175,23 +191,21 @@ impl<'r> TextMask<'r> {
     &self,
     node: &RenderNode,
     context: &RenderContext,
-    node_id: NodeId,
-    origin: Point<f32>,
+    index: usize,
+    frame: BoxFrame,
     device: &mut dyn GlyphDevice,
   ) -> Result<()> {
-    let layout = self.results.layout(node_id)?;
+    let layout = frame.layout;
     let font_style = SizedFontStyle::from_style(&context.style, context);
-    let Some(painted) = OwnContent::of(node).lay_out_inline(&font_style, layout) else {
+    let Some(painted) = OwnContent::of_fragment(node, index).lay_out_inline(&font_style, layout)
+    else {
       return Ok(());
     };
     let PaintedInline { spans, runs, .. } = painted?;
 
-    runs.lines(layout, |_| true).paint_mask(
-      &spans,
-      &font_style,
-      BoxFrame::new(layout, origin),
-      device,
-    );
+    runs
+      .lines(layout, |_| true)
+      .paint_mask(&spans, &font_style, frame, device);
 
     Ok(())
   }

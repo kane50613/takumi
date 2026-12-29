@@ -1022,3 +1022,42 @@ fn image_glyph_records_its_src_as_an_image() {
 
   assert_eq!(images, [("assets/images/yeecord.png", 26.0, Role::Text)]);
 }
+
+#[test]
+fn a_moved_span_keeps_its_dither_on_the_pixel_grid() {
+  let draw = |angle: &str, (left, top): (u32, u32), (x, y): (u32, u32)| {
+    let html = format!(
+      r#"<div style="transform: translate({x}px, {y}px)"><div style="padding: {top}px 0 0 {left}px; font-size: 32px"><span style="background: linear-gradient({angle}, #101010, #131313); color: transparent">Dither</span></div></div>"#
+    );
+    let image = takumi::render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((160, 60)))
+        .node(Node::from_html(&html, FromHtmlOptions::default()).unwrap())
+        .fonts(&CONTEXT)
+        .dithering(DitheringAlgorithm::OrderedBayer)
+        .build(),
+    )
+    .unwrap();
+
+    image.as_raw().to_vec()
+  };
+  let shared = |image: &[u8]| {
+    (12..32)
+      .map(|y| image[(y * 160 + 10) * 4..(y * 160 + 70) * 4].to_vec())
+      .collect::<Vec<_>>()
+  };
+
+  // A step along a gradient's lines of one colour leaves every shared pixel as it was.
+  for (angle, step) in [("180deg", (3, 0)), ("90deg", (0, 3))] {
+    let still = draw(angle, (0, 0), (0, 0));
+
+    for moved in [draw(angle, step, (0, 0)), draw(angle, (0, 0), step)] {
+      assert_ne!(still, moved, "{angle} moves");
+      assert_eq!(shared(&still), shared(&moved), "{angle}");
+    }
+    assert!(
+      shared(&still).iter().any(|row| row[..4] != row[4..8]),
+      "{angle}"
+    );
+  }
+}

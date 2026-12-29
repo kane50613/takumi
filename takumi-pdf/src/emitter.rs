@@ -54,7 +54,7 @@ use crate::writer::image::Image as PdfImage;
 use crate::{
   chunks::{ResolvedChunk, SceneChunks},
   filter::{ColorFilter, filtered, omitted_filters, unsupported_filter},
-  glyph::{ColorGlyphs, PdfGlyph, Uncovered, run_glyphs},
+  glyph::{ColorGlyphs, PdfGlyph, Uncovered, readable, run_glyphs},
   inline::visit_inline_layout,
   options::{PT_PER_PX, PdfError},
   paint::{
@@ -359,14 +359,8 @@ impl Emitter<'_> {
           surface,
         );
         for column in columns {
-          let Some(source) = node.node_at_path(&column.path) else {
-            continue;
-          };
-          let mut column_node = source.clone();
-
-          column_node.context = column.context;
           for background in column.cells {
-            self.emit_cell_background(&column_node, frame, background, surface);
+            self.emit_cell_background(column.node, frame, background, surface);
           }
         }
       }
@@ -863,12 +857,7 @@ impl Emitter<'_> {
     let filter = self.color_filter.take();
     let border =
       BorderProperties::from_context(&node.context, frame.layout.size, frame.layout.border);
-    let mask = BoxBackground::mask(
-      &node.context,
-      frame.layout,
-      border,
-      node.context.box_paint_offset(frame.layout),
-    );
+    let mask = BoxBackground::mask(&node.context, frame.layout, border, frame.layout.location);
     let plain = mask.layers.iter().all(BackgroundLayer::is_plain_mask);
     let stream = draw_stream(surface, |content| {
       if plain {
@@ -915,7 +904,7 @@ impl Emitter<'_> {
     frame: BoxFrame,
     surface: &mut Surface,
   ) {
-    let offset = node.context.box_paint_offset(frame.layout);
+    let offset = frame.layout.location;
     let border =
       BorderProperties::from_context(&node.context, frame.layout.size, frame.layout.border);
     let origin = frame.origin + mask.offset;
@@ -1071,7 +1060,7 @@ impl Emitter<'_> {
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
     match *content {
-      OwnContent::Inline(_) | OwnContent::InlineLayer(..) => {
+      OwnContent::Inline(..) | OwnContent::InlineLayer(..) => {
         self.emit_node_text((node, *content), frame, surface)
       }
       #[cfg(feature = "images")]
@@ -1305,7 +1294,7 @@ impl Emitter<'_> {
     visit_inline_layout((node, content), frame.layout, |painted, font_style| {
       self.draw_runs(node, painted, frame, font_style, surface);
 
-      if let OwnContent::Inline(_) = content {
+      if let OwnContent::Inline(..) = content {
         self.emit_inline_boxes(node, painted, frame, surface);
       }
     })?;
@@ -1408,7 +1397,7 @@ impl Emitter<'_> {
       #[cfg(feature = "images")]
       self.emit_inline_replaced(
         replaced.node,
-        BoxFrame::new(replaced.layout, frame.origin + replaced.layout.location),
+        BoxFrame::new(replaced.layout, frame.origin + replaced.offset),
         box_tagged && !box_wrapped,
         surface,
       );
@@ -1678,7 +1667,7 @@ impl Emitter<'_> {
 
     Some(GlyphRun {
       font,
-      text,
+      text: readable(text),
       glyphs,
       origin: Point::new(x + offset.x, y + offset.y),
       owned: !self.window.disowns_line(item),
@@ -1764,7 +1753,7 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
     paint: &NodePaint,
   ) -> Option<(&'a RenderNode, BoxFrame, usize)> {
     let node = node?;
-    let layout = self.emitter.scene.enter(paint).ok()?;
+    let layout = paint.layout(self.emitter.scene.results).ok()?;
     let relative = self.current.invert().unwrap_or(Affine::IDENTITY) * paint.transform;
 
     if relative.only_translation() {
@@ -2718,7 +2707,7 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
           origin,
           &glyphs,
           font,
-          text,
+          &text,
           run.glyph_run.font_size,
         );
       });
@@ -2876,7 +2865,7 @@ impl TextDevice<'_, '_, '_, '_> {
         }
         surface.set_fill(Some(background.fill.clone()));
         surface.set_stroke(background_stroke(shaped, &background.fill));
-        surface.draw_glyphs(origin, &glyphs, font.clone(), text, shaped.font_size, true);
+        surface.draw_glyphs(origin, &glyphs, font.clone(), &text, shaped.font_size, true);
         if background.clip.is_some() {
           surface.pop();
         }
@@ -2910,7 +2899,7 @@ impl TextDevice<'_, '_, '_, '_> {
               stroke.outline.line_join = LineJoin::Round;
               stroke
             }));
-            surface.draw_glyphs(origin, &glyphs, font.clone(), text, shaped.font_size, true);
+            surface.draw_glyphs(origin, &glyphs, font.clone(), &text, shaped.font_size, true);
             if let Some(colors) = &colors {
               colors.draw_outlines(surface);
             }
@@ -2941,7 +2930,7 @@ impl TextDevice<'_, '_, '_, '_> {
                     origin,
                     &glyphs,
                     font.clone(),
-                    text,
+                    &text,
                     shaped.font_size,
                     !owned,
                   );
@@ -2960,7 +2949,7 @@ impl TextDevice<'_, '_, '_, '_> {
                     origin,
                     &outlines,
                     font.clone(),
-                    text,
+                    &text,
                     shaped.font_size,
                     true,
                   );
@@ -2976,7 +2965,7 @@ impl TextDevice<'_, '_, '_, '_> {
               origin,
               &glyphs,
               font,
-              text,
+              &text,
               shaped.font_size,
               shadow_color.is_some() || !owned,
             );
@@ -3103,7 +3092,7 @@ fn draw_alpha(
 /// starts.
 struct GlyphRun<'r> {
   font: Font,
-  text: &'r str,
+  text: Cow<'r, str>,
   glyphs: Vec<PdfGlyph>,
   origin: Point<f32>,
   /// Whether this page owns the run's line and shows its text, not just its outlines.
