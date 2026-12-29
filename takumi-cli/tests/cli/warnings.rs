@@ -1,11 +1,8 @@
 //! Runs `takumi` on a document that warns, with and without `--deny-warnings`.
 
-use std::{
-  env, fs,
-  process::{Command, Output},
-};
+use std::{fs, process::Output};
 
-use crate::common::TempDir;
+use crate::common::{TempDir, image};
 
 const PAGE: &str = r#"<style>
   p { colr: red; cursor: pointer; -webkit-font-smoothing: antialiased }
@@ -13,21 +10,7 @@ const PAGE: &str = r#"<style>
 <p style="widht: 1px">One</p><p style="widht: 1px">Two</p>"#;
 
 fn render(name: &str, html: &str, flags: &[&str]) -> (Output, TempDir) {
-  let dir = TempDir::new(&format!("warnings-{name}"));
-  let image = dir.join("out.png");
-
-  fs::write(dir.join("page.html"), html).unwrap();
-
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .arg("image")
-    .arg(dir.join("page.html"))
-    .arg("-o")
-    .arg(&image)
-    .args(flags)
-    .output()
-    .expect("runs takumi");
-
-  (output, dir)
+  image(&format!("warnings-{name}"), html, flags)
 }
 
 #[test]
@@ -171,11 +154,7 @@ fn deny_warnings_writes_no_resource_listing() {
   )
   .unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .args(["image", "--list-resources", "--deny-warnings"])
-    .arg(dir.join("page.html"))
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&["image", "--list-resources", "--deny-warnings", "page.html"]);
 
   assert_eq!(output.status.code(), Some(1));
   assert!(output.stdout.is_empty(), "{:?}", output.stdout);
@@ -191,14 +170,15 @@ fn a_page_size_raises_no_warning() {
   )
   .unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .arg("pdf")
-    .arg(dir.join("page.html"))
-    .arg("-o")
-    .arg(dir.join("out.pdf"))
-    .args(["--page", "A4", "--deny-warnings"])
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(&[
+    "pdf",
+    "page.html",
+    "-o",
+    "out.pdf",
+    "--page",
+    "A4",
+    "--deny-warnings",
+  ]);
   let messages = String::from_utf8(output.stderr).unwrap();
 
   assert!(output.status.success(), "{messages}");
