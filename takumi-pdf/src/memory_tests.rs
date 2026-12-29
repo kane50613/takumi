@@ -11,7 +11,7 @@ use takumi_core::{
   viewport::Viewport,
 };
 
-use crate::{PageMargins, PageOptions, PdfOptions, render_settling, test_support::fonts};
+use crate::{PageMargins, PageOptions, PdfOptions, render_settling, test_support::load_fonts};
 
 thread_local! {
   static LIVE_BYTES: Cell<isize> = const { Cell::new(0) };
@@ -72,7 +72,7 @@ fn sections(count: usize) -> String {
 
 /// Live bytes after the early and the late page of each layout pass over the document.
 fn live_bytes_per_pass(source: &str, early: usize, late: usize) -> Vec<[isize; 2]> {
-  let fonts = fonts();
+  let (fonts, _) = load_fonts();
   let options = PdfOptions::builder()
     .node(from_html(source, FromHtmlOptions::default()).expect("parse the document"))
     .page(PageOptions {
@@ -139,7 +139,7 @@ fn a_total_pages_document_keeps_live_bytes_flat_through_both_passes() {
 /// Live bytes a render of `source` leaves behind once its PDF is dropped, after a warm-up render
 /// fills the caches it shares with later renders.
 fn live_bytes_left_by(source: &str) -> isize {
-  let fonts = fonts();
+  let (fonts, _) = load_fonts();
   let render_once = || {
     let options = PdfOptions::builder()
       .node(from_html(source, FromHtmlOptions::default()).expect("parse the document"))
