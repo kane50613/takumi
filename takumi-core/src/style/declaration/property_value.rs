@@ -41,15 +41,13 @@ impl<T: ComputedValue + PartialEq + 'static> PropertyValue for T {
   }
 
   fn swap_with(&mut self, other: &mut AnyValue) {
-    let other: &mut dyn Any = other;
-
-    if let Some(other) = other.downcast_mut() {
+    if let Some(other) = (other as &mut dyn Any).downcast_mut() {
       mem::swap(self, other);
     }
   }
 
   fn set_between(&mut self, from: &AnyValue, to: &AnyValue, context: &InterpolationContext<'_>) {
-    if let (Some(from), Some(to)) = (typed(from), typed(to)) {
+    if let Some((from, to)) = typed(from).zip(typed(to)) {
       self.interpolate(
         from,
         to,
@@ -62,6 +60,7 @@ impl<T: ComputedValue + PartialEq + 'static> PropertyValue for T {
 }
 
 /// `value` as a `T`, when it is one.
+#[inline(never)]
 fn typed<T: 'static>(value: &AnyValue) -> Option<&T> {
   let value: &dyn Any = value;
   let value = value.downcast_ref();
