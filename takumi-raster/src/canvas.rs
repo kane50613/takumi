@@ -9,7 +9,7 @@ mod paint_source;
 use std::{
   io,
   mem::{replace, take},
-  sync::Arc,
+  rc::Rc,
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
@@ -171,6 +171,12 @@ impl<'a> DrawTarget<'a, '_> {
   }
 }
 
+#[cfg(test)]
+thread_local! {
+  /// The pixels of the layers this thread has taken.
+  pub(crate) static LAYER_PIXELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// A canvas that can be used to draw images onto.
 pub(crate) struct Canvas {
   image: Pixmap,
@@ -244,6 +250,8 @@ impl Canvas {
       return Err(Error::InvalidViewport);
     }
 
+    #[cfg(test)]
+    LAYER_PIXELS.set(LAYER_PIXELS.get() + u64::from(size.width) * u64::from(size.height));
     Pixmap::new(size).ok_or_else(dimension_mismatch)
   }
 
@@ -394,7 +402,7 @@ impl Canvas {
     let PlacedMask { mask, origin } = self.intersect_with_constraint_mask(mask);
 
     self.constraint_mask_stack.push(MaskStackEntry {
-      mask: Arc::new(mask),
+      mask: Rc::new(mask),
       origin,
     });
   }
@@ -813,7 +821,7 @@ mod demultiply_tests {
           })
           .collect();
         let expected: Vec<[u8; 4]> = uniform.iter().map(|&p| reference(p)).collect();
-        demultiply_rgba_in_place(bytemuck::cast_slice_mut(&mut uniform));
+        demultiply_rgba_in_place(uniform.as_flattened_mut());
         assert_eq!(uniform, expected, "uniform alpha {alpha} count {count}");
       }
 
@@ -829,11 +837,11 @@ mod demultiply_tests {
         })
         .collect();
       let expected: Vec<[u8; 4]> = mixed.iter().map(|&p| reference(p)).collect();
-      demultiply_rgba_in_place(bytemuck::cast_slice_mut(&mut mixed));
+      demultiply_rgba_in_place(mixed.as_flattened_mut());
       assert_eq!(mixed, expected, "mixed count {count}");
       let mut clear_noise: Vec<[u8; 4]> = (0..count).map(|i| [i as u8, 7, 250, 0]).collect();
       let expected = clear_noise.clone();
-      demultiply_rgba_in_place(bytemuck::cast_slice_mut(&mut clear_noise));
+      demultiply_rgba_in_place(clear_noise.as_flattened_mut());
       assert_eq!(clear_noise, expected, "transparent noise count {count}");
     }
   }

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::style::{GridLength, MakeComputed, SizingContext, ToCss};
+use crate::style::{ComputedValue, GridLength, SizingContext, ToCss};
 
 /// Represents a grid minmax()
 #[derive(Debug, Clone, PartialEq)]
@@ -12,7 +12,7 @@ pub struct GridMinMaxSize {
   pub max: GridLength,
 }
 
-impl MakeComputed for GridMinMaxSize {
+impl ComputedValue for GridMinMaxSize {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.min.make_computed(sizing);
     self.max.make_computed(sizing);

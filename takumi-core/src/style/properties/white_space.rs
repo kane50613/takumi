@@ -1,7 +1,7 @@
 use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case};
 
 use crate::style::{
-  FromCss, MakeComputed, ParseMode, ParseResult, TextWrapMode, WhiteSpaceCollapse,
+  ComputedValue, FromCss, ParseMode, ParseResult, TextWrapMode, impl_css_enum,
   tw::TailwindPropertyParser,
 };
 
@@ -15,7 +15,7 @@ pub struct WhiteSpace {
   pub white_space_collapse: WhiteSpaceCollapse,
 }
 
-impl MakeComputed for WhiteSpace {}
+impl ComputedValue for WhiteSpace {}
 
 impl TailwindPropertyParser for WhiteSpace {
   fn parse_tw(token: &str) -> Option<Self> {
@@ -121,6 +121,53 @@ impl<'i> FromCss<'i> for WhiteSpace {
     "<text-wrap-mode>",
     "<white-space-collapse>",
   ];
+}
+
+impl_css_enum! {
+  /// Controls how whitespace should be collapsed.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum WhiteSpaceCollapse {
+    /// Preserve whitespace as is—spaces and tabs are not collapsed.
+    Preserve => "preserve",
+    /// Collapse whitespace—spaces and tabs are collapsed.
+    #[default]
+    Collapse => "collapse",
+    /// Preserve spaces and remove breaks.
+    PreserveSpaces => "preserve-spaces",
+    /// Preserve breaks and collapse spaces.
+    PreserveBreaks => "preserve-breaks",
+    /// Preserve whitespace, with a soft wrap opportunity after every preserved space.
+    BreakSpaces => "break-spaces",
+  }
+}
+
+impl WhiteSpaceCollapse {
+  /// Blink's `ShouldPreserveWhiteSpaces`.
+  pub(crate) fn should_preserve_white_spaces(self) -> bool {
+    matches!(
+      self,
+      Self::Preserve | Self::PreserveSpaces | Self::BreakSpaces
+    )
+  }
+
+  /// Blink's `ShouldCollapseWhiteSpaces`.
+  pub(crate) fn should_collapse_white_spaces(self) -> bool {
+    !self.should_preserve_white_spaces()
+  }
+
+  /// Blink's `ShouldPreserveBreaks`.
+  pub(crate) fn should_preserve_breaks(self) -> bool {
+    matches!(
+      self,
+      Self::Preserve | Self::PreserveBreaks | Self::BreakSpaces
+    )
+  }
+
+  /// Blink's `ShouldBreakSpaces`.
+  pub(crate) fn should_break_spaces(self) -> bool {
+    self == Self::BreakSpaces
+  }
 }
 
 #[cfg(test)]

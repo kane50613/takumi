@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  Animatable, FontFeature, FromCss, MakeComputed, ParseMode, ParseResult, Tag, ToCss,
-  impl_css_enum, merge_token_lists, merged_token_len, unexpected_token, write_keywords,
+  ComputedValue, FontFeature, FromCss, ParseMode, ParseResult, Tag, ToCss, impl_css_enum,
+  merge_token_lists, merged_token_len, unexpected_token, write_keywords,
 };
 
 /// Tri-state for one `font-variant-ligatures` group.
@@ -74,9 +74,7 @@ impl FontVariantLigatures {
   }
 }
 
-impl MakeComputed for FontVariantLigatures {}
-impl Animatable for FontVariantLigatures {}
-
+impl ComputedValue for FontVariantLigatures {}
 impl<'i> FromCss<'i> for FontVariantLigatures {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     parse_keyword_set(input, Self::set_keyword)
@@ -198,9 +196,7 @@ impl FontVariantNumeric {
   }
 }
 
-impl MakeComputed for FontVariantNumeric {}
-impl Animatable for FontVariantNumeric {}
-
+impl ComputedValue for FontVariantNumeric {}
 impl<'i> FromCss<'i> for FontVariantNumeric {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     parse_keyword_set(input, Self::set_keyword)
@@ -314,9 +310,7 @@ impl FontVariantEastAsian {
   }
 }
 
-impl MakeComputed for FontVariantEastAsian {}
-impl Animatable for FontVariantEastAsian {}
-
+impl ComputedValue for FontVariantEastAsian {}
 impl<'i> FromCss<'i> for FontVariantEastAsian {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     parse_keyword_set(input, Self::set_keyword)
@@ -358,24 +352,27 @@ impl ToCss for FontVariantEastAsian {
   }
 }
 
-/// `font-variant-caps`. Each value maps to OpenType caps features.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum FontVariantCaps {
-  /// No caps feature.
-  #[default]
-  Normal,
-  /// Small capitals for lowercase (`smcp`).
-  SmallCaps,
-  /// Small capitals for both lower- and uppercase (`smcp`, `c2sc`).
-  AllSmallCaps,
-  /// Petite capitals for lowercase (`pcap`).
-  PetiteCaps,
-  /// Petite capitals for both lower- and uppercase (`pcap`, `c2pc`).
-  AllPetiteCaps,
-  /// Unicase: small caps for uppercase, normal lowercase (`unic`).
-  Unicase,
-  /// Titling capitals (`titl`).
-  TitlingCaps,
+impl_css_enum! {
+  [ident keyword]
+  /// `font-variant-caps`. Each value maps to OpenType caps features.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum FontVariantCaps {
+    /// No caps feature.
+    #[default]
+    Normal => "normal",
+    /// Small capitals for lowercase (`smcp`).
+    SmallCaps => "small-caps",
+    /// Small capitals for both lower- and uppercase (`smcp`, `c2sc`).
+    AllSmallCaps => "all-small-caps",
+    /// Petite capitals for lowercase (`pcap`).
+    PetiteCaps => "petite-caps",
+    /// Petite capitals for both lower- and uppercase (`pcap`, `c2pc`).
+    AllPetiteCaps => "all-petite-caps",
+    /// Unicase: small caps for uppercase, normal lowercase (`unic`).
+    Unicase => "unicase",
+    /// Titling capitals (`titl`).
+    TitlingCaps => "titling-caps",
+  }
 }
 
 impl FontVariantCaps {
@@ -398,27 +395,19 @@ impl FontVariantCaps {
   }
 }
 
-impl_css_enum!(
-  ident keyword FontVariantCaps,
-  "normal" => FontVariantCaps::Normal,
-  "small-caps" => FontVariantCaps::SmallCaps,
-  "all-small-caps" => FontVariantCaps::AllSmallCaps,
-  "petite-caps" => FontVariantCaps::PetiteCaps,
-  "all-petite-caps" => FontVariantCaps::AllPetiteCaps,
-  "unicase" => FontVariantCaps::Unicase,
-  "titling-caps" => FontVariantCaps::TitlingCaps,
-);
-
-/// `font-variant-position`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum FontVariantPosition {
-  /// No positional feature.
-  #[default]
-  Normal,
-  /// Subscript forms (`subs`).
-  Sub,
-  /// Superscript forms (`sups`).
-  Super,
+impl_css_enum! {
+  [ident keyword]
+  /// `font-variant-position`.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum FontVariantPosition {
+    /// No positional feature.
+    #[default]
+    Normal => "normal",
+    /// Subscript forms (`subs`).
+    Sub => "sub",
+    /// Superscript forms (`sups`).
+    Super => "super",
+  }
 }
 
 impl FontVariantPosition {
@@ -430,13 +419,6 @@ impl FontVariantPosition {
     }
   }
 }
-
-impl_css_enum!(
-  ident keyword FontVariantPosition,
-  "normal" => FontVariantPosition::Normal,
-  "sub" => FontVariantPosition::Sub,
-  "super" => FontVariantPosition::Super,
-);
 
 /// Parses `normal` or a space-separated run of keywords that `set_keyword` accepts.
 fn parse_keyword_set<'i, T: Default + FromCss<'i>>(

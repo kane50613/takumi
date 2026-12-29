@@ -14,29 +14,9 @@ use pdf_writer::{Obj, Ref};
 use takumi_core::geometry::Point;
 
 use crate::writer::{
-  chunk_container::ChunkContainer, error::WriterResult, interchange::tagging::TagId,
-  page::page_root_transform, serialize::SerializeContext,
+  chunk_container::ChunkContainer, interchange::tagging::TagId, page::page_root_transform,
+  serialize::SerializeContext,
 };
-
-/// The type of destination.
-#[derive(Hash)]
-pub enum Destination {
-  /// An XYZ destination.
-  Xyz(XyzDestination),
-}
-
-impl Destination {
-  pub(crate) fn serialize(&self, sc: &mut SerializeContext, buffer: Obj) -> WriterResult<()> {
-    match self {
-      Destination::Xyz(xyz) => {
-        let ref_ = sc.register_xyz_destination(xyz.clone());
-        buffer.primitive(ref_);
-
-        Ok(())
-      }
-    }
-  }
-}
 
 #[derive(Debug)]
 struct XyzDestRepr {
@@ -72,13 +52,12 @@ impl Eq for XyzDestRepr {}
 #[derive(Clone, Hash, PartialEq, Eq, Debug)]
 pub struct XyzDestination(Arc<XyzDestRepr>);
 
-impl From<XyzDestination> for Destination {
-  fn from(val: XyzDestination) -> Self {
-    Destination::Xyz(val)
-  }
-}
-
 impl XyzDestination {
+  /// Writes a reference to the destination, whose object follows the last page.
+  pub(crate) fn write_ref(&self, sc: &mut SerializeContext, buffer: Obj) {
+    buffer.primitive(sc.register_xyz_destination(self.clone()));
+  }
+
   /// Create a new XYZ destination. `page_index` should be the index (i.e. number) of the
   /// target page, and point indicates the specific location on that page that should be
   /// targeted. If the `page_index` is out of range, export will panic.

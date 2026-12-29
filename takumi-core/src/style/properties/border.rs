@@ -1,31 +1,26 @@
-use std::fmt;
+use std::{array, fmt};
 
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, BorderStyle, ColorInput, FromCss, Length, MakeComputed, ParseMode,
-  ParseResult, SizingContext, ToCss, impl_css_enum, impl_length_variant,
+  AbsoluteColor, ColorInput, ComputedValue, CssExpectedMessage, FromCss, Length, ParseMode,
+  ParseResult, Sides, SizingContext, SpacePair, ToCss, impl_css_enum, impl_length_variant,
   tw::TailwindPropertyParser, unexpected_token,
 };
 
-/// CSSWG `<line-width>` keyword (`thin | medium | thick`).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum LineWidthKeyword {
-  /// `thin`, resolves to 1px.
-  Thin,
-  /// `medium`, resolves to 3px (initial value of `border-width`/`outline-width`).
-  #[default]
-  Medium,
-  /// `thick`, resolves to 5px.
-  Thick,
+impl_css_enum! {
+  /// CSSWG `<line-width>` keyword (`thin | medium | thick`).
+  #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+  pub enum LineWidthKeyword {
+    /// `thin`, resolves to 1px.
+    Thin => "thin",
+    /// `medium`, resolves to 3px (initial value of `border-width`/`outline-width`).
+    #[default]
+    Medium => "medium",
+    /// `thick`, resolves to 5px.
+    Thick => "thick",
+  }
 }
-
-impl_css_enum!(
-  LineWidthKeyword,
-  "thin" => LineWidthKeyword::Thin,
-  "medium" => LineWidthKeyword::Medium,
-  "thick" => LineWidthKeyword::Thick,
-);
 
 /// A `<line-width>` kept as the length it computes to, as Blink's `ConsumeLineWidth` reads
 /// `-webkit-text-stroke-width`.
@@ -103,9 +98,9 @@ impl LineWidth {
 }
 
 impl_length_variant!(NonNegative for LineWidth);
-impl_length_variant!(MakeComputed for LineWidth);
+impl ComputedValue for LineWidth {
+  impl_length_variant!(make_computed);
 
-impl Animatable for LineWidth {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -189,9 +184,107 @@ impl<'i> FromCss<'i> for Border {
   const VALID_TOKENS: &'static [&'static str] = &["<length>", "<border-style>", "<color>"];
 }
 
-impl MakeComputed for Border {
+impl ComputedValue for Border {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.width.make_computed(sizing);
+  }
+}
+
+impl TailwindPropertyParser for BorderStyle {}
+
+/// The `border-radius` property, each corner with its own horizontal and vertical radius.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BorderRadius(pub Sides<SpacePair<Length>>);
+
+impl From<f32> for BorderRadius {
+  fn from(value: f32) -> Self {
+    Self(Sides(array::from_fn(|_| {
+      SpacePair::from_single(Length::Px(value))
+    })))
+  }
+}
+
+impl ComputedValue for BorderRadius {
+  fn make_computed(&mut self, sizing: &SizingContext) {
+    self.0.make_computed(sizing);
+  }
+
+  fn interpolate(
+    &mut self,
+    from: &Self,
+    to: &Self,
+    progress: f32,
+    sizing: &SizingContext,
+    current_color: AbsoluteColor,
+  ) {
+    self
+      .0
+      .interpolate(&from.0, &to.0, progress, sizing, current_color);
+  }
+}
+
+impl<'i> FromCss<'i> for BorderRadius {
+  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+    let widths: Sides<Length> = Sides::from_css_in(input, mode)?;
+
+    let heights = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
+      Sides::from_css_in(input, mode)?
+    } else {
+      widths.clone()
+    };
+    let [top_left, top_right, bottom_right, bottom_left] = heights.0;
+    let [
+      width_top_left,
+      width_top_right,
+      width_bottom_right,
+      width_bottom_left,
+    ] = widths.0;
+
+    Ok(BorderRadius(Sides([
+      SpacePair::from_pair(width_top_left, top_left),
+      SpacePair::from_pair(width_top_right, top_right),
+      SpacePair::from_pair(width_bottom_right, bottom_right),
+      SpacePair::from_pair(width_bottom_left, bottom_left),
+    ])))
+  }
+
+  const EXPECT_MESSAGE: CssExpectedMessage = CssExpectedMessage::BorderRadius;
+
+  const VALID_TOKENS: &'static [&'static str] = &["<length>"];
+}
+
+impl_css_enum! {
+  /// Represents border style options.
+  #[derive(Debug, Default, Clone, Copy, PartialEq)]
+  pub enum BorderStyle {
+    /// No border will be rendered.
+    #[default]
+    None => "none",
+    /// Forces the border to be hidden.
+    Hidden => "hidden",
+    /// Dotted border style.
+    Dotted => "dotted",
+    /// Dashed border style.
+    Dashed => "dashed",
+    /// Solid border style.
+    Solid => "solid",
+    /// Double border style.
+    Double => "double",
+    /// Groove border style.
+    Groove => "groove",
+    /// Ridge border style.
+    Ridge => "ridge",
+    /// Inset border style.
+    Inset => "inset",
+    /// Outset border style.
+    Outset => "outset",
+  }
+}
+
+impl BorderStyle {
+  /// Returns whether this border style should paint and reserve border width.
+  pub const fn is_rendered(self) -> bool {
+    !matches!(self, Self::None | Self::Hidden)
   }
 }
 

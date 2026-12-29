@@ -2,9 +2,11 @@
 
 #[cfg(all(feature = "svg", feature = "images"))]
 use std::collections::hash_map::Entry;
+#[cfg(feature = "images")]
+use std::ptr;
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 #[cfg(feature = "images")]
 use takumi_core::resources::image::ImageSource;
@@ -19,8 +21,9 @@ use takumi_core::{
   style::BlurType,
 };
 use takumi_core::{
+  diagnostics::WarningKind,
   font_style::SizedFontStyle,
-  geometry::{ComputedLayout as Layout, NodeId, PathCommand, Point, Rect, Size},
+  geometry::{ComputedLayout as Layout, PathCommand, Point, Rect, Size},
   layout::{
     background_image_geometry::{BackgroundLayer, ImageTiling},
     border::BorderProperties,
@@ -52,10 +55,11 @@ use crate::paint::{RasterizedImages, rasterized_image};
 #[cfg(feature = "images")]
 use crate::writer::image::Image as PdfImage;
 use crate::{
+  PageRect,
   chunks::{ResolvedChunk, SceneChunks},
   filter::{ColorFilter, filtered, omitted_filters, unsupported_filter},
-  glyph::{ColorGlyphs, PdfGlyph, Uncovered, run_glyphs},
-  inline::{InlineCache, visit_inline_layout},
+  glyph::{ColorGlyphs, PdfGlyph, Uncovered, readable, run_glyphs},
+  inline::visit_inline_layout,
   options::{PT_PER_PX, PdfError},
   paint::{
     draw_stream, empty_path, expanded_radial_stops, fill_from_rgba, normalized, opaque_runs,
@@ -93,8 +97,6 @@ type FontMap = FxHashMap<FontKey, Font>;
 pub(crate) struct Emitter<'a> {
   pub(crate) scene: SceneView<'a>,
   pub(crate) document: &'a DocumentState<'a>,
-  /// The content tree's inline layouts; band trees build theirs on the fly.
-  pub(crate) inline: Option<&'a InlineCache<'a>>,
   /// Pre-resolved chunks for the content tree; other trees resolve theirs per walk.
   pub(crate) chunks: Option<&'a SceneChunks<'a>>,
   /// The page window this walk paints through.
@@ -111,13 +113,12 @@ struct RenderIssues {
   uncovered: Uncovered,
   /// The first failure worth stopping for.
   failure: Option<PdfError>,
-  /// The filter functions already warned about.
-  omitted_filters: FxHashSet<String>,
 }
 
 /// What every page of one document shares while it is emitted.
 pub(crate) struct DocumentState<'a> {
   fonts: RefCell<FontMap>,
+  pub(crate) rects: Option<RefCell<Vec<PageRect>>>,
   /// Present when the document is tagged.
   pub(crate) tags: Option<RefCell<TagCollector>>,
   /// What the pages could not draw.
@@ -147,14 +148,19 @@ enum PictureDraws {
 }
 
 impl<'a> DocumentState<'a> {
-  pub(crate) fn new(tagged: bool, lang: Option<&'a str>, uncovered: Uncovered) -> Self {
+  pub(crate) fn new(
+    tagged: bool,
+    collect_rects: bool,
+    lang: Option<&'a str>,
+    uncovered: Uncovered,
+  ) -> Self {
     Self {
       fonts: RefCell::new(FontMap::default()),
+      rects: collect_rects.then(RefCell::default),
       tags: tagged.then(RefCell::default),
       issues: RefCell::new(RenderIssues {
         uncovered,
         failure: None,
-        omitted_filters: FxHashSet::default(),
       }),
       lang,
       #[cfg(feature = "images")]
@@ -164,11 +170,14 @@ impl<'a> DocumentState<'a> {
     }
   }
 
-  /// The error the pages left behind, if any.
-  pub(crate) fn into_error(self) -> Option<PdfError> {
+  /// The requested rectangles once every page has succeeded.
+  pub(crate) fn finish(self) -> Result<Vec<PageRect>, PdfError> {
     let issues = self.issues.into_inner();
 
-    issues.failure.or_else(|| issues.uncovered.into_error())
+    if let Some(error) = issues.failure.or_else(|| issues.uncovered.into_error()) {
+      return Err(error);
+    }
+    Ok(self.rects.map(RefCell::into_inner).unwrap_or_default())
   }
 }
 
@@ -176,14 +185,12 @@ impl<'a> Emitter<'a> {
   pub(crate) fn new(
     scene: SceneView<'a>,
     document: &'a DocumentState<'a>,
-    inline: Option<&'a InlineCache<'a>>,
     chunks: Option<&'a SceneChunks<'a>>,
     tagged: bool,
   ) -> Self {
     Self {
       scene,
       document,
-      inline,
       chunks,
       window: Window::default(),
       tagged: tagged && document.tags.is_some(),
@@ -215,23 +222,19 @@ impl Emitter<'_> {
 
   /// Warns that `filter` is left out, once for the document.
   fn warn_omitted_filter(&self, filter: String, node: &RenderNode) {
-    let mut issues = self.document.issues.borrow_mut();
+    node.context.warnings().push_once(("filter", &filter), || {
+      let owner = node
+        .node
+        .as_ref()
+        .and_then(|node| node.tag_name())
+        .map_or_else(|| "an element".to_owned(), |tag| format!("<{tag}>"));
 
-    if issues.omitted_filters.contains(&filter) {
-      return;
-    }
-
-    let owner = node
-      .node
-      .as_ref()
-      .and_then(|node| node.tag_name())
-      .map_or_else(|| "an element".to_owned(), |tag| format!("<{tag}>"));
-
-    log::warn!(
-      target: "takumi::style",
-      "left out `{filter}` of the `filter` of {owner}, since a PDF cannot draw it."
-    );
-    issues.omitted_filters.insert(filter);
+      WarningKind::UnsupportedValue {
+        message: format!(
+          "left out `{filter}` of the `filter` of {owner}, since a PDF cannot draw it."
+        ),
+      }
+    });
   }
 
   /// The image to draw, or nothing and a kept failure.
@@ -363,14 +366,8 @@ impl Emitter<'_> {
           surface,
         );
         for column in columns {
-          let Some(source) = node.node_at_path(&column.path) else {
-            continue;
-          };
-          let mut column_node = source.clone();
-
-          column_node.context = column.context;
           for background in column.cells {
-            self.emit_cell_background(&column_node, frame, background, surface);
+            self.emit_cell_background(column.node, frame, background, surface);
           }
         }
       }
@@ -513,7 +510,7 @@ impl Emitter<'_> {
     let tagging = self.tagged;
 
     self.tagged = tagging && !is_repeated;
-    let emitted = self.emit_own_content(node, content, paint.node_id, frame, surface);
+    let emitted = self.emit_own_content(node, content, frame, surface);
 
     self.tagged = tagging;
     emitted?;
@@ -867,12 +864,7 @@ impl Emitter<'_> {
     let filter = self.color_filter.take();
     let border =
       BorderProperties::from_context(&node.context, frame.layout.size, frame.layout.border);
-    let mask = BoxBackground::mask(
-      &node.context,
-      frame.layout,
-      border,
-      node.context.box_paint_offset(frame.layout),
-    );
+    let mask = BoxBackground::mask(&node.context, frame.layout, border, frame.layout.location);
     let plain = mask.layers.iter().all(BackgroundLayer::is_plain_mask);
     let stream = draw_stream(surface, |content| {
       if plain {
@@ -919,7 +911,7 @@ impl Emitter<'_> {
     frame: BoxFrame,
     surface: &mut Surface,
   ) {
-    let offset = node.context.box_paint_offset(frame.layout);
+    let offset = frame.layout.location;
     let border =
       BorderProperties::from_context(&node.context, frame.layout.size, frame.layout.border);
     let origin = frame.origin + mask.offset;
@@ -1069,16 +1061,14 @@ impl Emitter<'_> {
 
   fn emit_own_content(
     &mut self,
-
     node: &RenderNode,
     content: &OwnContent<'_>,
-    node_id: NodeId,
     frame: BoxFrame,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
     match *content {
-      OwnContent::Inline(_) | OwnContent::InlineLayer(..) => {
-        self.emit_node_text((node, *content), node_id, frame, surface)
+      OwnContent::Inline(..) | OwnContent::InlineLayer(..) => {
+        self.emit_node_text((node, *content), frame, surface)
       }
       #[cfg(feature = "images")]
       OwnContent::Image(image) => {
@@ -1301,28 +1291,20 @@ impl Emitter<'_> {
     }
   }
 
-  /// Draws a text-bearing box's runs, from the pre-built inline map when the node is in it (content
-  /// tree) or built on the fly (band trees).
+  /// Draws a text-bearing box's runs and the replaced boxes among them.
   fn emit_node_text(
     &mut self,
     (node, content): (&RenderNode, OwnContent<'_>),
-    node_id: NodeId,
     frame: BoxFrame,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
-    visit_inline_layout(
-      self.inline,
-      (node, content),
-      node_id,
-      frame.layout,
-      |painted, font_style| {
-        self.draw_runs(node, painted, frame, font_style, surface);
+    visit_inline_layout((node, content), frame.layout, |painted, font_style| {
+      self.draw_runs(node, painted, frame, font_style, surface);
 
-        if let OwnContent::Inline(_) = content {
-          self.emit_inline_boxes(node, painted, frame, surface);
-        }
-      },
-    )?;
+      if let OwnContent::Inline(..) = content {
+        self.emit_inline_boxes(node, painted, frame, surface);
+      }
+    })?;
     Ok(())
   }
 
@@ -1422,7 +1404,7 @@ impl Emitter<'_> {
       #[cfg(feature = "images")]
       self.emit_inline_replaced(
         replaced.node,
-        BoxFrame::new(replaced.layout, frame.origin + replaced.layout.location),
+        BoxFrame::new(replaced.layout, frame.origin + replaced.offset),
         box_tagged && !box_wrapped,
         surface,
       );
@@ -1692,7 +1674,7 @@ impl Emitter<'_> {
 
     Some(GlyphRun {
       font,
-      text,
+      text: readable(text),
       glyphs,
       origin: Point::new(x + offset.x, y + offset.y),
       owned: !self.window.disowns_line(item),
@@ -1778,7 +1760,7 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
     paint: &NodePaint,
   ) -> Option<(&'a RenderNode, BoxFrame, usize)> {
     let node = node?;
-    let layout = self.emitter.scene.enter(paint).ok()?;
+    let layout = paint.layout(self.emitter.scene.results).ok()?;
     let relative = self.current.invert().unwrap_or(Affine::IDENTITY) * paint.transform;
 
     if relative.only_translation() {
@@ -1832,6 +1814,14 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
     let emitter = &mut *self.emitter;
     let surface = &mut *self.surface;
     let result = match chunk.part {
+      ChunkPart::Canvas => {
+        if let Some(canvas) = node.canvas_background.as_deref()
+          && let Some(painter) = BoxPainter::of_canvas(chunk.node, node)
+        {
+          emitter.emit_background(canvas, &painter, frame, surface);
+        }
+        Ok(())
+      }
       ChunkPart::Decorations => {
         let scene = emitter.scene;
 
@@ -2005,7 +1995,7 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
 }
 
 /// How far `shape` reaches down from its origin, as `(top, bottom)`.
-fn vertical_extent(shape: &FillShape) -> Option<(f32, f32)> {
+pub(crate) fn vertical_extent(shape: &FillShape) -> Option<(f32, f32)> {
   match shape {
     FillShape::Rect(size) => Some((0.0, size.height)),
     FillShape::RoundedRect { size, offset, .. } => Some((offset.y, offset.y + size.height)),
@@ -2732,7 +2722,7 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
           origin,
           &glyphs,
           font,
-          text,
+          &text,
           run.glyph_run.font_size,
         );
       });
@@ -2890,7 +2880,7 @@ impl TextDevice<'_, '_, '_, '_> {
         }
         surface.set_fill(Some(background.fill.clone()));
         surface.set_stroke(background_stroke(shaped, &background.fill));
-        surface.draw_glyphs(origin, &glyphs, font.clone(), text, shaped.font_size, true);
+        surface.draw_glyphs(origin, &glyphs, font.clone(), &text, shaped.font_size, true);
         if background.clip.is_some() {
           surface.pop();
         }
@@ -2924,7 +2914,7 @@ impl TextDevice<'_, '_, '_, '_> {
               stroke.outline.line_join = LineJoin::Round;
               stroke
             }));
-            surface.draw_glyphs(origin, &glyphs, font.clone(), text, shaped.font_size, true);
+            surface.draw_glyphs(origin, &glyphs, font.clone(), &text, shaped.font_size, true);
             if let Some(colors) = &colors {
               colors.draw_outlines(surface);
             }
@@ -2955,7 +2945,7 @@ impl TextDevice<'_, '_, '_, '_> {
                     origin,
                     &glyphs,
                     font.clone(),
-                    text,
+                    &text,
                     shaped.font_size,
                     !owned,
                   );
@@ -2974,7 +2964,7 @@ impl TextDevice<'_, '_, '_, '_> {
                     origin,
                     &outlines,
                     font.clone(),
-                    text,
+                    &text,
                     shaped.font_size,
                     true,
                   );
@@ -2990,7 +2980,7 @@ impl TextDevice<'_, '_, '_, '_> {
               origin,
               &glyphs,
               font,
-              text,
+              &text,
               shaped.font_size,
               shadow_color.is_some() || !owned,
             );
@@ -3047,10 +3037,51 @@ fn draw_blurred_silhouettes(
   color: [u8; 4],
   surface: &mut Surface,
 ) {
-  let sigma = BlurType::Shadow.to_sigma(blur_radius);
-  let pad = (3.0 * sigma).ceil() as usize;
+  let silhouettes = blurred_silhouettes(bitmaps, blur_radius, color);
 
   for (bitmap, origin) in bitmaps {
+    if let Some(silhouette) = silhouettes.get(&ptr::from_ref(*bitmap)) {
+      draw_alpha_image(
+        silhouette.image.clone(),
+        silhouette.size,
+        Affine::translation(origin.x, origin.y) * silhouette.transform,
+        surface,
+      );
+    }
+  }
+}
+
+/// The blurred silhouette of each glyph among `bitmaps`, one for all the places it is drawn at.
+#[cfg(feature = "images")]
+fn blurred_silhouettes(
+  bitmaps: &[(&ResolvedBitmapGlyph, Point<f32>)],
+  blur_radius: f32,
+  color: [u8; 4],
+) -> FxHashMap<*const ResolvedBitmapGlyph, BlurredSilhouette> {
+  let mut silhouettes = FxHashMap::default();
+
+  for (bitmap, _) in bitmaps {
+    silhouettes
+      .entry(ptr::from_ref(*bitmap))
+      .or_insert_with(|| BlurredSilhouette::new(bitmap, blur_radius, color));
+  }
+  silhouettes
+}
+
+/// A bitmap glyph's alpha, blurred and filled with a colour.
+#[cfg(feature = "images")]
+struct BlurredSilhouette {
+  image: PdfImage,
+  size: Size<u32>,
+  /// From the image's pixels to the glyph's space.
+  transform: Affine,
+}
+
+#[cfg(feature = "images")]
+impl BlurredSilhouette {
+  fn new(bitmap: &ResolvedBitmapGlyph, blur_radius: f32, color: [u8; 4]) -> Self {
+    let sigma = image_filter_sigma(BlurType::Shadow.to_sigma(blur_radius));
+    let pad = (3.0 * sigma).ceil() as usize;
     let (width, height) = (
       bitmap.placement.width as usize,
       bitmap.placement.height as usize,
@@ -3062,27 +3093,25 @@ fn draw_blurred_silhouettes(
 
     bitmap.write_alpha_mask(&mut raw);
     for (row, line) in raw.chunks_exact(width.max(1)).enumerate() {
-      let dst_start = (row + pad) * padded_width + pad;
-      alpha[dst_start..dst_start + width].copy_from_slice(line);
+      let start = (row + pad) * padded_width + pad;
+      alpha[start..start + width].copy_from_slice(line);
     }
-    blur_alpha(
-      &mut alpha,
-      padded_width,
-      padded_height,
-      image_filter_sigma(sigma),
-    );
+    blur_alpha(&mut alpha, padded_width, padded_height, sigma);
 
-    draw_alpha(
-      &alpha,
-      padded_width as u32,
-      padded_height as u32,
-      color,
-      Affine::translation(
-        origin.x + bitmap.placement.left as f32 - pad as f32,
-        origin.y - bitmap.placement.top as f32 - pad as f32,
+    let size = Size {
+      width: padded_width as u32,
+      height: padded_height as u32,
+    };
+    let edge = pad as f32;
+
+    Self {
+      image: alpha_image(&alpha, size, color),
+      size,
+      transform: Affine::translation(
+        bitmap.placement.left as f32 - edge,
+        -(bitmap.placement.top as f32) - edge,
       ),
-      surface,
-    );
+    }
   }
 }
 
@@ -3096,17 +3125,34 @@ fn draw_alpha(
   transform: Affine,
   surface: &mut Surface,
 ) {
-  let Some(size) = Size::positive(width as f32, height as f32) else {
+  if width == 0 || height == 0 {
     return;
-  };
+  }
+
+  let size = Size { width, height };
+
+  draw_alpha_image(alpha_image(alpha, size, color), size, transform, surface);
+}
+
+/// An alpha mask of `size` filled with `color`.
+#[cfg(feature = "images")]
+fn alpha_image(alpha: &[u8], size: Size<u32>, color: [u8; 4]) -> PdfImage {
   let mut rgb = Vec::with_capacity(alpha.len() * 3);
   let mut out_alpha = Vec::with_capacity(alpha.len());
+
   for &value in alpha {
     rgb.extend_from_slice(&color[..3]);
     out_alpha.push(((u16::from(value) * u16::from(color[3]) + 127) / 255) as u8);
   }
+  PdfImage::from_rgb8_and_alpha(&rgb, &out_alpha, size.width, size.height)
+}
 
-  let image = PdfImage::from_rgb8_and_alpha(&rgb, &out_alpha, width, height);
+/// Draws an image of `size` pixels, one for each unit of `transform`.
+#[cfg(feature = "images")]
+fn draw_alpha_image(image: PdfImage, size: Size<u32>, transform: Affine, surface: &mut Surface) {
+  let Some(size) = Size::positive(size.width as f32, size.height as f32) else {
+    return;
+  };
 
   surface.push_transform(&transform);
   surface.draw_image(image, size);
@@ -3117,7 +3163,7 @@ fn draw_alpha(
 /// starts.
 struct GlyphRun<'r> {
   font: Font,
-  text: &'r str,
+  text: Cow<'r, str>,
   glyphs: Vec<PdfGlyph>,
   origin: Point<f32>,
   /// Whether this page owns the run's line and shows its text, not just its outlines.
@@ -3183,4 +3229,45 @@ fn synthetic_stroke(shaped: &ShapedRun, fill: &Fill) -> Option<Stroke> {
     fill.opacity,
     shaped.synthetic_bold?,
   ))
+}
+
+#[cfg(all(test, feature = "images"))]
+mod tests {
+  use takumi_core::{
+    geometry::Point,
+    resources::{glyph::ResolvedBitmapGlyph, image_buffer::ImageBuffer},
+  };
+
+  use super::{BlurredSilhouette, blurred_silhouettes};
+
+  fn glyph() -> ResolvedBitmapGlyph {
+    let image = ImageBuffer::from_rgba_bytes(vec![255; 40 * 40 * 4], 40, 40).expect("an image");
+
+    ResolvedBitmapGlyph::stretched(image, 40.0, 40.0)
+  }
+
+  #[test]
+  fn a_wide_blur_keeps_the_silhouette_small() {
+    let glyph = glyph();
+    let blurred = |radius| BlurredSilhouette::new(&glyph, radius, [0, 0, 0, 255]).size;
+
+    assert_eq!(blurred(8.0).width, 40 + 2 * 12);
+    assert_eq!(blurred(100.0).width, 40 + 2 * 150);
+    let pad = (3.0 * super::image_filter_sigma(f32::MAX)).ceil() as u32;
+    assert_eq!(blurred(1.0e9).width, 40 + 2 * pad);
+  }
+
+  #[test]
+  fn a_repeated_glyph_blurs_once() {
+    let (smile, wave) = (glyph(), glyph());
+    let at = |x| Point { x, y: 0.0 };
+    let line = [
+      (&smile, at(0.0)),
+      (&smile, at(40.0)),
+      (&wave, at(80.0)),
+      (&smile, at(120.0)),
+    ];
+
+    assert_eq!(blurred_silhouettes(&line, 8.0, [0, 0, 0, 255]).len(), 2);
+  }
 }

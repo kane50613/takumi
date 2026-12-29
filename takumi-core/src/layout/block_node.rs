@@ -644,7 +644,7 @@ impl<'r> LayoutTree<'r> {
     sizes
   }
 
-  fn compute_min_max_sizes(
+  pub(super) fn compute_min_max_sizes(
     &mut self,
     node: NodeId,
     space: &ConstraintSpace,

@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, Token};
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, tw::TailwindPropertyParser,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, tw::TailwindPropertyParser,
   unexpected_token,
 };
 
@@ -25,9 +25,7 @@ pub enum GridPlacement {
   NamedSpan(u16, String),
 }
 
-impl MakeComputed for GridPlacement {}
-
-impl Animatable for GridPlacement {}
+impl ComputedValue for GridPlacement {}
 
 impl Default for GridPlacement {
   fn default() -> Self {

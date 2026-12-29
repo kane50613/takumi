@@ -18,18 +18,43 @@ use skrifa::{
 };
 
 #[cfg(feature = "png")]
-use crate::resources::image_decoder::decode_png;
+use crate::resources::{
+  image::ImageLimits,
+  image_decoder::{bitmap_dimensions, decode_png},
+};
 use crate::{
   geometry::{PathCommand as Command, Placement, Point},
-  resources::{
-    cache::ENTRY_OVERHEAD,
-    image_buffer::{ImageBuffer, rgba_len},
-  },
+  resources::image_buffer::{ImageBuffer, rgba_len},
+  sort_key::sort_by_key,
   style::{Affine, Color},
 };
 
-/// A run's resolved glyphs by glyph id.
-pub type ResolvedGlyphs = FxHashMap<u32, Arc<ResolvedGlyph>>;
+/// The glyphs of a face looked up so far, by glyph id, `None` for one that draws nothing.
+pub(crate) type GlyphTable = FxHashMap<u32, Option<Arc<ResolvedGlyph>>>;
+
+/// A run's resolved glyphs, in order of glyph id.
+#[derive(Clone, Default)]
+pub struct ResolvedGlyphs(Vec<(u32, Arc<ResolvedGlyph>)>);
+
+impl ResolvedGlyphs {
+  /// The glyphs `table` holds among `ids`.
+  pub(crate) fn among(table: &GlyphTable, ids: impl Iterator<Item = u32>) -> Self {
+    let mut glyphs: Vec<_> = ids
+      .filter_map(|id| Some((id, Arc::clone(table.get(&id)?.as_ref()?))))
+      .collect();
+
+    sort_by_key(&mut glyphs, |&(id, _)| id);
+    glyphs.dedup_by_key(|&mut (id, _)| id);
+    Self(glyphs)
+  }
+
+  /// The glyph `id`, when it resolved.
+  pub fn get(&self, id: &u32) -> Option<&Arc<ResolvedGlyph>> {
+    let index = self.0.binary_search_by_key(id, |&(id, _)| id).ok()?;
+
+    Some(&self.0[index].1)
+  }
+}
 
 /// A resolved glyph, either an embedded bitmap or a vector outline.
 #[derive(Clone)]
@@ -236,21 +261,20 @@ impl ResolvedOutlineGlyph {
 }
 
 impl ResolvedGlyph {
-  /// Approximate retained size in bytes, for glyph-cache budgeting. Element
-  /// sizes are exact; the constant covers map-slot and allocator overhead.
+  /// The resolved glyph and the buffers it owns.
   pub(crate) fn estimated_bytes(&self) -> usize {
-    match self {
-      Self::Bitmap(bitmap) => bitmap.image.data().len() + ENTRY_OVERHEAD,
-      Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => {
-        paths.capacity() * size_of::<Command>() + ENTRY_OVERHEAD
+    size_of::<Self>()
+      + match self {
+        Self::Bitmap(bitmap) => bitmap.image.data().len(),
+        Self::Outline(ResolvedOutlineGlyph::Plain { paths, .. }) => {
+          paths.capacity() * size_of::<Command>()
+        }
+        Self::Outline(ResolvedOutlineGlyph::Color { paths, layers, .. }) => {
+          let layer_commands: usize = layers.iter().map(|layer| layer.paths.capacity()).sum();
+          (paths.capacity() + layer_commands) * size_of::<Command>()
+            + layers.capacity() * size_of::<ResolvedColorLayer>()
+        }
       }
-      Self::Outline(ResolvedOutlineGlyph::Color { paths, layers, .. }) => {
-        let layer_commands: usize = layers.iter().map(|layer| layer.paths.capacity()).sum();
-        (paths.capacity() + layer_commands) * size_of::<Command>()
-          + layers.capacity() * size_of::<ResolvedColorLayer>()
-          + ENTRY_OVERHEAD
-      }
-    }
   }
 
   /// Ink extents from the pen origin in device pixels, never smaller than the ink.
@@ -585,7 +609,10 @@ fn transform_commands(paths: &mut [Command], skew_degrees: f32) {
 fn decode_bitmap_image(bitmap: &BitmapGlyph<'_>) -> Option<(ImageBuffer, Origin)> {
   let image = match &bitmap.data {
     #[cfg(feature = "png")]
-    BitmapData::Png(bytes) => decode_png(bytes).ok()?,
+    BitmapData::Png(bytes) => {
+      bitmap_dimensions(bytes, ImageLimits::default())?.ok()?;
+      decode_png(bytes).ok()?
+    }
     #[cfg(not(feature = "png"))]
     BitmapData::Png(_) => return None,
     BitmapData::Bgra(bytes) => {

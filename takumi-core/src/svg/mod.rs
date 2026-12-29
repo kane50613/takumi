@@ -18,11 +18,12 @@ use self::filter::SvgFilter;
 use self::{element::SvgElementKind, markup::Markup};
 use crate::{
   context::RenderContext,
+  diagnostics::Warnings,
   geometry::Size,
   html::markup::parse_svg_image,
   layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind},
   resources::{
-    cache::Cache,
+    cache::{Allocation, Cache},
     font::FontsSnapshot,
     image::{ImageError, SvgOp},
     svg_size::{SvgSize, SvgSizeError},
@@ -64,21 +65,23 @@ pub(crate) enum SvgHost<'a> {
     fonts: Option<&'a FontsSnapshot>,
     /// What the layout keeps, [`Cache::shared`] when none is given.
     cache: Option<&'a Cache>,
+    warnings: &'a Warnings,
   },
   /// An inline `svg` element. Approximate: selectors do not match across its HTML ancestors.
   Inline(&'a RenderContext),
 }
 
-impl SvgHost<'_> {
-  /// An image in a box whose `color` is black.
-  const BLACK: Self = Self::Image {
-    current_color: Some(AbsoluteColor::BLACK),
-    fonts: None,
-    cache: None,
-  };
-}
-
 impl<'a> SvgHost<'a> {
+  /// An image in a box whose `color` is black.
+  fn black(warnings: &'a Warnings) -> Self {
+    Self::Image {
+      current_color: Some(AbsoluteColor::BLACK),
+      fonts: None,
+      cache: None,
+      warnings,
+    }
+  }
+
   /// The fonts the document's text draws with.
   fn fonts(self) -> Option<&'a FontsSnapshot> {
     match self {
@@ -115,7 +118,7 @@ pub(crate) struct SvgDocument {
 
 impl SvgDocument {
   /// Parses SVG markup, whose root must be an `svg` element.
-  pub(crate) fn parse(markup: &str) -> Result<Self, ImageError> {
+  pub(crate) fn parse(markup: &str, warnings: &Warnings) -> Result<Self, ImageError> {
     let dom = parse_svg_image(markup);
     let root = dom
       .document()
@@ -123,17 +126,18 @@ impl SvgDocument {
       .find(|node| node.element().is_some())
       .ok_or_else(|| ImageError::svg_parse(SvgSizeError::InvalidRoot))?;
 
-    Self::build(root)
+    Self::build(root, warnings)
   }
 
   /// The document of an inline `svg` element, every attribute of it and of its descendants kept in
   /// their attribute maps.
-  pub(crate) fn from_element(root: &Node) -> Result<Self, ImageError> {
-    Self::build(root)
+  #[cfg(feature = "html-svg-nodes")]
+  pub(crate) fn from_element(root: &Node, warnings: &Warnings) -> Result<Self, ImageError> {
+    Self::build(root, warnings)
   }
 
   /// The document of the root element `root`, which must be an `svg` element.
-  fn build<'a>(root: impl Markup<'a>) -> Result<Self, ImageError> {
+  fn build<'a>(root: impl Markup<'a>, warnings: &Warnings) -> Result<Self, ImageError> {
     if root.element() != Some(("svg", true)) {
       return Err(ImageError::svg_parse(SvgSizeError::InvalidRoot));
     }
@@ -143,11 +147,17 @@ impl SvgDocument {
 
     root.style_sheets(&mut sheets);
 
-    let mut builder = TreeBuilder::default();
+    let mut builder = TreeBuilder {
+      warnings,
+      elements: Vec::new(),
+      first_ids: HashMap::new(),
+      last_ids: HashMap::new(),
+      names: Names::default(),
+    };
     let root_node = builder.element(root, "svg", true, None, 0);
 
     let mut document = Self {
-      stylesheet: Arc::new(StyleSheet::parse_list_loosy(&sheets)),
+      stylesheet: Arc::new(StyleSheet::parse_with_warnings(sheets, warnings)),
       has_color: root.attribute("color").is_some(),
       root: root_node,
       elements: builder.elements,
@@ -157,8 +167,12 @@ impl SvgDocument {
       size,
     };
 
-    document.canvas =
-      layout::SvgLayout::new(&document, SvgHost::BLACK, document.declared_size()).canvas_size();
+    document.canvas = layout::SvgLayout::new(
+      &document,
+      SvgHost::black(warnings),
+      document.declared_size(),
+    )
+    .canvas_size();
 
     Ok(document)
   }
@@ -248,16 +262,66 @@ impl SvgDocument {
     self.has_color
   }
 
-  /// How many nodes the document retains, for cache weighing.
-  pub(crate) fn node_count(&self) -> usize {
-    self.elements.len()
+  /// The retained markup tree, its presentation declarations and the element index.
+  pub(crate) fn estimated_bytes(&self) -> usize {
+    let mut bytes =
+      size_of::<Self>() + self.elements.allocated_bytes() + self.stylesheet.estimated_bytes();
+    for ids in [&self.first_ids, &self.last_ids] {
+      bytes += ids.capacity() * size_of::<(Box<str>, usize)>()
+        + ids.keys().map(|id| id.len()).sum::<usize>();
+    }
+    for element in &self.elements {
+      bytes += element.children.allocated_bytes();
+    }
+    for node in self.nodes() {
+      match &node.kind {
+        NodeKind::Container { children } => bytes += children.allocated_bytes(),
+        NodeKind::Text(text) => bytes += text.text.capacity(),
+        NodeKind::Image(_) => {}
+      }
+      let metadata = &node.metadata;
+      bytes += metadata.id.as_deref().map_or(0, str::len)
+        + metadata.class_name.as_deref().map_or(0, str::len);
+      if let Some(attributes) = &metadata.attributes {
+        bytes += size_of_val(attributes.as_ref())
+          + attributes
+            .iter()
+            .map(|(_, value)| value.len())
+            .sum::<usize>();
+      }
+      for style in [&metadata.style, &metadata.presentation]
+        .into_iter()
+        .flatten()
+      {
+        bytes += size_of::<Style>() + style.declarations.heap_bytes();
+      }
+    }
+    bytes
   }
 
   /// The filter the element `id` names, laid out for content of `width` by `height`.
   #[cfg(feature = "svg-raster")]
-  pub(crate) fn filter(&self, id: &str, width: f32, height: f32) -> Option<Arc<SvgFilter>> {
-    layout::SvgLayout::new(self, SvgHost::BLACK, self.declared_size())
-      .filter_by_id(id, width, height)
+  pub(crate) fn filter(
+    &self,
+    id: &str,
+    width: f32,
+    height: f32,
+    warnings: &Warnings,
+    cache: Option<&Cache>,
+  ) -> Option<Arc<SvgFilter>> {
+    let host = SvgHost::Image {
+      current_color: Some(AbsoluteColor::BLACK),
+      fonts: None,
+      cache,
+      warnings,
+    };
+
+    layout::SvgLayout::new(self, host, self.declared_size()).filter_by_id(
+      id,
+      width,
+      height,
+      cache.is_some(),
+    )
   }
 
   /// The drawing ops of the document drawn in `host` at `viewport`, in its coordinates, and what
@@ -277,15 +341,15 @@ impl SvgDocument {
 }
 
 /// Builds the node tree and the element table together, numbering each node as the matcher will.
-#[derive(Default)]
-struct TreeBuilder {
+struct TreeBuilder<'w> {
+  warnings: &'w Warnings,
   elements: Vec<ElementEntry>,
   first_ids: HashMap<Box<str>, usize>,
   last_ids: HashMap<Box<str>, usize>,
   names: Names,
 }
 
-impl TreeBuilder {
+impl TreeBuilder<'_> {
   /// The node for `markup` and its subtree, none for a comment or an instruction, or a subtree
   /// that nests too deep.
   fn node<'a>(
@@ -354,7 +418,10 @@ impl TreeBuilder {
           self.last_ids.insert(value.into(), index);
         }
         (None, "style") => {
-          node = node.with_style(Style::from(StyleDeclarationBlock::parse_loosy(value)));
+          node = node.with_style(Style::from(StyleDeclarationBlock::parse_attribute(
+            value,
+            self.warnings,
+          )));
         }
         (Some(XLINK_NAMESPACE), "href") => {
           href.get_or_insert(value);

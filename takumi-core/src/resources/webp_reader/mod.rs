@@ -123,6 +123,8 @@ impl<'a> WebpReader<'a> {
 
           if reader.width == 0 {
             (reader.width, reader.height) = (width, height);
+          } else if (reader.width, reader.height) != (width, height) {
+            return Err(Malformed);
           }
           reader.frames.push(Frame {
             x: 0,
@@ -459,6 +461,29 @@ mod tests {
 
   fn read(bytes: &[u8]) -> Result<Vec<u8>, DecodeFailure> {
     WebpReader::new(bytes)?.read_rgba()
+  }
+
+  #[test]
+  fn refuses_a_still_of_another_size_than_its_canvas() {
+    let mut bytes = encoded(&pixels(SIZE, |x, _| (x * 5) as u8), SIZE, |_| {});
+
+    assert_eq!(&bytes[12..16], b"VP8X");
+    assert!(read(&bytes).is_ok());
+
+    // The canvas width, which is stored less one.
+    bytes[24] += 1;
+    // SAFETY: libwebp reads within `bytes`, and the size is not asked for.
+    let pixels = unsafe {
+      WebPDecodeRGBA(
+        bytes.as_ptr(),
+        bytes.len(),
+        ptr::null_mut(),
+        ptr::null_mut(),
+      )
+    };
+
+    assert!(pixels.is_null());
+    assert!(matches!(read(&bytes), Err(DecodeFailure::Malformed)));
   }
 
   /// The pixels libwebp reads.

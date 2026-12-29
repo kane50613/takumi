@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
+  AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
   discrete, impl_length_variant,
 };
 use cssparser::Parser;
@@ -27,9 +27,9 @@ impl MaxSize {
 }
 
 impl_length_variant!(NonNegative for MaxSize);
-impl_length_variant!(MakeComputed for MaxSize);
+impl ComputedValue for MaxSize {
+  impl_length_variant!(make_computed);
 
-impl Animatable for MaxSize {
   fn interpolate(
     &mut self,
     from: &Self,

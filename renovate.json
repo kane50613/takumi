@@ -7,7 +7,7 @@
   "packageRules": [
     {
       "matchManagers": ["cargo"],
-      "matchPackageNames": ["phf", "float-cmp"],
+      "matchPackageNames": ["phf"],
       "matchUpdateTypes": ["major", "minor"],
       "enabled": false,
       "description": "Held at the versions cssparser and selectors resolve to. A newer major lands a second copy of the crate in the tree."

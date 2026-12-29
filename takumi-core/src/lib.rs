@@ -36,6 +36,9 @@ pub mod layout;
 pub mod blur;
 /// Render context threading style, sizing, and resources through layout.
 pub mod context;
+mod cpu;
+/// The warnings a render gives, collected for the render that gave them.
+pub mod diagnostics;
 /// A CSS `filter` function as a colour matrix.
 pub mod filter;
 /// Font style resolved against a sizing context.
@@ -95,7 +98,7 @@ pub mod svg_filter {
 /// Backend painting helpers (gradient LUTs, tile positioning) shared with the raster and SVG
 /// renderers.
 pub mod paint {
-  pub use crate::style::properties::{
+  pub use crate::style::values::{
     conic_gradient::ConicGradientTile,
     gradient_utils::{ColorLut, SpreadMethod, SrgbStop},
     linear_gradient::LinearGradientGeometry,

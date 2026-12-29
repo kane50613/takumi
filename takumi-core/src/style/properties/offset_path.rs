@@ -7,35 +7,28 @@ use crate::{
   path::{Path, PathMeasure},
   path_data::PathData,
   style::{
-    AbsoluteColor, Angle, Animatable, BasicShape, FromCss, Length, MakeComputed, ParseMode,
-    ParseResult, ShapePosition, SizingContext, ToCss, discrete, impl_css_enum, parse_nested_block,
+    AbsoluteColor, Angle, BasicShape, ComputedValue, FromCss, Length, ParseMode, ParseResult,
+    ShapePosition, SizingContext, ToCss, discrete, impl_css_enum, parse_nested_block,
   },
 };
 
-/// `<ray-size>`: how the ray's 100% length is resolved against the reference box.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum RaySize {
-  /// Distance to the closest box side.
-  #[default]
-  ClosestSide,
-  /// Distance to the closest box corner.
-  ClosestCorner,
-  /// Distance to the farthest box side.
-  FarthestSide,
-  /// Distance to the farthest box corner.
-  FarthestCorner,
-  /// Distance to the box side the ray points at.
-  Sides,
+impl_css_enum! {
+  /// `<ray-size>`: how the ray's 100% length is resolved against the reference box.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum RaySize {
+    /// Distance to the closest box side.
+    #[default]
+    ClosestSide => "closest-side",
+    /// Distance to the closest box corner.
+    ClosestCorner => "closest-corner",
+    /// Distance to the farthest box side.
+    FarthestSide => "farthest-side",
+    /// Distance to the farthest box corner.
+    FarthestCorner => "farthest-corner",
+    /// Distance to the box side the ray points at.
+    Sides => "sides",
+  }
 }
-
-impl_css_enum!(
-  RaySize,
-  "closest-side" => RaySize::ClosestSide,
-  "closest-corner" => RaySize::ClosestCorner,
-  "farthest-side" => RaySize::FarthestSide,
-  "farthest-corner" => RaySize::FarthestCorner,
-  "sides" => RaySize::Sides,
-);
 
 /// The `ray()` offset-path function: a line from a start point at a given angle.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,36 +96,27 @@ fn parse_ray<'i>(input: &mut Parser<'i>) -> ParseResult<'i, RayShape> {
   })
 }
 
-/// `<coord-box>`: which box edge a bare coord-box offset-path traces.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum CoordBox {
-  /// `content-box`
-  ContentBox,
-  /// `padding-box`
-  PaddingBox,
-  /// `border-box` (the offset-path initial coord-box).
-  #[default]
-  BorderBox,
-  /// `margin-box`
-  MarginBox,
-  /// `fill-box`
-  FillBox,
-  /// `stroke-box`
-  StrokeBox,
-  /// `view-box`
-  ViewBox,
+impl_css_enum! {
+  /// `<coord-box>`: which box edge a bare coord-box offset-path traces.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  pub enum CoordBox {
+    /// `content-box`
+    ContentBox => "content-box",
+    /// `padding-box`
+    PaddingBox => "padding-box",
+    /// `border-box` (the offset-path initial coord-box).
+    #[default]
+    BorderBox => "border-box",
+    /// `margin-box`
+    MarginBox => "margin-box",
+    /// `fill-box`
+    FillBox => "fill-box",
+    /// `stroke-box`
+    StrokeBox => "stroke-box",
+    /// `view-box`
+    ViewBox => "view-box",
+  }
 }
-
-impl_css_enum!(
-  CoordBox,
-  "content-box" => CoordBox::ContentBox,
-  "padding-box" => CoordBox::PaddingBox,
-  "border-box" => CoordBox::BorderBox,
-  "margin-box" => CoordBox::MarginBox,
-  "fill-box" => CoordBox::FillBox,
-  "stroke-box" => CoordBox::StrokeBox,
-  "view-box" => CoordBox::ViewBox,
-);
 
 /// The non-`none` value of the CSS `offset-path` property.
 #[derive(Debug, Clone, PartialEq)]
@@ -146,7 +130,7 @@ pub enum OffsetPath {
   CoordBox(CoordBox),
 }
 
-impl MakeComputed for OffsetPath {
+impl ComputedValue for OffsetPath {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let OffsetPath::Shape(shape) = self {
       shape.make_computed(sizing);
@@ -203,7 +187,7 @@ pub enum OffsetAnchor {
   Position(ShapePosition),
 }
 
-impl MakeComputed for OffsetAnchor {
+impl ComputedValue for OffsetAnchor {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let OffsetAnchor::Position(position) = self {
       position.make_computed(sizing);
@@ -261,7 +245,7 @@ pub enum OffsetPosition {
   Position(ShapePosition),
 }
 
-impl MakeComputed for OffsetPosition {
+impl ComputedValue for OffsetPosition {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let OffsetPosition::Position(position) = self {
       position.make_computed(sizing);
@@ -340,9 +324,7 @@ impl OffsetRotate {
   }
 }
 
-impl MakeComputed for OffsetRotate {}
-
-impl Animatable for OffsetRotate {
+impl ComputedValue for OffsetRotate {
   fn interpolate(
     &mut self,
     from: &Self,

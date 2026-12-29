@@ -163,7 +163,7 @@ pub enum Error {
 
   /// Parsing a CSS value or property failed.
   #[error("Parse error: {0}")]
-  Parse(#[from] crate::style::properties::ParseError),
+  Parse(#[from] crate::style::ParseError),
 
   /// Computing layout failed.
   #[error("Layout error: {0}")]

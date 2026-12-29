@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// Blink's `IsHangingSpace`.
-fn is_hanging_space(c: char) -> bool {
+pub(super) fn is_hanging_space(c: char) -> bool {
   c == ' ' || is_other_space_separator(c)
 }
 

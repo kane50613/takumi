@@ -7,7 +7,7 @@ use std::{
   borrow::Cow,
   collections::HashMap,
   fs::{self, File},
-  io::Cursor,
+  io::{Cursor, ErrorKind},
   path::{Path, PathBuf},
   process::Command,
   result::Result,
@@ -19,8 +19,8 @@ use takumi::{
   measure, prelude::*, render, write_animated_gif, write_animated_png, write_animated_webp,
   write_image,
 };
+use takumi::{prelude::SvgOptions, render_svg as svg_render};
 use takumi_core::resources::{cache::Cache, image::ImageSource, image_buffer::demultiply_pixel};
-use takumi_svg::{SvgOptions, render as svg_render};
 
 const TEST_FONTS: &[(&str, &str, GenericFamily)] = &[
   (
@@ -254,8 +254,11 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
     "from_html round-trip diverged for {fixture_name}",
   );
 
-  let html_content = format!(
-    r#"<!doctype html>
+  let html_content = if options.node().tag_name() == Some("html") {
+    format!("<!doctype html>\n{node_html}\n")
+  } else {
+    format!(
+      r#"<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
@@ -268,7 +271,8 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
   </body>
 </html>
 "#
-  );
+    )
+  };
   let html_path = generated_path(&format!("{fixture_name}.html"));
 
   fs::write(&html_path, html_content).unwrap();
@@ -301,27 +305,26 @@ pub fn write_goldens(options: RenderOptions<'_>, fixture_name: &str) -> Result<(
 }
 
 /// Runs the repo's formatter over a generated fixture, so a test run leaves the
-/// tree the way `bun lint` wants it. A checkout without `node_modules` skips.
+/// tree the way `bun lint` wants it. A machine without Bun skips.
 pub fn format_generated(path: impl AsRef<Path>) {
   let path = path.as_ref();
-  let binary = if cfg!(windows) { "oxfmt.exe" } else { "oxfmt" };
-  let oxfmt = repo_base_path(&format!("node_modules/.bin/{binary}"));
-
-  if !oxfmt.exists() {
-    return;
-  }
-
-  let status = Command::new(&oxfmt)
+  // The unmatched-pattern flag lets a fixture `.oxfmtrc.json` ignores pass through untouched.
+  let status = match Command::new("bun")
+    .args([
+      "fmt",
+      "--no-script",
+      "--no-error-on-unmatched-pattern",
+      "--log-level=error",
+    ])
     .arg(path)
     .status()
-    .unwrap_or_else(|error| panic!("{} should run: {error}", oxfmt.display()));
+  {
+    Ok(status) => status,
+    Err(error) if error.kind() == ErrorKind::NotFound => return,
+    Err(error) => panic!("bun should run: {error}"),
+  };
 
-  assert!(
-    status.success(),
-    "{} rejected {}",
-    oxfmt.display(),
-    path.display()
-  );
+  assert!(status.success(), "bun fmt rejected {}", path.display());
 }
 
 pub(crate) fn run_animation_fixture_test<Frames: IntoAnimationFixtureFrames>(

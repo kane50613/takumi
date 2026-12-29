@@ -5,12 +5,13 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 use takumi_core::{
   Fonts,
   context::RenderContext,
+  diagnostics::Warnings,
   geometry::{NodeId, Size},
   layout::{
     inline::GraphemeImages,
     layout_view::LayoutView,
     node::{Node, NodeKind},
-    omissions::Omissions,
+    omissions,
     page_sizes::{PageSizer, PageSizes},
     paged_layout::PagedLayout,
     tree::{LayoutResults, RenderNode},
@@ -43,12 +44,13 @@ pub(crate) struct TreeInputs<'g> {
   pub(crate) cache: Cache,
   pub(crate) font_families: Option<FontFamily>,
   pub(crate) lang: Option<Lang>,
-  pub(crate) omissions: Omissions,
+  pub(crate) warnings: Warnings,
 }
 
 impl TreeInputs<'_> {
   pub(crate) fn context(&self, viewport: Viewport) -> RenderContext {
     RenderContext::builder()
+      .warnings(self.warnings.clone())
       .fonts(
         self
           .fonts
@@ -70,7 +72,7 @@ impl TreeInputs<'_> {
     let node = fill_root(node, viewport);
     let root = RenderNode::from_initial_containing_block(&self.context(viewport), node);
 
-    self.omissions.report(&root);
+    omissions::report(&root);
     PreparedTree::lay_out(root, viewport)
   }
 
@@ -116,7 +118,7 @@ impl TreeInputs<'_> {
     let source = has_page_counters(&node).then(|| node.clone());
     let mut root = RenderNode::from_initial_containing_block(&self.context(viewport), node);
 
-    self.omissions.report(&root);
+    omissions::report(&root);
 
     let fixed = take_repeating_fixed(&mut root);
     let repeated = frames.try_map_shared(
@@ -154,7 +156,7 @@ impl TreeInputs<'_> {
 /// would be non-empty.
 pub(crate) fn draws(content: &OwnContent<'_>) -> bool {
   match content {
-    OwnContent::Inline(_) | OwnContent::InlineLayer(..) => true,
+    OwnContent::Inline(..) | OwnContent::InlineLayer(..) => true,
     OwnContent::Image(_) => cfg!(feature = "images"),
     OwnContent::None => false,
   }

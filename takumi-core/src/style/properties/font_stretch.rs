@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  lerp, tw::TailwindPropertyParser, unexpected_token,
+  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, lerp,
+  tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// Controls the width/stretch of text rendering.
@@ -17,9 +17,7 @@ impl Default for FontStretch {
   }
 }
 
-impl MakeComputed for FontStretch {}
-
-impl Animatable for FontStretch {
+impl ComputedValue for FontStretch {
   fn interpolate(
     &mut self,
     from: &Self,

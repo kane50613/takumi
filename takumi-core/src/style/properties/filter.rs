@@ -13,10 +13,10 @@ use crate::{
   geometry::Point,
   scene::SceneBounds,
   style::{
-    AbsoluteColor, Affine, Angle, Animatable, CssExpectedMessage, FromCss, Length,
-    ListInterpolationStrategy, MakeComputed, ParseMode, ParseResult, PercentageNumber,
-    SizingContext, SvgResource, TextShadow, ToCss, discrete, parse_nested_block,
-    tw::TailwindPropertyParser, unexpected_token,
+    AbsoluteColor, Affine, Angle, ComputedValue, CssExpectedMessage, FromCss, Length,
+    ListInterpolationStrategy, ParseMode, ParseResult, PercentageNumber, SizingContext,
+    SvgResource, TextShadow, ToCss, discrete, parse_nested_block, tw::TailwindPropertyParser,
+    unexpected_token,
   },
 };
 
@@ -301,7 +301,7 @@ pub fn map_filter_bounds_in_layer(
 /// An ordered list of [`Filter`] values.
 pub type Filters = Vec<Filter>;
 
-impl MakeComputed for Filter {
+impl ComputedValue for Filter {
   fn make_computed(&mut self, sizing: &SizingContext) {
     match self {
       Filter::Blur(length) => length.make_computed(sizing),
@@ -309,9 +309,7 @@ impl MakeComputed for Filter {
       _ => {}
     }
   }
-}
 
-impl Animatable for Filter {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::PadToLongestWithNeutral
   }
@@ -345,42 +343,38 @@ impl Animatable for Filter {
     *self =
       match (from, to) {
         (Filter::Brightness(from), Filter::Brightness(to)) => Filter::Brightness(
-          Animatable::interpolated(from, to, progress, sizing, current_color),
+          ComputedValue::interpolated(from, to, progress, sizing, current_color),
         ),
         (Filter::Contrast(from), Filter::Contrast(to)) => Filter::Contrast(
-          Animatable::interpolated(from, to, progress, sizing, current_color),
+          ComputedValue::interpolated(from, to, progress, sizing, current_color),
         ),
         (Filter::Grayscale(from), Filter::Grayscale(to)) => Filter::Grayscale(
-          Animatable::interpolated(from, to, progress, sizing, current_color),
+          ComputedValue::interpolated(from, to, progress, sizing, current_color),
         ),
         (Filter::Saturate(from), Filter::Saturate(to)) => Filter::Saturate(
-          Animatable::interpolated(from, to, progress, sizing, current_color),
+          ComputedValue::interpolated(from, to, progress, sizing, current_color),
         ),
         (Filter::HueRotate(from), Filter::HueRotate(to)) => Filter::HueRotate(
-          Animatable::interpolated(from, to, progress, sizing, current_color),
+          ComputedValue::interpolated(from, to, progress, sizing, current_color),
         ),
-        (Filter::Invert(from), Filter::Invert(to)) => Filter::Invert(Animatable::interpolated(
+        (Filter::Invert(from), Filter::Invert(to)) => Filter::Invert(ComputedValue::interpolated(
           from,
           to,
           progress,
           sizing,
           current_color,
         )),
-        (Filter::Sepia(from), Filter::Sepia(to)) => Filter::Sepia(Animatable::interpolated(
+        (Filter::Sepia(from), Filter::Sepia(to)) => Filter::Sepia(ComputedValue::interpolated(
           from,
           to,
           progress,
           sizing,
           current_color,
         )),
-        (Filter::Opacity(from), Filter::Opacity(to)) => Filter::Opacity(Animatable::interpolated(
-          from,
-          to,
-          progress,
-          sizing,
-          current_color,
-        )),
-        (Filter::Blur(from), Filter::Blur(to)) => Filter::Blur(Animatable::interpolated(
+        (Filter::Opacity(from), Filter::Opacity(to)) => Filter::Opacity(
+          ComputedValue::interpolated(from, to, progress, sizing, current_color),
+        ),
+        (Filter::Blur(from), Filter::Blur(to)) => Filter::Blur(ComputedValue::interpolated(
           from,
           to,
           progress,
@@ -388,7 +382,7 @@ impl Animatable for Filter {
           current_color,
         )),
         (Filter::DropShadow(from), Filter::DropShadow(to)) => Filter::DropShadow(
-          Animatable::interpolated(from, to, progress, sizing, current_color),
+          ComputedValue::interpolated(from, to, progress, sizing, current_color),
         ),
         _ => discrete(from, to, progress),
       };

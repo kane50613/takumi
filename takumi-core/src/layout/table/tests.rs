@@ -424,6 +424,67 @@ fn border_spacing_insets_the_edges_and_separates_the_cells() {
 }
 
 #[test]
+fn the_column_width_decides_whether_one_line_gives_the_row_its_height() {
+  let root = table([row([
+    part("td", [Node::text("Example Example")]).with_id("words")
+  ])]);
+  let css = ".td { line-height: 20px; padding: 3px 5px; border: 1px solid }";
+  let wide = render(root.clone(), &format!("{css} .table {{ width: 300px }}"));
+  let narrow = render(root, &format!("{css} .table {{ width: 1px }}"));
+
+  assert_close(boxes(&wide, 400.0)["words"].layout.size.height, 28.0);
+  assert_close(boxes(&narrow, 400.0)["words"].layout.size.height, 48.0);
+}
+
+/// An empty inline box beside the text takes the cell through a layout of its own.
+#[test]
+fn a_cell_of_one_line_sits_where_its_layout_would_put_it() {
+  let measured = |css: &str, extra: bool| {
+    let mut children = vec![Node::text("one line")];
+
+    children.extend(extra.then(|| part("inline", [])));
+    let root = table([row([
+      part("td small", children).with_id("small"),
+      part("td big", [Node::text("Ag")]).with_id("big"),
+    ])]);
+    let tree = render(
+      root,
+      &format!(".inline {{ display: inline }} .big {{ font-size: 30px }} .small {{ {css} }}"),
+    );
+
+    boxes(&tree, 400.0)
+      .into_iter()
+      .map(|(id, placed)| (id, placed.layout.location, placed.layout.size))
+      .collect::<Vec<_>>()
+  };
+
+  for css in [
+    "",
+    "min-height: 90px",
+    "height: 90px; box-sizing: border-box; padding: 7px",
+    "max-height: 5px",
+    "height: 50%",
+    "padding: 10% 3px",
+    "border: 3px solid; padding: 1px 2px 3px 4px",
+    "line-height: 0",
+    "line-height: 3",
+    "vertical-align: middle",
+    "vertical-align: bottom",
+    "vertical-align: baseline; padding-top: 20px",
+    "text-align: right; letter-spacing: 2px",
+    "text-indent: 40px",
+    "white-space: pre-wrap",
+    "white-space: nowrap; width: 1px",
+    "width: 1px",
+    "word-break: break-all; width: 1px",
+    "direction: rtl",
+    "font-size: 50px",
+  ] {
+    assert_eq!(measured(css, false), measured(css, true), "{css}");
+  }
+}
+
+#[test]
 fn a_fixed_table_shares_its_width_evenly() {
   let tree = render(
     table([row([cell("a", ""), cell("bbbbbbbb", ""), cell("c", "")])])

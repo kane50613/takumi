@@ -497,12 +497,12 @@ fn paints_of(scene: &Scene, id: &str) -> Vec<NodePaint> {
 
 /// The number of lines in the fragment `paint` paints.
 fn line_count(scene: &Scene, paint: &NodePaint) -> usize {
-  let layout = scene.view().enter(paint).expect("fragment layout");
+  let layout = paint.layout(scene.results.view()).expect("fragment layout");
 
   scene
     .root
     .node_at_path(&paint.path)
-    .and_then(|node| node.fragment_items_in(layout))
+    .and_then(|node| node.fragment_items_of(paint.fragment_index, layout))
     .expect("the fragment's lines")
     .line_boxes()
     .len()

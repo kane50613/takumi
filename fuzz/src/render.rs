@@ -1,6 +1,7 @@
 //! Draws a tree in every format, as each target that reads a file does.
 
 use takumi::prelude::*;
+use takumi_core::diagnostics::Warnings;
 use takumi_pdf::PdfOptions;
 
 /// Renders `node` to pixels, then to a PDF.
@@ -27,6 +28,7 @@ pub fn render(
       .fonts(fonts)
       .stylesheet(stylesheet.into())
       .build(),
+    &Warnings::empty(),
   );
 
   [

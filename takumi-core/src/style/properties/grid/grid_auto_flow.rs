@@ -2,7 +2,7 @@ use std::fmt;
 
 use cssparser::Parser;
 
-use crate::style::{FromCss, MakeComputed, ParseMode, ParseResult, ToCss};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss};
 
 /// Represents the direction of the grid auto flow.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -25,7 +25,7 @@ pub struct GridAutoFlow {
   pub dense: bool,
 }
 
-impl MakeComputed for GridAutoFlow {}
+impl ComputedValue for GridAutoFlow {}
 
 impl GridAutoFlow {
   /// The grid auto flow is in the row direction.

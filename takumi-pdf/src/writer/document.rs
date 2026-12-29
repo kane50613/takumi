@@ -16,7 +16,6 @@
 
 use crate::writer::{
   chunk_container::ChunkContainer,
-  configure::PdfVersion,
   error::WriterResult,
   interchange::{embed::EmbeddedFile, metadata::Metadata, outline::Outline, tagging::TagTree},
   page::{Page, PageSettings},
@@ -59,9 +58,13 @@ impl Document {
     }
   }
 
+  pub(crate) fn page_count(&self) -> usize {
+    self.serializer_context.page_infos().iter().len()
+  }
+
   /// Start a new page with default settings.
   pub fn start_page(&mut self) -> Page<'_> {
-    let page_index = self.serializer_context.page_infos().iter().len();
+    let page_index = self.page_count();
     Page::new(
       &mut self.serializer_context,
       &mut self.chunk_container,
@@ -72,7 +75,7 @@ impl Document {
 
   /// Start a new page with specific page settings.
   pub fn start_page_with(&mut self, page_settings: PageSettings) -> Page<'_> {
-    let page_index = self.serializer_context.page_infos().iter().len();
+    let page_index = self.page_count();
     Page::new(
       &mut self.serializer_context,
       &mut self.chunk_container,
@@ -118,17 +121,12 @@ impl Document {
       chunk_container,
     } = self;
 
-    let version = serializer_context.serialize_settings().pdf_version();
     let (pdf, xref_ref, object_stream) = serializer_context.finish(chunk_container)?;
 
-    if version >= PdfVersion::Pdf15 {
-      Ok(xref::finish_with_stream(
-        pdf,
-        xref_ref,
-        object_stream.as_ref(),
-      ))
-    } else {
-      Ok(pdf.finish())
-    }
+    Ok(xref::finish_with_stream(
+      pdf,
+      xref_ref,
+      object_stream.as_ref(),
+    ))
   }
 }

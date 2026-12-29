@@ -15,8 +15,8 @@ use crate::{
   layout_unit::LayoutUnit,
   matching::MatchedDeclarationsView,
   style::{
-    BackgroundImage, ComputedStyle, Direction, Display, Length, ListStylePosition, ListStyleType,
-    MakeComputed, TextWrapMode, WhiteSpaceCollapse,
+    BackgroundImage, ComputedStyle, ComputedValue, Direction, Display, Length, ListStylePosition,
+    ListStyleType, TextWrapMode, WhiteSpaceCollapse,
   },
 };
 

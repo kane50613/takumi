@@ -5,7 +5,6 @@ use takumi_core::geometry::Rect;
 
 use crate::writer::{
   chunk_container::ChunkContainer,
-  configure::ValidationError,
   geom::pdf_rect,
   graphics::color::{DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb},
   resource,
@@ -77,10 +76,6 @@ impl Cacheable for XObject {
 
     let use_transparency_group = self.0.isolated || self.0.transparency_group_color_space;
 
-    if use_transparency_group {
-      sc.register_validation_error(ValidationError::Transparency(sc.location));
-    }
-
     let serialize_settings = sc.serialize_settings();
 
     // "Ordinarily, the CS entry may be present only for isolated transparency groups (those
@@ -93,7 +88,7 @@ impl Cacheable for XObject {
     let transparency_group_cs = if use_transparency_group {
       Some(sc.register_colorspace(
         chunk_container,
-        rgb::color_space(serialize_settings.no_device_cs).into(),
+        rgb::color_space(serialize_settings.no_device_cs()).into(),
       ))
     } else {
       None

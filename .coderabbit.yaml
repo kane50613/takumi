@@ -3,6 +3,8 @@ reviews:
   profile: chill
   poem: false
   sequence_diagrams: false
+  review_status: false
+  in_progress_fortune: false
   # Stacked pull requests target the branch below them, not the default one,
   # and would otherwise go unreviewed until the stack lands.
   auto_review:
@@ -58,7 +60,7 @@ reviews:
       instructions: |
         - Flag type assertions, non-null assertions, `any`, `@ts-ignore`, and `@ts-expect-error`. A type error is fixed at its source.
         - Check that both backends, native and WebAssembly, accept an option the shared code passes, and that a rejected promise reaches the caller.
-        - oxlint, oxfmt, and `tsc` run in CI. Leave style, missing braces, and missing types to them.
+        - `bun lint`, `bun fmt`, and `bun check` run in CI. Leave style, missing braces, and missing types to them.
     - path: "docs/**"
       instructions: |
         Check each claim, option name, default, error message, import path, and command against the code in this repository. Flag what the code does not do, and a claim that is broader than what it does. Withhold comments on tone and layout.

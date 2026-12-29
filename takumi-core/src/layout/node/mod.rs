@@ -217,7 +217,12 @@ impl ImageSourceInput {
   pub fn resolve(&self, context: &RenderContext) -> ImageResult {
     match self {
       Self::Url(src) => resolve_image(src, context),
-      Self::Buffer(data) => context.cache().decode_image(data, ImageCacheMode::Auto),
+      Self::Buffer(data) => context.cache().decode_image_with_warnings(
+        data,
+        ImageCacheMode::Auto,
+        None,
+        context.warnings(),
+      ),
       Self::Rgba(raw) => Ok(raw.source.clone()),
       Self::Loaded(source) => Ok(source.clone()),
     }
@@ -1570,10 +1575,10 @@ mod matching_tests {
     );
 
     assert_eq!(matched[0].element().normal()[0].len(), 1);
-    assert!(matched[0].element().normal()[0].importance.is_empty());
+    assert!(!matched[0].element().normal()[0].has_important());
 
     assert_eq!(matched[0].element().important()[0].len(), 1);
-    assert!(!matched[0].element().important()[0].importance.is_empty());
+    assert!(matched[0].element().important()[0].has_important());
   }
 
   #[test]

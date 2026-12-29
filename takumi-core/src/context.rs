@@ -14,6 +14,7 @@ use typed_builder::TypedBuilder;
 use crate::{resources::font::Fonts, viewport::Viewport};
 
 use crate::{
+  diagnostics::{WarningKind, Warnings},
   font_style::ExpandedFamilies,
   fonts::{
     font::Font,
@@ -26,13 +27,14 @@ use crate::{
   layout::inline::{GraphemeImages, InlineLayoutCache},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
-    AbsoluteColor, Affine, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext,
-    Style, StyleSheet,
+    AbsoluteColor, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext, Style,
+    StyleSheet,
   },
 };
 
 /// What every context of one render shares.
 struct RenderShared {
+  warnings: Warnings,
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
   grapheme_images: GraphemeImages,
@@ -56,10 +58,10 @@ struct RenderShared {
   build_method(into = RenderContext)
 )]
 pub struct RenderContextInit {
+  #[builder(default = Warnings::empty())]
+  warnings: Warnings,
   fonts: FontsSnapshot,
   sizing: SizingContext,
-  #[builder(default = Affine::IDENTITY)]
-  transform: Affine,
   #[builder(default = AbsoluteColor::BLACK)]
   current_color: AbsoluteColor,
   #[builder(default, setter(into))]
@@ -109,6 +111,7 @@ impl From<RenderContextInit> for RenderContext {
   fn from(init: RenderContextInit) -> Self {
     Self {
       shared: Rc::new(RenderShared {
+        warnings: init.warnings,
         #[cfg(feature = "font-face")]
         fonts: init.fonts.with_font_faces(
           &init.stylesheet,
@@ -131,9 +134,6 @@ impl From<RenderContextInit> for RenderContext {
         dither_gradients: init.dither_gradients,
       }),
       sizing: init.sizing,
-      transform: init.transform,
-      paint_offset: Cell::new(Point::ZERO),
-      fragment_index: Cell::new(0),
       current_color: init.current_color,
       style: init.style,
       text_decorations: AppliedTextDecorations::default(),
@@ -179,12 +179,6 @@ pub struct RenderContext {
   shared: Rc<RenderShared>,
   /// The sizing context.
   pub sizing: SizingContext,
-  /// The scale factor for the image renderer.
-  pub transform: Affine,
-  /// Blink's paint offset of the space the box's layout location is measured in.
-  paint_offset: Cell<Point<f32>>,
-  /// Which of the box's fragments the painter entered, as [`Self::paint_offset`] is.
-  fragment_index: Cell<usize>,
   /// What the `currentColor` value is resolved to.
   pub current_color: AbsoluteColor,
   /// The style after inheritance.
@@ -213,6 +207,10 @@ type UnsetRenderContextBuilder =
   RenderContextBuilder<((), (), (), (), (), (), (), (), (), (), (), (), ())>;
 
 impl RenderContext {
+  /// The diagnostics of this call, shared with its child boxes.
+  pub fn warnings(&self) -> &Warnings {
+    &self.shared.warnings
+  }
   /// Starts a root context; `fonts` and `sizing` are required.
   pub fn builder() -> UnsetRenderContextBuilder {
     RenderContextInit::builder()
@@ -240,26 +238,9 @@ impl RenderContext {
     self.identity.0
   }
 
-  /// Blink's paint offset of the space the box's layout location is measured in.
-  pub fn paint_offset(&self) -> Point<f32> {
-    self.paint_offset.get()
-  }
-
-  /// Which of the box's fragments the painter entered.
-  pub fn fragment_index(&self) -> usize {
-    self.fragment_index.get()
-  }
-
-  /// Sets the box to paint its fragment `fragment_index`, its layout location measured from
-  /// `paint_offset`.
-  pub(crate) fn enter_fragment(&self, paint_offset: Point<f32>, fragment_index: usize) {
-    self.paint_offset.set(paint_offset);
-    self.fragment_index.set(fragment_index);
-  }
-
-  /// Blink's paint offset of the border box at `layout`, the box this context styles.
-  pub fn box_paint_offset(&self, layout: ComputedLayout) -> Point<f32> {
-    self.paint_offset() + layout.location
+  /// The border box's position in the paint layout passed to inline runs.
+  pub(crate) fn box_paint_offset(&self, layout: ComputedLayout) -> Point<f32> {
+    layout.location
   }
 
   /// The font snapshot this render draws with.
@@ -349,7 +330,18 @@ impl RenderContext {
 
   /// Blink's `FontFallbackMap::Get`: the fallback list `key` names, shared across the render.
   pub(crate) fn font_fallback_list(&self, key: &FontFallbackKey) -> Rc<FontFallbackList> {
-    self.shared.font_fallback_map.get(&self.shared.fonts, key)
+    let list = self
+      .shared
+      .font_fallback_map
+      .get(&self.shared.fonts, key, self.warnings());
+    if list.missing_monospace && !key.family.is_preset {
+      self.warnings().push_once(("family", "monospace"), || {
+        WarningKind::UnresolvedFontFamily {
+          family: "monospace".into(),
+        }
+      });
+    }
+    list
   }
 
   /// Blink's `CreateAnonymousStyleWithDisplay`, keeping the parent's applied text decorations.
@@ -358,9 +350,6 @@ impl RenderContext {
     Self {
       shared: parent.shared.clone(),
       sizing: parent.sizing.clone(),
-      transform: parent.transform,
-      paint_offset: parent.paint_offset.clone(),
-      fragment_index: parent.fragment_index.clone(),
       current_color: parent.current_color,
       style: Rc::new(ComputedStyle::for_anonymous(&parent.style, &parent.sizing)),
       text_decorations: parent.text_decorations.clone(),
@@ -392,9 +381,6 @@ impl RenderContext {
         current_color,
       ),
       sizing,
-      transform: parent.transform,
-      paint_offset: parent.paint_offset.clone(),
-      fragment_index: parent.fragment_index.clone(),
       current_color,
       style,
       collapsed_borders: false,
@@ -411,6 +397,17 @@ impl RenderContext {
   /// The style to change in place, copied first when another box shares it.
   pub(crate) fn style_mut(&mut self) -> &mut ComputedStyle {
     Rc::make_mut(&mut self.style)
+  }
+
+  /// Blink's `ComputedStyle::HasBackground`.
+  pub(crate) fn has_background(&self) -> bool {
+    self.style.has_background_image()
+      || !self
+        .style
+        .background_data
+        .background_color
+        .resolve(self.current_color)
+        .is_fully_transparent()
   }
 
   /// Blockifies `display`, leaving a shared style shared when it is already block-level.

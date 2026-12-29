@@ -104,6 +104,7 @@ fn bench_paint_tree(c: &mut Criterion) {
               .node(node)
               .fonts(&fonts)
               .build(),
+            &takumi_core::diagnostics::Warnings::empty(),
           )
           .expect("paints"),
         )

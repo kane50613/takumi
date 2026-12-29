@@ -11,6 +11,7 @@ export const fontBackend = (): {
   /** The leases open now. */
   leases: Set<number>;
   backend: {
+    hashFont: Mock<(data: Uint8Array) => number>;
     registerFont: Mock<(font: Font, key: string) => HeldFamily[]>;
     cacheFont: Mock<(font: Font, key: string, _lease: number) => HeldFamily[]>;
     cachedFonts: Mock<(key: string, _pin: boolean, _lease?: number) => HeldFamily[] | undefined>;
@@ -34,6 +35,7 @@ export const fontBackend = (): {
   const leases = new Set<number>();
   let next = 0;
   const backend = {
+    hashFont: mock((data: Uint8Array) => Number(Bun.hash.xxHash3(data) >> 11n)),
     registerFont: mock(load),
     cacheFont: mock((font: Font, key: string, _lease: number) => load(font, key)),
     cachedFonts: mock((key: string, _pin: boolean, _lease?: number) => held.get(key)),

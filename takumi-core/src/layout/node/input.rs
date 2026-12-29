@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{fmt, mem::take, sync::Arc};
 
 use serde::{
   Deserialize, Deserializer,
@@ -8,6 +8,7 @@ use serde::{
 };
 
 use crate::{
+  diagnostics::Warnings,
   layout::node::{
     ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Name, Names, Node, NodeKind, NodeMetadata,
     RgbaImage, Tag, TextData, sorted_attributes,
@@ -17,9 +18,19 @@ use crate::{
 
 impl<'de> Deserialize<'de> for Node {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    Warnings::logged(|warnings| Node::deserialize_with_warnings(deserializer, warnings))
+  }
+}
+
+impl Node {
+  /// Read a node tree and give its style diagnostics to this call.
+  pub fn deserialize_with_warnings<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    warnings: &Warnings,
+  ) -> Result<Self, D::Error> {
     NodeSeed {
       depth: 0,
-      tree: &TreeInput::default(),
+      tree: &TreeInput::new(warnings),
     }
     .deserialize(deserializer)
   }
@@ -70,29 +81,41 @@ impl<'de> Visitor<'de> for ImageSourceVisitor {
 
 impl<'de> Deserialize<'de> for NodeKind {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    deserializer
-      .deserialize_map(NodeVisitor {
-        reads_metadata: false,
-        depth: 0,
-        tree: &TreeInput::default(),
-      })
-      .map(|(_, kind)| kind)
+    Warnings::logged(|warnings| {
+      deserializer
+        .deserialize_map(NodeVisitor {
+          reads_metadata: false,
+          depth: 0,
+          tree: &TreeInput::new(warnings),
+        })
+        .map(|(_, kind)| kind)
+    })
   }
 }
 
 /// What a node tree's nodes share as they are read.
-#[derive(Default)]
-struct TreeInput {
+struct TreeInput<'w> {
+  warnings: &'w Warnings,
   /// The element and attribute names read so far.
   names: Names,
   /// The CSS values its styles parsed so far.
   values: ParsedValues,
 }
 
+impl<'w> TreeInput<'w> {
+  fn new(warnings: &'w Warnings) -> Self {
+    Self {
+      warnings,
+      names: Names::default(),
+      values: ParsedValues::default(),
+    }
+  }
+}
+
 /// A node `depth` levels below the root, refused past [`MAXIMUM_DOM_TREE_DEPTH`].
 struct NodeSeed<'n> {
   depth: usize,
-  tree: &'n TreeInput,
+  tree: &'n TreeInput<'n>,
 }
 
 impl<'de> DeserializeSeed<'de> for NodeSeed<'_> {
@@ -118,7 +141,7 @@ impl<'de> DeserializeSeed<'de> for NodeSeed<'_> {
 /// A container's children, one level below it: absent, `null`, or a list.
 struct Children<'n> {
   depth: usize,
-  tree: &'n TreeInput,
+  tree: &'n TreeInput<'n>,
 }
 
 impl<'de> DeserializeSeed<'de> for Children<'_> {
@@ -162,8 +185,51 @@ impl<'de> Visitor<'de> for Children<'_> {
   }
 }
 
-/// A node's `style` or `preset`: absent, `null`, or a style object.
-struct OptionalStyle<'v>(&'v ParsedValues);
+struct PresetSeed<'v>(&'v TreeInput<'v>);
+
+impl<'de> DeserializeSeed<'de> for PresetSeed<'_> {
+  type Value = Option<Arc<Style>>;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_any(self)
+  }
+}
+
+impl<'de> Visitor<'de> for PresetSeed<'_> {
+  type Value = Option<Arc<Style>>;
+
+  fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+    formatter.write_str("a preset name or style object")
+  }
+
+  fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
+    Ok(None)
+  }
+
+  fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
+    Ok(None)
+  }
+
+  #[cfg(feature = "html")]
+  fn visit_str<E: Error>(self, tag: &str) -> Result<Self::Value, E> {
+    crate::html::jsx_preset(tag)
+      .cloned()
+      .map(Some)
+      .ok_or_else(|| E::custom("unknown preset"))
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+    let mut style = StyleSeed(Some(&self.0.values)).deserialize(MapAccessDeserializer::new(map))?;
+    self
+      .0
+      .warnings
+      .replay(&take(&mut style.declarations.warnings));
+    Ok(Some(Arc::new(style)))
+  }
+}
+
+/// A node's `style`: absent, `null`, or a style object.
+struct OptionalStyle<'v>(&'v TreeInput<'v>);
 
 impl<'de> DeserializeSeed<'de> for OptionalStyle<'_> {
   type Value = Option<Style>;
@@ -189,7 +255,13 @@ impl<'de> Visitor<'de> for OptionalStyle<'_> {
   }
 
   fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    StyleSeed(self.0).deserialize(deserializer).map(Some)
+    let mut style = StyleSeed(Some(&self.0.values)).deserialize(deserializer)?;
+
+    self
+      .0
+      .warnings
+      .replay(&take(&mut style.declarations.warnings));
+    Ok(Some(style))
   }
 }
 
@@ -224,7 +296,7 @@ impl<'de> Visitor<'de> for OptionalAttributes<'_> {
   }
 
   fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-    let mut attributes = Vec::with_capacity(map.size_hint().unwrap_or(0));
+    let mut attributes = Vec::new();
 
     while let Some((name, value)) = map.next_entry::<Box<str>, Box<str>>()? {
       attributes.push((self.0.get(&name), value));
@@ -288,7 +360,7 @@ struct NodeVisitor<'n> {
   /// How many levels below the root the node sits.
   depth: usize,
   /// The tree's element and attribute names read so far.
-  tree: &'n TreeInput,
+  tree: &'n TreeInput<'n>,
 }
 
 impl<'de> Visitor<'de> for NodeVisitor<'_> {
@@ -331,14 +403,10 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
           fields.metadata.attributes = map.next_value_seed(OptionalAttributes(&self.tree.names))?;
         }
         NodeField::Preset => {
-          fields.metadata.preset = map
-            .next_value_seed(OptionalStyle(&self.tree.values))?
-            .map(Arc::new);
+          fields.metadata.preset = map.next_value_seed(PresetSeed(self.tree))?;
         }
         NodeField::Style => {
-          fields.metadata.style = map
-            .next_value_seed(OptionalStyle(&self.tree.values))?
-            .map(Box::new);
+          fields.metadata.style = map.next_value_seed(OptionalStyle(self.tree))?.map(Box::new);
         }
         NodeField::Tw => fields.metadata.tw = map.next_value()?,
         NodeField::Dir => fields.metadata.dir = map.next_value()?,
@@ -423,6 +491,22 @@ mod tests {
     layout::node::{MAXIMUM_DOM_TREE_DEPTH, Node, NodeKind},
     style::{Lang, Style},
   };
+
+  #[cfg(feature = "html")]
+  #[test]
+  fn only_an_explicit_preset_styles_a_tag() {
+    let node = |preset| {
+      from_value::<Node>(json!({"type":"container", "tagName":"div", "preset":preset})).unwrap()
+    };
+    assert!(node(json!(null)).metadata.preset.is_none());
+    let bare: Node = from_str(r#"{"type":"container","tagName":"div"}"#).unwrap();
+    assert!(bare.metadata.preset.is_none());
+    assert_eq!(
+      node(json!("div")).metadata.preset,
+      node(json!({"display":"block"})).metadata.preset
+    );
+    assert!(from_str::<Node>(r#"{"type":"container","style":"div"}"#).is_err());
+  }
 
   fn error(value: serde_json::Value) -> String {
     from_value::<Node>(value).unwrap_err().to_string()

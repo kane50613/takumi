@@ -1,19 +1,15 @@
 //! What a render leaves out without failing, said once each.
 
-use std::{cell::RefCell, rc::Rc};
-
-use log::Level;
-use rustc_hash::FxHashSet;
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
   context::RenderContext,
+  diagnostics::{WarningKind, Warnings},
   layout::{
     needs::for_each_style_image,
     node::{ImageSourceInput, Node, NodeKind, is_image_reference},
     tree::RenderNode,
   },
-  resources::image::MISSING_IMAGE_LOG_TARGET,
   style::{IgnoredReason, StyleDeclaration, StyleSheet, TwRule, waits_for_interaction},
 };
 
@@ -33,127 +29,92 @@ const INTERACTION_PREFIXES: [&str; 9] = [
   "will-change-",
 ];
 
-/// What a render has already said it left out. Clones share it, so one render says each once.
+/// Reports omissions to the render that owns the tree.
 #[doc(hidden)]
-#[derive(Debug, Clone, Default)]
-pub struct Omissions(Rc<RefCell<FxHashSet<String>>>);
+pub fn report(tree: &RenderNode) {
+  report_to(tree, tree.context.warnings());
+}
 
-impl Omissions {
-  /// Warns about what `tree` leaves out.
-  pub fn report(&self, tree: &RenderNode) {
-    if !log::log_enabled!(target: "takumi::style", Level::Warn) {
-      return;
+fn report_to(tree: &RenderNode, warnings: &Warnings) {
+  let mut stack = vec![tree];
+
+  while let Some(node) = stack.pop() {
+    unknown_classes(node, warnings);
+    missing_images(node, warnings);
+    if let Some(canvas) = &node.canvas_background {
+      missing_images(canvas, warnings);
     }
-
-    for (target, message) in self.unsaid(tree) {
-      log::warn!(target: target, "{message}");
-    }
-  }
-
-  /// The warnings `tree` raises that this render has not said.
-  fn unsaid(&self, tree: &RenderNode) -> Vec<(&'static str, String)> {
-    let mut messages = Vec::new();
-    let mut stack = vec![tree];
-
-    while let Some(node) = stack.pop() {
-      self.unknown_classes(node, &mut messages);
-      self.missing_images(node, &mut messages);
-      stack.extend(
-        node
-          .children
-          .iter()
-          .flat_map(|children| children.iter())
-          .rev(),
-      );
-    }
-
-    messages
-  }
-
-  fn unknown_classes(&self, tree_node: &RenderNode, messages: &mut Vec<(&'static str, String)>) {
-    let Some(node) = tree_node.node.as_ref() else {
-      return;
-    };
-    let Some(tw) = node.metadata.tw.as_ref() else {
-      return;
-    };
-    let context = &tree_node.context;
-    let rules = tw.rules(Some(context.cache().tailwind()));
-
-    for (index, class) in tw.source().split_whitespace().enumerate() {
-      let id = xxh3_64(class.as_bytes());
-
-      if rules
+    stack.extend(
+      node
+        .children
         .iter()
-        .find(|rule| rule.id == id)
-        .is_some_and(|rule| takes_effect(rule, context))
-        || is_no_mistake(class, context.stylesheet())
-        || !self.is_new(format!("class {class}"))
-      {
-        continue;
-      }
-
-      messages.push((
-        "takumi::style",
-        format!(
-          "ignored the class `{}` in `tw=\"{}\"` of {}, since takumi does not know it. Check its spelling.",
-          shortened(class),
-          excerpt(tw.source(), index),
-          element(node)
-        ),
-      ));
-    }
+        .flat_map(|children| children.iter())
+        .rev(),
+    );
   }
+}
 
-  /// The images the box names that nothing provides, so they never draw.
-  fn missing_images(&self, tree_node: &RenderNode, messages: &mut Vec<(&'static str, String)>) {
-    let context = &tree_node.context;
-    let node = tree_node.node.as_ref();
-    let owner = || node.map_or_else(|| "an element".to_owned(), element);
+fn unknown_classes(tree_node: &RenderNode, warnings: &Warnings) {
+  let Some(node) = tree_node.node.as_ref() else {
+    return;
+  };
+  let Some(tw) = node.metadata.tw.as_ref() else {
+    return;
+  };
+  let context = &tree_node.context;
+  let rules = tw.rules(Some(context.cache().tailwind()));
 
-    if let Some(NodeKind::Image(image)) = node.map(|node| &node.kind)
-      && let ImageSourceInput::Url(src) = &image.src
+  for (index, class) in tw.source().split_whitespace().enumerate() {
+    let id = xxh3_64(class.as_bytes());
+
+    if rules
+      .iter()
+      .find(|rule| rule.id == id)
+      .is_some_and(|rule| takes_effect(rule, context))
+      || is_no_mistake(class, context.stylesheet())
     {
-      if src.is_empty() {
-        if self.is_new("empty src".to_owned()) {
-          messages.push((
-            "takumi::image",
-            format!(
-              "left out the image of {}, since its `src` is empty.",
-              owner()
-            ),
-          ));
-        }
-      } else if is_unprovided(src, context) && self.is_new(format!("image {src}")) {
-        messages.push((
-          MISSING_IMAGE_LOG_TARGET,
-          format!(
-            "left out the image \"{}\" of {}, since nothing provides it and it is not a full URL.",
-            shortened(src),
-            owner()
-          ),
-        ));
-      }
+      continue;
     }
 
-    for_each_style_image(context, |property, url| {
-      if is_unprovided(url, context) && self.is_new(format!("image {url}")) {
-        messages.push((
-          MISSING_IMAGE_LOG_TARGET,
-          format!(
-            "left out the image \"{}\" of the `{property}` of {}, since nothing provides it and it is not a full URL.",
-            shortened(url),
-            owner()
-          ),
-        ));
-      }
+    warnings.push_once(("class", class), || WarningKind::UnknownUtility {
+      tw: tw.source().clone(),
+      index,
+      tag: tag(node),
     });
   }
+}
 
-  /// Whether the render has not said `key` yet.
-  fn is_new(&self, key: String) -> bool {
-    self.0.borrow_mut().insert(key)
+/// The images the box names that nothing provides, so they never draw.
+fn missing_images(tree_node: &RenderNode, warnings: &Warnings) {
+  let context = &tree_node.context;
+  let node = tree_node.node.as_ref();
+  let missing = |src: &str, property| {
+    if is_unprovided(src, context) {
+      warnings.push_once(("image", src), || WarningKind::MissingImage {
+        src: src.into(),
+        property,
+        tag: node.and_then(tag),
+      });
+    }
+  };
+
+  if let Some(NodeKind::Image(image)) = node.map(|node| &node.kind)
+    && let ImageSourceInput::Url(src) = &image.src
+  {
+    if src.is_empty() {
+      warnings.push_once("empty src", || WarningKind::EmptyImageSource {
+        tag: node.and_then(tag),
+      });
+    } else {
+      missing(src, None);
+    }
   }
+
+  for_each_style_image(context, |property, url| missing(url, Some(property)));
+}
+
+fn tag(node: &Node) -> Option<Box<str>> {
+  node.tag_name().map(Into::into)
 }
 
 /// Whether the names `rule` reads exist: its breakpoints, and the theme variables of a utility
@@ -225,7 +186,7 @@ fn is_no_mistake(class: &str, stylesheet: &StyleSheet) -> bool {
 }
 
 /// `text` cut to a length a warning can quote.
-fn shortened(text: &str) -> String {
+pub(crate) fn shortened(text: &str) -> String {
   match text.char_indices().nth(80) {
     Some((end, _)) => format!("{}…", &text[..end]),
     None => text.to_owned(),
@@ -233,7 +194,7 @@ fn shortened(text: &str) -> String {
 }
 
 /// `source` as written, or the class at `index` between its neighbors when it is long.
-fn excerpt(source: &str, index: usize) -> String {
+pub(crate) fn excerpt(source: &str, index: usize) -> String {
   if source.chars().count() <= 60 {
     return source.to_owned();
   }
@@ -247,9 +208,9 @@ fn excerpt(source: &str, index: usize) -> String {
   format!("{before}{}{after}", shortened(&classes[from..to].join(" ")))
 }
 
-/// The element `node` is, as a warning names it: `a <span>`, `an <img>`.
-fn element(node: &Node) -> String {
-  match node.tag_name() {
+/// The element of `tag`, as a warning names it: `a <span>`, `an <img>`.
+pub(crate) fn element(tag: Option<&str>) -> String {
+  match tag {
     Some(tag) => {
       let article = if tag.starts_with(['a', 'e', 'i', 'o']) {
         "an"
@@ -267,9 +228,17 @@ fn element(node: &Node) -> String {
 mod tests {
   use std::str::FromStr;
 
-  use super::Omissions;
+  use super::report_to;
+  #[cfg(feature = "html")]
+  use crate::html::{FromHtmlOptions, from_html};
   use crate::{
-    layout::{inline::testing::render_tree, node::Node, tree::RenderNode},
+    diagnostics::Warnings,
+    fonts::shaping::testing::GEIST_MONO,
+    layout::{
+      inline::testing::{render_root, render_tree},
+      node::Node,
+      tree::RenderNode,
+    },
     style::TailwindValues,
   };
 
@@ -280,15 +249,9 @@ mod tests {
   }
 
   fn warnings(tree: &RenderNode) -> Vec<String> {
-    messages(&Omissions::default(), tree)
-  }
+    let ((), warnings) = Warnings::collect(|warnings| report_to(tree, warnings));
 
-  fn messages(omissions: &Omissions, tree: &RenderNode) -> Vec<String> {
-    omissions
-      .unsaid(tree)
-      .into_iter()
-      .map(|(_, message)| message)
-      .collect()
+    warnings.iter().map(ToString::to_string).collect()
   }
 
   fn message(class: &str, tw: &str) -> String {
@@ -307,16 +270,14 @@ mod tests {
       ],
       "",
     );
-    let omissions = Omissions::default();
 
     assert_eq!(
-      messages(&omissions, &tree),
+      warnings(&tree),
       [
         message("bg-bleu-600", "bg-bleu-600 text-white"),
         message("flxe", "flxe"),
       ]
     );
-    assert!(omissions.clone().unsaid(&tree).is_empty());
   }
 
   #[test]
@@ -370,6 +331,20 @@ mod tests {
   }
 
   #[test]
+  fn names_a_missing_background_moved_to_the_canvas() {
+    let tree = render_root(
+      GEIST_MONO,
+      "Geist Mono",
+      Node::container([]).with_tag_name("body"),
+      "body { background-image: url(/canvas.png) }",
+    );
+    assert!(tree.canvas_background.is_some());
+    let messages = warnings(&tree);
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("/canvas.png"));
+  }
+
+  #[test]
   fn names_each_image_nothing_provides_once() {
     let image = |src: &str| Node::image(src).with_tag_name("img");
     let tree = render_tree(
@@ -392,6 +367,18 @@ mod tests {
         "left out the image \"/logo.png\" of the `background-image` of a <div>, since nothing provides it and it is not a full URL.",
       ]
     );
+  }
+
+  #[cfg(feature = "html")]
+  #[test]
+  fn names_an_empty_src_of_an_html_string() {
+    let image = |source| from_html(source, FromHtmlOptions::default()).expect("the markup parses");
+
+    assert_eq!(
+      warnings(&render_tree([image(r#"<img src="">"#)], "")),
+      ["left out the image of an <img>, since its `src` is empty."]
+    );
+    assert!(warnings(&render_tree([image("<img>")], "")).is_empty());
   }
 
   #[test]

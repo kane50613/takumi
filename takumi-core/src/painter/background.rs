@@ -229,7 +229,41 @@ impl<'c> BoxBackground<'c> {
     border: BorderProperties,
     paint_offset: Point<f32>,
   ) -> Self {
-    let layout = fragment.layout;
+    let paint_context =
+      BoxBackgroundPaintContext::of_fragment(&context.style, fragment, &border, paint_offset);
+
+    Self::positioned(
+      context,
+      fragment.layout,
+      border,
+      paint_offset,
+      &paint_context,
+    )
+  }
+
+  /// Resolves the background the `canvas` paints for `root`, the root element's box, both placed in
+  /// the space the background snaps to pixels in.
+  pub(crate) fn canvas(
+    context: &'c RenderContext,
+    canvas: ComputedLayout,
+    root: StitchedFragment,
+  ) -> Self {
+    Self::positioned(
+      context,
+      canvas,
+      BorderProperties::default(),
+      canvas.location,
+      &BoxBackgroundPaintContext::canvas(canvas, root),
+    )
+  }
+
+  fn positioned(
+    context: &'c RenderContext,
+    layout: ComputedLayout,
+    border: BorderProperties,
+    paint_offset: Point<f32>,
+    paint_context: &BoxBackgroundPaintContext,
+  ) -> Self {
     let style = &context.style;
     let color = style
       .background_data
@@ -251,11 +285,7 @@ impl<'c> BoxBackground<'c> {
       offset: snapped.offset(),
       size: snapped.size(),
       clips_in_layer: clips_in_layer(&clip, color.is_some(), images, &fill_layers, context),
-      layers: fill_layers.resolve(
-        images,
-        &BoxBackgroundPaintContext::of_fragment(style, fragment, &border, paint_offset),
-        context,
-      ),
+      layers: fill_layers.resolve(images, paint_context, context),
     }
   }
 

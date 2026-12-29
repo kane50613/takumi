@@ -19,20 +19,16 @@ members = [
 exclude = ["**/node_modules/**", "fuzz"]
 
 [workspace.dependencies]
-itoa = "1"
 arc-swap = "1"
 bitflags = "2.13"
 bumpalo = "3.20"
-bytemuck = "1.25"
 criterion = "0.8"
 cssparser = "0.38"
 data-url = "0.3"
 fdeflate = "0.3"
-float-cmp = "0.10"
 image-webp = "0.2"
 indexmap = "2.14"
 js-sys = "0.3"
-kurbo = "0.13"
 libwebp-sys = "0.14"
 log = "0.4"
 napi-build = "2"
@@ -54,11 +50,6 @@ wasm-bindgen = "0.2"
 xmp-writer = "0.3"
 yoke = "0.8"
 
-[workspace.dependencies.gif]
-version = "0.14"
-default-features = false
-features = ["std"]
-
 [workspace.dependencies.quick_cache]
 version = "0.7"
 default-features = false
@@ -67,11 +58,6 @@ default-features = false
 version = "0.6.9"
 default-features = false
 features = ["rust-allocator"]
-
-[workspace.dependencies.flate2]
-version = "1.1"
-default-features = false
-features = ["zlib-rs"]
 
 [workspace.dependencies.zlib-rs]
 version = "0.6"
@@ -248,8 +234,6 @@ opt-level = 3
 # wasm bundle.
 [profile.release.package.brotli-decompressor]
 opt-level = 3
-[profile.release.package.gif]
-opt-level = "z"
 
 # Font outlines: parsed per glyph, near the glyph hot path. opt-s (not z),
 # verified perf-neutral on a text-heavy bench.
@@ -280,9 +264,6 @@ opt-level = "z"
 opt-level = "s"
 [profile.release.package.unicode-bidi]
 opt-level = "z"
-[profile.release.package.kurbo]
-opt-level = "z"
-
 [patch.crates-io.png]
 git = "https://github.com/kane50613/image-png"
 rev = "ec7c5f05916dd46f5e07fcb9fda3cbafbb97ed8a"

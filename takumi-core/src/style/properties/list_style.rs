@@ -3,8 +3,8 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
-  Animatable, BackgroundImage, Direction, FromCss, MakeComputed, ParseMode, ParseResult, ToCss,
-  impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
+  BackgroundImage, ComputedValue, Direction, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum,
+  merge_token_lists, merged_token_len, tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// The `list-style-type` property.
@@ -50,9 +50,7 @@ impl ListStyleImage {
   }
 }
 
-impl MakeComputed for ListStyleImage {}
-
-impl Animatable for ListStyleImage {}
+impl ComputedValue for ListStyleImage {}
 
 impl<'i> FromCss<'i> for ListStyleImage {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
@@ -73,22 +71,18 @@ impl ToCss for ListStyleImage {
   }
 }
 
-/// The `list-style-position` property.
-#[derive(Debug, Default, Copy, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum ListStylePosition {
-  /// The marker hangs outside the item's content box.
-  #[default]
-  Outside,
-  /// The marker is the first inline content of the item.
-  Inside,
+impl_css_enum! {
+  /// The `list-style-position` property.
+  #[derive(Debug, Default, Copy, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum ListStylePosition {
+    /// The marker hangs outside the item's content box.
+    #[default]
+    Outside => "outside",
+    /// The marker is the first inline content of the item.
+    Inside => "inside",
+  }
 }
-
-impl_css_enum!(
-  ListStylePosition,
-  "outside" => ListStylePosition::Outside,
-  "inside" => ListStylePosition::Inside,
-);
 
 /// The `list-style` shorthand.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -227,9 +221,7 @@ impl ListStyleType {
   }
 }
 
-impl MakeComputed for ListStyleType {}
-
-impl Animatable for ListStyleType {}
+impl ComputedValue for ListStyleType {}
 
 const LIST_STYLE_TYPE_TOKENS: &[&str] = &[
   "none",
@@ -333,6 +325,12 @@ impl<'i> FromCss<'i> for ListStyleShorthand {
 
   const VALID_TOKENS: &'static [&'static str] = LIST_STYLE_TYPE_TOKENS;
 }
+
+impl TailwindPropertyParser for ListStyleType {}
+
+impl TailwindPropertyParser for ListStylePosition {}
+
+impl TailwindPropertyParser for ListStyleImage {}
 
 #[cfg(test)]
 #[allow(clippy::expect_used)]

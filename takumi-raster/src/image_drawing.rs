@@ -10,7 +10,8 @@ use crate::resources::image::SvgRaster;
 #[cfg(feature = "svg")]
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
-  BorderProperties, Canvas, CanvasDevice, PaintSource, RenderContext, Result, SamplingOptions,
+  BorderProperties, Canvas, CanvasDevice, PaintSource, RasterContext, RenderContext, Result,
+  SamplingOptions,
   painter::BoxPainter,
   resources::image::{ImageSource, RenderedImage},
   style::{Affine, BlendMode, ImageScalingAlgorithm},
@@ -124,12 +125,12 @@ fn process_image_for_object_fit(
 /// is rounded. Content past the box never renders, so a square box needs no clip.
 pub(crate) fn draw_image(
   image: &ImageSource,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let (width, height) = image.size(&context.sizing);
-  let replaced = BoxPainter::new(context, layout).replaced_content(Size { width, height });
+  let (width, height) = image.size(&context.render.sizing);
+  let replaced = BoxPainter::new(context.render, layout).replaced_content(Size { width, height });
   let content_offset = layout.content_box_offset();
   let (crop_origin, crop) = match replaced.clip {
     Some(clip) => (clip.offset - content_offset, clip.size),
@@ -137,7 +138,7 @@ pub(crate) fn draw_image(
   };
   let Some(prepared) = process_image_for_object_fit(
     image,
-    context,
+    context.render,
     replaced.placement,
     replaced.container,
     crop_origin,
@@ -163,7 +164,7 @@ pub(crate) fn draw_image(
           clip,
           pixmap.into(),
           Affine::IDENTITY,
-          context.style.misc_inherited_data.image_rendering,
+          context.algorithm(),
         )?;
         return Ok(());
       }
@@ -172,7 +173,7 @@ pub(crate) fn draw_image(
         pixmap,
         BorderProperties::default(),
         context.transform * image_to_box,
-        context.style.misc_inherited_data.image_rendering,
+        context.algorithm(),
         // The node's blend mode applies when its layer composites.
         BlendMode::Normal,
       );
@@ -262,7 +263,7 @@ impl ImageRect {
   fn draw_clipped(
     &self,
     canvas: &mut Canvas,
-    context: &RenderContext,
+    context: RasterContext<'_>,
     clip: ClipBox,
     source: PaintSource<'_>,
     logical_to_source: Affine,
@@ -328,7 +329,12 @@ mod tests {
       .node(node)
       .build();
 
-    render(options).unwrap().into_raw().as_chunks().0.to_vec()
+    render(options, &takumi_core::diagnostics::Warnings::empty())
+      .unwrap()
+      .into_raw()
+      .as_chunks()
+      .0
+      .to_vec()
   }
 
   /// `pixmap` sampled bilinearly at each pixel centre of a `width` by `height` draw under

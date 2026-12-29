@@ -1,3 +1,4 @@
+export type { TakumiWarning } from "@takumi-rs/bindings-js";
 import { warnUnknownOptions } from "@takumi-rs/bindings-js";
 import { imageResponseOptionNames } from "../options";
 import { renderImage, type RenderInput, type RenderOptions } from "../render";

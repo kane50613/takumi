@@ -6,7 +6,7 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, serialize_identifier};
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
   parse_nested_block, unexpected_token,
 };
 
@@ -58,12 +58,7 @@ impl<const DEFAULT: i32, const REVERSIBLE: bool> CounterChanges<DEFAULT, REVERSI
   }
 }
 
-impl<const DEFAULT: i32, const REVERSIBLE: bool> MakeComputed
-  for CounterChanges<DEFAULT, REVERSIBLE>
-{
-}
-
-impl<const DEFAULT: i32, const REVERSIBLE: bool> Animatable
+impl<const DEFAULT: i32, const REVERSIBLE: bool> ComputedValue
   for CounterChanges<DEFAULT, REVERSIBLE>
 {
 }

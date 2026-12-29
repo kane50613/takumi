@@ -119,12 +119,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arrayvec"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
-
-[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -537,15 +531,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "euclid"
-version = "0.22.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1a05365e3b1c6d1650318537c7460c6923f1abdd272ad6842baa2b509957a06"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
 name = "example"
 version = "0.0.0"
 dependencies = [
@@ -582,15 +567,6 @@ dependencies = [
  "crc32fast",
  "miniz_oxide",
  "zlib-rs",
-]
-
-[[package]]
-name = "float-cmp"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b09cf3155332e944990140d967ff5eceb70df778b34f77d8075db46e4704e6d8"
-dependencies = [
- "num-traits",
 ]
 
 [[package]]
@@ -724,15 +700,6 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi",
-]
-
-[[package]]
-name = "gif"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
-dependencies = [
- "weezl",
 ]
 
 [[package]]
@@ -1042,18 +1009,6 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "kurbo"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d81955189231c3ba88324091588384f55ff31b2b651958892675a852cc0237ed"
-dependencies = [
- "arrayvec",
- "euclid",
- "polycool",
- "smallvec",
 ]
 
 [[package]]
@@ -1371,15 +1326,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "polycool"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50596ddc09eb5ad5f75cacd40209568e66df71baf86e1499a0e99c4cff12a5a6"
-dependencies = [
- "arrayvec",
-]
-
-[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1644,6 +1590,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -1761,7 +1709,6 @@ name = "takumi"
 version = "2.24.2"
 dependencies = [
  "criterion",
- "gif",
  "image-webp",
  "png",
  "rayon",
@@ -1777,10 +1724,8 @@ dependencies = [
 name = "takumi-bindings-common"
 version = "0.0.0"
 dependencies = [
- "arc-swap",
  "dlmalloc",
  "js-sys",
- "log",
  "serde",
  "serde-wasm-bindgen",
  "serde_bytes",
@@ -1820,7 +1765,6 @@ dependencies = [
  "cssparser",
  "data-url",
  "fdeflate",
- "gif",
  "harfrust",
  "icu_casemap",
  "icu_locale_core",
@@ -1888,13 +1832,9 @@ version = "0.23.3"
 dependencies = [
  "bumpalo",
  "criterion",
- "flate2",
- "float-cmp",
+ "fdeflate",
  "icu_normalizer",
  "indexmap",
- "itoa",
- "kurbo",
- "log",
  "pdf-writer",
  "png",
  "rustc-hash",
@@ -1905,6 +1845,7 @@ dependencies = [
  "typed-builder",
  "xmp-writer",
  "yoke",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -1923,8 +1864,6 @@ dependencies = [
 name = "takumi-raster"
 version = "0.11.2"
 dependencies = [
- "bytemuck",
- "gif",
  "libwebp-sys",
  "png",
  "rayon",
@@ -1941,7 +1880,6 @@ dependencies = [
 name = "takumi-svg"
 version = "0.6.2"
 dependencies = [
- "itoa",
  "rustc-hash",
  "takumi-core",
  "typed-builder",
@@ -2143,12 +2081,6 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
-
-[[package]]
-name = "weezl"
-version = "0.1.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "winapi"

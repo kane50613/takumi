@@ -3,7 +3,7 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token};
 
 use crate::style::{
-  FromCss, MakeComputed, ParseMode, ParseResult, ToCss, parse_comma_separated, unexpected_token,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, parse_comma_separated, unexpected_token,
 };
 
 /// A 4-byte OpenType tag (for example `wght`, `liga`).
@@ -75,7 +75,7 @@ impl FontFeature {
 /// The `font-feature-settings` property.
 pub(crate) type FontFeatureSettings = Arc<[FontFeature]>;
 
-impl MakeComputed for FontFeatureSettings {}
+impl ComputedValue for FontFeatureSettings {}
 
 impl<'i> FromCss<'i> for FontFeatureSettings {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

@@ -8,6 +8,7 @@ use std::{
   sync::Arc,
 };
 
+use pdf_writer::types::AssociationKind;
 use takumi_core::{
   Fonts,
   error::Error as TakumiError,
@@ -27,7 +28,7 @@ use crate::{
   page_kinds::PerPage,
   writer::{
     configure::{Accessibility, Archival},
-    embed::{AssociationKind, EmbeddedFile, MimeType},
+    embed::{EmbeddedFile, MimeType},
     error::WriterError,
     metadata::{DateTime, Metadata},
   },
@@ -198,17 +199,7 @@ impl PdfStandard {
   /// Every PDF/A level offered here forbids glyph 0. PDF/A-1b would allow it,
   /// and is not offered.
   pub(crate) fn forbids_placeholder(self) -> Option<&'static str> {
-    match self {
-      PdfStandard::None => None,
-      PdfStandard::A2b => Some("PDF/A-2b"),
-      PdfStandard::A2u => Some("PDF/A-2u"),
-      PdfStandard::A3b => Some("PDF/A-3b"),
-      PdfStandard::A3u => Some("PDF/A-3u"),
-      PdfStandard::A4 => Some("PDF/A-4"),
-      PdfStandard::A4f => Some("PDF/A-4f"),
-      PdfStandard::A2a => Some("PDF/A-2a"),
-      PdfStandard::A3a => Some("PDF/A-3a"),
-    }
+    self.archival().map(Archival::as_str)
   }
 }
 
@@ -249,11 +240,7 @@ impl Tagging {
   }
 
   pub(crate) fn forbids_placeholder(self) -> Option<&'static str> {
-    match self {
-      Self::Off | Self::On => None,
-      Self::Ua1 => Some("PDF/UA-1"),
-      Self::Ua2 => Some("PDF/UA-2"),
-    }
+    self.accessibility().map(Accessibility::as_str)
   }
 }
 

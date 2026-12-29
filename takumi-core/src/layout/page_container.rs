@@ -19,7 +19,7 @@ use crate::{
   style::{
     BoxSizing, ColorInput, ContentItem, ContentValue, Display, JustifyContent, Position,
     StyleDeclarationBlock, VerticalAlign, VerticalAlignKeyword, ZIndex,
-    page_rule::{PageMarginKind, PageStyles},
+    rules::page_rule::{PageMarginKind, PageStyles},
   },
 };
 

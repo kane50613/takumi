@@ -2,7 +2,6 @@
 
 use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc, slice, sync::Arc};
 
-use float_cmp::approx_eq;
 use pdf_writer::{Content, Finish, Name, Str, TextStr, types::TextRenderingMode};
 use smallvec::SmallVec;
 #[cfg(feature = "images")]
@@ -65,6 +64,27 @@ pub(crate) struct ContentBuilder {
   artifact_end: Option<Range<usize>>,
   /// The operators between two adjacent artifacts, left out so that the two are one.
   artifact_joins: Vec<Range<usize>>,
+  /// The matrix and graphics state of the `q` block left open for the next solid fill.
+  open_block: Option<(Affine, ExtGState)>,
+  /// What the innermost `q` block has already set.
+  written: Written,
+}
+
+/// The fill and text state in force, so a solid fill does not set it twice.
+struct Written {
+  fill: Option<Color>,
+  font: Option<(ResourceName, f32)>,
+  text_mode: TextRenderingMode,
+}
+
+impl Default for Written {
+  fn default() -> Self {
+    Self {
+      fill: None,
+      font: None,
+      text_mode: TextRenderingMode::Fill,
+    }
+  }
 }
 
 /// Stores either a device-specific color space,
@@ -73,6 +93,10 @@ pub(crate) struct ContentBuilder {
 enum ContentColorSpace {
   Device,
   Named(ResourceName),
+}
+
+fn is_solid(fill: &Fill) -> bool {
+  matches!(fill.paint.0, InnerPaint::Color(_))
 }
 
 /// `bytes` without the ascending, separate `ranges`.
@@ -109,11 +133,21 @@ impl ContentBuilder {
       in_artifact: false,
       artifact_end: None,
       artifact_joins: Vec::new(),
+      open_block: None,
+      written: Written::default(),
+    }
+  }
+
+  /// Ends the `q` block solid fills share, before anything that must not inherit its state.
+  fn close_block(&mut self) {
+    if self.open_block.take().is_some() {
+      self.content.restore_state();
     }
   }
 
   fn content_save_state(&mut self) {
     self.content.save_state();
+    self.written = Written::default();
 
     if self.content.state_nesting_depth() > 28 {
       self
@@ -122,7 +156,9 @@ impl ContentBuilder {
     }
   }
 
-  pub(crate) fn finish(self, sc: &mut SerializeContext) -> Stream {
+  pub(crate) fn finish(mut self, sc: &mut SerializeContext) -> Stream {
+    self.close_block();
+
     let buf = self.content.finish();
     sc.register_limits(buf.limits());
 
@@ -358,6 +394,7 @@ impl ContentBuilder {
     match (fill, stroke) {
       (Some(fill), None) => {
         self.apply_isolated_op(
+          is_solid(fill),
           |sb, _, _| {
             fill_prep(sb, fill);
           },
@@ -372,6 +409,7 @@ impl ContentBuilder {
         let stroke_bbox = stroke_bbox(stroke);
 
         self.apply_isolated_op(
+          false,
           |sb, _, _| {
             stroke_prep(sb, stroke, stroke_bbox);
           },
@@ -386,6 +424,7 @@ impl ContentBuilder {
         let stroke_bbox = stroke_bbox(stroke);
 
         self.apply_isolated_op(
+          false,
           |sb, _, _| {
             fill_prep(sb, fill);
             stroke_prep(sb, stroke, stroke_bbox);
@@ -402,6 +441,7 @@ impl ContentBuilder {
   }
 
   pub(crate) fn push_clip_path(&mut self, path: &Path, clip_rule: &FillRule) {
+    self.close_block();
     self.content_save_state();
     match path
       .clone()
@@ -423,6 +463,7 @@ impl ContentBuilder {
   }
 
   pub(crate) fn pop_clip_path(&mut self) {
+    self.close_block();
     self.content.restore_state();
   }
 
@@ -446,6 +487,7 @@ impl ContentBuilder {
       sc,
       chunk_container,
       TextRenderingMode::Invisible,
+      false,
       |_, _, _| {},
       glyphs,
       font,
@@ -545,6 +587,7 @@ impl ContentBuilder {
           sc,
           chunk_container,
           TextRenderingMode::FillStroke,
+          false,
           |sb, sc, chunk_container| {
             fill_action(sb, sc, chunk_container, f);
             stroke_action(sb, sc, chunk_container, s);
@@ -565,6 +608,7 @@ impl ContentBuilder {
           sc,
           chunk_container,
           TextRenderingMode::Fill,
+          is_solid(f),
           |sb, sc, chunk_container| {
             fill_action(sb, sc, chunk_container, f);
           },
@@ -584,6 +628,7 @@ impl ContentBuilder {
           sc,
           chunk_container,
           TextRenderingMode::Stroke,
+          false,
           |sb, sc, chunk_container| {
             stroke_action(sb, sc, chunk_container, s);
           },
@@ -618,7 +663,10 @@ impl ContentBuilder {
     text: &str,
   ) {
     let font_name = self.rd_builder.register_resource(font_resource);
-    self.content.set_font(font_name.to_pdf_name(), size);
+    if self.written.font != Some((font_name, size)) {
+      self.content.set_font(font_name.to_pdf_name(), size);
+      self.written.font = Some((font_name, size));
+    }
     self
       .content
       .set_text_matrix([1.0, 0.0, 0.0, -1.0, *cur_x, cur_y]);
@@ -639,7 +687,7 @@ impl ContentBuilder {
     // Acrobat's copy-paste is a bit buggy if `/ActualText` is used at the end of a line, but
     // only if `TJ` is used. With `Tj`, it's fine.
     if let [glyph] = glyphs {
-      if approx_eq!(f32, glyph.x_offset(1.0), 0.0, epsilon = 0.001) {
+      if glyph.x_offset(1.0).abs() <= 0.001 {
         let alias = aliases.first().copied().flatten();
 
         self.encode_single_glyph(cur_x, pdf_font, size, context_color, glyph, alias);
@@ -713,7 +761,7 @@ impl ContentBuilder {
       adjustment += x_offset;
 
       // Make sure we don't write miniscule adjustments
-      if !approx_eq!(f32, adjustment, 0.0, epsilon = 0.001) {
+      if adjustment.abs() > 0.001 {
         if !encoded.is_empty() {
           items.show(Str(encoded));
           encoded.clear();
@@ -751,6 +799,7 @@ impl ContentBuilder {
     sc: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
     fill_render_mode: TextRenderingMode,
+    shared: bool,
     action: impl FnOnce(&mut ContentBuilder, &mut SerializeContext, &mut ChunkContainer),
     glyphs: &[impl Glyph],
     font: Font,
@@ -763,20 +812,25 @@ impl ContentBuilder {
     }
 
     self.apply_isolated_op(
+      shared,
       |_, _, _| {},
       |sb, sc, chunk_container| {
         let mut cur_x = x;
         let mut cur_y = ys;
 
-        // When the glyph ranges are monotonically decreasing, the glyphs are in reverse
-        // order and we should write `/ReversedChars` marked content.
-        let reversed = glyphs.len() > 1
+        // https://skia.googlesource.com/skia/+/main/src/pdf/SkClusterator.cpp
+        let reversed = matches!(glyphs, [first, .., last]
+          if first.text_range().start != 0 && last.text_range().start == 0)
           && glyphs
-            .windows(2)
-            .all(|w| w[0].text_range().start >= w[1].text_range().end);
+            .iter()
+            .map(|glyph| glyph.text_range().start)
+            .is_sorted_by(|a, b| a >= b);
 
         action(sb, sc, chunk_container);
         sb.content.begin_text();
+        if reversed {
+          sb.content.begin_marked_content(Name(b"ReversedChars"));
+        }
 
         let font_container = sc.register_font_container(font.clone());
         let do_text_span = reversed
@@ -813,7 +867,6 @@ impl ContentBuilder {
               context_color,
               text,
               font_size,
-              reversed,
             )
           }
         } else {
@@ -829,10 +882,12 @@ impl ContentBuilder {
             context_color,
             text,
             font_size,
-            reversed,
           )
         }
 
+        if reversed {
+          sb.content.end_marked_content();
+        }
         sb.content.end_text();
       },
       sc,
@@ -852,17 +907,12 @@ impl ContentBuilder {
     context_color: rgb::Color,
     text: &str,
     font_size: f32,
-    reversed: bool,
   ) {
     if let Some(text) = fragment.actual_text() {
       let mut actual_text = self
         .content
         .begin_marked_content_with_properties(Name(b"Span"));
       actual_text.properties().actual_text(TextStr(text));
-    }
-
-    if reversed {
-      self.content.begin_marked_content(Name(b"ReversedChars"));
     }
 
     let closing = fragment.actual_text().and_then(|_| {
@@ -901,10 +951,6 @@ impl ContentBuilder {
       )
     }
 
-    if reversed {
-      self.content.end_marked_content();
-    }
-
     if fragment.actual_text().is_some() {
       self.content.end_marked_content();
     }
@@ -932,22 +978,19 @@ impl ContentBuilder {
       return;
     };
 
-    if fill_render_mode == TextRenderingMode::Invisible {
-      self
-        .content
-        .set_text_rendering_mode(TextRenderingMode::Invisible);
+    let text_mode = if fill_render_mode == TextRenderingMode::Invisible {
+      TextRenderingMode::Invisible
     } else if fill_render_mode == TextRenderingMode::Fill || pdf_font.force_fill() {
-      self
-        .content
-        .set_text_rendering_mode(TextRenderingMode::Fill);
+      TextRenderingMode::Fill
     } else if fill_render_mode == TextRenderingMode::FillStroke {
-      self
-        .content
-        .set_text_rendering_mode(TextRenderingMode::FillStroke);
+      TextRenderingMode::FillStroke
     } else {
-      self
-        .content
-        .set_text_rendering_mode(TextRenderingMode::Stroke);
+      TextRenderingMode::Stroke
+    };
+
+    if text_mode != self.written.text_mode {
+      self.content.set_text_rendering_mode(text_mode);
+      self.written.text_mode = text_mode;
     }
 
     let y = *cur_y - glyph_group.y_offset * font_size;
@@ -1004,6 +1047,7 @@ impl ContentBuilder {
   ) {
     let bbox = x_object.bbox();
     self.apply_isolated_op(
+      false,
       |sb, _, _| {
         sb.graphics_states.combine(state);
         sb.expand_bbox(bbox);
@@ -1067,6 +1111,7 @@ impl ContentBuilder {
   ) {
     let orientation = image.orientation();
     self.apply_isolated_op(
+      false,
       |sb, _, _| {
         // Scale the upright picture from 1x1 to the actual dimensions. The image's unit square
         // has its first row at the top, y = 1.
@@ -1102,6 +1147,7 @@ impl ContentBuilder {
     chunk_container: &mut ChunkContainer,
   ) {
     self.apply_isolated_op(
+      false,
       |_, _, _| {},
       move |sb, sc, chunk_container| {
         let sh = sb
@@ -1128,36 +1174,49 @@ impl ContentBuilder {
     }
   }
 
+  /// Draws `op` inside `q`/`Q`. A `shared` op sets no state beyond its fill and font, so its block
+  /// stays open and the next one under the same matrix and graphics state writes into it.
   fn apply_isolated_op(
     &mut self,
+    shared: bool,
     prep: impl FnOnce(&mut Self, &mut SerializeContext, &mut ChunkContainer),
     op: impl FnOnce(&mut Self, &mut SerializeContext, &mut ChunkContainer),
     sc: &mut SerializeContext,
     chunk_container: &mut ChunkContainer,
   ) {
     self.save_graphics_state();
-    self.content_save_state();
 
     prep(self, sc, chunk_container);
 
     let transform = self.cur_transform_with_root_transform();
-
-    if transform != Affine::IDENTITY {
-      self.content.transform(transform.to_cols_array());
-    }
-
     let state = *self.graphics_states.cur().ext_g_state();
 
-    if !state.empty() {
-      let ext = self
-        .rd_builder
-        .register_resource::<resource::ExtGState>(sc.register_resourceable(chunk_container, state));
-      self.content.set_parameters(ext.to_pdf_name());
+    if !shared || self.open_block != Some((transform, state)) {
+      self.close_block();
+      self.content_save_state();
+
+      if transform != Affine::IDENTITY {
+        self.content.transform(transform.to_cols_array());
+      }
+
+      if !state.empty() {
+        let ext = self.rd_builder.register_resource::<resource::ExtGState>(
+          sc.register_resourceable(chunk_container, state),
+        );
+        self.content.set_parameters(ext.to_pdf_name());
+      }
+
+      if shared {
+        self.open_block = Some((transform, state));
+      }
     }
 
     op(self, sc, chunk_container);
 
-    self.content.restore_state();
+    if !shared {
+      self.content.restore_state();
+    }
+
     self.restore_graphics_state();
   }
 
@@ -1307,6 +1366,16 @@ impl ContentBuilder {
       }
     }
 
+    let solid = match &fill.paint.0 {
+      InnerPaint::Color(color) => Some(*color),
+      _ => None,
+    };
+
+    if solid.is_some() && solid == self.written.fill {
+      return;
+    }
+
+    self.written.fill = solid;
     self.content_set_fill_stroke_properties(
       bounds,
       &fill.paint,

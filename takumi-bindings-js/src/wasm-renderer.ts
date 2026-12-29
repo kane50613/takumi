@@ -4,7 +4,8 @@ import {
   FontRegistry,
   type RegisteredFamilyLike,
 } from "./renderer";
-import type { CacheStats, CssInput } from "@takumi-rs/helpers";
+import type { SourceExtras } from "./prepared";
+import type { CacheStats, CssInput, WarningOptions } from "@takumi-rs/helpers";
 
 /**
  * A wasm binding renderer whose fonts a {@link FontRegistry} loads.
@@ -19,6 +20,36 @@ export type WasmBinding<TFamily extends RegisteredFamilyLike> = FontBackend<TFam
   free?(): void;
 };
 
+type WasmSource<TInit> = { module_or_path: TInit | Promise<TInit> } | TInit | Promise<TInit>;
+
+/**
+ * Loads a wasm-bindgen module, compiling bytes here. The loader wasm-bindgen generates tests its
+ * source against `Request` and `Response`, and Node.js loads its HTTP client the first time either
+ * is read.
+ *
+ * @internal
+ */
+export async function loadWasm<TInit, TOutput>(
+  source: WasmSource<TInit> | undefined,
+  initAsync: (source?: { module_or_path: TInit }) => Promise<TOutput>,
+  initSync: (source: { module: WebAssembly.Module }) => TOutput,
+): Promise<TOutput> {
+  const held = await source;
+  const input =
+    typeof held === "object" && held !== null && "module_or_path" in held
+      ? await held.module_or_path
+      : held;
+
+  if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) {
+    return initSync({ module: await WebAssembly.compile(input) });
+  }
+  if (input instanceof WebAssembly.Module) {
+    return initSync({ module: input });
+  }
+
+  return initAsync(input === undefined ? undefined : { module_or_path: input });
+}
+
 /**
  * A wasm-bindgen module that loads once, from `init`, `initSync`, or a bundler entry that calls
  * `init` without awaiting it. A failed load lets the next `init` try again.
@@ -31,22 +62,26 @@ export class WasmModule<TInit, TSync, TOutput> {
   private output: TOutput | undefined;
 
   constructor(
-    private readonly initAsync: (
-      source?: { module_or_path: TInit | Promise<TInit> } | TInit | Promise<TInit>,
-    ) => Promise<TOutput>,
-    private readonly initSyncFn: (source: { module: TSync } | TSync) => TOutput,
+    private readonly initAsync: (source?: WasmSource<TInit>) => Promise<TOutput>,
+    private readonly initSyncFn: (
+      source: { module: TSync | WebAssembly.Module } | TSync,
+    ) => TOutput,
+    /** What `init` loads when it is given no source. */
+    private readonly defaultSource?: () => Promise<TInit> | undefined,
   ) {}
 
   /** Starts loading the module from `source`, unless a load is under way or done. */
-  init(
-    source?: { module_or_path: TInit | Promise<TInit> } | TInit | Promise<TInit>,
-  ): Promise<TOutput> {
+  init(source?: WasmSource<TInit>): Promise<TOutput> {
     if (this.output !== undefined) {
       return Promise.resolve(this.output);
     }
 
     if (!this.loading || this.failed) {
-      const loading = this.initAsync(source).then((output) => (this.output = output));
+      const loading = loadWasm(
+        source ?? this.defaultSource?.(),
+        this.initAsync,
+        this.initSyncFn,
+      ).then((output) => (this.output = output));
 
       this.failed = false;
       // A bundler entry starts loading without awaiting it, so a failure waits for the first render.
@@ -102,7 +137,10 @@ export class WasmRenderer<
   private freed = false;
 
   constructor(
-    private readonly module: Pick<WasmModule<unknown, unknown, unknown>, "isLoaded" | "whenLoaded">,
+    private readonly module: {
+      isLoaded(): boolean;
+      whenLoaded(options?: WarningOptions): Promise<unknown>;
+    },
     private readonly create: () => TInner,
   ) {
     if (module.isLoaded()) {
@@ -111,11 +149,18 @@ export class WasmRenderer<
   }
 
   /** The renderer and its fonts, made once the module has loaded. */
-  protected async ready(): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
-    this.live();
-    await this.module.whenLoaded();
+  protected async ready(options?: Pick<SourceExtras, "fonts" | "signal" | "onWarning">): Promise<{
+    inner: TInner;
+    fonts: FontRegistry<TFamily>;
+  }> {
+    await untilAborted(Promise.all([this.load(options), options?.fonts]), options?.signal);
 
     return this.bind();
+  }
+
+  private async load(options?: WarningOptions): Promise<void> {
+    this.live();
+    await this.module.whenLoaded(options);
   }
 
   /** The renderer if it has been made, throwing once it has been freed. */
@@ -179,6 +224,29 @@ export class WasmRenderer<
   /** Releases the underlying wasm memory at the end of a `using` block. */
   [Symbol.dispose](): void {
     this.free();
+  }
+}
+
+/** `promise`, or a rejection with `signal`'s reason when it aborts first. */
+async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+
+  let abort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+  });
+
+  if (signal.aborted) {
+    abort();
+  }
+  signal.addEventListener("abort", abort);
+
+  try {
+    return await Promise.race([aborted, promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
   }
 }
 

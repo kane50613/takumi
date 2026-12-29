@@ -3,17 +3,15 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  ValueError, lerp, parse_calc_number_expression, tw::TailwindPropertyParser,
+  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, ValueError,
+  lerp, parse_calc_number_expression, tw::TailwindPropertyParser,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 /// Represents a flex grow value.
 pub struct FlexGrow(pub f32);
 
-impl MakeComputed for FlexGrow {}
-
-impl Animatable for FlexGrow {
+impl ComputedValue for FlexGrow {
   fn interpolate(
     &mut self,
     from: &Self,

@@ -3,7 +3,7 @@ use std::{fmt, sync::Arc};
 use cssparser::Parser;
 
 use super::font_feature_settings::{Tag, parse_opentype_tag};
-use crate::style::{FromCss, MakeComputed, ParseMode, ParseResult, ToCss, parse_comma_separated};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, parse_comma_separated};
 
 /// An OpenType font variation setting (tag + value) from CSS `font-variation-settings`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -24,7 +24,7 @@ impl FontVariation {
 /// The `font-variation-settings` property.
 pub(crate) type FontVariationSettings = Arc<[FontVariation]>;
 
-impl MakeComputed for FontVariationSettings {}
+impl ComputedValue for FontVariationSettings {}
 
 impl<'i> FromCss<'i> for FontVariationSettings {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

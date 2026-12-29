@@ -20,8 +20,8 @@ use crate::resources::image::{ImageSource, SvgRaster};
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
   Bilerp, BilinearAxis, BilinearColumns, BilinearRows, BorderProperties, DrawTarget, GradientTile,
-  MaskView, OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result,
-  checked_area, coverage, interpolate,
+  MaskView, OverlayOptions, PaddedTile, PaintSource, RasterContext, RenderContext, ResolvedSource,
+  Result, checked_area, coverage, interpolate,
   layout::node::resolve_image,
   overlay_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
@@ -233,7 +233,7 @@ pub(crate) fn rasterize_layers(
   let Some(pixmap) = Pixmap::from_vec(composed, pixmap_size) else {
     return Ok(None);
   };
-  Ok(Some(BackgroundTile::Pixmap(Arc::new(pixmap))))
+  Ok(Some(BackgroundTile::Pixmap(pixmap)))
 }
 
 pub(crate) struct ColorTile {
@@ -347,7 +347,7 @@ impl<'a> SampledBitmapView<'a> {
 
 pub(crate) enum BackgroundTile {
   Gradient(GradientTile),
-  Pixmap(Arc<Pixmap>),
+  Pixmap(Pixmap),
   SampledBitmap {
     source: Arc<ImageBuffer>,
     width: u32,
@@ -375,7 +375,7 @@ impl BackgroundTile {
 
   fn into_raster(self) -> Self {
     match self.rasterize() {
-      Some(pixmap) => Self::Pixmap(Arc::new(pixmap)),
+      Some(pixmap) => Self::Pixmap(pixmap),
       None => self,
     }
   }
@@ -405,7 +405,7 @@ impl BackgroundTile {
   pub(crate) fn get_pixel(&self, x: u32, y: u32) -> [u8; 4] {
     match self {
       Self::Gradient(t) => t.get_pixel(x, y),
-      Self::Pixmap(t) => PaintSource::from(t.as_ref()).get_pixel(x, y),
+      Self::Pixmap(t) => PaintSource::from(t).get_pixel(x, y),
       Self::SampledBitmap { .. } => self
         .sampled_bitmap_view()
         .map_or([0; 4], |view| view.sample(x, y)),
@@ -510,7 +510,7 @@ fn render_tile(
 
           Pixmap::try_from(buffer.as_ref())
             .ok()
-            .map(|pixmap| BackgroundTile::Pixmap(Arc::new(pixmap)))
+            .map(BackgroundTile::Pixmap)
         }
         _ => match source.render_in_context(tile_w, tile_h, context)? {
           RenderedImage::Sampled { source, .. } => Some(BackgroundTile::SampledBitmap {
@@ -533,7 +533,7 @@ pub(crate) fn tile_layers(
   layers: &[BackgroundLayer<'_>],
   paint: Rect<f32>,
   visible: Rect<f32>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
 ) -> Result<TileLayers> {
   let mut resolved = Vec::with_capacity(layers.len());
   // Bilinear taps at the edge of `visible` read one pixel past it.
@@ -552,9 +552,9 @@ pub(crate) fn tile_layers(
         continue;
       };
 
-      if let Some(pattern) = rasterize_pattern(layer.image, &tiling, pixels, context)? {
+      if let Some(pattern) = rasterize_pattern(layer.image, &tiling, pixels, context.render)? {
         resolved.push(TileLayer::whole(
-          BackgroundTile::Pixmap(Arc::new(pattern)),
+          BackgroundTile::Pixmap(pattern),
           Point {
             x: tiling.dest.left + pixels.left as f32,
             y: tiling.dest.top + pixels.top as f32,
@@ -580,7 +580,7 @@ pub(crate) fn tile_layers(
       tiling.tile.width as u32,
       tiling.tile.height as u32,
       origin.unwrap_or_default(),
-      context,
+      context.render,
     )?
     else {
       continue;
@@ -693,9 +693,7 @@ fn rasterize_pattern(
     (_, Some((image, decoded, algorithm))) => {
       (decoded.pixmap(*image).map(PaintSource::Pixmap), *algorithm)
     }
-    (BackgroundTile::Pixmap(pixmap), None) => {
-      (Some(PaintSource::from(pixmap.as_ref())), image_rendering)
-    }
+    (BackgroundTile::Pixmap(pixmap), None) => (Some(PaintSource::from(pixmap)), image_rendering),
     (BackgroundTile::Gradient(_), None) => {
       (Some(PaintSource::BackgroundTile(&content)), image_rendering)
     }
@@ -760,7 +758,7 @@ fn rasterize_pattern(
 pub(crate) fn background_image_layers(
   background: &BoxBackground<'_>,
   visible: Rect<f32>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
 ) -> Result<TileLayers> {
   tile_layers(
     &background.layers,
@@ -775,7 +773,7 @@ pub(crate) fn background_image_layers(
 pub(crate) fn collect_background_layers(
   background: &BoxBackground<'_>,
   visible: Rect<f32>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
 ) -> Result<TileLayers> {
   let mut layers = background_image_layers(background, visible, context)?;
 
@@ -912,7 +910,9 @@ mod tests {
       .images(HashMap::from([(Arc::from(BITMAP_URL), source)]))
       .build();
 
-    render(options).expect("render background").into_raw()
+    render(options, &takumi_core::diagnostics::Warnings::empty())
+      .expect("render background")
+      .into_raw()
   }
 
   /// A background drawn at the source's own size is a copy of the source, so every
@@ -947,7 +947,7 @@ mod tests {
       .node(node)
       .build();
 
-    render(options)
+    render(options, &takumi_core::diagnostics::Warnings::empty())
       .expect("render gradient")
       .into_raw()
       .as_chunks()
@@ -1076,7 +1076,9 @@ mod tests {
       .viewport(Viewport::new((64, 64)))
       .node(node)
       .build();
-    let pixels = render(options).expect("render masked box").into_raw();
+    let pixels = render(options, &takumi_core::diagnostics::Warnings::empty())
+      .expect("render masked box")
+      .into_raw();
 
     assert!(
       pixels

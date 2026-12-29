@@ -19,14 +19,13 @@ pub(crate) mod skrifa {
     MaxpData, Tag,
     simple_glyph::{OutlinePoint, SimpleGlyph},
   };
-  use kurbo::{CubicBez, Point};
   use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{Location, LocationRef},
     outline::{DrawSettings, OutlinePen},
     prelude::Size,
   };
-  use takumi_core::resources::glyph::draw_outline;
+  use takumi_core::{geometry::Point, resources::glyph::draw_outline};
 
   pub(crate) struct SkrifaInterjector<'a> {
     font_ref: FontRef<'a>,
@@ -103,10 +102,54 @@ pub(crate) mod skrifa {
     }
   }
 
+  /// The control and end points of the quadratics that follow `cubic` within a fortieth of a unit.
+  ///
+  /// The distance to one quadratic falls with the cube of the number of even pieces.
+  /// <http://caffeineowl.com/graphics/2d/vectorial/cubic2quad01.html>
+  fn cubic_to_quads(cubic: [Point<f64>; 4]) -> impl Iterator<Item = [Point<f64>; 2]> {
+    const ACCURACY: f64 = 0.025;
+
+    let axes = [cubic.map(|point| point.x), cubic.map(|point| point.y)];
+    let error: f64 = axes
+      .iter()
+      .map(|[p0, p1, p2, p3]| ((3.0 * p2 - p3) - (3.0 * p1 - p0)).powi(2))
+      .sum();
+    let pieces = (error / (432.0 * ACCURACY * ACCURACY))
+      .powf(1.0 / 6.0)
+      .ceil()
+      .max(1.0) as usize;
+
+    (0..pieces).map(move |piece| {
+      let start = piece as f64 / pieces as f64;
+      let end = (piece + 1) as f64 / pieces as f64;
+      let [x, y] = axes.map(|axis| quad_between(axis, start, end));
+
+      [Point::new(x[0], y[0]), Point::new(x[1], y[1])]
+    })
+  }
+
+  /// One axis of the control and end points of the quadratic nearest `cubic` from `start` to `end`.
+  fn quad_between([p0, p1, p2, p3]: [f64; 4], start: f64, end: f64) -> [f64; 2] {
+    let position = |t: f64| {
+      let s = 1.0 - t;
+      p0 * (s * s * s) + (p1 * (s * s * 3.0) + (p2 * (s * 3.0) + p3 * t) * t) * t
+    };
+    let slope = |t: f64| {
+      let s = 1.0 - t;
+      3.0 * (p1 - p0) * (s * s) + (3.0 * (p2 - p1) * (s * 2.0) + 3.0 * (p3 - p2) * t) * t
+    };
+    let third = (end - start) * (1.0 / 3.0);
+    let (from, to) = (position(start), position(end));
+    let first = from + third * slope(start);
+    let second = to - third * slope(end);
+
+    [((3.0 * first - from) + (3.0 * second - to)) / 4.0, to]
+  }
+
   #[derive(Default)]
   struct OutlinePath {
     contours: Vec<Vec<OutlinePoint>>,
-    last_point: Point,
+    last_point: Point<f64>,
   }
 
   impl OutlinePath {
@@ -138,25 +181,15 @@ pub(crate) mod skrifa {
 
     fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
       // Only called by CFF2 fonts.
-      let cubic = CubicBez::new(
+      let cubic = [
         self.last_point,
         Point::new(cx0.into(), cy0.into()),
         Point::new(cx1.into(), cy1.into()),
         Point::new(x.into(), y.into()),
-      );
+      ];
 
-      // It is not entirely clear how small the `accuracy` parameter needs to be
-      // to produce sensible results. In `vello_cpu`, a value of around 0.025 is used
-      // (0.25 for the flattening accuracy and * 0.1 in the flattening code, so we choose
-      // the same value here.
-      for (_, _, quad) in cubic.to_quads(0.025) {
-        // Note that `quad.p2` is the same as `quad.p0` of the next point in the iterator.
-        self.quad_to(
-          quad.p1.x as f32,
-          quad.p1.y as f32,
-          quad.p2.x as f32,
-          quad.p2.y as f32,
-        );
+      for [control, to] in cubic_to_quads(cubic) {
+        self.quad_to(control.x as f32, control.y as f32, to.x as f32, to.y as f32);
       }
     }
 

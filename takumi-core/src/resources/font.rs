@@ -1,7 +1,6 @@
 use std::{
   borrow::Cow,
   cell::OnceCell,
-  collections::hash_map::Entry,
   fmt::{self, Debug, Formatter},
   ops::Deref,
   str::FromStr,
@@ -16,7 +15,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use harfrust::{Feature, font::Variation};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   attribute::Style,
@@ -33,7 +32,7 @@ use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 use std::iter::once;
 
 #[cfg(feature = "svg")]
-use crate::fonts::font_baseline::FontBaseline;
+use crate::{fonts::font_baseline::FontBaseline, resources::glyph::ResolvedGlyph};
 use crate::{
   fonts::{
     css_font_selector::CssFontSelector,
@@ -41,20 +40,18 @@ use crate::{
     font_custom_platform_data::FontCustomPlatformData,
     font_description::{FontFallbackKey, FontSelectionDescription},
     font_face::{FaceData, FontFace, FontFaceDescriptors, FontMetricsOverride, PendingSource},
+    font_face_cache::fold_family_name,
     font_height::{FontHeight, calculate_leading_space},
     system_fonts::SystemFonts,
   },
   layout_unit::LayoutUnit,
   resources::{
-    glyph::{GlyphResolveContext, ResolvedGlyph, ResolvedGlyphs},
+    glyph::{GlyphResolveContext, GlyphTable},
     glyph_cache::GlyphCache,
     unicode_range::UnicodeRangeSet,
   },
   style::{FontFamily, FontFamilyToken, FontStyle as CssFontStyle, GenericFamilyType},
 };
-
-/// The log target of the warning that a style's first `font-family` has no loaded face.
-pub const MISSING_FAMILY_LOG_TARGET: &str = "takumi::font::missing";
 
 /// Errors that can occur during font loading and conversion.
 #[derive(Debug, Error)]
@@ -359,6 +356,9 @@ impl MatchedFace {
 #[derive(Clone, Default)]
 pub struct Fonts {
   registry: Arc<FontRegistry>,
+  /// The files available to this snapshot, including URLs no rule currently uses.
+  #[cfg(feature = "font-face")]
+  font_files: Arc<HashMap<Arc<str>, FontFile>>,
   /// The families a snapshot's fallback walks before the system fonts, in place of every
   /// registered family.
   fallback_families: Option<Vec<Arc<str>>>,
@@ -378,9 +378,6 @@ pub(crate) struct FontRegistry {
   /// share them whether or not the registry holds the fonts, as Blink's `FontCache` shares font
   /// data among documents.
   typefaces: Vec<Weak<FontCustomPlatformData>>,
-  /// The `@font-face` files the host has loaded or failed to, by URL.
-  #[cfg(feature = "font-face")]
-  font_files: HashMap<Arc<str>, FontFile>,
 }
 
 /// The sfnt bytes a font resolved to and their id, without keeping the bytes alive.
@@ -533,23 +530,42 @@ pub(crate) struct RunFace<'a> {
 }
 
 impl Fonts {
+  /// The faces, loaded or pending, that provide `family`.
+  pub(crate) fn family_faces(
+    &self,
+    family: &FontFamilyToken,
+    description: &FontSelectionDescription,
+  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+    let (name, generic) = match family {
+      FontFamilyToken::Owned(name) => (name.as_str(), false),
+      FontFamilyToken::Generic(generic) => (generic.keyword(), true),
+    };
+    self.registry.get_font_data(description, name, generic)
+  }
+
   /// The faces each of `families` resolves to, as Blink's `FontFallbackList` takes them: every
-  /// face of the family matching `description` best, several when `unicode-range` splits it.
+  /// face of the family matching `description` best, several when `unicode-range` splits it. A
+  /// family listed again adds nothing, since the first already has every glyph it could give.
   pub(crate) fn font_group(
     &self,
     families: &[FontFamilyToken],
     description: &FontSelectionDescription,
   ) -> Vec<Vec<FaceData<MatchedFace>>> {
+    let mut seen = FxHashSet::default();
+
     families
       .iter()
-      .filter_map(|family| match family {
-        FontFamilyToken::Owned(name) => self.registry.get_font_data(description, name, false),
-        FontFamilyToken::Generic(generic) => {
-          self
-            .registry
-            .get_font_data(description, generic.keyword(), true)
+      .filter(|family| {
+        if families.len() == 1 {
+          return true;
         }
+
+        seen.insert(match family {
+          FontFamilyToken::Owned(name) => (false, Cow::Owned(fold_family_name(name))),
+          FontFamilyToken::Generic(generic) => (true, Cow::Borrowed(generic.keyword())),
+        })
       })
+      .filter_map(|family| self.family_faces(family, description))
       .map(|faces| {
         faces
           .into_iter()
@@ -557,6 +573,26 @@ impl Fonts {
           .collect()
       })
       .collect()
+  }
+
+  /// Families requested before the first available face, excluding implicit presets.
+  pub(crate) fn missing_requested_families<'k>(
+    &self,
+    key: &'k FontFallbackKey,
+    is_preset: bool,
+  ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
+    key
+      .family
+      .tokens()
+      .iter()
+      .take_while(move |family| self.family_faces(family, &key.selection).is_none())
+      .filter_map(move |family| match family {
+        FontFamilyToken::Owned(name) => Some(name.as_str()),
+        FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace) if !is_preset => {
+          Some(generic.keyword())
+        }
+        FontFamilyToken::Generic(_) => None,
+      })
   }
 
   /// The families `key` names that no face, loaded or pending, provides. Generic keywords resolve
@@ -668,6 +704,8 @@ impl Fonts {
 
     FontsSnapshot(Self {
       registry: Arc::clone(&self.registry),
+      #[cfg(feature = "font-face")]
+      font_files: Arc::clone(&self.font_files),
       fallback_families,
     })
   }
@@ -715,6 +753,8 @@ impl Fonts {
 
     Ok(Self {
       registry: Arc::new(registry),
+      #[cfg(feature = "font-face")]
+      font_files: Arc::default(),
       fallback_families: None,
     })
   }
@@ -1227,6 +1267,13 @@ impl<'a> FontSource<'a> {
     }
   }
 
+  /// A hash of a font's bytes. It stays out of line so that a binding shares its code.
+  #[doc(hidden)]
+  #[inline(never)]
+  pub fn hash(bytes: &[u8]) -> u64 {
+    xxh3_64(bytes)
+  }
+
   /// The decoded sfnt bytes and the id the glyph caches key them by.
   pub(crate) fn into_sfnt_with_id(self) -> Result<(SharedBytes, u64), FontError> {
     let passthrough = self.is_decoded || self.is_sfnt();
@@ -1238,7 +1285,7 @@ impl<'a> FontSource<'a> {
 
     // The id keys the shared glyph caches, so registering the same face again — a second
     // renderer, a rebuilt one — keeps every glyph it had already resolved.
-    let id = cache_id.unwrap_or_else(|| xxh3_64((*decoded).as_ref()));
+    let id = cache_id.unwrap_or_else(|| Self::hash((*decoded).as_ref()));
 
     Ok((decoded, id))
   }
@@ -1513,21 +1560,19 @@ impl GlyphCache {
     font_ref: FontRef,
     glyph_id: u32,
   ) -> Option<Arc<ResolvedGlyph>> {
-    let mut resolved = ResolvedGlyphs::default();
+    let mut resolved = GlyphTable::default();
 
-    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id), |_, _| {});
-    resolved.remove(&glyph_id)
+    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id));
+    resolved.remove(&glyph_id).flatten()
   }
 
-  /// Adds the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`, and passes each one
-  /// that draws to `visit` with its place among them.
+  /// Looks up the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`.
   pub(crate) fn resolve_into(
     &self,
-    resolved: &mut ResolvedGlyphs,
+    resolved: &mut GlyphTable,
     face: RunFace<'_>,
     font_ref: FontRef,
     glyph_ids: impl Iterator<Item = u32>,
-    mut visit: impl FnMut(usize, &ResolvedGlyph),
   ) {
     let RunFace {
       font_id,
@@ -1559,20 +1604,12 @@ impl GlyphCache {
       embolden,
       skew,
     );
-    for (index, glyph_id) in glyph_ids.enumerate() {
-      let glyph = match resolved.entry(glyph_id) {
-        Entry::Occupied(slot) => slot.into_mut(),
-        Entry::Vacant(slot) => {
-          let key = resolved_glyph_cache_key(key_prefix, glyph_id);
-          let Some(glyph) = self.resolved_glyph(key, || resolver().resolve_glyph(glyph_id)) else {
-            continue;
-          };
-
-          slot.insert(glyph)
-        }
-      };
-
-      visit(index, glyph);
+    for glyph_id in glyph_ids {
+      resolved.entry(glyph_id).or_insert_with(|| {
+        self.resolved_glyph(resolved_glyph_cache_key(key_prefix, glyph_id), || {
+          resolver().resolve_glyph(glyph_id)
+        })
+      });
     }
   }
 }
@@ -1630,6 +1667,15 @@ mod tests {
       NORMAL_WIDTH_VALUE,
       NORMAL_SLOPE_VALUE,
     ))
+  }
+
+  #[test]
+  fn a_family_listed_again_resolves_once() {
+    let (fonts, _) = with_system_geist("Geist");
+    let families =
+      ["Geist", "Missing", "geist", "GEIST"].map(|name| FontFamilyToken::Owned(name.to_owned()));
+
+    assert_eq!(fonts.font_group(&families, &regular()).len(), 1);
   }
 
   /// The id of the data the first face `family` resolves to draws with.
@@ -2310,6 +2356,20 @@ mod tests {
     assert!(matched_id(&fonts, sans_serif()).is_some());
     assert!(fonts.unregister_family("Geist"));
     assert_eq!(matched_id(&fonts, sans_serif()), None);
+  }
+
+  #[test]
+  fn a_registered_face_joins_a_generic_family_later() {
+    let mut fonts = Fonts::default();
+    let monospace = || FontFamilyToken::Generic(GenericFamilyType::Monospace);
+
+    fonts.register(FontResource::new(geist_bytes())).unwrap();
+    assert_eq!(matched_id(&fonts, monospace()), None);
+
+    fonts
+      .register(FontResource::new(geist_bytes()).generic_family(GenericFamily::MONOSPACE))
+      .unwrap();
+    assert!(matched_id(&fonts, monospace()).is_some());
   }
 
   #[test]

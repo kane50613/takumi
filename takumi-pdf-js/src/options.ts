@@ -4,8 +4,9 @@ import type { MeasureOptions, PrepareOptions, RenderOptions } from "./export";
 type NamesOf<T> = T extends unknown ? keyof T : never;
 
 /** What loading fonts and images reads from the options of any call. */
-const loadOptionNames: Record<"loadFallbacks" | "signal", true> = {
+const loadOptionNames: Record<"loadFallbacks" | "signal" | "onWarning", true> = {
   loadFallbacks: true,
+  onWarning: true,
   signal: true,
 };
 
@@ -16,6 +17,8 @@ export const measureOptionNames: Record<NamesOf<MeasureOptions>, true> = {
   fontFamilies: true,
   fonts: true,
   images: true,
+  jsx: true,
+  graphemeImages: true,
   landscape: true,
   lang: true,
   size: true,
@@ -37,6 +40,7 @@ export const renderOptionNames: Record<NamesOf<RenderOptions>, true> = {
   attachments: true,
   backgroundColor: true,
   metadata: true,
+  onLayout: true,
   outline: true,
   pdfa: true,
   tagged: true,

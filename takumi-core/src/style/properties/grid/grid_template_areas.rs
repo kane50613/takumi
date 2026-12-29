@@ -4,14 +4,14 @@ use cssparser::{Parser, Token};
 use rustc_hash::FxHashMap;
 
 use super::{at_value_end, write_space_separated};
-use crate::style::{FromCss, MakeComputed, ParseMode, ParseResult, ToCss, unexpected_token};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, unexpected_token};
 
 /// Represents a `grid-template-areas` value: each row's area names, `.` for a cell no area holds.
 #[derive(Default, Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct GridTemplateAreas(pub Vec<Vec<String>>);
 
-impl MakeComputed for GridTemplateAreas {}
+impl ComputedValue for GridTemplateAreas {}
 
 /// The rows of a `grid-template-areas` value as they are parsed, with the rectangle each named
 /// area covers so far, Blink's `NamedGridAreaMap`.

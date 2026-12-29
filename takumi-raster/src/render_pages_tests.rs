@@ -7,6 +7,7 @@ use std::{
   path::{Path, PathBuf},
   sync::Arc,
 };
+use takumi_core::diagnostics::Warnings;
 
 use takumi_core::{
   Fonts,
@@ -98,7 +99,7 @@ fn whole_document(mut options: RenderOptions<'_>, page_size: Size<f32>) -> Resul
 fn streamed(options: RenderOptions<'_>, page_size: Size<f32>) -> Result<Vec<Bitmap>> {
   let mut pages = Vec::new();
 
-  render_pages(options, page_size, usize::MAX, |page| {
+  render_pages(options, page_size, usize::MAX, &Warnings::empty(), |page| {
     pages.push(page);
     Ok(())
   })?;
@@ -113,6 +114,7 @@ fn next_page_laid(options: RenderOptions<'_>, page_size: Size<f32>) -> Result<Ve
     options,
     page_size.into(),
     usize::MAX,
+    &Warnings::empty(),
     &|layout| {
       if layout.is_finished() {
         layout.page_count()
@@ -608,6 +610,7 @@ fn laid_when_first_page_goes(source: &str) -> (usize, usize) {
     options(&fonts, &node, &stylesheet, PAGE_SIZE),
     PAGE_SIZE.into(),
     usize::MAX,
+    &Warnings::empty(),
     &|layout| {
       laid.set(layout.page_count());
       layout.settled_pages()

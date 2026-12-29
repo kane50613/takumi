@@ -31,10 +31,6 @@ selectors.workspace = true
 thin-vec.workspace = true
 rustc-hash.workspace = true
 
-[dependencies.gif]
-workspace = true
-optional = true
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies.libwebp-sys]
 workspace = true
 optional = true
@@ -104,7 +100,7 @@ png = ["dep:png", "dep:libz-rs-sys", "dep:zlib-rs"]
 jpeg = []
 webp-reader = []
 webp = ["webp-reader", "dep:libwebp-sys"]
-gif = ["dep:gif"]
+gif = []
 # Parsing HTML markup into a node tree, as `html::from_html` does.
 html = []
 svg-sizing = ["html"]
@@ -127,6 +123,10 @@ font-face = []
 # Blink's block fragmentation, which lays content out across pages. Off by default; `takumi-pdf`
 # turns it on.
 fragmentation = []
+
+[build-dependencies.serde_json]
+workspace = true
+features = ["preserve_order"]
 
 [dev-dependencies]
 image-webp.workspace = true

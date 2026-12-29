@@ -58,7 +58,7 @@ pub use self::{
   outline::InlineOutlineRect,
   runs::{
     InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, PositionedInlineRun,
-    RunMetrics, ShapedRun,
+    RunMetrics, ShapedRun, TextFace,
   },
 };
 pub(crate) use self::{

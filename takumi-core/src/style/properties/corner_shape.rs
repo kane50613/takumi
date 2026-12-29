@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  lerp, parse_nested_block, unexpected_token,
+  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, lerp,
+  parse_nested_block, unexpected_token,
 };
 
 /// A `corner-shape` superellipse parameter `s`, convex when positive.
@@ -83,9 +83,7 @@ impl Default for Superellipse {
   }
 }
 
-impl MakeComputed for Superellipse {}
-
-impl Animatable for Superellipse {
+impl ComputedValue for Superellipse {
   fn interpolate(
     &mut self,
     from: &Self,
