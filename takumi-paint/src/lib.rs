@@ -23,10 +23,11 @@ use takumi_bindings_common::{
   source::{JsSourceCache, read_source},
   source_cache::Pass,
   stylesheet,
-  warning::WarningLog,
+  warning::Reporter,
   wasm_renderer,
 };
 use takumi_core::{
+  diagnostics::Warnings,
   layout::inline::GraphemeImages,
   paint_tree::{PaintTree, PaintTreeOptions, paint_tree, paint_tree_needs},
   resources::cache::Cache,
@@ -131,12 +132,17 @@ impl Painter {
     mut options: RenderOptions,
     listed: Option<&ListedFonts>,
     pass: Pass,
-    run: impl FnOnce(PaintTreeOptions<'_>) -> T,
+    warnings: &Warnings,
+    run: impl FnOnce(PaintTreeOptions<'_>, &Warnings) -> T,
   ) -> Result<T, js_sys::Error> {
-    let (node, document_css) = read_source(node.into(), &self.sources, pass)?;
+    let (node, document_css) = read_source(node.into(), &self.sources, pass, warnings)?;
 
     options.css = append_css(options.css.take(), document_css);
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
+    let images = decode_images(
+      warnings,
+      &self.cache,
+      options.images.as_deref().unwrap_or_default(),
+    );
     let lang = options
       .lang
       .as_deref()
@@ -162,10 +168,11 @@ impl Painter {
         .images(images)
         .grapheme_images(options.grapheme_images.unwrap_or_default())
         .cache(self.cache.clone())
-        .stylesheet(stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?)
+        .stylesheet(stylesheet(warnings, &self.cache, options.css, Vec::new()).map_err(map_error)?)
         .font_families(options.font_families.map(FontFamily::from_names))
         .lang(lang)
         .build(),
+      warnings,
     ))
   }
 }
@@ -180,20 +187,23 @@ impl Painter {
     node: NodeType,
     options: Option<RenderOptionsType>,
   ) -> Result<RenderedPaint, js_sys::Error> {
-    let mut tree = self
-      .with_tree_options(
-        node,
-        RenderOptions::read(options)?,
-        None,
-        Pass::Render,
-        paint_tree,
-      )?
-      .map_err(map_error)?;
-    let raw = take(&mut tree.document)
-      .serialize(&Serializer::json_compatible())
-      .map_err(map_error)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let mut tree = self
+        .with_tree_options(
+          node,
+          RenderOptions::read(options)?,
+          None,
+          Pass::Render,
+          warnings,
+          paint_tree,
+        )?
+        .map_err(map_error)?;
+      let raw = take(&mut tree.document)
+        .serialize(&Serializer::json_compatible())
+        .map_err(map_error)?;
 
-    Ok(RenderedPaint { tree, raw })
+      Ok(RenderedPaint { tree, raw })
+    })
   }
 
   /// Reads the images a node tree looks up and the pending fonts its text loads.
@@ -203,24 +213,27 @@ impl Painter {
     options: Option<RenderOptionsType>,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, js_sys::Error> {
-    let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let mut options = RenderOptions::read(options)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let listed = self.fonts.listed(fonts.map(Into::into))?;
+      let mut options = RenderOptions::read(options)?;
 
-    retain_svg(&mut options.images);
+      retain_svg(&mut options.images);
 
-    let needs = self.with_tree_options(
-      node,
-      options,
-      listed.as_ref(),
-      Pass::Needs,
-      paint_tree_needs,
-    )?;
+      let needs = self.with_tree_options(
+        node,
+        options,
+        listed.as_ref(),
+        Pass::Needs,
+        warnings,
+        paint_tree_needs,
+      )?;
 
-    Ok(
-      to_value(&NeedsOutput::new(needs, listed.as_ref()))
-        .map_err(map_error)?
-        .unchecked_into(),
-    )
+      Ok(
+        to_value(&NeedsOutput::new(needs, listed.as_ref()))
+          .map_err(map_error)?
+          .unchecked_into(),
+      )
+    })
   }
 }
 

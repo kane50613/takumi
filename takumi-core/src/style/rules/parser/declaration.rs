@@ -5,6 +5,7 @@ use cssparser::{
 
 use super::log_ignored;
 use crate::{
+  diagnostics::Warnings,
   error::StyleSheetParseError,
   style::{
     DeclarationOrigin, DroppedValues, PropertyId, StyleDeclarationBlock, log_unsupported_property,
@@ -12,14 +13,15 @@ use crate::{
 };
 
 /// Parses one declaration, recording a property takumi does not support as written in `origin`.
-pub(crate) struct StyleDeclarationParser {
+pub(crate) struct StyleDeclarationParser<'a> {
+  pub(crate) warnings: &'a Warnings,
   pub(crate) origin: DeclarationOrigin,
   /// Whether a declaration may end in `!important`, which a keyframe's may not.
   /// <https://drafts.csswg.org/css-animations-1/#keyframes>
   pub(crate) takes_important: bool,
 }
 
-impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
+impl<'i> DeclarationParser<'i> for StyleDeclarationParser<'_> {
   type Declaration = StyleDeclarationBlock;
   type Error = StyleSheetParseError;
 
@@ -31,7 +33,7 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
     let property = PropertyId::from_kebab_case(&name);
     if property == PropertyId::Ignored {
-      log_unsupported_property(&name, input.current_source_location());
+      log_unsupported_property(self.warnings, &name, input.current_source_location());
     }
 
     if !self.takes_important {
@@ -49,20 +51,20 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
   }
 }
 
-impl<'i> QualifiedRuleParser<'i> for StyleDeclarationParser {
+impl<'i> QualifiedRuleParser<'i> for StyleDeclarationParser<'_> {
   type Prelude = ();
   type QualifiedRule = StyleDeclarationBlock;
   type Error = StyleSheetParseError;
 }
 
-impl<'i> AtRuleParser<'i> for StyleDeclarationParser {
+impl<'i> AtRuleParser<'i> for StyleDeclarationParser<'_> {
   type Prelude = ();
   type AtRule = StyleDeclarationBlock;
   type Error = StyleSheetParseError;
 }
 
 impl<'i> RuleBodyItemParser<'i, StyleDeclarationBlock, StyleSheetParseError>
-  for StyleDeclarationParser
+  for StyleDeclarationParser<'_>
 {
   fn parse_qualified(&self) -> bool {
     false
@@ -72,7 +74,7 @@ impl<'i> RuleBodyItemParser<'i, StyleDeclarationBlock, StyleSheetParseError>
   }
 }
 
-impl StyleDeclarationParser {
+impl StyleDeclarationParser<'_> {
   pub(in crate::style) fn parse_list<'i>(
     mut self,
     input: &mut Parser<'i>,
@@ -95,9 +97,9 @@ impl StyleDeclarationParser {
 
     if lossy {
       let set = block.longhands();
-      for warning in dropped.report(&set, &mut block.ignored) {
-        warning.say();
-      }
+      self
+        .warnings
+        .replay(&dropped.report(&set, &mut block.ignored));
     }
     Ok(block)
   }

@@ -53,9 +53,6 @@ use crate::{
   style::{FontFamily, FontFamilyToken, FontStyle as CssFontStyle, GenericFamilyType},
 };
 
-/// The log target of the warning that a style's first `font-family` has no loaded face.
-pub const MISSING_FAMILY_LOG_TARGET: &str = "takumi::font::missing";
-
 /// Errors that can occur during font loading and conversion.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -576,6 +573,26 @@ impl Fonts {
           .collect()
       })
       .collect()
+  }
+
+  /// Families requested before the first available face, excluding implicit presets.
+  pub(crate) fn missing_requested_families<'k>(
+    &self,
+    key: &'k FontFallbackKey,
+    is_preset: bool,
+  ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
+    key
+      .family
+      .tokens()
+      .iter()
+      .take_while(move |family| self.family_faces(family, &key.selection).is_none())
+      .filter_map(move |family| match family {
+        FontFamilyToken::Owned(name) => Some(name.as_str()),
+        FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace) if !is_preset => {
+          Some(generic.keyword())
+        }
+        FontFamilyToken::Generic(_) => None,
+      })
   }
 
   /// The families `key` names that no face, loaded or pending, provides. Generic keywords resolve

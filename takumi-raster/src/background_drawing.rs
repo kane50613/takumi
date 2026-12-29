@@ -910,7 +910,9 @@ mod tests {
       .images(HashMap::from([(Arc::from(BITMAP_URL), source)]))
       .build();
 
-    render(options).expect("render background").into_raw()
+    render(options, &takumi_core::diagnostics::Warnings::empty())
+      .expect("render background")
+      .into_raw()
   }
 
   /// A background drawn at the source's own size is a copy of the source, so every
@@ -945,7 +947,7 @@ mod tests {
       .node(node)
       .build();
 
-    render(options)
+    render(options, &takumi_core::diagnostics::Warnings::empty())
       .expect("render gradient")
       .into_raw()
       .as_chunks()
@@ -1074,7 +1076,9 @@ mod tests {
       .viewport(Viewport::new((64, 64)))
       .node(node)
       .build();
-    let pixels = render(options).expect("render masked box").into_raw();
+    let pixels = render(options, &takumi_core::diagnostics::Warnings::empty())
+      .expect("render masked box")
+      .into_raw();
 
     assert!(
       pixels

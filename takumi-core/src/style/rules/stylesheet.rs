@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Arc, sync::LazyLock};
+use std::{
+  collections::HashMap,
+  mem::take,
+  sync::{Arc, LazyLock},
+};
 
 use cssparser::{Parser, StyleSheetParser, ToCss};
 use selectors::parser::{Component, SelectorList};
@@ -12,6 +16,7 @@ use crate::style::{
 };
 use crate::{
   Xxh3HashSet,
+  diagnostics::Warnings,
   error::StyleSheetParseError,
   matching::RuleIndex,
   resources::cache::Allocation,
@@ -328,6 +333,19 @@ impl StyleSheet {
 
   /// Extends the stylesheet with keyframes.
   pub fn extend_keyframes(&mut self, keyframes: Vec<KeyframesRule>) {
+    Warnings::logged(|warnings| self.extend_keyframes_with_warnings(keyframes, warnings));
+  }
+
+  /// Like [`Self::extend_keyframes`], giving the keyframes' warnings to this call.
+  #[doc(hidden)]
+  pub fn extend_keyframes_with_warnings(
+    &mut self,
+    mut keyframes: Vec<KeyframesRule>,
+    warnings: &Warnings,
+  ) {
+    for keyframe in keyframes.iter_mut().flat_map(|rule| &mut rule.keyframes) {
+      warnings.replay(&take(&mut keyframe.declarations.warnings));
+    }
     self.keyframes.extend(keyframes);
   }
 
@@ -337,7 +355,7 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Self::parse_with_mode(stylesheets, false)
+    Warnings::logged(|warnings| Self::parse_with_mode(stylesheets, false, warnings))
   }
 
   /// Parses a list of stylesheets while discarding invalid rules.
@@ -346,12 +364,21 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Self::parse_with_mode(stylesheets, true).unwrap_or_default()
+    Warnings::logged(|warnings| {
+      Self::parse_with_mode(stylesheets, true, warnings).unwrap_or_default()
+    })
   }
 
   /// Parses a list of owned stylesheets while discarding invalid rules.
   pub fn parse_owned_list_loosy(stylesheets: Vec<String>) -> Self {
     Self::parse_list_loosy(stylesheets)
+  }
+
+  pub(crate) fn parse_with_warnings(
+    sources: impl IntoIterator<Item = impl AsRef<str>>,
+    warnings: &Warnings,
+  ) -> Self {
+    Self::parse_with_mode(sources, true, warnings).unwrap_or_default()
   }
 
   /// Parses a stylesheet.
@@ -369,6 +396,7 @@ impl StyleSheet {
   pub(super) fn parse_with_mode<S: AsRef<str>>(
     stylesheets: impl IntoIterator<Item = S>,
     lossy: bool,
+    warnings: &Warnings,
   ) -> Result<Self, StyleSheetParseError> {
     let mut fragment = StyleSheetFragment::default();
     let mut source_bytes = 0;
@@ -378,6 +406,7 @@ impl StyleSheet {
 
       let mut parser = Parser::new(css.as_ref());
       let mut rule_parser = RuleParser {
+        warnings: warnings.clone(),
         current_layer: None,
         style_owner: None,
         lossy,

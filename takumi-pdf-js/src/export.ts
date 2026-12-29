@@ -1,3 +1,4 @@
+export type { TakumiWarning } from "@takumi-rs/bindings-js";
 import type { CssInput, Node } from "@takumi-rs/helpers";
 import {
   type DocumentInput,
@@ -10,6 +11,7 @@ import {
   prepareSource,
   readSource,
   renderPrepared,
+  type WarningOptions,
   resolveDocument,
   resolveNode,
   sheetsOf,
@@ -337,7 +339,8 @@ export type PrepareOptions = DistributiveOmit<RenderOptions, OutputOnly | "image
 };
 
 /** Options for rendering a {@link PreparedSource}: how its pages are written to the file. */
-export type PreparedRenderOptions = ConformanceOptions &
+export type PreparedRenderOptions = WarningOptions &
+  ConformanceOptions &
   Pick<
     PagedOptions & RenderOptions,
     "metadata" | "outline" | "backgroundColor" | "uncoveredText" | "onLayout"
@@ -480,12 +483,11 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     warnUnknownOptions("render", options, renderOptionNames);
 
     const { onLayout, ...rest } = options;
-    const [{ inner, fonts }, prepared] = await Promise.all([
-      this.ready(),
-      node instanceof Prepared ? node : this.read(node, rest, readSource),
-    ]);
+    const prepared = node instanceof Prepared ? node : await this.read(node, rest, readSource);
+    const { inner, fonts } = await this.ready(node instanceof Prepared ? rest : undefined);
 
-    const output = node instanceof Prepared ? rest : { signal: rest.signal };
+    const output =
+      node instanceof Prepared ? rest : { signal: rest.signal, onWarning: rest.onWarning };
 
     if (!onLayout) {
       return renderPrepared(fonts, prepared, output, (source, opts, signal) =>
@@ -517,7 +519,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
    */
   measure(
     document: PreparedSource,
-    options?: Pick<MeasureOptions, "signal">,
+    options?: Pick<MeasureOptions, "signal" | "onWarning">,
   ): Promise<MeasuredSize>;
   measure(node: NodeInput, options?: WithPromisedFonts<MeasureOptions>): Promise<MeasuredSize>;
   async measure(
@@ -529,8 +531,11 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     const { inner, fonts } = await this.ready(options);
 
     if (node instanceof Prepared) {
-      return renderPrepared(fonts, node, { signal: options.signal }, (native, opts, signal) =>
-        inner.measurePdf(native, opts, signal),
+      return renderPrepared(
+        fonts,
+        node,
+        { signal: options.signal, onWarning: options.onWarning },
+        (native, opts, signal) => inner.measurePdf(native, opts, signal),
       );
     }
 
@@ -538,7 +543,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
       extras,
       layout: { css, jsx, ...rest },
     } = splitExtras(options);
-    const main = await resolveNode(node, jsx);
+    const main = await resolveNode(node, { ...jsx, onWarning: extras.onWarning });
     const layout = { ...rest, css: sheetsOf(css, main.css) };
 
     // The tree measured may itself be a band, so its counters are always in play.
@@ -546,8 +551,11 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
       inner.pdfNeeds(main.node, ...needsArgs(layout, request), extras.signal),
     );
 
-    return renderPrepared(fonts, prepared, { signal: extras.signal }, (native, opts, signal) =>
-      inner.measurePdf(native, opts, signal),
+    return renderPrepared(
+      fonts,
+      prepared,
+      { signal: extras.signal, onWarning: extras.onWarning },
+      (native, opts, signal) => inner.measurePdf(native, opts, signal),
     );
   }
 
@@ -563,7 +571,13 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     } = splitExtras(options);
     const [{ inner, fonts }, document] = await Promise.all([
       this.ready(extras),
-      resolveLayout(node, { header, footer, pages, css, jsx }),
+      resolveLayout(node, {
+        header,
+        footer,
+        pages,
+        css,
+        jsx: { ...jsx, onWarning: extras.onWarning },
+      }),
     ]);
     const layout = { ...rest, ...document.layout };
 
@@ -602,7 +616,7 @@ export function render(
 /** Measures with a lazily created shared {@link PdfRenderer}. */
 export function measure(
   document: PreparedSource,
-  options?: Pick<MeasureOptions, "signal">,
+  options?: Pick<MeasureOptions, "signal" | "onWarning">,
 ): Promise<MeasuredSize>;
 export function measure(
   node: NodeInput,

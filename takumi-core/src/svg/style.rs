@@ -58,6 +58,7 @@ impl<'a> StyleResolver<'a> {
         current_color,
         fonts,
         cache,
+        warnings,
       } => {
         let viewport = Viewport::new((
           viewport.width.round() as u32,
@@ -66,6 +67,7 @@ impl<'a> StyleResolver<'a> {
         // The parent's `color` stays `currentColor`, so an element whose own `color` is still
         // `currentColor` takes the host's, which `SvgLayout::resolve_color` notes.
         let root_context = RenderContext::builder()
+          .warnings(warnings.clone())
           .fonts(
             fonts
               .cloned()
@@ -85,13 +87,13 @@ impl<'a> StyleResolver<'a> {
           .build();
 
         let matched = match_stylesheets_in_containers(
-          &document.root,
+          (&document.root, MatchRoot::Element),
           &[&document.stylesheet],
           viewport,
           root_context.cache().tailwind(),
           None,
           None,
-          MatchRoot::Element,
+          root_context.warnings(),
         );
 
         (root_context, matched, false)
@@ -99,6 +101,7 @@ impl<'a> StyleResolver<'a> {
       SvgHost::Inline(host) => {
         let page = host.stylesheet();
         let mut root_context = RenderContext::builder()
+          .warnings(host.warnings().clone())
           .fonts(host.fonts().clone())
           .sizing(
             host
@@ -116,13 +119,13 @@ impl<'a> StyleResolver<'a> {
         root_context.share_clock(host);
 
         let matched = match_stylesheets_in_containers(
-          &document.root,
+          (&document.root, MatchRoot::Element),
           &[page, &document.stylesheet],
           host.sizing.viewport,
           root_context.cache().tailwind(),
           None,
           host.style.inherited_language(),
-          MatchRoot::Element,
+          root_context.warnings(),
         );
 
         (root_context, matched, true)

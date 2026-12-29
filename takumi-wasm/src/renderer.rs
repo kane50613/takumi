@@ -10,11 +10,12 @@ use takumi_bindings_common::{
   source::{JsSourceCache, read_source},
   source_cache::Pass,
   stylesheet,
-  warning::WarningLog,
+  warning::Reporter,
   wasm_renderer,
 };
 use takumi_core::{
   Fonts,
+  diagnostics::Warnings,
   layout::{needs::RenderNeeds, node::Node},
   resources::{
     cache::Cache,
@@ -39,6 +40,7 @@ pub struct Renderer {
 }
 
 fn raster_options<'fonts>(
+  warnings: &Warnings,
   cache: &'fonts Cache,
   fonts: &'fonts Fonts,
   node: Node,
@@ -46,6 +48,7 @@ fn raster_options<'fonts>(
   images: HashMap<Arc<str>, LoadedImageSource>,
 ) -> Result<takumi_raster::RenderOptions<'fonts>, js_sys::Error> {
   let stylesheet = stylesheet(
+    warnings,
     cache,
     css_or_stylesheets(options.css.take(), options.stylesheets.take()),
     options.keyframes.take().unwrap_or_default(),
@@ -76,24 +79,31 @@ impl Renderer {
     source: SourceType,
     options: Option<RenderOptionsType>,
   ) -> Result<Vec<u8>, JsValue> {
-    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render)?;
-    let mut options: RenderOptions = options
-      .map(|options| from_value(options.into()).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default();
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render, warnings)?;
+      let mut options: RenderOptions = options
+        .map(|options| from_value(options.into()).map_err(map_error))
+        .transpose()?
+        .unwrap_or_default();
 
-    options.css = append_css(
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      document_css,
-    );
+      options.css = append_css(
+        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
+        document_css,
+      );
 
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
-    let fonts = self.fonts.for_render(&options.font_scope);
-    self.render_internal(&fonts, node, options, images)
+      let images = decode_images(
+        warnings,
+        &self.cache,
+        options.images.as_deref().unwrap_or_default(),
+      );
+      let fonts = self.fonts.for_render(&options.font_scope);
+      self.render_internal(warnings, &fonts, node, options, images)
+    })
   }
 
   fn render_internal(
     &self,
+    warnings: &Warnings,
     fonts: &Fonts,
     node: Node,
     options: RenderOptions,
@@ -103,8 +113,8 @@ impl Renderer {
       .format
       .unwrap_or_default()
       .raster(options.quality, options.lossless);
-    let render_options = raster_options(&self.cache, fonts, node, options, images)?;
-    let image = render(render_options).map_err(map_error)?;
+    let render_options = raster_options(warnings, &self.cache, fonts, node, options, images)?;
+    let image = render(render_options, warnings).map_err(map_error)?;
     let Some(format) = format else {
       return Ok(image.into_raw());
     };
@@ -122,37 +132,42 @@ impl Renderer {
     source: SourceType,
     options: Option<SvgRenderOptionsType>,
   ) -> Result<String, JsValue> {
-    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render)?;
-    let mut options: RenderOptions = options
-      .map(|options| from_value(options.into()).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default();
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render, warnings)?;
+      let mut options: RenderOptions = options
+        .map(|options| from_value(options.into()).map_err(map_error))
+        .transpose()?
+        .unwrap_or_default();
 
-    options.css = append_css(
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      document_css,
-    );
+      options.css = append_css(
+        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
+        document_css,
+      );
 
-    let images = decode_images(
-      &self.cache,
-      options.images.take().as_deref().unwrap_or_default(),
-    );
-    let stylesheet = stylesheet(
-      &self.cache,
-      options.css.take(),
-      options.keyframes.take().unwrap_or_default(),
-    )
-    .map_err(map_error)?;
-    let fonts = self.fonts.for_render(&options.font_scope);
-    let draw = Draw {
-      fonts: &fonts,
-      cache: &self.cache,
-      stylesheet,
-      images,
-    };
-    let svg = takumi_svg::render(options.svg(node, draw).map_err(map_error)?).map_err(map_error)?;
+      let images = decode_images(
+        warnings,
+        &self.cache,
+        options.images.take().as_deref().unwrap_or_default(),
+      );
+      let stylesheet = stylesheet(
+        warnings,
+        &self.cache,
+        options.css.take(),
+        options.keyframes.take().unwrap_or_default(),
+      )
+      .map_err(map_error)?;
+      let fonts = self.fonts.for_render(&options.font_scope);
+      let draw = Draw {
+        fonts: &fonts,
+        cache: &self.cache,
+        stylesheet,
+        images,
+      };
+      let svg = takumi_svg::render(options.svg(node, draw).map_err(map_error)?, warnings)
+        .map_err(map_error)?;
 
-    Ok(svg)
+      Ok(svg)
+    })
   }
 
   /// Measures a node tree, or HTML, and returns layout information.
@@ -162,25 +177,31 @@ impl Renderer {
     source: SourceType,
     options: Option<RenderOptionsType>,
   ) -> Result<MeasuredNodeType, JsValue> {
-    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render)?;
-    let mut options: RenderOptions = options
-      .map(|options| from_value(options.into()).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default();
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render, warnings)?;
+      let mut options: RenderOptions = options
+        .map(|options| from_value(options.into()).map_err(map_error))
+        .transpose()?
+        .unwrap_or_default();
 
-    options.css = append_css(
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      document_css,
-    );
+      options.css = append_css(
+        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
+        document_css,
+      );
 
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
+      let images = decode_images(
+        warnings,
+        &self.cache,
+        options.images.as_deref().unwrap_or_default(),
+      );
 
-    let fonts = self.fonts.for_render(&options.font_scope);
-    let render_options = raster_options(&self.cache, &fonts, node, options, images)?;
+      let fonts = self.fonts.for_render(&options.font_scope);
+      let render_options = raster_options(warnings, &self.cache, &fonts, node, options, images)?;
 
-    let layout = measure(render_options).map_err(map_error)?;
+      let layout = measure(render_options, warnings).map_err(map_error)?;
 
-    Ok(to_value(&layout).map_err(map_error)?.into())
+      Ok(to_value(&layout).map_err(map_error)?.into())
+    })
   }
 
   /// Reads what a node tree, or HTML, needs fetched before it renders.
@@ -191,36 +212,42 @@ impl Renderer {
     options: Option<RenderOptionsType>,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, JsValue> {
-    let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Needs)?;
-    let mut options: RenderOptions = options
-      .map(|options| from_value(options.into()).map_err(map_error))
-      .transpose()?
-      .unwrap_or_default();
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let listed = self.fonts.listed(fonts.map(Into::into))?;
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Needs, warnings)?;
+      let mut options: RenderOptions = options
+        .map(|options| from_value(options.into()).map_err(map_error))
+        .transpose()?
+        .unwrap_or_default();
 
-    options.css = append_css(
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      document_css,
-    );
+      options.css = append_css(
+        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
+        document_css,
+      );
 
-    retain_svg(&mut options.images);
+      retain_svg(&mut options.images);
 
-    let images = decode_images(
-      &self.cache,
-      options.images.take().as_deref().unwrap_or_default(),
-    );
-    let fonts = self.fonts.for_needs(
-      &mut options.font_families,
-      listed.as_ref(),
-      &options.font_scope,
-    );
-    let render_options = raster_options(&self.cache, &fonts, node, options, images)?;
+      let images = decode_images(
+        warnings,
+        &self.cache,
+        options.images.take().as_deref().unwrap_or_default(),
+      );
+      let fonts = self.fonts.for_needs(
+        &mut options.font_families,
+        listed.as_ref(),
+        &options.font_scope,
+      );
+      let render_options = raster_options(warnings, &self.cache, &fonts, node, options, images)?;
 
-    Ok(
-      to_value(&NeedsOutput::new(needs(render_options), listed.as_ref()))
+      Ok(
+        to_value(&NeedsOutput::new(
+          needs(render_options, warnings),
+          listed.as_ref(),
+        ))
         .map_err(map_error)?
         .into(),
-    )
+      )
+    })
   }
 
   /// Renders a node tree, or HTML, into a data URL.
@@ -232,25 +259,31 @@ impl Renderer {
     source: SourceType,
     options: RenderOptionsType,
   ) -> Result<String, js_sys::Error> {
-    let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render)?;
-    let mut options: RenderOptions = from_value(options.into()).map_err(map_error)?;
+    Reporter::from_options(Some(options.as_ref())).run(|warnings| {
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render, warnings)?;
+      let mut options: RenderOptions = from_value(options.into()).map_err(map_error)?;
 
-    options.css = append_css(
-      css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      document_css,
-    );
+      options.css = append_css(
+        css_or_stylesheets(options.css.take(), options.stylesheets.take()),
+        document_css,
+      );
 
-    let Some(format) = options.format.unwrap_or_default().raster(None, None) else {
-      return Err(js_sys::Error::new(
-        "Raw format is not supported for data URL",
-      ));
-    };
+      let Some(format) = options.format.unwrap_or_default().raster(None, None) else {
+        return Err(js_sys::Error::new(
+          "Raw format is not supported for data URL",
+        ));
+      };
 
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
-    let fonts = self.fonts.for_render(&options.font_scope);
-    let buffer = self.render_internal(&fonts, node, options, images)?;
+      let images = decode_images(
+        warnings,
+        &self.cache,
+        options.images.as_deref().unwrap_or_default(),
+      );
+      let fonts = self.fonts.for_render(&options.font_scope);
+      let buffer = self.render_internal(warnings, &fonts, node, options, images)?;
 
-    Ok(to_data_url(format.content_type(), &buffer))
+      Ok(to_data_url(format.content_type(), &buffer))
+    })
   }
 
   /// Reads what every scene of an animation needs fetched before it renders.
@@ -260,59 +293,63 @@ impl Renderer {
     options: RenderAnimationOptionsType,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, JsValue> {
-    let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let mut options: RenderAnimationOptions = from_value(options.into()).map_err(map_error)?;
+    Reporter::from_options(Some(options.as_ref())).run(|warnings| {
+      let listed = self.fonts.listed(fonts.map(Into::into))?;
+      let mut options: RenderAnimationOptions = from_value(options.into()).map_err(map_error)?;
 
-    retain_svg(&mut options.images);
+      retain_svg(&mut options.images);
 
-    let fonts = self.fonts.for_needs(
-      &mut options.font_families,
-      listed.as_ref(),
-      &options.font_scope,
-    );
-    let needs = self
-      .animation_scenes(&fonts, options)?
-      .into_iter()
-      .map(|(options, _)| needs(options))
-      .collect::<RenderNeeds>();
+      let fonts = self.fonts.for_needs(
+        &mut options.font_families,
+        listed.as_ref(),
+        &options.font_scope,
+      );
+      let needs = self
+        .animation_scenes(&fonts, options, warnings)?
+        .into_iter()
+        .map(|(options, _)| needs(options, warnings))
+        .collect::<RenderNeeds>();
 
-    Ok(
-      to_value(&NeedsOutput::new(needs, listed.as_ref()))
-        .map_err(map_error)?
-        .into(),
-    )
+      Ok(
+        to_value(&NeedsOutput::new(needs, listed.as_ref()))
+          .map_err(map_error)?
+          .into(),
+      )
+    })
   }
 
   /// Renders a sequential animation timeline into a buffer.
   #[wasm_bindgen(js_name = renderAnimation, unchecked_return_type = "Uint8Array<ArrayBuffer>")]
   pub fn render_animation(&self, options: RenderAnimationOptionsType) -> Result<Vec<u8>, JsValue> {
-    let options: RenderAnimationOptions = from_value(options.into()).map_err(map_error)?;
+    Reporter::from_options(Some(options.as_ref())).run(|warnings| {
+      let options: RenderAnimationOptions = from_value(options.into()).map_err(map_error)?;
 
-    if let Some(reason) = options.invalid() {
-      return Err(JsValue::from_str(reason));
-    }
+      if let Some(reason) = options.invalid() {
+        return Err(JsValue::from_str(reason));
+      }
 
-    let fps = options.fps;
-    let format = options
-      .format
-      .unwrap_or_default()
-      .raster(options.quality, options.lossless);
-    let fonts = self.fonts.for_render(&options.font_scope);
-    let scenes = self
-      .animation_scenes(&fonts, options)?
-      .into_iter()
-      .map(|(options, duration_ms)| {
-        SequentialScene::builder()
-          .duration_ms(duration_ms)
-          .options(options)
-          .build()
-      })
-      .collect::<Vec<_>>();
+      let fps = options.fps;
+      let format = options
+        .format
+        .unwrap_or_default()
+        .raster(options.quality, options.lossless);
+      let fonts = self.fonts.for_render(&options.font_scope);
+      let scenes = self
+        .animation_scenes(&fonts, options, warnings)?
+        .into_iter()
+        .map(|(options, duration_ms)| {
+          SequentialScene::builder()
+            .duration_ms(duration_ms)
+            .options(options)
+            .build()
+        })
+        .collect::<Vec<_>>();
 
-    let mut buffer = Vec::new();
-    write_animation(&scenes, fps, format, &mut buffer).map_err(map_error)?;
+      let mut buffer = Vec::new();
+      write_animation(&scenes, fps, format, &mut buffer, warnings).map_err(map_error)?;
 
-    Ok(buffer)
+      Ok(buffer)
+    })
   }
 }
 
@@ -322,8 +359,10 @@ impl Renderer {
     &'fonts self,
     fonts: &'fonts Fonts,
     mut options: RenderAnimationOptions,
+    warnings: &Warnings,
   ) -> Result<Vec<(takumi_raster::RenderOptions<'fonts>, u32)>, JsValue> {
     let images = decode_images(
+      warnings,
       &self.cache,
       options.images.take().as_deref().unwrap_or_default(),
     );
@@ -332,9 +371,10 @@ impl Renderer {
         .into_iter()
         .map(|scene| (scene.node, scene.duration_ms)),
       css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      read_source,
+      |source, cache, pass| read_source(source, cache, pass, warnings),
     )?;
     let stylesheet = stylesheet(
+      warnings,
       &self.cache,
       css,
       options.keyframes.take().unwrap_or_default(),

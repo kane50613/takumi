@@ -2540,13 +2540,13 @@ impl RenderNode {
     // The initial containing block's children are the root elements, which CSS Display 3 blockifies.
     let blockifies_children = root == MatchRoot::InitialContainingBlock;
     let matched_styles = match_stylesheets_in_containers(
-      &node,
+      (&node, root),
       &[parent_context.stylesheet()],
       parent_context.sizing.viewport,
       parent_context.cache().tailwind(),
       containers,
       parent_context.style.inherited_language(),
-      root,
+      parent_context.warnings(),
     );
     let mut list_item_counts = ListItemCounts::default();
 
@@ -4125,13 +4125,13 @@ impl PageContext {
 
     (!stylesheet.page_rules.is_empty()).then(|| {
       match_stylesheets_in_containers(
-        tree,
+        (tree, root_kind),
         &[stylesheet],
         parent_context.sizing.viewport,
         parent_context.cache().tailwind(),
         None,
         parent_context.style.inherited_language(),
-        root_kind,
+        parent_context.warnings(),
       )
     })
   }

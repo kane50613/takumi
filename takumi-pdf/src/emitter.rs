@@ -6,7 +6,7 @@ use std::collections::hash_map::Entry;
 use std::ptr;
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 #[cfg(feature = "images")]
 use takumi_core::resources::image::ImageSource;
@@ -21,6 +21,7 @@ use takumi_core::{
   style::BlurType,
 };
 use takumi_core::{
+  diagnostics::WarningKind,
   font_style::SizedFontStyle,
   geometry::{ComputedLayout as Layout, PathCommand, Point, Rect, Size},
   layout::{
@@ -112,8 +113,6 @@ struct RenderIssues {
   uncovered: Uncovered,
   /// The first failure worth stopping for.
   failure: Option<PdfError>,
-  /// The filter functions already warned about.
-  omitted_filters: FxHashSet<String>,
 }
 
 /// What every page of one document shares while it is emitted.
@@ -162,7 +161,6 @@ impl<'a> DocumentState<'a> {
       issues: RefCell::new(RenderIssues {
         uncovered,
         failure: None,
-        omitted_filters: FxHashSet::default(),
       }),
       lang,
       #[cfg(feature = "images")]
@@ -224,23 +222,19 @@ impl Emitter<'_> {
 
   /// Warns that `filter` is left out, once for the document.
   fn warn_omitted_filter(&self, filter: String, node: &RenderNode) {
-    let mut issues = self.document.issues.borrow_mut();
+    node.context.warnings().push_once(("filter", &filter), || {
+      let owner = node
+        .node
+        .as_ref()
+        .and_then(|node| node.tag_name())
+        .map_or_else(|| "an element".to_owned(), |tag| format!("<{tag}>"));
 
-    if issues.omitted_filters.contains(&filter) {
-      return;
-    }
-
-    let owner = node
-      .node
-      .as_ref()
-      .and_then(|node| node.tag_name())
-      .map_or_else(|| "an element".to_owned(), |tag| format!("<{tag}>"));
-
-    log::warn!(
-      target: "takumi::style",
-      "left out `{filter}` of the `filter` of {owner}, since a PDF cannot draw it."
-    );
-    issues.omitted_filters.insert(filter);
+      WarningKind::UnsupportedValue {
+        message: format!(
+          "left out `{filter}` of the `filter` of {owner}, since a PDF cannot draw it."
+        ),
+      }
+    });
   }
 
   /// The image to draw, or nothing and a kept failure.

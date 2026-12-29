@@ -7,7 +7,7 @@
 use std::fs;
 
 use takumi::prelude::{Length::*, *};
-use takumi_svg::{SvgOptions, render};
+use takumi::{prelude::SvgOptions, render_svg as render};
 
 use crate::test_utils::{generated_path, rasterize_svg, repo_base_path};
 

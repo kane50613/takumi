@@ -9,3 +9,4 @@ export {
   readBodyLimited,
 } from "./fetch";
 export * from "./images";
+export type { TakumiWarning, WarningOptions } from "./warning";

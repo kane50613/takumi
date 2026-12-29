@@ -156,12 +156,18 @@ fn bench_last_frame(c: &mut Criterion) {
 
       group.bench_function(BenchmarkId::new(format, frames), |b| {
         b.iter(|| {
-          black_box(animated.frame_at_time_covering(
-            last_frame_ms,
-            SIZE,
-            SIZE,
-            ImageScalingAlgorithm::Auto,
-          ))
+          black_box(
+            animated
+              .sample(
+                last_frame_ms,
+                SIZE,
+                SIZE,
+                ImageScalingAlgorithm::Auto,
+                None,
+                &takumi_core::diagnostics::Warnings::empty(),
+              )
+              .0,
+          )
         })
       });
     }

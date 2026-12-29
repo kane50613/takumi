@@ -185,8 +185,6 @@ macro_rules! wasm_renderer {
       /// Creates a renderer with the bundled last-resort fonts.
       #[wasm_bindgen(constructor)]
       pub fn new(options: Option<RendererOptionsType>) -> Result<$renderer, js_sys::Error> {
-        WarningLog::print_to_console();
-
         let options: RendererOptions = options
           .map(|options| from_value(options.into()).map_err(map_error))
           .transpose()?

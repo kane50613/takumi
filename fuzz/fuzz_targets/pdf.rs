@@ -27,5 +27,5 @@ fuzz_target!(|html: &str| {
     .stylesheet(stylesheet.into())
     .build();
 
-  let _ = takumi_pdf::render(options);
+  let _ = takumi_pdf::render(options, &takumi_core::diagnostics::Warnings::empty());
 });

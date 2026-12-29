@@ -1,6 +1,7 @@
 //! The parse a needs pass leaves for the render that follows.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use takumi_core::diagnostics::{Warning, Warnings};
 use takumi_core::layout::node::Node;
 
 /// What a source text holds: the node tree, and the CSS of its `<style>` elements.
@@ -24,7 +25,7 @@ struct CachedSource {
 
 #[derive(Default)]
 struct ParseState {
-  parsed: Option<ParsedSource>,
+  parsed: Option<(ParsedSource, Vec<Warning>)>,
   rendered: bool,
 }
 
@@ -49,7 +50,8 @@ impl SourceCache {
     kind: SourceKind,
     text: String,
     pass: Pass,
-    parse: impl FnOnce(&str) -> Result<ParsedSource, E>,
+    output: &Warnings,
+    parse: impl FnOnce(&str, &Warnings) -> Result<ParsedSource, E>,
   ) -> Result<ParsedSource, E> {
     let entry = {
       let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -68,20 +70,20 @@ impl SourceCache {
     };
 
     let mut state = entry.state.lock().unwrap_or_else(PoisonError::into_inner);
-    if pass == Pass::Render && !state.rendered {
-      let tree = match state.parsed.take() {
-        Some(tree) => tree,
-        None => parse(&entry.text)?,
-      };
+    let consume = pass == Pass::Render && !state.rendered;
+    let (tree, warnings) = match state.parsed.take() {
+      Some(parsed) => parsed,
+      None => {
+        let (result, warnings) = Warnings::collect(|w| parse(&entry.text, w));
+        (result.inspect_err(|_| output.replay(&warnings))?, warnings)
+      }
+    };
+    output.replay(&warnings);
+    if consume {
       state.rendered = true;
-      return Ok(tree);
+    } else {
+      state.parsed = Some((tree.clone(), warnings));
     }
-
-    if let Some(tree) = &state.parsed {
-      return Ok(tree.clone());
-    }
-    let tree = parse(&entry.text)?;
-    state.parsed = Some(tree.clone());
     Ok(tree)
   }
 }
@@ -108,10 +110,16 @@ mod tests {
         let both = &both;
         scope.spawn(move || {
           cache
-            .parse(SourceKind::Html, text.into(), Pass::Render, |s| {
-              both.wait();
-              Ok::<_, ()>((Node::text(s), Vec::new()))
-            })
+            .parse(
+              SourceKind::Html,
+              text.into(),
+              Pass::Render,
+              &Warnings::empty(),
+              |s, _| {
+                both.wait();
+                Ok::<_, ()>((Node::text(s), Vec::new()))
+              },
+            )
             .unwrap();
         });
       }
@@ -126,11 +134,17 @@ mod tests {
       for _ in 0..8 {
         scope.spawn(|| {
           cache
-            .parse(SourceKind::Html, "a".into(), Pass::Needs, |s| {
-              calls.fetch_add(1, Ordering::Relaxed);
-              thread::yield_now();
-              Ok::<_, ()>((Node::text(s), Vec::new()))
-            })
+            .parse(
+              SourceKind::Html,
+              "a".into(),
+              Pass::Needs,
+              &Warnings::empty(),
+              |s, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                thread::yield_now();
+                Ok::<_, ()>((Node::text(s), Vec::new()))
+              },
+            )
             .unwrap();
         });
       }
@@ -144,7 +158,7 @@ mod tests {
     let parses = Cell::new(0);
     let read = |kind, text: &str, pass| {
       cache
-        .parse(kind, text.to_owned(), pass, |s| {
+        .parse(kind, text.to_owned(), pass, &Warnings::empty(), |s, _| {
           parses.set(parses.get() + 1);
           Ok::<_, ()>((Node::text(s), Vec::new()))
         })

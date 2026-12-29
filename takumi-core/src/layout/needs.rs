@@ -23,10 +23,7 @@ use crate::{
     tree::RenderNode,
   },
   resources::image::{ImageSource, is_svg_like},
-  style::{
-    BackgroundImage, Display, Float, FontFamilyToken, FontVariantCaps, GenericFamilyType,
-    IgnoredDeclaration, find_keyframes,
-  },
+  style::{BackgroundImage, Display, Float, FontVariantCaps, IgnoredDeclaration, find_keyframes},
   text::character::{treat_as_space, treat_as_zero_width_space},
 };
 
@@ -403,22 +400,11 @@ impl NeedsCollector {
   fn add_text(&mut self, context: &RenderContext, font: &Font, text: &str) {
     let fonts = context.fonts();
     let list = &font.fallback_list;
-    let is_preset = context.style.inherited_data.font_family.is_preset();
+    let is_preset = font.description.fallback.family.is_preset;
 
     if self.checked.insert((Rc::as_ptr(list), is_preset)) {
       let key = &font.description.fallback;
-      let missing = key
-        .family
-        .tokens()
-        .iter()
-        .take_while(|family| fonts.family_faces(family, &key.selection).is_none())
-        .filter_map(|family| match family {
-          FontFamilyToken::Owned(name) => Some(name.as_str()),
-          FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace) if !is_preset => {
-            Some(generic.keyword())
-          }
-          FontFamilyToken::Generic(_) => None,
-        });
+      let missing = fonts.missing_requested_families(key, is_preset);
 
       for family in missing.chain(fonts.missing_fallback_families(&key.selection)) {
         if self.unresolved.insert(fold_family_name(family)) {
@@ -541,7 +527,10 @@ fn is_variation_selector(character: char) -> bool {
 
 /// Hands `visit` each URL the box's backgrounds, mask, list marker, and `@keyframes` draw an image
 /// from, with what names it.
-pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMut(&str, &str)) {
+pub(crate) fn for_each_style_image(
+  context: &RenderContext,
+  mut visit: impl FnMut(&'static str, &str),
+) {
   let style = &context.style;
 
   for (property, images) in [
