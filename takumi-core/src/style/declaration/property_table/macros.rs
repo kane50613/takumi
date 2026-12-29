@@ -208,15 +208,12 @@ macro_rules! define_style {
       }
 
       impl PropertyId {
-        pub(super) fn from_normalized_name(name: &str) -> Self {
-          match name {
-            $($(stringify!($longhand) => Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
-            $(stringify!($transient) => Self::Longhand(LonghandId::[<$transient:camel>]),)*
-            $(stringify!($shorthand) => Self::Shorthand(ShorthandId::[<$shorthand:camel>]),)*
-            "all" => Self::All,
-            _ => Self::Ignored,
-          }
-        }
+        pub(super) const NAMED: &[Self] = &[
+          $($(Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
+          $(Self::Longhand(LonghandId::[<$transient:camel>]),)*
+          $(Self::Shorthand(ShorthandId::[<$shorthand:camel>]),)*
+          Self::All,
+        ];
 
         /// Longhands this property expands into (shorthand-expansion targets; unrelated to `!important`).
         pub(crate) fn target_longhands(self) -> PropertyMask {

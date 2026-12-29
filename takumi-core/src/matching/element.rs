@@ -20,7 +20,7 @@ use crate::{
   layout::node::{HtmlTag, Node, NodeKind},
   style::{
     Direction,
-    rules::selector::{FormState, Ident, PseudoClass, SelectorImpl},
+    rules::selector::{FormState, Ident, PseudoClass, SelectorImpl, hash_ascii_case_insensitive},
     tw::TailwindCache,
   },
 };
@@ -245,15 +245,6 @@ impl<'a> StyleArena<'a> {
 
     index
   }
-}
-
-fn hash_ascii_case_insensitive(value: &str) -> u32 {
-  let mut hash = 0x811c_9dc5u32;
-  for byte in value.as_bytes() {
-    hash ^= u32::from(byte.to_ascii_lowercase());
-    hash = hash.wrapping_mul(0x0100_0193);
-  }
-  hash
 }
 
 impl<'a> StyleNode<'a> {
