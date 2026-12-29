@@ -33,13 +33,13 @@ use crate::{
     constraint_space::CacheSlot,
     counters::{CountersAttachmentContext, ListItemCounter},
     floats_utils::Float as LayoutFloat,
-    grid::{grid_layout_algorithm::GridGeometry, layout_grid::LayoutGrid},
+    grid::layout_grid::LayoutGrid,
     inline::{
-      FragmentItems, InlineContentKind, InlineOutOfFlow,
+      InlineContentKind, InlineOutOfFlow,
       inline_node::InlineNode,
       inline_node_data::{InlineData, InlineNodeData},
     },
-    layout_result::{OutOfFlowCandidate, PlacedChild, StaticPosition},
+    layout_result::{FragmentContent, OutOfFlowCandidate, PlacedChild, StaticPosition},
     layout_style::{LayoutLength, LayoutStyle},
     layout_view::LayoutView,
     length_utils::margins_for,
@@ -48,7 +48,7 @@ use crate::{
     },
     node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData, select_image_sources},
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
-    table::{ColumnConstraints, HiddenParts, TABLE_CELL_TAGS, TableFragment, TableStructure},
+    table::{ColumnConstraints, HiddenParts, TABLE_CELL_TAGS, TableStructure},
     text_control::{TextControl, TextControlBox},
   },
   layout_unit::{BoxStrut, LayoutUnit},
@@ -157,8 +157,6 @@ pub struct LayoutResults {
   /// can share their block's lines without taking a layout input or fragment.
   slots: Vec<u32>,
   pub(in crate::layout) nodes: Vec<LayoutResultNode>,
-  /// Each laid-out table's paint data, by node.
-  pub(in crate::layout) tables: FxHashMap<usize, Vec<TableFragment>>,
   /// The cells and rows layout hid, which paint nothing.
   pub(in crate::layout) hidden: FxHashSet<usize>,
   /// The boxes each box positioned as their containing block.
@@ -400,8 +398,6 @@ pub(crate) struct LayoutInput<'r> {
   /// Its children in layout order, or for an inline formatting context the out-of-flow boxes in
   /// its inline content.
   pub(crate) children: Rc<[NodeId]>,
-  /// The grid this node last laid out, which places its out-of-flow children in their areas.
-  pub(crate) grid_geometry: Option<Rc<GridGeometry>>,
   /// What a grid keeps across its layouts, Blink's `LayoutGrid`.
   pub(crate) layout_grid: LayoutGrid,
   /// The out-of-flow boxes this node is the containing block for.
@@ -422,7 +418,7 @@ pub(crate) type Fragments = SmallVec<[BoxFragment; 1]>;
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct BoxFragment {
-  pub(crate) items: Option<Rc<FragmentItems>>,
+  pub(crate) content: Option<FragmentContent>,
   pub(crate) layout: ComputedLayout,
   /// Blink's `IsLineClampClippedFloat` of the layout that placed it.
   pub(crate) is_line_clamp_clipped_float: bool,
@@ -675,7 +671,6 @@ impl LayoutInput<'_> {
       is_atomic_inline: false,
       table_box: TableBoxStyle::default(),
       children: Rc::new([]),
-      grid_geometry: None,
       layout_grid: LayoutGrid::default(),
       claims,
       #[cfg(feature = "fragmentation")]
@@ -919,7 +914,7 @@ impl LayoutTree<'_> {
   fn release_finished(&mut self, releases: &mut Releases, laid: usize, finished: Finished) {
     match finished {
       Finished::Items { node, fragment } => {
-        self.results.node_mut(node).fragments[fragment].items = None;
+        self.results.node_mut(node).fragments[fragment].content = None;
       }
       Finished::Ended(node) => {
         if self.node_state(node).ended_by.map(NonZeroUsize::get) != Some(laid) {
@@ -1583,18 +1578,6 @@ impl<'r> LayoutTree<'r> {
     columns: Rc<ColumnConstraints>,
   ) {
     self.table_columns.insert(usize::from(table), columns);
-  }
-
-  pub(in crate::layout) fn set_table_fragment(
-    &mut self,
-    table: NodeId,
-    fragment_index: usize,
-    fragment: TableFragment,
-  ) {
-    let fragments = self.results.tables.entry(usize::from(table)).or_default();
-
-    fragments.truncate(fragment_index);
-    push_tight(fragments, fragment);
   }
 
   /// Changes what `node`'s part in a table changes in its styles.

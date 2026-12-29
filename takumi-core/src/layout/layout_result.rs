@@ -9,6 +9,7 @@ use crate::{
     constraint_space::{AdjoiningObjectTypes, ConstraintSpace},
     exclusions::exclusion_space::ExclusionSpace,
     fragmentation_layout_input::FragmentationLayoutInput,
+    grid::grid_layout_algorithm::GridGeometry,
     inline::FragmentItems,
     layout_style::LayoutStyle,
     logical_rect::{LogicalOffset, LogicalSize},
@@ -288,13 +289,19 @@ pub(crate) struct PlacedChild {
 /// The paint data that belongs to this result alone.
 #[derive(Clone)]
 pub(crate) enum FragmentContent {
+  Grid(Rc<GridGeometry>),
   Inline(Rc<FragmentItems>),
   Table(Rc<(TableFragment, Rc<HiddenParts>)>),
 }
 
 impl std::fmt::Debug for FragmentContent {
   fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    #[cfg(test)]
+    if let Self::Inline(items) = self {
+      return items.fmt(fmt);
+    }
     fmt.write_str(match self {
+      Self::Grid(_) => "Grid",
       Self::Inline(_) => "Inline",
       Self::Table(_) => "Table",
     })
@@ -304,6 +311,7 @@ impl std::fmt::Debug for FragmentContent {
 impl PartialEq for FragmentContent {
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
+      (Self::Grid(a), Self::Grid(b)) => Rc::ptr_eq(a, b),
       (Self::Inline(a), Self::Inline(b)) => Rc::ptr_eq(a, b),
       (Self::Table(a), Self::Table(b)) => Rc::ptr_eq(a, b),
       _ => false,

@@ -12,6 +12,7 @@ use crate::{
   geometry::{ComputedLayout, NodeId, Size},
   layout::{
     inline::FragmentItems,
+    layout_result::FragmentContent,
     table::TableFragment,
     tree::{Fragments, LayoutResults, OrderedChild, StitchedFragment},
   },
@@ -370,11 +371,10 @@ impl<'a> LayoutView<'a> {
 
   /// The paint data of a table's fragment.
   pub fn table_fragment(self, node_id: NodeId, fragment_index: usize) -> Option<&'a TableFragment> {
-    self
-      .results()
-      .tables
-      .get(&usize::from(node_id))?
-      .get(fragment_index)
+    match self.content(node_id, fragment_index)? {
+      FragmentContent::Table(data) => Some(&data.0),
+      _ => None,
+    }
   }
 
   /// Blink's `IsHiddenForPaint`: whether layout hid the box `node_id`.
@@ -409,13 +409,20 @@ impl<'a> LayoutView<'a> {
 
   /// The lines of the fragment the parent placed.
   pub(crate) fn fragment_items(self, node: NodeId, index: usize) -> Option<&'a FragmentItems> {
+    match self.content(node, index)? {
+      FragmentContent::Inline(items) => Some(items),
+      _ => None,
+    }
+  }
+
+  fn content(self, node: NodeId, index: usize) -> Option<&'a FragmentContent> {
     self
       .results()
       .get(node)?
       .fragments
       .get(index)?
-      .items
-      .as_deref()
+      .content
+      .as_ref()
   }
 
   fn parts(self, node_id: NodeId) -> Result<(&'a Fragments, &'a [OrderedChild])> {

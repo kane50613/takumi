@@ -876,25 +876,19 @@ impl<'r> LayoutTree<'r> {
     {
       self.add_inline_box_children(node, &result.children);
     }
-    let items = match &result.content {
-      Some(FragmentContent::Inline(items)) => Some(Rc::clone(items)),
-      Some(FragmentContent::Table(data)) => {
-        self.set_table_fragment(node, fragment_index, data.0.clone());
-        self.set_hidden_parts(node, Rc::clone(&data.1));
-        if let Some(structure) = self.table_structure(node) {
-          for &column in &structure.columns {
-            self.hide(column);
-          }
+    if let Some(FragmentContent::Table(data)) = &result.content {
+      self.set_hidden_parts(node, Rc::clone(&data.1));
+      if let Some(structure) = self.table_structure(node) {
+        for &column in &structure.columns {
+          self.hide(column);
         }
-        None
       }
-      None => None,
-    };
+    }
     self.set_fragment(
       node,
       fragment_index,
       BoxFragment {
-        items,
+        content: result.content.clone(),
         layout: result.computed_layout(location),
         is_line_clamp_clipped_float: result.is_line_clamp_clipped_float,
         is_hidden_due_to_layout: result.is_hidden_due_to_layout,
@@ -1157,11 +1151,7 @@ impl<'r> LayoutTree<'r> {
         None => part,
       };
 
-      candidates.extend(self.lay_out_out_of_flow(
-        part,
-        vec![candidate],
-        Some(&mut result.children),
-      ));
+      candidates.extend(self.lay_out_out_of_flow(part, vec![candidate], Some(result)));
     }
 
     candidates
@@ -1235,11 +1225,14 @@ mod tests {
     assert_ne!(positioned.location, wide.children[1].location);
     assert!(tree.hoisted_children_of(NodeId::ROOT).is_empty());
     assert!(!tree.output(text.node).fragments[0].is_laid_out);
-    assert!(tree.output(text.node).fragments[0].items.is_none());
+    assert!(tree.output(text.node).fragments[0].content.is_none());
     tree.place_child(NodeId::ROOT, 0, 0, Default::default(), &narrow);
     let fragment = &tree.output(text.node).fragments[0];
     assert_eq!(fragment.layout, text.result.computed_layout(text.location));
-    assert!(fragment.items.is_some());
+    assert!(matches!(
+      fragment.content,
+      Some(super::FragmentContent::Inline(_))
+    ));
     assert_eq!(tree.hoisted_children_of(NodeId::ROOT), [positioned.node]);
     assert_eq!(
       tree.output(positioned.node).fragments[0].layout,
