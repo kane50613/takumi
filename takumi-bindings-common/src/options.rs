@@ -233,19 +233,16 @@ pub enum OutputFormat {
 }
 
 impl OutputFormat {
-  /// The raster format, `None` for raw pixels. WebP is lossless unless a `quality` is given
-  /// without `lossless`, and always lossless on wasm.
+  /// The raster format, `None` for raw pixels. WebP defaults to lossless.
+  /// An explicit `lossless` takes precedence over `quality`.
   pub fn raster(self, quality: Option<u8>, lossless: Option<bool>) -> Option<RasterOutputFormat> {
     let quality_or_default = || quality.map_or_else(Quality::default, Quality::new);
 
     Some(match self {
       Self::WebP if webp_lossless(quality, lossless) => RasterOutputFormat::WebPLossless,
-      #[cfg(not(target_arch = "wasm32"))]
       Self::WebP => RasterOutputFormat::WebP {
         quality: quality_or_default(),
       },
-      #[cfg(target_arch = "wasm32")]
-      Self::WebP => RasterOutputFormat::WebPLossless,
       Self::Png => RasterOutputFormat::Png,
       Self::Jpeg => RasterOutputFormat::Jpeg {
         quality: quality_or_default(),
@@ -275,23 +272,16 @@ pub enum AnimationOutputFormat {
 }
 
 impl AnimationOutputFormat {
-  /// The raster animation format. WebP is lossless unless a `quality` is given without
-  /// `lossless`, and always lossless on wasm.
+  /// The raster animation format. WebP defaults to lossless.
+  /// An explicit `lossless` takes precedence over `quality`.
   pub fn raster(self, quality: Option<u8>, lossless: Option<bool>) -> AnimationFormat {
     match self {
-      #[cfg(not(target_arch = "wasm32"))]
       Self::WebP => AnimationFormat::WebP(
         AnimatedWebpOptions::builder()
           .lossless(webp_lossless(quality, lossless))
           .quality(quality.unwrap_or(75))
           .build(),
       ),
-      #[cfg(target_arch = "wasm32")]
-      Self::WebP => {
-        let _ = (quality, lossless);
-
-        AnimationFormat::WebP(AnimatedWebpOptions::default())
-      }
       Self::APng => AnimationFormat::Apng(AnimatedPngOptions::default()),
       Self::Gif => AnimationFormat::Gif(AnimatedGifOptions::default()),
     }
