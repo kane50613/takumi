@@ -31,8 +31,9 @@ use crate::{
   },
 };
 
-use super::LayoutTree;
 use super::render_node::{NodeOrigin, RenderNode};
+use super::{LayoutTree, RecentStyles};
+use crate::{geometry::Rect, layout::table::TableStructure, layout_unit::BoxStrut};
 
 impl RenderNode {
   /// An anonymous box laid out with `layout_style` instead of its computed style.
@@ -360,17 +361,90 @@ impl RenderNode {
       Leave(&'a mut usize),
     }
 
-    let mut stack = vec![Visit::Enter(self)];
+    let mut stack = vec![Visit::Enter(&mut *self)];
     let mut order = 0;
     while let Some(visit) = stack.pop() {
       match visit {
         Visit::Enter(node) => {
           node.order = order;
+          node.layout_style = None;
+          node.table = None;
           order += 1;
           stack.push(Visit::Leave(&mut node.subtree_end));
           stack.extend(node.children.iter_mut().flatten().rev().map(Visit::Enter));
         }
         Visit::Leave(end) => *end = order,
+      }
+    }
+    let mut styles = RecentStyles::default();
+    let mut pending = vec![self];
+    while let Some(node) = pending.pop() {
+      let display = node.context.style.base_data.display;
+      if display.is_table() {
+        let table = TableStructure::of(node, 0);
+        node.resolve_table_styles(&mut styles, &table);
+        node.table = Some(Rc::new(table));
+      } else if node.layout_style.is_none() {
+        node.resolve_layout_style(&mut styles, |_| {});
+      }
+      pending.extend(node.children.iter_mut().flatten().rev());
+    }
+  }
+
+  fn resolve_layout_style(
+    &mut self,
+    styles: &mut RecentStyles<LayoutStyle>,
+    adjust: impl FnOnce(&mut LayoutStyle),
+  ) {
+    let mut style = self.layout_box_style(&self.context.sizing);
+    adjust(&mut style);
+    self.layout_style = Some(styles.share(style));
+  }
+
+  fn resolve_table_styles(
+    &mut self,
+    styles: &mut RecentStyles<LayoutStyle>,
+    table: &TableStructure,
+  ) {
+    let border = |b: BoxStrut| Rect {
+      left: b.left.to_float(),
+      right: b.right.to_float(),
+      top: b.top.to_float(),
+      bottom: b.bottom.to_float(),
+    };
+    self.resolve_layout_style(styles, |style| {
+      if table.borders.is_collapsed {
+        style.border = border(table.borders.table_border());
+        style.padding = Rect::all(LayoutLength::Fixed(0.0));
+      }
+    });
+    let children = self.children.as_deref_mut().unwrap_or_default();
+    let part = |style: &mut LayoutStyle| {
+      style.border = border(BoxStrut::ZERO);
+      style.padding = Rect::all(LayoutLength::Fixed(0.0));
+    };
+    for ((index, _), section) in table.grouped.sections().zip(&table.sections) {
+      let group = &mut children[index];
+      group.resolve_layout_style(styles, part);
+      for (row, row_part) in group.children.iter_mut().flatten().zip(&section.rows) {
+        row.resolve_layout_style(styles, part);
+        for (cell, cell_part) in row.children.iter_mut().flatten().zip(&row_part.cells) {
+          cell.resolve_layout_style(styles, |style| {
+            style.border = border(cell_part.borders);
+            style.size = Size::all(LayoutLength::Auto);
+            style.min_size = Size::all(LayoutLength::Auto);
+            style.max_size = Size::all(LayoutLength::Auto);
+            style.margin = Rect::all(LayoutLength::Fixed(0.0));
+          });
+        }
+      }
+    }
+    for &index in &table.grouped.columns {
+      let column = &mut children[index];
+      let hide = |style: &mut LayoutStyle| style.display = Display::None;
+      column.resolve_layout_style(styles, hide);
+      for child in column.children.iter_mut().flatten() {
+        child.resolve_layout_style(styles, hide);
       }
     }
   }
@@ -481,7 +555,6 @@ impl RenderNode {
       &mut list_item_counts,
     );
 
-    tree.number_boxes();
     tree.make_root_element();
     if blockifies_children {
       for child in tree.children.iter_mut().flatten() {
@@ -493,6 +566,7 @@ impl RenderNode {
     } else {
       tree.propagate_background_to_canvas();
     }
+    tree.number_boxes();
     tree
   }
 

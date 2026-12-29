@@ -283,13 +283,13 @@ impl TableLayoutAlgorithm<'_, '_> {
       return true;
     }
 
-    let style = Rc::clone(self.tree.layout_style_rc(footer));
+    let style = self.tree.layout_style(footer);
     let fragmentainer_block_offset = self.builder.fragmentainer_offset(true) + offset;
 
     move_past_breakpoint(
       self.space,
       &mut self.builder.clone(),
-      Some((footer, &style)),
+      Some((footer, style)),
       result,
       fragmentainer_block_offset,
       BreakAppeal::LastResort,
@@ -299,12 +299,12 @@ impl TableLayoutAlgorithm<'_, '_> {
 
   /// Breaks before a repeated footer that does not fit, as a last resort.
   pub(super) fn break_before_repeated_footer(&mut self, footer: NodeId, result: &LayoutResult) {
-    let style = Rc::clone(self.tree.layout_style_rc(footer));
+    let style = self.tree.layout_style(footer);
 
     break_before_child(
       self.space,
       &mut self.builder,
-      Some((footer, &style)),
+      Some((footer, style)),
       Some(result),
       BreakAppeal::LastResort,
       false,
@@ -472,13 +472,13 @@ impl TableLayoutAlgorithm<'_, '_> {
       return Ok(false);
     }
 
-    let style = Rc::clone(self.tree.layout_style_rc(child));
+    let style = self.tree.layout_style(child);
     let fragmentainer_block_offset = self.builder.fragmentainer_offset(true) + offset;
 
     break_before_child_if_needed(
       self.space,
       &mut self.builder,
-      (child, &style),
+      (child, style),
       result,
       fragmentainer_block_offset,
       has_container_separation,
@@ -501,11 +501,11 @@ impl TableLayoutAlgorithm<'_, '_> {
       location,
       result: Rc::clone(result),
     });
-    let style = Rc::clone(self.tree.layout_style_rc(child));
+    let style = self.tree.layout_style(child);
 
     self
       .builder
-      .add_result(self.space, &style, result, location.y);
+      .add_result(self.space, style, result, location.y);
   }
 
   /// Takes in the break values of `child` measured as `result`, which a measure places nowhere.
@@ -514,9 +514,9 @@ impl TableLayoutAlgorithm<'_, '_> {
       return;
     }
 
-    let style = Rc::clone(self.tree.layout_style_rc(child));
+    let style = self.tree.layout_style(child);
 
-    self.builder.propagate_child_break_values(result, &style);
+    self.builder.propagate_child_break_values(result, style);
   }
 
   pub(super) fn resumes_past_block_end(token: &ChildBreakToken) -> bool {

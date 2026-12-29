@@ -58,15 +58,15 @@ impl<'t, 'r> TableSectionLayoutAlgorithm<'t, 'r> {
     let node = data.structure.sections[section].node;
     #[cfg(feature = "fragmentation")]
     let builder = {
-      let style = Rc::clone(tree.layout_style_rc(node));
+      let style = tree.layout_style(node);
       let mut builder = BoxFragmentBuilder::new(
         space,
-        &style,
+        style,
         LogicalBoxStrut::default(),
         input.break_token.clone(),
       );
 
-      setup_fragment_builder_for_fragmentation(space, &style, data.inline_size, &mut builder);
+      setup_fragment_builder_for_fragmentation(space, style, data.inline_size, &mut builder);
       builder
     };
 
@@ -324,13 +324,13 @@ impl TableSectionLayoutAlgorithm<'_, '_> {
       return Ok(false);
     }
 
-    let style = Rc::clone(self.tree.layout_style_rc(row));
+    let style = self.tree.layout_style(row);
     let fragmentainer_block_offset = self.builder.fragmentainer_offset(true) + offset;
 
     break_before_child_if_needed(
       self.space,
       &mut self.builder,
-      (row, &style),
+      (row, style),
       result,
       fragmentainer_block_offset,
       has_container_separation,

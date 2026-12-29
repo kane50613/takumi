@@ -139,7 +139,7 @@ fn clamped_baseline(
   block_size: LayoutUnit,
 ) -> Option<LayoutUnit> {
   baseline.map(|baseline| {
-    if item.style.is_scroll_container() {
+    if item.is_scroll_container {
       baseline.min(block_size).max(LayoutUnit::ZERO)
     } else {
       baseline

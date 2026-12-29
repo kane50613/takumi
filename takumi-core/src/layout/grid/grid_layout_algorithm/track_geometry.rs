@@ -150,9 +150,10 @@ pub(super) fn compute_out_of_flow_item_containing_rect(
   layout_data: &GridLayoutData,
   padding_box_rect: LogicalRect,
   item: &mut GridItemData,
+  style: &crate::layout::layout_style::LayoutStyle,
 ) -> LogicalRect {
-  item.compute_out_of_flow_item_placement(&layout_data.columns, placement_data);
-  item.compute_out_of_flow_item_placement(&layout_data.rows, placement_data);
+  item.compute_out_of_flow_item_placement(&layout_data.columns, placement_data, style);
+  item.compute_out_of_flow_item_placement(&layout_data.rows, placement_data, style);
 
   let mut rect = padding_box_rect;
   let edges = |placement: GridItemIndices,

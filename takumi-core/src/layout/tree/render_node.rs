@@ -46,6 +46,8 @@ pub struct RenderNode {
   pub origin: NodeOrigin,
   /// Child render nodes.
   pub children: Option<Box<[RenderNode]>>,
+  pub(in crate::layout) layout_style: Option<Rc<LayoutStyle>>,
+  pub(in crate::layout) table: Option<Rc<crate::layout::table::TableStructure>>,
   pub(crate) layout_style_override: Option<Rc<LayoutStyle>>,
   /// Text for an anonymous inline-text wrapper.
   pub anonymous_text_content: Option<String>,
@@ -175,6 +177,8 @@ impl RenderNode {
       origin,
       children,
       layout_style_override: None,
+      layout_style: None,
+      table: None,
       anonymous_text_content: None,
       alternative_text: None,
       force_inline_layout: false,
