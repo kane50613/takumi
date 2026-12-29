@@ -1,8 +1,10 @@
 ---
 packages:
-  takumi: patch
+  "@takumi-rs/wasm": patch
+  takumi-pdf: patch
+  takumi-paint: patch
 ---
 
-# WASM renderers share font and cache methods
+# Smaller WebAssembly downloads
 
-The image, PDF and paint renderers accept the same font registrations and cache options as before. You can keep using `registerFont`, `unregisterFont` and `clearFonts` on each renderer.
+The WebAssembly modules for images, PDFs and paint commands each take fewer bytes to download.

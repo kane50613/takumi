@@ -143,7 +143,7 @@
     "build:js": "tsdown",
     "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check"
   },
   "dependencies": {
     "@takumi-rs/helpers": "workspace:*"

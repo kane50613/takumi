@@ -54,7 +54,7 @@ use crate::writer::image::Image as PdfImage;
 use crate::{
   chunks::{ResolvedChunk, SceneChunks},
   filter::{ColorFilter, filtered, omitted_filters, unsupported_filter},
-  glyph::{ColorGlyphs, PdfGlyph, Uncovered, run_glyphs},
+  glyph::{ColorGlyphs, PdfGlyph, Uncovered, readable, run_glyphs},
   inline::visit_inline_layout,
   options::{PT_PER_PX, PdfError},
   paint::{
@@ -1667,7 +1667,7 @@ impl Emitter<'_> {
 
     Some(GlyphRun {
       font,
-      text,
+      text: readable(text),
       glyphs,
       origin: Point::new(x + offset.x, y + offset.y),
       owned: !self.window.disowns_line(item),
@@ -2707,7 +2707,7 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
           origin,
           &glyphs,
           font,
-          text,
+          &text,
           run.glyph_run.font_size,
         );
       });
@@ -2865,7 +2865,7 @@ impl TextDevice<'_, '_, '_, '_> {
         }
         surface.set_fill(Some(background.fill.clone()));
         surface.set_stroke(background_stroke(shaped, &background.fill));
-        surface.draw_glyphs(origin, &glyphs, font.clone(), text, shaped.font_size, true);
+        surface.draw_glyphs(origin, &glyphs, font.clone(), &text, shaped.font_size, true);
         if background.clip.is_some() {
           surface.pop();
         }
@@ -2899,7 +2899,7 @@ impl TextDevice<'_, '_, '_, '_> {
               stroke.outline.line_join = LineJoin::Round;
               stroke
             }));
-            surface.draw_glyphs(origin, &glyphs, font.clone(), text, shaped.font_size, true);
+            surface.draw_glyphs(origin, &glyphs, font.clone(), &text, shaped.font_size, true);
             if let Some(colors) = &colors {
               colors.draw_outlines(surface);
             }
@@ -2930,7 +2930,7 @@ impl TextDevice<'_, '_, '_, '_> {
                     origin,
                     &glyphs,
                     font.clone(),
-                    text,
+                    &text,
                     shaped.font_size,
                     !owned,
                   );
@@ -2949,7 +2949,7 @@ impl TextDevice<'_, '_, '_, '_> {
                     origin,
                     &outlines,
                     font.clone(),
-                    text,
+                    &text,
                     shaped.font_size,
                     true,
                   );
@@ -2965,7 +2965,7 @@ impl TextDevice<'_, '_, '_, '_> {
               origin,
               &glyphs,
               font,
-              text,
+              &text,
               shaped.font_size,
               shadow_color.is_some() || !owned,
             );
@@ -3092,7 +3092,7 @@ fn draw_alpha(
 /// starts.
 struct GlyphRun<'r> {
   font: Font,
-  text: &'r str,
+  text: Cow<'r, str>,
   glyphs: Vec<PdfGlyph>,
   origin: Point<f32>,
   /// Whether this page owns the run's line and shows its text, not just its outlines.

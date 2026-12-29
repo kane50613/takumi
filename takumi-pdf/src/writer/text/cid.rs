@@ -400,9 +400,10 @@ impl CIDFont {
     let cmap = {
       let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
 
-      // For the .notdef glyph, it's fine if no mapping exists, since it is included
-      // even if it was not referenced in the text.
-      for g in 1..self.glyph_remapper.num_gids() {
+      // The subset holds .notdef even when no text uses it.
+      let first = u16::from(!matches!(self.cmap_entries.first(), Some(Some(_))));
+
+      for g in first..self.glyph_remapper.num_gids() {
         let entry = self.cmap_entries.get(g as usize).and_then(Option::as_ref);
         write_cmap_entry(&self.font, entry, sc, &mut cmap, g);
       }
