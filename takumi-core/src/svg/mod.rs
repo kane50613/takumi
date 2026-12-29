@@ -260,15 +260,20 @@ impl SvgDocument {
     id: &str,
     width: f32,
     height: f32,
-    cache: &Cache,
+    cache: Option<&Cache>,
   ) -> Option<Arc<SvgFilter>> {
     let host = SvgHost::Image {
       current_color: Some(AbsoluteColor::BLACK),
       fonts: None,
-      cache: Some(cache),
+      cache,
     };
 
-    layout::SvgLayout::new(self, host, self.declared_size()).filter_by_id(id, width, height)
+    layout::SvgLayout::new(self, host, self.declared_size()).filter_by_id(
+      id,
+      width,
+      height,
+      cache.is_some(),
+    )
   }
 
   /// The drawing ops of the document drawn in `host` at `viewport`, in its coordinates, and what

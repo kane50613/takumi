@@ -5,7 +5,6 @@
 use super::{PaintDevice, PaintRole, box_side::BoxSideRect};
 use crate::{
   Result,
-  context::RenderContext,
   geometry::{ComputedLayout, NodeId, Point, Rect, Size},
   layout::{
     border::BorderSide,
@@ -66,17 +65,15 @@ impl CellBackground {
 }
 
 /// A column's or column group's background and the cells it paints into.
-pub struct ColumnBackground {
-  /// The column's child-index path from the table.
-  pub path: Vec<usize>,
-  /// The column's context, whose background paints, at the table's paint offset.
-  pub context: RenderContext,
+pub struct ColumnBackground<'a> {
+  /// The column or group that paints the background.
+  pub node: &'a RenderNode,
   /// The cells under it, relative to the table.
   pub cells: Vec<CellBackground>,
 }
 
 /// How a box's shadows, background, and border paint when it is part of a table.
-pub enum TableDecorations {
+pub enum TableDecorations<'a> {
   /// Not a part of a table: it paints as any box does.
   None,
   /// A table, its decorations filling only `grid` and its columns' backgrounds its cells.
@@ -89,7 +86,7 @@ pub enum TableDecorations {
     /// Whether the table paints its own border.
     paints_border: bool,
     /// The column backgrounds, columns first and their groups after them in paint order.
-    columns: Vec<ColumnBackground>,
+    columns: Vec<ColumnBackground<'a>>,
   },
   /// A row or row group: its shadows, and its background into each of its cells.
   Part {
@@ -105,9 +102,9 @@ pub enum TableDecorations {
   },
 }
 
-impl TableDecorations {
+impl<'a> TableDecorations<'a> {
   /// How the box `paint` paints its decorations.
-  pub fn of(root: &RenderNode, results: LayoutView<'_>, paint: &NodePaint) -> Result<Self> {
+  pub fn of(root: &'a RenderNode, results: LayoutView<'_>, paint: &NodePaint) -> Result<Self> {
     let NodePaint {
       node_id,
       fragment_index,
@@ -123,7 +120,7 @@ impl TableDecorations {
         let Some(fragment) = results.table_fragment(node_id, fragment_index) else {
           return Ok(Self::None);
         };
-        let layout = results.fragment_layout(node_id, fragment_index)?;
+        let layout = paint.layout(results)?;
         let (grid_offset, grid_size) = fragment.grid_rect;
 
         Self::Table {
@@ -148,7 +145,7 @@ impl TableDecorations {
             y: grid_offset,
           },
           paints_border: !node.context.collapsed_borders,
-          columns: column_backgrounds(node, node_id, fragment_index, results, fragment)?,
+          columns: column_backgrounds(node, paint, results, fragment)?,
         }
       }
       Display::TableHeaderGroup
@@ -176,7 +173,12 @@ impl TableDecorations {
             results,
             row.node_id,
             row_fragment,
-            row_layout.location,
+            (
+              row_layout.location,
+              row_node
+                .paint_layout(paint.paint_offset, row_layout)
+                .location,
+            ),
             node.has_layer() || row_node.has_layer(),
             |_| true,
             &mut cells,
@@ -202,7 +204,7 @@ impl TableDecorations {
           results,
           node_id,
           fragment_index,
-          Point::ZERO,
+          (Point::ZERO, paint.paint_offset),
           section_has_layer || node.has_layer(),
           |_| true,
           &mut cells,
@@ -222,7 +224,7 @@ impl TableDecorations {
             .and_then(|end| root.node_at_path(&path[..end]))
             .is_some_and(RenderNode::has_layer)
         });
-        let layout = results.fragment_layout(node_id, fragment_index)?;
+        let layout = paint.layout(results)?;
 
         Self::Cell {
           paints_border: !node.context.collapsed_borders,
@@ -231,7 +233,7 @@ impl TableDecorations {
               offset: Point::ZERO,
               size: layout.size,
             },
-            layout,
+            || layout,
             ancestor_has_layer,
           ),
         }
@@ -262,7 +264,7 @@ fn collect_cells(
   results: LayoutView<'_>,
   row_id: NodeId,
   row_fragment_index: usize,
-  offset: Point<f32>,
+  (offset, row_origin): (Point<f32>, Point<f32>),
   parent_has_layer: bool,
   includes: impl Fn(NodeId) -> bool,
   cells: &mut Vec<CellBackground>,
@@ -292,7 +294,11 @@ fn collect_cells(
 
     cells.push(CellBackground {
       cell: cell_node
-        .background_clip(area, layout, parent_has_layer)
+        .background_clip(
+          area,
+          || cell_node.paint_layout(row_origin, layout),
+          parent_has_layer,
+        )
         .unwrap_or(area),
       area,
     });
@@ -303,13 +309,14 @@ fn collect_cells(
 
 /// Blink's `TablePainter::PaintBoxDecorationBackground` for `<col>` and `<colgroup>`: each one with
 /// a background, over the union of the table's sections, into the cells in its columns.
-fn column_backgrounds(
-  table: &RenderNode,
-  table_id: NodeId,
-  table_fragment_index: usize,
+fn column_backgrounds<'a>(
+  table: &'a RenderNode,
+  paint: &NodePaint,
   results: LayoutView<'_>,
   fragment: &TableFragment,
-) -> Result<Vec<ColumnBackground>> {
+) -> Result<Vec<ColumnBackground<'a>>> {
+  let table_id = paint.node_id;
+  let table_fragment_index = paint.fragment_index;
   let mut backgrounds = Vec::new();
   let (columns_origin, columns_size) = fragment.columns_rect;
 
@@ -357,6 +364,9 @@ fn column_backgrounds(
         continue;
       };
       let section_layout = results.fragment_layout(section.node_id, section_fragment)?;
+      let origin = section_node
+        .paint_layout(paint.paint_offset, section_layout)
+        .location;
 
       for row in results.ordered_children_in(section.node_id, section_fragment)? {
         let Some(row_node) = child(section_node, row.render_index) else {
@@ -372,7 +382,10 @@ fn column_backgrounds(
           results,
           row.node_id,
           row_fragment,
-          section_layout.location + row_layout.location,
+          (
+            section_layout.location + row_layout.location,
+            row_node.paint_layout(origin, row_layout).location,
+          ),
           section_node.has_layer() || row_node.has_layer(),
           |cell| {
             fragment.cell_column(cell).is_some_and(|index| {
@@ -384,16 +397,8 @@ fn column_backgrounds(
       }
     }
 
-    let context = column.context.clone();
-
-    context.enter_fragment(table.context.paint_offset(), context.fragment_index());
     backgrounds.push(ColumnBackground {
-      path: geometry
-        .path
-        .into_iter()
-        .filter(|index| *index != usize::MAX)
-        .collect(),
-      context,
+      node: column,
       cells: cells.into_iter().map(|cell| cell.under(area)).collect(),
     });
   }
@@ -419,16 +424,17 @@ impl RenderNode {
   fn background_clip(
     &self,
     area: CellArea,
-    layout: ComputedLayout,
+    layout: impl FnOnce() -> ComputedLayout,
     ancestor_has_layer: bool,
   ) -> Option<CellArea> {
     if !self.context.collapsed_borders || !(ancestor_has_layer || self.has_layer()) {
       return None;
     }
 
+    let layout = layout();
     let border = layout.border;
     let clip = snapped_rect(
-      self.context.box_paint_offset(layout),
+      layout.location,
       border.left,
       border.top,
       (area.size.width - border.left - border.right).max(0.0),

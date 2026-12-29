@@ -188,6 +188,8 @@ const png = await renderer.render("<div>News</div>", { width: 1200, height: 630 
 
 The default edge limit is 8,192 pixels. Animated WebP and WebP decoded without caching keep their format limit of 16,384 pixels unless you set `maxDimension`. For a trusted panorama, set `maxDimension: 12000`. A bitmap must still fit the 67,108,864-pixel raster limit. Use `maxPixels` to set a lower limit. An image that exceeds either limit is left out.
 
+A single-frame GIF is a still image. Only `maxDimension` and `maxPixels` apply to it.
+
 By default an animation keeps up to 1,024 frames and 268,435,456 pixels in total. Each frame costs at least one full canvas. The animation ends before the first frame that would exceed either limit. If the first frame alone exceeds a limit, the image is left out. These limits apply to each source separately. In `takumi-paint`, an image with explicit dimensions can still carry its original `src` in the paint tree. If another program decodes that source, its own limits apply.
 
 ## Prepare on your own renderer

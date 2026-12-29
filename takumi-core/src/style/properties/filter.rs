@@ -9,7 +9,6 @@ use std::sync::Arc;
 use crate::style::{ValueError, properties::filter_reference::FilterReference};
 use crate::{
   blur,
-  context::RenderContext,
   filter::TransferFunction,
   geometry::Point,
   scene::SceneBounds,
@@ -157,12 +156,11 @@ impl Filter {
   pub fn map_bounds(
     &self,
     bounds: SceneBounds,
-    context: &RenderContext,
+    sizing: &SizingContext,
     scale: Point<f32>,
     reference_box: SceneBounds,
     direction: MapDirection,
   ) -> SceneBounds {
-    let sizing = &context.sizing;
     // The decimated blur's reach at each scaled deviation, capped as Skia's `SkBlurImageFilter`
     // caps it, where cc's `MapStdDeviation` takes three of them.
     let spread = |sigma: f32| {
@@ -193,9 +191,7 @@ impl Filter {
         outset(spread(shadow.blur_radius.to_px(sizing, 1.0)), offset).union(bounds)
       }
       #[cfg(feature = "svg-raster")]
-      Filter::Reference(reference) => {
-        reference.map_bounds(bounds, context.cache(), reference_box, direction)
-      }
+      Filter::Reference(reference) => reference.map_bounds(bounds, reference_box, direction),
       _ => {
         let _ = reference_box;
 
@@ -213,7 +209,7 @@ impl Filter {
 pub fn expand_filter_bounds(
   filters: &[Filter],
   bounds: SceneBounds,
-  context: &RenderContext,
+  sizing: &SizingContext,
   transform: Affine,
 ) -> SceneBounds {
   in_filter_layer(
@@ -223,7 +219,7 @@ pub fn expand_filter_bounds(
     transform,
     |layer, reference_box, scale| {
       let map = |direction| {
-        map_filter_bounds_in_layer(filters, layer, context, scale, reference_box, direction)
+        map_filter_bounds_in_layer(filters, layer, sizing, scale, reference_box, direction)
       };
 
       map(MapDirection::Forward).union(map(MapDirection::Reverse))
@@ -239,7 +235,7 @@ pub fn map_filter_bounds(
   filters: &[Filter],
   bounds: SceneBounds,
   reference_box: SceneBounds,
-  context: &RenderContext,
+  sizing: &SizingContext,
   transform: Affine,
   direction: MapDirection,
 ) -> SceneBounds {
@@ -249,7 +245,7 @@ pub fn map_filter_bounds(
     reference_box,
     transform,
     |layer, reference_box, scale| {
-      map_filter_bounds_in_layer(filters, layer, context, scale, reference_box, direction)
+      map_filter_bounds_in_layer(filters, layer, sizing, scale, reference_box, direction)
     },
   )
 }
@@ -288,13 +284,13 @@ fn in_filter_layer(
 pub fn map_filter_bounds_in_layer(
   filters: &[Filter],
   bounds: SceneBounds,
-  context: &RenderContext,
+  sizing: &SizingContext,
   scale: Point<f32>,
   reference_box: SceneBounds,
   direction: MapDirection,
 ) -> SceneBounds {
   let map =
-    |bounds, filter: &Filter| filter.map_bounds(bounds, context, scale, reference_box, direction);
+    |bounds, filter: &Filter| filter.map_bounds(bounds, sizing, scale, reference_box, direction);
 
   match direction {
     MapDirection::Forward => filters.iter().fold(bounds, map),
@@ -623,23 +619,17 @@ mod tests {
 
   use super::*;
   use crate::{
-    resources::font::Fonts,
     style::{ColorInput, FromCssStr, Length::Px},
     viewport::Viewport,
   };
 
-  fn context() -> RenderContext {
-    RenderContext::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((200, 100)))
-          .font_size(16.0)
-          .line_height(0.0)
-          .ch(16.0 / 2.0)
-          .ex(16.0 / 2.0)
-          .build(),
-      )
+  fn sizing() -> SizingContext {
+    SizingContext::builder()
+      .viewport(Viewport::new((200, 100)))
+      .font_size(16.0)
+      .line_height(0.0)
+      .ch(16.0 / 2.0)
+      .ex(16.0 / 2.0)
       .build()
   }
 
@@ -657,7 +647,7 @@ mod tests {
   fn map(css: &str, scale: Point<f32>, direction: MapDirection) -> SceneBounds {
     Filter::from_css_str(css).unwrap().map_bounds(
       rect(0, 0, 100, 50),
-      &context(),
+      &sizing(),
       scale,
       rect(0, 0, 100, 50),
       direction,
@@ -718,7 +708,7 @@ mod tests {
     let blur = Filters::from_css_str("blur(10px)").unwrap();
 
     assert_eq!(
-      expand_filter_bounds(&blur, rect(0, 0, 100, 50), &context(), quarter_turn),
+      expand_filter_bounds(&blur, rect(0, 0, 100, 50), &sizing(), quarter_turn),
       rect(-51, -51, 151, 101)
     );
   }
@@ -742,7 +732,7 @@ mod tests {
     let filters = Filters::from_css_str("drop-shadow(10px 5px 2px red) grayscale(1)").unwrap();
 
     assert_eq!(
-      expand_filter_bounds(&filters, rect(0, 0, 100, 50), &context(), Affine::IDENTITY),
+      expand_filter_bounds(&filters, rect(0, 0, 100, 50), &sizing(), Affine::IDENTITY),
       rect(-21, -16, 121, 66)
     );
   }
@@ -762,7 +752,7 @@ mod tests {
     };
 
     assert_eq!(
-      expand_filter_bounds(&filters, rect(0, 0, 100, 100), &context(), turned),
+      expand_filter_bounds(&filters, rect(0, 0, 100, 100), &sizing(), turned),
       rect(0, 0, 100, 100)
     );
   }

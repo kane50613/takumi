@@ -448,7 +448,7 @@ impl Size<f32> {
 /// The computed box geometry of a laid-out node, as backends read it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ComputedLayout {
-  /// Top-left corner relative to the parent's content box.
+  /// Top-left relative to the parent during layout, or in snapping space during paint.
   pub location: Point<f32>,
   /// Border-box width and height.
   pub size: Size<f32>,

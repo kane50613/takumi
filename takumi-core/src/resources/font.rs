@@ -1,7 +1,6 @@
 use std::{
   borrow::Cow,
   cell::OnceCell,
-  collections::hash_map::Entry,
   fmt::{self, Debug, Formatter},
   ops::Deref,
   str::FromStr,
@@ -33,7 +32,7 @@ use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 use std::iter::once;
 
 #[cfg(feature = "svg")]
-use crate::fonts::font_baseline::FontBaseline;
+use crate::{fonts::font_baseline::FontBaseline, resources::glyph::ResolvedGlyph};
 use crate::{
   fonts::{
     css_font_selector::CssFontSelector,
@@ -46,7 +45,7 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   resources::{
-    glyph::{GlyphResolveContext, ResolvedGlyph, ResolvedGlyphs},
+    glyph::{GlyphResolveContext, GlyphTable},
     glyph_cache::GlyphCache,
     unicode_range::UnicodeRangeSet,
   },
@@ -533,6 +532,18 @@ pub(crate) struct RunFace<'a> {
 }
 
 impl Fonts {
+  fn family_faces(
+    &self,
+    family: &FontFamilyToken,
+    description: &FontSelectionDescription,
+  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+    let (name, generic) = match family {
+      FontFamilyToken::Owned(name) => (name.as_str(), false),
+      FontFamilyToken::Generic(generic) => (generic.keyword(), true),
+    };
+    self.registry.get_font_data(description, name, generic)
+  }
+
   /// The faces each of `families` resolves to, as Blink's `FontFallbackList` takes them: every
   /// face of the family matching `description` best, several when `unicode-range` splits it.
   pub(crate) fn font_group(
@@ -542,14 +553,7 @@ impl Fonts {
   ) -> Vec<Vec<FaceData<MatchedFace>>> {
     families
       .iter()
-      .filter_map(|family| match family {
-        FontFamilyToken::Owned(name) => self.registry.get_font_data(description, name, false),
-        FontFamilyToken::Generic(generic) => {
-          self
-            .registry
-            .get_font_data(description, generic.keyword(), true)
-        }
-      })
+      .filter_map(|family| self.family_faces(family, description))
       .map(|faces| {
         faces
           .into_iter()
@@ -559,23 +563,21 @@ impl Fonts {
       .collect()
   }
 
-  /// Missing named families and an unassigned monospace stack, whose fallback may be proportional.
+  /// Missing names and unassigned monospace keywords before the first family with a face.
   pub(crate) fn missing_families<'k>(
     &self,
     key: &'k FontFallbackKey,
   ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
-    key.family.tokens().iter().filter_map(|token| match token {
-      FontFamilyToken::Owned(name) if !self.has_family(name, &key.selection) => Some(name.as_str()),
-      FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace)
-        if self
-          .registry
-          .get_font_data(&key.selection, generic.keyword(), true)
-          .is_none() =>
-      {
-        Some(generic.keyword())
-      }
-      _ => None,
-    })
+    key
+      .family
+      .tokens()
+      .iter()
+      .take_while(|family| self.family_faces(family, &key.selection).is_none())
+      .filter_map(|token| match token {
+        FontFamilyToken::Owned(name) => Some(name.as_str()),
+        FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace) => Some(generic.keyword()),
+        FontFamilyToken::Generic(_) => None,
+      })
   }
 
   /// The families the render falls back through, as its `fontFamilies` names them, that no face
@@ -1520,21 +1522,19 @@ impl GlyphCache {
     font_ref: FontRef,
     glyph_id: u32,
   ) -> Option<Arc<ResolvedGlyph>> {
-    let mut resolved = ResolvedGlyphs::default();
+    let mut resolved = GlyphTable::default();
 
-    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id), |_, _| {});
-    resolved.remove(&glyph_id)
+    self.resolve_into(&mut resolved, face, font_ref, once(glyph_id));
+    resolved.remove(&glyph_id).flatten()
   }
 
-  /// Adds the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`, and passes each one
-  /// that draws to `visit` with its place among them.
+  /// Looks up the glyphs among `glyph_ids` that `resolved` lacks, drawn in `face`.
   pub(crate) fn resolve_into(
     &self,
-    resolved: &mut ResolvedGlyphs,
+    resolved: &mut GlyphTable,
     face: RunFace<'_>,
     font_ref: FontRef,
     glyph_ids: impl Iterator<Item = u32>,
-    mut visit: impl FnMut(usize, &ResolvedGlyph),
   ) {
     let RunFace {
       font_id,
@@ -1566,20 +1566,12 @@ impl GlyphCache {
       embolden,
       skew,
     );
-    for (index, glyph_id) in glyph_ids.enumerate() {
-      let glyph = match resolved.entry(glyph_id) {
-        Entry::Occupied(slot) => slot.into_mut(),
-        Entry::Vacant(slot) => {
-          let key = resolved_glyph_cache_key(key_prefix, glyph_id);
-          let Some(glyph) = self.resolved_glyph(key, || resolver().resolve_glyph(glyph_id)) else {
-            continue;
-          };
-
-          slot.insert(glyph)
-        }
-      };
-
-      visit(index, glyph);
+    for glyph_id in glyph_ids {
+      resolved.entry(glyph_id).or_insert_with(|| {
+        self.resolved_glyph(resolved_glyph_cache_key(key_prefix, glyph_id), || {
+          resolver().resolve_glyph(glyph_id)
+        })
+      });
     }
   }
 }

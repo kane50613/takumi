@@ -404,47 +404,48 @@ impl BitWriter {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
   use std::{borrow::Cow, slice::from_ref};
 
-  use gif::{ColorOutput, DecodeOptions, DisposalMethod};
+  use takumi_core::{resources::image::ImageSource, style::ImageScalingAlgorithm};
 
   use crate::{AnimatedGifOptions, AnimationFrame, Bitmap, write_animated_gif};
 
-  /// Each frame's region, and the canvas as a viewer shows it.
-  fn play(bytes: &[u8]) -> Vec<([u16; 4], Vec<[u8; 4]>)> {
-    let mut options = DecodeOptions::new();
+  pub(crate) struct Shown {
+    pub(crate) rect: [u16; 4],
+    pub(crate) delay: u16,
+    pub(crate) pixels: Vec<[u8; 4]>,
+  }
 
-    options.set_color_output(ColorOutput::RGBA);
-
-    let mut decoder = options.read_info(bytes).unwrap();
-    let width = usize::from(decoder.width());
-    let mut canvas = vec![[0; 4]; width * usize::from(decoder.height())];
+  /// Read the fields the writer emits and sample the animation at each frame boundary.
+  pub(crate) fn play(bytes: &[u8]) -> Vec<Shown> {
+    let ImageSource::Animated(gif) = ImageSource::from_bytes(bytes).unwrap() else {
+      panic!("expected an animation")
+    };
+    let (width, height) = gif.dimensions();
+    let mut rest = &bytes[13..];
+    if rest.starts_with(&[0x21, 0xff]) {
+      rest = &rest[19..];
+    }
     let mut shown = Vec::new();
-
-    while let Some(frame) = decoder.read_next_frame().unwrap() {
-      let place = |index: usize| {
-        let columns = usize::from(frame.width);
-
-        (usize::from(frame.top) + index / columns) * width
-          + usize::from(frame.left)
-          + index % columns
-      };
-
-      for (index, pixel) in frame.buffer.as_chunks::<4>().0.iter().enumerate() {
-        if pixel[3] != 0 {
-          canvas[place(index)] = *pixel;
-        }
+    let mut time = 0;
+    while rest != [0x3b] {
+      assert_eq!(&rest[..3], &[0x21, 0xf9, 4]);
+      assert_eq!(rest[8], 0x2c);
+      let delay = u16::from_le_bytes([rest[4], rest[5]]);
+      let rect = [9, 11, 13, 15].map(|i| u16::from_le_bytes([rest[i], rest[i + 1]]));
+      let image = gif.frame_at_time_covering(time, width, height, ImageScalingAlgorithm::Auto);
+      shown.push(Shown {
+        rect,
+        delay,
+        pixels: image.data().as_chunks::<4>().0.to_vec(),
+      });
+      time += u64::from(delay) * 10;
+      rest = &rest[19 + (6 << (rest[17] & 7))..];
+      while rest[0] != 0 {
+        rest = &rest[1 + usize::from(rest[0])..];
       }
-      shown.push((
-        [frame.left, frame.top, frame.width, frame.height],
-        canvas.clone(),
-      ));
-      if frame.dispose == DisposalMethod::Background {
-        for index in 0..frame.buffer.len() / 4 {
-          canvas[place(index)] = [0; 4];
-        }
-      }
+      rest = &rest[1..];
     }
     shown
   }
@@ -485,10 +486,11 @@ mod tests {
     ];
     let shown = play(&encode(&images));
 
-    assert_eq!(shown[0].0, [0, 0, 40, 30]);
-    assert_eq!(shown[1].0, [4, 4, 10, 7]);
-    for ((_, canvas), image) in shown.iter().zip(&images) {
-      assert_eq!(canvas, image.pixels());
+    assert_eq!(shown.len(), images.len());
+    assert_eq!(shown[0].rect, [0, 0, 40, 30]);
+    assert_eq!(shown[1].rect, [4, 4, 10, 7]);
+    for (frame, image) in shown.iter().zip(&images) {
+      assert_eq!(frame.pixels, image.pixels());
     }
   }
 
@@ -504,8 +506,8 @@ mod tests {
 
     distinct.dedup_by(|a, b| a.as_raw() == b.as_raw());
     assert_eq!(shown.len(), distinct.len());
-    for ((_, canvas), image) in shown.iter().zip(&distinct) {
-      assert_eq!(canvas, image.pixels());
+    for (frame, image) in shown.iter().zip(&distinct) {
+      assert_eq!(frame.pixels, image.pixels());
     }
   }
 
@@ -531,13 +533,13 @@ mod tests {
       let pixels = (0..width * height).flat_map(|_| noise(colors)).collect();
       let image = Bitmap::from_raw(width, height, pixels).unwrap();
 
-      assert_eq!(play(&encode(from_ref(&image)))[0].1, image.pixels());
+      assert_eq!(play(&encode(from_ref(&image)))[0].pixels, image.pixels());
     }
     for length in 1..600 {
       let pixels = (0..length).flat_map(|_| noise(4)).collect();
       let image = Bitmap::from_raw(length, 1, pixels).unwrap();
 
-      assert_eq!(play(&encode(from_ref(&image)))[0].1, image.pixels());
+      assert_eq!(play(&encode(from_ref(&image)))[0].pixels, image.pixels());
     }
   }
 
@@ -557,7 +559,7 @@ mod tests {
       })
       .collect();
     let gradient = Bitmap::from_raw(400, 1, pixels).unwrap();
-    let (_, shown) = &play(&encode(from_ref(&gradient)))[0];
+    let shown = &play(&encode(from_ref(&gradient)))[0].pixels;
 
     for (shown, wanted) in shown.iter().zip(gradient.pixels()) {
       assert!(
@@ -572,7 +574,7 @@ mod tests {
     let image = Bitmap::from_fn(128, 128, |x, y| [(x * 2) as u8, (y * 2) as u8, 160, 255]);
     let shown = play(&encode(from_ref(&image)));
 
-    for (shown, pixel) in shown[0].1.iter().zip(image.pixels()) {
+    for (shown, pixel) in shown[0].pixels.iter().zip(image.pixels()) {
       assert!(
         shown.iter().zip(pixel).all(|(a, b)| a.abs_diff(*b) <= 16),
         "{shown:?} for {pixel:?}"
