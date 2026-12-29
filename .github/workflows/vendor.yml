@@ -30,7 +30,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
           bun install --frozen-lockfile --ignore-scripts
           bun run --filter ./takumi-helpers build
-          (cd takumi-napi && bun run build -- --locked && bun run build:js)
+          (cd takumi-napi && bun run build && bun run build:js)
           for p in takumi-wasm takumi-pdf-js takumi-js; do bun run --filter ./$p build; done
       - run: |
           mkdir "$RUNNER_TEMP/release"
