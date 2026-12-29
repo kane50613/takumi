@@ -11,7 +11,7 @@ use takumi_core::{
 
 use crate::{
   PageMargin, PageMargins, PageOptions, PageRange, PdfError, PdfOptions, Tagging, render,
-  render_settling, test_support::fonts,
+  render_document, render_settling, test_support::fonts,
 };
 
 const PAGE: PageOptions = PageOptions {
@@ -74,7 +74,7 @@ struct Rendered {
 fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
   let laid_at_first_page = Cell::new(usize::MAX);
   let layouts = Cell::new(0);
-  let pdf = render_settling(options, &|layout| {
+  let pdf = render_settling(options, true, &|layout| {
     let settled = layout.settled_pages();
 
     if layout.page_count() == 1 {
@@ -88,9 +88,10 @@ fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
   })
   .expect("the document renders");
 
+  assert_eq!(pdf.page_count, page_count(&pdf.bytes));
   Rendered {
-    pages: page_count(&pdf),
-    pdf,
+    pages: pdf.page_count,
+    pdf: pdf.bytes,
     layouts: layouts.get(),
     laid_at_first_page: laid_at_first_page.get(),
   }
@@ -98,7 +99,7 @@ fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
 
 /// The document with the layout run to its end before the first page is drawn.
 fn render_after_layout(options: PdfOptions<'_>) -> Vec<u8> {
-  render_settling(options, &|layout: &PagedLayout<'_>| {
+  render_settling(options, true, &|layout: &PagedLayout<'_>| {
     if layout.is_finished() {
       layout.page_count()
     } else {
@@ -106,6 +107,7 @@ fn render_after_layout(options: PdfOptions<'_>) -> Vec<u8> {
     }
   })
   .expect("the document renders")
+  .bytes
 }
 
 /// Renders the document both ways and checks the bytes, and returns how the first went.
@@ -533,7 +535,7 @@ fn an_absolute_box_found_on_a_later_page_holds_the_pages_of_its_containing_block
     options(&source, fonts)
   });
   let fonts = fonts();
-  let next_page_laid = render_settling(options(&source, &fonts), &|layout| {
+  let next_page_laid = render_settling(options(&source, &fonts), true, &|layout| {
     if layout.is_finished() {
       layout.page_count()
     } else {
@@ -544,7 +546,7 @@ fn an_absolute_box_found_on_a_later_page_holds_the_pages_of_its_containing_block
 
   assert!(rendered.pages > 3);
   assert_ne!(
-    next_page_laid, rendered.pdf,
+    next_page_laid.bytes, rendered.pdf,
     "the box paints on a page before the one that lays it out"
   );
   assert!(rendered.laid_at_first_page > 3);
@@ -567,7 +569,7 @@ fn an_invalid_page_range_fails_before_any_page_is_laid_out() {
 
     options.page_ranges = Some(vec![range]);
 
-    let result = render_settling(options, &|layout| {
+    let result = render_settling(options, true, &|layout| {
       asked.set(asked.get() + 1);
       layout.settled_pages()
     });
@@ -578,4 +580,55 @@ fn an_invalid_page_range_fails_before_any_page_is_laid_out() {
     );
     assert_eq!(asked.get(), 0);
   }
+}
+
+#[test]
+fn named_boxes_use_output_pages_and_page_points() {
+  let fonts = fonts();
+  let source = r#"<div><div id="first" style="height:40px"></div><div id="second" style="break-before:page;width:100px;height:40px;transform:translateX(8px)"></div></div>"#;
+  let mut input = options(source, &fonts);
+  input.page_ranges = Some(vec![PageRange::single(2)]);
+  let result = render_document(input).unwrap();
+  let [rect] = result.rects.as_slice() else {
+    panic!("expected one fragment, got {:?}", result.rects);
+  };
+  assert_eq!(rect.id, "second");
+  assert_eq!((rect.page, rect.x, rect.y), (1, 24.0, 18.0));
+  assert_eq!((rect.width, rect.height), (75.0, 30.0));
+}
+
+#[test]
+fn repeated_table_rows_and_split_elements_have_a_rect_on_each_page() {
+  let fonts = fonts();
+  let rows = "<tr><td style='height:36px'>row</td></tr>".repeat(25);
+  let source = format!(
+    r#"<div id="body"><table><thead><tr id="head"><th>Header</th></tr></thead><tbody>{rows}</tbody></table></div>"#
+  );
+  let result = render_document(options(&source, &fonts)).unwrap();
+  assert!(result.page_count > 2);
+  for id in ["body", "head"] {
+    let pages: Vec<_> = result
+      .rects
+      .iter()
+      .filter(|rect| rect.id == id)
+      .map(|rect| rect.page)
+      .collect();
+    assert_eq!(pages, (1..=result.page_count).collect::<Vec<_>>(), "{id}");
+  }
+  assert_eq!(result.bytes, render(options(&source, &fonts)).unwrap());
+}
+
+#[test]
+fn inline_rects_follow_the_lines_of_a_span() {
+  let fonts = fonts();
+  let source = r#"<div style="width:100px">a <span id="words">one two three four five six seven eight</span></div>"#;
+  let result = render_document(options(source, &fonts)).unwrap();
+  assert!(result.rects.len() > 1, "{:?}", result.rects);
+  assert!(
+    result
+      .rects
+      .iter()
+      .all(|rect| rect.id == "words" && rect.page == 1)
+  );
+  assert!(result.rects.windows(2).all(|pair| pair[0].y < pair[1].y));
 }

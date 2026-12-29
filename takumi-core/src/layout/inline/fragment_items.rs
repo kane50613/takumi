@@ -73,6 +73,8 @@ pub struct FragmentItems {
   block_in_inline_outlines: Vec<(BoxId, OutlineOrder)>,
   backgrounds: Vec<BackgroundItem>,
   layers: Vec<InlineLayerRect>,
+  #[cfg(feature = "fragmentation")]
+  named_rects: Vec<(Box<str>, Point<f32>, Size<f32>)>,
 }
 
 /// A span painting as a layer of its own: the border boxes of its fragments on these lines,
@@ -494,6 +496,15 @@ impl FragmentItems {
   /// The spans on these lines painting as layers of their own, in the order they open.
   pub(crate) fn inline_layers(&self) -> &[InlineLayerRect] {
     &self.layers
+  }
+
+  /// Named inline fragments in their block's border-box space.
+  #[cfg(feature = "fragmentation")]
+  pub fn named_rects(&self) -> impl Iterator<Item = (&str, Point<f32>, Size<f32>)> {
+    self
+      .named_rects
+      .iter()
+      .map(|(id, origin, size)| (id.as_ref(), *origin, *size))
   }
 
   /// Each run's text, link, and box, and each inline box's border box, all in the content box of

@@ -52,6 +52,7 @@ use crate::paint::{RasterizedImages, rasterized_image};
 #[cfg(feature = "images")]
 use crate::writer::image::Image as PdfImage;
 use crate::{
+  PageRect,
   chunks::{ResolvedChunk, SceneChunks},
   filter::{ColorFilter, filtered, omitted_filters, unsupported_filter},
   glyph::{ColorGlyphs, PdfGlyph, Uncovered, run_glyphs},
@@ -116,6 +117,7 @@ struct RenderIssues {
 /// What every page of one document shares while it is emitted.
 pub(crate) struct DocumentState<'a> {
   fonts: RefCell<FontMap>,
+  pub(crate) rects: Option<RefCell<Vec<PageRect>>>,
   /// Present when the document is tagged.
   pub(crate) tags: Option<RefCell<TagCollector>>,
   /// What the pages could not draw.
@@ -145,9 +147,15 @@ enum PictureDraws {
 }
 
 impl<'a> DocumentState<'a> {
-  pub(crate) fn new(tagged: bool, lang: Option<&'a str>, uncovered: Uncovered) -> Self {
+  pub(crate) fn new(
+    tagged: bool,
+    collect_rects: bool,
+    lang: Option<&'a str>,
+    uncovered: Uncovered,
+  ) -> Self {
     Self {
       fonts: RefCell::new(FontMap::default()),
+      rects: collect_rects.then(RefCell::default),
       tags: tagged.then(RefCell::default),
       issues: RefCell::new(RenderIssues {
         uncovered,
@@ -162,11 +170,14 @@ impl<'a> DocumentState<'a> {
     }
   }
 
-  /// The error the pages left behind, if any.
-  pub(crate) fn into_error(self) -> Option<PdfError> {
+  /// The requested rectangles once every page has succeeded.
+  pub(crate) fn finish(self) -> Result<Vec<PageRect>, PdfError> {
     let issues = self.issues.into_inner();
 
-    issues.failure.or_else(|| issues.uncovered.into_error())
+    if let Some(error) = issues.failure.or_else(|| issues.uncovered.into_error()) {
+      return Err(error);
+    }
+    Ok(self.rects.map(RefCell::into_inner).unwrap_or_default())
   }
 }
 

@@ -670,6 +670,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       .collect::<Result<Vec<_>, _>>()?;
     let links = collect_links(scene);
     let chunks = SceneChunks::new(scene);
+    let page_number = pdf.page_count() + 1;
     let mut pdf_page = pdf.start_page_with(PageSettings::new(frame.page_size));
     let mut surface = pdf_page.surface();
 
@@ -689,10 +690,12 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     for repeatable in resolved.iter().filter(|page| page.draws_before_content()) {
       repeatable.emit(frame, self.state, &mut surface)?;
     }
-    self.emit_content(
+    let content = frame.content_window(slice);
+    self
+      .state
+      .record_rects(scene, page_number, content.translate, content.clip);
+    content.emit(
       Emitter::new(scene, self.state, Some(&chunks), true),
-      frame,
-      slice,
       &mut surface,
     )?;
     for repeatable in resolved.iter().filter(|page| !page.draws_before_content()) {
@@ -729,26 +732,20 @@ impl<'c, 'g> PageComposer<'c, 'g> {
     pdf_page.finish();
     Ok(())
   }
+}
 
-  /// Emits the content through this page's window: clipped to the page area and translated so
-  /// the page lands at the content origin.
-  fn emit_content(
-    &self,
-    emitter: Emitter<'_>,
-    frame: &PageFrame,
-    slice: &PageSlice,
-    surface: &mut Surface,
-  ) -> Result<(), PdfError> {
+impl PageFrame {
+  fn content_window(&self, slice: &PageSlice) -> ContentWindow {
     ContentWindow {
       clip: (
-        frame.margin.left,
-        frame.margin.top,
-        frame.content_width,
-        frame.window_height,
+        self.margin.left,
+        self.margin.top,
+        self.content_width,
+        self.window_height,
       ),
       translate: Point {
-        x: frame.margin.left,
-        y: frame.margin.top - slice.start,
+        x: self.margin.left,
+        y: self.margin.top - slice.start,
       },
       window: Window {
         y: Some((slice.start, slice.end)),
@@ -757,6 +754,5 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       },
       artifact: false,
     }
-    .emit(emitter, surface)
   }
 }

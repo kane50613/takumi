@@ -13,6 +13,7 @@ import initWasm, {
   type MeasuredSize,
   type MeasureOptions,
   PdfRenderer as WasmPdfRenderer,
+  type PdfOutput,
   type PdfRenderOptions,
   type RegisteredFamily,
   type RendererOptions,
@@ -29,6 +30,11 @@ export type PdfBinding = WasmBinding<RegisteredFamily> & {
     options: PdfRenderOptions,
     signal?: AbortSignal,
   ): Awaitable<Uint8Array<ArrayBuffer>>;
+  renderPdfWithLayout(
+    source: Source,
+    options: PdfRenderOptions,
+    signal?: AbortSignal,
+  ): Awaitable<PdfOutput>;
   measurePdf(
     source: Source,
     options: MeasureOptions,

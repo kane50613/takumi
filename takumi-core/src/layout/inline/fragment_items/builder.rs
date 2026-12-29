@@ -126,6 +126,8 @@ impl FragmentItems {
       block_in_inline_outlines: Vec::new(),
       backgrounds: Vec::new(),
       layers: Vec::new(),
+      #[cfg(feature = "fragmentation")]
+      named_rects: Vec::new(),
     };
     let mut ink = Ink::default();
     let mut first_baseline = None;
@@ -331,6 +333,20 @@ impl FragmentItems {
     let span_fragments = line_span_fragments(lines, spans, content);
 
     items.layers = InlineLayerRect::of(&span_fragments);
+    #[cfg(feature = "fragmentation")]
+    for (link, fragment) in &span_fragments {
+      let owner = link.decoration.owner;
+      if !link.decoration.layer
+        && owner.context.style.is_visible()
+        && let Some(id) = owner.node.as_ref().and_then(|node| node.id())
+      {
+        items.named_rects.push((
+          id.into(),
+          Point::new(fragment.x, fragment.y),
+          Size::new(fragment.width, fragment.height),
+        ));
+      }
+    }
 
     let backgrounds = resolve_span_fragments(&span_fragments);
     let outline_rects = InlineOutlineRect::collect(lines, spans, content, &outline_boxes);
