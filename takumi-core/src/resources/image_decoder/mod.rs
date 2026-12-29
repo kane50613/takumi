@@ -63,6 +63,8 @@ pub use self::orientation::Orientation;
 pub(crate) use self::png::{
   apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frames, is_apng,
 };
+#[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
+pub(crate) use self::webp::read_webp_rgba;
 #[cfg(feature = "webp")]
 pub(crate) use self::webp::{
   decode_webp_frame_alone, decode_webp_frames, is_animated_webp, webp_frame_infos,
