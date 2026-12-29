@@ -8,7 +8,7 @@ use super::gradient_utils::{
   parse_gradient_function, parse_gradient_stops, push_center_clause, write_gradient_css,
 };
 use crate::style::{
-  AbsoluteColor, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed, ParseMode,
+  AbsoluteColor, ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length, ParseMode,
   ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
   impl_css_enum, parse_nested_block, unexpected_token,
 };
@@ -46,7 +46,7 @@ pub struct RadialGradient {
   pub stops: Box<[GradientStop]>,
 }
 
-impl MakeComputed for RadialGradient {
+impl ComputedValue for RadialGradient {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.size.make_computed(sizing);
     self.center.make_computed(sizing);
@@ -112,7 +112,7 @@ impl<'i> FromCss<'i> for RadialSize {
   ];
 }
 
-impl MakeComputed for RadialSize {
+impl ComputedValue for RadialSize {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Self::Explicit { radius_x, radius_y } = self {
       radius_x.make_computed(sizing);

@@ -3,9 +3,9 @@ use std::{array, fmt};
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, ColorInput, CssExpectedMessage, FromCss, Length, MakeComputed,
-  ParseMode, ParseResult, Sides, SizingContext, SpacePair, ToCss, impl_css_enum,
-  impl_length_variant, tw::TailwindPropertyParser, unexpected_token,
+  AbsoluteColor, ColorInput, ComputedValue, CssExpectedMessage, FromCss, Length, ParseMode,
+  ParseResult, Sides, SizingContext, SpacePair, ToCss, impl_css_enum, impl_length_variant,
+  tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// CSSWG `<line-width>` keyword (`thin | medium | thick`).
@@ -103,9 +103,9 @@ impl LineWidth {
 }
 
 impl_length_variant!(NonNegative for LineWidth);
-impl_length_variant!(MakeComputed for LineWidth);
+impl ComputedValue for LineWidth {
+  impl_length_variant!(make_computed);
 
-impl Animatable for LineWidth {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -189,7 +189,7 @@ impl<'i> FromCss<'i> for Border {
   const VALID_TOKENS: &'static [&'static str] = &["<length>", "<border-style>", "<color>"];
 }
 
-impl MakeComputed for Border {
+impl ComputedValue for Border {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.width.make_computed(sizing);
   }
@@ -209,13 +209,11 @@ impl From<f32> for BorderRadius {
   }
 }
 
-impl MakeComputed for BorderRadius {
+impl ComputedValue for BorderRadius {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
-}
 
-impl Animatable for BorderRadius {
   fn interpolate(
     &mut self,
     from: &Self,

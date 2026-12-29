@@ -1,7 +1,7 @@
 use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case};
 
 use crate::style::{
-  FromCss, MakeComputed, ParseMode, ParseResult, TextWrapMode, impl_css_enum,
+  ComputedValue, FromCss, ParseMode, ParseResult, TextWrapMode, impl_css_enum,
   tw::TailwindPropertyParser,
 };
 
@@ -15,7 +15,7 @@ pub struct WhiteSpace {
   pub white_space_collapse: WhiteSpaceCollapse,
 }
 
-impl MakeComputed for WhiteSpace {}
+impl ComputedValue for WhiteSpace {}
 
 impl TailwindPropertyParser for WhiteSpace {
   fn parse_tw(token: &str) -> Option<Self> {

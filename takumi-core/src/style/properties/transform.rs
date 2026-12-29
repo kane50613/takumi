@@ -9,8 +9,8 @@ use crate::math::{NEARLY_ZERO, eq_f32, hash_f32};
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Angle, Animatable, FromCss, Length, ListInterpolationStrategy, MakeComputed,
-  ParseMode, ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, discrete, lerp,
+  AbsoluteColor, Angle, ComputedValue, FromCss, Length, ListInterpolationStrategy, ParseMode,
+  ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, discrete, lerp,
   parse_nested_block, unexpected_token,
 };
 
@@ -32,16 +32,14 @@ pub enum Transform {
   Matrix(Affine),
 }
 
-impl MakeComputed for Transform {
+impl ComputedValue for Transform {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Transform::Translate(x, y) = self {
       x.make_computed(sizing);
       y.make_computed(sizing);
     }
   }
-}
 
-impl Animatable for Transform {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::PadToLongestWithNeutral
   }
@@ -67,8 +65,8 @@ impl Animatable for Transform {
     *self = match (from.clone(), to.clone()) {
       (Transform::Translate(from_x, from_y), Transform::Translate(to_x, to_y)) => {
         Transform::Translate(
-          Animatable::interpolated(&from_x, &to_x, progress, sizing, current_color),
-          Animatable::interpolated(&from_y, &to_y, progress, sizing, current_color),
+          ComputedValue::interpolated(&from_x, &to_x, progress, sizing, current_color),
+          ComputedValue::interpolated(&from_y, &to_y, progress, sizing, current_color),
         )
       }
       (Transform::Scale(from_x, from_y), Transform::Scale(to_x, to_y)) => {
@@ -78,8 +76,8 @@ impl Animatable for Transform {
         Angle::interpolated(&from_angle, &to_angle, progress, sizing, current_color),
       ),
       (Transform::Skew(from_x, from_y), Transform::Skew(to_x, to_y)) => Transform::Skew(
-        Animatable::interpolated(&from_x, &to_x, progress, sizing, current_color),
-        Animatable::interpolated(&from_y, &to_y, progress, sizing, current_color),
+        ComputedValue::interpolated(&from_x, &to_x, progress, sizing, current_color),
+        ComputedValue::interpolated(&from_y, &to_y, progress, sizing, current_color),
       ),
       (Transform::Matrix(from_affine), Transform::Matrix(to_affine)) => Transform::Matrix(Affine {
         a: lerp(from_affine.a, to_affine.a, progress),
@@ -590,13 +588,11 @@ impl Transforms {
   }
 }
 
-impl MakeComputed for Transforms {
+impl ComputedValue for Transforms {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
-}
 
-impl Animatable for Transforms {
   fn missing_value() -> Option<Self> {
     <Box<[Transform]>>::missing_value().map(Self)
   }

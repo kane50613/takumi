@@ -2,7 +2,7 @@ use cssparser::{Parser, match_ignore_ascii_case};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  FromCss, MakeComputed, ParseMode, ParseResult, impl_css_enum, tw::TailwindPropertyParser,
+  ComputedValue, FromCss, ParseMode, ParseResult, impl_css_enum, tw::TailwindPropertyParser,
 };
 
 /// Controls how text should be wrapped.
@@ -17,7 +17,7 @@ pub struct TextWrap {
   pub style: TextWrapStyle,
 }
 
-impl MakeComputed for TextWrap {}
+impl ComputedValue for TextWrap {}
 
 impl TailwindPropertyParser for TextWrap {
   fn parse_tw(token: &str) -> Option<Self> {

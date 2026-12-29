@@ -3,8 +3,8 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
-  Animatable, BackgroundImage, Direction, FromCss, MakeComputed, ParseMode, ParseResult, ToCss,
-  impl_css_enum, merge_token_lists, merged_token_len, tw::TailwindPropertyParser, unexpected_token,
+  BackgroundImage, ComputedValue, Direction, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum,
+  merge_token_lists, merged_token_len, tw::TailwindPropertyParser, unexpected_token,
 };
 
 /// The `list-style-type` property.
@@ -50,9 +50,7 @@ impl ListStyleImage {
   }
 }
 
-impl MakeComputed for ListStyleImage {}
-
-impl Animatable for ListStyleImage {}
+impl ComputedValue for ListStyleImage {}
 
 impl<'i> FromCss<'i> for ListStyleImage {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
@@ -227,9 +225,7 @@ impl ListStyleType {
   }
 }
 
-impl MakeComputed for ListStyleType {}
-
-impl Animatable for ListStyleType {}
+impl ComputedValue for ListStyleType {}
 
 const LIST_STYLE_TYPE_TOKENS: &[&str] = &[
   "none",

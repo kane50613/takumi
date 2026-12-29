@@ -4,7 +4,7 @@ use cssparser::{Parser, Token};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, impl_css_enum, unexpected_token,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum, unexpected_token,
 };
 
 /// Controls whether inline contents are scaled to fit their line box.
@@ -20,9 +20,7 @@ pub struct TextFit {
   pub limit: Option<f32>,
 }
 
-impl MakeComputed for TextFit {}
-impl Animatable for TextFit {}
-
+impl ComputedValue for TextFit {}
 impl<'i> FromCss<'i> for TextFit {
   // Syntax: [ none | grow | shrink ] [ consistent | per-line | per-line-all ]? <percentage>?
   // The type keyword is mandatory and must appear first, matching the spec and Chromium.

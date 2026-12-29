@@ -6,17 +6,15 @@ use std::{
 use cssparser::Parser;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
-  lerp, parse_number_value, parse_percentage_value, tw::TailwindPropertyParser,
+  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, lerp,
+  parse_number_value, parse_percentage_value, tw::TailwindPropertyParser,
 };
 
 /// Represents a percentage value (0.0-1.0) in CSS parsing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PercentageNumber(pub f32);
 
-impl MakeComputed for PercentageNumber {}
-
-impl Animatable for PercentageNumber {
+impl ComputedValue for PercentageNumber {
   /// `scale: none`, which interpolates as a factor of one.
   fn missing_value() -> Option<Self> {
     Some(Self::default())

@@ -5,7 +5,7 @@ use std::{fmt, sync::Arc};
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_identifier};
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
+  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss,
   impl_css_enum, lerp,
 };
 
@@ -119,9 +119,7 @@ impl From<u32> for MinLines {
   }
 }
 
-impl MakeComputed for MinLines {}
-
-impl Animatable for MinLines {
+impl ComputedValue for MinLines {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -197,9 +195,7 @@ impl PageName {
   }
 }
 
-impl MakeComputed for PageName {}
-
-impl Animatable for PageName {}
+impl ComputedValue for PageName {}
 
 impl<'i> FromCss<'i> for PageName {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

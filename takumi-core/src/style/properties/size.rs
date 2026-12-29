@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
+  AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
   discrete, impl_length_variant,
   tw::{Namespace, TailwindPropertyParser},
   unexpected_token,
@@ -64,9 +64,9 @@ impl From<Length> for Size {
   }
 }
 
-impl_length_variant!(MakeComputed for Size);
+impl ComputedValue for Size {
+  impl_length_variant!(make_computed);
 
-impl Animatable for Size {
   fn interpolate(
     &mut self,
     from: &Self,

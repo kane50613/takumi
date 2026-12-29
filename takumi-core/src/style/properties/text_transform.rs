@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::ParseError as CssParseError;
 use cssparser::{Parser, match_ignore_ascii_case};
 
-use crate::style::{Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss};
 
 /// The case `text-transform` maps text to.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -42,9 +42,7 @@ impl From<TextTransformCase> for TextTransform {
   }
 }
 
-impl MakeComputed for TextTransform {}
-
-impl Animatable for TextTransform {}
+impl ComputedValue for TextTransform {}
 
 impl<'i> FromCss<'i> for TextTransform {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

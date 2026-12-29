@@ -113,7 +113,9 @@ impl VerticalAlign {
   }
 }
 
-impl_length_variant!(MakeComputed for VerticalAlign);
+impl ComputedValue for VerticalAlign {
+  impl_length_variant!(make_computed);
+}
 
 impl TailwindPropertyParser for VerticalAlign {
   fn parse_tw(token: &str) -> Option<Self> {

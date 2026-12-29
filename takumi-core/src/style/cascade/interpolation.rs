@@ -1,11 +1,11 @@
 use crate::style::{
-  AbsoluteColor, Animatable, ColorInput, ComputedStyle, FlexGrow, Length, LonghandId, PropertyMask,
-  SizingContext, declaration::property_value::InterpolationContext,
+  AbsoluteColor, ColorInput, ComputedStyle, ComputedValue, FlexGrow, Length, LonghandId,
+  PropertyMask, SizingContext, declaration::property_value::InterpolationContext,
 };
 
 /// The value `progress` of the way from `from` to `to`, standing `missing_from`
 /// or `missing_to` in for an endpoint that is unset.
-pub(in crate::style) fn interpolated_with_missing<T: Animatable>(
+pub(in crate::style) fn interpolated_with_missing<T: ComputedValue>(
   from: &Option<T>,
   to: &Option<T>,
   missing_from: T,

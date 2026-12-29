@@ -3,8 +3,7 @@ use std::fmt;
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_string};
 
 use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, impl_css_enum,
-  tw::TailwindPropertyParser,
+  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum, tw::TailwindPropertyParser,
 };
 
 /// `block-ellipsis`: `no-ellipsis | auto | <string>`. Inherited.
@@ -20,9 +19,7 @@ pub enum BlockEllipsis {
   String(String),
 }
 
-impl MakeComputed for BlockEllipsis {}
-impl Animatable for BlockEllipsis {}
-
+impl ComputedValue for BlockEllipsis {}
 impl<'i> FromCss<'i> for BlockEllipsis {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     if input
@@ -139,9 +136,7 @@ impl From<Option<u32>> for MaxLines {
   }
 }
 
-impl MakeComputed for MaxLines {}
-impl Animatable for MaxLines {}
-
+impl ComputedValue for MaxLines {}
 impl<'i> FromCss<'i> for MaxLines {
   /// Blink's `MaxLines::ParseSingleValue`.
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
@@ -212,7 +207,7 @@ impl From<u32> for LineClamp {
   }
 }
 
-impl MakeComputed for LineClamp {}
+impl ComputedValue for LineClamp {}
 
 impl<'i> FromCss<'i> for LineClamp {
   /// Blink's `AlternativeLineClampShorthand::ParseShorthand`, with a `<string>` ellipsis too.
@@ -279,7 +274,7 @@ impl<'i> FromCss<'i> for LineClamp {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WebkitLineClamp(pub LineClamp);
 
-impl MakeComputed for WebkitLineClamp {}
+impl ComputedValue for WebkitLineClamp {}
 
 impl<'i> FromCss<'i> for WebkitLineClamp {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

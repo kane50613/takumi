@@ -2,17 +2,13 @@ use std::fmt;
 
 use cssparser::Parser;
 
-use crate::style::{
-  Animatable, FromCss, MakeComputed, ParseMode, ParseResult, ToCss, parse_integer_value,
-};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, parse_integer_value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 /// Represents the CSS `order` value used for flex/grid item ordering.
 pub struct Order(pub i32);
 
-impl MakeComputed for Order {}
-impl Animatable for Order {}
-
+impl ComputedValue for Order {}
 impl<'i> FromCss<'i> for Order {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
     Ok(Self(parse_integer_value(input)?))

@@ -45,7 +45,7 @@ pub(crate) trait PropertyValue: Any {
   );
 }
 
-impl<T: Animatable + PartialEq + 'static> PropertyValue for T {
+impl<T: ComputedValue + PartialEq + 'static> PropertyValue for T {
   unsafe fn equals_same(&self, other: &AnyValue) -> bool {
     // SAFETY: The caller passes a `T`.
     self == unsafe { typed(other) }

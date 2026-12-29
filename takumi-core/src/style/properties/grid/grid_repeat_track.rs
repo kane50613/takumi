@@ -4,7 +4,7 @@ use cssparser::Parser;
 
 use super::{parse_line_names, write_space_separated};
 use crate::style::{
-  FromCss, GridTrackSize, MakeComputed, ParseMode, ParseResult, SizingContext, ToCss,
+  ComputedValue, FromCss, GridTrackSize, ParseMode, ParseResult, SizingContext, ToCss,
 };
 
 /// Represents a grid repeat track
@@ -20,7 +20,7 @@ pub struct GridRepeatTrack {
   pub end_names: Option<Vec<String>>,
 }
 
-impl MakeComputed for GridRepeatTrack {
+impl ComputedValue for GridRepeatTrack {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.size.make_computed(sizing);
   }

@@ -9,10 +9,6 @@ use crate::{
   style::{
     StyleDeclarationBlock,
     rules::{media_query::MediaQueryList, stylesheet::StyleSheet},
-    values::{
-      calculation::CalculationNode,
-      math_expression::{Operator, ValueRange},
-    },
     *,
   },
   viewport::Viewport,
@@ -722,120 +718,6 @@ struct KeyframeInterval {
   longhands: PropertyMask,
 }
 
-macro_rules! impl_passthrough_animatable {
-  ($($ty:ty),* $(,)?) => {
-    $(
-      impl Animatable for $ty {}
-    )*
-  };
-}
-
-impl_passthrough_animatable!(
-  AnimationNames,
-  AnimationDurations,
-  AnimationTimingFunctions,
-  AnimationIterationCounts,
-  AlignItems,
-  JustifyContent,
-  Border,
-  GridAutoFlow,
-  GridLine,
-  GridTemplateAreas,
-  TextOverflow,
-  FontStyle,
-  FontFamily,
-  LineHeight,
-  FontSynthesis,
-  LineClamp,
-  TextStroke,
-  TextDecoration,
-  TextDecorationLines,
-  BasicShape,
-  OffsetPath,
-  OffsetAnchor,
-  OffsetPosition,
-  WhiteSpace,
-  TextWrap,
-  VerticalAlign,
-  Flex,
-  Background,
-  GridTrackSize,
-  GridTemplateComponent,
-  FontFeature,
-  FontVariation,
-);
-
-impl Animatable for Length {
-  /// `translate: none`, which interpolates as no movement.
-  fn missing_value() -> Option<Self> {
-    Some(Self::zero())
-  }
-
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    *self = interpolate_length(from, to, progress)
-      .or_else(|| interpolate_mixed_length(from, to, progress, sizing))
-      .unwrap_or_else(|| discrete(from, to, progress));
-  }
-}
-
-fn interpolate_length(from: &Length, to: &Length, progress: f32) -> Option<Length> {
-  macro_rules! lerp_variants {
-    ($($variant:ident),+ $(,)?) => {
-      match (from, to) {
-        $(
-          (Length::$variant(lhs), Length::$variant(rhs)) => {
-            Some(Length::$variant(lerp(*lhs, *rhs, progress)))
-          }
-        )+
-        (Length::Auto, Length::Auto) => Some(Length::Auto),
-        _ => None,
-      }
-    };
-  }
-  lerp_variants!(
-    Percentage, Rem, Em, Vh, Vw, CqH, CqW, CqMin, CqMax, VMin, VMax, Cm, Mm, In, Q, Pt, Pc, Px, Vi,
-    Vb, Svw, Svh, Svi, Svb, SvMin, SvMax, Lvw, Lvh, Lvi, Lvb, LvMin, LvMax, Dvw, Dvh, Dvi, Dvb,
-    DvMin, DvMax, CqI, CqB,
-  )
-}
-
-/// Blink's `InterpolableLength::Interpolate`: px and percentages blend apart, since what a
-/// percentage is of is known only in layout.
-fn interpolate_mixed_length(
-  from: &Length,
-  to: &Length,
-  progress: f32,
-  sizing: &SizingContext,
-) -> Option<Length> {
-  let weighted = |length: &Length, weight: f32| {
-    Some(CalculationNode::simplified(
-      vec![
-        length.to_calculation_node(sizing)?,
-        CalculationNode::Number(weight),
-      ],
-      Operator::Multiply,
-    ))
-  };
-  let blended = CalculationNode::simplified(
-    vec![weighted(from, 1.0 - progress)?, weighted(to, progress)?],
-    Operator::Add,
-  );
-
-  Some(match blended {
-    CalculationNode::PixelsAndPercent(value) if !value.has_explicit_percent => {
-      Length::Px(value.pixels)
-    }
-    blended => Length::Calculated(CalculationValue::new(blended, ValueRange::All)),
-  })
-}
-
 #[cfg(test)]
 mod tests {
   use std::assert_matches;
@@ -1096,7 +978,7 @@ mod tests {
   #[derive(Clone, Copy, Debug, PartialEq)]
   struct Dummy(u8);
 
-  impl Animatable for Dummy {}
+  impl ComputedValue for Dummy {}
 
   #[test]
   fn animatable_default_flips_at_half_progress() {
@@ -1116,7 +998,7 @@ mod tests {
 
   #[test]
   fn animation_keyword_lists_remain_discrete() {
-    fn interpolate<T: Animatable>(from: T, to: T, progress: f32) -> T {
+    fn interpolate<T: ComputedValue>(from: T, to: T, progress: f32) -> T {
       let mut value = from.clone();
 
       value.interpolate(&from, &to, progress, &sizing(), current_color().into());

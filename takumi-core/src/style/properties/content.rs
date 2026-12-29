@@ -3,8 +3,8 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, serialize_identifier, serialize_string};
 
 use crate::style::{
-  Animatable, BackgroundImage, Direction, FromCss, ListStyleType, MakeComputed, ParseMode,
-  ParseResult, SizingContext, ToCss, parse_nested_block, properties::counter::counter_name,
+  BackgroundImage, ComputedValue, Direction, FromCss, ListStyleType, ParseMode, ParseResult,
+  SizingContext, ToCss, parse_nested_block, properties::counter::counter_name,
   tw::TailwindPropertyParser, unexpected_token,
 };
 
@@ -127,7 +127,7 @@ pub struct AttrRef {
   pub fallback: Arc<str>,
 }
 
-impl MakeComputed for ContentValue {
+impl ComputedValue for ContentValue {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let ContentValue::Items(items) = self {
       for item in items.iter_mut() {
@@ -138,8 +138,6 @@ impl MakeComputed for ContentValue {
     }
   }
 }
-
-impl Animatable for ContentValue {}
 
 // `content-normal` is Tailwind's `align-content: normal`, so only `none` names a content.
 impl TailwindPropertyParser for ContentValue {

@@ -9,7 +9,7 @@ use super::gradient_utils::{
   write_gradient_css,
 };
 use crate::style::{
-  AbsoluteColor, Angle, ColorInterpolationMethod, FromCss, GradientStop, Length, MakeComputed,
+  AbsoluteColor, Angle, ColorInterpolationMethod, ComputedValue, FromCss, GradientStop, Length,
   ParseMode, ParseResult, PositionValue, ResolvedGradientStop, SizingContext, StopPosition, ToCss,
   parse_nested_block, unexpected_token,
 };
@@ -39,7 +39,7 @@ pub struct ConicGradient {
   pub stops: Box<[GradientStop]>,
 }
 
-impl MakeComputed for ConicGradient {
+impl ComputedValue for ConicGradient {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.center.make_computed(sizing);
     self.stops.make_computed(sizing);

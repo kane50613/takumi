@@ -8,8 +8,8 @@ use crate::{
   geometry::{PathCommand, Point},
   path_data::PathData,
   style::{
-    AbsoluteColor, Animatable, ColorInput, FromCss, Length, MakeComputed, NonNegative, ParseMode,
-    ParseResult, SizingContext, ToCss, ValueError, discrete, impl_css_enum, impl_length_variant,
+    AbsoluteColor, ColorInput, ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult,
+    SizingContext, ToCss, ValueError, discrete, impl_css_enum, impl_length_variant,
     interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
   },
 };
@@ -41,9 +41,7 @@ impl SvgResource {
   }
 }
 
-impl MakeComputed for SvgResource {}
-
-impl Animatable for SvgResource {}
+impl ComputedValue for SvgResource {}
 
 impl<'i> FromCss<'i> for SvgResource {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
@@ -87,15 +85,13 @@ pub enum SvgPaint {
   ContextStroke,
 }
 
-impl MakeComputed for SvgPaint {
+impl ComputedValue for SvgPaint {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let SvgPaint::Color(color) | SvgPaint::Url(_, Some(color)) = self {
       color.make_computed(sizing);
     }
   }
-}
 
-impl Animatable for SvgPaint {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -195,13 +191,11 @@ impl StrokeDasharray {
   }
 }
 
-impl MakeComputed for StrokeDasharray {
+impl ComputedValue for StrokeDasharray {
   fn make_computed(&mut self, sizing: &SizingContext) {
     self.0.make_computed(sizing);
   }
-}
 
-impl Animatable for StrokeDasharray {
   /// Repeats both lists to their least common multiple, as Blink's `CSSLengthListInterpolationType`.
   fn interpolate(
     &mut self,
@@ -265,9 +259,7 @@ impl Default for StrokeMiterlimit {
   }
 }
 
-impl MakeComputed for StrokeMiterlimit {}
-
-impl Animatable for StrokeMiterlimit {
+impl ComputedValue for StrokeMiterlimit {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -399,9 +391,7 @@ impl PaintOrder {
   }
 }
 
-impl MakeComputed for PaintOrder {}
-
-impl Animatable for PaintOrder {}
+impl ComputedValue for PaintOrder {}
 
 impl<'i> FromCss<'i> for PaintOrder {
   /// Blink's `PaintOrder::ParseSingleValue`: the phases not named follow in natural order.
@@ -708,9 +698,9 @@ impl Default for BaselineShift {
   }
 }
 
-impl_length_variant!(MakeComputed for BaselineShift);
+impl ComputedValue for BaselineShift {
+  impl_length_variant!(make_computed);
 
-impl Animatable for BaselineShift {
   fn interpolate(
     &mut self,
     from: &Self,
@@ -831,9 +821,7 @@ impl SvgPath {
   }
 }
 
-impl MakeComputed for SvgPath {}
-
-impl Animatable for SvgPath {
+impl ComputedValue for SvgPath {
   /// Interpolates the absolute commands the path normalizes to, where Blink interpolates the
   /// authored segments, so arcs, which become cubics here, differ.
   fn interpolate(

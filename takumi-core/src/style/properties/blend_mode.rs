@@ -1,7 +1,7 @@
 use cssparser::Parser;
 
 use crate::style::{
-  Animatable, FromCss, ListInterpolationStrategy, ParseMode, ParseResult, impl_css_enum,
+  ComputedValue, FromCss, ListInterpolationStrategy, ParseMode, ParseResult, impl_css_enum,
   parse_comma_list, tw::TailwindPropertyParser,
 };
 
@@ -60,7 +60,7 @@ pub enum BlendMode {
 }
 
 impl_css_enum!(
-  custom_animatable BlendMode,
+  custom_computed BlendMode,
   "normal" => BlendMode::Normal,
   "multiply" => BlendMode::Multiply,
   "screen" => BlendMode::Screen,
@@ -83,7 +83,7 @@ impl_css_enum!(
 
 impl TailwindPropertyParser for BlendMode {}
 
-impl Animatable for BlendMode {
+impl ComputedValue for BlendMode {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {
     ListInterpolationStrategy::RepeatToLcm
   }

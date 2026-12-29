@@ -7,7 +7,7 @@ use cssparser::{
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  FromCss, FromCssStr, LinearEasing, MakeComputed, MathExpr, NonNegative, ParseMode, ParseResult,
+  ComputedValue, FromCss, FromCssStr, LinearEasing, MathExpr, NonNegative, ParseMode, ParseResult,
   SizingContext, ToCss, impl_comma_list_from_css, impl_css_enum, is_math_function, next_is_comma,
   parse_nested_block, parse_time,
   tw::TailwindPropertyParser,
@@ -67,7 +67,7 @@ impl NonNegative for AnimationTime {
   }
 }
 
-impl MakeComputed for AnimationTime {
+impl ComputedValue for AnimationTime {
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let Self::Math(_) = self {
       *self = Self::Milliseconds(self.milliseconds(sizing));
@@ -104,7 +104,7 @@ pub(crate) type AnimationName = Option<String>;
 /// Parsed values for `animation-name`.
 pub(crate) type AnimationNames = Box<[AnimationName]>;
 
-impl MakeComputed for AnimationNames {}
+impl ComputedValue for AnimationNames {}
 
 impl_comma_list_from_css!(
   AnimationNames,
@@ -144,7 +144,7 @@ pub enum AnimationTimingFunction {
   LinearCurve(LinearEasing),
 }
 
-impl MakeComputed for AnimationTimingFunction {}
+impl ComputedValue for AnimationTimingFunction {}
 
 /// Supported step positions for CSS stepped easing functions.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -232,7 +232,7 @@ impl Default for AnimationIterationCount {
   }
 }
 
-impl MakeComputed for AnimationIterationCount {}
+impl ComputedValue for AnimationIterationCount {}
 
 impl<'i> FromCss<'i> for AnimationIterationCount {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
@@ -363,7 +363,7 @@ pub struct Animation {
   pub name: Option<String>,
 }
 
-impl MakeComputed for Animation {}
+impl ComputedValue for Animation {}
 
 impl<'i> FromCss<'i> for Animation {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {

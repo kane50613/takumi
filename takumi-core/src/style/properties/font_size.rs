@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Animatable, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
+  AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
   impl_css_enum, impl_length_variant, unexpected_token,
 };
 
@@ -174,9 +174,9 @@ impl<'i> FromCss<'i> for FontSize {
   ];
 }
 
-impl_length_variant!(MakeComputed for FontSize);
+impl ComputedValue for FontSize {
+  impl_length_variant!(make_computed);
 
-impl Animatable for FontSize {
   fn interpolate(
     &mut self,
     from: &Self,
