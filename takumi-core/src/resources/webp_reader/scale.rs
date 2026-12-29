@@ -51,7 +51,10 @@ pub(super) struct Scaler {
   input: usize,
   output: usize,
   row: Vec<u32>,
-  sums: Vec<u32>,
+  /// The row before, which enlarging blends with.
+  previous: Vec<u32>,
+  /// The rows an output row adds up so far. A large picture passes 32 bits.
+  sums: Vec<u64>,
 }
 
 impl Scaler {
@@ -70,7 +73,8 @@ impl Scaler {
       input: 0,
       output: 0,
       row: vec![0; width],
-      sums: vec![0; width],
+      previous: vec![0; if rows < height { width } else { 0 }],
+      sums: vec![0; if rows < height { 0 } else { width }],
     }
   }
 
@@ -80,7 +84,7 @@ impl Scaler {
     let input = self.input;
     self.input += 1;
     if self.rows < self.height {
-      mem::swap(&mut self.sums, &mut self.row);
+      mem::swap(&mut self.previous, &mut self.row);
       horizontal(source, &mut self.row);
       while self.output < self.height {
         let position = self.output * (self.rows - 1);
@@ -89,7 +93,7 @@ impl Scaler {
           break;
         }
         let weight = (input * span - position) as u64 * ONE / span as u64;
-        for (x, (&a, &b)) in self.sums.iter().zip(&self.row).enumerate() {
+        for (x, (&a, &b)) in self.previous.iter().zip(&self.row).enumerate() {
           let value = rounded(u64::from(a) * weight + u64::from(b) * (ONE - weight));
           put(
             self.output * width + x,
@@ -103,17 +107,17 @@ impl Scaler {
       let end = (self.output + 1) * self.rows;
       if self.input * self.height < end {
         for (sum, &value) in self.sums.iter_mut().zip(&self.row) {
-          *sum = sum.wrapping_add(value);
+          *sum += u64::from(value);
         }
         return;
       }
       let weight = (ONE / self.height as u64) * (self.input * self.height - end) as u64;
       for (x, (sum, &value)) in self.sums.iter_mut().zip(&self.row).enumerate() {
-        let rest = ((u64::from(value) * weight) >> 32) as u32;
-        let used = sum.wrapping_add(value).wrapping_sub(rest);
+        let rest = (u64::from(value) * weight) >> 32;
+        let used = *sum + u64::from(value) - rest;
         put(
           self.output * width + x,
-          rounded(u64::from(used) * self.scale).min(255) as u8,
+          rounded(used * self.scale).min(255) as u8,
         );
         *sum = rest;
       }
@@ -161,4 +165,15 @@ pub(super) fn rgba(source: &[Pixel], width: usize, target: (usize, usize)) -> Ve
     }
   }
   result
+}
+
+#[cfg(test)]
+mod tests {
+  use super::plane;
+
+  /// The scale keeps 32 bits of a fraction, which costs one level at this size.
+  #[test]
+  fn a_large_white_picture_stays_white_in_one_pixel() {
+    assert_eq!(plane(&vec![255; 6000 * 4000], 6000, (1, 1)), [254]);
+  }
 }

@@ -14,6 +14,7 @@ use crate::{
     content_alignment::BlockContentAlignment,
     flex::flex_layout_algorithm::FlexLayoutAlgorithm,
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
+    frame::LayoutFrame,
     grid::{grid_layout_algorithm::GridLayoutAlgorithm, grid_sizing_tree::GridLayoutSubtree},
     inline::{
       InlineContent, atomic_inline::BoxAtomicInline, inline_layout_algorithm::LineBoxFragment,
@@ -422,10 +423,7 @@ impl<'r> LayoutTree<'r> {
 
     match self.algorithm(node) {
       Algorithm::Hidden => LayoutResult::new(LogicalSize::default()),
-      Algorithm::Table => TableLayoutAlgorithm::new(self, node, space, input).map_or_else(
-        || LayoutResult::new(LogicalSize::default()),
-        TableLayoutAlgorithm::layout,
-      ),
+      Algorithm::Table => TableLayoutAlgorithm::lay_out(self, node, space, input),
       Algorithm::Flex => FlexLayoutAlgorithm::new(self, node, space, false, input).layout(),
       Algorithm::Grid => GridLayoutAlgorithm::new(self, node, space, false, input).layout(),
       Algorithm::Replaced => self.lay_out_replaced(node, space),
@@ -623,11 +621,12 @@ impl<'r> LayoutTree<'r> {
       )
       .compute_min_max_sizes(),
       Algorithm::Table => {
-        TableLayoutAlgorithm::new(self, node, space, &FragmentationLayoutInput::default())
-          .map_or_else(
-            MinMaxSizesResult::default,
-            TableLayoutAlgorithm::compute_min_max_sizes,
-          )
+        let input = FragmentationLayoutInput::default();
+
+        TableLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input)).map_or_else(
+          MinMaxSizesResult::default,
+          TableLayoutAlgorithm::compute_min_max_sizes,
+        )
       }
       _ if self.has_inline_children(node) => {
         let render_node = self.render_node(node);

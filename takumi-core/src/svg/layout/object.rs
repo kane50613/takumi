@@ -47,8 +47,6 @@ pub(super) struct Container {
   pub(super) mask: Option<Rc<LayoutMask>>,
   #[cfg(feature = "svg-raster")]
   pub(super) filters: Vec<Arc<SvgFilter>>,
-  /// Whether `context-fill` and `context-stroke` below it read this container's paint.
-  pub(super) context_element: bool,
   pub(super) children: Vec<LayoutObject>,
   bounding_box: Rect<f32>,
 }
@@ -65,10 +63,13 @@ impl Container {
       mask: None,
       #[cfg(feature = "svg-raster")]
       filters: Vec::new(),
-      context_element: false,
       children: Vec::new(),
       bounding_box: Rect::ZERO,
     }
+  }
+
+  pub(super) fn push_group(&mut self, group: Self) {
+    self.children.push(LayoutObject::Container(Box::new(group)));
   }
 
   pub(super) fn has_children(&self) -> bool {
@@ -156,7 +157,7 @@ impl Container {
 
     let mut root = Self::new(Affine::IDENTITY);
 
-    root.children.push(LayoutObject::Container(Box::new(self)));
+    root.push_group(self);
     root.finish();
     root
   }

@@ -24,7 +24,7 @@ impl SvgLayout<'_> {
     let style = styled.style();
     let evenodd = |rule: FillRule| rule == FillRule::EvenOdd;
 
-    if scope.parent_clip_path.is_some() {
+    if scope.in_clip_path {
       // A `clipPath` child can be filled only with a black color.
       return Some(Fill {
         paint: Paint::Color(Color::black()),
@@ -58,7 +58,7 @@ impl SvgLayout<'_> {
     has_bbox: bool,
     scope: &Scope,
   ) -> Option<Stroke> {
-    if scope.parent_clip_path.is_some() {
+    if scope.in_clip_path {
       // A `clipPath` child cannot be stroked.
       return None;
     }

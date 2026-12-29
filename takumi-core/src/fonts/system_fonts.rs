@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use super::{
-  css_segmented_font_face::FontPlatformDataForRangeSet,
+  font_custom_platform_data::FontPlatformData,
   font_description::FontSelectionDescription,
   font_face::{FaceData, FontFace, FontFaceDescriptors},
   font_face_cache::{FontFaceCache, insert_family},
@@ -44,7 +44,7 @@ impl SystemFonts {
     &self,
     font_description: &FontSelectionDescription,
     family: &str,
-  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+  ) -> Option<Vec<FaceData<FontPlatformData>>> {
     self.font_face_cache.get_font_data(font_description, family)
   }
 
@@ -53,7 +53,7 @@ impl SystemFonts {
   pub(crate) fn fallback<'a>(
     &'a self,
     font_description: &'a FontSelectionDescription,
-  ) -> impl Iterator<Item = Vec<FaceData<FontPlatformDataForRangeSet>>> + 'a {
+  ) -> impl Iterator<Item = Vec<FaceData<FontPlatformData>>> + 'a {
     self
       .families
       .iter()
