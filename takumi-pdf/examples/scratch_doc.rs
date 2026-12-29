@@ -1,7 +1,7 @@
 use std::{error::Error, fs, time::Instant};
 
 use takumi_core::{
-  Fonts,
+  Fonts, RenderOptions,
   html::{FromHtmlOptions, from_html},
   resources::font::FontResource,
 };
@@ -20,13 +20,12 @@ fn main() -> Result<(), Box<dyn Error>> {
   let start = Instant::now();
   let pdf = render(
     PdfOptions::builder()
-      .node(node)
+      .document(RenderOptions::new(&fonts, node))
       .page(PageOptions {
         width: 816.0,
         height: 1056.0,
         margin: PageMargins::uniform(24.0),
       })
-      .fonts(&fonts)
       .build(),
     &takumi_core::diagnostics::Warnings::empty(),
   )?;

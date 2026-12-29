@@ -101,7 +101,7 @@ mod tests {
   use super::ReplacedPlacement;
   use crate::{
     Fonts,
-    context::BoxStyle,
+    context::{BoxStyle, RenderResources},
     geometry::{Point, Size},
     style::{Length, PositionComponent, PositionKeywordX, SizingContext},
     viewport::Viewport,
@@ -109,16 +109,16 @@ mod tests {
 
   fn axis(component: PositionComponent, available: f32) -> f32 {
     let fonts = Fonts::default();
-    let context = BoxStyle::builder()
-      .fonts(fonts.snapshot_with_fallbacks(None))
-      .sizing(
-        SizingContext::builder()
-          .viewport(Viewport::new((1200, 630)))
-          .font_size(16.0)
-          .line_height(0.0)
-          .build(),
-      )
-      .build();
+    let context = BoxStyle::root(
+      RenderResources::builder()
+        .fonts(fonts.snapshot_with_fallbacks(None))
+        .build(),
+      SizingContext::builder()
+        .viewport(Viewport::new((1200, 630)))
+        .font_size(16.0)
+        .line_height(0.0)
+        .build(),
+    );
 
     component.resolve(&context, available)
   }

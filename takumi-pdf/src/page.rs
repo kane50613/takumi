@@ -315,14 +315,20 @@ impl PageDrawing<'_, '_, '_> {
     let selection = PageSelection::new(bands.page_ranges)?;
     let initial = self.inputs.context(page.viewport());
     let root = PageContext::from_root(&initial, &node);
-    let pages = page.with_page_rules(&self.inputs.stylesheet, &root);
+    let pages = page.with_page_rules(&self.inputs.document.stylesheet, &root);
     let media = page.viewport();
     let page_boxes = PageBoxSource {
       root: root.root_context(&initial),
       styles: PerPage::of_names(
-        self.inputs.stylesheet.page_names(),
+        self.inputs.document.stylesheet.page_names(),
         root.direction(),
-        |kind, name| self.inputs.stylesheet.page_styles(media, kind, name, &root),
+        |kind, name| {
+          self
+            .inputs
+            .document
+            .stylesheet
+            .page_styles(media, kind, name, &root)
+        },
       ),
     };
     let (solved, content) = Self::solve(self.inputs, &pages, &bands, node, settle, page_boxes)?;
@@ -363,7 +369,7 @@ impl PageDrawing<'_, '_, '_> {
     // its height settles.
     let dynamic = bands.values().any(|bands| bands.dynamic());
 
-    if !dynamic && !reads_layout(&node) && !inputs.stylesheet.page_margins_count_pages() {
+    if !dynamic && !reads_layout(&node) && !inputs.document.stylesheet.page_margins_count_pages() {
       let content = Prepared::new(node, inputs, &frames)?;
 
       return Ok((
