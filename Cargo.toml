@@ -51,7 +51,7 @@ xmp-writer = "0.3"
 yoke = "0.8"
 
 [workspace.dependencies.quick_cache]
-version = "0.7"
+version = "0.8"
 default-features = false
 
 [workspace.dependencies.libz-rs-sys]
