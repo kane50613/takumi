@@ -1,10 +1,17 @@
-import type { CacheMode, FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
-import { defaultStore, fetchImagesSettled, fontFromUrl } from "@takumi-rs/helpers/renderer";
-import type { ByteBuf, Font, FontDetails, ImageSource } from "./image";
+import type { FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
+import {
+  defaultStore,
+  fetchImagesSettled,
+  type FontLoader,
+  fontFromUrl,
+  type ImageLoader,
+  unicodeRangeOf,
+} from "@takumi-rs/helpers/renderer";
+import type { ByteBuf, Font, ImageSource } from "./image";
 export type { ByteBuf, Font, FontDetails, ImageSource } from "./image";
+export type { FontLoader, ImageLoader } from "@takumi-rs/helpers/renderer";
 import type { ListedFont } from "./prepared";
 import { type WarningOptions, warnFontLoadFailed } from "./warning";
-import { unicodeRangeOf } from "./unicode-range";
 
 /**
  * What a wasm binding returns at once and a native one later.
@@ -19,42 +26,6 @@ export type Awaitable<T> = T | Promise<T>;
  * @internal
  */
 export type RegisteredFamilyLike = { name: string };
-
-/** How a render treats a font of its `fonts` list. */
-type FontPolicy = {
-  /**
-   * `"none"` lets the font go once the render that loaded it settles, though a render still uses
-   * one the renderer already holds. `registerFont` keeps a font whatever this says.
-   * @default "auto"
-   */
-  cache?: CacheMode;
-  /**
-   * Lets the render go on without the font when it fails to download or decode, as `@font-face`
-   * moves on past a failed `src`. `registerFont` rejects whatever this says.
-   * @default false
-   */
-  optional?: boolean;
-};
-
-/**
- * A font to register. Either a URL string (fetched on demand, with name/weight/style read from the
- * file), raw bytes, or a descriptor with a lazy `data()` loader.
- */
-export type FontLoader =
-  | string
-  | ByteBuf
-  | (FontDetails & FontPolicy)
-  | (Omit<FontDetails, "data"> &
-      FontPolicy & {
-        data: () => Promise<FontDetails["data"]> | FontDetails["data"];
-        /** @deprecated Use `unicodeRange`. */
-        ranges?: [number, number][];
-      } & ({ key: string } | { name: string }));
-
-/** @internal */
-export type ImageLoader = Omit<ImageSource, "data"> & {
-  data: ImageSource["data"] | (() => ImageSource["data"] | Promise<ImageSource["data"]>);
-};
 
 /** Images for a render: pre-fetched entries, or a group with a decode-cache default. */
 export type ImagesInput =
