@@ -73,14 +73,6 @@ impl PropertyMask {
       .any(|(word, other_word)| word & other_word != 0)
   }
 
-  pub(crate) fn contains_all(&self, other: &Self) -> bool {
-    self
-      .words
-      .iter()
-      .zip(other.words)
-      .all(|(word, other_word)| word & other_word == other_word)
-  }
-
   pub(crate) fn is_empty(&self) -> bool {
     self.words.iter().all(|word| *word == 0)
   }

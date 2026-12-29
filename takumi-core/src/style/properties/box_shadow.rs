@@ -6,7 +6,7 @@ use typed_builder::TypedBuilder;
 use crate::style::{
   AbsoluteColor, Color, ColorInput, ComputedValue, FromCss, Length, ListInterpolationStrategy,
   NonNegative, ParseMode, ParseResult, SizingContext, ToCss, ValueError, discrete,
-  impl_comma_list_from_css, next_is_comma, tw::TailwindPropertyParser,
+  impl_comma_list_from_css, next_is_comma,
 };
 
 /// Represents a box shadow with all its properties.
@@ -144,8 +144,6 @@ impl<'i> FromCss<'i> for BoxShadow {
 
   const VALID_TOKENS: &'static [&'static str] = &["inset", "<length>", "<color>"];
 }
-
-impl TailwindPropertyParser for BoxShadow {}
 
 impl ComputedValue for BoxShadow {
   fn make_computed(&mut self, sizing: &SizingContext) {

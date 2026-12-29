@@ -14,7 +14,7 @@ mod property_syntax;
 mod raw_declaration;
 pub(crate) mod selector;
 pub(crate) mod stylesheet;
-mod supports;
+pub(super) mod supports;
 #[cfg(test)]
 mod tests;
 

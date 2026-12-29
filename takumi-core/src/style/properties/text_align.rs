@@ -1,6 +1,4 @@
-use crate::style::{Direction, impl_css_enum, tw::TailwindPropertyParser};
-
-impl TailwindPropertyParser for TextAlign {}
+use crate::style::{Direction, impl_css_enum};
 
 impl_css_enum! {
   /// The `text-align` property.

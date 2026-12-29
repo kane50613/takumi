@@ -2,7 +2,6 @@ use cssparser::Parser;
 
 use crate::style::{
   ComputedValue, FromCss, GridPlacement, GridPlacementSpan, ParseMode, ParseResult, SizingContext,
-  tw::TailwindPropertyParser,
 };
 
 /// Represents a grid line placement
@@ -56,23 +55,6 @@ impl<'i> FromCss<'i> for GridLine {
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["span", "<number>", "<ident>"];
-}
-
-impl TailwindPropertyParser for GridLine {
-  fn parse_tw(suffix: &str) -> Option<Self> {
-    if suffix.eq_ignore_ascii_case("auto") {
-      return Some(GridLine {
-        start: GridPlacement::auto(),
-        end: GridPlacement::auto(),
-      });
-    }
-    let number = suffix.parse::<i16>().ok()?;
-
-    Some(GridLine {
-      start: GridPlacement::Line(number),
-      end: GridPlacement::auto(),
-    })
-  }
 }
 
 #[cfg(test)]

@@ -115,6 +115,7 @@ impl StyleDeclarationBlock {
   pub(crate) fn heap_bytes(&self) -> usize {
     let declarations = self.declarations.iter().map(|value| match value {
       StyleDeclaration::CustomProperty(name, value) => name.capacity() + value.capacity(),
+      StyleDeclaration::VarRef(themed) => themed.heap_bytes(),
       _ => value
         .deferred()
         .map_or(0, |deferred| deferred.specified_value.capacity()),
@@ -153,11 +154,6 @@ impl StyleDeclarationBlock {
     for name in names {
       self.push_element_state(name);
     }
-  }
-
-  /// Reserves room for `additional` more declarations.
-  pub(crate) fn reserve(&mut self, additional: usize) {
-    self.declarations.reserve_exact(additional);
   }
 
   /// Appends a declaration and records whether it was important.
@@ -414,6 +410,15 @@ impl StyleDeclarationBlock {
       }
     }
 
+    /// Those in a value `var()` has yet to be put in or is to give.
+    fn urls(value: &str) -> impl Iterator<Item = &str> {
+      value.split("url(").skip(1).filter_map(|rest| {
+        let (url, _) = rest.split_once(')')?;
+
+        Some(url.trim().trim_matches(['"', '\'']))
+      })
+    }
+
     self
       .iter()
       .flat_map(|declaration| -> Box<dyn Iterator<Item = &str> + '_> {
@@ -431,7 +436,13 @@ impl StyleDeclarationBlock {
               _ => None,
             }))
           }
-          _ => Box::new(std::iter::empty()),
+          StyleDeclaration::CustomProperty(_, value) => Box::new(urls(value)),
+          declaration => Box::new(
+            declaration
+              .deferred()
+              .into_iter()
+              .flat_map(|deferred| urls(&deferred.specified_value)),
+          ),
         }
       })
   }

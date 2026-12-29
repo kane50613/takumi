@@ -23,14 +23,8 @@ use super::{
 use crate::{
   resources::image_buffer::premultiply_pixel,
   style::{
-    ComputedValue, FromCss, FromCssStr, ParseMode, ParseResult, SizingContext, ToCss,
-    impl_css_enum, parse_nested_block,
-    tw::{
-      Namespace, TailwindPropertyParser, extract_arbitrary_value, parse_opacity_modifier,
-      with_opacity,
-    },
-    unexpected_token,
-    values::math::{interpolate_number, mul_div_255},
+    ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum,
+    parse_nested_block, unexpected_token, values::math::interpolate_number,
   },
   viewport::ColorScheme,
 };
@@ -518,232 +512,6 @@ impl ColorInput {
   }
 }
 
-impl TailwindPropertyParser for ColorInput {
-  const NAMESPACES: &'static [Namespace] = &[Namespace::Color];
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    if token.eq_ignore_ascii_case("current") {
-      return Some(ColorInput::CurrentColor);
-    }
-
-    Color::parse_tw(token).map(ColorInput::from)
-  }
-
-  /// `Color::parse_tw` reads the `/50` modifier of its own colours, so this reads it for the
-  /// `current` keyword that `Color` has no representation for.
-  fn parse_tw_with_arbitrary(token: &str) -> Option<Self> {
-    if let Some(value) = extract_arbitrary_value(token) {
-      return Self::from_css_str(&value).ok();
-    }
-
-    if let Some((base, modifier)) = token.split_once('/')
-      && base.eq_ignore_ascii_case("current")
-    {
-      let percentage = parse_opacity_modifier(modifier)?;
-
-      return Self::from_css_str(&with_opacity("currentcolor", percentage)).ok();
-    }
-
-    Self::parse_tw(token)
-  }
-}
-
-/// Tailwind v4 palette (OKLCH→sRGB via CSS Color 4 with gamut mapping).
-const SLATE: [u32; 11] = [
-  0xf8fafc, 0xf1f5f9, 0xe2e8f0, 0xcad5e2, 0x90a1b9, 0x62748e, 0x45556c, 0x314158, 0x1d293d,
-  0x0f172b, 0x020618,
-];
-
-const GRAY: [u32; 11] = [
-  0xf9fafb, 0xf3f4f6, 0xe5e7eb, 0xd1d5dc, 0x99a1af, 0x6a7282, 0x4a5565, 0x364153, 0x1e2939,
-  0x101828, 0x030712,
-];
-
-const ZINC: [u32; 11] = [
-  0xfafafa, 0xf4f4f5, 0xe4e4e7, 0xd4d4d8, 0x9f9fa9, 0x71717b, 0x52525c, 0x3f3f46, 0x27272a,
-  0x18181b, 0x09090b,
-];
-
-const NEUTRAL: [u32; 11] = [
-  0xfafafa, 0xf5f5f5, 0xe5e5e5, 0xd4d4d4, 0xa1a1a1, 0x737373, 0x525252, 0x404040, 0x262626,
-  0x171717, 0x0a0a0a,
-];
-
-const STONE: [u32; 11] = [
-  0xfafaf9, 0xf5f5f4, 0xe7e5e4, 0xd6d3d1, 0xa6a09b, 0x79716b, 0x57534d, 0x44403b, 0x292524,
-  0x1c1917, 0x0c0a09,
-];
-
-const TAUPE: [u32; 11] = [
-  0xfbfaf9, 0xf3f1f1, 0xe8e4e3, 0xd8d2d0, 0xaba09c, 0x7c6d67, 0x5b4f4b, 0x473c39, 0x2b2422,
-  0x1d1816, 0x0c0a09,
-];
-
-const MAUVE: [u32; 11] = [
-  0xfafafa, 0xf3f1f3, 0xe7e4e7, 0xd7d0d7, 0xa89ea9, 0x79697b, 0x594c5b, 0x463947, 0x2a212c,
-  0x1d161e, 0x0c090c,
-];
-
-const MIST: [u32; 11] = [
-  0xf9fbfb, 0xf1f3f3, 0xe3e7e8, 0xd0d6d8, 0x9ca8ab, 0x67787c, 0x4b585b, 0x394447, 0x22292b,
-  0x161b1d, 0x090b0c,
-];
-
-const OLIVE: [u32; 11] = [
-  0xfbfbf9, 0xf4f4f0, 0xe8e8e3, 0xd8d8d0, 0xabab9c, 0x7c7c67, 0x5b5b4b, 0x474739, 0x2b2b22,
-  0x1d1d16, 0x0c0c09,
-];
-
-const RED: [u32; 11] = [
-  0xfef2f2, 0xffe2e2, 0xffc9c9, 0xffa2a2, 0xff6467, 0xfb2c36, 0xe7000b, 0xc10007, 0x9f0712,
-  0x82181a, 0x460809,
-];
-
-const ORANGE: [u32; 11] = [
-  0xfff7ed, 0xffedd4, 0xffd6a7, 0xffb86a, 0xff8904, 0xff6900, 0xf54900, 0xca3500, 0x9f2d00,
-  0x7e2a0c, 0x441306,
-];
-
-const AMBER: [u32; 11] = [
-  0xfffbeb, 0xfef3c6, 0xfee685, 0xffd230, 0xfcbb00, 0xf99c00, 0xe17100, 0xbb4d00, 0x973c00,
-  0x7b3306, 0x461901,
-];
-
-const YELLOW: [u32; 11] = [
-  0xfefce8, 0xfef9c2, 0xfff085, 0xffdf20, 0xfac800, 0xedb200, 0xd08700, 0xa65f00, 0x894b00,
-  0x733e0a, 0x432004,
-];
-
-const LIME: [u32; 11] = [
-  0xf7fee7, 0xecfcca, 0xd8f999, 0xbbf451, 0x9ae600, 0x7ccf00, 0x5ea500, 0x497d00, 0x3c6300,
-  0x35530e, 0x192e03,
-];
-
-const GREEN: [u32; 11] = [
-  0xf0fdf4, 0xdcfce7, 0xb9f8cf, 0x7bf1a8, 0x05df72, 0x00c950, 0x00a63e, 0x008236, 0x016630,
-  0x0d542b, 0x032e15,
-];
-
-const EMERALD: [u32; 11] = [
-  0xecfdf5, 0xd0fae5, 0xa4f4cf, 0x5ee9b5, 0x00d492, 0x00bc7d, 0x009966, 0x007a55, 0x006045,
-  0x004f3b, 0x002c22,
-];
-
-const TEAL: [u32; 11] = [
-  0xf0fdfa, 0xcbfbf1, 0x96f7e4, 0x46ecd5, 0x00d5be, 0x00bba7, 0x009689, 0x00786f, 0x005f5a,
-  0x0b4f4a, 0x022f2e,
-];
-
-const CYAN: [u32; 11] = [
-  0xecfeff, 0xcefafe, 0xa2f4fd, 0x53eafd, 0x00d3f2, 0x00b8db, 0x0092b8, 0x007595, 0x005f78,
-  0x104e64, 0x053345,
-];
-
-const SKY: [u32; 11] = [
-  0xf0f9ff, 0xdff2fe, 0xb8e6fe, 0x74d4ff, 0x00bcff, 0x00a6f4, 0x0084d1, 0x0069a8, 0x00598a,
-  0x024a70, 0x052f4a,
-];
-
-const BLUE: [u32; 11] = [
-  0xeff6ff, 0xdbeafe, 0xbedbff, 0x8ec5ff, 0x51a2ff, 0x2b7fff, 0x155dfc, 0x1447e6, 0x193cb8,
-  0x1c398e, 0x162456,
-];
-
-const INDIGO: [u32; 11] = [
-  0xeef2ff, 0xe0e7ff, 0xc6d2ff, 0xa3b3ff, 0x7c86ff, 0x615fff, 0x4f39f6, 0x432dd7, 0x372aac,
-  0x312c85, 0x1e1a4d,
-];
-
-const VIOLET: [u32; 11] = [
-  0xf5f3ff, 0xede9fe, 0xddd6ff, 0xc4b4ff, 0xa684ff, 0x8e51ff, 0x7f22fe, 0x7008e7, 0x5d0ec0,
-  0x4d179a, 0x2f0d68,
-];
-
-const PURPLE: [u32; 11] = [
-  0xfaf5ff, 0xf3e8ff, 0xe9d4ff, 0xdab2ff, 0xc27aff, 0xad46ff, 0x9810fa, 0x8200db, 0x6e11b0,
-  0x59168b, 0x3c0366,
-];
-
-const FUCHSIA: [u32; 11] = [
-  0xfdf4ff, 0xfae8ff, 0xf6cfff, 0xf4a8ff, 0xed6aff, 0xe12afb, 0xc800de, 0xa800b7, 0x8a0194,
-  0x721378, 0x4b004f,
-];
-
-const PINK: [u32; 11] = [
-  0xfdf2f8, 0xfce7f3, 0xfccee8, 0xfda5d5, 0xfb64b6, 0xf6339a, 0xe60076, 0xc6005c, 0xa3004c,
-  0x861043, 0x510424,
-];
-
-const ROSE: [u32; 11] = [
-  0xfff1f2, 0xffe4e6, 0xffccd3, 0xffa1ad, 0xff637e, 0xff2056, 0xec003f, 0xc70036, 0xa50036,
-  0x8b0836, 0x4d0218,
-];
-
-/// Shade values in ascending order for binary search
-const SHADES: [u16; 11] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
-
-const PALETTE: [(&str, &[u32; 11]); 26] = [
-  ("slate", &SLATE),
-  ("gray", &GRAY),
-  ("zinc", &ZINC),
-  ("neutral", &NEUTRAL),
-  ("stone", &STONE),
-  ("taupe", &TAUPE),
-  ("mauve", &MAUVE),
-  ("mist", &MIST),
-  ("olive", &OLIVE),
-  ("red", &RED),
-  ("orange", &ORANGE),
-  ("amber", &AMBER),
-  ("yellow", &YELLOW),
-  ("lime", &LIME),
-  ("green", &GREEN),
-  ("emerald", &EMERALD),
-  ("teal", &TEAL),
-  ("cyan", &CYAN),
-  ("sky", &SKY),
-  ("blue", &BLUE),
-  ("indigo", &INDIGO),
-  ("violet", &VIOLET),
-  ("purple", &PURPLE),
-  ("fuchsia", &FUCHSIA),
-  ("pink", &PINK),
-  ("rose", &ROSE),
-];
-
-/// Returns the RGB value as a u32 (0xRRGGBB format)
-fn lookup_tailwind_color(color_name: &str, shade: u16) -> Option<u32> {
-  let index = SHADES.binary_search(&shade).ok()?;
-  let colors = PALETTE
-    .iter()
-    .find(|(name, _)| name.eq_ignore_ascii_case(color_name))
-    .map(|(_, c)| *c)?;
-  colors.get(index).copied()
-}
-
-impl TailwindPropertyParser for Color {
-  fn parse_tw(token: &str) -> Option<Self> {
-    if let Some((color, opacity)) = token.split_once('/') {
-      let color = Color::parse_tw(color)?;
-      let opacity = (parse_opacity_modifier(opacity)? * 2.55).round() as u8;
-
-      return Some(color.with_opacity(opacity));
-    }
-
-    match_ignore_ascii_case! {token,
-      "transparent" => return Some(Color::transparent()),
-      "black" => return Some(Color::black()),
-      "white" => return Some(Color::white()),
-      _ => {}
-    }
-
-    let (color_name, shade_str) = token.rsplit_once('-')?;
-    let shade: u16 = shade_str.parse().ok()?;
-
-    lookup_tailwind_color(color_name, shade).map(Color::from_rgb)
-  }
-}
-
 impl From<Color> for ColorInput {
   fn from(color: Color) -> Self {
     ColorInput::Value(color.into())
@@ -821,13 +589,6 @@ impl Color {
   /// The colour with its channels premultiplied by its alpha.
   pub fn premultiplied(self) -> [u8; 4] {
     premultiply_pixel(self.0)
-  }
-
-  /// Apply opacity to alpha channel
-  pub(crate) fn with_opacity(mut self, opacity: u8) -> Self {
-    self.0[3] = mul_div_255(self.0[3], opacity);
-
-    self
   }
 
   /// Creates a new color from a 32-bit integer containing RGB values.
@@ -1118,6 +879,7 @@ impl<'i> FromCss<'i> for Color {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::style::FromCssStr;
   use crate::{style::values::sizing::SizingContext, viewport::Viewport};
 
   fn sizing() -> SizingContext {

@@ -2,9 +2,7 @@ use std::fmt;
 
 use crate::style::{
   AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete, impl_length_variant,
-  tw::{Namespace, TailwindPropertyParser},
-  unexpected_token,
+  discrete, impl_length_variant, unexpected_token,
 };
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
@@ -133,21 +131,6 @@ impl ToCss for Size {
   }
 }
 
-impl TailwindPropertyParser for Size {
-  const NAMESPACES: &'static [Namespace] = Length::NAMESPACES;
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "min" => return Some(Self::MinContent),
-      "max" => return Some(Self::MaxContent),
-      "fit" => return Some(Self::FitContent),
-      _ => {}
-    }
-
-    Length::parse_tw(token).map(Self::Length)
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -185,16 +168,5 @@ mod tests {
     assert!(Size::from_css_str("fit-content(20rem)").is_err());
     assert!(Size::from_css_str("fit-content(50%)").is_err());
     assert!(Size::from_css_str("content").is_err());
-  }
-
-  #[test]
-  fn parses_the_tailwind_keywords() {
-    assert_eq!(Size::parse_tw("min"), Some(Size::MinContent));
-    assert_eq!(Size::parse_tw("max"), Some(Size::MaxContent));
-    assert_eq!(Size::parse_tw("fit"), Some(Size::FitContent));
-    assert_eq!(
-      Size::parse_tw("full"),
-      Some(Size::Length(Length::Percentage(100.0)))
-    );
   }
 }

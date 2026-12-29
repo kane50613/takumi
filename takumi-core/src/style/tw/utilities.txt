@@ -1,0 +1,497 @@
+@container		container-type:inline-size
+@container	* =normal =size	container-type:{}
+absolute		position:absolute
+accent	--accent-color --color *	accent-color:{}
+accent-auto		accent-color:auto
+align	* =baseline =top =middle =bottom =text-top =text-bottom =sub =super	vertical-align:{}
+animate	--animate * =none	animation:{}
+appearance	=none =auto	appearance:{}
+aspect	r --aspect * =auto =square:1_/_1	aspect-ratio:{}
+auto-cols	s --grid-auto-columns * =fr:minmax(0,_1fr) =max:max-content =min:min-content	grid-auto-columns:{}
+auto-rows	s --grid-auto-rows * =fr:minmax(0,_1fr) =max:max-content =min:min-content	grid-auto-rows:{}
+backdrop-blur		$backdrop-blur:blur(8px);=-webkit-backdrop-filter;=backdrop-filter
+backdrop-blur	--backdrop-blur --blur *	$backdrop-blur:blur({});=-webkit-backdrop-filter;=backdrop-filter
+backdrop-blur-none		$backdrop-blur:;=-webkit-backdrop-filter;=backdrop-filter
+backdrop-brightness	#% --backdrop-brightness --brightness *	$backdrop-brightness:brightness({});=-webkit-backdrop-filter;=backdrop-filter
+backdrop-contrast	#% --backdrop-contrast --contrast *	$backdrop-contrast:contrast({});=-webkit-backdrop-filter;=backdrop-filter
+backdrop-filter		=-webkit-backdrop-filter;=backdrop-filter
+backdrop-filter	* =none	-webkit-backdrop-filter:{};backdrop-filter:{}
+backdrop-grayscale		$backdrop-grayscale:grayscale(100%);=-webkit-backdrop-filter;=backdrop-filter
+backdrop-grayscale	#% --backdrop-grayscale --grayscale *	$backdrop-grayscale:grayscale({});=-webkit-backdrop-filter;=backdrop-filter
+backdrop-hue-rotate	- #deg --backdrop-hue-rotate --hue-rotate *	$backdrop-hue-rotate:hue-rotate({});=-webkit-backdrop-filter;=backdrop-filter
+backdrop-invert		$backdrop-invert:invert(100%);=-webkit-backdrop-filter;=backdrop-filter
+backdrop-invert	#% --backdrop-invert --invert *	$backdrop-invert:invert({});=-webkit-backdrop-filter;=backdrop-filter
+backdrop-opacity	#% --backdrop-opacity --opacity *	$backdrop-opacity:opacity({});=-webkit-backdrop-filter;=backdrop-filter
+backdrop-saturate	#% --backdrop-saturate --saturate *	$backdrop-saturate:saturate({});=-webkit-backdrop-filter;=backdrop-filter
+backdrop-sepia		$backdrop-sepia:sepia(100%);=-webkit-backdrop-filter;=backdrop-filter
+backdrop-sepia	#% --backdrop-sepia --sepia *	$backdrop-sepia:sepia({});=-webkit-backdrop-filter;=backdrop-filter
+basis	s --flex-basis --spacing --container *	flex-basis:{}
+bg	--background-color --color *	background-color:{}
+bg	--background-image image url =none	background-image:{}
+bg	=repeat =no-repeat =repeat-x =repeat-y =repeat-round:round =repeat-space:space	background-repeat:{}
+bg	bg-size length =auto =cover =contain	background-size:{}
+bg	percentage position =top =top-left:left_top =top-right:right_top =bottom =bottom-left:left_bottom =bottom-right:right_bottom =left =right =center =left-top:left_top =right-top:right_top =left-bottom:left_bottom =right-bottom:right_bottom	background-position:{}
+bg-blend	=normal =multiply =screen =overlay =darken =lighten =color-dodge =color-burn =hard-light =soft-light =difference =exclusion =hue =saturation =color =luminosity	background-blend-mode:{}
+bg-clip	=text =border:border-box =padding:padding-box =content:content-box	background-clip:{}
+bg-conic		$gradient-position:in oklab;background-image:conic-gradient($gradient-stops)
+bg-conic	- #deg	$gradient-position:from {} in oklab;background-image:conic-gradient($gradient-stops)
+bg-conic	- *	$gradient-position:{};background-image:conic-gradient(var($gradient-stops,{}))
+bg-gradient-to-b		$gradient-position:to bottom in oklab;=background-image
+bg-gradient-to-bl		$gradient-position:to bottom left in oklab;=background-image
+bg-gradient-to-br		=$gradient-position;=background-image
+bg-gradient-to-l		$gradient-position:to left in oklab;=background-image
+bg-gradient-to-r		$gradient-position:to right in oklab;=background-image
+bg-gradient-to-t		$gradient-position:to top in oklab;=background-image
+bg-gradient-to-tl		$gradient-position:to top left in oklab;=background-image
+bg-gradient-to-tr		$gradient-position:to top right in oklab;=background-image
+bg-linear	- #deg	$gradient-position:{} in oklab;=background-image	3 199 200
+bg-linear	- *	$gradient-position:{};background-image:linear-gradient(var($gradient-stops,{}))
+bg-linear-to-b		$gradient-position:to bottom in oklab;=background-image	3 199 200
+bg-linear-to-bl		$gradient-position:to bottom left in oklab;=background-image	3 199 200
+bg-linear-to-br		=$gradient-position;=background-image	3 199 200
+bg-linear-to-l		$gradient-position:to left in oklab;=background-image	3 199 200
+bg-linear-to-r		$gradient-position:to right in oklab;=background-image	3 199 200
+bg-linear-to-t		$gradient-position:to top in oklab;=background-image	3 199 200
+bg-linear-to-tl		$gradient-position:to top left in oklab;=background-image	3 199 200
+bg-linear-to-tr		$gradient-position:to top right in oklab;=background-image	3 199 200
+bg-origin	=border:border-box =padding:padding-box =content:content-box	background-origin:{}
+bg-position	*	background-position:{}
+bg-radial		$gradient-position:in oklab;background-image:radial-gradient($gradient-stops)
+bg-radial	*	$gradient-position:{};background-image:radial-gradient(var($gradient-stops,{}))
+bg-size	*	background-size:{}
+block		display:block
+block	s --spacing * =min:min-content =max:max-content =fit:fit-content =lh:1lh =screen:100vh	block-size:{}
+blur		$blur:blur(8px);=filter
+blur	--blur *	$blur:blur({});=filter
+blur-none		$blur:;=filter
+border		=border-style;border-width:1px
+border	#px --border-width length line-width	=border-style;border-width:{}
+border	--border-color --color *	border-color:{}
+border	=collapse =separate	border-collapse:{}
+border	=solid =dashed =dotted =double =hidden =none	$border-style:{};border-style:{}
+border-b		=border-bottom-style;border-bottom-width:1px
+border-b	#px --border-width length line-width	=border-bottom-style;border-bottom-width:{}
+border-b	--border-color --color *	border-bottom-color:{}
+border-be		border-block-end-style:$border-style;border-block-end-width:1px
+border-be	#px --border-width length line-width	border-block-end-style:$border-style;border-block-end-width:{}
+border-be	--border-color --color *	border-block-end-color:{}
+border-bs		border-block-start-style:$border-style;border-block-start-width:1px
+border-bs	#px --border-width length line-width	border-block-start-style:$border-style;border-block-start-width:{}
+border-bs	--border-color --color *	border-block-start-color:{}
+border-e		border-inline-end-style:$border-style;border-inline-end-width:1px
+border-e	#px --border-width length line-width	border-inline-end-style:$border-style;border-inline-end-width:{}
+border-e	--border-color --color *	border-inline-end-color:{}
+border-l		=border-left-style;border-left-width:1px
+border-l	#px --border-width length line-width	=border-left-style;border-left-width:{}
+border-l	--border-color --color *	border-left-color:{}
+border-r		=border-right-style;border-right-width:1px
+border-r	#px --border-width length line-width	=border-right-style;border-right-width:{}
+border-r	--border-color --color *	border-right-color:{}
+border-s		border-inline-start-style:$border-style;border-inline-start-width:1px
+border-s	#px --border-width length line-width	border-inline-start-style:$border-style;border-inline-start-width:{}
+border-s	--border-color --color *	border-inline-start-color:{}
+border-spacing	s --border-spacing --spacing *	$border-spacing-x:{};$border-spacing-y:{};=border-spacing
+border-spacing-x	s --border-spacing --spacing *	$border-spacing-x:{};=border-spacing
+border-spacing-y	s --border-spacing --spacing *	$border-spacing-y:{};=border-spacing
+border-t		=border-top-style;border-top-width:1px
+border-t	#px --border-width length line-width	=border-top-style;border-top-width:{}
+border-t	--border-color --color *	border-top-color:{}
+border-x		=border-inline-style;border-inline-width:1px
+border-x	#px --border-width length line-width	=border-inline-style;border-inline-width:{}
+border-x	--border-color --color *	border-inline-color:{}
+border-y		=border-block-style;border-block-width:1px
+border-y	#px --border-width length line-width	=border-block-style;border-block-width:{}
+border-y	--border-color --color *	border-block-color:{}
+bottom	- s --inset --spacing *	bottom:{}
+box	=border:border-box =content:content-box	box-sizing:{}
+box-decoration	=slice =clone	-webkit-box-decoration-break:{};box-decoration-break:{}
+break	=all:break-all =keep:keep-all	word-break:{}
+break-after	=auto =avoid =all =avoid-page =page =left =right =column	break-after:{}
+break-before	=auto =avoid =all =avoid-page =page =left =right =column	break-before:{}
+break-inside	=auto =avoid =avoid-page =avoid-column	break-inside:{}
+break-normal		overflow-wrap:normal;word-break:normal
+break-words		overflow-wrap:break-word
+brightness	#% --brightness *	$brightness:brightness({});=filter
+capitalize		text-transform:capitalize
+caption	=top =bottom	caption-side:{}
+clear	=start:inline-start =end:inline-end =right =left =both =none	clear:{}
+col	- # --grid-column * =auto =span-full:1_/_-1	grid-column:{}
+col-end	- # --grid-column-end * =auto	grid-column-end:{}
+col-span	# *	grid-column:span {} / span {}
+col-start	- # --grid-column-start * =auto	grid-column-start:{}
+collapse		visibility:collapse
+contain	* =none =content =strict	contain:{}
+contain-inline-size		$contain-size:inline-size;=contain
+contain-layout		$contain-layout:layout;=contain
+contain-paint		$contain-paint:paint;=contain
+contain-size		$contain-size:size;=contain
+contain-style		$contain-style:style;=contain
+container		width:100%	7 26
+content	--content *	$content:{};content:$content
+content	=normal =center =start:flex-start =end:flex-end =center-safe:safe_center =end-safe:safe_flex-end =between:space-between =around:space-around =evenly:space-evenly =baseline =stretch	align-content:{}
+content-none		$content:none;content:none
+contents		display:contents
+contrast	#% --contrast *	$contrast:contrast({});=filter
+decoration	#px --text-decoration-thickness percentage length =auto =from-font	text-decoration-thickness:{}
+decoration	--text-decoration-color --color *	text-decoration-color:{}
+decoration	=slice =clone	-webkit-box-decoration-break:{};box-decoration-break:{}
+decoration	=solid =double =dotted =dashed =wavy	text-decoration-style:{}
+diagonal-fractions		$numeric-fraction:diagonal-fractions;=font-variant-numeric
+divide	--divide-color --border-color --color *	> border-color:{}	2 139
+divide	=solid =dashed =dotted =double =none	> $border-style:{};border-style:{}	3 138
+divide-x		> $divide-x-reverse:0;=border-inline-style;border-inline-start-width:calc(1px * $divide-x-reverse);border-inline-end-width:calc(1px * calc(1 - $divide-x-reverse))	5 135
+divide-x	#px --divide-width --border-width *	> $divide-x-reverse:0;=border-inline-style;border-inline-start-width:calc({} * $divide-x-reverse);border-inline-end-width:calc({} * calc(1 - $divide-x-reverse))	5 135
+divide-x-reverse		> $divide-x-reverse:1
+divide-y		> $divide-y-reverse:0;=border-bottom-style;=border-top-style;border-top-width:calc(1px * $divide-y-reverse);border-bottom-width:calc(1px * calc(1 - $divide-y-reverse))	6 136
+divide-y	#px --divide-width --border-width *	> $divide-y-reverse:0;=border-bottom-style;=border-top-style;border-top-width:calc({} * $divide-y-reverse);border-bottom-width:calc({} * calc(1 - $divide-y-reverse))	6 136
+divide-y-reverse		> $divide-y-reverse:1
+drop-shadow		$drop-shadow-size:drop-shadow(0 1px 2px var($drop-shadow-color, rgb(0 0 0 / 0.1))) drop-shadow(0 1px 1px var($drop-shadow-color, rgb(0 0 0 / 0.06)));$drop-shadow:drop-shadow(0 1px 2px rgb(0 0 0 / 0.1)) drop-shadow( 0 1px 1px rgb(0 0 0 / 0.06));=filter
+drop-shadow	--color color	$drop-shadow-color:color-mix(in oklab, {} $drop-shadow-alpha, transparent);$drop-shadow:$drop-shadow-size
+drop-shadow	--drop-shadow *	$drop-shadow-size:drop-shadow({});$drop-shadow:$drop-shadow-size;=filter
+drop-shadow-2xl		$drop-shadow-size:drop-shadow(0 25px 25px var($drop-shadow-color, rgb(0 0 0 / 0.15)));$drop-shadow:drop-shadow(var(--drop-shadow-2xl));=filter
+drop-shadow-inherit		$drop-shadow-color:inherit;$drop-shadow:$drop-shadow-size
+drop-shadow-lg		$drop-shadow-size:drop-shadow(0 4px 4px var($drop-shadow-color, rgb(0 0 0 / 0.15)));$drop-shadow:drop-shadow(var(--drop-shadow-lg));=filter
+drop-shadow-md		$drop-shadow-size:drop-shadow(0 3px 3px var($drop-shadow-color, rgb(0 0 0 / 0.12)));$drop-shadow:drop-shadow(var(--drop-shadow-md));=filter
+drop-shadow-none		$drop-shadow:;=filter
+drop-shadow-sm		$drop-shadow-size:drop-shadow(0 1px 2px var($drop-shadow-color, rgb(0 0 0 / 0.15)));$drop-shadow:drop-shadow(var(--drop-shadow-sm));=filter
+drop-shadow-xl		$drop-shadow-size:drop-shadow(0 9px 7px var($drop-shadow-color, rgb(0 0 0 / 0.1)));$drop-shadow:drop-shadow(var(--drop-shadow-xl));=filter
+drop-shadow-xs		$drop-shadow-size:drop-shadow(0 1px 1px var($drop-shadow-color, rgb(0 0 0 / 0.05)));$drop-shadow:drop-shadow(var(--drop-shadow-xs));=filter
+duration	#ms --transition-duration *	$duration:{};transition-duration:{}	2 353
+duration-initial		$duration:initial
+ease	--ease * =linear	$ease:{};transition-timing-function:{}	2 354
+ease-initial		$ease:initial
+end	- r	inset-inline-end:calc({} * 100%)
+end	- s --inset --spacing *	inset-inline-end:{}
+fill	--fill --color *	fill:{}
+fill-none		fill:none
+filter		=filter
+filter	* =none	filter:{}
+fixed		position:fixed
+flex		display:flex
+flex	# * =auto =initial:0_auto =none	flex:{}
+flex	=row =row-reverse =col:column =col-reverse:column-reverse	flex-direction:{}
+flex	=wrap =nowrap =wrap-reverse	flex-wrap:{}
+flex	r	flex:calc({} * 100%)
+flex-grow		flex-grow:1
+flex-grow	# *	flex-grow:{}
+flex-shrink		flex-shrink:1
+flex-shrink	# *	flex-shrink:{}
+float	=start:inline-start =end:inline-end =right =left =none	float:{}
+flow-root		display:flow-root
+font	--font family-name generic-name	font-family:{}
+font	--font-weight *	$font-weight:{};font-weight:{}
+font-features	*	font-feature-settings:{}
+font-stretch	* =normal =ultra-condensed =extra-condensed =condensed =semi-condensed =semi-expanded =expanded =extra-expanded =ultra-expanded =50% =75% =90% =95% =100% =105% =110% =125% =150% =200%	font-stretch:{}
+from	--background-color --color *	$gradient-from:{};=$gradient-stops	3 203
+from	p --gradient-color-stop-positions percentage length	$gradient-from-position:{}
+gap	s --gap --spacing *	gap:{}
+gap-x	s --gap --spacing *	column-gap:{}
+gap-y	s --gap --spacing *	row-gap:{}
+grayscale		$grayscale:grayscale(100%);=filter
+grayscale	#% --grayscale *	$grayscale:grayscale({});=filter
+grid		display:grid
+grid-cols	#	grid-template-columns:repeat({}, minmax(0, 1fr))
+grid-cols	--grid-template-columns * =none =subgrid	grid-template-columns:{}
+grid-flow	=row =col:column =dense =row-dense:row_dense =col-dense:column_dense	grid-auto-flow:{}
+grid-rows	#	grid-template-rows:repeat({}, minmax(0, 1fr))
+grid-rows	--grid-template-rows * =none =subgrid	grid-template-rows:{}
+grow		flex-grow:1
+grow	# *	flex-grow:{}
+h	s --height --spacing * =min:min-content =max:max-content =fit:fit-content =lh:1lh =screen:100vh	height:{}
+hidden		display:none
+hue-rotate	- #deg --hue-rotate *	$hue-rotate:hue-rotate({});=filter
+hyphens	=none =manual =auto	-webkit-hyphens:{};hyphens:{}
+indent	- s --text-indent --spacing *	text-indent:{}
+inline		display:inline
+inline	=block:inline-block =flex:inline-flex =table:inline-table =grid:inline-grid	display:{}
+inline	s --spacing --container * =min:min-content =max:max-content =fit:fit-content =screen:100vw	inline-size:{}
+inset	- s --inset --spacing *	inset:{}
+inset-be	- s --inset --spacing *	inset-block-end:{}
+inset-bs	- s --inset --spacing *	inset-block-start:{}
+inset-e	- s --inset --spacing *	inset-inline-end:{}
+inset-ring		$inset-ring-shadow:inset 0 0 0 1px var($inset-ring-color, currentcolor);=box-shadow
+inset-ring	#px --ring-width length	$inset-ring-shadow:inset 0 0 0 {} var($inset-ring-color, currentcolor);=box-shadow
+inset-ring	--ring-color --color *	$inset-ring-color:{}
+inset-s	- s --inset --spacing *	inset-inline-start:{}
+inset-shadow	--color color	$inset-shadow-color:color-mix(in oklab, {} $inset-shadow-alpha, transparent)
+inset-shadow	--inset-shadow *	$inset-shadow:inset {};=box-shadow
+inset-shadow	=initial =inherit	$inset-shadow-color:{}
+inset-shadow-2xs		$inset-shadow:inset 0 1px var($inset-shadow-color, rgb(0 0 0 / 0.05));=box-shadow
+inset-shadow-none		$inset-shadow:inset 0 0 #0000;=box-shadow
+inset-shadow-sm		$inset-shadow:inset 0 2px 4px var($inset-shadow-color, rgb(0 0 0 / 0.05));=box-shadow
+inset-shadow-xs		$inset-shadow:inset 0 1px 1px var($inset-shadow-color, rgb(0 0 0 / 0.05));=box-shadow
+inset-x	- s --inset --spacing *	inset-inline:{}
+inset-y	- s --inset --spacing *	inset-block:{}
+invert		$invert:invert(100%);=filter
+invert	#% --invert *	$invert:invert({});=filter
+invisible		visibility:hidden
+isolate		isolation:isolate
+isolation-auto		isolation:auto
+italic		font-style:italic
+items	=center =start:flex-start =end:flex-end =center-safe:safe_center =end-safe:safe_flex-end =baseline =baseline-last:last_baseline =stretch	align-items:{}
+justify	=normal =center =start:flex-start =end:flex-end =center-safe:safe_center =end-safe:safe_flex-end =between:space-between =around:space-around =evenly:space-evenly =baseline =stretch	justify-content:{}
+justify-items	=normal =center =start =end =center-safe:safe_center =end-safe:safe_end =stretch	justify-items:{}
+justify-self	=auto =start:flex-start =end:flex-end =center =end-safe:safe_flex-end =center-safe:safe_center =stretch	justify-self:{}
+leading	s --leading --spacing * =none:1	$leading:{};line-height:{}
+left	- s --inset --spacing *	left:{}
+line-clamp	# =none	line-clamp:{}	4 39 143
+line-clamp	--line-clamp *	=overflow;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:{}
+line-through		text-decoration-line:line-through
+lining-nums		$numeric-figure:lining-nums;=font-variant-numeric
+list	--list-style-type * =decimal =disc =none	list-style-type:{}
+list	=inside =outside	list-style-position:{}
+list-image	--list-style-image * =none	list-style-image:{}
+list-item		display:list-item
+lowercase		text-transform:lowercase
+m	- s --margin --spacing *	margin:{}
+mask	* =none	mask-image:{}
+mask	=add =subtract =intersect =exclude	mask-composite:{}
+mask	=circle =ellipse	$mask-radial-shape:{}
+mask	=clip-border:border-box =clip-padding:padding-box =clip-content:content-box =clip-fill:fill-box =clip-stroke:stroke-box =clip-view:view-box =no-clip	mask-clip:{}
+mask	=repeat =no-repeat =repeat-x =repeat-y =repeat-round:round =repeat-space:space	mask-repeat:{}
+mask	bg-size length =auto =cover =contain	mask-size:{}
+mask	percentage position =top =top-left:left_top =top-right:right_top =bottom =bottom-left:left_bottom =bottom-right:right_bottom =left =right =center	mask-position:{}
+mask-b-from	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-bottom;$mask-bottom-from-color:{}
+mask-b-from	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-bottom;$mask-bottom-from-position:{}
+mask-b-to	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-bottom;$mask-bottom-to-color:{}
+mask-b-to	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-bottom;$mask-bottom-to-position:{}
+mask-conic	- #	=mask-image;=mask-composite;$mask-conic:conic-gradient(var($mask-conic-stops, $mask-conic-position));$mask-conic-position:calc(1deg * {})
+mask-conic	- *	=mask-image;=mask-composite;$mask-conic:conic-gradient(var($mask-conic-stops, $mask-conic-position));$mask-conic-position:{}
+mask-conic-from	--background-color --color color	=mask-image;=mask-composite;=$mask-conic-stops;=$mask-conic;$mask-conic-from-color:{}
+mask-conic-from	s p *	=mask-image;=mask-composite;=$mask-conic-stops;=$mask-conic;$mask-conic-from-position:{}
+mask-conic-to	--background-color --color color	=mask-image;=mask-composite;=$mask-conic-stops;=$mask-conic;$mask-conic-to-color:{}
+mask-conic-to	s p *	=mask-image;=mask-composite;=$mask-conic-stops;=$mask-conic;$mask-conic-to-position:{}
+mask-l-from	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-left;$mask-left-from-color:{}
+mask-l-from	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-left;$mask-left-from-position:{}
+mask-l-to	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-left;$mask-left-to-color:{}
+mask-l-to	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-left;$mask-left-to-position:{}
+mask-linear	- #	=mask-image;=mask-composite;$mask-linear:linear-gradient(var($mask-linear-stops, $mask-linear-position));$mask-linear-position:calc(1deg * {})
+mask-linear	- *	=mask-image;=mask-composite;$mask-linear:linear-gradient(var($mask-linear-stops, $mask-linear-position));$mask-linear-position:{}
+mask-linear-from	--background-color --color color	=mask-image;=mask-composite;=$mask-linear-stops;$mask-linear:linear-gradient($mask-linear-stops);$mask-linear-from-color:{}
+mask-linear-from	s p *	=mask-image;=mask-composite;=$mask-linear-stops;$mask-linear:linear-gradient($mask-linear-stops);$mask-linear-from-position:{}
+mask-linear-to	--background-color --color color	=mask-image;=mask-composite;=$mask-linear-stops;$mask-linear:linear-gradient($mask-linear-stops);$mask-linear-to-color:{}
+mask-linear-to	s p *	=mask-image;=mask-composite;=$mask-linear-stops;$mask-linear:linear-gradient($mask-linear-stops);$mask-linear-to-position:{}
+mask-origin	=border:border-box =padding:padding-box =content:content-box =fill:fill-box =stroke:stroke-box =view:view-box	mask-origin:{}
+mask-position	*	mask-position:{}
+mask-r-from	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-right;$mask-right-from-color:{}
+mask-r-from	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-right;$mask-right-from-position:{}
+mask-r-to	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-right;$mask-right-to-color:{}
+mask-r-to	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-right;$mask-right-to-position:{}
+mask-radial	*	=mask-image;=mask-composite;$mask-radial:radial-gradient(var($mask-radial-stops, $mask-radial-size));$mask-radial-size:{}
+mask-radial	=closest-side =farthest-side =closest-corner =farthest-corner	$mask-radial-size:{}
+mask-radial-at	* =top =top-left:top_left =top-right:top_right =bottom =bottom-left:bottom_left =bottom-right:bottom_right =left =right =center	$mask-radial-position:{}
+mask-radial-from	--background-color --color color	=mask-image;=mask-composite;=$mask-radial-stops;=$mask-radial;$mask-radial-from-color:{}
+mask-radial-from	s p *	=mask-image;=mask-composite;=$mask-radial-stops;=$mask-radial;$mask-radial-from-position:{}
+mask-radial-to	--background-color --color color	=mask-image;=mask-composite;=$mask-radial-stops;=$mask-radial;$mask-radial-to-color:{}
+mask-radial-to	s p *	=mask-image;=mask-composite;=$mask-radial-stops;=$mask-radial;$mask-radial-to-position:{}
+mask-size	*	mask-size:{}
+mask-t-from	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-top;$mask-top-from-color:{}
+mask-t-from	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-top;$mask-top-from-position:{}
+mask-t-to	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-top;$mask-top-to-color:{}
+mask-t-to	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-top;$mask-top-to-position:{}
+mask-type	=alpha =luminance	mask-type:{}
+mask-x-from	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-right;$mask-right-from-color:{};=$mask-left;$mask-left-from-color:{}
+mask-x-from	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-right;$mask-right-from-position:{};=$mask-left;$mask-left-from-position:{}
+mask-x-to	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-right;$mask-right-to-color:{};=$mask-left;$mask-left-to-color:{}
+mask-x-to	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-right;$mask-right-to-position:{};=$mask-left;$mask-left-to-position:{}
+mask-y-from	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-top;$mask-top-from-color:{};=$mask-bottom;$mask-bottom-from-color:{}
+mask-y-from	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-top;$mask-top-from-position:{};=$mask-bottom;$mask-bottom-from-position:{}
+mask-y-to	--background-color --color color	=mask-image;=mask-composite;=$mask-linear;=$mask-top;$mask-top-to-color:{};=$mask-bottom;$mask-bottom-to-color:{}
+mask-y-to	s p *	=mask-image;=mask-composite;=$mask-linear;=$mask-top;$mask-top-to-position:{};=$mask-bottom;$mask-bottom-to-position:{}
+max-block	s --spacing * =min:min-content =max:max-content =fit:fit-content =lh:1lh =screen:100vh =none	max-block-size:{}
+max-h	s --max-height --height --spacing * =min:min-content =max:max-content =fit:fit-content =lh:1lh =screen:100vh =none	max-height:{}
+max-inline	s --spacing --container * =min:min-content =max:max-content =fit:fit-content =screen:100vw =none	max-inline-size:{}
+max-w	--container s --max-width --spacing * =min:min-content =max:max-content =fit:fit-content =screen:100vw =none	max-width:{}
+max-w-screen	--breakpoint	max-width:{}
+mb	- s --margin --spacing *	margin-bottom:{}
+mbe	- s --margin --spacing *	margin-block-end:{}
+mbs	- s --margin --spacing *	margin-block-start:{}
+me	- s --margin --spacing *	margin-inline-end:{}
+min-block	s --spacing * =min:min-content =max:max-content =fit:fit-content =lh:1lh =screen:100vh	min-block-size:{}
+min-h	s --min-height --height --spacing * =min:min-content =max:max-content =fit:fit-content =lh:1lh =screen:100vh	min-height:{}
+min-inline	s --spacing --container * =min:min-content =max:max-content =fit:fit-content =screen:100vw	min-inline-size:{}
+min-w	s --min-width --spacing --container * =min:min-content =max:max-content =fit:fit-content =screen:100vw	min-width:{}
+mix-blend	=normal =multiply =screen =overlay =darken =lighten =color-dodge =color-burn =hard-light =soft-light =difference =exclusion =hue =saturation =color =luminosity =plus-darker =plus-lighter	mix-blend-mode:{}
+ml	- s --margin --spacing *	margin-left:{}
+mr	- s --margin --spacing *	margin-right:{}
+ms	- s --margin --spacing *	margin-inline-start:{}
+mt	- s --margin --spacing *	margin-top:{}
+mx	- s --margin --spacing *	margin-inline:{}
+my	- s --margin --spacing *	margin-block:{}
+no-underline		text-decoration-line:none
+normal-case		text-transform:none
+normal-nums		font-variant-numeric:normal
+not-italic		font-style:normal
+not-sr-only		position:static;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip-path:none;white-space:normal
+object	--object-position * =left-top:left_top =right-top:right_top =left-bottom:left_bottom =right-bottom:right_bottom =bottom =bottom-left:left_bottom =bottom-right:right_bottom =center =left =right =top =top-left:left_top =top-right:right_top	object-position:{}
+object	=contain =cover =fill =none =scale-down	object-fit:{}
+oldstyle-nums		$numeric-figure:oldstyle-nums;=font-variant-numeric
+opacity	#% --opacity *	opacity:{}
+order	- # --order * =none:0 =first:-9999 =last:9999	order:{}
+ordinal		$ordinal:ordinal;=font-variant-numeric
+origin	--transform-origin * =bottom =bottom-left:0_100% =bottom-right:100%_100% =center =left:0 =right:100% =top =top-left:0_0 =top-right:100%_0	transform-origin:{}
+outline		=outline-style;outline-width:1px
+outline	#px --outline-width percentage length number	=outline-style;outline-width:{}
+outline	--outline-color --color *	outline-color:{}
+outline	=none =solid =dashed =dotted =double	$outline-style:{};outline-style:{}
+outline-hidden		$outline-style:none;outline-style:none	4 326 328
+outline-offset	- #px --outline-offset *	outline-offset:{}
+overflow	=auto =hidden =clip =visible =scroll	overflow:{}
+overflow-ellipsis		=text-overflow
+overflow-x	=auto =hidden =clip =visible =scroll	overflow-x:{}
+overflow-y	=auto =hidden =clip =visible =scroll	overflow-y:{}
+overline		text-decoration-line:overline
+p	s --padding --spacing *	padding:{}
+pb	s --padding --spacing *	padding-bottom:{}
+pbe	s --padding --spacing *	padding-block-end:{}
+pbs	s --padding --spacing *	padding-block-start:{}
+pe	s --padding --spacing *	padding-inline-end:{}
+pl	s --padding --spacing *	padding-left:{}
+place-content	=center =start =end =center-safe:safe_center =end-safe:safe_end =between:space-between =around:space-around =evenly:space-evenly =baseline =stretch	place-content:{}
+place-items	=center =start =end =center-safe:safe_center =end-safe:safe_end =baseline =stretch	place-items:{}
+place-self	=auto =start =end =center =end-safe:safe_end =center-safe:safe_center =stretch	place-self:{}
+pr	s --padding --spacing *	padding-right:{}
+proportional-nums		$numeric-spacing:proportional-nums;=font-variant-numeric
+ps	s --padding --spacing *	padding-inline-start:{}
+pt	s --padding --spacing *	padding-top:{}
+px	s --padding --spacing *	padding-inline:{}
+py	s --padding --spacing *	padding-block:{}
+relative		position:relative
+right	- s --inset --spacing *	right:{}
+ring		$ring-shadow:var($ring-inset, ) 0 0 0 calc(1px + $ring-offset-width) var($ring-color, currentcolor);=box-shadow
+ring	#px --ring-width length	$ring-shadow:var($ring-inset, ) 0 0 0 calc({} + $ring-offset-width) var($ring-color, currentcolor);=box-shadow
+ring	--ring-color --color *	$ring-color:{}
+ring-inset		$ring-inset:inset
+ring-offset	#px --ring-offset-width length	$ring-offset-width:{};$ring-offset-shadow:var($ring-inset, ) 0 0 0 $ring-offset-width $ring-offset-color
+ring-offset	--ring-offset-color --color *	$ring-offset-color:{}
+rotate	- #deg --rotate * =none	rotate:{}
+rotate	- vector	rotate:{} $rotate
+rotate-x	- #deg --rotate *	$rotate-x:rotateX({});=transform
+rotate-y	- #deg --rotate *	$rotate-y:rotateY({});=transform
+rotate-z	- #deg --rotate *	$rotate-z:rotateZ({});=transform
+rounded		border-radius:0.25rem
+rounded	--radius * =full:9999px =none:0	border-radius:{}
+rounded	=b:0.25rem	border-bottom-right-radius:{};border-bottom-left-radius:{}
+rounded	=bl:0.25rem	border-bottom-left-radius:{}
+rounded	=br:0.25rem	border-bottom-right-radius:{}
+rounded	=e:0.25rem	border-start-end-radius:{};border-end-end-radius:{}
+rounded	=ee:0.25rem	border-end-end-radius:{}
+rounded	=es:0.25rem	border-end-start-radius:{}
+rounded	=l:0.25rem	border-top-left-radius:{};border-bottom-left-radius:{}
+rounded	=r:0.25rem	border-top-right-radius:{};border-bottom-right-radius:{}
+rounded	=s:0.25rem	border-start-start-radius:{};border-end-start-radius:{}
+rounded	=se:0.25rem	border-start-end-radius:{}
+rounded	=ss:0.25rem	border-start-start-radius:{}
+rounded	=t:0.25rem	border-top-left-radius:{};border-top-right-radius:{}
+rounded	=tl:0.25rem	border-top-left-radius:{}
+rounded	=tr:0.25rem	border-top-right-radius:{}
+rounded-b	--radius * =full:9999px =none:0	border-bottom-right-radius:{};border-bottom-left-radius:{}
+rounded-bl	--radius * =full:9999px =none:0	border-bottom-left-radius:{}
+rounded-br	--radius * =full:9999px =none:0	border-bottom-right-radius:{}
+rounded-e	--radius * =full:9999px =none:0	border-start-end-radius:{};border-end-end-radius:{}
+rounded-ee	--radius * =full:9999px =none:0	border-end-end-radius:{}
+rounded-es	--radius * =full:9999px =none:0	border-end-start-radius:{}
+rounded-l	--radius * =full:9999px =none:0	border-top-left-radius:{};border-bottom-left-radius:{}
+rounded-r	--radius * =full:9999px =none:0	border-top-right-radius:{};border-bottom-right-radius:{}
+rounded-s	--radius * =full:9999px =none:0	border-start-start-radius:{};border-end-start-radius:{}
+rounded-se	--radius * =full:9999px =none:0	border-start-end-radius:{}
+rounded-ss	--radius * =full:9999px =none:0	border-start-start-radius:{}
+rounded-t	--radius * =full:9999px =none:0	border-top-left-radius:{};border-top-right-radius:{}
+rounded-tl	--radius * =full:9999px =none:0	border-top-left-radius:{}
+rounded-tr	--radius * =full:9999px =none:0	border-top-right-radius:{}
+row	- # --grid-row * =auto =span-full:1_/_-1	grid-row:{}
+row-end	- # --grid-row-end * =auto	grid-row-end:{}
+row-span	# *	grid-row:span {} / span {}
+row-start	- # --grid-row-start * =auto	grid-row-start:{}
+saturate	#% --saturate *	$saturate:saturate({});=filter
+scale	- #% --scale	$scale-x:{};$scale-y:{};$scale-z:{};scale:$scale-x $scale-y
+scale	- * =none	scale:{}
+scale-3d		=scale
+scale-x	- #% --scale *	$scale-x:{};scale:$scale-x $scale-y
+scale-y	- #% --scale *	$scale-y:{};scale:$scale-x $scale-y
+scale-z	- #% --scale *	$scale-z:{};=scale
+scheme	=normal =dark =light =light-dark:light_dark =only-dark:only_dark =only-light:only_light	color-scheme:{}
+self	=auto =start:flex-start =end:flex-end =center =end-safe:safe_flex-end =center-safe:safe_center =stretch =baseline =baseline-last:last_baseline	align-self:{}
+sepia		$sepia:sepia(100%);=filter
+sepia	#% --sepia *	$sepia:sepia({});=filter
+shadow		=$shadow;=box-shadow
+shadow	--color color	$shadow-color:color-mix(in oklab, {} $shadow-alpha, transparent)
+shadow	--shadow *	$shadow:{};=box-shadow
+shadow	=initial =inherit	$shadow-color:{}
+shadow-2xl		$shadow:0 25px 50px -12px var($shadow-color, rgb(0 0 0 / 0.25));=box-shadow
+shadow-2xs		$shadow:0 1px var($shadow-color, rgb(0 0 0 / 0.05));=box-shadow
+shadow-inner		$shadow:inset 0 2px 4px 0 var($shadow-color, rgb(0 0 0 / 0.05));=box-shadow
+shadow-lg		$shadow:0 10px 15px -3px var($shadow-color, rgb(0 0 0 / 0.1)), 0 4px 6px -4px var($shadow-color, rgb(0 0 0 / 0.1));=box-shadow
+shadow-md		$shadow:0 4px 6px -1px var($shadow-color, rgb(0 0 0 / 0.1)), 0 2px 4px -2px var($shadow-color, rgb(0 0 0 / 0.1));=box-shadow
+shadow-none		$shadow:0 0 #0000;=box-shadow
+shadow-sm		=$shadow;=box-shadow
+shadow-xl		$shadow:0 20px 25px -5px var($shadow-color, rgb(0 0 0 / 0.1)), 0 8px 10px -6px var($shadow-color, rgb(0 0 0 / 0.1));=box-shadow
+shadow-xs		$shadow:0 1px 2px 0 var($shadow-color, rgb(0 0 0 / 0.05));=box-shadow
+shrink		flex-shrink:1
+shrink	# *	flex-shrink:{}
+size	s --size --spacing * =min:min-content =max:max-content =fit:fit-content	width:{};height:{}	3 42 45
+skew	- #deg --skew *	$skew-x:skewX({});$skew-y:skewY({});=transform
+skew-x	- #deg --skew *	$skew-x:skewX({});=transform
+skew-y	- #deg --skew *	$skew-y:skewY({});=transform
+slashed-zero		$slashed-zero:slashed-zero;=font-variant-numeric
+space-x	- s --spacing *	> $space-x-reverse:0;margin-inline-start:calc({} * $space-x-reverse);margin-inline-end:calc({} * calc(1 - $space-x-reverse))	4 132
+space-x-reverse		> $space-x-reverse:1	2 132
+space-y	- s --spacing *	> $space-y-reverse:0;margin-block-start:calc({} * $space-y-reverse);margin-block-end:calc({} * calc(1 - $space-y-reverse))	4 131
+space-y-reverse		> $space-y-reverse:1	2 131
+sr-only		position:absolute;width:1px;height:1px;padding:0;margin:-1px;=overflow;clip-path:inset(50%);=white-space;border-width:0
+stacked-fractions		$numeric-fraction:stacked-fractions;=font-variant-numeric
+start	- r	inset-inline-start:calc({} * 100%)
+start	- s --inset --spacing *	inset-inline-start:{}
+static		position:static
+sticky		position:sticky
+stroke	# --stroke-width percentage length number	stroke-width:{}
+stroke	--stroke --color *	stroke:{}
+stroke-none		stroke:none
+tab	# *	tab-size:{}
+table		display:table
+table	=auto =fixed	table-layout:{}
+table	=caption:table-caption =cell:table-cell =column:table-column =column-group:table-column-group =footer-group:table-footer-group =header-group:table-header-group =row-group:table-row-group =row:table-row	display:{}
+tabular-nums		$numeric-spacing:tabular-nums;=font-variant-numeric
+text	--text percentage length absolute-size relative-size	font-size:{}
+text	--text-color --color *	color:{}
+text	=2xl =3xl =4xl =5xl =6xl =7xl =8xl =9xl =base =lg =sm =xl =xs	font-size:var(--text-{});line-height:var($leading, var(--text-{}--line-height))
+text	=ellipsis =clip	text-overflow:{}
+text	=left =center =right =justify =start =end	text-align:{}
+text	=wrap =nowrap =balance =pretty	text-wrap:{}
+text-shadow	--color color	$text-shadow-color:color-mix(in oklab, {} $text-shadow-alpha, transparent)
+text-shadow	--text-shadow * =none	text-shadow:{}
+text-shadow	=initial =inherit	$text-shadow-color:{}
+text-shadow-2xs		text-shadow:0px 1px 0px var($text-shadow-color, rgb(0 0 0 / 0.15))
+text-shadow-lg		text-shadow:0px 1px 2px var($text-shadow-color, rgb(0 0 0 / 0.1)), 0px 3px 2px var($text-shadow-color, rgb(0 0 0 / 0.1)), 0px 4px 8px var($text-shadow-color, rgb(0 0 0 / 0.1))
+text-shadow-md		text-shadow:0px 1px 1px var($text-shadow-color, rgb(0 0 0 / 0.1)), 0px 1px 2px var($text-shadow-color, rgb(0 0 0 / 0.1)), 0px 2px 4px var($text-shadow-color, rgb(0 0 0 / 0.1))
+text-shadow-sm		text-shadow:0px 1px 0px var($text-shadow-color, rgb(0 0 0 / 0.075)), 0px 1px 1px var($text-shadow-color, rgb(0 0 0 / 0.075)), 0px 2px 2px var($text-shadow-color, rgb(0 0 0 / 0.075))
+text-shadow-xs		text-shadow:0px 1px 1px var($text-shadow-color, rgb(0 0 0 / 0.2))
+to	--background-color --color *	$gradient-to:{};=$gradient-stops	3 207
+to	p --gradient-color-stop-positions percentage length	$gradient-to-position:{}
+top	- s --inset --spacing *	top:{}
+tracking	- --tracking *	$tracking:{};letter-spacing:{}
+transform		=transform
+transform	* =none	transform:{}
+transform-cpu		=transform
+transform-gpu		transform:translateZ(0) var($rotate-x, ) var($rotate-y, ) var($rotate-z, ) var($skew-x, ) var($skew-y, )
+translate	- s --translate --spacing *	$translate-x:{};$translate-y:{};=translate
+translate-3d		translate:$translate-x $translate-y $translate-z
+translate-full		$translate-x:100%;$translate-y:100%;=translate
+translate-none		translate:none
+translate-x	- s --translate --spacing *	$translate-x:{};=translate
+translate-x-full		$translate-x:100%;=translate
+translate-y	- s --translate --spacing *	$translate-y:{};=translate
+translate-y-full		$translate-y:100%;=translate
+translate-z	- s --translate --spacing *	$translate-z:{};translate:$translate-x $translate-y $translate-z
+truncate		=overflow;=text-overflow;=white-space
+underline		text-decoration-line:underline
+underline-offset	- #px --text-underline-offset * =auto	text-underline-offset:{}
+uppercase		text-transform:uppercase
+via	--background-color --color *	$gradient-via:{};$gradient-via-stops:$gradient-position, $gradient-from $gradient-from-position, $gradient-via $gradient-via-position, $gradient-to $gradient-to-position;$gradient-stops:$gradient-via-stops	4 205
+via	p --gradient-color-stop-positions percentage length	$gradient-via-position:{}
+via-none		$gradient-via-stops:initial
+visible		visibility:visible
+w	s --width --spacing --container * =min:min-content =max:max-content =fit:fit-content =screen:100vw	width:{}
+whitespace	=normal =nowrap =pre =pre-line =pre-wrap =break-spaces	white-space:{}
+wrap	=anywhere =break-word =normal	overflow-wrap:{}
+z	- # --z-index * =auto	z-index:{}

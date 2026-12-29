@@ -10,7 +10,7 @@ use crate::{
     node::{ImageSourceInput, Node, NodeKind, is_image_reference},
     tree::RenderNode,
   },
-  style::{IgnoredReason, StyleDeclaration, StyleSheet, TwRule, waits_for_interaction},
+  style::{IgnoredReason, StyleSheet, TwRule, waits_for_interaction},
 };
 
 /// Classes that only name an element for other classes to select.
@@ -128,26 +128,11 @@ fn takes_effect(rule: &TwRule, context: &BoxStyle) -> bool {
     return false;
   }
 
-  let mut reads_a_variable = false;
-
-  for declaration in rule.declarations.iter() {
-    match declaration {
-      StyleDeclaration::VarRef(var_ref) if var_ref.fallback.is_none() => {
-        if context.style.custom_properties.contains(&var_ref.name)
-          || stylesheet.declares_custom_property(&var_ref.name)
-        {
-          return true;
-        }
-
-        reads_a_variable = true;
-      }
-      // What `before:` and `after:` add to every utility.
-      StyleDeclaration::Content(_) if rule.pseudo_element.is_some() => {}
-      _ => return true,
-    }
-  }
-
-  !reads_a_variable
+  rule.needs.is_empty()
+    || rule.needs.iter().any(|variable| {
+      context.style.custom_properties.contains(variable)
+        || stylesheet.declares_custom_property(variable)
+    })
 }
 
 /// Whether the render looks `url` up in its images, finds none, and no host would fetch it.
