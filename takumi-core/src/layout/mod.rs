@@ -1,9 +1,9 @@
 /// Tile geometry of background and mask layers.
 pub mod background_image_geometry;
 pub(crate) mod bfc_rect;
+pub(crate) mod block;
 #[cfg(feature = "fragmentation")]
 pub(crate) mod block_break_token;
-pub(crate) mod block_layout_algorithm;
 pub(crate) mod block_node;
 /// Backend-agnostic border geometry shared across rasterization backends.
 pub mod border;
