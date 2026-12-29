@@ -172,7 +172,7 @@ impl<'a, 'w> Surface<'a, 'w> {
     glyphs: &[impl Glyph],
     context_color: rgb::Color,
     start: Point<f32>,
-    font: Font,
+    font: &Font,
     font_size: f32,
   ) {
     let (mut cur_x, mut cur_y) = (start.x, start.y);
@@ -185,7 +185,7 @@ impl<'a, 'w> Surface<'a, 'w> {
         font_size / font.units_per_em(),
         -font_size / font.units_per_em(),
       );
-      draw_glyph(&font, context_color, glyph.glyph_id(), base_transform, self);
+      draw_glyph(font, context_color, glyph.glyph_id(), base_transform, self);
 
       cur_x += glyph.x_advance(font_size);
       cur_y -= glyph.y_advance(font_size);
@@ -202,7 +202,7 @@ impl<'a, 'w> Surface<'a, 'w> {
     &mut self,
     start: Point<f32>,
     glyphs: &[impl Glyph],
-    font: Font,
+    font: &Font,
     text: &str,
     font_size: f32,
   ) {
@@ -223,7 +223,7 @@ impl<'a, 'w> Surface<'a, 'w> {
     &mut self,
     start: Point<f32>,
     glyphs: &[impl Glyph],
-    font: Font,
+    font: &Font,
     text: &str,
     font_size: f32,
     outlined: bool,
@@ -242,7 +242,6 @@ impl<'a, 'w> Surface<'a, 'w> {
       self.fill.as_ref()
     };
     let stroke = if split { None } else { self.stroke.as_ref() };
-    let outline = split.then(|| font.clone());
     self.content.draw_glyphs(
       start,
       self.sc,
@@ -255,7 +254,7 @@ impl<'a, 'w> Surface<'a, 'w> {
       font_size,
     );
     // Only the fill should contribute searchable text.
-    if let Some(font) = outline {
+    if split {
       self.outline_glyphs(glyphs, context_color, start, font, font_size);
     }
   }

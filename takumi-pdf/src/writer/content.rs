@@ -403,7 +403,7 @@ impl ContentBuilder {
     sc: &mut SerializeContext,
     context_color: rgb::Color,
     glyphs: &[impl Glyph],
-    font: Font,
+    font: &Font,
     text: &str,
     font_size: f32,
   ) {
@@ -433,7 +433,7 @@ impl ContentBuilder {
     stroke: Option<&Stroke>,
     context_color: rgb::Color,
     glyphs: &[impl Glyph],
-    font: Font,
+    font: &Font,
     text: &str,
     font_size: f32,
   ) {
@@ -632,7 +632,7 @@ impl ContentBuilder {
     shared: bool,
     action: impl FnOnce(&mut ContentBuilder, &mut SerializeContext),
     glyphs: &[impl Glyph],
-    font: Font,
+    font: &Font,
     context_color: rgb::Color,
     text: &str,
     font_size: f32,

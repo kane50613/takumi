@@ -3,6 +3,6 @@ packages:
   takumi-pdf: patch
 ---
 
-# PDFs with photos use less memory
+# PDFs with images use less memory
 
-Rendering a PDF reuses the original image bytes and needs less temporary memory when a filter changes the pixels.
+An embedded JPEG or PNG keeps the bytes it came in, and a decoded image splits its transparency in place. Fonts, masks and patterns are no longer copied on their way into the file.

@@ -5326,6 +5326,43 @@ fn a_float_breaks_only_when_it_does_not_fit_its_page() {
   assert_eq!(float_heights(120), [75.0, 45.0]);
 }
 
+/// `@page` and its margin boxes draw the images the render was given, as their content and as their
+/// backgrounds.
+#[test]
+fn page_and_margin_boxes_draw_images() {
+  const CSS: &str = "
+    @page {
+      size: 240px 200px;
+      margin: 48px;
+      background: url(tile) 0 0 / 24px 24px;
+      @top-left { content: url(logo) }
+      @bottom-right { content: ''; width: 48px; height: 24px; background: url(logo) 0 0 / 12px 12px }
+    }
+    div { height: 104px; background: white }
+  ";
+  let image = |color: [u8; 4], edge: u32| {
+    let pixels = color.repeat((edge * edge) as usize);
+
+    ImageSource::Bitmap(Arc::new(
+      ImageBuffer::from_rgba_bytes(pixels, edge, edge).expect("image buffer"),
+    ))
+  };
+  let pdf = run_pdf_fixture("page-box-images", |fonts| {
+    PdfOptions::builder()
+      .node(from_html("<div>Content</div>", FromHtmlOptions::default()).expect("parse the page"))
+      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+      .images(HashMap::from([
+        ("tile".into(), image([253, 230, 138, 255], 4)),
+        ("logo".into(), image([190, 24, 93, 255], 20)),
+      ]))
+      .page(PageOptions::A4)
+      .fonts(fonts)
+      .build()
+  });
+
+  assert_eq!(inflated_text(&pdf).matches("/Subtype/Image").count(), 2);
+}
+
 /// CSS Paged Media §4: the page-margin rules nested in `@page` draw their content in the page's
 /// margins, with `counter(page)` and `counter(pages)`, sized and placed as Chromium prints them.
 #[test]

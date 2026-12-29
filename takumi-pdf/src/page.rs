@@ -1,6 +1,6 @@
 //! The pages of a document: their geometry, and the walk that draws each.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 use takumi_core::{
   context::BoxStyle,
@@ -23,7 +23,8 @@ use takumi_core::{
 use crate::{
   bands::{Bands, RepeatablePage, RepeatedBoxes},
   chunks::SceneChunks,
-  emitter::{DocumentState, Emitter},
+  document::DocumentState,
+  emitter::Emitter,
   interactive::{AnchorTarget, PageSummary, add_link_annotations, collect_links, xyz_destination},
   options::{PT_PER_PX, PageBand, PageOptions, PageRange, PageSelection, PdfError},
   page_kinds::PerPage,
@@ -297,7 +298,7 @@ enum Content {
 pub(crate) struct PageDrawing<'d, 'g, 'w> {
   pub(crate) pdf: &'d mut Document<'w>,
   pub(crate) inputs: &'d TreeInputs<'g>,
-  pub(crate) state: &'d DocumentState<'d>,
+  pub(crate) state: &'d mut DocumentState,
   pub(crate) background: Option<Color>,
 }
 
@@ -438,7 +439,7 @@ impl PageDrawing<'_, '_, '_> {
       repeated,
       reads_summary,
     } = *content;
-    let composer = PageComposer::new(self, &frames, &bands, &repeated, page_boxes);
+    let mut composer = PageComposer::new(self, &frames, &bands, &repeated, page_boxes);
     let mut summary = PageSummary::new(false);
     let counted_pages = counts.as_ref().map(|counts| counts.sizes.len());
 
@@ -480,6 +481,7 @@ impl PageDrawing<'_, '_, '_> {
           }
           composer.compose(
             self.pdf,
+            self.state,
             &slice,
             counted_pages.unwrap_or_default(),
             scene.view(),
@@ -539,7 +541,7 @@ impl PageDrawing<'_, '_, '_> {
       summary,
       sizes,
     };
-    let composer = PageComposer::new(self, &plan.frames, &bands, &repeated, page_boxes);
+    let mut composer = PageComposer::new(self, &plan.frames, &bands, &repeated, page_boxes);
 
     for slice in PageSlice::all(&plan.sizes) {
       if !plan.selection.keeps(slice.index) {
@@ -553,9 +555,14 @@ impl PageDrawing<'_, '_, '_> {
         true,
       )?;
 
-      composer.compose(self.pdf, &slice, plan.sizes.len(), scene.view(), |id| {
-        plan.anchor_destination(id)
-      })?;
+      composer.compose(
+        self.pdf,
+        self.state,
+        &slice,
+        plan.sizes.len(),
+        scene.view(),
+        |id| plan.anchor_destination(id),
+      )?;
     }
     Ok(plan)
   }
@@ -569,11 +576,10 @@ struct PageComposer<'c, 'g> {
   inputs: &'c TreeInputs<'g>,
   /// Each page's context, which a repeated box lays out in against the page area.
   page_contexts: PerPage<Rc<BoxStyle>>,
-  state: &'c DocumentState<'c>,
   background: Option<Color>,
   page_boxes: PageBoxSource,
   /// The page containers, laid out in page order, and the page the next one is for.
-  containers: RefCell<(usize, PageContainers)>,
+  containers: (usize, PageContainers),
 }
 
 impl<'c, 'g> PageComposer<'c, 'g> {
@@ -595,17 +601,21 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       repeated,
       inputs: drawing.inputs,
       page_contexts,
-      state: drawing.state,
       background: drawing.background,
-      containers: RefCell::new((0, PageContainers::new(page_boxes.root.clone()))),
+      containers: (0, PageContainers::new(page_boxes.root.clone())),
       page_boxes,
     }
   }
 
   /// Blink's `PageContainerLayoutAlgorithm` for the page: its background, border box, and
   /// page-margin boxes. A page the page ranges skipped counts as an unnamed page.
-  fn page_container(&self, frame: &PageFrame, slice: &PageSlice, pages: usize) -> PageContainer {
-    let (next, containers) = &mut *self.containers.borrow_mut();
+  fn page_container(
+    &mut self,
+    frame: &PageFrame,
+    slice: &PageSlice,
+    pages: usize,
+  ) -> PageContainer {
+    let (next, containers) = &mut self.containers;
     let unnamed = PageName::default();
 
     for skipped in *next..slice.index {
@@ -626,9 +636,9 @@ impl<'c, 'g> PageComposer<'c, 'g> {
   /// Emits a box of the page container at its place on the page, as an artifact when the
   /// document is tagged.
   fn emit_page_fragment(
-    &self,
     fragment: PageFragment,
     frame: &PageFrame,
+    state: &mut DocumentState,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
     let size = fragment.size.map(|length| length.ceil() as u32);
@@ -643,16 +653,17 @@ impl<'c, 'g> PageComposer<'c, 'g> {
         y: fragment.offset.y,
       },
       window: Window::default(),
-      artifact: self.state.tags.is_some(),
+      artifact: state.tags.is_some(),
     }
-    .emit(Emitter::new(tree.view(), self.state, None, false), surface)
+    .emit(Emitter::new(tree.view(), state, None, false), surface)
   }
 
   /// Draws one page of `pages`, the content it shows being `scene`. `anchor` says where
   /// `href="#id"` lands.
   fn compose(
-    &self,
+    &mut self,
     pdf: &mut Document,
+    state: &mut DocumentState,
     slice: &PageSlice,
     pages: usize,
     scene: SceneView<'_>,
@@ -688,22 +699,22 @@ impl<'c, 'g> PageComposer<'c, 'g> {
       .chain(container.below)
       .chain(container.border_box)
     {
-      self.emit_page_fragment(fragment, frame, &mut surface)?;
+      Self::emit_page_fragment(fragment, frame, state, &mut surface)?;
     }
     for repeatable in resolved.iter().filter(|page| page.draws_before_content()) {
-      repeatable.emit(frame, self.state, &mut surface)?;
+      repeatable.emit(frame, state, &mut surface)?;
     }
     let content = frame.content_window(slice);
-    self.state.record_rects(scene, page_number, &content);
+    state.record_rects(scene, page_number, &content);
     content.emit(
-      Emitter::new(scene, self.state, Some(&chunks), true),
+      Emitter::new(scene, state, Some(&chunks), true),
       &mut surface,
     )?;
     for repeatable in resolved.iter().filter(|page| !page.draws_before_content()) {
-      repeatable.emit(frame, self.state, &mut surface)?;
+      repeatable.emit(frame, state, &mut surface)?;
     }
     for fragment in container.above {
-      self.emit_page_fragment(fragment, frame, &mut surface)?;
+      Self::emit_page_fragment(fragment, frame, state, &mut surface)?;
     }
     surface.pop();
     surface.finish();
@@ -715,7 +726,7 @@ impl<'c, 'g> PageComposer<'c, 'g> {
         x: frame.margin.left,
         y: frame.margin.top,
       },
-      self.state.tags.as_ref(),
+      state.tags.as_mut(),
       &anchor,
     );
     // A repeated box's links go on every page against the page area, outside the structure.

@@ -141,14 +141,20 @@ use std::{io::Write, mem::take, rc::Rc};
 
 use takumi_core::{geometry::Size, style::Affine};
 
+mod background;
 mod bands;
 mod chunks;
 mod color_glyph;
 mod counters;
 mod date;
+mod device;
+mod document;
 mod emitter;
 mod filter;
 mod glyph;
+mod gradient;
+#[cfg(feature = "images")]
+mod image;
 mod inline;
 mod interactive;
 #[cfg(test)]
@@ -199,7 +205,8 @@ pub use crate::options::{
 pub use crate::rects::PageRect;
 use crate::{
   counters::substitute_counter_characters,
-  emitter::{DocumentState, Emitter},
+  document::DocumentState,
+  emitter::Emitter,
   glyph::Uncovered,
   interactive::{Interactive, PageSummary, add_link_annotations, xyz_destination},
   options::{PT_PER_PX, PageSelection},
@@ -375,12 +382,7 @@ fn write_settling(
       .forbids_placeholder()
       .or_else(|| options.tagged.forbids_placeholder()),
   );
-  let state = DocumentState::new(
-    tagged,
-    collect_rects,
-    inputs.lang.as_ref().map(Lang::as_str),
-    uncovered,
-  );
+  let mut state = DocumentState::new(tagged, collect_rects, options.lang, uncovered);
   let structural = options.tagged.names_structure_destinations();
   let rendered = match options.page {
     Some(page) => {
@@ -392,7 +394,7 @@ fn write_settling(
       let plan = PageDrawing {
         pdf: &mut pdf,
         inputs: &inputs,
-        state: &state,
+        state: &mut state,
         background: options.background_color,
       }
       .render(page, bands, options.node, structural, settle)?;
@@ -410,7 +412,7 @@ fn write_settling(
       let page = SinglePage::compose(
         &mut pdf,
         content,
-        &state,
+        &mut state,
         options.background_color,
         structural,
       )?;
@@ -428,10 +430,10 @@ fn write_settling(
         .outline(|heading| rendered.destination(heading.top, &heading.id)),
     );
   }
-  if let Some(collector) = &state.tags {
-    pdf.set_tag_tree(collector.borrow_mut().build_tree(
+  if let Some(collector) = &mut state.tags {
+    pdf.set_tag_tree(collector.build_tree(
       rendered.root(),
-      state.lang,
+      state.lang.as_ref().map(Lang::as_str),
       &rendered.summary().destination_targets(),
     ));
   }
@@ -525,7 +527,7 @@ impl SinglePage {
   fn compose(
     pdf: &mut Document,
     content: PreparedTree,
-    state: &DocumentState<'_>,
+    state: &mut DocumentState,
     background: Option<Color>,
     structural: bool,
   ) -> Result<Self, PdfError> {
@@ -539,8 +541,6 @@ impl SinglePage {
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));
     paint_page_background(background, content.scene.size, &mut surface);
-
-    let mut emitter = Emitter::new(content.view(), state, None, true);
 
     state.record_rects(
       content.view(),
@@ -557,7 +557,7 @@ impl SinglePage {
         artifact: false,
       },
     );
-    emitter.emit(&mut surface)?;
+    Emitter::new(content.view(), state, None, true).emit(&mut surface)?;
     surface.pop();
     surface.finish();
     let rendered = Self {
@@ -571,7 +571,7 @@ impl SinglePage {
       &rendered.interactive.links,
       (0.0, rendered.content.scene.size.height),
       Point::ZERO,
-      state.tags.as_ref(),
+      state.tags.as_mut(),
       |id| {
         rendered
           .interactive

@@ -258,12 +258,15 @@ impl<'w> SerializeContext<'w> {
     self.page_tree_ref
   }
 
-  pub(crate) fn font(&mut self, font: Font) -> (&mut FontContainer, &mut Ref) {
-    let container = self
-      .global_objects
-      .font_map
-      .entry(font)
-      .or_insert_with_key(|font| FontContainer::new(font.clone()));
+  pub(crate) fn font(&mut self, font: &Font) -> (&mut FontContainer, &mut Ref) {
+    let fonts = &mut self.global_objects.font_map;
+    let index = fonts.get_index_of(font).unwrap_or_else(|| {
+      fonts
+        .insert_full(font.clone(), FontContainer::new(font.clone()))
+        .0
+    });
+    let container = &mut fonts[index];
+
     (container, &mut self.cur_ref)
   }
 
