@@ -5,12 +5,16 @@
 //! committed; CI's dirty-tree check catches drift, so a changed .pdf in `git
 //! diff` is a real rendering change to review.
 
+mod support;
+mod window_scenes;
+
 use std::{
   collections::{HashMap, HashSet},
   fs, iter,
   path::Path,
   sync::Arc,
 };
+use support::{FONTS, fonts};
 use takumi_core::diagnostics::Warnings;
 
 use fdeflate::decompress_to_vec;
@@ -54,29 +58,6 @@ fn latin_font() -> Fonts {
   fonts
 }
 
-fn fonts() -> Fonts {
-  fonts_and_families().0
-}
-
-/// Archivo and Noto Sans TC, with the family each registers.
-fn fonts_and_families() -> (Fonts, [String; 2]) {
-  let mut fonts = Fonts::default();
-  let families = [
-    "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf",
-    "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
-  ]
-  .map(|path| {
-    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
-    let registered = fonts
-      .register(FontResource::new(data))
-      .expect("load test font");
-
-    registered.first().expect("registered family").name.clone()
-  });
-
-  (fonts, families)
-}
-
 /// A4 with 36px margins, the bottom one as tall as the invoice footer needs.
 fn invoice_page() -> PageOptions {
   PageOptions {
@@ -89,10 +70,7 @@ fn invoice_page() -> PageOptions {
 }
 
 fn html_fixture(name: &str) -> Node {
-  let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("fixtures")
-    .join(name);
-  let source = fs::read_to_string(path).expect("read html fixture");
+  let source = support::fixture(name);
 
   from_html(&source, FromHtmlOptions::default()).expect("parse html fixture")
 }
@@ -4308,7 +4286,7 @@ fn a_link_target_without_meaning_still_gets_an_element() {
 /// `html` rule by specificity and declares the custom properties a theme on `<html>` overrides.
 #[test]
 fn root_matches_the_html_element() {
-  let (fonts, [latin, chinese]) = fonts_and_families();
+  let (fonts, [latin, chinese]) = &*FONTS;
   let cases = [
     (
       format!(r#"html {{ font-family: "{latin}" }} :root {{ font-family: "{chinese}" }}"#),
@@ -4334,7 +4312,7 @@ fn root_matches_the_html_element() {
           StyleSheet::parse(&css).expect("parse the stylesheet"),
         ))
         .page(PageOptions::A4)
-        .fonts(&fonts)
+        .fonts(fonts)
         .build(),
       &Warnings::empty(),
     )

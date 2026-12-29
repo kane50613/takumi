@@ -1,17 +1,11 @@
-//! The allocator counts the whole process. Keep this as the only test in the binary.
-
-mod counting_allocator;
-mod test_utils;
-
 use std::{
   collections::BTreeSet,
   sync::{Arc, atomic::Ordering},
 };
 
-use counting_allocator::LIVE_BYTES;
+use crate::{MEASURE_LOCK, counting_allocator::LIVE_BYTES, test_utils::CONTEXT};
 use takumi::{prelude::*, render};
 use takumi_core::resources::image_buffer::ImageBuffer;
-use test_utils::CONTEXT;
 
 /// Count what dropping the owners frees, excluding setup, temporary allocations and
 /// anything the renderer put in a process-wide cache.
@@ -43,6 +37,7 @@ fn svg(i: usize, n: usize) -> String {
 
 #[test]
 fn charged_bytes_track_the_allocations_kept_by_the_cache() {
+  let _guard = MEASURE_LOCK.lock().unwrap();
   let new_cache = || CacheOptions::builder().max_bytes(48 << 20).build();
   let empty = released(new_cache());
   let mut covered = BTreeSet::new();
