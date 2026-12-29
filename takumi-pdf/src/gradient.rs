@@ -109,7 +109,6 @@ impl GradientTile<'_> {
       transform: self.space,
       spread_method: spread(gradient.repeating),
       stops,
-      anti_alias: false,
     };
 
     Some((gradient.into(), clip))
@@ -156,9 +155,8 @@ impl GradientTile<'_> {
           x: x + cx,
           y: y + cy,
         },
-      spread_method: SpreadMethod::Pad,
+
       stops,
-      anti_alias: false,
     };
 
     Some((gradient.into(), None))
@@ -200,7 +198,6 @@ impl GradientTile<'_> {
       transform: self.space * rotation_at(tile.start_rad.to_degrees() - 90.0, ccx, ccy),
       spread_method: SpreadMethod::Pad,
       stops,
-      anti_alias: false,
     };
 
     Some((gradient.into(), None))

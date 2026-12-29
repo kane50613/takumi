@@ -46,12 +46,12 @@ impl Mask {
 
   /// Create a new mask for a shading to encode the opacity channels.
   pub(crate) fn new_from_shading(
-    gradient_properties: GradientProperties,
+    gradient_properties: &GradientProperties,
     shading_transform: Affine,
     bbox: Rect<f32>,
     serializer_context: &mut SerializeContext,
   ) -> Option<Self> {
-    match &gradient_properties {
+    match gradient_properties {
       GradientProperties::RadialAxialGradient(rag) => {
         if rag.stops.iter().all(|s| s.opacity.get() == 1.0) {
           return None;
@@ -64,11 +64,14 @@ impl Mask {
       }
     }
 
-    let shading_function = ShadingFunction::new(gradient_properties, true);
+    let shading_function = ShadingFunction {
+      properties: gradient_properties,
+      use_opacities: true,
+    };
 
     let shading_stream = Stream::draw(serializer_context, |surface| {
       surface.push_transform(&shading_transform);
-      surface.draw_shading(&shading_function);
+      surface.draw_shading(shading_function);
       surface.pop();
     });
 
@@ -90,7 +93,7 @@ fn mask_type_name(mask_type: MaskType) -> Name<'static> {
 
 impl Cacheable for Mask {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
-    let x_object = sc.register_cacheable(XObject::new(self.stream, false, true, self.custom_bbox));
+    let x_object = sc.register_cacheable(XObject::new(&self.stream, false, true, self.custom_bbox));
 
     let mut chunk = sc.new_chunk();
     let mut dict = chunk.indirect(root_ref).dict();

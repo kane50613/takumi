@@ -56,15 +56,15 @@ impl PdfVersion {
   clippy::unwrap_used,
   reason = "the bundled profile parses, as a test checks"
 )]
-pub(crate) static SRGB_ICC: LazyLock<ICCProfile<3>> =
-  LazyLock::new(|| ICCProfile::new(include_bytes!("../../../icc/sRGB-v4.icc")).unwrap());
+pub(crate) static SRGB_ICC: LazyLock<ICCProfile> =
+  LazyLock::new(|| ICCProfile::new(include_bytes!("../../../icc/sRGB-v4.icc"), 3).unwrap());
 /// The bundled ICC v4 profile for sGray.
 #[expect(
   clippy::unwrap_used,
   reason = "the bundled profile parses, as a test checks"
 )]
-pub(crate) static GREY_ICC: LazyLock<ICCProfile<1>> =
-  LazyLock::new(|| ICCProfile::new(include_bytes!("../../../icc/sGrey-v4.icc")).unwrap());
+pub(crate) static GREY_ICC: LazyLock<ICCProfile> =
+  LazyLock::new(|| ICCProfile::new(include_bytes!("../../../icc/sGrey-v4.icc"), 1).unwrap());
 
 #[cfg(test)]
 mod bundled_profile_tests {
@@ -82,14 +82,10 @@ mod bundled_profile_tests {
 #[cfg(all(test, feature = "images"))]
 mod tests {
   use super::PdfVersion;
-  use crate::writer::graphics::icc::{ICCColorSpace, ICCMetadata};
+  use crate::writer::graphics::icc::ICCMetadata;
 
   fn icc_metadata(major: u8, minor: u8) -> ICCMetadata {
-    ICCMetadata {
-      major,
-      minor,
-      color_space: ICCColorSpace::Cmyk,
-    }
+    ICCMetadata { major, minor }
   }
 
   #[test]

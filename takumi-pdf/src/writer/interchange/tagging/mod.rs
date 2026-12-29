@@ -332,10 +332,7 @@ impl TagGroup {
           vacant.insert(elem_ref);
         }
         Entry::Occupied(entry) => {
-          return Err(WriterError::DuplicateTagId(
-            entry.key().clone(),
-            self.tag.location,
-          ));
+          return Err(WriterError::DuplicateTagId(entry.remove_entry().0));
         }
       }
     }
@@ -345,7 +342,7 @@ impl TagGroup {
     }
 
     if self.tag.should_have_alt() && self.tag.alt_text.as_deref().is_none_or(str::is_empty) {
-      sc.register_validation_error(ValidationError::MissingAltText(self.tag.location));
+      sc.register_validation_error(ValidationError::MissingAltText);
     }
 
     // TODO: Once we have a generalized mechanism for validating tag trees,

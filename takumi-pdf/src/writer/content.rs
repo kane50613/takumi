@@ -1,13 +1,15 @@
 //! A low-level abstraction over a single content stream.
 
-use std::{collections::HashSet, ops::Range, slice, sync::Arc};
+mod path;
+mod text;
+use std::{collections::HashSet, ops::Range};
 
-use pdf_writer::{Content, Finish, Name, Ref, Str, TextStr, types::TextRenderingMode};
-use smallvec::SmallVec;
+use pdf_writer::{Content, Name, TextStr, types::TextRenderingMode};
+
 #[cfg(feature = "images")]
 use takumi_core::geometry::Size;
 use takumi_core::{
-  geometry::{PathCommand, Point, Rect},
+  geometry::Rect,
   path::{Path, PathVerb},
   style::{Affine, FillRule, LineCap, LineJoin},
 };
@@ -15,15 +17,14 @@ use takumi_core::{
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
 use crate::writer::{
-  color::rgb,
   configure::ValidationError,
   geom::{UNIT_RECT, expand},
   graphics::{
-    color::{Color, ColorSpace},
-    graphics_state::{ExtGState, GraphicsStates},
+    color::Color,
+    graphics_state::ExtGState,
     mask::Mask,
-    paint::{Fill, InnerPaint, PDF_MITER_LIMIT, Paint, Stroke, line_cap_style, line_join_style},
-    shading_function::{GradientProperties, GradientPropertiesExt, ShadingFunction},
+    paint::{Fill, PDF_MITER_LIMIT, Paint, Stroke, line_cap_style, line_join_style},
+    shading_function::{GradientPropertiesExt, ShadingFunction},
     shading_pattern::ShadingPattern,
     tiling_pattern::TilingPattern,
     xobject::XObject,
@@ -33,12 +34,6 @@ use crate::writer::{
   resource::{Resource, ResourceDictionaryBuilder, ResourceName},
   serialize::{MaybeDeviceColorSpace, SerializeContext},
   stream::Stream,
-  text::{
-    Font, FontContainer, Glyph, GlyphId, PDF_UNITS_PER_EM, PDFGlyph, PdfFont,
-    cid::Cid,
-    group::{GlyphGroup, GlyphGrouper, GlyphSpan, GlyphSpanner, use_text_spanner},
-    type3::ColoredGlyph,
-  },
   util::{NameExt, calculate_stroke_bbox},
 };
 
@@ -47,7 +42,8 @@ pub(crate) struct ContentBuilder {
   content: Content,
   validation_errors: HashSet<ValidationError>,
   root_transform: Affine,
-  graphics_states: GraphicsStates,
+  pub(super) transform: Affine,
+  pub(super) blend: Option<pdf_writer::types::BlendMode>,
   bbox: Option<Rect<f32>>,
   uses_mask: bool,
   // Calculating the bbox of text is expensive, so we should avoid doing it if not needed.
@@ -86,16 +82,8 @@ impl Default for Written {
   }
 }
 
-/// Stores either a device-specific color space,
-/// or the name of a different colorspace (e.g. ICCBased) stored in
-/// the current resource dictionary
-enum ContentColorSpace {
-  Device,
-  Named(ResourceName),
-}
-
 fn is_solid(fill: &Fill) -> bool {
-  matches!(fill.paint.0, InnerPaint::Color(_))
+  matches!(fill.paint, Paint::Color(_))
 }
 
 /// `bytes` without the ascending, separate `ranges`.
@@ -123,7 +111,8 @@ impl ContentBuilder {
       root_transform,
       uses_mask: false,
       bbox_important,
-      graphics_states: GraphicsStates::new(),
+      transform: Affine::IDENTITY,
+      blend: None,
       bbox: None,
       scratch: Vec::new(),
       active_marked_content: false,
@@ -237,35 +226,11 @@ impl ContentBuilder {
     }
   }
 
-  pub(crate) fn concat_transform(&mut self, transform: &Affine) {
-    self.graphics_states.transform(*transform);
-  }
-
-  fn cur_transform_with_root_transform(&self) -> Affine {
-    self.root_transform * self.cur_transform()
-  }
-
-  pub(crate) fn cur_transform(&self) -> Affine {
-    self.graphics_states.cur().transform()
-  }
-
-  pub(crate) fn save_graphics_state(&mut self) {
-    self.graphics_states.save_state();
-  }
-
-  pub(crate) fn restore_graphics_state(&mut self) {
-    self.graphics_states.restore_state();
-  }
-
-  pub(crate) fn set_blend_mode(&mut self, blend_mode: pdf_writer::types::BlendMode) {
-    if blend_mode != pdf_writer::types::BlendMode::Normal {
-      let state = ExtGState::new().blend_mode(blend_mode);
-      self.graphics_states.combine(&state);
-    }
-  }
-
   fn expand_bbox(&mut self, new_bbox: Rect<f32>) {
-    let new_bbox = self.graphics_states.transform_bbox(new_bbox);
+    let new_bbox = new_bbox.transformed(self.transform).unwrap_or(new_bbox);
+    self.include(new_bbox);
+  }
+  fn include(&mut self, new_bbox: Rect<f32>) {
     if let Some(bbox) = &mut self.bbox {
       expand(bbox, &new_bbox);
     } else {
@@ -308,73 +273,32 @@ impl ContentBuilder {
     }
 
     let stroke_bounds = match stroke {
-      Some(s) if self.bbox_important || !matches!(s.paint.0, InnerPaint::Color(_)) => {
+      Some(s) if self.bbox_important || !matches!(s.paint, Paint::Color(_)) => {
         calculate_stroke_bbox(s, path).unwrap_or(bounds)
       }
       _ => bounds,
     };
-    self.apply_isolated_op(
-      stroke.is_none() && fill.is_some_and(is_solid),
-      |sb, _| {
-        if fill.is_some() {
-          sb.expand_bbox(bounds);
-        }
-        if stroke.is_some() {
-          sb.expand_bbox(stroke_bounds);
-        }
-        sb.paint_opacity(fill, stroke, false);
-      },
-      |sb, sc| {
-        sb.paint_properties(fill, stroke, bounds, stroke_bounds, sc);
-        sb.content_draw_path(path.segments());
-        match (fill.map(|f| f.rule), stroke.is_some()) {
-          (Some(FillRule::NonZero), false) => sb.content.fill_nonzero(),
-          (Some(FillRule::EvenOdd), false) => sb.content.fill_even_odd(),
-          (Some(FillRule::NonZero), true) => sb.content.fill_nonzero_and_stroke(),
-          (Some(FillRule::EvenOdd), true) => sb.content.fill_even_odd_and_stroke(),
-          (None, _) => sb.content.stroke(),
-        };
-      },
-      sc,
-    );
+    if fill.is_some() {
+      self.expand_bbox(bounds);
+    }
+    if stroke.is_some() {
+      self.expand_bbox(stroke_bounds);
+    }
+    let shared = self.begin_paint(sc, fill, stroke, bounds, stroke_bounds, false);
+    self.content_draw_path(path.segments());
+    match (fill.map(|f| f.rule), stroke.is_some()) {
+      (Some(FillRule::NonZero), false) => self.content.fill_nonzero(),
+      (Some(FillRule::EvenOdd), false) => self.content.fill_even_odd(),
+      (Some(FillRule::NonZero), true) => self.content.fill_nonzero_and_stroke(),
+      (Some(FillRule::EvenOdd), true) => self.content.fill_even_odd_and_stroke(),
+      (None, _) => self.content.stroke(),
+    };
+    self.end(shared);
   }
-
-  // Patterns carry their own opacity because viewers disagree on combining the two.
-  fn paint_opacity(&mut self, fill: Option<&Fill>, stroke: Option<&Stroke>, text: bool) {
-    if let Some(f) = fill.filter(|f| !matches!(f.paint.0, InnerPaint::Pattern(_))) {
-      self.set_fill_opacity(f.opacity);
-    }
-    if let Some(s) = stroke.filter(|s| !matches!(s.paint.0, InnerPaint::Pattern(_))) {
-      self.set_stroke_opacity(s.opacity);
-      if text {
-        self.set_fill_opacity(s.opacity);
-      }
-    }
-  }
-
-  fn paint_properties(
-    &mut self,
-    fill: Option<&Fill>,
-    stroke: Option<&Stroke>,
-    bounds: Rect<f32>,
-    stroke_bounds: Rect<f32>,
-    sc: &mut SerializeContext,
-  ) {
-    if let Some(f) = fill {
-      self.content_set_fill_properties(bounds, f, sc);
-    }
-    if let Some(s) = stroke {
-      self.content_set_stroke_properties(stroke_bounds, s, sc);
-    }
-  }
-
   pub(crate) fn push_clip_path(&mut self, path: &Path, clip_rule: &FillRule) {
     self.close_block();
     self.content_save_state();
-    match path
-      .clone()
-      .transform(self.cur_transform_with_root_transform())
-    {
+    match path.clone().transform(self.root_transform * self.transform) {
       Some(path) => self.content_draw_path(path.segments()),
       // A transform that overflows the path leaves nothing inside the clip.
       None => {
@@ -395,802 +319,264 @@ impl ContentBuilder {
     self.content.restore_state();
   }
 
-  /// Writes `glyphs` in the invisible text rendering mode, carrying `text`.
-  #[allow(clippy::too_many_arguments)]
-  pub(crate) fn draw_invisible_glyphs(
+  fn parameters(&mut self, sc: &mut SerializeContext, state: ExtGState) {
+    let name = self
+      .rd_builder
+      .register(Resource::ExtGState, sc.register_cacheable(state));
+    self.content.set_parameters(name.to_pdf_name());
+  }
+  /// Solid fills can share a q block. Other operations leave their changes inside a private block.
+  fn begin(
     &mut self,
-    start: Point<f32>,
     sc: &mut SerializeContext,
-    context_color: rgb::Color,
-    glyphs: &[impl Glyph],
-    font: &Font,
-    text: &str,
-    font_size: f32,
-  ) {
-    self.graphics_states.save_state();
-    self.fill_stroke_glyph_run(
-      start.x,
-      start.y,
-      sc,
-      TextRenderingMode::Invisible,
-      false,
-      |_, _| {},
-      glyphs,
-      font,
-      context_color,
-      text,
-      font_size,
-    );
-    self.graphics_states.restore_state();
-  }
-
-  #[allow(clippy::too_many_arguments)]
-  pub(crate) fn draw_glyphs(
-    &mut self,
-    start: Point<f32>,
-    sc: &mut SerializeContext,
-    fill: Option<&Fill>,
-    stroke: Option<&Stroke>,
-    context_color: rgb::Color,
-    glyphs: &[impl Glyph],
-    font: &Font,
-    text: &str,
-    font_size: f32,
-  ) {
-    if glyphs.is_empty() {
-      return;
-    }
-
-    let mode = match (fill, stroke) {
-      (Some(_), Some(_)) => TextRenderingMode::FillStroke,
-      (Some(_), None) => TextRenderingMode::Fill,
-      (None, Some(_)) => TextRenderingMode::Stroke,
-      (None, None) => return,
-    };
-    self.graphics_states.save_state();
-    self.paint_opacity(fill, stroke, true);
-    let bounds = if self.bbox_important
-      || fill.is_some_and(|f| !is_solid(f))
-      || stroke.is_some_and(|s| !matches!(s.paint.0, InnerPaint::Color(_)))
-    {
-      let bounds = get_glyphs_bbox(glyphs, start.x, start.y, font_size, &font);
-      self.expand_bbox(bounds);
-      bounds
-    } else {
-      UNIT_RECT
-    };
-    self.fill_stroke_glyph_run(
-      start.x,
-      start.y,
-      sc,
-      mode,
-      stroke.is_none() && fill.is_some_and(is_solid),
-      |sb, sc| sb.paint_properties(fill, stroke, bounds, bounds, sc),
-      glyphs,
-      font,
-      context_color,
-      text,
-      font_size,
-    );
-    self.graphics_states.restore_state();
-  }
-
-  /// Encode a successive sequence of glyphs that share the same properties and
-  /// can be encoded with one text showing operator.
-  #[allow(clippy::too_many_arguments)]
-  #[inline(always)]
-  fn encode_consecutive_glyph_run(
-    &mut self,
-    cur_x: &mut f32,
-    cur_y: f32,
-    font_resource: Ref,
-    pdf_font: &dyn PdfFont,
-    size: f32,
-    context_color: rgb::Color,
-    glyphs: &[impl Glyph],
-    aliases: &[Option<Cid>],
-    text: &str,
-  ) {
-    let font_name = self.rd_builder.register(Resource::Font, font_resource);
-    if self.written.font != Some((font_name, size)) {
-      self.content.set_font(font_name.to_pdf_name(), size);
-      self.written.font = Some((font_name, size));
-    }
-    self
-      .content
-      .set_text_matrix([1.0, 0.0, 0.0, -1.0, *cur_x, cur_y]);
-
-    let is_last_resort = pdf_font.font().postscript_name() == Some("LastResort");
-    for glyph in glyphs {
-      if glyph.glyph_id() == GlyphId::new(0) || is_last_resort {
-        self
-          .validation_errors
-          .insert(ValidationError::ContainsNotDefGlyph(
-            pdf_font.font().clone(),
-            glyph.location(),
-            text[glyph.text_range()].to_string(),
-          ));
-      }
-    }
-
-    // If it's just a single glyph and without an x_offset, there is no need for individual
-    // positioning, so we can use `Tj` instead of `TJ`. The reason we're doing this is because
-    // Acrobat's copy-paste is a bit buggy if `/ActualText` is used at the end of a line, but
-    // only if `TJ` is used. With `Tj`, it's fine.
-    if let [glyph] = glyphs {
-      if glyph.x_offset(1.0).abs() <= 0.001 {
-        let alias = aliases.first().copied().flatten();
-
-        self.encode_single_glyph(cur_x, pdf_font, size, context_color, glyph, alias);
-        return;
-      }
-    }
-
-    self.encode_glyphs_with_individual_positioning(
-      cur_x,
-      pdf_font,
-      size,
-      context_color,
-      glyphs,
-      aliases,
-    );
-  }
-
-  fn encode_single_glyph(
-    &mut self,
-    cur_x: &mut f32,
-    pdf_font: &dyn PdfFont,
-    size: f32,
-    context_color: rgb::Color,
-    glyph: &impl Glyph,
-    alias: Option<Cid>,
-  ) {
-    let Some(pdf_glyph) = shown_glyph(pdf_font, glyph.glyph_id(), alias, context_color) else {
-      return;
-    };
-
-    self.scratch.clear();
-    let encoded = &mut self.scratch;
-    pdf_glyph.encode_into(encoded);
-    self.content.show(Str(encoded));
-    *cur_x += glyph.x_advance(size);
-  }
-
-  fn encode_glyphs_with_individual_positioning(
-    &mut self,
-    cur_x: &mut f32,
-    pdf_font: &dyn PdfFont,
-    size: f32,
-    context_color: rgb::Color,
-    glyphs: &[impl Glyph],
-    aliases: &[Option<Cid>],
-  ) {
-    self.scratch.clear();
-    let encoded = &mut self.scratch;
-
-    let mut adjustment = 0.0;
-    let mut positioned = self.content.show_positioned();
-    let mut items = positioned.items();
-    let font = pdf_font.font();
-    let pdf_upem = pdf_font.units_per_em();
-    let font_upem = font.units_per_em();
-
-    for (index, glyph) in glyphs.iter().enumerate() {
-      let glyph_id = glyph.glyph_id();
-      let alias = aliases.get(index).copied().flatten();
-
-      let Some(pdf_glyph) = shown_glyph(pdf_font, glyph_id, alias, context_color) else {
-        continue;
-      };
-
-      let x_advance = glyph.x_advance(1.0) * pdf_upem;
-      let font_advance = font
-        .advance_width(glyph_id)
-        .map(|n| (n / font_upem) * pdf_upem);
-      let x_offset = glyph.x_offset(1.0) * pdf_upem;
-
-      adjustment += x_offset;
-
-      // Make sure we don't write miniscule adjustments
-      if adjustment.abs() > 0.001 {
-        if !encoded.is_empty() {
-          items.show(Str(encoded));
-          encoded.clear();
-        }
-
-        // Adjustment is always in 1000 units, even for Type3 fonts.
-        items.adjust(-(adjustment / pdf_upem * PDF_UNITS_PER_EM));
-        adjustment = 0.0;
-      }
-
-      pdf_glyph.encode_into(encoded);
-
-      if let Some(font_advance) = font_advance {
-        adjustment += x_advance - font_advance;
-      }
-
-      adjustment -= x_offset;
-      // cur_x/cur_y and glyph metrics are in user space units.
-      *cur_x += glyph.x_advance(size);
-    }
-
-    if !encoded.is_empty() {
-      items.show(Str(encoded));
-    }
-
-    items.finish();
-    positioned.finish();
-  }
-
-  #[allow(clippy::too_many_arguments)]
-  fn fill_stroke_glyph_run(
-    &mut self,
-    x: f32,
-    ys: f32,
-    sc: &mut SerializeContext,
-    fill_render_mode: TextRenderingMode,
+    local: Affine,
+    mut state: ExtGState,
     shared: bool,
-    action: impl FnOnce(&mut ContentBuilder, &mut SerializeContext),
-    glyphs: &[impl Glyph],
-    font: &Font,
-    context_color: rgb::Color,
-    text: &str,
-    font_size: f32,
   ) {
-    if glyphs.is_empty() {
+    state.blend_mode = self.blend;
+    let matrix = self.root_transform * local;
+    if shared && self.open_block == Some((matrix, state)) {
       return;
     }
-
-    self.apply_isolated_op(
-      shared,
-      |_, _| {},
-      |sb, sc| {
-        let mut cur_x = x;
-        let mut cur_y = ys;
-
-        // https://skia.googlesource.com/skia/+/main/src/pdf/SkClusterator.cpp
-        let reversed = matches!(glyphs, [first, .., last]
-          if first.text_range().start != 0 && last.text_range().start == 0)
-          && glyphs
-            .iter()
-            .map(|glyph| glyph.text_range().start)
-            .is_sorted_by(|a, b| a >= b);
-
-        action(sb, sc);
-        sb.content.begin_text();
-        if reversed {
-          sb.content.begin_marked_content(Name(b"ReversedChars"));
-        }
-
-        let (font_container, next) = sc.font(font);
-        let do_text_span =
-          reversed || use_text_spanner(glyphs, text, context_color, font_container);
-
-        if do_text_span {
-          // Separate into distinct glyph runs that either are encoded using actual text, or are
-          // not.
-          // Every glyph gets a codepoint, not just the first of a cluster. A
-          // viewer without `/ActualText` support otherwise reads the subset
-          // glyph index for the rest of the cluster.
-          let mut spanned =
-            GlyphSpanner::new(glyphs, text, reversed, true, context_color, font_container);
-
-          while let Some(fragment) = spanned.next(font_container) {
-            sb.fill_stroke_glyph_span(
-              &mut cur_x,
-              &mut cur_y,
-              fragment,
-              next,
-              fill_render_mode,
-              font_container,
-              context_color,
-              text,
-              font_size,
-            )
-          }
-        } else {
-          let glyph_span = GlyphSpan::Unspanned(glyphs);
-
-          sb.fill_stroke_glyph_span(
-            &mut cur_x,
-            &mut cur_y,
-            glyph_span,
-            next,
-            fill_render_mode,
-            font_container,
-            context_color,
-            text,
-            font_size,
-          )
-        }
-
-        if reversed {
-          sb.content.end_marked_content();
-        }
-        sb.content.end_text();
-      },
-      sc,
-    )
+    self.close_block();
+    self.content_save_state();
+    if matrix != Affine::IDENTITY {
+      self.content.transform(matrix.to_cols_array());
+    }
+    if state != ExtGState::default() {
+      self.parameters(sc, state);
+    }
+    self.open_block = shared.then_some((matrix, state));
   }
-
-  #[allow(clippy::too_many_arguments)]
-  fn fill_stroke_glyph_span(
-    &mut self,
-    cur_x: &mut f32,
-    cur_y: &mut f32,
-    fragment: GlyphSpan<'_, impl Glyph>,
-    next: &mut Ref,
-    fill_render_mode: TextRenderingMode,
-    font_container: &mut FontContainer,
-    context_color: rgb::Color,
-    text: &str,
-    font_size: f32,
-  ) {
-    if let Some(text) = fragment.actual_text() {
-      let mut actual_text = self
-        .content
-        .begin_marked_content_with_properties(Name(b"Span"));
-      actual_text.properties().actual_text(TextStr(text));
+  fn end(&mut self, shared: bool) {
+    if !shared {
+      self.content.restore_state();
     }
-
-    let closing = fragment.actual_text().and_then(|_| {
-      closing_spacing(
-        fragment.glyphs(),
-        font_container.cid_font().font(),
-        *cur_x,
-        font_size,
-      )
-    });
-
-    // Segment into glyph runs that can be encoded in one go using a PDF
-    // text showing operator (i.e. no y shift, same Type3 font, etc.)
-    let mut segmented = GlyphGrouper::new(context_color, fragment.glyphs(), fragment.aliases());
-    let mut group = segmented.next(font_container);
-    while let Some(glyph_group) = group {
-      group = segmented.next(font_container);
-      let closing = closing.filter(|_| group.is_none());
-
-      self.fill_stroke_glyph_group(
-        cur_x,
-        cur_y,
-        glyph_group,
-        next,
-        fill_render_mode,
-        font_container,
-        context_color,
-        text,
-        font_size,
-        closing,
-      )
-    }
-
-    if fragment.actual_text().is_some() {
-      self.content.end_marked_content();
-    }
-  }
-
-  #[allow(clippy::too_many_arguments)]
-  fn fill_stroke_glyph_group(
-    &mut self,
-    cur_x: &mut f32,
-    cur_y: &mut f32,
-    glyph_group: GlyphGroup<'_, impl Glyph>,
-    next: &mut Ref,
-    fill_render_mode: TextRenderingMode,
-    font_container: &mut FontContainer,
-    context_color: rgb::Color,
-    text: &str,
-    font_size: f32,
-    closing: Option<f32>,
-  ) {
-    let Some((font_resource, pdf_font)) = font_container.resolve(glyph_group.font_slot, next)
-    else {
-      return;
-    };
-
-    let text_mode = if fill_render_mode == TextRenderingMode::Invisible {
-      TextRenderingMode::Invisible
-    } else if fill_render_mode == TextRenderingMode::Fill || pdf_font.force_fill() {
-      TextRenderingMode::Fill
-    } else if fill_render_mode == TextRenderingMode::FillStroke {
-      TextRenderingMode::FillStroke
-    } else {
-      TextRenderingMode::Stroke
-    };
-
-    if text_mode != self.written.text_mode {
-      self.content.set_text_rendering_mode(text_mode);
-      self.written.text_mode = text_mode;
-    }
-
-    let y = *cur_y - glyph_group.y_offset * font_size;
-    let (body, last) = match (closing, glyph_group.glyphs.split_last()) {
-      (Some(spacing), Some((last, body))) => (body, Some((last, spacing))),
-      _ => (glyph_group.glyphs, None),
-    };
-
-    let (body_aliases, last_aliases) = glyph_group
-      .aliases
-      .split_at(body.len().min(glyph_group.aliases.len()));
-
-    if !body.is_empty() {
-      self.encode_consecutive_glyph_run(
-        cur_x,
-        y,
-        font_resource,
-        pdf_font,
-        font_size,
-        context_color,
-        body,
-        body_aliases,
-        text,
-      );
-    }
-
-    if let Some((last, spacing)) = last {
-      self.content.set_char_spacing(spacing);
-      self.encode_consecutive_glyph_run(
-        cur_x,
-        y,
-        font_resource,
-        pdf_font,
-        font_size,
-        context_color,
-        slice::from_ref(last),
-        last_aliases,
-        text,
-      );
-      self.content.set_char_spacing(0.0);
-    }
-
-    *cur_y -= glyph_group.y_advance * font_size;
   }
 
   pub(crate) fn draw_xobject(
     &mut self,
     sc: &mut SerializeContext,
-    x_object: XObject,
-    state: &ExtGState,
+    object: XObject<'_>,
+    state: ExtGState,
   ) {
-    let bbox = x_object.bbox();
-    self.apply_isolated_op(
-      false,
-      |sb, _| {
-        sb.graphics_states.combine(state);
-        sb.expand_bbox(bbox);
-      },
-      move |sb, sc| {
-        let x_object_name = sb
-          .rd_builder
-          .register(Resource::XObject, sc.register_cacheable(x_object));
-        sb.content.x_object(x_object_name.to_pdf_name());
-      },
-      sc,
-    );
+    self.expand_bbox(object.bbox());
+    self.begin(sc, self.transform, state, false);
+    let reference = sc.register_cacheable(object);
+    self.invoke(reference);
   }
-
+  #[cfg(all(feature = "svg", feature = "images"))]
+  pub(crate) fn draw_form(
+    &mut self,
+    sc: &mut SerializeContext,
+    form: crate::writer::xobject::Form,
+  ) {
+    self.expand_bbox(form.bbox);
+    self.begin(sc, self.transform, ExtGState::default(), false);
+    self.invoke(form.reference);
+  }
+  fn invoke(&mut self, reference: pdf_writer::Ref) {
+    let name = self.rd_builder.register(Resource::XObject, reference);
+    self.content.x_object(name.to_pdf_name());
+    self.end(false);
+  }
   pub(crate) fn draw_masked(&mut self, sc: &mut SerializeContext, mask: Mask, stream: Stream) {
-    let state = ExtGState::new().mask(mask, sc);
+    let state = ExtGState {
+      mask: Some(sc.register_cacheable(mask)),
+      ..Default::default()
+    };
     self.uses_mask = true;
-    let x_object = XObject::new(stream, false, true, None);
-    self.draw_xobject(sc, x_object, &state);
+    self.draw_xobject(sc, XObject::new(&stream, false, true, None), state);
   }
-
   pub(crate) fn draw_opacified(
     &mut self,
     sc: &mut SerializeContext,
     opacity: NormalizedF32,
-    stream: Stream,
+    stream: &Stream,
   ) {
-    let state = ExtGState::new()
-      .stroking_alpha(opacity)
-      .non_stroking_alpha(opacity);
-    let x_object = XObject::new(stream, true, false, None);
-    self.draw_xobject(sc, x_object, &state);
+    self.draw_xobject(
+      sc,
+      XObject::new(stream, true, false, None),
+      ExtGState {
+        stroking_alpha: Some(opacity),
+        non_stroking_alpha: Some(opacity),
+        ..Default::default()
+      },
+    );
   }
-
   pub(crate) fn draw_isolated(&mut self, sc: &mut SerializeContext, stream: Stream) {
-    let state = ExtGState::new();
-    let x_object = XObject::new(stream, true, false, None);
-    self.draw_xobject(sc, x_object, &state);
+    self.draw_xobject(
+      sc,
+      XObject::new(&stream, true, false, None),
+      ExtGState::default(),
+    );
   }
-
   #[cfg(feature = "images")]
   pub(crate) fn draw_image(&mut self, image: Image, size: Size<f32>, sc: &mut SerializeContext) {
-    let orientation = image.orientation();
-    self.apply_isolated_op(
-      false,
-      |sb, _| {
-        // Scale the upright picture from 1x1 to the actual dimensions. The image's unit square
-        // has its first row at the top, y = 1.
-        let transform = Affine {
-          a: size.width,
-          d: size.height,
-          ..Affine::IDENTITY
-        } * orientation.unit_transform()
-          * Affine {
-            d: -1.0,
-            y: 1.0,
-            ..Affine::IDENTITY
-          };
-        sb.concat_transform(&transform);
-        sb.expand_bbox(UNIT_RECT);
-      },
-      move |sb, sc| {
-        let image_name = sb
-          .rd_builder
-          .register(Resource::XObject, sc.register_cacheable(image));
-
-        sb.content.x_object(image_name.to_pdf_name());
-      },
-      sc,
-    );
+    let upright = Affine::scale(size.width, size.height)
+      * image.orientation().unit_transform()
+      * Affine {
+        d: -1.,
+        y: 1.,
+        ..Affine::IDENTITY
+      };
+    let local = self.transform * upright;
+    let bbox = UNIT_RECT.transformed(local).unwrap_or(UNIT_RECT);
+    self.include(bbox);
+    self.begin(sc, local, ExtGState::default(), false);
+    self.invoke(sc.register_cacheable(image));
   }
-
-  pub(crate) fn draw_shading(&mut self, shading: &ShadingFunction, sc: &mut SerializeContext) {
-    self.apply_isolated_op(
-      false,
-      |_, _| {},
-      move |sb, sc| {
-        let sh = sb
-          .rd_builder
-          .register(Resource::Shading, sc.register_cacheable(shading.clone()));
-        sb.content.shading(sh.to_pdf_name());
-      },
-      sc,
-    )
+  pub(crate) fn draw_shading(&mut self, shading: ShadingFunction<'_>, sc: &mut SerializeContext) {
+    self.begin(sc, self.transform, ExtGState::default(), false);
+    let name = self
+      .rd_builder
+      .register(Resource::Shading, sc.register_cacheable(shading));
+    self.content.shading(name.to_pdf_name());
+    self.end(false);
   }
-
-  fn set_fill_opacity(&mut self, alpha: NormalizedF32) {
-    if alpha.get() != 1.0 {
-      let state = ExtGState::new().non_stroking_alpha(alpha);
-      self.graphics_states.combine(&state);
-    }
-  }
-
-  fn set_stroke_opacity(&mut self, alpha: NormalizedF32) {
-    if alpha.get() != 1.0 {
-      let state = ExtGState::new().stroking_alpha(alpha);
-      self.graphics_states.combine(&state);
-    }
-  }
-
-  /// Draws `op` inside `q`/`Q`. A `shared` op sets no state beyond its fill and font, so its block
-  /// stays open and the next one under the same matrix and graphics state writes into it.
-  fn apply_isolated_op(
+  fn begin_paint(
     &mut self,
-    shared: bool,
-    prep: impl FnOnce(&mut Self, &mut SerializeContext),
-    op: impl FnOnce(&mut Self, &mut SerializeContext),
     sc: &mut SerializeContext,
-  ) {
-    self.save_graphics_state();
-
-    prep(self, sc);
-
-    let transform = self.cur_transform_with_root_transform();
-    let state = *self.graphics_states.cur().ext_g_state();
-
-    if !shared || self.open_block != Some((transform, state)) {
-      self.close_block();
-      self.content_save_state();
-
-      if transform != Affine::IDENTITY {
-        self.content.transform(transform.to_cols_array());
-      }
-
-      if !state.empty() {
-        let ext = self
-          .rd_builder
-          .register(Resource::ExtGState, sc.register_cacheable(state));
-        self.content.set_parameters(ext.to_pdf_name());
-      }
-
-      if shared {
-        self.open_block = Some((transform, state));
-      }
-    }
-
-    op(self, sc);
-
-    if !shared {
-      self.content.restore_state();
-    }
-
-    self.restore_graphics_state();
-  }
-
-  #[allow(clippy::too_many_arguments)]
-  fn content_set_fill_stroke_properties(
-    &mut self,
+    fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
     bounds: Rect<f32>,
+    stroke_bounds: Rect<f32>,
+    text: bool,
+  ) -> bool {
+    let shared = stroke.is_none() && fill.is_some_and(is_solid);
+    let alpha = |paint: &Paint, a: NormalizedF32| {
+      (!matches!(paint, Paint::Pattern(_)) && a != NormalizedF32::ONE).then_some(a)
+    };
+    let line = stroke.and_then(|s| alpha(&s.paint, s.opacity));
+    let ink = fill.and_then(|f| alpha(&f.paint, f.opacity));
+    self.begin(
+      sc,
+      self.transform,
+      ExtGState {
+        stroking_alpha: line,
+        non_stroking_alpha: if text { line.or(ink) } else { ink },
+        ..Default::default()
+      },
+      shared,
+    );
+    if let Some(f) = fill {
+      let solid = match f.paint {
+        Paint::Color(c) => Some(c),
+        _ => None,
+      };
+      if solid.is_none() || solid != self.written.fill {
+        self.written.fill = solid;
+        self.paint(sc, &f.paint, f.opacity, bounds, false);
+      }
+    }
+    if let Some(s) = stroke {
+      self.paint(sc, &s.paint, s.opacity, stroke_bounds, true);
+      self.outline(s);
+    }
+    shared
+  }
+  fn paint(
+    &mut self,
+    sc: &mut SerializeContext,
     paint: &Paint,
     opacity: NormalizedF32,
-    sc: &mut SerializeContext,
-    mut set_pattern_fn: impl FnMut(&mut Content, ResourceName),
-    mut set_solid_fn: impl FnMut(&mut Content, ContentColorSpace, &Color),
-  ) {
-    let pattern_transform =
-      |transform: Affine| -> Affine { self.cur_transform_with_root_transform() * transform };
-
-    let mut write_gradient = |gradient_props: GradientProperties,
-                              sc: &mut SerializeContext,
-                              transform: Affine,
-                              content_builder: &mut ContentBuilder| {
-      if let Some((color, opacity)) = gradient_props.single_stop_color() {
-        // Write gradients with one stop as a solid color fill.
-        content_builder.set_fill_opacity(opacity);
-        let cs = color.color_space(sc);
-        let color_space_resource = Self::cs_to_content_cs(content_builder, sc, cs);
-        set_solid_fn(&mut content_builder.content, color_space_resource, color);
-      } else {
-        let shading_mask = Mask::new_from_shading(gradient_props.clone(), transform, bounds, sc);
-
-        let shading_pattern = ShadingPattern::new(
-          gradient_props,
-          content_builder.cur_transform_with_root_transform() * transform,
-        );
-        let color_space = content_builder
-          .rd_builder
-          .register(Resource::Pattern, sc.register_cacheable(shading_pattern));
-
-        if let Some(shading_mask) = shading_mask {
-          let state = ExtGState::new().mask(shading_mask, sc);
-          content_builder.uses_mask = true;
-
-          let ext = content_builder
-            .rd_builder
-            .register(Resource::ExtGState, sc.register_cacheable(state));
-          content_builder.content.set_parameters(ext.to_pdf_name());
-        }
-
-        set_pattern_fn(&mut content_builder.content, color_space);
-      }
-    };
-
-    match &paint.0 {
-      InnerPaint::Color(c) => {
-        let cs = c.color_space(sc);
-        let color_space_resource = Self::cs_to_content_cs(self, sc, cs);
-        set_solid_fn(&mut self.content, color_space_resource, c);
-      }
-      InnerPaint::LinearGradient(lg) => {
-        let (gradient_props, transform) = lg.clone().gradient_properties(bounds);
-        write_gradient(gradient_props, sc, transform, self);
-      }
-      InnerPaint::RadialGradient(rg) => {
-        let (gradient_props, transform) = rg.clone().gradient_properties(bounds);
-        write_gradient(gradient_props, sc, transform, self);
-      }
-      InnerPaint::SweepGradient(sg) => {
-        let (gradient_props, transform) = sg.clone().gradient_properties(bounds);
-        write_gradient(gradient_props, sc, transform, self);
-      }
-      InnerPaint::Pattern(pat) => {
-        let mut pat = Arc::unwrap_or_clone(pat.clone());
-        pat.transform = pattern_transform(pat.transform);
-
-        let tiling_pattern = TilingPattern::new(
-          pat.stream,
-          pat.transform,
-          opacity,
-          pat.width,
-          pat.height,
-          sc,
-        );
-
-        let color_space = self
-          .rd_builder
-          .register(Resource::Pattern, sc.register_cacheable(tiling_pattern));
-        set_pattern_fn(&mut self.content, color_space);
-      }
-    }
-  }
-
-  fn cs_to_content_cs(
-    content_builder: &mut ContentBuilder,
-    sc: &mut SerializeContext,
-    cs: ColorSpace,
-  ) -> ContentColorSpace {
-    match sc.register_colorspace(cs) {
-      MaybeDeviceColorSpace::ColorSpace(s) => {
-        ContentColorSpace::Named(content_builder.rd_builder.register(Resource::ColorSpace, s))
-      }
-      MaybeDeviceColorSpace::DeviceGray => ContentColorSpace::Device,
-      MaybeDeviceColorSpace::DeviceRgb => ContentColorSpace::Device,
-      MaybeDeviceColorSpace::DeviceCMYK => ContentColorSpace::Device,
-    }
-  }
-
-  fn content_set_fill_properties(
-    &mut self,
     bounds: Rect<f32>,
-    fill: &Fill,
-    serializer_context: &mut SerializeContext,
+    stroke: bool,
   ) {
-    fn set_pattern_fn(content: &mut Content, color_space: ResourceName) {
-      content.set_fill_color_space(pdf_writer::types::ColorSpaceOperand::Pattern);
-      content.set_fill_pattern(None, color_space.to_pdf_name());
-    }
-
-    fn set_solid_fn(content: &mut Content, color_space: ContentColorSpace, color: &Color) {
-      match color_space {
-        ContentColorSpace::Device => match color {
-          Color::Rgb(r) => {
-            let comps = r.to_pdf_color();
-            content.set_fill_rgb(comps[0], comps[1], comps[2]);
-          }
-          Color::Luma(l) => {
-            content.set_fill_gray(l.to_pdf_color());
-          }
-        },
-        ContentColorSpace::Named(n) => {
-          content.set_fill_color_space(n.to_pdf_name());
-          content.set_fill_color(color.to_pdf_color());
-        }
+    let matrix = self.root_transform * self.transform;
+    let (properties, transform) = match paint {
+      Paint::Color(c) => return self.solid(sc, *c, stroke),
+      Paint::Pattern(pattern) => {
+        let opaque;
+        let stream = if opacity == NormalizedF32::ONE {
+          &pattern.stream
+        } else {
+          opaque = Stream::draw(sc, |surface| {
+            surface.draw_opacified_stream(opacity, &pattern.stream)
+          });
+          &opaque
+        };
+        let tile = TilingPattern {
+          stream,
+          transform: matrix * pattern.transform,
+          width: pattern.width,
+          height: pattern.height,
+        };
+        let name = self
+          .rd_builder
+          .register(Resource::Pattern, sc.register_cacheable(tile));
+        return self.pattern(name, stroke);
       }
-    }
-
-    let solid = match &fill.paint.0 {
-      InnerPaint::Color(color) => Some(*color),
-      _ => None,
+      Paint::LinearGradient(g) => g.gradient_properties(bounds),
+      Paint::RadialGradient(g) => g.gradient_properties(bounds),
+      Paint::SweepGradient(g) => g.gradient_properties(bounds),
     };
-
-    if solid.is_some() && solid == self.written.fill {
+    if let Some((color, _)) = properties.single_stop_color() {
+      return self.solid(sc, *color, stroke);
+    }
+    let mask = Mask::new_from_shading(&properties, transform, bounds, sc);
+    let pattern = ShadingPattern {
+      properties: &properties,
+      transform: matrix * transform,
+    };
+    let name = self
+      .rd_builder
+      .register(Resource::Pattern, sc.register_cacheable(pattern));
+    if let Some(mask) = mask {
+      self.uses_mask = true;
+      let mask = sc.register_cacheable(mask);
+      self.parameters(
+        sc,
+        ExtGState {
+          mask: Some(mask),
+          ..Default::default()
+        },
+      );
+    }
+    self.pattern(name, stroke);
+  }
+  fn pattern(&mut self, name: ResourceName, stroke: bool) {
+    let space = pdf_writer::types::ColorSpaceOperand::Pattern;
+    if stroke {
+      self.content.set_stroke_color_space(space);
+      self.content.set_stroke_pattern(None, name.to_pdf_name());
+    } else {
+      self.content.set_fill_color_space(space);
+      self.content.set_fill_pattern(None, name.to_pdf_name());
+    }
+  }
+  fn solid(&mut self, sc: &mut SerializeContext, color: Color, stroke: bool) {
+    let cs = color.color_space(sc);
+    if let MaybeDeviceColorSpace::ColorSpace(id) = sc.register_colorspace(cs) {
+      let name = self.rd_builder.register(Resource::ColorSpace, id);
+      if stroke {
+        self.content.set_stroke_color_space(name.to_pdf_name());
+        self.content.set_stroke_color(color.to_pdf_color());
+      } else {
+        self.content.set_fill_color_space(name.to_pdf_name());
+        self.content.set_fill_color(color.to_pdf_color());
+      }
       return;
     }
-
-    self.written.fill = solid;
-    self.content_set_fill_stroke_properties(
-      bounds,
-      &fill.paint,
-      fill.opacity,
-      serializer_context,
-      set_pattern_fn,
-      set_solid_fn,
-    );
-  }
-
-  fn content_set_stroke_properties(
-    &mut self,
-    bounds: Rect<f32>,
-    stroke: &Stroke,
-    serializer_context: &mut SerializeContext,
-  ) {
-    fn set_pattern_fn(content: &mut Content, color_space: ResourceName) {
-      content.set_stroke_color_space(pdf_writer::types::ColorSpaceOperand::Pattern);
-      content.set_stroke_pattern(None, color_space.to_pdf_name());
-    }
-
-    fn set_solid_fn(content: &mut Content, color_space: ContentColorSpace, color: &Color) {
-      match color_space {
-        ContentColorSpace::Device => match color {
-          Color::Rgb(r) => {
-            let comps = r.to_pdf_color();
-            content.set_stroke_rgb(comps[0], comps[1], comps[2]);
-          }
-          Color::Luma(l) => {
-            content.set_stroke_gray(l.to_pdf_color());
-          }
-        },
-        ContentColorSpace::Named(n) => {
-          content.set_stroke_color_space(n.to_pdf_name());
-          content.set_stroke_color(color.to_pdf_color());
+    match color {
+      Color::Rgb(c) => {
+        let [r, g, b] = c.to_pdf_color();
+        if stroke {
+          self.content.set_stroke_rgb(r, g, b);
+        } else {
+          self.content.set_fill_rgb(r, g, b);
+        }
+      }
+      Color::Luma(c) => {
+        if stroke {
+          self.content.set_stroke_gray(c.to_pdf_color());
+        } else {
+          self.content.set_fill_gray(c.to_pdf_color());
         }
       }
     }
-
-    self.content_set_fill_stroke_properties(
-      bounds,
-      &stroke.paint,
-      stroke.opacity,
-      serializer_context,
-      set_pattern_fn,
-      set_solid_fn,
-    );
-
-    // Only write if they don't correspond to the default values as defined in the
-    // PDF specification.
+  }
+  fn outline(&mut self, stroke: &Stroke) {
     if stroke.outline.width != 1.0 {
       self.content.set_line_width(stroke.outline.width);
     }
@@ -1216,298 +602,5 @@ impl ContentBuilder {
         .content
         .set_dash_pattern(dash.intervals().iter().copied(), dash.phase());
     }
-  }
-
-  fn content_draw_path(&mut self, path_data: impl Iterator<Item = PathCommand>) {
-    // Taken from resvg
-    fn calc(n1: f32, n2: f32) -> f32 {
-      (n1 + n2 * 2.0) / 3.0
-    }
-
-    let mut p_prev = None;
-
-    for operation in simplify_path(path_data) {
-      let operation = match operation {
-        PathOp::Rect { x, y, w, h } => {
-          self.content.rect(x, y, w, h);
-          continue;
-        }
-        PathOp::Segment(segment) => segment,
-      };
-
-      match operation {
-        PathCommand::MoveTo(p) => {
-          self.content.move_to(p.x, p.y);
-          p_prev = Some(p);
-        }
-        PathCommand::LineTo(p) => {
-          self.content.line_to(p.x, p.y);
-          p_prev = Some(p);
-        }
-        PathCommand::QuadTo(p1, p2) => {
-          // Since PDF doesn't support quad curves, we need to convert them into
-          // cubic.
-          let Some(prev) = p_prev else {
-            continue;
-          };
-          self.content.cubic_to(
-            calc(prev.x, p1.x),
-            calc(prev.y, p1.y),
-            calc(p2.x, p1.x),
-            calc(p2.y, p1.y),
-            p2.x,
-            p2.y,
-          );
-          p_prev = Some(p2);
-        }
-        PathCommand::CubicTo(p1, p2, p3) => {
-          self.content.cubic_to(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
-          p_prev = Some(p3);
-        }
-        PathCommand::Close => {
-          self.content.close_path();
-        }
-      };
-    }
-  }
-}
-
-/// One drawing operation of a simplified path.
-enum PathOp {
-  Segment(PathCommand),
-  /// An axis-aligned rectangle, which `re` writes in four numbers instead of
-  /// four operators.
-  Rect {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-  },
-}
-
-/// Rewrites a path into the shortest operators that paint the same region.
-///
-/// Box decorations arrive from the shared geometry builder with every corner
-/// point repeated, from the zero-radius arcs, and with the closing edge written
-/// out before the close. Neither paints anything. What is left of a rectangle is
-/// then four points, which `re` states in one operator.
-fn simplify_path(path_data: impl Iterator<Item = PathCommand>) -> SmallVec<[PathOp; 8]> {
-  let mut out = SmallVec::new();
-  let mut subpath: SmallVec<[PathCommand; 8]> = SmallVec::new();
-
-  let flush =
-    |subpath: &mut SmallVec<[PathCommand; 8]>, out: &mut SmallVec<[PathOp; 8]>, closed: bool| {
-      // `re` appends a closed subpath, so it stands in for the close as well.
-      if closed && let Some(rect) = as_rect(subpath) {
-        subpath.clear();
-        out.push(rect);
-        return;
-      }
-
-      out.extend(subpath.drain(..).map(PathOp::Segment));
-
-      if closed {
-        out.push(PathOp::Segment(PathCommand::Close));
-      }
-    };
-
-  for segment in path_data {
-    match segment {
-      PathCommand::MoveTo(_) => {
-        flush(&mut subpath, &mut out, false);
-        subpath.push(segment);
-      }
-      // A segment that goes nowhere. One right after the move stays until another segment
-      // draws, since a round-capped stroke paints `m` then `l` to the same point as a dot but
-      // paints nothing for a bare `m`.
-      PathCommand::LineTo(p)
-        if subpath.len() > 1 && subpath.last().and_then(end_point) == Some(p) => {}
-      PathCommand::Close => {
-        // `h` draws the closing edge itself.
-        if let (Some(PathCommand::MoveTo(start)), Some(PathCommand::LineTo(last))) =
-          (subpath.first().copied(), subpath.last().copied())
-          && start == last
-        {
-          subpath.pop();
-        }
-
-        flush(&mut subpath, &mut out, true);
-      }
-      _ => {
-        if let [PathCommand::MoveTo(start), PathCommand::LineTo(end)] = subpath[..]
-          && start == end
-        {
-          subpath.pop();
-        }
-
-        subpath.push(segment);
-      }
-    }
-  }
-
-  flush(&mut subpath, &mut out, false);
-  out
-}
-
-fn end_point(segment: &PathCommand) -> Option<Point<f32>> {
-  match *segment {
-    PathCommand::MoveTo(p) | PathCommand::LineTo(p) => Some(p),
-    PathCommand::QuadTo(_, p) | PathCommand::CubicTo(_, _, p) => Some(p),
-    PathCommand::Close => None,
-  }
-}
-
-/// Matches a subpath that `re` traces point for point: a horizontal edge, then a
-/// vertical one, then a horizontal one back. Any other winding or start point
-/// stays as it is, so the fill rule and the dash phase cannot shift.
-fn as_rect(subpath: &[PathCommand]) -> Option<PathOp> {
-  let [
-    PathCommand::MoveTo(p0),
-    PathCommand::LineTo(p1),
-    PathCommand::LineTo(p2),
-    PathCommand::LineTo(p3),
-  ] = subpath
-  else {
-    return None;
-  };
-
-  (p0.y == p1.y && p1.x == p2.x && p2.y == p3.y && p3.x == p0.x).then_some(PathOp::Rect {
-    x: p0.x,
-    y: p0.y,
-    w: p1.x - p0.x,
-    h: p2.y - p1.y,
-  })
-}
-
-/// The character spacing that carries the last glyph's advance to the end of the furthest glyph.
-///
-/// Poppler ends an `/ActualText` span at its last glyph's advance, so a cluster closing on a
-/// positioned mark measures short and the gap after it reads as a word break:
-/// <https://gitlab.freedesktop.org/poppler/poppler/-/blob/master/poppler/TextOutputDev.cc>
-fn closing_spacing(glyphs: &[impl Glyph], font: &Font, x: f32, size: f32) -> Option<f32> {
-  let mut pen = x;
-  let mut furthest = f32::MIN;
-  let mut last = x;
-
-  for glyph in glyphs {
-    let advance = font.advance_width(glyph.glyph_id()).unwrap_or_default() / font.units_per_em();
-
-    last = pen + glyph.x_offset(size) + advance * size;
-    furthest = furthest.max(last);
-    pen += glyph.x_advance(size);
-  }
-
-  let spacing = furthest - last;
-
-  (spacing > 0.001).then_some(spacing)
-}
-
-// The font's bounding box at every glyph's origin: it can overestimate, but it covers every glyph
-// whatever the advances, which takumi's glyphs leave at zero and carry in their offsets instead.
-fn get_glyphs_bbox(glyphs: &[impl Glyph], x: f32, y: f32, size: f32, font: &Font) -> Rect<f32> {
-  let (fl, ft, fr, fb) = font
-    .bbox()
-    .transformed(Affine::scale(
-      size / font.units_per_em(),
-      -size / font.units_per_em(),
-    ))
-    .map(|b| (b.left, b.top, b.right, b.bottom))
-    .unwrap_or((0.0, 0.0, 1.0, 1.0));
-  let (mut bl, mut bt, mut br, mut bb) = (x + fl, y + ft, x + fr, y + fb);
-  let mut x = x;
-  let mut y = y;
-
-  for glyph in glyphs {
-    let gx = x + glyph.x_offset(size);
-    let gy = y - glyph.y_offset(size);
-
-    bl = bl.min(gx + fl);
-    br = br.max(gx + fr);
-    bt = bt.min(gy + ft);
-    bb = bb.max(gy + fb);
-    x += glyph.x_advance(size);
-    y -= glyph.y_advance(size);
-  }
-
-  Rect::from_ltrb(bl, bt, br, bb).unwrap_or(UNIT_RECT)
-}
-
-/// The glyph to show: its alias, or else the one `pdf_font` holds it under.
-fn shown_glyph(
-  pdf_font: &dyn PdfFont,
-  glyph_id: GlyphId,
-  alias: Option<Cid>,
-  context_color: rgb::Color,
-) -> Option<PDFGlyph> {
-  alias
-    .map(PDFGlyph::Cid)
-    .or_else(|| pdf_font.get_gid(ColoredGlyph::new(glyph_id, context_color)))
-}
-
-#[cfg(test)]
-mod tests {
-  use super::{PathOp, simplify_path};
-
-  use takumi_core::geometry::{PathCommand, Point};
-
-  fn line(x: f32, y: f32) -> PathCommand {
-    PathCommand::LineTo(Point::new(x, y))
-  }
-
-  fn start(x: f32, y: f32) -> PathCommand {
-    PathCommand::MoveTo(Point::new(x, y))
-  }
-
-  fn describe(segments: Vec<PathCommand>) -> Vec<String> {
-    simplify_path(segments.into_iter())
-      .into_iter()
-      .map(|op| match op {
-        PathOp::Rect { x, y, w, h } => format!("re {x} {y} {w} {h}"),
-        PathOp::Segment(PathCommand::MoveTo(p)) => format!("m {} {}", p.x, p.y),
-        PathOp::Segment(PathCommand::LineTo(p)) => format!("l {} {}", p.x, p.y),
-        PathOp::Segment(PathCommand::Close) => "h".to_string(),
-        PathOp::Segment(_) => "curve".to_string(),
-      })
-      .collect()
-  }
-
-  #[test]
-  fn a_rectangle_with_repeated_corners_collapses_to_one_operator() {
-    let path = vec![
-      start(36.0, 55.0),
-      line(359.0, 55.0),
-      line(359.0, 55.0),
-      line(359.0, 57.0),
-      line(359.0, 57.0),
-      line(36.0, 57.0),
-      line(36.0, 57.0),
-      line(36.0, 55.0),
-      PathCommand::Close,
-    ];
-
-    assert_eq!(describe(path), ["re 36 55 323 2"]);
-  }
-
-  #[test]
-  fn a_rectangle_traced_the_other_way_stays_a_path() {
-    let path = vec![
-      start(0.0, 0.0),
-      line(0.0, 10.0),
-      line(20.0, 10.0),
-      line(20.0, 0.0),
-      PathCommand::Close,
-    ];
-
-    assert_eq!(
-      describe(path),
-      ["m 0 0", "l 0 10", "l 20 10", "l 20 0", "h"]
-    );
-  }
-
-  #[test]
-  fn an_open_path_keeps_its_closing_edge() {
-    let path = vec![start(0.0, 0.0), line(10.0, 0.0), line(0.0, 0.0)];
-
-    assert_eq!(describe(path), ["m 0 0", "l 10 0", "l 0 0"]);
   }
 }

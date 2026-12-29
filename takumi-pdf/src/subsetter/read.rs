@@ -1,6 +1,6 @@
 use std::convert::TryInto;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 /// A readable stream of binary data.
 pub struct Reader<'a> {
   /// The underlying data of the reader.
@@ -43,7 +43,7 @@ impl<'a> Reader<'a> {
   /// Try to read `T` from the data.
   #[inline]
   pub fn peak<T: Readable<'a>>(&mut self) -> Option<T> {
-    let mut r = self.clone();
+    let mut r = *self;
     T::read(&mut r)
   }
 

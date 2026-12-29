@@ -1,0 +1,260 @@
+use super::{ContentBuilder, is_solid};
+use crate::glyph::PdfGlyph;
+use crate::writer::util::NameExt;
+use crate::writer::{
+  color::rgb,
+  configure::ValidationError,
+  geom::UNIT_RECT,
+  graphics::paint::{Fill, Paint, Stroke},
+  resource::Resource,
+  serialize::SerializeContext,
+  text::{Font, FontSlot, GlyphId, PDF_UNITS_PER_EM, group::Mapped},
+};
+use pdf_writer::Finish;
+use pdf_writer::{Name, Ref, Str, TextStr, types::TextRenderingMode};
+use takumi_core::geometry::{Point, Rect};
+use takumi_core::style::Affine;
+impl ContentBuilder {
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn draw_glyphs(
+    &mut self,
+    start: Point<f32>,
+    sc: &mut SerializeContext,
+    fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
+    context_color: rgb::Color,
+    glyphs: &[PdfGlyph],
+    font: &Font,
+    text: &str,
+    font_size: f32,
+  ) {
+    if glyphs.is_empty() {
+      return;
+    }
+
+    let mode = match (fill, stroke) {
+      (Some(_), Some(_)) => TextRenderingMode::FillStroke,
+      (Some(_), None) => TextRenderingMode::Fill,
+      (None, Some(_)) => TextRenderingMode::Stroke,
+      (None, None) => TextRenderingMode::Invisible,
+    };
+
+    let bounds = if (fill.is_some() || stroke.is_some()) && self.bbox_important
+      || fill.is_some_and(|f| !is_solid(f))
+      || stroke.is_some_and(|s| !matches!(s.paint, Paint::Color(_)))
+    {
+      let bounds = get_glyphs_bbox(glyphs, start.x, start.y, font_size, font);
+      self.expand_bbox(bounds);
+      bounds
+    } else {
+      UNIT_RECT
+    };
+    let shared = self.begin_paint(sc, fill, stroke, bounds, bounds, true);
+    let x = start.x;
+    let ys = start.y;
+    let reversed = matches!(glyphs, [first, .., last]
+          if first.range.start != 0 && last.range.start == 0)
+      && glyphs
+        .iter()
+        .map(|glyph| glyph.range.start)
+        .is_sorted_by(|a, b| a >= b);
+
+    self.content.begin_text();
+    if reversed {
+      self.content.begin_marked_content(Name(b"ReversedChars"));
+    }
+
+    let (font_container, next) = sc.font(font);
+    let mapped = font_container.map_run(glyphs, text, context_color, reversed);
+    let mut rest = mapped.as_slice();
+    while let Some(first) = rest.first() {
+      let mut count = 1;
+      for item in &rest[1..] {
+        if first.actual {
+          if item.glyph.range != first.glyph.range {
+            break;
+          }
+        } else if item.actual {
+          break;
+        }
+        count += 1;
+        // Reversed strings cannot contain an interior space (PDF 1.7, 14.8.2.3.3).
+        if reversed && &text[item.glyph.range.start..item.glyph.range.end] == " " {
+          break;
+        }
+      }
+      let span = &rest[..count];
+      rest = &rest[count..];
+      if first.actual {
+        self
+          .content
+          .begin_marked_content_with_properties(Name(b"Span"))
+          .properties()
+          .actual_text(TextStr(
+            &text[first.glyph.range.start..first.glyph.range.end],
+          ));
+      }
+      let closing = first
+        .actual
+        .then(|| closing_spacing(span, font, x, font_size))
+        .flatten();
+      let mut groups = span
+        .chunk_by(|a, b| a.code.slot() == b.code.slot() && a.glyph.y_offset == b.glyph.y_offset)
+        .peekable();
+      while let Some(group) = groups.next() {
+        let slot = group[0].code.slot();
+        let reference = font_container.reference(slot, next);
+        let group_mode = if slot != FontSlot::Cid && mode != TextRenderingMode::Invisible {
+          TextRenderingMode::Fill
+        } else {
+          mode
+        };
+        if group_mode != self.written.text_mode {
+          self.content.set_text_rendering_mode(group_mode);
+          self.written.text_mode = group_mode;
+        }
+        let position = Point::new(x, ys - group[0].glyph.y_offset * font_size);
+        let show = |sb: &mut Self, items: &[Mapped]| {
+          sb.show_glyphs(position, reference, font, font_size, items, text)
+        };
+        if let Some(spacing) = closing.filter(|_| groups.peek().is_none()) {
+          let (body, last) = group.split_at(group.len() - 1);
+          if !body.is_empty() {
+            show(self, body);
+          }
+          self.content.set_char_spacing(spacing);
+          show(self, last);
+          self.content.set_char_spacing(0.0);
+        } else {
+          show(self, group);
+        }
+      }
+      if first.actual {
+        self.content.end_marked_content();
+      }
+    }
+    if reversed {
+      self.content.end_marked_content();
+    }
+    self.content.end_text();
+    self.end(shared);
+  }
+  fn show_glyphs(
+    &mut self,
+    position: Point<f32>,
+    reference: Ref,
+    font: &Font,
+    size: f32,
+    glyphs: &[Mapped],
+    text: &str,
+  ) {
+    let name = self.rd_builder.register(Resource::Font, reference);
+    if self.written.font != Some((name, size)) {
+      self.content.set_font(name.to_pdf_name(), size);
+      self.written.font = Some((name, size));
+    }
+    self
+      .content
+      .set_text_matrix([1.0, 0.0, 0.0, -1.0, position.x, position.y]);
+    let fallback = font.postscript_name() == Some("LastResort");
+    for item in glyphs {
+      let g = item.glyph;
+      if g.id == GlyphId::new(0) || fallback {
+        self
+          .validation_errors
+          .insert(ValidationError::ContainsNotDefGlyph(
+            font.id(),
+            text[g.range.start..g.range.end].to_string(),
+          ));
+      }
+    }
+    let encoded = &mut self.scratch;
+    encoded.clear();
+    // A single unshifted glyph uses Tj to keep the final ActualText character selectable.
+    if let [item] = glyphs
+      && item.glyph.x_offset.abs() <= 0.001
+    {
+      item.code.encode_into(encoded);
+      self.content.show(Str(encoded));
+      return;
+    }
+    let pdf_upem = if glyphs[0].code.slot() == FontSlot::Cid {
+      PDF_UNITS_PER_EM
+    } else {
+      font.units_per_em()
+    };
+    let mut adjustment = 0.0;
+    let mut positioned = self.content.show_positioned();
+    let mut items = positioned.items();
+    for item in glyphs {
+      let glyph = item.glyph;
+      let offset = glyph.x_offset * pdf_upem;
+      adjustment += offset;
+      if adjustment.abs() > 0.001 {
+        if !encoded.is_empty() {
+          items.show(Str(encoded));
+          encoded.clear();
+        }
+        items.adjust(-(adjustment / pdf_upem * PDF_UNITS_PER_EM));
+        adjustment = 0.0;
+      }
+      item.code.encode_into(encoded);
+      if let Some(width) = font.advance_width(glyph.id) {
+        adjustment -= (width / font.units_per_em()) * pdf_upem;
+      }
+      adjustment -= offset;
+    }
+    if !encoded.is_empty() {
+      items.show(Str(encoded));
+    }
+    items.finish();
+    positioned.finish();
+  }
+}
+/// The character spacing that carries the last glyph's advance to the end of the furthest glyph.
+///
+/// Poppler ends an `/ActualText` span at its last glyph's advance, so a cluster closing on a
+/// positioned mark measures short and the gap after it reads as a word break:
+/// <https://gitlab.freedesktop.org/poppler/poppler/-/blob/master/poppler/TextOutputDev.cc>
+fn closing_spacing(glyphs: &[Mapped], font: &Font, x: f32, size: f32) -> Option<f32> {
+  let mut furthest = f32::MIN;
+  let mut last = x;
+
+  for item in glyphs {
+    let glyph = item.glyph;
+    let advance = font.advance_width(glyph.id).unwrap_or_default() / font.units_per_em();
+
+    last = x + glyph.x_offset * size + advance * size;
+    furthest = furthest.max(last);
+  }
+
+  let spacing = furthest - last;
+
+  (spacing > 0.001).then_some(spacing)
+}
+
+// The font's bounding box at every glyph's origin: it can overestimate, but it covers every glyph
+// whatever the advances, which takumi's glyphs leave at zero and carry in their offsets instead.
+fn get_glyphs_bbox(glyphs: &[PdfGlyph], x: f32, y: f32, size: f32, font: &Font) -> Rect<f32> {
+  let (fl, ft, fr, fb) = font
+    .bbox()
+    .transformed(Affine::scale(
+      size / font.units_per_em(),
+      -size / font.units_per_em(),
+    ))
+    .map(|b| (b.left, b.top, b.right, b.bottom))
+    .unwrap_or((0.0, 0.0, 1.0, 1.0));
+  let (mut bl, mut bt, mut br, mut bb) = (x + fl, y + ft, x + fr, y + fb);
+
+  for glyph in glyphs {
+    let gx = x + glyph.x_offset * size;
+    let gy = y - glyph.y_offset * size;
+
+    bl = bl.min(gx + fl);
+    br = br.max(gx + fr);
+    bt = bt.min(gy + ft);
+    bb = bb.max(gy + fb);
+  }
+
+  Rect::from_ltrb(bl, bt, br, bb).unwrap_or(UNIT_RECT)
+}
