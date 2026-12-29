@@ -2968,15 +2968,21 @@ fn height_of_html(html: &str) -> f32 {
 
 #[test]
 fn a_closed_dialog_shows_without_presets() {
-  let height = |presets: StylePresets| {
+  let height = |html, presets: StylePresets| {
     let options = FromHtmlOptions::builder().presets(presets).build();
-    let node = Node::from_html("<dialog>a</dialog>", options).expect("html should parse");
+    let node = Node::from_html(html, options).expect("html should parse");
 
     measure_with_css(Node::container([node]), "").height
   };
 
-  assert!(height(StylePresets::empty()) > 0.0);
-  assert_eq!(height(StylePresets::chromium()), 0.0);
+  assert!(height("<dialog>a</dialog>", StylePresets::empty()) > 0.0);
+  assert_eq!(height("<dialog>a</dialog>", StylePresets::chromium()), 0.0);
+  let custom = Style::default()
+    .with(StyleDeclaration::display(Display::Block))
+    .with(StyleDeclaration::height(Length::Px(37.0)));
+  let presets = StylePresets::from(std::collections::HashMap::from([("dialog".into(), custom)]));
+  assert_eq!(height("<dialog>a</dialog>", presets.clone()), 0.0);
+  assert_eq!(height("<dialog open>a</dialog>", presets), 37.0);
 }
 
 /// `dialog:not([open])` is a user-agent rule, which `revert` lands on. `hidden` is a presentation
