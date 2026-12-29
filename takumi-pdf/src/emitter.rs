@@ -2,7 +2,7 @@
 
 #[cfg(all(feature = "svg", feature = "images"))]
 use std::collections::hash_map::Entry;
-use std::{cell::RefCell, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;

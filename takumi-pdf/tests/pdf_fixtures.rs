@@ -8804,3 +8804,50 @@ fn mask_composite_draws_each_layer_once() {
     assert_eq!(soft_masks(12), soft_masks(24), "{operator}");
   }
 }
+
+#[test]
+fn float_in_a_block_in_an_inline() {
+  run_pdf_fixture("float-in-block-in-inline", |fonts| {
+    PdfOptions::builder()
+      .node(
+        from_html(
+          r#"<div style="height:80px"></div><figure>before <span><p>Tx <input value="v1" style="float:left"></p>after text</span></figure>"#,
+          FromHtmlOptions::default(),
+        )
+        .unwrap(),
+      )
+      .page(PageOptions {
+        width: 300.0,
+        height: 260.0,
+        margin: PageMargins::uniform(38.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+}
+
+#[test]
+fn a_table_break_keeps_the_link_on_one_page() {
+  run_pdf_fixture("table-link-on-one-page", |fonts| {
+    PdfOptions::builder()
+      .node(
+        from_html(
+          r#"<div style="height:160px"></div>
+             <table>
+               <tr><td>word<br>word<br>word<br>word<br>word<br></td></tr>
+               <p><a href="https://example.com">link</a></p>
+               <tr><td style="break-before:avoid;height:70px">next</td></tr>
+             </table>"#,
+          FromHtmlOptions::default(),
+        )
+        .unwrap(),
+      )
+      .page(PageOptions {
+        width: 300.0,
+        height: 260.0,
+        margin: PageMargins::uniform(38.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+}

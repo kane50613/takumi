@@ -151,22 +151,21 @@ impl TextFragment<'_> {
     let clusters = self.clusters();
 
     let (start, slice) = self.text_slice();
-    let mut units = vec![0; slice.len() + 1];
+    let mut units = vec![None; slice.len()];
     let mut count = 0;
 
     for (offset, c) in slice.char_indices() {
-      units[offset] = count;
+      units[offset] = Some(count);
       if !is_bidi_mark(c) {
         count += c.len_utf16() as u32;
       }
     }
-    units[slice.len()] = count;
 
     clusters
       .map(|cluster| {
         let offset = cluster.start.checked_sub(start)?;
 
-        slice.is_char_boundary(offset).then(|| units[offset])
+        units.get(offset).copied().flatten()
       })
       .collect()
   }
@@ -183,5 +182,29 @@ impl TextFragment<'_> {
     let end = text.floor_char_boundary(end);
 
     (start, &text[start..end])
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use crate::{
+    geometry::{AvailableSpace, NodeId, Point, Size},
+    layout::{inline::testing::render_tree, node::Node, tree::LayoutResults},
+  };
+
+  #[test]
+  fn a_generated_hyphen_has_no_source_cluster() {
+    let block = render_tree(
+      [Node::text("ab\u{ad}cdef")],
+      ".container { width: 18px; hyphenate-character: '-' }",
+    );
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let items = results.view().fragment_items(NodeId::ROOT, 0).unwrap();
+    let hyphen = items
+      .runs(&block, Point::ZERO)
+      .find(|run| &items.text()[run.text_range.clone()] == "-")
+      .expect("line ends with a generated hyphen");
+    assert_eq!(hyphen.text(), "");
+    assert_eq!(hyphen.glyph_clusters(), [None]);
   }
 }

@@ -214,18 +214,6 @@ pub struct SvgFill {
   pub evenodd: bool,
 }
 
-/// The old name of [`LineCap`].
-#[deprecated(note = "use `takumi_core::style::LineCap`")]
-pub type SvgLineCap = LineCap;
-
-/// The old name of [`LineJoin`].
-#[deprecated(note = "use `takumi_core::style::LineJoin`")]
-pub type SvgLineJoin = LineJoin;
-
-/// The old name of [`SpreadMethod`].
-#[deprecated(note = "use `takumi_core::paint::SpreadMethod`")]
-pub type SvgSpreadMethod = SpreadMethod;
-
 /// Stroke style for [`SvgOp::Draw`].
 #[derive(Debug, Clone)]
 pub struct SvgStrokeStyle {
