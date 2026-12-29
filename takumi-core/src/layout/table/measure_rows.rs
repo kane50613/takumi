@@ -118,18 +118,14 @@ impl TableLayoutAlgorithm<'_, '_> {
     // A definite intrinsic block size makes a resolvable `min-height` resolve.
     let intrinsic_block_size = (!min_length.is_auto()
       && resolver
-        .resolve_main_block_length(min_length, None, &mut |_| None, None)
+        .resolve_main_block_length(min_length, &mut |_| None)
         .is_some())
     .then(|| resolver.border_padding.block_sum());
-    let override_available_block_size = space
+
+    resolver.available_block_size = space
       .available_block_size
       .map(|block_size| (block_size - captions_block_size).clamp_negative_to_zero());
-
-    resolver.block_size_for_fragment(
-      intrinsic_block_size,
-      Some(grid_inline_size),
-      override_available_block_size,
-    )
+    resolver.block_size_for_fragment(intrinsic_block_size, Some(grid_inline_size))
   }
 
   /// Blink's `ComputeSectionMinimumRowBlockSizes`.

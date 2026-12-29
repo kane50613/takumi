@@ -24,10 +24,8 @@ use crate::{
       FragmentContent, HorizontalEdge, LayoutResult, LayoutStatus, OutOfFlowCandidate, PlacedChild,
       StaticPosition, VerticalEdge,
     },
-    length_utils::{
-      LengthResolver, NaturalSize, ReplacedSizeMode, default_natural_size,
-      inline_size_from_aspect_ratio,
-    },
+    layout_style::LayoutLength,
+    length_utils::{LengthResolver, NaturalSize, ReplacedSizeMode, default_natural_size},
     logical_rect::LogicalSize,
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
@@ -368,7 +366,7 @@ impl<'r> LayoutTree<'r> {
         {
           return false;
         }
-        resolver.block_size_for_fragment(Some(result.intrinsic_block_size), Some(inline_size), None)
+        resolver.block_size_for_fragment(Some(result.intrinsic_block_size), Some(inline_size))
       }
     };
 
@@ -521,9 +519,10 @@ impl<'r> LayoutTree<'r> {
     let algorithm = self.algorithm(node);
     let style = self.layout_style(node);
     let resolver = LengthResolver::new(space, style);
-    let depends_on_block_constraints = style.size.height.has_percent_or_stretch()
-      || style.min_size.height.has_percent_or_stretch()
-      || style.max_size.height.has_percent_or_stretch()
+    let depends_on_block_constraints = style
+      .block_lengths()
+      .into_iter()
+      .any(LayoutLength::has_percent_or_stretch)
       || (style.size.height.is_auto() && space.is_block_auto_behavior_stretch());
 
     match algorithm {
@@ -558,14 +557,9 @@ impl<'r> LayoutTree<'r> {
     let initial_block_size = resolver.initial_block_size_for_fragment(None, None);
 
     if let (Some(aspect_ratio), Some(block_size), SizeType::Content) =
-      (style.aspect_ratio, initial_block_size, size_type)
+      (resolver.aspect_ratio(), initial_block_size, size_type)
     {
-      let inline_size = inline_size_from_aspect_ratio(
-        resolver.border_padding,
-        aspect_ratio,
-        style.box_sizing_for_aspect_ratio(),
-        block_size,
-      );
+      let inline_size = aspect_ratio.inline_size(block_size);
 
       return MinMaxSizesResult {
         sizes: MinMaxSizes::both(inline_size),
@@ -670,9 +664,9 @@ impl<'r> LayoutTree<'r> {
 
     // A block size the aspect ratio gives keeps to the min and max block sizes.
     // https://drafts.csswg.org/css-sizing-4/#aspect-ratio
-    if let (Some(aspect_ratio), None) = (style.aspect_ratio, initial_block_size) {
-      let min_max = resolver.min_max_inline_sizes_from_aspect_ratio(aspect_ratio);
-
+    if initial_block_size.is_none()
+      && let Some(min_max) = resolver.min_max_inline_sizes_from_aspect_ratio()
+    {
       result.sizes.min_size = min_max.clamp_size_to_min_and_max(result.sizes.min_size);
       result.sizes.max_size = min_max.clamp_size_to_min_and_max(result.sizes.max_size);
     }

@@ -53,7 +53,7 @@ use crate::{
       FragmentContent, LayoutResult, LogicalStaticPosition, OutOfFlowCandidate, PlacedChild,
     },
     layout_style::{LayoutLength, LayoutStyle},
-    length_utils::{FitContentMode, LengthResolver, child_available_size, margins_for},
+    length_utils::{LengthResolver, margins_for},
     logical_rect::{
       AvailableLogicalSize, LogicalBoxStrut, LogicalOffset, LogicalRect, LogicalSize,
     },
@@ -265,13 +265,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let grid_style = style.grid.clone().unwrap_or_default();
     let resolver = LengthResolver::new(space, style);
     let border_padding = resolver.border_padding;
-    let grid_available_size = child_available_size(
-      AvailableLogicalSize {
-        inline_size,
-        block_size: resolver.initial_block_size_for_fragment(None, inline_size),
-      },
-      border_padding,
-    );
+    let grid_available_size = AvailableLogicalSize {
+      inline_size,
+      block_size: resolver.initial_block_size_for_fragment(None, inline_size),
+    }
+    .shrink(border_padding);
     // Blink's `ComputeAvailableSizes`.
     let available_or_zero = LogicalSize::new(
       grid_available_size.inline_size.unwrap_or_default(),
@@ -291,13 +289,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       )
     };
     if grid_available_size.inline_size.is_none() {
-      let limits = resolver.min_max_inline_sizes(
-        None,
-        &mut |_| MinMaxSizesResult::default(),
-        true,
-        FitContentMode::Normal,
-        None,
-      );
+      let limits = resolver.min_max_inline_sizes(None, &mut |_| MinMaxSizesResult::default(), true);
       (
         grid_min_available_size.inline_size,
         grid_max_available_size.inline_size,
@@ -308,7 +300,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         grid_min_available_size.block_size,
         grid_max_available_size.block_size,
       ) = content(
-        resolver.initial_min_max_block_sizes(None),
+        resolver.initial_min_max_block_sizes(),
         border_padding.block_sum(),
       );
     }
@@ -1003,7 +995,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
             || (item.span_size(axis) > 1 && item.is_spanning_flexible_track(axis))
           {
             let size = if axis == ForRows {
-              resolver.resolve_initial_min_block_length(min, None)
+              resolver.resolve_initial_min_block_length(min)
             } else {
               let intrinsic = subgrid.map(|id| {
                 let sizes = if tree
@@ -1022,9 +1014,6 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
                   intrinsic.unwrap_or_else(|| self.tree.min_max_sizes(item.node, &space, ty))
                 },
                 min,
-                None,
-                None,
-                FitContentMode::Normal,
               )
             };
             return (size + outside).clamp_negative_to_zero();
@@ -1068,7 +1057,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     } else if let Some(id) = subgrid {
       let height = Self::subgrid_sizes(self.tree, tree, id, &space, ForRows).max_size;
       LengthResolver::new(&space, style)
-        .block_size_for_fragment(Some(height), space.available_inline_size, None)
+        .block_size_for_fragment(Some(height), space.available_inline_size)
         .unwrap_or(height)
     } else {
       if space.available_inline_size.is_none() {
@@ -1261,7 +1250,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
           && self.style.min_size.height.is_auto();
         if self.grid_available_size.block_size.is_none() || auto_min {
           let used = LengthResolver::new(self.space, self.style)
-            .block_size_for_fragment(Some(intrinsic), self.inline_size, None)
+            .block_size_for_fragment(Some(intrinsic), self.inline_size)
             .unwrap_or(intrinsic);
           let content = (used - self.border_padding.block_sum()).clamp_negative_to_zero();
           self.grid_available_size.block_size = Some(content);
@@ -1463,7 +1452,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
     self.space.is_initial_block_size_indefinite
       && LengthResolver::new(self.space, self.style)
-        .block_size_for_fragment(None, self.inline_size, None)
+        .block_size_for_fragment(None, self.inline_size)
         .is_some()
   }
 
@@ -1775,7 +1764,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       resolver
     };
     let height = resolver
-      .block_size_for_fragment(Some(intrinsic), Some(width), None)
+      .block_size_for_fragment(Some(intrinsic), Some(width))
       .unwrap_or(intrinsic);
     #[cfg(feature = "fragmentation")]
     let (fragment, page_height, mut candidates) = match self.finish_fragmentation(height) {
