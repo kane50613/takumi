@@ -3,7 +3,7 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use std::{rc::Rc, vec::IntoIter};
+use std::{ops::Range, rc::Rc, vec::IntoIter};
 
 use crate::{
   geometry::NodeId,
@@ -341,110 +341,68 @@ pub(crate) fn setup_fragment_builder_for_fragmentation(
   leaves_block_start_out
 }
 
-/// Blink's `BlockChildIterator`.
+/// Blink's `BlockChildIterator`. Resume broken children first, then start the rest.
+/// Only tokens need to carry an index. A fresh table row just walks a range.
 pub(crate) struct BlockChildIterator {
-  tokens: IntoIter<Rc<BlockBreakToken>>,
-  children: Rc<[NodeId]>,
-  next: usize,
+  tokens: IntoIter<(Option<usize>, Rc<BlockBreakToken>)>,
+  fresh: Range<usize>,
 }
 
 impl BlockChildIterator {
-  pub(crate) fn new(children: Rc<[NodeId]>, break_token: Option<&BlockBreakToken>) -> Self {
-    let Some(container_break_token) = break_token else {
-      return Self {
-        tokens: Vec::new().into_iter(),
-        children,
-        next: 0,
-      };
+  pub(crate) fn new<T>(
+    children: &[T],
+    node: impl Fn(&T) -> NodeId,
+    break_token: Option<&BlockBreakToken>,
+  ) -> Self {
+    let index = |id: NodeId| {
+      // Sections and rows follow tree order. Children reordered by CSS may not.
+      children
+        .binary_search_by_key(&usize::from(id), |child| usize::from(node(child)))
+        .ok()
+        .or_else(|| children.iter().position(|child| node(child) == id))
     };
-    let tokens: Vec<Rc<BlockBreakToken>> = container_break_token
-      .child_break_tokens
-      .iter()
+    let tokens: Vec<_> = break_token
+      .into_iter()
+      .flat_map(|parent| &parent.child_break_tokens)
       .filter_map(|token| match token {
-        BreakToken::Block(token) => Some(Rc::clone(token)),
+        BreakToken::Block(token) => Some((index(token.node), Rc::clone(token))),
         BreakToken::Inline(_) => None,
       })
       .collect();
-    let next = match tokens.last() {
-      _ if container_break_token.has_seen_all_children => children.len(),
-      Some(last) => child_index(&children, last.node).map_or(children.len(), |index| index + 1),
+    let first = match tokens.last() {
+      _ if break_token.is_some_and(|parent| parent.has_seen_all_children) => children.len(),
+      Some((last, _)) => last.map_or(children.len(), |index| index + 1),
       None => 0,
     };
-
     Self {
       tokens: tokens.into_iter(),
-      children,
-      next,
+      fresh: first..children.len(),
     }
+  }
+
+  pub(crate) fn nodes(
+    children: Rc<[NodeId]>,
+    break_token: Option<&BlockBreakToken>,
+  ) -> impl Iterator<Item = (NodeId, Option<Rc<BlockBreakToken>>)> + use<> {
+    let Self { tokens, fresh } = Self::new(&children, |&node| node, break_token);
+    tokens
+      .map(|(_, token)| (token.node, Some(token)))
+      .chain(fresh.map(move |index| (children[index], None)))
   }
 }
 
 impl Iterator for BlockChildIterator {
-  type Item = (NodeId, Option<Rc<BlockBreakToken>>);
-
-  fn next(&mut self) -> Option<Self::Item> {
-    if let Some(token) = self.tokens.next() {
-      return Some((token.node, Some(token)));
-    }
-
-    let child = *self.children.get(self.next)?;
-
-    self.next += 1;
-    Some((child, None))
-  }
-
-  fn size_hint(&self) -> (usize, Option<usize>) {
-    let len = self.tokens.len() + self.children.len() - self.next;
-
-    (len, Some(len))
-  }
-}
-
-impl ExactSizeIterator for BlockChildIterator {}
-
-/// Where `node` sits among `children`. A block's children come in tree order, which their ids
-/// follow, so a binary search finds it unless an `order` sorted them otherwise.
-fn child_index(children: &[NodeId], node: NodeId) -> Option<usize> {
-  children
-    .binary_search_by_key(&usize::from(node), |&child| usize::from(child))
-    .ok()
-    .or_else(|| children.iter().position(|&child| child == node))
-}
-
-/// [`BlockChildIterator`] by index in its children rather than by node.
-pub(crate) struct IndexedBlockChildIterator(BlockChildIterator);
-
-impl IndexedBlockChildIterator {
-  pub(crate) fn new(children: Rc<[NodeId]>, break_token: Option<&BlockBreakToken>) -> Self {
-    Self(BlockChildIterator::new(children, break_token))
-  }
-}
-
-impl Iterator for IndexedBlockChildIterator {
   type Item = (usize, Option<Rc<BlockBreakToken>>);
 
   fn next(&mut self) -> Option<Self::Item> {
-    let iterator = &mut self.0;
-
-    for token in iterator.tokens.by_ref() {
-      if let Some(index) = child_index(&iterator.children, token.node) {
+    for (index, token) in self.tokens.by_ref() {
+      if let Some(index) = index {
         return Some((index, Some(token)));
       }
     }
-
-    let index = iterator.next;
-
-    iterator.children.get(index)?;
-    iterator.next += 1;
-    Some((index, None))
-  }
-
-  fn size_hint(&self) -> (usize, Option<usize>) {
-    self.0.size_hint()
+    self.fresh.next().map(|index| (index, None))
   }
 }
-
-impl ExactSizeIterator for IndexedBlockChildIterator {}
 
 /// Blink's `GetFragmentationLayoutInputForChild`: `child` resumed at `token`, with the breakpoint
 /// inside it that `early_break` names.

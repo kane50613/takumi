@@ -221,6 +221,7 @@ impl<'c> InlineNode<'c> {
     let mut data = self.collect_inlines();
 
     self.segment_text(&mut data);
+    data.link_close_tags();
     update_index(&mut data.items);
 
     self.shape_text(&mut data);
@@ -267,6 +268,9 @@ impl<'c> InlineNode<'c> {
       data.is_bidi_enabled = false;
 
       return;
+    }
+    if base_direction.is_none() {
+      data.resolve_plaintext_paragraphs();
     }
 
     // Floats and out-of-flow boxes act as U+FFFC neutrals, as in every browser, though css-text-3

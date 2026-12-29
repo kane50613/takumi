@@ -5,10 +5,7 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use std::{
-  ops::{Deref, DerefMut},
-  rc::Rc,
-};
+use std::ops::{Deref, DerefMut};
 
 use crate::{
   geometry::NodeId,
@@ -236,7 +233,7 @@ fn axis_edge_from_item_position(
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GridItemData {
   pub(crate) node: NodeId,
-  pub(crate) style: Rc<LayoutStyle>,
+  pub(crate) is_scroll_container: bool,
   pub(crate) resolved_position: GridArea,
   pub(crate) is_overflow_safe_for_columns: bool,
   pub(crate) is_overflow_safe_for_rows: bool,
@@ -272,7 +269,7 @@ impl GridItemData {
   /// track sizing considers, as an out-of-flow box is.
   pub(crate) fn new(
     node: NodeId,
-    style: Rc<LayoutStyle>,
+    style: &LayoutStyle,
     grid_style: &LayoutStyle,
     is_replaced: bool,
   ) -> Self {
@@ -291,7 +288,7 @@ impl GridItemData {
   /// tracks the root grid styled `root_grid_style` sizes in the axes the parent `must_consider`.
   pub(crate) fn new_in_grid(
     node: NodeId,
-    style: Rc<LayoutStyle>,
+    style: &LayoutStyle,
     parent_grid_style: &LayoutStyle,
     root_grid_style: &LayoutStyle,
     is_replaced: bool,
@@ -314,7 +311,7 @@ impl GridItemData {
       has_subgridded_columns,
       is_replaced,
       is_out_of_flow,
-      &style,
+      style,
       parent_grid_style,
     );
     let rows = axis_edge_from_item_position(
@@ -322,7 +319,7 @@ impl GridItemData {
       has_subgridded_rows,
       is_replaced,
       is_out_of_flow,
-      &style,
+      style,
       parent_grid_style,
     );
     // A subgrid acts as if it were empty in the axes it subgrids, its items sizing the tracks.
@@ -361,7 +358,7 @@ impl GridItemData {
       must_consider_grid_items_for_column_sizing,
       must_consider_grid_items_for_row_sizing,
       node,
-      style,
+      is_scroll_container: style.is_scroll_container(),
       resolved_position: GridArea::default(),
       is_overflow_safe_for_columns: columns.is_overflow_safe,
       is_overflow_safe_for_rows: rows.is_overflow_safe,
@@ -578,6 +575,7 @@ impl GridItemData {
   pub(crate) fn set_alignment_fallback(
     &mut self,
     direction: GridTrackSizingDirection,
+    style: &LayoutStyle,
     has_synthesized_baseline: bool,
   ) {
     if !self.is_baseline_specified(direction) {
@@ -588,8 +586,6 @@ impl GridItemData {
       || !(self.is_spanning_intrinsic_track(direction)
         || self.is_spanning_flexible_track(direction))
       || {
-        let style = &self.style;
-
         match direction {
           GridTrackSizingDirection::ForRows => {
             !style.size.height.has_percent_or_stretch()
@@ -648,12 +644,13 @@ impl GridItemData {
     &mut self,
     track_collection: &GridTrackCollection,
     placement_data: &GridPlacementData,
+    style: &LayoutStyle,
   ) {
     let direction = track_collection.direction;
     let (mut start_line, mut end_line) = GridPlacement::resolve_out_of_flow_item_grid_lines(
       track_collection,
       &placement_data.line_resolver,
-      &self.style,
+      style,
       placement_data.start_offset(direction),
     );
     let range_count = track_collection.range_count();

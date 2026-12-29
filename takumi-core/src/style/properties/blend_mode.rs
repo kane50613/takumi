@@ -2,7 +2,7 @@ use cssparser::Parser;
 
 use crate::style::{
   ComputedValue, FromCss, ListInterpolationStrategy, ParseMode, ParseResult, impl_css_enum,
-  parse_comma_list, tw::TailwindPropertyParser,
+  parse_comma_list,
 };
 
 /// A list of blend modes.
@@ -61,8 +61,6 @@ impl_css_enum! {
     PlusDarker => "plus-darker",
   }
 }
-
-impl TailwindPropertyParser for BlendMode {}
 
 impl ComputedValue for BlendMode {
   fn list_interpolation_strategy() -> ListInterpolationStrategy {

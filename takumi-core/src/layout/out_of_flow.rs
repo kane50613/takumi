@@ -760,7 +760,7 @@ impl<'r> LayoutTree<'r> {
     part: &OutOfFlowLayoutPart<'_>,
   ) -> OutOfFlowOffset {
     let node = candidate.node;
-    let style = Rc::clone(self.layout_style_rc(node));
+    let style = self.layout_style(node);
     let direction = style.direction;
     let available_size =
       LogicalSize::new(containing_block.size.width, containing_block.size.height);
@@ -836,7 +836,7 @@ impl<'r> LayoutTree<'r> {
       block_imcb.size(available_size.block_size),
     );
 
-    let resolver = LengthResolver::new(&space, &style);
+    let resolver = LengthResolver::new(&space, style);
     let border_padding = resolver.border_padding;
     let replaced_size = is_replaced.then(|| {
       let mut replaced_space = ConstraintSpace::new(Some(imcb_size.inline_size), direction);
@@ -847,7 +847,7 @@ impl<'r> LayoutTree<'r> {
       replaced_space.inline_auto_behavior = inline_auto_behavior;
       replaced_space.block_auto_behavior = block_auto_behavior;
 
-      LengthResolver::new(&replaced_space, &style)
+      LengthResolver::new(&replaced_space, style)
         .replaced_size(self.natural_size(node), ReplacedSizeMode::Normal)
     });
 
@@ -865,7 +865,7 @@ impl<'r> LayoutTree<'r> {
         min_max_space.cache_slot = CacheSlot::Measure;
 
         let mut min_max_sizes = |size_type| self.min_max_sizes(node, &min_max_space, size_type);
-        let resolver = LengthResolver::new(&space, &style);
+        let resolver = LengthResolver::new(&space, style);
         let may_apply_aspect_ratio = || {
           style.aspect_ratio.is_some()
             && resolver
@@ -949,8 +949,8 @@ impl<'r> LayoutTree<'r> {
     let mut layout_result = None;
     let block_size = if let Some(size) = replaced_size {
       size.block_size
-    } else if can_compute_block_size_without_layout(&style, is_table, block_auto_behavior) {
-      let resolver = LengthResolver::new(&space, &style);
+    } else if can_compute_block_size_without_layout(style, is_table, block_auto_behavior) {
+      let resolver = LengthResolver::new(&space, style);
       let main = resolver.resolve_main_block_length(
         &style.size.height,
         Some(&LayoutLength::Stretch),

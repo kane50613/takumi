@@ -63,7 +63,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       self.tree.has_non_visible_block_overflow(self.node);
     if setup_fragment_builder_for_fragmentation(
       self.space,
-      &self.style,
+      self.style,
       self.inline_size,
       &mut self.builder,
     ) {
@@ -89,8 +89,10 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
   /// Blink's `BlockChildIterator`: the children this fragment resumes or starts, with the tokens
   /// they resume at.
-  pub(super) fn block_child_entries(&self) -> BlockChildIterator {
-    BlockChildIterator::new(
+  pub(super) fn block_child_entries(
+    &self,
+  ) -> impl Iterator<Item = (NodeId, ChildBreakToken)> + use<> {
+    BlockChildIterator::nodes(
       self.tree.child_nodes(self.node),
       self.input.break_token.as_deref(),
     )
@@ -246,7 +248,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
   /// Gives a float in a fragmentation context the pages it breaks across.
   pub(super) fn setup_float_for_fragmentation(
     &self,
-    unpositioned_float: &mut UnpositionedFloat<'_>,
+    unpositioned_float: &mut UnpositionedFloat<'r>,
     child: NodeId,
     token: &ChildBreakToken,
   ) {
@@ -256,7 +258,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 
     unpositioned_float.fragmentation = Some(FloatFragmentation {
       node: child,
-      style: Rc::clone(self.tree.layout_style_rc(child)),
+      style: self.tree.layout_style(child),
       break_token: token.clone(),
       fragmentainer_block_size: self
         .builder
@@ -362,11 +364,11 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     result: &LayoutResult,
     block_offset: LayoutUnit,
   ) {
-    let child_style = Rc::clone(self.tree.layout_style_rc(node));
+    let child_style = self.tree.layout_style(node);
 
     self
       .builder
-      .add_result(self.space, &child_style, result, block_offset);
+      .add_result(self.space, child_style, result, block_offset);
   }
 
   /// What Blink's `FragmentBuilder::PropagateFromFragment` reads off a line.
@@ -380,11 +382,11 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
     }
     if let Some((render_node, result)) = line.block_in_inline() {
       let node = self.tree.atomic_inline_node(render_node);
-      let child_style = Rc::clone(self.tree.layout_style_rc(node));
+      let child_style = self.tree.layout_style(node);
 
       self
         .builder
-        .propagate_result(self.space, &child_style, result, block_offset);
+        .propagate_result(self.space, child_style, result, block_offset);
     }
     // A line that resumes a block-in-inline in a parallel flow counts for neither `orphans` nor
     // `widows`, nor where the lines resume.

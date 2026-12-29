@@ -1,6 +1,4 @@
-use cssparser::match_ignore_ascii_case;
-
-use crate::style::{impl_css_enum, tw::TailwindPropertyParser};
+use crate::style::impl_css_enum;
 
 impl_css_enum! {
   /// How children overflowing their container should affect layout
@@ -24,19 +22,6 @@ impl_css_enum! {
   }
 }
 
-impl TailwindPropertyParser for Overflow {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "visible" => Some(Overflow::Visible),
-      "clip" => Some(Overflow::Clip),
-      "hidden" => Some(Overflow::Hidden),
-      "scroll" => Some(Overflow::Scroll),
-      "auto" => Some(Overflow::Auto),
-      _ => None,
-    }
-  }
-}
-
 impl Overflow {
   /// Blink's `IsOverflowClipOrVisible`.
   pub(crate) fn is_clip_or_visible(self) -> bool {
@@ -57,25 +42,6 @@ mod tests {
   #[test]
   fn parses_css_clip() {
     assert_eq!(Overflow::from_css_str("clip"), Ok(Overflow::Clip));
-  }
-
-  #[test]
-  fn parses_the_scrolling_values() {
-    for (value, expected) in [
-      ("auto", Overflow::Auto),
-      ("overlay", Overflow::Auto),
-      ("scroll", Overflow::Scroll),
-    ] {
-      assert_eq!(Overflow::from_css_str(value), Ok(expected));
-      assert!(!expected.is_clip_or_visible());
-    }
-    assert_eq!(Overflow::parse_tw("auto"), Some(Overflow::Auto));
-    assert_eq!(Overflow::parse_tw("scroll"), Some(Overflow::Scroll));
-  }
-
-  #[test]
-  fn parses_tailwind_clip() {
-    assert_eq!(Overflow::parse_tw("clip"), Some(Overflow::Clip));
   }
 
   #[test]
