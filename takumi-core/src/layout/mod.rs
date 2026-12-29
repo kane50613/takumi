@@ -34,6 +34,7 @@ pub(crate) mod fragmentation_layout_input;
 mod fragmentation_tests;
 #[cfg(feature = "fragmentation")]
 pub(crate) mod fragmentation_utils;
+pub(crate) mod frame;
 pub(crate) mod grid;
 /// Inline-level layout: text shaping, line breaking, and text fitting.
 pub mod inline;

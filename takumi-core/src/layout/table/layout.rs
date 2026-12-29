@@ -2,689 +2,276 @@
 //! [`TableLayoutAlgorithm`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/table/table_layout_algorithm.cc),
 //! which lays its sections out through their own algorithm, under the notice in LICENSE-CHROMIUM.
 
-use std::{mem::take, rc::Rc};
-
-use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 #[cfg(feature = "fragmentation")]
+use crate::layout::fragmentation_utils::adjust_margins_for_fragmentation;
 use crate::{
-  geometry::Rect,
-  layout::{
-    box_fragment_builder::BoxFragmentBuilder,
-    fragmentation_utils::setup_fragment_builder_for_fragmentation,
-  },
-};
-
-use crate::{
-  geometry::{NodeId, Point, Size},
+  geometry::{NodeId, Point, Rect},
   layout::{
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
-    content_alignment::BlockContentAlignment,
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
-    layout_result::{FragmentContent, LayoutResult, OutOfFlowCandidate, PlacedChild},
+    frame::LayoutFrame,
+    layout_result::{FragmentContent, LayoutResult, LayoutStatus, PlacedChild},
     layout_style::{LayoutLength, LayoutStyle},
-    length_utils::{LengthResolver, inline_size_from_aspect_ratio},
     logical_rect::{LogicalBoxStrut, LogicalSize},
-    min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
     table::{
-      borders::TableBorders,
-      columns::{
-        CellInlineConstraint, ColspanCell, ColumnConstraints, ColumnLocation,
-        TABLE_MAX_INLINE_SIZE, TableLength, span_inline_size,
-      },
+      TableBreakTokenData,
       constraint_space_data::{TableConstraintSpaceData, TablePart},
       fragment::TableFragment,
-      fragmentation::{ResumedTableBox, TableBoxExtent, TableChild},
-      parts::TableGroupedChildren,
-      rows::{
-        CellBlockConstraint, CellMeasure, ColspanCellTabulator, Row, RowBaselineTabulator, Rows,
-        RowspanCell, Section, distribute_rowspan_cell_to_rows,
-        distribute_section_fixed_block_size_to_rows, distribute_table_block_size_to_sections,
-      },
+      structure::{TableChild, TableStructure},
     },
     tree::{LayoutTree, RenderNode},
   },
   layout_unit::{BoxStrut, LayoutUnit},
-  sort_key::sort_by,
-  style::{
-    BorderCollapse, BoxSizing, CaptionSide, Direction, Display, Length, Size as StyleSize,
-    TableLayout as StyleTableLayout, Visibility,
-  },
+  style::{BorderCollapse, Direction, Size as StyleSize, TableLayout as StyleTableLayout},
 };
 
-/// One cell, where the table's grid puts it.
-pub(crate) struct CellPart {
-  pub(crate) node: NodeId,
-  pub(crate) column: usize,
-  pub(crate) colspan: usize,
-  pub(crate) rowspan: usize,
-  /// The border it lays out with.
-  pub(crate) borders: BoxStrut,
+/// Blink's `TableBoxExtent`: where the table box, everything but the captions, starts and ends in
+/// the fragment.
+#[derive(Clone, Copy)]
+struct TableBoxExtent {
+  start: LayoutUnit,
+  end: LayoutUnit,
 }
 
-pub(crate) struct RowPart {
-  pub(crate) node: NodeId,
-  pub(crate) cells: Vec<CellPart>,
-}
+impl TableBoxExtent {
+  /// Blink's `EndTableBoxLayout`: where the table box ends `block_end` past its sections, its grid
+  /// at least `minimal_grid_block_size` tall, with how much that grew it.
+  fn end_layout(
+    &mut self,
+    block_end: LayoutUnit,
+    minimal_grid_block_size: LayoutUnit,
+  ) -> (LayoutUnit, LayoutUnit) {
+    let sections_total_size = self.end + block_end - self.start;
+    let grid_block_size = sections_total_size.max(minimal_grid_block_size);
 
-pub(crate) struct SectionPart {
-  pub(crate) node: NodeId,
-  pub(crate) rows: Vec<RowPart>,
-  pub(crate) is_tbody: bool,
-}
-
-/// A table's parts as layout reads them, gathered once per layout tree.
-pub(crate) struct TableStructure {
-  pub(crate) grouped: TableGroupedChildren,
-  pub(crate) borders: Rc<TableBorders>,
-  pub(crate) sections: Vec<SectionPart>,
-  /// Each cell's first column, by cell.
-  pub(crate) cell_columns: Rc<FxHashMap<NodeId, usize>>,
-  pub(crate) captions: Vec<NodeId>,
-  pub(crate) columns: Vec<NodeId>,
-}
-
-impl TableStructure {
-  /// The index of the header group among the sections, which lead with it.
-  pub(super) fn header_section(&self) -> Option<usize> {
-    self.grouped.header.map(|_| 0)
-  }
-
-  /// The index of the footer group among the sections, which close with it.
-  pub(super) fn footer_section(&self) -> Option<usize> {
-    self.grouped.footer.map(|_| self.sections.len() - 1)
+    self.end = self.start + grid_block_size;
+    (self.end, grid_block_size - sections_total_size)
   }
 }
 
-/// Blink's `TableTypes::Caption`: the widest a caption is at its narrowest.
-#[derive(Clone, Copy, Default)]
-struct CaptionConstraint {
-  min_size: LayoutUnit,
-}
-
-/// A caption laid out at the table's inline size, Blink's `CaptionResult`.
-/// A section the table placed in its fragment.
-pub(super) struct PlacedSection {
-  pub(super) node: NodeId,
-  pub(super) origin: Point<f32>,
-  pub(super) size: Size<f32>,
-  /// The table row its rows start at, then their block-start edges and the last one's block end.
-  row_offsets: Option<(usize, Vec<LayoutUnit>)>,
-}
-
+/// A caption laid out at the table's inline size.
 struct CaptionResult {
   node: NodeId,
   result: Rc<LayoutResult>,
   margins: BoxStrut,
-  is_bottom: bool,
-}
-
-impl TableStructure {
-  pub(in crate::layout) fn of(render_node: &RenderNode, start: usize) -> Self {
-    let id = |node: &RenderNode| NodeId::new(node.order - start);
-    let grouped = TableGroupedChildren::of(render_node);
-    let borders = TableBorders::of(render_node, &grouped);
-    let children = render_node.children.as_deref().unwrap_or_default();
-    let mut sections = Vec::new();
-    let mut row_index = 0;
-
-    for (section_index, (index, is_tbody)) in grouped.sections().enumerate() {
-      let section = &children[index];
-      let mut tabulator = ColspanCellTabulator::default();
-      let mut rows = Vec::new();
-
-      for row in section.children.iter().flatten() {
-        let mut cells = Vec::new();
-
-        tabulator.start_row();
-        for cell_node in row.children.iter().flatten() {
-          let colspan = cell_node.table_cell_colspan();
-          let rowspan = cell_node.table_cell_rowspan();
-
-          tabulator.find_next_free_column();
-          cells.push(CellPart {
-            node: id(cell_node),
-            column: tabulator.current_column(),
-            colspan,
-            rowspan,
-            borders: borders.cell_border(
-              cell_node,
-              row_index,
-              tabulator.current_column(),
-              section_index,
-            ),
-          });
-          tabulator.process_cell(colspan, rowspan);
-        }
-        tabulator.end_row();
-        rows.push(RowPart {
-          node: id(row),
-          cells,
-        });
-        row_index += 1;
-      }
-
-      sections.push(SectionPart {
-        node: id(section),
-        rows,
-        is_tbody,
-      });
-    }
-
-    let columns = grouped
-      .columns
-      .iter()
-      .map(|&index| id(&children[index]))
-      .collect();
-    let cell_columns = sections
-      .iter()
-      .flat_map(|section| &section.rows)
-      .flat_map(|row| &row.cells)
-      .map(|cell| (cell.node, cell.column))
-      .collect::<FxHashMap<_, _>>()
-      .into();
-
-    TableStructure {
-      captions: grouped
-        .captions
-        .iter()
-        .map(|&index| id(&children[index]))
-        .collect(),
-      columns,
-      grouped,
-      borders: Rc::new(borders),
-      sections,
-      cell_columns,
-    }
-  }
 }
 
 /// Blink's `TableLayoutAlgorithm`, with the `TableNode` methods it calls.
 pub(crate) struct TableLayoutAlgorithm<'t, 'r> {
-  pub(super) children: Vec<PlacedChild>,
-  pub(super) tree: &'t mut LayoutTree<'r>,
-  pub(super) node: NodeId,
-  pub(super) space: &'t ConstraintSpace,
-  #[cfg_attr(not(feature = "fragmentation"), allow(dead_code))]
-  pub(super) input: &'t FragmentationLayoutInput,
-  pub(super) style: &'r LayoutStyle,
+  pub(super) frame: LayoutFrame<'t, 'r>,
   pub(super) structure: Rc<TableStructure>,
-  border_padding: BoxStrut,
+  pub(super) border_padding: BoxStrut,
   /// The inline and block `border-spacing`, none when borders collapse.
-  spacing: (LayoutUnit, LayoutUnit),
-  is_fixed_layout: bool,
-  rtl: bool,
-  #[cfg(feature = "fragmentation")]
-  pub(super) builder: BoxFragmentBuilder,
+  pub(super) spacing: (LayoutUnit, LayoutUnit),
+  pub(super) is_fixed_layout: bool,
   /// Blink's `is_known_to_be_last_table_box_`: the table box ends in this fragment.
-  #[cfg(feature = "fragmentation")]
   pub(super) is_known_to_be_last_table_box: bool,
 }
 
 impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
-  /// The algorithm for the table `node` in `space`, resumed as `input` says, none for a box the
-  /// tree gathered no table parts for.
-  pub(crate) fn new(
-    tree: &'t mut LayoutTree<'r>,
+  /// Lays the table `node` out in `space`, resumed as `input` says.
+  pub(crate) fn lay_out(
+    tree: &mut LayoutTree<'r>,
     node: NodeId,
-    space: &'t ConstraintSpace,
-    input: &'t FragmentationLayoutInput,
-  ) -> Option<Self> {
-    let structure = tree.table_structure(node)?;
-    let style = tree.layout_style(node);
-    let render_node = tree.render_node(node);
-    let computed_style = &render_node.context.style;
-    let is_collapsed = computed_style.inherited_data.border_collapse == BorderCollapse::Collapse;
-    let spacing = if is_collapsed {
+    space: &ConstraintSpace,
+    input: &FragmentationLayoutInput,
+  ) -> LayoutResult {
+    let mut is_known_to_be_last_table_box = false;
+
+    LayoutFrame::lay_out(tree, node, space, input, |frame| {
+      let Some(mut table) = TableLayoutAlgorithm::new(frame) else {
+        return LayoutResult::new(LogicalSize::default());
+      };
+
+      table.is_known_to_be_last_table_box = is_known_to_be_last_table_box;
+      match table.layout() {
+        Ok(result) => result,
+        Err(status) => {
+          is_known_to_be_last_table_box = Self::ends_table_box(status);
+          table.frame.failed(status)
+        }
+      }
+    })
+  }
+
+  /// The algorithm for the table of `frame`, none for a box the tree gathered no table parts for.
+  pub(crate) fn new(frame: LayoutFrame<'t, 'r>) -> Option<Self> {
+    let structure = frame.tree.table_structure(frame.node)?;
+    let render_node = frame.tree.render_node(frame.node);
+    let inherited = &render_node.context.style.inherited_data;
+    let spacing = if inherited.border_collapse == BorderCollapse::Collapse {
       (LayoutUnit::ZERO, LayoutUnit::ZERO)
     } else {
-      let spacing = computed_style.inherited_data.border_spacing.0.clone();
       let sizing = &render_node.context.sizing;
+      let spacing = &inherited.border_spacing.0;
 
       (
         LayoutUnit::from_float(spacing.x.to_px(sizing, 0.0)),
         LayoutUnit::from_float(spacing.y.to_px(sizing, 0.0)),
       )
     };
-    let border_padding = tree.border_padding(node, space.percentage_resolution_inline_size);
-    #[cfg(feature = "fragmentation")]
-    let builder = BoxFragmentBuilder::new(
-      space,
-      style,
-      LogicalBoxStrut::from_physical(
-        Rect {
-          left: border_padding.left,
-          right: border_padding.right,
-          top: border_padding.top,
-          bottom: border_padding.bottom,
-        },
-        style.direction,
-      ),
-      input.break_token.clone(),
-    );
 
     Some(Self {
-      children: Vec::new(),
-      is_fixed_layout: render_node.is_fixed_table_layout(),
-      rtl: computed_style.inherited_data.direction == Direction::Rtl,
-      tree,
-      node,
-      space,
-      input,
-      style,
       structure,
-      border_padding,
+      border_padding: BoxStrut::from(frame.style.border.map(LayoutUnit::from_float))
+        + frame
+          .tree
+          .padding(frame.node, frame.space.percentage_resolution_inline_size),
       spacing,
-      #[cfg(feature = "fragmentation")]
-      builder,
-      #[cfg(feature = "fragmentation")]
+      is_fixed_layout: render_node.is_fixed_table_layout(),
       is_known_to_be_last_table_box: false,
+      frame,
     })
   }
 
-  fn render_node(&self) -> &'r RenderNode {
-    self.tree.render_node(self.node)
-  }
-
   /// Blink's `Layout`.
-  pub(crate) fn layout(mut self) -> LayoutResult {
+  fn layout(&mut self) -> Result<LayoutResult, LayoutStatus> {
     let columns = self.column_constraints();
     let undistributable =
       columns.undistributable_space(self.inline_border_padding(), self.spacing.0);
-    let caption_constraint = self.caption_constraint();
-    let table_inline_size = if self.space.is_fixed_inline_size {
-      self.space.inline_size()
+    let min_caption = self.min_caption_inline_size();
+    let table_inline_size = if self.frame.space.is_fixed_inline_size {
+      self.frame.space.inline_size()
     } else {
-      self.table_inline_size(&columns, undistributable, caption_constraint)
+      self.table_inline_size(&columns, undistributable, min_caption)
     };
+
+    let BoxStrut {
+      left,
+      right,
+      top,
+      bottom,
+    } = self.border_padding;
+
+    self.frame.begin(
+      LogicalBoxStrut::from_physical(
+        Rect {
+          left,
+          right,
+          top,
+          bottom,
+        },
+        self.frame.style.direction,
+      ),
+      table_inline_size,
+    );
     #[cfg(feature = "fragmentation")]
-    {
-      setup_fragment_builder_for_fragmentation(
-        self.space,
-        self.style,
-        table_inline_size,
-        &mut self.builder,
-      );
-      if self.is_known_to_be_last_table_box {
-        self.builder.should_clone_box_end_decorations = false;
-        self
-          .builder
-          .should_prevent_break_before_block_end_decorations = true;
-      }
+    if self.is_known_to_be_last_table_box {
+      let builder = &mut self.frame.builder;
+
+      builder.should_clone_box_end_decorations = false;
+      builder.should_prevent_break_before_block_end_decorations = true;
     }
 
-    let assignable = self.assignable_inline_size(&columns, undistributable, caption_constraint);
+    let assignable = self.assignable_inline_size(&columns, undistributable, min_caption);
     let column_sizes = columns.sizes(assignable, self.is_fixed_layout);
     let (mut column_locations, has_collapsed_columns) =
       columns.locations(&column_sizes, self.spacing.0, false);
-    let is_grid_empty = column_locations.is_empty();
-    let table_inline_size_before_collapse = if is_grid_empty {
-      self.empty_table_inline_size(assignable, undistributable, caption_constraint)
+
+    let inline_size_before_collapse = if column_locations.is_empty() {
+      self.empty_table_inline_size(assignable, undistributable, min_caption)
     } else {
       self.size_from_columns(&column_locations)
     };
     let captions = self.lay_out_captions(table_inline_size);
-    let captions_block_size = captions
-      .iter()
-      .map(|caption| caption.result.size.block_size + caption.margins.top + caption.margins.bottom)
-      .fold(LayoutUnit::ZERO, |total, size| total + size);
-    let grid_inline_size = table_inline_size_before_collapse - self.inline_border_padding();
-    let (rows, minimal_grid_block_size, total_table_min_block_size) =
-      self.compute_rows(grid_inline_size, &column_locations, captions_block_size);
+    let captions_block_size = captions.iter().fold(LayoutUnit::ZERO, |total, caption| {
+      total + caption.result.size.block_size + caption.margins.top + caption.margins.bottom
+    });
+    let (rows, minimal_grid_block_size, total_table_min_block_size) = self.compute_rows(
+      inline_size_before_collapse - self.inline_border_padding(),
+      &column_locations,
+      captions_block_size,
+    );
 
     if has_collapsed_columns {
       column_locations = columns.locations(&column_sizes, self.spacing.0, true).0;
     }
 
-    let spacing = if is_grid_empty {
-      (LayoutUnit::ZERO, LayoutUnit::ZERO)
-    } else {
-      self.spacing
-    };
+    if column_locations.is_empty() {
+      self.spacing = (LayoutUnit::ZERO, LayoutUnit::ZERO);
+    }
+
+    let data = Rc::new(TableConstraintSpaceData {
+      layout_id: TableConstraintSpaceData::next_layout_id(),
+      structure: Rc::clone(&self.structure),
+      rows,
+      column_locations,
+      inline_size: (table_inline_size - self.inline_border_padding() - self.spacing.0 * 2)
+        .clamp_negative_to_zero(),
+      spacing: self.spacing,
+      is_table_block_size_specified: !self.frame.style.size.height.is_auto(),
+      rtl: self.frame.style.direction == Direction::Rtl,
+    });
 
     self.generate(
+      &data,
       table_inline_size,
       minimal_grid_block_size,
       total_table_min_block_size,
-      &column_locations,
-      rows,
       &captions,
-      spacing,
     )
-  }
-
-  /// A table inside a cell, flex item or grid item cannot widen itself for a column percentage.
-  /// An atomic inline starts a separate layout subtree.
-  fn allows_intrinsic_column_percentages(&self) -> bool {
-    let mut state = self.tree.node_state(self.node);
-    while let Some((parent, _)) = state.box_parent {
-      if state.is_atomic_inline {
-        break;
-      }
-      let parent = NodeId::new(parent as usize);
-      let display = self
-        .tree
-        .render_node(parent)
-        .context
-        .style
-        .base_data
-        .display;
-      if display == Display::TableCell || display.is_flex() || display.is_grid() {
-        return false;
-      }
-      state = self.tree.node_state(parent);
-    }
-    true
-  }
-
-  /// Blink's `ComputeMinMaxSizes`.
-  pub(crate) fn compute_min_max_sizes(mut self) -> MinMaxSizesResult {
-    let columns = self.column_constraints();
-    let undistributable =
-      columns.undistributable_space(self.inline_border_padding(), self.spacing.0);
-    let caption_constraint = self.caption_constraint();
-    let style = &self.render_node().context.style;
-    let allows_percentages =
-      self.allows_intrinsic_column_percentages() && style.box_data.width != StyleSize::MaxContent;
-    let (grid_min, grid_max) =
-      columns.grid_inline_min_max(undistributable, self.is_fixed_layout, allows_percentages);
-    let mut sizes = MinMaxSizes {
-      min_size: grid_min.max(caption_constraint.min_size),
-      max_size: grid_max.max(caption_constraint.min_size),
-    };
-
-    if self.is_fixed_layout
-      && matches!(
-        style.box_data.width.as_length(),
-        Some(Length::Percentage(_))
-      )
-    {
-      sizes.max_size = TABLE_MAX_INLINE_SIZE;
-    }
-    sizes.max_size = sizes.max_size.max(sizes.min_size);
-
-    MinMaxSizesResult::new(sizes, false)
-  }
-
-  fn inline_border_padding(&self) -> LayoutUnit {
-    self.border_padding.left + self.border_padding.right
-  }
-
-  /// Blink's `TableNode::GetColumnConstraints`, measured once per layout tree.
-  fn column_constraints(&mut self) -> Rc<ColumnConstraints> {
-    if let Some(columns) = self.tree.table_column_constraints(self.node) {
-      return columns;
-    }
-
-    let columns = Rc::new(self.compute_column_constraints());
-
-    self
-      .tree
-      .set_table_column_constraints(self.node, Rc::clone(&columns));
-    columns
-  }
-
-  /// Blink's `ComputeColumnConstraints`.
-  fn compute_column_constraints(&mut self) -> ColumnConstraints {
-    let structure = Rc::clone(&self.structure);
-    let table = self.render_node();
-    let mut columns =
-      ColumnConstraints::of_column_elements(table, &structure.grouped, self.is_fixed_layout);
-    let mut cells: Vec<Option<CellInlineConstraint>> = Vec::new();
-    let mut colspan_cells = Vec::new();
-    let mut is_first_section = true;
-
-    for section in &structure.sections {
-      if self.tree.render_node(section.node).is_empty_table_section() {
-        continue;
-      }
-      for (row_index, row) in section.rows.iter().enumerate() {
-        for cell in &row.cells {
-          let ignored = self.is_fixed_layout && (!is_first_section || row_index != 0);
-          let max_column = if self.is_fixed_layout {
-            cell.column + cell.colspan
-          } else {
-            cell.column + 1
-          };
-
-          if max_column > cells.len() {
-            cells.resize(max_column, None);
-          }
-          if ignored {
-            continue;
-          }
-
-          let constraint = self.cell_inline_constraint(cell);
-
-          if cell.colspan == 1 {
-            match &mut cells[cell.column] {
-              Some(merged) => merged.encompass(&constraint),
-              slot @ None => *slot = Some(constraint),
-            }
-          } else {
-            colspan_cells.push(ColspanCell {
-              constraint,
-              start_column: cell.column,
-              span: cell.colspan,
-            });
-          }
-        }
-      }
-      is_first_section = false;
-    }
-
-    columns.apply_cell_constraints(&cells, self.spacing.0, self.is_fixed_layout, colspan_cells);
-    columns
-  }
-
-  /// Blink's `CreateCellInlineConstraint` with the cell's padding measured against an indefinite
-  /// size, as Blink's `CellPaddingForMeasure` measures it.
-  fn cell_inline_constraint(&mut self, cell: &CellPart) -> CellInlineConstraint {
-    let render_node = self.tree.render_node(cell.node);
-    let padding = self.tree.padding(cell.node, None);
-    let border_padding = cell.borders.left + cell.borders.right + padding.left + padding.right;
-    let tree = &mut *self.tree;
-
-    CellInlineConstraint::of(
-      &render_node.context.style,
-      &render_node.context.sizing,
-      self.is_fixed_layout,
-      border_padding,
-      || {
-        let mut space = ConstraintSpace::new(None, tree.layout_style(cell.node).direction);
-
-        space.is_new_formatting_context = true;
-        space.is_table_cell = true;
-        space.cache_slot = CacheSlot::Measure;
-
-        let sizes = tree
-          .compute_min_max_sizes(cell.node, &space, SizeType::Intrinsic)
-          .sizes;
-        tree.measure_cell_text(cell.node);
-        #[cfg(feature = "fragmentation")]
-        tree.release_unplaced_batch();
-
-        (sizes.min_size, sizes.max_size)
-      },
-    )
-  }
-
-  /// Blink's `ComputeCaptionConstraint`: the widest caption's min-content contribution with its
-  /// margins.
-  fn caption_constraint(&mut self) -> CaptionConstraint {
-    let structure = Rc::clone(&self.structure);
-    let mut constraint = CaptionConstraint::default();
-
-    for &caption in &structure.captions {
-      let mut space = ConstraintSpace::new(None, self.tree.layout_style(caption).direction);
-
-      space.is_new_formatting_context = true;
-      space.percentage_resolution_block_size = self.space.percentage_resolution_block_size;
-      space.cache_slot = CacheSlot::Measure;
-
-      let width = self
-        .tree
-        .min_and_max_content_contribution(caption, &space)
-        .sizes
-        .min_size;
-      let margins = self
-        .tree
-        .margins(caption, self.space.percentage_resolution_inline_size);
-
-      constraint.min_size = constraint
-        .min_size
-        .max(width + margins.left + margins.right);
-    }
-
-    constraint
-  }
-
-  /// Blink's `ComputeTableInlineSize`: the width its columns take once the collapsed ones drop
-  /// out, at least its widest caption.
-  fn table_inline_size(
-    &self,
-    columns: &ColumnConstraints,
-    undistributable: LayoutUnit,
-    caption_constraint: CaptionConstraint,
-  ) -> LayoutUnit {
-    let assignable = self.assignable_inline_size(columns, undistributable, caption_constraint);
-    let column_sizes = columns.sizes(assignable, self.is_fixed_layout);
-    let (locations, _) = columns.locations(&column_sizes, self.spacing.0, true);
-
-    if locations.is_empty() {
-      return self.empty_table_inline_size(assignable, undistributable, caption_constraint);
-    }
-
-    self
-      .size_from_columns(&locations)
-      .max(caption_constraint.min_size)
-  }
-
-  /// Blink's `ComputeAssignableTableInlineSize`: the used width of the table, at least its
-  /// widest caption, less the space no column takes.
-  fn assignable_inline_size(
-    &self,
-    columns: &ColumnConstraints,
-    undistributable: LayoutUnit,
-    caption_constraint: CaptionConstraint,
-  ) -> LayoutUnit {
-    if self.space.is_fixed_inline_size {
-      return (self.space.inline_size() - undistributable).clamp_negative_to_zero();
-    }
-
-    let allows_percentages =
-      self.render_node().context.style.box_data.width != StyleSize::MaxContent;
-    let (min_size, max_size) =
-      columns.grid_inline_min_max(undistributable, self.is_fixed_layout, allows_percentages);
-    let used = self
-      .used_inline_size(MinMaxSizes { min_size, max_size })
-      .max(caption_constraint.min_size);
-
-    used - undistributable
-  }
-
-  /// Blink's `ComputeUsedInlineSizeForTableFragment`: the table's inline size with its content
-  /// sized as its grid, `grid_min_max`.
-  fn used_inline_size(&self, grid_min_max: MinMaxSizes) -> LayoutUnit {
-    let style = &self.style;
-    let resolver = LengthResolver::new(self.space, style);
-
-    resolver.inline_size_for_fragment_ignoring_fixed(&mut |size_type| {
-      if let (Some(aspect_ratio), SizeType::Content) = (style.aspect_ratio, size_type)
-        && let Some(block_size) = resolver.block_size_for_fragment(None, None, None)
-      {
-        let inline_size = inline_size_from_aspect_ratio(
-          resolver.border_padding,
-          aspect_ratio,
-          style.box_sizing_for_aspect_ratio(),
-          block_size,
-        );
-
-        return MinMaxSizesResult::new(MinMaxSizes::both(inline_size), false);
-      }
-
-      MinMaxSizesResult::new(grid_min_max, false)
-    })
-  }
-
-  /// Blink's `ComputeEmptyTableInlineSize`.
-  fn empty_table_inline_size(
-    &self,
-    assignable: LayoutUnit,
-    undistributable: LayoutUnit,
-    caption_constraint: CaptionConstraint,
-  ) -> LayoutUnit {
-    let style = &self.render_node().context.style;
-
-    if self.space.is_fixed_inline_size
-      || !style.box_data.width.is_auto()
-      || !style.box_data.min_width.is_auto()
-    {
-      return assignable + undistributable;
-    }
-    if caption_constraint.min_size > LayoutUnit::ZERO {
-      return caption_constraint
-        .min_size
-        .max(self.inline_border_padding());
-    }
-    if self.structure.borders.is_collapsed {
-      return LayoutUnit::ZERO;
-    }
-
-    assignable + self.inline_border_padding()
-  }
-
-  /// Blink's `ComputeTableSizeFromColumns`.
-  fn size_from_columns(&self, locations: &[ColumnLocation]) -> LayoutUnit {
-    locations.last().map_or(LayoutUnit::ZERO, |last| {
-      last.offset + last.size + self.inline_border_padding() + self.spacing.0
-    })
   }
 
   /// Lays every caption out at the table's inline size, Blink's `ComputeCaptionFragments`.
   fn lay_out_captions(&mut self, table_inline_size: LayoutUnit) -> Vec<CaptionResult> {
-    (0..self.structure.captions.len())
-      .map(|index| {
-        self.lay_out_caption(index, table_inline_size, &ChildBreakToken::default(), None)
+    let structure = Rc::clone(&self.structure);
+
+    structure
+      .children
+      .iter()
+      .filter(|(_, child)| !matches!(child, TableChild::Section(_)))
+      .map(|&(node, _)| {
+        self.lay_out_caption(node, table_inline_size, &ChildBreakToken::default(), None)
       })
       .collect()
   }
 
-  /// Blink's `LayoutCaption` for the caption `index` resumed at `token`, laid out where a page
-  /// may break it when `block_offset` places its margin box.
+  /// Blink's `LayoutCaption` for the caption `node` resumed at `token`, laid out where a page may
+  /// break it when `block_offset` places its margin box.
   fn lay_out_caption(
     &mut self,
-    index: usize,
+    node: NodeId,
     table_inline_size: LayoutUnit,
     token: &ChildBreakToken,
     block_offset: Option<LayoutUnit>,
   ) -> CaptionResult {
-    let caption = self.structure.captions[index];
-    let caption_style = self.tree.layout_style(caption);
-    let mut margins = self.tree.margins(caption, Some(table_inline_size));
+    let style = self.frame.tree.layout_style(node);
+    let mut margins = self.frame.tree.margins(node, Some(table_inline_size));
 
-    self.adjust_caption_margins_for_fragmentation(token, &mut margins);
+    // Blink's `ComputeCaptionMargins`.
+    #[cfg(feature = "fragmentation")]
+    {
+      let mut logical = LogicalBoxStrut {
+        block_start: margins.top,
+        block_end: margins.bottom,
+        ..LogicalBoxStrut::default()
+      };
+
+      adjust_margins_for_fragmentation(token.as_deref(), false, &mut logical);
+      (margins.top, margins.bottom) = (logical.block_start, logical.block_end);
+    }
 
     // Blink's `CreateCaptionConstraintSpace`.
-    let mut space = ConstraintSpace::new(Some(table_inline_size), caption_style.direction);
+    let mut space = ConstraintSpace::new(Some(table_inline_size), style.direction);
 
     space.is_new_formatting_context = true;
     space.inline_auto_behavior = AutoSizeBehavior::StretchImplicit;
-    space.cache_slot = self.space.cache_slot;
+    space.cache_slot = self.frame.space.cache_slot;
     if let Some(block_offset) = block_offset {
-      self.setup_child_space_for_fragmentation(&mut space, caption, block_offset + margins.top);
-    } else if self.involved_in_block_fragmentation() {
+      self
+        .frame
+        .set_up_child_space(node, block_offset + margins.top, &mut space);
+    } else if self.frame.involved_in_block_fragmentation() {
       space.cache_slot = CacheSlot::Measure;
     }
 
-    let result = self.lay_out_child(caption, &space, token);
+    let result = self.frame.lay_out_child(node, &space, token);
     // Blink's `ResolveInlineAutoMargins`.
     let free = table_inline_size - result.size.inline_size - margins.left - margins.right;
 
-    match (
-      caption_style.margin.left.is_auto(),
-      caption_style.margin.right.is_auto(),
-    ) {
+    match (style.margin.left.is_auto(), style.margin.right.is_auto()) {
       (true, true) => {
         margins.left = (free / 2).clamp_negative_to_zero();
         margins.right = (free - margins.left).clamp_negative_to_zero();
@@ -695,422 +282,48 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     }
 
     CaptionResult {
-      node: caption,
+      node,
       result,
       margins,
-      is_bottom: self
-        .tree
-        .render_node(caption)
-        .context
-        .style
-        .inherited_data
-        .caption_side
-        == CaptionSide::Bottom,
     }
   }
 
-  /// Blink's `TableLayoutAlgorithm::ComputeRows`.
-  fn compute_rows(
-    &mut self,
-    grid_inline_size: LayoutUnit,
-    column_locations: &[ColumnLocation],
-    captions_block_size: LayoutUnit,
-  ) -> (Rc<Rows>, LayoutUnit, LayoutUnit) {
-    let (mut rows, total_min_block_size) = match self.resumed_rows() {
-      Some(resumed) => resumed,
-      None => {
-        let structure = Rc::clone(&self.structure);
-        let mut rows = Rows::default();
-        let mut total_min_block_size = LayoutUnit::ZERO;
-
-        for section in &structure.sections {
-          self.compute_section_rows(section, grid_inline_size, column_locations, &mut rows);
-          total_min_block_size += rows
-            .sections
-            .last()
-            .map_or(LayoutUnit::ZERO, |section| section.block_size);
-        }
-        (Rc::new(rows), total_min_block_size)
-      }
-    };
-
-    let mut minimal_grid_block_size = LayoutUnit::ZERO;
-
-    if let Some(table_block_size) = self.css_block_size(grid_inline_size, captions_block_size) {
-      minimal_grid_block_size = table_block_size;
-      // The block size counts the cloned decorations of every fragment so far, as Blink's
-      // `ComputeRows` takes them off with the builder's `BorderPadding`.
-      let border_padding = self.border_padding_for_size(LogicalBoxStrut {
-        block_start: self.border_padding.top,
-        block_end: self.border_padding.bottom,
-        ..LogicalBoxStrut::default()
-      });
-      let distributable = (table_block_size - border_padding.block_sum()).clamp_negative_to_zero();
-
-      if distributable > total_min_block_size {
-        let rows = Rc::make_mut(&mut rows);
-
-        distribute_table_block_size_to_sections(
-          self.spacing.1,
-          distributable,
-          &mut rows.sections,
-          &mut rows.rows,
-        );
-      }
-    }
-
-    let row_count = rows.rows.len();
-
-    if rows.has_collapsed_rows {
-      let rows = Rc::make_mut(&mut rows);
-
-      for row in rows.rows.iter_mut().filter(|row| row.is_collapsed) {
-        // Collapsed rows take no block size and shrink the table's minimum.
-        if minimal_grid_block_size != LayoutUnit::ZERO {
-          minimal_grid_block_size -= row.block_size;
-          if row_count > 1 {
-            minimal_grid_block_size -= self.spacing.1;
-          }
-        }
-        row.block_size = LayoutUnit::ZERO;
-      }
-    }
-
-    (rows, minimal_grid_block_size, total_min_block_size)
-  }
-
-  /// The table's block size to share among its sections, Blink's `css_table_block_size`: none
-  /// when it has none, or a flex container asks for its intrinsic block size.
-  fn css_block_size(
-    &self,
-    grid_inline_size: LayoutUnit,
-    captions_block_size: LayoutUnit,
-  ) -> Option<LayoutUnit> {
-    let space = self.space;
-
-    if space.is_initial_block_size_indefinite && !space.is_fixed_block_size {
-      return None;
-    }
-
-    let style = &self.style;
-    let mut resolver = LengthResolver::new(space, style);
-
-    resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
-
-    let min_length = &style.min_size.height;
-    // A definite intrinsic block size makes a resolvable `min-height` resolve.
-    let intrinsic_block_size = (!min_length.is_auto()
-      && resolver
-        .resolve_main_block_length(min_length, None, &mut |_| None, None)
-        .is_some())
-    .then(|| resolver.border_padding.block_sum());
-    let override_available_block_size = space
-      .available_block_size
-      .map(|block_size| (block_size - captions_block_size).clamp_negative_to_zero());
-
-    resolver.block_size_for_fragment(
-      intrinsic_block_size,
-      Some(grid_inline_size),
-      override_available_block_size,
-    )
-  }
-
-  /// Blink's `ComputeSectionMinimumRowBlockSizes`.
-  fn compute_section_rows(
-    &mut self,
-    section: &SectionPart,
-    grid_inline_size: LayoutUnit,
-    column_locations: &[ColumnLocation],
-    rows: &mut Rows,
-  ) {
-    let section_node = self.tree.render_node(section.node);
-    let section_style = &section_node.context.style;
-    let is_section_collapsed = section_style.inherited_data.visibility == Visibility::Collapse;
-    let start_row = rows.rows.len();
-    let row_count = section.rows.len();
-    let mut rowspan_cells = Vec::new();
-    let mut section_block_size = LayoutUnit::ZERO;
-    let mut total_row_percent = 0.0_f32;
-
-    for (index, row) in section.rows.iter().enumerate() {
-      let mut row_constraint = self.compute_minimum_row_block_size(
-        row,
-        start_row + index,
-        row_count - index,
-        grid_inline_size,
-        column_locations,
-        is_section_collapsed,
-        rows,
-        &mut rowspan_cells,
-      );
-
-      if let Some(percent) = row_constraint.percent.as_mut() {
-        *percent = (100.0 - total_row_percent).min(*percent);
-        total_row_percent += *percent;
-      }
-      section_block_size += row_constraint.block_size;
-      rows.has_collapsed_rows |= row_constraint.is_collapsed;
-      rows.rows.push(row_constraint);
-    }
-
-    sort_by(&mut rowspan_cells, RowspanCell::distribution_order);
-    for cell in &rowspan_cells {
-      distribute_rowspan_cell_to_rows(cell, self.spacing.1, &mut rows.rows);
-    }
-
-    section_block_size = rows.rows[start_row..]
-      .iter()
-      .fold(LayoutUnit::ZERO, |total, row| total + row.block_size);
-    section_block_size += self.spacing.1 * row_count.saturating_sub(1) as i32;
-
-    let sizing = &section_node.context.sizing;
-    let section_length = TableLength::of(section_style.box_data.height.as_length(), sizing);
-
-    if let Some(fixed) = section_length.fixed()
-      && fixed > section_block_size
-    {
-      distribute_section_fixed_block_size_to_rows(
-        start_row,
-        row_count,
-        fixed,
-        self.spacing.1,
-        &mut rows.rows,
-      );
-      section_block_size = fixed;
-    }
-
-    rows.sections.push(Section {
-      start_row,
-      row_count,
-      block_size: section_block_size,
-      percent: section_length.percent(),
-      is_constrained: !matches!(section_length, TableLength::Other),
-      is_tbody: section.is_tbody,
-      needs_redistribution: false,
-    });
-  }
-
-  /// Blink's `ComputeMinimumRowBlockSize`: measures each cell of `row` at the width of its
-  /// columns.
-  #[allow(clippy::too_many_arguments)]
-  fn compute_minimum_row_block_size(
-    &mut self,
-    row: &RowPart,
-    row_index: usize,
-    rows_left_in_section: usize,
-    grid_inline_size: LayoutUnit,
-    column_locations: &[ColumnLocation],
-    is_section_collapsed: bool,
-    rows: &mut Rows,
-    rowspan_cells: &mut Vec<RowspanCell>,
-  ) -> Row {
-    let start_cell_index = rows.cells.len();
-    let mut max_cell_block_size = LayoutUnit::ZERO;
-    let mut row_percent: Option<f32> = None;
-    let mut is_constrained = false;
-    let mut has_rowspan_start = false;
-    let mut tabulator = RowBaselineTabulator::default();
-
-    for cell in &row.cells {
-      let effective_rowspan = cell.rowspan.min(rows_left_in_section).max(1);
-      let has_effective_rowspan = effective_rowspan > 1;
-      let render_node = self.tree.render_node(cell.node);
-      let style = &render_node.context.style;
-      let sizing = &render_node.context.sizing;
-      let alignment = BlockContentAlignment::for_table_cell(style);
-      let inline_size = span_inline_size(column_locations, cell.column, cell.colspan);
-      let measure = self.measure_cell(cell, inline_size, grid_inline_size);
-      let height = TableLength::of(style.box_data.height.as_length(), sizing);
-      let padding = self.tree.padding(cell.node, Some(grid_inline_size));
-      let border_padding = cell.borders.top + cell.borders.bottom + padding.top + padding.bottom;
-      let constraint = CellBlockConstraint {
-        min_block_size: measure.block_size,
-        effective_rowspan,
-        is_constrained: height.fixed().is_some(),
-        has_descendant_that_depends_on_percentage_block_size: render_node
-          .has_descendant_that_depends_on_percentage_block_size(),
-      };
-
-      is_constrained |= constraint.is_constrained && !has_effective_rowspan;
-      tabulator.process_cell(
-        measure,
-        cell.borders.bottom + padding.bottom,
-        alignment,
-        render_node.has_table_cell_content(),
-        has_effective_rowspan,
-        constraint.has_descendant_that_depends_on_percentage_block_size,
-      );
-      rows.cells.push(constraint);
-
-      // https://quirks.spec.whatwg.org/#the-table-cell-height-box-sizing-quirk does not apply,
-      // as takumi renders in no-quirks mode.
-      let css_block_size = height.fixed().map(|size| {
-        if style.box_data.box_sizing == BoxSizing::BorderBox {
-          size.max(border_padding)
-        } else {
-          size + border_padding
-        }
-      });
-      let css_percent = height.percent();
-
-      if has_effective_rowspan {
-        has_rowspan_start = true;
-        let mut min_block_size = measure.block_size;
-
-        if let Some(size) = css_block_size {
-          min_block_size = min_block_size.max(size);
-        }
-        rowspan_cells.push(RowspanCell {
-          start_row: row_index,
-          effective_rowspan,
-          min_block_size,
-        });
-      } else {
-        if css_block_size.is_some() || css_percent.is_some() {
-          is_constrained = true;
-        }
-        if let Some(percent) = css_percent {
-          row_percent = Some(row_percent.unwrap_or(0.0).max(percent));
-        }
-        max_cell_block_size = max_cell_block_size
-          .max(measure.block_size)
-          .max(css_block_size.unwrap_or(LayoutUnit::ZERO));
-      }
-    }
-
-    let row_node = self.tree.render_node(row.node);
-    let row_height = TableLength::of(
-      row_node.context.style.box_data.height.as_length(),
-      &row_node.context.sizing,
-    );
-
-    match row_height {
-      TableLength::Percent(percent) => {
-        is_constrained = true;
-        row_percent = Some(row_percent.unwrap_or(0.0).max(percent));
-      }
-      TableLength::Fixed(size) => {
-        is_constrained = true;
-        max_cell_block_size = max_cell_block_size.max(size);
-      }
-      TableLength::Other => {}
-    }
-
-    let block_size = tabulator.row_block_size(max_cell_block_size);
-
-    Row {
-      block_size,
-      start_cell_index,
-      // A baseline a percentage block size may move is found again as the row lays out.
-      baseline: (!tabulator.baseline_depends_on_percentage_block_descendant())
-        .then(|| tabulator.baseline(block_size)),
-      percent: row_percent,
-      is_constrained,
-      has_rowspan_start,
-      is_collapsed: is_section_collapsed
-        || row_node.context.style.inherited_data.visibility == Visibility::Collapse,
-    }
-  }
-
-  /// Measures a cell at `inline_size` with an indefinite block size.
-  fn measure_cell(
-    &mut self,
-    cell: &CellPart,
-    inline_size: LayoutUnit,
-    percentage_inline_size: LayoutUnit,
-  ) -> CellMeasure {
-    let space = ConstraintSpace::for_table_cell(
-      self.tree.layout_style(cell.node),
-      !self.style.size.height.is_auto(),
-      inline_size,
-      None,
-      false,
-      percentage_inline_size,
-      CacheSlot::Measure,
-    );
-    if let Some((width, metrics)) = self.tree.node_state(cell.node).inline_data.unbroken_line() {
-      let border_padding =
-        LengthResolver::new(&space, self.tree.layout_style(cell.node)).border_padding;
-      if width + border_padding.inline_sum() <= inline_size {
-        return CellMeasure {
-          block_size: border_padding.block_start
-            + metrics.line_height().clamp_negative_to_zero()
-            + border_padding.block_end,
-          first_baseline: Some(border_padding.block_start + metrics.ascent),
-        };
-      }
-    }
-    let result = self.tree.layout(cell.node, &space);
-
-    CellMeasure {
-      block_size: result.size.block_size,
-      first_baseline: result.first_baseline,
-    }
-  }
-
-  /// Blink's `TableLayoutAlgorithm::GenerateFragment`: the table's captions and sections stacked
-  /// in this fragment, resumed where the last one broke.
-  #[allow(clippy::too_many_arguments)]
+  /// Blink's `TableLayoutAlgorithm::GenerateFragment`: the table's captions and sections stacked in
+  /// this fragment, resumed where the last one broke.
   fn generate(
-    mut self,
+    &mut self,
+    data: &Rc<TableConstraintSpaceData>,
     table_inline_size: LayoutUnit,
     mut minimal_grid_block_size: LayoutUnit,
     total_table_min_block_size: LayoutUnit,
-    column_locations: &[ColumnLocation],
-    rows: Rc<Rows>,
     captions: &[CaptionResult],
-    spacing: (LayoutUnit, LayoutUnit),
-  ) -> LayoutResult {
+  ) -> Result<LayoutResult, LayoutStatus> {
     let structure = Rc::clone(&self.structure);
-    let perform = self.space.cache_slot == CacheSlot::Layout;
-    let is_table_block_size_specified = !self.style.size.height.is_auto();
-    let fragmentainer_space_at_start = self.fragmentainer_space_at_start();
-    let previously_consumed_block_size = self.previously_consumed_block_size();
-    let resumed = self.resumed_table_box();
-    let mut includes_block_start = true;
-    let mut includes_block_end = true;
-    let mut spacing_before_first_section = spacing.1;
-    let mut is_past_table_box = false;
-
-    if let Some(resumed) = resumed {
-      minimal_grid_block_size -= resumed.consumed_table_box_block_size;
-      is_past_table_box = resumed.is_past_table_box;
-      if resumed.has_entered_table_box {
-        // The block-start border is in an earlier fragment, unless a cloned box repeats it.
-        if !self.should_clone_box_decorations() || is_past_table_box {
-          includes_block_start = false;
-        }
-        spacing_before_first_section = LayoutUnit::ZERO;
-      }
-      if is_past_table_box {
-        includes_block_end = false;
-      }
-    }
-
     let border_padding = self.border_padding;
-    let block_start_border_padding = |includes_block_start: bool| {
-      if includes_block_start {
-        border_padding.top
-      } else {
-        LayoutUnit::ZERO
-      }
+    let block_spacing = self.spacing.1;
+    let is_fragmented = self.frame.involved_in_block_fragmentation();
+    let space_left = self.frame.fragmentainer_space_left();
+    let resumed = self.resumed();
+    let had_entered_table_box = resumed
+      .as_deref()
+      .is_some_and(|resumed| resumed.has_entered_table_box);
+    let mut is_past_table_box = resumed
+      .as_deref()
+      .is_some_and(|resumed| resumed.is_past_table_box);
+    let mut consumed_table_box_block_size =
+      resumed.as_deref().map_or(LayoutUnit::ZERO, |resumed| {
+        resumed.consumed_table_box_block_size
+      });
+    // The block-start border is in an earlier fragment, unless a cloned box repeats it.
+    let mut includes_block_start =
+      !had_entered_table_box || (self.clones_box_decorations() && !is_past_table_box);
+    let mut includes_block_end = !is_past_table_box;
+    let block_start = if includes_block_start {
+      border_padding.top
+    } else {
+      LayoutUnit::ZERO
     };
-    let section_inline_size =
-      (table_inline_size - self.inline_border_padding() - spacing.0 * 2).clamp_negative_to_zero();
-    let section_inline_offset = border_padding.left + spacing.0;
-    let data = Rc::new(TableConstraintSpaceData::new(
-      Rc::clone(&structure),
-      Rc::clone(&rows),
-      column_locations.to_vec(),
-      section_inline_size,
-      spacing,
-      is_table_block_size_specified,
-      self.rtl,
-    ));
-    // The captions laid out to size the grid serve, unless pages break them.
-    let relayout_captions = self.involved_in_block_fragmentation();
     let mut offset = LayoutUnit::ZERO;
-    let mut out_of_flow = self.resumed_out_of_flow();
     let mut first_baseline = None;
     let mut spacing_after_last_section = LayoutUnit::ZERO;
     let mut has_container_separation = false;
@@ -1118,26 +331,15 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let mut grid_block_size_inflation = LayoutUnit::ZERO;
     let mut broke_inside = false;
     let mut has_ended_table_box_layout = false;
-    let mut placed_sections = Vec::new();
+    let mut sections = Vec::new();
 
-    if !relayout_captions {
-      for caption in captions.iter().filter(|caption| !caption.is_bottom) {
-        self.add_caption(caption, &mut offset, &mut out_of_flow, perform);
-      }
-    }
+    minimal_grid_block_size -= consumed_table_box_block_size;
 
-    let entries = self.child_entries();
-    let repeated = self.repeated_sections(
-      &entries,
-      &rows,
-      spacing.1
-        + if structure.borders.is_collapsed {
-          border_padding.bottom
-        } else {
-          LayoutUnit::ZERO
-        },
-      resumed.is_some_and(|resumed| resumed.has_entered_table_box),
-    );
+    let entries: Vec<(usize, ChildBreakToken)> = self
+      .frame
+      .entries(&structure.children, |&(node, _)| node)
+      .collect();
+    let repeated = self.repeated_sections(&entries, data, had_entered_table_box);
     let repeated_footer_block_size = repeated.footer.unwrap_or(LayoutUnit::ZERO);
     let mut has_pending_repeated_footer = repeated.footer.is_some();
     let monolithic_overflow = self.monolithic_overflow();
@@ -1146,233 +348,193 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
     let mut repeated_header_block_size = LayoutUnit::ZERO;
     let mut next_entry = 0;
 
-    while let Some((child, token)) = entries.get(next_entry).cloned() {
-      let node = child.node(&structure);
+    while let Some((index, token)) = entries.get(next_entry) {
+      let (node, child) = structure.children[*index];
+      let is_header = structure.is_header(child);
+      let is_footer = structure.is_footer(child);
 
       next_entry += 1;
-      if self.breaks_before_early_break_target(node) {
+      if self.frame.breaks_early_before(node) {
         broke_inside = true;
-        if Some(node)
-          == structure
-            .footer_section()
-            .map(|index| structure.sections[index].node)
-        {
-          has_pending_repeated_footer = false;
-        }
+        has_pending_repeated_footer &= !is_footer;
         break;
       }
 
+      let is_repeated =
+        (is_header && repeated.header) || (is_footer && has_pending_repeated_footer);
       let mut new_table_box = None;
-      let mut is_repeated_section = false;
-      let mut offset_before_repeated_header = None;
-      let mut has_overlapping_repeated_header = false;
+      let mut offset_before_repeated_header = offset;
       let mut margins = BoxStrut::default();
-      let result;
       let inline_offset;
+      let result;
 
-      match child {
-        TableChild::Caption(index) => {
-          if !relayout_captions {
-            continue;
+      if let TableChild::Section(section_index) = child {
+        let mut spacing_before = block_spacing;
+
+        if table_box.is_none() {
+          // The table box starts at its first section in this fragment.
+          new_table_box = Some(TableBoxExtent {
+            start: offset,
+            end: offset + block_start,
+          });
+          offset += block_start;
+          if had_entered_table_box {
+            spacing_before = LayoutUnit::ZERO;
           }
-          if captions[index].is_bottom && !is_past_table_box {
-            // The first bottom caption ends the sections, so the grid's size places it.
-            let extent = table_box.get_or_insert_with(|| {
-              TableBoxExtent::begin(offset, block_start_border_padding(includes_block_start))
-            });
-
-            (offset, grid_block_size_inflation) = extent.end_layout(
-              border_padding.bottom,
-              spacing_after_last_section,
-              minimal_grid_block_size,
-            );
-            has_ended_table_box_layout = true;
-            is_past_table_box =
-              fragmentainer_space_at_start.is_none_or(|space_left| extent.end <= space_left);
-          }
-
-          let caption = self.lay_out_caption(index, table_inline_size, &token, Some(offset));
-
-          margins = caption.margins;
-          inline_offset = caption.margins.left;
-          result = caption.result;
         }
-        TableChild::Section(index) => {
-          let collapsible_spacing = if table_box.is_some() {
-            spacing.1
-          } else {
-            // The table box starts at its first section in this fragment.
-            new_table_box = Some(TableBoxExtent::begin(
-              offset,
-              block_start_border_padding(includes_block_start),
-            ));
-            offset += block_start_border_padding(includes_block_start);
-            spacing_before_first_section
-          };
-          let offset_for_childless_section = offset;
-          let mut may_repeat_again = false;
 
-          if Some(index) == structure.header_section() && repeated.header {
-            is_repeated_section = true;
-            // A header repeats again unless this fragment is known to end the table box.
-            may_repeat_again = !self.is_known_to_be_last_table_box();
-            offset_before_repeated_header = Some(offset);
-            if monolithic_overflow > LayoutUnit::ZERO {
-              // The header goes at the page start, over the monolithic content an earlier page
-              // pushed down.
-              offset = -monolithic_overflow;
-              has_overlapping_repeated_header = true;
-            }
+        let offset_for_childless_section = offset;
+        let mut space = data.space(self.frame.space, TablePart::Section(section_index));
+
+        if is_repeated {
+          offset_before_repeated_header = offset;
+          if is_header && monolithic_overflow > LayoutUnit::ZERO {
+            // The header goes at the page start, over the monolithic content an earlier page pushed
+            // down.
+            offset = -monolithic_overflow;
+          }
+          if is_header && structure.borders.is_collapsed && !includes_block_start {
             // A repeated header draws the collapsed border it shares with the table's start.
-            if structure.borders.is_collapsed && !includes_block_start {
-              offset += border_padding.top;
-            }
-          } else if Some(index) == structure.footer_section() && has_pending_repeated_footer {
-            is_repeated_section = true;
-            has_pending_repeated_footer = false;
-            may_repeat_again = !self.is_known_to_be_last_table_box() && repeated.header;
+            offset += border_padding.top;
           }
-          offset += collapsible_spacing;
+          has_pending_repeated_footer &= !is_footer;
+          offset += spacing_before;
 
-          let mut space = data.space(self.space, TablePart::Section(index));
+          // A header repeats again unless this fragment is known to end the table box.
+          let may_repeat_again =
+            !self.is_known_to_be_last_table_box && (is_header || repeated.header);
 
-          if is_repeated_section {
-            self.setup_repeated_section_space(&mut space, may_repeat_again);
-            result = self.lay_out_repeated_section(node, &space, &token);
-          } else {
-            // A repeated header takes no part in breaking, so the content after it starts the page
-            // as far as breaking goes.
-            self.setup_child_space_for_fragmentation(
-              &mut space,
-              node,
-              offset - repeated_header_block_size,
-            );
-            Self::reserve_space_in_fragmentainer(
-              &mut space,
-              repeated_header_block_size + repeated_footer_block_size,
-            );
-            result = self.lay_out_child(node, &space, &token);
-          }
-          inline_offset = section_inline_offset;
-          spacing_after_last_section = spacing.1;
-          if structure.sections[index].rows.is_empty() {
-            // An empty section takes no border spacing before it.
-            offset = offset_for_childless_section;
-          } else if Self::resumes_past_block_end(&token) {
-            spacing_after_last_section = LayoutUnit::ZERO;
-          }
+          result = self.lay_out_repeated_section(node, &mut space, token, may_repeat_again);
+        } else {
+          offset += spacing_before;
+          // A repeated header takes no part in breaking, so the content after it starts the page as
+          // far as breaking goes.
+          self
+            .frame
+            .set_up_child_space(node, offset - repeated_header_block_size, &mut space);
+          Self::reserve_space_in_fragmentainer(
+            &mut space,
+            repeated_header_block_size + repeated_footer_block_size,
+          );
+          result = self.frame.lay_out_child(node, &space, token);
         }
+        inline_offset = border_padding.left + self.spacing.0;
+        spacing_after_last_section = block_spacing;
+        if structure.sections[section_index].rows.is_empty() {
+          // An empty section takes no border spacing before it.
+          offset = offset_for_childless_section;
+        } else if LayoutFrame::is_child_at_block_end(token) {
+          spacing_after_last_section = LayoutUnit::ZERO;
+        }
+      } else {
+        if child == TableChild::BottomCaption && !is_past_table_box {
+          // The first bottom caption ends the sections, so the grid's size places it.
+          let extent = table_box.get_or_insert(TableBoxExtent {
+            start: offset,
+            end: offset + block_start,
+          });
+
+          (offset, grid_block_size_inflation) = extent.end_layout(
+            border_padding.bottom + spacing_after_last_section,
+            minimal_grid_block_size,
+          );
+          has_ended_table_box_layout = true;
+          is_past_table_box = space_left.is_none_or(|space_left| extent.end <= space_left);
+        }
+
+        // The captions laid out to size the grid serve, unless pages break them.
+        let relaid;
+        let caption = if is_fragmented {
+          relaid = self.lay_out_caption(node, table_inline_size, token, Some(offset));
+          &relaid
+        } else if let Some(caption) = captions.iter().find(|caption| caption.node == node) {
+          caption
+        } else {
+          continue;
+        };
+
+        margins = caption.margins;
+        inline_offset = margins.left;
+        result = Rc::clone(&caption.result);
       }
 
-      if !(is_repeated_section && Self::is_repeated(&token)) {
-        match self.break_before_child_if_needed(
+      if !(is_repeated && Self::is_repeated(token))
+        && self.frame.break_before_child_if_needed(
           node,
           &result,
           margins.top + offset - repeated_header_block_size,
           has_container_separation,
-        ) {
-          Ok(true) => {
-            broke_inside = true;
-            break;
-          }
-          Ok(false) => {}
-          Err(status) => return self.relayout_and_break_earlier(status),
-        }
-      }
-
-      if let TableChild::Section(_) = child
-        && first_baseline.is_none()
-        && let Some(baseline) = result.first_baseline
+        )?
       {
-        first_baseline = Some(offset + baseline);
+        broke_inside = true;
+        break;
       }
       offset += margins.top;
 
       let location = Point::new(inline_offset, offset);
 
-      if perform {
-        self.place_table_child(node, &token, location, &result);
-      } else {
-        self.measure_table_child(node, &result);
-      }
-      out_of_flow.extend(result.out_of_flow_moved_by(location));
       offset += result.size.block_size + margins.bottom;
-
-      match child {
-        TableChild::Section(_) => {
-          if !is_repeated_section {
-            has_entered_non_repeated_section = true;
+      if let TableChild::Section(_) = child {
+        if first_baseline.is_none() {
+          first_baseline = result.first_baseline.map(|baseline| location.y + baseline);
+        }
+        has_entered_non_repeated_section |= !is_repeated;
+        if is_repeated && is_header {
+          repeated_header_block_size = offset - offset_before_repeated_header + block_spacing;
+          if monolithic_overflow > LayoutUnit::ZERO {
+            offset = offset.max(offset_before_repeated_header);
           }
-          if let Some(before) = offset_before_repeated_header {
-            repeated_header_block_size = offset - before + spacing.1;
-            if has_overlapping_repeated_header {
-              offset = offset.max(before);
-            }
-          }
-          if table_box.is_none() {
-            table_box = new_table_box;
-          }
-          if let Some(extent) = table_box.as_mut() {
-            extent.end = offset;
-          }
-          let layout = result.computed_layout(location);
-          placed_sections.push(PlacedSection {
+        }
+        table_box = table_box.or(new_table_box);
+        if let Some(extent) = table_box.as_mut() {
+          extent.end = offset;
+        }
+        if self.frame.places_children() {
+          sections.push(PlacedChild {
             node,
-            origin: layout.location,
-            size: layout.size,
-            row_offsets: result.table_section_row_offsets.clone(),
+            fragment_index: 0,
+            location,
+            result: Rc::clone(&result),
           });
         }
-        TableChild::Caption(index) if captions[index].is_bottom => is_past_table_box = true,
-        TableChild::Caption(_) => {}
+      } else {
+        is_past_table_box |= child == TableChild::BottomCaption;
       }
-      if self.space.has_block_fragmentation() {
-        has_container_separation |= !is_repeated_section;
-        if self.has_inflow_child_break_inside() {
-          broke_inside = true;
-          break;
-        }
+      self.frame.place(node, token, location, result);
+      has_container_separation |= !is_repeated;
+      if self.frame.has_inflow_child_break_inside() {
+        broke_inside = true;
+        break;
       }
     }
 
     if table_box.is_none() && !is_past_table_box && !broke_inside {
-      table_box = Some(TableBoxExtent::begin(
-        offset,
-        block_start_border_padding(includes_block_start),
-      ));
+      table_box = Some(TableBoxExtent {
+        start: offset,
+        end: offset + block_start,
+      });
     }
-    if has_pending_repeated_footer && table_box.is_some() {
-      next_entry = self.add_pending_repeated_footer(
-        &data,
-        &entries,
-        next_entry,
-        Point::new(section_inline_offset, offset),
-        repeated_footer_block_size,
-        has_entered_non_repeated_section,
-        perform,
-      );
-    }
-    // A break before the table box can skip a footer that already repeated.
-    // Keep its sequence number along with any other unconsumed continuations.
-    #[cfg(feature = "fragmentation")]
-    for (_, token) in &entries[next_entry..] {
-      let Some(token) = token else { break };
-      self.builder.resume_child(token);
-      next_entry += 1;
-    }
-    if next_entry == entries.len() {
-      self.set_has_seen_all_children();
+    let pending_footer = (has_pending_repeated_footer && table_box.is_some()).then_some((
+      Point::new(border_padding.left + self.spacing.0, offset),
+      repeated_footer_block_size,
+    ));
+
+    if self.finish_children(
+      data,
+      &entries[next_entry..],
+      pending_footer,
+      has_entered_non_repeated_section,
+    ) {
+      self.frame.see_all_children();
     }
     if let Some(extent) = table_box.as_mut()
       && !is_past_table_box
     {
       if broke_inside {
         // A break inside fills the page, and the border spacing after the sections goes.
-        if let Some(space_left) = fragmentainer_space_at_start {
-          extent.end = extent.end.max(space_left);
-        }
+        extent.end = space_left.map_or(extent.end, |space_left| extent.end.max(space_left));
         spacing_after_last_section = LayoutUnit::ZERO;
-      } else if let Some(space_left) = fragmentainer_space_at_start {
+      } else if let Some(space_left) = space_left {
         // The border spacing after the sections stops at the page end.
         spacing_after_last_section = spacing_after_last_section
           .min(space_left - offset - border_padding.bottom)
@@ -1380,28 +542,16 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       }
       if !has_ended_table_box_layout {
         (offset, grid_block_size_inflation) = extent.end_layout(
-          border_padding.bottom,
-          spacing_after_last_section,
+          border_padding.bottom + spacing_after_last_section,
           minimal_grid_block_size,
         );
         has_ended_table_box_layout = true;
-        if !broke_inside {
-          is_past_table_box =
-            fragmentainer_space_at_start.is_none_or(|space_left| extent.end <= space_left);
-        }
+        is_past_table_box =
+          !broke_inside && space_left.is_none_or(|space_left| extent.end <= space_left);
       }
     }
-    if table_box.is_none() {
-      includes_block_start = false;
-    }
-    if !is_past_table_box && (!self.should_clone_box_end_decorations() || table_box.is_none()) {
-      includes_block_end = false;
-    }
-    if !relayout_captions {
-      for caption in captions.iter().filter(|caption| caption.is_bottom) {
-        self.add_caption(caption, &mut offset, &mut out_of_flow, perform);
-      }
-    }
+    includes_block_start &= table_box.is_some();
+    includes_block_end &= is_past_table_box || (self.clones_box_end() && table_box.is_some());
 
     let mut block_size = offset.clamp_negative_to_zero();
     let mut intrinsic_block_size = block_size - grid_block_size_inflation;
@@ -1413,201 +563,68 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
       intrinsic_block_size += block_end;
       block_size += block_end;
     }
+
+    let previously_consumed_block_size = self.frame.previously_consumed_block_size();
+    let space = self.frame.space;
+
     block_size += previously_consumed_block_size;
-    if self.space.is_fixed_block_size {
-      block_size = self.space.available_block_size.unwrap_or_default();
-      if self.space.min_block_size_should_encompass_intrinsic_size() {
+    if space.is_fixed_block_size {
+      block_size = space.available_block_size.unwrap_or_default();
+      if space.min_block_size_should_encompass_intrinsic_size() {
         block_size = block_size.max(previously_consumed_block_size + intrinsic_block_size);
       }
     }
-
-    let (block_size, intrinsic_block_size) = match self.finish_fragmentation(
-      block_size,
-      intrinsic_block_size,
-      (includes_block_start, includes_block_end),
-    ) {
-      Ok(sizes) => sizes,
-      Err(status) => return self.relayout_and_break_earlier(status),
-    };
-
-    if self.involved_in_block_fragmentation()
-      && let Some(extent) = table_box.as_mut()
-    {
+    (block_size, intrinsic_block_size) = self
+      .frame
+      .finish_fragmentation(block_size, intrinsic_block_size)?;
+    if is_fragmented && let Some(extent) = table_box.as_mut() {
       // Finishing may have shrunk the fragment, and the grid with it.
       extent.end = extent.end.min(block_size);
     }
 
-    let table_box_will_continue = table_box.is_some() && !is_past_table_box && broke_inside;
-    let grid_block_size = table_box.map_or(LayoutUnit::ZERO, |extent| extent.end - extent.start);
-    let consumed_table_box_block_size =
-      resumed.unwrap_or_default().consumed_table_box_block_size + grid_block_size;
-    let has_entered_table_box =
-      resumed.is_some_and(|resumed| resumed.has_entered_table_box) || table_box.is_some();
+    let grid_rect = table_box.map_or((LayoutUnit::ZERO, LayoutUnit::ZERO), |extent| {
+      (extent.start, extent.end - extent.start)
+    });
+    let has_entered_table_box = had_entered_table_box || table_box.is_some();
 
-    // The table box ends here, which the layout could not know up front: a header laid out to
-    // repeat, or block-end decorations cloned for a later page, have to lay out again without.
-    if (repeated.header || self.should_clone_box_end_decorations())
-      && has_entered_table_box
-      && !table_box_will_continue
-      && !self.is_known_to_be_last_table_box()
-    {
-      return self.relayout_as_last_table_box();
-    }
+    consumed_table_box_block_size += grid_rect.1;
 
-    self.keep_break_token_data(
-      rows,
-      total_table_min_block_size,
-      ResumedTableBox {
+    let table_box_continues = table_box.is_some() && !is_past_table_box && broke_inside;
+
+    self.keep_for_next_fragment(
+      TableBreakTokenData {
+        rows: Rc::clone(&data.rows),
+        total_table_min_block_size,
         consumed_table_box_block_size,
         has_entered_table_box,
         is_past_table_box,
       },
-    );
+      !table_box_continues,
+      repeated.header,
+      (includes_block_start, includes_block_end),
+    )?;
 
     let size = LogicalSize::new(table_inline_size, block_size);
-    let mut result = LayoutResult::of_box(size, self.style, self.space);
-    if perform {
-      let mut fragment = TableFragment {
-        grid_rect: table_box.map_or((0.0, 0.0), |extent| {
-          (extent.start.to_float(), grid_block_size.to_float())
-        }),
-        ..TableFragment::default()
-      };
+    let mut result = LayoutResult::of_box(size, self.frame.style, space);
 
-      self.record_parts(&data, &placed_sections, &mut fragment);
-      fragment.finish(
-        self.tree.render_node(self.node),
-        &structure,
-        &placed_sections,
-        column_locations,
-        self.rtl,
-      );
-      result.content = Some(FragmentContent::Table(Rc::new(fragment)));
-      result.children = take(&mut self.children);
+    if self.frame.places_children() {
+      result.content = Some(FragmentContent::Table(Rc::new(TableFragment::new(
+        self.frame.tree.render_node(self.frame.node),
+        data,
+        &sections,
+        grid_rect,
+      ))));
     }
-    out_of_flow = self.tree.lay_out_container_out_of_flow(
-      (self.node, self.fragment_index()),
-      self.style,
-      &mut result,
-      self.space,
-      out_of_flow,
-      #[cfg(feature = "fragmentation")]
-      &mut self.builder,
-    );
-
+    self.frame.lay_out_out_of_flow(&mut result);
     result.intrinsic_block_size = intrinsic_block_size;
-    result.bfc_line_offset = self.space.bfc_offset.line_offset;
-    result.bfc_block_offset = Some(self.space.bfc_offset.block_offset);
+    result.bfc_line_offset = space.bfc_offset.line_offset;
+    result.bfc_block_offset = Some(space.bfc_offset.block_offset);
     result.first_baseline = first_baseline;
-    result.out_of_flow = out_of_flow;
-    self.finish_break_info(&mut result);
-    result
-  }
-
-  /// The repeated footer of a broken fragment, as Blink adds it, and the entry past it.
-  #[allow(clippy::too_many_arguments)]
-  fn add_pending_repeated_footer(
-    &mut self,
-    data: &Rc<TableConstraintSpaceData>,
-    entries: &[(TableChild, ChildBreakToken)],
-    mut next_entry: usize,
-    location: Point<LayoutUnit>,
-    footer_block_size: LayoutUnit,
-    has_entered_non_repeated_section: bool,
-    perform: bool,
-  ) -> usize {
-    let structure = Rc::clone(&self.structure);
-    let footer = structure.footer_section();
-
-    while let Some((child, token)) = entries.get(next_entry).cloned() {
-      let node = child.node(&structure);
-
-      next_entry += 1;
-
-      let index = match child {
-        TableChild::Section(index) if Some(index) == footer => index,
-        _ => {
-          self.add_break_token_before(node);
-          continue;
-        }
-      };
-      let mut block_offset = location.y;
-
-      // Monolithic content may overflow the page, and the footer still goes at its end.
-      if has_entered_non_repeated_section
-        && let Some(end_of_page) = self.footer_offset_at_end_of_page(footer_block_size)
-      {
-        block_offset = block_offset.min(end_of_page);
-      }
-
-      let mut space = data.space(self.space, TablePart::Section(index));
-
-      self.setup_repeated_section_space(&mut space, true);
-
-      let result = self.lay_out_repeated_section(node, &space, &token);
-
-      if !self.fits_repeated_footer(node, &token, &result, block_offset) {
-        self.break_before_repeated_footer(node, &result);
-      } else if perform {
-        self.place_table_child(node, &token, Point::new(location.x, block_offset), &result);
-      }
-      break;
-    }
-    next_entry
-  }
-
-  /// Places a caption laid out to size the grid at `offset`, past its margins.
-  fn add_caption(
-    &mut self,
-    caption: &CaptionResult,
-    offset: &mut LayoutUnit,
-    out_of_flow: &mut Vec<OutOfFlowCandidate>,
-    perform: bool,
-  ) {
-    *offset += caption.margins.top;
-
-    let location = Point::new(caption.margins.left, *offset);
-
-    if perform {
-      self.children.push(PlacedChild {
-        node: caption.node,
-        fragment_index: 0,
-        location,
-        result: Rc::clone(&caption.result),
-      });
-    }
-    out_of_flow.extend(caption.result.out_of_flow_moved_by(location));
-    *offset += caption.result.size.block_size + caption.margins.bottom;
-  }
-
-  /// Records the column each cell starts at and the rows each placed section's collapsed borders
-  /// run along.
-  fn record_parts(
-    &self,
-    data: &TableConstraintSpaceData,
-    placed_sections: &[PlacedSection],
-    fragment: &mut TableFragment,
-  ) {
-    fragment.cell_columns = Rc::clone(&data.structure.cell_columns);
-
-    for (placed_index, section) in placed_sections.iter().enumerate() {
-      if let Some((start_row, row_offsets)) = &section.row_offsets {
-        fragment
-          .section_row_offsets
-          .push((placed_index, *start_row, row_offsets.clone()));
-      }
-    }
+    Ok(self.frame.finish(result))
   }
 }
 
 impl LayoutTree<'_> {
-  /// The border and padding of `node`'s layout style, its percentages of `basis`.
-  fn border_padding(&self, node: NodeId, basis: Option<LayoutUnit>) -> BoxStrut {
-    let style = self.layout_style(node);
-
-    BoxStrut::from(style.border.map(LayoutUnit::from_float)) + self.padding(node, basis)
-  }
-
   pub(super) fn padding(&self, node: NodeId, basis: Option<LayoutUnit>) -> BoxStrut {
     self
       .layout_style(node)
@@ -1617,7 +634,7 @@ impl LayoutTree<'_> {
       .into()
   }
 
-  fn margins(&self, node: NodeId, basis: Option<LayoutUnit>) -> BoxStrut {
+  pub(super) fn margins(&self, node: NodeId, basis: Option<LayoutUnit>) -> BoxStrut {
     self
       .layout_style(node)
       .margin

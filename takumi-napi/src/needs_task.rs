@@ -1,20 +1,17 @@
 use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
-use takumi_bindings_common::source_cache::Pass;
 use takumi_bindings_common::{
   input::{ListedFont, ListedFonts, retain_svg},
   options::RenderOptions,
 };
+use takumi_bindings_common::{listed_needs, source_cache::Pass};
 use takumi_core::{Fonts, diagnostics::Warnings};
 use takumi_raster::needs;
 
 use crate::{
-  NodeSource,
-  render_animation_task::AnimationInput,
-  render_job::RenderJob,
-  renderer::{RenderNeeds, RendererState},
-  warning::Work,
+  NodeSource, map_error, render_animation_task::AnimationInput, render_job::RenderJob,
+  renderer::RendererState, warning::Work,
 };
 
 /// `fonts` with each font `listed` still loading registered as a pending face.
@@ -51,14 +48,21 @@ impl NeedsTask {
 
 impl Work for NeedsTask {
   type Output = takumi_raster::RenderNeeds;
-  type JsValue = RenderNeeds;
+  type JsValue = Unknown<'static>;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    Ok(needs(self.job.raster(Pass::Needs, warnings)?, warnings))
+    Ok(needs(
+      self
+        .job
+        .image(Pass::Needs, warnings)?
+        .raster()
+        .map_err(map_error)?,
+      warnings,
+    ))
   }
 
-  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(RenderNeeds::new(output, self.listed.as_ref()))
+  fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+    env.to_js_value(&listed_needs(output, self.listed.as_ref()))
   }
 }
 
@@ -92,20 +96,13 @@ impl AnimationNeedsTask {
 
 impl Work for AnimationNeedsTask {
   type Output = takumi_raster::RenderNeeds;
-  type JsValue = RenderNeeds;
+  type JsValue = Unknown<'static>;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    Ok(
-      self
-        .input
-        .scenes(warnings)?
-        .into_iter()
-        .map(|(options, _)| needs(options, warnings))
-        .collect(),
-    )
+    Ok(self.input.scenes(warnings)?.needs(warnings))
   }
 
-  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
-    Ok(RenderNeeds::new(output, self.listed.as_ref()))
+  fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
+    env.to_js_value(&listed_needs(output, self.listed.as_ref()))
   }
 }

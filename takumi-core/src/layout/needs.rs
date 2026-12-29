@@ -28,12 +28,14 @@ use crate::{
 };
 
 /// The images a render tree looks up by URL and the pending fonts its text loads.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct RenderNeeds {
   /// The image URLs the tree looks up, except `data:` URIs and inline SVG.
   pub images: BTreeSet<String>,
   /// The ids of the [pending faces](crate::Fonts::register_pending) font fallback would load.
+  #[serde(rename = "fonts")]
   pub faces: BTreeSet<usize>,
   /// The `@font-face` `src` URLs font fallback would load, to hand to
   /// [`Fonts::load_font_file`](crate::Fonts::load_font_file).

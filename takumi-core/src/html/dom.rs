@@ -269,18 +269,19 @@ impl<'a> NodeRef<'a> {
   /// This element and its subtree as a standalone XML document, as `XMLSerializer` writes one: each
   /// namespace declared where the document enters it, and `xlink` on the root when used.
   /// <https://w3c.github.io/DOM-Parsing/#xml-serialization>
-  pub(crate) fn outer_xml(self) -> Vec<u8> {
+  pub(crate) fn outer_xml(self, max_depth: usize) -> Option<Vec<u8>> {
     enum Step<'a> {
-      Open(NodeRef<'a>, Option<&'a ElementName>),
+      Open(NodeRef<'a>, Option<&'a ElementName>, usize),
       Close(&'a ElementName),
     }
 
     let mut out = Vec::new();
-    let mut steps = vec![Step::Open(self, None)];
+    let mut steps = vec![Step::Open(self, None, 0)];
 
     while let Some(step) = steps.pop() {
       match step {
-        Step::Open(node, parent) => match node.data() {
+        Step::Open(_, _, depth) if depth >= max_depth => return None,
+        Step::Open(node, parent, depth) => match node.data() {
           NodeData::Element { name, attrs, .. } => {
             out.push(b'<');
             out.extend_from_slice(name.local.as_bytes());
@@ -316,7 +317,7 @@ impl<'a> NodeRef<'a> {
               node
                 .children()
                 .rev()
-                .map(|child| Step::Open(child, Some(name))),
+                .map(|child| Step::Open(child, Some(name), depth + 1)),
             );
           }
           NodeData::Text(contents) => escape_into(&mut out, contents, false),
@@ -331,7 +332,7 @@ impl<'a> NodeRef<'a> {
       }
     }
 
-    out
+    Some(out)
   }
 }
 

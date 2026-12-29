@@ -12,11 +12,11 @@ use crate::{
   layout::{
     constraint_space::ConstraintSpace,
     fragmentation_layout_input::FragmentationLayoutInput,
+    frame::LayoutFrame,
     layout_result::LayoutResult,
     table::{
-      columns::ColumnLocation, layout::TableStructure,
-      row_layout_algorithm::TableRowLayoutAlgorithm, rows::Rows,
-      section_layout_algorithm::TableSectionLayoutAlgorithm,
+      columns::ColumnLocation, row_layout_algorithm::lay_out_row, rows::Rows,
+      section_layout_algorithm::lay_out_section, structure::TableStructure,
     },
     tree::LayoutTree,
   },
@@ -29,7 +29,7 @@ static NEXT_LAYOUT_ID: AtomicU64 = AtomicU64::new(0);
 /// The grid a table laid out, which its sections and rows place their parts in.
 pub(crate) struct TableConstraintSpaceData {
   /// The table layout that made it, so a section or row reuses a layout only within that one.
-  layout_id: u64,
+  pub(super) layout_id: u64,
   pub(super) structure: Rc<TableStructure>,
   pub(super) rows: Rc<Rows>,
   pub(super) column_locations: Vec<ColumnLocation>,
@@ -42,25 +42,8 @@ pub(crate) struct TableConstraintSpaceData {
 }
 
 impl TableConstraintSpaceData {
-  pub(super) fn new(
-    structure: Rc<TableStructure>,
-    rows: Rc<Rows>,
-    column_locations: Vec<ColumnLocation>,
-    inline_size: LayoutUnit,
-    spacing: (LayoutUnit, LayoutUnit),
-    is_table_block_size_specified: bool,
-    rtl: bool,
-  ) -> Self {
-    Self {
-      layout_id: NEXT_LAYOUT_ID.fetch_add(1, Ordering::Relaxed),
-      structure,
-      rows,
-      column_locations,
-      inline_size,
-      spacing,
-      is_table_block_size_specified,
-      rtl,
-    }
+  pub(super) fn next_layout_id() -> u64 {
+    NEXT_LAYOUT_ID.fetch_add(1, Ordering::Relaxed)
   }
 
   /// Where each row of section `section_index` starts and ends in it.
@@ -136,14 +119,16 @@ impl TablePartSpace {
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> LayoutResult {
-    match self.part {
-      TablePart::Section(section) => {
-        TableSectionLayoutAlgorithm::new(tree, &self.data, section, space, input).layout()
-      }
-      TablePart::Row { section, row } => {
-        TableRowLayoutAlgorithm::new(tree, &self.data, section, row, space, input).layout()
-      }
-    }
+    let sections = &self.data.structure.sections;
+    let node = match self.part {
+      TablePart::Section(section) => sections[section].node,
+      TablePart::Row { section, row } => sections[section].rows[row].node,
+    };
+
+    LayoutFrame::lay_out(tree, node, space, input, |frame| match self.part {
+      TablePart::Section(section) => lay_out_section(frame, &self.data, section),
+      TablePart::Row { section, row } => lay_out_row(frame, &self.data, section, row),
+    })
   }
 }
 

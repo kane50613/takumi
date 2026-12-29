@@ -238,6 +238,15 @@ impl ConstraintSpace {
     }
   }
 
+  /// Lets the box grow past its block size when a break pushes its content down, as Blink's
+  /// `SetMinBlockSizeShouldEncompassIntrinsicSize`.
+  pub(crate) fn encompass_intrinsic_block_size(&mut self) {
+    #[cfg(feature = "fragmentation")]
+    if let Some(fragmentation) = self.block_fragmentation.as_mut() {
+      fragmentation.min_block_size_should_encompass_intrinsic_size = true;
+    }
+  }
+
   /// Blink's `MinBlockSizeShouldEncompassIntrinsicSize`.
   pub(crate) fn min_block_size_should_encompass_intrinsic_size(&self) -> bool {
     #[cfg(feature = "fragmentation")]

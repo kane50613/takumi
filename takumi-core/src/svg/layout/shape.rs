@@ -325,23 +325,17 @@ impl SvgLayout<'_> {
 
     match (phases, markers) {
       ([PaintPhase::Markers, ..], Some(markers)) => {
-        parent
-          .children
-          .push(LayoutObject::Container(Box::new(markers)));
+        parent.push_group(markers);
         parent.children.extend(objects(shape));
       }
       ([first, PaintPhase::Markers, last], Some(markers)) => {
         parent.children.extend(single_phase(&shape, first));
-        parent
-          .children
-          .push(LayoutObject::Container(Box::new(markers)));
+        parent.push_group(markers);
         parent.children.extend(single_phase(&shape, last));
       }
       ([_, _, PaintPhase::Markers], Some(markers)) => {
         parent.children.extend(objects(shape));
-        parent
-          .children
-          .push(LayoutObject::Container(Box::new(markers)));
+        parent.push_group(markers);
       }
       _ => parent.children.extend(objects(shape)),
     }

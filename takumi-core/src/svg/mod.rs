@@ -6,21 +6,24 @@ mod element;
 pub(crate) mod filter;
 mod layout;
 mod length;
-mod markup;
+
 mod style;
 #[cfg(test)]
 mod tests;
 
 use std::{collections::HashMap, ops::BitOrAssign, sync::Arc};
 
+use self::element::SvgElementKind;
 #[cfg(feature = "svg-raster")]
 use self::filter::SvgFilter;
-use self::{element::SvgElementKind, markup::Markup};
 use crate::{
   context::BoxStyle,
   diagnostics::Warnings,
   geometry::Size,
-  html::markup::parse_svg_image,
+  html::{
+    dom::{AttributeNamespace as Ns, NodeData, NodeRef},
+    markup::{parse_svg_image, svg_attribute_case},
+  },
   layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind},
   resources::{
     cache::{Allocation, Cache},
@@ -35,7 +38,6 @@ use crate::{
 
 const XLINK_NAMESPACE: &str = "http://www.w3.org/1999/xlink";
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
-const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
 
 /// What a layout read from the box an SVG image draws in, which a drawing reused in another box
 /// must match.
@@ -96,7 +98,8 @@ impl<'a> SvgHost<'a> {
 pub(super) struct ElementEntry {
   pub(super) kind: SvgElementKind,
   pub(super) parent: Option<usize>,
-  pub(super) children: Vec<usize>,
+  /// First index after this subtree in selector order.
+  end: usize,
 }
 
 /// An SVG document parsed into takumi nodes, ready to resolve styles and lay out.
@@ -105,10 +108,8 @@ pub(crate) struct SvgDocument {
   pub(super) root: Node,
   pub(super) elements: Vec<ElementEntry>,
   pub(super) stylesheet: Arc<StyleSheet>,
-  /// The element an `id` names for `use`, which takes the first of several.
-  first_ids: HashMap<Box<str>, usize>,
-  /// The element an `id` names for every other reference, which takes the last.
-  pub(super) last_ids: HashMap<Box<str>, usize>,
+  /// The use element resolves duplicate IDs to the first element. Other references take the last.
+  ids: HashMap<Box<str>, Targets>,
   pub(super) size: SvgSize,
   /// The size of the canvas, which the extent of the content gives when the root sets none.
   canvas: Size<f32>,
@@ -123,56 +124,48 @@ impl SvgDocument {
     let root = dom
       .document()
       .children()
-      .find(|node| node.element().is_some())
+      .find(|node| matches!(node.data(), NodeData::Element { .. }))
       .ok_or_else(|| ImageError::svg_parse(SvgSizeError::InvalidRoot))?;
 
-    Self::build(root, warnings)
+    Self::build(root, Markup::Image, warnings)
   }
 
   /// The document of an inline `svg` element, every attribute of it and of its descendants kept in
   /// their attribute maps.
   #[cfg(feature = "html-svg-nodes")]
-  pub(crate) fn from_element(root: &Node, warnings: &Warnings) -> Result<Self, ImageError> {
-    Self::build(root, warnings)
+  pub(crate) fn from_element(root: NodeRef<'_>, warnings: &Warnings) -> Result<Self, ImageError> {
+    Self::build(root, Markup::Inline, warnings)
   }
 
   /// The document of the root element `root`, which must be an `svg` element.
-  fn build<'a>(root: impl Markup<'a>, warnings: &Warnings) -> Result<Self, ImageError> {
-    if root.element() != Some(("svg", true)) {
+  fn build(root: NodeRef<'_>, markup: Markup, warnings: &Warnings) -> Result<Self, ImageError> {
+    if markup.element(root) != Some(("svg", true)) {
       return Err(ImageError::svg_parse(SvgSizeError::InvalidRoot));
     }
-
-    let size = SvgSize::from_root(|name| root.attribute(name)).map_err(ImageError::svg_parse)?;
-    let mut sheets = Vec::new();
-
-    root.style_sheets(&mut sheets);
-
+    let size =
+      SvgSize::from_root(|name| markup.attribute(root, name)).map_err(ImageError::svg_parse)?;
     let mut builder = TreeBuilder {
+      markup,
       warnings,
       elements: Vec::new(),
-      first_ids: HashMap::new(),
-      last_ids: HashMap::new(),
+      ids: HashMap::new(),
       names: Names::default(),
     };
     let root_node = builder.element(root, "svg", true, None, 0);
-
     let mut document = Self {
-      stylesheet: Arc::new(StyleSheet::parse_with_warnings(sheets, warnings)),
-      has_color: root.attribute("color").is_some(),
+      stylesheet: Arc::new(StyleSheet::parse_with_warnings(
+        markup.sheets(root),
+        warnings,
+      )),
+      has_color: markup.attribute(root, "color").is_some(),
       root: root_node,
       elements: builder.elements,
-      first_ids: builder.first_ids,
-      last_ids: builder.last_ids,
+      ids: builder.ids,
       canvas: Size::new(size.width, size.height),
       size,
     };
 
-    document.canvas = layout::SvgLayout::new(
-      &document,
-      SvgHost::black(warnings),
-      document.declared_size(),
-    )
-    .canvas_size();
+    document.canvas = layout::SvgLayout::canvas_size(&document, SvgHost::black(warnings));
 
     Ok(document)
   }
@@ -188,47 +181,28 @@ impl SvgDocument {
 
   /// The displayed text of the `text` elements, each with its styled context; approximate, ignoring `use`.
   pub(crate) fn text_runs(&self, host: SvgHost<'_>) -> Vec<(BoxStyle, &str)> {
-    let styles = style::StyleResolver::new(self, host, self.canvas);
-
+    let mut styles = style::StyleResolver::new(self, host, self.canvas);
     self
       .elements
       .iter()
-      .zip(self.nodes())
-      .filter(|(element, _)| {
-        element.kind == SvgElementKind::CharacterData && self.inside_text(element.parent)
-      })
-      .filter(|(element, _)| self.is_displayed(element.parent, &styles))
-      .filter_map(|(element, node)| match (&node.kind, element.parent) {
-        (NodeKind::Text(data), Some(parent)) => Some((styles.in_place(parent), data.text.as_str())),
-        _ => None,
+      .enumerate()
+      .filter_map(|(index, entry)| {
+        if entry.kind != SvgElementKind::CharacterData {
+          return None;
+        }
+        let parent = entry.parent?;
+        let ancestors = || std::iter::successors(Some(parent), |&i| self.elements[i].parent);
+        if !ancestors().any(|i| self.elements[i].kind == SvgElementKind::Text)
+          || ancestors().any(|i| styles.in_place(i).style.base_data.display == Display::None)
+        {
+          return None;
+        }
+        let NodeKind::Text(data) = &styles.node(index).kind else {
+          return None;
+        };
+        Some((styles.in_place(parent), data.text.as_str()))
       })
       .collect()
-  }
-
-  /// Whether neither the element at `index` nor an ancestor has `display: none`.
-  fn is_displayed(&self, mut index: Option<usize>, styles: &style::StyleResolver) -> bool {
-    while let Some(current) = index {
-      if styles.in_place(current).style.base_data.display == Display::None {
-        return false;
-      }
-
-      index = self.elements[current].parent;
-    }
-
-    true
-  }
-
-  /// Whether the element at `index` or one of its ancestors is a `text` element.
-  fn inside_text(&self, mut index: Option<usize>) -> bool {
-    while let Some(current) = index {
-      if self.elements[current].kind == SvgElementKind::Text {
-        return true;
-      }
-
-      index = self.elements[current].parent;
-    }
-
-    false
   }
 
   /// Every node in the preorder the selector matcher numbers them by.
@@ -247,14 +221,23 @@ impl SvgDocument {
     nodes
   }
 
-  /// The children of the node at `index` that are elements, text left out.
-  fn element_children(&self, index: usize) -> Vec<usize> {
-    self.elements[index]
-      .children
-      .iter()
-      .copied()
-      .filter(|child| self.elements[*child].kind != SvgElementKind::CharacterData)
-      .collect()
+  fn children(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+    let end = self.elements[index].end;
+    let mut next = index + 1;
+    std::iter::from_fn(move || {
+      if next >= end {
+        return None;
+      }
+      let child = next;
+      next = self.elements[child].end;
+      Some(child)
+    })
+  }
+
+  fn element_children(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+    self
+      .children(index)
+      .filter(|&i| self.elements[i].kind != SvgElementKind::CharacterData)
   }
 
   /// Whether the root has a `color` attribute.
@@ -266,13 +249,8 @@ impl SvgDocument {
   pub(crate) fn estimated_bytes(&self) -> usize {
     let mut bytes =
       size_of::<Self>() + self.elements.allocated_bytes() + self.stylesheet.estimated_bytes();
-    for ids in [&self.first_ids, &self.last_ids] {
-      bytes += ids.capacity() * size_of::<(Box<str>, usize)>()
-        + ids.keys().map(|id| id.len()).sum::<usize>();
-    }
-    for element in &self.elements {
-      bytes += element.children.allocated_bytes();
-    }
+    bytes += self.ids.capacity() * size_of::<(Box<str>, Targets)>()
+      + self.ids.keys().map(|id| id.len()).sum::<usize>();
     for node in self.nodes() {
       match &node.kind {
         NodeKind::Container { children } => bytes += children.allocated_bytes(),
@@ -340,36 +318,123 @@ impl SvgDocument {
   }
 }
 
-/// Builds the node tree and the element table together, numbering each node as the matcher will.
+#[derive(Debug)]
+struct Targets {
+  first: usize,
+  last: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Markup {
+  Image,
+  #[cfg(feature = "html-svg-nodes")]
+  Inline,
+}
+
+impl Markup {
+  fn element(self, node: NodeRef<'_>) -> Option<(&str, bool)> {
+    let NodeData::Element { name, .. } = node.data() else {
+      return None;
+    };
+    match self {
+      Self::Image => Some(
+        node
+          .svg_element_name()
+          .map_or((&*name.local, false), |name| (name, true)),
+      ),
+      #[cfg(feature = "html-svg-nodes")]
+      Self::Inline => Some((&name.local, true)),
+    }
+  }
+
+  fn attributes(self, node: NodeRef<'_>) -> impl Iterator<Item = (Ns, &str, &str)> {
+    let attrs = match node.data() {
+      NodeData::Element { attrs, .. } => attrs.as_slice(),
+      _ => &[],
+    };
+    attrs.iter().filter_map(move |attr| {
+      let mut local = &*attr.local;
+      let mut ns = attr.ns;
+      if matches!(self, Self::Image) && node.is_html_element() {
+        local = svg_attribute_case(local);
+      }
+      if ns == Ns::None
+        && let Some((prefix, name)) = local.split_once(':')
+      {
+        let namespace = match self {
+          Self::Image => node.prefix_namespace(prefix),
+          #[cfg(feature = "html-svg-nodes")]
+          Self::Inline => match prefix {
+            "xml" => Some(XML_NAMESPACE),
+            "xlink" => Some(XLINK_NAMESPACE),
+            _ => None,
+          },
+        };
+        if let Some(namespace) = namespace {
+          ns = match namespace {
+            XML_NAMESPACE => Ns::Xml,
+            XLINK_NAMESPACE => Ns::Xlink,
+            _ => return None,
+          };
+          local = name;
+        }
+      }
+      Some((ns, local, &*attr.value))
+    })
+  }
+
+  fn attribute<'a>(self, node: NodeRef<'a>, name: &str) -> Option<&'a str> {
+    self
+      .attributes(node)
+      .find(|&(ns, local, _)| ns == Ns::None && local == name)
+      .map(|(_, _, value)| value)
+  }
+
+  fn sheets(self, root: NodeRef<'_>) -> Vec<&str> {
+    let mut sheets = Vec::new();
+    let mut stack: Vec<_> = root.children().rev().collect();
+    while let Some(node) = stack.pop() {
+      if self.element(node).is_some_and(|(tag, _)| tag == "style")
+        && matches!(self.attribute(node, "type"), None | Some("text/css"))
+        && let Some(text) = node.children().find_map(|c| match c.data() {
+          NodeData::Text(t) => Some(t.as_str()),
+          _ => None,
+        })
+      {
+        sheets.push(text);
+      }
+      stack.extend(node.children().rev());
+    }
+    sheets
+  }
+}
+
 struct TreeBuilder<'w> {
+  markup: Markup,
   warnings: &'w Warnings,
   elements: Vec<ElementEntry>,
-  first_ids: HashMap<Box<str>, usize>,
-  last_ids: HashMap<Box<str>, usize>,
+  ids: HashMap<Box<str>, Targets>,
   names: Names,
 }
 
 impl TreeBuilder<'_> {
   /// The node for `markup` and its subtree, none for a comment or an instruction, or a subtree
   /// that nests too deep.
-  fn node<'a>(
-    &mut self,
-    markup: impl Markup<'a>,
-    parent: Option<usize>,
-    depth: usize,
-  ) -> Option<Node> {
+  fn node<'a>(&mut self, markup: NodeRef<'a>, parent: Option<usize>, depth: usize) -> Option<Node> {
     if depth >= MAXIMUM_DOM_TREE_DEPTH {
       return None;
     }
 
-    if let Some((name, is_svg)) = markup.element() {
+    if let Some((name, is_svg)) = self.markup.element(markup) {
       return Some(self.element(markup, name, is_svg, parent, depth));
     }
 
-    let text = markup.text()?;
+    let NodeData::Text(text) = markup.data() else {
+      return None;
+    };
 
     self.push_entry(SvgElementKind::CharacterData, parent);
-    Some(Node::text(text))
+    Some(Node::text(text.as_str()))
   }
 
   fn push_entry(&mut self, kind: SvgElementKind, parent: Option<usize>) -> usize {
@@ -378,19 +443,15 @@ impl TreeBuilder<'_> {
     self.elements.push(ElementEntry {
       kind,
       parent,
-      children: Vec::new(),
+      end: index + 1,
     });
-
-    if let Some(parent) = parent {
-      self.elements[parent].children.push(index);
-    }
 
     index
   }
 
   fn element<'a>(
     &mut self,
-    markup: impl Markup<'a>,
+    markup: NodeRef<'a>,
     name: &str,
     is_svg: bool,
     parent: Option<usize>,
@@ -407,39 +468,54 @@ impl TreeBuilder<'_> {
     let mut href = None;
     let (mut xml_lang, mut lang) = (None, None);
 
-    for (namespace, name, value) in markup.attributes() {
+    for (namespace, name, value) in self.markup.attributes(markup) {
       match (namespace, name) {
-        (None, "class") => {
+        (Ns::None, "class") => {
           node = node.with_class_name(value);
         }
-        (None, "id") => {
+        (Ns::None, "id") => {
           node = node.with_id(value);
-          self.first_ids.entry(value.into()).or_insert(index);
-          self.last_ids.insert(value.into(), index);
+          self
+            .ids
+            .entry(value.into())
+            .and_modify(|targets| targets.last = index)
+            .or_insert(Targets {
+              first: index,
+              last: index,
+            });
         }
-        (None, "style") => {
+        (Ns::None, "style") => {
           node = node.with_style(Style::from(StyleDeclarationBlock::parse_attribute(
             value,
             self.warnings,
           )));
         }
-        (Some(XLINK_NAMESPACE), "href") => {
+        (Ns::Xlink, "href") => {
           href.get_or_insert(value);
         }
-        (None, "href") => {
+        (Ns::None, "href") => {
           href = Some(value);
         }
-        (Some(XML_NAMESPACE), "space") => {
+        (Ns::Xml, "space") => {
           attributes.push((self.names.get("xml:space"), value.into()));
         }
-        (Some(XML_NAMESPACE), "lang") => {
+        (Ns::Xml, "lang") => {
           xml_lang = Some(value);
         }
-        (None, "lang") => {
+        (Ns::None, "lang") => {
           lang = Some(value);
         }
-        (None, name) => {
+        (Ns::None, name) => {
           attributes.push((self.names.get(name), value.into()));
+        }
+        #[cfg(feature = "html-svg-nodes")]
+        (Ns::Xmlns, local) if matches!(self.markup, Markup::Inline) => {
+          let name = if local == "xmlns" {
+            self.names.get(local)
+          } else {
+            self.names.get(&format!("xmlns:{local}"))
+          };
+          attributes.push((name, value.into()));
         }
         _ => {}
       }
@@ -477,6 +553,7 @@ impl TreeBuilder<'_> {
       .filter_map(|child| self.node(child, Some(index), depth + 1))
       .collect();
 
+    self.elements[index].end = self.elements.len();
     node.kind = NodeKind::Container { children };
     node
   }
