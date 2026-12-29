@@ -19,7 +19,7 @@ use crate::layout::{
 };
 
 use crate::{
-  geometry::{AvailableSpace, NodeId, Point, Rect, Size},
+  geometry::{AvailableSpace, NodeId, Point, Size},
   layout::{
     block_node::LayoutCache,
     constraint_space::CacheSlot,
@@ -30,14 +30,14 @@ use crate::{
       inline_node_data::{InlineData, InlineNodeData},
     },
     layout_result::{OutOfFlowCandidate, PlacedChild, StaticPosition},
-    layout_style::{LayoutLength, LayoutStyle},
+    layout_style::LayoutStyle,
     length_utils::margins_for,
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
     table::{ColumnConstraints, TableStructure},
   },
-  layout_unit::{BoxStrut, LayoutUnit},
+  layout_unit::LayoutUnit,
   sort_key::sort_by_key,
-  style::{Direction, Display},
+  style::Direction,
 };
 
 pub use render_node::{NodeOrigin, RenderNode};
@@ -55,13 +55,9 @@ pub struct LayoutTree<'r> {
   /// The inline box that is the containing block of each out-of-flow box an inline formatting
   /// context holds, by node, when one is.
   inline_containers: FxHashMap<usize, &'r RenderNode>,
-  /// Each table's parts, gathered when the tree is built.
-  tables: FxHashMap<usize, Rc<TableStructure>>,
   /// Each table's column constraints, measured on its first layout.
   table_columns: FxHashMap<usize, Rc<ColumnConstraints>>,
   pub(in crate::layout) running: Vec<NodeId>,
-  /// The layout styles the latest table parts took, which an equal part's shares.
-  table_part_styles: RecentStyles<LayoutStyle>,
   /// The first layout of each repeated table header and footer, which every repetition reuses,
   /// as Blink reads a repeated root's first layout result.
   #[cfg(feature = "fragmentation")]
@@ -75,88 +71,14 @@ pub struct LayoutTree<'r> {
   measured: Vec<usize>,
 }
 
-/// What a box's part in a table changes in the styles it is laid out with.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct TableBoxStyle {
-  /// The border it lays out with in place of its own.
-  pub(crate) border: Option<BoxStrut>,
-  /// Whether its padding is dropped, as a row, row group, or collapsing table drops it.
-  pub(crate) clears_padding: bool,
-  /// Whether its `width`, `height`, and margins are dropped, as a cell takes the size its table
-  /// gives it.
-  pub(crate) sized_by_table: bool,
-  /// Whether it lays out at all: a column and column group do not.
-  pub(crate) hidden: bool,
-  /// Whether it is a table, which a block container shrinks to fit rather than stretching.
-  pub(crate) is_table: bool,
-}
-
-impl TableBoxStyle {
-  pub(crate) const TABLE: Self = Self {
-    border: None,
-    clears_padding: false,
-    sized_by_table: false,
-    hidden: false,
-    is_table: true,
-  };
-  pub(crate) const PART: Self = Self {
-    border: Some(BoxStrut::ZERO),
-    clears_padding: true,
-    is_table: false,
-    ..Self::TABLE
-  };
-  pub(crate) const CELL: Self = Self {
-    sized_by_table: true,
-    is_table: false,
-    ..Self::TABLE
-  };
-  pub(crate) const HIDDEN: Self = Self {
-    hidden: true,
-    is_table: false,
-    ..Self::TABLE
-  };
-
-  /// `layout_style` as this part of a table lays out with it.
-  fn apply(&self, layout_style: &mut LayoutStyle) {
-    if *self == Self::default() {
-      return;
-    }
-    if self.hidden {
-      layout_style.display = Display::None;
-      return;
-    }
-    if let Some(border) = self.border {
-      layout_style.border = Rect {
-        top: border.top.to_float(),
-        right: border.right.to_float(),
-        bottom: border.bottom.to_float(),
-        left: border.left.to_float(),
-      };
-    }
-    if self.clears_padding {
-      layout_style.padding = Rect::all(LayoutLength::Fixed(0.0));
-    }
-    if self.sized_by_table {
-      layout_style.size = Size::all(LayoutLength::Auto);
-      layout_style.min_size = Size::all(LayoutLength::Auto);
-      layout_style.max_size = Size::all(LayoutLength::Auto);
-      layout_style.margin = Rect::all(LayoutLength::Fixed(0.0));
-    }
-  }
-}
-
 /// A box's inputs and reusable measurements. Paint reads only the committed results.
 pub(crate) struct LayoutInput<'r> {
   pub(crate) inline_data: InlineData<'r>,
-  /// The style it lays out with, shared with recent nodes whose style came out equal.
-  pub(crate) layout_style: Rc<LayoutStyle>,
   pub(crate) cache: LayoutCache,
   pub(crate) is_inline_children: bool,
   /// Whether its inline formatting context lays it out as an atomic inline, float, list marker,
   /// or block-in-inline.
   pub(crate) is_atomic_inline: bool,
-  /// What its part in a table changes in its styles.
-  pub(crate) table_box: TableBoxStyle,
   /// Its children in layout order, or for an inline formatting context the out-of-flow boxes in
   /// its inline content.
   pub(crate) children: Rc<[NodeId]>,
@@ -209,19 +131,12 @@ impl<T: PartialEq> RecentStyles<T> {
 }
 
 impl LayoutInput<'_> {
-  fn new(
-    layout_style: Rc<LayoutStyle>,
-    is_inline_children: bool,
-    claims: ContainingBlockClaims,
-    children: Rc<[NodeId]>,
-  ) -> Self {
+  fn new(is_inline_children: bool, claims: ContainingBlockClaims, children: Rc<[NodeId]>) -> Self {
     Self {
-      layout_style,
       inline_data: InlineData::default(),
       cache: LayoutCache::default(),
       is_inline_children,
       is_atomic_inline: false,
-      table_box: TableBoxStyle::default(),
       children,
       layout_grid: None,
       claims,
@@ -358,7 +273,6 @@ impl LayoutTree<'_> {
 
         self.node_state_mut(node).cache.release_all();
         self.node_state_mut(node).inline_data = InlineData::default();
-        self.tables.remove(&usize::from(node));
         self.table_columns.remove(&usize::from(node));
         self.repeated_roots.remove(&node);
         for (laid, held) in releases.take_held(node) {
@@ -382,10 +296,8 @@ impl<'r> LayoutTree<'r> {
       nodes: Vec::with_capacity(capacity),
       render_nodes: Vec::with_capacity(capacity),
       inline_containers: FxHashMap::default(),
-      tables: FxHashMap::default(),
       table_columns: FxHashMap::default(),
       running: Vec::new(),
-      table_part_styles: RecentStyles::default(),
       #[cfg(feature = "fragmentation")]
       repeated_roots: FxHashMap::default(),
       #[cfg(feature = "fragmentation")]
@@ -397,7 +309,6 @@ impl<'r> LayoutTree<'r> {
     tree.push_subtree(render_root);
     tree.nodes.shrink_to_fit();
     tree.render_nodes.shrink_to_fit();
-    tree.prepare_tables(0);
 
     tree
   }
@@ -473,7 +384,6 @@ impl<'r> LayoutTree<'r> {
 
     self.push_subtree(render_node);
     self.nodes[start].is_atomic_inline = true;
-    self.prepare_tables(start);
     node
   }
 
@@ -562,7 +472,6 @@ impl<'r> LayoutTree<'r> {
       nodes: &mut Vec<LayoutInput<'r>>,
       results: &mut LayoutResults,
       render_nodes: &mut Vec<&'r RenderNode>,
-      recent_styles: &mut RecentStyles<LayoutStyle>,
       empty_children: &Rc<[NodeId]>,
       InlineOutOfFlow {
         render_index,
@@ -593,10 +502,7 @@ impl<'r> LayoutTree<'r> {
         child_links: None,
       });
 
-      let layout_style = render_node.layout_box_style(&render_node.context.sizing);
-
       nodes.push(LayoutInput::new(
-        recent_styles.share(layout_style),
         is_inline_children,
         ContainingBlockClaims::of(&render_node.context.style),
         Rc::clone(empty_children),
@@ -620,13 +526,11 @@ impl<'r> LayoutTree<'r> {
       inline_containers,
       ..
     } = self;
-    let mut recent_styles = RecentStyles::default();
     let empty_children: Rc<[NodeId]> = Rc::new([]);
     let root = push_node_state(
       nodes,
       results,
       render_nodes,
-      &mut recent_styles,
       &empty_children,
       InlineOutOfFlow {
         render_index: 0,
@@ -639,14 +543,7 @@ impl<'r> LayoutTree<'r> {
     while let Some(current) = stack.last_mut() {
       if let Some(child) = current.children.get(current.next_child_index) {
         current.next_child_index += 1;
-        let pending = push_node_state(
-          nodes,
-          results,
-          render_nodes,
-          &mut recent_styles,
-          &empty_children,
-          child,
-        );
+        let pending = push_node_state(nodes, results, render_nodes, &empty_children, child);
 
         stack.push(pending);
         continue;
@@ -662,7 +559,7 @@ impl<'r> LayoutTree<'r> {
           .iter()
           .map(|child| child.node_id)
           .collect();
-        let display = nodes[index].layout_style.display;
+        let display = render_nodes[index].context.style.base_data.display;
         if display.is_flex() || display.is_grid() {
           sort_by_key(Rc::make_mut(&mut children), |&child| {
             render_nodes[results.slot(child)]
@@ -900,15 +797,6 @@ impl<'r> LayoutTree<'r> {
   pub(in crate::layout) fn node_at_slot(&self, slot: usize) -> NodeId {
     self.results.nodes[slot].id
   }
-  pub(in crate::layout) fn slot(&self, node: NodeId) -> usize {
-    self.results.slot(node)
-  }
-
-  /// The number of nodes in the tree.
-  pub(in crate::layout) fn node_count(&self) -> usize {
-    self.nodes.len()
-  }
-
   /// The render node `node` lays out.
   pub(in crate::layout) fn render_node(&self, node: impl Into<usize>) -> &'r RenderNode {
     self.render_nodes[self.results.slot(NodeId::new(node.into()))]
@@ -920,12 +808,16 @@ impl<'r> LayoutTree<'r> {
   }
 
   /// The style `node` lays out with.
-  pub(crate) fn layout_style(&self, node: NodeId) -> &LayoutStyle {
-    &self.node_state(node).layout_style
-  }
-
-  pub(crate) fn layout_style_rc(&self, node: NodeId) -> &Rc<LayoutStyle> {
-    &self.node_state(node).layout_style
+  #[expect(
+    clippy::expect_used,
+    reason = "number_boxes resolves every box before layout, including atomic inlines"
+  )]
+  pub(crate) fn layout_style(&self, node: NodeId) -> &'r LayoutStyle {
+    self
+      .render_node(node)
+      .layout_style
+      .as_deref()
+      .expect("box styles resolved during construction")
   }
 
   /// The inline box that is the containing block of the out-of-flow `node` in an inline
@@ -953,15 +845,14 @@ impl<'r> LayoutTree<'r> {
 
   pub(in crate::layout) fn table_structure(&self, table: NodeId) -> Option<Rc<TableStructure>> {
     self.assert_not_released(table.into(), "table structure");
-    self.tables.get(&usize::from(table)).cloned()
-  }
-
-  pub(in crate::layout) fn set_table_structure(
-    &mut self,
-    table: NodeId,
-    structure: TableStructure,
-  ) {
-    self.tables.insert(usize::from(table), Rc::new(structure));
+    let node = self.render_node(table);
+    let structure = node.table.as_ref()?;
+    let start = self.render_nodes[0].order;
+    Some(if start == 0 {
+      Rc::clone(structure)
+    } else {
+      Rc::new(TableStructure::of(node, start))
+    })
   }
 
   pub(in crate::layout) fn table_column_constraints(
@@ -978,20 +869,6 @@ impl<'r> LayoutTree<'r> {
     columns: Rc<ColumnConstraints>,
   ) {
     self.table_columns.insert(usize::from(table), columns);
-  }
-
-  /// Changes what `node`'s part in a table changes in its styles.
-  pub(in crate::layout) fn set_table_box_style(&mut self, node: NodeId, table_box: TableBoxStyle) {
-    let index = self.results.slot(node);
-    let render_node = self.render_nodes[index];
-    let sizing = &render_node.context.sizing;
-    let mut layout_style = render_node.layout_box_style(sizing);
-    let state = &mut self.nodes[index];
-
-    table_box.apply(&mut layout_style);
-    state.table_box = table_box;
-    state.layout_style = self.table_part_styles.share(layout_style);
-    state.cache.clear();
   }
 }
 
