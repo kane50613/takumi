@@ -45,6 +45,7 @@ use crate::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
     fragmentation_utils::{FragmentationChild, fragment_index},
+    out_of_flow::StitchedSize,
     tree::FragmentBreak,
   },
   style::{FlexDirection, FlexWrap, Overflow},
@@ -1120,7 +1121,7 @@ impl<'r> LayoutTree<'r> {
       // The box joins the block's fragments, as Blink's `FragmentedOofInCb` lays it out.
       #[cfg(feature = "fragmentation")]
       let part = match builder.as_deref_mut() {
-        Some(builder) => part.in_fragments(builder).confined_to_fragment(),
+        Some(builder) => part.in_fragments(builder, StitchedSize::ConfinedToFragment),
         None => part,
       };
 

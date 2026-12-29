@@ -383,6 +383,15 @@ impl LayoutStyle {
     BoxSizing::ContentBox
   }
 
+  /// `height`, `min-height` and `max-height`.
+  pub(crate) fn block_lengths(&self) -> [&LayoutLength; 3] {
+    [
+      &self.size.height,
+      &self.min_size.height,
+      &self.max_size.height,
+    ]
+  }
+
   pub(crate) fn is_out_of_flow(&self) -> bool {
     matches!(self.position, Position::Absolute | Position::Fixed)
   }
