@@ -486,6 +486,7 @@ pub(crate) mod tests {
     ];
     let shown = play(&encode(&images));
 
+    assert_eq!(shown.len(), images.len());
     assert_eq!(shown[0].rect, [0, 0, 40, 30]);
     assert_eq!(shown[1].rect, [4, 4, 10, 7]);
     for (frame, image) in shown.iter().zip(&images) {

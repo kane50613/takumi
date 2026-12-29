@@ -292,14 +292,6 @@ impl Lzw {
     let indices = &mut self.indices;
     let starts = &mut self.starts;
     let mut at = 0;
-    let row = if frame.interlaced {
-      width as usize
-    } else {
-      count
-    };
-    // 'at' includes the string in progress. 'written' only counts pixels that
-    // fit in the current output row, or the whole frame when not interlaced.
-    let mut written = 0;
     if count == 0 {
       return if frame.interlaced && height == 0 {
         Ok(indices)
@@ -309,18 +301,6 @@ impl Lzw {
     }
     loop {
       input.resume(frame.complete)?;
-      let end = (written / row + 1) * row;
-      let started = written;
-      let bytes = input.data.len();
-      let continuing = next != clear + 2 && written == at;
-      // Any tail of the previous string is delivered first.
-      written = at.min(end);
-      if at > end {
-        if written == count {
-          break;
-        }
-        continue;
-      }
       if next == clear + 2 {
         if input.bits < size {
           input.refill();
@@ -345,18 +325,16 @@ impl Lzw {
         next += 1;
         indices[at] = code as u8;
         at += 1;
-        written = at;
+        if at == count {
+          return Ok(indices);
+        }
       }
 
-      // A group of independent codes shares a width and a dictionary. Keep the
-      // same lookahead at an output boundary, including on malformed streams.
+      // A group of independent codes shares a width and a dictionary.
       loop {
         input.refill();
         if input.bits < size {
           if input.blocks.is_empty() {
-            if at == count {
-              return Ok(indices);
-            }
             return Err(error(exhausted));
           }
           break;
@@ -369,9 +347,6 @@ impl Lzw {
           let code = input.take(size);
           if code >= next {
             return Err(error(Malformed));
-          }
-          if at == count {
-            return Ok(indices);
           }
           if code == clear + 1 {
             return Err(error(exhausted));
@@ -399,35 +374,23 @@ impl Lzw {
             indices.copy_within(start..start + len.min(count - at), at);
             at += len;
           }
-          if at <= end {
-            written = at;
-          }
           if next <= TABLE_SIZE {
             next += 1;
             if next > 1 << size && size < MAX_CODE_BITS {
               size += 1;
             }
           }
-          if code >= available || at > end {
+          if at >= count {
+            return Ok(indices);
+          }
+          if code >= available {
             break;
           }
         }
-        if next == clear + 2 || at >= end {
+        if next == clear + 2 {
           break;
         }
       }
-      if written == count {
-        break;
-      }
-      // Without a pending string, a continuation that consumes no bytes ends
-      // the current sub-block even if it delivered pixels from buffered bits.
-      if continuing && bytes == input.data.len() {
-        if bytes == 0 && written == started {
-          return Err(error(Malformed));
-        }
-        input.data = &[];
-      }
     }
-    Ok(indices)
   }
 }

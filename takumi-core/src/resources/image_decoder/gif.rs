@@ -294,6 +294,16 @@ mod tests {
   }
 
   #[test]
+  fn an_lzw_string_crosses_interlaced_rows() {
+    let bytes = b"GIF89a\x03\0\x04\0\x80\0\0\x12\x34\x56\0\0\0\
+      \x2c\0\0\0\0\x03\0\x04\0\x40\x02\x03\x84\x8f\x56\0\x3b";
+    assert_eq!(
+      our_frames(bytes, 0),
+      [(rgba_patch(3, 4, [0x12, 0x34, 0x56, 255]), 1)]
+    );
+  }
+
+  #[test]
   fn missing_pixels_differ_from_a_missing_sub_block() {
     let mut bytes =
       b"GIF89a\x02\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x02\0\x01\0\0\x02\x02\x44\x01"
@@ -310,7 +320,7 @@ mod tests {
   }
 
   #[test]
-  fn truncated_interlaced_rows_need_another_block_to_resume() {
+  fn interlaced_rows_need_every_pixel() {
     let mut bytes =
       b"GIF89a\x01\0\x03\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x03\0\x40\x02\x02\0\x0a"
         .to_vec();
