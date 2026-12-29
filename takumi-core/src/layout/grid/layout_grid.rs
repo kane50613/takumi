@@ -11,7 +11,6 @@ use crate::layout::{
     grid_data::GridLayoutData, grid_placement::GridPlacementData,
     grid_track_collection::GridTrackCollection,
   },
-  layout_style::LayoutStyle,
   min_max_sizes::MinMaxSizes,
 };
 
@@ -41,46 +40,17 @@ impl SubgridMinMaxSizesCache {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LayoutGrid {
   cached_placement_data: Option<Rc<GridPlacementData>>,
-  /// The grid's style and its items', which Blink's `StyleDidChange` marks the placement dirty on
-  /// a change of.
-  placement_styles: Vec<Rc<LayoutStyle>>,
   cached_subgrid_min_max_sizes: Option<Box<SubgridMinMaxSizesCache>>,
 }
 
 impl LayoutGrid {
-  /// Blink's `CachedPlacementData`, none when `HasCachedPlacementData` is false: never placed, or
-  /// placed with styles other than `placement_styles`, the grid's and its items' in order.
-  pub(crate) fn cached_placement_data(
-    &self,
-    placement_styles: &[Rc<LayoutStyle>],
-  ) -> Option<&Rc<GridPlacementData>> {
-    let is_grid_placement_dirty = self.placement_styles.len() != placement_styles.len()
-      || self
-        .placement_styles
-        .iter()
-        .zip(placement_styles)
-        .any(|(cached, style)| !Rc::ptr_eq(cached, style));
-
-    self
-      .cached_placement_data
-      .as_ref()
-      .filter(|_| !is_grid_placement_dirty)
-  }
-
-  /// The placement the grid last kept, whatever styles it read: Blink's `CachedPlacementData` read
-  /// where the placement is known not to have changed.
-  pub(crate) fn last_placement_data(&self) -> Option<&Rc<GridPlacementData>> {
+  pub(crate) fn cached_placement_data(&self) -> Option<&Rc<GridPlacementData>> {
     self.cached_placement_data.as_ref()
   }
 
   /// Blink's `SetCachedPlacementData`.
-  pub(crate) fn set_cached_placement_data(
-    &mut self,
-    placement_data: Rc<GridPlacementData>,
-    placement_styles: Vec<Rc<LayoutStyle>>,
-  ) {
+  pub(crate) fn set_cached_placement_data(&mut self, placement_data: Rc<GridPlacementData>) {
     self.cached_placement_data = Some(placement_data);
-    self.placement_styles = placement_styles;
   }
 
   /// Blink's `CachedSubgridMinMaxSizes`, none when `HasCachedSubgridMinMaxSizes` is false.

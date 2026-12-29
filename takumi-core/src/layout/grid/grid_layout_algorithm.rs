@@ -328,7 +328,7 @@ impl<'r> LayoutTree<'r> {
     let (direction, inline_size) = (geometry.direction, geometry.inline_size);
     let mut item = GridItemData::new(
       node,
-      Rc::clone(self.layout_style_rc(node)),
+      self.layout_style(node),
       container_style,
       self.is_replaced(node),
     );
@@ -342,6 +342,7 @@ impl<'r> LayoutTree<'r> {
         inline_size,
       ),
       &mut item,
+      self.layout_style(node),
     );
     let x = match direction {
       Direction::Ltr => rect.offset.inline_offset,
@@ -363,7 +364,7 @@ pub(crate) struct GridLayoutAlgorithm<'t, 'r> {
   tree: &'t mut LayoutTree<'r>,
   node: NodeId,
   space: &'t ConstraintSpace,
-  style: Rc<LayoutStyle>,
+  style: &'r LayoutStyle,
   grid_style: Rc<GridStyle>,
   border_padding: LogicalBoxStrut,
   /// The border-box inline size, none while sizing intrinsically.
@@ -416,9 +417,9 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     input: &FragmentationLayoutInput,
     min_max_sizes: &mut MinMaxSizesFn<'_, 'r>,
   ) -> Self {
-    let style = Rc::clone(tree.layout_style_rc(node));
+    let style = tree.layout_style(node);
     let grid_style = style.grid.clone().unwrap_or_default();
-    let resolver = LengthResolver::new(space, &style);
+    let resolver = LengthResolver::new(space, style);
     let border_padding = resolver.border_padding;
     let inline_size = (!is_intrinsic)
       .then(|| resolver.inline_size_for_fragment(&mut |size_type| min_max_sizes(tree, size_type)));
@@ -474,12 +475,12 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     #[cfg(feature = "fragmentation")]
     let builder = {
       let mut builder =
-        BoxFragmentBuilder::new(space, &style, border_padding, input.break_token.clone());
+        BoxFragmentBuilder::new(space, style, border_padding, input.break_token.clone());
 
       builder.has_non_visible_block_overflow = tree.has_non_visible_block_overflow(node);
       setup_fragment_builder_for_fragmentation(
         space,
-        &style,
+        style,
         inline_size.unwrap_or_default(),
         &mut builder,
       );
@@ -517,7 +518,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let input = FragmentationLayoutInput::default();
     let mut needs_to_compute_min_max_sizes = false;
 
-    LengthResolver::new(space, &subgrid.style).inline_size_for_fragment(&mut |_| {
+    LengthResolver::new(space, tree.layout_style(node)).inline_size_for_fragment(&mut |_| {
       needs_to_compute_min_max_sizes = true;
       MinMaxSizesResult::default()
     });
@@ -641,7 +642,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     parent_gutter_size: LayoutUnit,
   ) -> LayoutUnit {
     calculate_gutter_size(
-      &self.style,
+      self.style,
       &self.grid_style,
       self.grid_available_size,
       direction,
@@ -752,7 +753,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let mut has_nested_subgrid = false;
 
     for &child in self.tree.child_nodes(self.node).iter() {
-      let child_style = Rc::clone(self.tree.layout_style_rc(child));
+      let child_style = self.tree.layout_style(child);
 
       if child_style.display == Display::None {
         continue;
@@ -767,8 +768,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       let item = GridItemData::new_in_grid(
         child,
         child_style,
-        &self.style,
-        &self.style,
+        self.style,
+        self.style,
         self.tree.is_replaced(child),
         line_resolver.has_standalone_axis(ForColumns),
         line_resolver.has_standalone_axis(ForRows),
@@ -778,16 +779,12 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       grid_items.append(item);
     }
 
-    let placement_styles: Vec<Rc<LayoutStyle>> = [Rc::clone(&self.style)]
-      .into_iter()
-      .chain(grid_items.iter().map(|item| Rc::clone(&item.style)))
-      .collect();
     let cached_placement_data = self
       .tree
       .node_state(self.node)
       .layout_grid
       .as_deref()
-      .and_then(|grid| grid.cached_placement_data(&placement_styles))
+      .and_then(|grid| grid.cached_placement_data())
       .filter(|placement_data| {
         !*must_invalidate_placement_cache && placement_data.line_resolver == *line_resolver
       })
@@ -797,7 +794,10 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     *must_invalidate_placement_cache |= cached_placement_data.is_none();
 
     let placement_data = cached_placement_data.unwrap_or_else(|| {
-      let item_styles: Vec<&LayoutStyle> = grid_items.iter().map(|item| &*item.style).collect();
+      let item_styles: Vec<&LayoutStyle> = grid_items
+        .iter()
+        .map(|item| self.tree.layout_style(item.node))
+        .collect();
       let placement_data = Rc::new(
         GridPlacement::new(&self.grid_style, Rc::clone(line_resolver))
           .run_auto_placement_algorithm(&item_styles),
@@ -808,7 +808,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         .node_state_mut(self.node)
         .layout_grid
         .get_or_insert_default()
-        .set_cached_placement_data(Rc::clone(&placement_data), placement_styles);
+        .set_cached_placement_data(Rc::clone(&placement_data));
       placement_data
     });
 
@@ -841,9 +841,9 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       for subgrid_item in subgrid_node.grid_items.iter() {
         let mut subgridded_item = GridItemData::new_in_grid(
           subgrid_item.node,
-          Rc::clone(&subgrid_item.style),
-          &current_item.style,
-          &self.style,
+          self.tree.layout_style(subgrid_item.node),
+          self.tree.layout_style(current_item.node),
+          self.style,
           self.tree.is_replaced(subgrid_item.node),
           current_item.must_consider_grid_items_for_column_sizing,
           current_item.must_consider_grid_items_for_row_sizing,
@@ -1092,7 +1092,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       range_indices.end.unwrap_or(0),
       self.gutter_size(direction, parent_track_collection.gutter_size),
       margins_for(
-        &self.style,
+        self.style,
         self.space.percentage_resolution_inline_size,
         self.direction(),
       ),
@@ -1252,7 +1252,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let direction = track_collection.direction;
     let geometry = GridTrackSizingAlgorithm::compute_first_set_geometry(
       track_collection,
-      &self.style,
+      self.style,
       self.available_size(direction),
       self.border_padding_start(direction),
     );
@@ -1274,7 +1274,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     let mut space = ConstraintSpace::for_child(
       self.space,
       containing_grid_area_size.inline_size,
-      item.style.direction,
+      self.tree.layout_style(item.node).direction,
     );
 
     space.is_new_formatting_context = true;
@@ -1303,7 +1303,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     containing_grid_area_size: AvailableLogicalSize,
   ) -> AvailableLogicalSize {
     let margins = margins_for(
-      &subgrid.style,
+      self.tree.layout_style(subgrid.node),
       containing_grid_area_size.inline_size,
       self.direction(),
     );
@@ -1424,7 +1424,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     direction: GridTrackSizingDirection,
     item: &mut GridItemData,
   ) -> LayoutUnit {
-    let item_style = Rc::clone(&item.style);
+    let item_style = self.tree.layout_style(item.node);
     let measure = {
       let (subgridded_item, parent_layout_data) = if item.is_subgridded_to_parent_grid {
         let subgridded_item_data = sizing_tree.lookup_subgridded_item_data(item);
@@ -1443,7 +1443,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       let track_collection = parent_layout_data.collection(direction);
       let (begin_set_index, end_set_index) = subgridded_item.set_indices(direction);
       let margins = margins_for(
-        &item_style,
+        item_style,
         space.percentage_resolution_inline_size,
         self.direction(),
       );
@@ -1504,7 +1504,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   ) -> LayoutUnit {
     let direction = measure.direction;
     let is_for_columns = direction == ForColumns;
-    let item_style = Rc::clone(&item.style);
+    let item_style = self.tree.layout_style(item.node);
     let special_spanning_criteria = !item.is_spanning_auto_minimum_track(direction)
       || (item.is_spanning_flexible_track(direction) && item.span_size(direction) > 1);
     let (main_length, min_length, overflow) = if is_for_columns {
@@ -1539,7 +1539,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       | LayoutLength::Calculated(_) => {}
     }
 
-    let resolver = LengthResolver::new(&measure.space, &item_style);
+    let resolver = LengthResolver::new(&measure.space, item_style);
 
     if !min_length.is_auto() || !overflow.is_clip_or_visible() || special_spanning_criteria {
       if !is_for_columns {
@@ -1622,7 +1622,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         subgrid_index,
         &measure.space,
       );
-      let block_size = LengthResolver::new(&measure.space, &item.style)
+      let block_size = LengthResolver::new(&measure.space, self.tree.layout_style(item.node))
         .block_size_for_fragment(
           Some(intrinsic_block_size),
           measure.space.available_inline_size,
@@ -1671,7 +1671,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         &measure.space,
       );
 
-      LengthResolver::new(&measure.space, &item.style)
+      LengthResolver::new(&measure.space, self.tree.layout_style(item.node))
         .min_and_max_content_contribution(&mut |_| MinMaxSizesResult::new(sizes, false))
     } else {
       self
@@ -1780,7 +1780,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
     let mut grid_items = take(&mut sizing_tree.node_mut(index).grid_items);
     let algorithm = GridTrackSizingAlgorithm::new(
-      &self.style,
+      self.style,
       self.grid_available_size,
       self.grid_min_available_size,
       sizing_constraint,
@@ -2016,7 +2016,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         range_indices.end.unwrap_or(0),
         self.gutter_size(direction, parent_track_collection.gutter_size),
         margins_for(
-          &self.style,
+          self.style,
           self.space.percentage_resolution_inline_size,
           self.direction(),
         ),
@@ -2174,7 +2174,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
             .0
         };
         let margins = margins_for(
-          &item.style,
+          self.tree.layout_style(item.node),
           space.percentage_resolution_inline_size,
           self.direction(),
         );
@@ -2196,7 +2196,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       // Blink's `MeasureAndStoreItemBaseline`. A column baseline is always synthesized.
       let has_synthesized_baseline = direction == ForColumns || result.first_baseline.is_none();
 
-      item.set_alignment_fallback(direction, has_synthesized_baseline);
+      item.set_alignment_fallback(
+        direction,
+        self.tree.layout_style(item.node),
+        has_synthesized_baseline,
+      );
       if !item.is_baseline_aligned(direction) {
         continue;
       }
@@ -2215,7 +2219,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     }
 
     self.space.is_initial_block_size_indefinite
-      && LengthResolver::new(self.space, &self.style)
+      && LengthResolver::new(self.space, self.style)
         .block_size_for_fragment(None, self.inline_size, None)
         .is_some()
   }
@@ -2231,7 +2235,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       .node_state(self.node)
       .layout_grid
       .as_deref()
-      .and_then(|grid| grid.last_placement_data())
+      .and_then(|grid| grid.cached_placement_data())
     {
       Some(placement_data) => Rc::clone(&placement_data.line_resolver),
       None => self.build_grid_line_resolver(None),
@@ -2331,7 +2335,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       && self.style.min_size.height.is_auto();
 
     if self.grid_available_size.block_size.is_none() || applies_auto_min_size {
-      let block_size = LengthResolver::new(self.space, &self.style)
+      let block_size = LengthResolver::new(self.space, self.style)
         .block_size_for_fragment(Some(intrinsic_block_size), self.inline_size, None)
         .unwrap_or(intrinsic_block_size);
       let content_block_size =
@@ -2419,7 +2423,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       let (space, mut containing_grid_area) =
         self.create_constraint_space_for_layout(item, layout_data, layout_subtree);
       let margins = margins_for(
-        &item.style,
+        self.tree.layout_style(item.node),
         space.percentage_resolution_inline_size,
         self.direction(),
       );
@@ -2546,11 +2550,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     for child in out_of_flow_children {
       let mut item = GridItemData::new(
         child,
-        Rc::clone(self.tree.layout_style_rc(child)),
-        &self.style,
+        self.tree.layout_style(child),
+        self.style,
         self.tree.is_replaced(child),
       );
-      let position = item.style.position;
+      let position = self.tree.layout_style(item.node).position;
       let containing_block_rect = ((claims.absolute && position == Position::Absolute)
         || (claims.fixed && position == Position::Fixed))
         .then(|| {
@@ -2559,6 +2563,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
             &grid_state.layout_data,
             padding_box_rect,
             &mut item,
+            self.tree.layout_style(child),
           )
         });
       let mut static_position = LogicalStaticPosition {
@@ -2610,8 +2615,8 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       (children, baselines),
     );
     let inline_size = self.inline_size.unwrap_or_default();
-    let style = Rc::clone(&self.style);
-    let mut resolver = LengthResolver::new(self.space, &style);
+    let style = self.style;
+    let mut resolver = LengthResolver::new(self.space, style);
 
     resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
 
@@ -2637,7 +2642,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     self.keep_break_token_data(grid_state, intrinsic_block_size, held_out_of_flow);
 
     let size = LogicalSize::new(inline_size, fragment_block_size);
-    let mut result = LayoutResult::of_box(size, &style, self.space);
+    let mut result = LayoutResult::of_box(size, style, self.space);
     result.content = Some(FragmentContent::Grid(Rc::new(geometry)));
 
     if self.space.cache_slot == CacheSlot::Layout {
@@ -2645,7 +2650,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     }
     out_of_flow = self.tree.lay_out_container_out_of_flow(
       (self.node, self.fragment_index()),
-      &self.style,
+      self.style,
       &mut result,
       self.space,
       out_of_flow,

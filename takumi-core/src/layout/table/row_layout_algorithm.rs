@@ -86,15 +86,15 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
     #[cfg(feature = "fragmentation")]
     let builder = {
       let node = data.structure.sections[section].rows[row].node;
-      let style = Rc::clone(tree.layout_style_rc(node));
+      let style = tree.layout_style(node);
       let mut builder = BoxFragmentBuilder::new(
         space,
-        &style,
+        style,
         LogicalBoxStrut::default(),
         input.break_token.clone(),
       );
 
-      setup_fragment_builder_for_fragmentation(space, &style, data.inline_size, &mut builder);
+      setup_fragment_builder_for_fragmentation(space, style, data.inline_size, &mut builder);
       builder
     };
 

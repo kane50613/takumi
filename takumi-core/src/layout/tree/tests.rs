@@ -1,7 +1,8 @@
 use std::{rc::Rc, str::FromStr, sync::Arc};
 
 use super::{
-  NodeOrigin, RecentStyles, RenderNode, style_resolver::registered_custom_property_parent_style,
+  LayoutTree, NodeOrigin, RecentStyles, RenderNode,
+  style_resolver::registered_custom_property_parent_style,
 };
 #[cfg(feature = "fragmentation")]
 use crate::style::{
@@ -218,7 +219,7 @@ fn a_flex_or_grid_item_keeps_its_computed_float_and_lays_out_without_it() {
       Node::container([Node::container([]).with_class_name("float")]).with_class_name(parent),
     );
     let child = &tree.children.as_deref().expect("children")[0];
-    let layout_float = child.layout_box_style(&child.context.sizing).float;
+    let layout_float = child.layout_style.as_ref().expect("resolved item").float;
 
     assert_eq!(child.context.style.base_data.float, Float::Left, "{parent}");
     assert_eq!(layout_float != LayoutFloat::None, item_floats, "{parent}");
@@ -1015,4 +1016,42 @@ fn boxes_share_one_alternative_text() {
   let shared = alternative_texts(r#"url(a.png) "x" / "y""#);
 
   assert!(matches!(shared.as_slice(), [Some(a), Some(b)] if Rc::ptr_eq(a, b)));
+}
+
+#[test]
+fn inline_table_styles_survive_attachment_and_subtree_layout() {
+  let context = BoxStyle::builder()
+    .fonts(Fonts::default().snapshot())
+    .sizing(
+      SizingContext::builder()
+        .viewport(Viewport::default())
+        .build(),
+    )
+    .stylesheet(Arc::new(parse_stylesheet(
+      ".t {display:inline-table; border-collapse:collapse; padding:8px}
+       .c {display:table-cell; width:40px; border:4px solid}",
+    )))
+    .build();
+  let root = RenderNode::from_node(
+    &context,
+    Node::container([
+      Node::container([Node::container([]).with_class_name("c")]).with_class_name("t")
+    ]),
+  );
+  let table = &root.children.as_deref().expect("inline children")[0];
+  let mut tree = LayoutTree::from_render_node(&root);
+  let table_id = tree.atomic_inline_node(table);
+  let cell = tree.table_structure(table_id).expect("table").sections[0].rows[0].cells[0].node;
+  let style = tree.layout_style(cell);
+  assert!(style.size.width.is_auto());
+  assert_eq!(style.border.left, 2.0);
+  let subtree = LayoutTree::from_render_node(table);
+  let local = subtree
+    .table_structure(table.id_of(table))
+    .expect("table")
+    .sections[0]
+    .rows[0]
+    .cells[0]
+    .node;
+  assert!(std::ptr::eq(style, subtree.layout_style(local)));
 }
