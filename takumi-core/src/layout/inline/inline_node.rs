@@ -293,34 +293,6 @@ impl<'c> InlineNode<'c> {
     data
   }
 
-  /// The items of `source`'s text, which [`InlineData::compact`](super::inline_node_data::InlineData::compact) let go of.
-  pub(super) fn prepare_text(
-    self,
-    source: &'c RenderNode,
-    shape: Option<Rc<ShapeResult>>,
-  ) -> InlineNodeData<'c> {
-    let Some(text) = source.own_text() else {
-      return self.prepare_layout();
-    };
-    let mut item = InlineItem::new(
-      InlineItemType::Text,
-      0,
-      text.len(),
-      Some(LayoutObject::Text(source)),
-    );
-    item.shape_result = shape;
-    let mut data = InlineNodeData {
-      text_content: text.to_owned(),
-      items: vec![item],
-      ..InlineNodeData::default()
-    };
-    self.segment_script_runs(&mut data);
-    if data.items[0].shape_result.is_none() {
-      self.shape_text(&mut data);
-    }
-    data
-  }
-
   /// Blink's `SegmentText`, without font orientation.
   fn segment_text(self, data: &mut InlineNodeData<'c>) {
     self.segment_bidi_runs(data);

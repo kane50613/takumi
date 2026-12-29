@@ -539,7 +539,7 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         let sizes = tree
           .compute_min_max_sizes(cell.node, &space, SizeType::Intrinsic)
           .sizes;
-        tree.compact_cell_text(cell.node);
+        tree.measure_cell_text(cell.node);
         #[cfg(feature = "fragmentation")]
         tree.release_unplaced_batch();
 

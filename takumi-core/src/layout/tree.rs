@@ -1036,8 +1036,8 @@ impl LayoutTree<'_> {
         continue;
       }
       state.cache.release_measures();
-      if matches!(state.inline_data, InlineData::Prepared(_)) {
-        state.inline_data = InlineData::Empty;
+      if state.inline_data.can_release() {
+        state.inline_data = InlineData::default();
       }
       self.render_nodes[index].item_shapes.clear();
     }
@@ -1094,7 +1094,7 @@ impl LayoutTree<'_> {
         }
 
         self.nodes[usize::from(node)].cache.release_all();
-        self.nodes[usize::from(node)].inline_data = InlineData::Empty;
+        self.nodes[usize::from(node)].inline_data = InlineData::default();
         self.tables.remove(&usize::from(node));
         self.table_columns.remove(&usize::from(node));
         self.repeated_roots.remove(&node);
@@ -1260,7 +1260,7 @@ impl<'r> LayoutTree<'r> {
   pub(crate) fn inline_node_data(&mut self, index: usize) -> Rc<InlineNodeData<'r>> {
     self.assert_not_released(index, "inline items");
     #[cfg(feature = "fragmentation")]
-    if !matches!(self.nodes[index].inline_data, InlineData::Prepared(_)) {
+    if !self.nodes[index].inline_data.can_release() {
       self.note_measured(index);
     }
     self.nodes[index]
@@ -1268,8 +1268,8 @@ impl<'r> LayoutTree<'r> {
       .prepare(InlineNode::new(self.render_nodes[index]))
   }
 
-  /// Lets go of the prepared text of the cell `node` when one line of it measures the cell.
-  pub(super) fn compact_cell_text(&mut self, node: NodeId) {
+  /// Keeps the line that measures the cell with the items layout will use.
+  pub(super) fn measure_cell_text(&mut self, node: NodeId) {
     let render_node = self.render_node(node);
     let style = self.layout_style(node);
     if !style.contains_inline_size()
@@ -1280,7 +1280,7 @@ impl<'r> LayoutTree<'r> {
       self
         .node_state_mut(node)
         .inline_data
-        .compact(InlineNode::new(render_node));
+        .measure_line(InlineNode::new(render_node));
     }
   }
 

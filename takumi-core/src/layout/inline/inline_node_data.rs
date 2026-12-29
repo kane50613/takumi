@@ -5,7 +5,7 @@ use std::{
   cell::{Cell, OnceCell, RefCell},
   fmt::{self, Debug, Formatter},
   ops::Range,
-  rc::{Rc, Weak},
+  rc::Rc,
 };
 
 use rustc_hash::FxHashMap;
@@ -19,11 +19,8 @@ use super::{
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
-  fonts::{
-    font::Font, font_description::FontDescription, font_height::FontHeight,
-    shaping::shape_result::ShapeResult,
-  },
-  layout::{min_max_sizes::MinMaxSizes, tree::RenderNode},
+  fonts::{font::Font, font_description::FontDescription, font_height::FontHeight},
+  layout::min_max_sizes::MinMaxSizes,
   layout_unit::LayoutUnit,
   style::Direction as TextDirection,
   text::{
@@ -35,23 +32,15 @@ use crate::{
 
 /// What a box keeps of its inline content between layouts.
 #[derive(Default)]
-pub(crate) enum InlineData<'c> {
-  #[default]
-  Empty,
-  Prepared(Rc<InlineNodeData<'c>>),
-  /// One unchanged text item. Only the font's cache can keep its glyphs alive.
-  Text {
-    source: &'c RenderNode,
-    shape: Weak<ShapeResult>,
-    width: LayoutUnit,
-    metrics: FontHeight,
-  },
+pub(crate) struct InlineData<'c> {
+  data: Option<Rc<InlineNodeData<'c>>>,
+  line: Option<(LayoutUnit, FontHeight)>,
 }
 
 impl<'c> InlineData<'c> {
-  /// Keeps only what an unbroken line needs of text that can be prepared again from its node.
-  pub(crate) fn compact(&mut self, node: InlineNode<'c>) {
-    let Self::Prepared(data) = self else {
+  /// Keep the measured line with the items that supplied its metrics until the cell is laid out.
+  pub(crate) fn measure_line(&mut self, node: InlineNode<'c>) {
+    let Some(data) = &self.data else {
       return;
     };
     let [item] = data.items.as_slice() else {
@@ -75,38 +64,29 @@ impl<'c> InlineData<'c> {
     if let Some(metrics) = node.unbroken_line(data)
       && let Some(shape) = &item.shape_result
     {
-      *self = Self::Text {
-        source,
-        width: shape.snapped_width(),
-        metrics,
-        // A weak reference to an unshared result would only keep its allocation.
-        shape: if Rc::strong_count(shape) > 1 {
-          Rc::downgrade(shape)
-        } else {
-          Weak::new()
-        },
-      };
+      self.line = Some((shape.snapped_width(), metrics));
     }
   }
 
   /// The width and height of the text on one line, when it is all the box holds.
   pub(crate) fn unbroken_line(&self) -> Option<(LayoutUnit, FontHeight)> {
-    let Self::Text { width, metrics, .. } = self else {
-      return None;
-    };
-    Some((*width, *metrics))
+    self.line
+  }
+
+  /// A measured cell still needs its items until layout takes the line.
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn can_release(&self) -> bool {
+    self.data.is_some() && self.line.is_none()
   }
 
   /// The prepared items of `node`, kept for its next layout.
   pub(crate) fn prepare(&mut self, node: InlineNode<'c>) -> Rc<InlineNodeData<'c>> {
-    let data = match self {
-      Self::Prepared(data) => return Rc::clone(data),
-      Self::Text { source, shape, .. } => node.prepare_text(source, shape.upgrade()),
-      Self::Empty => node.prepare_layout(),
-    };
-    let data = Rc::new(data);
-    *self = Self::Prepared(Rc::clone(&data));
-    data
+    self.line = None;
+    Rc::clone(
+      self
+        .data
+        .get_or_insert_with(|| Rc::new(node.prepare_layout())),
+    )
   }
 }
 
@@ -320,5 +300,26 @@ impl Debug for StyleFonts {
     f.debug_struct("StyleFonts")
       .field("len", &self.fonts.borrow().len())
       .finish()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::rc::Rc;
+
+  use super::{InlineData, InlineNode};
+  use crate::layout::{inline::testing::render_tree, node::Node};
+
+  #[test]
+  fn laying_out_a_measured_cell_reuses_its_items() {
+    let block = render_tree([Node::text("Ledger")], "");
+    let node = InlineNode::new(&block);
+    let mut inline = InlineData::default();
+    let measured = inline.prepare(node);
+    inline.measure_line(node);
+    assert!(inline.unbroken_line().is_some());
+    let laid_out = inline.prepare(node);
+    assert!(Rc::ptr_eq(&measured, &laid_out));
+    assert!(inline.unbroken_line().is_none());
   }
 }
