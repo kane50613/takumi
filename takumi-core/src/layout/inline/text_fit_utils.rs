@@ -13,7 +13,7 @@ use super::{
   inline_node::InlineNode,
   inline_node_data::InlineNodeData,
   line_info::LineInfo,
-  logical_line_item::LogicalLineItem,
+  line_item::LineText,
   text_fit_scale::TextFitScale,
 };
 use crate::{
@@ -197,23 +197,12 @@ fn scaled_font(font: &Font, scale_factor: f32, resources: &RenderResources) -> R
 /// visits the inline leaves of its fragment items, each with the item holding its text.
 fn line_texts<'l, 'a, 'c>(
   line: &'l LineBoxFragment<'a, 'c>,
-  items: &'a [InlineItem<'c>],
-) -> impl Iterator<Item = (&'a InlineItem<'c>, &'l LogicalLineItem<'a, 'c>)> {
-  line
-    .items
-    .children
-    .iter()
-    .filter(|child| child.shape_result.is_some())
-    .filter_map(|child| {
-      let item = child.inline_item.or_else(|| {
-        items.iter().find(|item| {
-          item.start_offset() <= child.text_offset.start
-            && child.text_offset.end <= item.end_offset()
-        })
-      })?;
+) -> impl Iterator<Item = (&'a InlineItem<'c>, &'l LineText<'a, 'c>, LayoutUnit)> {
+  line.items.iter().filter_map(|child| {
+    let text = child.text().filter(|text| text.shape_result.is_some())?;
 
-      Some((item, child))
-    })
+    Some((text.item?, text, child.inline_size))
+  })
 }
 
 /// Blink's `ComputeAdditionalPaintTimeScale`: the paint-time scale that fills the line after its
@@ -228,7 +217,7 @@ fn compute_additional_paint_time_scale(
 ) -> f32 {
   let mut flexible_total_size = LayoutUnit::ZERO;
 
-  for (item, child) in line_texts(line, &fit_shaper.items_data.items) {
+  for (item, text, _) in line_texts(line) {
     if item.is_forced_line_break() {
       continue;
     }
@@ -237,14 +226,14 @@ fn compute_additional_paint_time_scale(
       continue;
     };
     let font = scaled_font(&object.context().inline_font(), scale, &context.resources);
-    let shape_result = match &child.text_content {
-      Some(text) => HarfBuzzShaper::new(text).shape_all(&font, item.direction()),
+    let shape_result = match &text.generated {
+      Some(generated) => HarfBuzzShaper::new(generated).shape_all(&font, item.direction()),
       None => {
         fit_shaper
           .shape(
             item,
-            child.text_offset.start,
-            child.text_offset.end,
+            text.range.start,
+            text.range.end,
             &font,
             &font.description,
           )
@@ -301,7 +290,7 @@ impl<'c> InlineNode<'c> {
       let mut flexible_total_size_including_letter_spacing = LayoutUnit::ZERO;
       let mut did_reshape = false;
 
-      for (item, child) in line_texts(line, &fit_shaper.items_data.items) {
+      for (item, text, inline_size) in line_texts(line) {
         if item.is_forced_line_break() {
           continue;
         }
@@ -312,11 +301,11 @@ impl<'c> InlineNode<'c> {
         let font = object.context().inline_font();
 
         // Generated text, such as a hyphen, takes no spacing.
-        if child.text_content.is_none() && has_fixed_spacing(&font.description) {
+        if text.generated.is_none() && has_fixed_spacing(&font.description) {
           let (nospacing_shape, _) = fit_shaper.shape(
             item,
-            child.text_offset.start,
-            child.text_offset.end,
+            text.range.start,
+            text.range.end,
             &font,
             &percentage_spacing_description(&font.description),
           );
@@ -324,10 +313,10 @@ impl<'c> InlineNode<'c> {
           did_reshape = true;
           flexible_total_size += nospacing_shape.snapped_width().clamp_negative_to_zero();
         } else {
-          flexible_total_size += child.inline_size;
+          flexible_total_size += inline_size;
         }
 
-        flexible_total_size_including_letter_spacing += child.inline_size;
+        flexible_total_size_including_letter_spacing += inline_size;
       }
 
       if flexible_total_size == LayoutUnit::ZERO
@@ -608,19 +597,18 @@ mod tests {
         .map(|line| {
           let items = line
             .items
-            .children
             .iter()
-            .filter(|item| item.shape_result.is_some())
-            .map(|item| {
-              let scale = item.text_fit_scale.as_ref();
+            .filter_map(|item| {
+              let text = item.text().filter(|text| text.shape_result.is_some())?;
+              let scale = text.text_fit_scale.as_ref();
 
-              (
+              Some((
                 scale.map_or(1.0, |scale| scale.scale),
                 scale
                   .and_then(|scale| scale.font.as_ref())
                   .map_or(10.0, |font| font.description.fallback.computed_size),
                 item.inline_size.to_float(),
-              )
+              ))
             })
             .collect();
 

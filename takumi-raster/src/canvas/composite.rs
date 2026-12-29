@@ -1,593 +1,483 @@
-use std::ops::Range;
-
-use crate::pixmap::PixmapMut;
-use takumi_core::geometry::{Point, Rect, Size};
-
+//! A shape on the destination grid. Paint supplies pixels, coverage and clip limit where they land.
 use super::{
-  MASK_RUN, MaskSamplingOptions, MaskView, PaintSource,
-  blit::{OverlayBounds, active_span, blend_row_masked},
-  mask::MaskRow,
-  paint_source::ResolvedSource,
+  GradientRows, MASK_RUN, MaskView, PaintSource, SamplingOptions,
+  blit::{HighpBlend, RowBlend, active_span},
+  paint_source::RowSource,
   whole_pixel_translation,
 };
 use crate::{
-  Placement,
-  blend::{blend_premultiplied_pixel, blend_premultiplied_pixel_covered},
-  mul_div_255,
-  resources::image_buffer::composite_premultiplied_over_row,
+  Placement, mul_div_255,
+  pixmap::{PixmapMut, PixmapRef},
+  resources::image_buffer::premultiplied_or_transparent,
   sampler::{Bilerp, ScaledRows, interpolate},
+  shader::{ShadedPixel, Shader},
   source_over::{
-    composite_premultiplied_over_run, composite_scaled_color_over_run, scale_premultiplied_pixel,
+    composite_premultiplied_over_color, composite_premultiplied_over_run,
+    composite_scaled_color_over_run, scale_premultiplied_pixel,
   },
-  style::{Affine, BlendMode, ImageScalingAlgorithm},
+  style::BlendMode,
 };
+use std::ops::Range;
+use takumi_core::geometry::{Point, Rect};
 
-#[derive(Clone, Copy)]
-struct DestRegion {
-  bounds: OverlayBounds,
-  canvas_width: usize,
-  mask_stride: usize,
+pub(crate) enum Paint<'a> {
+  Solid([u8; 4]),
+  #[cfg(feature = "svg")]
+  Shader(&'a Shader<'a>),
+  Image(PaintSource<'a>, SamplingOptions),
+  Layer(PixmapRef<'a>, u8),
+  Tile(PaintSource<'a>),
 }
 
-impl DestRegion {
-  /// The part of `placement` inside a `canvas`-sized pixmap, or `None` when
-  /// they do not overlap.
-  fn new(canvas: Size<u32>, placement: Placement) -> Option<Self> {
-    let bounds = OverlayBounds::new(
-      canvas,
-      Point {
-        x: placement.left as f32,
-        y: placement.top as f32,
-      },
-      Size::new(placement.width, placement.height),
-    )?;
+#[derive(Clone, Copy)]
+pub(crate) struct Fill<'a> {
+  pub placement: Placement,
+  pub coverage: Option<&'a [u8]>,
+  pub clip: Option<MaskView<'a>>,
+  pub mode: BlendMode,
+}
 
-    Some(Self {
-      bounds,
-      canvas_width: canvas.width as usize,
-      mask_stride: placement.width as usize,
-    })
+/// The slice of a canvas row inside the clip, indexed from the visible part of the shape.
+struct Row<'a> {
+  dst: &'a mut [[u8; 4]],
+  offset: usize,
+  shape: Option<&'a [u8]>,
+  clip: Option<&'a [u8]>,
+}
+
+impl<'a> Fill<'a> {
+  #[optimize(speed)]
+  pub(crate) fn paint(self, target: &mut PixmapMut<'_>, paint: Paint<'_>) {
+    let p = self.placement;
+    let Some(bounds) = p.clamp_to(target.size()) else {
+      return;
+    };
+    if self.coverage.is_some_and(<[u8]>::is_empty) {
+      return;
+    }
+    let width = bounds.width as usize;
+    let mut raster = None;
+    let mut buffer = Vec::new();
+    let mut merged = Vec::new();
+    let mode = self.mode;
+    let rows = match paint {
+      Paint::Solid(color)
+      | Paint::Tile(PaintSource::Color(color, _))
+      | Paint::Image(PaintSource::Color(color, _), _) => {
+        if color[3] == 0 {
+          return;
+        }
+        if mode == BlendMode::Normal {
+          return self.walk(target, bounds, |_, row| row.solid(color));
+        }
+        RowSource::Constant(color)
+      }
+      Paint::Layer(image, alpha) => {
+        return self.copy(target, bounds, image, -p.left, -p.top, alpha);
+      }
+      Paint::Tile(PaintSource::Pixmap(image)) => {
+        return self.copy(target, bounds, image, -p.left, -p.top, 255);
+      }
+      #[cfg(feature = "svg")]
+      Paint::Shader(Shader::Solid(color)) if self.clip.is_none() => {
+        return self.walk(target, bounds, |_, row| row.solid(*color));
+      }
+      #[cfg(feature = "svg")]
+      Paint::Shader(shader) => {
+        return self.shader(target, bounds, shader, Point::new(p.left, p.top));
+      }
+      Paint::Tile(PaintSource::Gradient(tile)) if mode == BlendMode::Normal => {
+        return self.shader(target, bounds, &tile.shader, tile.origin);
+      }
+      Paint::Tile(source) => source.rows((bounds.left - self.placement.left) as u32, bounds.width),
+      Paint::Image(source, sampling) => {
+        let transform = sampling.logical_to_source;
+        if mode == BlendMode::Normal
+          && self.coverage.is_some()
+          && let PaintSource::Pixmap(image) = source
+          && let Some(offset) = whole_pixel_translation(transform)
+        {
+          let dx = offset.x as i32;
+          let dy = offset.y as i32;
+          let Some(visible) = Placement::from_bounds(
+            bounds.left.max(dx.saturating_neg()),
+            bounds.top.max(dy.saturating_neg()),
+            bounds
+              .right()
+              .min((image.width() as i32).saturating_sub(dx)),
+            bounds
+              .bottom()
+              .min((image.height() as i32).saturating_sub(dy)),
+          ) else {
+            return;
+          };
+          return self.copy(target, visible, image, dx, dy, 255);
+        }
+        let source = source.resolve_for_sampling(
+          || self.sampled_pixels(bounds),
+          sampling.algorithm,
+          &mut raster,
+        );
+        let local = self.coverage.is_none();
+        let (left, top) = if local { (0, 0) } else { (p.left, p.top) };
+        let bilerp = Bilerp::for_draw(
+          Rect::from_xywh(left as f32, top as f32, p.width as f32, p.height as f32),
+          transform,
+        );
+        let x = if local {
+          (bounds.left - self.placement.left) as f32
+        } else {
+          bounds.left as f32
+        } + 0.5;
+        let scaled = ScaledRows::new(source, transform, sampling.algorithm, bilerp, x, width);
+        buffer.resize(width, [0; 4]);
+        return self.walk(target, bounds, |y, row| {
+          let y = if local { y - self.placement.top } else { y } as f32 + 0.5;
+          if let Some(scaled) = &scaled {
+            scaled.fill(y, &mut buffer);
+          } else {
+            let start = transform.transform_point(x, y);
+            match source {
+              PaintSource::Pixmap(image)
+                if sampling.algorithm != crate::style::ImageScalingAlgorithm::Pixelated =>
+              {
+                row.sample(&mut buffer, transform, start, |u, v| {
+                  bilerp.sample(image.pixels(), image.width(), image.height(), u, v)
+                });
+              }
+              _ => row.sample(&mut buffer, transform, start, |u, v| {
+                interpolate(source, sampling.algorithm, bilerp, u, v).unwrap_or_default()
+              }),
+            }
+          }
+          row.sampled(mode, &mut buffer, &mut merged);
+        });
+      }
+    };
+    buffer.resize(width, [0; 4]);
+    self.walk(target, bounds, |y, row| {
+      rows.fill((y - self.placement.top) as u32, &mut buffer);
+      row.blend(&mode, &buffer, &mut merged);
+    });
   }
 
-  fn span(&self) -> usize {
-    self.bounds.width() as usize
+  fn copy(
+    self,
+    target: &mut PixmapMut<'_>,
+    bounds: Placement,
+    image: PixmapRef<'_>,
+    dx: i32,
+    dy: i32,
+    alpha: u8,
+  ) {
+    let mut scaled = Vec::new();
+    let mut merged = Vec::new();
+    self.walk(target, bounds, |y, row| {
+      let start = (y + dy) as usize * image.width() as usize + (bounds.left + dx) as usize;
+      let mut src = &image.pixels()[start..][..bounds.width as usize];
+      if alpha != 255 {
+        scaled.clear();
+        scaled.extend(
+          src
+            .iter()
+            .map(|&pixel| scale_premultiplied_pixel(pixel, alpha)),
+        );
+        src = &scaled;
+      }
+      row.blend(&self.mode, src, &mut merged)
+    });
   }
 
-  fn dst_row(&self, dest_y: i32) -> Range<usize> {
-    let start = dest_y as usize * self.canvas_width + self.bounds.x_min as usize;
-
-    start..start + self.span()
+  fn shape(self, bounds: Placement, y: i32) -> Option<&'a [u8]> {
+    let coverage = self.coverage?;
+    let start = (y - self.placement.top) as usize * self.placement.width as usize
+      + (bounds.left - self.placement.left) as usize;
+    Some(&coverage[start..][..bounds.width as usize])
   }
 
-  fn mask_row(&self, dest_y: i32) -> Range<usize> {
-    let start =
-      (dest_y - self.bounds.offset_y) as usize * self.mask_stride + self.bounds.source_x() as usize;
-
-    start..start + self.span()
-  }
-
-  /// How many pixels [`PixelSampler::sample_into`] reads the source for under `mask`.
-  fn sampled_pixels(&self, mask: &[u8]) -> u64 {
-    (self.bounds.y_min..self.bounds.y_max)
-      .map(|dest_y| active_span(&mask[self.mask_row(dest_y)]).len() as u64)
+  fn sampled_pixels(self, bounds: Placement) -> u64 {
+    if self.coverage.is_none() {
+      return u64::from(bounds.width) * u64::from(bounds.height);
+    }
+    (bounds.top..bounds.bottom())
+      .map(|y| {
+        self
+          .shape(bounds, y)
+          .map_or(0, |a| active_span(a).len() as u64)
+      })
       .sum()
   }
-}
 
-#[derive(Clone, Copy)]
-pub(super) struct Options<'a> {
-  pub placement: Placement,
-  pub sampling: MaskSamplingOptions,
-  pub mode: BlendMode,
-  pub combined_mask: Option<MaskView<'a>>,
-}
-
-impl Options<'_> {
-  /// The bilinear stage the draw over its mask's placement samples the source with.
-  fn bilerp(&self) -> Bilerp {
-    let Placement {
-      left,
-      top,
-      width,
-      height,
-    } = self.placement;
-
-    Bilerp::for_draw(
-      Rect::from_xywh(left as f32, top as f32, width as f32, height as f32),
-      self.sampling.canvas_to_source,
-    )
-  }
-}
-
-#[optimize(speed)]
-pub(super) fn constant(
-  pixmap: &mut PixmapMut<'_>,
-  mask: &[u8],
-  placement: Placement,
-  color: [u8; 4],
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-) {
-  if color[3] == 0 {
-    return;
-  }
-
-  let Some(region) = DestRegion::new(pixmap.size(), placement) else {
-    return;
-  };
-  let pixels = pixmap.pixels_mut();
-  if mode == BlendMode::Normal {
-    match combined_mask {
-      None => constant_normal(pixels, mask, color, region),
-      Some(clip) => constant_clipped(pixels, mask, color, clip, region),
-    }
-    return;
-  }
-
-  constant_general(pixels, mask, color, mode, combined_mask, region);
-}
-
-#[optimize(speed)]
-pub(super) fn source(
-  pixmap: &mut PixmapMut<'_>,
-  mask: &[u8],
-  source: PaintSource<'_>,
-  options: Options<'_>,
-) {
-  if mask.is_empty() {
-    return;
-  }
-
-  if let Some(color) = source.premultiplied_constant() {
-    constant(
-      pixmap,
-      mask,
-      options.placement,
-      color,
-      options.mode,
-      options.combined_mask,
-    );
-    return;
-  }
-
-  let Some(region) = DestRegion::new(pixmap.size(), options.placement) else {
-    return;
-  };
-
-  if options.mode == BlendMode::Normal
-    && try_translation_blit(pixmap, mask, source, &options, region)
-  {
-    return;
-  }
-
-  source_general(pixmap, mask, source, &options, region);
-}
-
-#[inline]
-fn constant_normal(pixels: &mut [[u8; 4]], mask: &[u8], color: [u8; 4], region: DestRegion) {
-  for dest_y in region.bounds.y_min..region.bounds.y_max {
-    let dst = &mut pixels[region.dst_row(dest_y)];
-    let mask_row = &mask[region.mask_row(dest_y)];
-    let (dst_runs, dst_tail) = dst.as_chunks_mut::<MASK_RUN>();
-    let (mask_runs, mask_tail) = mask_row.as_chunks::<MASK_RUN>();
-
-    for (dst, mask) in dst_runs.iter_mut().zip(mask_runs) {
-      match u64::from_ne_bytes(*mask) {
-        0 => {}
-        u64::MAX if color[3] == u8::MAX => dst.fill(color),
-        u64::MAX => constant_full_over(dst, color),
-        _ => constant_over(dst, mask, color),
-      }
-    }
-    constant_over(dst_tail, mask_tail, color);
-  }
-}
-
-/// `color` over a run of `dst` it covers whole, [`constant_over`] without scaling by a full mask.
-#[inline(always)]
-fn constant_full_over(dst: &mut [[u8; 4]; MASK_RUN], color: [u8; 4]) {
-  composite_premultiplied_over_row(dst, &[color; MASK_RUN]);
-}
-
-/// `color` scaled by `mask` over `dst`, both at most a [`MASK_RUN`] long.
-#[inline(always)]
-fn constant_over(dst: &mut [[u8; 4]], mask: &[u8], color: [u8; 4]) {
-  if let (Ok(run), Ok(alphas)) = (
-    <&mut [[u8; 4]; MASK_RUN]>::try_from(&mut *dst),
-    <&[u8; MASK_RUN]>::try_from(mask),
-  ) {
-    return composite_scaled_color_over_run(run, alphas, color);
-  }
-
-  composite_premultiplied_over_run(
-    dst,
-    mask
-      .iter()
-      .map(|&alpha| scale_premultiplied_pixel(color, alpha)),
-  );
-}
-
-/// [`constant_general`]'s normal-mode source-over under `clip`, a run of pixels at a time.
-fn constant_clipped(
-  pixels: &mut [[u8; 4]],
-  mask: &[u8],
-  color: [u8; 4],
-  clip: MaskView<'_>,
-  region: DestRegion,
-) {
-  for dest_y in region.bounds.y_min..region.bounds.y_max {
-    let (first, clip_row) = clip.row(dest_y, region.bounds.x_min).covered(region.span());
-    let dst = &mut pixels[region.dst_row(dest_y)][first..][..clip_row.len()];
-    let mask_row = &mask[region.mask_row(dest_y)][first..][..clip_row.len()];
-    let (dst_runs, dst_tail) = dst.as_chunks_mut::<MASK_RUN>();
-    let (mask_runs, mask_tail) = mask_row.as_chunks::<MASK_RUN>();
-    let (clip_runs, clip_tail) = clip_row.as_chunks::<MASK_RUN>();
-
-    for ((dst, mask), clip) in dst_runs.iter_mut().zip(mask_runs).zip(clip_runs) {
-      match (u64::from_ne_bytes(*mask), u64::from_ne_bytes(*clip)) {
-        (0, _) | (_, 0) => {}
-        (u64::MAX, u64::MAX) if color[3] == u8::MAX => dst.fill(color),
-        (u64::MAX, u64::MAX) => constant_full_over(dst, color),
-        _ => constant_clipped_over(dst, mask, clip, color),
-      }
-    }
-    constant_clipped_over(dst_tail, mask_tail, clip_tail, color);
-  }
-}
-
-/// `color` scaled by `mask`, then by `clip`, over `dst`, all at most a [`MASK_RUN`] long.
-#[inline(always)]
-fn constant_clipped_over(dst: &mut [[u8; 4]], mask: &[u8], clip: &[u8], color: [u8; 4]) {
-  composite_premultiplied_over_run(
-    dst,
-    mask.iter().zip(clip).map(|(&alpha, &clip)| {
-      scale_premultiplied_pixel(scale_premultiplied_pixel(color, alpha), clip)
-    }),
-  );
-}
-
-#[inline]
-fn constant_general(
-  pixels: &mut [[u8; 4]],
-  mask: &[u8],
-  color: [u8; 4],
-  mode: BlendMode,
-  combined_mask: Option<MaskView<'_>>,
-  region: DestRegion,
-) {
-  let DestRegion {
-    bounds,
-    canvas_width,
-    mask_stride,
-  } = region;
-
-  for dest_y in bounds.y_min..bounds.y_max {
-    let combined_row = combined_mask.map(|view| view.row(dest_y, bounds.x_min));
-    if combined_row.is_some_and(|row| row.is_empty()) {
-      continue;
-    }
-
-    let mask_y = (dest_y - bounds.offset_y) as usize;
-    let dst_row = dest_y as usize * canvas_width;
-    let mask_row = mask_y * mask_stride;
-    for (i, dest_x) in (bounds.x_min..bounds.x_max).enumerate() {
-      let alpha = mask[mask_row + (dest_x - bounds.offset_x) as usize];
-      if alpha == 0 {
-        continue;
-      }
-
-      blend_clipped(
-        &mut pixels[dst_row + dest_x as usize],
-        color,
-        alpha,
-        combined_row.map_or(u8::MAX, |row| row.alpha_at_offset(i)),
-        mode,
+  /// All paints address the same destination, shape and clip slices.
+  #[inline]
+  #[optimize(speed)]
+  fn walk(self, target: &mut PixmapMut<'_>, bounds: Placement, mut draw: impl FnMut(i32, Row<'_>)) {
+    let stride = target.width();
+    let pixels = target.pixels_mut();
+    let width = bounds.width as usize;
+    for y in bounds.top..bounds.bottom() {
+      let (offset, clip) = match self.clip {
+        None => (0, None),
+        Some(view) => {
+          let (first, alpha) = view.covered(y, bounds.left, width);
+          if alpha.is_empty() {
+            continue;
+          }
+          (first, Some(alpha))
+        }
+      };
+      let len = clip.map_or(width, <[u8]>::len);
+      let start = y as usize * stride as usize + bounds.left as usize + offset;
+      let shape = self.shape(bounds, y).map(|a| &a[offset..][..len]);
+      // A fully covered row has exactly the same pixels as an unmasked fill.
+      let full = |alpha: &[u8]| {
+        let (runs, tail) = alpha.as_chunks::<MASK_RUN>();
+        runs.iter().all(|run| u64::from_ne_bytes(*run) == u64::MAX)
+          && tail.iter().all(|&a| a == 255)
+      };
+      let (shape, clip) = if len == width && shape.is_none_or(full) && clip.is_none_or(full) {
+        (None, None)
+      } else {
+        (shape, clip)
+      };
+      draw(
+        y,
+        Row {
+          dst: &mut pixels[start..][..len],
+          offset,
+          shape,
+          clip,
+        },
       );
     }
   }
+
+  fn shader(
+    self,
+    target: &mut PixmapMut<'_>,
+    bounds: Placement,
+    shader: &Shader,
+    mut origin: Point<i32>,
+  ) {
+    origin.x += bounds.left - self.placement.left;
+    if self.mode == BlendMode::Normal
+      && self.coverage.is_none()
+      && self.clip.is_none()
+      && shader.is_opaque()
+    {
+      let rows = GradientRows::new(shader, origin, bounds.width, bounds.height);
+      return self.walk(target, bounds, |y, row| {
+        rows.fill((y - self.placement.top) as u32, 0, row.dst)
+      });
+    }
+    if shader.draws_in_highp(self.mode) {
+      self.shade(
+        target,
+        bounds,
+        shader,
+        origin,
+        HighpBlend {
+          mode: self.mode,
+          dithered: shader.dithers(),
+        },
+      );
+    } else {
+      self.shade(target, bounds, shader, origin, self.mode);
+    }
+  }
+
+  #[optimize(speed)]
+  fn shade<B: RowBlend>(
+    self,
+    target: &mut PixmapMut<'_>,
+    bounds: Placement,
+    shader: &Shader,
+    origin: Point<i32>,
+    blend: B,
+  ) where
+    B::Pixel: ShadedPixel,
+  {
+    let rows = GradientRows::<B::Pixel>::new(shader, origin, bounds.width, bounds.height);
+    let mut buffer = vec![B::Pixel::default(); bounds.width as usize];
+    let mut merged = Vec::new();
+    self.walk(target, bounds, |y, row| {
+      let y = (y - self.placement.top) as u32;
+      if let Some(alpha) = row.shape.or(row.clip) {
+        for span in covered_spans(alpha) {
+          let start = row.offset + span.start;
+          let pixels = rows.span(y, start..start + span.len(), &mut buffer);
+          let coverage = row.coverage(alpha, span.start, span.end, &mut merged);
+          blend.blend_row_masked(&mut row.dst[span], pixels, coverage);
+        }
+      } else {
+        blend.blend_row(row.dst, rows.span(y, 0..bounds.width as usize, &mut buffer));
+      }
+    });
+  }
 }
 
-fn try_translation_blit(
-  pixmap: &mut PixmapMut<'_>,
-  mask: &[u8],
-  source: PaintSource<'_>,
-  options: &Options<'_>,
-  region: DestRegion,
-) -> bool {
-  let Some(sample_offset) = whole_pixel_translation(options.sampling.canvas_to_source) else {
-    return false;
-  };
-  if options.sampling.sample_bias != (Point { x: 0.5, y: 0.5 }) {
-    return false;
-  }
-  let Some(source_pixmap) = source.as_pixmap_ref() else {
-    return false;
-  };
-
-  let bounds = region.bounds;
-  let source_width = source_pixmap.width() as i32;
-  let source_height = source_pixmap.height() as i32;
-  let source_pixels = source_pixmap.pixels();
-  let pixels = pixmap.pixels_mut();
-  let sample_dx = sample_offset.x as i32;
-  let sample_dy = sample_offset.y as i32;
-  // The destination columns whose source column lies inside the source.
-  let x_min = bounds.x_min.max(-sample_dx);
-  let x_max = bounds.x_max.min(source_width - sample_dx);
-
-  if x_min >= x_max {
-    return true;
-  }
-
-  let skip = (x_min - bounds.x_min) as usize;
-  let len = (x_max - x_min) as usize;
-  let mut alphas = vec![0u8; len];
-
-  for dest_y in bounds.y_min..bounds.y_max {
-    let src_y = dest_y + sample_dy;
-
-    if src_y < 0 || src_y >= source_height {
-      continue;
-    }
-
-    let mask_row = &mask[region.mask_row(dest_y)][skip..skip + len];
-
-    match options
-      .combined_mask
-      .map(|view| view.row(dest_y, bounds.x_min))
+impl Row<'_> {
+  fn coverage<'b>(
+    &self,
+    alpha: &'b [u8],
+    start: usize,
+    end: usize,
+    merged: &'b mut Vec<u8>,
+  ) -> &'b [u8] {
+    let alpha = &alpha[start..end];
+    if self.shape.is_some()
+      && let Some(clip) = self.clip
     {
-      Some(clip_row) => {
-        clip_row.write_alphas(skip, &mut alphas);
-        for (alpha, &mask_alpha) in alphas.iter_mut().zip(mask_row) {
-          *alpha = mul_div_255(mask_alpha, *alpha);
-        }
-      }
-      None => alphas.copy_from_slice(mask_row),
+      merged.clear();
+      merged.extend(
+        alpha
+          .iter()
+          .zip(&clip[start..end])
+          .map(|(&a, &b)| mul_div_255(a, b)),
+      );
+      merged
+    } else {
+      alpha
+    }
+  }
+
+  fn blend<B: RowBlend>(self, blend: &B, source: &[B::Pixel], merged: &mut Vec<u8>) {
+    let src = &source[self.offset..][..self.dst.len()];
+    if let Some(alpha) = self.shape.or(self.clip) {
+      let alpha = self.coverage(alpha, 0, self.dst.len(), merged);
+      blend.blend_row_masked(self.dst, src, alpha);
+    } else {
+      blend.blend_row(self.dst, src);
+    }
+  }
+
+  #[optimize(speed)]
+  fn sample(
+    &self,
+    buffer: &mut [[u8; 4]],
+    transform: crate::style::Affine,
+    (mut u, mut v): (f32, f32),
+    at: impl Fn(f32, f32) -> [u8; 4],
+  ) {
+    let mask = self.shape.or(self.clip);
+    let span = mask.map_or(0..self.dst.len(), active_span);
+    // Walk past clear pixels too. Multiplication rounds differently.
+    for _ in 0..self.offset + span.start {
+      u += transform.a;
+      v += transform.b;
     }
 
-    let src_start = src_y as usize * source_width as usize + (x_min + sample_dx) as usize;
+    for i in span {
+      if mask.is_none_or(|a| a[i] != 0) {
+        buffer[self.offset + i] = at(u, v);
+      }
+      u += transform.a;
+      v += transform.b;
+    }
+  }
 
-    blend_row_masked(
-      &mut pixels[region.dst_row(dest_y)][skip..skip + len],
-      &source_pixels[src_start..src_start + len],
-      &alphas,
-      BlendMode::Normal,
+  fn sampled(mut self, mode: BlendMode, source: &mut [[u8; 4]], merged: &mut Vec<u8>) {
+    // A sampled source-over scales by shape and clip separately, rounding after each.
+    if mode == BlendMode::Normal
+      && self.clip.is_some()
+      && let Some(shape) = self.shape.take()
+    {
+      for (pixel, &a) in source[self.offset..].iter_mut().zip(shape) {
+        *pixel = scale_premultiplied_pixel(*pixel, a);
+      }
+    }
+    self.blend(&mode, source, merged);
+  }
+
+  #[optimize(speed)]
+  fn solid(self, color: [u8; 4]) {
+    let Some(mask) = self.shape.or(self.clip) else {
+      return composite_premultiplied_over_color(self.dst, premultiplied_or_transparent(color));
+    };
+    let clip = self.clip.filter(|_| self.shape.is_some());
+    let runs = mask.as_chunks::<MASK_RUN>().0;
+    let clips = clip.map(|a| a.as_chunks::<MASK_RUN>().0);
+    let mut i = 0;
+    while i < runs.len() {
+      let first = i * MASK_RUN;
+      let a = u64::from_ne_bytes(runs[i]);
+      let b = clips.map_or(u64::MAX, |c| u64::from_ne_bytes(c[i]));
+      i += 1;
+      if a == 0 || b == 0 {
+        continue;
+      }
+      if a & b == u64::MAX {
+        while i < runs.len()
+          && u64::from_ne_bytes(runs[i]) == u64::MAX
+          && clips.is_none_or(|c| u64::from_ne_bytes(c[i]) == u64::MAX)
+        {
+          i += 1;
+        }
+        composite_premultiplied_over_color(&mut self.dst[first..i * MASK_RUN], color);
+      } else if let Some(clips) = clips {
+        composite_premultiplied_over_run(
+          &mut self.dst[first..i * MASK_RUN],
+          runs[i - 1]
+            .into_iter()
+            .zip(clips[i - 1])
+            .map(|(a, b)| scale_premultiplied_pixel(scale_premultiplied_pixel(color, a), b)),
+        );
+      } else {
+        composite_scaled_color_over_run(
+          &mut self.dst.as_chunks_mut::<MASK_RUN>().0[i - 1],
+          &runs[i - 1],
+          color,
+        );
+      }
+    }
+    let first = runs.len() * MASK_RUN;
+    composite_premultiplied_over_run(
+      &mut self.dst[first..],
+      mask[first..].iter().enumerate().map(|(i, &a)| {
+        let pixel = scale_premultiplied_pixel(color, a);
+        clip.map_or(pixel, |b| scale_premultiplied_pixel(pixel, b[first + i]))
+      }),
     );
   }
-
-  true
 }
 
-fn source_general(
-  pixmap: &mut PixmapMut<'_>,
-  mask: &[u8],
-  source: PaintSource<'_>,
-  options: &Options<'_>,
-  region: DestRegion,
-) {
-  let bounds = region.bounds;
-  let bias = options.sampling.sample_bias;
-  let mut raster = None;
-  let resolved = source.resolve_for_sampling(
-    || region.sampled_pixels(mask),
-    options.sampling.algorithm,
-    &mut raster,
-  );
-  let bilerp = options.bilerp();
+/// The ranges of `alphas` that hold coverage, a [`MASK_RUN`] at a time, so a run that is clear
+/// throughout drops out.
+fn covered_spans(alphas: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
+  let runs = alphas.len().div_ceil(MASK_RUN);
+  let clear = move |run: usize| {
+    alphas[run * MASK_RUN..((run + 1) * MASK_RUN).min(alphas.len())]
+      .iter()
+      .all(|&alpha| alpha == 0)
+  };
+  let mut run = 0;
 
-  if let Some(rows) = ScaledRows::new(
-    resolved,
-    options.sampling.canvas_to_source,
-    options.sampling.algorithm,
-    bilerp,
-    bounds.x_min as f32 + bias.x,
-    region.span(),
-  ) {
-    source_scaled_rows(pixmap, mask, &rows, options, region);
-
-    return;
-  }
-
-  let pixels = pixmap.pixels_mut();
-
-  PixelSampler {
-    resolved,
-    transform: options.sampling.canvas_to_source,
-    algorithm: options.sampling.algorithm,
-    bilerp,
-    mode: options.mode,
-    combined_mask: options.combined_mask,
-  }
-  .sample_into(
-    pixels,
-    region.canvas_width,
-    bounds,
-    |dest_y| {
-      options
-        .sampling
-        .canvas_to_source
-        .transform_point(bounds.x_min as f32 + bias.x, dest_y as f32 + bias.y)
-    },
-    |dest_y| Some(&mask[region.mask_row(dest_y)]),
-  );
-}
-
-/// Per-pixel sampling from a transformed row start and per-pixel increments.
-pub(super) struct PixelSampler<'a> {
-  pub resolved: ResolvedSource<'a>,
-  pub transform: Affine,
-  pub algorithm: ImageScalingAlgorithm,
-  pub bilerp: Bilerp,
-  pub mode: BlendMode,
-  pub combined_mask: Option<MaskView<'a>>,
-}
-
-impl PixelSampler<'_> {
-  /// Samples each row from its first position, skipping clear mask runs at both ends.
-  pub(super) fn sample_into<'a>(
-    &self,
-    pixels: &mut [[u8; 4]],
-    canvas_width: usize,
-    bounds: OverlayBounds,
-    row_start: impl Fn(i32) -> (f32, f32),
-    mask_row: impl Fn(i32) -> Option<&'a [u8]>,
-  ) {
-    for dest_y in bounds.y_min..bounds.y_max {
-      let combined_row = self
-        .combined_mask
-        .map(|view| view.row(dest_y, bounds.x_min));
-      if combined_row.is_some_and(|row| row.is_empty()) {
-        continue;
-      }
-
-      let mask = mask_row(dest_y);
-      let span = mask.map_or(0..bounds.width() as usize, active_span);
-
-      if span.is_empty() {
-        continue;
-      }
-
-      let dst_row = dest_y as usize * canvas_width + bounds.x_min as usize;
-      let (mut sample_x, mut sample_y) = row_start(dest_y);
-
-      // Multiplying by the offset would round differently from the per-pixel increments.
-      for _ in 0..span.start {
-        sample_x += self.transform.a;
-        sample_y += self.transform.b;
-      }
-
-      for i in span {
-        let mask_alpha = mask.map_or(u8::MAX, |row| row[i]);
-        let sampled = if mask_alpha == 0 {
-          None
-        } else {
-          interpolate(
-            self.resolved,
-            self.algorithm,
-            self.bilerp,
-            sample_x,
-            sample_y,
-          )
-        };
-
-        sample_x += self.transform.a;
-        sample_y += self.transform.b;
-
-        if let Some(src) = sampled {
-          blend_sampled(
-            &mut pixels[dst_row + i],
-            src,
-            mask_alpha,
-            combined_row,
-            i,
-            self.mode,
-          );
-        }
-      }
-    }
-  }
-}
-
-fn source_scaled_rows(
-  pixmap: &mut PixmapMut<'_>,
-  mask: &[u8],
-  rows: &ScaledRows<'_>,
-  options: &Options<'_>,
-  region: DestRegion,
-) {
-  let bounds = region.bounds;
-  let mut row = vec![[0u8; 4]; region.span()];
-  let mut clip_alphas = vec![0u8; region.span()];
-  let pixels = pixmap.pixels_mut();
-
-  for dest_y in bounds.y_min..bounds.y_max {
-    let combined_row = options
-      .combined_mask
-      .map(|view| view.row(dest_y, bounds.x_min));
-
-    if combined_row.is_some_and(|row| row.is_empty()) {
-      continue;
+  std::iter::from_fn(move || {
+    while run < runs && clear(run) {
+      run += 1;
     }
 
-    rows.fill(dest_y as f32 + options.sampling.sample_bias.y, &mut row);
-
-    let mask_row = &mask[region.mask_row(dest_y)];
-    let dst_row = &mut pixels[region.dst_row(dest_y)];
-    let Some(clip_row) = combined_row else {
-      blend_row_masked(dst_row, &row, mask_row, options.mode);
-      continue;
-    };
-
-    clip_row.write_alphas(0, &mut clip_alphas);
-
-    if options.mode != BlendMode::Normal {
-      for (((dst, &src), &mask_alpha), &clip_alpha) in
-        dst_row.iter_mut().zip(&row).zip(mask_row).zip(&clip_alphas)
-      {
-        blend_clipped(dst, src, mask_alpha, clip_alpha, options.mode);
-      }
-      continue;
+    if run == runs {
+      return None;
     }
 
-    // The shape's alpha scales first and the clip's second, each rounding once.
-    for ((pixel, &mask_alpha), &clip_alpha) in row.iter_mut().zip(mask_row).zip(&clip_alphas) {
-      *pixel = scale_premultiplied_pixel(scale_premultiplied_pixel(*pixel, mask_alpha), clip_alpha);
-    }
-    composite_premultiplied_over_row(dst_row, &row);
-  }
-}
+    let first = run;
 
-#[inline(always)]
-fn blend_sampled(
-  dst: &mut [u8; 4],
-  src: [u8; 4],
-  mask_alpha: u8,
-  combined_row: Option<MaskRow<'_>>,
-  offset: usize,
-  mode: BlendMode,
-) {
-  blend_clipped(
-    dst,
-    src,
-    mask_alpha,
-    combined_row.map_or(u8::MAX, |row| row.alpha_at_offset(offset)),
-    mode,
-  );
-}
-
-/// `src` over `dst` in `mode` under the shape's `coverage` and the clip's `clip`. In `normal` mode
-/// the source scales by each in turn, and in the rest it blits under the two merged into one
-/// coverage, as `SkAAClipBlitter` merges a mask with the clip.
-#[inline(always)]
-fn blend_clipped(dst: &mut [u8; 4], src: [u8; 4], coverage: u8, clip: u8, mode: BlendMode) {
-  if mode == BlendMode::Normal {
-    if src[3] == 0 {
-      return;
+    while run < runs && !clear(run) {
+      run += 1;
     }
 
-    let src = if coverage & clip == u8::MAX {
-      src
-    } else {
-      scale_premultiplied_pixel(scale_premultiplied_pixel(src, coverage), clip)
-    };
-
-    blend_premultiplied_pixel(dst, src, mode);
-    return;
-  }
-
-  let coverage = mul_div_255(coverage, clip);
-
-  if coverage != 0 {
-    blend_premultiplied_pixel_covered(dst, src, coverage, mode);
-  }
+    Some(first * MASK_RUN..(run * MASK_RUN).min(alphas.len()))
+  })
 }
 
 #[cfg(test)]
 mod scaled_rows_tests {
   use crate::pixmap::Pixmap;
+  use takumi_core::geometry::Size;
 
   use super::*;
-  use crate::style::ImageScalingAlgorithm;
+  use crate::style::{Affine, ImageScalingAlgorithm};
 
   fn source() -> Pixmap {
     let mut source = Pixmap::new(Size::new(7, 5)).unwrap();
@@ -630,52 +520,39 @@ mod scaled_rows_tests {
       height: 26,
     };
 
-    let options = Options {
-      placement,
-      sampling: MaskSamplingOptions {
-        canvas_to_source: transform,
-        sample_bias: Point { x: 0.5, y: 0.5 },
-        algorithm: ImageScalingAlgorithm::Auto,
-      },
-      mode,
-      combined_mask: None,
+    let sampling = SamplingOptions {
+      logical_to_source: transform,
+      algorithm: ImageScalingAlgorithm::Auto,
     };
-
-    let region = DestRegion::new(canvas.size(), placement).unwrap();
-    let bounds = region.bounds;
-
-    let mut pixmap = canvas.as_mut();
-
     if scaled {
-      let rows = ScaledRows::new(
-        PaintSource::Pixmap(source.as_ref()).resolve(),
-        transform,
-        options.sampling.algorithm,
-        options.bilerp(),
-        bounds.x_min as f32 + 0.5,
-        region.span(),
-      )
-      .unwrap();
-      source_scaled_rows(&mut pixmap, &mask, &rows, &options, region);
-    } else {
-      let pixels = pixmap.pixels_mut();
-      PixelSampler {
-        resolved: PaintSource::Pixmap(source.as_ref()).resolve(),
-        transform,
-        algorithm: options.sampling.algorithm,
-        bilerp: options.bilerp(),
+      Fill {
+        placement,
+        coverage: Some(&mask),
+        clip: None,
         mode,
-        combined_mask: None,
       }
-      .sample_into(
-        pixels,
-        region.canvas_width,
-        bounds,
-        |dest_y| transform.transform_point(bounds.x_min as f32 + 0.5, dest_y as f32 + 0.5),
-        |dest_y| Some(&mask[region.mask_row(dest_y)]),
+      .paint(
+        &mut canvas.as_mut(),
+        Paint::Image(source.as_ref().into(), sampling),
       );
+    } else {
+      let bilerp = Bilerp::for_draw(Rect::from_xywh(2.0, 3.0, 36.0, 26.0), transform);
+      for (j, alphas) in mask.as_chunks::<36>().0.iter().enumerate() {
+        let (mut u, mut v) = transform.transform_point(2.5, j as f32 + 3.5);
+        for (i, &a) in alphas.iter().enumerate() {
+          if let Some(src) = interpolate(source.as_ref().into(), sampling.algorithm, bilerp, u, v) {
+            crate::blend::blend_premultiplied_pixel_covered(
+              &mut canvas.pixels_mut()[(j + 3) * 40 + 2 + i],
+              src,
+              a,
+              mode,
+            );
+          }
+          u += transform.a;
+          v += transform.b;
+        }
+      }
     }
-
     canvas.data().to_vec()
   }
 
@@ -717,9 +594,7 @@ mod tests {
   use crate::pixmap::{Mask, Pixmap};
   use takumi_core::geometry::{Point, Size};
 
-  use super::{
-    DestRegion, MASK_RUN, MaskView, constant_clipped, constant_general, constant_normal,
-  };
+  use super::{Fill, MASK_RUN, MaskView, Paint, scale_premultiplied_pixel};
   use crate::{Placement, canvas::noise, style::BlendMode};
 
   /// Coverage that runs empty or full, as glyph and clip masks do.
@@ -739,14 +614,23 @@ mod tests {
       width: 64,
       height: 64,
     };
-    let region = DestRegion::new(Size::new(64, 64), placement).unwrap();
+    let bounds = placement;
+    let count = |mask: &[u8]| {
+      Fill {
+        placement,
+        coverage: Some(mask),
+        clip: None,
+        mode: BlendMode::Normal,
+      }
+      .sampled_pixels(bounds)
+    };
     let mut mask = vec![0; 64 * 64];
 
-    assert_eq!(region.sampled_pixels(&mask), 0);
+    assert_eq!(count(&mask), 0);
     mask[64 * 30 + 20] = 1;
-    assert_eq!(region.sampled_pixels(&mask), MASK_RUN as u64);
+    assert_eq!(count(&mask), MASK_RUN as u64);
     mask.fill(1);
-    assert_eq!(region.sampled_pixels(&mask), 64 * 64);
+    assert_eq!(count(&mask), 64 * 64);
   }
 
   #[test]
@@ -765,7 +649,7 @@ mod tests {
         width: 16,
         height: 12,
       };
-      let region = || DestRegion::new(canvas, placement).unwrap();
+
       let mask: Vec<u8> = (0..16 * 12).map(|index| coverage(index, 3)).collect();
       let alpha = if case % 2 == 0 { u8::MAX } else { 200 };
       let color = [noise(case, 1), noise(case, 2), 40, alpha].map(|channel| channel.min(alpha));
@@ -788,33 +672,31 @@ mod tests {
           ]
         })
         .collect();
-      let mut expected = dst.clone();
-      let mut actual = dst.clone();
 
-      constant_general(
-        &mut expected,
-        &mask,
-        color,
-        BlendMode::Normal,
-        Some(view),
-        region(),
-      );
-      constant_clipped(&mut actual, &mask, color, view, region());
-      assert_eq!(actual, expected, "clipped case {case}");
-
-      let mut expected = dst.clone();
-      let mut actual = dst;
-
-      constant_general(
-        &mut expected,
-        &mask,
-        color,
-        BlendMode::Normal,
-        None,
-        region(),
-      );
-      constant_normal(&mut actual, &mask, color, region());
-      assert_eq!(actual, expected, "unclipped case {case}");
+      for clip in [None, Some(view)] {
+        let mut expected = dst.clone();
+        let mut actual = Pixmap::new(canvas).unwrap();
+        actual.pixels_mut().copy_from_slice(&dst);
+        Fill {
+          placement,
+          coverage: Some(&mask),
+          clip,
+          mode: BlendMode::Normal,
+        }
+        .paint(&mut actual.as_mut(), Paint::Solid(color));
+        for (i, pixel) in expected.iter_mut().enumerate() {
+          let (x, y) = ((i % 23) as i32, (i / 23) as i32);
+          if (left..left + 16).contains(&x) && (top..top + 12).contains(&y) {
+            let a = mask[((y - top) * 16 + x - left) as usize];
+            let b = clip.map_or(255, |clip| {
+              clip.covered(y, x, 1).1.first().copied().unwrap_or(0)
+            });
+            let src = scale_premultiplied_pixel(scale_premultiplied_pixel(color, a), b);
+            crate::source_over::composite_premultiplied_over(pixel, src);
+          }
+        }
+        assert_eq!(actual.pixels(), expected, "case {case}");
+      }
     }
   }
 }

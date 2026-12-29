@@ -5,9 +5,7 @@ use std::{
   process::{Command, Output},
 };
 
-mod common;
-
-use common::TempDir;
+use crate::common::TempDir;
 
 const PAGE: &str = r#"<style>
   body { margin: 0 }

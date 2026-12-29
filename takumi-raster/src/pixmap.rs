@@ -91,7 +91,7 @@ impl Pixmap {
     &mut self.data
   }
 
-  #[cfg(feature = "svg")]
+  #[cfg(any(test, feature = "svg"))]
   pub(crate) fn pixels(&self) -> &[[u8; 4]] {
     self.data.as_chunks().0
   }
@@ -177,13 +177,6 @@ impl<'a> PixmapRef<'a> {
 }
 
 impl<'a> PixmapMut<'a> {
-  /// A `size` pixmap over `data`, none where its length does not match.
-  pub(crate) fn from_bytes(data: &'a mut [u8], size: Size<u32>) -> Option<Self> {
-    let size = Pixmap::checked_size(size.width, size.height)?;
-
-    (Some(data.len()) == byte_len(size, 4)).then_some(Self { data, size })
-  }
-
   pub(crate) fn size(&self) -> Size<u32> {
     self.size
   }

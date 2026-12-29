@@ -5,25 +5,22 @@ use std::{error::Error, sync::Arc};
 use clap::ValueEnum;
 use takumi::{
   prelude::{
-    ColorScheme, Error as RenderError, Fonts, OutputFormat, Quality, RenderNeeds, RenderOptions,
-    SvgOptions, Viewport,
+    ColorScheme, Error as RenderError, Fonts, OutputFormat, Quality, RenderOptions, SvgOptions,
+    Viewport,
   },
   unstable::{
-    raster::{needs, render, uncovered_characters},
+    raster::{render, uncovered_characters},
     svg::render as render_svg,
   },
   write_image,
 };
 
-use takumi_core::{
-  paint_tree::{PaintTreeOptions, paint_tree},
-  resources::image::MAX_RASTER_PIXELS,
-};
+use takumi_core::{paint_tree::paint_tree, resources::image::MAX_RASTER_PIXELS};
 
 use crate::{
   document::Document,
-  input::{InputArgs, OutputArgs, UsageError},
-  product::{Images, Product},
+  input::UsageError,
+  product::{Files, Images, Loaded, Media},
   selector::ElementSelector,
 };
 
@@ -36,10 +33,7 @@ use crate::{
   cat card.html | takumi image - -o - --format png > card.png")]
 pub(crate) struct ImageArgs {
   #[command(flatten)]
-  pub(crate) input: InputArgs,
-
-  #[command(flatten)]
-  pub(crate) output: OutputArgs,
+  files: Files,
 
   #[command(flatten)]
   viewport: ViewportArgs,
@@ -131,22 +125,13 @@ enum ImageFormat {
   Svg,
 }
 
-/// An image product with its format settled.
-pub(crate) struct Image {
-  format: ImageFormat,
-  quality: Option<Quality>,
-  viewport: Viewport,
-  selector: Option<ElementSelector>,
-}
-
 impl ImageArgs {
-  /// The image product these flags describe, its format read from `--format` or the output's extension.
-  pub(crate) fn product(&self) -> Result<Image, Box<dyn Error>> {
+  pub(crate) fn run(&self, deny_warnings: bool) -> Result<(), Box<dyn Error>> {
     let usage = |message: String| -> Box<dyn Error> { Box::new(UsageError(message)) };
-    let format = match (self.format, self.output.extension().as_deref()) {
+    let format = match (self.format, self.files.output.extension().as_deref()) {
       (Some(format), _) => format,
       // A listing writes no file, and every format loads the same resources.
-      (None, _) if !self.output.renders() => ImageFormat::Png,
+      (None, _) if !self.files.output.renders() => ImageFormat::Png,
       (None, Some("pdf")) => {
         return Err(usage(
           "`takumi image` writes images, but the output ends in `.pdf`. Use `takumi pdf`.".into(),
@@ -155,7 +140,7 @@ impl ImageArgs {
       (None, Some(extension)) => ImageFormat::from_str(extension, true).map_err(|_| {
         usage(format!("`.{extension}` is not an image format takumi writes. Use png, jpg, webp, or svg, or pass `--format`."))
       })?,
-      (None, None) if self.output.is_stdout() => {
+      (None, None) if self.files.output.is_stdout() => {
         return Err(usage("writing to standard output needs `--format`.".into()));
       }
       (None, None) => {
@@ -176,79 +161,65 @@ impl ImageArgs {
       ));
     }
 
-    Ok(Image {
-      format,
-      quality: self.quality.map(Quality::new),
-      viewport: self.viewport.device_viewport(),
-      selector: self.selector.clone(),
-    })
+    let viewport = self.viewport.device_viewport();
+    self.files.run(
+      Media::Screen(viewport),
+      deny_warnings,
+      matches!(format, ImageFormat::Svg),
+      |loaded| self.render(loaded, viewport, format),
+    )
   }
-}
-
-impl Image {
-  /// The options that render `document` at this product's viewport.
   fn options<'f>(
-    &self,
+    viewport: Viewport,
     document: &Document,
     fonts: &'f Fonts,
     images: Images,
   ) -> RenderOptions<'f> {
     RenderOptions::builder()
-      .viewport(self.viewport)
+      .viewport(viewport)
       .node(document.node.clone())
       .fonts(fonts)
       .images(images)
       .stylesheet(Arc::clone(&document.stylesheet))
       .build()
   }
-}
-
-impl Product for Image {
-  fn needs(
+  fn render(
     &self,
-    document: &Document,
-    fonts: &Fonts,
-    images: &Images,
-  ) -> Result<RenderNeeds, Box<dyn Error>> {
-    Ok(crate::logger::report(|warnings| {
-      needs(self.options(document, fonts, images.clone()), warnings)
-    }))
-  }
-
-  fn warnings(&self, document: &Document, fonts: &Fonts, images: &Images) -> Vec<String> {
+    Loaded {
+      document,
+      fonts,
+      images,
+      ..
+    }: Loaded,
+    viewport: Viewport,
+    format: ImageFormat,
+  ) -> Result<Vec<u8>, Box<dyn Error>> {
+    let fonts = &fonts;
     let uncovered = crate::logger::report(|warnings| {
-      uncovered_characters(self.options(document, fonts, images.clone()), warnings)
+      uncovered_characters(
+        Self::options(viewport, &document, fonts, images.clone()),
+        warnings,
+      )
     })
     .unwrap_or_default();
 
-    if uncovered.is_empty() {
-      return Vec::new();
+    if !uncovered.is_empty() {
+      let named = uncovered
+        .iter()
+        .map(|&character| format!("{character} (U+{:04X})", character as u32))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+      log::warn!(target: "takumi::render",
+        "no font draws {named}, so each shows as an empty box. Pass a font that does with `--font`, or check the `font-family` of that text."
+      );
     }
-
-    let named = uncovered
-      .iter()
-      .map(|&character| format!("{character} (U+{:04X})", character as u32))
-      .collect::<Vec<_>>()
-      .join(", ");
-
-    vec![format!(
-      "no font draws {named}, so each shows as an empty box. Pass a font that does with `--font`, or check the `font-family` of that text."
-    )]
-  }
-
-  fn render(
-    &self,
-    document: Document,
-    _bands: Vec<Document>,
-    fonts: &Fonts,
-    images: Images,
-  ) -> Result<Vec<u8>, Box<dyn Error>> {
-    let format = match (self.format, self.quality) {
+    let format = match (format, self.quality.map(Quality::new)) {
       (ImageFormat::Svg, _) => {
         let svg = crate::logger::report(|warnings| {
           render_svg(
             SvgOptions::builder()
-              .viewport(self.viewport)
+              .viewport(viewport)
               .fonts(fonts)
               .node(document.node)
               .images(images)
@@ -273,13 +244,7 @@ impl Product for Image {
       .map(|selector| -> Result<_, Box<dyn Error>> {
         let tree = crate::logger::report(|warnings| {
           paint_tree(
-            PaintTreeOptions::builder()
-              .viewport(self.viewport)
-              .node(document.node.clone())
-              .fonts(fonts)
-              .images(images.clone())
-              .stylesheet(Arc::clone(&document.stylesheet))
-              .build(),
+            document.paint_options(viewport, fonts, images.clone()),
             warnings,
           )
         })?;
@@ -287,11 +252,11 @@ impl Product for Image {
         Ok((selector, tree.document))
       })
       .transpose()?;
-    let bitmap = crate::logger::report(|warnings|render(self.options(&document, fonts, images),warnings)).map_err(|error| -> Box<dyn Error> {
+    let bitmap = crate::logger::report(|warnings|render(Self::options(viewport,&document,fonts,images),warnings)).map_err(|error| -> Box<dyn Error> {
       match error {
-        RenderError::InvalidViewport if self.viewport.size.height.is_none() => {
-          let device_width = self.viewport.size.width.unwrap_or(1).max(1);
-          let dpr = self.viewport.device_pixel_ratio;
+        RenderError::InvalidViewport if viewport.size.height.is_none() => {
+          let device_width = viewport.size.width.unwrap_or(1).max(1);
+          let dpr = viewport.device_pixel_ratio;
           let width = (device_width as f32 / dpr).round();
           let max_height = ((MAX_RASTER_PIXELS / u64::from(device_width)) as f32 / dpr).floor();
 
@@ -312,10 +277,6 @@ impl Product for Image {
     write_image(&bitmap, &mut bytes, format)?;
 
     Ok(bytes)
-  }
-
-  fn is_text(&self) -> bool {
-    matches!(self.format, ImageFormat::Svg)
   }
 }
 
