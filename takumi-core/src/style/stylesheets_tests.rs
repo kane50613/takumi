@@ -10,9 +10,8 @@ use super::{
 use crate::{
   geometry::Size,
   style::{
-    ComputedStyle, CssInput, CustomProperties, DeferredDeclaration, IgnoredDeclaration,
-    IgnoredReason, SizingContext, Stamped, Style, StyleBaseData, StyleBoxData, StyleDeclaration,
-    StyleSvgData,
+    ComputedStyle, CustomProperties, DeferredDeclaration, IgnoredDeclaration, IgnoredReason,
+    SizingContext, Stamped, Style, StyleBaseData, StyleBoxData, StyleDeclaration, StyleSvgData,
     properties::{Size as SizeValue, *},
   },
   viewport::Viewport,
@@ -2278,7 +2277,7 @@ fn stroke_dasharray_takes_commas_and_spaces_but_no_negatives() {
   assert!(parse_declarations_is_err("stroke-dasharray", "-1"));
   assert!(
     PropertyId::from_kebab_case("stroke-dasharray")
-      .parse_css_input_declarations(CssInput::Str("1,".into()), ParseMode::Css)
+      .parse_text("1,", ParseMode::Css)
       .is_err()
   );
   assert!(parse_declarations_is_err("stroke-width", "-1"));

@@ -19,9 +19,8 @@ use crate::{
   Error, Xxh3HashSet,
   error::StyleDeclarationBlockParseError,
   style::{
-    CssInput, CssNumber, CssUnexpected, CssValueSeed, CustomProperties, DeclarationOrigin,
-    DroppedValues, HeldWarning, IgnoredDeclaration, IgnoredReason, SizingContext, Stamped,
-    drop_shows,
+    CssInput, CssValueSeed, CustomProperties, DeclarationOrigin, DroppedValues, HeldWarning,
+    IgnoredDeclaration, IgnoredReason, SizingContext, Stamped, drop_shows,
     properties::*,
     property_value::{AnyValue, InterpolationContext},
     selector::{StyleDeclarationParser, log_ignored},
@@ -161,7 +160,7 @@ impl DeferredDeclaration {
     // svg/styling/css-var-on-length-attributes-02.svg expects.
     self
       .property
-      .parse_css_input_declarations(CssInput::Str(Cow::Owned(resolved_value)), ParseMode::Css)
+      .parse_text(&resolved_value, ParseMode::Css)
       .ok()
   }
 
@@ -773,6 +772,7 @@ macro_rules! define_style {
           self,
           name: &str,
           input: &mut cssparser::Parser<'i>,
+          mode: ParseMode,
         ) -> ParseResult<'i, ParsedDeclarations> {
           match self {
             Self::Ignored => {
@@ -805,78 +805,49 @@ macro_rules! define_style {
               }
 
               input.reset(&state);
-              property.parse_declarations(input, ParseMode::Css)
+              property.parse_declarations(input, mode)
             }
             Self::All => Ok(self.expand_keyword(CssWideKeyword::parse_whole_value(input)?)),
-            Self::Longhand(property) => property.parse_declarations(input, ParseMode::Css),
+            Self::Longhand(property) => property.parse_declarations(input, mode),
           }
         }
 
-        pub(crate) fn parse_css_input_declarations<'de>(
+        /// The declarations a value written on its own gives, nothing after it.
+        pub(crate) fn parse_text(
           self,
-          css_input: CssInput<'de>,
+          text: &str,
           mode: ParseMode,
-        ) -> Result<ParsedDeclarations, CssInputParseError<'de>> {
-          debug_assert!(
-            !matches!(self, Self::Custom),
-            "custom properties should be handled before parse_css_input_declarations",
-          );
+        ) -> Result<ParsedDeclarations, RejectedValue> {
+          debug_assert!(self != Self::Custom, "a custom property takes any text");
 
-          let css_string = match &css_input {
-            CssInput::Str(value) => Some(value.as_ref()),
-            CssInput::Number(_) | CssInput::Unexpected(_) => None,
-          };
-
-          if css_string.is_some_and(contains_var_function) {
-            return Ok(smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
-              property: self,
-              specified_value: css_input.into_string(),
-            })]);
-          }
-
-          if matches!(self, Self::Ignored | Self::Custom) {
+          if self == Self::Ignored {
             return Ok(ParsedDeclarations::new());
           }
 
-          if let Some(keyword) = CssWideKeyword::from_css_input(&css_input) {
-            return Ok(self.expand_keyword(keyword));
+          if contains_var_function(text) {
+            return Ok(smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
+              property: self,
+              specified_value: text.to_owned(),
+            })]);
           }
 
-          if let CssInput::Unexpected(unexpected) = css_input {
-            return Err(CssInputParseError::UnexpectedType {
-              unexpected,
-              expected: self.expected_message("input").into(),
-            });
+          Parser::new(text)
+            .parse_entirely(|input| self.parse_declarations("", input, mode))
+            .map_err(RejectedValue::from)
+        }
+
+        /// The declarations a style object's `input` gives.
+        pub(crate) fn parse_input(
+          self,
+          input: &CssInput<'_>,
+        ) -> Result<ParsedDeclarations, RejectedValue> {
+          match input {
+            CssInput::Text(text) => self.parse_text(text, ParseMode::Css),
+            CssInput::Number(number) => self.parse_text(&self.number_css(*number), ParseMode::Css),
+            CssInput::Bool(_) | CssInput::Nothing | CssInput::Other(_) => {
+              Err(RejectedValue::default())
+            }
           }
-
-          let source: Cow<'_, str> = match &css_input {
-            CssInput::Str(value) => Cow::Borrowed(value.as_ref()),
-            CssInput::Number(number) => Cow::Owned(self.number_css(*number)),
-            CssInput::Unexpected(_) => unreachable!(),
-          };
-
-          let result = {
-            let mut parser = Parser::new(&source);
-
-            // `parse_entirely`, because a declaration list drops a value with
-            // anything left over and a lone value has no `;` to stop at.
-            parser.parse_entirely(|parser| match self {
-              Self::Shorthand(property) => property.parse_declarations(parser, mode),
-              Self::Longhand(property) => property.parse_declarations(parser, mode),
-              Self::All => Ok(self.expand_keyword(CssWideKeyword::from_css(parser)?)),
-              Self::Ignored | Self::Custom => unreachable!(),
-            })
-          }
-          .map_err(|error| {
-            (
-              self.expected_message(&source),
-              CssInputParseFailure::new(&error),
-            )
-          });
-
-          drop(source);
-
-          result.map_err(|(expected, failure)| CssInputParseError::new(css_input, expected, failure))
         }
 
         /// The CSS text a style object's `number` stands for: the number where the property
@@ -884,13 +855,11 @@ macro_rules! define_style {
         ///
         /// Approximate: React writes px after a number for every property outside its
         /// `isUnitlessNumber` list, where this writes it wherever the property rejects the number.
-        pub(crate) fn number_css(self, number: CssNumber) -> String {
+        pub(crate) fn number_css(self, number: f64) -> String {
           let number = number.to_string();
 
           if matches!(self, Self::Ignored | Self::Custom)
-            || self
-              .parse_css_input_declarations(CssInput::Str(Cow::Borrowed(&number)), ParseMode::Css)
-              .is_ok()
+            || self.parse_text(&number, ParseMode::Css).is_ok()
           {
             return number;
           }
@@ -3274,8 +3243,7 @@ impl StyleDeclarationBlock {
     css_input: CssInput<'_>,
     values: Option<&ParsedValues>,
   ) -> Option<DroppedObjectValue> {
-    // `undefined` / `null` values are how JS callers express "no declaration".
-    if matches!(css_input, CssInput::Unexpected(CssUnexpected::Unit)) {
+    if matches!(css_input, CssInput::Nothing) {
       return None;
     }
 
@@ -3294,9 +3262,9 @@ impl StyleDeclarationBlock {
     let (css_input, important) = split_important(css_input);
 
     if matches!(property, PropertyId::Custom) {
-      if !matches!(css_input, CssInput::Unexpected(_)) {
+      if matches!(css_input, CssInput::Text(_) | CssInput::Number(_)) {
         self.push(
-          StyleDeclaration::CustomProperty(key.into_owned(), css_input.into_string()),
+          StyleDeclaration::CustomProperty(key.into_owned(), css_input.to_string()),
           important,
         );
       }
@@ -3304,8 +3272,8 @@ impl StyleDeclarationBlock {
       // An invalid value drops only its declaration, as CSS 2.2 4.2 rules for illegal values:
       // https://www.w3.org/TR/CSS22/syndata.html#parsing-errors
       let parsed = match values {
-        Some(values) => values.parse(property, css_input),
-        None => property.parse_css_input_declarations(css_input, ParseMode::Css),
+        Some(values) => values.parse(property, &css_input),
+        None => property.parse_input(&css_input),
       };
 
       match parsed {
@@ -3313,7 +3281,7 @@ impl StyleDeclarationBlock {
           self.append_parsed_declarations(declarations, important);
         }
         Err(error) => {
-          let value = error.value();
+          let value = css_input.to_string();
 
           self.ignored.push(IgnoredDeclaration::new(
             key.as_ref(),
@@ -3323,14 +3291,18 @@ impl StyleDeclarationBlock {
           ));
 
           // `condition && value` gives `false`, and React writes nothing for it or an empty string.
-          if !(error.is_false()
-            || matches!(error, CssInputParseError::Value { .. }) && value.is_empty())
-          {
+          let writes_nothing = match &css_input {
+            CssInput::Bool(value) => !value,
+            CssInput::Text(value) => value.is_empty(),
+            _ => false,
+          };
+
+          if !writes_nothing {
             return Some(DroppedObjectValue {
               key: key.as_ref().to_owned(),
               property,
-              value: value.into_owned(),
-              message: error.message(&key),
+              value,
+              message: error.message(&key, property, &css_input),
             });
           }
         }
@@ -3547,7 +3519,7 @@ impl StyleDeclarationBlock {
     let start = input.position();
 
     if property == PropertyId::Ignored {
-      property.parse_declarations(name, input)?;
+      property.parse_declarations(name, input, ParseMode::Css)?;
 
       let mut block = Self::default();
 
@@ -3579,7 +3551,7 @@ impl StyleDeclarationBlock {
     }
 
     property
-      .parse_declarations(name, input)
+      .parse_declarations(name, input, ParseMode::Css)
       .map(|declarations| Self::from_parsed_declarations(declarations, false))
   }
 

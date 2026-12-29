@@ -7,13 +7,13 @@ use cssparser::{ParseError, Parser};
 use selectors::parser::{ParseRelative, SelectorList};
 use serde::{
   Deserialize, Deserializer,
-  de::{self, MapAccess, Visitor, value::MapAccessDeserializer},
+  de::{self, MapAccess, Visitor},
 };
 
 use crate::{
   error::StyleSheetParseError,
   style::{
-    CssInput, CssUnexpected, CssValueSeed, ParseMode, PropertyId,
+    CssInput, CssValueSeed, ParseMode, PropertyId,
     media_query::MediaQueryList,
     selector::{SelectorImpl, TakumiSelectorParser, parse_layer_name},
     supports::parse_supports_condition,
@@ -55,15 +55,13 @@ impl<'de> Deserialize<'de> for Declarations {
         while let Some(name) = map.next_key::<String>()? {
           let value = map.next_value_seed(CssValueSeed)?;
 
-          // `undefined` / `null` is how a JS caller writes "no declaration".
-          if !matches!(value, CssInput::Unexpected(CssUnexpected::Unit)) {
-            let value = match value {
-              CssInput::Number(number) => Declaration::property(&name).number_css(number),
-              value => value.into_string(),
-            };
+          let value = match value {
+            CssInput::Nothing => continue,
+            CssInput::Number(number) => Declaration::property(&name).number_css(number),
+            value => value.to_string(),
+          };
 
-            declarations.push(Declaration { name, value });
-          }
+          declarations.push(Declaration { name, value });
         }
 
         Ok(Declarations(declarations))
@@ -74,88 +72,35 @@ impl<'de> Deserialize<'de> for Declarations {
   }
 }
 
-/// A style rule written as an object, so values that come from application data
-/// never need string concatenation.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct StyleRule {
-  /// The selector this rule applies to.
-  pub selector: String,
-  /// Declarations for the selector, in source order.
-  #[serde(default)]
-  style: Declarations,
-  /// Rules nested inside this one, read as CSS nesting.
-  #[serde(default)]
-  rules: Vec<StyleRule>,
-}
-
-/// One step of an animation, written as an object.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AnimationStep {
-  /// Where the step sits: `from`, `to`, or a percentage.
-  pub offset: String,
-  /// Declarations for the step, in source order.
-  #[serde(default)]
-  style: Declarations,
-}
-
-/// An animation written as an object.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AnimationRule {
-  /// The name `animation-name` matches.
-  pub keyframes: String,
-  /// The animation's steps.
-  #[serde(default)]
-  steps: Vec<AnimationStep>,
-}
-
-/// A group of entries gated by a media query.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MediaRule {
-  /// The query the group is gated by.
-  pub media: String,
-  /// The entries inside the group.
-  rules: Vec<CssSource>,
-}
-
-/// A group of entries gated by a support condition.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SupportsRule {
-  /// The condition the group is gated by.
-  pub supports: String,
-  /// The entries inside the group.
-  rules: Vec<CssSource>,
-}
-
-/// A cascade layer, either declaring the layer or filling it.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LayerRule {
-  /// The layer's name.
-  pub layer: String,
-  /// The entries inside the layer. Absent declares the layer's order alone.
-  rules: Option<Vec<CssSource>>,
-}
-
 /// One entry of the `css` render option.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CssSource {
   /// Stylesheet text, parsed with error recovery.
   Text(String),
   /// A rule object, validated before it reaches the parser.
-  Rule(StyleRule),
-  /// An animation object, validated before it reaches the parser.
-  Keyframes(AnimationRule),
-  /// A media group, validated before it reaches the parser.
-  Media(MediaRule),
-  /// A support group, validated before it reaches the parser.
-  Supports(SupportsRule),
-  /// A cascade layer, validated before it reaches the parser.
-  Layer(LayerRule),
+  Rule(CssRule),
+}
+
+/// A rule written as an object, so values that come from application data never need string
+/// concatenation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CssRule {
+  kind: RuleKind,
+  /// What stands before the rule's block: its selector, name, query, or keyframe offset.
+  prelude: String,
+  style: Declarations,
+  /// The rules inside it. A layer without them declares its order alone.
+  rules: Option<Vec<CssSource>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RuleKind {
+  Style,
+  Keyframes,
+  KeyframeStep,
+  Media,
+  Supports,
+  Layer,
 }
 
 /// Why a rule object could not become CSS.
@@ -216,9 +161,9 @@ impl<'de> Deserialize<'de> for CssSource {
       }
 
       fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<CssSource, A::Error> {
-        RuleObject::deserialize(MapAccessDeserializer::new(map))
-          .ok()
-          .and_then(RuleObject::into_source)
+        CssRule::read(map)
+          .filter(|rule| rule.kind != RuleKind::KeyframeStep)
+          .map(CssSource::Rule)
           .ok_or_else(|| {
             de::Error::custom("data did not match any variant of untagged enum CssSource")
           })
@@ -229,114 +174,29 @@ impl<'de> Deserialize<'de> for CssSource {
   }
 }
 
-/// Every key a rule object may hold, before its prelude key decides which rule it is.
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-struct RuleObject {
-  selector: Key<String>,
-  keyframes: Key<String>,
-  media: Key<String>,
-  supports: Key<String>,
-  layer: Key<String>,
-  style: Key<Declarations>,
-  steps: Key<Vec<AnimationStep>>,
-  rules: Key<Vec<CssSource>>,
-}
+/// A step in an animation's `steps`.
+struct KeyframeStep(CssRule);
 
-/// A rule object key, which keeps `null` apart from a missing key as the derived rule types did.
-#[derive(Default)]
-enum Key<T> {
-  #[default]
-  Missing,
-  Null,
-  Set(T),
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Key<T> {
+impl<'de> Deserialize<'de> for KeyframeStep {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    Option::deserialize(deserializer).map(|value| value.map_or(Self::Null, Self::Set))
-  }
-}
+    struct StepVisitor;
 
-impl<T> Key<T> {
-  /// The value, or `None` around it when the key is `null`, which no rule but a layer's `rules`
-  /// takes.
-  fn not_null(self) -> Option<Option<T>> {
-    match self {
-      Self::Missing => Some(None),
-      Self::Null => None,
-      Self::Set(value) => Some(Some(value)),
+    impl<'de> Visitor<'de> for StepVisitor {
+      type Value = KeyframeStep;
+
+      fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a keyframe step")
+      }
+
+      fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<KeyframeStep, A::Error> {
+        CssRule::read(map)
+          .filter(|rule| rule.kind == RuleKind::KeyframeStep)
+          .map(KeyframeStep)
+          .ok_or_else(|| de::Error::custom("not a keyframe step"))
+      }
     }
-  }
-}
 
-impl RuleObject {
-  /// The rule its one prelude key names, or `None` when the keys fit no rule.
-  fn into_source(self) -> Option<CssSource> {
-    let Self {
-      selector,
-      keyframes,
-      media,
-      supports,
-      layer,
-      style,
-      steps,
-      rules,
-    } = self;
-    let (selector, keyframes, media, supports, layer) = (
-      selector.not_null()?,
-      keyframes.not_null()?,
-      media.not_null()?,
-      supports.not_null()?,
-      layer.not_null()?,
-    );
-    let (style, steps) = (style.not_null()?, steps.not_null()?);
-    // `LayerRule` read its `rules` as an `Option`, so only a layer takes `rules: null`.
-    let rules_null = matches!(rules, Key::Null);
-    let rules = rules.not_null().flatten();
-    let no_body = style.is_none() && steps.is_none();
-
-    Some(match (selector, keyframes, media, supports, layer) {
-      (Some(selector), None, None, None, None) if steps.is_none() && !rules_null => {
-        let rules = rules
-          .unwrap_or_default()
-          .into_iter()
-          .map(|rule| match rule {
-            CssSource::Rule(rule) => Some(rule),
-            _ => None,
-          });
-
-        CssSource::Rule(StyleRule {
-          selector,
-          style: style.unwrap_or_default(),
-          rules: rules.collect::<Option<_>>()?,
-        })
-      }
-      (None, Some(keyframes), None, None, None)
-        if style.is_none() && rules.is_none() && !rules_null =>
-      {
-        CssSource::Keyframes(AnimationRule {
-          keyframes,
-          steps: steps.unwrap_or_default(),
-        })
-      }
-      (None, None, Some(media), None, None) if no_body && !rules_null => {
-        CssSource::Media(MediaRule {
-          media,
-          rules: rules?,
-        })
-      }
-      (None, None, None, Some(supports), None) if no_body && !rules_null => {
-        CssSource::Supports(SupportsRule {
-          supports,
-          rules: rules?,
-        })
-      }
-      (None, None, None, None, Some(layer)) if no_body => {
-        CssSource::Layer(LayerRule { layer, rules })
-      }
-      _ => return None,
-    })
+    deserializer.deserialize_map(StepVisitor)
   }
 }
 
@@ -348,6 +208,10 @@ impl CssSource {
     Ok(css)
   }
 
+  fn is_style_rule(&self) -> bool {
+    matches!(self, Self::Rule(rule) if rule.kind == RuleKind::Style)
+  }
+
   fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
     match self {
       Self::Text(text) => {
@@ -355,69 +219,165 @@ impl CssSource {
         Ok(())
       }
       Self::Rule(rule) => rule.write_css(css),
-      Self::Keyframes(rule) => rule.write_css(css),
-      Self::Media(rule) => rule.write_css(css),
-      Self::Supports(rule) => rule.write_css(css),
-      Self::Layer(rule) => rule.write_css(css),
     }
   }
 }
 
-impl MediaRule {
-  fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
-    write_group(css, "@media", &self.media, Some(&self.rules), |parser| {
-      MediaQueryList::parse(parser).map(|_| ())
+impl RuleKind {
+  /// The kind of rule whose prelude an object holds under `key`.
+  fn from_key(key: &str) -> Option<Self> {
+    Some(match key {
+      "selector" => Self::Style,
+      "keyframes" => Self::Keyframes,
+      "offset" => Self::KeyframeStep,
+      "media" => Self::Media,
+      "supports" => Self::Supports,
+      "layer" => Self::Layer,
+      _ => return None,
     })
   }
-}
 
-impl SupportsRule {
-  fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
-    write_group(
-      css,
-      "@supports",
-      &self.supports,
-      Some(&self.rules),
-      |parser| parse_supports_condition(parser).map(|_| ()),
-    )
+  /// What an error calls the prelude.
+  fn prelude_name(self) -> &'static str {
+    match self {
+      Self::Style => "selector",
+      Self::Keyframes => "@keyframes name",
+      Self::KeyframeStep => "keyframe offset",
+      Self::Media => "@media",
+      Self::Supports => "@supports",
+      Self::Layer => "@layer",
+    }
+  }
+
+  /// What stands before the prelude.
+  fn at_keyword(self) -> &'static str {
+    match self {
+      Self::Style | Self::KeyframeStep => "",
+      Self::Keyframes => "@keyframes ",
+      Self::Media => "@media ",
+      Self::Supports => "@supports ",
+      Self::Layer => "@layer ",
+    }
+  }
+
+  fn parse_prelude(self, input: &mut Parser<'_>) -> Result<(), ParseError<StyleSheetParseError>> {
+    match self {
+      Self::Style => {
+        SelectorList::<SelectorImpl>::parse(&TakumiSelectorParser, input, ParseRelative::ForNesting)
+          .map(|_| ())
+      }
+      Self::Keyframes => input.expect_ident().map(|_| ()).map_err(Into::into),
+      Self::KeyframeStep => input.parse_comma_separated(parse_offset).map(|_| ()),
+      Self::Media => MediaQueryList::parse(input).map(|_| ()),
+      Self::Supports => parse_supports_condition(input).map(|_| ()),
+      Self::Layer => parse_layer_name(input).map(|_| ()),
+    }
   }
 }
 
-impl LayerRule {
-  fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
-    write_group(
-      css,
-      "@layer",
-      &self.layer,
-      self.rules.as_deref(),
-      |parser| parse_layer_name(parser).map(|_| ()),
-    )
-  }
-}
-
-/// Writes `<at-rule> <prelude>{<rules>}`, or the `;` statement form without `rules`.
-fn write_group(
-  css: &mut String,
-  at_rule: &'static str,
-  prelude: &str,
-  rules: Option<&[CssSource]>,
-  parse: impl for<'i> FnOnce(&mut Parser<'i>) -> Result<(), ParseError<StyleSheetParseError>>,
-) -> Result<(), CssSourceError> {
-  validate_prelude(at_rule, prelude, parse)?;
-
-  let Some(rules) = rules else {
-    let _ = write!(css, "{at_rule} {prelude};");
+/// `from`, `to`, or a percentage.
+fn parse_offset(input: &mut Parser<'_>) -> Result<(), ParseError<StyleSheetParseError>> {
+  if input.try_parse(Parser::expect_percentage).is_ok() {
     return Ok(());
-  };
-
-  let _ = write!(css, "{at_rule} {prelude}{{");
-
-  for entry in rules {
-    entry.write_css(css)?;
   }
 
-  css.push('}');
-  Ok(())
+  let ident = input.expect_ident()?;
+
+  if ident.eq_ignore_ascii_case("from") || ident.eq_ignore_ascii_case("to") {
+    Ok(())
+  } else {
+    Err(ParseError::unexpected_token())
+  }
+}
+
+impl CssRule {
+  /// The rule an object's keys name, or `None` when they fit none. A key set to `null` is there,
+  /// and only a layer's `rules` may be `null`.
+  fn read<'de, A: MapAccess<'de>>(mut map: A) -> Option<Self> {
+    let mut rule = None;
+    let mut style = None;
+    let mut steps = None;
+    let mut rules = None;
+
+    while let Some(key) = map.next_key::<String>().ok()? {
+      match key.as_str() {
+        "style" => style = Some(map.next_value().ok()?),
+        "steps" => steps = Some(map.next_value::<Vec<KeyframeStep>>().ok()?),
+        "rules" => rules = Some(map.next_value::<Option<Vec<CssSource>>>().ok()?),
+        key => {
+          let kind = RuleKind::from_key(key)?;
+
+          if rule.replace((kind, map.next_value().ok()?)).is_some() {
+            return None;
+          }
+        }
+      }
+    }
+
+    let (kind, prelude) = rule?;
+
+    if style.is_some() && !matches!(kind, RuleKind::Style | RuleKind::KeyframeStep) {
+      return None;
+    }
+
+    let rules = match (kind, steps, rules) {
+      (RuleKind::Style | RuleKind::KeyframeStep, None, None) => None,
+      (RuleKind::Style, None, Some(Some(rules))) if rules.iter().all(CssSource::is_style_rule) => {
+        Some(rules)
+      }
+      (RuleKind::Keyframes, steps, None) => {
+        let steps = steps.unwrap_or_default().into_iter();
+
+        Some(
+          steps
+            .map(|KeyframeStep(step)| CssSource::Rule(step))
+            .collect(),
+        )
+      }
+      (RuleKind::Media | RuleKind::Supports, None, Some(Some(rules))) => Some(rules),
+      (RuleKind::Layer, None, rules) => rules.flatten(),
+      _ => return None,
+    };
+
+    Some(Self {
+      kind,
+      prelude,
+      style: style.unwrap_or_default(),
+      rules,
+    })
+  }
+
+  /// Writes the rule. The prelude and every value are checked before they are written, so the
+  /// text cannot carry a declaration or a rule the object did not name.
+  fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
+    let Self {
+      kind,
+      prelude,
+      style,
+      rules,
+    } = self;
+
+    validate_prelude(kind.prelude_name(), prelude, |input| {
+      kind.parse_prelude(input)
+    })?;
+    css.push_str(kind.at_keyword());
+    css.push_str(prelude);
+
+    if *kind == RuleKind::Layer && rules.is_none() {
+      css.push(';');
+      return Ok(());
+    }
+
+    css.push('{');
+    style.write_css(css)?;
+
+    for rule in rules.iter().flatten() {
+      rule.write_css(css)?;
+    }
+
+    css.push('}');
+    Ok(())
+  }
 }
 
 /// Reads a prelude with the grammar its rule takes, leaving nothing over, so it
@@ -437,72 +397,6 @@ fn validate_prelude(
     })
 }
 
-impl AnimationRule {
-  fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
-    validate_prelude("@keyframes name", &self.keyframes, |parser| {
-      parser.expect_ident().map(|_| ()).map_err(Into::into)
-    })?;
-
-    let _ = write!(css, "@keyframes {}{{", self.keyframes);
-
-    for step in &self.steps {
-      step.write_css(css)?;
-    }
-
-    css.push('}');
-    Ok(())
-  }
-}
-
-impl AnimationStep {
-  /// A step selector is a comma list of `from`, `to`, or a percentage.
-  fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
-    validate_prelude("keyframe offset", &self.offset, |parser| {
-      parser
-        .parse_comma_separated(|parser| {
-          if parser.try_parse(Parser::expect_percentage).is_ok() {
-            return Ok(());
-          }
-
-          let ident = parser.expect_ident()?;
-
-          if ident.eq_ignore_ascii_case("from") || ident.eq_ignore_ascii_case("to") {
-            Ok(())
-          } else {
-            Err(ParseError::unexpected_token())
-          }
-        })
-        .map(|_| ())
-    })?;
-
-    let _ = write!(css, "{}{{", self.offset);
-    self.style.write_css(css)?;
-    css.push('}');
-    Ok(())
-  }
-}
-
-impl StyleRule {
-  fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
-    validate_prelude("selector", &self.selector, |parser| {
-      SelectorList::<SelectorImpl>::parse(&TakumiSelectorParser, parser, ParseRelative::ForNesting)
-        .map(|_| ())
-    })?;
-
-    // The selector and every value are checked before they are written, so the
-    // text cannot carry a declaration or a rule the object did not name.
-    let _ = write!(css, "{}{{", self.selector);
-    self.style.write_css(css)?;
-
-    for nested in &self.rules {
-      nested.write_css(css)?;
-    }
-
-    css.push('}');
-    Ok(())
-  }
-}
-
 impl Declarations {
   fn write_css(&self, css: &mut String) -> Result<(), CssSourceError> {
     for declaration in &self.0 {
@@ -519,7 +413,7 @@ impl Declaration {
 
     if !matches!(property, PropertyId::Ignored | PropertyId::Custom) {
       property
-        .parse_css_input_declarations(CssInput::Str(self.value.as_str().into()), ParseMode::Css)
+        .parse_text(&self.value, ParseMode::Css)
         .map_err(|_| CssSourceError::Declaration {
           name: self.name.clone(),
           value: self.value.clone(),
