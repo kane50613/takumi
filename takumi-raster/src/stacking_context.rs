@@ -541,7 +541,7 @@ fn draw_node_content(
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let debug = context.render.draw_debug_border();
+  let debug = context.render.resources.draw_debug_border();
   let inline = node.should_create_inline_layout();
   if debug && inline {
     draw_debug_border(canvas, layout, context.transform);

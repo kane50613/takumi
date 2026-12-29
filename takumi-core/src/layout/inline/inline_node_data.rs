@@ -17,7 +17,7 @@ use super::{
   inline_node::InlineNode,
 };
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::font_height::FontHeight,
   layout::min_max_sizes::MinMaxSizes,
   layout_unit::LayoutUnit,
@@ -189,8 +189,8 @@ impl<'c> InlineNodeData<'c> {
   pub(crate) fn break_token_context(
     &self,
     style: BreakTokenStyle,
-    block: &'c RenderContext,
-  ) -> &'c RenderContext {
+    block: &'c BoxStyle,
+  ) -> &'c BoxStyle {
     match style {
       BreakTokenStyle::Block => block,
       BreakTokenStyle::Item(index) => self.items[index]

@@ -1788,7 +1788,7 @@ mod tests {
   use std::{collections::BTreeMap, sync::Arc};
 
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{node::Node, tree::RenderNode},
     matching::lang_matches,
     resources::font::Fonts,
@@ -1796,8 +1796,8 @@ mod tests {
     viewport::Viewport,
   };
 
-  fn context(css: &str) -> RenderContext {
-    RenderContext::builder()
+  fn context(css: &str) -> BoxStyle {
+    BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

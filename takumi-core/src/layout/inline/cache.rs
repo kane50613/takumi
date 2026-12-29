@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use super::TextFace;
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   font_style::SizedFontStyle,
   fonts::{font::Font, font_description::FontDescription},
 };
@@ -25,15 +25,15 @@ impl InlineLayoutCache {
   }
 }
 
-impl RenderContext {
+impl ResolvedStyle {
   /// Blink's `ComputedStyle::GetFont`. Equal descriptions in a render use the same fonts.
   pub(crate) fn inline_font(&self) -> Rc<Font> {
     let description = FontDescription::new(&SizedFontStyle::from_style(&self.style, self));
     share(
-      &mut self.inline_cache().fonts.borrow_mut(),
+      &mut self.resources.inline_cache().fonts.borrow_mut(),
       description,
       |font, description| font.description == *description,
-      |description| self.font(description),
+      |description| self.resources.font(description),
     )
   }
 }

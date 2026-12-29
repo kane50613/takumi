@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
   Cache,
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{ComputedLayout, Point, Size},
   layout::{
     inline::{
@@ -84,7 +84,7 @@ pub struct StripBackground<'a> {
   /// The span or box.
   pub node: &'a RenderNode,
   /// The context it paints under, which holds the sizing and transform the box paints with.
-  pub context: &'a RenderContext,
+  pub context: &'a BoxStyle,
   /// Its background.
   pub background: BoxBackground<'a>,
   /// The strip, placed in the block.
@@ -197,10 +197,10 @@ impl PaintedInline<'_> {
   pub(super) fn all_lines(&self, keep: impl Fn(LineItem) -> bool) -> InlineLines<'_> {
     let layout = self.layout;
     InlineLines {
-      cache: self.node.context.cache(),
+      cache: self.node.context.resources.cache(),
       runs: self
         .items
-        .runs(self.node, self.node.context.box_paint_offset(layout))
+        .runs(self.node, layout.location)
         .filter(|run| LineItem::of_run(run, layout).is_none_or(&keep))
         .collect(),
       background_fragments: self

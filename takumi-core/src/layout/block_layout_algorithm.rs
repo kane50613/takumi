@@ -16,7 +16,7 @@ use crate::layout::box_fragment_builder::BoxFragmentBuilder;
 use crate::layout::{floats_utils::PositionedFloat, layout_result::StaticPosition};
 
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   geometry::{AvailableSpace, NodeId, Point, Size},
   layout::{
     bfc_rect::BfcOffset,
@@ -2835,7 +2835,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
 /// Blink's `CalculateOutOfFlowStaticInlineLevelOffset`: where a zero-sized line from `origin`
 /// would start beside the floats, aligned and indented as the lines of `container` are.
 fn calculate_out_of_flow_static_inline_level_offset(
-  container: &RenderContext,
+  container: &ResolvedStyle,
   origin: BfcOffset,
   exclusion_space: &ExclusionSpace,
   child_available_inline_size: LayoutUnit,

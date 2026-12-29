@@ -30,7 +30,7 @@ use super::{
 #[cfg(feature = "paint-tree")]
 use crate::sort_key::sort_by;
 use crate::{
-  context::RenderContext,
+  context::RenderResources,
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Size},
   layout::{list_marker::SymbolMarker, node::Node, tree::RenderNode},
@@ -80,7 +80,6 @@ impl std::fmt::Debug for FragmentItems {
       .finish_non_exhaustive()
   }
 }
-
 
 /// A span painting as a layer of its own: the border boxes of its fragments on these lines,
 /// united, in border-box space.
@@ -369,7 +368,7 @@ impl FragmentItems {
   /// Adds `run` as a text item, passing `ink` each glyph that draws with what it resolves to.
   fn push_run(
     &mut self,
-    context: &RenderContext,
+    resources: &RenderResources,
     run: TextItem,
     mut ink: impl FnMut(&PositionedGlyph, &ResolvedGlyph),
   ) {
@@ -382,7 +381,7 @@ impl FragmentItems {
       .any(|glyph| !table.contains_key(&glyph.id))
       && let Ok(font) = FontRef::from_index(run.font_data(), run.font_index)
     {
-      context.cache().glyphs().resolve_into(
+      resources.cache().glyphs().resolve_into(
         &mut table,
         run.run_face(),
         font,

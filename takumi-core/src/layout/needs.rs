@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   font_style::SizedFontStyle,
   fonts::{
     font::Font,
@@ -47,7 +47,7 @@ pub struct RenderNeeds {
   /// The characters no face font fallback reaches draws, the last resort included, each once in document order.
   pub missing_characters: Vec<char>,
   /// The graphemes of inline text that hold a missing character, each once in document order, for
-  /// a host to load a font or, with [`grapheme_images`](crate::context::RenderContextInit), an image for.
+  /// a host to load a font or, with [`grapheme_images`](crate::context::BoxStyleInit), an image for.
   pub fallbacks: Vec<Fallback>,
   /// The families the text's `font-family` stacks or the render's fallback name that no face provides.
   pub unresolved_families: Vec<String>,
@@ -215,6 +215,7 @@ impl RenderNode {
     IgnoredDeclaration::unique(
       self
         .context
+        .resources
         .stylesheet()
         .ignored_declarations()
         .iter()
@@ -235,7 +236,7 @@ impl RenderNode {
       },
       #[cfg(feature = "font-face")]
       files: FontFiles {
-        loaded: self.context.fonts().loaded_font_files(),
+        loaded: self.context.resources.fonts().loaded_font_files(),
         ..FontFiles::default()
       },
       ..NeedsCollector::default()
@@ -293,7 +294,7 @@ impl RenderNode {
 
 impl NeedsCollector {
   /// Adds the images the box's style draws.
-  fn add_style(&mut self, context: &RenderContext) {
+  fn add_style(&mut self, context: &BoxStyle) {
     for_each_style_image(context, |_, url| {
       if is_image_reference(url) {
         self.needs.images.insert(url.to_owned());
@@ -305,15 +306,17 @@ impl NeedsCollector {
 
   /// Adds the loaded `@font-face` file whose metrics size the box's font-relative lengths and lines,
   /// whether or not the box has text.
-  fn add_primary_face(&mut self, context: &RenderContext) {
+  fn add_primary_face(&mut self, context: &BoxStyle) {
     if self.files.loaded.is_empty() {
       return;
     }
 
-    let font = context.font(FontDescription::new(&SizedFontStyle::from_style(
-      &context.style,
-      context,
-    )));
+    let font = context
+      .resources
+      .font(FontDescription::new(&SizedFontStyle::from_style(
+        &context.style,
+        context,
+      )));
 
     if let Some(id) = font.fallback_list.primary_face() {
       self.files.insert_loaded(&mut self.needs, id);
@@ -321,16 +324,18 @@ impl NeedsCollector {
   }
 
   /// Adds the text an SVG image's `text` elements draw.
-  fn add_svg_text(&mut self, image: impl FnOnce() -> Option<ImageSource>, context: &RenderContext) {
+  fn add_svg_text(&mut self, image: impl FnOnce() -> Option<ImageSource>, context: &BoxStyle) {
     #[cfg(feature = "svg")]
     if let Some(ImageSource::Svg(svg)) = image() {
       for (context, text) in svg.text_runs(context) {
-        let font = context.font(FontDescription::new(&SizedFontStyle::from_style(
-          &context.style,
-          &context,
-        )));
+        let font = context
+          .resources
+          .font(FontDescription::new(&SizedFontStyle::from_style(
+            &context.style,
+            &context,
+          )));
 
-        self.add_text(context.fonts(), &font, text);
+        self.add_text(context.resources.fonts(), &font, text);
       }
     }
     #[cfg(not(feature = "svg"))]
@@ -342,7 +347,7 @@ impl NeedsCollector {
   fn add_inline_text(&mut self, root: &RenderNode) {
     let mut data = InlineNode::new(root).collect_inlines();
     let context = &root.context;
-    let grapheme_images = context.grapheme_images();
+    let grapheme_images = context.resources.grapheme_images();
     let text = &data.text_content;
 
     grapheme_images.split(&mut data.items, text, |cluster| {
@@ -366,7 +371,11 @@ impl NeedsCollector {
           self.needs.images.insert(src.to_string());
         }
       } else {
-        self.add_text(context.fonts(), &object.context().inline_font(), item_text);
+        self.add_text(
+          context.resources.fonts(),
+          &object.context().inline_font(),
+          item_text,
+        );
       }
     }
 
@@ -522,7 +531,7 @@ fn is_variation_selector(character: char) -> bool {
 
 /// Hands `visit` each URL the box's backgrounds, mask, list marker, and `@keyframes` draw an image
 /// from, with what names it.
-pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMut(&str, &str)) {
+pub(crate) fn for_each_style_image(context: &BoxStyle, mut visit: impl FnMut(&str, &str)) {
   let style = &context.style;
 
   for (property, images) in [
@@ -546,7 +555,11 @@ pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMu
   }
 
   for name in style.misc1_data.animation_name.iter().flatten() {
-    let Some(rule) = find_keyframes(context.stylesheet(), name, context.sizing.viewport) else {
+    let Some(rule) = find_keyframes(
+      context.resources.stylesheet(),
+      name,
+      context.sizing.viewport,
+    ) else {
       continue;
     };
 
@@ -561,9 +574,9 @@ pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMu
 }
 
 /// The SVG `src` names when the render can read it without fetching.
-fn svg_url(src: &str, context: &RenderContext) -> Option<ImageSource> {
+fn svg_url(src: &str, context: &BoxStyle) -> Option<ImageSource> {
   if is_image_reference(src) {
-    return context.images().get(src).cloned();
+    return context.resources.images().get(src).cloned();
   }
 
   let svg_data_uri = src
@@ -571,14 +584,14 @@ fn svg_url(src: &str, context: &RenderContext) -> Option<ImageSource> {
     .is_some_and(|prefix| prefix.eq_ignore_ascii_case(DATA_SVG_PREFIX));
 
   (is_svg_like(src) || svg_data_uri)
-    .then(|| resolve_image(src, context).ok())
+    .then(|| resolve_image(src, &context.resources).ok())
     .flatten()
 }
 
 const DATA_SVG_PREFIX: &str = "data:image/svg+xml";
 
 /// [`svg_url`] for an image element's source, which bytes or a loaded image can also give.
-fn svg_image(src: &ImageSourceInput, context: &RenderContext) -> Option<ImageSource> {
+fn svg_image(src: &ImageSourceInput, context: &BoxStyle) -> Option<ImageSource> {
   match src {
     ImageSourceInput::Url(url) => svg_url(url, context),
     other => other.resolve(context).ok(),
@@ -591,7 +604,7 @@ mod tests {
 
   use super::{Fallback, RenderNeeds};
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     fonts::shaping::testing::{GEIST_MONO, register},
     layout::{
       inline::{
@@ -821,7 +834,7 @@ mod tests {
 
     register(&mut fonts, GEIST_MONO, "Geist Mono");
 
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()

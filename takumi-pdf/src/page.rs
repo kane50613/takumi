@@ -3,7 +3,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use takumi_core::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{Point, Rect, Size},
   layout::{
     node::Node,
@@ -97,7 +97,7 @@ impl PageFrame {
   /// The frame with the box model `styles` give the page under `root`, as Blink's
   /// `ResolvePageBoxGeometry` resolves it: the content keeps clear of the page's borders and
   /// padding, and a `width` or `height` sizes the page or centers its area.
-  fn with_page_style(self, root: &RenderContext, styles: &PageStyles) -> Result<Self, PdfError> {
+  fn with_page_style(self, root: &BoxStyle, styles: &PageStyles) -> Result<Self, PdfError> {
     let page_box = PageContainers::page_box(root, styles, self.base_box);
 
     if page_box == self.base_box {
@@ -279,7 +279,7 @@ struct Solved {
 /// What each page's boxes around its area are styled from.
 struct PageBoxSource {
   /// The root element's context, which page boxes inherit from.
-  root: RenderContext,
+  root: BoxStyle,
   /// The declarations the `@page` rules give each kind of page.
   styles: PerPage<PageStyles>,
 }
@@ -565,7 +565,7 @@ struct PageComposer<'c, 'g> {
   repeated: &'c RepeatedBoxes,
   inputs: &'c TreeInputs<'g>,
   /// Each page's context, which a repeated box lays out in against the page area.
-  page_contexts: PerPage<Rc<RenderContext>>,
+  page_contexts: PerPage<Rc<BoxStyle>>,
   state: &'c DocumentState<'c>,
   background: Option<Color>,
   page_boxes: PageBoxSource,

@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(feature = "fragmentation")]
 use crate::layout::page_sizes::{PageSizer, PageSizes};
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   error::{Error, Result},
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, NodeId, Point, Size, transformed_rect_extents},
@@ -1822,7 +1822,7 @@ fn shadow_reach(shadow: &SizedShadow) -> f32 {
 /// axis outset in the layer the filters run in and mapped back through the transform left over.
 fn filter_bounds(
   bounds: Option<SceneBounds>,
-  context: &RenderContext,
+  context: &ResolvedStyle,
   transform: Affine,
 ) -> Option<SceneBounds> {
   let filters = &context.style.misc1_data.filter;
@@ -1832,7 +1832,7 @@ fn filter_bounds(
 
 /// How far box shadows and the outline reach past the border box, in local px.
 pub(crate) fn box_ink_reach(
-  context: &RenderContext,
+  context: &ResolvedStyle,
   sizing: &SizingContext,
   size: Size<f32>,
 ) -> f32 {

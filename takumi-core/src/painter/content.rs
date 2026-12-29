@@ -4,7 +4,7 @@ use super::{BoxFrame, GlyphDevice, InlineLines, InlineOutlines, LineItem};
 #[cfg(feature = "paint-tree")]
 use crate::style::Affine;
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point},
   layout::{
@@ -131,7 +131,7 @@ impl<'n> OwnContent<'n> {
 
   /// The style its inline content lays out in: the node's, its context being `context`, or the
   /// block's for an inline layer.
-  pub fn font_style<'c>(&self, context: &'c RenderContext) -> SizedFontStyle<'c>
+  pub fn font_style<'c>(&self, context: &'c BoxStyle) -> SizedFontStyle<'c>
   where
     'n: 'c,
   {

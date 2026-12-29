@@ -10,7 +10,7 @@ use super::{
   text_fit_scale::{TextFitBlockScale, TextFitScale},
 };
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::{
     font::Font,
     font_height::FontHeight,
@@ -147,7 +147,7 @@ pub(crate) struct HyphenResult {
 impl HyphenResult {
   /// Blink's `Shape`: `ComputedStyle::HyphenString`, the `hyphenate-character` string, or U+2010
   /// HYPHEN when the primary font has it, else U+002D HYPHEN-MINUS.
-  pub(crate) fn new(context: &RenderContext) -> Self {
+  pub(crate) fn new(context: &BoxStyle) -> Self {
     let font = context.inline_font();
     let text = match &context.style.misc_inherited1_data.hyphenate_character {
       HyphenateCharacter::String(text) => text.to_string(),

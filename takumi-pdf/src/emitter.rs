@@ -13,7 +13,7 @@ use takumi_core::resources::image::{SvgPicture, SvgSource};
 #[cfg(feature = "images")]
 use takumi_core::{
   blur::{blur_alpha, image_filter_sigma},
-  context::RenderContext,
+  context::BoxStyle,
   layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
   resources::glyph::ResolvedBitmapGlyph,
   style::BlurType,
@@ -629,7 +629,7 @@ impl Emitter<'_> {
 
     #[cfg(feature = "images")]
     if let BackgroundImage::Url(url) = image {
-      let Ok(source) = resolve_image(url, &node.context) else {
+      let Ok(source) = resolve_image(url, &node.context.resources) else {
         return;
       };
       #[cfg(feature = "svg")]
@@ -1075,7 +1075,7 @@ impl Emitter<'_> {
   fn emit_image(
     &self,
     image: &ImageData,
-    context: &RenderContext,
+    context: &BoxStyle,
     frame: BoxFrame,
     surface: &mut Surface,
   ) {
@@ -1201,7 +1201,7 @@ impl Emitter<'_> {
   fn draw_svg(
     &self,
     svg: &SvgSource,
-    context: &RenderContext,
+    context: &BoxStyle,
     at: Point<f32>,
     viewport: Size<f32>,
     size: Size<f32>,
@@ -3058,7 +3058,7 @@ fn image_label(src: &ImageSourceInput) -> &str {
 
 /// The source of `image` and its size, `None` when it is not loaded or has no size.
 #[cfg(feature = "images")]
-fn drawn_source(image: &ImageData, context: &RenderContext) -> Option<(ImageSource, (f32, f32))> {
+fn drawn_source(image: &ImageData, context: &BoxStyle) -> Option<(ImageSource, (f32, f32))> {
   let source = image.src.resolve(context).ok()?;
   let (width, height) = source.size(&context.sizing);
 

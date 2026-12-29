@@ -5,7 +5,7 @@
 use std::io;
 
 use takumi_core::{
-  context::RenderContext,
+  context::BoxStyle,
   layout::inline::TextFragment,
   painter::{BoxFrame, OwnContent},
   path_data::path_data,
@@ -22,7 +22,7 @@ use crate::{
 /// the content box, paints the runs, then recurses into each positioned inline box.
 pub(crate) fn emit_inline_content(
   content: OwnContent<'_>,
-  context: &RenderContext,
+  context: &BoxStyle,
   frame: BoxFrame,
   doc: &mut SvgDocument,
 ) -> io::Result<()> {

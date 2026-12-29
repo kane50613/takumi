@@ -10,7 +10,7 @@ use super::{
   text_fit_scale::TextFitScale,
 };
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::{
     font::Font,
     shaping::{
@@ -73,7 +73,7 @@ struct EllipsisShapeResult {
 pub(crate) struct LineTruncator<'a, 'c> {
   /// The paragraph text for items without generated text.
   text: &'a str,
-  line_style: &'c RenderContext,
+  line_style: &'c BoxStyle,
   font: Rc<Font>,
   /// The width the line may take, without `text-indent`.
   available_width: LayoutUnit,

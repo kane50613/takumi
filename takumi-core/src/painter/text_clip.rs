@@ -3,7 +3,7 @@
 
 use super::{BoxFrame, BoxPainter, FillShape, GlyphDevice, OwnContent, StripBackground};
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   error::{Error, Result},
   font_style::SizedFontStyle,
   geometry::{NodeId, Point},
@@ -18,7 +18,7 @@ use crate::{
 /// A box whose background shows only through the text inside it, and that text.
 pub struct TextClip<'s> {
   node: &'s RenderNode,
-  context: &'s RenderContext,
+  context: &'s BoxStyle,
   node_id: NodeId,
   fragment_index: usize,
   fragment: StitchedFragment,
@@ -32,7 +32,7 @@ impl<'s> TextClip<'s> {
     root: &'s RenderNode,
     results: LayoutView<'s>,
     owner: &NodePaint,
-    context: &'s RenderContext,
+    context: &'s BoxStyle,
   ) -> Result<Option<Self>> {
     let Some(node) = owner.resolve(root) else {
       return Ok(None);
@@ -111,7 +111,7 @@ impl<'r> TextMask<'r> {
   fn paint(
     &mut self,
     node: &RenderNode,
-    context: &RenderContext,
+    context: &BoxStyle,
     (node_id, index): (NodeId, usize),
     frame: BoxFrame,
     device: &mut dyn GlyphDevice,
@@ -185,7 +185,7 @@ impl<'r> TextMask<'r> {
   fn paint_inline_content(
     &self,
     node: &RenderNode,
-    context: &RenderContext,
+    context: &BoxStyle,
     (node_id, index): (NodeId, usize),
     frame: BoxFrame,
     device: &mut dyn GlyphDevice,

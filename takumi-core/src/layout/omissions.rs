@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, RenderResources},
   layout::{
     needs::for_each_style_image,
     node::{ImageSourceInput, Node, NodeKind, is_image_reference},
@@ -78,7 +78,7 @@ impl Omissions {
       return;
     };
     let context = &tree_node.context;
-    let rules = tw.rules(Some(context.cache().tailwind()));
+    let rules = tw.rules(Some(context.resources.cache().tailwind()));
 
     for (index, class) in tw.source().split_whitespace().enumerate() {
       let id = xxh3_64(class.as_bytes());
@@ -87,7 +87,7 @@ impl Omissions {
         .iter()
         .find(|rule| rule.id == id)
         .is_some_and(|rule| takes_effect(rule, context))
-        || is_no_mistake(class, context.stylesheet())
+        || is_no_mistake(class, context.resources.stylesheet())
         || !self.is_new(format!("class {class}"))
       {
         continue;
@@ -124,7 +124,7 @@ impl Omissions {
             ),
           ));
         }
-      } else if is_unprovided(src, context) && self.is_new(format!("image {src}")) {
+      } else if is_unprovided(src, &context.resources) && self.is_new(format!("image {src}")) {
         messages.push((
           MISSING_IMAGE_LOG_TARGET,
           format!(
@@ -137,7 +137,7 @@ impl Omissions {
     }
 
     for_each_style_image(context, |property, url| {
-      if is_unprovided(url, context) && self.is_new(format!("image {url}")) {
+      if is_unprovided(url, &context.resources) && self.is_new(format!("image {url}")) {
         messages.push((
           MISSING_IMAGE_LOG_TARGET,
           format!(
@@ -158,8 +158,8 @@ impl Omissions {
 
 /// Whether the names `rule` reads exist: its breakpoints, and the theme variables of a utility
 /// that has no value without them.
-fn takes_effect(rule: &TwRule, context: &RenderContext) -> bool {
-  let stylesheet = context.stylesheet();
+fn takes_effect(rule: &TwRule, context: &BoxStyle) -> bool {
+  let stylesheet = context.resources.stylesheet();
 
   if rule.breakpoint.iter().any(|breakpoint| {
     breakpoint.width.is_none() && !stylesheet.breakpoints.contains_key(&*breakpoint.token)
@@ -190,14 +190,14 @@ fn takes_effect(rule: &TwRule, context: &RenderContext) -> bool {
 }
 
 /// Whether the render looks `url` up in its images, finds none, and no host would fetch it.
-fn is_unprovided(url: &str, context: &RenderContext) -> bool {
+fn is_unprovided(url: &str, resources: &RenderResources) -> bool {
   let is_full = ["http://", "https://"].iter().any(|scheme| {
     url
       .get(..scheme.len())
       .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
   });
 
-  is_image_reference(url) && !is_full && !context.images().contains_key(url)
+  is_image_reference(url) && !is_full && !resources.images().contains_key(url)
 }
 
 /// Whether dropping `class` is what its author expects.

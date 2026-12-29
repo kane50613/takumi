@@ -1,5 +1,5 @@
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   geometry::{PathBuilder, PathCommand as Command, Point, Rect, Size},
   layout::{
     contoured_rect::{Corner, opposite_corners_factor},
@@ -91,7 +91,7 @@ impl BorderProperties {
 
   /// Resolves the border radius from the context and layout.
   pub(crate) fn resolve_radius_part(
-    context: &RenderContext,
+    context: &ResolvedStyle,
     border_box: Size<f32>,
   ) -> Sides<SpacePair<f32>> {
     let style = &context.style;
@@ -108,7 +108,7 @@ impl BorderProperties {
   }
 
   /// Resolves the corner shapes from the context.
-  pub(crate) fn resolve_shape_part(context: &RenderContext) -> Sides<Superellipse> {
+  pub(crate) fn resolve_shape_part(context: &ResolvedStyle) -> Sides<Superellipse> {
     Sides([
       context.style.surround_data.corner_top_left_shape,
       context.style.surround_data.corner_top_right_shape,
@@ -118,11 +118,7 @@ impl BorderProperties {
   }
 
   /// Resolves the border radius from the context and layout.
-  pub fn from_context(
-    context: &RenderContext,
-    border_box: Size<f32>,
-    border_width: Rect<f32>,
-  ) -> Self {
+  pub fn from_context(context: &BoxStyle, border_box: Size<f32>, border_width: Rect<f32>) -> Self {
     let surround = &context.style.surround_data;
     let box_data = &context.style.box_data;
     let side_color =
@@ -643,7 +639,7 @@ impl BorderStyle {
   /// Blink's `ComputedStyleUtils::BorderSideColor`: what a side of this style without a colour
   /// takes. Blink shades every box but a table's from `#eee`, where CSS has `currentcolor`, so
   /// that holds for an `<hr>` alone, whose line it draws light.
-  fn current_color(self, context: &RenderContext) -> AbsoluteColor {
+  fn current_color(self, context: &BoxStyle) -> AbsoluteColor {
     let display = context.style.base_data.display;
     let is_shaded = matches!(
       self,

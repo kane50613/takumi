@@ -28,7 +28,7 @@ pub use self::{
 };
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   error::Result,
   geometry::{ComputedLayout, PathCommand, Point, Rect, Size},
   layout::{
@@ -241,11 +241,7 @@ impl OverflowClip {
 
   /// What the box at `layout`, its border box at `paint_offset`, clips its content to, or `None`
   /// when it clips nothing.
-  pub fn of(
-    context: &RenderContext,
-    layout: ComputedLayout,
-    paint_offset: Point<f32>,
-  ) -> Option<Self> {
+  pub fn of(context: &BoxStyle, layout: ComputedLayout, paint_offset: Point<f32>) -> Option<Self> {
     let overflow = context.style.resolve_overflows();
 
     if !overflow.should_clip_content() {
@@ -423,7 +419,7 @@ pub struct BoxShadows {
 
 /// Everything a backend needs to paint one box, decided once.
 pub struct BoxPainter<'c> {
-  context: &'c RenderContext,
+  context: &'c BoxStyle,
   /// The fragment it paints, placed in its box's fragments stitched together.
   fragment: StitchedFragment,
   border: BorderProperties,
@@ -433,16 +429,12 @@ pub struct BoxPainter<'c> {
 
 impl<'c> BoxPainter<'c> {
   /// Prepares the box at `layout` for painting.
-  pub fn new(context: &'c RenderContext, layout: ComputedLayout) -> Self {
+  pub fn new(context: &'c BoxStyle, layout: ComputedLayout) -> Self {
     Self::of_fragment(context, StitchedFragment::unbroken(layout))
   }
 
   /// Prepares the fragment `paint` paints, from `results`, for painting in `context`.
-  pub fn of(
-    results: LayoutView<'_>,
-    paint: &NodePaint,
-    context: &'c RenderContext,
-  ) -> Result<Self> {
+  pub fn of(results: LayoutView<'_>, paint: &NodePaint, context: &'c BoxStyle) -> Result<Self> {
     Ok(Self::of_fragment(
       context,
       paint.stitched_fragment(results)?,
@@ -450,7 +442,7 @@ impl<'c> BoxPainter<'c> {
   }
 
   /// Prepares `fragment`, placed among its box's fragments, for painting.
-  pub fn of_fragment(context: &'c RenderContext, fragment: StitchedFragment) -> Self {
+  pub fn of_fragment(context: &'c BoxStyle, fragment: StitchedFragment) -> Self {
     let layout = fragment.layout;
 
     Self {
@@ -468,12 +460,12 @@ impl<'c> BoxPainter<'c> {
 
   /// Prepares a fragment of the box that paints its own decorations, which is what
   /// `box-decoration-break: clone` asks for.
-  pub fn fragment(context: &'c RenderContext, layout: ComputedLayout, size: Size<f32>) -> Self {
+  pub fn fragment(context: &'c BoxStyle, layout: ComputedLayout, size: Size<f32>) -> Self {
     Self::new(context, ComputedLayout { size, ..layout })
   }
 
   /// The context the box paints in.
-  pub fn context(&self) -> &'c RenderContext {
+  pub fn context(&self) -> &'c BoxStyle {
     self.context
   }
 

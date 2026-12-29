@@ -3,7 +3,7 @@
 use std::f32::consts::SQRT_2;
 
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   geometry::{PathBuilder, PathCommand, Point, Rect, Size},
   layout::border::BorderProperties,
   painter::FillShape,
@@ -113,7 +113,7 @@ impl BasicShape {
   /// sets its own, or `None` for a `url()` reference, which clips nothing outside SVG.
   pub fn fill_shape(
     &self,
-    context: &RenderContext,
+    context: &ResolvedStyle,
     size: Size<f32>,
     clip_rule: FillRule,
   ) -> Option<FillShape> {
@@ -251,7 +251,7 @@ fn scale_commands(commands: Vec<PathCommand>, scale: f32) -> Vec<PathCommand> {
 mod tests {
   use super::resolve_radius;
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     geometry::Size,
     resources::font::Fonts,
     style::{BasicShape, FillRule, FromCssStr, Length, ShapeRadius, SizingContext},
@@ -263,7 +263,7 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::new((100, 100)))
       .build();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(sizing)
       .build();

@@ -19,7 +19,7 @@ use typed_builder::TypedBuilder;
 use crate::stacking_context::ScenePaint;
 
 use crate::{
-  AnimationFrame, Bitmap, Canvas, DitheringAlgorithm, Error, Fonts, RenderContext, Result,
+  AnimationFrame, Bitmap, BoxStyle, Canvas, DitheringAlgorithm, Error, Fonts, Result,
   layout::{
     inline::GraphemeImages,
     node::Node,
@@ -123,7 +123,7 @@ pub struct SequentialScene<'g> {
 
 impl RenderOptions<'_> {
   /// The render context a node lays out under, taking these options' images.
-  pub fn take_render_context(&mut self) -> RenderContext {
+  pub fn take_render_context(&mut self) -> BoxStyle {
     let images = Rc::new(mem::take(&mut self.images));
 
     self.render_context(self.fonts_snapshot(), images, self.time_ms)
@@ -142,8 +142,8 @@ impl RenderOptions<'_> {
     fonts: FontsSnapshot,
     images: Rc<HashMap<Arc<str>, ImageSource>>,
     time_ms: u64,
-  ) -> RenderContext {
-    RenderContext::builder()
+  ) -> BoxStyle {
+    BoxStyle::builder()
       .fonts(fonts)
       .sizing(SizingContext::builder().viewport(self.viewport).build())
       .images(images)
@@ -210,8 +210,8 @@ pub fn render_scene(scene: &Scene) -> Result<Bitmap> {
     return Err(Error::InvalidViewport);
   }
 
-  let mut canvas =
-    Canvas::try_new(size, scene.root.context.cache().clone()).ok_or(Error::InvalidViewport)?;
+  let mut canvas = Canvas::try_new(size, scene.root.context.resources.cache().clone())
+    .ok_or(Error::InvalidViewport)?;
 
   paint_scene(scene, &mut canvas)?;
   canvas.into_inner()
@@ -261,7 +261,7 @@ pub(crate) fn render_pages_settling<'g>(
       let sizes = stream.sizes();
       let size = sizes.size(index).map(|length| length.round() as u32);
       let origin = sizes.origin(index).map(|length| length.round() as i32);
-      let mut canvas = Canvas::try_new(size, scene.view().root.context.cache().clone())
+      let mut canvas = Canvas::try_new(size, scene.view().root.context.resources.cache().clone())
         .ok_or(Error::InvalidViewport)?
         .with_origin(origin);
 
@@ -274,9 +274,9 @@ pub(crate) fn render_pages_settling<'g>(
   }
 }
 
-/// Rasterizes `node` under a [`RenderContext`] frames share.
+/// Rasterizes `node` under a [`BoxStyle`] frames share.
 fn render_with_context(
-  render_context: &RenderContext,
+  render_context: &BoxStyle,
   node: Node,
   viewport: Viewport,
   omissions: &Omissions,
@@ -320,7 +320,7 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
 
     Ok(Sample {
       image,
-      valid_until_ms: render_context.valid_until_ms(),
+      valid_until_ms: render_context.resources.valid_until_ms(),
     })
   }
 }

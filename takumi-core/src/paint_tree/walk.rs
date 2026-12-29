@@ -12,7 +12,7 @@ use super::{
   record::Recorder,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   error::{Error, Result},
   geometry::{ComputedLayout, Point, Size},
   layout::{
@@ -606,7 +606,7 @@ impl Walker {
             .unwrap_or_default(),
           ascent: run.metrics.ascent,
           descent: run.metrics.descent,
-          font: self.fonts.intern(context.fonts(), run),
+          font: self.fonts.intern(context.resources.fonts(), run),
           font_size: run.font_size,
           line_height: run.metrics.line_height,
           letter_spacing: style.letter_spacing,
@@ -1074,7 +1074,7 @@ fn decorations(
 /// The background of `context`, a table part, over `background.area` inside its cell, both
 /// relative to `layout`, the box painting it.
 fn cell_background(
-  context: &RenderContext,
+  context: &BoxStyle,
   layout: ComputedLayout,
   background: &CellBackground,
   recorder: &mut Recorder,
@@ -1232,7 +1232,7 @@ fn effects(painter: &BoxPainter<'_>, layout: ComputedLayout) -> Effects {
 }
 
 /// `text-align` with `start` and `end` resolved against the direction.
-fn text_align(context: &RenderContext) -> &'static str {
+fn text_align(context: &ResolvedStyle) -> &'static str {
   match context
     .style
     .inherited_data

@@ -4,7 +4,7 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use takumi_core::{
   Fonts,
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{NodeId, Size},
   layout::{
     inline::GraphemeImages,
@@ -47,8 +47,8 @@ pub(crate) struct TreeInputs<'g> {
 }
 
 impl TreeInputs<'_> {
-  pub(crate) fn context(&self, viewport: Viewport) -> RenderContext {
-    RenderContext::builder()
+  pub(crate) fn context(&self, viewport: Viewport) -> BoxStyle {
+    BoxStyle::builder()
       .fonts(
         self
           .fonts
@@ -273,7 +273,7 @@ fn node_in_source_order(node: &Node, index: usize) -> Option<&Node> {
 /// Removes the `fixed` boxes the initial containing block holds. A box that
 /// establishes a containing block of its own keeps its `fixed` descendants,
 /// which stay in the flow and paginate with it.
-fn take_repeating_fixed(node: &mut RenderNode) -> Vec<(RenderNode, RenderContext)> {
+fn take_repeating_fixed(node: &mut RenderNode) -> Vec<(RenderNode, BoxStyle)> {
   let Some(children) = node.children.take() else {
     return Vec::new();
   };
@@ -296,7 +296,7 @@ fn take_repeating_fixed(node: &mut RenderNode) -> Vec<(RenderNode, RenderContext
 }
 
 /// The page area a repeated box positions against, as a layout root ignores its own insets.
-pub(crate) fn page_root(context: &RenderContext, child: RenderNode) -> RenderNode {
+pub(crate) fn page_root(context: &BoxStyle, child: RenderNode) -> RenderNode {
   let area = Node::container([]).with_style(
     Style::default()
       .display(Display::Block)

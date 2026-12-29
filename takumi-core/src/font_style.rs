@@ -10,7 +10,7 @@ use smallvec::SmallVec;
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
-  context::RenderContext,
+  context::{RenderResources, ResolvedStyle},
   fonts::font::Font,
   geometry::Size,
   layout_unit::LayoutUnit,
@@ -84,7 +84,7 @@ impl ExpandedFontFamily {
 #[derive(Default)]
 pub(crate) struct ExpandedFamilies(RefCell<FxHashMap<u64, Rc<ExpandedFontFamily>>>);
 
-impl RenderContext {
+impl RenderResources {
   pub(crate) fn expand_font_family(&self, family: &FontFamily) -> Rc<ExpandedFontFamily> {
     let mut expanded = self.font_families().0.borrow_mut();
     let expanded = expanded
@@ -175,7 +175,7 @@ pub(crate) enum BoxLineHeight {
 
 impl BoxLineHeight {
   /// The line height of a box styled `style` in `context`.
-  pub(crate) fn of(style: &ComputedStyle, context: &RenderContext) -> Self {
+  pub(crate) fn of(style: &ComputedStyle, context: &ResolvedStyle) -> Self {
     let sizing = &context.sizing;
 
     match style.inherited_data.line_height {
@@ -237,11 +237,13 @@ fn number_line_height(value: f32, font_size: f32) -> LayoutUnit {
 
 impl<'s> SizedFontStyle<'s> {
   /// Resolves a sized font style from a computed style and render context.
-  pub fn from_style(style: &'s ComputedStyle, context: &RenderContext) -> Self {
+  pub fn from_style(style: &'s ComputedStyle, context: &ResolvedStyle) -> Self {
     Self {
       sizing: context.sizing.to_owned(),
       parent: style,
-      font_family: context.expand_font_family(&style.inherited_data.font_family),
+      font_family: context
+        .resources
+        .expand_font_family(&style.inherited_data.font_family),
       caps: style.inherited_data.font_variant_caps,
       stroke_width: stroke_width(style, &context.sizing),
       letter_spacing: style

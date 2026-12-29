@@ -6,7 +6,7 @@
 //! around it.
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{AvailableSpace, NodeId, Point, Rect, Size},
   layout::{
     counters::{CountersAttachmentContext, ListItemCounter, PAGES_COUNTER, PageObject},
@@ -67,7 +67,7 @@ pub struct PageContainer {
 /// to the next as Blink's `PaginatedRootLayoutAlgorithm` does.
 pub struct PageContainers {
   /// The root element's context, which the page context inherits from.
-  root: RenderContext,
+  root: BoxStyle,
   counters: CountersAttachmentContext,
 }
 
@@ -458,7 +458,7 @@ fn edge_sizes(mut sizes: [Option<PreferredSize>; 3], available: f32) -> [f32; 3]
 /// A page-margin box that generates content, before it is sized.
 struct MarginBox {
   kind: PageMarginKind,
-  context: RenderContext,
+  context: BoxStyle,
   /// How its style lays it out, as a block that aligns its content as a table cell does.
   style: LayoutStyle,
   area: Area,
@@ -644,7 +644,7 @@ impl MarginBox {
 
 impl PageContainers {
   /// The containers of a document whose root element's context is `root`.
-  pub fn new(root: RenderContext) -> Self {
+  pub fn new(root: BoxStyle) -> Self {
     let mut counters = CountersAttachmentContext::default();
 
     // Page boxes inherit from the document root element.
@@ -747,12 +747,7 @@ impl PageContainers {
   /// Blink's `StyleForPage`: the page context `styles` give a page under `root`, over the margins
   /// of `base`, which stand in for the ones Blink takes from the print settings, and under the
   /// declarations of `reset`.
-  fn page_context(
-    root: &RenderContext,
-    styles: &PageStyles,
-    base: &PageBox,
-    reset: &str,
-  ) -> RenderContext {
+  fn page_context(root: &BoxStyle, styles: &PageStyles, base: &PageBox, reset: &str) -> BoxStyle {
     let mut declarations = StyleDeclarationBlock::parse_loosy(&format!(
       "margin:{}px {}px {}px {}px",
       base.margin.top, base.margin.right, base.margin.bottom, base.margin.left
@@ -771,7 +766,7 @@ impl PageContainers {
 
   /// The box of a page `styles` style under `root` over `base`, its size and the margins no rule
   /// sets.
-  pub fn page_box(root: &RenderContext, styles: &PageStyles, base: PageBox) -> PageBox {
+  pub fn page_box(root: &BoxStyle, styles: &PageStyles, base: PageBox) -> PageBox {
     let context = Self::page_context(root, styles, &base, "");
     let style = LayoutStyle::from_computed(&context.style, &context.sizing, false);
 
@@ -853,7 +848,7 @@ impl PageContainers {
   /// was not given.
   fn lay_out_all_margin_boxes(
     &mut self,
-    page_context: &RenderContext,
+    page_context: &BoxStyle,
     styles: &PageStyles,
     page_box: &PageBox,
     page_count: Option<usize>,

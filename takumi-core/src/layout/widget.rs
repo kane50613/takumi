@@ -16,7 +16,7 @@ use std::{
 };
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   form_control::{
     Control, ControlPart, has_attribute, is_drop_down_select, select_display_size, selected_option,
     text_content,
@@ -240,7 +240,7 @@ fn render_control(node: &mut Node, in_disabled_fieldset: bool) {
 
 /// Blink's `ThemePartIntrinsicSize`: the content size of a checkbox or radio button its theme
 /// paints, in both axes.
-pub(crate) fn default_checkable_size(context: &RenderContext) -> Option<LayoutUnit> {
+pub(crate) fn default_checkable_size(context: &BoxStyle) -> Option<LayoutUnit> {
   context
     .control
     .filter(|control| {
@@ -251,7 +251,7 @@ pub(crate) fn default_checkable_size(context: &RenderContext) -> Option<LayoutUn
 
 /// Blink's `LayoutTheme::AdjustStyle` for a themed control: an atomic box, and for a checkbox or
 /// radio button no padding, border, or radius but the circle a radio button's shadow follows.
-pub(crate) fn adjust_control(context: &mut RenderContext, control: Control) {
+pub(crate) fn adjust_control(context: &mut BoxStyle, control: Control) {
   if context.style.misc3_data.appearance == Appearance::None {
     return;
   }
@@ -414,7 +414,7 @@ fn preset(mut node: Node, preset: &Preset) -> Node {
 /// `text-overflow`, and with `line-height: normal` its primary font's height, without the line gap
 /// `normal` adds elsewhere.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/html/forms/menu_list_inner_element.cc>
-pub(crate) fn adjust_menu_list_inner(inner: &mut RenderContext, select: &RenderContext) {
+pub(crate) fn adjust_menu_list_inner(inner: &mut BoxStyle, select: &ResolvedStyle) {
   inner.style_mut().misc4_data_mut().text_overflow = select.style.misc4_data.text_overflow.clone();
 
   if inner.style.inherited_data.line_height != LineHeight::Normal {

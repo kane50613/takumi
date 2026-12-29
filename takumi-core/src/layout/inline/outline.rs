@@ -10,7 +10,7 @@ use super::{
   logical_line_item::LineFragment,
 };
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   geometry::{ComputedLayout, PathBuilder, PathCommand, Point, Rect, Size},
   layout::{corner_shape::KAPPA, tree::RenderNode},
   layout_unit::UnitRect,
@@ -33,7 +33,7 @@ pub(crate) struct InlineOutline {
 
 impl InlineOutline {
   /// The outline an element in `context` paints, or `None` when it paints none.
-  pub(crate) fn of(context: &RenderContext) -> Option<Self> {
+  pub(crate) fn of(context: &ResolvedStyle) -> Option<Self> {
     let style = &context.style;
     let width = style
       .misc3_data

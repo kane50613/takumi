@@ -293,7 +293,7 @@ impl SvgLayout<'_> {
     let host = SvgHost::Image {
       current_color: None,
       fonts: self.fonts,
-      cache: Some(self.styles.root_context().cache()),
+      cache: Some(self.styles.root_context().resources.cache()),
     };
     let mut layout = SvgLayout::nested(document, host, container, self.image_depth + 1);
 

@@ -39,7 +39,7 @@ use super::{
 #[cfg(feature = "svg-raster")]
 use crate::svg::filter::SvgFilter;
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{Rect, Size},
   math::approx_eq,
   resources::{
@@ -58,7 +58,7 @@ use crate::{
 struct Styled {
   index: usize,
   kind: SvgElementKind,
-  context: RenderContext,
+  context: BoxStyle,
 }
 
 impl Styled {
@@ -375,7 +375,7 @@ impl<'a> SvgLayout<'a> {
     Some(result)
   }
 
-  fn styled(&self, index: usize, parent: &RenderContext) -> Styled {
+  fn styled(&self, index: usize, parent: &BoxStyle) -> Styled {
     Styled {
       index,
       kind: self.document.elements[index].kind,
@@ -504,7 +504,7 @@ impl<'a> SvgLayout<'a> {
   fn convert_children(
     &mut self,
     index: usize,
-    context: &RenderContext,
+    context: &BoxStyle,
     scope: &Scope,
     parent: &mut Container,
   ) {
@@ -517,7 +517,7 @@ impl<'a> SvgLayout<'a> {
   fn convert_element(
     &mut self,
     index: usize,
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     scope: &Scope,
     parent: &mut Container,
   ) {
@@ -527,7 +527,7 @@ impl<'a> SvgLayout<'a> {
   fn lay_out_element(
     &mut self,
     index: usize,
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     scope: &Scope,
     parent: &mut Container,
   ) {
@@ -593,7 +593,7 @@ impl<'a> SvgLayout<'a> {
   fn convert_clip_path_children(
     &mut self,
     index: usize,
-    context: &RenderContext,
+    context: &BoxStyle,
     scope: &Scope,
     parent: &mut Container,
   ) {
@@ -606,7 +606,7 @@ impl<'a> SvgLayout<'a> {
   fn convert_clip_path_child(
     &mut self,
     index: usize,
-    context: &RenderContext,
+    context: &BoxStyle,
     scope: &Scope,
     parent: &mut Container,
   ) {

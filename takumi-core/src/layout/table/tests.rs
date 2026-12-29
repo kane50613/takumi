@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::shaping::testing::{GEIST, register},
   geometry::{AvailableSpace, ComputedLayout, NodeId, Point, Size},
   layout::{
@@ -33,7 +33,7 @@ fn render(root: Node, css: &str) -> RenderNode {
   let mut fonts = Fonts::default();
 
   register(&mut fonts, GEIST, "Geist");
-  let context = RenderContext::builder()
+  let context = BoxStyle::builder()
     .fonts(fonts.snapshot())
     .sizing(
       SizingContext::builder()

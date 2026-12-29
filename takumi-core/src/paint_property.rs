@@ -11,7 +11,7 @@
 use std::iter::successors;
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   geometry::{ComputedLayout, Point, Size},
   layout::tree::StitchedFragment,
   painter::{BoxPainter, FillShape, OverflowClip, UNBOUNDED},
@@ -125,7 +125,7 @@ impl NodeProperties {
     trees: &mut PropertyTrees,
     state: PropertyState,
     subtree: &std::ops::Range<usize>,
-    context: &RenderContext,
+    context: &BoxStyle,
     (fragment, clips_overflow): (StitchedFragment, bool),
     transform: Affine,
     paint_offset: Point<f32>,
@@ -224,7 +224,7 @@ impl LineClampFloatClip {
   /// The clip a line-clamp container sets up for its floats, as Blink's paint property tree builder
   /// records it: its content box's block end.
   pub(crate) fn of(
-    context: &RenderContext,
+    context: &ResolvedStyle,
     layout: ComputedLayout,
     transform: Affine,
   ) -> Option<Self> {
@@ -408,7 +408,7 @@ mod tests {
 
   use super::{ClipKind, EffectKind, NodeProperties};
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{node::Node, tree::RenderNode},
     resources::font::Fonts,
     scene::{PaintItemKind, Scene, StackingContextNode},
@@ -431,7 +431,7 @@ mod tests {
   /// Lays out `node` under [`STYLES`].
   fn scene(node: Node) -> Scene {
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()

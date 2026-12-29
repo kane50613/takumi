@@ -13,7 +13,7 @@ use super::{
   text_fit_scale::TextFitBlockScale,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   font_style::BoxLineHeight,
   fonts::{
     font::Font,
@@ -35,7 +35,7 @@ use crate::{
 };
 
 /// Blink's `ComputedLineHeightAsFixed` of `context` against `font`.
-fn computed_line_height_as_fixed(context: &RenderContext, font: &Font) -> LayoutUnit {
+fn computed_line_height_as_fixed(context: &ResolvedStyle, font: &Font) -> LayoutUnit {
   BoxLineHeight::of(&context.style, context).computed_as_fixed(font)
 }
 
@@ -78,7 +78,7 @@ struct PendingPositions {
 pub(crate) struct InlineBoxState<'a, 'c> {
   pub(crate) fragment_start: usize,
   pub(crate) item: Option<&'a InlineItem<'c>>,
-  pub(crate) style: &'c RenderContext,
+  pub(crate) style: &'c BoxStyle,
   pub(crate) font: Rc<Font>,
   /// Everything in the box, aligned by `vertical-align`.
   pub(crate) metrics: FontHeight,
@@ -100,7 +100,7 @@ pub(crate) struct InlineBoxState<'a, 'c> {
 }
 
 impl<'a, 'c> InlineBoxState<'a, 'c> {
-  pub(crate) fn new(fragment_start: usize, style: &'c RenderContext) -> Self {
+  pub(crate) fn new(fragment_start: usize, style: &'c BoxStyle) -> Self {
     Self {
       fragment_start,
       item: None,
@@ -123,7 +123,7 @@ impl<'a, 'c> InlineBoxState<'a, 'c> {
   }
 
   /// Blink's `ResetStyle`.
-  fn reset_style(&mut self, style: &'c RenderContext) {
+  fn reset_style(&mut self, style: &'c BoxStyle) {
     self.style = style;
     self.font = style.inline_font();
   }
@@ -501,7 +501,7 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
   pub(crate) fn on_open_tag(
     &mut self,
     item: &'a InlineItem<'c>,
-    style: &'c RenderContext,
+    style: &'c BoxStyle,
     item_result: &InlineItemResult<'a, 'c>,
     line_box: &LogicalLineItems<'a, 'c>,
   ) -> &mut InlineBoxState<'a, 'c> {
@@ -526,7 +526,7 @@ impl<'a, 'c> InlineLayoutStateStack<'a, 'c> {
   pub(crate) fn on_open_tag_with_placeholder(
     &mut self,
     item: &'a InlineItem<'c>,
-    style: &'c RenderContext,
+    style: &'c BoxStyle,
     item_result: &InlineItemResult<'a, 'c>,
     text_scale: &TextFitBlockScale,
     line_box: &mut LogicalLineItems<'a, 'c>,

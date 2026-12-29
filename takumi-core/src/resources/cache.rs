@@ -975,7 +975,7 @@ mod tests {
   #[cfg(feature = "svg-raster")]
   use crate::{
     Fonts,
-    context::RenderContext,
+    context::BoxStyle,
     geometry::Size,
     resources::image::{SvgOp, SvgRaster, SvgRasterizer},
     style::{Affine, SizingContext},
@@ -1124,7 +1124,7 @@ mod tests {
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
     let source = decoding.decode_image(svg, ImageCacheMode::Auto).unwrap();
     let raster = |cache: &Cache| {
-      let host = RenderContext::builder()
+      let host = BoxStyle::builder()
         .fonts(Fonts::default().snapshot())
         .sizing(
           SizingContext::builder()
@@ -1164,7 +1164,7 @@ mod tests {
     let ImageSource::Svg(source) = cache.decode_image(svg, ImageCacheMode::Auto).unwrap() else {
       panic!("expected an svg");
     };
-    let host = RenderContext::builder()
+    let host = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

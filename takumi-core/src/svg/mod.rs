@@ -17,7 +17,7 @@ use std::{collections::HashMap, ops::BitOrAssign, sync::Arc};
 use self::filter::SvgFilter;
 use self::{element::SvgElementKind, markup::Markup};
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::Size,
   html::markup::parse_svg_image,
   layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind},
@@ -66,7 +66,7 @@ pub(crate) enum SvgHost<'a> {
     cache: Option<&'a Cache>,
   },
   /// An inline `svg` element. Approximate: selectors do not match across its HTML ancestors.
-  Inline(&'a RenderContext),
+  Inline(&'a BoxStyle),
 }
 
 impl SvgHost<'_> {
@@ -83,7 +83,7 @@ impl<'a> SvgHost<'a> {
   fn fonts(self) -> Option<&'a FontsSnapshot> {
     match self {
       Self::Image { fonts, .. } => fonts,
-      Self::Inline(context) => Some(context.fonts()),
+      Self::Inline(context) => Some(context.resources.fonts()),
     }
   }
 }
@@ -173,7 +173,7 @@ impl SvgDocument {
   }
 
   /// The displayed text of the `text` elements, each with its styled context; approximate, ignoring `use`.
-  pub(crate) fn text_runs(&self, host: SvgHost<'_>) -> Vec<(RenderContext, &str)> {
+  pub(crate) fn text_runs(&self, host: SvgHost<'_>) -> Vec<(BoxStyle, &str)> {
     let styles = style::StyleResolver::new(self, host, self.canvas);
 
     self

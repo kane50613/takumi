@@ -1,7 +1,7 @@
 //! Text decoration lines and where skip-ink cuts them.
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{ComputedLayout, Point},
   layout::intercept::{Spans, skip_ink_ranges},
   layout_unit::LayoutUnit,
@@ -31,7 +31,7 @@ pub(crate) struct BoxFont {
 
 impl BoxFont {
   /// The font of the box `context` styles.
-  pub(crate) fn of(context: &RenderContext) -> Self {
+  pub(crate) fn of(context: &BoxStyle) -> Self {
     Self {
       size: context.sizing.font_size,
       metrics: context.primary_font_metrics(&context.style, context.sizing.font_size),

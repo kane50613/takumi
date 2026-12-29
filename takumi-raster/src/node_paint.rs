@@ -31,7 +31,7 @@ use crate::{
 };
 
 use super::{
-  BackgroundTile, BorderProperties, Canvas, CanvasViewport, ColorTile, PaintSource, RenderContext,
+  BackgroundTile, BorderProperties, BoxStyle, Canvas, CanvasViewport, ColorTile, PaintSource,
   TileLayer, TileLayers, background_image_layers, collect_background_layers, draw_image,
   rasterize_layers,
 };
@@ -48,7 +48,7 @@ use crate::{
 
 #[derive(Clone, Copy)]
 pub(crate) struct RasterContext<'a> {
-  pub(crate) render: &'a RenderContext,
+  pub(crate) render: &'a BoxStyle,
   pub(crate) transform: Affine,
 }
 

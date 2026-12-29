@@ -361,7 +361,7 @@ mod tests {
 
   use super::PaintReach;
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{node::Node, tree::RenderNode},
     resources::font::Fonts,
     style::{SizingContext, StyleSheet},
@@ -373,7 +373,7 @@ mod tests {
       ".block {{ display: block; height: 50px }} .child {{ {css} }}"
     ))
     .expect("stylesheet parses");
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

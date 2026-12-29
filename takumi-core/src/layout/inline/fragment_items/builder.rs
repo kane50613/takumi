@@ -533,7 +533,7 @@ impl FragmentItems {
       let stored = self.glyphs.push(group, positioned);
       let metrics = font_data.font_metrics();
       let synthesis = font_data.synthesis();
-      let face = context.inline_cache().share_face(TextFace {
+      let face = context.resources.inline_cache().share_face(TextFace {
         metrics: RunMetrics {
           ascent: metrics.map_or(0.0, |metrics| metrics.exact.ascent),
           descent: metrics.map_or(0.0, |metrics| metrics.exact.descent),
@@ -645,7 +645,7 @@ impl FragmentItems {
           height: (ascent + descent) * scale,
         },
       );
-      self.push_run(context, run, |glyph, resolved| {
+      self.push_run(&context.resources, run, |glyph, resolved| {
         include_glyph_ink(&mut ink.content, glyph, resolved, scaled, scale);
       });
     }

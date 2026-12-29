@@ -4,7 +4,7 @@ use std::{collections::HashMap, io, rc::Rc, slice, sync::Arc};
 
 use takumi_core::{
   Fonts,
-  context::RenderContext,
+  context::BoxStyle,
   error::Result,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
@@ -81,7 +81,7 @@ pub struct SvgOptions<'g> {
 pub fn render(options: SvgOptions<'_>) -> Result<String> {
   let viewport = options.viewport;
 
-  let context = RenderContext::builder()
+  let context = BoxStyle::builder()
     .fonts(
       options
         .fonts
@@ -930,7 +930,7 @@ fn background_clip_path_data(
 /// Emits the background of `context`, a table part, over `background.area` inside its cell, both
 /// relative to `frame`, the box painting it.
 fn emit_cell_background(
-  context: &RenderContext,
+  context: &BoxStyle,
   frame: BoxFrame,
   background: CellBackground,
   doc: &mut SvgDocument,

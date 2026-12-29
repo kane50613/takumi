@@ -21,7 +21,7 @@ use std::{collections::HashMap, mem, ops::Range, sync::Arc};
 use serde::Deserialize;
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::{font::Font, shaping::shape_result::ShapeResult},
   geometry::{Point, Size},
   layout::{
@@ -129,17 +129,17 @@ pub(crate) fn held_clusters<'a>(
 pub struct ImageGlyph {
   src: Arc<str>,
   image: ImageSource,
-  host: RenderContext,
+  host: BoxStyle,
 }
 
 impl ImageGlyph {
   /// The image `host`'s render draws `cluster` as, when it maps it to a `src` that resolves.
-  pub(crate) fn of(cluster: &str, host: &RenderContext) -> Option<Self> {
-    let src = host.grapheme_images().get(cluster)?;
+  pub(crate) fn of(cluster: &str, host: &BoxStyle) -> Option<Self> {
+    let src = host.resources.grapheme_images().get(cluster)?;
 
     Some(Self {
       src: Arc::clone(src),
-      image: resolve_image(src, host).ok()?,
+      image: resolve_image(src, &host.resources).ok()?,
       host: host.clone(),
     })
   }
@@ -155,7 +155,7 @@ impl ImageGlyph {
   }
 
   /// The context of the text the image stands in for.
-  pub fn host(&self) -> &RenderContext {
+  pub fn host(&self) -> &BoxStyle {
     &self.host
   }
 

@@ -19,8 +19,8 @@ use crate::resources::image::{ImageSource, SvgRaster};
 #[cfg(feature = "svg")]
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
-  Bilerp, BilinearAxis, BilinearColumns, BilinearRows, BorderProperties, DrawTarget, GradientTile,
-  MaskView, OverlayOptions, PaddedTile, PaintSource, RasterContext, RenderContext, ResolvedSource,
+  Bilerp, BilinearAxis, BilinearColumns, BilinearRows, BorderProperties, BoxStyle, DrawTarget,
+  GradientTile, MaskView, OverlayOptions, PaddedTile, PaintSource, RasterContext, ResolvedSource,
   Result, checked_area, coverage, interpolate,
   layout::node::resolve_image,
   overlay_image,
@@ -154,7 +154,7 @@ fn device_pixel(transform: Affine, size: Size<u32>) -> Option<Point<i32>> {
 pub(crate) fn rasterize_layers(
   layers: TileLayers,
   size: Size<u32>,
-  context: &RenderContext,
+  context: &BoxStyle,
   border: BorderProperties,
   transform: Affine,
 ) -> Result<Option<BackgroundTile>> {
@@ -216,7 +216,7 @@ pub(crate) fn rasterize_layers(
           &mut DrawTarget {
             pixmap: &mut pixmap,
             combined_mask: mask_view(),
-            glyphs: context.cache().glyphs(),
+            glyphs: context.resources.cache().glyphs(),
           },
           &layer.tile,
           OverlayOptions {
@@ -475,7 +475,7 @@ fn render_tile(
   tile_w: u32,
   tile_h: u32,
   origin: Point<i32>,
-  context: &RenderContext,
+  context: &BoxStyle,
 ) -> Result<Option<BackgroundTile>> {
   Ok(match image {
     BackgroundImage::None => None,
@@ -489,7 +489,7 @@ fn render_tile(
       .map(BackgroundTile::Gradient)
     }
     BackgroundImage::Url(url) => {
-      let Ok(source) = resolve_image(url, context) else {
+      let Ok(source) = resolve_image(url, &context.resources) else {
         return Ok(None);
       };
 
@@ -639,7 +639,7 @@ fn rasterize_pattern(
   image: &BackgroundImage,
   tiling: &ImageTiling,
   pixels: Placement,
-  context: &RenderContext,
+  context: &BoxStyle,
 ) -> Result<Option<Pixmap>> {
   let dest = tiling.dest;
   let (width, height) = (pixels.width, pixels.height);

@@ -3,7 +3,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::shaping::testing::{GEIST_MONO, register},
   geometry::{AvailableSpace, NodeId, Size},
   layout::{
@@ -85,7 +85,7 @@ pub(crate) fn render_root(path: &str, family: &str, root: Node, css: &str) -> Re
 
 /// `root` styled with `css` and `fonts`.
 pub(crate) fn render_with_fonts(fonts: &Fonts, root: Node, css: &str) -> RenderNode {
-  let context = RenderContext::builder()
+  let context = BoxStyle::builder()
     .fonts(fonts.snapshot())
     .sizing(
       SizingContext::builder()

@@ -1,7 +1,7 @@
 //! Box decoration geometry the raster and SVG backends share.
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{ComputedLayout as Layout, PathCommand, Point, Rect, Size},
   layout::{
     border::BorderProperties,
@@ -219,7 +219,7 @@ impl OutlineGeometry {
   }
 
   /// The outline a box paints, decided as Blink's ComputedStyle::HasOutline.
-  pub(crate) fn painted(context: &RenderContext, size: Size<f32>) -> Option<Self> {
+  pub(crate) fn painted(context: &BoxStyle, size: Size<f32>) -> Option<Self> {
     let style = &context.style;
     let (width, offset) = Self::dimensions(style, &context.sizing, size)?;
     Some(Self::ring(

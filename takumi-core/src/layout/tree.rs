@@ -23,7 +23,7 @@ use crate::layout::widget::{
 #[cfg(feature = "fragmentation")]
 use crate::style::rules::page_rule::PageContext;
 use crate::{
-  context::{RenderContext, ResolvedStyle},
+  context::{BoxStyle, ResolvedStyle},
   font_style::SizedFontStyle,
   fonts::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList},
   form_control::{ControlPart, is_drop_down_select, text_content},
@@ -709,7 +709,7 @@ pub enum NodeOrigin {
 #[derive(Clone)]
 pub struct RenderNode {
   /// Resolved style and rendering context.
-  pub context: RenderContext,
+  pub context: BoxStyle,
   /// Source node, absent for anonymous wrappers.
   pub node: Option<Node>,
   /// Who created this box.
@@ -768,7 +768,7 @@ thread_local! {
 
 /// The layout of an anonymous block box in `context`, whose direction it inherits, with a
 /// `text-align` that moves the blocks it holds.
-fn block_style(context: &RenderContext) -> Rc<LayoutStyle> {
+fn block_style(context: &ResolvedStyle) -> Rc<LayoutStyle> {
   let inherited = &context.style.inherited_data;
   let index = usize::from(inherited.direction == Direction::Rtl);
   let shared = BLOCK_STYLES.with(|styles| Rc::clone(&styles[index]));
@@ -1687,7 +1687,7 @@ impl RenderNode {
   /// `svg` element's inherits the box's `color`, and any other image is a document isolated from
   /// it, as Blink's `SVGImage` is.
   #[doc(hidden)]
-  pub fn image_context<'c>(&self, context: &'c RenderContext) -> Cow<'c, RenderContext> {
+  pub fn image_context<'c>(&self, context: &'c BoxStyle) -> Cow<'c, BoxStyle> {
     #[cfg(feature = "svg")]
     if self
       .node
@@ -1702,7 +1702,7 @@ impl RenderNode {
 
   /// A box with no layout override.
   pub(crate) fn new(
-    context: RenderContext,
+    context: BoxStyle,
     origin: NodeOrigin,
     node: Option<Node>,
     children: Option<Box<[RenderNode]>>,
@@ -1765,7 +1765,7 @@ impl RenderNode {
 
   /// An anonymous box laid out with `layout_style` instead of its computed style.
   fn anonymous(
-    context: RenderContext,
+    context: BoxStyle,
     node: Option<Node>,
     children: Option<Box<[RenderNode]>>,
     layout_style: Rc<LayoutStyle>,
@@ -1776,11 +1776,11 @@ impl RenderNode {
     anonymous
   }
 
-  pub(super) fn anonymous_text_item(parent_context: &RenderContext, text: String) -> Self {
-    Self::text_item(RenderContext::for_anonymous(parent_context), text)
+  pub(super) fn anonymous_text_item(parent_context: &BoxStyle, text: String) -> Self {
+    Self::text_item(BoxStyle::for_anonymous(parent_context), text)
   }
 
-  fn text_item(context: RenderContext, text: String) -> Self {
+  fn text_item(context: BoxStyle, text: String) -> Self {
     let layout_style = block_style(&context);
     let mut item = Self::anonymous(context, None, None, layout_style);
 
@@ -1790,8 +1790,8 @@ impl RenderNode {
     item
   }
 
-  fn anonymous_block_container(parent_context: &RenderContext, children: Vec<RenderNode>) -> Self {
-    let context = RenderContext::for_anonymous(parent_context);
+  fn anonymous_block_container(parent_context: &BoxStyle, children: Vec<RenderNode>) -> Self {
+    let context = BoxStyle::for_anonymous(parent_context);
     let layout_style = block_style(&context);
 
     Self::anonymous(
@@ -1804,8 +1804,8 @@ impl RenderNode {
 
   /// Blink's `LayoutInline::CreateAnonymousContainerForBlockChildren`, which takes the inline box's
   /// direction for the blocks it holds.
-  fn block_in_inline(parent_context: &RenderContext, children: Vec<RenderNode>) -> Self {
-    let context = RenderContext::for_anonymous(parent_context);
+  fn block_in_inline(parent_context: &BoxStyle, children: Vec<RenderNode>) -> Self {
+    let context = BoxStyle::for_anonymous(parent_context);
     let layout_style = block_style(&context);
     let mut block = Self::anonymous(
       context,
@@ -1818,17 +1818,14 @@ impl RenderNode {
     block
   }
 
-  pub(super) fn anonymous_image_item(
-    parent_context: &RenderContext,
-    image: BackgroundImage,
-  ) -> Self {
+  pub(super) fn anonymous_image_item(parent_context: &BoxStyle, image: BackgroundImage) -> Self {
     // Cap image content to the parent pseudo's box so explicit `width` / `height`
     // on the pseudo wins over intrinsic / default sizing.
     let max_size = Size::all(LayoutLength::Percent(1.0));
 
     match image {
       BackgroundImage::Url(url) => Self::anonymous(
-        RenderContext::for_anonymous(parent_context),
+        BoxStyle::for_anonymous(parent_context),
         Some(Node::image(url)),
         None,
         Rc::new(LayoutStyle {
@@ -1837,7 +1834,7 @@ impl RenderNode {
         }),
       ),
       gradient => {
-        let mut context = RenderContext::for_anonymous(parent_context);
+        let mut context = BoxStyle::for_anonymous(parent_context);
 
         context.style_mut().background_data_mut().background_image =
           Some(BackgroundImages::from([gradient]));
@@ -1861,10 +1858,10 @@ impl RenderNode {
 
   /// An element's own text, moved into a child so generated content can precede it or its
   /// content can align.
-  fn generated_sibling_text(parent_context: &RenderContext, text: String) -> Self {
+  fn generated_sibling_text(parent_context: &BoxStyle, text: String) -> Self {
     let (style, sizing, current_color) =
       parent_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
-    let context = RenderContext::from_parent(parent_context, style, sizing, current_color);
+    let context = BoxStyle::from_parent(parent_context, style, sizing, current_color);
 
     Self::text_item(context, text)
   }
@@ -1873,7 +1870,7 @@ impl RenderNode {
   /// `context` and laid out as `layout_style`, holding `children`.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn page_box(
-    context: RenderContext,
+    context: BoxStyle,
     children: Box<[Self]>,
     layout_style: LayoutStyle,
   ) -> Self {
@@ -1891,7 +1888,7 @@ impl RenderNode {
   /// as `context` generates, `None` when it is `normal` or `none`.
   #[cfg(feature = "fragmentation")]
   pub(super) fn page_margin_content(
-    context: &RenderContext,
+    context: &BoxStyle,
     counters: &mut CountersAttachmentContext,
   ) -> Option<Box<[Self]>> {
     let ContentValue::Items(items) = &context.style.misc1_data.content else {
@@ -1923,7 +1920,7 @@ impl RenderNode {
   /// text item, as Blink wraps adjacent generated text in one anonymous flex or grid item.
   fn pseudo_content_children(
     originating_node: &Node,
-    pseudo_context: &RenderContext,
+    pseudo_context: &BoxStyle,
     items: Box<[ContentItem]>,
     counters: &mut CountersAttachmentContext,
   ) -> Box<[Self]> {
@@ -2256,14 +2253,14 @@ impl RenderNode {
   }
 
   /// Builds a render tree from a node under the given parent context.
-  pub fn from_node(parent_context: &RenderContext, node: Node) -> Self {
+  pub fn from_node(parent_context: &BoxStyle, node: Node) -> Self {
     Self::build(parent_context, node, MatchRoot::Element)
   }
 
   /// Builds a render tree from `initial_containing_block`, a box that stands in for the initial
   /// containing block: each node it holds is a root element.
   pub fn from_initial_containing_block(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     initial_containing_block: Node,
   ) -> Self {
     Self::build(
@@ -2273,20 +2270,23 @@ impl RenderNode {
     )
   }
 
-  fn build(parent_context: &RenderContext, mut node: Node, root: MatchRoot) -> Self {
+  fn build(parent_context: &BoxStyle, mut node: Node, root: MatchRoot) -> Self {
     render_widgets(&mut node);
     select_image_sources(&mut node, parent_context.sizing.viewport);
 
-    if !parent_context.stylesheet().may_query_containers()
-      && !node.may_query_containers(parent_context.cache().tailwind())
+    if !parent_context.resources.stylesheet().may_query_containers()
+      && !node.may_query_containers(parent_context.resources.cache().tailwind())
     {
       return Self::build_in_containers(parent_context, node, root, None);
     }
 
     let mut tree = Self::build_in_containers(parent_context, node.clone(), root, None);
 
-    if !parent_context.stylesheet().has_container_queries()
-      && !node.has_tw_container_queries(parent_context.cache().tailwind())
+    if !parent_context
+      .resources
+      .stylesheet()
+      .has_container_queries()
+      && !node.has_tw_container_queries(parent_context.resources.cache().tailwind())
       && !(tree.holds_query_container() && tree.reads_query_container())
     {
       return tree;
@@ -2318,7 +2318,7 @@ impl RenderNode {
   }
 
   fn build_in_containers(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     node: Node,
     root: MatchRoot,
     containers: Option<&QueryContainers>,
@@ -2327,9 +2327,9 @@ impl RenderNode {
     let blockifies_children = root == MatchRoot::InitialContainingBlock;
     let matched_styles = match_stylesheets_in_containers(
       &node,
-      &[parent_context.stylesheet()],
+      &[parent_context.resources.stylesheet()],
       parent_context.sizing.viewport,
-      parent_context.cache().tailwind(),
+      parent_context.resources.cache().tailwind(),
       containers,
       parent_context.style.inherited_language(),
       root,
@@ -2455,7 +2455,7 @@ impl RenderNode {
   }
 
   fn from_node_iterative(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     root: Node,
     matched_declarations: &[NodeMatchedDeclarations<'_>],
     containers: Option<&QueryContainers>,
@@ -2570,7 +2570,7 @@ impl RenderNode {
     }
   }
 
-  fn empty(parent_context: &RenderContext) -> Self {
+  fn empty(parent_context: &BoxStyle) -> Self {
     Self::new(
       parent_context.clone(),
       NodeOrigin::Anonymous,
@@ -2581,7 +2581,7 @@ impl RenderNode {
 
   /// Blockifies, trims, and wraps `children` as their parent's display requires.
   pub(super) fn normalize_children(
-    context: &mut RenderContext,
+    context: &mut BoxStyle,
     mut children: Box<[RenderNode]>,
     blockifies: bool,
   ) -> Box<[RenderNode]> {
@@ -2871,14 +2871,14 @@ struct TreeWalk<'a, 'm> {
 
 /// A `::before` or `::after` styled, its content still to be generated.
 struct PendingPseudo {
-  context: RenderContext,
+  context: BoxStyle,
   items: Box<[ContentItem]>,
 }
 
 impl PendingPseudo {
   /// The pseudo-element `pseudo_matched` styles under `parent_context`, when it generates a box.
   fn resolve(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     pseudo_matched: &MatchedDeclarationsView<'_>,
   ) -> Option<Self> {
     let (mut style, sizing, current_color) = parent_context.resolve_pseudo_style(pseudo_matched);
@@ -2893,7 +2893,7 @@ impl PendingPseudo {
     };
 
     Some(Self {
-      context: RenderContext::from_parent(parent_context, style, sizing, current_color),
+      context: BoxStyle::from_parent(parent_context, style, sizing, current_color),
       items,
     })
   }
@@ -2901,10 +2901,10 @@ impl PendingPseudo {
 
 /// A node whose context is resolved while its children are still being built.
 struct PendingRenderNode {
-  context: RenderContext,
+  context: BoxStyle,
   /// The context its children resolve under when it is a query container, whose container units
   /// read it.
-  container_context: Option<RenderContext>,
+  container_context: Option<BoxStyle>,
   node: Node,
   source_order: usize,
   children_is_some: bool,
@@ -2939,7 +2939,7 @@ impl PendingRenderNode {
   }
 
   fn build(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     mut node: Node,
     walk: &mut TreeWalk<'_, '_>,
     enclosing_ordinals: &mut ListItemOrdinals,
@@ -2969,7 +2969,7 @@ impl PendingRenderNode {
     let children_is_some = children.is_some();
     let children = children.map_or_else(Vec::new, <[Node]>::into_vec);
     let shown_child = shown_child(&node, &children);
-    let mut context = RenderContext::from_resolved(parent_context, resolved);
+    let mut context = BoxStyle::from_resolved(parent_context, resolved);
 
     context.is_rule = is_rule;
     if let Some(mut control) = node.metadata.control {
@@ -3193,7 +3193,7 @@ impl PendingRenderNode {
   }
 
   /// The text a childless flex or grid item carries, wrapped as its own child.
-  fn anonymous_text_child(context: &RenderContext, node: &Node) -> Option<RenderNode> {
+  fn anonymous_text_child(context: &BoxStyle, node: &Node) -> Option<RenderNode> {
     if !context.style.base_data.display.should_blockify_children() {
       return None;
     }
@@ -3207,7 +3207,7 @@ impl PendingRenderNode {
   }
 }
 
-impl RenderContext {
+impl BoxStyle {
   /// The fallback list of `style`'s font at `font_size`, shared across the render.
   pub(crate) fn fallback_list(
     &self,
@@ -3219,8 +3219,10 @@ impl RenderContext {
       ..self.sizing.clone()
     };
 
-    self.font_fallback_list(&FontFallbackKey {
-      family: self.expand_font_family(&style.inherited_data.font_family),
+    self.resources.font_fallback_list(&FontFallbackKey {
+      family: self
+        .resources
+        .expand_font_family(&style.inherited_data.font_family),
       selection: style.font_selection_description(&sizing),
       computed_size: font_size,
       specified_size: font_size,
@@ -3346,7 +3348,7 @@ impl RenderContext {
 
   /// This style as a child inherits it, with the stylesheet's registered custom properties.
   fn inherited_style(&self) -> Cow<'_, ComputedStyle> {
-    if self.stylesheet().property_rules().is_empty() {
+    if self.resources.stylesheet().property_rules().is_empty() {
       return Cow::Borrowed(&self.style);
     }
 
@@ -3368,7 +3370,10 @@ impl RenderContext {
   /// out of line so the common path stays small.
   #[inline(never)]
   fn registered_inherited_style(&self) -> Cow<'_, ComputedStyle> {
-    let registrations = self.stylesheet().active_registrations(self.sizing.viewport);
+    let registrations = self
+      .resources
+      .stylesheet()
+      .active_registrations(self.sizing.viewport);
 
     registered_custom_property_parent_style(&self.style, &registrations)
   }
@@ -3450,7 +3455,7 @@ impl RenderContext {
     let (style, sizing, current_color) =
       self.resolve_uncached_child_style(layers, matched, is_document_root);
     let resolved = Rc::new(ResolvedStyle {
-      shared: Rc::clone(&self.shared),
+      resources: Rc::clone(&self.resources),
       style,
       sizing,
       current_color,
@@ -3508,8 +3513,13 @@ impl RenderContext {
 
       times.animation_duration.make_computed(&base_sizing);
       times.animation_delay.make_computed(&base_sizing);
-      ElementAnimations::new(&base, self.stylesheet(), self.time_ms(), &base_sizing)
-        .map(|animations| (declarations, animations))
+      ElementAnimations::new(
+        &base,
+        self.resources.stylesheet(),
+        self.resources.time_ms(),
+        &base_sizing,
+      )
+      .map(|animations| (declarations, animations))
     });
     let mut style = match animations {
       Some((declarations, animations)) => self.animated_style(
@@ -3775,7 +3785,7 @@ impl RenderContext {
 
 /// An element's animations as the animation origin of its cascade.
 struct AnimatedStyle<'a> {
-  context: &'a RenderContext,
+  context: &'a BoxStyle,
   animations: &'a ElementAnimations<'a>,
   /// The longhands they set.
   longhands: PropertyMask,
@@ -3803,7 +3813,7 @@ impl PageContext {
   /// The page context `root` gives as the root element under `parent_context`, as Blink's
   /// `StyleForPage` inherits the root's style. Without an `@page` rule to read it, the root is
   /// not styled and the context is the initial one.
-  pub fn from_root(parent_context: &RenderContext, root: &Node) -> Self {
+  pub fn from_root(parent_context: &BoxStyle, root: &Node) -> Self {
     let Some(matched) = Self::matched(parent_context, root, MatchRoot::Element) else {
       return Self::default();
     };
@@ -3814,7 +3824,7 @@ impl PageContext {
   /// [`Self::from_root`] for the first root element `initial_containing_block` holds, or the
   /// initial page context when it holds none.
   pub fn from_initial_containing_block(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     initial_containing_block: &Node,
   ) -> Self {
     let Some(matched) = Self::matched(
@@ -3830,7 +3840,7 @@ impl PageContext {
       &matched,
       None,
     );
-    let context = RenderContext::from_resolved(parent_context, resolved);
+    let context = BoxStyle::from_resolved(parent_context, resolved);
     let mut source_order = 1;
 
     for root in initial_containing_block.children().unwrap_or_default() {
@@ -3847,18 +3857,18 @@ impl PageContext {
   /// The declarations the stylesheet of `parent_context` matches in `tree`, or `None` when it has
   /// no `@page` rule to read a page context.
   fn matched<'s>(
-    parent_context: &'s RenderContext,
+    parent_context: &'s BoxStyle,
     tree: &Node,
     root_kind: MatchRoot,
   ) -> Option<Vec<NodeMatchedDeclarations<'s>>> {
-    let stylesheet = parent_context.stylesheet();
+    let stylesheet = parent_context.resources.stylesheet();
 
     (!stylesheet.page_rules.is_empty()).then(|| {
       match_stylesheets_in_containers(
         tree,
         &[stylesheet],
         parent_context.sizing.viewport,
-        parent_context.cache().tailwind(),
+        parent_context.resources.cache().tailwind(),
         None,
         parent_context.style.inherited_language(),
         root_kind,
@@ -3869,7 +3879,7 @@ impl PageContext {
   /// The page context of `root`, the node at `source_order` in `matched`. A `display: none` root
   /// gives the initial one, as Blink's `StyleForPage` does.
   fn of_root(
-    context: &RenderContext,
+    context: &BoxStyle,
     root: &Node,
     source_order: usize,
     matched: &[NodeMatchedDeclarations<'_>],
@@ -3885,7 +3895,7 @@ impl PageContext {
       return Self::of_hidden_root();
     }
 
-    Self::of_root_context(RenderContext::from_resolved(context, resolved))
+    Self::of_root_context(BoxStyle::from_resolved(context, resolved))
   }
 }
 
@@ -3900,7 +3910,7 @@ mod tests {
     rules::page_rule::{PageContext, PageKind},
   };
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{floats_utils::Float as LayoutFloat, node::Node},
     resources::font::Fonts,
     style::{
@@ -3936,7 +3946,7 @@ mod tests {
   fn a_page_context_inherits_the_first_root_element() {
     let page = |css: &str| {
       let stylesheet = Arc::new(parse_stylesheet(css));
-      let context = RenderContext::builder()
+      let context = BoxStyle::builder()
         .fonts(Fonts::default().snapshot())
         .sizing(
           SizingContext::builder()
@@ -3992,7 +4002,7 @@ mod tests {
   #[test]
   fn only_container_units_read_a_query_container() {
     let reads = |css: &str| {
-      let context = RenderContext::builder()
+      let context = BoxStyle::builder()
         .fonts(Fonts::default().snapshot())
         .sizing(
           SizingContext::builder()
@@ -4023,7 +4033,7 @@ mod tests {
   /// A container read belongs to the box whose length read it, not to its descendants.
   #[test]
   fn a_container_read_stays_on_the_box_that_reads() {
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4047,7 +4057,7 @@ mod tests {
 
   #[test]
   fn render_node_drop_is_iterative() {
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4072,12 +4082,12 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::default())
       .build();
-    let parent = RenderContext::builder()
+    let parent = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(sizing)
       .build();
 
-    let anonymous = RenderContext::for_anonymous(&parent);
+    let anonymous = BoxStyle::for_anonymous(&parent);
     let style = &anonymous.style;
     let sizing = &anonymous.sizing;
 
@@ -4093,7 +4103,7 @@ mod tests {
   fn a_flex_or_grid_item_keeps_its_computed_float_and_lays_out_without_it() {
     let stylesheet =
       parse_stylesheet(".flex { display: flex } .grid { display: grid } .float { float: left }");
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4125,7 +4135,7 @@ mod tests {
        .p { font-size: 20px; --g: .5em; --w: .5em }
        .c { font-size: 2em; margin-top: var(--g); margin-bottom: var(--h); margin-left: var(--w) }",
     );
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4167,7 +4177,7 @@ mod tests {
        .u { line-height: 1.5 }
        .e { line-height: 150% }",
     );
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4209,7 +4219,7 @@ mod tests {
       ".p { font-size: 16px; line-height: 2 }
        .c { font-size: 20px; line-height: calc(2lh - 2em) }",
     );
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4237,7 +4247,7 @@ mod tests {
       ".flex { display: flex } .contents { display: contents; color: red; float: left } \
        .abs { position: absolute }",
     );
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4626,7 +4636,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{
-      context::RenderContext,
+      context::BoxStyle,
       layout::{node::Node, tree::RenderNode},
       resources::font::Fonts,
       style::{Direction, SizingContext},
@@ -4641,7 +4651,7 @@ mod tests {
     )
     .expect("stylesheet parses");
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()
@@ -4677,7 +4687,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{
-      context::RenderContext,
+      context::BoxStyle,
       layout::{node::Node, tree::RenderNode},
       resources::font::Fonts,
       style::{Lang, SizingContext},
@@ -4692,7 +4702,7 @@ mod tests {
     .expect("stylesheet parses");
 
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()
@@ -4731,7 +4741,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{
-      context::RenderContext,
+      context::BoxStyle,
       layout::{node::Node, tree::RenderNode},
       resources::font::Fonts,
       style::{ComputedStyle, Lang, SizingContext},
@@ -4739,7 +4749,7 @@ mod tests {
 
     let stylesheet = StyleSheet::parse(":lang(fr) { width: 10px; }").expect("stylesheet parses");
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()
@@ -4775,7 +4785,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{
-      context::RenderContext,
+      context::BoxStyle,
       layout::{node::Node, tree::RenderNode},
       resources::font::Fonts,
       style::{SizingContext, StyleSheet},
@@ -4786,7 +4796,7 @@ mod tests {
       let stylesheet = StyleSheet::parse("#root { font-size: 32px } #child { width: 1rem }")
         .expect("stylesheet parses");
       let fonts = Fonts::default();
-      let context = RenderContext::builder()
+      let context = BoxStyle::builder()
         .fonts(fonts.snapshot())
         .sizing(
           SizingContext::builder()
@@ -4830,7 +4840,7 @@ mod tests {
       ".a { width: 10px } .b { width: 20px } .cell { height: 5px } .inherits { width: inherit }",
     )
     .expect("stylesheet parses");
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4870,7 +4880,7 @@ mod tests {
     let stylesheet = parse_stylesheet(&format!(
       "div {{ counter-reset: n 4 }} p::before {{ counter-increment: n; content: {content} }}"
     ));
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

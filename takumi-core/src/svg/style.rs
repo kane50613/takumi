@@ -8,7 +8,7 @@ use std::{
 
 use super::{SvgDocument, SvgHost};
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::Size,
   layout::node::Node,
   matching::{MatchRoot, NodeMatchedDeclarations, match_stylesheets_in_containers},
@@ -36,11 +36,11 @@ pub(super) struct StyleResolver<'a> {
   document: &'a SvgDocument,
   nodes: Vec<&'a Node>,
   matched: Vec<NodeMatchedDeclarations<'a>>,
-  root_context: RenderContext,
+  root_context: BoxStyle,
   /// Whether the document is an inline `svg`, whose root the box it is drawn in already paints.
   inline: bool,
   /// The contexts of elements resolved where they stand in the document.
-  in_place: RefCell<FxHashMap<usize, RenderContext>>,
+  in_place: RefCell<FxHashMap<usize, BoxStyle>>,
   /// Set once a length of the document resolves against the host's font metrics.
   font_read: Rc<Cell<bool>>,
   /// Set when a `color` resolves a colour function against its parent's colour.
@@ -65,7 +65,7 @@ impl<'a> StyleResolver<'a> {
         ));
         // The parent's `color` stays `currentColor`, so an element whose own `color` is still
         // `currentColor` takes the host's, which `SvgLayout::resolve_color` notes.
-        let root_context = RenderContext::builder()
+        let root_context = BoxStyle::builder()
           .fonts(
             fonts
               .cloned()
@@ -88,7 +88,7 @@ impl<'a> StyleResolver<'a> {
           &document.root,
           &[&document.stylesheet],
           viewport,
-          root_context.cache().tailwind(),
+          root_context.resources.cache().tailwind(),
           None,
           None,
           MatchRoot::Element,
@@ -97,9 +97,9 @@ impl<'a> StyleResolver<'a> {
         (root_context, matched, false)
       }
       SvgHost::Inline(host) => {
-        let page = host.stylesheet();
-        let mut root_context = RenderContext::builder()
-          .fonts(host.fonts().clone())
+        let page = host.resources.stylesheet();
+        let mut root_context = BoxStyle::builder()
+          .fonts(host.resources.fonts().clone())
           .sizing(
             host
               .sizing
@@ -109,7 +109,7 @@ impl<'a> StyleResolver<'a> {
           )
           .current_color(host.current_color)
           .style(host.style.clone())
-          .cache(host.cache().clone())
+          .cache(host.resources.cache().clone())
           .stylesheet(Arc::clone(page))
           .build();
 
@@ -119,7 +119,7 @@ impl<'a> StyleResolver<'a> {
           &document.root,
           &[page, &document.stylesheet],
           host.sizing.viewport,
-          root_context.cache().tailwind(),
+          root_context.resources.cache().tailwind(),
           None,
           host.style.inherited_language(),
           MatchRoot::Element,
@@ -153,7 +153,7 @@ impl<'a> StyleResolver<'a> {
   }
 
   /// The context the root element inherits from.
-  pub(super) fn root_context(&self) -> &RenderContext {
+  pub(super) fn root_context(&self) -> &BoxStyle {
     &self.root_context
   }
 
@@ -163,7 +163,7 @@ impl<'a> StyleResolver<'a> {
   }
 
   /// The context of the element at `index` inheriting from `parent`.
-  pub(super) fn resolve(&self, index: usize, parent: &RenderContext) -> RenderContext {
+  pub(super) fn resolve(&self, index: usize, parent: &BoxStyle) -> BoxStyle {
     let mut shell = self.nodes[index].styling_clone();
     let mut resolved = parent.resolve_child_style(&mut shell, index, &self.matched, None);
 
@@ -177,12 +177,12 @@ impl<'a> StyleResolver<'a> {
       }
     }
 
-    RenderContext::from_resolved(parent, resolved)
+    BoxStyle::from_resolved(parent, resolved)
   }
 
   /// The context of the element at `index` where it stands in the document, inheriting along its
   /// ancestors. Resources such as gradients and markers style their content this way.
-  pub(super) fn in_place(&self, index: usize) -> RenderContext {
+  pub(super) fn in_place(&self, index: usize) -> BoxStyle {
     if let Some(context) = self.in_place.borrow().get(&index) {
       return context.clone();
     }

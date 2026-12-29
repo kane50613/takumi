@@ -21,7 +21,7 @@ use super::{
   line_info::LineInfo,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   fonts::shaping::{
     harfbuzz_shaper::HarfBuzzShaper,
     shape_result::ShapeResult,
@@ -191,7 +191,7 @@ struct TrailingCollapsibleSpace {
 
 /// Blink's `ShouldApplyTextIndent`.
 fn should_apply_text_indent(
-  context: &RenderContext,
+  context: &ResolvedStyle,
   is_first_formatted_line: bool,
   is_after_forced_break: bool,
 ) -> bool {
@@ -496,7 +496,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     &self.items_data.items
   }
 
-  fn block_context(&self) -> &'c RenderContext {
+  fn block_context(&self) -> &'c BoxStyle {
     &self.node.block.context
   }
 
@@ -3451,7 +3451,7 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
       .unwrap_or(BreakTokenStyle::Block)
   }
 
-  fn current_context(&self) -> Option<&'c RenderContext> {
+  fn current_context(&self) -> Option<&'c BoxStyle> {
     self.current_style.map(|style| {
       self
         .items_data
