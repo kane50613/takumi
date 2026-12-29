@@ -2,12 +2,13 @@
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use std::collections::hash_map::Entry;
 use takumi_core::{layout::inline::TextFragment, style::Lang};
 
 #[cfg(feature = "images")]
 use crate::paint::RasterizedImages;
 #[cfg(all(feature = "svg", feature = "images"))]
-use crate::writer::xobject::XObject;
+use crate::writer::xobject::Form;
 use crate::{
   PageRect,
   glyph::Uncovered,
@@ -53,7 +54,7 @@ pub(crate) enum PictureDraws {
   /// Drawn once, in place, so a picture the document shows once costs no form XObject.
   Once,
   /// Drawn more than once, each time by invoking this form XObject.
-  Shared(XObject),
+  Shared(Form),
   /// Drawn in place each time, as a soft mask in it would wrap its form in a transparency group,
   /// which blends its marks with each other before the blend mode it is drawn under.
   InPlace,
@@ -98,22 +99,24 @@ impl DocumentState {
         .collect(),
     );
 
-    if let Some(font) = self.fonts.get(&key) {
-      return Some(font.clone());
-    }
-    let variations: Vec<(Tag, f32)> = shaped
-      .variations
-      .iter()
-      .map(|(axis, value)| (Tag::new(axis), *value))
-      .collect();
-    let font = Font::new_variable(
-      Data::from(shaped.font_blob().shared_data()),
-      shaped.font_index,
-      &variations,
-    )?;
+    let font = match self.fonts.entry(key) {
+      Entry::Occupied(entry) => entry.into_mut(),
+      Entry::Vacant(entry) => {
+        let variations: Vec<(Tag, f32)> = shaped
+          .variations
+          .iter()
+          .map(|(axis, value)| (Tag::new(axis), *value))
+          .collect();
+        let font = Font::new_variable(
+          Data::from(shaped.font_blob().shared_data()),
+          shaped.font_index,
+          &variations,
+        )?;
 
-    self.fonts.insert(key, font.clone());
-    Some(font)
+        entry.insert(font)
+      }
+    };
+    Some(font.clone())
   }
 
   /// The requested rectangles once every page has succeeded.

@@ -8,13 +8,14 @@ use std::{
   mem::take,
 };
 
+use crate::options::PdfMetadata;
 use pdf_writer::{Chunk, Finish, Limits, Name, Ref, Str, TextStr, writers::Catalog};
 use siphasher::sip128::{Hasher128, SipHasher13};
 use xmp_writer::{RenditionClass, XmpWriter};
 
 use crate::writer::{
   configure::{PdfVersion, ValidationError},
-  interchange::metadata::{Metadata, write_custom_properties},
+  interchange::metadata::write_custom_properties,
   serialize::SerializeContext,
   util::stable_hash_hex,
   xref::Xref,
@@ -27,7 +28,8 @@ pub(crate) struct Output<'a> {
   pub(super) xref: Xref,
   error: Option<io::Error>,
   pub(super) limits: Limits,
-  pub(super) metadata: Option<Metadata>,
+  pub(super) metadata: Option<PdfMetadata>,
+  pub(super) language: Option<takumi_core::style::Lang>,
   pub(super) outline: Option<Ref>,
   pub(super) destination_profiles: Option<Ref>,
   pub(super) struct_tree_root: Option<Ref>,
@@ -95,6 +97,7 @@ impl<'a> Output<'a> {
       error: None,
       limits: Limits::new(),
       metadata: None,
+      language: None,
       outline: None,
       destination_profiles: None,
       struct_tree_root: None,
@@ -136,18 +139,20 @@ impl SerializeContext<'_> {
     }
 
     // Write the PDF document info metadata.
-    let info = Metadata::serialize_document_info(metadata.as_ref(), self);
+    let info = PdfMetadata::serialize_document_info(metadata.as_ref(), self);
     let instance_id = format!("{:032x}", self.output.hash.finish128().as_u128());
 
+    let stable_id;
     let document_id = match &metadata {
-      Some(metadata) if metadata.title.is_some() && metadata.authors.is_some() => {
-        stable_hash_hex(&(
+      Some(metadata) if metadata.title.is_some() && !metadata.authors.is_empty() => {
+        stable_id = stable_hash_hex(&(
           self.serialize_settings().pdf_version().as_str(),
           &metadata.title,
-          &metadata.authors,
-        ))
+          Some(&metadata.authors),
+        ));
+        &stable_id
       }
-      _ => instance_id.clone(),
+      _ => &instance_id,
     };
 
     let mut xmp = XmpWriter::new();
@@ -157,7 +162,7 @@ impl SerializeContext<'_> {
 
     let custom_schemas = metadata
       .as_ref()
-      .map(|metadata| metadata.custom_schemas.as_slice())
+      .map(|metadata| metadata.xmp.as_slice())
       .unwrap_or_default();
     let settings = self.serialize_settings();
     let validators = settings.validators();
@@ -169,7 +174,7 @@ impl SerializeContext<'_> {
     xmp.num_pages(self.page_infos().len() as u32);
     xmp.format("application/pdf");
     xmp.instance_id(&instance_id);
-    xmp.document_id(&document_id);
+    xmp.document_id(document_id);
 
     xmp.rendition_class(RenditionClass::Proof);
     self.serialize_settings().pdf_version().write_xmp(&mut xmp);
@@ -196,8 +201,8 @@ impl SerializeContext<'_> {
       catalog.pair(Name(b"OutputIntents"), *oi);
     }
 
-    if let Some(lang) = metadata.as_ref().and_then(|m| m.language.as_ref()) {
-      catalog.lang(TextStr(lang));
+    if let Some(lang) = self.output.language.as_ref() {
+      catalog.lang(TextStr(lang.as_str()));
     } else {
       self.register_validation_error(ValidationError::NoDocumentLanguage);
     }
@@ -251,6 +256,6 @@ impl SerializeContext<'_> {
 
     catalog.finish();
     self.output.object(chunk);
-    self.trailer(catalog_ref, info, &document_id, &instance_id);
+    self.trailer(catalog_ref, info, document_id, &instance_id);
   }
 }

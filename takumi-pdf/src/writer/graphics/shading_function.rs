@@ -1,7 +1,6 @@
 use std::{
   hash::{Hash, Hasher},
   ops::DerefMut,
-  sync::Arc,
 };
 
 use bumpalo::Bump;
@@ -24,6 +23,7 @@ use crate::writer::{
   },
   num::NormalizedF32,
   serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
+  util::{SipHashable, typed_hash},
 };
 
 #[derive(Debug, Hash, Eq, PartialEq, Clone, Copy)]
@@ -33,16 +33,15 @@ pub(crate) enum GradientType {
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub(crate) struct RadialAxialGradient {
+pub(crate) struct RadialAxialGradient<'a> {
   pub(crate) coords: Vec<f32>,
   pub(crate) shading_type: FunctionShadingType,
-  pub(crate) stops: Vec<Stop>,
-  pub(crate) anti_alias: bool,
+  pub(crate) stops: &'a [Stop],
 }
 
-impl Eq for RadialAxialGradient {}
+impl Eq for RadialAxialGradient<'_> {}
 
-impl Hash for RadialAxialGradient {
+impl Hash for RadialAxialGradient<'_> {
   fn hash<H: Hasher>(&self, state: &mut H) {
     for el in &self.coords {
       el.to_bits().hash(state);
@@ -50,28 +49,26 @@ impl Hash for RadialAxialGradient {
 
     self.shading_type.hash(state);
     self.stops.hash(state);
-    self.anti_alias.hash(state);
   }
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub(crate) struct PostScriptGradient {
+pub(crate) struct PostScriptGradient<'a> {
   pub(crate) min: f32,
   pub(crate) max: f32,
   // Only used for sweep gradient
   pub(crate) cx: f32,
   // Only used for sweep gradient
   pub(crate) cy: f32,
-  pub(crate) stops: Vec<Stop>,
+  pub(crate) stops: &'a [Stop],
   pub(crate) domain: Rect<f32>,
   pub(crate) spread_method: SpreadMethod,
   pub(crate) gradient_type: GradientType,
-  pub(crate) anti_alias: bool,
 }
 
-impl Eq for PostScriptGradient {}
+impl Eq for PostScriptGradient<'_> {}
 
-impl Hash for PostScriptGradient {
+impl Hash for PostScriptGradient<'_> {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.min.to_bits().hash(state);
     self.max.to_bits().hash(state);
@@ -81,17 +78,16 @@ impl Hash for PostScriptGradient {
     self.domain.hash(state);
     self.spread_method.hash(state);
     self.gradient_type.hash(state);
-    self.anti_alias.hash(state);
   }
 }
 
 #[derive(Debug, Hash, Eq, PartialEq, Clone)]
-pub(crate) enum GradientProperties {
-  RadialAxialGradient(RadialAxialGradient),
-  PostScriptGradient(PostScriptGradient),
+pub(crate) enum GradientProperties<'a> {
+  RadialAxialGradient(RadialAxialGradient<'a>),
+  PostScriptGradient(PostScriptGradient<'a>),
 }
 
-impl GradientProperties {
+impl GradientProperties<'_> {
   // Check if the gradient could be encoded as a solid fill instead.
   pub(crate) fn single_stop_color(&self) -> Option<(&Color, NormalizedF32)> {
     match self {
@@ -112,7 +108,7 @@ impl GradientProperties {
 }
 
 pub(crate) trait GradientPropertiesExt {
-  fn gradient_properties(self, bbox: Rect<f32>) -> (GradientProperties, Affine);
+  fn gradient_properties(&self, bbox: Rect<f32>) -> (GradientProperties<'_>, Affine);
 }
 
 fn get_expanded_bbox(mut bbox: Rect<f32>, shading_transform: Affine) -> Rect<f32> {
@@ -158,14 +154,13 @@ impl HorizontalAxis {
 }
 
 impl GradientPropertiesExt for LinearGradient {
-  fn gradient_properties(self, bbox: Rect<f32>) -> (GradientProperties, Affine) {
+  fn gradient_properties(&self, bbox: Rect<f32>) -> (GradientProperties<'_>, Affine) {
     if self.spread_method == SpreadMethod::Pad {
       (
         GradientProperties::RadialAxialGradient(RadialAxialGradient {
           coords: vec![self.x1, self.y1, self.x2, self.y2],
           shading_type: FunctionShadingType::Axial,
-          stops: self.stops,
-          anti_alias: self.anti_alias,
+          stops: &self.stops,
         }),
         self.transform,
       )
@@ -182,11 +177,10 @@ impl GradientPropertiesExt for LinearGradient {
           max: axis.max,
           cx: 0.0,
           cy: 0.0,
-          stops: self.stops,
+          stops: &self.stops,
           domain: get_expanded_bbox(bbox, transform),
           spread_method: self.spread_method,
           gradient_type: GradientType::Linear,
-          anti_alias: self.anti_alias,
         }),
         transform,
       )
@@ -195,7 +189,7 @@ impl GradientPropertiesExt for LinearGradient {
 }
 
 impl GradientPropertiesExt for SweepGradient {
-  fn gradient_properties(self, bbox: Rect<f32>) -> (GradientProperties, Affine) {
+  fn gradient_properties(&self, bbox: Rect<f32>) -> (GradientProperties<'_>, Affine) {
     let min = self.start_angle;
     let max = self.end_angle;
 
@@ -207,11 +201,10 @@ impl GradientPropertiesExt for SweepGradient {
         max,
         cx: self.cx,
         cy: self.cy,
-        stops: self.stops,
+        stops: &self.stops,
         domain: get_expanded_bbox(bbox, transform),
         spread_method: self.spread_method,
         gradient_type: GradientType::Sweep,
-        anti_alias: self.anti_alias,
       }),
       transform,
     )
@@ -219,53 +212,43 @@ impl GradientPropertiesExt for SweepGradient {
 }
 
 impl GradientPropertiesExt for RadialGradient {
-  fn gradient_properties(self, _: Rect<f32>) -> (GradientProperties, Affine) {
+  fn gradient_properties(&self, _: Rect<f32>) -> (GradientProperties<'_>, Affine) {
     // TODO: Support other spread methods
     (
       GradientProperties::RadialAxialGradient(RadialAxialGradient {
         coords: vec![self.fx, self.fy, self.fr, self.cx, self.cy, self.cr],
         shading_type: FunctionShadingType::Radial,
-        stops: self.stops,
-        anti_alias: self.anti_alias,
+        stops: &self.stops,
       }),
       self.transform,
     )
   }
 }
 
-#[derive(Debug, Hash, Eq, PartialEq)]
-struct Repr {
-  pub(crate) properties: GradientProperties,
+pub(crate) struct ShadingFunction<'a> {
+  pub(crate) properties: &'a GradientProperties<'a>,
   pub(crate) use_opacities: bool,
 }
-
-#[derive(Debug, Hash, Eq, PartialEq, Clone)]
-pub(crate) struct ShadingFunction(Arc<Repr>);
-
-impl ShadingFunction {
-  pub(crate) fn new(properties: GradientProperties, use_opacities: bool) -> Self {
-    Self(Arc::new(Repr {
-      properties,
-      use_opacities,
-    }))
+impl SipHashable for ShadingFunction<'_> {
+  fn sip_hash(&self) -> u128 {
+    typed_hash::<ShadingFunction<'static>>(&(self.properties, self.use_opacities))
   }
 }
-
-impl Cacheable for ShadingFunction {
+impl Cacheable for ShadingFunction<'_> {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
-    match &self.0.properties {
+    match self.properties {
       GradientProperties::RadialAxialGradient(rag) => {
-        let shading_cs = shading_color_space(sc, rag.stops[0].color.clone(), self.0.use_opacities);
+        let shading_cs = shading_color_space(sc, rag.stops[0].color, self.use_opacities);
         let registered_cs = sc.register_colorspace(shading_cs);
 
-        serialize_axial_radial_shading(sc, root_ref, rag, self.0.use_opacities, registered_cs)
+        serialize_axial_radial_shading(sc, root_ref, rag, self.use_opacities, registered_cs)
       }
       GradientProperties::PostScriptGradient(psg) => {
-        sc.register_validation_error(ValidationError::ContainsPostScript(sc.location));
-        let shading_cs = shading_color_space(sc, psg.stops[0].color.clone(), self.0.use_opacities);
+        sc.register_validation_error(ValidationError::ContainsPostScript);
+        let shading_cs = shading_color_space(sc, psg.stops[0].color, self.use_opacities);
         let registered_cs = sc.register_colorspace(shading_cs);
 
-        serialize_postscript_shading(sc, root_ref, psg, self.0.use_opacities, registered_cs)
+        serialize_postscript_shading(sc, root_ref, psg, self.use_opacities, registered_cs)
       }
     }
   }
@@ -300,7 +283,7 @@ fn serialize_postscript_shading(
   // Write the identity matrix, because ghostscript has a bug where
   // it thinks the entry is mandatory.
   shading.matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-  shading.anti_alias(post_script_gradient.anti_alias);
+  shading.anti_alias(false);
   shading.function(function_ref);
 
   shading.domain([domain.left, domain.right, domain.top, domain.bottom]);
@@ -326,7 +309,7 @@ fn serialize_axial_radial_shading(
 
   cs.write(shading.deref_mut().insert(Name(b"ColorSpace")));
 
-  shading.anti_alias(radial_axial_gradient.anti_alias);
+  shading.anti_alias(false);
   shading.function(function_ref);
   shading.coords(radial_axial_gradient.coords.iter().copied());
   shading.extend([true, true]);
@@ -341,11 +324,11 @@ fn select_axial_radial_function(
 ) -> Ref {
   debug_assert!(properties.stops.len() > 1);
 
-  let mut stops = properties.stops.clone();
+  let mut stops = properties.stops.to_vec();
 
   if let Some(first) = stops.first() {
     if first.offset.get() != 0.0 {
-      let mut new_stop = first.clone();
+      let mut new_stop = *first;
       new_stop.offset = NormalizedF32::ZERO;
       stops.insert(0, new_stop);
     }
@@ -353,7 +336,7 @@ fn select_axial_radial_function(
 
   if let Some(last) = stops.last() {
     if last.offset.get() != 1.0 {
-      let mut new_stop = last.clone();
+      let mut new_stop = *last;
       new_stop.offset = NormalizedF32::ONE;
       stops.push(new_stop);
     }
@@ -368,16 +351,8 @@ fn select_axial_radial_function(
       )
     } else {
       serialize_exponential(
-        stops[0]
-          .color
-          .to_pdf_color()
-          .into_iter()
-          .collect::<Vec<_>>(),
-        stops[1]
-          .color
-          .to_pdf_color()
-          .into_iter()
-          .collect::<Vec<_>>(),
+        stops[0].color.to_pdf_color(),
+        stops[1].color.to_pdf_color(),
         sc,
       )
     }
@@ -446,36 +421,6 @@ fn select_postscript_function(
   }
 }
 
-// Not working yet
-// fn serialize_radial_postscript(
-//     properties: &GradientProperties,
-//     sc: &mut SerializeContext,
-//     bbox: &Rect,
-// ) -> Ref {
-// let root_ref = sc.new_ref();
-//
-// let start_code = [
-//     "{".to_string(),
-//     // Stack: x y
-//     "80 exch 80 sub dup mul 3 1 roll sub dup mul add sqrt 120 div 0 0".to_string(),
-// ];
-//
-// let end_code = ["}".to_string()];
-//
-// let mut code = Vec::new();
-// code.extend(start_code);
-// // code.push(encode_spread_method(min, max, properties.spread_method));
-// // code.push(encode_stops(&properties.stops, min, max));
-// code.extend(end_code);
-//
-// let code = code.join(" ").into_bytes();
-// let mut postscript_function = sc.chunk_mut().post_script_function(root_ref, &code);
-// postscript_function.domain([bbox.left(), bbox.right(), bbox.top(), bbox.bottom()]);
-// postscript_function.range([0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
-//
-// root_ref
-// }
-
 fn serialize_sweep_postscript(
   properties: &PostScriptGradient,
   sc: &mut SerializeContext,
@@ -515,7 +460,7 @@ fn serialize_sweep_postscript(
   ]);
 
   encode_spread_method(min, max, &mut code, bump, properties.spread_method);
-  encode_postscript_stops(&properties.stops, min, max, &mut code, bump, use_opacities);
+  encode_postscript_stops(properties.stops, min, max, &mut code, bump, use_opacities);
 
   let encoded = PostScriptOp::encode(&code);
   sc.register_limits(encoded.limits());
@@ -553,7 +498,7 @@ fn trim_stops(stops: &[Stop]) -> Vec<Stop> {
   let mut new_stops = vec![];
 
   while get_index(cur_index) < stops.len() {
-    new_stops.push(stops[get_index(cur_index)].clone());
+    new_stops.push(stops[get_index(cur_index)]);
     cur_index += factor;
   }
 
@@ -582,7 +527,7 @@ fn serialize_linear_postscript(
   ]);
 
   encode_spread_method(min, max, &mut code, &bump, properties.spread_method);
-  encode_postscript_stops(&properties.stops, min, max, &mut code, &bump, use_opacities);
+  encode_postscript_stops(properties.stops, min, max, &mut code, &bump, use_opacities);
 
   let encoded = PostScriptOp::encode(&code);
   sc.register_limits(encoded.limits());
@@ -711,26 +656,21 @@ fn encode_postscript_stops<'a>(
   bump: &'a Bump,
   use_opacities: bool,
 ) {
-  // Our algorithm requires the stops to be padded.
-  let mut stops = stops.to_vec();
-
-  // Most viewers have a nesting depth on how many `elseif` can be nested (100 for mupdf,
-  // 128 for Chrome and 256 for Acrobat), so we trim the stops if they are too large.
-  // this is of course a bit unfortunate, but it should be pretty rare to have that many
-  // stops, and if we do, the stops are most likely going to be very similar, so it's
-  // safe to just sample from in-between.
-  if stops.len() > MAX_POSTSCRIPT_STOPS {
-    stops = trim_stops(&stops);
-  }
+  // Bound the nesting depth of PostScript conditionals.
+  let mut stops = if stops.len() > MAX_POSTSCRIPT_STOPS {
+    trim_stops(stops)
+  } else {
+    stops.to_vec()
+  };
 
   if let Some(first) = stops.first() {
-    let mut first = first.clone();
+    let mut first = *first;
     first.offset = NormalizedF32::ZERO;
     stops.insert(0, first);
   }
 
   if let Some(last) = stops.last() {
-    let mut last = last.clone();
+    let mut last = *last;
     last.offset = NormalizedF32::ONE;
     stops.push(last);
   }
@@ -811,16 +751,8 @@ fn encode_stops_impl<'a>(
       )
     } else {
       encode_two_stops(
-        &stops[0]
-          .color
-          .to_pdf_color()
-          .into_iter()
-          .collect::<Vec<_>>(),
-        &stops[1]
-          .color
-          .to_pdf_color()
-          .into_iter()
-          .collect::<Vec<_>>(),
+        &stops[0].color.to_pdf_color(),
+        &stops[1].color.to_pdf_color(),
         stops_min,
         stops_max,
         &mut if_stops,
@@ -855,10 +787,7 @@ fn serialize_stitching(stops: &[Stop], sc: &mut SerializeContext, use_opacities:
     let (c0_components, c1_components) = if use_opacities {
       (vec![first.opacity.get()], vec![second.opacity.get()])
     } else {
-      (
-        first.color.to_pdf_color().into_iter().collect::<Vec<_>>(),
-        second.color.to_pdf_color().into_iter().collect::<Vec<_>>(),
-      )
+      (first.color.to_pdf_color(), second.color.to_pdf_color())
     };
 
     count = c0_components.len();
