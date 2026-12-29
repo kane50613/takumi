@@ -29,7 +29,7 @@ use std::{
   cell::{Cell, RefCell},
   collections::HashMap,
   str::FromStr,
-  sync::{Arc, LazyLock},
+  sync::{Arc, LazyLock, OnceLock},
 };
 
 #[cfg(feature = "html-svg-nodes")]
@@ -240,17 +240,44 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("textarea[wrap=off]", "white-space:pre;overflow-wrap:normal"),
 ];
 
-static DEFAULT_STYLE_PRESETS: LazyLock<HashMap<Box<str>, Arc<Style>>> = LazyLock::new(|| {
+static DEFAULT_STYLE_PRESETS: LazyLock<HashMap<Box<str>, Preset>> = LazyLock::new(|| {
   DEFAULT_PRESETS
     .iter()
     .map(|&(tag, css)| {
       (
         tag.into(),
-        Arc::new(Style::from(StyleDeclarationBlock::parse_loosy(css))),
+        Preset {
+          css,
+          style: OnceLock::new(),
+        },
       )
     })
     .collect()
 });
+
+/// The style of a tag, read from its CSS when an element first takes it.
+#[derive(Debug, Clone)]
+struct Preset {
+  css: &'static str,
+  style: OnceLock<Arc<Style>>,
+}
+
+impl Preset {
+  fn style(&self) -> &Arc<Style> {
+    self
+      .style
+      .get_or_init(|| Arc::new(Style::from(StyleDeclarationBlock::parse_loosy(self.css))))
+  }
+}
+
+impl From<Style> for Preset {
+  fn from(style: Style) -> Self {
+    Self {
+      css: "",
+      style: Arc::new(style).into(),
+    }
+  }
+}
 
 /// Errors raised while parsing HTML into a node tree.
 #[derive(Debug, thiserror::Error)]
@@ -267,7 +294,7 @@ pub enum HtmlError {
 /// static at no allocation cost. Supply your own with [`From`]; disable presets
 /// with [`StylePresets::empty`].
 #[derive(Debug, Clone)]
-pub struct StylePresets(Cow<'static, HashMap<Box<str>, Arc<Style>>>);
+pub struct StylePresets(Cow<'static, HashMap<Box<str>, Preset>>);
 
 impl StylePresets {
   /// Built-in Chromium element presets.
@@ -282,7 +309,7 @@ impl StylePresets {
 
   /// The preset of `tag`, shared until an element changes its copy.
   fn get(&self, tag: &str) -> Option<&Arc<Style>> {
-    self.0.get(tag)
+    self.0.get(tag).map(Preset::style)
   }
 
   fn combine<'a>(&self, keys: impl IntoIterator<Item = &'a str>) -> Option<Arc<Style>> {
@@ -308,7 +335,7 @@ impl From<HashMap<Box<str>, Style>> for StylePresets {
     Self(Cow::Owned(
       presets
         .into_iter()
-        .map(|(tag, style)| (tag, Arc::new(style)))
+        .map(|(tag, style)| (tag, style.into()))
         .collect(),
     ))
   }
