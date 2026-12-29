@@ -1,13 +1,18 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createElement } from "react";
 import { container, image, text } from "@takumi-rs/helpers";
 import {
   type BoxNode,
   type PaintTree,
   type SerializedPaintTree,
+  type PaintOptions,
+  type PrepareOptions,
   type TextRun,
   Painter,
+  paint,
+  prepare,
 } from "takumi-paint";
 
 const painter = new Painter();
@@ -383,4 +388,61 @@ it("imageLimits skips intrinsic sizing and preserves explicit image boxes", asyn
   expect(small.nodes.some((node) => node.type === "image")).toBe(false);
   const picture = sized.nodes.find((node) => node.type === "image");
   expect(picture?.image.width).toBe(32);
+});
+
+it("paint and prepare share jsx and promised fonts", async () => {
+  const fonts = Promise.resolve([
+    await readFile(new URL("../../assets/fonts/geist/GeistMono[wght].woff2", import.meta.url)),
+  ]);
+  const node = createElement("div", { classes: "w-[80px] h-[40px]" }, "A");
+  const options = { fonts, jsx: { tailwindClassesProperty: "classes" } };
+  using direct = await painter.paint(node, options);
+  using prepared = await painter.paint(await painter.prepare(node, options));
+
+  expect([direct.width, direct.height]).toEqual([80, 40]);
+  expect(prepared.toJSON()).toEqual(direct.toJSON());
+});
+
+it("honors cancellation when painting a prepared document", async () => {
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  const source = "<p>Test</p>";
+  const document = await prepare(source);
+  await expect(paint(document, { signal })).rejects.toThrow("cancelled");
+  await expect(painter.paint(await painter.prepare(source), { signal })).rejects.toThrow(
+    "cancelled",
+  );
+});
+
+it("observes rejected fonts even when painting is already cancelled", async () => {
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  const fonts = Promise.reject(new Error("fonts failed"));
+  await expect(painter.paint("<p>Test</p>", { signal, fonts })).rejects.toThrow("cancelled");
+});
+
+it("only prepare downloads images for graphemes", async () => {
+  const src = "https://example.com/wave.svg";
+  const options = { width: 100, height: 40, graphemeImages: { "👋": src } };
+  const source = "<p>Hi 👋</p>";
+  const fetch = mock(
+    async (_url: string) =>
+      new Response('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'),
+  );
+  const globalFetch = spyOn(globalThis, "fetch");
+  try {
+    const direct = await painter.paint(source, options);
+    direct.free();
+    expect(globalFetch).not.toHaveBeenCalled();
+  } finally {
+    globalFetch.mockRestore();
+  }
+  const document = await painter.prepare(source, { ...options, images: { fetch } });
+  using prepared = await painter.paint(document);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([src]);
+  expect(JSON.stringify(prepared.toJSON())).toContain(src);
+});
+
+it("the option types keep fonts a list", () => {
+  const count = ({ fonts }: PaintOptions | PrepareOptions) => fonts?.length;
+
+  expect(count({ fonts: [] })).toBe(0);
 });
