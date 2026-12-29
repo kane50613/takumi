@@ -1,3 +1,4 @@
+use crate::resources::cache::Allocation;
 use std::{borrow::Cow, str::FromStr, sync::Arc};
 
 use crate::error::StyleDeclarationBlockParseError;
@@ -101,6 +102,40 @@ pub(in crate::style) struct DroppedObjectValue {
 }
 
 impl StyleDeclarationBlock {
+  /// Storage shared by style rules, inline styles and compiled utilities.
+  pub(crate) fn heap_bytes(&self) -> usize {
+    self.declarations.allocated_bytes()
+      + self.important.0.allocated_bytes()
+      + self.element_state.allocated_bytes()
+      + self
+        .element_state
+        .iter()
+        .map(|name| name.len())
+        .sum::<usize>()
+      + self.ignored.allocated_bytes()
+      + self.warnings.allocated_bytes()
+      + self
+        .warnings
+        .iter()
+        .map(|warning| warning.estimated_bytes())
+        .sum::<usize>()
+      + self
+        .ignored
+        .iter()
+        .map(|ignored| ignored.property.capacity() + ignored.value.capacity())
+        .sum::<usize>()
+      + self
+        .declarations
+        .iter()
+        .map(|value| match value {
+          StyleDeclaration::CustomProperty(name, value) => name.capacity() + value.capacity(),
+          _ => value
+            .deferred()
+            .map_or(0, |deferred| deferred.specified_value.capacity()),
+        })
+        .sum::<usize>()
+  }
+
   fn from_parsed_declarations(declarations: ParsedDeclarations, important: bool) -> Self {
     let mut block = Self::default();
     block.append_parsed_declarations(declarations, important);
@@ -126,7 +161,7 @@ impl StyleDeclarationBlock {
 
   /// Reserves room for `additional` more declarations.
   pub(crate) fn reserve(&mut self, additional: usize) {
-    self.declarations.reserve(additional);
+    self.declarations.reserve_exact(additional);
   }
 
   /// Appends a declaration and records whether it was important.

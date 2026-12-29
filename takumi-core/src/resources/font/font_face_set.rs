@@ -20,7 +20,7 @@ use crate::{
     font_custom_platform_data::{FontCustomPlatformData, UNITS_PER_EM_RANGE},
     font_face::{FontFace, PendingSource},
   },
-  resources::cache::{KindStore, Weighed},
+  resources::cache::{Allocation, KindStore, Weighed},
   style::{
     StyleSheet,
     rules::font_face_rule::{FontFaceRule, FontFaceSrc},
@@ -176,7 +176,8 @@ impl FontsSnapshot {
         })
         .collect(),
     };
-    let bytes = sources.iter().map(RuleSource::file_bytes).sum();
+    let key_bytes = key.faces.allocated_bytes();
+    let bytes = sources.iter().map(RuleSource::file_bytes).sum::<usize>();
     let registry = registries
       .get_or_insert_with(key, || {
         let mut registry = (**base).clone();
@@ -189,6 +190,7 @@ impl FontsSnapshot {
 
         registry.revise();
 
+        let bytes = bytes + key_bytes + size_of::<FontRegistry>() + registry.selector.heap_bytes();
         Ok::<_, ()>(Weighed::new(Arc::new(registry), bytes))
       })
       .unwrap_or_else(|()| Arc::clone(base));

@@ -89,6 +89,13 @@ impl FontFaceList {
 }
 
 impl CssSegmentedFontFace {
+  #[cfg(feature = "font-face")]
+  pub(super) fn heap_bytes(&self) -> usize {
+    (self.font_faces.css_connected_face.capacity()
+      + self.font_faces.non_css_connected_face.capacity())
+      * size_of::<Arc<FontFace>>()
+  }
+
   pub(crate) fn new(font_selection_capabilities: FontSelectionCapabilities) -> Self {
     Self {
       font_selection_capabilities,

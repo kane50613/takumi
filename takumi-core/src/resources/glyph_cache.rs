@@ -9,7 +9,7 @@ use std::sync::{
 use crate::{
   geometry::CoverageMask,
   resources::{
-    cache::{ENTRY_OVERHEAD, KindStore, Weighed},
+    cache::{KindStore, Weighed},
     glyph::ResolvedGlyph,
     image::ImageCacheMode,
   },
@@ -118,7 +118,7 @@ impl GlyphCache {
   ) -> CoverageMask<Arc<Vec<u8>>> {
     let cached = self.get_or_insert((key, GlyphKind::Mask), || {
       let mask = render();
-      let bytes = mask.alpha.capacity() + ENTRY_OVERHEAD;
+      let bytes = mask.alpha.capacity() + size_of::<Vec<u8>>();
 
       Some((CachedGlyph::Mask(mask.shared()), bytes))
     });

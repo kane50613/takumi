@@ -197,21 +197,14 @@ impl Cache {
       hasher.update(&(source.len() as u64).to_le_bytes());
     }
 
-    // Parsed rules retain roughly this much beyond the source text.
-    let bytes = sources
-      .iter()
-      .map(String::len)
-      .sum::<usize>()
-      .saturating_mul(3);
-
     self
       .0
       .stylesheets
       .get_or_insert_with(hasher.digest(), || {
-        Ok::<_, Infallible>(Weighed::new(
-          Arc::new(StyleSheet::parse_owned_list_loosy(sources)),
-          bytes,
-        ))
+        let sheet = Arc::new(StyleSheet::parse_owned_list_loosy(sources));
+        let bytes = sheet.estimated_bytes();
+
+        Ok::<_, Infallible>(Weighed::new(sheet, bytes))
       })
       .unwrap_or_else(|never| match never {})
   }
@@ -258,7 +251,7 @@ impl Cache {
   ) {
     self.0.host_reads.insert(
       host_reads_key(source, viewport, svg_element),
-      Weighed::new(reads, HOST_READS_BYTES),
+      Weighed::new(reads, 0),
     );
   }
 
@@ -301,7 +294,7 @@ impl Cache {
 
     self.0.sized_images.get_or_insert_with((source, sized), || {
       let buffer = compute()?;
-      let bytes = buffer.data().len() + ENTRY_OVERHEAD;
+      let bytes = buffer.data().len() + size_of::<ImageBuffer>();
 
       Ok(Weighed::new(buffer, bytes))
     })
@@ -336,7 +329,7 @@ impl Cache {
 
         Ok::<_, ()>(Weighed::new(
           EncodedImage(Arc::new((variant.take(), value))),
-          bytes + ENTRY_OVERHEAD,
+          bytes + size_of::<(Option<V>, T)>(),
         ))
       })
       .ok()?;
@@ -874,10 +867,6 @@ kinds! {
   Font(u64) => Arc<HeldFont>, Fonts;
 }
 
-/// The bytes one entry of what SVG layouts read holds, its key and bookkeeping included.
-#[cfg(feature = "svg")]
-const HOST_READS_BYTES: usize = size_of::<(HostReadsKey, HostReads)>() + ENTRY_OVERHEAD;
-
 /// An SVG source, the bits of the width and height of a viewport it is laid out at, and whether it
 /// is the content of an `svg` element, which passes the host's `color` in.
 #[cfg(feature = "svg")]
@@ -923,8 +912,41 @@ impl SizedKey {
   }
 }
 
-/// Bytes charged for an entry's own bookkeeping on top of its payload.
-pub(crate) const ENTRY_OVERHEAD: usize = 64;
+/// The allocation behind a collection, excluding the storage of the collection itself.
+pub(crate) trait Allocation {
+  fn allocated_bytes(&self) -> usize;
+}
+
+impl<T> Allocation for Vec<T> {
+  fn allocated_bytes(&self) -> usize {
+    self.capacity() * size_of::<T>()
+  }
+}
+
+impl<A: smallvec::Array> Allocation for smallvec::SmallVec<A> {
+  fn allocated_bytes(&self) -> usize {
+    if self.spilled() {
+      self.capacity() * size_of::<A::Item>()
+    } else {
+      0
+    }
+  }
+}
+
+impl<T> Allocation for thin_vec::ThinVec<T> {
+  fn allocated_bytes(&self) -> usize {
+    if self.capacity() == 0 {
+      return 0;
+    }
+
+    size_of::<[usize; 2]>() + self.capacity() * size_of::<T>()
+  }
+}
+
+/// A resident slot in quick_cache's linked slab, including the two links, state and
+/// reference count, and the index the hash table keeps. Spare slots are not charged.
+const ENTRY_OVERHEAD: usize =
+  size_of::<(PoolKey, Weighed<PoolEntry>, [u32; 2], u16, u8)>() + size_of::<u32>();
 
 /// A cached value and its approximate retained size in bytes.
 #[derive(Clone)]
@@ -941,7 +963,14 @@ impl<T> Weighed<T> {
 
 impl<V: Kept> Weighed<V> {
   fn into_entry(self) -> Weighed<PoolEntry> {
-    Weighed::new(self.value.into_entry(), self.bytes)
+    // A font lease accounts for exactly the file bytes the host holds.
+    let bytes = if V::KIND == Kind::Fonts {
+      self.bytes
+    } else {
+      self.bytes.saturating_add(ENTRY_OVERHEAD)
+    };
+
+    Weighed::new(self.value.into_entry(), bytes)
   }
 }
 
@@ -1028,11 +1057,11 @@ mod tests {
     );
   }
 
-  /// Keeps a stylesheet of about `bytes` bytes, unique to `seed`.
-  fn keep_sheet(cache: &Cache, seed: u64, bytes: usize) -> Arc<StyleSheet> {
-    let mut source = format!(".s{seed} {{ color: red }}");
-
-    source.push_str(&" ".repeat(bytes / 3 - source.len()));
+  /// A sheet large enough to compete with images for the pool.
+  fn keep_sheet(cache: &Cache, seed: u64) -> Arc<StyleSheet> {
+    let source = (0..128)
+      .map(|i| format!(".s{seed}-{i} {{ color: red; padding: 4px }}"))
+      .collect();
     cache.parse_stylesheet(vec![source])
   }
 
@@ -1347,13 +1376,13 @@ mod tests {
     assert!(pool_weight(&cache) > 3 << 20);
 
     for seed in 0..64 {
-      keep_sheet(&cache, seed, 64 << 10);
+      keep_sheet(&cache, seed);
     }
 
     assert!(images_kept() < 4);
     assert!(Arc::ptr_eq(
-      &keep_sheet(&cache, 63, 64 << 10),
-      &keep_sheet(&cache, 63, 64 << 10)
+      &keep_sheet(&cache, 63),
+      &keep_sheet(&cache, 63)
     ));
     assert!(pool_weight(&cache) <= max_bytes);
   }
@@ -1365,7 +1394,7 @@ mod tests {
 
     for _ in 0..2 {
       cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
-      keep_sheet(&cache, 0, 64 << 10);
+      keep_sheet(&cache, 0);
     }
 
     let stats = cache.stats();
@@ -1375,7 +1404,7 @@ mod tests {
 
     assert_eq!((sheets.hits, sheets.misses), (1, 1));
     assert_eq!(sheets.evictions, 0);
-    assert!(sheets.current >= 60 << 10);
+    assert!(sheets.current > 0);
     assert_eq!(stats.memory.current, stats.images.current + sheets.current);
 
     for source in 0..8 {

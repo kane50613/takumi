@@ -4,7 +4,7 @@ use cssparser::{Parser, StyleSheetParser, ToCss};
 use selectors::parser::{Component, SelectorList};
 
 #[cfg(feature = "font-face")]
-use crate::style::rules::font_face_rule::FontFaceRule;
+use crate::style::rules::font_face_rule::{FontFaceRule, FontFaceSrc};
 #[cfg(feature = "fragmentation")]
 use crate::style::{
   PageName,
@@ -14,6 +14,7 @@ use crate::{
   Xxh3HashSet,
   error::StyleSheetParseError,
   matching::RuleIndex,
+  resources::cache::Allocation,
   style::{
     BreakpointOverrides, ContainerQuery, FromCssStr, IgnoredDeclaration, KeyframesRule, Length,
     LonghandId, Registrations, Stamped, StyleDeclaration, StyleDeclarationBlock,
@@ -134,6 +135,58 @@ impl From<Vec<PropertyRule>> for StyleSheet {
 }
 
 impl StyleSheet {
+  /// The parsed sheet and its index. The input strings have already been dropped.
+  pub(crate) fn estimated_bytes(&self) -> usize {
+    let mut bytes = size_of::<Self>()
+      + size_of_val(self.rules.as_ref())
+      + self.rule_index.estimated_bytes()
+      + size_of_val(self.ignored.as_ref())
+      + self.keyframes.allocated_bytes()
+      + self.property_rules.allocated_bytes();
+
+    for rule in self.rules.iter() {
+      bytes += rule.normal_declarations.heap_bytes()
+        + rule.important_declarations.heap_bytes()
+        + rule.media_queries.allocated_bytes()
+        + rule.container_queries.allocated_bytes();
+      for selector in rule.selectors.slice() {
+        bytes += size_of_val(selector.iter_raw_match_order().as_slice());
+      }
+    }
+    for frames in &self.keyframes {
+      bytes += frames.name.capacity()
+        + frames.keyframes.allocated_bytes()
+        + frames.media_queries.allocated_bytes();
+      for frame in &frames.keyframes {
+        bytes += frame.offsets.allocated_bytes() + frame.declarations.heap_bytes();
+      }
+    }
+    for ignored in &self.ignored {
+      bytes += ignored.property.capacity() + ignored.value.capacity();
+    }
+    #[cfg(feature = "font-face")]
+    {
+      bytes += self.font_faces.allocated_bytes();
+      for face in &self.font_faces {
+        bytes += face.sources.allocated_bytes()
+          + face.media_queries.allocated_bytes()
+          + face.descriptors.family.as_deref().map_or(0, str::len)
+          + face.descriptors.variation_settings.allocated_bytes()
+          + face.descriptors.feature_settings.allocated_bytes();
+        for source in &face.sources {
+          let (FontFaceSrc::Url(name) | FontFaceSrc::Local(name)) = source;
+          bytes += name.len();
+        }
+      }
+    }
+    #[cfg(feature = "fragmentation")]
+    {
+      bytes += self.page_rules.allocated_bytes();
+    }
+
+    bytes
+  }
+
   /// Style rules in source order.
   pub(crate) fn rules(&self) -> &[StyleRule] {
     &self.rules

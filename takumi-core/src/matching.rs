@@ -22,6 +22,7 @@ use crate::{
   },
   geometry::Size,
   layout::node::{HtmlTag, Node, NodeKind},
+  resources::cache::Allocation,
   sort_key::{sort_by, sort_by_key},
   style::{
     BreakpointOverrides, ContainerName, ContainerQuery, ContainerType, Direction, FontUnits,
@@ -921,10 +922,10 @@ fn selector_key(selector: &Selector<SelectorImpl>) -> SelectorKey {
 /// requires, so a node visits only the rules that could match it.
 #[derive(Debug, Default)]
 pub(crate) struct RuleIndex {
-  by_id: HashMap<String, Vec<usize>>,
-  by_class: HashMap<String, Vec<usize>>,
-  by_attribute: HashMap<String, Vec<usize>>,
-  by_tag: HashMap<String, Vec<usize>>,
+  by_id: HashMap<String, SmallVec<[usize; 1]>>,
+  by_class: HashMap<String, SmallVec<[usize; 1]>>,
+  by_attribute: HashMap<String, SmallVec<[usize; 1]>>,
+  by_tag: HashMap<String, SmallVec<[usize; 1]>>,
   unindexed: Vec<usize>,
   /// The bloom filter hashes of each rule's selectors, as Blink's `RuleData` keeps them.
   ancestor_hashes: Vec<Box<[AncestorHashes]>>,
@@ -937,6 +938,37 @@ pub(crate) struct RuleIndex {
 }
 
 impl RuleIndex {
+  pub(crate) fn estimated_bytes(&self) -> usize {
+    let buckets = [
+      &self.by_id,
+      &self.by_class,
+      &self.by_attribute,
+      &self.by_tag,
+    ];
+    let indexed: usize = buckets
+      .into_iter()
+      .map(|map| {
+        map.capacity() * size_of::<(String, SmallVec<[usize; 1]>)>()
+          + map
+            .iter()
+            .map(|(name, indices)| name.capacity() + indices.allocated_bytes())
+            .sum::<usize>()
+      })
+      .sum();
+
+    size_of::<Self>()
+      + indexed
+      + self.unindexed.allocated_bytes()
+      + self.ancestor_hashes.allocated_bytes()
+      + self
+        .ancestor_hashes
+        .iter()
+        .map(|hashes| size_of_val(hashes.as_ref()))
+        .sum::<usize>()
+      + self.media.allocated_bytes()
+      + self.rule_media.allocated_bytes()
+  }
+
   pub(crate) fn build(rules: &[StyleRule]) -> Self {
     let mut index = Self {
       rule_media: Vec::with_capacity(rules.len()),
