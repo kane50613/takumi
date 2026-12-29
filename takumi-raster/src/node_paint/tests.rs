@@ -10,7 +10,8 @@ use super::CanvasDevice;
 use crate::{Canvas, style::LineCap};
 
 fn paint_border(border: BorderProperties, canvas: &mut Canvas, size: Size<f32>, transform: Affine) {
-  let mut device = CanvasDevice::new(canvas, transform, ImageScalingAlgorithm::Auto);
+  canvas.transform = transform;
+  let mut device = CanvasDevice::new(canvas, ImageScalingAlgorithm::Auto);
 
   BoxBorderPainter::new(&border, size).paint(Point::ZERO, &mut device);
 }
@@ -43,7 +44,7 @@ fn an_aliased_clip_keeps_the_pixels_whose_centres_it_covers() {
     width: 4,
     height: 1,
   });
-  let mut device = CanvasDevice::new(&mut canvas, Affine::IDENTITY, ImageScalingAlgorithm::Auto);
+  let mut device = CanvasDevice::new(&mut canvas, ImageScalingAlgorithm::Auto);
 
   device.push_aliased_clip(
     &FillShape::Rect(Size::new(1.0, 1.0)),
@@ -93,7 +94,7 @@ fn a_fractional_rounded_rect_covers_its_last_partial_pixel() {
     width: 16,
     height: 16,
   });
-  let mut device = CanvasDevice::new(&mut canvas, Affine::IDENTITY, ImageScalingAlgorithm::Auto);
+  let mut device = CanvasDevice::new(&mut canvas, ImageScalingAlgorithm::Auto);
 
   device.fill_shape(
     &FillShape::RoundedRect {

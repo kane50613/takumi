@@ -7,6 +7,7 @@ use crate::{
 #[cfg(feature = "svg")]
 use takumi_core::Error;
 use takumi_core::{
+  blur::blur_alpha_region,
   filter::ColorMatrix,
   geometry::{CoverageMask, Point, Size},
   paint::SpreadMethod,
@@ -18,9 +19,7 @@ use takumi_core::{
 use crate::svg::apply_to_layer;
 use crate::{
   BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, Result, SizedShadow,
-  apply_blur_alpha_bytes, apply_blur_rgba_bytes,
-  canvas::blit_paint_source_translation,
-  checked_area, clamp_to_max_texture_size,
+  apply_blur_rgba_bytes, checked_area, clamp_to_max_texture_size,
   color_filter::ColorFilters,
   context::ResolvedStyle,
   fit_to_max_texture_size, mul_div_255, render_mask,
@@ -299,14 +298,14 @@ impl Backdrop {
     let viewport = canvas.viewport();
 
     canvas.with_pixmap(|pixmap| {
-      blit_paint_source_translation(
+      PaintSource::Pixmap(self.image.as_ref()).blit(
         &mut pixmap.as_mut(),
-        PaintSource::Pixmap(self.image.as_ref()),
-        Point {
-          x: (self.origin.x - viewport.origin.x) as f32,
-          y: (self.origin.y - viewport.origin.y) as f32,
-        },
+        Point::new(
+          self.origin.x.saturating_sub(viewport.origin.x),
+          self.origin.y.saturating_sub(viewport.origin.y),
+        ),
         BlendMode::Normal,
+        None,
         None,
       );
     });
@@ -634,20 +633,41 @@ impl ShadowMask {
 
     budget.spend(area as u64)?;
 
-    let mut alpha = vec![0; area];
-
-    for y in 0..bounds.height {
-      let src_row = (bounds.top as u32 + y) as usize * source_width as usize;
-      let dst_row = (y + padding.y) as usize * width as usize + padding.x as usize;
-
-      for x in 0..bounds.width {
-        let source_alpha = pixels[src_row + (bounds.left as u32 + x) as usize][3];
-
-        alpha[dst_row + x as usize] = mul_div_255(shadow_alpha, source_alpha);
-      }
+    let mut alpha = Vec::with_capacity(bounds.width as usize * bounds.height as usize);
+    for row in pixels
+      .chunks_exact(source_width as usize)
+      .skip(bounds.top as usize)
+      .take(bounds.height as usize)
+    {
+      alpha.extend(
+        row[bounds.left as usize..bounds.right() as usize]
+          .iter()
+          .map(|pixel| mul_div_255(shadow_alpha, pixel[3])),
+      );
     }
-
-    apply_blur_alpha_bytes(&mut alpha, width, height, radius, BlurType::Filter)?;
+    let alpha = if padding.x == 0 && padding.y == 0 {
+      alpha
+    } else {
+      let source = Placement {
+        left: padding.x as i32,
+        top: padding.y as i32,
+        width: bounds.width,
+        height: bounds.height,
+      };
+      let target = Placement {
+        left: 0,
+        top: 0,
+        width,
+        height,
+      };
+      blur_alpha_region(
+        &alpha,
+        source,
+        Size::new(width, height),
+        target,
+        radius.map(|r| BlurType::Filter.to_sigma(r)),
+      )
+    };
 
     Ok(Some(Self {
       alpha,
@@ -936,8 +956,8 @@ mod tests {
   /// A filter's alpha blur, as `drop-shadow()` casts, past Skia's `kMaxSigma` blurs as far as the
   /// cap, as its bounds do.
   #[test]
-  fn a_filter_alpha_blur_caps_its_sigma() -> Result<()> {
-    let blurred = |radius: f32| -> Result<Vec<u8>> {
+  fn a_filter_alpha_blur_caps_its_sigma() {
+    let blurred = |radius: f32| {
       let mut alpha = vec![0u8; 1200 * 1200];
 
       for row in alpha
@@ -949,24 +969,24 @@ mod tests {
       {
         row[300..900].fill(255);
       }
-      apply_blur_alpha_bytes(
-        &mut alpha,
-        1200,
-        1200,
-        Point {
-          x: radius,
-          y: radius,
-        },
-        BlurType::Filter,
-      )?;
-
-      Ok(alpha)
+      let target = Placement {
+        left: 0,
+        top: 0,
+        width: 1200,
+        height: 1200,
+      };
+      let sigma = BlurType::Filter.to_sigma(radius);
+      blur_alpha_region(
+        &alpha,
+        target,
+        Size::new(1200, 1200),
+        target,
+        Point::new(sigma, sigma),
+      )
     };
 
-    assert_eq!(blurred(1000.0)?, blurred(532.0)?);
-    assert_ne!(blurred(500.0)?, blurred(532.0)?);
-
-    Ok(())
+    assert_eq!(blurred(1000.0), blurred(532.0));
+    assert_ne!(blurred(500.0), blurred(532.0));
   }
 
   #[test]

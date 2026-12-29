@@ -114,12 +114,12 @@ impl GradientTile {
     mode: crate::style::BlendMode,
     clip: Option<MaskView<'_>>,
   ) {
-    super::blit::blit_paint_source_translation(
+    super::PaintSource::Gradient(self).blit(
       pixmap,
-      super::PaintSource::Gradient(self),
-      offset,
+      Point::new(offset.x as i32, offset.y as i32),
       mode,
       clip,
+      None,
     )
   }
 }
