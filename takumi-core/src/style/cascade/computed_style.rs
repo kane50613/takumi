@@ -330,6 +330,11 @@ impl ComputedStyle {
       .is_some_and(|images| images.iter().any(BackgroundImage::paints))
   }
 
+  /// Blink's `ShouldApplyAnyContainment`.
+  pub(crate) fn has_containment(&self) -> bool {
+    self.misc_data.contain != Contain::NONE || self.contains_style()
+  }
+
   /// The local transform, in CSS Transforms 2 order around `transform-origin`.
   pub fn local_transform(&self, width: f32, height: f32, sizing: &SizingContext) -> Affine {
     let (origin_x, origin_y) = self

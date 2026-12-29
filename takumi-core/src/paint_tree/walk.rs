@@ -686,27 +686,26 @@ impl Walker {
     self.paths.push(path);
   }
 
-  /// Records a table's collapsed borders as a node of their own inside the table `node`, and
-  /// draws it.
-  fn record_collapsed_borders(&mut self, table: usize, drawables: Vec<Drawable>, path: Vec<usize>) {
+  /// Records what the box at `path` paints apart from its own decorations, such as a table's
+  /// collapsed borders, as a node of its own inside the box's, and draws it.
+  fn record_drawables(
+    &mut self,
+    drawables: Vec<Drawable>,
+    (size, transform): (Size<f32>, Affine),
+    path: Vec<usize>,
+  ) {
     let id = self.nodes.len();
-    let PaintNode {
-      transform,
-      width,
-      height,
-      bounds,
-      ..
-    } = self.nodes[table].clone();
+    let Size { width, height } = size;
 
     self.add(
       PaintNode {
         id,
         parent: None,
         element: None,
-        transform,
+        transform: transform.to_cols_array(),
         width,
         height,
-        bounds,
+        bounds: PaintRect::bounding(width, height, transform),
         drawables,
         children: Vec::new(),
         kind: NodeKind::Box {
@@ -854,12 +853,40 @@ impl StepWriter<'_, '_> {
       return;
     }
 
-    let Some(node) = self.node(chunk.node) else {
+    // The canvas belongs to the root element's node, recorded from the paint of its box.
+    let owner = if chunk.part == ChunkPart::Canvas {
+      self.paints.get(chunk.node.path.as_slice()).copied()
+    } else {
+      Some(chunk.node)
+    };
+    let Some(node) = owner.and_then(|owner| self.node(owner)) else {
       return;
     };
     let walker = &mut *self.walker;
 
     match chunk.part {
+      ChunkPart::Canvas => {
+        let Some(painter) = self
+          .scene
+          .root
+          .node_at_path(&chunk.node.path)
+          .and_then(|root| BoxPainter::of_canvas(chunk.node, root))
+        else {
+          return;
+        };
+        let mut recorder = Recorder::new(chunk.node.transform);
+
+        if let Err(error) = background(&painter, Point::ZERO, None, &mut recorder) {
+          self.error.get_or_insert(error);
+          return;
+        }
+
+        walker.record_drawables(
+          recorder.finish(),
+          (painter.layout().size, chunk.node.transform),
+          [self.prefix, &chunk.node.path].concat(),
+        );
+      }
       ChunkPart::Decorations => {
         if !walker.nodes[node].drawables.is_empty() {
           walker.draw(node);
@@ -912,9 +939,12 @@ impl StepWriter<'_, '_> {
         let drawables = recorder.finish();
 
         if !drawables.is_empty() {
-          walker.record_collapsed_borders(
-            node,
+          let table = &walker.nodes[node];
+          let size = Size::new(table.width, table.height);
+
+          walker.record_drawables(
             drawables,
+            (size, chunk.node.transform),
             [self.prefix, &chunk.node.path].concat(),
           );
         }

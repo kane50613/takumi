@@ -341,13 +341,12 @@ pub struct BoxBackgroundPaintContext {
   obscuring: Rect<bool>,
   /// Blink's `DisallowBorderDerivedAdjustment`.
   disallow_border_derived_adjustment: bool,
-  /// Blink's `positioning_size_override_`: the size of the box's fragments stitched together.
-  positioning_size_override: UnitSize,
+  /// Blink's `positioning_size_override_`: the size of the box's fragments stitched together, or of
+  /// the root element's when the canvas paints its background.
+  positioning_size_override: Option<UnitSize>,
   /// Blink's `element_positioning_area_offset_`: where the fragment starts in its stitched box
   /// when its decorations slice.
   element_positioning_area_offset: UnitOffset,
-  /// Blink's `box_has_multiple_fragments_`.
-  box_has_multiple_fragments: bool,
 }
 
 impl BoxBackgroundPaintContext {
@@ -420,9 +419,37 @@ impl BoxBackgroundPaintContext {
       },
       disallow_border_derived_adjustment: box_has_multiple_fragments
         || style.inherited_data.border_collapse == BorderCollapse::Collapse,
-      positioning_size_override,
+      positioning_size_override: box_has_multiple_fragments.then_some(positioning_size_override),
       element_positioning_area_offset,
-      box_has_multiple_fragments,
+    }
+  }
+
+  /// The context of the `canvas`, which paints a background positioned in `root`, the root
+  /// element's box, as Blink's `BoxBackgroundPaintContext(const LayoutView&, …)` sets it up.
+  /// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/box_background_paint_context.cc>
+  pub(crate) fn canvas(canvas: ComputedLayout, root: StitchedFragment) -> Self {
+    let positioning = root.stitched;
+
+    Self {
+      disallow_border_derived_adjustment: true,
+      positioning_size_override: Some(UnitSize {
+        width: LayoutUnit::from_float_round(positioning.size.width),
+        height: LayoutUnit::from_float_round(positioning.size.height),
+      }),
+      element_positioning_area_offset: UnitOffset {
+        left: LayoutUnit::from_float_round(canvas.location.x - root.layout.location.x),
+        top: LayoutUnit::from_float_round(
+          canvas.location.y - root.layout.location.y + root.block_offset,
+        ),
+      },
+      ..Self::mask(
+        ComputedLayout {
+          border: positioning.border,
+          padding: positioning.padding,
+          ..canvas
+        },
+        canvas.location,
+      )
     }
   }
 
@@ -447,21 +474,20 @@ impl BoxBackgroundPaintContext {
         left: false,
       },
       disallow_border_derived_adjustment: false,
-      positioning_size_override: UnitSize::default(),
+      positioning_size_override: None,
       element_positioning_area_offset: UnitOffset::default(),
-      box_has_multiple_fragments: false,
     }
   }
 
-  /// Blink's `NormalPositioningArea`: a fragment of a broken box positions in the stitched box.
+  /// Blink's `NormalPositioningArea`: a fragment of a broken box positions in the stitched box, and
+  /// the canvas in the root element's.
   fn normal_positioning_area(&self, paint_rect: UnitRect) -> UnitRect {
-    if self.box_has_multiple_fragments {
-      return UnitRect {
+    self
+      .positioning_size_override
+      .map_or(paint_rect, |size| UnitRect {
         offset: UnitOffset::default(),
-        size: self.positioning_size_override,
-      };
-    }
-    paint_rect
+        size,
+      })
   }
 
   /// Blink's `ContouredBorderGeometry::PixelSnappedContouredInnerBorder(...).Rect()`.

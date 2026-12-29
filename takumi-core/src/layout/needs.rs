@@ -251,6 +251,9 @@ impl RenderNode {
     // `walked`: an ancestor's inline walk already read this node's text.
     while let Some((node, walked)) = stack.pop() {
       needs.add_style(&node.context);
+      if let Some(canvas) = &node.canvas_background {
+        needs.add_style(&canvas.context);
+      }
       needs.add_primary_face(&node.context);
 
       if let Some(NodeKind::Image(image)) = node.node.as_ref().map(|node| &node.kind) {

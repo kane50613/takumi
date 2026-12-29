@@ -62,12 +62,12 @@ use crate::{
   resources::font::PrimaryFontMetrics,
   sort_key::{sort_by, sort_by_key},
   style::{
-    AbsoluteColor, Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin,
-    CascadeSource, ColorInput, ComputedStyle, ComputedValue, ContainerName, ContainerType,
-    ContentItem, ContentValue, Direction, Display, ElementAnimations, Float, FontUnits,
-    LangAttribute, Length, LineHeight, LonghandId, MatchedStyleKey, Position, PropertyMask,
-    Registrations, SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock,
-    TextAlign, UnicodeBidi, WhiteSpaceCollapse,
+    AbsoluteColor, Affine, AnimationOrigin, BackgroundClip, BackgroundImage, BackgroundImages,
+    CascadeOrigin, CascadeSource, ColorInput, ComputedStyle, ComputedValue, ContainerName,
+    ContainerType, ContentItem, ContentValue, Direction, Display, ElementAnimations, Float,
+    FontUnits, LangAttribute, Length, LineHeight, LonghandId, MatchedStyleKey, Position,
+    PropertyMask, Registrations, SizingContext, Style as NodeStyle, StyleDeclaration,
+    StyleDeclarationBlock, TextAlign, UnicodeBidi, WhiteSpaceCollapse,
   },
   viewport::ColorScheme,
 };
@@ -770,6 +770,9 @@ pub struct RenderNode {
   pub(crate) is_text_run: bool,
   /// The part it plays in a text control, if any.
   pub(crate) text_control: Option<TextControlBox>,
+  /// The background of the root element, or of its `<body>` when it has none, which paints over the
+  /// whole canvas: a box without children that holds the style.
+  pub canvas_background: Option<Box<RenderNode>>,
   /// The fragment items its inline content last laid out to.
   pub(crate) fragment_items: FragmentItemsCache,
   /// The shapes its inline items took when its inline content was last prepared.
@@ -1941,6 +1944,7 @@ impl RenderNode {
       is_flex_or_grid_item: false,
       is_text_run: false,
       text_control: None,
+      canvas_background: None,
       fragment_items: FragmentItemsCache::default(),
       item_shapes: ItemShapes::default(),
     }
@@ -2573,8 +2577,70 @@ impl RenderNode {
       for child in tree.children.iter_mut().flatten() {
         child.make_root_element();
       }
+      if let Some(root) = tree.children.iter_mut().flatten().next() {
+        root.propagate_background_to_canvas();
+      }
+    } else {
+      tree.propagate_background_to_canvas();
     }
     tree
+  }
+
+  /// Moves the background of an `<html>` root element, or of its first `<body>` when it has none, to
+  /// the canvas, as Blink's `StyleResolver::PropagateStyleToViewport` does. A tree rooted in a
+  /// `<body>` moves that one's, and any other tree has no canvas background.
+  /// <https://drafts.csswg.org/css-backgrounds/#special-backgrounds>
+  fn propagate_background_to_canvas(&mut self) {
+    let source = if self.is_element(HtmlTag::Body)
+      || (self.is_element(HtmlTag::Html) && self.context.has_background())
+    {
+      self.take_background()
+    } else if self.is_element(HtmlTag::Html) && !self.context.style.has_containment() {
+      self
+        .first_body()
+        .filter(|body| !body.context.style.has_containment())
+        .and_then(Self::take_background)
+    } else {
+      None
+    };
+
+    self.canvas_background = source.map(Box::new);
+  }
+
+  fn is_element(&self, tag: HtmlTag) -> bool {
+    self.node.as_ref().is_some_and(|node| node.is_element(tag))
+  }
+
+  /// The first `<body>` among its children, looking through the anonymous boxes around them.
+  fn first_body(&mut self) -> Option<&mut RenderNode> {
+    self.children.iter_mut().flatten().find_map(|child| {
+      if child.is_element(HtmlTag::Body) {
+        Some(child)
+      } else if child.origin == NodeOrigin::Anonymous {
+        child.first_body()
+      } else {
+        None
+      }
+    })
+  }
+
+  /// Leaves the box without a background and returns a box that has it, clipped to its border box
+  /// whatever its `background-clip`.
+  fn take_background(&mut self) -> Option<RenderNode> {
+    if !self.context.has_background() {
+      return None;
+    }
+
+    let mut context = self.context.clone();
+
+    context.style_mut().background_data_mut().background_clip = BackgroundClip::BorderBox;
+    self.context.style_mut().background_data = ComputedStyle::default().background_data;
+    Some(Self::new(
+      context,
+      NodeOrigin::Anonymous,
+      self.node.clone(),
+      None,
+    ))
   }
 
   /// Whether a box in it is a query container.
