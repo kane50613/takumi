@@ -95,14 +95,14 @@ export class WasmModule<TInit, TSync, TOutput> {
   }
 
   /** Loads the module from its bytes or a compiled `WebAssembly.Module`. */
-  initSync(source: { module: TSync } | TSync): TOutput {
+  initSync(source: { module: TSync } | TSync, duringLoad: "throw" | "allow" = "throw"): TOutput {
     if (this.output !== undefined) {
       return this.output;
     }
 
     // wasm-bindgen would replace the instance a pending load finishes with, under any renderer
     // made in between.
-    if (this.loading && !this.failed) {
+    if (duringLoad === "throw" && this.loading && !this.failed) {
       throw new Error("The wasm module is already loading. Await init() instead of initSync()");
     }
 
