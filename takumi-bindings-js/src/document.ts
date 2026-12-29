@@ -1,6 +1,6 @@
 import { type CssInput, isNode, type Node, type ReactElementLike } from "@takumi-rs/helpers";
 import { type FromJsxOptions, fromJsx } from "@takumi-rs/helpers/jsx";
-import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
+import { type EscapedHtml, isEscapedHtml, resolveEscapedHtml } from "@takumi-rs/helpers/renderer";
 import type { ReactNode } from "react";
 import type { SourceExtras } from "./prepared";
 import type { FontLoader, ImagesInput } from "./renderer";
