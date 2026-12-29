@@ -37,7 +37,7 @@ takumi pdf book.html -o excerpt.pdf --pages 1-3,8
 takumi pdf report.html -o report.pdf --footer footer.html
 ```
 
-`--header` works the same way. Their CSS and the document's CSS apply to each other, so scope your selectors. The margin grows to fit, unless you set it with `--margin` or `@page`. Then make it tall enough, or the header covers your content.
+`--header` works the same way. Both are as wide as the page, so pad them to line up with the text. Their CSS and the document's CSS apply to each other, so scope your selectors. The margin grows to fit, unless you set it with `--margin` or `@page`. Then make it tall enough, or the header covers your content.
 
 To skip the header on the cover, use [margin boxes](/docs/pdf/headers#page-margin-boxes-in-css) instead.
 
