@@ -197,6 +197,25 @@ fn captions_lay_out_above_and_below_the_grid() {
 }
 
 #[test]
+fn a_positioned_table_places_its_cells_and_the_absolute_boxes_in_them() {
+  let tree = render(
+    table([row([
+      Node::container([block("abs", "abs")]).with_class_name("td"),
+      cell("b", ""),
+    ])])
+    .with_class_name("table relative"),
+    ".relative { position: relative } .b { width: 40px } \
+     .abs { position: absolute; left: 7px; top: 5px; width: 10px; height: 20px }",
+  );
+  let boxes = boxes(&tree, 400.0);
+
+  assert!(boxes["b"].layout.size.height > 0.0);
+  assert_close(boxes["abs"].origin.x, 7.0);
+  assert_close(boxes["abs"].origin.y, 5.0);
+  assert_close(boxes["abs"].layout.size.height, 20.0);
+}
+
+#[test]
 fn a_middle_cell_centers_its_content() {
   let tree = render(
     table([row([
