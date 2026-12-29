@@ -52,6 +52,7 @@ use crate::paint::{RasterizedImages, rasterized_image};
 #[cfg(feature = "images")]
 use crate::writer::image::Image as PdfImage;
 use crate::{
+  PageRect,
   chunks::{ResolvedChunk, SceneChunks},
   filter::{ColorFilter, filtered, omitted_filters, unsupported_filter},
   glyph::{ColorGlyphs, PdfGlyph, Uncovered, readable, run_glyphs},
@@ -116,6 +117,7 @@ struct RenderIssues {
 /// What every page of one document shares while it is emitted.
 pub(crate) struct DocumentState<'a> {
   fonts: RefCell<FontMap>,
+  pub(crate) rects: Option<RefCell<Vec<PageRect>>>,
   /// Present when the document is tagged.
   pub(crate) tags: Option<RefCell<TagCollector>>,
   /// What the pages could not draw.
@@ -145,9 +147,15 @@ enum PictureDraws {
 }
 
 impl<'a> DocumentState<'a> {
-  pub(crate) fn new(tagged: bool, lang: Option<&'a str>, uncovered: Uncovered) -> Self {
+  pub(crate) fn new(
+    tagged: bool,
+    collect_rects: bool,
+    lang: Option<&'a str>,
+    uncovered: Uncovered,
+  ) -> Self {
     Self {
       fonts: RefCell::new(FontMap::default()),
+      rects: collect_rects.then(RefCell::default),
       tags: tagged.then(RefCell::default),
       issues: RefCell::new(RenderIssues {
         uncovered,
@@ -162,11 +170,14 @@ impl<'a> DocumentState<'a> {
     }
   }
 
-  /// The error the pages left behind, if any.
-  pub(crate) fn into_error(self) -> Option<PdfError> {
+  /// The requested rectangles once every page has succeeded.
+  pub(crate) fn finish(self) -> Result<Vec<PageRect>, PdfError> {
     let issues = self.issues.into_inner();
 
-    issues.failure.or_else(|| issues.uncovered.into_error())
+    if let Some(error) = issues.failure.or_else(|| issues.uncovered.into_error()) {
+      return Err(error);
+    }
+    Ok(self.rects.map(RefCell::into_inner).unwrap_or_default())
   }
 }
 
@@ -1807,6 +1818,14 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
     let emitter = &mut *self.emitter;
     let surface = &mut *self.surface;
     let result = match chunk.part {
+      ChunkPart::Canvas => {
+        if let Some(canvas) = node.canvas_background.as_deref()
+          && let Some(painter) = BoxPainter::of_canvas(chunk.node, node)
+        {
+          emitter.emit_background(canvas, &painter, frame, surface);
+        }
+        Ok(())
+      }
       ChunkPart::Decorations => {
         let scene = emitter.scene;
 
@@ -1980,7 +1999,7 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
 }
 
 /// How far `shape` reaches down from its origin, as `(top, bottom)`.
-fn vertical_extent(shape: &FillShape) -> Option<(f32, f32)> {
+pub(crate) fn vertical_extent(shape: &FillShape) -> Option<(f32, f32)> {
   match shape {
     FillShape::Rect(size) => Some((0.0, size.height)),
     FillShape::RoundedRect { size, offset, .. } => Some((offset.y, offset.y + size.height)),

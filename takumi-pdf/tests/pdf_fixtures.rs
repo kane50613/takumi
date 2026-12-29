@@ -322,6 +322,43 @@ fn text_reordered_clusters() {
   render_pinned(unicode);
 }
 
+/// The background of `<body>` covers the page area of every page, a gradient running on from page to
+/// page.
+#[test]
+fn canvas_background_pages() {
+  run_pdf_fixture("canvas-background-pages", |fonts| {
+    let source = r##"<html><body style="margin: 20px; background: linear-gradient(#fde68a, #f472b6)">
+      <div style="height: 160px; background: #ffffff">One</div>
+      <div style="height: 160px; margin-top: 20px; background: #ffffff">Two</div>
+      <div style="height: 60px; margin-top: 20px; background: #ffffff">Three</div>
+    </body></html>"##;
+
+    PdfOptions::builder()
+      .node(from_html(source, FromHtmlOptions::default()).expect("parse canvas fixture"))
+      .page(PageOptions {
+        width: 300.0,
+        height: 260.0,
+        margin: PageMargins::uniform(24.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+}
+
+/// The background of `<body>` covers a single page past the box it belongs to.
+#[test]
+fn canvas_background_viewport() {
+  run_pdf_fixture("canvas-background-viewport", |fonts| {
+    let source = r##"<html><body style="margin: 20px; border-radius: 16px; background: #fdba74"><div style="height: 40px; background: #ffffff">One</div></body></html>"##;
+
+    PdfOptions::builder()
+      .node(from_html(source, FromHtmlOptions::default()).expect("parse canvas fixture"))
+      .viewport(Viewport::new((300, 200)))
+      .fonts(fonts)
+      .build()
+  });
+}
+
 /// An inline `<span>` with a background paints a rounded fragment under its
 /// text, padding included.
 #[test]

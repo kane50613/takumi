@@ -28,6 +28,13 @@ impl LayerName {
 
     Self::Anonymous(NEXT_ANONYMOUS.fetch_add(1, Ordering::Relaxed))
   }
+
+  pub(super) fn heap_bytes(&self) -> usize {
+    match self {
+      Self::Named(name) => name.capacity(),
+      Self::Anonymous(_) => 0,
+    }
+  }
 }
 
 pub(crate) type LayerPath = Vec<LayerName>;

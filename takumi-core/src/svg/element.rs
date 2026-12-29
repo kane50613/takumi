@@ -1,9 +1,9 @@
 //! The SVG elements takumi knows, and the CSS declarations their attributes stand for.
 
-use std::{str::FromStr, sync::Arc};
+use std::sync::Arc;
 
 use crate::{
-  layout::node::Name,
+  layout::{node::Name, preset::Preset},
   path_data::PathData,
   style::{ParseMode, PropertyId, Style, StyleDeclaration, SvgPath, Transforms},
 };
@@ -156,13 +156,14 @@ impl SvgElementKind {
   /// Blink's `svg.css` for the element: clipped overflow, and the transform origin that puts
   /// percentages and offsets at the viewport corner.
   pub(crate) fn preset(self, outermost: bool) -> Option<Arc<Style>> {
-    let css = match (self.clips_overflow(outermost), outermost) {
-      (true, _) => "overflow: hidden; transform-origin: 0 0",
-      (false, false) => "transform-origin: 0 0",
-      (false, true) => return None,
-    };
+    static CLIPPED: Preset = Preset::new("overflow: hidden; transform-origin: 0 0");
+    static INNER: Preset = Preset::new("transform-origin: 0 0");
 
-    Style::from_str(css).ok().map(Arc::new)
+    match (self.clips_overflow(outermost), outermost) {
+      (true, _) => Some(CLIPPED.style().clone()),
+      (false, false) => Some(INNER.style().clone()),
+      (false, true) => None,
+    }
   }
 
   /// The declarations the element's presentation attributes stand for, as Blink's

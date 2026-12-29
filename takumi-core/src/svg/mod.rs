@@ -22,7 +22,7 @@ use crate::{
   html::markup::parse_svg_image,
   layout::node::{MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind},
   resources::{
-    cache::Cache,
+    cache::{Allocation, Cache},
     font::FontsSnapshot,
     image::{ImageError, SvgOp},
     svg_size::{SvgSize, SvgSizeError},
@@ -248,16 +248,64 @@ impl SvgDocument {
     self.has_color
   }
 
-  /// How many nodes the document retains, for cache weighing.
-  pub(crate) fn node_count(&self) -> usize {
-    self.elements.len()
+  /// The retained markup tree, its presentation declarations and the element index.
+  pub(crate) fn estimated_bytes(&self) -> usize {
+    let mut bytes =
+      size_of::<Self>() + self.elements.allocated_bytes() + self.stylesheet.estimated_bytes();
+    for ids in [&self.first_ids, &self.last_ids] {
+      bytes += ids.capacity() * size_of::<(Box<str>, usize)>()
+        + ids.keys().map(|id| id.len()).sum::<usize>();
+    }
+    for element in &self.elements {
+      bytes += element.children.allocated_bytes();
+    }
+    for node in self.nodes() {
+      match &node.kind {
+        NodeKind::Container { children } => bytes += children.allocated_bytes(),
+        NodeKind::Text(text) => bytes += text.text.capacity(),
+        NodeKind::Image(_) => {}
+      }
+      let metadata = &node.metadata;
+      bytes += metadata.id.as_deref().map_or(0, str::len)
+        + metadata.class_name.as_deref().map_or(0, str::len);
+      if let Some(attributes) = &metadata.attributes {
+        bytes += size_of_val(attributes.as_ref())
+          + attributes
+            .iter()
+            .map(|(_, value)| value.len())
+            .sum::<usize>();
+      }
+      for style in [&metadata.style, &metadata.presentation]
+        .into_iter()
+        .flatten()
+      {
+        bytes += size_of::<Style>() + style.declarations.heap_bytes();
+      }
+    }
+    bytes
   }
 
   /// The filter the element `id` names, laid out for content of `width` by `height`.
   #[cfg(feature = "svg-raster")]
-  pub(crate) fn filter(&self, id: &str, width: f32, height: f32) -> Option<Arc<SvgFilter>> {
-    layout::SvgLayout::new(self, SvgHost::BLACK, self.declared_size())
-      .filter_by_id(id, width, height)
+  pub(crate) fn filter(
+    &self,
+    id: &str,
+    width: f32,
+    height: f32,
+    cache: Option<&Cache>,
+  ) -> Option<Arc<SvgFilter>> {
+    let host = SvgHost::Image {
+      current_color: Some(AbsoluteColor::BLACK),
+      fonts: None,
+      cache,
+    };
+
+    layout::SvgLayout::new(self, host, self.declared_size()).filter_by_id(
+      id,
+      width,
+      height,
+      cache.is_some(),
+    )
   }
 
   /// The drawing ops of the document drawn in `host` at `viewport`, in its coordinates, and what

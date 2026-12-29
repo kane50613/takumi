@@ -16,11 +16,9 @@ use super::image_decoder::{
   decode_webp_frame_alone, decode_webp_frames, is_animated_webp, webp_dimensions, webp_frame_infos,
 };
 use super::{
-  image::ImageError,
+  image::{ImageError, ImageLimits},
   image_buffer::ImageBuffer,
-  image_decoder::{
-    DecodeError, DecodeTarget, FrameInfo, MAX_ANIMATION_FRAMES, Orientation, needs_previous_frame,
-  },
+  image_decoder::{DecodeError, DecodeTarget, FrameInfo, Orientation, needs_previous_frame},
 };
 use crate::style::ImageScalingAlgorithm;
 
@@ -62,12 +60,20 @@ impl AnimatedFormat {
     None
   }
 
-  fn validated_dimensions(self, bytes: &[u8]) -> Result<Option<(u32, u32)>, DecodeError> {
+  fn validated_dimensions(
+    self,
+    bytes: &[u8],
+    limits: ImageLimits,
+  ) -> Result<Option<(u32, u32)>, DecodeError> {
     #[cfg(any(feature = "png", feature = "webp"))]
-    let check_first = |size| self.frame(bytes, 0, None).map(|frame| frame.map(|_| size));
+    let check_first = |size| {
+      self
+        .frame(bytes, 0, None, limits)
+        .map(|frame| frame.map(|_| size))
+    };
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => gif_first_frame_size(bytes),
+      Self::Gif => gif_first_frame_size(bytes, limits),
       #[cfg(feature = "png")]
       Self::Apng => check_first(apng_dimensions(bytes)?),
       #[cfg(feature = "webp")]
@@ -82,17 +88,18 @@ impl AnimatedFormat {
     bytes: &[u8],
     index: usize,
     target: Option<DecodeTarget>,
+    limits: ImageLimits,
   ) -> Result<Option<Arc<ImageBuffer>>, DecodeError> {
     let mut frame = None;
     let push = &mut |decoded| frame = Some(decoded);
 
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => decode_gif_frames(bytes, index, Some(1), target, push),
+      Self::Gif => decode_gif_frames(bytes, limits, index, Some(1), target, push),
       #[cfg(feature = "png")]
-      Self::Apng => decode_apng_frames(bytes, index, Some(1), target, push),
+      Self::Apng => decode_apng_frames(bytes, limits, index, Some(1), target, push),
       #[cfg(feature = "webp")]
-      Self::WebP => decode_webp_frames(bytes, index, Some(1), target, push),
+      Self::WebP => decode_webp_frames(bytes, limits, index, Some(1), target, push),
     }?;
     Ok(frame)
   }
@@ -104,32 +111,36 @@ impl AnimatedFormat {
     bytes: &[u8],
     index: usize,
     target: DecodeTarget,
+    limits: ImageLimits,
   ) -> Option<ImageBuffer> {
+    #[cfg(not(any(feature = "gif", feature = "webp")))]
+    let _ = limits;
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => decode_gif_frame_alone(bytes, index, Some(target)),
+      Self::Gif => decode_gif_frame_alone(bytes, limits, index, Some(target)),
       #[cfg(feature = "png")]
       Self::Apng => decode_apng_frame_alone(bytes, index, Some(target)),
       #[cfg(feature = "webp")]
-      Self::WebP => decode_webp_frame_alone(bytes, index, Some(target)),
+      Self::WebP => decode_webp_frame_alone(bytes, limits, index, Some(target)),
     }
   }
 
   /// Per-frame metadata in stream order, read without decoding pixels.
-  fn frame_infos(self, bytes: &[u8]) -> Result<Box<[FrameInfo]>, DecodeError> {
+  fn frame_infos(self, bytes: &[u8], limits: ImageLimits) -> Result<Box<[FrameInfo]>, DecodeError> {
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => gif_frame_infos(bytes),
+      Self::Gif => gif_frame_infos(bytes, limits),
       #[cfg(feature = "png")]
-      Self::Apng => apng_frame_infos(bytes),
+      Self::Apng => apng_frame_infos(bytes, limits),
       #[cfg(feature = "webp")]
-      Self::WebP => webp_frame_infos(bytes),
+      Self::WebP => webp_frame_infos(bytes, limits),
     }
   }
 }
 
 #[derive(Debug)]
 struct AnimatedInner {
+  limits: ImageLimits,
   format: AnimatedFormat,
   bytes: Box<[u8]>,
   /// The canvas as the file stores it, which frames decode and composite in.
@@ -170,14 +181,19 @@ impl AnimationTiming {
 }
 
 impl AnimatedSource {
-  pub(crate) fn from_bytes(format: AnimatedFormat, bytes: &[u8]) -> Result<Self, ImageError> {
+  pub(crate) fn from_bytes(
+    format: AnimatedFormat,
+    bytes: &[u8],
+    limits: ImageLimits,
+  ) -> Result<Self, ImageError> {
     let (width, height) = format
-      .validated_dimensions(bytes)
+      .validated_dimensions(bytes, limits)
       .map_err(ImageError::decode)?
       .ok_or(ImageError::InvalidAnimation)?;
 
     Ok(Self {
       inner: Arc::new(AnimatedInner {
+        limits,
         format,
         bytes: bytes.into(),
         width,
@@ -203,7 +219,7 @@ impl AnimatedSource {
       let frames = self
         .inner
         .format
-        .frame_infos(&self.inner.bytes)
+        .frame_infos(&self.inner.bytes, self.inner.limits)
         .ok()
         .filter(|frames| !frames.is_empty())
         .unwrap_or_else(|| Box::from([FrameInfo::still()]));
@@ -216,7 +232,7 @@ impl AnimatedSource {
   /// Whether the frame can be drawn without the frames before it.
   pub(crate) fn stands_alone(&self, index: usize) -> bool {
     index > 0
-      && index < MAX_ANIMATION_FRAMES
+      && index < self.timing().frames.len()
       && !needs_previous_frame(
         &self.timing().frames,
         index,
@@ -282,10 +298,11 @@ impl AnimatedSource {
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.
   fn decode_frame(&self, index: usize, target: DecodeTarget) -> Option<Arc<ImageBuffer>> {
     if self.stands_alone(index)
-      && let Some(frame) = self
-        .inner
-        .format
-        .decode_frame_alone(&self.inner.bytes, index, target)
+      && let Some(frame) =
+        self
+          .inner
+          .format
+          .decode_frame_alone(&self.inner.bytes, index, target, self.inner.limits)
     {
       return Some(Arc::new(frame));
     }
@@ -293,7 +310,7 @@ impl AnimatedSource {
     self
       .inner
       .format
-      .frame(&self.inner.bytes, index, Some(target))
+      .frame(&self.inner.bytes, index, Some(target), self.inner.limits)
       .unwrap_or_else(|error| {
         log::warn!(target: "takumi::image", "Failed to decode frame {index} of an animated image: {error}");
         None

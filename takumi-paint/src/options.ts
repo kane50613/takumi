@@ -9,6 +9,8 @@ export const optionNames: Record<keyof PaintOptions | keyof PrepareOptions, true
   fonts: true,
   height: true,
   images: true,
+  jsx: true,
+  graphemeImages: true,
   lang: true,
   loadFallbacks: true,
   signal: true,

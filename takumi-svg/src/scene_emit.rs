@@ -11,14 +11,16 @@ use takumi_core::{
   geometry::Point,
   paint_chunk::{ChunkPart, ConversionContext, PaintChunk, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
-  painter::{BoxFrame, OwnContent, TableDecorations, TextClip, paint_collapsed_borders},
+  painter::{
+    BoxFrame, BoxPainter, OwnContent, TableDecorations, TextClip, paint_collapsed_borders,
+  },
   scene::{NodePaint, Scene},
   style::{Affine, Filter},
 };
 
 use crate::{
   GroupToken, SvgDocument,
-  render::{DocumentDevice, EffectGroups, PlacedBox},
+  render::{DocumentDevice, EffectGroups, PlacedBox, emit_background},
 };
 
 /// A scene, emitted in paint order.
@@ -132,6 +134,11 @@ impl ChunkWriter<'_, '_, '_> {
         .transpose()?;
 
       match chunk.part {
+        ChunkPart::Canvas => {
+          if let Some(painter) = BoxPainter::of_canvas(chunk.node, placed.node) {
+            emit_background(&painter, placed.frame, None, doc)?;
+          }
+        }
         ChunkPart::Decorations => {
           let scene = self.emitter.scene;
           let text_clip = TextClip::of(

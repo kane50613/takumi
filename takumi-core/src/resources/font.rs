@@ -358,6 +358,9 @@ impl MatchedFace {
 #[derive(Clone, Default)]
 pub struct Fonts {
   registry: Arc<FontRegistry>,
+  /// The files available to this snapshot, including URLs no rule currently uses.
+  #[cfg(feature = "font-face")]
+  font_files: Arc<HashMap<Arc<str>, FontFile>>,
   /// The families a snapshot's fallback walks before the system fonts, in place of every
   /// registered family.
   fallback_families: Option<Vec<Arc<str>>>,
@@ -377,9 +380,6 @@ pub(crate) struct FontRegistry {
   /// share them whether or not the registry holds the fonts, as Blink's `FontCache` shares font
   /// data among documents.
   typefaces: Vec<Weak<FontCustomPlatformData>>,
-  /// The `@font-face` files the host has loaded or failed to, by URL.
-  #[cfg(feature = "font-face")]
-  font_files: HashMap<Arc<str>, FontFile>,
 }
 
 /// The sfnt bytes a font resolved to and their id, without keeping the bytes alive.
@@ -532,6 +532,19 @@ pub(crate) struct RunFace<'a> {
 }
 
 impl Fonts {
+  /// The faces, loaded or pending, that provide `family`.
+  pub(crate) fn family_faces(
+    &self,
+    family: &FontFamilyToken,
+    description: &FontSelectionDescription,
+  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+    let (name, generic) = match family {
+      FontFamilyToken::Owned(name) => (name.as_str(), false),
+      FontFamilyToken::Generic(generic) => (generic.keyword(), true),
+    };
+    self.registry.get_font_data(description, name, generic)
+  }
+
   /// The faces each of `families` resolves to, as Blink's `FontFallbackList` takes them: every
   /// face of the family matching `description` best, several when `unicode-range` splits it.
   pub(crate) fn font_group(
@@ -541,14 +554,7 @@ impl Fonts {
   ) -> Vec<Vec<FaceData<MatchedFace>>> {
     families
       .iter()
-      .filter_map(|family| match family {
-        FontFamilyToken::Owned(name) => self.registry.get_font_data(description, name, false),
-        FontFamilyToken::Generic(generic) => {
-          self
-            .registry
-            .get_font_data(description, generic.keyword(), true)
-        }
-      })
+      .filter_map(|family| self.family_faces(family, description))
       .map(|faces| {
         faces
           .into_iter()
@@ -667,6 +673,8 @@ impl Fonts {
 
     FontsSnapshot(Self {
       registry: Arc::clone(&self.registry),
+      #[cfg(feature = "font-face")]
+      font_files: Arc::clone(&self.font_files),
       fallback_families,
     })
   }
@@ -714,6 +722,8 @@ impl Fonts {
 
     Ok(Self {
       registry: Arc::new(registry),
+      #[cfg(feature = "font-face")]
+      font_files: Arc::default(),
       fallback_families: None,
     })
   }
@@ -2306,6 +2316,20 @@ mod tests {
     assert!(matched_id(&fonts, sans_serif()).is_some());
     assert!(fonts.unregister_family("Geist"));
     assert_eq!(matched_id(&fonts, sans_serif()), None);
+  }
+
+  #[test]
+  fn a_registered_face_joins_a_generic_family_later() {
+    let mut fonts = Fonts::default();
+    let monospace = || FontFamilyToken::Generic(GenericFamilyType::Monospace);
+
+    fonts.register(FontResource::new(geist_bytes())).unwrap();
+    assert_eq!(matched_id(&fonts, monospace()), None);
+
+    fonts
+      .register(FontResource::new(geist_bytes()).generic_family(GenericFamily::MONOSPACE))
+      .unwrap();
+    assert!(matched_id(&fonts, monospace()).is_some());
   }
 
   #[test]

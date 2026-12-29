@@ -8,7 +8,7 @@ use takumi_core::{
 
 use crate::{
   Backdrop, BorderProperties, Canvas, CanvasDevice, CanvasSubcanvas, CanvasViewport, Error,
-  FilterImage, NodeMask, PlacedMask, RasterContext, Result, draw_debug_border,
+  FilterImage, NodeMask, PlacedMask, RasterContext, Result, draw_background, draw_debug_border,
   draw_table_box_shell, filter_image,
   inline_drawing::{draw_inline_outlines, draw_own_content},
   layout::tree::RenderNode,
@@ -150,6 +150,18 @@ impl<'s> ScenePainter<'s, '_> {
     let canvas = &mut *self.canvas;
 
     match chunk.part {
+      ChunkPart::Canvas => match BoxPainter::of_canvas(chunk.node, node) {
+        Some(painter) => draw_background(
+          &painter,
+          RasterContext {
+            render: painter.context(),
+            ..context
+          },
+          canvas,
+          None,
+        ),
+        None => Ok(()),
+      },
       ChunkPart::Decorations if node.paints_own_box() => {
         let text_clip = TextClip::of(root, results, chunk.node, context.render)?;
         let table = TableDecorations::of(root, results, chunk.node)?;
@@ -378,9 +390,8 @@ impl<'s> ScenePainter<'s, '_> {
         Some(desired) => filter_image(
           image,
           filters,
-          &context.render.sizing,
+          context.render,
           scale,
-          context.render.current_color,
           reference_box,
           desired,
           &canvas.budget,

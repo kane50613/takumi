@@ -18,7 +18,7 @@ use crate::{
   map_error,
   measure_task::MeasureTask,
   needs_task::{AnimationNeedsTask, NeedsTask},
-  pdf_task::{PdfJob, PdfMeasureTask, PdfNeedsTask, PdfRenderTask},
+  pdf_task::{PdfJob, PdfLayoutTask, PdfMeasureTask, PdfNeedsTask, PdfRenderTask},
   read_font, read_options,
   render_animation_task::{AnimationInput, RenderAnimationTask},
   render_job::RenderJob,
@@ -181,6 +181,35 @@ impl RenderNeeds {
         .collect(),
     }
   }
+}
+
+/// One named fragment on an output page, in points.
+#[napi(object, object_from_js = false)]
+pub struct PdfRect {
+  /// The element id.
+  pub id: String,
+  /// One-based output page.
+  pub page: u32,
+  /// Left edge.
+  pub x: f64,
+  /// Top edge.
+  pub y: f64,
+  /// Horizontal extent.
+  pub width: f64,
+  /// Vertical extent.
+  pub height: f64,
+}
+
+/// The PDF with its layout.
+#[napi(object, object_from_js = false)]
+pub struct PdfOutput {
+  /// PDF bytes.
+  #[napi(ts_type = "Uint8Array<ArrayBuffer>")]
+  pub data: Uint8Array,
+  /// Pages in the file.
+  pub page_count: u32,
+  /// Named fragments on the pages in the file.
+  pub rects: Vec<PdfRect>,
 }
 
 /// A PDF document's laid-out size in CSS px.
@@ -538,6 +567,24 @@ impl Renderer {
   ) -> Result<AsyncTask<PdfRenderTask>> {
     Ok(AsyncTask::with_optional_signal(
       PdfRenderTask(self.pdf_job(source, options)?),
+      signal,
+    ))
+  }
+
+  /// Renders a document and reports its layout, for `takumi-pdf`.
+  #[napi(
+    js_name = "renderPdfWithLayout",
+    ts_args_type = "source: Node | string | { json: string }, options?: PdfOptions, signal?: AbortSignal",
+    ts_return_type = "Promise<PdfOutput>"
+  )]
+  pub fn render_pdf_with_layout(
+    &self,
+    source: Either<String, Object>,
+    options: Option<Object>,
+    signal: Option<AbortSignal>,
+  ) -> Result<AsyncTask<PdfLayoutTask>> {
+    Ok(AsyncTask::with_optional_signal(
+      PdfLayoutTask(self.pdf_job(source, options)?),
       signal,
     ))
   }

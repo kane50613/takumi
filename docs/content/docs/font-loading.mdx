@@ -30,6 +30,8 @@ const image = await render(<div tw="font-mono">let x = 1;</div>, {
 await Bun.write("out.png", image);
 ```
 
+When `prepare` or `loadFallbacks` checks font coverage, Takumi reports missing family names and an unassigned `monospace` keyword up to the first available family. For example, `font-family: 'Geist Mono', monospace` produces no warning if you registered Geist Mono. The default `monospace` of elements such as `<code>` and `<pre>` produces none either. Set `generic: "monospace"` on a fixed-width font to avoid falling back to a proportional one.
+
 | Descriptor field | Effect                                                                                      |
 | ---------------- | ------------------------------------------------------------------------------------------- |
 | `name`           | The family name.                                                                            |
