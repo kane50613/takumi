@@ -82,13 +82,11 @@ export type RenderOptions = {
    */
   format?: OutputFormat;
   /**
-   * The quality of lossy formats (0-100). For JPEG; on wasm, WebP is always
-   * lossless so this is ignored for WebP.
+   * JPEG and WebP quality (0–100). Setting it enables lossy WebP unless `lossless` is true.
    */
   quality?: number;
   /**
-   * Encode WebP losslessly. On wasm, WebP is always lossless, so this is
-   * accepted for parity with the native backend but has no effect.
+   * Encode WebP losslessly. Defaults to true when `quality` is omitted and false otherwise.
    */
   lossless?: boolean;
   /**
@@ -160,13 +158,11 @@ export type RenderAnimationOptions = {
   height: number;
   format?: AnimationOutputFormat;
   /**
-   * The quality of lossy WebP (0-100). Ignored for APNG and GIF; on wasm, WebP
-   * is always lossless so this is ignored for WebP too.
+   * WebP quality (0–100). Ignored for APNG and GIF.
    */
   quality?: number;
   /**
-   * Encode WebP losslessly. On wasm, animated WebP is always lossless, so this
-   * is accepted for parity with the native backend but has no effect.
+   * Encode WebP losslessly. Defaults to true when `quality` is omitted and false otherwise.
    */
   lossless?: boolean;
   /**
