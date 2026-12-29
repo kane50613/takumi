@@ -198,7 +198,7 @@ fn place_cells(
       data.inline_size,
       frame.space.cache_slot,
     );
-    let render_node = frame.tree.render_node(cell.node);
+    let render_node = frame.tree.layout_box(cell.node);
     let has_content = render_node.has_table_cell_content();
 
     space.is_hidden_due_to_layout = row.is_collapsed

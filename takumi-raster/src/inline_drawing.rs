@@ -1,6 +1,6 @@
 use takumi_core::{
   geometry::{ComputedLayout as Layout, Point},
-  layout::{inline_box::ReplacedInlineBox, tree::RenderNode},
+  layout::{inline_box::ReplacedInlineBox, tree::BoxRef},
   paint_chunk::OutlineRange,
 };
 
@@ -44,7 +44,7 @@ fn draw_inline_box(
 /// Draws `content`, a node's own image or inline content, in `context`, then the inline boxes the
 /// content places.
 pub(crate) fn draw_own_content(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   content: OwnContent<'_>,
   context: RasterContext<'_>,
   canvas: &mut Canvas,

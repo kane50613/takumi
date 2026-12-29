@@ -13,7 +13,7 @@ use crate::{
     font_fallback_priority::FontFallbackPriority,
     shaping::{run_segmenter::RunSegmenterRange, shape_result::ShapeResult},
   },
-  layout::{node::Node, tree::RenderNode},
+  layout::{node::Node, tree::BoxRef},
   style::{ComputedStyle, Direction as TextDirection},
   text::bidi_paragraph::direction_from_level,
 };
@@ -22,28 +22,28 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(crate) enum LayoutObject<'c> {
   /// A node's text: Blink's `LayoutText`.
-  Text(&'c RenderNode),
+  Text(BoxRef<'c>),
   /// An inline box: Blink's `LayoutInline`.
-  Inline(&'c RenderNode),
+  Inline(BoxRef<'c>),
   /// An atomic inline, a block-in-inline, a float, an out-of-flow box, or a list marker: Blink's
   /// `LayoutBox`.
-  Box(&'c RenderNode),
+  Box(BoxRef<'c>),
 }
 
 impl<'c> LayoutObject<'c> {
-  pub(crate) fn node(self) -> &'c RenderNode {
+  pub(crate) fn node(self) -> BoxRef<'c> {
     match self {
       Self::Text(node) | Self::Inline(node) | Self::Box(node) => node,
     }
   }
 
   pub(crate) fn context(self) -> &'c BoxStyle {
-    &self.node().context
+    &self.node().get().context
   }
 
   /// Blink's `Style`.
   pub(crate) fn style(self) -> &'c ComputedStyle {
-    &self.node().context.style
+    &self.node().get().context.style
   }
 
   /// Blink's `IsBR`.
@@ -59,7 +59,12 @@ impl Debug for LayoutObject<'_> {
       Self::Inline(_) => "Inline",
       Self::Box(_) => "Box",
     };
-    let tag = self.node().node.as_ref().and_then(|node| node.tag_name());
+    let tag = self
+      .node()
+      .get()
+      .node
+      .as_ref()
+      .and_then(|node| node.tag_name());
 
     write!(f, "{kind}({tag:?})")
   }
@@ -396,7 +401,7 @@ pub(crate) fn update_index(items: &mut InlineItems<'_>) {
 
 /// Blink's `IsInlineBoxStartEmpty` and `IsInlineBoxEndEmpty`: whether each inline edge of `node`
 /// has no border, padding, or margin.
-pub(crate) fn inline_box_edges_empty(node: &RenderNode) -> (bool, bool) {
+pub(crate) fn inline_box_edges_empty(node: BoxRef<'_>) -> (bool, bool) {
   let direction = node.context.style.inherited_data.direction;
   let border = node.border_px().map(|width| width != 0.0);
   let sides = [border, node.may_have_padding(), node.may_have_margin()]

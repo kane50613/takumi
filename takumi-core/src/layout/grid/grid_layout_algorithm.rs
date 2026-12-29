@@ -30,7 +30,7 @@ use crate::layout::{
 };
 
 use crate::{
-  geometry::{NodeId, Point, Size},
+  geometry::{Point, Size},
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     fragmentation_layout_input::FragmentationLayoutInput,
@@ -58,9 +58,9 @@ use crate::{
       AvailableLogicalSize, LogicalBoxStrut, LogicalOffset, LogicalRect, LogicalSize,
     },
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
-    out_of_flow::ContainingBlock,
+    out_of_flow::{ContainingBlock, ContainingBlockClaims},
     relative_utils::compute_relative_offset,
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
     widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
@@ -171,8 +171,8 @@ impl<'r> LayoutTree<'r> {
   pub(crate) fn grid_area(
     &self,
     geometry: &GridGeometry,
-    container: NodeId,
-    node: NodeId,
+    container: BoxId,
+    node: BoxId,
     containing_block: ContainingBlock,
     previously_consumed_block_size: LayoutUnit,
   ) -> ContainingBlock {
@@ -215,7 +215,7 @@ impl<'r> LayoutTree<'r> {
 /// Blink's `GridLayoutAlgorithm`.
 pub(crate) struct GridLayoutAlgorithm<'t, 'r> {
   tree: &'t mut LayoutTree<'r>,
-  node: NodeId,
+  node: BoxId,
   space: &'t ConstraintSpace,
   style: &'r LayoutStyle,
   grid_style: Rc<GridStyle>,
@@ -241,7 +241,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// when `is_intrinsic`.
   pub(crate) fn new(
     tree: &'t mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &'t ConstraintSpace,
     is_intrinsic: bool,
     input: &FragmentationLayoutInput,
@@ -255,7 +255,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
   fn with_width(
     tree: &'t mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &'t ConstraintSpace,
     inline_size: Option<LayoutUnit>,
     #[cfg_attr(not(feature = "fragmentation"), expect(unused_variables))]
@@ -351,7 +351,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// an intrinsic inline size when its inline size reads them.
   fn for_subgrid(
     tree: &'t mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &'t ConstraintSpace,
     sizing_subtree: Option<(&mut GridSizingTree, usize)>,
   ) -> Self {
@@ -556,7 +556,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   fn place_children(
     &mut self,
     lines: &Rc<GridLineResolver>,
-    mut pending: Option<&mut Vec<NodeId>>,
+    mut pending: Option<&mut Vec<BoxId>>,
     inherited_change: bool,
   ) -> (GridItems, Rc<GridPlacementData>, bool) {
     let mut items = GridItems::default();
@@ -687,7 +687,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   fn build_grid_sizing_tree(
     &mut self,
     ignore_children: bool,
-  ) -> (GridSizingTree, Vec<NodeId>, Rc<GridPlacementData>) {
+  ) -> (GridSizingTree, Vec<BoxId>, Rc<GridPlacementData>) {
     let mut tree = GridSizingTree::default();
     let mut pending = Vec::new();
     let lines = self.build_grid_line_resolver(None);
@@ -1472,7 +1472,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   fn subgrid_geometry(
     &mut self,
     layout_subtree: GridLayoutSubtree,
-  ) -> (GridLayoutState, Vec<NodeId>, LayoutUnit) {
+  ) -> (GridLayoutState, Vec<BoxId>, LayoutUnit) {
     let line_resolver = match self
       .tree
       .node_state(self.node)
@@ -1518,7 +1518,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// Blink's `CalculateIntrinsicBlockSize` in `ComputeGridGeometry`: the block size `rows` take, or
   /// without the items when the grid contains its block size.
   fn calculate_intrinsic_block_size(&mut self, rows: &GridTrackCollection) -> LayoutUnit {
-    if let Some(size) = default_checkable_size(&self.tree.render_node(self.node).context) {
+    if let Some(size) = default_checkable_size(&self.tree.layout_box(self.node).context) {
       return size + self.border_padding.block_sum();
     }
 
@@ -1548,7 +1548,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
   /// Blink's `ComputeGridGeometry`: the sized grid, the out-of-flow children, and the intrinsic block
   /// size.
-  fn compute_grid_geometry(&mut self) -> (GridLayoutState, Vec<NodeId>, LayoutUnit) {
+  fn compute_grid_geometry(&mut self) -> (GridLayoutState, Vec<BoxId>, LayoutUnit) {
     if let Some(layout_subtree) = self.space.grid_layout_subtree.clone() {
       return self.subgrid_geometry(layout_subtree);
     }
@@ -1637,7 +1637,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         margin.block_end,
       );
       let relative = compute_relative_offset(
-        self.tree.render_node(item.node),
+        self.tree.layout_box(item.node),
         self.direction(),
         Some(area.size.inline_size.to_float()),
         Some(area.size.block_size.to_float()),
@@ -1681,11 +1681,11 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     &self,
     state: &GridLayoutState,
     height: LayoutUnit,
-    mut pending: Vec<NodeId>,
+    mut pending: Vec<BoxId>,
     candidates: &mut Vec<OutOfFlowCandidate>,
-  ) -> Vec<NodeId> {
+  ) -> Vec<BoxId> {
     let width = self.inline_size.unwrap_or_default();
-    let claims = self.tree.claims(self.node);
+    let claims = ContainingBlockClaims::of(&self.tree.layout_box(self.node).context.style);
     let inset = |edges: LogicalBoxStrut| {
       LogicalRect::new(
         edges.inline_start,

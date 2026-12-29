@@ -8,7 +8,7 @@ use crate::{
   layout::{
     needs::for_each_style_image,
     node::{ImageSourceInput, Node, NodeKind, is_image_reference},
-    tree::RenderNode,
+    tree::{Boxes, LayoutBox},
   },
   style::{IgnoredReason, StyleSheet, TwRule, waits_for_interaction},
 };
@@ -31,30 +31,21 @@ const INTERACTION_PREFIXES: [&str; 9] = [
 
 /// Reports omissions to the render that owns the tree.
 #[doc(hidden)]
-pub fn report(tree: &RenderNode) {
-  report_to(tree, tree.context.resources.warnings());
+pub fn report(boxes: &Boxes) {
+  report_to(boxes, boxes.root().context.resources.warnings());
 }
 
-fn report_to(tree: &RenderNode, warnings: &Warnings) {
-  let mut stack = vec![tree];
-
-  while let Some(node) = stack.pop() {
-    unknown_classes(node, warnings);
-    missing_images(node, warnings);
-    if let Some(canvas) = &node.canvas_background {
-      missing_images(canvas, warnings);
+fn report_to(boxes: &Boxes, warnings: &Warnings) {
+  for node in boxes.root().descendants() {
+    unknown_classes(&node, warnings);
+    missing_images(&node, warnings);
+    if let Some(canvas) = node.canvas_background() {
+      missing_images(&canvas, warnings);
     }
-    stack.extend(
-      node
-        .children
-        .iter()
-        .flat_map(|children| children.iter())
-        .rev(),
-    );
   }
 }
 
-fn unknown_classes(tree_node: &RenderNode, warnings: &Warnings) {
+fn unknown_classes(tree_node: &LayoutBox, warnings: &Warnings) {
   let Some(node) = tree_node.node.as_ref() else {
     return;
   };
@@ -85,7 +76,7 @@ fn unknown_classes(tree_node: &RenderNode, warnings: &Warnings) {
 }
 
 /// The images the box names that nothing provides, so they never draw.
-fn missing_images(tree_node: &RenderNode, warnings: &Warnings) {
+fn missing_images(tree_node: &LayoutBox, warnings: &Warnings) {
   let context = &tree_node.context;
   let node = tree_node.node.as_ref();
   let missing = |src: &str, property| {
@@ -222,7 +213,7 @@ mod tests {
     layout::{
       inline::testing::{render_root, render_tree},
       node::Node,
-      tree::RenderNode,
+      tree::Boxes,
     },
     style::TailwindValues,
   };
@@ -233,7 +224,7 @@ mod tests {
       .with_tw(TailwindValues::from_str(tw).expect("a class list parses"))
   }
 
-  fn warnings(tree: &RenderNode) -> Vec<String> {
+  fn warnings(tree: &Boxes) -> Vec<String> {
     let ((), warnings) = Warnings::collect(|warnings| report_to(tree, warnings));
 
     warnings.iter().map(ToString::to_string).collect()
@@ -323,7 +314,7 @@ mod tests {
       Node::container([]).with_tag_name("body"),
       "body { background-image: url(/canvas.png) }",
     );
-    assert!(tree.canvas_background.is_some());
+    assert!(tree.root().canvas_background().is_some());
     let messages = warnings(&tree);
     assert_eq!(messages.len(), 1);
     assert!(messages[0].contains("/canvas.png"));

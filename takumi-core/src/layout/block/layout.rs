@@ -5,7 +5,7 @@ use std::mem::take;
 #[cfg(feature = "fragmentation")]
 use crate::layout::{block::fragmentation::BreaksBetween, fragmentation_utils::BlockChildIterator};
 use crate::{
-  geometry::{NodeId, Point},
+  geometry::Point,
   layout::{
     bfc_rect::BfcOffset,
     block::{child::InflowChild, line_clamp::BlockLineClamp},
@@ -23,7 +23,7 @@ use crate::{
     margin_strut::MarginStrut,
     node::HtmlTag,
     text_control::{TextControl, TextControlBox, baseline_for_empty_line},
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
     widget::default_checkable_size,
   },
   layout_unit::LayoutUnit,
@@ -57,7 +57,7 @@ pub(crate) struct BlockLayoutAlgorithm<'t, 'r> {
   pub(super) last_baseline: Option<LayoutUnit>,
   /// The outside marker child of a list item with block content, yet to place beside the first
   /// child with a baseline.
-  pub(super) list_marker: Option<NodeId>,
+  pub(super) list_marker: Option<BoxId>,
   #[cfg(feature = "fragmentation")]
   pub(super) breaks: BreaksBetween,
 }
@@ -66,7 +66,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   /// Lays the block container `node` out in `space`, resumed as `input` says.
   pub(crate) fn lay_out(
     tree: &mut LayoutTree<'r>,
-    node: NodeId,
+    node: BoxId,
     space: &ConstraintSpace,
     input: &FragmentationLayoutInput,
   ) -> LayoutResult {
@@ -105,7 +105,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let list_marker = (!frame.tree.has_inline_children(node) && frame.has_list_marker_to_place())
       .then(|| frame.tree.child_nodes(node).first().copied())
       .flatten()
-      .filter(|&child| frame.tree.render_node(child).is_outside_list_marker());
+      .filter(|&child| frame.tree.layout_box(child).is_outside_list_marker());
 
     Self {
       frame,
@@ -200,12 +200,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
       .frame
       .tree
       .has_inline_children(self.frame.node)
-      .then(|| {
-        self
-          .frame
-          .tree
-          .inline_node_data(usize::from(self.frame.node))
-      });
+      .then(|| self.frame.tree.inline_node_data(self.frame.node));
     let laid_out = self.start().and_then(|()| match &items_data {
       Some(items_data) => self.layout_lines(items_data).map(Some),
       None => self.layout_block_children().map(|()| None),
@@ -291,19 +286,19 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
     let children = self.frame.tree.child_nodes(self.frame.node);
     #[cfg(feature = "fragmentation")]
     let mut entries = BlockChildIterator::new(
-      &children,
+      children,
       |&child| child,
       self.frame.input.break_token.as_deref(),
     );
     #[cfg(not(feature = "fragmentation"))]
-    let mut entries = self.frame.entries(&children, |&child| child);
+    let mut entries = self.frame.entries(children, |&child| child);
 
     for (index, token) in entries.by_ref() {
       let child = children[index];
       let style = self.frame.tree.layout_style(child);
 
       // The item places its outside marker beside a child's baseline instead.
-      if self.frame.tree.render_node(child).is_outside_list_marker() {
+      if self.frame.tree.layout_box(child).is_outside_list_marker() {
         continue;
       }
       if style.is_out_of_flow() {
@@ -569,7 +564,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   /// Blink's `AlignContentBlockCenter`, which `html.css` sets on a text field and a `<button>` as
   /// `-internal-align-content-block: center`: its content centers without regard to overflow.
   fn centers_content(&self) -> bool {
-    let render_node = self.frame.tree.render_node(self.frame.node);
+    let render_node = self.frame.tree.layout_box(self.frame.node);
 
     matches!(
       render_node.text_control,
@@ -584,11 +579,11 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   /// control the content block size its attributes give, one line of its inner editor for a text
   /// field, and otherwise none from the content of a block-size-contained box.
   fn default_intrinsic_block_size(&self) -> Option<LayoutUnit> {
-    let render_node = self.frame.tree.render_node(self.frame.node);
+    let render_node = self.frame.tree.layout_box(self.frame.node);
     let content_size = if let Some(size) = default_checkable_size(&render_node.context) {
       size
     } else if let Some(TextControlBox::Host(control)) = render_node.text_control {
-      control.default_block_size(&render_node.children.as_deref()?.first()?.context)
+      control.default_block_size(&render_node.children().next()?.context)
     } else if self.frame.style.contains_block_size() {
       LayoutUnit::ZERO
     } else {
@@ -601,7 +596,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
   /// Blink's `HasLineEvenIfEmpty`: a text field's inner editor with no value still takes a line,
   /// and a baseline on it.
   fn add_line_if_empty(&mut self) {
-    let render_node = self.frame.tree.render_node(self.frame.node);
+    let render_node = self.frame.tree.layout_box(self.frame.node);
     let Some(TextControlBox::InnerEditor(control @ TextControl::SingleLine { .. })) =
       render_node.text_control
     else {
@@ -624,7 +619,7 @@ impl<'t, 'r> BlockLayoutAlgorithm<'t, 'r> {
 
   /// The alignment part of Blink's `FinalizeTableCellLayout`.
   fn table_cell_content_offset(&mut self, block_size: LayoutUnit) -> LayoutUnit {
-    let render_node = self.frame.tree.render_node(self.frame.node);
+    let render_node = self.frame.tree.layout_box(self.frame.node);
     let alignment = BlockContentAlignment::for_table_cell(&render_node.context.style);
 
     if alignment != BlockContentAlignment::Baseline {

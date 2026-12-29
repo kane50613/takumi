@@ -2,7 +2,11 @@
 
 use crate::{
   geometry::{ComputedLayout, PathCommand, Point, Rect, Size},
-  layout::{border::BorderProperties, corner_shape::KAPPA, tree::RenderNode},
+  layout::{
+    border::BorderProperties,
+    corner_shape::KAPPA,
+    tree::{BoxId, BoxRef},
+  },
   style::{BackgroundClip, BoxDecorationBreak, Direction, Sides, SpacePair},
 };
 
@@ -31,7 +35,7 @@ pub struct InlineBackgroundFragment<'c> {
   pub(crate) line_box: (f32, f32),
   /// The span's background, when it paints one.
   pub background: Option<FragmentBackground<'c>>,
-  owner: &'c RenderNode,
+  owner: BoxRef<'c>,
 }
 
 /// The background of a span on one line: its color, and its `background-image` layers laid over
@@ -41,7 +45,7 @@ pub struct InlineBackgroundFragment<'c> {
 #[non_exhaustive]
 pub struct FragmentBackground<'c> {
   /// The span.
-  pub node: &'c RenderNode,
+  pub node: BoxRef<'c>,
   /// The strip's top-left, in border-box space.
   pub strip_origin: Point<f32>,
   /// The strip, which the layers lay out over.
@@ -198,12 +202,12 @@ pub(super) struct BackgroundItem {
   line_box: (f32, f32),
   /// The strip's origin, the strip, and the fragment of the span's background.
   background: Option<(Point<f32>, ComputedLayout, ComputedLayout)>,
-  pub(super) span: usize,
+  pub(super) span: BoxId,
 }
 
 impl BackgroundItem {
   /// The fragment of the box that painted it.
-  pub(super) fn resolve<'c>(&self, owner: &'c RenderNode) -> InlineBackgroundFragment<'c> {
+  pub(super) fn resolve<'c>(&self, owner: BoxRef<'c>) -> InlineBackgroundFragment<'c> {
     InlineBackgroundFragment {
       x: self.x,
       y: self.y,
@@ -229,7 +233,7 @@ impl BackgroundItem {
 /// One span's border box on one line.
 #[derive(Clone, Copy)]
 pub(super) struct SpanFragment {
-  pub(super) id: usize,
+  pub(super) id: BoxId,
   pub(super) line_index: usize,
   pub(super) x: f32,
   pub(super) y: f32,
@@ -247,7 +251,7 @@ pub(super) struct SpanFragment {
 #[derive(Clone, Copy)]
 pub(crate) struct InlineContainingBlock<'c> {
   /// The span.
-  pub(crate) owner: &'c RenderNode,
+  pub(crate) owner: BoxRef<'c>,
   /// The box the span bounds the boxes it contains with.
   pub(crate) padding_box: PaddingBox,
 }
@@ -299,7 +303,7 @@ pub(super) fn fitted_radii(
 
 impl<'c> InlineBackgroundFragment<'c> {
   /// The span.
-  pub fn owner(&self) -> &'c RenderNode {
+  pub fn owner(&self) -> BoxRef<'c> {
     self.owner
   }
 

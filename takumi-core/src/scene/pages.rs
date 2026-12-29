@@ -7,11 +7,8 @@ use super::stacking_context::StackingContextNode;
 use super::{RootFragment, Scene, SceneLayers, SceneView, build_layers};
 use crate::{
   error::Result,
-  geometry::{NodeId, Point, Size, transformed_rect_extents},
-  layout::{
-    layout_view::LayoutView,
-    tree::{LayoutResults, RenderNode},
-  },
+  geometry::{Point, Size, transformed_rect_extents},
+  layout::tree::{BoxId, Boxes, LayoutResults},
   paint_chunk::PaintChunk,
   paint_property::PropertyTrees,
 };
@@ -27,20 +24,20 @@ pub struct PagedScene {
 }
 
 impl PagedScene {
-  /// Lays `root` out on at most `max_pages` pages sized as `sizer` says and builds the scene of
+  /// Lays `boxes` out on at most `max_pages` pages sized as `sizer` says and builds the scene of
   /// them all.
   pub fn lay_out(
-    root: RenderNode,
+    boxes: Boxes,
     sizer: PageSizer,
     max_pages: usize,
     paint_bounds: bool,
   ) -> Result<Self> {
-    let (results, sizes) = LayoutResults::compute_pages(&root, sizer, max_pages)?;
+    let (results, sizes) = LayoutResults::compute_pages(&boxes, sizer, max_pages)?;
     let page_count = sizes.len();
     // A page the root starts after holds none of it.
-    let roots = page_roots(results.view(), &sizes, &(0..page_count).collect::<Vec<_>>());
-    let layers = build_layers(&root, results.view(), paint_bounds, &roots, None)?;
-    let scene = Scene::new(root, results, layers, sizes.size(0));
+    let roots = page_roots(&results, &sizes, &(0..page_count).collect::<Vec<_>>());
+    let layers = build_layers(&boxes, &results, paint_bounds, &roots, None)?;
+    let scene = Scene::new(boxes, results, layers, sizes.size(0));
 
     Ok(Self { scene, page_count })
   }
@@ -59,10 +56,10 @@ impl PagedScene {
 /// The scene of some of a paged layout's root fragments, built from the layout so far. It borrows
 /// the tree and the layout instead of owning them, so painting one page does not keep the rest.
 pub struct SceneRef<'a> {
-  /// The tree.
-  pub root: &'a RenderNode,
+  /// The boxes.
+  pub boxes: &'a Boxes,
   /// The layout.
-  pub results: LayoutView<'a>,
+  pub results: &'a LayoutResults,
   /// Its stacking contexts; the first is the synthetic root.
   pub contexts: Vec<StackingContextNode>,
   /// The clips and effects its boxes paint under.
@@ -73,27 +70,27 @@ impl<'a> SceneRef<'a> {
   /// The scene of the root's fragments on `pages`, which stack as in [`PagedScene`], provided
   /// `pages` holds every page [`PageWindows`] names for it.
   pub fn window(
-    root: &'a RenderNode,
-    layout: LayoutView<'a>,
+    boxes: &'a Boxes,
+    layout: &'a LayoutResults,
     sizes: &PageSizes,
     pages: &[usize],
     paint_bounds: bool,
   ) -> Result<Self> {
     let layers = build_layers(
-      root,
+      boxes,
       layout,
       paint_bounds,
       &page_roots(layout, sizes, pages),
       None,
     )?;
 
-    Ok(Self::of_layers(root, layout, layers))
+    Ok(Self::of_layers(boxes, layout, layers))
   }
 
   /// The scene `layers` stacks.
   pub(crate) fn of_layers(
-    root: &'a RenderNode,
-    layout: LayoutView<'a>,
+    boxes: &'a Boxes,
+    layout: &'a LayoutResults,
     layers: SceneLayers,
   ) -> Self {
     let SceneLayers {
@@ -102,7 +99,7 @@ impl<'a> SceneRef<'a> {
     } = layers;
 
     Self {
-      root,
+      boxes,
       results: layout,
       contexts,
       properties,
@@ -112,7 +109,7 @@ impl<'a> SceneRef<'a> {
   /// The scene as the painters read it.
   pub fn view(&self) -> SceneView<'_> {
     SceneView {
-      root: self.root,
+      boxes: self.boxes,
       results: self.results,
       contexts: &self.contexts,
       properties: &self.properties,
@@ -125,8 +122,8 @@ impl<'a> SceneRef<'a> {
 /// boxes inside one that clips its overflow, and their line boxes with them. `None` when the page
 /// holds no root fragment.
 pub(crate) fn scrollable_block_end(
-  root: &RenderNode,
-  layout: LayoutView<'_>,
+  boxes: &Boxes,
+  layout: &LayoutResults,
   sizes: &PageSizes,
   page: usize,
 ) -> Result<Option<f32>> {
@@ -136,7 +133,7 @@ pub(crate) fn scrollable_block_end(
     return Ok(None);
   }
 
-  let layers = build_layers(root, layout, false, &roots, None)?;
+  let layers = build_layers(boxes, layout, false, &roots, None)?;
   let mut seen = FxHashSet::default();
   let mut end = None::<f32>;
 
@@ -189,12 +186,12 @@ pub(crate) fn scrollable_block_end(
   Ok(end)
 }
 
-fn page_roots(layout: LayoutView<'_>, sizes: &PageSizes, pages: &[usize]) -> Vec<RootFragment> {
+fn page_roots(layout: &LayoutResults, sizes: &PageSizes, pages: &[usize]) -> Vec<RootFragment> {
   pages
     .iter()
     .filter_map(|&page| {
       layout
-        .fragment_in(NodeId::ROOT, page)
+        .fragment_in(BoxId::ROOT, page)
         .map(|fragment_index| RootFragment {
           fragment_index,
           paint_offset: sizes.origin(page),
@@ -257,15 +254,15 @@ impl PageReach {
 impl SceneLayers {
   /// How far down the scene paints. A chunk under a filter paints as far as the filter spreads it,
   /// which the bounds of the effects around it hold.
-  pub(super) fn reach(&self, markers: Option<(&RenderNode, LayoutView<'_>)>) -> PageReach {
+  pub(super) fn reach(&self, markers: Option<(&Boxes, &LayoutResults)>) -> PageReach {
     let mut reach = PageReach::Empty;
 
     PaintChunk::visit(&self.contexts, &mut |chunk| {
-      if let Some((root, layout)) = markers
+      if let Some((boxes, layout)) = markers
         && chunk.part == ChunkPart::Content
       {
         let scene = SceneView {
-          root,
+          boxes,
           results: layout,
           contexts: &self.contexts,
           properties: &self.properties,
@@ -310,7 +307,7 @@ pub struct PageWindows {
   /// The pages each page's scene needs to paint the boxes they defer to its containing blocks.
   pub(super) needs: Vec<Vec<usize>>,
   /// By out-of-flow box, the parents whose fragments pages visited, with those pages.
-  pub(super) parents: FxHashMap<NodeId, Vec<(NodeId, usize)>>,
+  pub(super) parents: FxHashMap<BoxId, Vec<(BoxId, usize)>>,
   /// How many of the first pages were added once their fragments could no longer change.
   pub(super) stable: usize,
   /// The layers that measured the last two pages, which the scene painting one of them is built
@@ -330,8 +327,8 @@ impl PageWindows {
   /// their fragments were final.
   pub fn refresh(
     &mut self,
-    root: &RenderNode,
-    layout: LayoutView<'_>,
+    boxes: &Boxes,
+    layout: &LayoutResults,
     sizes: &PageSizes,
     final_pages: usize,
   ) -> Result<()> {
@@ -346,7 +343,7 @@ impl PageWindows {
       !parents.is_empty()
     });
     while self.reaches.len() < laid {
-      self.add_page(root, layout, sizes)?;
+      self.add_page(boxes, layout, sizes)?;
     }
     self.stable = final_pages.min(laid);
     Ok(())
@@ -358,26 +355,21 @@ impl PageWindows {
   }
 
   /// Measures how far the next page's root fragment paints.
-  fn add_page(
-    &mut self,
-    root: &RenderNode,
-    layout: LayoutView<'_>,
-    sizes: &PageSizes,
-  ) -> Result<()> {
+  fn add_page(&mut self, boxes: &Boxes, layout: &LayoutResults, sizes: &PageSizes) -> Result<()> {
     let page = self.reaches.len();
     let mut trace = BuildTrace::default();
     let layers = build_layers(
-      root,
+      boxes,
       layout,
       true,
       &page_roots(layout, sizes, &[page]),
       Some(&mut trace),
     )?;
-    let markers = self.markers.then_some((root, layout));
+    let markers = self.markers.then_some((boxes, layout));
     let mut reach = layers.reach(markers);
     // Every fragment of a parent visits the boxes it hoists, so this page reaches those of the
     // parents it visits itself.
-    let reached: FxHashSet<NodeId> = trace.out_of_flow.iter().map(|&(child, _)| child).collect();
+    let reached: FxHashSet<BoxId> = trace.out_of_flow.iter().map(|&(child, _)| child).collect();
     // A box an earlier page's parent of it hoisted to a fragment of its containing block this page
     // visited paints with this page, wherever the parent is.
     let mut needs: Vec<usize> = trace
@@ -409,7 +401,14 @@ impl PageWindows {
       let pages = self.pages_of(page);
 
       reach = reach.union(
-        build_layers(root, layout, true, &page_roots(layout, sizes, &pages), None)?.reach(markers),
+        build_layers(
+          boxes,
+          layout,
+          true,
+          &page_roots(layout, sizes, &pages),
+          None,
+        )?
+        .reach(markers),
       );
     } else {
       let measured = &mut self.measured;
@@ -459,7 +458,7 @@ impl PageWindows {
     sizes: &PageSizes,
     released: usize,
     drawn: usize,
-    is_complete: impl Fn(NodeId) -> bool,
+    is_complete: impl Fn(BoxId) -> bool,
   ) -> usize {
     self.parents.retain(|&child, _| !is_complete(child));
 

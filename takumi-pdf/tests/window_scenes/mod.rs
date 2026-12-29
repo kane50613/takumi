@@ -6,14 +6,14 @@ use super::{fonts, html_fixture};
 use takumi_core::{
   context::{BoxStyle, RenderResources},
   geometry::Size,
-  layout::{node::Node, paged_layout::PagedLayout, tree::RenderNode},
+  layout::{node::Node, paged_layout::PagedLayout, tree::Boxes},
   paint_chunk::PaintChunk,
   scene::{PageWindows, PagedScene, SceneBounds, SceneRef, StackingContextNode},
   style::{Display, Length, SizingContext, Style, StyleDeclaration},
   viewport::Viewport,
 };
 
-fn document(name: &str, page_size: Size<f32>) -> RenderNode {
+fn document(name: &str, page_size: Size<f32>) -> Boxes {
   let node = html_fixture(name);
   let root = Node::container([node]).with_style(
     Style::default()
@@ -26,7 +26,7 @@ fn document(name: &str, page_size: Size<f32>) -> RenderNode {
     SizingContext::builder().viewport(viewport).build(),
   );
 
-  RenderNode::from_initial_containing_block(&context, root)
+  Boxes::from_initial_containing_block(&context, root)
 }
 
 fn page_chunks(contexts: &[StackingContextNode], page: usize, page_height: f32) -> Vec<String> {
@@ -68,7 +68,7 @@ fn assert_windows_match(name: &str, page_size: Size<f32>) -> Vec<Vec<usize>> {
     windows
       .refresh(
         &root,
-        layout.view(),
+        layout.results(),
         layout.sizes(),
         layout.finalized_pages(),
       )
@@ -78,7 +78,7 @@ fn assert_windows_match(name: &str, page_size: Size<f32>) -> Vec<Vec<usize>> {
 
     for page in reached.len()..ready {
       let pages = windows.pages_reaching(layout.sizes(), page);
-      let window = SceneRef::window(&root, layout.view(), layout.sizes(), &pages, true)
+      let window = SceneRef::window(&root, layout.results(), layout.sizes(), &pages, true)
         .expect("window builds");
 
       let expected = page_chunks(&whole.contexts, page, page_size.height);

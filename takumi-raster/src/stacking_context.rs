@@ -11,7 +11,7 @@ use crate::{
   FilterImage, NodeMask, PlacedMask, RasterContext, Result, draw_background, draw_debug_border,
   draw_table_box_shell, filter_image,
   inline_drawing::{draw_inline_outlines, draw_own_content},
-  layout::tree::RenderNode,
+  layout::tree::BoxRef,
   style::{
     Affine, BlendMode, Filter, ImageScalingAlgorithm, MapDirection, map_filter_bounds,
     map_filter_bounds_in_layer,
@@ -142,11 +142,11 @@ impl<'s> ScenePainter<'s, '_> {
   fn paint_part(
     &mut self,
     chunk: &PaintChunk<'_>,
-    node: &RenderNode,
+    node: BoxRef<'_>,
     context: RasterContext<'_>,
     layout: Layout,
   ) -> Result<()> {
-    let SceneView { root, results, .. } = self.scene;
+    let SceneView { boxes, results, .. } = self.scene;
     let canvas = &mut *self.canvas;
 
     match chunk.part {
@@ -163,8 +163,8 @@ impl<'s> ScenePainter<'s, '_> {
         None => Ok(()),
       },
       ChunkPart::Decorations if node.paints_own_box() => {
-        let text_clip = TextClip::of(root, results, chunk.node, context.render)?;
-        let table = TableDecorations::of(root, results, chunk.node)?;
+        let text_clip = TextClip::of(boxes, results, chunk.node, context.render)?;
+        let table = TableDecorations::of(boxes, results, chunk.node)?;
 
         draw_table_box_shell(
           &BoxPainter::of(results, chunk.node, context.render)?,
@@ -174,15 +174,16 @@ impl<'s> ScenePainter<'s, '_> {
           table,
         )
       }
-      ChunkPart::CollapsedBorders if node.paints_collapsed_borders() => {
+      ChunkPart::CollapsedBorders => {
         let mut result = Ok(());
 
         CanvasDevice::paint(canvas, context, |device| {
-          result = paint_collapsed_borders(results, chunk.node, Affine::IDENTITY, None, device);
+          result =
+            paint_collapsed_borders(node, results, chunk.node, Affine::IDENTITY, None, device);
         })?;
         result
       }
-      ChunkPart::Decorations | ChunkPart::CollapsedBorders => Ok(()),
+      ChunkPart::Decorations => Ok(()),
       ChunkPart::Content => draw_node_content(
         node,
         OwnContent::of_paint(self.scene, node, chunk.node),
@@ -492,17 +493,15 @@ fn placed<'r>(
   scene: SceneView<'r>,
   paint: &NodePaint,
   space: Affine,
-) -> Result<(&'r RenderNode, Layout, RasterContext<'r>)> {
-  let Some(node) = paint.resolve(scene.root) else {
-    return Err(Error::InvalidLayoutNode(paint.node_id.into()));
-  };
+) -> Result<(BoxRef<'r>, Layout, RasterContext<'r>)> {
+  let node = paint.resolve(scene.boxes);
   let layout = paint.layout(scene.results)?;
 
   Ok((
     node,
     layout,
     RasterContext {
-      render: &node.context,
+      render: &node.get().context,
       transform: space * paint.transform,
     },
   ))
@@ -558,7 +557,7 @@ fn layer_space_surface(
 /// Paints `content`, a node's own, and its debug border, an inline formatting context over the
 /// border.
 fn draw_node_content(
-  node: &RenderNode,
+  node: BoxRef<'_>,
   content: OwnContent<'_>,
   context: RasterContext<'_>,
   canvas: &mut Canvas,

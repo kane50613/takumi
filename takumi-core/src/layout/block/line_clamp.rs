@@ -3,12 +3,12 @@
 use std::rc::Rc;
 
 use crate::{
-  geometry::NodeId,
   layout::{
     block::layout::{BlockLayoutAlgorithm, InflowPosition},
     layout_result::{LayoutResult, LayoutStatus},
     length_utils::LengthResolver,
     line_clamp_data::{LineClampAncestorChain, LineClampData, LineClampState},
+    tree::BoxId,
   },
   layout_unit::LayoutUnit,
   style::MaxLines,
@@ -20,7 +20,7 @@ pub(super) struct BlockLineClamp {
   /// The position after the last line or box before the clamp point, once the box clamped.
   pub(super) position: Option<InflowPosition>,
   /// The lineless box laid out since the last line, while measuring.
-  pub(super) last_layout_object: Option<NodeId>,
+  pub(super) last_layout_object: Option<BoxId>,
   /// The boxes from here up to the line-clamp container, while measuring.
   pub(super) ancestor_chain: Option<Rc<LineClampAncestorChain>>,
 }
@@ -40,7 +40,7 @@ impl BlockLineClamp {
     &mut self,
     result: &LayoutResult,
     previous: &InflowPosition,
-    (child, is_new_formatting_context): (Option<NodeId>, bool),
+    (child, is_new_formatting_context): (Option<BoxId>, bool),
     bfc_block_offset: Option<LayoutUnit>,
   ) -> Result<(), LayoutStatus> {
     let data = &mut self.data;
@@ -159,7 +159,7 @@ impl BlockLayoutAlgorithm<'_, '_> {
   }
 
   fn line_clamp(&self) -> Option<MaxLines> {
-    let render_node = self.frame.tree.render_node(self.frame.node);
+    let render_node = self.frame.tree.layout_box(self.frame.node);
 
     render_node.context.style.line_clamp()
   }

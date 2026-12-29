@@ -1,14 +1,13 @@
 //! The intrinsic inline sizes of a block container.
 
 use crate::{
-  geometry::NodeId,
   layout::{
     constraint_space::{CacheSlot, ConstraintSpace},
     floats_utils::{Clear, Float},
     length_utils::{LengthResolver, child_available_size, child_percentage_size, margins_for},
     logical_rect::AvailableLogicalSize,
     min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
   },
   layout_unit::LayoutUnit,
 };
@@ -17,7 +16,7 @@ use crate::{
 /// block container with block-level children, floats beside each other on their "line".
 pub(crate) fn block_min_max_sizes(
   tree: &mut LayoutTree<'_>,
-  node: NodeId,
+  node: BoxId,
   space: &ConstraintSpace,
 ) -> MinMaxSizesResult {
   let style = tree.layout_style(node);

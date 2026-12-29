@@ -5,7 +5,6 @@
 use std::rc::Rc;
 
 use crate::{
-  geometry::NodeId,
   layout::{
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     flex::{
@@ -19,7 +18,7 @@ use crate::{
       transferred_min_max_block_sizes,
     },
     min_max_sizes::{MinMaxSizes, SizeType},
-    tree::LayoutTree,
+    tree::{BoxId, LayoutTree},
   },
   layout_unit::LayoutUnit,
   style::{AlignItems, BoxSizing, Display},
@@ -28,7 +27,7 @@ use crate::{
 /// An in-flow child of a flex container. Its main sizes are those of its content box.
 #[derive(Debug)]
 pub(super) struct FlexItem {
-  pub(super) node: NodeId,
+  pub(super) node: BoxId,
   pub(super) flex_grow: f32,
   pub(super) flex_shrink: f32,
   pub(super) base_size: LayoutUnit,
@@ -87,7 +86,7 @@ pub(super) struct GivenSizes {
 
 /// Resolves the main-axis lengths of one item.
 struct ItemSizer<'a> {
-  child: NodeId,
+  child: BoxId,
   style: &'a LayoutStyle,
   is_column: bool,
   is_replaced: bool,
@@ -266,7 +265,7 @@ impl ItemSizer<'_> {
 
 impl LayoutTree<'_> {
   /// Blink's `InlineSizeFunc`: the border-box inline size the item `node` takes in `space`.
-  pub(super) fn item_inline_size(&mut self, node: NodeId, space: &ConstraintSpace) -> LayoutUnit {
+  pub(super) fn item_inline_size(&mut self, node: BoxId, space: &ConstraintSpace) -> LayoutUnit {
     let resolver = LengthResolver::new(space, self.layout_style(node));
 
     if self.is_replaced(node) {
@@ -282,7 +281,7 @@ impl LayoutTree<'_> {
 #[derive(Default)]
 pub(super) struct FlexItems {
   pub(super) items: Vec<FlexItem>,
-  pub(super) out_of_flow: Vec<NodeId>,
+  pub(super) out_of_flow: Vec<BoxId>,
   /// The widest min-content contribution, for a column container that sizes itself by its items.
   pub(super) widest_min_content: LayoutUnit,
 }
@@ -392,7 +391,7 @@ impl<'r> FlexLayoutAlgorithm<'_, 'r> {
   }
 
   /// The children that show, in `order`.
-  pub(super) fn shown_children(&self) -> Vec<(NodeId, &'r LayoutStyle)> {
+  pub(super) fn shown_children(&self) -> Vec<(BoxId, &'r LayoutStyle)> {
     let tree = &self.frame.tree;
 
     tree
@@ -460,7 +459,7 @@ impl<'r> FlexLayoutAlgorithm<'_, 'r> {
 
   fn size_item(
     &mut self,
-    (child, style): (NodeId, &'r LayoutStyle),
+    (child, style): (BoxId, &'r LayoutStyle),
     (position, auto_margins): (ItemPosition, FlexSides<bool>),
     max_content_contribution: Option<LayoutUnit>,
     is_only_child: bool,
