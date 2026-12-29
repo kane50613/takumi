@@ -7,7 +7,7 @@ use std::{
   str::from_utf8,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use takumi_core::{
   font_style::SizedFontStyle,
   geometry::{Point, Rect, Size, transformed_rect_extents},
@@ -28,6 +28,7 @@ use crate::{
     destination::XyzDestination,
     outline::{Outline, OutlineNode},
     page::Page,
+    tagging::TagId,
   },
 };
 
@@ -81,8 +82,8 @@ impl BoxExtent {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AnchorTarget {
   pub(crate) top: f32,
-  /// Path of the element, so a destination can name its structure element.
-  pub(crate) path: Vec<usize>,
+  order: usize,
+  pub(crate) id: TagId,
 }
 
 /// A heading in content coordinates, for the outline.
@@ -91,23 +92,22 @@ pub(crate) struct HeadingTarget {
   level: u8,
   text: String,
   pub(crate) top: f32,
-  /// Path of the heading element. A heading whose text sits in child elements
-  /// paints once per child, and the outline wants one entry.
-  pub(crate) path: Vec<usize>,
+  order: usize,
+  pub(crate) id: TagId,
 }
 
 /// A destination at `point` on output page `page`. PDF/UA-2 destinations
-/// also name the structure element built from `path`.
+/// also name the target's structure element.
 pub(crate) fn xyz_destination(
   page: usize,
   point: Point<f32>,
-  path: &[usize],
+  id: &TagId,
   structural: bool,
 ) -> XyzDestination {
   let destination = XyzDestination::new(page, point);
 
   if structural {
-    destination.with_structure(tag_id(path))
+    destination.with_structure(id.clone())
   } else {
     destination
   }
@@ -211,7 +211,7 @@ impl PageSummary {
       if !self
         .headings
         .iter()
-        .any(|collected| collected.path == heading.path)
+        .any(|collected| collected.order == heading.order)
       {
         self.headings.push(heading);
       }
@@ -279,19 +279,27 @@ impl PageSummary {
     if let Some(id) = source.id() {
       // The first box wins: a duplicated id is invalid HTML, and the earlier one
       // is what a browser would scroll to.
-      self.anchors.entry(id.into()).or_insert(AnchorTarget {
-        top: rect.top,
-        path: paint.path_in(scene.root),
-      });
+      self
+        .anchors
+        .entry(id.into())
+        .or_insert_with(|| AnchorTarget {
+          top: rect.top,
+          order: node.order,
+          id: tag_id(&paint.path_in(scene.root)),
+        });
     }
 
     // The heading itself paints only when it holds the text directly; markup
     // like `<h1>Plain <strong>bold</strong></h1>` paints the children instead.
-    let Some((path, heading, level)) = heading_ancestor(scene, &paint.path_in(scene.root)) else {
+    let Some((heading, level)) = heading_ancestor(scene, node.order) else {
       return;
     };
 
-    if self.headings.iter().any(|collected| collected.path == path) {
+    if self
+      .headings
+      .iter()
+      .any(|collected| collected.order == heading.order)
+    {
       return;
     }
     let text = text_content(heading);
@@ -301,18 +309,29 @@ impl PageSummary {
         level,
         text,
         top: rect.top,
-        path,
+        order: heading.order,
+        id: tag_id(
+          &scene
+            .root
+            .path_to(heading)
+            .expect("heading belongs to the scene"),
+        ),
       });
     }
   }
 
-  /// The element paths a destination can point at, which need structure ids.
-  pub(crate) fn destination_targets(&self) -> FxHashSet<Vec<usize>> {
+  /// Structure ids by document order, for the boxes a destination names.
+  pub(crate) fn destination_targets(&self) -> FxHashMap<usize, &TagId> {
     self
       .anchors
       .values()
-      .map(|anchor| anchor.path.clone())
-      .chain(self.headings.iter().map(|heading| heading.path.clone()))
+      .map(|anchor| (anchor.order, &anchor.id))
+      .chain(
+        self
+          .headings
+          .iter()
+          .map(|heading| (heading.order, &heading.id)),
+      )
       .collect()
   }
 
@@ -417,22 +436,13 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
   }
 }
 
-/// The nearest heading at or above `path`, with its own path and level.
-fn heading_ancestor<'s>(
-  scene: SceneView<'s>,
-  path: &[usize],
-) -> Option<(Vec<usize>, &'s RenderNode, u8)> {
-  for length in (0..=path.len()).rev() {
-    let ancestor = scene.root.node_at_path(&path[..length])?;
-    let Some(source) = ancestor.node.as_ref() else {
-      continue;
-    };
-
-    if let Some(level) = source.tag_name().and_then(heading_level) {
-      return Some((path[..length].to_vec(), ancestor, level));
-    }
-  }
-  None
+/// The nearest heading containing this box, including the box itself.
+fn heading_ancestor(scene: SceneView<'_>, order: usize) -> Option<(&RenderNode, u8)> {
+  scene
+    .root
+    .box_path(order)
+    .filter_map(|node| Some((node, heading_level(node.node.as_ref()?.tag_name()?)?)))
+    .last()
 }
 
 /// Whether a tree links to an element inside the document, whose page the link needs to know.

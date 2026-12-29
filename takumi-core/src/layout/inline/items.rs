@@ -157,7 +157,7 @@ impl RenderNode {
   }
 
   /// The path from this block to one of its boxes, including both ends.
-  pub(crate) fn box_path(&self, order: usize) -> impl Iterator<Item = &Self> {
+  pub fn box_path(&self, order: usize) -> impl Iterator<Item = &Self> {
     successors(Some(self), move |node| {
       node.child_towards(order).map(|(_, child)| child)
     })

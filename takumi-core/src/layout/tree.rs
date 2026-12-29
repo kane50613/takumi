@@ -2691,7 +2691,8 @@ impl RenderNode {
 
   /// The child-index path to `node` in this tree, `self` included.
   pub fn path_to(&self, node: &RenderNode) -> Option<Vec<usize>> {
-    self.path_where(|candidate| std::ptr::eq(candidate, node))
+    let path = self.inline_child_path(node.order)?;
+    std::ptr::eq(self.node_at_path(&path)?, node).then(|| path.into_vec())
   }
 
   /// The child-index path to the first node in preorder, `self` included, that `matches` accepts.

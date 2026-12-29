@@ -31,7 +31,9 @@ use crate::{
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs},
   window::{ContentWindow, Window},
-  writer::{Document, destination::XyzDestination, page::PageSettings, surface::Surface},
+  writer::{
+    Document, destination::XyzDestination, page::PageSettings, surface::Surface, tagging::TagId,
+  },
 };
 
 /// One page's geometry: everything derived from [`PageOptions`] and the measured band heights.
@@ -225,8 +227,8 @@ impl PagePlan {
   }
 
   /// The destination a link or outline entry jumps to, as [`Destinations::destination`] says.
-  pub(crate) fn destination(&self, top: f32, path: &[usize]) -> Option<XyzDestination> {
-    self.destinations().destination(top, path)
+  pub(crate) fn destination(&self, top: f32, id: &TagId) -> Option<XyzDestination> {
+    self.destinations().destination(top, id)
   }
 
   /// Where `href="#id"` lands, or `None` when nothing carries that id or its
@@ -248,7 +250,7 @@ struct Destinations<'p> {
 impl Destinations<'_> {
   /// The page `top` falls on, at its position inside that page. `None` when the page is dropped
   /// by [`crate::PdfOptions::page_ranges`].
-  fn destination(&self, top: f32, path: &[usize]) -> Option<XyzDestination> {
+  fn destination(&self, top: f32, id: &TagId) -> Option<XyzDestination> {
     let index = self.sizes.page_at(top);
     let emitted = self.selection.emitted(index)?;
     let margin = self.frames.get(index, self.sizes.name(index)).margin;
@@ -257,7 +259,7 @@ impl Destinations<'_> {
     Some(xyz_destination(
       emitted,
       Point::new(margin.left * PT_PER_PX, y * PT_PER_PX),
-      path,
+      id,
       self.structural,
     ))
   }
@@ -265,7 +267,7 @@ impl Destinations<'_> {
   fn anchor(&self, anchors: &HashMap<Box<str>, AnchorTarget>, id: &str) -> Option<XyzDestination> {
     let anchor = anchors.get(id)?;
 
-    self.destination(anchor.top, &anchor.path)
+    self.destination(anchor.top, &anchor.id)
   }
 }
 

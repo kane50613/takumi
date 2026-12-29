@@ -2,7 +2,7 @@
 
 #[cfg(all(feature = "svg", feature = "images"))]
 use std::collections::hash_map::Entry;
-use std::{borrow::Cow, cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -493,7 +493,7 @@ impl Emitter<'_> {
     let artifact = self.tagged && is_repeated;
 
     if tagged {
-      self.start_node_region(node, Some(&paint.path_in(self.scene.root)), surface);
+      self.start_tagged_node(node, surface);
     } else if artifact {
       surface.start_tagged(ContentTag::Artifact);
     }
@@ -1433,9 +1433,8 @@ impl Emitter<'_> {
     );
   }
 
-  /// Opens the marked-content region a node's own content draws in: an
-  /// artifact for a decorative image, otherwise a region recorded at `path`.
-  fn start_node_region(&self, node: &RenderNode, path: Option<&[usize]>, surface: &mut Surface) {
+  /// Opens the marked-content region for a box or a decorative image.
+  fn start_tagged_node(&self, node: &RenderNode, surface: &mut Surface) {
     // An image in `content` is one box of it, and another may have read the alternative.
     let reads_nothing = match &node.alternative_text {
       Some(alternative) if is_image(node) => {
@@ -1452,59 +1451,26 @@ impl Emitter<'_> {
     let Some(tags) = self.tags() else {
       return;
     };
-    // Only a marker is placed by its path, and looking one up walks the tree.
-    let path = (node.origin == NodeOrigin::Marker)
-      .then(|| {
-        path
-          .map(Cow::Borrowed)
-          .or_else(|| self.scene.root.path_to(node).map(Cow::Owned))
-      })
-      .flatten();
-
-    if let Some(path) = &path
-      && let Some((_, owner_path)) = path.split_last()
-    {
-      if let Some(owner) = self
+    if node.origin == NodeOrigin::Marker {
+      let mut parent = None;
+      let mut item = None;
+      for ancestor in self
         .scene
         .root
-        .node_at_path(self.marker_tag_target(owner_path))
+        .box_path(node.order)
+        .take_while(|ancestor| ancestor.order != node.order)
       {
+        parent = Some(ancestor);
+        if ancestor.context.style.base_data.display == Display::ListItem {
+          item = parent;
+        }
+      }
+      if let Some(owner) = item.or(parent) {
         tags.borrow_mut().record_label(owner.order, identifier);
+        return;
       }
-    } else {
-      tags.borrow_mut().record(node.order, identifier);
     }
-  }
-
-  /// Opens the region for a node the paint list never visited, so its content
-  /// still reaches the structure tree.
-  fn start_tagged_node(&self, node: &RenderNode, surface: &mut Surface) {
-    self.start_node_region(node, None, surface);
-  }
-
-  /// The nearest list item holding the box at `owner_path`, whose `Lbl` holds its marker.
-  fn marker_tag_target<'p>(&self, owner_path: &'p [usize]) -> &'p [usize] {
-    let mut current: &RenderNode = self.scene.root;
-    let mut length = owner_path.len();
-
-    for (depth, index) in owner_path.iter().enumerate() {
-      if current.context.style.base_data.display == Display::ListItem {
-        length = depth;
-      }
-      let Some(child) = current
-        .children
-        .as_deref()
-        .and_then(|children| children.get(*index))
-      else {
-        break;
-      };
-      current = child;
-    }
-    if current.context.style.base_data.display == Display::ListItem {
-      length = owner_path.len();
-    }
-
-    &owner_path[..length]
+    tags.borrow_mut().record(node.order, identifier);
   }
 
   /// One layer as a pattern glyphs can be filled with, over a box whose border box sits at
