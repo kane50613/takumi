@@ -1,6 +1,6 @@
 //! The writer [`Glyph`] implementation and its ToUnicode span mapping.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use indexmap::IndexSet;
 use takumi_core::{
@@ -19,6 +19,8 @@ use crate::{
     text::{Glyph, GlyphId},
   },
 };
+
+const NO_BREAK_SPACE: char = '\u{A0}';
 
 /// A run's colour glyphs, which a shadow fills as silhouettes, as Blink's does through `SrcIn`.
 pub(crate) struct ColorGlyphs<'r> {
@@ -117,11 +119,14 @@ impl Uncovered {
   }
 
   fn draws_placeholder(&self) -> bool {
-    self.policy != UncoveredText::Blank
+    self.policy != UncoveredText::Blank && self.forbidden_by.is_none()
   }
 
+  /// Fonts leave control characters out, so one is no sign of a missing font.
   fn record(&mut self, character: char) {
-    self.characters.insert(character);
+    if !character.is_control() {
+      self.characters.insert(character);
+    }
   }
 
   pub(crate) fn into_error(self) -> Option<PdfError> {
@@ -144,6 +149,26 @@ impl Uncovered {
       _ => None,
     }
   }
+}
+
+/// `text` as a reader copies it, with a space for each control character, as Chrome prints it. One
+/// past ASCII becomes a no-break space, which keeps the byte offsets of the text after it.
+pub(crate) fn readable(text: &str) -> Cow<'_, str> {
+  let is_unreadable =
+    |character: char| character.is_control() && !matches!(character, '\t' | '\n' | '\r');
+
+  if !text.contains(is_unreadable) {
+    return Cow::Borrowed(text);
+  }
+
+  text
+    .chars()
+    .map(|character| match character {
+      _ if !is_unreadable(character) => character,
+      _ if character.is_ascii() => ' ',
+      _ => NO_BREAK_SPACE,
+    })
+    .collect()
 }
 
 /// The run's glyphs, each with the source text it maps to.
@@ -282,6 +307,12 @@ impl Glyph for PdfGlyph {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_control_character_reads_as_a_space_of_its_length() {
+    assert_eq!(readable("a\u{B}b\u{85}c\td"), "a b\u{A0}c\td");
+    assert!(matches!(readable("a\tb"), Cow::Borrowed(_)));
+  }
 
   #[test]
   fn overlapping_spans_share_one_range() {

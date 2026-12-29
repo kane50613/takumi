@@ -394,19 +394,6 @@ impl<'a, 'c> LogicalLineItem<'a, 'c> {
   pub(crate) fn is_opaque_to_bidi_reordering(&self) -> bool {
     self.is_placeholder() || self.is_inline_box()
   }
-
-  /// Blink's `GetMutableLayoutObject`.
-  pub(crate) fn layout_object(&self) -> Option<LayoutObject<'c>> {
-    if let Some(object) = self.inline_item.and_then(|item| item.layout_object) {
-      return Some(object);
-    }
-
-    match &self.layout_result {
-      Some(LineFragment::InlineBox(fragment)) => Some(LayoutObject::Inline(fragment.node)),
-      Some(fragment) => Some(LayoutObject::Box(fragment.node())),
-      None => self.layout_object,
-    }
-  }
 }
 
 /// Blink's `LogicalLineItems`.

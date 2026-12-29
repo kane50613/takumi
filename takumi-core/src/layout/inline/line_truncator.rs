@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use super::{
   inline_box_state::{InlineLayoutStateStack, TextLineHeight},
+  inline_item::LayoutObject,
   line_info::LineInfo,
   logical_line_item::{LogicalLineItem, LogicalLineItems},
   text_fit_scale::TextFitScale,
@@ -18,7 +19,7 @@ use crate::{
       shape_result_view::ShapeResultView,
     },
   },
-  layout::logical_rect::LogicalRect,
+  layout::{logical_rect::LogicalRect, tree::RenderNode},
   layout_unit::LayoutUnit,
   resources::font::PrimaryFontMetrics,
   style::{BlockEllipsis, Direction as TextDirection, TextOverflow},
@@ -73,6 +74,7 @@ struct EllipsisShapeResult {
 pub(crate) struct LineTruncator<'a, 'c> {
   /// The paragraph text for items without generated text.
   text: &'a str,
+  block: &'c RenderNode,
   line_style: &'c BoxStyle,
   font: Rc<Font>,
   /// The width the line may take, without `text-indent`.
@@ -86,10 +88,15 @@ pub(crate) struct LineTruncator<'a, 'c> {
 }
 
 impl<'a, 'c> LineTruncator<'a, 'c> {
-  pub(crate) fn new(line_info: &LineInfo<'a, 'c>, is_ellipsis_caused_by_line_clamp: bool) -> Self {
+  pub(crate) fn new(
+    block: &'c RenderNode,
+    line_info: &LineInfo<'a, 'c>,
+    is_ellipsis_caused_by_line_clamp: bool,
+  ) -> Self {
     let items_data = line_info.items_data;
 
     Self {
+      block,
       text: &items_data.text_content,
       line_style: line_info.line_style,
       font: line_info.line_style.inline_font(),
@@ -195,9 +202,6 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
 
     debug_assert!(ellipsized_child.has_in_flow_fragment());
 
-    let Some(layout_object) = ellipsized_child.layout_object() else {
-      return LayoutUnit::ZERO;
-    };
     let ellipsis_inline_offset = match self.line_direction {
       TextDirection::Ltr => {
         ellipsized_child.rect.offset.inline_offset + ellipsized_child.inline_size
@@ -215,7 +219,7 @@ impl<'a, 'c> LineTruncator<'a, 'c> {
       let inline_size = self.scaled(ellipsis.shape_result.snapped_width());
 
       let mut ellipsis_item = LogicalLineItem::ellipsis(
-        layout_object,
+        LayoutObject::Box(self.block),
         Rc::clone(&ellipsis.shape_result),
         ellipsis.text.clone(),
         LogicalRect::new(

@@ -967,7 +967,7 @@ impl<'r> LayoutTree<'r> {
       .as_deref()
       .unwrap_or_default();
     let root_order = self.render_nodes[0].order;
-    let state = self.results.node_mut(parent);
+    let state = self.output(parent);
     let mut known: FxHashSet<NodeId> = state
       .box_children
       .iter()
@@ -978,7 +978,7 @@ impl<'r> LayoutTree<'r> {
 
     for placed in children {
       let child = placed.node;
-      if known.insert(child) {
+      if self.node_state(child).is_atomic_inline && known.insert(child) {
         let order = root_order + usize::from(child);
         let Some(render_index) = render_children
           .partition_point(|node| node.order <= order)

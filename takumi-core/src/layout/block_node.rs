@@ -865,12 +865,7 @@ impl<'r> LayoutTree<'r> {
         }
       }
     }
-    if self.has_inline_children(node)
-      && result
-        .children
-        .iter()
-        .any(|child| self.node_state(child.node).is_atomic_inline)
-    {
+    if self.has_inline_children(node) && !result.children.is_empty() {
       self.add_inline_box_children(node, &result.children);
     }
     if let Some(FragmentContent::Table(data)) = &result.content {

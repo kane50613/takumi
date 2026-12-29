@@ -162,7 +162,7 @@ impl ContentBox {
 
 /// A glyph run on its line: Blink's `FragmentItem` of type `kText`.
 pub struct TextItem {
-  /// An ellipsis next to a replaced box takes its font but has no text owner.
+  /// An ellipsis belongs to the line's block and has no source text.
   pub(crate) has_text_owner: bool,
   pub(crate) owner: usize,
   pub(crate) symbol_marker: Option<SymbolMarker>,
@@ -213,7 +213,7 @@ impl Deref for TextFragment<'_> {
 }
 
 impl TextFragment<'_> {
-  /// The text node, absent when an atomic box lends its style to an ellipsis.
+  /// The text node, absent for an ellipsis.
   pub fn text_node(&self) -> Option<&RenderNode> {
     self.has_text_owner.then_some(self.node)
   }
@@ -576,6 +576,37 @@ mod tests {
       tree::LayoutResults,
     },
   };
+
+  #[test]
+  fn engine_regression_absolute_descendant_has_one_parent() {
+    let badge = span("3").with_class_name("badge");
+    let button = Node::container([span("Inbox"), badge]).with_class_name("button");
+    let block = render_tree(
+      [button],
+      ".container {position:relative} .button {display:inline-block} .badge {position:absolute;top:0;right:0}",
+    );
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let children = results.box_children(NodeId::ROOT).unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(results.box_children(children[0].node_id).unwrap().len(), 1);
+  }
+
+  #[test]
+  fn engine_regression_ellipsis_uses_line_style() {
+    let block = render_tree(
+      [
+        Node::container([span("a")]).with_class_name("first"),
+        Node::container([span("b")]).with_class_name("second"),
+      ],
+      ".container {width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-shadow:3px 3px lime}
+       .first {display:inline-block;width:40px;visibility:hidden;text-shadow:none}
+       .second {display:inline-block;width:60px}",
+    );
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let items = results.view().fragment_items(NodeId::ROOT, 0).unwrap();
+    let run = items.runs(&block, Point::ZERO).next().unwrap();
+    assert_eq!(run.node.order, block.order);
+  }
 
   #[test]
   fn a_shared_face_preserves_colors_and_links() {
