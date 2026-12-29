@@ -19,6 +19,7 @@ use takumi_bindings_common::{
   pdf::{Band, Document, PdfRenderOptions},
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
+  source_cache::Pass,
   warning::WarningLog,
   wasm_renderer,
 };
@@ -114,8 +115,9 @@ impl PdfRenderer {
     &self,
     node: NodeType,
     options: PdfRenderOptions<BandInput>,
+    pass: Pass,
   ) -> Result<Document<BandInput>, js_sys::Error> {
-    let source = read_source(node.into(), &self.sources)?;
+    let source = read_source(node.into(), &self.sources, pass)?;
 
     Document::read(source, options, |BandInput(value)| {
       match value.as_bool() {
@@ -124,7 +126,7 @@ impl PdfRenderer {
           "a band is a node, HTML, or false; true names nothing",
         )),
         None if value.is_string() => {
-          let (node, css) = read_source(value.clone(), &self.bands)?;
+          let (node, css) = read_source(value.clone(), &self.bands, pass)?;
 
           Ok((node.into(), css))
         }
@@ -167,7 +169,7 @@ impl PdfRenderer {
     let fonts = self.fonts.for_render(&options.font_scope);
 
     self
-      .read_document(node, options)?
+      .read_document(node, options, Pass::Render)?
       .render(&fonts, &self.cache)
       .map_err(map_error)
   }
@@ -184,7 +186,7 @@ impl PdfRenderer {
     let options: PdfRenderOptions<_> = read_options(options)?;
     let fonts = self.fonts.for_render(&options.font_scope);
     let measured = self
-      .read_document(node, options)?
+      .read_document(node, options, Pass::Render)?
       .measure(&fonts, &self.cache)
       .map_err(map_error)?;
 
@@ -214,7 +216,7 @@ impl PdfRenderer {
       &options.font_scope,
     );
     let needs = self
-      .read_document(node, options)?
+      .read_document(node, options, Pass::Needs)?
       .needs(&fonts, &self.cache)
       .map_err(map_error)?;
 

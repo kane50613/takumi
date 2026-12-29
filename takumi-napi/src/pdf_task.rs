@@ -10,6 +10,7 @@ use serde::{
   Deserialize, Deserializer,
   de::{self, MapAccess, Unexpected, Visitor, value::MapAccessDeserializer},
 };
+use takumi_bindings_common::source_cache::Pass;
 use takumi_bindings_common::{
   input::{ListedFont, ListedFonts},
   pdf::{Band, Document, MeasuredSize, PdfRenderOptions},
@@ -86,22 +87,26 @@ impl PdfJob {
   }
 
   /// The document with its main tree and bands parsed.
-  fn document(&mut self) -> Result<Document<BandInput>> {
+  fn document(&mut self, pass: Pass) -> Result<Document<BandInput>> {
     let Some((source, options)) = self.input.take() else {
       return Err(Error::from_reason("this PDF job already used its input"));
     };
 
-    Document::read(source.into_parts(&self.state.sources)?, options, |band| {
-      Ok(match band {
-        BandInput::Off => (Band::Off, Vec::new()),
-        BandInput::Tree(node) => (Band::Node(node.clone()), Vec::new()),
-        BandInput::Html(html) => {
-          let (node, css) = NodeSource::Html(html.clone()).into_parts(&self.state.bands)?;
+    Document::read(
+      source.into_parts(&self.state.sources, pass)?,
+      options,
+      |band| {
+        Ok(match band {
+          BandInput::Off => (Band::Off, Vec::new()),
+          BandInput::Tree(node) => (Band::Node(node.clone()), Vec::new()),
+          BandInput::Html(html) => {
+            let (node, css) = NodeSource::Html(html.clone()).into_parts(&self.state.bands, pass)?;
 
-          (node.into(), css)
-        }
-      })
-    })
+            (node.into(), css)
+          }
+        })
+      },
+    )
   }
 }
 
@@ -113,7 +118,7 @@ impl Task for PdfRenderTask {
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      let document = self.0.document()?;
+      let document = self.0.document(Pass::Render)?;
 
       document
         .render(&self.0.fonts, &self.0.state.cache)
@@ -134,7 +139,7 @@ impl Task for PdfMeasureTask {
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      let document = self.0.document()?;
+      let document = self.0.document(Pass::Render)?;
 
       document
         .measure(&self.0.fonts, &self.0.state.cache)
@@ -177,7 +182,7 @@ impl Task for PdfNeedsTask {
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      let document = self.job.document()?;
+      let document = self.job.document(Pass::Needs)?;
 
       document
         .needs(&self.job.fonts, &self.job.state.cache)

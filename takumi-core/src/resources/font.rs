@@ -358,6 +358,9 @@ impl MatchedFace {
 #[derive(Clone, Default)]
 pub struct Fonts {
   registry: Arc<FontRegistry>,
+  /// The files available to this snapshot, including URLs no rule currently uses.
+  #[cfg(feature = "font-face")]
+  font_files: Arc<HashMap<Arc<str>, FontFile>>,
   /// The families a snapshot's fallback walks before the system fonts, in place of every
   /// registered family.
   fallback_families: Option<Vec<Arc<str>>>,
@@ -377,9 +380,6 @@ pub(crate) struct FontRegistry {
   /// share them whether or not the registry holds the fonts, as Blink's `FontCache` shares font
   /// data among documents.
   typefaces: Vec<Weak<FontCustomPlatformData>>,
-  /// The `@font-face` files the host has loaded or failed to, by URL.
-  #[cfg(feature = "font-face")]
-  font_files: HashMap<Arc<str>, FontFile>,
 }
 
 /// The sfnt bytes a font resolved to and their id, without keeping the bytes alive.
@@ -667,6 +667,8 @@ impl Fonts {
 
     FontsSnapshot(Self {
       registry: Arc::clone(&self.registry),
+      #[cfg(feature = "font-face")]
+      font_files: Arc::clone(&self.font_files),
       fallback_families,
     })
   }
@@ -714,6 +716,8 @@ impl Fonts {
 
     Ok(Self {
       registry: Arc::new(registry),
+      #[cfg(feature = "font-face")]
+      font_files: Arc::default(),
       fallback_families: None,
     })
   }
