@@ -98,7 +98,7 @@
   },
   "napi": {
     "binaryName": "core",
-    "dtsHeaderFile": "./src/dts-header.d.ts",
+    "dtsHeaderFile": "../takumi-bindings-js/src/image.d.ts",
     "targets": [
       "x86_64-apple-darwin",
       "aarch64-apple-darwin",

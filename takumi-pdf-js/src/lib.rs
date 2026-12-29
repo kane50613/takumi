@@ -16,7 +16,7 @@ use js_sys::{Object, Uint8Array};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_wasm_bindgen::{from_value, preserve, to_value};
 use takumi_bindings_common::{
-  FontStore, NeedsOutput,
+  FontStore, listed_needs,
   pdf::{Band, Document, PdfRenderOptions},
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
@@ -90,16 +90,6 @@ extern "C" {
   /// JavaScript list of a render's fonts, described before their bytes arrive.
   #[wasm_bindgen(typescript_type = "ListedFont[]")]
   pub type ListedFontsType;
-}
-
-#[derive(serde::Serialize)]
-struct PdfRect<'a> {
-  id: &'a str,
-  page: usize,
-  x: f32,
-  y: f32,
-  width: f32,
-  height: f32,
 }
 
 /// The size returned by [`PdfRenderer::measure`].
@@ -221,19 +211,7 @@ impl PdfRenderer {
 
       output.set_data(Uint8Array::from(rendered.bytes.as_slice()));
       output.set_page_count(rendered.page_count as u32);
-      let rects = rendered
-        .rects
-        .iter()
-        .map(|rect| PdfRect {
-          id: &rect.id,
-          page: rect.page,
-          x: rect.x,
-          y: rect.y,
-          width: rect.width,
-          height: rect.height,
-        })
-        .collect::<Vec<_>>();
-      output.set_rects(to_value(&rects).map_err(map_error)?);
+      output.set_rects(to_value(&rendered.rects).map_err(map_error)?);
       Ok(output)
     })
   }
@@ -288,7 +266,7 @@ impl PdfRenderer {
         .map_err(map_error)?;
 
       Ok(
-        to_value(&NeedsOutput::new(needs, listed.as_ref()))
+        to_value(&listed_needs(needs, listed.as_ref()))
           .map_err(map_error)?
           .unchecked_into(),
       )
