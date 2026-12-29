@@ -1,10 +1,32 @@
-import type { CacheMode, FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
-import { defaultStore, fetchImagesSettled, fontFromUrl } from "@takumi-rs/helpers/renderer";
-import type { ByteBuf, Font, FontDetails, ImageSource } from "./image";
+import type { FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
+import {
+  asView,
+  createFontKey,
+  defaultStore,
+  extractFontBuffer,
+  faceKey,
+  fetchImagesSettled,
+  type FontLoader,
+  type ImagesInput,
+  isBuffer,
+  type RegisteredFamilyLike,
+  resolveImageLoaders,
+  toLoader,
+  unicodeRangeOf,
+} from "@takumi-rs/helpers/renderer";
+import type { ByteBuf, Font, ImageSource } from "./image";
 export type { ByteBuf, Font, FontDetails, ImageSource } from "./image";
+export type {
+  AnimationOutputFormatOptions,
+  FontLoader,
+  ImageLoader,
+  ImagesInput,
+  OutputFormatOptions,
+  RegisteredFamilyLike,
+} from "@takumi-rs/helpers/renderer";
+export { resolveImageLoaders } from "@takumi-rs/helpers/renderer";
 import type { ListedFont } from "./prepared";
 import { type WarningOptions, warnFontLoadFailed } from "./warning";
-import { unicodeRangeOf } from "./unicode-range";
 
 /**
  * What a wasm binding returns at once and a native one later.
@@ -12,82 +34,6 @@ import { unicodeRangeOf } from "./unicode-range";
  * @internal
  */
 export type Awaitable<T> = T | Promise<T>;
-
-/**
- * A font family produced by `registerFont`. Only `name` is read here; backends keep the full type.
- *
- * @internal
- */
-export type RegisteredFamilyLike = { name: string };
-
-/** How a render treats a font of its `fonts` list. */
-type FontPolicy = {
-  /**
-   * `"none"` lets the font go once the render that loaded it settles, though a render still uses
-   * one the renderer already holds. `registerFont` keeps a font whatever this says.
-   * @default "auto"
-   */
-  cache?: CacheMode;
-  /**
-   * Lets the render go on without the font when it fails to download or decode, as `@font-face`
-   * moves on past a failed `src`. `registerFont` rejects whatever this says.
-   * @default false
-   */
-  optional?: boolean;
-};
-
-/**
- * A font to register. Either a URL string (fetched on demand, with name/weight/style read from the
- * file), raw bytes, or a descriptor with a lazy `data()` loader.
- */
-export type FontLoader =
-  | string
-  | ByteBuf
-  | (FontDetails & FontPolicy)
-  | (Omit<FontDetails, "data"> &
-      FontPolicy & {
-        data: () => Promise<FontDetails["data"]> | FontDetails["data"];
-        /** @deprecated Use `unicodeRange`. */
-        ranges?: [number, number][];
-      } & ({ key: string } | { name: string }));
-
-/** @internal */
-export type ImageLoader = Omit<ImageSource, "data"> & {
-  data: ImageSource["data"] | (() => ImageSource["data"] | Promise<ImageSource["data"]>);
-};
-
-/** Images for a render: pre-fetched entries, or a group with a decode-cache default. */
-export type ImagesInput =
-  | ImageLoader[]
-  | {
-      /** Pre-fetched entries, same as the array form. */
-      sources?: ImageLoader[];
-      /** Decode-cache default for every image this render; a source's own `cache` wins. */
-      cache?: NonNullable<ImageLoader["cache"]>;
-    };
-
-/**
- * Output format. Format-specific options live on the variant that supports them, so `quality`
- * cannot be paired with PNG/ICO/raw, and `lossless` is WebP-only. For WebP,
- * `lossless` takes precedence over `quality`. Omitting both encodes losslessly.
- * @internal
- */
-export type OutputFormatOptions =
-  | { format?: "png" }
-  | { format: "jpeg"; quality?: number }
-  | { format: "webp"; quality?: number; lossless?: boolean }
-  | { format: "ico" }
-  | { format: "raw" };
-
-/**
- * Animation output format. `quality` and `lossless` are WebP-only. `lossless` takes
- * precedence over `quality`. Omitting both encodes losslessly.
- * @internal
- */
-export type AnimationOutputFormatOptions =
-  | { format?: "webp"; quality?: number; lossless?: boolean }
-  | { format: "apng" }
-  | { format: "gif" };
 
 /**
  * The fonts one render sees, as a document's one `FontFaceSet` holds its faces and marks the ones
@@ -110,84 +56,6 @@ export type FontScope = {
  */
 export function fontScope(listed: string[] | undefined, failed: string[]): FontScope {
   return { ...(listed ? { listed } : {}), ...(failed.length > 0 ? { failed } : {}) };
-}
-
-function isBuffer(data: unknown): data is ByteBuf {
-  return (
-    data instanceof Uint8Array ||
-    data instanceof ArrayBuffer ||
-    (typeof Buffer !== "undefined" && Buffer.isBuffer(data))
-  );
-}
-
-// The native binding copies bare ArrayBuffers but passes typed-array views zero-copy.
-function asView(data: ByteBuf): Uint8Array {
-  return data instanceof ArrayBuffer ? new Uint8Array(data) : data;
-}
-
-function extractFontBuffer(font: Exclude<FontLoader, string>) {
-  if (isBuffer(font)) {
-    return font;
-  }
-
-  if (typeof font.data !== "function") {
-    return font.data;
-  }
-
-  return font.data();
-}
-
-/** `font` with a URL string turned into a loader that downloads it with `fetch`. */
-const toLoader = (font: FontLoader, fetch?: FetchOptions): Exclude<FontLoader, string> =>
-  typeof font === "string" ? fontFromUrl(font, fetch) : font;
-
-function createFontKey(font: Exclude<FontLoader, string>): string | ByteBuf {
-  if (isBuffer(font)) {
-    return font;
-  }
-
-  if ("key" in font && font.key) {
-    return font.key;
-  }
-
-  if (typeof font.data === "function") {
-    return faceKey(font);
-  }
-
-  return font.data;
-}
-
-/** The face descriptors `font` registers under, which a key must include to keep each face. */
-function faceKey(font: Exclude<FontLoader, string | ByteBuf>): string {
-  const ranges = unicodeRangeOf(font)
-    .map(([start, end]) => `${start}-${end}`)
-    .join(",");
-
-  return [
-    font.subsetOf ?? font.name ?? "",
-    font.weight ?? "",
-    font.style ?? "",
-    ranges,
-    font.generic ?? "",
-  ].join(":");
-}
-
-/**
- * Normalize an {@link ImagesInput} into concrete, deduped {@link ImageSource} entries.
- *
- * @internal
- */
-export async function resolveImageLoaders(images: ImagesInput): Promise<ImageSource[]> {
-  const { sources = [], cache } = Array.isArray(images) ? { sources: images } : images;
-  const bySrc = new Map(sources.map((image) => [image.src, image]));
-
-  return Promise.all(
-    [...bySrc.values()].map(async ({ src, data, cache: own }) => ({
-      src,
-      data: asView(typeof data === "function" ? await data() : data),
-      cache: own ?? cache,
-    })),
-  );
 }
 
 /**

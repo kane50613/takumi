@@ -7,13 +7,14 @@ use takumi_core::{
 };
 
 use super::CanvasDevice;
-use crate::{Canvas, style::LineCap};
+use crate::{Bitmap, Canvas, style::LineCap};
 
-fn paint_border(border: BorderProperties, canvas: &mut Canvas, size: Size<f32>, transform: Affine) {
-  canvas.transform = transform;
-  let mut device = CanvasDevice::new(canvas, ImageScalingAlgorithm::Auto);
-
+fn paint_border(border: BorderProperties, side: u32) -> Bitmap {
+  let mut canvas = Canvas::new(Size::new(side, side));
+  let mut device = CanvasDevice::new(&mut canvas, ImageScalingAlgorithm::Auto);
+  let size = Size::new(side as f32, side as f32);
   BoxBorderPainter::new(&border, size).paint(Point::ZERO, &mut device);
+  canvas.into_inner().expect("read border pixels")
 }
 
 fn test_border(style: BorderStyle, width: f32) -> BorderProperties {
@@ -67,24 +68,7 @@ fn an_aliased_clip_keeps_the_pixels_whose_centres_it_covers() {
 
 #[test]
 fn solid_border_draws_continuous_edge() {
-  let mut canvas = Canvas::new(Size {
-    width: 48,
-    height: 48,
-  });
-
-  paint_border(
-    test_border(BorderStyle::Solid, 4.0),
-    &mut canvas,
-    Size {
-      width: 48.0,
-      height: 48.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
+  let image = paint_border(test_border(BorderStyle::Solid, 4.0), 48);
   assert!((8..40).all(|x| image.get_pixel(x, 2)[3] > 0));
 }
 
@@ -119,89 +103,17 @@ fn a_fractional_rounded_rect_covers_its_last_partial_pixel() {
 
 #[test]
 fn hidden_border_does_not_draw() {
-  let mut canvas = Canvas::new(Size {
-    width: 24,
-    height: 24,
-  });
-
-  paint_border(
-    test_border(BorderStyle::Hidden, 4.0),
-    &mut canvas,
-    Size {
-      width: 24.0,
-      height: 24.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
+  let image = paint_border(test_border(BorderStyle::Hidden, 4.0), 24);
   assert!(image.pixels().iter().all(|pixel| pixel[3] == 0));
 }
 
 #[test]
-fn dashed_border_draws_pattern() {
-  let mut canvas = Canvas::new(Size {
-    width: 48,
-    height: 48,
-  });
-
-  paint_border(
-    test_border(BorderStyle::Dashed, 4.0),
-    &mut canvas,
-    Size {
-      width: 48.0,
-      height: 48.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
-
-  let row: Vec<u8> = (0..48).map(|x| image.get_pixel(x, 2)[3]).collect();
-  let has_opaque = row.iter().any(|&a| a > 0);
-  let has_transparent = row.iter().skip(8).take(32).any(|&a| a == 0);
-
-  assert!(has_opaque, "Dashed border should have opaque pixels");
-  assert!(
-    has_transparent,
-    "Dashed border should have transparent gaps"
-  );
-}
-
-#[test]
-fn dotted_border_draws_pattern() {
-  let mut canvas = Canvas::new(Size {
-    width: 48,
-    height: 48,
-  });
-
-  paint_border(
-    test_border(BorderStyle::Dotted, 4.0),
-    &mut canvas,
-    Size {
-      width: 48.0,
-      height: 48.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
-
-  let row: Vec<u8> = (0..48).map(|x| image.get_pixel(x, 2)[3]).collect();
-  let has_opaque = row.iter().any(|&a| a > 0);
-  let has_transparent = row.iter().skip(8).take(32).any(|&a| a == 0);
-
-  assert!(has_opaque, "Dotted border should have opaque pixels");
-  assert!(
-    has_transparent,
-    "Dotted border should have transparent gaps"
-  );
+fn patterned_borders_leave_gaps() {
+  for style in [BorderStyle::Dashed, BorderStyle::Dotted] {
+    let image = paint_border(test_border(style, 4.0), 48);
+    assert!((0..48).any(|x| image.get_pixel(x, 2)[3] > 0), "{style:?}");
+    assert!((8..40).any(|x| image.get_pixel(x, 2)[3] == 0), "{style:?}");
+  }
 }
 
 #[test]
@@ -222,234 +134,57 @@ fn thin_dotted_border_draws_square_dots() {
 
 #[test]
 fn dashed_border_top_only_draws_pattern() {
-  let mut canvas = Canvas::new(Size {
-    width: 48,
-    height: 48,
-  });
   let mut border = test_border(BorderStyle::Dashed, 0.0);
   border.width.top = 4.0;
-
-  paint_border(
-    border,
-    &mut canvas,
-    Size {
-      width: 48.0,
-      height: 48.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
-  let top_row: Vec<u8> = (8..40).map(|x| image.get_pixel(x, 2)[3]).collect();
-
-  assert!(
-    top_row.iter().any(|&alpha| alpha > 0),
-    "Top dashed side should contain opaque pixels"
-  );
-  assert!(
-    top_row.contains(&0),
-    "Top dashed side should contain transparent gaps"
-  );
-  assert_eq!(
-    image.get_pixel(24, 45)[3],
-    0,
-    "Bottom side should stay transparent for top-only dashed border"
-  );
-  assert_eq!(
-    image.get_pixel(2, 24)[3],
-    0,
-    "Left side should stay transparent for top-only dashed border"
-  );
-  assert_eq!(
-    image.get_pixel(45, 24)[3],
-    0,
-    "Right side should stay transparent for top-only dashed border"
-  );
+  let image = paint_border(border, 48);
+  assert!((8..40).any(|x| image.get_pixel(x, 2)[3] > 0));
+  assert!((8..40).any(|x| image.get_pixel(x, 2)[3] == 0));
+  for (x, y) in [(24, 45), (2, 24), (45, 24)] {
+    assert_eq!(image.get_pixel(x, y)[3], 0, "unexpected ink at ({x}, {y})");
+  }
 }
 
 #[test]
 fn dotted_border_left_only_draws_pattern() {
-  let mut canvas = Canvas::new(Size {
-    width: 48,
-    height: 48,
-  });
   let mut border = test_border(BorderStyle::Dotted, 0.0);
   border.width.left = 4.0;
-
-  paint_border(
-    border,
-    &mut canvas,
-    Size {
-      width: 48.0,
-      height: 48.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
-  let left_column: Vec<u8> = (8..40).map(|y| image.get_pixel(2, y)[3]).collect();
-
-  assert!(
-    left_column.iter().any(|&alpha| alpha > 0),
-    "Left dotted side should contain opaque pixels"
-  );
-  assert!(
-    left_column.contains(&0),
-    "Left dotted side should contain transparent gaps"
-  );
-  assert_eq!(
-    image.get_pixel(24, 2)[3],
-    0,
-    "Top side should stay transparent for left-only dotted border"
-  );
-  assert_eq!(
-    image.get_pixel(45, 24)[3],
-    0,
-    "Right side should stay transparent for left-only dotted border"
-  );
-  assert_eq!(
-    image.get_pixel(24, 45)[3],
-    0,
-    "Bottom side should stay transparent for left-only dotted border"
-  );
+  let image = paint_border(border, 48);
+  assert!((8..40).any(|y| image.get_pixel(2, y)[3] > 0));
+  assert!((8..40).any(|y| image.get_pixel(2, y)[3] == 0));
+  for (x, y) in [(24, 2), (45, 24), (24, 45)] {
+    assert_eq!(image.get_pixel(x, y)[3], 0, "unexpected ink at ({x}, {y})");
+  }
 }
 
 #[test]
-fn solid_fast_path_skips_hidden_side_with_positive_width() {
-  let mut canvas = Canvas::new(Size {
-    width: 48,
-    height: 48,
-  });
-  let mut border = test_border(BorderStyle::Solid, 4.0);
-  border.style.top = BorderStyle::Hidden;
-
-  paint_border(
-    border,
-    &mut canvas,
-    Size {
-      width: 48.0,
-      height: 48.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
-
-  assert_eq!(
-    image.get_pixel(24, 2)[3],
-    0,
-    "Hidden top side should stay transparent"
-  );
-  let right_band_has_ink = (44..48).any(|x| image.get_pixel(x, 24)[3] > 0);
-  assert!(
-    right_band_has_ink,
-    "Visible right side should still be painted"
-  );
-}
-
-#[test]
-fn double_fast_path_skips_hidden_side_with_positive_width() {
-  let mut canvas = Canvas::new(Size {
-    width: 48,
-    height: 48,
-  });
-  let mut border = test_border(BorderStyle::Double, 6.0);
-  border.style.top = BorderStyle::Hidden;
-
-  paint_border(
-    border,
-    &mut canvas,
-    Size {
-      width: 48.0,
-      height: 48.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
-
-  assert_eq!(
-    image.get_pixel(24, 2)[3],
-    0,
-    "Hidden top side should stay transparent"
-  );
-  let right_band_has_ink = (42..48).any(|x| image.get_pixel(x, 24)[3] > 0);
-  assert!(
-    right_band_has_ink,
-    "Visible right side should still be painted"
-  );
+fn hidden_top_with_positive_width_leaves_the_right_border_visible() {
+  for (style, width) in [(BorderStyle::Solid, 4), (BorderStyle::Double, 6)] {
+    let mut border = test_border(style, width as f32);
+    border.style.top = BorderStyle::Hidden;
+    let image = paint_border(border, 48);
+    assert_eq!(image.get_pixel(24, 2)[3], 0, "{style:?}");
+    assert!(
+      (48 - width..48).any(|x| image.get_pixel(x, 24)[3] > 0),
+      "{style:?}"
+    );
+  }
 }
 
 #[test]
 fn solid_fallback_ignores_hidden_neighbor_widths() {
-  let mut canvas = Canvas::new(Size {
-    width: 64,
-    height: 64,
-  });
   let mut border = test_border(BorderStyle::Hidden, 0.0);
   border.style.top = BorderStyle::Solid;
   border.width.top = 8.0;
   border.style.right = BorderStyle::Dashed;
   border.width.right = 8.0;
   border.width.left = 24.0;
-
-  paint_border(
-    border,
-    &mut canvas,
-    Size {
-      width: 64.0,
-      height: 64.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
-
-  assert!(
-    image.get_pixel(4, 3)[3] > 0,
-    "Visible top side should not be clipped by hidden left width"
-  );
-  assert_eq!(
-    image.get_pixel(3, 32)[3],
-    0,
-    "Hidden left side should stay transparent"
-  );
+  let image = paint_border(border, 64);
+  assert!(image.get_pixel(4, 3)[3] > 0);
+  assert_eq!(image.get_pixel(3, 32)[3], 0);
 }
 
 #[test]
 fn oversized_solid_border_fills_without_panicking() {
-  let mut canvas = Canvas::new(Size {
-    width: 20,
-    height: 20,
-  });
-  let border = test_border(BorderStyle::Solid, 40.0);
-
-  paint_border(
-    border,
-    &mut canvas,
-    Size {
-      width: 20.0,
-      height: 20.0,
-    },
-    Affine::IDENTITY,
-  );
-
-  let image = canvas
-    .into_inner()
-    .unwrap_or_else(|error| unreachable!("test canvas should be readable: {error}"));
-
-  assert!(
-    image.get_pixel(10, 10)[3] > 0,
-    "Oversized border should still render a valid filled mask"
-  );
+  let image = paint_border(test_border(BorderStyle::Solid, 40.0), 20);
+  assert!(image.get_pixel(10, 10)[3] > 0);
 }
