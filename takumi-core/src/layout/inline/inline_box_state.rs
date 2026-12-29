@@ -163,12 +163,6 @@ impl<'c> InlineBoxState<'c> {
     }
   }
 
-  pub(super) fn ensure_text_metrics(&mut self) {
-    if self.text_metrics.is_empty() {
-      self.compute_text_metrics(None);
-    }
-  }
-
   /// Starts another line with the metrics its first font gives.
   pub(super) fn restart(&mut self) {
     self.metrics = self.text_metrics;

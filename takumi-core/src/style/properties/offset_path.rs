@@ -8,8 +8,8 @@ use crate::{
   path::{Path, PathMeasure},
   path_data::PathData,
   style::{
-    Angle, BasicShape, ComputedValue, FromCss, Length, ParseMode, ParseResult, ShapePosition,
-    SizingContext, ToCss, discrete, impl_css_enum, parse_nested_block,
+    Angle, BasicShape, ComputedValue, FromCss, Length, ParseResult, ShapePosition, SizingContext,
+    ToCss, ValueParser, discrete, impl_css_enum, parse_nested_block,
   },
 };
 
@@ -140,11 +140,11 @@ impl ComputedValue for OffsetPath {
 }
 
 impl<'i> FromCss<'i> for OffsetPath {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if let Ok(ray) = input.try_parse(parse_ray) {
       return Ok(OffsetPath::Ray(ray));
     }
-    if let Ok(shape) = input.try_parse(|input| BasicShape::from_css_in(input, mode)) {
+    if let Ok(shape) = input.try_value(BasicShape::from_css_in) {
       return Ok(OffsetPath::Shape(shape));
     }
     Ok(OffsetPath::CoordBox(CoordBox::from_css(input)?))
@@ -270,7 +270,7 @@ impl ComputedValue for OffsetRotate {
 }
 
 impl<'i> FromCss<'i> for OffsetRotate {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("auto"))
       .is_ok()
@@ -348,9 +348,9 @@ pub struct OffsetShorthand {
 }
 
 impl<'i> FromCss<'i> for OffsetShorthand {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let position = input
-      .try_parse(|input| OffsetPosition::from_css_in(input, mode))
+      .try_value(OffsetPosition::from_css_in)
       .unwrap_or_default();
 
     let path = input
@@ -364,7 +364,7 @@ impl<'i> FromCss<'i> for OffsetShorthand {
     if path.is_some() {
       loop {
         if distance.is_none()
-          && let Ok(value) = input.try_parse(|input| Length::from_css_in(input, mode))
+          && let Ok(value) = input.try_value(Length::from_css_in)
         {
           distance = Some(value);
           continue;
@@ -382,7 +382,7 @@ impl<'i> FromCss<'i> for OffsetShorthand {
     }
 
     let anchor = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
-      OffsetAnchor::from_css_in(input, mode)?
+      OffsetAnchor::from_css_in(input)?
     } else {
       OffsetAnchor::default()
     };

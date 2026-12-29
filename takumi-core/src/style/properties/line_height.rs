@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, SizingContext, ToCss,
+  ComputedValue, FromCss, Length, NonNegative, ParseResult, SizingContext, ToCss, ValueParser,
   parse_calc_number_expression,
 };
 
@@ -27,7 +27,7 @@ impl From<Length> for LineHeight {
 }
 
 impl<'i> FromCss<'i> for LineHeight {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("normal"))
       .is_ok()
@@ -46,7 +46,7 @@ impl<'i> FromCss<'i> for LineHeight {
     }
 
     let Ok(number) = input.try_parse(Parser::expect_number) else {
-      return Length::from_css_in(input, mode).map(Into::into);
+      return Length::from_css_in(input).map(Into::into);
     };
 
     Ok(LineHeight::Unitless(number))

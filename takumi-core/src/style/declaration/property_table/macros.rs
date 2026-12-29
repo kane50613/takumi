@@ -16,12 +16,12 @@ macro_rules! define_style {
   (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated(&mut $value) };
   (@clamp_interpolated $value:expr) => {};
   // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
-  (@parse $ty:ty, $input:ident, $mode:expr, $parse:path) => { $parse($input, $mode) };
-  (@parse $ty:ty, $input:ident, $mode:expr) => { <$ty as FromCss>::from_css_in($input, $mode) };
+  (@parse $ty:ty, $input:expr, $parse:path) => { $parse($input) };
+  (@parse $ty:ty, $input:expr) => { <$ty as FromCss>::from_css_in($input) };
   // `where mode = SvgAttribute` parses the property in that mode wherever it is written, as
   // Blink's `ParserModeOverridingScope`.
-  (@mode $mode:ident, $forced:ident) => { ParseMode::$forced };
-  (@mode $mode:ident) => { $mode };
+  (@mode $input:ident, $forced:ident) => { &mut ParseMode::$forced.parser($input) };
+  (@mode $input:ident) => { $input };
   (@builder $name:ident, $ty:ty, manual) => {};
   (@builder $name:ident, $ty:ty) => {
     paste! {
@@ -166,23 +166,21 @@ macro_rules! define_style {
       impl LonghandId {
         pub(in crate::style) fn parse_value<'i>(
           self,
-          input: &mut cssparser::Parser<'i>,
-          mode: ParseMode,
+          input: &mut crate::style::ValueParser<'_, 'i>,
         ) -> ParseResult<'i, StyleDeclaration> {
           Ok(match self {
             $($(
               Self::[<$longhand:camel>] => StyleDeclaration::[<$longhand:camel>](
                 define_style!(
                   @parse $longhand_ty,
-                  input,
-                  define_style!(@mode mode $(, $longhand_mode)?)
+                  define_style!(@mode input $(, $longhand_mode)?)
                   $(, $longhand_parse)?
                 )?,
               ),
             )*)*
             $(
               Self::[<$transient:camel>] => StyleDeclaration::[<$transient:camel>](
-                <$transient_ty as FromCss>::from_css_in(input, mode)?,
+                <$transient_ty as FromCss>::from_css_in(input)?,
               ),
             )*
           })
@@ -197,21 +195,15 @@ macro_rules! define_style {
       impl ShorthandId {
         pub(in crate::style) fn parse_values<'i>(
           self,
-          input: &mut cssparser::Parser<'i>,
-          mode: ParseMode,
+          input: &mut crate::style::ValueParser<'_, 'i>,
         ) -> ParseResult<'i, ParsedDeclarations> {
-          let mut declarations = ParsedDeclarations::new();
-
-          match self {
+          Ok(match self {
             $(
-              Self::[<$shorthand:camel>] => StyleDeclaration::[<push_ $shorthand>](
-                <$shorthand_ty as FromCss>::from_css_in(input, mode)?,
-                &mut declarations,
+              Self::[<$shorthand:camel>] => StyleDeclaration::[<expand_ $shorthand>](
+                <$shorthand_ty as FromCss>::from_css_in(input)?,
               ),
             )*
-          }
-
-          Ok(declarations)
+          })
         }
 
         pub(in crate::style) const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]);
@@ -545,10 +537,9 @@ macro_rules! define_style {
       }
 
       impl StyleDeclaration {
-        /// The declaration in the range of the property it sets, `None` when the value is a
-        /// literal outside it.
-        pub(in crate::style) fn in_property_range(mut self) -> Option<Self> {
-          let in_range = match &mut self {
+        /// Applies the property's range to math functions and rejects out-of-range literals.
+        pub(super) fn restrict_to_range(&mut self) -> bool {
+          match self {
             $($(
               Self::[<$longhand:camel>](_value) => {
                 define_style!(@restrict _value $(, $longhand_non_negative)?)
@@ -560,8 +551,7 @@ macro_rules! define_style {
               }
             )*
             _ => true,
-          };
-          in_range.then_some(self)
+          }
         }
 
         $($(
@@ -578,15 +568,10 @@ macro_rules! define_style {
         $(
           /// The longhand declarations this shorthand value expands into.
           pub(crate) fn [<expand_ $shorthand>](value: $shorthand_ty) -> ParsedDeclarations {
-            let mut declarations = ParsedDeclarations::new();
-
-            Self::[<push_ $shorthand>](value, &mut declarations);
-            declarations
-          }
-
-          fn [<push_ $shorthand>](value: $shorthand_ty, target: &mut ParsedDeclarations) {
+            let mut target = ParsedDeclarations::new();
             $(let $value = value; $($($setup)*)?)?
             expand_shorthand!(value, target, [$($target $(: $($field).+)? $(= $argument)?),+]);
+            target
           }
         )*
 

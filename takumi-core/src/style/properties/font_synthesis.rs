@@ -1,8 +1,8 @@
-use cssparser::{Parser, Token, match_ignore_ascii_case};
+use cssparser::{Token, match_ignore_ascii_case};
 use typed_builder::TypedBuilder;
 
 use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, impl_css_enum, unexpected_token,
+  ComputedValue, FromCss, ParseResult, ValueParser, impl_css_enum, unexpected_token,
 };
 
 /// Controls synthetic font behaviors.
@@ -20,7 +20,7 @@ pub struct FontSynthesis {
 impl ComputedValue for FontSynthesis {}
 
 impl<'i> FromCss<'i> for FontSynthesis {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut weight = FontSynthesic::None;
     let mut style = FontSynthesic::None;
     let mut small_caps = FontSynthesic::None;

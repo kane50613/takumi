@@ -1,10 +1,10 @@
 use std::fmt;
 
-use cssparser::{Parser, Token};
+use cssparser::Token;
 
 use crate::style::{
-  ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss, merge_token_lists,
-  merged_token_len, unexpected_token,
+  ComputedValue, FromCss, Length, ParseResult, SizingContext, ToCss, ValueParser,
+  merge_token_lists, merged_token_len, unexpected_token,
 };
 
 /// Represents a grid track breadth, Blink's `ConsumeGridBreadth`.
@@ -22,8 +22,8 @@ pub enum GridLength {
 }
 
 impl<'i> FromCss<'i> for GridLength {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(unit) = input.try_parse(|input| Length::from_css_in(input, mode)) {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    if let Ok(unit) = input.try_value(Length::from_css_in) {
       return Ok(GridLength::Unit(unit));
     }
     if input

@@ -10,8 +10,8 @@ use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_c
 
 use crate::style::{
   Angle, ComputedValue, FromCss, InterpolationContext, Length, ListInterpolationStrategy,
-  ParseMode, ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, discrete, lerp,
-  parse_nested_block, unexpected_token,
+  ParseMode, ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, ValueParser, discrete,
+  lerp, unexpected_token,
 };
 
 const DEFAULT_SCALE: f32 = 1.0;
@@ -489,12 +489,12 @@ impl Affine {
 }
 
 impl Affine {
-  fn parse<'i>(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn parse<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut entries = [0.0; 6];
 
     for (index, entry) in entries.iter_mut().enumerate() {
       if index > 0 {
-        mode.skip_separator(input)?;
+        input.mode.skip_separator(input)?;
       }
 
       *entry = input.expect_number()?;
@@ -507,8 +507,8 @@ impl Affine {
 }
 
 impl<'i> FromCss<'i> for Affine {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    Self::parse(input, mode)
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    Self::parse(input)
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<number>"];
@@ -549,21 +549,21 @@ impl ParseMode {
 pub struct Transforms(pub Box<[Transform]>);
 
 impl<'i> FromCss<'i> for Transforms {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    Self::parse(input, mode)
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    Self::parse(input)
   }
 
   const VALID_TOKENS: &'static [&'static str] = Transform::VALID_TOKENS;
 }
 
 impl Transforms {
-  fn parse<'i>(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn parse<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut transforms = Vec::new();
 
     while !input.is_exhausted() {
-      transforms.push(Transform::parse(input, mode)?);
+      transforms.push(Transform::parse(input)?);
 
-      if mode == ParseMode::SvgAttribute {
+      if input.mode == ParseMode::SvgAttribute {
         let _ = input.try_parse(Parser::expect_comma);
       }
     }
@@ -574,7 +574,7 @@ impl Transforms {
   /// The list an SVG `transform` attribute writes, none when it is malformed.
   #[cfg(feature = "svg")]
   pub(crate) fn from_svg_attribute(text: &str) -> Option<Self> {
-    Self::from_css_in(&mut Parser::new(text), ParseMode::SvgAttribute).ok()
+    Self::from_css_in(&mut ParseMode::SvgAttribute.parser(&mut Parser::new(text))).ok()
   }
 }
 
@@ -667,11 +667,11 @@ impl ToCss for Transforms {
 }
 
 impl Transform {
-  fn parse<'i>(parser: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn parse<'i>(parser: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let function = match parser.next()?.clone() {
       Token::Function(function) => function,
       // An SVG attribute may put spaces between a function's name and its parenthesis.
-      Token::Ident(function) if mode == ParseMode::SvgAttribute => {
+      Token::Ident(function) if parser.mode == ParseMode::SvgAttribute => {
         parser.expect_parenthesis_block()?;
 
         function
@@ -679,35 +679,35 @@ impl Transform {
       _ => return Err(CssParseError::unexpected_token()),
     };
 
-    let parse: fn(&mut Parser<'i>, ParseMode) -> ParseResult<'i, Self> = match_ignore_ascii_case! {&function,
-      "translate" => |input, mode| {
-        let x = mode.length(input)?;
+    let parse: fn(&mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> = match_ignore_ascii_case! {&function,
+      "translate" => |input| {
+        let x = input.mode.length(input)?;
         let has_comma = input.try_parse(Parser::expect_comma).is_ok();
-        let has_y = if mode == ParseMode::SvgAttribute {
+        let has_y = if input.mode == ParseMode::SvgAttribute {
           !input.is_exhausted()
         } else {
           has_comma
         };
         let y = if has_y {
-          mode.length(input)?
+          input.mode.length(input)?
         } else {
           Length::zero()
         };
 
         Ok(Self::Translate(x, y))
       },
-      "translatex" => |input, mode| Ok(Self::Translate(
-        mode.length(input)?,
+      "translatex" => |input| Ok(Self::Translate(
+        input.mode.length(input)?,
         Length::zero(),
       )),
-      "translatey" => |input, mode| Ok(Self::Translate(
+      "translatey" => |input| Ok(Self::Translate(
         Length::zero(),
-        mode.length(input)?,
+        input.mode.length(input)?,
       )),
-      "scale" => |input, mode| {
+      "scale" => |input| {
         let PercentageNumber(x) = PercentageNumber::from_css(input)?;
         let has_comma = input.try_parse(Parser::expect_comma).is_ok();
-        let has_y = if mode == ParseMode::SvgAttribute {
+        let has_y = if input.mode == ParseMode::SvgAttribute {
           !input.is_exhausted()
         } else {
           has_comma
@@ -720,41 +720,41 @@ impl Transform {
           Ok(Self::Scale(x, x))
         }
       },
-      "scalex" => |input, _| Ok(Self::Scale(
+      "scalex" => |input| Ok(Self::Scale(
         PercentageNumber::from_css(input)?.0,
         DEFAULT_SCALE,
       )),
-      "scaley" => |input, _| Ok(Self::Scale(
+      "scaley" => |input| Ok(Self::Scale(
         DEFAULT_SCALE,
         PercentageNumber::from_css(input)?.0,
       )),
-      "skew" => |input, mode| {
-        let x = mode.angle(input)?;
+      "skew" => |input| {
+        let x = input.mode.angle(input)?;
         let has_comma = input.try_parse(Parser::expect_comma).is_ok();
-        let y = if has_comma || mode == ParseMode::SvgAttribute {
-          mode.angle(input)?
+        let y = if has_comma || input.mode == ParseMode::SvgAttribute {
+          input.mode.angle(input)?
         } else {
           Angle::zero()
         };
 
         Ok(Self::Skew(x, y))
       },
-      "skewx" => |input, mode| Ok(Self::Skew(
-        mode.angle(input)?,
+      "skewx" => |input| Ok(Self::Skew(
+        input.mode.angle(input)?,
         Angle::default(),
       )),
-      "skewy" => |input, mode| Ok(Self::Skew(
+      "skewy" => |input| Ok(Self::Skew(
         Angle::default(),
-        mode.angle(input)?,
+        input.mode.angle(input)?,
       )),
-      "rotate" => |input, mode| {
-        let angle = mode.angle(input)?;
+      "rotate" => |input| {
+        let angle = input.mode.angle(input)?;
 
-        if mode == ParseMode::SvgAttribute {
-          mode.skip_separator(input)?;
+        if input.mode == ParseMode::SvgAttribute {
+          input.mode.skip_separator(input)?;
 
           if let Ok(x) = input.try_parse(Parser::expect_number) {
-            mode.skip_separator(input)?;
+            input.mode.skip_separator(input)?;
 
             let y = input.expect_number()?;
             let about = Affine::translation(x, y) * Affine::rotation(angle) * Affine::translation(-x, -y);
@@ -765,18 +765,17 @@ impl Transform {
 
         Ok(Self::Rotate(angle))
       },
-      "matrix" => |input, mode| Ok(Self::Matrix(Affine::parse(input, mode)?)),
+      "matrix" => |input| Affine::parse(input).map(Self::Matrix),
       _ => return Err(unexpected_token!(&Token::Function(function))),
     };
 
-    parse_nested_block(parser, |input| parse(input, mode))
+    parser.nested(parse)
   }
 }
 
 /// The `translate` property: `none`, or an x with an optional y, which is zero when left out.
 pub(crate) fn parse_translate_property<'i>(
-  input: &mut Parser<'i>,
-  mode: ParseMode,
+  input: &mut ValueParser<'_, 'i>,
 ) -> ParseResult<'i, Option<SpacePair<Length>>> {
   if input
     .try_parse(|input| input.expect_ident_matching("none"))
@@ -785,17 +784,17 @@ pub(crate) fn parse_translate_property<'i>(
     return Ok(None);
   }
 
-  let x = Length::from_css_in(input, mode)?;
+  let x = Length::from_css_in(input)?;
   let y = input
-    .try_parse(|input| Length::from_css_in(input, mode))
+    .try_value(Length::from_css_in)
     .unwrap_or_else(|_| Length::zero());
 
   Ok(Some(SpacePair::from_pair(x, y)))
 }
 
 impl<'i> FromCss<'i> for Transform {
-  fn from_css_in(parser: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    Self::parse(parser, mode)
+  fn from_css_in(parser: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    Self::parse(parser)
   }
 
   const VALID_TOKENS: &'static [&'static str] = &["<transform-function>"];

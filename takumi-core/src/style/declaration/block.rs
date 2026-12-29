@@ -487,7 +487,7 @@ impl StyleDeclarationBlock {
     let start = input.position();
 
     if property == PropertyId::Ignored {
-      property.parse_declarations(name, input, ParseMode::Css)?;
+      property.parse_declarations(name, &mut ParseMode::Css.parser(input))?;
 
       let mut block = Self::default();
 
@@ -512,7 +512,7 @@ impl StyleDeclarationBlock {
     }
 
     property
-      .parse_declarations(name, input, ParseMode::Css)
+      .parse_declarations(name, &mut ParseMode::Css.parser(input))
       .map(|declarations| Self::from_parsed_declarations(declarations, false))
   }
 

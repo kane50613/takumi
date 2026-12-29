@@ -3,8 +3,8 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_string};
 
 use crate::style::{
-  ComputedValue, ConicGradient, FromCss, LinearGradient, ListInterpolationStrategy, ParseMode,
-  ParseResult, RadialGradient, SizingContext, ToCss, parse_comma_list, unexpected_token,
+  ComputedValue, ConicGradient, FromCss, LinearGradient, ListInterpolationStrategy, ParseResult,
+  RadialGradient, SizingContext, ToCss, ValueParser, parse_comma_list, unexpected_token,
 };
 
 /// Background image variants supported by Takumi.
@@ -47,7 +47,7 @@ impl ComputedValue for BackgroundImage {
 }
 
 impl<'i> FromCss<'i> for BackgroundImage {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, BackgroundImage> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, BackgroundImage> {
     if input
       .try_parse(|input| input.expect_ident_matching("none"))
       .is_ok()
@@ -65,9 +65,9 @@ impl<'i> FromCss<'i> for BackgroundImage {
     input.reset(&start);
 
     match_ignore_ascii_case! {&function,
-      "linear-gradient" | "repeating-linear-gradient" => Ok(BackgroundImage::Linear(LinearGradient::from_css_in(input, mode)?)),
-      "radial-gradient" | "repeating-radial-gradient" => Ok(BackgroundImage::Radial(RadialGradient::from_css_in(input, mode)?)),
-      "conic-gradient" | "repeating-conic-gradient" => Ok(BackgroundImage::Conic(ConicGradient::from_css_in(input, mode)?)),
+      "linear-gradient" | "repeating-linear-gradient" => Ok(BackgroundImage::Linear(LinearGradient::from_css_in(input)?)),
+      "radial-gradient" | "repeating-radial-gradient" => Ok(BackgroundImage::Radial(RadialGradient::from_css_in(input)?)),
+      "conic-gradient" | "repeating-conic-gradient" => Ok(BackgroundImage::Conic(ConicGradient::from_css_in(input)?)),
       _ => Err(unexpected_token!(&Token::Function(function))),
     }
   }
@@ -88,8 +88,8 @@ impl<'i> FromCss<'i> for BackgroundImage {
 pub type BackgroundImages = Box<[BackgroundImage]>;
 
 impl<'i> FromCss<'i> for BackgroundImages {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_comma_list(input, |input| BackgroundImage::from_css_in(input, mode))
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    parse_comma_list(input, BackgroundImage::from_css_in)
   }
 
   const VALID_TOKENS: &'static [&'static str] = BackgroundImage::VALID_TOKENS;

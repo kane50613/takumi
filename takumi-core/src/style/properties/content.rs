@@ -3,8 +3,8 @@ use std::{fmt, sync::Arc};
 use cssparser::{Parser, Token, serialize_identifier, serialize_string};
 
 use crate::style::{
-  BackgroundImage, ComputedValue, Direction, FromCss, ListStyleType, ParseMode, ParseResult,
-  SizingContext, ToCss, parse_nested_block, properties::counter::counter_name, unexpected_token,
+  BackgroundImage, ComputedValue, Direction, FromCss, ListStyleType, ParseResult, SizingContext,
+  ToCss, ValueParser, parse_nested_block, properties::counter::counter_name, unexpected_token,
 };
 
 /// CSS `content` property value for `::before` / `::after` pseudo-elements.
@@ -140,7 +140,7 @@ impl ComputedValue for ContentValue {
 
 // `content-normal` is Tailwind's `align-content: normal`, so only `none` names a content.
 impl<'i> FromCss<'i> for ContentValue {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("none"))
       .is_ok()
@@ -155,15 +155,15 @@ impl<'i> FromCss<'i> for ContentValue {
       return Ok(ContentValue::Normal);
     }
 
-    let mut items = vec![ContentItem::from_css_in(input, mode)?];
+    let mut items = vec![ContentItem::from_css_in(input)?];
 
     while !input.is_exhausted() {
       if input.try_parse(|input| input.expect_delim('/')).is_ok() {
-        items.push(parse_alternative_text(input, mode)?);
+        items.push(parse_alternative_text(input)?);
         break;
       }
 
-      items.push(ContentItem::from_css_in(input, mode)?);
+      items.push(ContentItem::from_css_in(input)?);
     }
 
     Ok(ContentValue::Items(items.into_boxed_slice()))
@@ -173,15 +173,12 @@ impl<'i> FromCss<'i> for ContentValue {
 }
 
 /// Reads the [`ContentItem::Alternative`] after the `/`.
-fn parse_alternative_text<'i>(
-  input: &mut Parser<'i>,
-  mode: ParseMode,
-) -> ParseResult<'i, ContentItem> {
+fn parse_alternative_text<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, ContentItem> {
   let mut items = Vec::new();
 
   loop {
     let start = input.state();
-    let item = ContentItem::from_css_in(input, mode)?;
+    let item = ContentItem::from_css_in(input)?;
 
     if matches!(item, ContentItem::Image(_)) {
       input.reset(&start);
@@ -199,9 +196,9 @@ fn parse_alternative_text<'i>(
 }
 
 impl<'i> FromCss<'i> for ContentItem {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let start = input.state();
-    if let Ok(image) = input.try_parse(|input| BackgroundImage::from_css_in(input, mode)) {
+    if let Ok(image) = input.try_value(BackgroundImage::from_css_in) {
       if !matches!(image, BackgroundImage::None) {
         return Ok(ContentItem::Image(Box::new(image)));
       }
@@ -232,7 +229,7 @@ impl<'i> FromCss<'i> for ContentItem {
 }
 
 impl<'i> FromCss<'i> for AttrRef {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let name: Arc<str> = input.expect_ident()?.as_ref().into();
     let fallback: Arc<str> = if input.try_parse(Parser::expect_comma).is_ok() {
       input.expect_string()?.as_ref().into()

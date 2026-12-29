@@ -1,7 +1,5 @@
-use cssparser::Parser;
-
 use crate::style::{
-  ComputedValue, FromCss, ListInterpolationStrategy, ParseMode, ParseResult, impl_css_enum,
+  ComputedValue, FromCss, ListInterpolationStrategy, ParseResult, ValueParser, impl_css_enum,
   parse_comma_list,
 };
 
@@ -9,8 +7,8 @@ use crate::style::{
 pub(crate) type BlendModes = Box<[BlendMode]>;
 
 impl<'i> FromCss<'i> for BlendModes {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_comma_list(input, BlendMode::from_css)
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    parse_comma_list(input, |input| BlendMode::from_css(input))
   }
 
   const VALID_TOKENS: &'static [&'static str] = BlendMode::VALID_TOKENS;
