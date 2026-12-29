@@ -98,3 +98,37 @@ A `position: fixed` box repeats on every page.
 A negative `z-index` puts it behind the text. If the root background then hides it, set the page color with `backgroundColor` instead.
 
 <Callout type="warn">A transformed or filtered ancestor stops the box from repeating.</Callout>
+
+## Count the pages
+
+Use `onLayout` to read the page count before `render` returns the PDF. With `pageRanges`, it counts only the pages in the file. A viewport always produces one page.
+
+```ts twoslash
+import { render } from "takumi-pdf";
+
+const pdf = await render("<h1>Invoice</h1>", {
+  onLayout({ pageCount }) {
+    console.log(pageCount); // 1
+  },
+});
+```
+
+The callback runs once after a successful render. If it returns a promise, `render` waits for it. Throwing an error or rejecting the promise rejects the render.
+
+## Find an element on the page
+
+Give the element an `id` and read `rects` in `onLayout`. A `<span>` that wraps has one rectangle per line, even with relative positioning or opacity. A link or other inline element around a block has a rectangle as wide as the block's container. A block without width or height marks its top left corner with a rectangle of zero width and height. A box that spans pages or a table header that repeats has a rectangle for each fragment. The first page in the file is page 1, even when you select a range.
+
+```ts twoslash
+import { render } from "takumi-pdf";
+
+await render('<div id="total" style="width:120px;height:40px">Total</div>', {
+  margin: 24,
+  onLayout({ rects }) {
+    console.log(rects.filter((rect) => rect.id === "total"));
+    // [{ id: "total", page: 1, x: 18, y: 18, width: 90, height: 30 }]
+  },
+});
+```
+
+Coordinates start at the top left of the page and include margins. All four measurements are in PDF points (1 CSS px = 0.75 pt). Rectangles follow transforms and stop at the page area and the bounds of ancestor clips. They describe the border box, so another element can cover part of it. Takumi omits the page bands you set with the `header` and `footer` options and any `position: fixed` boxes that repeat on every page. HTML `<header>` and `<footer>` elements have rectangles, as do fixed boxes in a `viewport` render.

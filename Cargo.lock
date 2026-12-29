@@ -1722,7 +1722,6 @@ dependencies = [
 name = "takumi-bindings-common"
 version = "0.0.0"
 dependencies = [
- "arc-swap",
  "dlmalloc",
  "js-sys",
  "log",

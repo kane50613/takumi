@@ -13,6 +13,7 @@ use crate::{
   error::StyleSheetParseError,
   geometry::{Rect, Size},
   layout::counters::PAGES_COUNTER,
+  resources::cache::Allocation,
   sort_key::sort_by,
   style::{
     ContentItem, ContentValue, CustomProperties, Direction, FromCss, Length, MediaQueryList,
@@ -762,6 +763,17 @@ impl PageRule {
         .iter()
         .flat_map(|margin| margin.declarations.blocks()),
     )
+  }
+
+  /// The storage of its lists of declarations, without the text in them.
+  pub(crate) fn list_bytes(&self) -> usize {
+    self.normal.allocated_bytes()
+      + self.important.allocated_bytes()
+      + self.margins.allocated_bytes()
+      + self
+        .blocks()
+        .map(StyleDeclarationBlock::list_bytes)
+        .sum::<usize>()
   }
 
   /// The resources its declarations reference.

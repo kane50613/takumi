@@ -175,6 +175,10 @@ pub(crate) struct HeldWarning {
 }
 
 impl HeldWarning {
+  pub(crate) fn estimated_bytes(&self) -> usize {
+    size_of::<Self>() + self.message.capacity()
+  }
+
   pub(crate) fn say(&self) {
     if !self.said.swap(true, Ordering::Relaxed) {
       log::warn!(target: "takumi::style", "{}", self.message);

@@ -22,6 +22,7 @@ import {
 } from "@takumi-rs/bindings-js";
 import type {
   PageOverride,
+  PdfOutput,
   PageRules,
   RegisteredFamily,
   RendererOptions,
@@ -298,6 +299,9 @@ type ConformanceOptions =
   | { pdfa: "4"; tagged?: boolean | "ua2"; attachments?: never }
   | { pdfa: "4f"; tagged?: boolean | "ua2"; attachments?: ArchivalAttachment[] };
 
+/** The layout of the pages written to the PDF. */
+export type LayoutInfo = Omit<PdfOutput, "data">;
+
 export type RenderOptions = (PagedOptions | ViewportOptions) &
   ConformanceOptions & {
     /** Fonts to register before rendering, deduped across calls. */
@@ -331,12 +335,15 @@ export type RenderOptions = (PagedOptions | ViewportOptions) &
      * `"ua2"`, which forbid glyph 0.
      */
     uncoveredText?: UncoveredText;
+    /** Called once after a successful render, before the bytes are returned. */
+    onLayout?: (layout: LayoutInfo) => void | Promise<void>;
     /** Stops the render before it reads the document or draws it. */
     signal?: AbortSignal;
   };
 
 /** The render options that only change how laid-out pages are written to the file. */
 type OutputOnly =
+  | "onLayout"
   | "metadata"
   | "outline"
   | "backgroundColor"
@@ -361,7 +368,7 @@ export type PrepareOptions = DistributiveOmit<RenderOptions, OutputOnly | "image
 export type PreparedRenderOptions = ConformanceOptions &
   Pick<
     PagedOptions & RenderOptions,
-    "metadata" | "outline" | "backgroundColor" | "uncoveredText"
+    "metadata" | "outline" | "backgroundColor" | "uncoveredText" | "onLayout"
   > & {
     signal?: AbortSignal;
   };
@@ -499,17 +506,29 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
   ): Promise<Uint8Array<ArrayBuffer>> {
     warnUnknownOptions("render", options, renderOptionNames);
 
+    const { onLayout, ...rest } = options;
     const [{ inner, fonts }, prepared] = await Promise.all([
       this.ready(),
-      node instanceof Prepared ? node : this.read(node, options, readSource),
+      node instanceof Prepared ? node : this.read(node, rest, readSource),
     ]);
 
-    return renderPrepared(
+    const output = node instanceof Prepared ? rest : { signal: rest.signal };
+
+    if (!onLayout) {
+      return renderPrepared(fonts, prepared, output, (source, opts, signal) =>
+        inner.renderPdf(source, opts, signal),
+      );
+    }
+
+    const { data, ...layout } = await renderPrepared(
       fonts,
       prepared,
-      node instanceof Prepared ? options : { signal: options.signal },
-      (native, opts, signal) => inner.renderPdf(native, opts, signal),
+      output,
+      (source, opts, signal) => inner.renderPdfWithLayout(source, opts, signal),
     );
+
+    await onLayout(layout);
+    return data;
   }
 
   /**
