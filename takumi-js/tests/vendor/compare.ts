@@ -4,7 +4,6 @@ import { type Loaded, loadedFile, type Recording } from "./replay";
 const out = process.env.OUT ?? "/out";
 process.chdir(out);
 const rows: { pixels: number; html: string }[] = [];
-const calls: Recording[] = [];
 const versions = new Set<string>();
 const signatures = new Map<unknown, RegExp>([
   ["png", /^\x89PNG\r\n.\n/],
@@ -102,6 +101,9 @@ async function compare(id: string, call: Recording) {
 }
 
 const inputs: Recording[][] = await Bun.stdin.json();
+// Long use draws every recording, also one that fails or stops this comparison.
+const calls = inputs.flat();
+await Bun.write((process.env.TMPDIR ?? "/tmp") + "/recordings.json", JSON.stringify(calls));
 check(inputs.length > 0, "Empty manifest");
 for (const [i, group] of inputs.entries()) {
   check(group.length > 0, `Template ${i + 1} did not record`);
@@ -109,7 +111,6 @@ for (const [i, group] of inputs.entries()) {
     const id = `${i + 1}-${j + 1}`;
     try {
       await compare(id, call);
-      calls.push(call);
     } catch (error) {
       check(false, `${id}: ${error}`);
     }
@@ -127,4 +128,3 @@ await Bun.write(
 );
 console.log([...versions].join("\n"));
 console.log(`${calls.length} renders, ${rows.length} changed pages`);
-await Bun.write((process.env.TMPDIR ?? "/tmp") + "/recordings.json", JSON.stringify(calls));
