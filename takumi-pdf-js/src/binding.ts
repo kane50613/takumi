@@ -65,6 +65,7 @@ export function useNative(source: NativeSource): void {
 }
 
 async function loadNative({ core }: NativeSource): Promise<void> {
+  fallback = undefined;
   // Deno asks for permission to load an addon, and WebContainer cannot load one.
   if (!process.versions.deno && !process.versions.webcontainer) {
     try {
@@ -88,15 +89,18 @@ export const binding = {
       return wasm.whenLoaded();
     }
 
-    await (loading ??= loadNative(native).catch((error: unknown) => {
-      loading = undefined;
-      throw error;
-    }));
-    if (fallback && (onWarning || !printedFallback)) {
-      if (!onWarning) {
-        printedFallback = true;
+    try {
+      await (loading ??= loadNative(native).catch((error: unknown) => {
+        loading = undefined;
+        throw error;
+      }));
+    } finally {
+      if (fallback && (onWarning || !printedFallback)) {
+        if (!onWarning) {
+          printedFallback = true;
+        }
+        warn(onWarning, "backend-fallback", fallback);
       }
-      warn(onWarning, "backend-fallback", fallback);
     }
   },
   create: (options?: RendererOptions): PdfBinding => new (Renderer ?? WasmPdfRenderer)(options),

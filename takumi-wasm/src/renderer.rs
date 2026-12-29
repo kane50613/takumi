@@ -10,17 +10,21 @@ use takumi_bindings_common::{
   registrations::Retention,
   source::{JsSourceCache, read_source},
   stylesheet,
-  warning::{Reporter, WarningLog},
+  warning::Reporter,
 };
 use takumi_core::{
   Fonts,
+  diagnostics::Warnings,
   layout::{needs::RenderNeeds, node::Node},
   resources::{
     cache::Cache,
     image::{ImageSource as LoadedImageSource, to_data_url},
   },
 };
-use takumi_raster::{SequentialScene, measure, needs, render, write_animation, write_image};
+use takumi_raster::{
+  SequentialScene, measure_with_warnings, needs_with_warnings, render_with_warnings,
+  write_animation_with_warnings, write_image,
+};
 use wasm_bindgen::prelude::*;
 
 use crate::{helper::map_error, model::*};
@@ -38,6 +42,7 @@ pub struct Renderer {
 }
 
 fn raster_options<'fonts>(
+  warnings: &Warnings,
   cache: &'fonts Cache,
   fonts: &'fonts Fonts,
   node: Node,
@@ -45,6 +50,7 @@ fn raster_options<'fonts>(
   images: HashMap<Arc<str>, LoadedImageSource>,
 ) -> Result<takumi_raster::RenderOptions<'fonts>, js_sys::Error> {
   let stylesheet = stylesheet(
+    warnings,
     cache,
     css_or_stylesheets(options.css.take(), options.stylesheets.take()),
     options.keyframes.take().unwrap_or_default(),
@@ -69,8 +75,6 @@ impl Renderer {
   /// Creates a new Renderer instance.
   #[wasm_bindgen(constructor)]
   pub fn new(options: Option<RendererOptionsType>) -> Result<Renderer, js_sys::Error> {
-    WarningLog::print_to_console();
-
     let options: RendererOptions = options
       .map(|options| from_value(options.into()).map_err(map_error))
       .transpose()?
@@ -192,8 +196,8 @@ impl Renderer {
     source: SourceType,
     options: Option<RenderOptionsType>,
   ) -> Result<Vec<u8>, JsValue> {
-    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
-      let (node, document_css) = read_source(source.into(), &self.sources)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
       let mut options: RenderOptions = options
         .map(|options| from_value(options.into()).map_err(map_error))
         .transpose()?
@@ -204,14 +208,19 @@ impl Renderer {
         document_css,
       );
 
-      let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
+      let images = decode_images(
+        warnings,
+        &self.cache,
+        options.images.as_deref().unwrap_or_default(),
+      );
       let fonts = self.fonts.for_render(&options.font_scope);
-      self.render_internal(&fonts, node, options, images)
+      self.render_internal(warnings, &fonts, node, options, images)
     })
   }
 
   fn render_internal(
     &self,
+    warnings: &Warnings,
     fonts: &Fonts,
     node: Node,
     options: RenderOptions,
@@ -221,8 +230,8 @@ impl Renderer {
       .format
       .unwrap_or_default()
       .raster(options.quality, options.lossless);
-    let render_options = raster_options(&self.cache, fonts, node, options, images)?;
-    let image = render(render_options).map_err(map_error)?;
+    let render_options = raster_options(warnings, &self.cache, fonts, node, options, images)?;
+    let image = render_with_warnings(render_options, warnings).map_err(map_error)?;
     let Some(format) = format else {
       return Ok(image.into_raw());
     };
@@ -240,8 +249,8 @@ impl Renderer {
     source: SourceType,
     options: Option<SvgRenderOptionsType>,
   ) -> Result<String, JsValue> {
-    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
-      let (node, document_css) = read_source(source.into(), &self.sources)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
       let mut options: RenderOptions = options
         .map(|options| from_value(options.into()).map_err(map_error))
         .transpose()?
@@ -253,10 +262,12 @@ impl Renderer {
       );
 
       let images = decode_images(
+        warnings,
         &self.cache,
         options.images.take().as_deref().unwrap_or_default(),
       );
       let stylesheet = stylesheet(
+        warnings,
         &self.cache,
         options.css.take(),
         options.keyframes.take().unwrap_or_default(),
@@ -270,7 +281,8 @@ impl Renderer {
         images,
       };
       let svg =
-        takumi_svg::render(options.svg(node, draw).map_err(map_error)?).map_err(map_error)?;
+        takumi_svg::render_with_warnings(options.svg(node, draw).map_err(map_error)?, warnings)
+          .map_err(map_error)?;
 
       Ok(svg)
     })
@@ -283,8 +295,8 @@ impl Renderer {
     source: SourceType,
     options: Option<RenderOptionsType>,
   ) -> Result<MeasuredNodeType, JsValue> {
-    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
-      let (node, document_css) = read_source(source.into(), &self.sources)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
       let mut options: RenderOptions = options
         .map(|options| from_value(options.into()).map_err(map_error))
         .transpose()?
@@ -295,12 +307,16 @@ impl Renderer {
         document_css,
       );
 
-      let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
+      let images = decode_images(
+        warnings,
+        &self.cache,
+        options.images.as_deref().unwrap_or_default(),
+      );
 
       let fonts = self.fonts.for_render(&options.font_scope);
-      let render_options = raster_options(&self.cache, &fonts, node, options, images)?;
+      let render_options = raster_options(warnings, &self.cache, &fonts, node, options, images)?;
 
-      let layout = measure(render_options).map_err(map_error)?;
+      let layout = measure_with_warnings(render_options, warnings).map_err(map_error)?;
 
       Ok(to_value(&layout).map_err(map_error)?.into())
     })
@@ -314,9 +330,9 @@ impl Renderer {
     options: Option<RenderOptionsType>,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, JsValue> {
-    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
       let listed = self.fonts.listed(fonts.map(Into::into))?;
-      let (node, document_css) = read_source(source.into(), &self.sources)?;
+      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
       let mut options: RenderOptions = options
         .map(|options| from_value(options.into()).map_err(map_error))
         .transpose()?
@@ -330,6 +346,7 @@ impl Renderer {
       retain_svg(&mut options.images);
 
       let images = decode_images(
+        warnings,
         &self.cache,
         options.images.take().as_deref().unwrap_or_default(),
       );
@@ -338,12 +355,15 @@ impl Renderer {
         listed.as_ref(),
         &options.font_scope,
       );
-      let render_options = raster_options(&self.cache, &fonts, node, options, images)?;
+      let render_options = raster_options(warnings, &self.cache, &fonts, node, options, images)?;
 
       Ok(
-        to_value(&NeedsOutput::new(needs(render_options), listed.as_ref()))
-          .map_err(map_error)?
-          .into(),
+        to_value(&NeedsOutput::new(
+          needs_with_warnings(render_options, warnings),
+          listed.as_ref(),
+        ))
+        .map_err(map_error)?
+        .into(),
       )
     })
   }
@@ -357,8 +377,8 @@ impl Renderer {
     source: SourceType,
     options: RenderOptionsType,
   ) -> Result<String, js_sys::Error> {
-    Reporter::from_options(Some(options.as_ref())).run(|| {
-      let (node, document_css) = read_source(source.into(), &self.sources)?;
+    Reporter::from_options(Some(options.as_ref())).run(|warnings| {
+      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
       let mut options: RenderOptions = from_value(options.into()).map_err(map_error)?;
 
       options.css = append_css(
@@ -372,9 +392,13 @@ impl Renderer {
         ));
       };
 
-      let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
+      let images = decode_images(
+        warnings,
+        &self.cache,
+        options.images.as_deref().unwrap_or_default(),
+      );
       let fonts = self.fonts.for_render(&options.font_scope);
-      let buffer = self.render_internal(&fonts, node, options, images)?;
+      let buffer = self.render_internal(warnings, &fonts, node, options, images)?;
 
       Ok(to_data_url(format.content_type(), &buffer))
     })
@@ -387,7 +411,7 @@ impl Renderer {
     options: RenderAnimationOptionsType,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, JsValue> {
-    Reporter::from_options(Some(options.as_ref())).run(|| {
+    Reporter::from_options(Some(options.as_ref())).run(|warnings| {
       let listed = self.fonts.listed(fonts.map(Into::into))?;
       let mut options: RenderAnimationOptions = from_value(options.into()).map_err(map_error)?;
 
@@ -399,9 +423,9 @@ impl Renderer {
         &options.font_scope,
       );
       let needs = self
-        .animation_scenes(&fonts, options)?
+        .animation_scenes(&fonts, options, warnings)?
         .into_iter()
-        .map(|(options, _)| needs(options))
+        .map(|(options, _)| needs_with_warnings(options, warnings))
         .collect::<RenderNeeds>();
 
       Ok(
@@ -415,7 +439,7 @@ impl Renderer {
   /// Renders a sequential animation timeline into a buffer.
   #[wasm_bindgen(js_name = renderAnimation, unchecked_return_type = "Uint8Array<ArrayBuffer>")]
   pub fn render_animation(&self, options: RenderAnimationOptionsType) -> Result<Vec<u8>, JsValue> {
-    Reporter::from_options(Some(options.as_ref())).run(|| {
+    Reporter::from_options(Some(options.as_ref())).run(|warnings| {
       let options: RenderAnimationOptions = from_value(options.into()).map_err(map_error)?;
 
       if let Some(reason) = options.invalid() {
@@ -429,7 +453,7 @@ impl Renderer {
         .raster(options.quality, options.lossless);
       let fonts = self.fonts.for_render(&options.font_scope);
       let scenes = self
-        .animation_scenes(&fonts, options)?
+        .animation_scenes(&fonts, options, warnings)?
         .into_iter()
         .map(|(options, duration_ms)| {
           SequentialScene::builder()
@@ -440,7 +464,8 @@ impl Renderer {
         .collect::<Vec<_>>();
 
       let mut buffer = Vec::new();
-      write_animation(&scenes, fps, format, &mut buffer).map_err(map_error)?;
+      write_animation_with_warnings(&scenes, fps, format, &mut buffer, warnings)
+        .map_err(map_error)?;
 
       Ok(buffer)
     })
@@ -453,8 +478,10 @@ impl Renderer {
     &'fonts self,
     fonts: &'fonts Fonts,
     mut options: RenderAnimationOptions,
+    warnings: &Warnings,
   ) -> Result<Vec<(takumi_raster::RenderOptions<'fonts>, u32)>, JsValue> {
     let images = decode_images(
+      warnings,
       &self.cache,
       options.images.take().as_deref().unwrap_or_default(),
     );
@@ -463,9 +490,10 @@ impl Renderer {
         .into_iter()
         .map(|scene| (scene.node, scene.duration_ms)),
       css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      read_source,
+      |source, cache| read_source(source, cache, warnings),
     )?;
     let stylesheet = stylesheet(
+      warnings,
       &self.cache,
       css,
       options.keyframes.take().unwrap_or_default(),

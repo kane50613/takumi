@@ -12,6 +12,19 @@ export function testWarnings(
   name = "render",
   initialWarnings: TakumiWarning[] = [],
 ): void {
+  test(`${name} ignores an async warning receiver that rejects`, async () => {
+    let called = false;
+    await draw("<div></div>", {
+      css: ["div { takumi-reject: 1 }"],
+      async onWarning() {
+        called = true;
+        throw new Error("receiver rejected");
+      },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(called).toBe(true);
+  });
+
   test(`${name} keeps concurrent warnings apart even if the receiver throws`, async () => {
     const printed = spyOn(console, "warn").mockImplementation(() => {});
     const drawOne = async (property: string) => {

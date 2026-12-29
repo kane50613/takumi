@@ -13,7 +13,7 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 use crate::{
-  diagnostics::{self, Warning, WarningCode},
+  diagnostics::{Warning, WarningCode, Warnings},
   resources::font::{Fonts, MatchedFace},
   style::{FontFamilyToken, GenericFamilyType},
 };
@@ -77,7 +77,7 @@ pub(crate) struct FontFallbackList {
 }
 
 impl FontFallbackList {
-  pub(crate) fn new(fonts: &Fonts, key: &FontFallbackKey) -> Self {
+  pub(crate) fn new(fonts: &Fonts, key: &FontFallbackKey, warnings: &Warnings) -> Self {
     let simple_font_data = |face: MatchedFace| {
       SimpleFontData::new(face, key.computed_size, key.specified_size).map(Rc::new)
     };
@@ -132,8 +132,13 @@ impl FontFallbackList {
       has_pending_faces: fonts.has_pending_faces(),
     };
 
-    if diagnostics::wanted(WarningCode::UnresolvedFontFamily) {
-      Self::log_missing_families(fonts, key, list.primary_simple_font_data().as_deref());
+    if warnings.wanted(WarningCode::UnresolvedFontFamily) {
+      Self::log_missing_families(
+        warnings,
+        fonts,
+        key,
+        list.primary_simple_font_data().as_deref(),
+      );
     }
 
     list
@@ -141,7 +146,12 @@ impl FontFallbackList {
 
   /// Logs the families `key` names that no loaded face has: the first, the one the style asks
   /// for, as a warning, and the rest at debug level with the family text falls back to.
-  fn log_missing_families(fonts: &Fonts, key: &FontFallbackKey, primary: Option<&SimpleFontData>) {
+  fn log_missing_families(
+    warnings: &Warnings,
+    fonts: &Fonts,
+    key: &FontFallbackKey,
+    primary: Option<&SimpleFontData>,
+  ) {
     let missing: Vec<&str> = fonts.missing_families(key).collect();
     // Blink reads `-apple-system` and `BlinkMacSystemFont` as `system-ui`, a generic family.
     let asks_for_first = matches!(
@@ -153,7 +163,7 @@ impl FontFallbackList {
             .any(|alias| name.eq_ignore_ascii_case(alias))
     );
     let later = if asks_for_first {
-      diagnostics::warn(Warning::UnresolvedFontFamily {
+      warnings.push(Warning::UnresolvedFontFamily {
         family: missing[0].to_owned(),
       });
 

@@ -19,8 +19,6 @@ use xxhash_rust::xxh3::xxh3_64;
 #[cfg(feature = "svg-raster")]
 use crate::geometry::Point;
 #[cfg(feature = "svg")]
-use crate::geometry::Size;
-#[cfg(feature = "svg")]
 use crate::layout::node::Node;
 #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
 use crate::resources::image_decoder::decoder_compiled_out;
@@ -54,6 +52,11 @@ use crate::{
     },
   },
   style::{ImageScalingAlgorithm, IntrinsicSizing, SizingContext},
+};
+#[cfg(feature = "svg")]
+use crate::{
+  diagnostics::{ParseWarnings, Warnings},
+  geometry::Size,
 };
 
 /// The log target of the warning that nothing provides an image a box names.
@@ -100,6 +103,8 @@ pub struct SvgSource {
   /// The document, drawn through the CSS cascade.
   #[cfg(feature = "svg")]
   document: Arc<SvgDocument>,
+  #[cfg(feature = "svg")]
+  pub(crate) warnings: ParseWarnings,
   /// Whether the document is an inline `svg` element, which draws in the style of its box.
   #[cfg(feature = "svg")]
   inline: bool,
@@ -291,7 +296,7 @@ impl SvgSource {
 
   /// What the document retains, estimated from its node count.
   fn document_bytes(&self) -> usize {
-    self.document.node_count() * size_of::<Node>()
+    self.document.node_count() * size_of::<Node>() + self.warnings.heap_bytes()
   }
 
   /// The SVG laid out at `viewport`, the size it is drawn at in device pixels, in the box `host`
@@ -365,6 +370,7 @@ impl SvgSource {
         current_color: host.svg_element.then_some(host.current_color),
         fonts: Some(host.fonts()),
         cache: Some(host.cache()),
+        warnings: host.warnings(),
       }
     }
   }
@@ -377,7 +383,15 @@ impl SvgSource {
   /// An inline `svg` element of an HTML document and its subtree, every attribute kept in the
   /// attribute maps, with `markup` its serialization for vector backends to embed.
   pub fn from_inline_element(root: &Node, markup: &str) -> Result<Self, ImageError> {
-    let document = SvgDocument::from_element(root)?;
+    Self::inline_with_warnings(root, markup, &Warnings::default())
+  }
+
+  pub(crate) fn inline_with_warnings(
+    root: &Node,
+    markup: &str,
+    warnings: &Warnings,
+  ) -> Result<Self, ImageError> {
+    let document = SvgDocument::from_element(root, warnings)?;
 
     Ok(Self {
       inline: true,
@@ -387,9 +401,12 @@ impl SvgSource {
 
   /// Parses SVG markup, whose rasters a cache keeps under `key`.
   fn parse(src: &str, key: Option<u64>) -> Result<Self, ImageError> {
+    let (document, warnings) =
+      ParseWarnings::record(|warnings| SvgDocument::parse_with_warnings(src, warnings));
     Ok(Self {
       key,
-      ..Self::from_document(SvgDocument::parse(src)?, src)
+      warnings,
+      ..Self::from_document(document?, src)
     })
   }
 
@@ -397,6 +414,7 @@ impl SvgSource {
   fn from_document(document: SvgDocument, src: &str) -> Self {
     Self {
       document: Arc::new(document),
+      warnings: ParseWarnings::default(),
       inline: false,
       source: Box::from(src),
       key: None,
@@ -577,7 +595,10 @@ impl FromStr for SvgSource {
   type Err = ImageError;
 
   fn from_str(src: &str) -> Result<Self, Self::Err> {
-    Self::parse(src, Some(xxh3_64(src.as_bytes())))
+    let svg = Self::parse(src, Some(xxh3_64(src.as_bytes())))?;
+    #[cfg(feature = "svg")]
+    svg.warnings.report(&Warnings::default());
+    Ok(svg)
   }
 }
 
@@ -598,8 +619,13 @@ impl ImageSource {
 
   /// Loads an image from bytes, as an SVG document when they look like one.
   pub fn from_bytes(bytes: &[u8]) -> ImageResult {
-    Self::from_svg_or_animated_bytes(bytes, || Some(xxh3_64(bytes)))
-      .unwrap_or_else(|| Self::from_still_bytes(bytes))
+    let source = Self::from_svg_or_animated_bytes(bytes, || Some(xxh3_64(bytes)))
+      .unwrap_or_else(|| Self::from_still_bytes(bytes))?;
+    #[cfg(feature = "svg")]
+    if let Self::Svg(svg) = &source {
+      svg.warnings.report(&Warnings::default());
+    }
+    Ok(source)
   }
 
   /// [`from_bytes`](Self::from_bytes), with nothing kept in a cache.
@@ -739,7 +765,8 @@ impl ImageSource {
       }),
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
       ImageSource::Animated(animated) => {
-        let sample = |time_ms| animated.sample(time_ms, width, height, image_rendering);
+        let sample =
+          |time_ms| animated.sample(time_ms, width, height, image_rendering, host.warnings());
         let source = match time_ms {
           Some(time_ms) => sample(time_ms).0,
           None => host.sample_time(sample),

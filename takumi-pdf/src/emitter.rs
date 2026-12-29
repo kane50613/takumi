@@ -19,7 +19,7 @@ use takumi_core::{
   style::BlurType,
 };
 use takumi_core::{
-  diagnostics::{self, Warning},
+  diagnostics::Warning,
   font_style::SizedFontStyle,
   geometry::{ComputedLayout as Layout, PathCommand, Point, Rect, Size},
   layout::{
@@ -224,7 +224,7 @@ impl Emitter<'_> {
       .and_then(|node| node.tag_name())
       .map_or_else(|| "an element".to_owned(), |tag| format!("<{tag}>"));
 
-    diagnostics::warn(Warning::UnsupportedValue {
+    node.context.warnings().push(Warning::UnsupportedValue {
       message: format!(
         "left out `{filter}` of the `filter` of {owner}, since a PDF cannot draw it."
       ),

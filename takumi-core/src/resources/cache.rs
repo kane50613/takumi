@@ -30,7 +30,7 @@ use xxhash_rust::xxh3::{Xxh3Builder, Xxh3Default, xxh3_64};
 #[cfg(feature = "font-face")]
 use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
 use crate::{
-  diagnostics::ParseWarnings,
+  diagnostics::{ParseWarnings, Warnings},
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
     glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey},
@@ -172,6 +172,27 @@ impl Cache {
   /// The image `bytes` hold, decoded once across concurrent misses, and kept unless `mode` is
   /// [`ImageCacheMode::None`].
   pub fn decode_image(&self, bytes: &[u8], mode: ImageCacheMode) -> ImageResult {
+    self.decode_image_with_warnings(bytes, mode, &Warnings::default())
+  }
+
+  /// Decode an image and replay the CSS diagnostics of a cached SVG.
+  pub fn decode_image_with_warnings(
+    &self,
+    bytes: &[u8],
+    mode: ImageCacheMode,
+    warnings: &Warnings,
+  ) -> ImageResult {
+    let source = self.image(bytes, mode)?;
+    #[cfg(feature = "svg")]
+    if let ImageSource::Svg(svg) = &source {
+      svg.warnings.report(warnings);
+    }
+    #[cfg(not(feature = "svg"))]
+    let _ = warnings;
+    Ok(source)
+  }
+
+  fn image(&self, bytes: &[u8], mode: ImageCacheMode) -> ImageResult {
     let hash = xxh3_64(bytes);
 
     if matches!(mode, ImageCacheMode::None) {
@@ -191,6 +212,15 @@ impl Cache {
 
   /// The stylesheet `sources` parse to, parsed once across renders that send the same CSS.
   pub fn parse_stylesheet(&self, sources: Vec<String>) -> Arc<StyleSheet> {
+    self.parse_stylesheet_with_warnings(sources, &Warnings::default())
+  }
+
+  /// Parse or reuse a sheet and replay its diagnostics into this call.
+  pub fn parse_stylesheet_with_warnings(
+    &self,
+    sources: Vec<String>,
+    output: &Warnings,
+  ) -> Arc<StyleSheet> {
     let mut hasher = Xxh3Default::new();
 
     for source in &sources {
@@ -209,12 +239,14 @@ impl Cache {
       .0
       .stylesheets
       .get_or_insert_with(hasher.digest(), || {
-        let parsed =
-          ParseWarnings::record(|| Arc::new(StyleSheet::parse_owned_list_loosy(sources)));
+        let parsed = ParseWarnings::record(|warnings| {
+          Arc::new(StyleSheet::parse_with_warnings(sources, warnings))
+        });
+        let bytes = bytes.saturating_add(parsed.1.heap_bytes());
         Ok::<_, Infallible>(Weighed::new(parsed, bytes))
       })
       .unwrap_or_else(|never| match never {});
-    warnings.report();
+    warnings.report(output);
     sheet
   }
 
@@ -1187,6 +1219,34 @@ mod tests {
     );
 
     assert!(matches!(raster, Err(ImageError::InvalidPixmapSize)));
+  }
+
+  #[test]
+  #[cfg(feature = "svg")]
+  fn a_cached_svg_reports_its_styles_to_each_render() {
+    let cache = Cache::default();
+    let svg=br#"<svg width="10" height="10"><style>rect { unknown-sheet: 1 }</style><rect style="unknown-attr: 2"/></svg>"#;
+    for _ in 0..2 {
+      let warnings = Warnings::capture();
+      cache
+        .decode_image_with_warnings(svg, ImageCacheMode::Auto, &warnings)
+        .unwrap();
+      let received = warnings.into_vec();
+      assert_eq!(received.len(), 2);
+      assert!(received[0].to_string().contains("unknown-attr"));
+      assert!(received[1].to_string().contains("unknown-sheet"));
+    }
+  }
+
+  #[test]
+  fn a_stylesheet_counts_its_parse_warnings() {
+    let cache = Cache::default();
+    let css = "div { unknown: 1 }";
+    cache.parse_stylesheet_with_warnings(vec![css.to_owned()], &Warnings::capture());
+    assert!(
+      other(&cache).current as usize
+        >= css.len() * 3 + size_of::<crate::diagnostics::Warning>() + "unknown".len()
+    );
   }
 
   #[test]

@@ -7,7 +7,7 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
   context::RenderContext,
-  diagnostics::{self, Warning, WarningCode},
+  diagnostics::{Warning, WarningCode},
   layout::{
     needs::for_each_style_image,
     node::{ImageSourceInput, Node, NodeKind, is_image_reference},
@@ -40,14 +40,14 @@ pub struct Omissions(Rc<RefCell<FxHashSet<String>>>);
 impl Omissions {
   /// Warns about what `tree` leaves out.
   pub fn report(&self, tree: &RenderNode) {
-    if !diagnostics::wanted(WarningCode::UnknownUtility)
-      && !diagnostics::wanted(WarningCode::MissingImage)
+    let warnings = tree.context.warnings();
+    if !warnings.wanted(WarningCode::UnknownUtility) && !warnings.wanted(WarningCode::MissingImage)
     {
       return;
     }
 
     for warning in self.unsaid(tree) {
-      diagnostics::warn(warning);
+      warnings.push(warning);
     }
   }
 

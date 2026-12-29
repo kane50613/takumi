@@ -15,7 +15,7 @@ use serde_wasm_bindgen::{Error as JsError, from_value};
 use takumi_core::layout::node::Node;
 use takumi_core::{
   Cache, Fonts,
-  diagnostics::{self, Warning},
+  diagnostics::{Warning, Warnings},
   resources::{
     font::{
       FontError, FontOverride, FontResource, FontSource, LoadedFont, PendingFontFace,
@@ -34,15 +34,18 @@ use crate::registrations::FontRegistrations;
 /// The node tree in `json`, failing with the message reading the tree from an object reports,
 /// which carries no line and column.
 #[cfg(feature = "json")]
-pub fn node_from_json(json: &str) -> Result<Node, String> {
-  serde_json::from_str(json).map_err(|error| {
-    let message = error.to_string();
-    let position = format!(" at line {} column {}", error.line(), error.column());
+pub fn node_from_json(json: &str, warnings: &Warnings) -> Result<Node, String> {
+  let mut de = serde_json::Deserializer::from_str(json);
+  Node::deserialize_with_warnings(&mut de, warnings)
+    .and_then(|node| de.end().map(|()| node))
+    .map_err(|error| {
+      let message = error.to_string();
+      let position = format!(" at line {} column {}", error.line(), error.column());
 
-    message
-      .strip_suffix(&position)
-      .map_or(message.clone(), str::to_owned)
-  })
+      message
+        .strip_suffix(&position)
+        .map_or(message.clone(), str::to_owned)
+    })
 }
 
 /// A font a render's `fonts` list names, described before its bytes arrive.
@@ -335,14 +338,22 @@ impl RegisteredFont {
 }
 
 /// Decodes the per-render image inputs into a `src`-keyed map, warning of and leaving out each one that fails.
-pub fn decode_images(cache: &Cache, sources: &[ImageSource]) -> HashMap<Arc<str>, DecodedImage> {
+pub fn decode_images(
+  warnings: &Warnings,
+  cache: &Cache,
+  sources: &[ImageSource],
+) -> HashMap<Arc<str>, DecodedImage> {
   sources
     .iter()
-    .filter_map(
-      |source| match cache.decode_image(&source.data, source.cache.unwrap_or_default()) {
+    .filter_map(|source| {
+      match cache.decode_image_with_warnings(
+        &source.data,
+        source.cache.unwrap_or_default(),
+        warnings,
+      ) {
         Ok(image) => Some((source.src.clone(), image)),
         Err(error) => {
-          diagnostics::warn(Warning::ImageDecodeFailed {
+          warnings.push(Warning::ImageDecodeFailed {
             src: Some(source.src.to_string()),
             frame: None,
             error: error.to_string(),
@@ -350,8 +361,8 @@ pub fn decode_images(cache: &Cache, sources: &[ImageSource]) -> HashMap<Arc<str>
 
           None
         }
-      },
-    )
+      }
+    })
     .collect()
 }
 

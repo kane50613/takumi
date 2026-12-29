@@ -10,7 +10,6 @@ use cssparser::SourceLocation;
 use rustc_hash::FxHashSet;
 use serde::{Serialize, Serializer};
 
-use crate::diagnostics::{self, Warning};
 use crate::style::{PropertyId, PropertyMask};
 
 /// Why the style parser dropped a declaration.
@@ -168,18 +167,8 @@ pub(crate) fn drop_shows(
 /// A dropped value's warning, said once, when the declarations around it reach an element.
 #[derive(Debug)]
 pub(crate) struct HeldWarning {
-  message: String,
-  said: AtomicBool,
-}
-
-impl HeldWarning {
-  pub(crate) fn say(&self) {
-    if diagnostics::first_use(&self.message, &self.said) {
-      diagnostics::warn(Warning::DroppedValue {
-        message: self.message.clone(),
-      });
-    }
-  }
+  pub(crate) message: String,
+  pub(crate) said: AtomicBool,
 }
 
 impl PartialEq for HeldWarning {

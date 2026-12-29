@@ -23,7 +23,7 @@ use super::{
   },
 };
 use crate::{
-  diagnostics::{self, Warning},
+  diagnostics::{Warning, Warnings},
   style::ImageScalingAlgorithm,
 };
 
@@ -247,7 +247,9 @@ impl AnimatedSource {
     height: u32,
     algorithm: ImageScalingAlgorithm,
   ) -> Arc<ImageBuffer> {
-    self.sample(time_ms, width, height, algorithm).0
+    self
+      .sample(time_ms, width, height, algorithm, &Warnings::default())
+      .0
   }
 
   /// [`Self::frame_at_time_covering`] with the playback time the next frame replaces it.
@@ -257,6 +259,7 @@ impl AnimatedSource {
     width: u32,
     height: u32,
     algorithm: ImageScalingAlgorithm,
+    warnings: &Warnings,
   ) -> (Arc<ImageBuffer>, u64) {
     let (index, until) = self.timing().frame_at(time_ms);
     let orientation = self.inner.orientation;
@@ -267,8 +270,8 @@ impl AnimatedSource {
     ));
 
     let image = self
-      .decode_frame(index, target)
-      .or_else(|| self.decode_frame(0, target))
+      .decode_frame(index, target, warnings)
+      .or_else(|| self.decode_frame(0, target, warnings))
       .and_then(|frame| {
         if orientation == Orientation::default() {
           return Some(frame);
@@ -279,7 +282,7 @@ impl AnimatedSource {
           .map(Arc::new)
       })
       .unwrap_or_else(|| {
-        diagnostics::warn(Warning::ImageDecodeFailed {
+        warnings.push(Warning::ImageDecodeFailed {
           src: None,
           frame: None,
           error: String::new(),
@@ -291,7 +294,12 @@ impl AnimatedSource {
   }
 
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.
-  fn decode_frame(&self, index: usize, target: DecodeTarget) -> Option<Arc<ImageBuffer>> {
+  fn decode_frame(
+    &self,
+    index: usize,
+    target: DecodeTarget,
+    warnings: &Warnings,
+  ) -> Option<Arc<ImageBuffer>> {
     if self.stands_alone(index)
       && let Some(frame) = self
         .inner
@@ -306,7 +314,7 @@ impl AnimatedSource {
       .format
       .frame(&self.inner.bytes, index, Some(target))
       .unwrap_or_else(|error| {
-        diagnostics::warn(Warning::ImageDecodeFailed {
+        warnings.push(Warning::ImageDecodeFailed {
           src: None,
           frame: Some(index),
           error: error.to_string(),

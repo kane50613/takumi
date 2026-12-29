@@ -35,6 +35,7 @@ use std::{
 #[cfg(feature = "html-svg-nodes")]
 use crate::resources::image::SvgSource;
 use crate::{
+  diagnostics::Warnings,
   form_control::InputType,
   layout::node::{
     ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, size_attribute,
@@ -466,9 +467,18 @@ pub struct StyleSheetLink {
 
 /// Parse HTML markup into a node tree, its `<style>` elements, and the style sheets it links.
 pub fn parse_html(source: &str, options: FromHtmlOptions) -> Result<ParsedHtml, HtmlError> {
+  parse_html_with_warnings(source, options, &Warnings::default())
+}
+/// Parse a document with the current call's style diagnostics.
+pub fn parse_html_with_warnings(
+  source: &str,
+  options: FromHtmlOptions,
+  warnings: &Warnings,
+) -> Result<ParsedHtml, HtmlError> {
   // Decoding drops a leading byte order mark: https://encoding.spec.whatwg.org/#decode
   let source = source.strip_prefix('\u{feff}').unwrap_or(source);
   let builder = NodeBuilder {
+    warnings,
     presets: &options.presets,
     tw_property: options.tailwind_property.as_deref().unwrap_or("tw"),
     max_depth: options.max_depth,
@@ -751,6 +761,7 @@ fn collapse(mut nodes: Vec<Node>) -> Node {
 
 /// Turns parsed DOM handles into nodes under one set of options.
 struct NodeBuilder<'a> {
+  warnings: &'a Warnings,
   presets: &'a StylePresets,
   tw_property: &'a str,
   max_depth: usize,
@@ -1022,7 +1033,9 @@ impl NodeBuilder<'_> {
     let source = str::from_utf8(&markup)
       .ok()
       .zip(root)
-      .and_then(|(markup, root)| SvgSource::from_inline_element(&root, markup).ok());
+      .and_then(|(markup, root)| {
+        SvgSource::inline_with_warnings(&root, markup, self.warnings).ok()
+      });
 
     Ok(match source {
       Some(source) => ImageSourceInput::Loaded(ImageSource::from(source)),
@@ -1071,7 +1084,7 @@ impl NodeBuilder<'_> {
       return style.clone();
     }
 
-    let style = Style::from(StyleDeclarationBlock::parse_loosy(css));
+    let style = Style::from(StyleDeclarationBlock::parse_attribute(css, self.warnings));
 
     self.styles.borrow_mut().insert(css.into(), style.clone());
     style

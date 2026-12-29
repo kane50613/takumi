@@ -49,7 +49,8 @@ use takumi_bindings_common::{
   stylesheet,
 };
 use takumi_core::{
-  html::{FromHtmlOptions, parse_html},
+  diagnostics::Warnings,
+  html::{FromHtmlOptions, parse_html_with_warnings},
   layout::node::Node,
   resources::font::{FontResource, Fonts},
   style::{CssSource, KeyframesRule, StyleSheet},
@@ -202,7 +203,7 @@ pub(crate) enum NodeSource {
 
 impl NodeSource {
   /// Reads `source`, leaving JSON text and HTML for [`NodeSource::into_parts`] to parse.
-  pub(crate) fn from_js(source: Either<String, Object>) -> Result<Self> {
+  pub(crate) fn from_js(source: Either<String, Object>, warnings: &Warnings) -> Result<Self> {
     let object = match source {
       Either::A(html) => return Ok(Self::Html(html)),
       Either::B(object) => object,
@@ -212,22 +213,25 @@ impl NodeSource {
       return Ok(Self::Json(json));
     }
 
-    deserialize_with_tracing(object).map(|node| Self::Tree(Box::new(node)))
+    Node::deserialize_with_warnings(&mut De::new(&object), warnings)
+      .map(|node| Self::Tree(Box::new(node)))
+      .map_err(map_error)
   }
 
   /// The node tree and the CSS of an HTML source's `<style>` elements. JSON fails with the
   /// message the object path reports for the same input.
   /// HTML and JSON come from `sources` when they are the text it parsed last.
-  pub(crate) fn into_parts(self, sources: &SourceCache) -> Result<ParsedSource> {
+  pub(crate) fn into_parts(self, sources: &SourceCache, output: &Warnings) -> Result<ParsedSource> {
     match self {
       Self::Tree(node) => Ok((*node, Vec::new())),
-      Self::Html(html) => sources.parse(SourceKind::Html, &html, |html| {
-        let parsed = parse_html(html, FromHtmlOptions::default()).map_err(map_error)?;
+      Self::Html(html) => sources.parse(SourceKind::Html, &html, output, |html, warnings| {
+        let parsed = parse_html_with_warnings(html, FromHtmlOptions::default(), warnings)
+          .map_err(map_error)?;
 
         Ok((parsed.node, parsed.css))
       }),
-      Self::Json(json) => sources.parse(SourceKind::Json, &json, |json| {
-        let node = node_from_json(json)
+      Self::Json(json) => sources.parse(SourceKind::Json, &json, output, |json, warnings| {
+        let node = node_from_json(json, warnings)
           .map_err(|message| Error::from_reason(format!("{}, {message}", Status::InvalidArg)))?;
 
         Ok((node, Vec::new()))
@@ -257,9 +261,14 @@ impl RenderInput {
   }
 
   /// The node tree and the stylesheet the render uses, `<style>` elements of HTML included.
-  pub(crate) fn resolve(self, state: &RendererState) -> Result<(Node, Arc<StyleSheet>)> {
-    let (node, document_css) = self.source.into_parts(&state.sources)?;
+  pub(crate) fn resolve(
+    self,
+    state: &RendererState,
+    warnings: &Warnings,
+  ) -> Result<(Node, Arc<StyleSheet>)> {
+    let (node, document_css) = self.source.into_parts(&state.sources, warnings)?;
     let stylesheet = stylesheet(
+      warnings,
       &state.cache,
       append_css(self.css, document_css),
       self.keyframes,

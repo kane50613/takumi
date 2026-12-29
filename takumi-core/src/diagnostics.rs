@@ -1,20 +1,26 @@
 //! The warnings a render gives when it goes on without something its source asks for, collected
 //! for the render that gave them.
 
-use rustc_hash::FxHashSet;
 use std::{
   cell::RefCell,
   fmt,
+  mem::{size_of_val, take},
+  rc::Rc,
   sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
   },
 };
 
-use crate::resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET};
+use rustc_hash::FxHashSet;
+
+use crate::{
+  resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET},
+  style::HeldWarning,
+};
 
 /// Something a render could not draw as its source asks, and went on without.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Warning {
   /// A class that did not resolve to a utility.
@@ -187,159 +193,297 @@ impl fmt::Display for Warning {
   }
 }
 
-#[derive(Default)]
-struct Collection {
-  warnings: Vec<Warning>,
-  held: FxHashSet<String>,
+#[derive(Debug)]
+enum Entry {
+  Immediate(Warning),
+  Matched(Arc<HeldWarning>),
 }
 
-thread_local! {
-  /// The warnings of the render running on this thread, when its caller collects them.
-  static COLLECTED: RefCell<Option<Collection>> = const { RefCell::new(None) };
-}
-
-/// Puts back the collection a [`collect`] call replaced, even when the render panics.
-struct Restore(Option<Collection>);
-
-impl Drop for Restore {
-  fn drop(&mut self) {
-    COLLECTED.with(|collected| collected.replace(self.0.take()));
+impl Entry {
+  fn into_warning(self) -> Warning {
+    match self {
+      Self::Immediate(warning) => warning,
+      Self::Matched(held) => Warning::DroppedValue {
+        message: held.message.clone(),
+      },
+    }
   }
 }
 
-/// Runs `render`, returning its output with the warnings it gave instead of logging them.
-///
-/// A render gives its warnings on the thread that calls it, so a caller collects each render's
-/// own, whatever renders run on other threads.
-pub fn collect<T>(render: impl FnOnce() -> T) -> (T, Vec<Warning>) {
-  let restore = Restore(COLLECTED.with(|collected| collected.replace(Some(Collection::default()))));
-  let output = render();
-  let collection = COLLECTED.with(RefCell::take).unwrap_or_default();
-
-  drop(restore);
-
-  (output, collection.warnings)
+#[derive(Default)]
+struct Collection {
+  entries: Vec<Entry>,
+  held: FxHashSet<String>,
+  console: bool,
+  bounded: bool,
+  omitted: usize,
 }
 
-/// Runs `render` with its warnings going to the logger, even on a thread that collects another
-/// render's: a thread waiting for its own parallel work can take up a whole other render.
-pub fn logged<T>(render: impl FnOnce() -> T) -> T {
-  let _restore = Restore(COLLECTED.with(RefCell::take));
-
-  render()
-}
-
-/// Whether to report a matched declaration to this collection, or once to the logger.
-pub(crate) fn first_use(message: &str, logged: &AtomicBool) -> bool {
-  COLLECTED.with(|slot| {
-    if let Some(collection) = slot.borrow_mut().as_mut() {
-      if collection.held.contains(message) {
-        return false;
-      }
-      collection.held.insert(message.to_owned());
-      true
-    } else {
-      !logged.swap(true, Ordering::Relaxed)
+impl Collection {
+  fn push(&mut self, entry: Entry) {
+    if self.bounded && self.entries.len() >= PARSE_LIMIT {
+      self.omitted += 1;
+      return;
     }
-  })
+    if let Entry::Matched(held) = &entry
+      && !self.held.insert(held.message.clone())
+    {
+      return;
+    }
+    self.entries.push(entry);
+  }
 }
 
-/// The warnings retained with a cached parse, shared by all its readers.
+/// A single call's receiver. Copies within the call share the same list.
+/// The default sends warnings to the logger as they occur.
 #[derive(Clone, Default)]
-#[non_exhaustive]
+pub struct Warnings(Option<Rc<RefCell<Collection>>>);
+
+impl Warnings {
+  /// Start an independent list for a call with a receiver.
+  pub fn capture() -> Self {
+    Self(Some(Rc::default()))
+  }
+
+  /// Collect for the calling environment's console, preserving print-once diagnostics.
+  pub fn console() -> Self {
+    Self(Some(Rc::new(RefCell::new(Collection {
+      console: true,
+      ..Collection::default()
+    }))))
+  }
+
+  fn include(&self, printed: &AtomicBool) -> bool {
+    self.0.as_ref().is_some_and(|list| !list.borrow().console)
+      || !printed.swap(true, Ordering::Relaxed)
+  }
+
+  /// Whether the call collects warnings or the logger handles this code.
+  pub(crate) fn wanted(&self, code: WarningCode) -> bool {
+    self.0.is_some() || log::log_enabled!(target: code.log_target(), log::Level::Warn)
+  }
+
+  /// Give this call one warning.
+  pub fn push(&self, warning: Warning) {
+    if let Some(list) = &self.0 {
+      list.borrow_mut().push(Entry::Immediate(warning));
+    } else {
+      log::warn!(target: warning.log_target(), "{warning}");
+    }
+  }
+
+  pub(crate) fn matched(&self, held: &Arc<HeldWarning>) {
+    if !self.include(&held.said) {
+      return;
+    }
+    if let Some(list) = &self.0 {
+      list.borrow_mut().push(Entry::Matched(Arc::clone(held)));
+    } else {
+      self.push(Warning::DroppedValue {
+        message: held.message.clone(),
+      });
+    }
+  }
+
+  fn finish(self) -> Vec<Entry> {
+    self
+      .0
+      .map(|list| take(&mut list.borrow_mut().entries))
+      .unwrap_or_default()
+  }
+
+  /// Finish the call and give its warnings to the binding.
+  pub fn into_vec(self) -> Vec<Warning> {
+    self.finish().into_iter().map(Entry::into_warning).collect()
+  }
+}
+
+/// The result of a frame can cross threads even though its live receiver cannot.
+pub struct FrameWarnings(Vec<Entry>);
+
+impl FrameWarnings {
+  /// Run a frame on its worker, keeping its warnings even when it fails.
+  pub fn render<T>(render: impl FnOnce(&Warnings) -> T) -> (T, Self) {
+    let warnings = Warnings::capture();
+    let output = render(&warnings);
+    (output, Self(warnings.finish()))
+  }
+}
+
+/// Replays frames in timeline order, once per distinct warning across the whole animation.
+pub struct AnimationWarnings<'a> {
+  output: &'a Warnings,
+  seen: FxHashSet<Warning>,
+}
+
+impl<'a> AnimationWarnings<'a> {
+  /// Start the animation's ordered join.
+  pub fn new(output: &'a Warnings) -> Self {
+    Self {
+      output,
+      seen: FxHashSet::default(),
+    }
+  }
+
+  /// Append the next frame's warnings, independent of the worker that rendered it.
+  pub fn append(&mut self, frame: FrameWarnings) {
+    for entry in frame.0 {
+      if let Entry::Matched(held) = &entry
+        && !self.output.include(&held.said)
+      {
+        continue;
+      }
+      let warning = entry.into_warning();
+      if self.seen.insert(warning.clone()) {
+        self.output.push(warning);
+      }
+    }
+  }
+}
+
+// Leave the last slot for the number omitted if more declarations fail.
+const PARSE_LIMIT: usize = 64;
+
+/// Diagnostics kept with a cached parse.
+#[derive(Debug, Clone, Default)]
 pub struct ParseWarnings(Option<Arc<Recorded>>);
 
+#[derive(Debug)]
 struct Recorded {
-  warnings: Vec<Warning>,
-  logged: AtomicBool,
+  warnings: Box<[Entry]>,
+  printed: AtomicBool,
 }
 
 impl ParseWarnings {
-  /// Records a parse's warnings for replay, including when the parse fails.
-  pub fn record<T>(parse: impl FnOnce() -> T) -> (T, Self) {
-    let (value, warnings) = collect(parse);
-    let recorded = if warnings.is_empty() {
-      None
-    } else {
-      Some(Arc::new(Recorded {
-        warnings,
-        logged: AtomicBool::new(false),
-      }))
-    };
+  /// Collect at most 64 diagnostics, including a final summary on overflow.
+  pub fn record<T>(parse: impl FnOnce(&Warnings) -> T) -> (T, Self) {
+    let list = Warnings(Some(Rc::new(RefCell::new(Collection {
+      bounded: true,
+      ..Collection::default()
+    }))));
+    let value = parse(&list);
+    let omitted = list.0.as_ref().map_or(0, |inner| inner.borrow().omitted);
+    let mut warnings = list.finish();
+    if omitted != 0 {
+      warnings.pop();
+      warnings.push(Entry::Immediate(Warning::UnsupportedValue { message: format!(
+        "showing the first {} parse warnings (limit {PARSE_LIMIT} including this notice). Omitted {} more.",
+        PARSE_LIMIT - 1, omitted + 1
+      ) }));
+    }
+    let recorded = (!warnings.is_empty()).then(|| {
+      Arc::new(Recorded {
+        warnings: warnings.into_boxed_slice(),
+        printed: AtomicBool::new(false),
+      })
+    });
     (value, Self(recorded))
   }
 
-  /// Gives every collector its own copy while logging at most once.
-  pub fn report(&self) {
-    if let Some(recorded) = &self.0
-      && (COLLECTED.with(|slot| slot.borrow().is_some())
-        || !recorded.logged.swap(true, Ordering::Relaxed))
-    {
-      recorded.warnings.iter().cloned().for_each(warn);
-    }
+  /// Bytes held by the shared record, list and owned text.
+  pub(crate) fn heap_bytes(&self) -> usize {
+    self.0.as_deref().map_or(0, |record| {
+      2 * size_of::<usize>()
+        + size_of_val(record)
+        + size_of_val(record.warnings.as_ref())
+        + record
+          .warnings
+          .iter()
+          .map(|entry| match entry {
+            Entry::Matched(held) => {
+              size_of::<HeldWarning>() + 2 * size_of::<usize>() + held.message.capacity()
+            }
+            Entry::Immediate(warning) => match warning {
+              Warning::UnsupportedProperty { property, .. } => property.capacity(),
+              Warning::UnresolvedFontFamily { family } => family.capacity(),
+              Warning::ImageDecodeFailed { src, error, .. } => {
+                src.as_ref().map_or(0, String::capacity) + error.capacity()
+              }
+              Warning::UnknownUtility { message }
+              | Warning::MissingImage { message }
+              | Warning::EmptyImageSource { message }
+              | Warning::DroppedValue { message }
+              | Warning::UnsupportedValue { message }
+              | Warning::InvalidCss { message } => message.capacity(),
+            },
+          })
+          .sum::<usize>()
+    })
   }
-}
 
-/// Whether a warning of kind `code` reaches anyone: a render collecting on this thread, or a logger
-/// that takes its target. A caller checks it before working out a warning that costs time to find.
-pub(crate) fn wanted(code: WarningCode) -> bool {
-  COLLECTED.with(|collected| collected.borrow().is_some())
-    || log::log_enabled!(target: code.log_target(), log::Level::Warn)
-}
-
-/// Gives `warning` to the render collecting on this thread, or logs it under `takumi::` when none
-/// is.
-pub fn warn(warning: Warning) {
-  let unclaimed = COLLECTED.with(|collected| match collected.borrow_mut().as_mut() {
-    Some(collection) => {
-      collection.warnings.push(warning);
-      None
+  /// Replay into the current call, printing a shared parse at most once.
+  pub fn report(&self, output: &Warnings) {
+    if let Some(recorded) = &self.0
+      && output.include(&recorded.printed)
+    {
+      for entry in &recorded.warnings {
+        match entry {
+          Entry::Immediate(warning) => output.push(warning.clone()),
+          Entry::Matched(held) => output.matched(held),
+        }
+      }
     }
-    None => Some(warning),
-  });
-
-  if let Some(warning) = unclaimed {
-    log::warn!(target: warning.log_target(), "{warning}");
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use std::panic::catch_unwind;
-
   use super::*;
 
   #[test]
-  fn a_logged_render_inside_a_collection_leaves_it_alone() {
-    let ((), warnings) = collect(|| {
-      logged(|| warn(decode_failure(1)));
-      warn(decode_failure(2));
-    });
-
-    assert_eq!(warnings, [decode_failure(2)]);
-  }
-
-  #[test]
-  fn collectors_do_not_consume_the_loggers_first_use() {
-    let logged = AtomicBool::new(false);
-    for _ in 0..2 {
-      collect(|| {
-        assert!(first_use("red", &logged));
-        assert!(!first_use("red", &logged));
-      });
-    }
-    assert!(first_use("red", &logged));
-    assert!(!first_use("red", &logged));
-    collect(|| assert!(first_use("red", &logged)));
-  }
-
-  #[test]
   fn a_parse_replays_to_each_collector_after_logging() {
-    let ((), parsed) = ParseWarnings::record(|| warn(decode_failure(1)));
-    parsed.report();
+    let ((), parsed) = ParseWarnings::record(|warnings| warnings.push(decode_failure(1)));
+    parsed.report(&Warnings::default());
     for _ in 0..2 {
-      let ((), warnings) = collect(|| parsed.report());
-      assert_eq!(warnings, [decode_failure(1)]);
+      let warnings = Warnings::capture();
+      parsed.report(&warnings);
+      assert_eq!(warnings.into_vec(), [decode_failure(1)]);
+    }
+  }
+
+  #[test]
+  fn joining_frames_preserves_order_and_prints_held_values_only_once() {
+    let held = Arc::new(HeldWarning {
+      message: "dropped".into(),
+      said: AtomicBool::new(false),
+    });
+    let render = |output: Warnings| {
+      let mut animation = AnimationWarnings::new(&output);
+      for index in [2, 1, 2] {
+        let (_, frame) = FrameWarnings::render(|warnings| {
+          warnings.push(decode_failure(index));
+          warnings.matched(&held);
+        });
+        animation.append(frame);
+      }
+      output.into_vec()
+    };
+    let expected = [
+      decode_failure(2),
+      Warning::DroppedValue {
+        message: "dropped".into(),
+      },
+      decode_failure(1),
+    ];
+    assert_eq!(render(Warnings::capture()), expected);
+    assert_eq!(render(Warnings::console()), expected);
+    assert_eq!(
+      render(Warnings::console()),
+      [decode_failure(2), decode_failure(1)]
+    );
+    assert_eq!(render(Warnings::capture()), expected);
+  }
+
+  #[test]
+  fn a_large_sheet_keeps_only_the_first_warnings_and_a_count() {
+    let cache = crate::Cache::default();
+    let css = format!("div {{ {} }}", "unknown: 1;".repeat(100_000));
+    for _ in 0..2 {
+      let warnings = Warnings::capture();
+      cache.parse_stylesheet_with_warnings(vec![css.clone()], &warnings);
+      let warnings = warnings.into_vec();
+      assert_eq!(warnings.len(), PARSE_LIMIT);
+      assert!(warnings.last().unwrap().to_string().contains("99937"));
     }
   }
 
@@ -349,39 +493,6 @@ mod tests {
       frame: Some(frame),
       error: "bad".into(),
     }
-  }
-
-  #[test]
-  fn collects_the_warnings_of_the_render_it_runs() {
-    let ((), warnings) = collect(|| warn(decode_failure(1)));
-
-    assert_eq!(warnings, [decode_failure(1)]);
-  }
-
-  #[test]
-  fn a_nested_render_keeps_its_own_warnings() {
-    let ((), outer) = collect(|| {
-      warn(decode_failure(1));
-
-      let ((), inner) = collect(|| warn(decode_failure(2)));
-
-      assert_eq!(inner, [decode_failure(2)]);
-      warn(decode_failure(3));
-    });
-
-    assert_eq!(outer, [decode_failure(1), decode_failure(3)]);
-  }
-
-  #[test]
-  fn a_panicking_render_puts_the_outer_collection_back() {
-    let ((), outer) = collect(|| {
-      let panicked = catch_unwind(|| collect(|| panic!("render failed")));
-
-      assert!(panicked.is_err());
-      warn(decode_failure(1));
-    });
-
-    assert_eq!(outer, [decode_failure(1)]);
   }
 
   #[test]

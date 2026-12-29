@@ -14,12 +14,17 @@ use takumi_bindings_common::{
   input::{ListedFont, ListedFonts},
   pdf::{Band, Document, MeasuredSize, PdfRenderOptions},
 };
-use takumi_core::{Fonts, layout::node::Node};
+use takumi_core::{
+  Fonts,
+  diagnostics::{ParseWarnings, Warnings},
+  layout::node::Node,
+};
 
 use crate::{
   NodeSource, map_error,
   needs_task::with_listed,
   renderer::{PdfMeasuredSize, RenderNeeds, RendererState},
+  warning::Work,
 };
 
 /// A band as the caller writes it, its HTML left for the worker to parse.
@@ -28,7 +33,7 @@ pub(crate) enum BandInput {
   #[default]
   Off,
   Html(String),
-  Tree(Box<Node>),
+  Tree(Box<Node>, ParseWarnings),
 }
 
 impl<'de> Deserialize<'de> for BandInput {
@@ -55,8 +60,10 @@ impl<'de> Deserialize<'de> for BandInput {
       }
 
       fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<BandInput, A::Error> {
-        Node::deserialize(MapAccessDeserializer::new(map))
-          .map(|node| BandInput::Tree(Box::new(node)))
+        let (node, diagnostics) = ParseWarnings::record(|warnings| {
+          Node::deserialize_with_warnings(MapAccessDeserializer::new(map), warnings)
+        });
+        node.map(|node| BandInput::Tree(Box::new(node), diagnostics))
       }
     }
 
@@ -85,36 +92,44 @@ impl PdfJob {
   }
 
   /// The document with its main tree and bands parsed.
-  fn document(&mut self) -> Result<Document<BandInput>> {
+  fn document(&mut self, warnings: &Warnings) -> Result<Document<BandInput>> {
     let Some((source, options)) = self.input.take() else {
       return Err(Error::from_reason("this PDF job already used its input"));
     };
 
-    Document::read(source.into_parts(&self.state.sources)?, options, |band| {
-      Ok(match band {
-        BandInput::Off => (Band::Off, Vec::new()),
-        BandInput::Tree(node) => (Band::Node(node.clone()), Vec::new()),
-        BandInput::Html(html) => {
-          let (node, css) = NodeSource::Html(html.clone()).into_parts(&self.state.bands)?;
+    Document::read(
+      source.into_parts(&self.state.sources, warnings)?,
+      options,
+      |band| {
+        Ok(match band {
+          BandInput::Off => (Band::Off, Vec::new()),
+          BandInput::Tree(node, diagnostics) => {
+            diagnostics.report(warnings);
+            (Band::Node(node.clone()), Vec::new())
+          }
+          BandInput::Html(html) => {
+            let (node, css) =
+              NodeSource::Html(html.clone()).into_parts(&self.state.bands, warnings)?;
 
-          (node.into(), css)
-        }
-      })
-    })
+            (node.into(), css)
+          }
+        })
+      },
+    )
   }
 }
 
 pub struct PdfRenderTask(pub(crate) PdfJob);
 
-impl Task for PdfRenderTask {
+impl Work for PdfRenderTask {
   type Output = Vec<u8>;
   type JsValue = Uint8Array;
 
-  fn compute(&mut self) -> Result<Self::Output> {
-    let document = self.0.document()?;
+  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
+    let document = self.0.document(warnings)?;
 
     document
-      .render(&self.0.fonts, &self.0.state.cache)
+      .render(&self.0.fonts, &self.0.state.cache, warnings)
       .map_err(map_error)
   }
 
@@ -125,15 +140,15 @@ impl Task for PdfRenderTask {
 
 pub struct PdfMeasureTask(pub(crate) PdfJob);
 
-impl Task for PdfMeasureTask {
+impl Work for PdfMeasureTask {
   type Output = MeasuredSize;
   type JsValue = PdfMeasuredSize;
 
-  fn compute(&mut self) -> Result<Self::Output> {
-    let document = self.0.document()?;
+  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
+    let document = self.0.document(warnings)?;
 
     document
-      .measure(&self.0.fonts, &self.0.state.cache)
+      .measure(&self.0.fonts, &self.0.state.cache, warnings)
       .map_err(map_error)
   }
 
@@ -166,15 +181,15 @@ impl PdfNeedsTask {
   }
 }
 
-impl Task for PdfNeedsTask {
+impl Work for PdfNeedsTask {
   type Output = takumi_raster::RenderNeeds;
   type JsValue = RenderNeeds;
 
-  fn compute(&mut self) -> Result<Self::Output> {
-    let document = self.job.document()?;
+  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
+    let document = self.job.document(warnings)?;
 
     document
-      .needs(&self.job.fonts, &self.job.state.cache)
+      .needs(&self.job.fonts, &self.job.state.cache, warnings)
       .map_err(map_error)
   }
 

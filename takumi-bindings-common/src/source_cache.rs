@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
-use takumi_core::{diagnostics::ParseWarnings, layout::node::Node};
+use takumi_core::{
+  diagnostics::{ParseWarnings, Warnings},
+  layout::node::Node,
+};
 
 /// What a source text holds: the node tree, and the CSS of its `<style>` elements.
 pub type ParsedSource = (Node, Vec<String>);
@@ -35,18 +38,19 @@ impl SourceCache {
     &self,
     kind: SourceKind,
     text: &str,
-    parse: impl FnOnce(&str) -> Result<ParsedSource, E>,
+    output: &Warnings,
+    parse: impl FnOnce(&str, &Warnings) -> Result<ParsedSource, E>,
   ) -> Result<ParsedSource, E> {
     if let Some(held) = &*self.0.load()
       && held.kind == kind
       && *held.text == *text
     {
-      held.warnings.report();
+      held.warnings.report(output);
       return Ok(held.parsed.clone());
     }
 
-    let (parsed, warnings) = ParseWarnings::record(|| parse(text));
-    warnings.report();
+    let (parsed, warnings) = ParseWarnings::record(|warnings| parse(text, warnings));
+    warnings.report(output);
     let parsed = parsed?;
 
     self.0.store(Some(Arc::new(CachedSource {
@@ -70,15 +74,23 @@ mod tests {
   fn parses_the_same_text_once() {
     let cache = SourceCache::default();
     let parses = Cell::new(0);
-    let parse = |text: &str| -> Result<ParsedSource, ()> {
+    let parse = |text: &str, _: &Warnings| -> Result<ParsedSource, ()> {
       parses.set(parses.get() + 1);
       Ok((Node::text(text), Vec::new()))
     };
 
-    cache.parse(SourceKind::Json, "a", parse).unwrap();
-    cache.parse(SourceKind::Json, "a", parse).unwrap();
-    cache.parse(SourceKind::Html, "a", parse).unwrap();
-    cache.parse(SourceKind::Json, "b", parse).unwrap();
+    cache
+      .parse(SourceKind::Json, "a", &Warnings::default(), parse)
+      .unwrap();
+    cache
+      .parse(SourceKind::Json, "a", &Warnings::default(), parse)
+      .unwrap();
+    cache
+      .parse(SourceKind::Html, "a", &Warnings::default(), parse)
+      .unwrap();
+    cache
+      .parse(SourceKind::Json, "b", &Warnings::default(), parse)
+      .unwrap();
 
     assert_eq!(parses.get(), 3);
   }

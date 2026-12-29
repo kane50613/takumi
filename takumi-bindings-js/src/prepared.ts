@@ -384,6 +384,29 @@ async function loadReached<TFamily extends RegisteredFamilyLike>(
   }
 }
 
+function svgs(entries: ImageSource[]): ImageSource[] {
+  return entries.filter(({ data }) => mayBeSvg(data));
+}
+
+// The prepared source outlives the call that supplies its first warning receiver.
+function sourceReader(
+  needs: SourceReader,
+  request: NeedsRequest,
+  entries: ImageSource[],
+): PreparedState<unknown, unknown>["reread"] {
+  return (failed, signal, receiver) =>
+    needs(
+      {
+        ...request,
+        ...bindingWarnings(receiver, "needs"),
+        fonts: listedWithout(request.fonts, failed),
+        images: svgs(entries),
+        fontScope: fontScope(request.fontScope.listed, failed),
+      },
+      signal,
+    );
+}
+
 async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   registry: FontRegistry<TFamily>,
   source: TSource,
@@ -453,9 +476,8 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const loaded = fetchMissing ? await loadImages((await read()).images) : provided;
   const entries: ImageSource[] = loaded.map((image) => ({ cache, ...image }));
   // An SVG goes into the read, so its text and `@font-face` files count. A bitmap changes no read.
-  const svgs = () => entries.filter(({ data }) => mayBeSvg(data));
   const readWithImages = () => {
-    const images = svgs();
+    const images = svgs(entries);
 
     return images.length > 0 ? readNeeds({ ...request, images }) : read();
   };
@@ -508,21 +530,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   const failedFontFiles: string[] = [];
   const fontFetch = { ...fetchOptions, fetchCache };
   const fetch = { ...fontFetch, signal };
-  const reread = (
-    failed: string[],
-    signal: AbortSignal | undefined,
-    receiver?: WarningOptions["onWarning"],
-  ) =>
-    needs(
-      {
-        ...request,
-        ...bindingWarnings(receiver, "needs"),
-        fonts: listedWithout(listed, failed),
-        images: svgs(),
-        fontScope: fontScope(listedKeys, failed),
-      },
-      signal,
-    );
+  const reread = sourceReader(needs, request, entries);
   /** Loads every font of `fonts` as the render does, then calls `use` with the families it falls back through. */
   const resolveFonts = <T>(
     fonts: FontLoader[] | undefined,
@@ -554,7 +562,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
         needs(
           {
             ...bindingWarnings(onWarning, "needs"),
-            images: svgs(),
+            images: svgs(entries),
             fontFamilies: resolved,
             fontScope: fontScope(keys, failedFontFiles),
             graphemeImages: request.graphemeImages,

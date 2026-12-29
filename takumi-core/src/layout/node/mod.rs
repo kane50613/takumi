@@ -217,7 +217,11 @@ impl ImageSourceInput {
   pub fn resolve(&self, context: &RenderContext) -> ImageResult {
     match self {
       Self::Url(src) => resolve_image(src, context),
-      Self::Buffer(data) => context.cache().decode_image(data, ImageCacheMode::Auto),
+      Self::Buffer(data) => {
+        context
+          .cache()
+          .decode_image_with_warnings(data, ImageCacheMode::Auto, context.warnings())
+      }
       Self::Rgba(raw) => Ok(raw.source.clone()),
       Self::Loaded(source) => Ok(source.clone()),
     }

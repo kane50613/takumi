@@ -50,7 +50,7 @@ mod text;
 
 use std::{borrow::Cow, fmt::NumBuffer, io, mem, rc::Rc, str, sync::Arc};
 
-pub use render::{SvgOptions, render};
+pub use render::{SvgOptions, render, render_with_warnings};
 use rustc_hash::FxHashMap;
 use takumi_core::{
   context::RenderContext,

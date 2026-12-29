@@ -481,6 +481,7 @@ mod tests {
       font_families: None,
       lang: None,
       omissions: Omissions::default(),
+      warnings: Default::default(),
     };
     let mut documents = synthetic_documents();
 
@@ -549,6 +550,7 @@ mod tests {
       font_families: None,
       lang: None,
       omissions: Omissions::default(),
+      warnings: Default::default(),
     };
     let frame = |height| {
       PageFrame::resolve(

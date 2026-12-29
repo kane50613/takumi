@@ -5,6 +5,7 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 use takumi_core::{
   Fonts,
   context::RenderContext,
+  diagnostics::Warnings,
   geometry::{NodeId, Size},
   layout::{
     inline::GraphemeImages,
@@ -44,11 +45,13 @@ pub(crate) struct TreeInputs<'g> {
   pub(crate) font_families: Option<FontFamily>,
   pub(crate) lang: Option<Lang>,
   pub(crate) omissions: Omissions,
+  pub(crate) warnings: Warnings,
 }
 
 impl TreeInputs<'_> {
   pub(crate) fn context(&self, viewport: Viewport) -> RenderContext {
     RenderContext::builder()
+      .warnings(self.warnings.clone())
       .fonts(
         self
           .fonts

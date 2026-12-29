@@ -12,6 +12,7 @@ use crate::style::{
 };
 use crate::{
   Xxh3HashSet,
+  diagnostics::Warnings,
   error::StyleSheetParseError,
   matching::RuleIndex,
   style::{
@@ -253,7 +254,7 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Self::parse_with_mode(stylesheets, false)
+    Self::parse_with_mode(stylesheets, false, &Warnings::default())
   }
 
   /// Parses a list of stylesheets while discarding invalid rules.
@@ -262,12 +263,19 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Self::parse_with_mode(stylesheets, true).unwrap_or_default()
+    Self::parse_with_mode(stylesheets, true, &Warnings::default()).unwrap_or_default()
   }
 
   /// Parses a list of owned stylesheets while discarding invalid rules.
   pub fn parse_owned_list_loosy(stylesheets: Vec<String>) -> Self {
     Self::parse_list_loosy(stylesheets)
+  }
+
+  pub(crate) fn parse_with_warnings(
+    sources: impl IntoIterator<Item = impl AsRef<str>>,
+    warnings: &Warnings,
+  ) -> Self {
+    Self::parse_with_mode(sources, true, warnings).unwrap_or_default()
   }
 
   /// Parses a stylesheet.
@@ -285,12 +293,14 @@ impl StyleSheet {
   pub(super) fn parse_with_mode<S: AsRef<str>>(
     stylesheets: impl IntoIterator<Item = S>,
     lossy: bool,
+    warnings: &Warnings,
   ) -> Result<Self, StyleSheetParseError> {
     let mut fragment = StyleSheetFragment::default();
 
     for css in stylesheets {
       let mut parser = Parser::new(css.as_ref());
       let mut rule_parser = RuleParser {
+        warnings: warnings.clone(),
         current_layer: None,
         style_owner: None,
         lossy,

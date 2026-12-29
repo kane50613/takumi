@@ -20,9 +20,9 @@ use takumi_bindings_common::{
   registrations::Retention,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
-  warning::{Reporter, WarningLog},
+  warning::Reporter,
 };
-use takumi_core::{layout::node::Node, resources::cache::Cache};
+use takumi_core::{diagnostics::Warnings, layout::node::Node, resources::cache::Cache};
 use wasm_bindgen::prelude::*;
 
 /// The heap, grown a part of the memory at a time.
@@ -114,8 +114,9 @@ impl PdfRenderer {
     &self,
     node: NodeType,
     options: PdfRenderOptions<BandInput>,
+    warnings: &Warnings,
   ) -> Result<Document<BandInput>, js_sys::Error> {
-    let source = read_source(node.into(), &self.sources)?;
+    let source = read_source(node.into(), &self.sources, warnings)?;
 
     Document::read(source, options, |BandInput(value)| {
       match value.as_bool() {
@@ -124,13 +125,17 @@ impl PdfRenderer {
           "a band is a node, HTML, or false; true names nothing",
         )),
         None if value.is_string() => {
-          let (node, css) = read_source(value.clone(), &self.bands)?;
+          let (node, css) = read_source(value.clone(), &self.bands, warnings)?;
 
           Ok((node.into(), css))
         }
         // Read anew each time, since a caller may change the object between renders.
         None => {
-          let node: Node = from_value(value.clone()).map_err(map_error)?;
+          let node = Node::deserialize_with_warnings(
+            serde_wasm_bindgen::Deserializer::from(value.clone()),
+            warnings,
+          )
+          .map_err(map_error)?;
 
           Ok((node.into(), Vec::new()))
         }
@@ -156,8 +161,6 @@ impl PdfRenderer {
   /// Creates a renderer with the bundled last-resort fonts.
   #[wasm_bindgen(constructor)]
   pub fn new(options: Option<RendererOptionsType>) -> Result<PdfRenderer, js_sys::Error> {
-    WarningLog::print_to_console();
-
     let options: RendererOptions = read_options(options)?;
     let cache = options.cache();
 
@@ -278,13 +281,13 @@ impl PdfRenderer {
     node: NodeType,
     options: Option<PdfRenderOptionsType>,
   ) -> Result<Vec<u8>, js_sys::Error> {
-    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
       let options: PdfRenderOptions<_> = read_options(options)?;
       let fonts = self.fonts.for_render(&options.font_scope);
 
       self
-        .read_document(node, options)?
-        .render(&fonts, &self.cache)
+        .read_document(node, options, warnings)?
+        .render(&fonts, &self.cache, warnings)
         .map_err(map_error)
     })
   }
@@ -298,12 +301,12 @@ impl PdfRenderer {
     node: NodeType,
     options: Option<MeasureOptionsType>,
   ) -> Result<MeasuredSizeType, js_sys::Error> {
-    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
       let options: PdfRenderOptions<_> = read_options(options)?;
       let fonts = self.fonts.for_render(&options.font_scope);
       let measured = self
-        .read_document(node, options)?
-        .measure(&fonts, &self.cache)
+        .read_document(node, options, warnings)?
+        .measure(&fonts, &self.cache, warnings)
         .map_err(map_error)?;
 
       Ok(
@@ -325,7 +328,7 @@ impl PdfRenderer {
     options: Option<PdfRenderOptionsType>,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, js_sys::Error> {
-    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
       let listed = self.fonts.listed(fonts.map(Into::into))?;
       let mut options: PdfRenderOptions<_> = read_options(options)?;
       let fonts = self.fonts.for_needs(
@@ -334,8 +337,8 @@ impl PdfRenderer {
         &options.font_scope,
       );
       let needs = self
-        .read_document(node, options)?
-        .needs(&fonts, &self.cache)
+        .read_document(node, options, warnings)?
+        .needs(&fonts, &self.cache, warnings)
         .map_err(map_error)?;
 
       Ok(

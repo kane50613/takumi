@@ -8,6 +8,7 @@ use serde::{
 };
 
 use crate::{
+  diagnostics::Warnings,
   layout::node::{
     ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Name, Names, Node, NodeKind, NodeMetadata,
     RgbaImage, Tag, TextData, sorted_attributes,
@@ -17,9 +18,21 @@ use crate::{
 
 impl<'de> Deserialize<'de> for Node {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    Node::deserialize_with_warnings(deserializer, &Warnings::default())
+  }
+}
+impl Node {
+  /// Read a node tree and give its style diagnostics to this call.
+  pub fn deserialize_with_warnings<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    warnings: &Warnings,
+  ) -> Result<Self, D::Error> {
     NodeSeed {
       depth: 0,
-      tree: &TreeInput::default(),
+      tree: &TreeInput {
+        warnings: warnings.clone(),
+        ..TreeInput::default()
+      },
     }
     .deserialize(deserializer)
   }
@@ -83,6 +96,7 @@ impl<'de> Deserialize<'de> for NodeKind {
 /// What a node tree's nodes share as they are read.
 #[derive(Default)]
 struct TreeInput {
+  warnings: Warnings,
   /// The element and attribute names read so far.
   names: Names,
   /// The CSS values its styles parsed so far.
@@ -163,7 +177,7 @@ impl<'de> Visitor<'de> for Children<'_> {
 }
 
 /// A node's `style` or `preset`: absent, `null`, or a style object.
-struct OptionalStyle<'v>(&'v ParsedValues);
+struct OptionalStyle<'v>(&'v TreeInput);
 
 impl<'de> DeserializeSeed<'de> for OptionalStyle<'_> {
   type Value = Option<Style>;
@@ -189,7 +203,9 @@ impl<'de> Visitor<'de> for OptionalStyle<'_> {
   }
 
   fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    StyleSeed(self.0).deserialize(deserializer).map(Some)
+    StyleSeed(&self.0.values, &self.0.warnings)
+      .deserialize(deserializer)
+      .map(Some)
   }
 }
 
@@ -331,14 +347,10 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
           fields.metadata.attributes = map.next_value_seed(OptionalAttributes(&self.tree.names))?;
         }
         NodeField::Preset => {
-          fields.metadata.preset = map
-            .next_value_seed(OptionalStyle(&self.tree.values))?
-            .map(Arc::new);
+          fields.metadata.preset = map.next_value_seed(OptionalStyle(self.tree))?.map(Arc::new);
         }
         NodeField::Style => {
-          fields.metadata.style = map
-            .next_value_seed(OptionalStyle(&self.tree.values))?
-            .map(Box::new);
+          fields.metadata.style = map.next_value_seed(OptionalStyle(self.tree))?.map(Box::new);
         }
         NodeField::Tw => fields.metadata.tw = map.next_value()?,
         NodeField::Dir => fields.metadata.dir = map.next_value()?,

@@ -1,6 +1,6 @@
 use std::{borrow::Cow, str::FromStr, sync::Arc};
 
-use crate::diagnostics::{self, Warning};
+use crate::diagnostics::{Warning, Warnings};
 use crate::error::StyleDeclarationBlockParseError;
 use cssparser::{Delimiter, Parser, RuleBodyParser};
 use smallvec::SmallVec;
@@ -214,7 +214,11 @@ impl StyleDeclarationBlock {
   }
 
   /// Warns of each of `dropped` whose loss shows beside what the object did set.
-  pub(in crate::style) fn warn_of_dropped(&self, dropped: Vec<DroppedObjectValue>) {
+  pub(in crate::style) fn warn_of_dropped(
+    &self,
+    warnings: &Warnings,
+    dropped: Vec<DroppedObjectValue>,
+  ) {
     if dropped.is_empty() {
       return;
     }
@@ -234,7 +238,7 @@ impl StyleDeclarationBlock {
         .any(|prefix| key.starts_with(prefix));
 
       if !prefixed && drop_shows(&key, property, &value, &set) {
-        diagnostics::warn(Warning::InvalidCss { message });
+        warnings.push(Warning::InvalidCss { message });
       }
     }
   }
@@ -465,9 +469,13 @@ impl StyleDeclarationBlock {
 
   /// Parses a declaration list as a `style` attribute is read, dropping only the declarations that fail.
   pub fn parse_loosy(input: &str) -> Self {
+    Self::parse_attribute(input, &Warnings::default())
+  }
+  pub(crate) fn parse_attribute(input: &str, warnings: &Warnings) -> Self {
     let origin = DeclarationOrigin::StyleAttribute;
     let mut parser = Parser::new(input);
     let mut declaration_parser = StyleDeclarationParser {
+      warnings,
       origin,
       takes_important: true,
     };
@@ -486,7 +494,7 @@ impl StyleDeclarationBlock {
     let set = block.longhands();
 
     for warning in dropped.report(&set, &mut block.ignored) {
-      warning.say();
+      warnings.matched(&warning);
     }
     block
   }
@@ -498,6 +506,7 @@ impl FromStr for StyleDeclarationBlock {
   fn from_str(input: &str) -> Result<Self, Self::Err> {
     let mut parser = Parser::new(input);
     let mut declaration_parser = StyleDeclarationParser {
+      warnings: &Warnings::default(),
       origin: DeclarationOrigin::StyleAttribute,
       takes_important: true,
     };

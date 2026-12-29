@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, io, rc::Rc, slice, sync::Arc};
 
+use takumi_core::diagnostics::Warnings;
 use takumi_core::{
   Fonts,
   context::RenderContext,
@@ -80,9 +81,15 @@ pub struct SvgOptions<'g> {
 
 /// Renders a node tree to a vector SVG string.
 pub fn render(options: SvgOptions<'_>) -> Result<String> {
+  render_with_warnings(options, &Warnings::default())
+}
+/// Render with the current call's diagnostics.
+#[doc(hidden)]
+pub fn render_with_warnings(options: SvgOptions<'_>, warnings: &Warnings) -> Result<String> {
   let viewport = options.viewport;
 
   let context = RenderContext::builder()
+    .warnings(warnings.clone())
     .fonts(
       options
         .fonts

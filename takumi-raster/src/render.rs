@@ -1,5 +1,6 @@
 use std::{collections::HashMap, mem, rc::Rc, sync::Arc};
 
+use takumi_core::diagnostics::{AnimationWarnings, FrameWarnings, Warnings};
 pub use takumi_core::layout::{
   measure::{MeasuredNode, MeasuredTextRun},
   needs::RenderNeeds,
@@ -124,9 +125,12 @@ pub struct SequentialScene<'g> {
 impl RenderOptions<'_> {
   /// The render context a node lays out under, taking these options' images.
   pub fn take_render_context(&mut self) -> RenderContext {
+    self.context_with_warnings(&Warnings::default())
+  }
+  fn context_with_warnings(&mut self, warnings: &Warnings) -> RenderContext {
     let images = Rc::new(mem::take(&mut self.images));
 
-    self.render_context(self.fonts_snapshot(), images, self.time_ms)
+    self.render_context(self.fonts_snapshot(), images, self.time_ms, warnings)
   }
 
   fn fonts_snapshot(&self) -> FontsSnapshot {
@@ -142,8 +146,10 @@ impl RenderOptions<'_> {
     fonts: FontsSnapshot,
     images: Rc<HashMap<Arc<str>, ImageSource>>,
     time_ms: u64,
+    warnings: &Warnings,
   ) -> RenderContext {
     RenderContext::builder()
+      .warnings(warnings.clone())
       .fonts(fonts)
       .sizing(SizingContext::builder().viewport(self.viewport).build())
       .images(images)
@@ -162,8 +168,16 @@ impl RenderOptions<'_> {
 }
 
 /// Measures the layout of a node.
-pub fn measure<'g>(mut options: RenderOptions<'g>) -> Result<MeasuredNode> {
-  let render_context = options.take_render_context();
+pub fn measure<'g>(options: RenderOptions<'g>) -> Result<MeasuredNode> {
+  measure_with_warnings(options, &Warnings::default())
+}
+/// Like [`measure`], reporting to the current binding call.
+#[doc(hidden)]
+pub fn measure_with_warnings<'g>(
+  mut options: RenderOptions<'g>,
+  warnings: &Warnings,
+) -> Result<MeasuredNode> {
+  let render_context = options.context_with_warnings(warnings);
   let root = RenderNode::from_node(&render_context, options.node);
   let layout_results = LayoutResults::compute_document(&root, options.viewport.into());
 
@@ -184,15 +198,28 @@ pub fn uncovered_characters<'g>(mut options: RenderOptions<'g>) -> Result<Vec<ch
 }
 
 /// What a node needs before it renders: the images it looks up by URL and the pending fonts its text loads.
-pub fn needs(mut options: RenderOptions<'_>) -> RenderNeeds {
-  let render_context = options.take_render_context();
+pub fn needs(options: RenderOptions<'_>) -> RenderNeeds {
+  needs_with_warnings(options, &Warnings::default())
+}
+/// Like [`needs`], reporting to the current binding call.
+#[doc(hidden)]
+pub fn needs_with_warnings(mut options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
+  let render_context = options.context_with_warnings(warnings);
 
   RenderNode::from_node(&render_context, options.node).needs()
 }
 
 /// Renders a node to an image.
-pub fn render<'g>(mut options: RenderOptions<'g>) -> Result<Bitmap> {
-  let render_context = options.take_render_context();
+pub fn render<'g>(options: RenderOptions<'g>) -> Result<Bitmap> {
+  render_with_warnings(options, &Warnings::default())
+}
+/// Like [`render`], reporting to the current binding call.
+#[doc(hidden)]
+pub fn render_with_warnings<'g>(
+  mut options: RenderOptions<'g>,
+  warnings: &Warnings,
+) -> Result<Bitmap> {
+  let render_context = options.context_with_warnings(warnings);
 
   render_with_context(
     &render_context,
@@ -295,27 +322,26 @@ pub(crate) struct PreparedScene<'a, 'g> {
   scene: &'a SequentialScene<'g>,
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
-  omissions: Omissions,
 }
 
 impl<'a, 'g> PreparedScene<'a, 'g> {
-  fn new(scene: &'a SequentialScene<'g>, omissions: Omissions) -> Self {
+  fn new(scene: &'a SequentialScene<'g>) -> Self {
     Self {
-      omissions,
       fonts: scene.options.fonts_snapshot(),
       images: Rc::new(scene.options.images.clone()),
       scene,
     }
   }
 
-  fn render_at_time(&self, time_ms: u64) -> Result<Sample> {
+  fn render_at_time(&self, time_ms: u64, warnings: &Warnings) -> Result<Sample> {
     let options = &self.scene.options;
-    let render_context = options.render_context(self.fonts.clone(), self.images.clone(), time_ms);
+    let render_context =
+      options.render_context(self.fonts.clone(), self.images.clone(), time_ms, warnings);
     let image = render_with_context(
       &render_context,
       options.node.clone(),
       options.viewport,
-      &self.omissions,
+      &Omissions::default(),
     )?;
 
     Ok(Sample {
@@ -329,12 +355,7 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
 pub(crate) fn prepare_scenes<'a, 'g>(
   scenes: &'a [SequentialScene<'g>],
 ) -> Vec<PreparedScene<'a, 'g>> {
-  let omissions = Omissions::default();
-
-  scenes
-    .iter()
-    .map(|scene| PreparedScene::new(scene, omissions.clone()))
-    .collect()
+  scenes.iter().map(PreparedScene::new).collect()
 }
 
 /// A frame's scene, the time into it, and how long it shows. Computed from the timeline and
@@ -434,16 +455,23 @@ impl HeldSample {
 }
 
 /// Renders the scene of the given [`FrameSpan`] at its time.
-pub(crate) fn render_span(prepared: &[PreparedScene<'_, '_>], span: FrameSpan) -> Result<Sample> {
-  prepared[span.scene].render_at_time(span.local_time_ms)
+pub(crate) fn render_span(
+  prepared: &[PreparedScene<'_, '_>],
+  span: FrameSpan,
+) -> (Result<Sample>, FrameWarnings) {
+  FrameWarnings::render(|warnings| {
+    prepared[span.scene].render_at_time(span.local_time_ms, warnings)
+  })
 }
 
 /// The frames of `spans` in order, painting only where one can differ from the last painted.
 pub(crate) fn sequential_frames<'a>(
   scenes: &'a [SequentialScene<'_>],
   spans: &'a [FrameSpan],
+  warnings: &'a Warnings,
 ) -> impl Iterator<Item = Result<AnimationFrame>> + 'a {
   let prepared = prepare_scenes(scenes);
+  let mut join = AnimationWarnings::new(warnings);
   let mut held = HeldSample::default();
 
   spans.iter().enumerate().map(move |(index, &span)| {
@@ -451,7 +479,9 @@ pub(crate) fn sequential_frames<'a>(
       return Ok(frame);
     }
 
-    let sample = render_span(&prepared, span)?;
+    let (sample, frame) = render_span(&prepared, span);
+    join.append(frame);
+    let sample = sample?;
 
     Ok(held.keep(span, sample, spans.get(index + 1)))
   })
@@ -465,7 +495,7 @@ pub fn render_animation<'g>(
   scenes: &[SequentialScene<'g>],
   fps: u32,
 ) -> Result<Vec<AnimationFrame>> {
-  sequential_frames(scenes, &frame_spans(scenes, fps)).collect()
+  sequential_frames(scenes, &frame_spans(scenes, fps), &Warnings::default()).collect()
 }
 
 fn total_sequence_duration<'g>(scenes: &[SequentialScene<'g>]) -> u64 {

@@ -14,6 +14,7 @@ use typed_builder::TypedBuilder;
 use crate::{resources::font::Fonts, viewport::Viewport};
 
 use crate::{
+  diagnostics::Warnings,
   font_style::ExpandedFamilies,
   fonts::{
     font::Font,
@@ -33,6 +34,7 @@ use crate::{
 
 /// What every context of one render shares.
 struct RenderShared {
+  warnings: Warnings,
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
   grapheme_images: GraphemeImages,
@@ -56,6 +58,8 @@ struct RenderShared {
   build_method(into = RenderContext)
 )]
 pub struct RenderContextInit {
+  #[builder(default)]
+  warnings: Warnings,
   fonts: FontsSnapshot,
   sizing: SizingContext,
   #[builder(default = Affine::IDENTITY)]
@@ -109,6 +113,7 @@ impl From<RenderContextInit> for RenderContext {
   fn from(init: RenderContextInit) -> Self {
     Self {
       shared: Rc::new(RenderShared {
+        warnings: init.warnings,
         #[cfg(feature = "font-face")]
         fonts: init.fonts.with_font_faces(
           &init.stylesheet,
@@ -210,9 +215,13 @@ pub struct RenderContext {
 
 /// A [`RenderContextBuilder`] with nothing set yet.
 type UnsetRenderContextBuilder =
-  RenderContextBuilder<((), (), (), (), (), (), (), (), (), (), (), (), ())>;
+  RenderContextBuilder<((), (), (), (), (), (), (), (), (), (), (), (), (), ())>;
 
 impl RenderContext {
+  /// The diagnostics of this call, shared with its child boxes.
+  pub fn warnings(&self) -> &Warnings {
+    &self.shared.warnings
+  }
   /// Starts a root context; `fonts` and `sizing` are required.
   pub fn builder() -> UnsetRenderContextBuilder {
     RenderContextInit::builder()
@@ -349,7 +358,10 @@ impl RenderContext {
 
   /// Blink's `FontFallbackMap::Get`: the fallback list `key` names, shared across the render.
   pub(crate) fn font_fallback_list(&self, key: &FontFallbackKey) -> Rc<FontFallbackList> {
-    self.shared.font_fallback_map.get(&self.shared.fonts, key)
+    self
+      .shared
+      .font_fallback_map
+      .get(&self.shared.fonts, key, self.warnings())
   }
 
   /// Blink's `CreateAnonymousStyleWithDisplay`, keeping the parent's applied text decorations.

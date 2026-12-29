@@ -23,11 +23,14 @@ use takumi_bindings_common::{
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
   stylesheet,
-  warning::{Reporter, WarningLog},
+  warning::Reporter,
 };
 use takumi_core::{
+  diagnostics::Warnings,
   layout::inline::GraphemeImages,
-  paint_tree::{PaintTree, PaintTreeOptions, paint_tree, paint_tree_needs},
+  paint_tree::{
+    PaintTree, PaintTreeOptions, paint_tree_needs_with_warnings, paint_tree_with_warnings,
+  },
   resources::cache::Cache,
   style::{CssSource, FontFamily, Lang},
   viewport::{ColorScheme, DEFAULT_DEVICE_PIXEL_RATIO, Viewport},
@@ -129,12 +132,17 @@ impl Painter {
     node: NodeType,
     mut options: RenderOptions,
     listed: Option<&ListedFonts>,
-    run: impl FnOnce(PaintTreeOptions<'_>) -> T,
+    warnings: &Warnings,
+    run: impl FnOnce(PaintTreeOptions<'_>, &Warnings) -> T,
   ) -> Result<T, js_sys::Error> {
-    let (node, document_css) = read_source(node.into(), &self.sources)?;
+    let (node, document_css) = read_source(node.into(), &self.sources, warnings)?;
 
     options.css = append_css(options.css.take(), document_css);
-    let images = decode_images(&self.cache, options.images.as_deref().unwrap_or_default());
+    let images = decode_images(
+      warnings,
+      &self.cache,
+      options.images.as_deref().unwrap_or_default(),
+    );
     let lang = options
       .lang
       .as_deref()
@@ -160,10 +168,11 @@ impl Painter {
         .images(images)
         .grapheme_images(options.grapheme_images.unwrap_or_default())
         .cache(self.cache.clone())
-        .stylesheet(stylesheet(&self.cache, options.css, Vec::new()).map_err(map_error)?)
+        .stylesheet(stylesheet(warnings, &self.cache, options.css, Vec::new()).map_err(map_error)?)
         .font_families(options.font_families.map(FontFamily::from_names))
         .lang(lang)
         .build(),
+      warnings,
     ))
   }
 }
@@ -173,8 +182,6 @@ impl Painter {
   /// Creates a renderer with the bundled last-resort fonts.
   #[wasm_bindgen(constructor)]
   pub fn new(options: Option<RendererOptionsType>) -> Result<Painter, js_sys::Error> {
-    WarningLog::print_to_console();
-
     let options: RendererOptions = options
       .map(|options| from_value(options.into()).map_err(map_error))
       .transpose()?
@@ -296,9 +303,15 @@ impl Painter {
     node: NodeType,
     options: Option<RenderOptionsType>,
   ) -> Result<RenderedPaint, js_sys::Error> {
-    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
       let mut tree = self
-        .with_tree_options(node, RenderOptions::read(options)?, None, paint_tree)?
+        .with_tree_options(
+          node,
+          RenderOptions::read(options)?,
+          None,
+          warnings,
+          paint_tree_with_warnings,
+        )?
         .map_err(map_error)?;
       let raw = take(&mut tree.document)
         .serialize(&Serializer::json_compatible())
@@ -315,13 +328,19 @@ impl Painter {
     options: Option<RenderOptionsType>,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, js_sys::Error> {
-    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
       let listed = self.fonts.listed(fonts.map(Into::into))?;
       let mut options = RenderOptions::read(options)?;
 
       retain_svg(&mut options.images);
 
-      let needs = self.with_tree_options(node, options, listed.as_ref(), paint_tree_needs)?;
+      let needs = self.with_tree_options(
+        node,
+        options,
+        listed.as_ref(),
+        warnings,
+        paint_tree_needs_with_warnings,
+      )?;
 
       Ok(
         to_value(&NeedsOutput::new(needs, listed.as_ref()))

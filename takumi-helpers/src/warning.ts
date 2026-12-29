@@ -32,7 +32,10 @@ export function warn(
   }
 
   try {
-    onWarning({ code, message });
+    const result: unknown = onWarning({ code, message });
+    if (result !== null && typeof result === "object") {
+      void Promise.resolve(result).catch(() => {});
+    }
   } catch {
     // Reporting a warning must not change the render's result.
   }

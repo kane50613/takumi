@@ -177,6 +177,7 @@ mod subsetter;
 mod writer;
 
 use takumi_core::{
+  diagnostics::Warnings,
   geometry::Point,
   layout::{needs::RenderNeeds, omissions::Omissions, tree::RenderNode},
   page_stream::{SETTLED_PAGES, Settle},
@@ -218,6 +219,14 @@ use crate::{
 /// The size is the tree's own, not the space it laid out against: a box with
 /// `width: 100px` measures 100 wide on any page.
 pub fn measure(options: MeasureOptions<'_>) -> Result<MeasuredSize, PdfError> {
+  measure_with_warnings(options, &Warnings::default())
+}
+/// Like [`measure`], reporting to this binding call.
+#[doc(hidden)]
+pub fn measure_with_warnings(
+  options: MeasureOptions<'_>,
+  warnings: &Warnings,
+) -> Result<MeasuredSize, PdfError> {
   let inputs = TreeInputs {
     fonts: options.fonts,
     stylesheet: options.stylesheet,
@@ -227,6 +236,7 @@ pub fn measure(options: MeasureOptions<'_>) -> Result<MeasuredSize, PdfError> {
     font_families: options.font_families,
     lang: options.lang,
     omissions: Omissions::default(),
+    warnings: warnings.clone(),
   };
   let tree = match (options.page, options.viewport) {
     (Some(page), _) => inputs.prepare_band(
@@ -255,6 +265,14 @@ pub fn measure(options: MeasureOptions<'_>) -> Result<MeasuredSize, PdfError> {
 
 /// What a node tree needs fetched before it renders, with page counter hooks filled. See [`RenderNode::needs`].
 pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
+  needs_with_warnings(options, &Warnings::default())
+}
+/// Like [`needs`], reporting to this binding call.
+#[doc(hidden)]
+pub fn needs_with_warnings(
+  options: MeasureOptions<'_>,
+  warnings: &Warnings,
+) -> Result<RenderNeeds, PdfError> {
   let inputs = TreeInputs {
     fonts: options.fonts,
     stylesheet: options.stylesheet,
@@ -264,6 +282,7 @@ pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
     font_families: options.font_families,
     lang: options.lang,
     omissions: Omissions::default(),
+    warnings: warnings.clone(),
   };
   let viewport = match (options.page, options.viewport) {
     (Some(page), _) => band_viewport(
@@ -288,12 +307,28 @@ pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
 /// when [`PdfOptions::page`] is set.
 pub fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
-  render_settling(options, SETTLED_PAGES)
+  render_with_warnings(options, &Warnings::default())
+}
+/// Render with this call's diagnostics.
+#[doc(hidden)]
+pub fn render_with_warnings(
+  options: PdfOptions<'_>,
+  warnings: &Warnings,
+) -> Result<Vec<u8>, PdfError> {
+  render_document(options, SETTLED_PAGES, warnings)
 }
 
 /// [`render`] with `settle`, given the layout, saying how many of the first pages of a document
 /// that streams are safe to draw.
-fn render_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Vec<u8>, PdfError> {
+#[cfg(test)]
+fn render_settling(options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Vec<u8>, PdfError> {
+  render_document(options, settle, &Warnings::default())
+}
+fn render_document(
+  mut options: PdfOptions<'_>,
+  settle: Settle<'_>,
+  warnings: &Warnings,
+) -> Result<Vec<u8>, PdfError> {
   let attachments = take(&mut options.attachments);
   let mut pdf = open_document(&options, attachments)?;
   let tagged = options.writes_structure();
@@ -306,6 +341,7 @@ fn render_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Ve
     font_families: options.font_families,
     lang: options.lang,
     omissions: Omissions::default(),
+    warnings: warnings.clone(),
   };
   let uncovered = Uncovered::new(
     options.uncovered_text,

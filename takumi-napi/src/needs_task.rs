@@ -5,14 +5,15 @@ use takumi_bindings_common::{
   input::{ListedFont, ListedFonts, retain_svg},
   options::RenderOptions,
 };
-use takumi_core::Fonts;
-use takumi_raster::needs;
+use takumi_core::{Fonts, diagnostics::Warnings};
+use takumi_raster::needs_with_warnings;
 
 use crate::{
   NodeSource,
   render_animation_task::AnimationInput,
   render_job::RenderJob,
   renderer::{RenderNeeds, RendererState},
+  warning::Work,
 };
 
 /// `fonts` with each font `listed` still loading registered as a pending face.
@@ -47,12 +48,12 @@ impl NeedsTask {
   }
 }
 
-impl Task for NeedsTask {
+impl Work for NeedsTask {
   type Output = takumi_raster::RenderNeeds;
   type JsValue = RenderNeeds;
 
-  fn compute(&mut self) -> Result<Self::Output> {
-    Ok(needs(self.job.raster()?))
+  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
+    Ok(needs_with_warnings(self.job.raster(warnings)?, warnings))
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -68,12 +69,14 @@ pub struct AnimationNeedsTask {
 
 impl AnimationNeedsTask {
   pub(crate) fn read(
+    warnings: &Warnings,
     options: Object,
     fonts: Option<Vec<ListedFont>>,
     state: Arc<RendererState>,
   ) -> Result<Self> {
     let mut listed = None;
     let mut input = AnimationInput::read(
+      warnings,
       options,
       |families| listed = state.listed(families, fonts),
       Arc::clone(&state),
@@ -86,17 +89,17 @@ impl AnimationNeedsTask {
   }
 }
 
-impl Task for AnimationNeedsTask {
+impl Work for AnimationNeedsTask {
   type Output = takumi_raster::RenderNeeds;
   type JsValue = RenderNeeds;
 
-  fn compute(&mut self) -> Result<Self::Output> {
+  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
     Ok(
       self
         .input
-        .scenes()?
+        .scenes(warnings)?
         .into_iter()
-        .map(|(options, _)| needs(options))
+        .map(|(options, _)| needs_with_warnings(options, warnings))
         .collect(),
     )
   }

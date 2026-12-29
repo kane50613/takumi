@@ -12,6 +12,7 @@ use crate::style::rules::font_face_rule::FontFaceRule;
 #[cfg(feature = "fragmentation")]
 use crate::style::rules::page_rule::{PageRule, PageSelector};
 use crate::{
+  diagnostics::Warnings,
   error::{StyleSheetParseError, StyleSheetParseErrorKind},
   keyframes::parse_keyframe_prelude,
   style::{
@@ -71,14 +72,15 @@ macro_rules! impl_parser_traits {
 }
 
 /// Parses one declaration, recording a property takumi does not support as written in `origin`.
-pub(crate) struct StyleDeclarationParser {
+pub(crate) struct StyleDeclarationParser<'a> {
+  pub(crate) warnings: &'a Warnings,
   pub(crate) origin: DeclarationOrigin,
   /// Whether a declaration may end in `!important`, which a keyframe's may not.
   /// <https://drafts.csswg.org/css-animations-1/#keyframes>
   pub(crate) takes_important: bool,
 }
 
-impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
+impl<'i> DeclarationParser<'i> for StyleDeclarationParser<'_> {
   type Declaration = StyleDeclarationBlock;
   type Error = StyleSheetParseError;
 
@@ -89,7 +91,7 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
     _state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
     if PropertyId::from_kebab_case(&name) == PropertyId::Ignored {
-      log_unsupported_property(&name, input.current_source_location());
+      log_unsupported_property(self.warnings, &name, input.current_source_location());
     }
 
     if !self.takes_important {
@@ -106,7 +108,7 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser {
   }
 }
 
-impl_parser_traits!(StyleDeclarationParser, StyleDeclarationBlock);
+impl_parser_traits!(StyleDeclarationParser<'_>, StyleDeclarationBlock);
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct StyleSheetFragment {
@@ -198,6 +200,7 @@ impl RuleDeclarations {
 /// container queries gating it, and whether invalid items are dropped.
 #[derive(Clone, Copy)]
 pub(super) struct NestingContext<'a> {
+  pub(super) warnings: &'a Warnings,
   pub(super) media_queries: &'a [MediaQueryList],
   pub(super) layer: Option<&'a LayerPath>,
   /// The scope of an `@scope` rule nested in a style rule around it.
@@ -239,11 +242,13 @@ pub(super) struct NestedStyleRuleParser<'a> {
 
 /// One declaration of a rule body, which a style sheet wrote.
 pub(super) fn parse_body_declaration<'i>(
+  warnings: &Warnings,
   name: CowRcStr<'i>,
   input: &mut Parser<'i>,
   state: &ParserState,
 ) -> Result<StyleRuleBodyItem, ParseError<StyleSheetParseError>> {
   let mut parser = StyleDeclarationParser {
+    warnings,
     origin: DeclarationOrigin::StyleSheet,
     takes_important: true,
   };
@@ -263,7 +268,7 @@ impl<'i> DeclarationParser<'i> for NestedStyleRuleParser<'_> {
     input: &mut Parser<'i>,
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(name, input, state)
+    parse_body_declaration(self.context.warnings, name, input, state)
   }
 }
 
@@ -366,6 +371,7 @@ impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>
 }
 
 pub(super) struct KeyframeRuleParser {
+  warnings: Warnings,
   pub(super) lossy: bool,
 }
 
@@ -388,6 +394,7 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
     input: &mut Parser<'i>,
   ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
     let mut declaration_parser = StyleDeclarationParser {
+      warnings: &self.warnings,
       origin: DeclarationOrigin::StyleSheet,
       takes_important: false,
     };
@@ -404,7 +411,7 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
     let set = declarations.longhands();
 
     for warning in dropped.report(&set, &mut declarations.ignored) {
-      warning.say();
+      self.warnings.matched(&warning);
     }
 
     Ok(KeyframeRule {
@@ -421,6 +428,7 @@ impl<'i> AtRuleParser<'i> for KeyframeRuleParser {
 }
 
 pub(super) struct RuleParser {
+  pub(super) warnings: Warnings,
   pub(super) current_layer: Option<LayerPath>,
   /// The owner the sheet's [`STYLE_OWNER_RULE`] names.
   pub(super) style_owner: Option<u32>,
@@ -436,6 +444,7 @@ impl RuleParser {
   /// The parser for a block gated by an at-rule, filling `current_layer`.
   pub(super) fn nested(&self, current_layer: Option<LayerPath>) -> Self {
     Self {
+      warnings: self.warnings.clone(),
       current_layer,
       style_owner: self.style_owner,
       lossy: self.lossy,
@@ -447,6 +456,7 @@ impl RuleParser {
   /// What a rule at this level hands the rules nested in it.
   pub(super) fn context(&self) -> NestingContext<'_> {
     NestingContext {
+      warnings: &self.warnings,
       media_queries: &[],
       layer: self.current_layer.as_ref(),
       scope: None,
@@ -480,7 +490,7 @@ impl RuleParser {
       fragment.extend(nested?);
     }
     for warning in dropped.report(&PropertyMask::new(), &mut fragment.ignored) {
-      warning.say();
+      self.warnings.matched(&warning);
     }
 
     Ok(fragment)
@@ -538,6 +548,7 @@ impl<'i> DeclarationParser<'i> for ThemeBlockParser<'_> {
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
     let mut parser = StyleDeclarationParser {
+      warnings: self.context.warnings,
       origin: DeclarationOrigin::StyleSheet,
       takes_important: true,
     };
@@ -665,7 +676,10 @@ impl NestingContext<'_> {
     name: String,
     input: &mut Parser<'i>,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
-    let mut parser = KeyframeRuleParser { lossy: self.lossy };
+    let mut parser = KeyframeRuleParser {
+      warnings: self.warnings.clone(),
+      lossy: self.lossy,
+    };
     let mut keyframes = Vec::new();
     let mut dropped = DroppedValues::default();
 
@@ -679,7 +693,7 @@ impl NestingContext<'_> {
     let mut ignored = Vec::new();
 
     for warning in dropped.report(&PropertyMask::new(), &mut ignored) {
-      warning.say();
+      self.warnings.matched(&warning);
     }
     for keyframe in &mut keyframes {
       ignored.extend(take(&mut keyframe.declarations.ignored));
@@ -1248,7 +1262,7 @@ impl<'i> DeclarationParser<'i> for ScopeBodyParser {
     input: &mut Parser<'i>,
     state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(name, input, state)
+    parse_body_declaration(&self.0.warnings, name, input, state)
   }
 }
 

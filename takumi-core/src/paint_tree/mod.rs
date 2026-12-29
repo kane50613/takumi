@@ -19,6 +19,7 @@ use self::outlines::Outlines;
 use crate::{
   Fonts,
   context::RenderContext,
+  diagnostics::Warnings,
   error::Result,
   geometry::Size,
   layout::{
@@ -84,8 +85,9 @@ impl PaintTree {
 
 impl PaintTreeOptions<'_> {
   /// The styled render tree of `node`.
-  fn into_render_tree(self) -> RenderNode {
+  fn into_render_tree(self, warnings: &Warnings) -> RenderNode {
     let context = RenderContext::builder()
+      .warnings(warnings.clone())
       .fonts(
         self
           .fonts
@@ -106,13 +108,29 @@ impl PaintTreeOptions<'_> {
 
 /// What `options.node` needs fetched before it paints; see [`RenderNode::needs`].
 pub fn paint_tree_needs(options: PaintTreeOptions<'_>) -> RenderNeeds {
-  options.into_render_tree().needs()
+  paint_tree_needs_with_warnings(options, &Warnings::default())
+}
+/// Read a paint tree with this call's diagnostics.
+#[doc(hidden)]
+pub fn paint_tree_needs_with_warnings(
+  options: PaintTreeOptions<'_>,
+  warnings: &Warnings,
+) -> RenderNeeds {
+  options.into_render_tree(warnings).needs()
 }
 
 /// Lays out `options.node` and records what painting it would draw.
 pub fn paint_tree(options: PaintTreeOptions<'_>) -> Result<PaintTree> {
+  paint_tree_with_warnings(options, &Warnings::default())
+}
+/// Paint with this call's diagnostics.
+#[doc(hidden)]
+pub fn paint_tree_with_warnings(
+  options: PaintTreeOptions<'_>,
+  warnings: &Warnings,
+) -> Result<PaintTree> {
   let viewport = options.viewport;
-  let root = options.into_render_tree();
+  let root = options.into_render_tree(warnings);
 
   Omissions::default().report(&root);
 

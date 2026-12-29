@@ -7,7 +7,7 @@ use cssparser::{
 
 use smallvec::smallvec;
 
-use crate::diagnostics::{self, Warning};
+use crate::diagnostics::{Warning, Warnings};
 use crate::style::{
   CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
   ParseMode, ParseResult, ParsedDeclarations, PropertyMask, ShorthandId, StyleDeclaration,
@@ -324,7 +324,7 @@ pub(in crate::style) fn is_inert_property(name: &str) -> bool {
 }
 
 /// Logs the declaration of a property takumi has no support for, as a warning when it could change the render.
-pub(crate) fn log_unsupported_property(name: &str, location: SourceLocation) {
+pub(crate) fn log_unsupported_property(warnings: &Warnings, name: &str, location: SourceLocation) {
   // A vendor-prefixed property is written for another engine, not by mistake.
   if name.starts_with('-') {
     return;
@@ -338,7 +338,7 @@ pub(crate) fn log_unsupported_property(name: &str, location: SourceLocation) {
     return;
   }
 
-  diagnostics::warn(Warning::UnsupportedProperty {
+  warnings.push(Warning::UnsupportedProperty {
     property: name.to_owned(),
     line: location.line,
     column: location.column,

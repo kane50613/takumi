@@ -1,22 +1,23 @@
 use napi::bindgen_prelude::*;
-use takumi_raster::{render, write_image};
+use takumi_core::diagnostics::Warnings;
+use takumi_raster::{render_with_warnings, write_image};
 
-use crate::{map_error, render_job::RenderJob};
+use crate::{map_error, render_job::RenderJob, warning::Work};
 
 pub struct RenderTask(pub(crate) RenderJob);
 
-impl Task for RenderTask {
+impl Work for RenderTask {
   type Output = Vec<u8>;
   type JsValue = Buffer;
 
-  fn compute(&mut self) -> Result<Self::Output> {
+  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
     let options = &self.0.options;
     let format = options
       .format
       .unwrap_or_default()
       .raster(options.quality, options.lossless);
 
-    let image = render(self.0.raster()?).map_err(map_error)?;
+    let image = render_with_warnings(self.0.raster(warnings)?, warnings).map_err(map_error)?;
     let Some(format) = format else {
       return Ok(image.into_raw());
     };
