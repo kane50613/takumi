@@ -55,9 +55,11 @@ pub(crate) use self::frames::covers_canvas;
 pub(crate) use self::frames::{
   Dispose, FrameInfo, MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, needs_previous_frame,
 };
+#[cfg(all(feature = "gif", feature = "svg"))]
+pub(crate) use self::gif::gif_dimensions;
 #[cfg(feature = "gif")]
 pub(crate) use self::gif::{
-  decode_gif_frame_alone, decode_gif_frames, gif_dimensions, gif_frame_infos, is_gif,
+  decode_gif_frame_alone, decode_gif_frames, gif_first_frame_size, gif_frame_infos, is_gif,
 };
 pub use self::orientation::Orientation;
 #[cfg(feature = "png")]

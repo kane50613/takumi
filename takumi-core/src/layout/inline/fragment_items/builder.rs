@@ -5,7 +5,8 @@
 use super::NamedRect;
 #[cfg(feature = "fragmentation")]
 use std::collections::BTreeMap;
-use std::{ops::Range, ptr, rc::Rc};
+||||||| 01a477d0d
+use std::{cell::RefCell, ops::Range, ptr, rc::Rc};
 
 use rustc_hash::FxHashMap;
 
@@ -30,7 +31,7 @@ use crate::{
       logical_line_item::{LineFragment, LogicalLineItem},
       metrics::VisualInlineBox,
       outline::{InlineOutlineRect, OutlineBox, OutlineOrder},
-      runs::{PositionedGlyph, RunMetrics, ShapedRun, glyph_skips_ink},
+      runs::{PositionedGlyph, RunMetrics, ShapedRun, TextFace, glyph_skips_ink},
       text_fit::LineScaleState,
       unpositioned_list_marker::UnpositionedListMarker,
     },
@@ -121,9 +122,6 @@ impl FragmentItems {
       ink: Ink::default(),
       span_ink_reach: 0.0,
       text_items: Vec::new(),
-      faces: Vec::new(),
-      face_indices: FxHashMap::default(),
-      face_glyphs: Vec::new(),
       glyphs: GlyphStore::default(),
       inline_boxes: Vec::new(),
       outline_rects: Vec::new(),
@@ -606,11 +604,7 @@ impl FragmentItems {
         .collect();
       let metrics = font_data.font_metrics();
       let synthesis = font_data.synthesis();
-      let run = ShapedRun {
-        glyphs: positioned,
-        offset: origin.x + start_x,
-        baseline,
-        advance: end_x - start_x,
+      let face = context.inline_cache().share_face(TextFace {
         metrics: RunMetrics {
           ascent: metrics.map_or(0.0, |metrics| metrics.exact.ascent),
           descent: metrics.map_or(0.0, |metrics| metrics.exact.descent),
@@ -627,8 +621,6 @@ impl FragmentItems {
         },
         font_size: font_data.size,
         font_index: face.typeface.index,
-        text_range,
-        cluster_ranges,
         variations: font_data.variation_settings(),
         synthetic_bold: synthesis.embolden,
         synthetic_skew: synthesis.skew,
@@ -637,6 +629,16 @@ impl FragmentItems {
         image_glyph: image_glyph.clone(),
         font_data: face.typeface.blob(),
         brush: brush.clone(),
+        glyph_table: RefCell::default(),
+      });
+      let run = ShapedRun {
+        glyphs: positioned,
+        offset: origin.x + start_x,
+        baseline,
+        advance: end_x - start_x,
+        text_range,
+        cluster_ranges,
+        face,
       };
       let line_scale = LineScaleState {
         scale,
