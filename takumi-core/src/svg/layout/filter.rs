@@ -41,7 +41,7 @@ impl SvgLayout<'_> {
     draw_images: bool,
   ) -> Option<Arc<SvgFilter>> {
     self.draw_filter_images = draw_images;
-    let link = *self.document.last_ids.get(id)?;
+    let link = self.document.ids.get(id)?.last;
     let bounds = Rect::positive_from_xywh(0.0, 0.0, width, height)?;
 
     self.filter_element(link, &Scope::root(bounds), Some(bounds))
@@ -118,14 +118,10 @@ impl SvgLayout<'_> {
 
   /// Whether a primitive of the filter at `filter` is an `feImage` that draws `element`.
   fn draws_element_in_image(&self, filter: usize, element: usize) -> bool {
-    self
-      .document
-      .element_children(filter)
-      .into_iter()
-      .any(|child| {
-        self.styles.node(child).tag_name() == Some("feImage")
-          && self.href_target(child) == Some(element)
-      })
+    self.document.element_children(filter).any(|child| {
+      self.styles.node(child).tag_name() == Some("feImage")
+        && self.href_target(child) == Some(element)
+    })
   }
 
   /// The filter a CSS filter function stands for, none for one without a region to filter.
@@ -251,7 +247,7 @@ impl SvgLayout<'_> {
     scope: &Scope,
     bounding_box: Option<Rect<f32>>,
   ) -> Option<Arc<SvgFilter>> {
-    let number = |layout: &Self, name: &str, percent: f32| {
+    let number = |layout: &mut Self, name: &str, percent: f32| {
       layout.resolve_number(link, name, units, scope, Length::Percentage(percent))
     };
     let mut region = Rect::positive_from_xywh(
@@ -279,7 +275,7 @@ impl SvgLayout<'_> {
         return None;
       }
 
-      if !self.document.element_children(element).is_empty() {
+      if self.document.element_children(element).next().is_some() {
         return Some(element);
       }
     }
@@ -373,7 +369,7 @@ impl SvgLayout<'_> {
 
   /// The subregion of a primitive, none when it is invalid.
   fn primitive_subregion(
-    &self,
+    &mut self,
     child: usize,
     units: Units,
     scope: &Scope,
@@ -462,8 +458,8 @@ impl SvgLayout<'_> {
     primitives: &[Primitive],
   ) -> Option<Kind> {
     let input = |layout: &Self, name: &str| layout.input(fe, name, primitives);
-    let number = |name: &str| self.number_attribute(fe, name);
     let styled = self.styled_in_place(fe);
+    let number = |name: &str| self.number_attribute(fe, name);
 
     Some(match tag {
       "feDropShadow" => {
@@ -516,7 +512,6 @@ impl SvgLayout<'_> {
         inputs: self
           .document
           .element_children(fe)
-          .into_iter()
           .map(|child| self.input(child, "in", primitives))
           .collect(),
       },
@@ -803,16 +798,12 @@ impl SvgLayout<'_> {
 
   /// The first light source child of a lighting primitive.
   fn light_source(&self, parent: usize) -> Option<LightSource> {
-    let child = self
-      .document
-      .element_children(parent)
-      .into_iter()
-      .find(|child| {
-        matches!(
-          self.styles.node(*child).tag_name(),
-          Some("feDistantLight" | "fePointLight" | "feSpotLight")
-        )
-      })?;
+    let child = self.document.element_children(parent).find(|child| {
+      matches!(
+        self.styles.node(*child).tag_name(),
+        Some("feDistantLight" | "fePointLight" | "feSpotLight")
+      )
+    })?;
     let number = |name: &str| self.number_attribute(child, name).unwrap_or(0.0);
 
     match self.styles.node(child).tag_name()? {

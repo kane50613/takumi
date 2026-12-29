@@ -3,7 +3,7 @@
   <clipPath id="cp0">
     <path d="M0 0H300V300H0Z"/>
   </clipPath>
-  <g transform="matrix(1 0 0 1 110 165)" clip-path="url(#cp0)">
+  <g transform="matrix(1 0 0 1 30 165)" clip-path="url(#cp0)">
     <g style="isolation:isolate">
       <g transform="matrix(1.5 0 0 1.5 0 0)">
         <g transform="matrix(45 0 0 45 10 10)">
@@ -15,7 +15,7 @@
   <clipPath id="cp1">
     <path d="M0 0H300V300H0Z"/>
   </clipPath>
-  <g transform="matrix(1 0 0 1 450 165)" clip-path="url(#cp1)">
+  <g transform="matrix(1 0 0 1 370 165)" clip-path="url(#cp1)">
     <g style="isolation:isolate">
       <g transform="matrix(1.5 0 0 1.5 0 0)">
         <g transform="matrix(45 0 0 45 10 10)">
@@ -27,7 +27,7 @@
   <clipPath id="cp2">
     <path d="M0 0H300V300H0Z"/>
   </clipPath>
-  <g transform="matrix(1 0 0 1 790 165)" clip-path="url(#cp2)">
+  <g transform="matrix(1 0 0 1 710 165)" clip-path="url(#cp2)">
     <g style="isolation:isolate">
       <g transform="matrix(1.5 0 0 1.5 0 0)">
         <g transform="matrix(.978 .208 -.208 .978 22.976 -18.606)">
@@ -42,6 +42,16 @@
             </g>
           </g>
         </g>
+      </g>
+    </g>
+  </g>
+  <clipPath id="cp4">
+    <path d="M0 0H120V120H0Z"/>
+  </clipPath>
+  <g transform="matrix(1 0 0 1 1050 255)" clip-path="url(#cp4)">
+    <g style="isolation:isolate">
+      <g transform="matrix(60 0 0 60 0 0)">
+        <image x="0" y="0" width="2" height="2" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mMQdc39f/jZr/8MIALEAQBdtArRCuIqhgAAAABJRU5ErkJggg==" image-rendering="pixelated"/>
       </g>
     </g>
   </g>

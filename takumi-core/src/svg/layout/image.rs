@@ -174,17 +174,11 @@ impl SvgLayout<'_> {
         clip_path: None,
         root: Container::filled_rectangle(rect)?,
       }));
-      cropped
-        .children
-        .push(LayoutObject::Container(Box::new(group)));
+      cropped.push_group(group);
       cropped.finish();
-      parent
-        .children
-        .push(LayoutObject::Container(Box::new(cropped)));
+      parent.push_group(cropped);
     } else {
-      parent
-        .children
-        .push(LayoutObject::Container(Box::new(group)));
+      parent.push_group(group);
     }
 
     Some(())
