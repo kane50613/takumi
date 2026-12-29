@@ -5,55 +5,59 @@ use takumi_core::{
 };
 
 use crate::{
-  Canvas, CanvasDevice, RasterContext, Result, node_paint::draw_image_node_content,
-  painter::OwnContent,
+  BoxStyle, Canvas, CanvasDevice, Result,
+  node_paint::draw_image_node_content,
+  painter::{BoxPainter, OwnContent},
+  style::Affine,
 };
 
-/// Draws `content`, a node's own image or inline content, in `context`.
-pub(crate) fn draw_own_content(
-  node: &RenderNode,
-  content: OwnContent<'_>,
-  context: RasterContext<'_>,
-  canvas: &mut Canvas,
-  layout: Layout,
-) -> Result<()> {
-  if let OwnContent::Image(image) = content {
-    let render = node.image_context(context.render);
-    return draw_image_node_content(
-      image,
-      RasterContext {
-        render: &render,
-        ..context
-      },
-      canvas,
-      layout,
-    );
+impl Canvas {
+  pub(crate) fn translated<T>(&mut self, at: Point<f32>, draw: impl FnOnce(&mut Self) -> T) -> T {
+    let parent = self.transform;
+    self.transform = parent * Affine::translation(at.x, at.y);
+    let result = draw(self);
+    self.transform = parent;
+    result
   }
 
-  let font_style = content.font_style(context.render);
-  let Some(painted) = content.lay_out_inline(&font_style, layout) else {
-    return Ok(());
-  };
-  let painted = painted?;
+  pub(crate) fn draw_outline(&mut self, painter: &BoxPainter<'_>) -> Result<()> {
+    let Some(outline) = painter.pending_outline(Point::ZERO) else {
+      return Ok(());
+    };
+    CanvasDevice::paint(self, painter.context(), |device| outline.paint(device))
+  }
 
-  CanvasDevice::paint(canvas, context, |device| {
-    painted.paint(Point::ZERO, device);
-  })
-}
+  pub(crate) fn draw_own_content(
+    &mut self,
+    node: &RenderNode,
+    content: OwnContent<'_>,
+    layout: Layout,
+  ) -> Result<()> {
+    let style = &node.context;
+    if let OwnContent::Image(image) = content {
+      return draw_image_node_content(image, &node.image_context(style), self, layout);
+    }
 
-/// Draws the outlines in `range` of the elements in `content`, a node's inline content laid out
-/// in `context`.
-pub(crate) fn draw_inline_outlines(
-  (content, range): (OwnContent<'_>, OutlineRange),
-  context: RasterContext<'_>,
-  canvas: &mut Canvas,
-) -> Result<()> {
-  let font_style = content.font_style(context.render);
-  let Some(outlines) = content.inline_outlines(&font_style, range) else {
-    return Ok(());
-  };
+    let font = content.font_style(style);
+    let Some(line) = content.lay_out_inline(&font, layout) else {
+      return Ok(());
+    };
+    let line = line?;
+    CanvasDevice::paint(self, style, |device| line.paint(Point::ZERO, device))
+  }
 
-  CanvasDevice::paint(canvas, context, |device| {
-    outlines.paint(Point::ZERO, |_| true, device);
-  })
+  pub(crate) fn draw_inline_outlines(
+    &mut self,
+    style: &BoxStyle,
+    content: OwnContent<'_>,
+    range: OutlineRange,
+  ) -> Result<()> {
+    let font = content.font_style(style);
+    let Some(outlines) = content.inline_outlines(&font, range) else {
+      return Ok(());
+    };
+    CanvasDevice::paint(self, style, |device| {
+      outlines.paint(Point::ZERO, |_| true, device)
+    })
+  }
 }

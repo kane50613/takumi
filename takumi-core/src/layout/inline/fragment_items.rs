@@ -21,9 +21,7 @@ use super::{
   background::{BackgroundItem, InlineBackgroundFragment},
   decorations::DecorationPlacement,
   outline::{InlineOutlineRect, OutlineOrder},
-  runs::{
-    MeasuredInlineRun, PositionedGlyph, TextFace, slice_text_at_char_boundaries,
-  },
+  runs::{MeasuredInlineRun, PositionedGlyph, TextFace, slice_text_at_char_boundaries},
   text_fit::LineScaleState,
 };
 #[cfg(feature = "fragmentation")]

@@ -402,17 +402,15 @@ impl<'a, 'b, 'c> LineBreaker<'a, 'b, 'c> {
     }
 
     let block = &self.node.block.context;
-    let is_plaintext = block.style.misc_data.unicode_bidi == UnicodeBidi::Plaintext;
-    let base_direction = is_plaintext
-      .then(|| {
-        self
-          .items_data
-          .plaintext_paragraph_direction(self.current.text_offset)
-      })
-      .flatten()
-      .unwrap_or(self.line.base_direction);
 
-    self.line = LineInfo::new(self.items_data, block, base_direction, self.current);
+    if block.style.misc_data.unicode_bidi == UnicodeBidi::Plaintext
+      && let Some(direction) = self
+        .items_data
+        .plaintext_paragraph_direction(self.current.text_offset)
+    {
+      self.line.base_direction = direction;
+    }
+
     self.line.text_indent = self.text_indent();
     self.applied_text_indent = self.line.text_indent;
     self.position = self.line.text_indent;

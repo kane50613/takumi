@@ -10,7 +10,7 @@ use takumi_core::diagnostics::Warnings;
 use takumi_core::{
   Fonts, RenderOptions,
   html::{FromHtmlOptions, from_html},
-  layout::paged_layout::PagedLayout,
+  layout::{node::Node, paged_layout::PagedLayout},
   resources::font::FontResource,
   viewport::Viewport,
 };
@@ -28,13 +28,18 @@ const PAGE: PageOptions = PageOptions {
 
 fn options<'f>(source: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
   PdfOptions::builder()
-    .document(RenderOptions::new(
-      fonts,
-      from_html(source, FromHtmlOptions::default()).expect("parse the document"),
-    ))
+    .document(RenderOptions::new(fonts, parse(source)))
     .page(PAGE)
     .producer("takumi-pdf test".to_string())
     .build()
+}
+
+fn parse(source: &str) -> Node {
+  from_html(source, FromHtmlOptions::default()).expect("parse the document")
+}
+
+fn draw(source: &str) -> RenderedPdf {
+  render_document(options(source, &fonts()), &Warnings::empty()).expect("the document renders")
 }
 
 /// A page of lines for each of `sections`, each starting on a page of its own.
@@ -215,13 +220,9 @@ fn a_total_pages_band_draws_its_first_page_before_the_second_pass_ends() {
   let rendered = assert_draws_like_after_layout("a total pages band", |fonts| {
     let mut options = options(&source, fonts);
 
-    options.header = Some(
-      from_html(
-        r#"<div>Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
-        FromHtmlOptions::default(),
-      )
-      .expect("parse the header"),
-    );
+    options.header = Some(parse(
+      r#"<div>Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
+    ));
     options
   });
 
@@ -241,13 +242,9 @@ fn a_page_number_band_draws_its_first_page_before_layout_ends() {
   let rendered = assert_draws_like_after_layout("a page number band", |fonts| {
     let mut options = options(&source, fonts);
 
-    options.footer = Some(
-      from_html(
-        r#"<div style="text-align: right;">Page <span class="pageNumber"></span></div>"#,
-        FromHtmlOptions::default(),
-      )
-      .expect("parse the footer"),
-    );
+    options.footer = Some(parse(
+      r#"<div style="text-align: right;">Page <span class="pageNumber"></span></div>"#,
+    ));
     options
   });
 
@@ -271,13 +268,9 @@ fn a_band_that_grows_with_the_page_count_settles_before_the_pages_draw() {
       },
       ..PAGE
     });
-    options.footer = Some(
-      from_html(
-        r#"<div style="width: 80px; font-size: 14px;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
-        FromHtmlOptions::default(),
-      )
-      .expect("parse the footer"),
-    );
+    options.footer = Some(parse(
+      r#"<div style="width: 80px; font-size: 14px;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
+    ));
     options
   });
 
@@ -301,13 +294,9 @@ fn a_band_that_grows_under_a_fixed_margin_does_not_count_the_pages_again() {
         margin: PageMargins::uniform(24.0),
         ..PAGE
       });
-      options.footer = Some(
-      from_html(
+      options.footer = Some(parse(
         r#"<div style="width: 80px; font-size: 14px;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
-        FromHtmlOptions::default(),
-      )
-      .expect("parse the footer"),
-    );
+      ));
       options
     },
   );
@@ -404,13 +393,9 @@ fn a_link_beside_a_total_pages_band_and_target_counters_draws_before_layout_ends
   let rendered = assert_draws_like_after_layout("links and counters", |fonts| {
     let mut options = options(&source, fonts);
 
-    options.footer = Some(
-      from_html(
-        r#"<div>Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
-        FromHtmlOptions::default(),
-      )
-      .expect("parse the footer"),
-    );
+    options.footer = Some(parse(
+      r#"<div>Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
+    ));
     options
   });
 
@@ -631,7 +616,7 @@ fn repeated_table_rows_and_split_elements_have_a_rect_on_each_page() {
   let source = format!(
     r#"<div id="body"><table><thead><tr id="head"><th>Header</th></tr></thead><tbody>{rows}</tbody></table></div>"#
   );
-  let result = render_document(options(&source, &fonts), &Warnings::empty()).unwrap();
+  let result = draw(&source);
   assert!(result.page_count > 2);
   for id in ["body", "head"] {
     let pages: Vec<_> = result
@@ -644,15 +629,14 @@ fn repeated_table_rows_and_split_elements_have_a_rect_on_each_page() {
   }
   assert_eq!(
     result.bytes,
-    render(options(&source, &fonts), &Warnings::empty()).unwrap()
+    render(options(&source, &fonts), &Warnings::empty()).expect("the document renders")
   );
 }
 
 #[test]
 fn inline_rects_follow_the_lines_of_a_span() {
-  let fonts = fonts();
   let source = r#"<div style="width:100px">a <span id="words">one two three four five six seven eight</span></div>"#;
-  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let result = draw(source);
   assert!(result.rects.len() > 1, "{:?}", result.rects);
   assert!(
     result
@@ -665,9 +649,8 @@ fn inline_rects_follow_the_lines_of_a_span() {
 
 #[test]
 fn inline_rects_unite_the_text_of_each_named_span() {
-  let fonts = fonts();
   let source = r#"<div><span id="outer">a<span id="inner">b<span>c</span></span>d</span></div>"#;
-  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let result = draw(source);
   let [outer, inner] = result.rects.as_slice() else {
     panic!("{:?}", result.rects);
   };
@@ -677,19 +660,14 @@ fn inline_rects_unite_the_text_of_each_named_span() {
     (18.0, inner.y, inner.height)
   );
   assert!(inner.x > outer.x && inner.x + inner.width < outer.x + outer.width);
-  let plain = render_document(
-    options("<div><span id='plain'>bc</span></div>", &fonts),
-    &Warnings::empty(),
-  )
-  .unwrap();
+  let plain = draw("<div><span id='plain'>bc</span></div>");
   assert_eq!(inner.width, plain.rects[0].width);
 }
 
 #[test]
 fn inline_rects_follow_subscripts_superscripts_and_relative_offsets() {
-  let fonts = fonts();
   let source = r#"<div><span id="base">x</span><sub id="sub">x</sub><sup id="sup">x</sup><span style="position:relative;top:8px"><span id="moved">x</span></span></div>"#;
-  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let result = draw(source);
   let [base, sub, sup, moved] = result.rects.as_slice() else {
     panic!("{:?}", result.rects);
   };
@@ -699,9 +677,8 @@ fn inline_rects_follow_subscripts_superscripts_and_relative_offsets() {
 
 #[test]
 fn inline_rects_keep_the_border_box_around_an_image() {
-  let fonts = fonts();
   let source = r#"<div><span id="outer"><span id="padded" style="padding:4px"><img style="width:32px;height:48px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mOwbvr2Hx9mGBkKAKAwrIFG5bLTAAAAAElFTkSuQmCC"></span></span></div>"#;
-  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let result = draw(source);
   let [outer, padded] = result.rects.as_slice() else {
     panic!("{:?}", result.rects);
   };
@@ -733,9 +710,8 @@ fn inline_rects_use_visual_positions_in_rtl_text() {
 
 #[test]
 fn inline_rects_skip_hidden_and_out_of_flow_items() {
-  let fonts = fonts();
   let source = r#"<div><span id="outer"><span id="shown">x</span><span style="visibility:hidden">hidden</span><span style="float:right;width:50px;height:30px"></span><span style="position:absolute;left:80px">abs</span></span></div>"#;
-  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let result = draw(source);
   let [outer, shown] = result.rects.as_slice() else {
     panic!("{:?}", result.rects);
   };
@@ -744,9 +720,8 @@ fn inline_rects_skip_hidden_and_out_of_flow_items() {
 
 #[test]
 fn inline_rects_exclude_the_text_replaced_by_an_ellipsis() {
-  let fonts = fonts();
   let source = r#"<div style="width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span id="start">abcdefghijklmno</span><span id="end">hidden</span></div>"#;
-  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let result = draw(source);
   let [start] = result.rects.as_slice() else {
     panic!("{:?}", result.rects);
   };
@@ -756,14 +731,13 @@ fn inline_rects_exclude_the_text_replaced_by_an_ellipsis() {
 
 #[test]
 fn inline_rects_leave_decorated_text_unchanged() {
-  let fonts = fonts();
   let source = r#"<div><span id="line" style="text-decoration:line-through green"><sub id="low" style="text-decoration:overline gray">subscript text</sub> <sup id="high" style="text-decoration:underline blue">superscript text</sup></span></div>"#;
   let plain = source
     .replace(" id=\"line\"", "")
     .replace(" id=\"low\"", "")
     .replace(" id=\"high\"", "");
-  let named = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
-  let unnamed = render_document(options(&plain, &fonts), &Warnings::empty()).unwrap();
+  let named = draw(source);
+  let unnamed = draw(&plain);
   assert_eq!(named.rects.len(), 3);
   assert!(unnamed.rects.is_empty());
   assert!(named.bytes == unnamed.bytes);
@@ -771,9 +745,8 @@ fn inline_rects_leave_decorated_text_unchanged() {
 
 #[test]
 fn inline_rects_follow_layer_fragments() {
-  let fonts = fonts();
   let source = r#"<div style="width:100px">prefix <span id="words">one two three four five six seven eight</span> suffix</div>"#;
-  let plain = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let plain = draw(source);
   assert!(plain.rects.len() > 1);
   for style in [
     "position:relative",
@@ -781,16 +754,15 @@ fn inline_rects_follow_layer_fragments() {
     "position:relative;opacity:.9",
   ] {
     let layered = source.replace("<span", &format!(r#"<span style="{style}""#));
-    let result = render_document(options(&layered, &fonts), &Warnings::empty()).unwrap();
+    let result = draw(&layered);
     assert_eq!(result.rects, plain.rects, "{style}");
   }
 }
 
 #[test]
 fn rects_keep_empty_markers_at_their_layout_position() {
-  let fonts = fonts();
   let source = r#"<div><div style="height:40px"></div><div id="sign-here" style="transform:translateX(8px)"></div><div style="height:20px"></div></div>"#;
-  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let result = draw(source);
   let [marker] = result.rects.as_slice() else {
     panic!("{:?}", result.rects);
   };
@@ -801,13 +773,12 @@ fn rects_keep_empty_markers_at_their_layout_position() {
 
 #[test]
 fn a_span_at_a_page_edge_has_a_rect_on_the_page_that_draws_it() {
-  let fonts = fonts();
   let lines = "<div>Line</div>".repeat(12);
   for style in ["", "opacity:.9"] {
     let source = format!(
       r#"<div style="font-size:16px;line-height:1">{lines}<b id="total" style="{style}">Total</b></div>"#
     );
-    let result = render_document(options(&source, &fonts), &Warnings::empty()).unwrap();
+    let result = draw(&source);
     let [total] = result.rects.as_slice() else {
       panic!("{style}: {:?}", result.rects);
     };
@@ -822,7 +793,7 @@ fn markers_reach_the_page_their_transform_moves_them_to() {
     let source = format!(
       r#"<div><div style="height:{offset}px"></div><div id="m" style="transform:translateY({shift}px)"></div><div style="height:400px"></div></div>"#
     );
-    let streamed = render_document(options(&source, &fonts), &Warnings::empty()).unwrap();
+    let streamed = draw(&source);
     let complete = render_after_layout(options(&source, &fonts));
     for result in [streamed, complete] {
       let [marker] = result.rects.as_slice() else {
@@ -851,7 +822,6 @@ fn viewport_rects_include_fixed_boxes_and_html_headers_and_footers() {
 
 #[test]
 fn rects_keep_markers_on_the_edges_of_clips_and_pages() {
-  let fonts = fonts();
   for (source, page, x, y) in [
     (
       r#"<div style="overflow:hidden"><div style="height:40px"></div><div id="m"></div></div>"#,
@@ -890,7 +860,7 @@ fn rects_keep_markers_on_the_edges_of_clips_and_pages() {
       18.0,
     ),
   ] {
-    let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+    let result = draw(source);
     let [marker] = result.rects.as_slice() else {
       panic!("{source}: {:?}", result.rects);
     };
@@ -901,7 +871,6 @@ fn rects_keep_markers_on_the_edges_of_clips_and_pages() {
 
 #[test]
 fn inline_rects_cover_the_line_of_a_block_inside_them() {
-  let fonts = fonts();
   for (source, y) in [
     (
       r#"<div><a id="card"><div style="width:100px;height:40px"></div></a></div>"#,
@@ -916,7 +885,7 @@ fn inline_rects_cover_the_line_of_a_block_inside_them() {
       21.0,
     ),
   ] {
-    let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+    let result = draw(source);
     let [card] = result.rects.as_slice() else {
       panic!("{source}: {:?}", result.rects);
     };
@@ -927,7 +896,7 @@ fn inline_rects_cover_the_line_of_a_block_inside_them() {
     );
   }
   let split = r#"<div><a id="card"><div style="height:300px"></div></a></div>"#;
-  let result = render_document(options(split, &fonts), &Warnings::empty()).unwrap();
+  let result = draw(split);
   let pages: Vec<_> = result
     .rects
     .iter()
@@ -965,7 +934,7 @@ fn writes_pages_to_a_non_seekable_sink() {
   );
   assert_eq!(
     sink.bytes,
-    render(options(&source, &fonts), &Warnings::empty()).unwrap()
+    render(options(&source, &fonts), &Warnings::empty()).expect("the document renders")
   );
   assert!(page_count(&sink.bytes) > 1);
 }

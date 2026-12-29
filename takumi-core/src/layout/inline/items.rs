@@ -4,9 +4,7 @@ use std::{borrow::Cow, iter::successors};
 
 use smallvec::SmallVec;
 
-use super::{
-  outline::InlineOutline,
-};
+use super::outline::InlineOutline;
 use crate::{
   geometry::{Rect, Size},
   layout::{border::BorderProperties, tree::RenderNode},

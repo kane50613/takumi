@@ -1,3 +1,4 @@
+use super::blit::PlacementOverlap;
 use std::{rc::Rc, slice, sync::Arc};
 
 use crate::pixmap::{Mask, Pixmap};
@@ -15,7 +16,7 @@ use takumi_core::{
 use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::{
-  BorderProperties, Canvas, Placement, RasterContext, Result, Style,
+  BorderProperties, BoxStyle, Canvas, Placement, Result, Style,
   background_drawing::{BackgroundTile, TileLayer, tile_layers},
   background_image_layers, checked_area, coverage, draw_border_box_layers,
   matrix::{local_clip, map_rect, resolution_scale},
@@ -167,16 +168,16 @@ impl NodeMask {
   /// `draw_border_box_layers` rasterizes a layer before the transform, for rounded corners, a
   /// clipped `dest`, or tiles that cannot blit, where Blink paints at device resolution.
   pub(crate) fn of(
-    context: RasterContext<'_>,
+    context: &BoxStyle,
     layout: Layout,
     canvas: &mut Canvas,
   ) -> Result<Option<Self>> {
-    if context.transform.invert().is_none() {
+    if canvas.transform.invert().is_none() {
       return Ok(Some(Self::Hidden));
     }
 
-    let border = BorderProperties::from_context(context.render, layout.size, layout.border);
-    let mask = BoxBackground::mask(context.render, layout, border, layout.location);
+    let border = BorderProperties::from_context(context, layout.size, layout.border);
+    let mask = BoxBackground::mask(context, layout, border, layout.location);
 
     if mask.layers.is_empty() {
       return Ok(None);
@@ -185,13 +186,14 @@ impl NodeMask {
     let viewport = canvas.viewport();
     let Some(placement) = SceneBounds::of_rect(
       mask.size,
-      context.transform * Affine::translation(mask.offset.x, mask.offset.y),
+      canvas.transform * Affine::translation(mask.offset.x, mask.offset.y),
     )
     .and_then(|bounds| viewport.clamp_bounds(bounds)) else {
       return Ok(Some(Self::Hidden));
     };
     let alpha = if mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
-      let layers = background_image_layers(&mask, visible_box(&mask, context, canvas), context)?;
+      let layers =
+        background_image_layers(&mask, visible_box(&mask, canvas), context, canvas.transform)?;
 
       if layers.is_empty() {
         return Ok(Some(Self::Hidden));
@@ -217,11 +219,11 @@ fn composite_layers(
   layout: Layout,
   border: BorderProperties,
   placement: Placement,
-  context: RasterContext<'_>,
+  context: &BoxStyle,
   canvas: &mut Canvas,
 ) -> Result<Vec<u8>> {
   let offset = layout.location;
-  let transform = context.transform * Affine::translation(mask.offset.x, mask.offset.y);
+  let transform = canvas.transform * Affine::translation(mask.offset.x, mask.offset.y);
   let mut below = Vec::new();
 
   for layer in &mask.layers {
@@ -232,8 +234,9 @@ fn composite_layers(
     let tiles = tile_layers(
       slice::from_ref(layer),
       mask.border_box(),
-      visible_box(mask, context, canvas),
+      visible_box(mask, canvas),
       context,
+      canvas.transform,
     )?;
     let source = alpha_of(placement, canvas, |canvas| {
       let square = BorderProperties::default();
@@ -335,70 +338,66 @@ impl PlacedMask {
   }
 }
 
-struct AlphaOverlap {
-  placement: Placement,
-  lhs_stride: usize,
-  rhs_stride: usize,
-  lhs_origin: usize,
-  rhs_origin: usize,
-}
-
-impl AlphaOverlap {
-  fn new(lhs: Placement, rhs: Placement) -> Option<Self> {
-    let overlap = placement_overlap(lhs, rhs)?;
-    let lhs_stride = lhs.width as usize;
-    let rhs_stride = rhs.width as usize;
-    Some(Self {
-      lhs_origin: overlap.lhs_offset.y as usize * lhs_stride + overlap.lhs_offset.x as usize,
-      rhs_origin: overlap.rhs_offset.y as usize * rhs_stride + overlap.rhs_offset.x as usize,
-      lhs_stride,
-      rhs_stride,
-      placement: overlap.placement,
-    })
-  }
-}
-
-#[inline(never)]
+/// Blends only rows shared by the two masks, retaining the destination's stride.
 #[optimize(speed)]
-pub(crate) fn intersect_alpha_masks(
-  lhs: &[u8],
-  lhs_placement: Placement,
-  rhs: &[u8],
-  rhs_placement: Placement,
-) -> Option<CoverageMask> {
-  let overlap = AlphaOverlap::new(lhs_placement, rhs_placement)?;
+fn blend_mask(
+  dst: &mut CoverageMask,
+  alpha: &[u8],
+  source: Placement,
+  blend: impl Fn(u8, u8) -> u8,
+) -> Option<PlacementOverlap> {
+  let overlap = placement_overlap(dst.placement, source)?;
   let width = overlap.placement.width as usize;
-  let height = overlap.placement.height as usize;
-
-  let mut mask = vec![0; width * height];
-  for (row_index, mask_row) in mask.chunks_exact_mut(width).enumerate() {
-    let lhs_row_start = overlap.lhs_origin + row_index * overlap.lhs_stride;
-    let rhs_row_start = overlap.rhs_origin + row_index * overlap.rhs_stride;
-    let lhs_row = &lhs[lhs_row_start..lhs_row_start + width];
-    let rhs_row = &rhs[rhs_row_start..rhs_row_start + width];
-
-    if lhs_row.iter().all(|&alpha| alpha == 0) || rhs_row.iter().all(|&alpha| alpha == 0) {
-      continue;
-    }
-
-    for index in 0..width {
-      mask_row[index] = mul_div_255(lhs_row[index], rhs_row[index]);
+  let (a, b) = (overlap.lhs_offset, overlap.rhs_offset);
+  let rows = dst
+    .alpha
+    .chunks_exact_mut(dst.placement.width as usize)
+    .skip(a.y as usize);
+  let mask = alpha.chunks_exact(source.width as usize).skip(b.y as usize);
+  for (row, mask) in rows.zip(mask).take(overlap.placement.height as usize) {
+    let row = &mut row[a.x as usize..][..width];
+    let mask = &mask[b.x as usize..][..width];
+    for (pixel, &coverage) in row.iter_mut().zip(mask) {
+      *pixel = blend(*pixel, coverage);
     }
   }
+  Some(overlap)
+}
 
-  Some(CoverageMask {
-    alpha: mask,
-    placement: overlap.placement,
-  })
+pub(crate) fn clip_alpha(
+  mut dst: CoverageMask,
+  clip: &CoverageMask,
+  out: bool,
+) -> Option<CoverageMask> {
+  if out {
+    blend_mask(&mut dst, &clip.alpha, clip.placement, |a, b| {
+      mul_div_255(a, 255 - b)
+    });
+    return Some(dst);
+  }
+  let overlap = blend_mask(&mut dst, &clip.alpha, clip.placement, mul_div_255)?;
+  let area = overlap.placement;
+  if area != dst.placement {
+    let stride = dst.placement.width as usize;
+    let width = area.width as usize;
+    let start = overlap.lhs_offset.y as usize * stride + overlap.lhs_offset.x as usize;
+    // Each packed row ends before the following source row begins.
+    for y in 0..area.height as usize {
+      let from = start + y * stride;
+      dst.alpha.copy_within(from..from + width, y * width);
+    }
+    dst.alpha.truncate(width * area.height as usize);
+    dst.placement = area;
+  }
+  Some(dst)
 }
 
 /// `masks` drawn over one another, in the placement they span together, or `None` when none
 /// covers anything.
 pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Option<CoverageMask> {
-  let mut masks: Vec<_> = masks
-    .into_iter()
-    .filter(|mask| !mask.alpha.is_empty() && mask.placement.width > 0 && mask.placement.height > 0)
-    .collect();
+  let mut masks = masks;
+  masks
+    .retain(|mask| !mask.alpha.is_empty() && mask.placement.width > 0 && mask.placement.height > 0);
   let placement = masks.iter().map(|mask| mask.placement).reduce(|lhs, rhs| {
     Placement::from_bounds(
       lhs.left.min(rhs.left),
@@ -418,61 +417,16 @@ pub(crate) fn union_alpha_masks(masks: Vec<CoverageMask<Arc<Vec<u8>>>>) -> Optio
     });
   }
 
-  let mut union = vec![0u8; placement.width as usize * placement.height as usize];
-
-  for mask in &masks {
-    let Some(overlap) = AlphaOverlap::new(placement, mask.placement) else {
-      continue;
-    };
-    let width = overlap.placement.width as usize;
-
-    for row_index in 0..overlap.placement.height as usize {
-      let union_start = overlap.lhs_origin + row_index * overlap.lhs_stride;
-      let mask_start = overlap.rhs_origin + row_index * overlap.rhs_stride;
-
-      for (covered, &alpha) in union[union_start..union_start + width]
-        .iter_mut()
-        .zip(&mask.alpha[mask_start..mask_start + width])
-      {
-        *covered =
-          (u16::from(*covered) + u16::from(alpha) - u16::from(mul_div_255(*covered, alpha))) as u8;
-      }
-    }
-  }
-
-  Some(CoverageMask {
-    alpha: union,
+  let mut union = CoverageMask {
+    alpha: vec![0; placement.width as usize * placement.height as usize],
     placement,
-  })
-}
-
-#[inline(never)]
-#[optimize(speed)]
-pub(crate) fn attenuate_alpha_by_mask(
-  dst: &mut [u8],
-  dst_placement: Placement,
-  mask: &[u8],
-  mask_placement: Placement,
-) {
-  let Some(overlap) = AlphaOverlap::new(dst_placement, mask_placement) else {
-    return;
   };
-  let width = overlap.placement.width as usize;
-
-  for row_index in 0..overlap.placement.height as usize {
-    let dst_row_start = overlap.lhs_origin + row_index * overlap.lhs_stride;
-    let mask_row_start = overlap.rhs_origin + row_index * overlap.rhs_stride;
-    let dst_row = &mut dst[dst_row_start..dst_row_start + width];
-    let mask_row = &mask[mask_row_start..mask_row_start + width];
-
-    if mask_row.iter().all(|&alpha| alpha == 0) {
-      continue;
-    }
-
-    for (alpha, &mask_alpha) in dst_row.iter_mut().zip(mask_row) {
-      *alpha = mul_div_255(*alpha, 255 - mask_alpha);
-    }
+  for mask in masks {
+    blend_mask(&mut union, &mask.alpha, mask.placement, |a, b| {
+      a + mul_div_255(255 - a, b)
+    });
   }
+  Some(union)
 }
 
 fn transformed_placement(size: Size<f32>, transform: Affine) -> Option<Placement> {

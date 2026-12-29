@@ -11,8 +11,8 @@ use takumi_core::{
   paint_chunk::{ChunkPart, ConversionContext, PropertySink},
   paint_property::{ClipId, ClipKind, ClipNode, EffectId, EffectKind, EffectNode},
   painter::{
-    BoxFrame, BoxPainter, FillShape, InlineOutlines, OwnContent, PaintedInline,
-    PendingOutline, TableDecorations, TextClip, paint_collapsed_borders,
+    BoxFrame, BoxPainter, FillShape, InlineOutlines, OwnContent, PaintedInline, PendingOutline,
+    TableDecorations, TextClip, paint_collapsed_borders,
   },
   scene::{NodePaint, SceneView},
   style::{Affine, BlendMode, Color, ComputedStyle, Display, Isolation, Lang},

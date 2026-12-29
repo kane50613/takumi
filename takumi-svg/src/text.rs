@@ -13,10 +13,7 @@ use takumi_core::{
   style::Affine,
 };
 
-use crate::{
-  Frame, GlyphStroke, ImageKey, Rgba, SvgDocument,
-  render::DocumentDevice,
-};
+use crate::{Frame, GlyphStroke, ImageKey, Rgba, SvgDocument, render::DocumentDevice};
 
 /// Emits the inline `content` of the box at `frame` in `context`: lays out the inline items in
 /// the content box and paints the runs.
