@@ -1,6 +1,6 @@
 //! PNG stills, streamed downscaling, and APNG timelines.
 
-use std::{io::Cursor, sync::Arc};
+use std::io::Cursor;
 
 use png::{
   BitDepth, BlendOp, ColorType, Decoder as PngRowDecoder, DecodingError, DisposeOp, FrameControl,
@@ -18,31 +18,39 @@ use crate::resources::{
   image_resampler::StreamResampler,
 };
 
-/// Decodes a PNG still as 8-bit RGBA, whatever its color type and depth.
-pub(crate) fn decode_png(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
-  let mut reader = row_decoder(bytes).read_info().map_err(png_decode_error)?;
-  let (width, height) = (reader.info().width, reader.info().height);
-
-  check_dimensions(width, height)?;
-
+/// Stream shrinking rows when possible. Interlaced rows require a full canvas.
+pub(crate) fn decode_png(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
+  let mut reader = png_reader(bytes)?;
+  let info = reader.info();
+  let size = (info.width, info.height);
   let channels = output_channels(&reader).ok_or(DecodeError::InvalidBuffer)?;
+  if let Some(target) = target.filter(|t| !info.interlaced && t.shrinks(size.0, size.1)) {
+    let mut resampler = StreamResampler::new(size, (target.width, target.height), target.algorithm);
+    let mut rgba = vec![0; size.0 as usize * 4];
+    while let Some(row) = reader.next_row().map_err(png_decode_error)? {
+      if channels == 4 {
+        rgba.copy_from_slice(row.data());
+      } else {
+        expand_gray_alpha(row.data(), &mut rgba);
+      }
+      premultiply_rgba_in_place(&mut rgba);
+      resampler.push_row(&rgba);
+    }
+    return resampler.finish().ok_or(DecodeError::InvalidBuffer);
+  }
   let mut pixels = vec![
     0;
     reader
       .output_buffer_size()
       .ok_or(DecodeError::InvalidBuffer)?
   ];
-
   reader.next_frame(&mut pixels).map_err(png_decode_error)?;
-
   if channels == 2 {
     let mut rgba = vec![0; pixels.len() * 2];
-
     expand_gray_alpha(&pixels, &mut rgba);
     pixels = rgba;
   }
-
-  rgba_buffer(pixels, (width, height))
+  fit_to_target(rgba_buffer(pixels, size)?, target)
 }
 
 pub(super) fn png_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
@@ -74,53 +82,6 @@ fn expand_gray_alpha(gray_alpha: &[u8], rgba: &mut [u8]) {
   }
 }
 
-/// Streams an eligible non-interlaced PNG through [`StreamResampler`].
-pub(super) fn decode_png_scaled(
-  bytes: &[u8],
-  target: DecodeTarget,
-) -> Option<DecodeResult<ImageBuffer>> {
-  if !bytes.starts_with(&PNG_SIGNATURE) {
-    return None;
-  }
-
-  let mut reader = row_decoder(bytes).read_info().ok()?;
-
-  let info = reader.info();
-  let (native_width, native_height) = (info.width, info.height);
-  if info.interlaced
-    || check_dimensions(native_width, native_height).is_err()
-    || !target.shrinks(native_width, native_height)
-  {
-    return None;
-  }
-
-  let channels = output_channels(&reader)?;
-  let mut resampler = StreamResampler::new(
-    (native_width, native_height),
-    (target.width, target.height),
-    target.algorithm,
-  );
-  let mut rgba_row = vec![0_u8; native_width as usize * 4];
-
-  loop {
-    let row = match reader.next_row() {
-      Ok(Some(row)) => row,
-      Ok(None) => break,
-      Err(error) => return Some(Err(png_decode_error(error))),
-    };
-
-    match channels {
-      4 => rgba_row.copy_from_slice(row.data()),
-      _ => expand_gray_alpha(row.data(), &mut rgba_row),
-    }
-
-    premultiply_rgba_in_place(&mut rgba_row);
-    resampler.push_row(&rgba_row);
-  }
-
-  Some(resampler.finish().ok_or(DecodeError::InvalidBuffer))
-}
-
 /// Whether the PNG carries an `acTL` animation control chunk.
 pub(crate) fn is_apng(bytes: &[u8]) -> bool {
   bytes.starts_with(&PNG_SIGNATURE) && png_chunks(bytes).any(|(id, ..)| &id == b"acTL")
@@ -131,8 +92,8 @@ fn chunk_crc(id: &[u8; 4], data: &[u8]) -> u32 {
   crc32(crc32(0, id), data)
 }
 
-pub(crate) fn apng_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  let reader = apng_reader(bytes)?;
+fn apng_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
+  let reader = png_reader(bytes)?;
   let info = reader.info();
   Ok((info.width, info.height))
 }
@@ -240,7 +201,7 @@ fn output_channels(reader: &PngReader<Cursor<&[u8]>>) -> Option<usize> {
   }
 }
 
-fn apng_reader(bytes: &[u8]) -> DecodeResult<PngReader<Cursor<&[u8]>>> {
+fn png_reader(bytes: &[u8]) -> DecodeResult<PngReader<Cursor<&[u8]>>> {
   let reader = row_decoder(bytes).read_info().map_err(png_decode_error)?;
   let info = reader.info();
   check_dimensions(info.width, info.height)?;
@@ -341,173 +302,110 @@ pub(crate) fn decode_apng_frame_alone(
   index: usize,
   target: Option<DecodeTarget>,
 ) -> Option<ImageBuffer> {
-  let (canvas_width, canvas_height) = apng_dimensions(bytes).ok()?;
-  let (frame, mut subframe, channels) = apng_subframe(bytes, (canvas_width, canvas_height), index)?;
-
-  // A full-canvas replacing frame already is the canvas; anything else lands on
-  // a cleared one, which is what its predecessors would have left behind.
-  let buffer = if channels == 4
+  let size = apng_dimensions(bytes).ok()?;
+  let (frame, pixels, channels) = apng_subframe(bytes, size, index)?;
+  if channels == 4
     && frame.blend_op == BlendOp::Source
     && covers_canvas(
       (frame.x_offset, frame.y_offset, frame.width, frame.height),
-      (canvas_width, canvas_height),
-    ) {
-    premultiply_rgba_in_place(&mut subframe);
-    ImageBuffer::from_premultiplied_rgba(subframe, canvas_width, canvas_height)?
-  } else {
-    let mut canvas = ApngCanvas::new(canvas_width, canvas_height);
-    canvas.composite(frame, &subframe, channels);
-    canvas.to_buffer(None).ok()?
-  };
-
-  fit_to_target(buffer, target).ok()
+      size,
+    )
+  {
+    return fit_to_target(rgba_buffer(pixels, size).ok()?, target).ok();
+  }
+  let mut canvas = Canvas::new(size);
+  canvas.draw(frame, &pixels, channels, true);
+  fit_to_target(rgba_buffer(canvas.pixels, size).ok()?, target).ok()
 }
 
-/// Decodes APNG frames in stream order, passing each frame past the first `skip` to `push`, up to
-/// `limit` pushed frames.
-pub(crate) fn decode_apng_frames(
+/// Replay just far enough to display the requested frame. Earlier frames only
+/// contribute the pixels remaining after disposal.
+pub(crate) fn decode_apng_frame(
   bytes: &[u8],
   limits: ImageLimits,
-  skip: usize,
-  limit: Option<usize>,
+  index: usize,
   target: Option<DecodeTarget>,
-  push: &mut dyn FnMut(Arc<ImageBuffer>),
-) -> DecodeResult<bool> {
-  let mut reader = apng_reader(bytes)?;
-  let (width, height) = (reader.info().width, reader.info().height);
-  let target = target.filter(|target| target.shrinks(width, height));
+) -> DecodeResult<Option<ImageBuffer>> {
+  let mut reader = png_reader(bytes)?;
+  let size = (reader.info().width, reader.info().height);
   let channels = output_channels(&reader).ok_or(DecodeError::InvalidBuffer)?;
-
-  let frame_limit = limits.frame_count(width, height)?;
-  let mut canvas = ApngCanvas::new(width, height);
-  let mut subframe = Vec::new();
-  let mut pushed = 0_usize;
-  let mut index = 0_usize;
-
-  // One read past the cap: an unclaimed default image costs a read without
-  // taking a slot on the timeline.
-  for read in 0..=frame_limit {
-    if index >= frame_limit {
-      return Ok(false);
-    }
-    if limit.is_some_and(|limit| pushed >= limit) {
-      return Ok(false);
-    }
-
+  if index >= limits.frame_count(size.0, size.1)? {
+    return Ok(None);
+  }
+  let mut canvas = Canvas::new(size);
+  let mut pixels = Vec::new();
+  let mut current = 0;
+  // The default image may precede the first animation frame.
+  for read in 0..=index + 1 {
     if read > 0 && reader.next_frame_info().is_err() {
       break;
     }
-
-    let Some(size) = reader.output_buffer_size() else {
-      return Ok(read > 0);
+    let Some(len) = reader.output_buffer_size() else {
+      break;
     };
-    subframe.resize(size, 0);
-    if let Err(error) = reader.next_frame(&mut subframe) {
+    pixels.resize(len, 0);
+    if let Err(error) = reader.next_frame(&mut pixels) {
       if read == 0 {
         return Err(png_decode_error(error));
       }
-      return Ok(true);
+      break;
     }
-
-    // The default image sits outside the animation unless an `fcTL` claims it.
-    let Some(frame) = reader.info().frame_control else {
-      continue;
-    };
-
-    canvas.composite(frame, &subframe, channels);
-
-    let current = index;
-    index += 1;
-    if current >= skip {
-      push(Arc::new(canvas.to_buffer(target)?));
-      pushed += 1;
+    if let Some(frame) = reader.info().frame_control {
+      canvas.draw(frame, &pixels, channels, current == index);
+      if current == index {
+        return fit_to_target(rgba_buffer(canvas.pixels, size)?, target).map(Some);
+      }
+      current += 1;
     }
-
-    canvas.dispose(frame);
   }
-
-  Ok(true)
+  Ok(None)
 }
 
-/// The straight-alpha RGBA canvas an APNG's frames composite onto, plus the copy
-/// `DisposeOp::Previous` restores.
-struct ApngCanvas {
+struct Canvas {
   pixels: Vec<u8>,
-  restore: Vec<u8>,
-  width: u32,
-  height: u32,
+  size: (u32, u32),
 }
 
-impl ApngCanvas {
-  fn new(width: u32, height: u32) -> Self {
+impl Canvas {
+  fn new(size: (u32, u32)) -> Self {
     Self {
-      pixels: vec![0; width as usize * height as usize * 4],
-      restore: Vec::new(),
-      width,
-      height,
+      pixels: vec![0; (size.0 * size.1 * 4) as usize],
+      size,
     }
   }
 
-  fn clamped_span(&self, frame: FrameControl) -> (u32, u32) {
-    (
-      frame.height.min(self.height.saturating_sub(frame.y_offset)),
-      frame.width.min(self.width.saturating_sub(frame.x_offset)),
-    )
-  }
-
-  /// Draws one subframe at its `fcTL` offset.
-  fn composite(&mut self, frame: FrameControl, subframe: &[u8], channels: usize) {
-    if frame.dispose_op == DisposeOp::Previous {
-      self.restore.clear();
-      self.restore.extend_from_slice(&self.pixels);
+  fn draw(&mut self, frame: FrameControl, pixels: &[u8], channels: usize, display: bool) {
+    if !display && frame.dispose_op == DisposeOp::Previous {
+      return;
     }
-
-    let (rows, columns) = self.clamped_span(frame);
-    let columns = columns as usize;
+    let (width, height) = self.size;
+    let rows = frame.height.min(height.saturating_sub(frame.y_offset));
+    let columns = frame.width.min(width.saturating_sub(frame.x_offset)) as usize;
     for row in 0..rows {
-      let source_row = row as usize * frame.width as usize * channels;
-      let target_row = ((frame.y_offset + row) * self.width + frame.x_offset) as usize * 4;
-      let source = &subframe[source_row..][..columns * channels];
-      let target = &mut self.pixels[target_row..][..columns * 4];
-
+      let start = ((frame.y_offset + row) * width + frame.x_offset) as usize * 4;
+      let target = &mut self.pixels[start..][..columns * 4];
+      if !display && frame.dispose_op == DisposeOp::Background {
+        target.fill(0);
+        continue;
+      }
+      let offset = row as usize * frame.width as usize * channels;
+      let source = &pixels[offset..][..columns * channels];
       match (channels, frame.blend_op) {
         (4, BlendOp::Source) => target.copy_from_slice(source),
         (4, BlendOp::Over) => blend_row_over(target.as_chunks_mut().0, source.as_chunks().0),
         (_, BlendOp::Source) => expand_gray_alpha(source, target),
         (_, BlendOp::Over) => {
-          let targets = target.as_chunks_mut().0;
-          for (target, &[gray, alpha]) in targets.iter_mut().zip(source.as_chunks().0) {
+          for (target, &[gray, alpha]) in target
+            .as_chunks_mut()
+            .0
+            .iter_mut()
+            .zip(source.as_chunks().0)
+          {
             blend_over(target, [gray, gray, gray, alpha]);
           }
         }
       }
     }
-  }
-
-  /// Applies the frame's disposal, readying the canvas for the one after it.
-  fn dispose(&mut self, frame: FrameControl) {
-    match frame.dispose_op {
-      DisposeOp::None => {}
-      DisposeOp::Background => {
-        let (rows, columns) = self.clamped_span(frame);
-        for row in 0..rows {
-          let start = ((frame.y_offset + row) * self.width + frame.x_offset) as usize * 4;
-          self.pixels[start..start + columns as usize * 4].fill(0);
-        }
-      }
-      DisposeOp::Previous => self.pixels.copy_from_slice(&self.restore),
-    }
-  }
-
-  fn to_buffer(&self, target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
-    let mut premultiplied = self.pixels.clone();
-    premultiply_rgba_in_place(&mut premultiplied);
-
-    match target {
-      Some(target) => target.resample(&premultiplied, (self.width, self.height)),
-      None => ImageBuffer::from_premultiplied_rgba(premultiplied, self.width, self.height),
-    }
-    .ok_or(DecodeError::InvalidBuffer)
   }
 }
 
@@ -741,19 +639,7 @@ mod tests {
 
     for index in 0..3 {
       let alone = decode_apng_frame_alone(&bytes, index, None).expect("frame decodes alone");
-      let mut replayed = None;
-
-      decode_apng_frames(
-        &bytes,
-        ImageLimits::default(),
-        index,
-        Some(1),
-        None,
-        &mut |frame| {
-          replayed = Some(frame);
-        },
-      )
-      .unwrap();
+      let replayed = decode_apng_frame(&bytes, ImageLimits::default(), index, None).unwrap();
       assert_eq!(alone.data(), replayed.expect("replayed frame").data());
     }
   }

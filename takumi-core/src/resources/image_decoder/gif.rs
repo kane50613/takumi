@@ -2,8 +2,6 @@
 
 mod reader;
 
-use std::{mem::take, sync::Arc};
-
 use self::reader::{Frame, Lzw, Reader};
 use super::{
   DecodeError, DecodeFailure, DecodeResult, DecodeTarget, DetectedImageFormat, Dispose, FrameInfo,
@@ -103,78 +101,50 @@ impl Frame<'_> {
   }
 }
 
-/// Emits the canvas after each requested frame, before disposal.
-pub(crate) fn decode_gif_frames(
+/// Replay earlier frames only for their contribution after disposal.
+pub(crate) fn decode_gif_frame(
   bytes: &[u8],
   limits: ImageLimits,
-  skip: usize,
-  limit: Option<usize>,
+  index: usize,
   target: Option<DecodeTarget>,
-  push: &mut dyn FnMut(Arc<ImageBuffer>),
-) -> DecodeResult<bool> {
+) -> DecodeResult<Option<ImageBuffer>> {
   let mut reader = Reader::new(bytes, limits)?;
-  let (width, height) = reader.size;
-  let target = target.filter(|target| target.shrinks(width, height));
-  let mut canvas = vec![0; (width * height * 4) as usize];
   let mut lzw = Lzw::default();
-  let mut pushed = 0;
-  let mut index = 0;
-  loop {
-    if limit == Some(pushed) {
-      return Ok(false);
-    }
+  let mut canvas = vec![0; (reader.size.0 * reader.size.1 * 4) as usize];
+  for current in 0..=index {
     let frame = match reader.next() {
       Ok(Some(frame)) => frame,
-      Err(error) if index == 0 => return Err(error),
-      _ => return Ok(true),
+      Err(error) if current == 0 => return Err(error),
+      _ => return Ok(None),
     };
     let indices = match lzw.decode(&frame) {
       Ok(indices) => indices,
-      Err(error) if index == 0 => return Err(error),
-      Err(_) => return Ok(true),
+      Err(error) if current == 0 => return Err(error),
+      Err(_) => return Ok(None),
     };
-    let dispose = frame.info.dispose;
-    index += 1;
-    if index <= skip {
-      match dispose {
-        Dispose::Keep => frame.draw(&mut canvas, reader.size, indices),
-        Dispose::Background => frame.clear(&mut canvas, reader.size),
-        Dispose::Previous => {}
-      }
-      continue;
+    if current == index {
+      frame.draw(&mut canvas, reader.size, indices);
+      return finish(canvas, reader.size, target).map(Some);
     }
-
-    let last = limit == Some(pushed + 1) || reader.at_end();
-    let saved = if !last && dispose == Dispose::Previous {
-      Some(canvas.clone())
-    } else {
-      None
-    };
-    frame.draw(&mut canvas, reader.size, indices);
-    let buffer = if let Some(target) = target {
-      target.resample(&canvas, reader.size)
-    } else {
-      let output = if last || saved.is_some() {
-        take(&mut canvas)
-      } else {
-        canvas.clone()
-      };
-      ImageBuffer::from_premultiplied_rgba(output, width, height)
-    };
-    push(Arc::new(buffer.ok_or(DecodeError::InvalidBuffer)?));
-    pushed += 1;
-    if last {
-      return Ok(limit != Some(pushed));
-    }
-    if let Some(previous) = saved {
-      canvas = previous;
-    } else if dispose == Dispose::Background {
-      frame.clear(&mut canvas, reader.size);
+    match frame.info.dispose {
+      Dispose::Keep => frame.draw(&mut canvas, reader.size, indices),
+      Dispose::Background => frame.clear(&mut canvas, reader.size),
+      Dispose::Previous => {}
     }
   }
+  Ok(None)
 }
 
-/// Decodes a frame whose pixels do not depend on earlier frames.
+fn finish(
+  canvas: Vec<u8>,
+  (width, height): (u32, u32),
+  target: Option<DecodeTarget>,
+) -> DecodeResult<ImageBuffer> {
+  let buffer = ImageBuffer::from_premultiplied_rgba(canvas, width, height)
+    .ok_or(DecodeError::InvalidBuffer)?;
+  fit_to_target(buffer, target)
+}
+
 pub(crate) fn decode_gif_frame_alone(
   bytes: &[u8],
   limits: ImageLimits,
@@ -186,15 +156,13 @@ pub(crate) fn decode_gif_frame_alone(
     reader.next_info().ok()??;
   }
   let frame = reader.next().ok()??;
-  let (width, height) = reader.size;
-  let mut canvas = vec![0; (width * height * 4) as usize];
+  let mut canvas = vec![0; (reader.size.0 * reader.size.1 * 4) as usize];
   frame.draw(
     &mut canvas,
     reader.size,
     Lzw::default().decode(&frame).ok()?,
   );
-  let buffer = ImageBuffer::from_premultiplied_rgba(canvas, width, height)?;
-  fit_to_target(buffer, target).ok()
+  finish(canvas, reader.size, target).ok()
 }
 
 #[cfg(test)]
@@ -255,7 +223,7 @@ mod tests {
     let bytes = oversized_frame_gif();
 
     assert!(matches!(
-      decode_gif_frames(&bytes, ImageLimits::default(), 0, None, None, &mut |_| {}),
+      decode_gif_frame(&bytes, ImageLimits::default(), 0, None),
       Err(DecodeError::OverBudget(65535, 65535))
     ));
     assert!(matches!(
@@ -276,14 +244,7 @@ mod tests {
       Some(DecodeFailure::Truncated)
     );
     assert!(matches!(
-      decode_gif_frames(
-        truncated,
-        ImageLimits::default(),
-        0,
-        None,
-        None,
-        &mut |_| {}
-      ),
+      decode_gif_frame(truncated, ImageLimits::default(), 0, None),
       Err(DecodeError::OverBudget(65535, 65535))
     ));
   }
@@ -331,7 +292,7 @@ mod tests {
       b"GIF89a\x02\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x02\0\x01\0\0\x02\x02\x44\x01"
         .to_vec();
     let failure = |data: &[u8]| {
-      decode_gif_frames(data, ImageLimits::default(), 0, None, None, &mut |_| {})
+      decode_gif_frame(data, ImageLimits::default(), 0, None)
         .unwrap_err()
         .failure()
     };
@@ -364,16 +325,9 @@ mod tests {
     let three_pixels = [&head[..], b"\x02\0\x0a"].concat();
 
     assert_eq!(
-      decode_gif_frames(
-        &two_pixels,
-        ImageLimits::default(),
-        0,
-        None,
-        None,
-        &mut |_| {}
-      )
-      .unwrap_err()
-      .failure(),
+      decode_gif_frame(&two_pixels, ImageLimits::default(), 0, None)
+        .unwrap_err()
+        .failure(),
       Some(DecodeFailure::Truncated)
     );
     assert!(decode_gif_frame_alone(&three_pixels, ImageLimits::default(), 0, None).is_some());
@@ -525,23 +479,15 @@ mod tests {
 
   fn our_frames(bytes: &[u8], skip: usize) -> Vec<(Vec<u8>, u32)> {
     let infos = gif_frame_infos(bytes, ImageLimits::default()).unwrap();
-    let mut frames = Vec::new();
-    let ended = decode_gif_frames(
-      bytes,
-      ImageLimits::default(),
-      skip,
-      None,
-      None,
-      &mut |buffer| {
-        frames.push((
-          buffer.data().to_vec(),
-          infos[skip + frames.len()].duration_ms,
-        ));
-      },
-    )
-    .unwrap();
-    assert!(ended);
-    frames
+    infos
+      .iter()
+      .enumerate()
+      .skip(skip)
+      .map_while(|(index, info)| {
+        let buffer = decode_gif_frame(bytes, ImageLimits::default(), index, None).unwrap()?;
+        Some((buffer.data().to_vec(), info.duration_ms))
+      })
+      .collect()
   }
 
   fn assert_matches_reference(width: u16, height: u16, frames: &[Patch]) -> Vec<u8> {
@@ -773,17 +719,17 @@ mod tests {
       ],
     );
 
-    let mut frames = Vec::new();
-    let ended = decode_gif_frames(
+    let first = decode_gif_frame(
       &bytes,
-      ImageLimits::default(),
+      ImageLimits {
+        max_animation_frames: 1,
+        ..ImageLimits::default()
+      },
       0,
-      Some(1),
       None,
-      &mut |frame| frames.push(frame),
     )
+    .unwrap()
     .unwrap();
-    assert!(!ended);
-    assert_eq!(frames.len(), 1);
+    assert_eq!(first.data(), rgba_patch(2, 2, [255, 0, 0, 255]));
   }
 }
