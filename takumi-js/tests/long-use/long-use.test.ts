@@ -131,10 +131,10 @@ async function useRoughly(backend: Backend) {
   const lowest = async (from: number, to: number) => {
     let bytes = Infinity;
     await sleep(Math.max(0, start + from * seconds * 1000 - performance.now()));
-    while (failures.length === 0 && performance.now() < start + to * seconds * 1000) {
+    do {
       bytes = Math.min(bytes, memory());
-      await sleep(250);
-    }
+      await sleep(seconds * 5);
+    } while (failures.length === 0 && performance.now() < start + to * seconds * 1000);
     return bytes;
   };
   const measure = async () => {
