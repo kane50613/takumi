@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { WasmModule, WasmRenderer } from "../src/wasm-renderer";
+import { loadWasm, WasmModule, WasmRenderer } from "../src/wasm-renderer";
 
 describe("WasmModule", () => {
   test("a load that fails lets the next init try again", async () => {
@@ -122,4 +122,20 @@ test("an abort stops a call that waits for the module or its fonts", async () =>
   await expect(
     loading.start(controller.signal, Promise.reject(new Error("fonts failed"))),
   ).rejects.toThrow("cancelled");
+});
+
+test("loadWasm leaves a source that is not bytes or a module to the generated loader", async () => {
+  const response = new Response();
+  const read = (source?: Response | { module_or_path: Promise<Response> }) =>
+    loadWasm(
+      source,
+      async (held) => held?.module_or_path,
+      () => {
+        throw new Error("compiled here");
+      },
+    );
+
+  expect(await read(response)).toBe(response);
+  expect(await read({ module_or_path: Promise.resolve(response) })).toBe(response);
+  expect(await read()).toBeUndefined();
 });

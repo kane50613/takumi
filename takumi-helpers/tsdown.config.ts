@@ -116,6 +116,18 @@ const config: UserConfig = defineConfig({
     onlyBundle: ["ultrahtml"],
   },
   minify: true,
+  outputOptions: {
+    codeSplitting: {
+      // What every renderer imports, as one file, since Node.js spends its start on each file it opens.
+      groups: [
+        {
+          name: "shared",
+          test: /\/src\/(?:fetch(?:\/[\w-]+)?|fonts|helpers|emoji-set|unicode-range|html\/entities)\.ts$/,
+          minShareCount: 2,
+        },
+      ],
+    },
+  },
   clean: true,
   outDir: "dist",
 });

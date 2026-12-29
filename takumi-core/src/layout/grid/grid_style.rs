@@ -796,7 +796,7 @@ impl GridTemplateAreas {
   }
 
   /// Blink's `CreateImplicitNamedGridLinesFromGridArea`.
-  pub(crate) fn create_implicit_named_grid_lines_from_grid_area(
+  fn create_implicit_named_grid_lines_from_grid_area(
     named_areas: &NamedGridAreaMap,
     direction: GridTrackSizingDirection,
   ) -> NamedGridLinesMap {
