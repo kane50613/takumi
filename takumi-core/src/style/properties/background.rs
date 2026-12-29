@@ -63,8 +63,7 @@ pub(super) struct LayerValues {
 // One copy for both shorthands, which keeps the wasm small.
 #[inline(never)]
 pub(super) fn parse_layer<'i>(
-  input: &mut Parser<'i>,
-  mode: ParseMode,
+  input: &mut crate::style::ValueParser<'_, 'i>,
   kind: FillLayerType,
 ) -> ParseResult<'i, LayerValues> {
   let mut color = None;
@@ -90,14 +89,14 @@ pub(super) fn parse_layer<'i>(
 
     if position.is_none()
       && let Ok(value) =
-        input.try_parse(|input| PositionValue::parse(input, PositionSyntax::Background, mode))
+        input.try_value(|input| PositionValue::parse(input, PositionSyntax::Background))
     {
       position = Some(value);
 
       size = input
-        .try_parse(|input| {
+        .try_value(|input| {
           input.expect_delim('/')?;
-          BackgroundSize::from_css_in(input, mode)
+          BackgroundSize::from_css_in(input)
         })
         .ok();
 
@@ -105,7 +104,7 @@ pub(super) fn parse_layer<'i>(
     }
 
     if image.is_none()
-      && let Ok(value) = input.try_parse(|input| BackgroundImage::from_css_in(input, mode))
+      && let Ok(value) = input.try_value(BackgroundImage::from_css_in)
     {
       image = Some(value);
       continue;
@@ -170,8 +169,8 @@ pub(super) fn parse_layer<'i>(
 }
 
 impl<'i> FromCss<'i> for Background {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let values = parse_layer(input, mode, FillLayerType::Background)?;
+  fn from_css_in(input: &mut crate::style::ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    let values = parse_layer(input, FillLayerType::Background)?;
 
     Ok(Background {
       color: values.color,

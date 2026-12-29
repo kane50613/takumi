@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::{
   inline_break_token::InlineBreakToken,
   inline_item::{CollapseType, InlineItemType},
-  inline_item_result::{InlineItemResults, LayoutResult},
+  inline_item_result::{InlineItemResult, LayoutResult},
   inline_item_text_index::InlineItemTextIndex,
   inline_node_data::InlineNodeData,
 };
@@ -18,8 +18,8 @@ use crate::{
     layout_result::LayoutResult as BoxLayoutResult,
   },
   layout_unit::LayoutUnit,
-  style::{ComputedStyle, Direction as TextDirection, TextAlign, WhiteSpaceCollapse},
-  text::character::{LINE_FEED, is_other_space_separator},
+  style::{ComputedStyle, Direction as TextDirection, TextAlign},
+  text::character::is_other_space_separator,
 };
 
 /// Blink's `IsHangingSpace`.
@@ -42,48 +42,48 @@ pub(crate) fn text_align(style: &ComputedStyle, is_last_line: bool) -> TextAlign
 
 /// Blink's `LineInfo`: the items one line holds, and how it measures.
 pub(crate) struct LineInfo<'a, 'c> {
-  /// Blink's `ItemsData`.
   pub(crate) items_data: &'a InlineNodeData<'c>,
-  /// Blink's `LineStyle`.
   pub(crate) line_style: &'c BoxStyle,
-  pub(crate) results: InlineItemResults<'a, 'c>,
-  /// Blink's `BfcOffset`: the line-left and block offsets of the line opportunity.
+  pub(crate) results: Vec<InlineItemResult<'a, 'c>>,
+  /// The line-left and block offsets of the line opportunity.
   pub(crate) bfc_offset: BfcOffset,
   pub(crate) break_token: Option<InlineBreakToken>,
-  /// Blink's `ParallelFlowBreakTokens`: where the floats and blocks-in-inline a page broke resume.
+  /// Where the floats and blocks-in-inline a page broke resume.
   #[cfg(feature = "fragmentation")]
   pub(crate) parallel_flow_break_tokens: Vec<InlineBreakToken>,
   available_width: LayoutUnit,
   width: LayoutUnit,
+  /// The width of the spaces that hang past the line's end.
   hang_width: LayoutUnit,
   pub(crate) text_indent: LayoutUnit,
-  /// Blink's `TextFitScale`: the scale `text-fit` gives the line.
+  /// The scale `text-fit` gives the line.
   pub(crate) text_fit_scale: f32,
   pub(crate) start: InlineItemTextIndex,
   pub(crate) end_item_index: usize,
+  /// Where the text ends that justification spreads.
   end_offset_for_justify: usize,
   text_align: TextAlign,
   pub(crate) base_direction: TextDirection,
-  pub(crate) is_first_formatted_line: bool,
-  pub(crate) is_start_of_paragraph: bool,
   pub(crate) is_last_line: bool,
   pub(crate) has_forced_break: bool,
-  /// Blink's `IsBlockInInline`: the line holds a block-in-inline alone.
+  /// The line holds a block-in-inline alone.
   pub(crate) is_block_in_inline: bool,
   pub(crate) is_empty_line: bool,
-  pub(crate) has_line_even_if_empty: bool,
   pub(crate) has_overflow: bool,
   pub(crate) has_trailing_spaces: bool,
-  needs_accurate_end_position: bool,
-  allow_hang_for_alignment: bool,
 }
 
 impl<'a, 'c> LineInfo<'a, 'c> {
-  pub(crate) fn new(items_data: &'a InlineNodeData<'c>, line_style: &'c BoxStyle) -> Self {
+  pub(crate) fn new(
+    items_data: &'a InlineNodeData<'c>,
+    line_style: &'c BoxStyle,
+    base_direction: TextDirection,
+    start: InlineItemTextIndex,
+  ) -> Self {
     Self {
       items_data,
       line_style,
-      results: InlineItemResults::new(),
+      results: Vec::new(),
       bfc_offset: BfcOffset::default(),
       break_token: None,
       #[cfg(feature = "fragmentation")]
@@ -93,22 +93,17 @@ impl<'a, 'c> LineInfo<'a, 'c> {
       hang_width: LayoutUnit::ZERO,
       text_indent: LayoutUnit::ZERO,
       text_fit_scale: 1.0,
-      start: InlineItemTextIndex::default(),
+      start,
       end_item_index: 0,
       end_offset_for_justify: 0,
       text_align: TextAlign::default(),
-      base_direction: TextDirection::default(),
-      is_first_formatted_line: false,
-      is_start_of_paragraph: false,
+      base_direction,
       is_last_line: false,
       has_forced_break: false,
       is_block_in_inline: false,
       is_empty_line: false,
-      has_line_even_if_empty: false,
       has_overflow: false,
       has_trailing_spaces: false,
-      needs_accurate_end_position: false,
-      allow_hang_for_alignment: false,
     }
   }
 
@@ -133,18 +128,7 @@ impl<'a, 'c> LineInfo<'a, 'c> {
   ) {
   }
 
-  /// Blink's `Reset`.
-  pub(crate) fn reset(&mut self) {
-    *self = Self::new(self.items_data, self.line_style);
-  }
-
-  /// Blink's `SetLineStyle`.
-  pub(crate) fn set_line_style(&mut self, block: &'c BoxStyle) {
-    self.line_style = block;
-    self.needs_accurate_end_position = self.compute_needs_accurate_end_position();
-  }
-
-  /// Blink's `BlockInInlineLayoutResult`.
+  /// What the line's block-in-inline gives the line.
   pub(crate) fn block_in_inline_layout_result(&self) -> Option<LayoutResult> {
     self
       .results
@@ -153,7 +137,7 @@ impl<'a, 'c> LineInfo<'a, 'c> {
       .and_then(|result| result.layout_result)
   }
 
-  /// Blink's `BlockInInlineLayoutResult`: the layout of the line's block-in-inline.
+  /// The layout of the line's block-in-inline.
   pub(crate) fn block_in_inline_result(&self) -> Option<&Rc<BoxLayoutResult>> {
     self
       .results
@@ -170,29 +154,19 @@ impl<'a, 'c> LineInfo<'a, 'c> {
     self.text_align
   }
 
-  /// Blink's `UpdateTextAlign`.
+  /// Blink's `UpdateTextAlign`: how the line aligns, and which of its spaces hang.
   pub(crate) fn update_text_align(&mut self) {
     self.text_align = text_align(&self.line_style.style, self.is_last_line);
-    self.allow_hang_for_alignment = true;
 
     if self.has_trailing_spaces {
-      let (width, end_offset) = self.compute_trailing_space_width();
-
-      self.hang_width = width;
-      self.end_offset_for_justify = end_offset;
-
-      return;
-    }
-
-    self.hang_width = LayoutUnit::ZERO;
-
-    if self.text_align == TextAlign::Justify {
+      (self.hang_width, self.end_offset_for_justify) = self.compute_trailing_space_width();
+    } else if self.text_align == TextAlign::Justify {
       self.end_offset_for_justify = self.inflow_end_offset();
     }
   }
 
   /// Blink's `ComputeNeedsAccurateEndPosition`: whether the line's end is where it aligns.
-  fn compute_needs_accurate_end_position(&self) -> bool {
+  pub(crate) fn needs_accurate_end_position(&self) -> bool {
     match text_align(&self.line_style.style, false) {
       TextAlign::Start => false,
       TextAlign::End
@@ -205,109 +179,56 @@ impl<'a, 'c> LineInfo<'a, 'c> {
     }
   }
 
-  pub(crate) fn needs_accurate_end_position(&self) -> bool {
-    self.needs_accurate_end_position
-  }
-
-  /// Blink's `AvailableWidth`.
   pub(crate) fn available_width(&self) -> LayoutUnit {
     self.available_width
   }
 
-  /// Blink's `Width`.
   pub(crate) fn width(&self) -> LayoutUnit {
     self.width.clamp_negative_to_zero()
   }
 
   /// Blink's `WidthForAlignment`.
   pub(crate) fn width_for_alignment(&self) -> LayoutUnit {
-    self.width - self.hang_width_for_alignment()
+    self.width - self.hang_width
   }
 
-  /// Blink's `HangWidth`.
   pub(crate) fn hang_width(&self) -> LayoutUnit {
     self.hang_width
   }
 
-  /// Blink's `HangWidthForAlignment`.
-  fn hang_width_for_alignment(&self) -> LayoutUnit {
-    if self.allow_hang_for_alignment {
-      self.hang_width
-    } else {
-      LayoutUnit::ZERO
-    }
-  }
-
-  /// Blink's `SetWidth`.
   pub(crate) fn set_width(&mut self, available_width: LayoutUnit, width: LayoutUnit) {
     self.available_width = available_width;
     self.width = width;
   }
 
-  /// Blink's `StartOffset`.
+  /// The indent and the items' widths.
+  pub(crate) fn compute_width(&self) -> LayoutUnit {
+    self
+      .results
+      .iter()
+      .fold(self.text_indent, |width, result| width + result.inline_size)
+  }
+
   pub(crate) fn start_offset(&self) -> usize {
     self.start.text_offset
   }
 
-  /// Blink's `EndOffsetForJustify`.
   pub(crate) fn end_offset_for_justify(&self) -> usize {
     debug_assert_eq!(self.text_align, TextAlign::Justify);
 
     self.end_offset_for_justify
   }
 
-  /// Blink's `End`.
-  pub(crate) fn end(&self) -> InlineItemTextIndex {
-    if let Some(break_token) = &self.break_token {
-      return break_token.start;
-    }
-
-    let items = &self.items_data.items;
-
-    if self.end_item_index != 0 && self.end_item_index < items.len() {
-      return InlineItemTextIndex::new(
-        self.end_item_index,
-        items[self.end_item_index].start_offset(),
-      );
-    }
-
-    InlineItemTextIndex::new(items.len(), self.items_data.text_content.len())
-  }
-
-  /// Blink's `EndTextOffset`.
+  /// Blink's `EndTextOffset`: where the next line starts.
   pub(crate) fn end_text_offset(&self) -> usize {
-    self.end().text_offset
-  }
-
-  /// Blink's `InflowEndOffset`.
-  fn inflow_end_offset(&self) -> usize {
-    self.inflow_end_offset_internal(false)
-  }
-
-  /// Blink's `InflowEndOffsetInternal`: where the last item that takes space ends.
-  fn inflow_end_offset_internal(&self, skip_forced_break: bool) -> usize {
-    let text = &self.items_data.text_content;
-
-    for result in self.results.iter().rev() {
-      let item = result.item;
-
-      if skip_forced_break
-        && ((item.item_type == InlineItemType::Control
-          && text[item.start_offset()..].starts_with(LINE_FEED))
-          || (item.item_type == InlineItemType::Text && item.length() == 0))
-      {
-        continue;
-      }
-
-      if matches!(
-        item.item_type,
-        InlineItemType::Text | InlineItemType::Control | InlineItemType::AtomicInline
-      ) {
-        return result.end_offset();
-      }
+    match (
+      &self.break_token,
+      self.items_data.items.get(self.end_item_index),
+    ) {
+      (Some(break_token), _) => break_token.start.text_offset,
+      (None, Some(item)) if self.end_item_index != 0 => item.start_offset(),
+      _ => self.items_data.text_content.len(),
     }
-
-    self.start_offset()
   }
 
   /// Blink's `IsHyphenated`.
@@ -315,130 +236,120 @@ impl<'a, 'c> LineInfo<'a, 'c> {
     self
       .results
       .iter()
-      .rev()
-      .find(|result| result.length() > 0)
+      .rfind(|result| result.length() > 0)
       .is_some_and(|result| result.is_hyphenated)
+  }
+
+  /// Blink's `InflowEndOffset`: where the last item that takes space ends.
+  fn inflow_end_offset(&self) -> usize {
+    self
+      .results
+      .iter()
+      .rev()
+      .find(|result| {
+        matches!(
+          result.item.item_type,
+          InlineItemType::Text | InlineItemType::Control | InlineItemType::AtomicInline
+        )
+      })
+      .map_or(self.start_offset(), InlineItemResult::end_offset)
   }
 
   /// Blink's `ComputeTrailingSpaceWidth`: the width trailing spaces hang, and where the line
   /// ends without them.
   fn compute_trailing_space_width(&self) -> (LayoutUnit, usize) {
-    if !self.has_trailing_spaces {
-      return (LayoutUnit::ZERO, self.inflow_end_offset());
-    }
-
-    let text = &self.items_data.text_content;
-    let mut trailing_spaces_width = LayoutUnit::ZERO;
+    let mut hang_width = LayoutUnit::ZERO;
 
     for result in self.results.iter().rev() {
       let item = result.item;
 
-      if item.end_collapse_type == CollapseType::OpaqueToCollapsing {
+      if item.end_collapse_type == CollapseType::OpaqueToCollapsing || result.is_empty_text() {
         continue;
       }
 
-      debug_assert!(!matches!(
-        item.item_type,
-        InlineItemType::Floating
-          | InlineItemType::OutOfFlowPositioned
-          | InlineItemType::BidiControl
-      ));
+      let (mut width, mut end_offset, mut is_all_spaces) = self.trailing_space_of(result);
 
-      let mut trailing_item_width = LayoutUnit::ZERO;
-      let mut will_continue = false;
-      let mut end_offset = result.end_offset();
-
-      if item.item_type == InlineItemType::Control || result.has_only_pre_wrap_trailing_spaces {
-        trailing_item_width = result.inline_size;
-        will_continue = true;
-      } else if item.item_type == InlineItemType::Text {
-        if result.length() == 0 {
-          debug_assert_eq!(result.inline_size, LayoutUnit::ZERO);
-
-          continue;
-        }
-
-        if text[..end_offset].ends_with(is_hanging_space) {
-          while end_offset > result.start_offset() && text[..end_offset].ends_with(is_hanging_space)
-          {
-            end_offset -= text[..end_offset]
-              .chars()
-              .next_back()
-              .map_or(1, char::len_utf8);
-          }
-
-          if end_offset == result.start_offset() {
-            trailing_item_width = result.inline_size;
-            will_continue = true;
-          } else if let Some(shape_result_view) = &result.shape_result {
-            // Blink measures with the base direction and DCHECKs that `item` runs in it, which an
-            // RTL item ending in U+200A U+3000 breaks. Positions are visual, so the shape result's
-            // own direction tells which side the hanging spaces are on.
-            let shape_result = shape_result_view.create_shape_result();
-            let end_position = shape_result.position_for_offset(
-              (end_offset - shape_result.start_index as usize) as u32,
-              AdjustMidCluster::ToEnd,
-            );
-
-            trailing_item_width = match shape_result.direction {
-              TextDirection::Rtl => LayoutUnit::from_float(end_position),
-              TextDirection::Ltr => LayoutUnit::from_float(shape_result.width() - end_position),
-            };
-          }
-        }
-      }
-
-      if trailing_item_width != LayoutUnit::ZERO {
+      if width != LayoutUnit::ZERO {
         let style = item.style().map(|style| &style.inherited_data);
+        let collapses =
+          style.is_some_and(|style| style.white_space_collapse.should_collapse_white_spaces());
+        let hangs = style.is_some_and(|style| {
+          style.text_wrap_mode.should_wrap_line()
+            && !style.white_space_collapse.should_break_spaces()
+        });
 
-        match style.map(|style| style.white_space_collapse) {
-          Some(WhiteSpaceCollapse::Collapse | WhiteSpaceCollapse::PreserveBreaks) => {
-            trailing_spaces_width += trailing_item_width;
+        if !collapses && !hangs {
+          if is_all_spaces {
+            end_offset = item.end_offset();
           }
-          Some(WhiteSpaceCollapse::Preserve | WhiteSpaceCollapse::PreserveSpaces)
-            if style.is_some_and(|style| style.text_wrap_mode.should_wrap_line()) =>
-          {
-            if trailing_spaces_width == LayoutUnit::ZERO
-              && (self.has_forced_break || self.is_last_line)
-            {
-              let item_end = self.width - trailing_spaces_width;
-              let actual_hang_width = trailing_item_width
-                .min(item_end - self.available_width)
-                .clamp_negative_to_zero();
 
-              if actual_hang_width != trailing_item_width {
-                will_continue = false;
-              }
-
-              trailing_spaces_width += actual_hang_width;
-            } else {
-              trailing_spaces_width += trailing_item_width;
-            }
-          }
-          _ => {
-            if will_continue {
-              end_offset = item.end_offset();
-              will_continue = false;
-            }
-          }
+          return (hang_width, end_offset);
         }
-      } else {
-        trailing_spaces_width += trailing_item_width;
+
+        // Before a forced break only the part that overflows hangs.
+        // <https://drafts.csswg.org/css-text-4/#conditionally-hang>
+        if !collapses
+          && hang_width == LayoutUnit::ZERO
+          && (self.has_forced_break || self.is_last_line)
+        {
+          let overflow = width
+            .min(self.width - self.available_width)
+            .clamp_negative_to_zero();
+
+          is_all_spaces &= overflow == width;
+          width = overflow;
+        }
+
+        hang_width += width;
       }
 
-      if !will_continue {
-        return (trailing_spaces_width, end_offset);
+      if !is_all_spaces {
+        return (hang_width, end_offset);
       }
     }
 
-    (trailing_spaces_width, self.start_offset())
+    (hang_width, self.start_offset())
   }
 
-  /// Blink's `ComputeWidth`.
-  pub(crate) fn compute_width(&self) -> LayoutUnit {
-    self
-      .results
-      .iter()
-      .fold(self.text_indent, |width, result| width + result.inline_size)
+  /// The width of the spaces `result` ends with, where the rest of it ends, and whether the spaces
+  /// are all of it.
+  fn trailing_space_of(&self, result: &InlineItemResult<'_, '_>) -> (LayoutUnit, usize, bool) {
+    let end = result.end_offset();
+
+    if result.item.item_type == InlineItemType::Control || result.has_only_pre_wrap_trailing_spaces
+    {
+      return (result.inline_size, end, true);
+    }
+
+    if result.item.item_type != InlineItemType::Text {
+      return (LayoutUnit::ZERO, end, false);
+    }
+
+    let text = &self.items_data.text_content[result.text_offset.clone()];
+    let length = text.trim_end_matches(is_hanging_space).len();
+
+    let space_start = result.start_offset() + length;
+
+    if length == 0 {
+      return (result.inline_size, space_start, true);
+    }
+
+    let Some(view) = result.shape_result.as_ref().filter(|_| space_start < end) else {
+      return (LayoutUnit::ZERO, space_start, false);
+    };
+    // Positions are visual, so the result's own direction tells which side the spaces are on,
+    // where Blink takes the base direction and an RTL item ending in U+200A U+3000 breaks it.
+    let shape_result = view.create_shape_result();
+    let position = shape_result.position_for_offset(
+      space_start as u32 - shape_result.start_index,
+      AdjustMidCluster::ToEnd,
+    );
+    let width = if shape_result.is_rtl() {
+      position
+    } else {
+      shape_result.width() - position
+    };
+
+    (LayoutUnit::from_float(width), space_start, false)
   }
 }

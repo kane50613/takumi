@@ -1,44 +1,52 @@
 //! Blink's [`ShapingLineBreaker`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/platform/fonts/shaping/shaping_line_breaker.cc).
 
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 
-use super::{
-  shape_result::ShapeResult,
-  shape_result_view::{Segment, SegmentSource, ShapeResultView},
-};
+use super::{shape_result::ShapeResult, shape_result_view::ShapeResultView};
 use crate::{
   layout_unit::LayoutUnit,
   text::{
-    character::{SOFT_HYPHEN, char_at, char_before, is_other_space_separator},
+    character::{char_at, char_before, is_other_space_separator},
     line_break_iterator::{BreakSpaceType, LineBreakIterator},
   },
 };
 
-/// Blink's `ShapingLineBreaker::Result`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ShapingLineBreakerResult {
-  pub(crate) break_offset: usize,
+/// Blink's `ShapingLineBreaker::Result` and the line it describes.
+#[derive(Debug)]
+pub(crate) struct ShapedLine {
+  pub(crate) view: ShapeResultView,
+  pub(crate) end: usize,
+  /// The line is the spaces that trail the text before it.
   pub(crate) has_trailing_spaces: bool,
   /// No break opportunity fits.
   pub(crate) is_overflow: bool,
-  /// The break is at a soft hyphen, whose glyph the result leaves out.
-  pub(crate) is_hyphenated: bool,
 }
 
-/// Blink's `BreakOpportunity`.
-#[derive(Debug, Clone, Copy, Default)]
+impl ShapedLine {
+  fn new(view: ShapeResultView, end: usize, is_overflow: bool) -> Self {
+    Self {
+      view,
+      end,
+      has_trailing_spaces: false,
+      is_overflow,
+    }
+  }
+}
+
+/// Blink's `BreakOpportunity`: a break, and where the spaces before it that may hang start.
+#[derive(Debug, Clone, Copy)]
 struct BreakOpportunity {
   offset: usize,
-  non_hangable_run_end: Option<usize>,
-  is_hyphenated: bool,
+  hang_start: Option<usize>,
 }
 
 impl BreakOpportunity {
-  fn new(offset: usize, non_hangable_run_end: Option<usize>) -> Self {
+  fn new(text: &str, offset: usize) -> Self {
+    let hang_start = text[..offset].trim_end_matches(is_breakable_space).len();
+
     Self {
       offset,
-      non_hangable_run_end,
-      is_hyphenated: false,
+      hang_start: (hang_start < offset).then_some(hang_start),
     }
   }
 }
@@ -48,605 +56,334 @@ fn is_breakable_space(ch: char) -> bool {
   LineBreakIterator::is_breakable_space(ch) || is_other_space_separator(ch)
 }
 
-/// Blink's `FindNonHangableEnd`: the start of the run of spaces ending with the one at
-/// `candidate`.
-fn find_non_hangable_end(text: &str, candidate: usize) -> usize {
-  debug_assert!(is_breakable_space(char_at(text, candidate)));
-
-  let mut non_hangable_end = candidate;
-
-  while non_hangable_end > 0 {
-    let previous = char_before(text, non_hangable_end);
-
-    if !is_breakable_space(previous) {
-      return non_hangable_end;
-    }
-
-    non_hangable_end -= previous.len_utf8();
-  }
-
-  non_hangable_end
-}
-
-/// Blink's `IsAllSpaces`.
-fn is_all_spaces(text: &str, start: usize, end: usize) -> bool {
-  text[start..end].chars().all(is_breakable_space)
-}
-
-/// Blink's `CheckBreakOffset`: a break must move forward, within the range.
-fn check_break_offset(offset: usize, start: usize, end: usize) {
-  assert!(offset > start);
-  assert!(offset <= end);
-}
-
 /// Blink's `FlipRtl`: logical advances to visual ones, and back.
 fn flip_rtl(is_ltr: bool, value: LayoutUnit) -> LayoutUnit {
   if is_ltr { value } else { -value }
 }
 
-/// Blink's `ShapingLineBreaker`, shaping again with `shape` where a line's edge is not safe to break.
-pub(crate) struct ShapingLineBreaker<'a, S: FnMut(usize, usize) -> Rc<ShapeResult>> {
-  result: &'a Rc<ShapeResult>,
-  break_iterator: &'a LineBreakIterator<'a>,
-  shape: S,
-  line_start: usize,
-  dont_reshape_end_if_at_space: bool,
-  no_result_if_overflow: bool,
-  is_after_forced_break: bool,
+/// Blink's `ShapingLineBreaker`: cuts lines from a shaped text.
+pub(crate) struct ShapingLineBreaker<'a> {
+  pub(crate) result: &'a Rc<ShapeResult>,
+  pub(crate) break_iterator: &'a LineBreakIterator<'a>,
+  /// Shapes a range again, where a line's edge is not safe to break.
+  pub(crate) shape: &'a dyn Fn(usize, usize) -> Rc<ShapeResult>,
+  /// Where a line starts that a soft wrap made: its first glyphs may join the line before.
+  pub(crate) wrapped_line_start: Option<usize>,
+  /// Whether the end shapes again even after a space.
+  pub(crate) reshape_end_at_space: bool,
+  /// Whether an overflowing line is of no use.
+  pub(crate) no_result_if_overflow: bool,
 }
 
-impl<'a, S: FnMut(usize, usize) -> Rc<ShapeResult>> ShapingLineBreaker<'a, S> {
-  pub(crate) fn new(
-    result: &'a Rc<ShapeResult>,
-    break_iterator: &'a LineBreakIterator<'a>,
-    shape: S,
-  ) -> Self {
-    Self {
-      result,
-      break_iterator,
-      shape,
-      line_start: 0,
-      dont_reshape_end_if_at_space: false,
-      no_result_if_overflow: false,
-      is_after_forced_break: false,
-    }
+impl ShapingLineBreaker<'_> {
+  /// The offset past the character at `offset`.
+  fn next_character(&self, offset: usize) -> usize {
+    offset
+      + char_at(self.break_iterator.text(), offset)
+        .len_utf8()
+        .max(1)
   }
 
-  pub(crate) fn set_line_start(&mut self, offset: usize) {
-    self.line_start = offset;
+  fn is_after_space(&self, offset: usize) -> bool {
+    is_breakable_space(char_before(self.break_iterator.text(), offset))
   }
 
-  pub(crate) fn set_dont_reshape_end_if_at_space(&mut self) {
-    self.dont_reshape_end_if_at_space = true;
+  fn position(&self, offset: usize) -> LayoutUnit {
+    self
+      .result
+      .cached_position_for_offset(offset as u32 - self.result.start_index)
   }
 
-  pub(crate) fn no_result_if_overflow(&self) -> bool {
-    self.no_result_if_overflow
-  }
-
-  pub(crate) fn set_no_result_if_overflow(&mut self) {
-    self.no_result_if_overflow = true;
-  }
-
-  pub(crate) fn set_is_after_forced_break(&mut self, value: bool) {
-    self.is_after_forced_break = value;
-  }
-
-  fn text(&self) -> &'a str {
-    self.break_iterator.text()
-  }
-
-  /// Blink's `IsStartOfWrappedLine`.
-  fn is_start_of_wrapped_line(&self, offset: usize) -> bool {
-    offset != 0 && offset == self.line_start && !self.is_after_forced_break
-  }
-
-  /// Blink's `FirstSafeOffset`: reshaping starts a wrapped line up to its first safe break.
-  fn first_safe_offset(&self, start: usize) -> usize {
-    if !self.is_start_of_wrapped_line(start) {
-      return start;
-    }
-
-    self.result.cached_next_safe_to_break_offset(start as u32) as usize
-  }
-
-  /// Blink's `PreviousBreakOpportunity`.
   fn previous_break_opportunity(&self, offset: usize, start: usize) -> BreakOpportunity {
-    let text = self.text();
-    let break_offset = self
-      .break_iterator
-      .previous_break_opportunity(offset, start);
-
-    if break_offset > 0 && is_breakable_space(char_before(text, break_offset)) {
-      let space = break_offset - char_before(text, break_offset).len_utf8();
-
-      return BreakOpportunity::new(break_offset, Some(find_non_hangable_end(text, space)));
-    }
-
-    BreakOpportunity::new(break_offset, None)
+    BreakOpportunity::new(
+      self.break_iterator.text(),
+      self
+        .break_iterator
+        .previous_break_opportunity(offset, start),
+    )
   }
 
-  /// Blink's `NextBreakOpportunity`.
   fn next_break_opportunity(&self, offset: usize, len: usize) -> BreakOpportunity {
-    let text = self.text();
-    let break_offset = self.break_iterator.next_break_opportunity(offset, len);
+    BreakOpportunity::new(
+      self.break_iterator.text(),
+      self.break_iterator.next_break_opportunity(offset, len),
+    )
+  }
 
-    if break_offset > 0 && is_breakable_space(char_before(text, break_offset)) {
-      let space = break_offset - char_before(text, break_offset).len_utf8();
-
-      return BreakOpportunity::new(break_offset, Some(find_non_hangable_end(text, space)));
+  /// The first safe break of a line from `start`, and the glyphs up to it shaped again.
+  fn reshape_start(&self, start: usize, end: usize) -> (usize, Option<Rc<ShapeResult>>) {
+    if self.wrapped_line_start != Some(start) {
+      return (start, None);
     }
 
-    BreakOpportunity::new(break_offset, None)
+    let first_safe = self.result.cached_next_safe_to_break_offset(start as u32) as usize;
+
+    if first_safe == start {
+      return (start, None);
+    }
+
+    (first_safe, Some((self.shape)(start, first_safe.min(end))))
   }
 
-  /// Blink's `SetBreakOffset`.
-  fn set_break_offset(&self, break_offset: usize, result: &mut ShapingLineBreakerResult) {
-    result.break_offset = break_offset;
-    result.is_hyphenated = char_before(self.text(), break_offset) == SOFT_HYPHEN;
-  }
-
-  /// Blink's `SetBreakOffset` for a break opportunity.
-  fn set_break_opportunity(
+  /// Blink's `ConcatShapeResults`: the reshaped start, the glyphs between the edges, and the
+  /// reshaped end.
+  fn concat(
     &self,
-    break_opportunity: &BreakOpportunity,
-    result: &mut ShapingLineBreakerResult,
-  ) {
-    result.break_offset = break_opportunity.offset;
-    result.is_hyphenated = break_opportunity.is_hyphenated
-      || char_before(self.text(), break_opportunity.offset) == SOFT_HYPHEN;
+    line_start: Option<&Rc<ShapeResult>>,
+    middle: Range<usize>,
+    line_end: Option<&Rc<ShapeResult>>,
+  ) -> ShapeResultView {
+    let start = line_start.map(ShapeResultView::create_from_result);
+    let middle = (!middle.is_empty()).then(|| {
+      ShapeResultView::create_from_result_range(self.result, middle.start as u32, middle.end as u32)
+    });
+    let end = line_end.map(ShapeResultView::create_from_result);
+
+    [start, middle, end]
+      .into_iter()
+      .flatten()
+      .reduce(ShapeResultView::join)
+      .unwrap_or_else(|| ShapeResultView::create_from_result_range(self.result, u32::MAX, u32::MAX))
   }
 
-  /// Blink's `ShapeLine`.
+  /// Blink's `ShapeLine`: the longest line from `start` that fits `available_space`, or one that
+  /// overflows when none does.
   pub(crate) fn shape_line(
-    &mut self,
+    &self,
     start: usize,
     mut available_space: LayoutUnit,
-    result_out: &mut ShapingLineBreakerResult,
-  ) -> Option<ShapeResultView> {
+  ) -> Option<ShapedLine> {
     debug_assert!(available_space >= LayoutUnit::ZERO);
 
     let result = self.result;
+    let text = self.break_iterator.text();
     let is_ltr = result.is_ltr();
-    let range_start = result.start_index as usize;
     let range_end = result.end_index() as usize;
 
-    debug_assert!(start >= range_start);
-    debug_assert!(start < range_end);
-
-    result_out.is_overflow = false;
-    result_out.is_hyphenated = false;
-    result_out.has_trailing_spaces = false;
-
-    let text = self.text();
+    debug_assert!((result.start_index as usize..range_end).contains(&start));
 
     // No break needed, before `ensure_position_data`.
-    if start == range_start
+    if start == result.start_index as usize
       && available_space >= result.snapped_width()
       && result.is_start_safe_to_break()
     {
-      self.set_break_offset(range_end, result_out);
-
-      return Some(ShapeResultView::create_from_result(result));
-    }
-
-    // Breaking looks up offsets by position, from the position cache.
-    result.ensure_position_data();
-
-    let start_position = result.cached_position_for_offset((start - range_start) as u32);
-    // The start up to the next safe break shapes again, if it is not safe itself.
-    let mut line_start_result = None;
-    let first_safe = self.first_safe_offset(start);
-
-    debug_assert!(first_safe >= start);
-
-    if first_safe != start {
-      let first_safe_position =
-        result.cached_position_for_offset((first_safe - range_start) as u32);
-      let reshaped = (self.shape)(start, first_safe);
-      let old_width = flip_rtl(is_ltr, first_safe_position - start_position);
-      let diff = old_width - reshaped.snapped_width();
-
-      if diff != LayoutUnit::ZERO {
-        available_space = (available_space + diff).max(LayoutUnit::ZERO);
-      }
-
-      line_start_result = Some(reshaped);
-    }
-
-    // The candidate break is the last offset before the available space runs out; the break is the
-    // last valid one before it.
-    let end_position = start_position + flip_rtl(is_ltr, available_space);
-
-    debug_assert!(flip_rtl(is_ltr, end_position - start_position) >= LayoutUnit::ZERO);
-
-    let mut candidate_break =
-      result.cached_offset_for_position(end_position) as usize + range_start;
-    let mut last_safe = start;
-    let mut line_end_result: Option<Rc<ShapeResult>> = None;
-
-    if candidate_break >= range_end {
-      // Too few glyphs to fill the available space.
-      debug_assert_eq!(candidate_break, range_end);
-
-      self.set_break_offset(range_end, result_out);
-
-      return Some(self.shape_to_end(
-        start,
-        line_start_result.as_ref(),
-        first_safe,
-        range_start,
+      return Some(ShapedLine::new(
+        ShapeResultView::create_from_result(result),
         range_end,
+        false,
       ));
     }
 
+    result.ensure_position_data();
+
+    let start_position = self.position(start);
+    let (first_safe, mut line_start) = self.reshape_start(start, range_end);
+
+    if let Some(reshaped) = &line_start {
+      let old_width = flip_rtl(is_ltr, self.position(first_safe) - start_position);
+
+      available_space =
+        (available_space + (old_width - reshaped.snapped_width())).clamp_negative_to_zero();
+    }
+
+    let shape_to_end = |line_start: Option<&Rc<ShapeResult>>, is_overflow| {
+      let middle = if line_start.is_some() {
+        first_safe
+      } else {
+        start
+      };
+
+      Some(ShapedLine::new(
+        self.concat(line_start, middle..range_end, None),
+        range_end,
+        is_overflow,
+      ))
+    };
+    // The candidate break is the last offset before the available space runs out; the break is the
+    // last valid one before it.
+    let end_position = start_position + flip_rtl(is_ltr, available_space);
+    let candidate_break = result.cached_offset_for_position(end_position) + result.start_index;
+
+    if candidate_break as usize >= range_end {
+      return shape_to_end(line_start.as_ref(), false);
+    }
+
     // Float rounding can put the candidate before the start.
-    candidate_break = candidate_break.max(start);
+    let candidate_break = (candidate_break as usize).max(start);
+    let next_opportunity =
+      || self.next_break_opportunity(candidate_break.max(self.next_character(start)), range_end);
+    let breaks_after_every_space =
+      self.break_iterator.break_space() == BreakSpaceType::AfterEverySpace;
+    let mut is_overflow = false;
+    let mut opportunity;
 
     // In a run of trailing spaces, UAX #14 class BA, the break is after the run:
     // https://www.unicode.org/reports/tr14/#BA
-    let mut break_opportunity;
-    let is_break_after_any_space =
-      self.break_iterator.break_space() == BreakSpaceType::AfterEverySpace;
-    let use_previous_break_opportunity =
-      !is_breakable_space(char_at(text, candidate_break)) || is_break_after_any_space;
+    if breaks_after_every_space || !is_breakable_space(char_at(text, candidate_break)) {
+      opportunity = self.previous_break_opportunity(candidate_break, start);
 
-    if use_previous_break_opportunity {
-      break_opportunity = self.previous_break_opportunity(candidate_break, start);
-
-      // Overflow without a break opportunity before the candidate: take the next one.
-      result_out.is_overflow = break_opportunity.offset <= start;
-
-      if result_out.is_overflow {
-        if self.no_result_if_overflow {
-          return None;
-        }
-
-        break_opportunity = self.next_break_opportunity(
-          candidate_break.max(next_character_offset(self.text(), start)),
-          range_end,
-        );
+      if opportunity.offset <= start {
+        is_overflow = true;
+        opportunity = next_opportunity();
       }
     } else {
-      break_opportunity = self.next_break_opportunity(
-        candidate_break.max(next_character_offset(self.text(), start)),
-        range_end,
-      );
+      opportunity = next_opportunity();
 
-      debug_assert!(break_opportunity.offset > start);
-
-      // A next opportunity whose spaces do not reach the candidate overflows, unless one before
-      // the candidate fits.
-      if break_opportunity.offset > candidate_break
-        && break_opportunity
-          .non_hangable_run_end
-          .is_none_or(|end| end > candidate_break)
+      // Spaces that do not reach the candidate overflow, unless a break before it fits.
+      if opportunity.offset > candidate_break
+        && opportunity
+          .hang_start
+          .is_none_or(|hang_start| hang_start > candidate_break)
       {
-        let previous_opportunity = self.previous_break_opportunity(candidate_break, start);
+        let previous = self.previous_break_opportunity(candidate_break, start);
 
-        if previous_opportunity.offset > start {
-          break_opportunity = previous_opportunity;
+        if previous.offset > start {
+          opportunity = previous;
         } else {
-          result_out.is_overflow = true;
-
-          if self.no_result_if_overflow {
-            return None;
-          }
+          is_overflow = true;
         }
       }
-
-      debug_assert!(!is_break_after_any_space);
-
-      if break_opportunity
-        .non_hangable_run_end
-        .is_some_and(|end| end <= start)
-      {
-        result_out.has_trailing_spaces = true;
-        result_out.break_offset = range_end.min(break_opportunity.offset);
-        result_out.is_hyphenated = false;
-
-        debug_assert!(is_all_spaces(text, start, result_out.break_offset));
-
-        return Some(ShapeResultView::create_from_result_range(
-          result,
-          start as u32,
-          result_out.break_offset as u32,
-        ));
-      }
     }
 
-    let mut reshape_line_end = true;
-
-    // Nothing past `range_end` can be measured.
-    if break_opportunity.offset >= range_end {
-      self.set_break_offset(range_end, result_out);
-
-      if result_out.is_overflow {
-        return Some(self.shape_to_end(
-          start,
-          line_start_result.as_ref(),
-          first_safe,
-          range_start,
-          range_end,
-        ));
-      }
-
-      break_opportunity.offset = range_end;
-      // `range_end` may end a `<span>` before the opportunity, so the end needs no reshape.
-      reshape_line_end = false;
-
-      if break_opportunity
-        .non_hangable_run_end
-        .is_some_and(|end| range_end < end)
-      {
-        break_opportunity.non_hangable_run_end = None;
-      }
-
-      let last = char_before(text, range_end);
-
-      if is_breakable_space(last) {
-        break_opportunity.non_hangable_run_end =
-          Some(find_non_hangable_end(text, range_end - last.len_utf8()));
-      }
+    if is_overflow && self.no_result_if_overflow {
+      return None;
     }
 
-    // Decided before the non-hangable run end moves the offset.
-    if self.dont_reshape_end_if_at_space && reshape_line_end {
-      reshape_line_end = !is_breakable_space(char_before(text, break_opportunity.offset));
+    if !breaks_after_every_space
+      && is_breakable_space(char_at(text, candidate_break))
+      && opportunity
+        .hang_start
+        .is_some_and(|hang_start| hang_start <= start)
+    {
+      let end = range_end.min(opportunity.offset);
+
+      return Some(ShapedLine {
+        has_trailing_spaces: true,
+        ..ShapedLine::new(self.concat(None, start..end, None), end, is_overflow)
+      });
     }
 
-    if !is_break_after_any_space && let Some(end) = break_opportunity.non_hangable_run_end {
-      break_opportunity.offset = next_character_offset(text, start).max(end);
+    let mut reshapes_end = true;
+
+    // Nothing past `range_end` can be measured, and it may end a `<span>` before the opportunity.
+    if opportunity.offset >= range_end {
+      if is_overflow {
+        return shape_to_end(line_start.as_ref(), true);
+      }
+
+      opportunity = BreakOpportunity::new(text, range_end);
+      reshapes_end = false;
+    } else if !self.reshape_end_at_space {
+      reshapes_end = !self.is_after_space(opportunity.offset);
     }
 
-    check_break_offset(break_opportunity.offset, start, range_end);
+    // Without the spaces that hang.
+    let visible_end = |opportunity: &BreakOpportunity| match opportunity.hang_start {
+      Some(hang_start) if !breaks_after_every_space => hang_start.max(self.next_character(start)),
+      _ => opportunity.offset,
+    };
+    let mut end = visible_end(&opportunity);
 
     // Without a safe break between the start and the break, the whole range shapes again.
-    if first_safe >= break_opportunity.offset {
-      debug_assert_ne!(first_safe, start);
-
-      self.set_break_opportunity(&break_opportunity, result_out);
-      check_break_offset(result_out.break_offset, start, range_end);
-
-      return Some(ShapeResultView::create_from_result(&(self.shape)(
-        start,
-        break_opportunity.offset,
-      )));
+    if first_safe >= end {
+      return Some(ShapedLine::new(
+        ShapeResultView::create_from_result(&(self.shape)(start, end)),
+        end,
+        is_overflow,
+      ));
     }
 
-    if reshape_line_end {
-      // From the last safe break, the line end shapes again; a line that no longer fits tries
-      // the break before.
-      loop {
-        if !is_break_after_any_space && let Some(end) = break_opportunity.non_hangable_run_end {
-          break_opportunity.offset = next_character_offset(text, start).max(end);
-        }
+    let mut last_safe;
+    let mut line_end = None;
 
-        last_safe =
-          result.cached_previous_safe_to_break_offset(break_opportunity.offset as u32) as usize;
+    // From the last safe break, the line's end shapes again. When it no longer fits, the break
+    // before is next.
+    loop {
+      last_safe = if reshapes_end {
+        result.cached_previous_safe_to_break_offset(end as u32) as usize
+      } else {
+        end
+      };
 
-        if last_safe == break_opportunity.offset {
-          break;
-        }
+      if last_safe == end {
+        break;
+      }
 
-        // So far back, or past the break as Blink still hits in https://crbug.com/1787026, the
-        // whole line shapes again.
-        if last_safe < first_safe || last_safe > break_opportunity.offset {
-          last_safe = start;
-          line_start_result = None;
-        }
+      // So far back, or past the break as Blink still hits in https://crbug.com/1787026, the
+      // whole line shapes again.
+      if last_safe < first_safe || last_safe > end {
+        last_safe = start;
+        line_start = None;
+      }
 
-        if result_out.is_overflow {
-          line_end_result = Some((self.shape)(last_safe, break_opportunity.offset));
+      let reshaped = (self.shape)(last_safe, end);
 
-          break;
-        }
+      if is_overflow
+        || reshaped.width() <= flip_rtl(is_ltr, end_position - self.position(last_safe)).to_float()
+      {
+        line_end = Some(reshaped);
 
-        let safe_position = result.cached_position_for_offset((last_safe - range_start) as u32);
-        let reshaped = (self.shape)(last_safe, break_opportunity.offset);
+        break;
+      }
 
-        if reshaped.width() <= flip_rtl(is_ltr, end_position - safe_position).to_float() {
-          line_end_result = Some(reshaped);
+      opportunity = self.previous_break_opportunity(end - char_before(text, end).len_utf8(), start);
 
-          break;
-        }
+      // Nothing fits, so the line overflows. Past the candidate suits ligatures, before it
+      // kerning.
+      if opportunity.offset <= start {
+        is_overflow = true;
+        opportunity = self.previous_break_opportunity(candidate_break, start);
 
-        break_opportunity = self.previous_break_opportunity(
-          break_opportunity.offset - char_before(self.text(), break_opportunity.offset).len_utf8(),
-          start,
-        );
+        if opportunity.offset <= start {
+          opportunity = next_opportunity();
 
-        if break_opportunity.offset > start {
-          continue;
-        }
-
-        // Nothing fits, so the line overflows; past the candidate suits ligatures, before it
-        // kerning.
-        result_out.is_overflow = true;
-        break_opportunity = self.previous_break_opportunity(candidate_break, start);
-
-        if break_opportunity.offset <= start {
-          break_opportunity = self.next_break_opportunity(
-            candidate_break.max(next_character_offset(self.text(), start)),
-            range_end,
-          );
-
-          if break_opportunity.offset >= range_end {
-            self.set_break_offset(range_end, result_out);
-
-            return Some(self.shape_to_end(
-              start,
-              line_start_result.as_ref(),
-              first_safe,
-              range_start,
-              range_end,
-            ));
+          if opportunity.offset >= range_end {
+            return shape_to_end(line_start.as_ref(), true);
           }
         }
       }
+
+      end = visible_end(&opportunity);
     }
 
-    if line_end_result.is_none() {
-      last_safe = break_opportunity.offset;
+    let middle = if line_start.is_some() {
+      first_safe
+    } else {
+      start
+    };
 
-      debug_assert!(last_safe > start);
-    }
-
-    // Moving forward keeps callers out of an infinite loop.
-    check_break_offset(break_opportunity.offset, start, range_end);
-    self.set_break_opportunity(&break_opportunity, result_out);
-
-    Some(Self::concat_shape_results(
-      result,
-      start,
-      break_opportunity.offset,
-      first_safe,
-      last_safe,
-      line_start_result.as_ref(),
-      line_end_result.as_ref(),
+    Some(ShapedLine::new(
+      self.concat(line_start.as_ref(), middle..last_safe, line_end.as_ref()),
+      end,
+      is_overflow,
     ))
   }
 
-  /// Blink's `ConcatShapeResults`: the reshaped start, the result between the safe breaks, and
-  /// the reshaped end.
-  fn concat_shape_results(
-    result: &Rc<ShapeResult>,
-    start: usize,
-    end: usize,
-    first_safe: usize,
-    last_safe: usize,
-    line_start_result: Option<&Rc<ShapeResult>>,
-    line_end_result: Option<&Rc<ShapeResult>>,
-  ) -> ShapeResultView {
-    let mut segments = Vec::with_capacity(3);
-
-    if let Some(line_start_result) = line_start_result {
-      segments.push(Segment {
-        source: SegmentSource::Result(line_start_result),
-        start_index: 0,
-        end_index: u32::MAX,
-      });
-    }
-
-    if last_safe > first_safe {
-      segments.push(Segment {
-        source: SegmentSource::Result(result),
-        start_index: first_safe as u32,
-        end_index: last_safe as u32,
-      });
-    }
-
-    if let Some(line_end_result) = line_end_result {
-      segments.push(Segment {
-        source: SegmentSource::Result(line_end_result),
-        start_index: last_safe as u32,
-        end_index: u32::MAX,
-      });
-    }
-
-    let line_result = ShapeResultView::create(&segments);
-
-    debug_assert_eq!((end - start) as u32, line_result.num_characters);
-
-    line_result
-  }
-
-  /// Blink's `ShapeToEnd`: the result from `start` on, its start shaped again if not safe.
-  fn shape_to_end(
-    &self,
-    start: usize,
-    line_start_result: Option<&Rc<ShapeResult>>,
-    first_safe: usize,
-    range_start: usize,
-    range_end: usize,
-  ) -> ShapeResultView {
-    let result = self.result;
-
-    let Some(line_start_result) = line_start_result else {
-      debug_assert_eq!(first_safe, start);
-
-      if start == range_start {
-        return ShapeResultView::create_from_result(result);
-      }
-
-      return ShapeResultView::create_from_result_range(result, start as u32, range_end as u32);
-    };
-
-    // No safe break in range: the whole range shapes again.
-    if first_safe >= range_end {
-      return ShapeResultView::create_from_result_range(
-        line_start_result,
-        start as u32,
-        range_end as u32,
-      );
-    }
-
-    ShapeResultView::create(&[
-      Segment {
-        source: SegmentSource::Result(line_start_result),
-        start_index: 0,
-        end_index: u32::MAX,
-      },
-      Segment {
-        source: SegmentSource::Result(result),
-        start_index: first_safe as u32,
-        end_index: range_end as u32,
-      },
-    ])
-  }
-
   /// Blink's `ShapeLineAt`: the line from `start` to `end`, its edges shaped again if not safe.
-  pub(crate) fn shape_line_at(&mut self, start: usize, end: usize) -> ShapeResultView {
+  pub(crate) fn shape_line_at(&self, start: usize, end: usize) -> ShapeResultView {
     debug_assert!(end > start);
 
-    let result = self.result;
+    self.result.ensure_position_data();
 
-    result.ensure_position_data();
+    let (first_safe, line_start) = self.reshape_start(start, end);
 
-    let first_safe = self.first_safe_offset(start);
-
-    debug_assert!(first_safe >= start);
-
-    let mut line_start_result = None;
-
-    if first_safe != start {
-      if first_safe >= end {
-        return ShapeResultView::create_from_result(&(self.shape)(start, end));
-      }
-
-      line_start_result = Some((self.shape)(start, first_safe));
+    if first_safe >= end {
+      return self.concat(line_start.as_ref(), end..end, None);
     }
 
-    let last_safe;
-    let mut line_end_result = None;
-
-    if self.dont_reshape_end_if_at_space && is_breakable_space(char_before(self.text(), end)) {
-      last_safe = end;
+    let last_safe = if !self.reshape_end_at_space && self.is_after_space(end) {
+      end
     } else {
-      last_safe = result.cached_previous_safe_to_break_offset(end as u32) as usize;
+      self.result.cached_previous_safe_to_break_offset(end as u32) as usize
+    };
+    let line_end = (last_safe != end).then(|| (self.shape)(last_safe, end));
 
-      debug_assert!(last_safe >= first_safe);
-
-      if last_safe != end {
-        line_end_result = Some((self.shape)(last_safe, end));
-      }
-    }
-
-    Self::concat_shape_results(
-      result,
-      start,
-      end,
-      first_safe,
-      last_safe,
-      line_start_result.as_ref(),
-      line_end_result.as_ref(),
+    self.concat(
+      line_start.as_ref(),
+      first_safe..last_safe,
+      line_end.as_ref(),
     )
   }
-}
-
-/// The offset past the character at `offset`: Blink's `offset + 1` for a UTF-16 code unit.
-fn next_character_offset(text: &str, offset: usize) -> usize {
-  offset + char_at(text, offset).len_utf8().max(1)
 }
 
 #[cfg(test)]
@@ -696,33 +433,31 @@ mod tests {
         .shape(&self.font, TextDirection::Ltr, start, end)
     }
 
-    fn breaker<'a>(
-      &'a self,
-      result: &'a Rc<ShapeResult>,
-      break_iterator: &'a LineBreakIterator<'a>,
-    ) -> ShapingLineBreaker<'a, impl FnMut(usize, usize) -> Rc<ShapeResult> + 'a> {
-      ShapingLineBreaker::new(result, break_iterator, move |start, end| {
-        Rc::new(self.shape(start, end))
-      })
+    /// The break offset and the line of `result`, from `start` in `available_space`.
+    fn shape_line(
+      &self,
+      result: &Rc<ShapeResult>,
+      break_iterator: &LineBreakIterator<'_>,
+      start: usize,
+      available_space: LayoutUnit,
+    ) -> (usize, ShapeResultView) {
+      let line = ShapingLineBreaker {
+        result,
+        break_iterator,
+        shape: &|start, end| Rc::new(self.shape(start, end)),
+        wrapped_line_start: None,
+        reshape_end_at_space: true,
+        no_result_if_overflow: false,
+      }
+      .shape_line(start, available_space)
+      .unwrap();
+
+      (line.end, line.view)
     }
   }
 
   fn iterator(text: &str, break_type: LineBreakType) -> LineBreakIterator<'_> {
     LineBreakIterator::new(text, break_type, BreakSpaceType::AfterSpaceRun)
-  }
-
-  /// The break offset and the line, from `start` in `available_space`.
-  fn shape_line<S: FnMut(usize, usize) -> Rc<ShapeResult>>(
-    breaker: &mut ShapingLineBreaker<'_, S>,
-    start: usize,
-    available_space: LayoutUnit,
-  ) -> (usize, ShapeResultView) {
-    let mut result = ShapingLineBreakerResult::default();
-    let line = breaker
-      .shape_line(start, available_space, &mut result)
-      .unwrap();
-
-    (result.break_offset, line)
   }
 
   #[test]
@@ -739,7 +474,8 @@ mod tests {
 
     assert!(first4 < full && first3 < first4 && first2 < first3 && first1 < first2);
 
-    let mut breaker = fixture.breaker(&fixture.result, &break_iterator);
+    let breaker =
+      |start, available| fixture.shape_line(&fixture.result, &break_iterator, start, available);
     let one = LayoutUnit::from_int(1);
     let cases = [
       (full, 56, full),
@@ -756,7 +492,7 @@ mod tests {
     ];
 
     for (available_space, break_offset, width) in cases {
-      let (offset, line) = shape_line(&mut breaker, 0, available_space);
+      let (offset, line) = breaker(0, available_space);
 
       assert_eq!((offset, line.snapped_width()), (break_offset, width));
     }
@@ -768,10 +504,11 @@ mod tests {
     let text = "\u{3000}\u{3000}a b";
     let (_fonts, fixture) = Fixture::new(text);
     let break_iterator = iterator(text, LineBreakType::Normal);
-    let mut breaker = fixture.breaker(&fixture.result, &break_iterator);
+    let breaker =
+      |start, available| fixture.shape_line(&fixture.result, &break_iterator, start, available);
 
     for available in [0, 1, 4] {
-      let (offset, _) = shape_line(&mut breaker, 0, LayoutUnit::from_int(available));
+      let (offset, _) = breaker(0, LayoutUnit::from_int(available));
 
       assert!(text.is_char_boundary(offset), "{available}: {offset}");
     }
@@ -785,15 +522,13 @@ mod tests {
     let first = fixture.shape(0, 4).snapped_width();
     let mid_third = fixture.shape(0, 16).snapped_width();
     let full = fixture.result.snapped_width();
-    let mut breaker = fixture.breaker(&fixture.result, &break_iterator);
+    let breaker =
+      |start, available| fixture.shape_line(&fixture.result, &break_iterator, start, available);
 
-    assert_eq!(
-      shape_line(&mut breaker, 0, full - LayoutUnit::from_int(1)).0,
-      18
-    );
-    assert_eq!(shape_line(&mut breaker, 0, first).0, 4);
-    assert_eq!(shape_line(&mut breaker, 0, mid_third).0, 13);
-    assert_eq!(shape_line(&mut breaker, 13, mid_third).0, 24);
+    assert_eq!(breaker(0, full - LayoutUnit::from_int(1)).0, 18);
+    assert_eq!(breaker(0, first).0, 4);
+    assert_eq!(breaker(0, mid_third).0, 13);
+    assert_eq!(breaker(13, mid_third).0, 24);
   }
 
   #[test]
@@ -804,12 +539,13 @@ mod tests {
     let break_iterator = iterator(text, LineBreakType::BreakAll);
     let midpoint = fixture.shape(0, 16).snapped_width();
     let full = fixture.result.snapped_width();
-    let mut breaker = fixture.breaker(&fixture.result, &break_iterator);
-    let (offset, line) = shape_line(&mut breaker, 0, midpoint);
+    let breaker =
+      |start, available| fixture.shape_line(&fixture.result, &break_iterator, start, available);
+    let (offset, line) = breaker(0, midpoint);
 
     assert_eq!((offset, line.snapped_width()), (16, midpoint));
 
-    let (offset, line) = shape_line(&mut breaker, 16, full);
+    let (offset, line) = breaker(16, full);
 
     assert_eq!(offset, 29);
     assert!(midpoint >= line.snapped_width());
@@ -820,13 +556,11 @@ mod tests {
     let text = "Testing overflow line break.";
     let (_fonts, fixture) = Fixture::new(text);
     let break_iterator = iterator(text, LineBreakType::Normal);
-    let mut breaker = fixture.breaker(&fixture.result, &break_iterator);
+    let breaker =
+      |start, available| fixture.shape_line(&fixture.result, &break_iterator, start, available);
 
     for (start, break_offset) in [(0, 7), (8, 16), (17, 21), (22, 28)] {
-      assert_eq!(
-        shape_line(&mut breaker, start, LayoutUnit::ZERO).0,
-        break_offset
-      );
+      assert_eq!(breaker(start, LayoutUnit::ZERO).0, break_offset);
     }
   }
 
@@ -836,8 +570,8 @@ mod tests {
     let (_fonts, fixture) = Fixture::new(text);
     let break_iterator = iterator(text, LineBreakType::Normal);
     let result = Rc::new(fixture.shape(0, 2));
-    let mut breaker = fixture.breaker(&result, &break_iterator);
-    let (offset, line) = shape_line(&mut breaker, 0, LayoutUnit::MAX);
+    let breaker = |start, available| fixture.shape_line(&result, &break_iterator, start, available);
+    let (offset, line) = breaker(0, LayoutUnit::MAX);
 
     assert_eq!((offset, line.width), (2, result.width()));
   }
@@ -856,7 +590,14 @@ mod tests {
     for (text, expected) in cases {
       let (_fonts, fixture) = Fixture::new(text);
       let break_iterator = iterator(text, LineBreakType::Normal);
-      let breaker = fixture.breaker(&fixture.result, &break_iterator);
+      let breaker = ShapingLineBreaker {
+        result: &fixture.result,
+        break_iterator: &break_iterator,
+        shape: &|start, end| Rc::new(fixture.shape(start, end)),
+        wrapped_line_start: None,
+        reshape_end_at_space: true,
+        no_result_if_overflow: false,
+      };
       let mut next = Vec::new();
 
       for i in 0..=text.len() {

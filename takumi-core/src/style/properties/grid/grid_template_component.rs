@@ -5,7 +5,7 @@ use cssparser::Parser;
 use super::write_space_separated;
 use crate::style::{
   ComputedValue, FromCss, GridRepeatTrack, GridRepetitionCount, GridRepetitionKeyword,
-  GridTrackSize, ParseMode, ParseResult, SizingContext, ToCss, parse_nested_block,
+  GridTrackSize, ParseResult, SizingContext, ToCss, ValueParser, parse_nested_block,
 };
 
 /// An ordered list of [`GridTemplateComponent`] values.
@@ -54,7 +54,7 @@ impl ComputedValue for GridTemplateComponent {
 }
 
 impl<'i> FromCss<'i> for GridTemplateComponent {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input.try_parse(Parser::expect_square_bracket_block).is_ok() {
       return Ok(GridTemplateComponent::LineNames(parse_line_names(input)?));
     }
@@ -63,7 +63,7 @@ impl<'i> FromCss<'i> for GridTemplateComponent {
       .try_parse(|i| i.expect_function_matching("repeat"))
       .is_ok()
     {
-      return parse_nested_block(input, |input| {
+      return input.nested(|input| {
         let repetition = GridRepetitionCount::from_css(input)?;
         input.expect_comma()?;
 
@@ -77,7 +77,7 @@ impl<'i> FromCss<'i> for GridTemplateComponent {
             names.extend(parse_line_names(input)?);
           }
 
-          let Ok(size) = input.try_parse(|input| GridTrackSize::from_css_in(input, mode)) else {
+          let Ok(size) = input.try_value(GridTrackSize::from_css_in) else {
             pending_leading_names = names;
             break;
           };
@@ -109,7 +109,7 @@ impl<'i> FromCss<'i> for GridTemplateComponent {
       });
     }
 
-    let size = GridTrackSize::from_css_in(input, mode)?;
+    let size = GridTrackSize::from_css_in(input)?;
     Ok(GridTemplateComponent::Single(size))
   }
 
@@ -172,7 +172,7 @@ fn parse_line_name_list<'i>(input: &mut Parser<'i>) -> ParseResult<'i, GridTempl
 }
 
 impl<'i> FromCss<'i> for GridTemplateComponents {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|input| input.expect_ident_matching("subgrid"))
       .is_ok()
@@ -181,9 +181,7 @@ impl<'i> FromCss<'i> for GridTemplateComponents {
     }
 
     let mut components = Vec::new();
-    while let Ok(component) =
-      input.try_parse(|input| GridTemplateComponent::from_css_in(input, mode))
-    {
+    while let Ok(component) = input.try_value(GridTemplateComponent::from_css_in) {
       components.push(component);
     }
     Ok(components)

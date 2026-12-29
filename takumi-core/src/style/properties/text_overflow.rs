@@ -1,8 +1,8 @@
 use std::fmt;
 
-use cssparser::{Parser, match_ignore_ascii_case, serialize_string};
+use cssparser::{match_ignore_ascii_case, serialize_string};
 
-use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss};
+use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser};
 
 /// The `text-overflow` property.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -20,7 +20,7 @@ pub enum TextOverflow {
 impl ComputedValue for TextOverflow {}
 
 impl<'i> FromCss<'i> for TextOverflow {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let string = input.expect_ident_or_string()?;
 
     match_ignore_ascii_case! {string,

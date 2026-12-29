@@ -9,7 +9,7 @@ use std::{
 use cssparser::{ParseError as CssParseError, Parser, serialize_string};
 
 use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
+  ComputedValue, FromCss, ParseResult, ToCss, ValueParser, is_reserved_custom_ident,
   parse_comma_separated,
 };
 
@@ -148,7 +148,7 @@ impl FontFamily {
 }
 
 impl<'i> FromCss<'i> for FontFamilyToken {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if let Ok(name) = input.try_parse(|input| input.expect_string().map(ToString::to_string)) {
       return Ok(Self::Owned(name));
     }
@@ -179,7 +179,7 @@ impl<'i> FromCss<'i> for FontFamilyToken {
 }
 
 impl<'i> FromCss<'i> for FontFamily {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let list = parse_comma_separated(input, FontFamilyToken::from_css)?;
 
     Ok(Self::new(list))

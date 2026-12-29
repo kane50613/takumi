@@ -1,8 +1,4 @@
-use cssparser::Parser;
-
-use crate::style::{
-  ColorInput, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext,
-};
+use crate::style::{ColorInput, ComputedValue, Length, SizingContext};
 
 /// A `text-stroke` value, its `color` the element's when absent.
 #[derive(Debug, Clone, PartialEq)]
@@ -14,15 +10,12 @@ pub struct TextStroke {
   pub color: Option<ColorInput>,
 }
 
-impl<'i> FromCss<'i> for TextStroke {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let width = Length::from_css_in(input, mode)?;
-    let color = input.try_parse(ColorInput::from_css).ok();
-
-    Ok(TextStroke { width, color })
+// <length> <color>?
+crate::style::values::grammar::css_value! {
+  sequence TextStroke {
+    width: Length => "<length>",
+    color: ColorInput => "<color>",
   }
-
-  const VALID_TOKENS: &'static [&'static str] = &["<length>", "<color>"];
 }
 
 impl ComputedValue for TextStroke {

@@ -1,9 +1,7 @@
-use cssparser::Parser;
-
 use crate::{
   layout::background_image_geometry::FillLayerType,
   style::{
-    FromCss, ParseMode, ParseResult, impl_comma_list_from_css, impl_css_enum,
+    FromCss, ParseResult, ValueParser, impl_comma_list_from_css, impl_css_enum,
     properties::{background::parse_layer, *},
   },
 };
@@ -130,8 +128,8 @@ pub struct MaskLayer {
 }
 
 impl<'i> FromCss<'i> for MaskLayer {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let values = parse_layer(input, mode, FillLayerType::Mask)?;
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    let values = parse_layer(input, FillLayerType::Mask)?;
     let mask_box = |value: Option<BackgroundOrigin>| match value {
       Some(BackgroundOrigin::PaddingBox) => MaskBox::PaddingBox,
       Some(BackgroundOrigin::ContentBox) => MaskBox::ContentBox,

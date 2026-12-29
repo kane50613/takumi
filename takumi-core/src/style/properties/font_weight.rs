@@ -1,9 +1,9 @@
 use std::fmt;
 
-use cssparser::{Parser, Token, match_ignore_ascii_case};
+use cssparser::{Token, match_ignore_ascii_case};
 
 use crate::style::{
-  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseResult, ToCss, ValueParser, lerp,
   parse_calc_number_expression, unexpected_token,
 };
 
@@ -56,7 +56,7 @@ impl ComputedValue for FontWeight {
 }
 
 impl<'i> FromCss<'i> for FontWeight {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     // A math function's weight clamps to the range a number must be in.
     if let Ok(weight) = input.try_parse(parse_calc_number_expression) {
       return Ok(weight.clamp(1.0, 1000.0).into());
