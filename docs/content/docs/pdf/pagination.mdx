@@ -117,7 +117,7 @@ The callback runs once after a successful render. If it returns a promise, `rend
 
 ## Find an element on the page
 
-Give the element an `id` and read `rects` in `onLayout`. A `<span>` that wraps has one rectangle per line, even with relative positioning or opacity. A link or other inline element around a block has a rectangle as wide as the block's container. An empty block such as `<div id="sign-here"></div>` marks its top left corner with a rectangle of zero width and height. A box that spans pages or a table header that repeats has a rectangle for each fragment. The first page in the file is page 1, even when you select a range.
+Give the element an `id` and read `rects` in `onLayout`. A `<span>` that wraps has one rectangle per line, even with relative positioning or opacity. A link or other inline element around a block has a rectangle as wide as the block's container. A block without width or height marks its top left corner with a rectangle of zero width and height. A box that spans pages or a table header that repeats has a rectangle for each fragment. The first page in the file is page 1, even when you select a range.
 
 ```ts twoslash
 import { render } from "takumi-pdf";
