@@ -1,19 +1,38 @@
 //! Reads a PNG's chunks to decide whether its IDAT stream can be embedded as
 //! is. See the PNG spec: https://www.libpng.org/pub/png/spec/1.2/PNG-Chunks.html
 
+use crate::writer::Data;
 use png::chunk;
+use std::ops::Range;
 use zlib_rs::crc32::crc32;
 
 pub(super) struct PngData {
-  pub(super) idat: Vec<u8>,
+  data: Data,
+  idat: Vec<Range<usize>>,
   pub(super) bit_depth: png::BitDepth,
   pub(super) color_type: png::ColorType,
-  pub(super) palette: Option<Vec<u8>>,
+  palette: Option<Range<usize>>,
 }
 
 impl PngData {
-  pub(super) fn new(data: &[u8]) -> Option<Self> {
-    let mut chunks = Chunks::new(data).ok()?;
+  pub(super) fn palette(&self) -> Option<&[u8]> {
+    self
+      .palette
+      .as_ref()
+      .map(|range| &self.data.as_ref()[range.clone()])
+  }
+
+  pub(super) fn len(&self) -> usize {
+    self.idat.iter().map(|range| range.len()).sum()
+  }
+  pub(super) fn parts(&self) -> impl Iterator<Item = &[u8]> {
+    self
+      .idat
+      .iter()
+      .map(|range| &self.data.as_ref()[range.clone()])
+  }
+  pub(super) fn new(data: &Data) -> Option<Self> {
+    let mut chunks = Chunks::new(data.as_ref()).ok()?;
     let ihdr = chunks.next()?.ok()?;
     if ihdr.kind != chunk::IHDR || !ihdr.has_valid_crc() {
       return None;
@@ -35,13 +54,15 @@ impl PngData {
     let mut palette_seen = false;
     let mut reached_iend = false;
 
-    for png_chunk in chunks {
+    while let Some(png_chunk) = chunks.next() {
       let png_chunk = png_chunk.ok()?;
 
       if png_chunk.is_critical && !png_chunk.has_valid_crc() {
         return None;
       }
 
+      let end = data.as_ref().len() - chunks.reader.data.len() - size_of::<u32>();
+      let range = end - png_chunk.data.len()..end;
       match png_chunk.kind {
         chunk::IHDR | chunk::tRNS => return None,
         chunk::PLTE => {
@@ -65,13 +86,11 @@ impl PngData {
           // See 4.1.2: https://www.libpng.org/pub/png/spec/1.2/PNG-Chunks.html
           // For RGB images, we can safely ignore it.
           if header.color_type == png::ColorType::Indexed {
-            palette = Some(png_chunk.data.to_vec());
+            palette = Some(range);
           }
         }
         chunk::IDAT => {
-          idat
-            .get_or_insert_with(Vec::new)
-            .extend_from_slice(png_chunk.data);
+          idat.get_or_insert_with(Vec::new).push(range);
         }
         chunk::IEND => {
           reached_iend = true;
@@ -91,6 +110,7 @@ impl PngData {
       // the actual length of the data is correct. This does mean that
       // invalid data might be embedded in case the original PNG was
       // corrupted.
+      data: data.clone(),
       idat: idat?,
       bit_depth: header.bit_depth,
       color_type: header.color_type,

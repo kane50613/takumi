@@ -19,7 +19,6 @@ use crate::writer::graphics::image::Image;
 #[cfg(all(feature = "svg", feature = "images"))]
 use crate::writer::graphics::{graphics_state::ExtGState, xobject::XObject};
 use crate::writer::{
-  chunk_container::ChunkContainer,
   color::rgb,
   content::ContentBuilder,
   graphics::{
@@ -69,9 +68,8 @@ pub type Location = NonZeroU64;
 ///
 /// [`stream`]: crate::writer::stream
 /// [`Page::surface`]: crate::writer::page::Page::surface
-pub struct Surface<'a> {
-  pub(crate) sc: &'a mut SerializeContext,
-  pub(crate) chunk_container: &'a mut ChunkContainer,
+pub struct Surface<'a, 'w> {
+  pub(crate) sc: &'a mut SerializeContext<'w>,
   fill: Option<Fill>,
   stroke: Option<Stroke>,
   bd: Builders,
@@ -80,17 +78,15 @@ pub struct Surface<'a> {
   finish_fn: Box<dyn FnMut(Stream, i32) + 'a>,
 }
 
-impl<'a> Surface<'a> {
+impl<'a, 'w> Surface<'a, 'w> {
   pub(crate) fn new(
-    sc: &'a mut SerializeContext,
-    chunk_container: &'a mut ChunkContainer,
+    sc: &'a mut SerializeContext<'w>,
     root_builder: ContentBuilder,
     page_identifier: Option<PageTagIdentifier>,
     finish_fn: Box<dyn FnMut(Stream, i32) + 'a>,
-  ) -> Surface<'a> {
+  ) -> Surface<'a, 'w> {
     Self {
       sc,
-      chunk_container,
       bd: Builders::new(root_builder),
       page_identifier,
       fill: None,
@@ -101,8 +97,8 @@ impl<'a> Surface<'a> {
   }
 
   /// Return a `StreamBuilder` to allow drawing on a sub-context.
-  pub fn stream_builder(&mut self) -> StreamBuilder<'_> {
-    StreamBuilder::new(self.sc, self.chunk_container)
+  pub fn stream_builder(&mut self) -> StreamBuilder<'_, 'w> {
+    StreamBuilder::new(self.sc)
   }
 
   /// Set the fill that should be used for the next drawing operation.
@@ -135,38 +131,26 @@ impl<'a> Surface<'a> {
   pub fn draw_path(&mut self, path: &Path) {
     if self.fill.is_some() || self.stroke.is_some() {
       if self.has_complex_fill_or_stroke() {
-        self.bd.get_mut().draw_path(
-          path,
-          self.fill.as_ref(),
-          None,
-          self.sc,
-          self.chunk_container,
-        );
-        self.bd.get_mut().draw_path(
-          path,
-          None,
-          self.stroke.as_ref(),
-          self.sc,
-          self.chunk_container,
-        );
+        self
+          .bd
+          .get_mut()
+          .draw_path(path, self.fill.as_ref(), None, self.sc);
+        self
+          .bd
+          .get_mut()
+          .draw_path(path, None, self.stroke.as_ref(), self.sc);
       } else {
-        self.bd.get_mut().draw_path(
-          path,
-          self.fill.as_ref(),
-          self.stroke.as_ref(),
-          self.sc,
-          self.chunk_container,
-        );
+        self
+          .bd
+          .get_mut()
+          .draw_path(path, self.fill.as_ref(), self.stroke.as_ref(), self.sc);
       }
     } else {
       // Draw with black by default.
-      self.bd.get_mut().draw_path(
-        path,
-        Some(&Fill::default()),
-        None,
-        self.sc,
-        self.chunk_container,
-      );
+      self
+        .bd
+        .get_mut()
+        .draw_path(path, Some(&Fill::default()), None, self.sc);
     }
   }
 
@@ -275,7 +259,6 @@ impl<'a> Surface<'a> {
     self.bd.get_mut().draw_invisible_glyphs(
       start,
       self.sc,
-      self.chunk_container,
       context_color,
       glyphs,
       font,
@@ -305,7 +288,6 @@ impl<'a> Surface<'a> {
             self.bd.get_mut().draw_glyphs(
               start,
               self.sc,
-              self.chunk_container,
               Some(f),
               None,
               context_color,
@@ -320,7 +302,6 @@ impl<'a> Surface<'a> {
             self.bd.get_mut().draw_glyphs(
               start,
               self.sc,
-              self.chunk_container,
               Some(f),
               Some(s),
               context_color,
@@ -335,7 +316,6 @@ impl<'a> Surface<'a> {
           self.bd.get_mut().draw_glyphs(
             start,
             self.sc,
-            self.chunk_container,
             None,
             Some(s),
             context_color,
@@ -349,7 +329,6 @@ impl<'a> Surface<'a> {
           self.bd.get_mut().draw_glyphs(
             start,
             self.sc,
-            self.chunk_container,
             Some(f),
             None,
             context_color,
@@ -364,7 +343,6 @@ impl<'a> Surface<'a> {
           self.bd.get_mut().draw_glyphs(
             start,
             self.sc,
-            self.chunk_container,
             Some(&Fill::default()),
             None,
             context_color,
@@ -461,10 +439,7 @@ impl<'a> Surface<'a> {
           if let Some(builder) = self.bd.sub_builders.pop() {
             let stream = builder.finish(self.sc);
 
-            self
-              .bd
-              .get_mut()
-              .draw_opacified(self.sc, self.chunk_container, o, stream);
+            self.bd.get_mut().draw_opacified(self.sc, o, stream);
           }
         }
       }
@@ -474,20 +449,14 @@ impl<'a> Surface<'a> {
         if let Some(builder) = self.bd.sub_builders.pop() {
           let stream = builder.finish(self.sc);
 
-          self
-            .bd
-            .get_mut()
-            .draw_masked(self.sc, self.chunk_container, *mask, stream);
+          self.bd.get_mut().draw_masked(self.sc, *mask, stream);
         }
       }
       PushInstruction::Isolated => {
         if let Some(builder) = self.bd.sub_builders.pop() {
           let stream = builder.finish(self.sc);
 
-          self
-            .bd
-            .get_mut()
-            .draw_isolated(self.sc, self.chunk_container, stream);
+          self.bd.get_mut().draw_isolated(self.sc, stream);
         }
       }
     }
@@ -496,10 +465,7 @@ impl<'a> Surface<'a> {
   #[cfg(feature = "images")]
   /// Draw a new bitmap image.
   pub fn draw_image(&mut self, image: Image, size: Size<f32>) {
-    self
-      .bd
-      .get_mut()
-      .draw_image(image, size, self.sc, self.chunk_container);
+    self.bd.get_mut().draw_image(image, size, self.sc);
   }
 
   /// Invokes `x_object`, so a document that draws it again writes its content once.
@@ -508,14 +474,11 @@ impl<'a> Surface<'a> {
     self
       .bd
       .get_mut()
-      .draw_xobject(self.sc, self.chunk_container, x_object, &ExtGState::new());
+      .draw_xobject(self.sc, x_object, &ExtGState::new());
   }
 
   pub(crate) fn draw_shading(&mut self, shading: &ShadingFunction) {
-    self
-      .bd
-      .get_mut()
-      .draw_shading(shading, self.sc, self.chunk_container);
+    self.bd.get_mut().draw_shading(shading, self.sc);
   }
 
   /// A convenience method for `std::mem::drop`.
@@ -525,10 +488,7 @@ impl<'a> Surface<'a> {
   pub fn finish(self) {}
 
   pub(crate) fn draw_opacified_stream(&mut self, opacity: NormalizedF32, stream: Stream) {
-    self
-      .bd
-      .get_mut()
-      .draw_opacified(self.sc, self.chunk_container, opacity, stream)
+    self.bd.get_mut().draw_opacified(self.sc, opacity, stream)
   }
 
   fn context_color(&self) -> rgb::Color {
@@ -568,7 +528,7 @@ impl<'a> Surface<'a> {
   }
 }
 
-impl Drop for Surface<'_> {
+impl Drop for Surface<'_, '_> {
   fn drop(&mut self) {
     let root_builder = std::mem::replace(
       &mut self.bd.root_builder,

@@ -1,7 +1,10 @@
 //! A page drawn as soon as no later page paints on it comes out as it does when the layout runs
 //! to its end first.
 
-use std::cell::Cell;
+use std::{
+  cell::Cell,
+  io::{self, ErrorKind, Write},
+};
 
 use takumi_core::{
   Fonts,
@@ -11,7 +14,7 @@ use takumi_core::{
 
 use crate::{
   PageMargin, PageMargins, PageOptions, PageRange, PdfError, PdfOptions, Tagging, render,
-  render_settling, test_support::fonts,
+  render_settling, render_to, test_support::fonts, write_settling,
 };
 
 const PAGE: PageOptions = PageOptions {
@@ -578,4 +581,62 @@ fn an_invalid_page_range_fails_before_any_page_is_laid_out() {
     );
     assert_eq!(asked.get(), 0);
   }
+}
+
+#[test]
+fn writes_pages_to_a_non_seekable_sink() {
+  let fonts = fonts();
+  let source = plain_document();
+  let wrote_page = Cell::new(false);
+  let before_end = Cell::new(false);
+  let mut sink = ShortWriter {
+    bytes: Vec::new(),
+    wrote_page: &wrote_page,
+  };
+  write_settling(
+    options(&source, &fonts),
+    &|layout| {
+      if !layout.is_finished() && wrote_page.get() {
+        before_end.set(true);
+      }
+      layout.settled_pages()
+    },
+    &mut sink,
+  )
+  .unwrap();
+  assert!(
+    before_end.get(),
+    "the first page reached the writer only at finish"
+  );
+  assert_eq!(sink.bytes, render(options(&source, &fonts)).unwrap());
+  assert!(page_count(&sink.bytes) > 1);
+}
+
+struct ShortWriter<'a> {
+  wrote_page: &'a Cell<bool>,
+  bytes: Vec<u8>,
+}
+
+impl Write for ShortWriter<'_> {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    const PAGE_TYPE: &[u8] = b"/Type/Page/";
+    if !self.wrote_page.get() && bytes.windows(PAGE_TYPE.len()).any(|w| w == PAGE_TYPE) {
+      self.wrote_page.set(true);
+    }
+    let n = bytes.len().min(7);
+    self.bytes.extend_from_slice(&bytes[..n]);
+    Ok(n)
+  }
+
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}
+
+#[test]
+fn preserves_the_first_write_error() {
+  let fonts = fonts();
+  let mut bytes = [0; 64];
+  let result = render_to(options("<p>One</p>", &fonts), &mut bytes.as_mut_slice());
+  assert!(matches!(result,Err(PdfError::Io(error)) if error.kind()==ErrorKind::WriteZero));
 }

@@ -1,23 +1,17 @@
 //! Tiling patterns.
 
-use std::{
-  hash::{Hash, Hasher},
-  ops::DerefMut,
-};
+use std::hash::{Hash, Hasher};
 
 use pdf_writer::{
-  Finish, Ref,
+  Filter, Finish, Ref,
   types::{PaintType, TilingType},
 };
 use takumi_core::style::Affine;
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
   num::NormalizedF32,
-  resource,
-  resource::Resourceable,
   serialize::{Cacheable, SerializeContext},
-  stream::{FilterStreamBuilder, Stream, StreamBuilder},
+  stream::{Stream, StreamBuilder},
 };
 
 #[derive(Debug, PartialEq)]
@@ -49,7 +43,6 @@ impl TilingPattern {
     width: f32,
     height: f32,
     serializer_context: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
   ) -> Self {
     // stroke/fill opacity doesn't work consistently across different viewers for patterns,
     // so instead we simulate it ourselves.
@@ -57,7 +50,7 @@ impl TilingPattern {
       stream
     } else {
       let stream = {
-        let mut builder = StreamBuilder::new(serializer_context, chunk_container);
+        let mut builder = StreamBuilder::new(serializer_context);
         let mut surface = builder.surface();
         surface.draw_opacified_stream(base_opacity, stream);
         surface.finish();
@@ -78,29 +71,21 @@ impl TilingPattern {
 }
 
 impl Cacheable for TilingPattern {
-  fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let mut chunk = sc.new_chunk();
 
     for validation_error in self.stream.validation_errors {
       sc.register_validation_error(validation_error);
     }
 
-    let pattern_stream =
-      FilterStreamBuilder::new_from_content_stream(&self.stream.content, &sc.serialize_settings())
-        .finish(&sc.serialize_settings());
-    let mut tiling_pattern = chunk.tiling_pattern(root_ref, pattern_stream.encoded_data());
-    pattern_stream.write_filters(tiling_pattern.deref_mut().deref_mut());
+    let pattern_stream = sc.compress(&self.stream.content);
+    let mut tiling_pattern = chunk.tiling_pattern(root_ref, &[]);
+    tiling_pattern.filter(Filter::FlateDecode);
 
-    self.stream.resource_dictionary.to_pdf_resources(
-      &mut tiling_pattern,
-      sc,
-      &mut chunk_container.non_stream.resource_dictionaries,
-    );
+    self
+      .stream
+      .resource_dictionary
+      .to_pdf_resources(&mut tiling_pattern, sc, false);
 
     let final_bbox = pdf_writer::Rect::new(0.0, 0.0, self.width, self.height);
 
@@ -113,10 +98,6 @@ impl Cacheable for TilingPattern {
       .y_step(final_bbox.y2 - final_bbox.y1);
 
     tiling_pattern.finish();
-    chunk_container.streams.patterns.push(chunk);
+    sc.output.stream(chunk, &pattern_stream);
   }
-}
-
-impl Resourceable for TilingPattern {
-  type Resource = resource::Pattern;
 }

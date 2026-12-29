@@ -1,22 +1,20 @@
-use std::{hash::Hash, ops::DerefMut};
+use std::hash::Hash;
 
 use pdf_writer::{
-  Finish, Name, Ref, Str,
+  Filter, Finish, Name, Ref, Str,
   types::{FontFlags, UnicodeCmap},
   writers::WMode,
 };
 use rustc_hash::FxHashMap;
 use takumi_core::style::Affine;
 
-use super::{FontIdentifier, Type3Identifier};
 use crate::writer::{
-  chunk_container::ChunkContainer,
   color::rgb,
   geom::{UNIT_RECT, expand, pdf_rect},
   graphics::{paint::Fill, xobject::XObject},
-  resource::{ResourceDictionaryBuilder, ResourceName},
+  resource::{Resource, ResourceDictionaryBuilder, ResourceName},
   serialize::SerializeContext,
-  stream::{FilterStreamBuilder, StreamBuilder},
+  stream::StreamBuilder,
   surface::Location,
   text::{
     self, Font, GlyphId,
@@ -52,18 +50,18 @@ pub(crate) struct Type3Font {
   widths: Vec<f32>,
   cmap_entries: Vec<Option<(String, Option<Location>)>>,
   glyph_indices: FxHashMap<ColoredGlyph, Gid>,
-  index: usize,
+  pub(crate) reference: Option<Ref>,
 }
 
 impl Type3Font {
-  pub(crate) fn new(font: Font, index: usize) -> Self {
+  pub(crate) fn new(font: Font) -> Self {
     Self {
       font,
       glyphs: Vec::new(),
       cmap_entries: Vec::new(),
       widths: Vec::new(),
       glyph_indices: FxHashMap::default(),
-      index,
+      reference: None,
     }
   }
 
@@ -127,20 +125,8 @@ impl Type3Font {
     &self.font
   }
 
-  #[inline]
-  pub(crate) fn identifier(&self) -> FontIdentifier {
-    FontIdentifier::Type3(Type3Identifier(self.font.clone(), self.index))
-  }
-
-  pub(crate) fn serialize(
-    &self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
-    let mut stream_chunk = sc.new_chunk();
-
-    let mut rd_builder = ResourceDictionaryBuilder::new();
+  pub(crate) fn serialize(&self, sc: &mut SerializeContext, root_ref: Ref) {
+    let mut rd_builder = ResourceDictionaryBuilder::default();
     let mut font_bbox = UNIT_RECT;
 
     let glyph_streams = self
@@ -148,7 +134,7 @@ impl Type3Font {
       .iter()
       .enumerate()
       .map(|(index, glyph)| {
-        let mut stream_surface = StreamBuilder::new(sc, chunk_container);
+        let mut stream_surface = StreamBuilder::new(sc);
         let mut surface = stream_surface.surface();
 
         // In case this returns `None`, the surface is guaranteed to be empty.
@@ -194,27 +180,27 @@ impl Type3Font {
         let x_object = XObject::new(stream, false, false, None);
         if !x_object.is_empty() {
           expand(&mut font_bbox, &x_object.bbox());
-          let x_name =
-            rd_builder.register_resource(sc.register_resourceable(chunk_container, x_object));
+          let x_name = rd_builder.register(Resource::XObject, sc.register_cacheable(x_object));
           content.x_object(x_name.to_pdf_name());
         }
 
         let stream = content.finish();
 
-        let font_stream =
-          FilterStreamBuilder::new_from_content_stream(stream.as_slice(), &sc.serialize_settings())
-            .finish(&sc.serialize_settings());
+        let font_stream = sc.compress(stream.as_slice());
 
         let stream_ref = sc.new_ref();
-        let mut stream = stream_chunk.stream(stream_ref, font_stream.encoded_data());
-        font_stream.write_filters(stream.deref_mut());
+        let mut chunk = sc.new_chunk();
+        let mut stream = chunk.stream(stream_ref, &[]);
+        stream.filter(Filter::FlateDecode);
 
+        stream.finish();
+        sc.output.stream(chunk, &font_stream);
         stream_ref
       })
       .collect::<Vec<Ref>>();
 
     let resource_dictionary = rd_builder.finish();
-    let chunk = &mut chunk_container.non_stream.fonts;
+    let mut chunk = sc.new_chunk();
 
     let descriptor_ref = sc.new_ref();
     let cmap_ref = sc.new_ref();
@@ -295,13 +281,11 @@ impl Type3Font {
       });
 
     font_descriptor.finish();
+    sc.output.object(chunk);
 
+    let mut chunk = sc.new_chunk();
     let mut type3_font = chunk.type3_font(root_ref);
-    resource_dictionary.to_pdf_resources(
-      &mut type3_font,
-      sc,
-      &mut chunk_container.non_stream.resource_dictionaries,
-    );
+    resource_dictionary.to_pdf_resources(&mut type3_font, sc, false);
 
     // See https://github.com/typst/typst/issues/5067 as to why we write this.
     type3_font.name(Name(base_font.as_bytes()));
@@ -336,6 +320,7 @@ impl Type3Font {
       .consecutive(0, names.iter().map(NameExt::to_pdf_name));
 
     type3_font.finish();
+    sc.output.object(chunk);
 
     let cmap = {
       let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
@@ -349,14 +334,13 @@ impl Type3Font {
     };
 
     let cmap_stream = cmap.finish();
-    let cmap_stream =
-      FilterStreamBuilder::new_from_content_stream(&cmap_stream, &sc.serialize_settings())
-        .finish(&sc.serialize_settings());
-    let mut cmap = stream_chunk.cmap(cmap_ref, cmap_stream.encoded_data());
-    cmap_stream.write_filters(cmap.deref_mut().deref_mut());
+    let cmap_stream = sc.compress(&cmap_stream);
+    let mut chunk = sc.new_chunk();
+    let mut cmap = chunk.cmap(cmap_ref, &[]);
+    cmap.filter(Filter::FlateDecode);
     cmap.writing_mode(WMode::Horizontal);
     cmap.finish();
-    chunk_container.streams.fonts.push(stream_chunk);
+    sc.output.stream(chunk, &cmap_stream);
   }
 }
 
@@ -381,17 +365,8 @@ impl Type3FontMapper {
 
 impl Type3FontMapper {
   #[inline]
-  pub(crate) fn get_slot(&self, id: Type3ID) -> Option<&Type3Font> {
-    self.fonts.get(id)
-  }
-
-  #[inline]
   pub(crate) fn get_slot_mut(&mut self, id: Type3ID) -> Option<&mut Type3Font> {
     self.fonts.get_mut(id)
-  }
-
-  pub(crate) fn is_empty(&self) -> bool {
-    self.fonts.is_empty()
   }
 
   pub(crate) fn fonts(&self) -> &[Type3Font] {
@@ -413,16 +388,10 @@ impl Type3FontMapper {
     }
 
     let id = self.fonts.len();
-    let mut font = Type3Font::new(self.font.clone(), id);
+    let mut font = Type3Font::new(self.font.clone());
     let gid = font.add_glyph(glyph);
     self.fonts.push(font);
     (id, gid)
-  }
-
-  #[cfg(test)]
-  pub(crate) fn add_glyph(&mut self, glyph: ColoredGlyph) -> (FontIdentifier, Gid) {
-    let (id, gid) = self.add_glyph_slot(glyph);
-    (self.fonts[id].identifier(), gid)
   }
 }
 
@@ -454,7 +423,7 @@ mod tests {
     let mut t3 = Type3FontMapper::new(font.clone());
 
     for i in 2..258 {
-      t3.add_glyph(ColoredGlyph::new(GlyphId::new(i), rgb::Color::black()));
+      t3.add_glyph_slot(ColoredGlyph::new(GlyphId::new(i), rgb::Color::black()));
     }
 
     assert_eq!(t3.fonts.len(), 1);
@@ -463,7 +432,7 @@ mod tests {
       18
     );
 
-    t3.add_glyph(ColoredGlyph::new(GlyphId::new(512), rgb::Color::black()));
+    t3.add_glyph_slot(ColoredGlyph::new(GlyphId::new(512), rgb::Color::black()));
     assert_eq!(t3.fonts.len(), 2);
   }
 }

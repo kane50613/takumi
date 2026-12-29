@@ -137,17 +137,11 @@ pub(crate) fn rasterized_image(
 #[cfg(feature = "images")]
 pub(crate) fn bitmap_image(buffer: &ImageBuffer, filter: Option<&ColorFilter>) -> PdfImage {
   let (pixels, _) = buffer.data().as_chunks::<4>();
-  let mut rgb = Vec::with_capacity(pixels.len() * 3);
-  let mut alpha = Vec::with_capacity(pixels.len());
-  for mut pixel in pixels.iter().copied() {
+  let straight = pixels.iter().copied().map(|mut pixel| {
     demultiply_pixel(&mut pixel);
-    if let Some(filter) = filter {
-      pixel = filter.apply(pixel);
-    }
-    rgb.extend_from_slice(&pixel[..3]);
-    alpha.push(pixel[3]);
-  }
-  PdfImage::from_rgb8_and_alpha(&rgb, &alpha, buffer.width(), buffer.height())
+    filter.map_or(pixel, |filter| filter.apply(pixel))
+  });
+  PdfImage::from_pixels(straight, buffer.width(), buffer.height())
 }
 
 /// What a rasterized image depends on: the `src` it resolved from and the filter.

@@ -18,12 +18,9 @@
 //! [`Document`]: crate::writer::Document
 //! [`Document::set_outline`]: crate::writer::Document::set_outline
 
-use pdf_writer::{Chunk, Finish, Name, Ref, TextStr, writers::OutlineItem};
+use pdf_writer::{Finish, Name, Ref, TextStr, writers::OutlineItem};
 
-use crate::writer::{
-  chunk_container::ChunkContainer, interactive::destination::XyzDestination,
-  serialize::SerializeContext,
-};
+use crate::writer::{interactive::destination::XyzDestination, serialize::SerializeContext};
 
 /// An outline.
 ///
@@ -109,14 +106,9 @@ impl Outline {
     self.children.push(node)
   }
 
-  pub(crate) fn serialize(
-    &self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root: Ref,
-  ) {
+  pub(crate) fn serialize(&self, sc: &mut SerializeContext, root: Ref) {
     let mut chunk = sc.new_chunk();
-    let children = serialize_children(&self.children, root, &mut chunk, sc);
+    let children = serialize_children(&self.children, root, sc);
 
     let mut outline = chunk.outline(root);
     if let Some(children) = &children {
@@ -124,7 +116,7 @@ impl Outline {
     }
     outline.finish();
 
-    chunk_container.non_stream.outline = Some((root, chunk));
+    sc.output.object(chunk);
   }
 }
 
@@ -171,9 +163,9 @@ impl OutlineNode {
     root: Ref,
     next: Option<Ref>,
     prev: Option<Ref>,
-    chunk: &mut Chunk,
   ) -> usize {
-    let children = serialize_children(&self.children, root, chunk, sc);
+    let children = serialize_children(&self.children, root, sc);
+    let mut chunk = sc.new_chunk();
     let mut outline_entry = chunk.outline_item(root);
     outline_entry.parent(parent);
 
@@ -195,6 +187,7 @@ impl OutlineNode {
     outline_entry.pair(Name(b"Dest"), dest_ref);
 
     outline_entry.finish();
+    sc.output.object(chunk);
 
     // See the algorithm described in the PDF spec. When recursing down, we
     // do not go into nodes that whose count is negative (i.e. nodes that are
@@ -212,7 +205,6 @@ impl OutlineNode {
 fn serialize_children(
   children: &[OutlineNode],
   parent: Ref,
-  chunk: &mut Chunk,
   sc: &mut SerializeContext,
 ) -> Option<SerializedChildren> {
   if children.is_empty() {
@@ -227,7 +219,7 @@ fn serialize_children(
   for (index, child) in children.iter().enumerate() {
     let next = (index + 1 < children.len()).then(|| sc.new_ref());
 
-    visible_count += child.serialize(sc, parent, cur, next, prev, chunk);
+    visible_count += child.serialize(sc, parent, cur, next, prev);
     prev = Some(cur);
     if let Some(next) = next {
       cur = next;

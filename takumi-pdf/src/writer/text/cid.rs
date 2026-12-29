@@ -1,9 +1,9 @@
-use std::{hash::Hash, ops::DerefMut};
+use std::hash::Hash;
 
 use pdf_writer::{
-  Finish, Name, Ref, Str,
+  Filter, Finish, Name, Ref, Str,
   types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap},
-  writers::WMode,
+  writers::{FontDescriptor, WMode},
 };
 use rustc_hash::FxHashMap;
 use skrifa::{
@@ -13,16 +13,14 @@ use skrifa::{
 };
 use takumi_core::geometry::Rect;
 
-use super::{CIDIdentifier, FontIdentifier, PDF_UNITS_PER_EM};
+use super::PDF_UNITS_PER_EM;
 use crate::{
   subsetter::{GlyphRemapper, Tag as SubsetTag, subset},
   writer::{
-    chunk_container::ChunkContainer,
     configure::ValidationError,
     error::{WriterError, WriterResult},
     geom::{UNIT_RECT, pdf_rect},
     serialize::SerializeContext,
-    stream::FilterStreamBuilder,
     surface::Location,
     text::{Font, GlyphId},
     util::{SliceExt, stable_hash128},
@@ -119,7 +117,7 @@ pub(crate) struct CIDFont {
   widths: Vec<f32>,
   /// The further CIDs of a glyph, by the glyph and the text each reads as.
   aliases: FxHashMap<(u16, String), Cid>,
-  is_empty: bool,
+  pub(crate) reference: Option<Ref>,
 }
 
 impl CIDFont {
@@ -135,12 +133,8 @@ impl CIDFont {
       widths,
       aliases: FxHashMap::default(),
       font,
-      is_empty: true,
+      reference: None,
     }
-  }
-
-  pub(crate) fn is_empty(&self) -> bool {
-    self.is_empty
   }
 
   pub(crate) fn font(&self) -> &Font {
@@ -161,8 +155,6 @@ impl CIDFont {
   /// Add a new glyph (if it has not already been added) and return its CID.
   #[inline]
   pub(crate) fn add_glyph(&mut self, glyph_id: GlyphId) -> Cid {
-    self.is_empty = false;
-
     let new_id = self
       .glyph_remapper
       // OpenType glyph ids fit in a `u16`, so a larger one can only be `.notdef`.
@@ -189,8 +181,6 @@ impl CIDFont {
     text: &str,
     location: Option<Location>,
   ) -> Option<Cid> {
-    self.is_empty = false;
-
     let old = u16::try_from(glyph_id.to_u32()).unwrap_or(0);
 
     if let Some(&cid) = self.aliases.get(&(old, text.to_string())) {
@@ -230,19 +220,8 @@ impl CIDFont {
     self.cmap_entries[idx] = Some((text, location));
   }
 
-  #[inline]
-  pub(crate) fn identifier(&self) -> FontIdentifier {
-    FontIdentifier::Cid(CIDIdentifier(self.font.clone()))
-  }
-
-  pub(crate) fn serialize(
-    &self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) -> WriterResult<()> {
-    let chunk = &mut chunk_container.non_stream.fonts;
-    let mut stream_chunk = sc.new_chunk();
+  pub(crate) fn serialize(&self, sc: &mut SerializeContext, root_ref: Ref) -> WriterResult<()> {
+    let mut chunk = sc.new_chunk();
 
     let cid_ref = sc.new_ref();
     let descriptor_ref = sc.new_ref();
@@ -292,7 +271,7 @@ impl CIDFont {
         None => subsetted_data.as_slice(),
       };
 
-      FilterStreamBuilder::new_from_binary_data(data).finish(&sc.serialize_settings())
+      sc.compress(data)
     };
 
     let base_font = base_font_name(&self.font, &self.glyph_remapper);
@@ -308,6 +287,8 @@ impl CIDFont {
       .encoding_predefined(Name(IDENTITY_H.as_bytes()))
       .descendant_font(cid_ref)
       .to_unicode(cmap_ref);
+    sc.output.object(chunk);
+    let mut chunk = sc.new_chunk();
 
     // IN CID fonts, a upem value of 1000 is assumed for all fonts, so we need to convert.
     let to_pdf_units = |v: f32| v / self.font.units_per_em() * self.units_per_em();
@@ -348,6 +329,7 @@ impl CIDFont {
 
     width_writer.finish();
     cid.finish();
+    sc.output.object(chunk);
 
     let mut flags = FontFlags::empty();
     flags.set(
@@ -378,7 +360,7 @@ impl CIDFont {
     let cap_height = self.font.cap_height().map(to_pdf_units).unwrap_or(ascender);
     let stem_v = (10.0 + 0.244 * (self.font.weight() - 50.0)).max(0.0);
 
-    let mut font_descriptor = chunk.font_descriptor(descriptor_ref);
+    let mut font_descriptor = sc.shared.indirect(descriptor_ref).start::<FontDescriptor>();
     font_descriptor
       .name(Name(base_font.as_bytes()))
       .flags(flags)
@@ -411,22 +393,23 @@ impl CIDFont {
     };
 
     let cmap_stream = cmap.finish();
-    let cmap_stream =
-      FilterStreamBuilder::new_from_content_stream(&cmap_stream, &sc.serialize_settings())
-        .finish(&sc.serialize_settings());
-    let mut cmap = stream_chunk.cmap(cmap_ref, cmap_stream.encoded_data());
-    cmap_stream.write_filters(cmap.deref_mut().deref_mut());
+    let cmap_stream = sc.compress(&cmap_stream);
+    let mut chunk = sc.new_chunk();
+    let mut cmap = chunk.cmap(cmap_ref, &[]);
+    cmap.filter(Filter::FlateDecode);
     cmap.writing_mode(WMode::Horizontal);
     cmap.finish();
+    sc.output.stream(chunk, &cmap_stream);
 
-    let mut stream = stream_chunk.stream(data_ref, font_stream.encoded_data());
-    font_stream.write_filters(stream.deref_mut());
+    let mut chunk = sc.new_chunk();
+    let mut stream = chunk.stream(data_ref, &[]);
+    stream.filter(Filter::FlateDecode);
     if is_cff {
       stream.pair(Name(b"Subtype"), Name(b"CIDFontType0C"));
     }
 
     stream.finish();
-    chunk_container.streams.fonts.push(stream_chunk);
+    sc.output.stream(chunk, &font_stream);
 
     Ok(())
   }
@@ -480,7 +463,7 @@ fn subset_font(
     .map(|v| (SubsetTag::new(v.0.get()), v.1.get()))
     .collect::<Vec<_>>();
   let data = subset(
-    font.font_data().as_ref(),
+    font.font_data(),
     font.index(),
     &variation_coordinates,
     glyph_remapper,

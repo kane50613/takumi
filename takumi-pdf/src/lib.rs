@@ -135,7 +135,7 @@
 //! [`needs`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.needs.html
 //! [`parse_html`]: https://docs.rs/takumi-core/latest/takumi_core/html/fn.parse_html.html
 //! [`render`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.render.html
-use std::{mem::take, rc::Rc};
+use std::{io::Write, mem::take, rc::Rc};
 
 use takumi_core::{geometry::Size, style::Affine};
 
@@ -288,14 +288,32 @@ pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
 /// when [`PdfOptions::page`] is set.
 pub fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
-  render_settling(options, SETTLED_PAGES)
+  let mut bytes = Vec::new();
+  render_to(options, &mut bytes)?;
+  Ok(bytes)
+}
+
+/// Writes a PDF sequentially. Discard any bytes written if rendering fails.
+pub fn render_to(options: PdfOptions<'_>, writer: &mut dyn Write) -> Result<(), PdfError> {
+  write_settling(options, SETTLED_PAGES, writer)
 }
 
 /// [`render`] with `settle`, given the layout, saying how many of the first pages of a document
 /// that streams are safe to draw.
-fn render_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Vec<u8>, PdfError> {
+#[cfg(test)]
+fn render_settling(options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Vec<u8>, PdfError> {
+  let mut bytes = Vec::new();
+  write_settling(options, settle, &mut bytes)?;
+  Ok(bytes)
+}
+
+fn write_settling(
+  mut options: PdfOptions<'_>,
+  settle: Settle<'_>,
+  writer: &mut dyn Write,
+) -> Result<(), PdfError> {
   let attachments = take(&mut options.attachments);
-  let mut pdf = open_document(&options, attachments)?;
+  let mut pdf = open_document(&options, attachments, writer)?;
   let tagged = options.writes_structure();
   let inputs = TreeInputs {
     fonts: options.fonts,
@@ -375,26 +393,29 @@ fn render_settling(mut options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Ve
     return Err(error);
   }
 
-  pdf.finish().map_err(PdfError::Writer)
+  pdf.finish()
 }
 
 /// A document with its validators, metadata and attachments set, before any
 /// page is drawn.
-fn open_document(
+fn open_document<'a>(
   options: &PdfOptions<'_>,
   attachments: Vec<Attachment>,
-) -> Result<Document, PdfError> {
+  writer: &'a mut dyn Write,
+) -> Result<Document<'a>, PdfError> {
   let configuration =
     Configuration::new(options.standard.archival(), options.tagged.accessibility())
       .ok_or(PdfError::InvalidStandard)?;
-  let mut document = Document::new_with(SerializeSettings {
-    configuration,
-    producer: options
-      .producer
-      .clone()
-      .unwrap_or_else(|| PRODUCER.to_string()),
-    ..SerializeSettings::default()
-  });
+  let mut document = Document::new(
+    SerializeSettings {
+      configuration,
+      producer: options
+        .producer
+        .clone()
+        .unwrap_or_else(|| PRODUCER.to_string()),
+    },
+    writer,
+  )?;
 
   if let Some(metadata) = &options.metadata {
     document.set_metadata(metadata.metadata(options.lang)?);
@@ -498,7 +519,7 @@ impl SinglePage {
           .map(|anchor| rendered.destination(anchor.top, &anchor.id))
       },
     );
-    page.finish();
+    page.finish()?;
     Ok(rendered)
   }
 

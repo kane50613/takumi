@@ -1,239 +1,113 @@
-//! Packs the structure tree into object streams.
-//!
-//! A tagged document writes one small dictionary per structure element, and on
-//! a text-heavy page they outweigh everything else: a third of an invoice, one
-//! uncompressed indirect object each, all nearly identical. Object streams
-//! hold them compressed instead.
-//!
-//! Their cross-reference rows have to say so, and `pdf-writer` writes only free
-//! and occupied rows. [`ObjectStreams::patch_xref`] rewrites the rows afterwards,
-//! which the fixed row layout of a cross-reference stream makes exact.
+//! Compressed resource and structure dictionaries (ISO 32000-2, 7.5.7).
 
-use std::{fmt::NumBuffer, iter::repeat_n};
+use std::fmt::NumBuffer;
 
-use pdf_writer::{Chunk, Filter, Finish, Name, Pdf, Ref};
+use pdf_writer::{Chunk, Filter, Finish, Name, Obj, Ref};
 
-use crate::writer::stream::deflate_encode;
+use crate::writer::serialize::{COMPACT, SerializeContext};
 
-/// The most objects one stream holds: a cross-reference row gives the index
-/// two bytes.
+// The index in a type-2 cross-reference entry fits in two bytes.
 const STREAM_CAPACITY: usize = 1 << 16;
-
-/// What a body is padded to a multiple of. The offsets of a table's cells then repeat their last
-/// digits and compress far better, and the spaces cost next to nothing.
+// Aligned offsets in long tables compress better.
 const BODY_STEP: usize = 50;
 
-/// The objects the object streams hold: each one's number, its stream's
-/// number, and its index there.
-pub(crate) struct ObjectStreams {
-  entries: Vec<(i32, i32, u16)>,
+pub(crate) struct ObjectStream {
+  chunk: Chunk,
+  offsets: Vec<usize>,
 }
 
-/// Moves a chunk's objects into object streams written to `pdf`, numbered from
-/// `next_ref`.
-///
-/// Returns `None` when the chunk holds nothing to pack, or when its bytes do
-/// not read back as the plain sequence of dictionaries this expects, in which
-/// case the caller writes the chunk as it stands.
-pub(crate) fn pack(chunk: &Chunk, next_ref: &mut Ref, pdf: &mut Pdf) -> Option<ObjectStreams> {
-  let objects = split(chunk)?;
-
-  if objects.len() < 2 {
-    return None;
-  }
-
-  let mut entries = Vec::with_capacity(objects.len());
-
-  for batch in objects.chunks(STREAM_CAPACITY) {
-    let stream_ref = next_ref.bump();
-    let bodies_cap: usize = batch.iter().map(|(_, body)| body.len() + BODY_STEP).sum();
-    let mut header = Vec::with_capacity(batch.len() * 14 + bodies_cap);
-    let mut bodies = Vec::with_capacity(bodies_cap);
-
-    for (index, (id, body)) in batch.iter().enumerate() {
-      push_decimal(&mut header, id.get() as usize);
-      header.push(b' ');
-      push_decimal(&mut header, bodies.len());
-      header.push(b' ');
-      bodies.extend_from_slice(body);
-      bodies.extend(repeat_n(b' ', BODY_STEP - body.len() % BODY_STEP));
-      entries.push((id.get(), stream_ref.get(), index as u16));
-    }
-
-    let first = header.len();
-
-    header.extend_from_slice(&bodies);
-
-    let data = deflate_encode(&header);
-    let mut stream = pdf.stream(stream_ref, &data);
-
-    stream.pair(Name(b"Type"), Name(b"ObjStm"));
-    stream.pair(Name(b"N"), batch.len() as i32);
-    stream.pair(Name(b"First"), first as i32);
-    stream.filter(Filter::FlateDecode);
-    stream.finish();
-  }
-
-  Some(ObjectStreams { entries })
-}
-
-impl ObjectStreams {
-  /// Rewrites the cross-reference rows of the packed objects.
-  ///
-  /// A cross-reference stream is a table of fixed-width rows indexed by object
-  /// number, so a row is found by arithmetic. Each packed object gets a type-2
-  /// row naming the stream and its index. The head of the free list, which
-  /// pointed at the object numbers this took over, is emptied.
-  pub(crate) fn patch_xref(&self, rows: &mut [u8], xref_len: usize) {
-    if xref_len == 0 || rows.len() % xref_len != 0 {
-      return;
-    }
-
-    let row = rows.len() / xref_len;
-    // A row is a type byte, then the offset field, then a two-byte field. The
-    // offset field holds a byte count, so it never outgrows a `u64`.
-    let Some(offset_width) = row.checked_sub(3).filter(|width| *width <= 8) else {
-      return;
-    };
-
-    let mut write = |number: i32, second: u64, third: u16| {
-      let Ok(number) = usize::try_from(number) else {
-        return;
-      };
-      let Some(cells) = rows.get_mut(number * row..(number + 1) * row) else {
-        return;
-      };
-
-      cells[0] = 2;
-      cells[1..1 + offset_width].copy_from_slice(&second.to_be_bytes()[8 - offset_width..]);
-      cells[1 + offset_width..].copy_from_slice(&third.to_be_bytes());
-    };
-
-    for (number, stream, index) in &self.entries {
-      write(*number, *stream as u64, *index);
-    }
-
-    // Object 0 heads the free list, which now runs through numbers that are no
-    // longer free. Nothing else is free, so the list ends at itself.
-    if let Some(cells) = rows.get_mut(..row) {
-      cells[0] = 0;
-      cells[1..1 + offset_width].fill(0);
+impl Default for ObjectStream {
+  fn default() -> Self {
+    Self {
+      chunk: Chunk::with_settings_and_capacity(COMPACT, 0),
+      offsets: Vec::new(),
     }
   }
 }
+impl ObjectStream {
+  pub(crate) fn indirect(&mut self, id: Ref) -> Obj<'_> {
+    self.offsets.push(self.chunk.len());
+    self.chunk.indirect(id)
+  }
 
-/// Reads a chunk back as the objects it was written from.
-///
-/// The objects sit one after another as `<id> 0 obj … endobj`. A text string
-/// inside a dictionary can spell `endobj` too, so a candidate end is only
-/// accepted when the next object's header follows it.
-fn split(chunk: &Chunk) -> Option<Vec<(Ref, &[u8])>> {
-  let bytes = chunk.as_bytes();
-  let ids = chunk.refs().collect::<Vec<_>>();
-  let mut objects = Vec::with_capacity(ids.len());
-  let mut pos = 0;
-  let mut header_buf = [0u8; 20];
-  let mut next_header_buf = [0u8; 20];
+  fn objects(&self) -> impl Iterator<Item = (Ref, &[u8])> {
+    self
+      .chunk
+      .refs()
+      .zip(self.offsets.iter().enumerate())
+      .map(|(id, (index, &start))| {
+        let end = self
+          .offsets
+          .get(index + 1)
+          .copied()
+          .unwrap_or(self.chunk.len());
+        let header = id.get().format_into(&mut NumBuffer::new()).len() + b" 0 obj\n".len();
+        (
+          id,
+          &self.chunk.as_bytes()[start + header..end - b"\nendobj\n".len()],
+        )
+      })
+  }
 
-  for (i, id) in ids.iter().enumerate() {
-    let header = format_obj_header(id.get(), &mut header_buf);
+  pub(super) fn unpacked(self, sc: &mut SerializeContext) {
+    sc.output.objects(self.chunk, &self.offsets);
+  }
 
-    if !bytes[pos..].starts_with(header) {
-      return None;
-    }
-
-    let next_header = ids
-      .get(i + 1)
-      .map(|next| format_obj_header(next.get(), &mut next_header_buf));
-    let body_start = pos + header.len();
-    let mut search = body_start;
-
-    let (end, next) = loop {
-      let found = search + find_endobj(&bytes[search..])?;
-      let after = skip_whitespace(bytes, found + b"endobj".len());
-
-      let matches = match next_header {
-        Some(next_header) => bytes[after..].starts_with(next_header),
-        None => after == bytes.len(),
-      };
-
-      if matches {
-        break (found, after);
+  pub(crate) fn write(self, children: Self, sc: &mut SerializeContext) {
+    sc.register_limits(self.chunk.limits());
+    sc.register_limits(children.chunk.limits());
+    let mut ordered = Vec::with_capacity(self.offsets.len() + children.offsets.len());
+    ordered.extend(self.objects().chain(children.objects()));
+    ordered.sort_unstable_by_key(|(id, _)| id.get());
+    for batch in ordered.chunks(STREAM_CAPACITY) {
+      let id = sc.new_ref();
+      let mut data = Vec::new();
+      let mut size = 0usize;
+      for (index, &(object, body)) in batch.iter().enumerate() {
+        sc.output.xref.packed(object, id, index as u16);
+        data.extend_from_slice(object.get().format_into(&mut NumBuffer::new()).as_bytes());
+        data.push(b' ');
+        data.extend_from_slice(size.format_into(&mut NumBuffer::new()).as_bytes());
+        data.push(b' ');
+        size += body.len() + BODY_STEP - body.len() % BODY_STEP;
       }
-
-      search = found + 1;
-    };
-
-    objects.push((*id, bytes[body_start..end].trim_ascii()));
-    pos = next;
-  }
-
-  Some(objects)
-}
-
-/// `value` in decimal ASCII, appended to `out`.
-fn push_decimal(out: &mut Vec<u8>, value: usize) {
-  out.extend_from_slice(value.format_into(&mut NumBuffer::new()).as_bytes());
-}
-
-/// `<id> 0 obj`, the header an object in a chunk opens with, written into `buf`.
-fn format_obj_header(id: i32, buf: &mut [u8; 20]) -> &[u8] {
-  let mut number = NumBuffer::new();
-  let digits = id.format_into(&mut number).as_bytes();
-  let len = digits.len() + b" 0 obj".len();
-
-  buf[..digits.len()].copy_from_slice(digits);
-  buf[digits.len()..len].copy_from_slice(b" 0 obj");
-  &buf[..len]
-}
-
-fn find_endobj(haystack: &[u8]) -> Option<usize> {
-  const NEEDLE: &[u8; 6] = b"endobj";
-  if haystack.len() < NEEDLE.len() {
-    return None;
-  }
-  let mut pos = 0;
-  // Scan for the rare terminal `'j'` so LLVM auto-vectorizes across 16 bytes/step and avoids
-  // matching frequent `'e'` bytes in PDF names (`/Type`, `/Parent`, ...).
-  while let Some(offset) = haystack[pos + 5..].iter().position(|&b| b == b'j') {
-    let start = pos + offset;
-    if &haystack[start..start + 6] == NEEDLE {
-      return Some(start);
+      const SPACES: [u8; BODY_STEP] = [b' '; BODY_STEP];
+      let first = data.len();
+      let compressor = sc.compressor();
+      compressor.push(&data);
+      for &(_, body) in batch {
+        compressor.push(body);
+        compressor.push(&SPACES[body.len() % BODY_STEP..]);
+      }
+      let compressed = compressor.complete(&[]);
+      let mut chunk = sc.new_chunk();
+      let mut stream = chunk.stream(id, &[]);
+      stream
+        .pair(Name(b"Type"), Name(b"ObjStm"))
+        .pair(Name(b"N"), batch.len() as i32)
+        .pair(Name(b"First"), first as i32);
+      stream.filter(Filter::FlateDecode);
+      stream.finish();
+      sc.output.stream(chunk, &compressed);
     }
-    pos = start + 1;
   }
-  None
-}
-
-fn skip_whitespace(bytes: &[u8], from: usize) -> usize {
-  let mut at = from;
-
-  while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-    at += 1;
-  }
-
-  at
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-
   #[test]
   fn packs_past_one_stream_capacity() {
-    let count = STREAM_CAPACITY as i32 + 1;
-    let mut chunk = Chunk::new();
-
-    for id in 1..=count {
-      chunk.indirect(Ref::new(id)).primitive(0);
+    let mut bytes = Vec::new();
+    let mut sc = SerializeContext::new(Default::default(), &mut bytes).unwrap();
+    let mut objects = ObjectStream::default();
+    for _ in 0..=STREAM_CAPACITY {
+      objects.indirect(sc.new_ref()).primitive(0);
     }
-
-    let mut next_ref = Ref::new(count + 1);
-    let streams = pack(&chunk, &mut next_ref, &mut Pdf::new()).unwrap();
-
-    assert_eq!(next_ref.get(), count + 3);
-    assert_eq!(streams.entries.len(), count as usize);
-    assert_eq!(streams.entries[0], (1, count + 1, 0));
-    assert_eq!(streams.entries.last(), Some(&(count, count + 2, 0)));
+    let next = sc.cur_ref.get();
+    objects.write(ObjectStream::default(), &mut sc);
+    assert_eq!(sc.cur_ref.get(), next + 2);
+    drop(sc);
+    assert_eq!(bytes.windows(7).filter(|w| *w == b"/ObjStm").count(), 2);
   }
 }

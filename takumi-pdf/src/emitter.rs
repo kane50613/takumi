@@ -1015,11 +1015,11 @@ impl Emitter<'_> {
   }
 
   /// The PDF surface as a [`PaintDevice`] in this subtree's colors.
-  fn device<'s, 'a>(
+  fn device<'s, 'a, 'pdf>(
     &'s self,
-    surface: &'s mut Surface<'a>,
+    surface: &'s mut Surface<'a, 'pdf>,
     artifact: bool,
-  ) -> SurfaceDevice<'s, 'a> {
+  ) -> SurfaceDevice<'s, 'a, 'pdf> {
     SurfaceDevice {
       surface,
       filter: self.color_filter.as_deref(),
@@ -1680,9 +1680,9 @@ struct Entered {
 }
 
 /// A [`PropertySink`] writing chunks onto a writer surface.
-struct ChunkWriter<'w, 'a, 's> {
+struct ChunkWriter<'w, 'a, 's, 'pdf> {
   emitter: &'w mut Emitter<'a>,
-  surface: &'w mut Surface<'s>,
+  surface: &'w mut Surface<'s, 'pdf>,
   owners: &'w [Option<&'a NodePaint>],
   /// The transform the pushed surface states add to the scene's space.
   current: Affine,
@@ -1690,7 +1690,7 @@ struct ChunkWriter<'w, 'a, 's> {
   error: Option<PdfError>,
 }
 
-impl<'a> ChunkWriter<'_, 'a, '_> {
+impl<'a> ChunkWriter<'_, 'a, '_, '_> {
   /// The box `paint` names and its offset, pushing a transform when needed; returns how many.
   fn place(
     &mut self,
@@ -1837,7 +1837,7 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
   }
 }
 
-impl PropertySink for ChunkWriter<'_, '_, '_> {
+impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
   fn push_clip(&mut self, _id: ClipId, clip: &ClipNode) {
     let (current, window, color_filter) = (
       self.current,
@@ -1957,8 +1957,8 @@ fn push_compositing(style: &ComputedStyle, surface: &mut Surface) -> usize {
 
 /// The PDF surface as a [`PaintDevice`], so the shared painting code can drive
 /// it without knowing about the writer.
-struct SurfaceDevice<'s, 'a> {
-  surface: &'s mut Surface<'a>,
+struct SurfaceDevice<'s, 'a, 'pdf> {
+  surface: &'s mut Surface<'a, 'pdf>,
   filter: Option<&'s ColorFilter>,
   /// Whether each fill opens an artifact region of its own.
   artifact: bool,
@@ -1975,7 +1975,7 @@ enum Saved {
   Layer,
 }
 
-impl SurfaceDevice<'_, '_> {
+impl SurfaceDevice<'_, '_, '_> {
   /// Clips later draws to `path`, or hides them when the clip has no area.
   fn open_clip(&mut self, path: Option<Path>, rule: FillRule) {
     let saved = match &path {
@@ -2074,7 +2074,7 @@ fn border_mask_stream(
   })
 }
 
-impl SurfaceDevice<'_, '_> {
+impl SurfaceDevice<'_, '_, '_> {
   /// Strokes `shape` under `transform` as `stroke` says, in `paint` at `opacity`.
   fn stroke_path(
     &mut self,
@@ -2159,7 +2159,7 @@ impl SurfaceDevice<'_, '_> {
   }
 }
 
-impl PaintDevice for SurfaceDevice<'_, '_> {
+impl PaintDevice for SurfaceDevice<'_, '_, '_> {
   fn with_border_mask(
     &mut self,
     border: &BorderProperties,
@@ -2323,9 +2323,9 @@ struct GlyphBackground {
 
 /// The PDF surface as a [`PaintDevice`] for one block's text, glyphs drawn as extractable text.
 /// Approximate: a blurred `text-shadow` steps through [`Band`]s.
-struct TextDevice<'e, 'x, 's, 'a> {
+struct TextDevice<'e, 'x, 's, 'a, 'pdf> {
   emitter: &'e Emitter<'x>,
-  device: SurfaceDevice<'s, 'a>,
+  device: SurfaceDevice<'s, 'a, 'pdf>,
   /// The text the glyphs carry, unless they only draw a mask.
   text: Option<&'e str>,
   /// The shadow every draw becomes while one is open.
@@ -2337,7 +2337,7 @@ struct TextDevice<'e, 'x, 's, 'a> {
   content: Option<&'e RenderNode>,
 }
 
-impl TextDevice<'_, '_, '_, '_> {
+impl TextDevice<'_, '_, '_, '_, '_> {
   /// Paints `fill` through the alpha of `glyph`'s image stretched over `size` at `transform`.
   #[cfg(feature = "images")]
   fn through_image_glyph(
@@ -2345,7 +2345,7 @@ impl TextDevice<'_, '_, '_, '_> {
     glyph: &ImageGlyph,
     size: Size<f32>,
     transform: Affine,
-    fill: impl FnOnce(&mut SurfaceDevice<'_, '_>),
+    fill: impl FnOnce(&mut SurfaceDevice<'_, '_, '_>),
   ) {
     let emitter = self.emitter;
     let mask = draw_stream(self.device.surface, |content| {
@@ -2367,7 +2367,7 @@ impl TextDevice<'_, '_, '_, '_> {
   fn in_shadow_bands(
     &mut self,
     color: Color,
-    mut draw: impl FnMut(&mut SurfaceDevice<'_, '_>, Color, f32),
+    mut draw: impl FnMut(&mut SurfaceDevice<'_, '_, '_>, Color, f32),
   ) {
     let Some(shadow) = self.shadow.filter(|shadow| shadow.blur_radius > 0.0) else {
       return draw(&mut self.device, color, 0.0);
@@ -2429,7 +2429,7 @@ impl TextDevice<'_, '_, '_, '_> {
   }
 }
 
-impl PaintDevice for TextDevice<'_, '_, '_, '_> {
+impl PaintDevice for TextDevice<'_, '_, '_, '_, '_> {
   fn with_border_mask(
     &mut self,
     border: &BorderProperties,
@@ -2540,7 +2540,7 @@ impl PaintDevice for TextDevice<'_, '_, '_, '_> {
   }
 }
 
-impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
+impl GlyphDevice for TextDevice<'_, '_, '_, '_, '_> {
   fn fill_background_layers(
     &mut self,
     background: &StripBackground<'_>,
@@ -2684,7 +2684,7 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
   }
 }
 
-impl TextDevice<'_, '_, '_, '_> {
+impl TextDevice<'_, '_, '_, '_, '_> {
   /// Runs `draw`, which draws `run`, read as the alternative text of the run's content: an empty
   /// one makes the run an artifact. Only a run that `speaks` carries it, so a shadow does not.
   fn read_run(&mut self, run: &TextFragment<'_>, speaks: bool, draw: impl FnOnce(&mut Self)) {

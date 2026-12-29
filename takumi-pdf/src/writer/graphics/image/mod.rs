@@ -4,7 +4,7 @@
 mod jpeg;
 mod png;
 
-use self::jpeg::JpegHeader;
+use self::{jpeg::JpegHeader, png::PngData};
 use std::{
   fmt::{Debug, Formatter},
   hash::{Hash, Hasher},
@@ -14,20 +14,19 @@ use std::{
 };
 
 use ::png::{BitDepth, ColorType, Transformations};
-use pdf_writer::{Dict, Finish, Name, Ref, Str};
+use pdf_writer::{Dict, Filter, Finish, Name, Ref, Str};
 use takumi_core::resources::{image::Orientation, webp_reader::WebpReader};
 
 use crate::writer::{
   Data,
-  chunk_container::ChunkContainer,
   configure::ValidationError,
   error::WriterError,
   graphics::{
     color::{DEVICE_GRAY, DeviceColorSpace, luma, rgb},
     icc::{GenericICCProfile, ICCBasedColorSpace, ICCProfile},
   },
-  serialize::{MaybeDeviceColorSpace, SerializeContext},
-  stream::{FilterStreamBuilder, deflate_encode},
+  serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
+  stream::{Compressor, deflate_encode},
   util::{NameExt, SipHashable, stable_hash128},
 };
 
@@ -90,18 +89,10 @@ struct JpegRepr {
   invert_cmyk: bool,
 }
 
-/// A PNG whose IDAT stream is embedded verbatim, without a decode round trip.
-struct PngRepr {
-  data: Vec<u8>,
-  bit_depth: BitDepth,
-  color_type: ColorType,
-  palette: Option<Vec<u8>>,
-}
-
 enum Repr {
   Sampled(SampledRepr),
   Jpeg(JpegRepr),
-  Png(PngRepr),
+  Png(PngData),
 }
 
 impl Repr {
@@ -119,7 +110,6 @@ struct ImageMetadata {
   size: (u32, u32),
   orientation: Orientation,
   color_space: ImageColorspace,
-  has_alpha: bool,
   icc: Option<GenericICCProfile>,
 }
 
@@ -188,7 +178,7 @@ impl Image {
     let metadata = png_metadata(data.as_ref(), orientation)?;
 
     Ok(Self(Arc::new(ImageRepr {
-      inner: decode_png(data.as_ref()),
+      inner: decode_png(data),
       metadata,
       sip: hash,
       interpolate,
@@ -228,14 +218,42 @@ impl Image {
 
   /// An RGB image with a separate alpha stream for non-opaque pixels.
   pub(crate) fn from_rgb8_and_alpha(rgb: &[u8], alpha: &[u8], width: u32, height: u32) -> Self {
-    let color_channel: Vec<u8> = deflate_encode(rgb);
+    Self::from_channels(deflate_encode(rgb), alpha, width, height)
+  }
+
+  pub(crate) fn from_pixels(
+    pixels: impl Iterator<Item = [u8; 4]>,
+    width: u32,
+    height: u32,
+  ) -> Self {
+    let mut rgb = Compressor::new();
+    let mut row = Vec::with_capacity(width as usize * 3);
+    let count = pixels.size_hint().0;
+    let mut alpha = Vec::new();
+    for (index, [r, g, b, a]) in pixels.enumerate() {
+      row.extend_from_slice(&[r, g, b]);
+      if a != 255 || !alpha.is_empty() {
+        if alpha.is_empty() {
+          alpha.reserve_exact(count);
+          alpha.resize(index, 255);
+        }
+        alpha.push(a);
+      }
+      if row.len() == width as usize * 3 {
+        rgb.push(&row);
+        row.clear();
+      }
+    }
+    Self::from_channels(rgb.complete(&row), &alpha, width, height)
+  }
+
+  fn from_channels(color_channel: Vec<u8>, alpha: &[u8], width: u32, height: u32) -> Self {
     let alpha_channel: Option<Vec<u8>> = alpha
       .iter()
       .any(|&value| value != 255)
       .then(|| deflate_encode(alpha));
     let hash = stable_hash128(&(width, height, &color_channel, &alpha_channel));
     let metadata = ImageMetadata {
-      has_alpha: true,
       size: (width, height),
       orientation: Orientation::default(),
       color_space: ImageColorspace::Rgb,
@@ -265,7 +283,7 @@ impl Image {
             .map_or(0, |alpha| alpha.len())
       }
       Ok(Repr::Jpeg(jpeg)) => jpeg.data.as_ref().len(),
-      Ok(Repr::Png(png)) => png.data.len() + png.palette.as_ref().map_or(0, Vec::len),
+      Ok(Repr::Png(png)) => png.len() + png.palette().map_or(0, <[u8]>::len),
       Err(_) => 0,
     }
   }
@@ -287,15 +305,10 @@ impl Image {
   fn color_space(&self) -> ImageColorspace {
     self.0.color_space()
   }
+}
 
-  pub(crate) fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
-    let soft_mask_id = self.0.metadata.has_alpha.then(|| sc.new_ref());
-
+impl Cacheable for Image {
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let icc_ref = self.icc().and_then(|ic| {
       if sc
         .serialize_settings()
@@ -304,15 +317,9 @@ impl Image {
         && self.color_space().matches_icc_profile(&ic)
       {
         let ref_ = match ic {
-          GenericICCProfile::Luma(l) => {
-            sc.register_cacheable(chunk_container, ICCBasedColorSpace(l))
-          }
-          GenericICCProfile::Rgb(r) => {
-            sc.register_cacheable(chunk_container, ICCBasedColorSpace(r))
-          }
-          GenericICCProfile::Cmyk(c) => {
-            sc.register_cacheable(chunk_container, ICCBasedColorSpace(c))
-          }
+          GenericICCProfile::Luma(l) => sc.register_cacheable(ICCBasedColorSpace(l)),
+          GenericICCProfile::Rgb(r) => sc.register_cacheable(ICCBasedColorSpace(r)),
+          GenericICCProfile::Cmyk(c) => sc.register_cacheable(ICCBasedColorSpace(c)),
         };
 
         Some(ref_)
@@ -326,8 +333,6 @@ impl Image {
     if self.0.interpolate {
       sc.register_validation_error(ValidationError::ImageInterpolation(sc.location));
     }
-
-    let serialize_settings = sc.serialize_settings().clone();
 
     let cs = {
       let cs = match self.color_space() {
@@ -343,80 +348,73 @@ impl Image {
         }
       };
 
-      sc.register_colorspace(chunk_container, cs)
+      sc.register_colorspace(cs)
     };
 
     let location = sc.location;
-    let mut chunk = sc.new_chunk();
 
     let repr = match &self.0.inner {
       Ok(repr) => repr,
       Err(error) => {
-        chunk_container.streams.images.push(Err(WriterError::Image(
-          self.clone(),
-          location,
-          error.clone(),
-        )));
+        sc.image_error
+          .get_or_insert(WriterError::Image(self.clone(), location, error.clone()));
         return;
       }
     };
 
     let alpha_mask = match repr {
       Repr::Sampled(sampled) => {
-        sampled
-          .alpha_channel
-          .as_ref()
-          .zip(soft_mask_id)
-          .map(|(mask_data, soft_mask_id)| {
-            let mask_stream =
-              FilterStreamBuilder::new_from_deflated(mask_data).finish(&serialize_settings);
-            let mut s_mask = chunk.image_xobject(soft_mask_id, mask_stream.encoded_data());
-            mask_stream.write_filters(s_mask.deref_mut().deref_mut());
-            s_mask.width(self.size().0 as i32);
-            s_mask.height(self.size().1 as i32);
-            s_mask.pair(
-              Name(b"ColorSpace"),
-              // Mask color space must be device gray -- see Table 145.
-              DEVICE_GRAY.to_pdf_name(),
-            );
+        sampled.alpha_channel.as_ref().map(|mask_data| {
+          let soft_mask_id = sc.new_ref();
+          let mut chunk = sc.new_chunk();
 
-            if self.0.interpolate {
-              s_mask.interpolate(true);
-            }
+          let mut s_mask = chunk.image_xobject(soft_mask_id, &[]);
+          s_mask.filter(Filter::FlateDecode);
+          s_mask.width(self.size().0 as i32);
+          s_mask.height(self.size().1 as i32);
+          s_mask.pair(
+            Name(b"ColorSpace"),
+            // Mask color space must be device gray -- see Table 145.
+            DEVICE_GRAY.to_pdf_name(),
+          );
 
-            s_mask.bits_per_component(repr.bits_per_component() as i32);
-            soft_mask_id
-          })
+          if self.0.interpolate {
+            s_mask.interpolate(true);
+          }
+
+          s_mask.bits_per_component(repr.bits_per_component() as i32);
+          s_mask.finish();
+          sc.output.stream(chunk, mask_data);
+          soft_mask_id
+        })
       }
       Repr::Jpeg(_) | Repr::Png(_) => None,
     };
 
-    let filter_stream = match repr {
-      Repr::Sampled(s) => {
-        FilterStreamBuilder::new_from_deflated(&s.color_channel).finish(&serialize_settings)
+    let mut chunk = sc.new_chunk();
+    let mut image_x_object = chunk.image_xobject(root_ref, &[]);
+    match repr {
+      Repr::Jpeg(_) => {
+        image_x_object.filter(Filter::DctDecode);
       }
-      Repr::Jpeg(j) => {
-        FilterStreamBuilder::new_from_jpeg_data(j.data.as_ref()).finish(&serialize_settings)
+      Repr::Sampled(_) => {
+        image_x_object.filter(Filter::FlateDecode);
       }
-      Repr::Png(p) => FilterStreamBuilder::new_from_png_data(
-        p.data.as_ref(),
-        p.color_type.samples() as i32,
-        p.bit_depth as i32,
-        self.size().0 as i32,
-      )
-      .finish(&serialize_settings),
-    };
-
-    let mut image_x_object = chunk.image_xobject(root_ref, filter_stream.encoded_data());
-    filter_stream.write_filters(image_x_object.deref_mut().deref_mut());
+      Repr::Png(p) => {
+        image_x_object.filter(Filter::FlateDecode);
+        let mut params = image_x_object.insert(Name(b"DecodeParms")).dict();
+        params
+          .pair(Name(b"Predictor"), 15)
+          .pair(Name(b"Colors"), p.color_type.samples() as i32)
+          .pair(Name(b"BitsPerComponent"), p.bit_depth as i32)
+          .pair(Name(b"Columns"), self.size().0 as i32);
+      }
+    }
     image_x_object.width(self.size().0 as i32);
     image_x_object.height(self.size().1 as i32);
 
-    if let Repr::Png(PngRepr {
-      color_type: ColorType::Indexed,
-      palette: Some(palette),
-      ..
-    }) = repr
+    if let Repr::Png(png) = repr
+      && let Some(palette) = png.palette()
     {
       set_indexed_colorspace(icc_ref, cs, palette, image_x_object.deref_mut());
     } else if let Some(icc_ref) = icc_ref {
@@ -446,7 +444,11 @@ impl Image {
     }
     image_x_object.finish();
 
-    chunk_container.streams.images.push(Ok(chunk));
+    match repr {
+      Repr::Jpeg(jpeg) => sc.output.stream(chunk, jpeg.data.as_ref()),
+      Repr::Sampled(sampled) => sc.output.stream(chunk, &sampled.color_channel),
+      Repr::Png(png) => sc.output.parts(chunk, png.len(), &mut png.parts()),
+    }
   }
 }
 
@@ -464,11 +466,11 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
   let size = (info.width, info.height);
   let (color_type, _) = reader.output_color_type();
 
-  let (image_color_space, has_alpha) = match color_type {
-    ColorType::Grayscale => (ImageColorspace::Luma, false),
-    ColorType::GrayscaleAlpha => (ImageColorspace::Luma, true),
-    ColorType::Rgb => (ImageColorspace::Rgb, false),
-    ColorType::Rgba => (ImageColorspace::Rgb, true),
+  let image_color_space = match color_type {
+    ColorType::Grayscale => ImageColorspace::Luma,
+    ColorType::GrayscaleAlpha => ImageColorspace::Luma,
+    ColorType::Rgb => ImageColorspace::Rgb,
+    ColorType::Rgba => ImageColorspace::Rgb,
     ColorType::Indexed => {
       return Err("image uses an indexed color space, which is unsupported".to_string());
     }
@@ -479,7 +481,6 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
     .and_then(|i| get_icc_profile_type(i, image_color_space));
 
   Ok(ImageMetadata {
-    has_alpha,
     size,
     orientation,
     color_space: image_color_space,
@@ -487,17 +488,11 @@ fn png_metadata(data: &[u8], orientation: Orientation) -> Result<ImageMetadata, 
   })
 }
 
-fn decode_png(data: &[u8]) -> Result<Repr, String> {
-  if let Some(png_data) = png::PngData::new(data) {
-    return Ok(Repr::Png(PngRepr {
-      data: png_data.idat,
-      bit_depth: png_data.bit_depth,
-      color_type: png_data.color_type,
-      palette: png_data.palette,
-    }));
+fn decode_png(data: Data) -> Result<Repr, String> {
+  if let Some(png) = PngData::new(&data) {
+    return Ok(Repr::Png(png));
   }
-
-  let cursor = Cursor::new(data);
+  let cursor = Cursor::new(data.as_ref());
   let mut decoder = ::png::Decoder::new(cursor);
   decoder.set_transformations(PNG_TRANSFORMATIONS);
   let mut reader = decoder
@@ -554,7 +549,6 @@ fn jpeg_metadata(data: &[u8]) -> Result<(ImageMetadata, bool), String> {
 
   Ok((
     ImageMetadata {
-      has_alpha: false,
       size: header.size,
       orientation: Orientation::read(data),
       color_space,
@@ -575,7 +569,6 @@ fn webp_metadata(data: &[u8]) -> Result<ImageMetadata, String> {
     .and_then(|d| get_icc_profile_type(d, color_space));
 
   Ok(ImageMetadata {
-    has_alpha: decoder.has_alpha,
     orientation: Orientation::read(data),
     size,
     color_space,
@@ -700,6 +693,24 @@ mod tests {
   fn invalid_png_image() {
     let e = Image::from_png(Arc::new(b"dfngiudfg".to_vec()).into(), false);
     assert!(e.is_err());
+  }
+
+  #[test]
+  fn rows_match_separate_color_and_alpha_channels() {
+    for a in [255, 0, 127] {
+      let pixels = [
+        [1, 2, 3, 255],
+        [4, 5, 6, 255],
+        [7, 8, 9, a],
+        [10, 11, 12, 255],
+      ];
+      let image = Image::from_pixels(pixels.into_iter(), 2, 2);
+      let rgb = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+      assert_eq!(
+        image,
+        Image::from_rgb8_and_alpha(&rgb, &[255, 255, a, 255], 2, 2)
+      );
+    }
   }
 
   #[test]

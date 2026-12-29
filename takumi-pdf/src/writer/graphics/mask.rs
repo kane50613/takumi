@@ -7,13 +7,10 @@ use takumi_core::{
 };
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
   graphics::{
     shading_function::{GradientProperties, ShadingFunction},
     xobject::XObject,
   },
-  resource,
-  resource::Resourceable,
   serialize::{Cacheable, SerializeContext},
   stream::{Stream, StreamBuilder},
 };
@@ -53,7 +50,6 @@ impl Mask {
     shading_transform: Affine,
     bbox: Rect<f32>,
     serializer_context: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
   ) -> Option<Self> {
     match &gradient_properties {
       GradientProperties::RadialAxialGradient(rag) => {
@@ -71,7 +67,7 @@ impl Mask {
     let shading_function = ShadingFunction::new(gradient_properties, true);
 
     let shading_stream = {
-      let mut builder = StreamBuilder::new(serializer_context, chunk_container);
+      let mut builder = StreamBuilder::new(serializer_context);
       let mut surface = builder.surface();
       surface.push_transform(&shading_transform);
       surface.draw_shading(&shading_function);
@@ -97,27 +93,16 @@ fn mask_type_name(mask_type: MaskType) -> Name<'static> {
 }
 
 impl Cacheable for Mask {
-  fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
-    let x_object = sc.register_cacheable(
-      chunk_container,
-      XObject::new(self.stream, false, true, self.custom_bbox),
-    );
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
+    let x_object = sc.register_cacheable(XObject::new(self.stream, false, true, self.custom_bbox));
 
-    let chunk = &mut chunk_container.non_stream.masks;
+    let mut chunk = sc.new_chunk();
     let mut dict = chunk.indirect(root_ref).dict();
     dict.pair(Name(b"Type"), Name(b"Mask"));
     dict.pair(Name(b"S"), mask_type_name(self.mask_type));
     dict.pair(Name(b"G"), x_object);
 
     dict.finish();
+    sc.output.object(chunk);
   }
-}
-
-impl Resourceable for Mask {
-  type Resource = resource::XObject;
 }

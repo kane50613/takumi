@@ -1,8 +1,8 @@
 //! A low-level abstraction over a single content stream.
 
-use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc, slice, sync::Arc};
+use std::{collections::HashSet, ops::Range, slice, sync::Arc};
 
-use pdf_writer::{Content, Finish, Name, Str, TextStr, types::TextRenderingMode};
+use pdf_writer::{Content, Finish, Name, Ref, Str, TextStr, types::TextRenderingMode};
 use smallvec::SmallVec;
 #[cfg(feature = "images")]
 use takumi_core::geometry::Size;
@@ -15,7 +15,6 @@ use takumi_core::{
 #[cfg(feature = "images")]
 use crate::writer::graphics::image::Image;
 use crate::writer::{
-  chunk_container::ChunkContainer,
   color::rgb,
   configure::ValidationError,
   geom::{UNIT_RECT, expand},
@@ -31,7 +30,7 @@ use crate::writer::{
   },
   interchange::tagging::ContentTag,
   num::NormalizedF32,
-  resource::{self, Resource, ResourceDictionaryBuilder, ResourceName},
+  resource::{Resource, ResourceDictionaryBuilder, ResourceName},
   serialize::{MaybeDeviceColorSpace, SerializeContext},
   stream::Stream,
   text::{
@@ -120,7 +119,7 @@ fn without_ranges(bytes: Vec<u8>, ranges: &[Range<usize>]) -> Vec<u8> {
 impl ContentBuilder {
   pub(crate) fn new(root_transform: Affine, bbox_important: bool, sc: &SerializeContext) -> Self {
     Self {
-      rd_builder: ResourceDictionaryBuilder::new(),
+      rd_builder: ResourceDictionaryBuilder::default(),
       validation_errors: HashSet::new(),
       content: sc.new_content(),
       root_transform,
@@ -282,7 +281,6 @@ impl ContentBuilder {
     mut fill: Option<&Fill>,
     stroke: Option<&Stroke>,
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
   ) {
     if fill.is_none() && stroke.is_none() {
       return;
@@ -350,12 +348,9 @@ impl ContentBuilder {
       }
     };
 
-    let fill_op = |sb: &mut ContentBuilder,
-                   sc: &mut SerializeContext,
-                   chunk_container: &mut ChunkContainer,
-                   fill: &Fill| {
+    let fill_op = |sb: &mut ContentBuilder, sc: &mut SerializeContext, fill: &Fill| {
       let fill_rule = fill.rule;
-      sb.content_set_fill_properties(bounds, fill, sc, chunk_container);
+      sb.content_set_fill_properties(bounds, fill, sc);
       sb.content_draw_path(path.segments());
 
       match fill_rule {
@@ -366,23 +361,21 @@ impl ContentBuilder {
 
     let stroke_op = |sb: &mut ContentBuilder,
                      sc: &mut SerializeContext,
-                     chunk_container: &mut ChunkContainer,
                      stroke: &Stroke,
                      stroke_bbox: Rect<f32>| {
-      sb.content_set_stroke_properties(stroke_bbox, stroke, sc, chunk_container);
+      sb.content_set_stroke_properties(stroke_bbox, stroke, sc);
       sb.content_draw_path(path.segments());
       sb.content.stroke();
     };
 
     let fill_stroke_op = |sb: &mut ContentBuilder,
                           sc: &mut SerializeContext,
-                          chunk_container: &mut ChunkContainer,
                           fill: &Fill,
                           stroke: &Stroke,
                           stroke_bbox: Rect<f32>| {
       let fill_rule = fill.rule;
-      sb.content_set_fill_properties(bounds, fill, sc, chunk_container);
-      sb.content_set_stroke_properties(stroke_bbox, stroke, sc, chunk_container);
+      sb.content_set_fill_properties(bounds, fill, sc);
+      sb.content_set_stroke_properties(stroke_bbox, stroke, sc);
       sb.content_draw_path(path.segments());
 
       match fill_rule {
@@ -395,14 +388,13 @@ impl ContentBuilder {
       (Some(fill), None) => {
         self.apply_isolated_op(
           is_solid(fill),
-          |sb, _, _| {
+          |sb, _| {
             fill_prep(sb, fill);
           },
-          |sb, sc, chunk_container| {
-            fill_op(sb, sc, chunk_container, fill);
+          |sb, sc| {
+            fill_op(sb, sc, fill);
           },
           sc,
-          chunk_container,
         );
       }
       (None, Some(stroke)) => {
@@ -410,14 +402,13 @@ impl ContentBuilder {
 
         self.apply_isolated_op(
           false,
-          |sb, _, _| {
+          |sb, _| {
             stroke_prep(sb, stroke, stroke_bbox);
           },
-          |sb, sc, chunk_container| {
-            stroke_op(sb, sc, chunk_container, stroke, stroke_bbox);
+          |sb, sc| {
+            stroke_op(sb, sc, stroke, stroke_bbox);
           },
           sc,
-          chunk_container,
         );
       }
       (Some(fill), Some(stroke)) => {
@@ -425,15 +416,14 @@ impl ContentBuilder {
 
         self.apply_isolated_op(
           false,
-          |sb, _, _| {
+          |sb, _| {
             fill_prep(sb, fill);
             stroke_prep(sb, stroke, stroke_bbox);
           },
-          |sb, sc, chunk_container| {
-            fill_stroke_op(sb, sc, chunk_container, fill, stroke, stroke_bbox);
+          |sb, sc| {
+            fill_stroke_op(sb, sc, fill, stroke, stroke_bbox);
           },
           sc,
-          chunk_container,
         );
       }
       (None, None) => {}
@@ -473,7 +463,6 @@ impl ContentBuilder {
     &mut self,
     start: Point<f32>,
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
     context_color: rgb::Color,
     glyphs: &[impl Glyph],
     font: Font,
@@ -485,10 +474,9 @@ impl ContentBuilder {
       start.x,
       start.y,
       sc,
-      chunk_container,
       TextRenderingMode::Invisible,
       false,
-      |_, _, _| {},
+      |_, _| {},
       glyphs,
       font,
       context_color,
@@ -503,7 +491,6 @@ impl ContentBuilder {
     &mut self,
     start: Point<f32>,
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
     fill: Option<&Fill>,
     stroke: Option<&Stroke>,
     context_color: rgb::Color,
@@ -524,10 +511,7 @@ impl ContentBuilder {
     let bbox_important = self.bbox_important;
     let calculate_bbox = |is_solid: bool| bbox_important || !is_solid;
 
-    let fill_action = |sb: &mut ContentBuilder,
-                       sc: &mut SerializeContext,
-                       chunk_container: &mut ChunkContainer,
-                       fill: &Fill| {
+    let fill_action = |sb: &mut ContentBuilder, sc: &mut SerializeContext, fill: &Fill| {
       let bbox = if calculate_bbox(matches!(&fill.paint.0, InnerPaint::Color(_))) {
         let bbox = get_glyphs_bbox(glyphs, x, y, font_size, font.clone());
         sb.expand_bbox(bbox);
@@ -536,13 +520,10 @@ impl ContentBuilder {
         UNIT_RECT
       };
 
-      sb.content_set_fill_properties(bbox, fill, sc, chunk_container)
+      sb.content_set_fill_properties(bbox, fill, sc)
     };
 
-    let stroke_action = |sb: &mut ContentBuilder,
-                         sc: &mut SerializeContext,
-                         chunk_container: &mut ChunkContainer,
-                         stroke: &Stroke| {
+    let stroke_action = |sb: &mut ContentBuilder, sc: &mut SerializeContext, stroke: &Stroke| {
       let bbox = if calculate_bbox(matches!(&stroke.paint.0, InnerPaint::Color(_))) {
         // TODO: Bbox should also account for stroke.
         let bbox = get_glyphs_bbox(glyphs, x, y, font_size, font.clone());
@@ -552,7 +533,7 @@ impl ContentBuilder {
         UNIT_RECT
       };
 
-      sb.content_set_stroke_properties(bbox, stroke, sc, chunk_container);
+      sb.content_set_stroke_properties(bbox, stroke, sc);
     };
 
     let set_fill_opacity = |sb: &mut ContentBuilder, fill: &Fill| {
@@ -585,12 +566,11 @@ impl ContentBuilder {
           x,
           y,
           sc,
-          chunk_container,
           TextRenderingMode::FillStroke,
           false,
-          |sb, sc, chunk_container| {
-            fill_action(sb, sc, chunk_container, f);
-            stroke_action(sb, sc, chunk_container, s);
+          |sb, sc| {
+            fill_action(sb, sc, f);
+            stroke_action(sb, sc, s);
           },
           glyphs,
           font.clone(),
@@ -606,11 +586,10 @@ impl ContentBuilder {
           x,
           y,
           sc,
-          chunk_container,
           TextRenderingMode::Fill,
           is_solid(f),
-          |sb, sc, chunk_container| {
-            fill_action(sb, sc, chunk_container, f);
+          |sb, sc| {
+            fill_action(sb, sc, f);
           },
           glyphs,
           font.clone(),
@@ -626,11 +605,10 @@ impl ContentBuilder {
           x,
           y,
           sc,
-          chunk_container,
           TextRenderingMode::Stroke,
           false,
-          |sb, sc, chunk_container| {
-            stroke_action(sb, sc, chunk_container, s);
+          |sb, sc| {
+            stroke_action(sb, sc, s);
           },
           glyphs,
           font.clone(),
@@ -651,10 +629,9 @@ impl ContentBuilder {
   #[inline(always)]
   fn encode_consecutive_glyph_run(
     &mut self,
-    sc: &mut SerializeContext,
     cur_x: &mut f32,
     cur_y: f32,
-    font_resource: crate::writer::resource::Font,
+    font_resource: Ref,
     pdf_font: &dyn PdfFont,
     size: f32,
     context_color: rgb::Color,
@@ -662,7 +639,7 @@ impl ContentBuilder {
     aliases: &[Option<Cid>],
     text: &str,
   ) {
-    let font_name = self.rd_builder.register_resource(font_resource);
+    let font_name = self.rd_builder.register(Resource::Font, font_resource);
     if self.written.font != Some((font_name, size)) {
       self.content.set_font(font_name.to_pdf_name(), size);
       self.written.font = Some((font_name, size));
@@ -674,11 +651,13 @@ impl ContentBuilder {
     let is_last_resort = pdf_font.font().postscript_name() == Some("LastResort");
     for glyph in glyphs {
       if glyph.glyph_id() == GlyphId::new(0) || is_last_resort {
-        sc.register_validation_error(ValidationError::ContainsNotDefGlyph(
-          pdf_font.font().clone(),
-          glyph.location(),
-          text[glyph.text_range()].to_string(),
-        ));
+        self
+          .validation_errors
+          .insert(ValidationError::ContainsNotDefGlyph(
+            pdf_font.font().clone(),
+            glyph.location(),
+            text[glyph.text_range()].to_string(),
+          ));
       }
     }
 
@@ -797,10 +776,9 @@ impl ContentBuilder {
     x: f32,
     ys: f32,
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
     fill_render_mode: TextRenderingMode,
     shared: bool,
-    action: impl FnOnce(&mut ContentBuilder, &mut SerializeContext, &mut ChunkContainer),
+    action: impl FnOnce(&mut ContentBuilder, &mut SerializeContext),
     glyphs: &[impl Glyph],
     font: Font,
     context_color: rgb::Color,
@@ -813,8 +791,8 @@ impl ContentBuilder {
 
     self.apply_isolated_op(
       shared,
-      |_, _, _| {},
-      |sb, sc, chunk_container| {
+      |_, _| {},
+      |sb, sc| {
         let mut cur_x = x;
         let mut cur_y = ys;
 
@@ -826,20 +804,15 @@ impl ContentBuilder {
             .map(|glyph| glyph.text_range().start)
             .is_sorted_by(|a, b| a >= b);
 
-        action(sb, sc, chunk_container);
+        action(sb, sc);
         sb.content.begin_text();
         if reversed {
           sb.content.begin_marked_content(Name(b"ReversedChars"));
         }
 
-        let font_container = sc.register_font_container(font.clone());
-        let do_text_span = reversed
-          || use_text_spanner(
-            glyphs,
-            text,
-            context_color,
-            &mut font_container.borrow_mut(),
-          );
+        let (font_container, next) = sc.font(font);
+        let do_text_span =
+          reversed || use_text_spanner(glyphs, text, context_color, font_container);
 
         if do_text_span {
           // Separate into distinct glyph runs that either are encoded using actual text, or are
@@ -847,23 +820,17 @@ impl ContentBuilder {
           // Every glyph gets a codepoint, not just the first of a cluster. A
           // viewer without `/ActualText` support otherwise reads the subset
           // glyph index for the rest of the cluster.
-          let spanned = GlyphSpanner::new(
-            glyphs,
-            text,
-            reversed,
-            true,
-            context_color,
-            font_container.clone(),
-          );
+          let mut spanned =
+            GlyphSpanner::new(glyphs, text, reversed, true, context_color, font_container);
 
-          for fragment in spanned {
+          while let Some(fragment) = spanned.next(font_container) {
             sb.fill_stroke_glyph_span(
               &mut cur_x,
               &mut cur_y,
               fragment,
-              sc,
+              next,
               fill_render_mode,
-              font_container.clone(),
+              font_container,
               context_color,
               text,
               font_size,
@@ -876,9 +843,9 @@ impl ContentBuilder {
             &mut cur_x,
             &mut cur_y,
             glyph_span,
-            sc,
+            next,
             fill_render_mode,
-            font_container.clone(),
+            font_container,
             context_color,
             text,
             font_size,
@@ -891,7 +858,6 @@ impl ContentBuilder {
         sb.content.end_text();
       },
       sc,
-      chunk_container,
     )
   }
 
@@ -901,9 +867,9 @@ impl ContentBuilder {
     cur_x: &mut f32,
     cur_y: &mut f32,
     fragment: GlyphSpan<'_, impl Glyph>,
-    sc: &mut SerializeContext,
+    next: &mut Ref,
     fill_render_mode: TextRenderingMode,
-    font_container: Rc<RefCell<FontContainer>>,
+    font_container: &mut FontContainer,
     context_color: rgb::Color,
     text: &str,
     font_size: f32,
@@ -918,7 +884,7 @@ impl ContentBuilder {
     let closing = fragment.actual_text().and_then(|_| {
       closing_spacing(
         fragment.glyphs(),
-        font_container.borrow().cid_font().font(),
+        font_container.cid_font().font(),
         *cur_x,
         font_size,
       )
@@ -926,24 +892,19 @@ impl ContentBuilder {
 
     // Segment into glyph runs that can be encoded in one go using a PDF
     // text showing operator (i.e. no y shift, same Type3 font, etc.)
-    let mut segmented = GlyphGrouper::new(
-      font_container.clone(),
-      context_color,
-      fragment.glyphs(),
-      fragment.aliases(),
-    )
-    .peekable();
-
-    while let Some(glyph_group) = segmented.next() {
-      let closing = closing.filter(|_| segmented.peek().is_none());
+    let mut segmented = GlyphGrouper::new(context_color, fragment.glyphs(), fragment.aliases());
+    let mut group = segmented.next(font_container);
+    while let Some(glyph_group) = group {
+      group = segmented.next(font_container);
+      let closing = closing.filter(|_| group.is_none());
 
       self.fill_stroke_glyph_group(
         cur_x,
         cur_y,
         glyph_group,
-        sc,
+        next,
         fill_render_mode,
-        font_container.clone(),
+        font_container,
         context_color,
         text,
         font_size,
@@ -962,19 +923,16 @@ impl ContentBuilder {
     cur_x: &mut f32,
     cur_y: &mut f32,
     glyph_group: GlyphGroup<'_, impl Glyph>,
-    sc: &mut SerializeContext,
+    next: &mut Ref,
     fill_render_mode: TextRenderingMode,
-    font_container: Rc<RefCell<FontContainer>>,
+    font_container: &mut FontContainer,
     context_color: rgb::Color,
     text: &str,
     font_size: f32,
     closing: Option<f32>,
   ) {
-    let font_resource = font_container
-      .borrow_mut()
-      .slot_resource(glyph_group.font_slot, sc);
-    let borrowed = font_container.borrow();
-    let Some(pdf_font) = borrowed.get_slot(glyph_group.font_slot) else {
+    let Some((font_resource, pdf_font)) = font_container.resolve(glyph_group.font_slot, next)
+    else {
       return;
     };
 
@@ -1005,7 +963,6 @@ impl ContentBuilder {
 
     if !body.is_empty() {
       self.encode_consecutive_glyph_run(
-        sc,
         cur_x,
         y,
         font_resource,
@@ -1021,7 +978,6 @@ impl ContentBuilder {
     if let Some((last, spacing)) = last {
       self.content.set_char_spacing(spacing);
       self.encode_consecutive_glyph_run(
-        sc,
         cur_x,
         y,
         font_resource,
@@ -1041,45 +997,36 @@ impl ContentBuilder {
   pub(crate) fn draw_xobject(
     &mut self,
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
     x_object: XObject,
     state: &ExtGState,
   ) {
     let bbox = x_object.bbox();
     self.apply_isolated_op(
       false,
-      |sb, _, _| {
+      |sb, _| {
         sb.graphics_states.combine(state);
         sb.expand_bbox(bbox);
       },
-      move |sb, sc, chunk_container| {
+      move |sb, sc| {
         let x_object_name = sb
           .rd_builder
-          .register_resource(sc.register_resourceable(chunk_container, x_object));
+          .register(Resource::XObject, sc.register_cacheable(x_object));
         sb.content.x_object(x_object_name.to_pdf_name());
       },
       sc,
-      chunk_container,
     );
   }
 
-  pub(crate) fn draw_masked(
-    &mut self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    mask: Mask,
-    stream: Stream,
-  ) {
-    let state = ExtGState::new().mask(mask, sc, chunk_container);
+  pub(crate) fn draw_masked(&mut self, sc: &mut SerializeContext, mask: Mask, stream: Stream) {
+    let state = ExtGState::new().mask(mask, sc);
     self.uses_mask = true;
     let x_object = XObject::new(stream, false, true, None);
-    self.draw_xobject(sc, chunk_container, x_object, &state);
+    self.draw_xobject(sc, x_object, &state);
   }
 
   pub(crate) fn draw_opacified(
     &mut self,
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
     opacity: NormalizedF32,
     stream: Stream,
   ) {
@@ -1087,32 +1034,21 @@ impl ContentBuilder {
       .stroking_alpha(opacity)
       .non_stroking_alpha(opacity);
     let x_object = XObject::new(stream, true, false, None);
-    self.draw_xobject(sc, chunk_container, x_object, &state);
+    self.draw_xobject(sc, x_object, &state);
   }
 
-  pub(crate) fn draw_isolated(
-    &mut self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    stream: Stream,
-  ) {
+  pub(crate) fn draw_isolated(&mut self, sc: &mut SerializeContext, stream: Stream) {
     let state = ExtGState::new();
     let x_object = XObject::new(stream, true, false, None);
-    self.draw_xobject(sc, chunk_container, x_object, &state);
+    self.draw_xobject(sc, x_object, &state);
   }
 
   #[cfg(feature = "images")]
-  pub(crate) fn draw_image(
-    &mut self,
-    image: Image,
-    size: Size<f32>,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-  ) {
+  pub(crate) fn draw_image(&mut self, image: Image, size: Size<f32>, sc: &mut SerializeContext) {
     let orientation = image.orientation();
     self.apply_isolated_op(
       false,
-      |sb, _, _| {
+      |sb, _| {
         // Scale the upright picture from 1x1 to the actual dimensions. The image's unit square
         // has its first row at the top, y = 1.
         let transform = Affine {
@@ -1128,35 +1064,28 @@ impl ContentBuilder {
         sb.concat_transform(&transform);
         sb.expand_bbox(UNIT_RECT);
       },
-      move |sb, sc, chunk_container| {
-        let image_name = sb.rd_builder.register_resource(resource::XObject::new(
-          sc.register_image(chunk_container, image),
-        ));
+      move |sb, sc| {
+        let image_name = sb
+          .rd_builder
+          .register(Resource::XObject, sc.register_cacheable(image));
 
         sb.content.x_object(image_name.to_pdf_name());
       },
       sc,
-      chunk_container,
     );
   }
 
-  pub(crate) fn draw_shading(
-    &mut self,
-    shading: &ShadingFunction,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-  ) {
+  pub(crate) fn draw_shading(&mut self, shading: &ShadingFunction, sc: &mut SerializeContext) {
     self.apply_isolated_op(
       false,
-      |_, _, _| {},
-      move |sb, sc, chunk_container| {
+      |_, _| {},
+      move |sb, sc| {
         let sh = sb
           .rd_builder
-          .register_resource(sc.register_resourceable(chunk_container, shading.clone()));
+          .register(Resource::Shading, sc.register_cacheable(shading.clone()));
         sb.content.shading(sh.to_pdf_name());
       },
       sc,
-      chunk_container,
     )
   }
 
@@ -1179,14 +1108,13 @@ impl ContentBuilder {
   fn apply_isolated_op(
     &mut self,
     shared: bool,
-    prep: impl FnOnce(&mut Self, &mut SerializeContext, &mut ChunkContainer),
-    op: impl FnOnce(&mut Self, &mut SerializeContext, &mut ChunkContainer),
+    prep: impl FnOnce(&mut Self, &mut SerializeContext),
+    op: impl FnOnce(&mut Self, &mut SerializeContext),
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
   ) {
     self.save_graphics_state();
 
-    prep(self, sc, chunk_container);
+    prep(self, sc);
 
     let transform = self.cur_transform_with_root_transform();
     let state = *self.graphics_states.cur().ext_g_state();
@@ -1200,9 +1128,9 @@ impl ContentBuilder {
       }
 
       if !state.empty() {
-        let ext = self.rd_builder.register_resource::<resource::ExtGState>(
-          sc.register_resourceable(chunk_container, state),
-        );
+        let ext = self
+          .rd_builder
+          .register(Resource::ExtGState, sc.register_cacheable(state));
         self.content.set_parameters(ext.to_pdf_name());
       }
 
@@ -1211,7 +1139,7 @@ impl ContentBuilder {
       }
     }
 
-    op(self, sc, chunk_container);
+    op(self, sc);
 
     if !shared {
       self.content.restore_state();
@@ -1227,7 +1155,6 @@ impl ContentBuilder {
     paint: &Paint,
     opacity: NormalizedF32,
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
     mut set_pattern_fn: impl FnMut(&mut Content, ResourceName),
     mut set_solid_fn: impl FnMut(&mut Content, ContentColorSpace, &Color),
   ) {
@@ -1236,23 +1163,16 @@ impl ContentBuilder {
 
     let mut write_gradient = |gradient_props: GradientProperties,
                               sc: &mut SerializeContext,
-                              chunk_container: &mut ChunkContainer,
                               transform: Affine,
                               content_builder: &mut ContentBuilder| {
       if let Some((color, opacity)) = gradient_props.single_stop_color() {
         // Write gradients with one stop as a solid color fill.
         content_builder.set_fill_opacity(opacity);
         let cs = color.color_space(sc);
-        let color_space_resource = Self::cs_to_content_cs(content_builder, sc, chunk_container, cs);
+        let color_space_resource = Self::cs_to_content_cs(content_builder, sc, cs);
         set_solid_fn(&mut content_builder.content, color_space_resource, color);
       } else {
-        let shading_mask = Mask::new_from_shading(
-          gradient_props.clone(),
-          transform,
-          bounds,
-          sc,
-          chunk_container,
-        );
+        let shading_mask = Mask::new_from_shading(gradient_props.clone(), transform, bounds, sc);
 
         let shading_pattern = ShadingPattern::new(
           gradient_props,
@@ -1260,19 +1180,15 @@ impl ContentBuilder {
         );
         let color_space = content_builder
           .rd_builder
-          .register_resource::<resource::Pattern>(
-            sc.register_resourceable(chunk_container, shading_pattern),
-          );
+          .register(Resource::Pattern, sc.register_cacheable(shading_pattern));
 
         if let Some(shading_mask) = shading_mask {
-          let state = ExtGState::new().mask(shading_mask, sc, chunk_container);
+          let state = ExtGState::new().mask(shading_mask, sc);
           content_builder.uses_mask = true;
 
           let ext = content_builder
             .rd_builder
-            .register_resource::<resource::ExtGState>(
-              sc.register_resourceable(chunk_container, state),
-            );
+            .register(Resource::ExtGState, sc.register_cacheable(state));
           content_builder.content.set_parameters(ext.to_pdf_name());
         }
 
@@ -1283,20 +1199,20 @@ impl ContentBuilder {
     match &paint.0 {
       InnerPaint::Color(c) => {
         let cs = c.color_space(sc);
-        let color_space_resource = Self::cs_to_content_cs(self, sc, chunk_container, cs);
+        let color_space_resource = Self::cs_to_content_cs(self, sc, cs);
         set_solid_fn(&mut self.content, color_space_resource, c);
       }
       InnerPaint::LinearGradient(lg) => {
         let (gradient_props, transform) = lg.clone().gradient_properties(bounds);
-        write_gradient(gradient_props, sc, chunk_container, transform, self);
+        write_gradient(gradient_props, sc, transform, self);
       }
       InnerPaint::RadialGradient(rg) => {
         let (gradient_props, transform) = rg.clone().gradient_properties(bounds);
-        write_gradient(gradient_props, sc, chunk_container, transform, self);
+        write_gradient(gradient_props, sc, transform, self);
       }
       InnerPaint::SweepGradient(sg) => {
         let (gradient_props, transform) = sg.clone().gradient_properties(bounds);
-        write_gradient(gradient_props, sc, chunk_container, transform, self);
+        write_gradient(gradient_props, sc, transform, self);
       }
       InnerPaint::Pattern(pat) => {
         let mut pat = Arc::unwrap_or_clone(pat.clone());
@@ -1309,12 +1225,11 @@ impl ContentBuilder {
           pat.width,
           pat.height,
           sc,
-          chunk_container,
         );
 
-        let color_space = self.rd_builder.register_resource::<resource::Pattern>(
-          sc.register_resourceable(chunk_container, tiling_pattern),
-        );
+        let color_space = self
+          .rd_builder
+          .register(Resource::Pattern, sc.register_cacheable(tiling_pattern));
         set_pattern_fn(&mut self.content, color_space);
       }
     }
@@ -1323,12 +1238,11 @@ impl ContentBuilder {
   fn cs_to_content_cs(
     content_builder: &mut ContentBuilder,
     sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
     cs: ColorSpace,
   ) -> ContentColorSpace {
-    match sc.register_colorspace(chunk_container, cs) {
+    match sc.register_colorspace(cs) {
       MaybeDeviceColorSpace::ColorSpace(s) => {
-        ContentColorSpace::Named(content_builder.rd_builder.register_resource(s))
+        ContentColorSpace::Named(content_builder.rd_builder.register(Resource::ColorSpace, s))
       }
       MaybeDeviceColorSpace::DeviceGray => ContentColorSpace::Device,
       MaybeDeviceColorSpace::DeviceRgb => ContentColorSpace::Device,
@@ -1341,7 +1255,6 @@ impl ContentBuilder {
     bounds: Rect<f32>,
     fill: &Fill,
     serializer_context: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
   ) {
     fn set_pattern_fn(content: &mut Content, color_space: ResourceName) {
       content.set_fill_color_space(pdf_writer::types::ColorSpaceOperand::Pattern);
@@ -1381,7 +1294,6 @@ impl ContentBuilder {
       &fill.paint,
       fill.opacity,
       serializer_context,
-      chunk_container,
       set_pattern_fn,
       set_solid_fn,
     );
@@ -1392,7 +1304,6 @@ impl ContentBuilder {
     bounds: Rect<f32>,
     stroke: &Stroke,
     serializer_context: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
   ) {
     fn set_pattern_fn(content: &mut Content, color_space: ResourceName) {
       content.set_stroke_color_space(pdf_writer::types::ColorSpaceOperand::Pattern);
@@ -1422,7 +1333,6 @@ impl ContentBuilder {
       &stroke.paint,
       stroke.opacity,
       serializer_context,
-      chunk_container,
       set_pattern_fn,
       set_solid_fn,
     );

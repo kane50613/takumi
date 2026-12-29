@@ -12,15 +12,12 @@
 
 use std::{fmt::Debug, hash::Hash};
 
+use pdf_writer::Ref;
 use rustc_hash::FxHashMap;
 
-use crate::writer::{
-  resource,
-  serialize::SerializeContext,
-  text::{
-    cid::{CIDFont, Cid},
-    type3::{ColoredGlyph, Gid, Type3Font, Type3FontMapper, Type3ID},
-  },
+use crate::writer::text::{
+  cid::{CIDFont, Cid},
+  type3::{ColoredGlyph, Gid, Type3Font, Type3FontMapper, Type3ID},
 };
 pub(crate) mod cid;
 pub(crate) mod font;
@@ -33,26 +30,7 @@ pub use glyph::*;
 
 pub(crate) const PDF_UNITS_PER_EM: f32 = 1000.0;
 
-/// A unique CID identifier.
-#[derive(Clone, Debug, Hash, Eq, PartialEq)]
-pub(crate) struct CIDIdentifier(pub Font);
-
-/// A unique Type3 font identifier. Type3 fonts can only hold 256 glyphs, which
-/// means that we might have to create more than one Type3 font. This is why we
-/// additionally store an index that indicates which specific Type3Font we are
-/// referring to.
-#[derive(Clone, Debug, Hash, Eq, PartialEq)]
-pub(crate) struct Type3Identifier(pub Font, pub Type3ID);
-
-/// A font identifier for a PDF font.
-#[derive(Clone, Debug, Hash, Eq, PartialEq)]
-pub(crate) enum FontIdentifier {
-  Cid(CIDIdentifier),
-  Type3(Type3Identifier),
-}
-
-/// Cheap `Copy` handle identifying which PDF font inside a [`FontContainer`] a glyph belongs to,
-/// avoiding [`FontIdentifier`] (`Arc<Font>`) clones on every glyph.
+/// The PDF font used by a glyph in this font container.
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub(crate) enum FontSlot {
   Cid,
@@ -71,9 +49,6 @@ pub(crate) struct FontContainer {
   /// Fallback for any GID exceeding `u16::MAX`.
   cid_cache_overflow: FxHashMap<u32, Cid>,
   type3_cache: FxHashMap<ColoredGlyph, (Type3ID, Gid)>,
-  /// Cached PDF resource ref for this container's CID font, avoiding `Font` cloning and
-  /// `SipHasher13` on every text run.
-  cid_resource: Option<resource::Font>,
 }
 
 impl FontContainer {
@@ -85,7 +60,6 @@ impl FontContainer {
       cid_cache: Vec::new(),
       cid_cache_overflow: FxHashMap::default(),
       type3_cache: FxHashMap::default(),
-      cid_resource: None,
     }
   }
 
@@ -126,35 +100,22 @@ impl FontContainer {
     }
   }
 
-  #[inline]
-  pub(crate) fn get_slot(&self, slot: FontSlot) -> Option<&dyn PdfFont> {
-    match slot {
-      FontSlot::Cid => Some(&self.cid_font),
-      FontSlot::Type3(id) => self.type3_mapper.get_slot(id).map(|f| f as &dyn PdfFont),
-    }
-  }
-
-  #[inline]
-  pub(crate) fn slot_resource(
-    &mut self,
-    slot: FontSlot,
-    sc: &mut SerializeContext,
-  ) -> resource::Font {
-    match slot {
+  pub(crate) fn resolve(&mut self, slot: FontSlot, next: &mut Ref) -> Option<(Ref, &dyn PdfFont)> {
+    let font: &dyn PdfFont;
+    let reference = match slot {
       FontSlot::Cid => {
-        if let Some(res) = self.cid_resource {
-          return res;
-        }
-        let id = self.cid_font.identifier();
-        let res = sc.register_font_identifier(&id);
-        self.cid_resource = Some(res);
-        res
+        let id = *self.cid_font.reference.get_or_insert_with(|| next.bump());
+        font = &self.cid_font;
+        id
       }
       FontSlot::Type3(id) => {
-        let ident = FontIdentifier::Type3(Type3Identifier(self.font.clone(), id));
-        sc.register_font_identifier(&ident)
+        let t3 = self.type3_mapper.get_slot_mut(id)?;
+        let id = *t3.reference.get_or_insert_with(|| next.bump());
+        font = t3;
+        id
       }
-    }
+    };
+    Some((reference, font))
   }
 
   /// The CID under which `glyph_id` reads as `text`, where its own CID does not: `None` when
