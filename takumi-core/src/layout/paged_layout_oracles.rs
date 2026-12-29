@@ -223,7 +223,7 @@ fn entered(root: &RenderNode, paint: &NodePaint, placed: &FxHashSet<Vec<usize>>)
   let mut states = Vec::new();
   let mut stack = vec![(
     root.node_at_path(&paint.path).expect("node"),
-    paint.path.clone(),
+    paint.path.to_vec(),
   )];
 
   while let Some((node, path)) = stack.pop() {
@@ -257,7 +257,7 @@ fn assert_windows(root: &RenderNode, page_size: Size<f32>, streams: bool) {
   .into_scene();
   let placed: FxHashSet<Vec<usize>> = PaintChunk::in_paint_order(&whole.contexts)
     .iter()
-    .map(|chunk| chunk.node.path.clone())
+    .map(|chunk| chunk.node.path.to_vec())
     .collect();
   let mut layout = PagedLayout::new(root, PageSizer::uniform(page_size), usize::MAX);
   let mut windows = PageWindows::default();

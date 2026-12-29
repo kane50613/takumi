@@ -96,7 +96,7 @@ impl Walker {
     let owners = PaintChunk::effect_owners(&chunks, &scene.properties);
     let paints: FxHashMap<&[usize], &NodePaint> = chunks
       .iter()
-      .map(|chunk| (chunk.node.path.as_slice(), chunk.node))
+      .map(|chunk| (&*chunk.node.path, chunk.node))
       .collect();
     let mut conversion = ConversionContext::new(&scene.properties);
     let mut writer = StepWriter {
@@ -810,7 +810,7 @@ struct StepWriter<'w, 's> {
 impl StepWriter<'_, '_> {
   /// The node `paint` records as, recording it the first time.
   fn node(&mut self, paint: &NodePaint) -> Option<usize> {
-    if let Some(&node) = self.boxes.get(&paint.path) {
+    if let Some(&node) = self.boxes.get(&*paint.path) {
       return node;
     }
 
@@ -840,7 +840,7 @@ impl StepWriter<'_, '_> {
         None
       });
 
-    self.boxes.insert(paint.path.clone(), node);
+    self.boxes.insert(paint.path.to_vec(), node);
     node
   }
 

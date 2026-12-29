@@ -111,13 +111,13 @@ impl<'n> OwnContent<'n> {
 
   /// What the box `paint` paints inside its box decorations, its node being `node` under `root`.
   pub fn of_paint(root: &'n RenderNode, node: &'n RenderNode, paint: &NodePaint) -> Self {
-    let Some(layer) = paint.inline_layer else {
+    let Some(layer) = &paint.inline_layer else {
       return Self::of(node);
     };
 
     root
       .node_at_path(&paint.path[..paint.path.len() - layer.span_depth])
-      .map_or(Self::None, |block| Self::InlineLayer(block, layer))
+      .map_or(Self::None, |block| Self::InlineLayer(block, **layer))
   }
 
   /// The style its inline content lays out in: the node's, its context being `context`, or the

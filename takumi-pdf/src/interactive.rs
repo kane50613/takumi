@@ -282,7 +282,7 @@ impl PageSummary {
       // is what a browser would scroll to.
       self.anchors.entry(id.into()).or_insert(AnchorTarget {
         top: rect.top,
-        path: paint.path.clone(),
+        path: paint.path.to_vec(),
       });
     }
 

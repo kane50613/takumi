@@ -3,8 +3,10 @@
 
 #[cfg(feature = "fragmentation")]
 use std::cell::RefCell;
+use std::{iter, rc::Rc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 #[cfg(feature = "fragmentation")]
 use crate::layout::page_sizes::{PageSizer, PageSizes};
@@ -35,7 +37,7 @@ use crate::{
 #[derive(Clone)]
 pub struct NodePaint {
   /// Child-index path from the root to this node.
-  pub path: Vec<usize>,
+  pub path: Rc<[usize]>,
   /// Layout id of the node.
   pub node_id: NodeId,
   /// Which of the node's fragments it paints.
@@ -55,7 +57,7 @@ pub struct NodePaint {
   pub properties: NodeProperties,
   /// What it paints of its block's inline content when it is a `display: inline` element painting
   /// as a layer of its own; `node_id` and `fragment_index` then name its block's fragment.
-  pub inline_layer: Option<InlineLayer>,
+  pub inline_layer: Option<Box<InlineLayer>>,
   /// When the inline content it paints holds an outlined element, the path of each
   /// block-in-inline in the content and where the outline phase paints its outline among the
   /// elements'.
@@ -367,7 +369,7 @@ struct ChildBase {
 }
 
 struct StackingContextBuildVisit {
-  path: Vec<usize>,
+  path: Rc<[usize]>,
   node_id: NodeId,
   fragment_index: usize,
   base: ChildBase,
@@ -507,7 +509,7 @@ fn build_layers(
          paint_offset,
          container_size,
        }| StackingContextBuildVisit {
-        path: Vec::new(),
+        path: Rc::default(),
         node_id: NodeId::ROOT,
         fragment_index,
         base: ChildBase {
@@ -627,7 +629,7 @@ fn build_layers(
         visit.node_id,
         ContainerContents {
           clip: node_properties.contents.clip,
-          path: visit.path.clone(),
+          path: Rc::clone(&visit.path),
           fragment_index: visit.fragment_index,
         },
       );
@@ -647,7 +649,7 @@ fn build_layers(
     }
 
     let node_paint = NodePaint {
-      path: visit.path.clone(),
+      path: Rc::clone(&visit.path),
       context_fragment: visit.context_fragment,
       node_id: visit.node_id,
       fragment_index: visit.fragment_index,
@@ -669,7 +671,7 @@ fn build_layers(
           .flatten(),
       },
       properties: node_properties,
-      inline_layer: layer.map(|layer| layer.layer),
+      inline_layer: layer.map(|layer| Box::new(layer.layer)),
       inline_outlines: inline_outlines(
         root,
         (current, &visit.path),
@@ -817,10 +819,10 @@ fn build_layers(
       sort_by_key(&mut positions, |&position| order_of(position));
       positions
     });
-    let positions: Box<dyn Iterator<Item = usize>> = match reordered.as_ref().or(held.as_ref()) {
-      Some(positions) => Box::new(positions.iter().rev().copied()),
-      None => Box::new((0..layout_children.len()).rev()),
-    };
+    let selected = reordered.as_ref().or(held.as_ref());
+    let positions = (0..selected.map_or(layout_children.len(), Vec::len))
+      .rev()
+      .map(|index| selected.map_or(index, |positions| positions[index]));
     let child_container_size = Size {
       width: Some(layout.content_box_width()),
       height: Some(layout.content_box_height()),
@@ -863,10 +865,10 @@ fn build_layers(
         .and_then(|cb| contents.get(&cb))
         .map_or(visit.fragment_index, |container| container.fragment_index);
       let child_path = || {
-        let mut path = visit.path.clone();
+        let mut path = SmallVec::<[usize; 32]>::from_slice(&visit.path);
 
         child.extend_path(&mut path);
-        path
+        Rc::from(path.as_slice())
       };
 
       #[cfg(feature = "fragmentation")]
@@ -1294,7 +1296,7 @@ impl FragmentPlacements {
   fn new(
     root: &RenderNode,
     layout: LayoutView<'_>,
-    placed: &FxHashMap<Vec<usize>, ScenePlacement>,
+    placed: &FxHashMap<Rc<[usize]>, ScenePlacement>,
   ) -> Self {
     let mut unplaced = FxHashMap::default();
     let mut stack: Vec<(&RenderNode, Vec<usize>)> = placed
@@ -1306,7 +1308,7 @@ impl FragmentPlacements {
             .box_children(placement.node_id)
             .is_ok_and(|children| children.len() == node.children.as_deref().map_or(0, <[_]>::len));
 
-        (!has_boxes_only).then(|| (node, path.clone()))
+        (!has_boxes_only).then(|| (node, path.to_vec()))
       })
       .collect();
 
@@ -1317,7 +1319,7 @@ impl FragmentPlacements {
         let mut child_path = path.clone();
 
         child_path.push(index);
-        if !placed.contains_key(&child_path) {
+        if !placed.contains_key(child_path.as_slice()) {
           children.push(index);
           stack.push((child, child_path));
         }
@@ -1363,7 +1365,7 @@ impl FragmentPlacements {
 
 impl SceneLayers {
   /// Where these layers place each box they paint, by child path.
-  fn placements(&self, results: LayoutView<'_>) -> FxHashMap<Vec<usize>, ScenePlacement> {
+  fn placements(&self, results: LayoutView<'_>) -> FxHashMap<Rc<[usize]>, ScenePlacement> {
     let mut placements = FxHashMap::default();
 
     for context in &self.contexts {
@@ -1382,7 +1384,7 @@ impl SceneLayers {
       {
         if let Ok(layout) = results.fragment_layout(paint.node_id, paint.fragment_index) {
           placements.insert(
-            paint.path.clone(),
+            Rc::clone(&paint.path),
             ScenePlacement {
               #[cfg(feature = "fragmentation")]
               node_id: paint.node_id,
@@ -1661,16 +1663,12 @@ impl SceneLayers {
     let mut reach = PageReach::Empty;
 
     for chunk in PaintChunk::in_paint_order(&self.contexts) {
-      let mut effect = chunk.state().effect;
-      let mut bounds = vec![chunk.node.paint_bounds];
+      let effects = iter::successors(chunk.state().effect, |&id| {
+        self.properties.effect(id).parent
+      })
+      .map(|id| self.properties.effect(id).bounds);
 
-      while let Some(id) = effect {
-        let node = self.properties.effect(id);
-
-        bounds.push(node.bounds);
-        effect = node.parent;
-      }
-      for bounds in bounds {
+      for bounds in iter::once(chunk.node.paint_bounds).chain(effects) {
         match bounds {
           None => return PageReach::Unbounded,
           Some(bounds) if bounds.is_empty() => {}
@@ -1896,7 +1894,7 @@ struct ScenePlacement {
 
 /// Sets each box's paint offset and fragment from `offsets`, or from the box whose content it
 /// paints in.
-fn set_paint_offsets(root: &RenderNode, offsets: &FxHashMap<Vec<usize>, ScenePlacement>) {
+fn set_paint_offsets(root: &RenderNode, offsets: &FxHashMap<Rc<[usize]>, ScenePlacement>) {
   let mut path = Vec::new();
   let mut stack = vec![(root, OffsetSlot::Root, Point::ZERO, 0)];
 
@@ -2070,7 +2068,7 @@ fn inline_layer_visits(
   path: &[usize],
   fragment_index: usize,
   layout: ComputedLayout,
-  visit: impl Fn(Vec<usize>, InlineLayer) -> StackingContextBuildVisit,
+  visit: impl Fn(Rc<[usize]>, InlineLayer) -> StackingContextBuildVisit,
 ) -> Vec<StackingContextBuildVisit> {
   let Some(items) = block
     .fragment_items_of(fragment_index, layout)
@@ -2099,7 +2097,7 @@ fn inline_layer_visits(
         block: layout,
       };
 
-      Some(visit([path, &relative].concat(), layer))
+      Some(visit([path, &relative].concat().into(), layer))
     })
     .collect()
 }

@@ -1,5 +1,6 @@
 use std::{
-  borrow::Cow, cell::RefCell, collections::VecDeque, mem::take, rc::Rc, sync::Arc, vec::IntoIter,
+  borrow::Cow, cell::RefCell, collections::VecDeque, iter, mem::take, rc::Rc, sync::Arc,
+  vec::IntoIter,
 };
 #[cfg(feature = "fragmentation")]
 use std::{num::NonZeroUsize, ops::Range};
@@ -90,9 +91,8 @@ pub struct OrderedChild {
 
 impl OrderedChild {
   /// Extends `path`, its parent's, to the child.
-  pub(crate) fn extend_path(&self, path: &mut Vec<usize>) {
-    path.push(self.render_index);
-    path.extend(self.inline_path.iter().flatten());
+  pub(crate) fn extend_path(&self, path: &mut impl Extend<usize>) {
+    path.extend(iter::once(self.render_index).chain(self.inline_path.iter().flatten().copied()));
   }
 }
 

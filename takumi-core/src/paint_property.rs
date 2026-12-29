@@ -8,7 +8,7 @@
 
 // The property rules follow Blink, under the notice in LICENSE-CHROMIUM.
 
-use std::iter::successors;
+use std::{iter::successors, rc::Rc};
 
 use crate::{
   context::RenderContext,
@@ -264,7 +264,7 @@ pub(crate) struct ContainerContents {
   /// The clip the containing block's contents paint under.
   pub(crate) clip: Option<ClipId>,
   /// Child-index path from the root to the containing block.
-  pub(crate) path: Vec<usize>,
+  pub(crate) path: Rc<[usize]>,
   /// The containing block's fragment the scene paints, which holds the boxes hoisted to it.
   pub(crate) fragment_index: usize,
 }
@@ -464,7 +464,7 @@ mod tests {
               PaintItemKind::Context(_) | PaintItemKind::CollapsedBorders(_) => None,
             },
           ))
-          .find(|node| node.path == path)
+          .find(|node| *node.path == *path)
           .map(|node| node.properties)
       };
 

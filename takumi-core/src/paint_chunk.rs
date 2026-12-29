@@ -55,7 +55,7 @@ impl<'s> PaintChunk<'s> {
 
     for chunk in chunks {
       for id in trees.effect_chain(chunk.node.properties.border_box.effect) {
-        if trees.effect(id).owner != chunk.node.path {
+        if trees.effect(id).owner[..] != *chunk.node.path {
           break;
         }
 
