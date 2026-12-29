@@ -11,6 +11,7 @@ use std::{mem, ops::Range};
 use brotli_decompressor::{BrotliDecompressStream, BrotliResult, BrotliState, StandardAlloc};
 use thiserror::Error;
 
+use super::sfnt;
 use glyf::{GlyfWriter, Glyphs};
 
 /// The most memory a WOFF2 file's sfnt and transformed tables take.
@@ -20,8 +21,6 @@ const MAX_COMPRESSION_RATIO: u64 = 100;
 /// A rebuilt `glyf` takes at most about 3.4 times its transformed data, 20 bytes for a one-point
 /// glyph from 6.
 const MAX_GLYF_EXPANSION: u64 = 4;
-const SFNT_HEADER_LEN: usize = 12;
-const SFNT_TABLE_RECORD_LEN: usize = 16;
 const CHECKSUM_MAGIC: u32 = 0xB1B0_AFBA;
 const TTC_VERSION_2: u32 = 0x0002_0000;
 
@@ -336,7 +335,7 @@ impl<'a> Woff2<'a> {
       + self
         .fonts
         .iter()
-        .map(|font| (SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * font.tables.len()) as u64)
+        .map(|font| sfnt::directory_len(font.tables.len()) as u64)
         .sum::<u64>()
   }
 
@@ -428,7 +427,7 @@ impl<'a> Woff2<'a> {
 
       for (index, font) in self.fonts.iter().enumerate() {
         sfnt[12 + 4 * index..][..4].copy_from_slice(&(directory as u32).to_be_bytes());
-        directory += SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * font.tables.len();
+        directory += sfnt::directory_len(font.tables.len());
       }
     }
 
@@ -472,32 +471,17 @@ impl<'a> Woff2<'a> {
     layout: &Layout,
     checksums: &[u32],
   ) -> usize {
-    let num_tables = order.len() as u16;
-    let entry_selector = num_tables.ilog2() as u16;
-    let search_range = (1u16 << entry_selector).wrapping_mul(16);
-
-    out[0..4].copy_from_slice(&flavor);
-    out[4..6].copy_from_slice(&num_tables.to_be_bytes());
-    out[6..8].copy_from_slice(&search_range.to_be_bytes());
-    out[8..10].copy_from_slice(&entry_selector.to_be_bytes());
-    out[10..12].copy_from_slice(
-      &num_tables
-        .wrapping_mul(16)
-        .wrapping_sub(search_range)
-        .to_be_bytes(),
-    );
-
-    for (position, &index) in order.iter().enumerate() {
-      let record =
-        &mut out[SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * position..][..SFNT_TABLE_RECORD_LEN];
-
-      record[0..4].copy_from_slice(&self.tables[index].tag);
-      record[4..8].copy_from_slice(&checksums[index].to_be_bytes());
-      record[8..12].copy_from_slice(&(layout.offsets[index] as u32).to_be_bytes());
-      record[12..16].copy_from_slice(&(layout.lengths[index] as u32).to_be_bytes());
+    let records = sfnt::directory(out, flavor, order.len());
+    for (record, &index) in records.iter_mut().zip(order) {
+      sfnt::record(
+        record,
+        self.tables[index].tag,
+        checksums[index],
+        layout.offsets[index],
+        layout.lengths[index],
+      );
     }
-
-    SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * order.len()
+    sfnt::directory_len(order.len())
   }
 }
 
@@ -1376,7 +1360,7 @@ mod tests {
     parts.tables[loca].original_len = 1 << 21;
 
     let limit = parts.encode().len() as u64 * MAX_COMPRESSION_RATIO;
-    let others: u64 = (SFNT_HEADER_LEN + SFNT_TABLE_RECORD_LEN * parts.tables.len()) as u64
+    let others: u64 = sfnt::directory_len(parts.tables.len()) as u64
       + parts
         .tables
         .iter()

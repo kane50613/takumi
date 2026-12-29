@@ -31,7 +31,7 @@ impl FontDataForRangeSet {
   /// The face's `unicode-range`, none for every codepoint.
   fn range_set(&self) -> Option<&UnicodeRangeSet> {
     match self.font_data.as_ref()? {
-      FaceData::Loaded(font_data) => font_data.face.unicode_range.as_ref(),
+      FaceData::Loaded(font_data) => Some(&font_data.face.unicode_range),
       FaceData::Pending(face) => Some(&face.range_set),
     }
   }

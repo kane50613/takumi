@@ -125,13 +125,6 @@ impl<T> FaceData<T> {
       Self::Pending(_) => None,
     }
   }
-
-  pub(crate) fn map<U>(self, f: impl FnOnce(T) -> U) -> FaceData<U> {
-    match self {
-      Self::Loaded(data) => FaceData::Loaded(f(data)),
-      Self::Pending(pending) => FaceData::Pending(pending),
-    }
-  }
 }
 
 /// Blink's `FontFace`.
@@ -298,6 +291,7 @@ impl FontFace {
     let mut platform_data = custom_platform_data
       .get_font_platform_data(&description, &self.get_font_selection_capabilities());
 
+    platform_data.unicode_range = self.ranges().clone();
     platform_data.feature_settings = self.descriptors.feature_settings.clone();
     platform_data.size_adjust = self.descriptors.size_adjust;
     platform_data.metrics_override = self.descriptors.metrics_override;
