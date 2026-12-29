@@ -10,26 +10,21 @@ use crate::style::{
   unexpected_token,
 };
 
-/// The `container-type` property: which of a box's axes `@container` rules can query, each one
-/// size-contained. <https://drafts.csswg.org/css-contain-3/#container-type>
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum ContainerType {
-  /// Not a size query container.
-  #[default]
-  Normal,
-  /// Both axes, each size-contained.
-  Size,
-  /// The inline axis, inline-size-contained.
-  InlineSize,
+impl_css_enum! {
+  /// The `container-type` property: which of a box's axes `@container` rules can query, each one
+  /// size-contained. <https://drafts.csswg.org/css-contain-3/#container-type>
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+  #[non_exhaustive]
+  pub enum ContainerType {
+    /// Not a size query container.
+    #[default]
+    Normal => "normal",
+    /// Both axes, each size-contained.
+    Size => "size",
+    /// The inline axis, inline-size-contained.
+    InlineSize => "inline-size",
+  }
 }
-
-impl_css_enum!(
-  ContainerType,
-  "normal" => ContainerType::Normal,
-  "size" => ContainerType::Size,
-  "inline-size" => ContainerType::InlineSize,
-);
 
 impl ContainerType {
   /// Whether it contains the box's inline size.

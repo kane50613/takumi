@@ -123,31 +123,24 @@ impl<'i> FromCss<'i> for WhiteSpace {
   ];
 }
 
-/// Controls how whitespace should be collapsed.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum WhiteSpaceCollapse {
-  /// Preserve whitespace as is—spaces and tabs are not collapsed.
-  Preserve,
-  /// Collapse whitespace—spaces and tabs are collapsed.
-  #[default]
-  Collapse,
-  /// Preserve spaces and remove breaks.
-  PreserveSpaces,
-  /// Preserve breaks and collapse spaces.
-  PreserveBreaks,
-  /// Preserve whitespace, with a soft wrap opportunity after every preserved space.
-  BreakSpaces,
+impl_css_enum! {
+  /// Controls how whitespace should be collapsed.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum WhiteSpaceCollapse {
+    /// Preserve whitespace as is—spaces and tabs are not collapsed.
+    Preserve => "preserve",
+    /// Collapse whitespace—spaces and tabs are collapsed.
+    #[default]
+    Collapse => "collapse",
+    /// Preserve spaces and remove breaks.
+    PreserveSpaces => "preserve-spaces",
+    /// Preserve breaks and collapse spaces.
+    PreserveBreaks => "preserve-breaks",
+    /// Preserve whitespace, with a soft wrap opportunity after every preserved space.
+    BreakSpaces => "break-spaces",
+  }
 }
-
-impl_css_enum!(
-  WhiteSpaceCollapse,
-  "preserve" => WhiteSpaceCollapse::Preserve,
-  "collapse" => WhiteSpaceCollapse::Collapse,
-  "preserve-spaces" => WhiteSpaceCollapse::PreserveSpaces,
-  "preserve-breaks" => WhiteSpaceCollapse::PreserveBreaks,
-  "break-spaces" => WhiteSpaceCollapse::BreakSpaces,
-);
 
 impl WhiteSpaceCollapse {
   /// Blink's `ShouldPreserveWhiteSpaces`.

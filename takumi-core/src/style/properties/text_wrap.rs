@@ -71,15 +71,17 @@ impl<'i> FromCss<'i> for TextWrap {
   const VALID_TOKENS: &'static [&'static str] = &["<text-wrap-mode>", "<text-wrap-style>"];
 }
 
-/// Controls whether text should be wrapped.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum TextWrapMode {
-  /// Text is wrapped across lines at appropriate characters to minimize overflow.
-  #[default]
-  Wrap,
-  /// Text does not wrap across lines. It will overflow its containing element rather than breaking onto a new line.
-  NoWrap,
+impl_css_enum! {
+  /// Controls whether text should be wrapped.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TextWrapMode {
+    /// Text is wrapped across lines at appropriate characters to minimize overflow.
+    #[default]
+    Wrap => "wrap",
+    /// Text does not wrap across lines. It will overflow its containing element rather than breaking onto a new line.
+    NoWrap => "nowrap",
+  }
 }
 
 impl TextWrapMode {
@@ -89,31 +91,20 @@ impl TextWrapMode {
   }
 }
 
-impl_css_enum!(
-  TextWrapMode,
-  "wrap" => TextWrapMode::Wrap,
-  "nowrap" => TextWrapMode::NoWrap,
-);
-
-/// Controls the style of text wrapping.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum TextWrapStyle {
-  /// Text is wrapped in the default way.
-  #[default]
-  Auto,
-  /// Use binary search to find the minimum width that maintains the same number of lines.
-  Balance,
-  /// Try to avoid orphans (single short words on the last line) by adjusting line breaks.
-  Pretty,
+impl_css_enum! {
+  /// Controls the style of text wrapping.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TextWrapStyle {
+    /// Text is wrapped in the default way.
+    #[default]
+    Auto => "auto",
+    /// Use binary search to find the minimum width that maintains the same number of lines.
+    Balance => "balance",
+    /// Try to avoid orphans (single short words on the last line) by adjusting line breaks.
+    Pretty => "pretty",
+  }
 }
-
-impl_css_enum!(
-  TextWrapStyle,
-  "auto" => TextWrapStyle::Auto,
-  "balance" => TextWrapStyle::Balance,
-  "pretty" => TextWrapStyle::Pretty,
-);
 
 #[cfg(test)]
 mod tests {

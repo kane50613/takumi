@@ -58,35 +58,40 @@ const fn group_inherits(fields: &[bool]) -> bool {
 
 pub(crate) type ParsedDeclarations = SmallVec<[StyleDeclaration; 8]>;
 
-macro_rules! push_expanded_declarations {
-  ($target:expr; $($declaration:expr),+ $(,)?) => {{
-    $(
-      $target.push($declaration);
-    )+
-  }};
+/// Move each layer's fields into the longhand lists in a single pass.
+macro_rules! split_layers {
+  ($layers:ident => $($field:ident),+ $(,)?) => {
+    $(let mut $field = Vec::with_capacity($layers.len());)+
+    for layer in $layers {
+      $($field.push(layer.$field);)+
+    }
+    $(let $field = $field.into_boxed_slice();)+
+  };
 }
 
-macro_rules! push_axis_declarations {
-  ($target:expr, $value:expr, $first:ident, $second:ident) => {{
-    let value = $value;
-    push_expanded_declarations!(
-      $target;
-      StyleDeclaration::$first(value.x),
-      StyleDeclaration::$second(value.y),
-    );
-  }};
-}
-
-macro_rules! push_four_side_declarations {
-  ($target:expr, $values:expr, $top:ident, $right:ident, $bottom:ident, $left:ident) => {{
-    let [top, right, bottom, left] = $values;
-    push_expanded_declarations!(
-      $target;
-      StyleDeclaration::$top(top),
-      StyleDeclaration::$right(right),
-      StyleDeclaration::$bottom(bottom),
-      StyleDeclaration::$left(left),
-    );
+macro_rules! expand_shorthand {
+  ($value:ident, $target:ident, [$only:ident]) => {
+    $target.push(StyleDeclaration::$only($value));
+  };
+  ($value:ident, $target:ident, [$x:ident, $y:ident]) => {
+    $target.push(StyleDeclaration::$x($value.x));
+    $target.push(StyleDeclaration::$y($value.y));
+  };
+  ($value:ident, $target:ident, [$width:ident, $style:ident, $color:ident]) => {
+    $target.push(StyleDeclaration::$width($value.width));
+    $target.push(StyleDeclaration::$style($value.style));
+    $target.push(StyleDeclaration::$color($value.color));
+  };
+  ($value:ident, $target:ident, [$top:ident, $right:ident, $bottom:ident, $left:ident]) => {
+    let [top, right, bottom, left] = $value.0;
+    $target.push(StyleDeclaration::$top(top));
+    $target.push(StyleDeclaration::$right(right));
+    $target.push(StyleDeclaration::$bottom(bottom));
+    $target.push(StyleDeclaration::$left(left));
+  };
+  ($value:ident, $target:ident, $ids:tt, |$input:ident, $output:ident| $body:block) => {{
+    let ($input, $output) = ($value, $target);
+    $body
   }};
 }
 
@@ -101,626 +106,8 @@ pub(super) fn restrict_to_range<'i>(
     .ok_or_else(|| ValueError::invalid("a negative value is invalid here"))
 }
 
-/// Brings `value` into Blink's `kNonNegative` range, `false` for a negative literal.
-fn restrict<T: NonNegative + Clone>(value: &mut T) -> bool {
-  value
-    .clone()
-    .non_negative()
-    .map(|restricted| *value = restricted)
-    .is_some()
-}
-
-macro_rules! define_style {
-  // Field default for `ComputedStyle`: explicit `= expr` when given, else the type's `Default`.
-  (@default $default:expr) => { $default };
-  (@default) => { ::core::default::Default::default() };
-  // `where builder = manual` keeps the generated constructor out of the way of a
-  // hand-written one.
-  // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
-  (@restrict $value:ident, true) => { restrict($value) };
-  (@restrict $value:ident) => { true };
-  (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated(&mut $value) };
-  (@clamp_interpolated $value:expr) => {};
-  // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
-  (@parse $ty:ty, $input:ident, $mode:expr, $parse:path) => { $parse($input, $mode) };
-  (@parse $ty:ty, $input:ident, $mode:expr) => { <$ty as FromCss>::from_css_in($input, $mode) };
-  // `where mode = SvgAttribute` parses the property in that mode wherever it is written, as
-  // Blink's `ParserModeOverridingScope`.
-  (@mode $mode:ident, $forced:ident) => { ParseMode::$forced };
-  (@mode $mode:ident) => { $mode };
-  (@builder $name:ident, $ty:ty, manual) => {};
-  (@builder $name:ident, $ty:ty) => {
-    paste! {
-      /// Returns a declaration for this property.
-      pub fn $name(value: $ty) -> Self {
-        Self::[<$name:camel>](value)
-      }
-
-    }
-  };
-  (
-    groups {
-      $(
-        $(#[doc = $group_doc:literal])*
-        $group:ident: $group_ty:ident {
-          $(
-            $longhand:ident: $longhand_ty:ty
-              $(where inherit = $longhand_inherit:literal)?
-              $(where anonymous = $longhand_anonymous:literal)?
-              $(where builder = $longhand_builder:ident)?
-              $(where non_negative = $longhand_non_negative:literal)?
-              $(where parse = $longhand_parse:path)?
-              $(where mode = $longhand_mode:ident)?
-              $(= $longhand_default:expr)?,
-          )*
-        }
-      )*
-
-    }
-    // `name: type => (group.ltr_field, group.rtl_field)` — apply resolves to one of them.
-    transient_longhands {
-      $(
-        $transient:ident: $transient_ty:ty
-          $(where non_negative = $transient_non_negative:literal)?
-          => ($ltr_group:ident . $transient_ltr:ident, $rtl_group:ident . $transient_rtl:ident),
-      )*
-
-    }
-    shorthands {
-      $(
-        $shorthand:ident: $shorthand_ty:ty
-          => [$($target:ident),+ $(,)?]
-          |$value:ident, $target_var:ident|
-          $expand:block,
-      )*
-
-    }
-  ) => {
-    paste! {
-      /// Identifies a single longhand property.
-      // As wide as `StyleDeclaration`'s discriminant, which `longhand_id` then returns unmapped.
-      #[repr(u16)]
-      #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-      #[non_exhaustive]
-      pub(crate) enum LonghandId {
-        $($(
-          #[doc = concat!("The `", stringify!($longhand), "` longhand.")]
-          [<$longhand:camel>],
-        )*)*
-        $(
-          #[doc = concat!("The `", stringify!($transient), "` logical-axis longhand.")]
-          [<$transient:camel>],
-        )*
-      }
-
-      impl LonghandId {
-        pub(crate) const COUNT: usize = [$($(Self::[<$longhand:camel>],)*)* $(Self::[<$transient:camel>],)*].len();
-
-        pub(super) const ALL: [Self; Self::COUNT] = [
-          $($(Self::[<$longhand:camel>],)*)*
-          $(Self::[<$transient:camel>],)*
-        ];
-
-        pub(in crate::style) const SNAKE_NAMES: [&'static str; Self::COUNT] = [
-          $($(stringify!($longhand),)*)*
-          $(stringify!($transient),)*
-        ];
-
-        /// Whether each longhand inherits, which decides what `unset` resets it to.
-        pub(in crate::style) const INHERITED: [bool; Self::COUNT] = [
-          $($(longhand_inherits!($($longhand_inherit)?),)*)*
-          $({ let _ = stringify!($transient); false },)*
-        ];
-
-        /// The longhands `all` resets: every one but `direction`, `unicode-bidi`, and the logical-axis
-        /// ones, which resolve onto the others.
-        /// <https://drafts.csswg.org/css-cascade-4/#all-shorthand>
-        pub(in crate::style) fn affected_by_all() -> PropertyMask {
-          [$($(Self::[<$longhand:camel>],)*)*]
-            .into_iter()
-            .filter(|property| !matches!(property, Self::Direction | Self::UnicodeBidi))
-            .collect()
-        }
-
-        /// The physical longhand this one sets in a `direction: rtl` element when `rtl`, as Blink's
-        /// `ResolveSurrogate` maps a logical property: itself unless it is logical.
-        pub(crate) fn physical(self, rtl: bool) -> Self {
-          match self {
-            $(
-              Self::[<$transient:camel>] => {
-                if rtl {
-                  Self::[<$transient_rtl:camel>]
-                } else {
-                  Self::[<$transient_ltr:camel>]
-                }
-              }
-            )*
-            _ => self,
-          }
-        }
-      }
-
-      /// Identifies a shorthand property that expands into longhands.
-      #[repr(u8)]
-      #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-      #[non_exhaustive]
-      pub(crate) enum ShorthandId {
-        $(
-          #[doc = concat!("The `", stringify!($shorthand), "` shorthand.")]
-          [<$shorthand:camel>],
-        )*
-      }
-
-      impl LonghandId {
-        pub(in crate::style) fn parse_value<'i>(
-          self,
-          input: &mut cssparser::Parser<'i>,
-          mode: ParseMode,
-        ) -> ParseResult<'i, StyleDeclaration> {
-          Ok(match self {
-            $($(
-              Self::[<$longhand:camel>] => StyleDeclaration::[<$longhand:camel>](
-                define_style!(
-                  @parse $longhand_ty,
-                  input,
-                  define_style!(@mode mode $(, $longhand_mode)?)
-                  $(, $longhand_parse)?
-                )?,
-              ),
-            )*)*
-            $(
-              Self::[<$transient:camel>] => StyleDeclaration::[<$transient:camel>](
-                <$transient_ty as FromCss>::from_css_in(input, mode)?,
-              ),
-            )*
-          })
-        }
-
-        pub(in crate::style) const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]); Self::COUNT] = [
-          $($((<$longhand_ty as FromCss>::EXPECT_MESSAGE, <$longhand_ty as FromCss>::VALID_TOKENS),)*)*
-          $((<$transient_ty as FromCss>::EXPECT_MESSAGE, <$transient_ty as FromCss>::VALID_TOKENS),)*
-        ];
-      }
-
-      impl ShorthandId {
-        pub(in crate::style) fn parse_values<'i>(
-          self,
-          input: &mut cssparser::Parser<'i>,
-          mode: ParseMode,
-        ) -> ParseResult<'i, ParsedDeclarations> {
-          let mut declarations = ParsedDeclarations::new();
-
-          match self {
-            $(
-              Self::[<$shorthand:camel>] => StyleDeclaration::[<push_ $shorthand>](
-                <$shorthand_ty as FromCss>::from_css_in(input, mode)?,
-                &mut declarations,
-              ),
-            )*
-          }
-
-          Ok(declarations)
-        }
-
-        pub(in crate::style) const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]);
-          [$(Self::[<$shorthand:camel>]),*].len()] = [
-          $((<$shorthand_ty as FromCss>::EXPECT_MESSAGE, <$shorthand_ty as FromCss>::VALID_TOKENS),)*
-        ];
-
-        pub(in crate::style) const SNAKE_NAMES: [&'static str; Self::EXPECT_INFO.len()] =
-          [$(stringify!($shorthand),)*];
-
-        /// The property's CSS name, e.g. `border-radius`.
-        pub(crate) fn css_name(self) -> &'static str {
-          static NAMES: OnceLock<Box<[Box<str>]>> = OnceLock::new();
-          let names =
-            NAMES.get_or_init(|| ShorthandId::SNAKE_NAMES.iter().map(snake_to_css_name).collect());
-
-          &names[self as usize]
-        }
-      }
-
-      impl PropertyId {
-        pub(super) fn from_normalized_name(name: &str) -> Self {
-          match name {
-            $($(stringify!($longhand) => Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
-            $(stringify!($transient) => Self::Longhand(LonghandId::[<$transient:camel>]),)*
-            $(stringify!($shorthand) => Self::Shorthand(ShorthandId::[<$shorthand:camel>]),)*
-            "all" => Self::All,
-            _ => Self::Ignored,
-          }
-        }
-
-        /// Longhands this property expands into (shorthand-expansion targets; unrelated to `!important`).
-        pub(crate) fn target_longhands(self) -> PropertyMask {
-          match self {
-            Self::Ignored | Self::Custom => PropertyMask::default(),
-            Self::Longhand(property) => [property].into_iter().collect(),
-            Self::Shorthand(property) => match property {
-              $(ShorthandId::[<$shorthand:camel>] => {
-                [$(LonghandId::$target),+].into_iter().collect()
-              })*
-            },
-            Self::All => LonghandId::affected_by_all(),
-          }
-        }
-      }
-
-      impl Style {
-        $($(
-          #[doc = concat!("Sets `", stringify!($longhand), "`.")]
-          pub fn $longhand(self, value: impl Into<$longhand_ty>) -> Self {
-            self.with(StyleDeclaration::[<$longhand:camel>](value.into()))
-          }
-        )*)*
-
-        $(
-          #[doc = concat!("Sets `", stringify!($transient), "`.")]
-          pub fn $transient(self, value: impl Into<$transient_ty>) -> Self {
-            self.with(StyleDeclaration::[<$transient:camel>](value.into()))
-          }
-        )*
-
-        $(
-          #[doc = concat!("Sets `", stringify!($shorthand), "`, expanded and appended in source order.")]
-          pub fn $shorthand(self, value: impl Into<$shorthand_ty>) -> Self {
-            self.with_declarations(StyleDeclaration::[<expand_ $shorthand>](value.into()), false)
-          }
-
-          /// Returns a new style with this shorthand expanded and appended in source order.
-          #[deprecated(note = "use the method of the same name without the `with_` prefix")]
-          pub fn [<with_ $shorthand>](self, value: $shorthand_ty) -> Self {
-            self.$shorthand(value)
-          }
-        )*
-      }
-
-      $(
-        $(#[doc = $group_doc])*
-        #[derive(Clone, Debug, PartialEq)]
-        pub struct $group_ty {
-          $(
-            #[doc = concat!("Computed `", stringify!($longhand), "` value.")]
-            pub $longhand: $longhand_ty,
-          )*
-        }
-
-        impl Default for $group_ty {
-          fn default() -> Self {
-            Self {
-              $($longhand: define_style!(@default $($longhand_default)?),)*
-            }
-          }
-        }
-
-        impl $group_ty {
-          /// Whether this group's fields inherit.
-          const INHERITED: bool = group_inherits(&[$(longhand_inherits!($($longhand_inherit)?)),*]);
-
-          /// Resolves relative units against the sizing context.
-          fn make_computed(&mut self, sizing: &SizingContext) {
-            $(self.$longhand.make_computed(sizing);)*
-          }
-        }
-      )*
-
-      /// The computed style snapshot used during layout and rendering, in Blink's field groups:
-      /// boxes that leave a group's values alone share one copy of the group.
-      #[derive(Clone, Debug, PartialEq)]
-      pub struct ComputedStyle {
-        /// Custom properties in scope: their specified values and the `@property`
-        /// rules that govern them.
-        pub custom_properties: CustomProperties,
-        /// Resolved BCP-47 language, inherited from the `lang` attribute. Drives
-        /// locale-aware shaping (Han unification, line-breaking). Has no CSS property.
-        pub lang: Option<Lang>,
-        /// The inherited `lang` attribute's text where `lang` does not spell it, which `:lang()`
-        /// matches as Blink's `Element::ComputeInheritedLanguage` keeps it.
-        pub lang_text: Option<Arc<str>>,
-        /// `display` before an out-of-flow or floating box blockified it, as Blink's
-        /// `OriginalDisplay`.
-        pub original_display: Display,
-        $(
-          $(#[doc = $group_doc])*
-          pub $group: Rc<Stamped<$group_ty>>,
-        )*
-      }
-
-      impl Default for ComputedStyle {
-        fn default() -> Self {
-          Self {
-            custom_properties: Default::default(),
-            lang: None,
-            lang_text: None,
-            original_display: Display::default(),
-            $($group: Rc::default(),)*
-          }
-        }
-      }
-
-      impl ComputedStyle {
-        $(
-          #[doc = concat!("`", stringify!($group), "` to change in place, copied first when another box shares it.")]
-          pub(crate) fn [<$group _mut>](&mut self) -> &mut $group_ty {
-            Rc::make_mut(&mut self.$group).deref_mut()
-          }
-        )*
-
-        /// `property`'s value, `None` for a logical-axis longhand, which has no field of its own.
-        pub(in crate::style) fn value(&self, property: LonghandId) -> Option<&AnyValue> {
-          Some(match property {
-            $($(LonghandId::[<$longhand:camel>] => &self.$group.$longhand,)*)*
-            $(LonghandId::[<$transient:camel>] => return None,)*
-          })
-        }
-
-        /// [`Self::value`] to change in place.
-        pub(in crate::style) fn value_mut(&mut self, property: LonghandId) -> Option<&mut AnyValue> {
-          Some(match property {
-            $($(LonghandId::[<$longhand:camel>] => &mut self.[<$group _mut>]().$longhand,)*)*
-            $(LonghandId::[<$transient:camel>] => return None,)*
-          })
-        }
-
-        /// Brings an interpolated value back into the range of `property`.
-        pub(in crate::style) fn clamp_interpolated(&mut self, property: LonghandId) {
-          match property {
-            $($(LonghandId::[<$longhand:camel>] => {
-              define_style!(@clamp_interpolated self.[<$group _mut>]().$longhand $(, $longhand_non_negative)?);
-            })*)*
-            $(LonghandId::[<$transient:camel>] => {})*
-          }
-        }
-
-        /// Points each group still at its initial values to the computed one every such box
-        /// shares.
-        pub(in crate::style) fn share_computed_initial_groups(&mut self) {
-          INITIAL_STYLE.with(|initial| {
-            $(
-              if Rc::ptr_eq(&self.$group, &initial.$group) {
-                self.$group = COMPUTED_INITIAL_STYLE.with(|computed| Rc::clone(&computed.$group));
-              }
-            )*
-          });
-        }
-
-        /// Resolves relative units in the groups this style owns alone. A shared group came
-        /// from the parent or the computed initial style, which resolved it already.
-        pub(in crate::style) fn make_computed_values(&mut self, sizing: &SizingContext) {
-          $(
-            if let Some(group) = Rc::get_mut(&mut self.$group) {
-              group.make_computed(sizing);
-            }
-          )*
-        }
-
-        /// A copy that shares no group, for checking the shared groups against values resolved
-        /// in full.
-        #[cfg(debug_assertions)]
-        pub(in crate::style) fn unshared(&self) -> Self {
-          Self {
-            $($group: Rc::new((*self.$group).clone()),)*
-            ..self.clone()
-          }
-        }
-      }
-
-      /// A single specified declaration stored in a declaration block.
-      #[allow(private_interfaces)]
-      #[derive(Debug, Clone, PartialEq)]
-      #[non_exhaustive]
-      pub enum StyleDeclaration {
-        $($(
-          /// An explicit specified value for a non-shorthand property.
-          [<$longhand:camel>]($longhand_ty),
-        )*)*
-        $(
-          /// Logical-axis value, resolved to a physical side at apply time.
-          [<$transient:camel>]($transient_ty),
-        )*
-        /// A custom property declaration such as `--token: value`.
-        CustomProperty(String, String),
-        /// A property value that must be resolved after `var()` substitution.
-        Deferred(DeferredDeclaration),
-        /// A CSS variable with the built-in utility scale as its fallback.
-        VarRef(TwVarRef),
-        /// A CSS-wide keyword targeting a longhand property.
-        CssWideKeyword(LonghandId, CssWideKeyword),
-      }
-
-      impl ComputedStyle {
-        /// Builds a child computed style inheriting from a parent: an inherited group is the
-        /// parent's, a non-inherited one the initial one.
-        pub(crate) fn from_parent(parent: &Self) -> Self {
-          INITIAL_STYLE.with(|initial| Self {
-            custom_properties: parent.custom_properties.inherited(),
-            lang: parent.lang,
-            lang_text: parent.lang_text.clone(),
-            original_display: Display::default(),
-            $(
-              $group: Rc::clone(if $group_ty::INHERITED { &parent.$group } else { &initial.$group }),
-            )*
-          })
-        }
-
-        /// Whether a child that inherits nothing explicitly resolves the same against both, as
-        /// Blink's `InheritedEqualIncludingInheritedVariables`.
-        pub(crate) fn inherited_equal(&self, other: &Self) -> bool {
-          self.custom_properties == other.custom_properties
-            && self.lang == other.lang
-            && self.lang_text == other.lang_text
-            $(&& (!$group_ty::INHERITED || self.$group == other.$group))*
-        }
-
-        /// Whether the values only explicit inheritance reads match, as Blink's `NonInheritedEqual`.
-        pub(crate) fn non_inherited_equal(&self, other: &Self) -> bool {
-          self.original_display == other.original_display
-            $(&& ($group_ty::INHERITED || self.$group == other.$group))*
-        }
-
-        /// Builds the style of an anonymous block box generated inside `parent`,
-        /// resolved down to its used values like any other box's.
-        pub(crate) fn for_anonymous(parent: &Self, sizing: &SizingContext) -> Self {
-          let mut style = INITIAL_STYLE.with(|initial| Self {
-            custom_properties: parent.custom_properties.inherited(),
-            lang: parent.lang,
-            lang_text: parent.lang_text.clone(),
-            original_display: Display::default(),
-            $(
-              $group: share_group(
-                $group_ty {
-                  $($longhand: define_anonymous_default!(parent.$group.$longhand, define_style!(@default $($longhand_default)?) $(, inherit $longhand_inherit)? $(, anonymous $longhand_anonymous)?),)*
-                },
-                &parent.$group,
-                &initial.$group,
-              ),
-            )*
-          });
-
-          // css 2.1 9.2.1.1: an anonymous box is a block container, and `display` starts
-          // at its initial `inline`.
-          style.base_data_mut().display.blockify();
-          style.make_computed(sizing);
-          // An anonymous block truncates as the box it stands in for, which clips for it.
-          style.misc4_data_mut().text_overflow = if parent.clips_overflow() {
-            parent.misc4_data.text_overflow.clone()
-          } else {
-            TextOverflow::Clip
-          };
-          // `continue` does not inherit, so an anonymous box clamps nothing itself.
-          if style.misc_data.r#continue != Continue::Normal {
-            style.misc_data_mut().r#continue = Continue::Normal;
-          }
-          style
-        }
-      }
-
-      impl StyleDeclaration {
-        /// The declaration in the range of the property it sets, `None` when the value is a
-        /// literal outside it.
-        pub(in crate::style) fn in_property_range(mut self) -> Option<Self> {
-          let in_range = match &mut self {
-            $($(
-              Self::[<$longhand:camel>](_value) => {
-                define_style!(@restrict _value $(, $longhand_non_negative)?)
-              }
-            )*)*
-            $(
-              Self::[<$transient:camel>](_value) => {
-                define_style!(@restrict _value $(, $transient_non_negative)?)
-              }
-            )*
-            _ => true,
-          };
-          in_range.then_some(self)
-        }
-
-        $($(
-          define_style!(@builder $longhand, $longhand_ty $(, $longhand_builder)?);
-        )*)*
-
-        $(
-          /// Returns a declaration for this property.
-          pub fn $transient(value: $transient_ty) -> Self {
-            Self::[<$transient:camel>](value)
-          }
-        )*
-
-        $(
-          /// The longhand declarations this shorthand value expands into.
-          pub(crate) fn [<expand_ $shorthand>](value: $shorthand_ty) -> ParsedDeclarations {
-            let mut declarations = ParsedDeclarations::new();
-
-            Self::[<push_ $shorthand>](value, &mut declarations);
-            declarations
-          }
-
-          fn [<push_ $shorthand>]($value: $shorthand_ty, $target_var: &mut ParsedDeclarations) $expand
-        )*
-
-        /// The value it sets its longhand to, when it has one of the longhand's type.
-        pub(in crate::style) fn value_mut(&mut self) -> Option<&mut AnyValue> {
-          Some(match self {
-            $($(Self::[<$longhand:camel>](value) => value,)*)*
-            $(Self::[<$transient:camel>](value) => value,)*
-            _ => return None,
-          })
-        }
-
-        /// The longhand this declaration targets.
-        pub(crate) fn longhand_id(&self) -> LonghandId {
-          match self {
-            $($(Self::[<$longhand:camel>](..) => LonghandId::[<$longhand:camel>],)*)*
-            $(Self::[<$transient:camel>](..) => LonghandId::[<$transient:camel>],)*
-            Self::CustomProperty(..) | Self::Deferred(..) | Self::VarRef(..) => {
-              unreachable!("custom and deferred declarations do not map to a single longhand")
-            }
-            Self::CssWideKeyword(id, _) => *id,
-          }
-        }
-
-        pub(crate) fn affected_longhands(&self) -> PropertyMask {
-          match self {
-            Self::CssWideKeyword(id, _) => [*id].into_iter().collect(),
-            Self::CustomProperty(..) => PropertyMask::default(),
-            Self::Deferred(deferred) => deferred.property.target_longhands(),
-            Self::VarRef(var_ref) => var_ref.deferred.property.target_longhands(),
-            _ => [self.longhand_id()].into_iter().collect(),
-          }
-        }
-
-        /// Whether applying this declaration sets `longhand`.
-        pub(crate) fn affects(&self, longhand: LonghandId) -> bool {
-          match self {
-            Self::CustomProperty(..) | Self::Deferred(..) | Self::VarRef(..) => {
-              self.affected_longhands().contains(&longhand)
-            }
-            _ => self.longhand_id() == longhand,
-          }
-        }
-      }
-
-      impl ToCss for StyleDeclaration {
-        fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-          match self {
-            $($(
-              Self::[<$longhand:camel>](value) => {
-                dest.write_str(LonghandId::[<$longhand:camel>].css_name())?;
-                dest.write_str(": ")?;
-                value.to_css(dest)?;
-                dest.write_str(";")
-              }
-            )*)*
-            $(
-              Self::[<$transient:camel>](value) => {
-                dest.write_str(LonghandId::[<$transient:camel>].css_name())?;
-                dest.write_str(": ")?;
-                value.to_css(dest)?;
-                dest.write_str(";")
-              }
-            )*
-            Self::CustomProperty(name, value) => {
-              write!(dest, "{}: {};", name, value)
-            }
-            Self::VarRef(var_ref) => var_ref.deferred.to_css(dest),
-            Self::Deferred(deferred) => deferred.to_css(dest),
-            Self::CssWideKeyword(id, keyword) => {
-              let keyword_str = match keyword {
-                CssWideKeyword::Initial => "initial",
-                CssWideKeyword::Inherit => "inherit",
-                CssWideKeyword::Unset => "unset",
-                CssWideKeyword::Revert => "revert",
-                CssWideKeyword::RevertLayer => "revert-layer",
-                CssWideKeyword::RevertRule => "revert-rule",
-              };
-              write!(dest, "{}: {};", id.css_name(), keyword_str)
-            }
-          }
-        }
-      }
-    }
-  };
-}
+#[macro_use]
+mod macros;
 
 define_style! {
   groups {
@@ -1071,139 +458,50 @@ define_style! {
       target.push(StyleDeclaration::offset_anchor(value.anchor));
     },
     animation: Animations => [AnimationName, AnimationDuration, AnimationDelay, AnimationTimingFunction, AnimationIterationCount, AnimationDirection, AnimationFillMode, AnimationPlayState] |value, target| {
-      target.push(StyleDeclaration::animation_duration(value.iter().map(|animation| animation.duration.clone()).collect()));
-      target.push(StyleDeclaration::animation_delay(value.iter().map(|animation| animation.delay.clone()).collect()));
-      target.push(StyleDeclaration::animation_timing_function(
-        value
-          .iter()
-          .map(|animation| animation.timing_function)
-          .collect(),
-      ));
-      target.push(StyleDeclaration::animation_iteration_count(
-        value
-          .iter()
-          .map(|animation| animation.iteration_count)
-          .collect(),
-      ));
-      target.push(StyleDeclaration::animation_direction(
-        value.iter().map(|animation| animation.direction).collect(),
-      ));
-      target.push(StyleDeclaration::animation_fill_mode(
-        value.iter().map(|animation| animation.fill_mode).collect(),
-      ));
-      target.push(StyleDeclaration::animation_play_state(
-        value.iter().map(|animation| animation.play_state).collect(),
-      ));
-      target.push(StyleDeclaration::animation_name(value.into_iter().map(|animation| animation.name).collect()));
+      split_layers!(value => duration, delay, timing_function, iteration_count, direction, fill_mode, play_state, name);
+      target.push(StyleDeclaration::animation_duration(duration));
+      target.push(StyleDeclaration::animation_delay(delay));
+      target.push(StyleDeclaration::animation_timing_function(timing_function));
+      target.push(StyleDeclaration::animation_iteration_count(iteration_count));
+      target.push(StyleDeclaration::animation_direction(direction));
+      target.push(StyleDeclaration::animation_fill_mode(fill_mode));
+      target.push(StyleDeclaration::animation_play_state(play_state));
+      target.push(StyleDeclaration::animation_name(name));
     },
-    padding: Sides<Length> => [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft] |value, target| {
-      push_four_side_declarations!(
-        target,
-        value.0,
-        padding_top,
-        padding_right,
-        padding_bottom,
-        padding_left
-      );
-    },
-    padding_inline: SpacePair<Length> => [PaddingInlineStart, PaddingInlineEnd] |value, target| {
-      push_axis_declarations!(target, value, padding_inline_start, padding_inline_end);
-    },
-    padding_block: SpacePair<Length> => [PaddingTop, PaddingBottom] |value, target| {
-      push_axis_declarations!(target, value, padding_top, padding_bottom);
-    },
+    padding: Sides<Length> => [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft],
+    padding_inline: SpacePair<Length> => [PaddingInlineStart, PaddingInlineEnd],
+    padding_block: SpacePair<Length> => [PaddingTop, PaddingBottom],
     // The block-axis and size logical properties map as in `writing-mode: horizontal-tb`, the
     // only writing mode takumi lays out.
-    padding_block_start: Length => [PaddingTop] |value, target| {
-      target.push(StyleDeclaration::padding_top(value));
-    },
-    padding_block_end: Length => [PaddingBottom] |value, target| {
-      target.push(StyleDeclaration::padding_bottom(value));
-    },
-    margin: Sides<Length> => [MarginTop, MarginRight, MarginBottom, MarginLeft] |value, target| {
-      push_four_side_declarations!(
-        target,
-        value.0,
-        margin_top,
-        margin_right,
-        margin_bottom,
-        margin_left
-      );
-    },
-    margin_inline: SpacePair<Length> => [MarginInlineStart, MarginInlineEnd] |value, target| {
-      push_axis_declarations!(target, value, margin_inline_start, margin_inline_end);
-    },
-    margin_block: SpacePair<Length> => [MarginTop, MarginBottom] |value, target| {
-      push_axis_declarations!(target, value, margin_top, margin_bottom);
-    },
-    margin_block_start: Length => [MarginTop] |value, target| {
-      target.push(StyleDeclaration::margin_top(value));
-    },
-    margin_block_end: Length => [MarginBottom] |value, target| {
-      target.push(StyleDeclaration::margin_bottom(value));
-    },
-    inset: Sides<Length> => [Top, Right, Bottom, Left] |value, target| {
-      push_four_side_declarations!(target, value.0, top, right, bottom, left);
-    },
-    inset_inline: SpacePair<Length> => [InsetInlineStart, InsetInlineEnd] |value, target| {
-      push_axis_declarations!(target, value, inset_inline_start, inset_inline_end);
-    },
-    inset_block: SpacePair<Length> => [Top, Bottom] |value, target| {
-      push_axis_declarations!(target, value, top, bottom);
-    },
-    inset_block_start: Length => [Top] |value, target| {
-      target.push(StyleDeclaration::top(value));
-    },
-    inset_block_end: Length => [Bottom] |value, target| {
-      target.push(StyleDeclaration::bottom(value));
-    },
-    inline_size: Size => [Width] |value, target| {
-      target.push(StyleDeclaration::width(value));
-    },
-    block_size: Size => [Height] |value, target| {
-      target.push(StyleDeclaration::height(value));
-    },
-    min_inline_size: Size => [MinWidth] |value, target| {
-      target.push(StyleDeclaration::min_width(value));
-    },
-    min_block_size: Size => [MinHeight] |value, target| {
-      target.push(StyleDeclaration::min_height(value));
-    },
-    max_inline_size: MaxSize => [MaxWidth] |value, target| {
-      target.push(StyleDeclaration::max_width(value));
-    },
-    max_block_size: MaxSize => [MaxHeight] |value, target| {
-      target.push(StyleDeclaration::max_height(value));
-    },
+    padding_block_start: Length => [PaddingTop],
+    padding_block_end: Length => [PaddingBottom],
+    margin: Sides<Length> => [MarginTop, MarginRight, MarginBottom, MarginLeft],
+    margin_inline: SpacePair<Length> => [MarginInlineStart, MarginInlineEnd],
+    margin_block: SpacePair<Length> => [MarginTop, MarginBottom],
+    margin_block_start: Length => [MarginTop],
+    margin_block_end: Length => [MarginBottom],
+    inset: Sides<Length> => [Top, Right, Bottom, Left],
+    inset_inline: SpacePair<Length> => [InsetInlineStart, InsetInlineEnd],
+    inset_block: SpacePair<Length> => [Top, Bottom],
+    inset_block_start: Length => [Top],
+    inset_block_end: Length => [Bottom],
+    inline_size: Size => [Width],
+    block_size: Size => [Height],
+    min_inline_size: Size => [MinWidth],
+    min_block_size: Size => [MinHeight],
+    max_inline_size: MaxSize => [MaxWidth],
+    max_block_size: MaxSize => [MaxHeight],
     mask: MaskLayers => [MaskImage, MaskPosition, MaskSize, MaskRepeat, MaskClip, MaskOrigin, MaskComposite] |value, target| {
-      target.push(StyleDeclaration::mask_clip(
-        value.iter().map(|layer| layer.clip).collect(),
-      ));
-      target.push(StyleDeclaration::mask_origin(
-        value.iter().map(|layer| layer.origin).collect(),
-      ));
-      target.push(StyleDeclaration::mask_composite(
-        value.iter().map(|layer| layer.composite).collect(),
-      ));
-      target.push(StyleDeclaration::mask_position(
-        value.iter().map(|background| background.position.clone()).collect(),
-      ));
-      target.push(StyleDeclaration::mask_size(
-        value.iter().map(|background| background.size.clone()).collect(),
-      ));
-      target.push(StyleDeclaration::mask_repeat(
-        value.iter().map(|background| background.repeat).collect(),
-      ));
-      target.push(StyleDeclaration::mask_image(Some(
-        value
-          .into_iter()
-          .map(|background| background.image)
-          .collect(),
-      )));
+      split_layers!(value => clip, origin, composite, position, size, repeat, image);
+      target.push(StyleDeclaration::mask_clip(clip));
+      target.push(StyleDeclaration::mask_origin(origin));
+      target.push(StyleDeclaration::mask_composite(composite));
+      target.push(StyleDeclaration::mask_position(position));
+      target.push(StyleDeclaration::mask_size(size));
+      target.push(StyleDeclaration::mask_repeat(repeat));
+      target.push(StyleDeclaration::mask_image(Some(image)));
     },
-    gap: SpacePair<Gap> => [RowGap, ColumnGap] |value, target| {
-      push_axis_declarations!(target, value, row_gap, column_gap);
-    },
+    gap: SpacePair<Gap> => [RowGap, ColumnGap],
     container: Container => [ContainerName, ContainerType] |value, target| {
       target.push(StyleDeclaration::container_name(value.name));
       target.push(StyleDeclaration::container_type(value.container_type));
@@ -1263,91 +561,23 @@ define_style! {
       target.push(StyleDeclaration::grid_column_end(value.column_end));
     },
     border_radius: BorderRadius => [BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius] |value, target| {
-      push_four_side_declarations!(
-        target,
-        value.0.0,
-        border_top_left_radius,
-        border_top_right_radius,
-        border_bottom_right_radius,
-        border_bottom_left_radius
-      );
+      let radii = value.0;
+      expand_shorthand!(radii, target, [BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius]);
     },
-    corner_shape: Sides<Superellipse> => [CornerTopLeftShape, CornerTopRightShape, CornerBottomRightShape, CornerBottomLeftShape] |value, target| {
-      push_four_side_declarations!(
-        target,
-        value.0,
-        corner_top_left_shape,
-        corner_top_right_shape,
-        corner_bottom_right_shape,
-        corner_bottom_left_shape
-      );
-    },
-    border_width: Sides<LineWidth> => [BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth] |value, target| {
-      push_four_side_declarations!(
-        target,
-        value.0,
-        border_top_width,
-        border_right_width,
-        border_bottom_width,
-        border_left_width
-      );
-    },
-    border_inline_width: SpacePair<LineWidth> => [BorderInlineStartWidth, BorderInlineEndWidth] |value, target| {
-      push_axis_declarations!(
-        target,
-        value,
-        border_inline_start_width,
-        border_inline_end_width
-      );
-    },
-    border_inline_style: SpacePair<BorderStyle> => [BorderInlineStartStyle, BorderInlineEndStyle] |value, target| {
-      push_axis_declarations!(
-        target,
-        value,
-        border_inline_start_style,
-        border_inline_end_style
-      );
-    },
-    border_inline_color: SpacePair<ColorInput> => [BorderInlineStartColor, BorderInlineEndColor] |value, target| {
-      push_axis_declarations!(
-        target,
-        value,
-        border_inline_start_color,
-        border_inline_end_color
-      );
-    },
-    border_block_style: SpacePair<BorderStyle> => [BorderTopStyle, BorderBottomStyle] |value, target| {
-      push_axis_declarations!(target, value, border_top_style, border_bottom_style);
-    },
-    border_block_color: SpacePair<ColorInput> => [BorderTopColor, BorderBottomColor] |value, target| {
-      push_axis_declarations!(target, value, border_top_color, border_bottom_color);
-    },
-    border_block_start_width: LineWidth => [BorderTopWidth] |value, target| {
-      target.push(StyleDeclaration::border_top_width(value));
-    },
-    border_block_end_width: LineWidth => [BorderBottomWidth] |value, target| {
-      target.push(StyleDeclaration::border_bottom_width(value));
-    },
-    border_block_start_style: BorderStyle => [BorderTopStyle] |value, target| {
-      target.push(StyleDeclaration::border_top_style(value));
-    },
-    border_block_end_style: BorderStyle => [BorderBottomStyle] |value, target| {
-      target.push(StyleDeclaration::border_bottom_style(value));
-    },
-    border_block_start_color: ColorInput => [BorderTopColor] |value, target| {
-      target.push(StyleDeclaration::border_top_color(value));
-    },
-    border_block_end_color: ColorInput => [BorderBottomColor] |value, target| {
-      target.push(StyleDeclaration::border_bottom_color(value));
-    },
-    border_block_width: SpacePair<LineWidth> => [BorderTopWidth, BorderBottomWidth] |value, target| {
-      push_axis_declarations!(
-        target,
-        value,
-        border_top_width,
-        border_bottom_width
-      );
-    },
+    corner_shape: Sides<Superellipse> => [CornerTopLeftShape, CornerTopRightShape, CornerBottomRightShape, CornerBottomLeftShape],
+    border_width: Sides<LineWidth> => [BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth],
+    border_inline_width: SpacePair<LineWidth> => [BorderInlineStartWidth, BorderInlineEndWidth],
+    border_inline_style: SpacePair<BorderStyle> => [BorderInlineStartStyle, BorderInlineEndStyle],
+    border_inline_color: SpacePair<ColorInput> => [BorderInlineStartColor, BorderInlineEndColor],
+    border_block_style: SpacePair<BorderStyle> => [BorderTopStyle, BorderBottomStyle],
+    border_block_color: SpacePair<ColorInput> => [BorderTopColor, BorderBottomColor],
+    border_block_start_width: LineWidth => [BorderTopWidth],
+    border_block_end_width: LineWidth => [BorderBottomWidth],
+    border_block_start_style: BorderStyle => [BorderTopStyle],
+    border_block_end_style: BorderStyle => [BorderBottomStyle],
+    border_block_start_color: ColorInput => [BorderTopColor],
+    border_block_end_color: ColorInput => [BorderBottomColor],
+    border_block_width: SpacePair<LineWidth> => [BorderTopWidth, BorderBottomWidth],
     border: Border => [BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth, BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle, BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor] |value, target| {
       target.push(StyleDeclaration::border_top_width(value.width.clone()));
       target.push(StyleDeclaration::border_right_width(value.width.clone()));
@@ -1362,26 +592,10 @@ define_style! {
       target.push(StyleDeclaration::border_bottom_color(value.color.clone()));
       target.push(StyleDeclaration::border_left_color(value.color));
     },
-    border_top: Border => [BorderTopWidth, BorderTopStyle, BorderTopColor] |value, target| {
-      target.push(StyleDeclaration::border_top_width(value.width));
-      target.push(StyleDeclaration::border_top_style(value.style));
-      target.push(StyleDeclaration::border_top_color(value.color));
-    },
-    border_right: Border => [BorderRightWidth, BorderRightStyle, BorderRightColor] |value, target| {
-      target.push(StyleDeclaration::border_right_width(value.width));
-      target.push(StyleDeclaration::border_right_style(value.style));
-      target.push(StyleDeclaration::border_right_color(value.color));
-    },
-    border_bottom: Border => [BorderBottomWidth, BorderBottomStyle, BorderBottomColor] |value, target| {
-      target.push(StyleDeclaration::border_bottom_width(value.width));
-      target.push(StyleDeclaration::border_bottom_style(value.style));
-      target.push(StyleDeclaration::border_bottom_color(value.color));
-    },
-    border_left: Border => [BorderLeftWidth, BorderLeftStyle, BorderLeftColor] |value, target| {
-      target.push(StyleDeclaration::border_left_width(value.width));
-      target.push(StyleDeclaration::border_left_style(value.style));
-      target.push(StyleDeclaration::border_left_color(value.color));
-    },
+    border_top: Border => [BorderTopWidth, BorderTopStyle, BorderTopColor],
+    border_right: Border => [BorderRightWidth, BorderRightStyle, BorderRightColor],
+    border_bottom: Border => [BorderBottomWidth, BorderBottomStyle, BorderBottomColor],
+    border_left: Border => [BorderLeftWidth, BorderLeftStyle, BorderLeftColor],
     border_inline: Border => [BorderInlineStartWidth, BorderInlineEndWidth, BorderInlineStartStyle, BorderInlineEndStyle, BorderInlineStartColor, BorderInlineEndColor] |value, target| {
       target.push(StyleDeclaration::border_inline_start_width(value.width.clone()));
       target.push(StyleDeclaration::border_inline_end_width(value.width));
@@ -1390,16 +604,8 @@ define_style! {
       target.push(StyleDeclaration::border_inline_start_color(value.color.clone()));
       target.push(StyleDeclaration::border_inline_end_color(value.color));
     },
-    border_inline_start: Border => [BorderInlineStartWidth, BorderInlineStartStyle, BorderInlineStartColor] |value, target| {
-      target.push(StyleDeclaration::border_inline_start_width(value.width));
-      target.push(StyleDeclaration::border_inline_start_style(value.style));
-      target.push(StyleDeclaration::border_inline_start_color(value.color));
-    },
-    border_inline_end: Border => [BorderInlineEndWidth, BorderInlineEndStyle, BorderInlineEndColor] |value, target| {
-      target.push(StyleDeclaration::border_inline_end_width(value.width));
-      target.push(StyleDeclaration::border_inline_end_style(value.style));
-      target.push(StyleDeclaration::border_inline_end_color(value.color));
-    },
+    border_inline_start: Border => [BorderInlineStartWidth, BorderInlineStartStyle, BorderInlineStartColor],
+    border_inline_end: Border => [BorderInlineEndWidth, BorderInlineEndStyle, BorderInlineEndColor],
     border_block: Border => [BorderTopWidth, BorderBottomWidth, BorderTopStyle, BorderBottomStyle, BorderTopColor, BorderBottomColor] |value, target| {
       target.push(StyleDeclaration::border_top_width(value.width.clone()));
       target.push(StyleDeclaration::border_bottom_width(value.width));
@@ -1408,85 +614,27 @@ define_style! {
       target.push(StyleDeclaration::border_top_color(value.color.clone()));
       target.push(StyleDeclaration::border_bottom_color(value.color));
     },
-    border_block_start: Border => [BorderTopWidth, BorderTopStyle, BorderTopColor] |value, target| {
-      target.push(StyleDeclaration::border_top_width(value.width));
-      target.push(StyleDeclaration::border_top_style(value.style));
-      target.push(StyleDeclaration::border_top_color(value.color));
-    },
-    border_block_end: Border => [BorderBottomWidth, BorderBottomStyle, BorderBottomColor] |value, target| {
-      target.push(StyleDeclaration::border_bottom_width(value.width));
-      target.push(StyleDeclaration::border_bottom_style(value.style));
-      target.push(StyleDeclaration::border_bottom_color(value.color));
-    },
-    border_style: Sides<BorderStyle> => [BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle] |value, target| {
-      push_four_side_declarations!(
-        target,
-        value.0,
-        border_top_style,
-        border_right_style,
-        border_bottom_style,
-        border_left_style
-      );
-    },
-    border_color: Sides<ColorInput> => [BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor] |value, target| {
-      push_four_side_declarations!(
-        target,
-        value.0,
-        border_top_color,
-        border_right_color,
-        border_bottom_color,
-        border_left_color
-      );
-    },
-    outline: Border => [OutlineWidth, OutlineStyle, OutlineColor] |value, target| {
-      target.push(StyleDeclaration::outline_width(value.width));
-      target.push(StyleDeclaration::outline_style(value.style));
-      target.push(StyleDeclaration::outline_color(value.color));
-    },
-    overflow: SpacePair<Overflow> => [OverflowX, OverflowY] |value, target| {
-      push_axis_declarations!(target, value, overflow_x, overflow_y);
-    },
-    overflow_inline: Overflow => [OverflowX] |value, target| {
-      target.push(StyleDeclaration::overflow_x(value));
-    },
-    overflow_block: Overflow => [OverflowY] |value, target| {
-      target.push(StyleDeclaration::overflow_y(value));
-    },
+    border_block_start: Border => [BorderTopWidth, BorderTopStyle, BorderTopColor],
+    border_block_end: Border => [BorderBottomWidth, BorderBottomStyle, BorderBottomColor],
+    border_style: Sides<BorderStyle> => [BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle],
+    border_color: Sides<ColorInput> => [BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor],
+    outline: Border => [OutlineWidth, OutlineStyle, OutlineColor],
+    overflow: SpacePair<Overflow> => [OverflowX, OverflowY],
+    overflow_inline: Overflow => [OverflowX],
+    overflow_block: Overflow => [OverflowY],
     background: Backgrounds => [BackgroundImage, BackgroundPosition, BackgroundSize, BackgroundRepeat, BackgroundColor, BackgroundClip, BackgroundOrigin] |value, target| {
-      target.push(StyleDeclaration::background_position(
-        value.iter().map(|background| background.position.clone()).collect(),
-      ));
-      target.push(StyleDeclaration::background_size(
-        value.iter().map(|background| background.size.clone()).collect(),
-      ));
-      target.push(StyleDeclaration::background_repeat(
-        value.iter().map(|background| background.repeat).collect(),
-      ));
-      target.push(StyleDeclaration::background_color(
-        value
-          .iter()
-          .filter_map(|background| background.color.clone())
-          .next_back()
-          .unwrap_or(ColorInput::transparent()),
-      ));
-      target.push(StyleDeclaration::background_clip(
-        value
-          .last()
-          .map(|background| background.clip)
-          .unwrap_or_default(),
-      ));
-      target.push(StyleDeclaration::background_origin(
-        value
-          .last()
-          .map(|background| background.origin)
-          .unwrap_or_default(),
-      ));
-      target.push(StyleDeclaration::background_image(Some(
-        value
-          .into_iter()
-          .map(|background| background.image)
-          .collect(),
-      )));
+      let mut value = value;
+      let color = value.iter_mut().rev().find_map(|layer| layer.color.take()).unwrap_or_else(ColorInput::transparent);
+      let clip = value.last().map(|layer| layer.clip).unwrap_or_default();
+      let origin = value.last().map(|layer| layer.origin).unwrap_or_default();
+      split_layers!(value => position, size, repeat, image);
+      target.push(StyleDeclaration::background_position(position));
+      target.push(StyleDeclaration::background_size(size));
+      target.push(StyleDeclaration::background_repeat(repeat));
+      target.push(StyleDeclaration::background_color(color));
+      target.push(StyleDeclaration::background_clip(clip));
+      target.push(StyleDeclaration::background_origin(origin));
+      target.push(StyleDeclaration::background_image(Some(image)));
     },
     font_synthesis: FontSynthesis => [FontSynthesisWeight, FontSynthesisStyle, FontSynthesisSmallCaps] |value, target| {
       target.push(StyleDeclaration::font_synthesis_weight(value.weight));

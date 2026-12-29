@@ -2,15 +2,17 @@ use serde::Deserialize;
 
 use crate::style::impl_css_enum;
 
-/// Defines the direction of layout.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Direction {
-  /// The layout direction is left-to-right.
-  #[default]
-  Ltr,
-  /// The layout direction is right-to-left.
-  Rtl,
+impl_css_enum! {
+  /// Defines the direction of layout.
+  #[derive(Default, Debug, Clone, Copy, PartialEq, Deserialize)]
+  #[serde(rename_all = "kebab-case")]
+  pub enum Direction {
+    /// The layout direction is left-to-right.
+    #[default]
+    Ltr => "ltr",
+    /// The layout direction is right-to-left.
+    Rtl => "rtl",
+  }
 }
 
 impl Direction {
@@ -38,9 +40,3 @@ impl Direction {
     }
   }
 }
-
-impl_css_enum!(
-  Direction,
-  "ltr" => Direction::Ltr,
-  "rtl" => Direction::Rtl
-);
