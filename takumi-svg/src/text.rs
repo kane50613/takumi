@@ -210,7 +210,9 @@ mod tests {
 
   use takumi_core::{Fonts, layout::node::Node, resources::font::FontResource, viewport::Viewport};
 
-  use crate::render::{SvgOptions, render};
+  use takumi_core::RenderOptions;
+
+  use crate::render::render;
 
   /// Registers the raw-TTF test font as a fallback for all scripts so the
   /// default font-family resolves to it (no `woff2` feature required).
@@ -230,7 +232,7 @@ mod tests {
     let fonts = font_context_with_font();
     let node = Node::text("Hi".to_string());
     let svg = render(
-      SvgOptions::builder()
+      RenderOptions::builder()
         .node(node)
         .viewport(Viewport::new((200, 80)))
         .fonts(&fonts)

@@ -2,7 +2,7 @@ use std::{collections::HashMap, hint::black_box, sync::Arc};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use takumi_core::{
-  Fonts,
+  Fonts, RenderOptions,
   html::{FromHtmlOptions, from_html},
   resources::image::ImageSource,
 };
@@ -24,10 +24,14 @@ fn render_html(fonts: &Fonts, images: &HashMap<Arc<str>, ImageSource>, html: &st
   black_box(
     render(
       PdfOptions::builder()
-        .node(node)
+        .document(
+          RenderOptions::builder()
+            .node(node)
+            .fonts(fonts)
+            .images(images.clone())
+            .build(),
+        )
         .page(PageOptions::A4)
-        .fonts(fonts)
-        .images(images.clone())
         .build(),
       &takumi_core::diagnostics::Warnings::empty(),
     )

@@ -269,7 +269,7 @@ pub(super) struct PageRulesInput<B> {
 
 impl<B> PdfRenderOptions<B> {
   /// The single-page viewport or the paged geometry, rejecting a mix of both.
-  pub(super) fn geometry(&self) -> Result<(Option<Viewport>, Option<PageOptions>), String> {
+  pub(super) fn geometry(&self) -> Result<(Viewport, Option<PageOptions>), String> {
     let paged_field_set = self.size.is_some()
       || self.landscape.is_some()
       || self.margin.is_some()
@@ -283,9 +283,9 @@ impl<B> PdfRenderOptions<B> {
         "viewport is mutually exclusive with the paged options (size, landscape, margin, header, footer, pages, pageRanges)"
           .to_owned(),
       ),
-      Some(input) => Ok((Some(Viewport::new((input.width, input.height))), None)),
+      Some(input) => Ok((Viewport::new((input.width, input.height)), None)),
       None => Ok((
-        None,
+        Viewport::default(),
         Some(resolve_page(
           self.size.as_ref(),
           self.landscape.unwrap_or(false),

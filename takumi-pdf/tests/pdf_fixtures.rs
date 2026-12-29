@@ -19,7 +19,7 @@ use takumi_core::diagnostics::Warnings;
 
 use fdeflate::decompress_to_vec;
 use takumi_core::{
-  Fonts,
+  Fonts, RenderOptions,
   html::{FromHtmlOptions, from_html},
   layout::{
     inline::GraphemeImages,
@@ -36,12 +36,12 @@ use takumi_core::{
     BreakBetween, Color, ColorInput, Display, FlexDirection, FontSize, Length::*, LineHeight,
     ListStyleType, ObjectFit, Style, StyleDeclaration, StyleSheet,
   },
-  viewport::Viewport,
+  viewport::{Viewport, ViewportSize},
 };
 use takumi_pdf::{
-  Attachment, AttachmentRelationship, Band, MeasureOptions, PageBand, PageMargin, PageMargins,
-  PageOptions, PageOverride, PageRange, PageRules, PdfDate, PdfError, PdfMetadata, PdfOptions,
-  PdfStandard, Tagging, UncoveredText, XmpProperty, XmpSchema, measure, render,
+  Attachment, AttachmentRelationship, Band, PageBand, PageMargin, PageMargins, PageOptions,
+  PageOverride, PageRange, PageRules, PdfDate, PdfError, PdfMetadata, PdfOptions, PdfStandard,
+  Tagging, UncoveredText, XmpProperty, XmpSchema, measure, render,
 };
 
 fn latin_font() -> Fonts {
@@ -70,9 +70,29 @@ fn invoice_page() -> PageOptions {
 }
 
 fn html_fixture(name: &str) -> Node {
-  let source = support::fixture(name);
+  parse(&support::fixture(name))
+}
 
-  from_html(&source, FromHtmlOptions::default()).expect("parse html fixture")
+fn parse(source: &str) -> Node {
+  from_html(source, FromHtmlOptions::default()).expect("parse the html")
+}
+
+/// `node` on one page of `size`.
+fn single(fonts: &Fonts, node: Node, size: impl Into<ViewportSize>) -> PdfOptions<'_> {
+  RenderOptions::builder()
+    .fonts(fonts)
+    .node(node)
+    .viewport(Viewport::new(size))
+    .build()
+    .into()
+}
+
+/// `node` laid out across pages like `page`.
+fn paged(fonts: &Fonts, node: Node, page: PageOptions) -> PdfOptions<'_> {
+  PdfOptions::builder()
+    .document(RenderOptions::new(fonts, node))
+    .page(page)
+    .build()
 }
 
 /// Renders the case twice, asserts determinism, writes the golden, and
@@ -143,21 +163,19 @@ fn column(children: Vec<Node>) -> Node {
 #[test]
 fn text_basic() {
   run_pdf_fixture("text-basic", |fonts| {
-    PdfOptions::builder()
-      .node(
-        Node::container([text("Hello PDF from Takumi", 32.0)]).with_style(
-          Style::default()
-            .with(StyleDeclaration::display(Display::Flex))
-            .with(StyleDeclaration::width(Percentage(100.0)))
-            .with(StyleDeclaration::height(Percentage(100.0)))
-            .with(StyleDeclaration::background_color(ColorInput::from(Color(
-              [235, 244, 255, 255],
-            )))),
-        ),
-      )
-      .viewport(Viewport::new((600, 300)))
-      .fonts(fonts)
-      .build()
+    single(
+      fonts,
+      Node::container([text("Hello PDF from Takumi", 32.0)]).with_style(
+        Style::default()
+          .with(StyleDeclaration::display(Display::Flex))
+          .with(StyleDeclaration::width(Percentage(100.0)))
+          .with(StyleDeclaration::height(Percentage(100.0)))
+          .with(StyleDeclaration::background_color(ColorInput::from(Color(
+            [235, 244, 255, 255],
+          )))),
+      ),
+      (600, 300),
+    )
   });
 }
 
@@ -177,12 +195,14 @@ fn media_print_applies_to_pdf_output() {
       )
   };
   fn options(fonts: &Fonts, node: Node, sheet: Arc<StyleSheet>) -> PdfOptions<'_> {
-    PdfOptions::builder()
-      .node(node)
-      .stylesheet(sheet)
-      .viewport(Viewport::new((600, 300)))
-      .fonts(fonts)
-      .build()
+    PdfOptions::from(
+      RenderOptions::builder()
+        .node(node)
+        .stylesheet(sheet)
+        .viewport(Viewport::new((600, 300)))
+        .fonts(fonts)
+        .build(),
+    )
   }
 
   let fonts = fonts();
@@ -228,17 +248,21 @@ fn text_fallback_after_uncovered() {
 
   run_pdf_fixture_with("text-fallback-after-uncovered", &fonts, |fonts| {
     PdfOptions::builder()
-      .node(column(vec![
-        text("\u{20C1}\u{203B} first", 24.0),
-        text("\u{203B}\u{20C1} last", 24.0),
-        text("\u{915}\u{20C1}\u{4E2D} between scripts", 24.0),
-        text(
-          "\u{20C1}\u{20C2}\u{0378}\u{203B}\u{20C1}\u{3012} several",
-          24.0,
-        ),
-      ]))
-      .viewport(Viewport::new((420, 160)))
-      .fonts(fonts)
+      .document(
+        RenderOptions::builder()
+          .node(column(vec![
+            text("\u{20C1}\u{203B} first", 24.0),
+            text("\u{203B}\u{20C1} last", 24.0),
+            text("\u{915}\u{20C1}\u{4E2D} between scripts", 24.0),
+            text(
+              "\u{20C1}\u{20C2}\u{0378}\u{203B}\u{20C1}\u{3012} several",
+              24.0,
+            ),
+          ]))
+          .viewport(Viewport::new((420, 160)))
+          .fonts(fonts)
+          .build(),
+      )
       .uncovered_text(UncoveredText::Placeholder)
       .build()
   });
@@ -247,18 +271,16 @@ fn text_fallback_after_uncovered() {
 #[test]
 fn text_ligatures() {
   run_pdf_fixture("text-ligatures", |fonts| {
-    PdfOptions::builder()
-      .node(
-        Node::container([text("Difficult office traffic affix", 24.0)]).with_style(
-          Style::default()
-            .with(StyleDeclaration::display(Display::Flex))
-            .with(StyleDeclaration::width(Percentage(100.0)))
-            .with(StyleDeclaration::height(Percentage(100.0))),
-        ),
-      )
-      .viewport(Viewport::new((600, 100)))
-      .fonts(fonts)
-      .build()
+    single(
+      fonts,
+      Node::container([text("Difficult office traffic affix", 24.0)]).with_style(
+        Style::default()
+          .with(StyleDeclaration::display(Display::Flex))
+          .with(StyleDeclaration::width(Percentage(100.0)))
+          .with(StyleDeclaration::height(Percentage(100.0))),
+      ),
+      (600, 100),
+    )
   });
 }
 
@@ -278,14 +300,11 @@ fn text_reordered_clusters() {
     .expect("load devanagari font");
 
   fn build(fonts: &Fonts) -> PdfOptions<'_> {
-    PdfOptions::builder()
-      .node(column(vec![
-        text("हि कि", 24.0),
-        text("हिन्दी किराया र्कि", 24.0),
-      ]))
-      .viewport(Viewport::new((600, 100)))
-      .fonts(fonts)
-      .build()
+    single(
+      fonts,
+      column(vec![text("हि कि", 24.0), text("हिन्दी किराया र्कि", 24.0)]),
+      (600, 100),
+    )
   }
 
   let pdf = run_pdf_fixture_with("text-reordered-clusters", &fonts, build);
@@ -311,15 +330,15 @@ fn canvas_background_pages() {
       <div style="height: 60px; margin-top: 20px; background: #ffffff">Three</div>
     </body></html>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse canvas fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(source),
+      PageOptions {
         width: 300.0,
         height: 260.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -329,11 +348,7 @@ fn canvas_background_viewport() {
   run_pdf_fixture("canvas-background-viewport", |fonts| {
     let source = r##"<html><body style="margin: 20px; border-radius: 16px; background: #fdba74"><div style="height: 40px; background: #ffffff">One</div></body></html>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse canvas fixture"))
-      .viewport(Viewport::new((300, 200)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (300, 200))
   });
 }
 
@@ -347,11 +362,7 @@ fn inline_span_background() {
       <p style="margin: 0; width: 190px">Wraps: <span style="background-color: #dcfce7; padding: 2px 6px; border-radius: 6px">green badge text long enough to wrap</span> done.</p>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse badge fixture"))
-      .viewport(Viewport::new((420, 200)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (420, 200))
   });
   let haystack = inflated_text(&pdf);
 
@@ -371,11 +382,7 @@ fn inline_span_background_image() {
       <div style="font-size: 32px; font-weight: 700">Make it <span style="background-image: linear-gradient(90deg, #6366f1, #ec4899); background-clip: text; color: transparent">shine</span></div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse gradient fixture"))
-      .viewport(Viewport::new((420, 200)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (420, 200))
   });
   let haystack = inflated_text(&pdf);
 
@@ -385,19 +392,13 @@ fn inline_span_background_image() {
   );
 
   let fonts = fonts();
-  let clipped = render_pinned(
-    PdfOptions::builder()
-      .node(
-        from_html(
-          r##"<div style="font-size: 32px">Make it <span style="background-image: linear-gradient(90deg, #6366f1, #ec4899); background-clip: text; color: transparent">shine</span></div>"##,
-          FromHtmlOptions::default(),
-        )
-        .expect("parse clip-text fixture"),
-      )
-      .viewport(Viewport::new((420, 100)))
-      .fonts(&fonts)
-      .build(),
-  );
+  let clipped = render_pinned(single(
+    &fonts,
+    parse(
+      r##"<div style="font-size: 32px">Make it <span style="background-image: linear-gradient(90deg, #6366f1, #ec4899); background-clip: text; color: transparent">shine</span></div>"##,
+    ),
+    (420, 100),
+  ));
 
   assert!(
     inflated_text(&clipped).contains(" scn"),
@@ -415,11 +416,7 @@ fn inline_span_background_clip_text_nested() {
       <div><span style="background-image: linear-gradient(90deg, #16a34a, #0891b2); background-clip: text; color: transparent">Clip <span style="background-color: #fee2e2">boxed</span></span></div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse nested clip-text fixture"))
-      .viewport(Viewport::new((420, 140)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (420, 140))
   });
 }
 
@@ -434,13 +431,7 @@ fn inline_span_background_clip_text_decoration() {
       <div><span style="background-image: linear-gradient(90deg, #ea580c, #9333ea); background-clip: text; color: transparent; -webkit-text-stroke: 4px transparent">Stroked</span></div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(
-        from_html(source, FromHtmlOptions::default()).expect("parse clip-text decoration fixture"),
-      )
-      .viewport(Viewport::new((420, 200)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (420, 200))
   });
 }
 
@@ -457,13 +448,7 @@ fn background_clip_text_descendants() {
       </div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(
-        from_html(source, FromHtmlOptions::default()).expect("parse clip-text descendants fixture"),
-      )
-      .viewport(Viewport::new((420, 200)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (420, 200))
   });
 }
 
@@ -476,15 +461,15 @@ fn background_clip_text_over_pages() {
       <div>One</div><div>Two</div><div>Three</div><div>Four</div><div>Five</div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse clip-text pages fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(source),
+      PageOptions {
         width: 200.0,
         height: 130.0,
         margin: PageMargins::uniform(12.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -504,11 +489,7 @@ fn background_clip_text_reach() {
       </div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse clip-text reach fixture"))
-      .viewport(Viewport::new((420, 200)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (420, 200))
   });
 }
 
@@ -521,11 +502,7 @@ fn inline_span_box_decoration_break_clone() {
       <div style="width: 220px">Ship <span style="padding: 2px 10px; border: 3px solid #2563eb; border-radius: 8px; background-color: #dbeafe; box-decoration-break: clone">a cloned badge that wraps across lines</span> today</div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse clone fixture"))
-      .viewport(Viewport::new((320, 160)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (320, 160))
   });
 }
 
@@ -537,11 +514,7 @@ fn inline_span_border() {
       Due <span style="border: 2px solid #16a34a">August 31</span> at noon, <span style="border: 2px dashed #e11d48; padding: 0 4px; background-color: #fee2e2">a dashed border long enough to wrap</span> done.
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse border fixture"))
-      .viewport(Viewport::new((320, 140)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (320, 140))
   });
   let haystack = inflated_text(&pdf);
 
@@ -558,15 +531,15 @@ fn paged_lines() {
       .map(|i| text(&format!("Line {i} of the paginated report body"), 16.0))
       .collect();
 
-    PdfOptions::builder()
-      .node(column(lines))
-      .page(PageOptions {
+    paged(
+      fonts,
+      column(lines),
+      PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -576,24 +549,19 @@ fn paged_footer_counters() {
     let rows = (1..=40).map(|i| text(&format!("Row {i}"), 16.0)).collect();
 
     PdfOptions::builder()
-      .node(column(rows))
+      .document(RenderOptions::new(fonts, column(rows)))
       .page(PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
       })
-      .footer(
-        from_html(
-          r#"<div style="display: flex; column-gap: 3px; font-size: 12px; color: #141414;">
+      .footer(parse(
+        r#"<div style="display: flex; column-gap: 3px; font-size: 12px; color: #141414;">
             Page <span class="pageNumber"></span> of <span class="totalPages"></span>,
             page <span class="pageNumber muted trad-chinese-informal"></span> in Chinese,
             <span class="pageNumber lower-roman"></span> in roman
           </div>"#,
-          FromHtmlOptions::default(),
-        )
-        .expect("parse footer fixture"),
-      )
-      .fonts(fonts)
+      ))
       .build()
   });
 }
@@ -606,20 +574,15 @@ fn paged_page_ranges() {
   fn document<'f>(fonts: &'f Fonts, ranges: Option<Vec<PageRange>>) -> PdfOptions<'f> {
     let rows = (1..=40).map(|i| text(&format!("Row {i}"), 16.0)).collect();
     let mut options = PdfOptions::builder()
-      .node(column(rows))
+      .document(RenderOptions::new(fonts, column(rows)))
       .page(PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
       })
       .footer(
-        from_html(
-          r#"<div style="display: flex; column-gap: 3px; font-size: 12px; color: #141414;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
-          FromHtmlOptions::default(),
-        )
-        .expect("parse footer fixture"),
+        parse(r#"<div style="display: flex; column-gap: 3px; font-size: 12px; color: #141414;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#),
       )
-      .fonts(fonts)
       .build();
 
     options.page_ranges = ranges;
@@ -660,7 +623,7 @@ fn page_ranges_drop_destinations_to_dropped_pages() {
   </div>"##;
   let document = |ranges: Option<Vec<PageRange>>| {
     let mut options = PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse the doc"))
+      .document(RenderOptions::new(&fonts, parse(source)))
       .page(PageOptions {
         width: 320.0,
         height: 240.0,
@@ -668,7 +631,6 @@ fn page_ranges_drop_destinations_to_dropped_pages() {
       })
       .outline(true)
       .tagged(Tagging::Off)
-      .fonts(&fonts)
       .build();
 
     options.page_ranges = ranges;
@@ -700,11 +662,7 @@ fn page_ranges_drop_destinations_to_dropped_pages() {
 #[test]
 fn page_ranges_selecting_no_page_reject_the_render() {
   let fonts = fonts();
-  let mut options = PdfOptions::builder()
-    .node(column(vec![text("short", 16.0)]))
-    .page(PageOptions::A4)
-    .fonts(&fonts)
-    .build();
+  let mut options = paged(&fonts, column(vec![text("short", 16.0)]), PageOptions::A4);
 
   options.page_ranges = Some(vec![PageRange {
     from: Some(99),
@@ -737,15 +695,15 @@ fn paged_table() {
       </table>"#
     );
 
-    PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse table fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(&html),
+      PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -769,15 +727,15 @@ fn legacy_page_break_properties_split_the_page() {
       </div>"#
     );
 
-    PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse legacy page breaks"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(&html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(20.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -801,15 +759,15 @@ fn sided_and_page_avoiding_breaks_split_the_page() {
       </div>"#
     );
 
-    PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse sided page breaks"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(&html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(20.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -831,15 +789,15 @@ fn an_absolute_box_past_the_page_leaves_an_avoiding_box_in_place() {
       </div>"#
     );
 
-    PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse avoiding box"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(&html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(20.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -854,15 +812,15 @@ fn an_img_without_a_source_moves_to_the_next_page_whole() {
       <div>after the image</div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse image"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(10.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -879,15 +837,15 @@ fn a_flex_row_whose_item_margin_runs_past_the_page_moves_to_the_next() {
       </div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse flex row"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(10.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -907,15 +865,15 @@ fn a_forced_break_after_a_flex_items_last_child_breaks_after_the_container() {
       <div>after the row, on the next page</div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse flex row"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(10.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -935,15 +893,15 @@ fn a_forced_break_after_a_table_row_in_a_flex_item_breaks_after_the_container() 
       <div>after the table, on the next page</div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse table"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(10.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -959,15 +917,15 @@ fn a_floated_flex_item_breaks_after_as_any_other_item() {
       </div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse flex column"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(10.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -986,15 +944,15 @@ fn a_forced_break_after_a_box_whose_absolute_child_runs_on_applies_once() {
       <div style="float: left; background: #93c5fd">float after the box, next page</div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse box"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(10.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -1013,15 +971,15 @@ fn content_after_a_box_overflowing_the_first_page_starts_below_the_overflow() {
       <div style="background: #fde68a">after the overflow</div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse flex row"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(html),
+      PageOptions {
         width: 300.0,
         height: 160.0,
         margin: PageMargins::uniform(10.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -1053,15 +1011,15 @@ fn a_collapsing_table_paints_one_border_per_line() {
       </div>"#
     );
 
-    PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse collapsed table"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(&html),
+      PageOptions {
         width: 300.0,
         height: 320.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -1075,15 +1033,15 @@ fn mixed_border_sides_keep_their_styles() {
       <div style="width: 140px; height: 90px; border-width: 10px; border-style: dotted solid dashed groove; border-color: #0f172a #f59e0b #0f172a #64748b; border-radius: 24px"></div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse mixed borders"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(html),
+      PageOptions {
         width: 420.0,
         height: 170.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -1105,14 +1063,13 @@ fn a_table_header_repeats_on_every_page() {
 
     render(
       PdfOptions::builder()
-        .node(from_html(&html, FromHtmlOptions::default()).expect("parse table"))
+        .document(RenderOptions::new(&fonts, parse(&html)))
         .page(PageOptions {
           width: 400.0,
           height: 300.0,
           margin: PageMargins::uniform(24.0),
         })
         .tagged(Tagging::Off)
-        .fonts(&fonts)
         .build(),
       &Warnings::empty(),
     )
@@ -1152,14 +1109,13 @@ fn content_beside_a_table_does_not_replay_with_its_header() {
 
     render(
       PdfOptions::builder()
-        .node(from_html(&html, FromHtmlOptions::default()).expect("parse table"))
+        .document(RenderOptions::new(&fonts, parse(&html)))
         .page(PageOptions {
           width: 400.0,
           height: 300.0,
           margin: PageMargins::uniform(24.0),
         })
         .tagged(Tagging::Off)
-        .fonts(&fonts)
         .build(),
       &Warnings::empty(),
     )
@@ -1186,10 +1142,9 @@ fn a_tagged_rowspan_stays_in_its_row_group() {
   </table>"#;
   let pdf = render(
     PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse table"))
+      .document(RenderOptions::new(&fonts, parse(html)))
       .page(PageOptions::A4)
       .tagged(Tagging::On)
-      .fonts(&fonts)
       .build(),
     &Warnings::empty(),
   )
@@ -1219,14 +1174,13 @@ fn a_header_rowspan_stays_in_its_row_group() {
 
     render(
       PdfOptions::builder()
-        .node(from_html(&html, FromHtmlOptions::default()).expect("parse table"))
+        .document(RenderOptions::new(&fonts, parse(&html)))
         .page(PageOptions {
           width: 400.0,
           height: 300.0,
           margin: PageMargins::uniform(24.0),
         })
         .tagged(Tagging::Off)
-        .fonts(&fonts)
         .build(),
       &Warnings::empty(),
     )
@@ -1259,14 +1213,13 @@ fn a_top_caption_does_not_repeat_with_the_header() {
 
     render(
       PdfOptions::builder()
-        .node(from_html(&html, FromHtmlOptions::default()).expect("parse table"))
+        .document(RenderOptions::new(&fonts, parse(&html)))
         .page(PageOptions {
           width: 400.0,
           height: 300.0,
           margin: PageMargins::uniform(24.0),
         })
         .tagged(Tagging::Off)
-        .fonts(&fonts)
         .build(),
       &Warnings::empty(),
     )
@@ -1298,14 +1251,13 @@ fn a_repeated_table_header_replays_as_an_artifact() {
   );
   let pdf = render(
     PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse table"))
+      .document(RenderOptions::new(&fonts(), parse(&html)))
       .page(PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
       })
       .tagged(Tagging::On)
-      .fonts(&fonts())
       .build(),
     &Warnings::empty(),
   )
@@ -1341,18 +1293,22 @@ fn an_image_in_a_repeated_table_header_is_tagged_once() {
   let buffer = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
   let pdf = render(
     PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse table"))
-      .images(HashMap::from([(
-        "pixel".into(),
-        ImageSource::Bitmap(Arc::new(buffer)),
-      )]))
+      .document(
+        RenderOptions::builder()
+          .node(parse(&html))
+          .images(HashMap::from([(
+            "pixel".into(),
+            ImageSource::Bitmap(Arc::new(buffer)),
+          )]))
+          .fonts(&fonts())
+          .build(),
+      )
       .page(PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
       })
       .tagged(Tagging::On)
-      .fonts(&fonts())
       .build(),
     &Warnings::empty(),
   )
@@ -1385,20 +1341,15 @@ fn band_measures_with_the_real_page_count() {
     let rows = (1..=12).map(|i| text(&format!("Row {i}"), 16.0)).collect();
 
     PdfOptions::builder()
-      .node(column(rows))
+      .document(RenderOptions::new(fonts, column(rows)))
       .page(PageOptions {
         width: 320.0,
         height: 240.0,
         margin: PageMargins::default(),
       })
       .footer(
-        from_html(
-          r#"<div style="width: 90px; font-size: 14px;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
-          FromHtmlOptions::default(),
-        )
-        .expect("parse footer fixture"),
+        parse(r#"<div style="width: 90px; font-size: 14px;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#),
       )
-      .fonts(fonts)
       .build()
   });
 }
@@ -1453,21 +1404,10 @@ fn paged_widow_orphan_control() {
     }
   }
   let strict = run_pdf_fixture_with("paged-widows-orphans", &fonts, |fonts| {
-    PdfOptions::builder()
-      .node(document(false))
-      .page(page())
-      .fonts(fonts)
-      .build()
+    paged(fonts, document(false), page())
   });
-  let relaxed = render(
-    PdfOptions::builder()
-      .node(document(true))
-      .page(page())
-      .fonts(&fonts)
-      .build(),
-    &Warnings::empty(),
-  )
-  .expect("render relaxed variant");
+  let relaxed = render(paged(&fonts, document(true), page()), &Warnings::empty())
+    .expect("render relaxed variant");
 
   assert_ne!(
     strict, relaxed,
@@ -1484,15 +1424,15 @@ fn a_page_skips_the_clips_of_other_pages() {
   let boxes = r#"<div style="overflow:hidden;height:40px;margin-bottom:10px;break-inside:avoid;border:1px solid #888"><div style="opacity:0.5">clipped</div></div>"#
     .repeat(BOXES);
   let pdf = run_pdf_fixture("paged-offpage-clips", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(&boxes, FromHtmlOptions::default()).expect("parse boxes"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(&boxes),
+      PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(20.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
   let clips = content_lines(&pdf)
     .filter(|line| line == b"W" || line == b"W*")
@@ -1509,17 +1449,15 @@ fn a_page_skips_the_clips_of_other_pages() {
 #[test]
 fn a_long_paragraph_starts_on_the_first_page() {
   let doc = format!("<p>{}</p>", "Lorem ipsum dolor sit amet. ".repeat(200));
-  let pdf = render_pinned(
-    PdfOptions::builder()
-      .node(from_html(&doc, FromHtmlOptions::default()).expect("parse paragraph"))
-      .page(PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(20.0),
-      })
-      .fonts(&fonts())
-      .build(),
-  );
+  let pdf = render_pinned(paged(
+    &fonts(),
+    parse(&doc),
+    PageOptions {
+      width: 400.0,
+      height: 300.0,
+      margin: PageMargins::uniform(20.0),
+    },
+  ));
 
   // Page content is ASCII, unlike the embedded font that can spell `]TJ` too.
   let pages_with_text = content_streams(&pdf)
@@ -1548,15 +1486,15 @@ fn paged_breaks() {
       )
     };
 
-    PdfOptions::builder()
-      .node(column(vec![section("Alpha"), section("Beta")]))
-      .page(PageOptions {
+    paged(
+      fonts,
+      column(vec![section("Alpha"), section("Beta")]),
+      PageOptions {
         width: 400.0,
         height: 400.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -1571,11 +1509,7 @@ fn break_after_a_padded_box_cuts_once() {
     <div style="display: flex;">Two</div>
   </div>"#;
   let pdf = render(
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse the doc"))
-      .page(PageOptions::A4)
-      .fonts(&fonts)
-      .build(),
+    paged(&fonts, parse(source), PageOptions::A4),
     &Warnings::empty(),
   )
   .expect("render the doc");
@@ -1620,15 +1554,7 @@ fn a_forced_break_on_a_node_that_opens_a_page_adds_no_empty_page() {
     )
   };
   let render_with = |source: &str| {
-    render(
-      PdfOptions::builder()
-        .node(from_html(source, FromHtmlOptions::default()).expect("parse the doc"))
-        .page(page())
-        .fonts(&fonts)
-        .build(),
-      &Warnings::empty(),
-    )
-    .expect("render the doc")
+    render(paged(&fonts, parse(source), page()), &Warnings::empty()).expect("render the doc")
   };
   let plain = render_with(&document(235, "gap: 16px;", "", ""));
 
@@ -1718,12 +1644,16 @@ fn a_flex_gap_at_a_page_break_is_left_out() {
   </main></body></html>"#;
   let pdf = run_pdf_fixture("paged-flex-gap-at-break", |fonts| {
     PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse the document"))
-      .stylesheet(Arc::new(
-        StyleSheet::parse(CSS).expect("parse the stylesheet"),
-      ))
+      .document(
+        RenderOptions::builder()
+          .node(parse(html))
+          .stylesheet(Arc::new(
+            StyleSheet::parse(CSS).expect("parse the stylesheet"),
+          ))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .fonts(fonts)
       .build()
   });
 
@@ -1782,19 +1712,15 @@ fn trailing_padding_past_the_page_end_goes_to_the_next_page() {
     margin: PageMargins::uniform(20.0),
   };
   let pdf = render(
-    PdfOptions::builder()
-      .node(
-        from_html(
-          r#"<div style="display: flex; flex-direction: column; padding-bottom: 40px;">
+    paged(
+      &fonts,
+      parse(
+        r#"<div style="display: flex; flex-direction: column; padding-bottom: 40px;">
             <div style="height: 240px;"><span style="font-size: 10px;">A</span></div>
           </div>"#,
-          FromHtmlOptions::default(),
-        )
-        .expect("parse the doc"),
-      )
-      .page(page)
-      .fonts(&fonts)
-      .build(),
+      ),
+      page,
+    ),
     &Warnings::empty(),
   )
   .expect("render the doc");
@@ -1831,15 +1757,15 @@ fn toc_document(cells: [&str; 3]) -> String {
 }
 
 fn toc_options<'f>(source: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
-  PdfOptions::builder()
-    .node(from_html(source, FromHtmlOptions::default()).expect("parse toc fixture"))
-    .page(PageOptions {
+  paged(
+    fonts,
+    parse(source),
+    PageOptions {
       width: 320.0,
       height: 240.0,
       margin: PageMargins::uniform(24.0),
-    })
-    .fonts(fonts)
-    .build()
+    },
+  )
 }
 
 #[test]
@@ -1913,11 +1839,7 @@ fn target_counters_settle_after_they_move_their_own_page() {
 }
 
 fn a4_options<'f>(source: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
-  PdfOptions::builder()
-    .node(from_html(source, FromHtmlOptions::default()).expect("parse the doc"))
-    .page(PageOptions::A4)
-    .fonts(fonts)
-    .build()
+  paged(fonts, parse(source), PageOptions::A4)
 }
 
 /// Text wraps at paint against the width layout measured it at, so a column
@@ -1926,26 +1848,20 @@ fn a4_options<'f>(source: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
 fn a_fractional_column_paints_the_lines_layout_reserved() {
   let fonts = fonts();
   let source = r#"<div style="display: flex; flex-direction: column; width: 217.25px;"><span style="font-size: 11px; line-height: 1.5;">Ihre Begleitung für diesen Tag ist Zahraa, die Ihnen ihre Heimatstadt aus ihrer ganz persönlichen Perspektive zeigen wird. Freuen Sie sich auf ein authentisches Oman-Erlebnis jenseits der typischen Reiseführer.</span></div>"#;
-  let node = from_html(source, FromHtmlOptions::default()).expect("parse the doc");
+  let node = parse(source);
   let size = measure(
-    MeasureOptions::builder()
+    RenderOptions::builder()
       .node(node.clone())
       .viewport(Viewport::new((800, None)))
       .fonts(&fonts)
       .build(),
+    None,
     &Warnings::empty(),
   )
   .expect("measure the doc");
   let reserved = (size.height / 16.5).round() as usize;
-  let pdf = render(
-    PdfOptions::builder()
-      .node(node)
-      .page(PageOptions::A4)
-      .fonts(&fonts)
-      .build(),
-    &Warnings::empty(),
-  )
-  .expect("render the doc");
+  let pdf =
+    render(paged(&fonts, node, PageOptions::A4), &Warnings::empty()).expect("render the doc");
   let mut baselines: Vec<String> = content_lines(&pdf)
     .map(|line| String::from_utf8_lossy(&line).into_owned())
     .filter(|line| line.starts_with("BT"))
@@ -2088,14 +2004,13 @@ fn target_counter_in_a_band_drops_its_placeholder() {
   let banded = |footer: String, fonts: &Fonts| {
     render(
       PdfOptions::builder()
-        .node(from_html(&body, FromHtmlOptions::default()).expect("parse toc"))
+        .document(RenderOptions::new(fonts, parse(&body)))
         .page(PageOptions {
           width: 320.0,
           height: 240.0,
           margin: PageMargins::uniform(24.0),
         })
-        .footer(from_html(&footer, FromHtmlOptions::default()).expect("parse band"))
-        .fonts(fonts)
+        .footer(parse(&footer))
         .build(),
       &Warnings::empty(),
     )
@@ -2178,19 +2093,17 @@ fn image_object_fit() {
       })
       .collect();
 
-    PdfOptions::builder()
-      .node(
-        Node::container(images).with_style(
-          Style::default()
-            .with(StyleDeclaration::display(Display::Flex))
-            .with(StyleDeclaration::width(Percentage(100.0)))
-            .with(StyleDeclaration::height(Percentage(100.0)))
-            .with(StyleDeclaration::padding_top(Px(16.0))),
-        ),
-      )
-      .viewport(Viewport::new((460, 90)))
-      .fonts(fonts)
-      .build()
+    single(
+      fonts,
+      Node::container(images).with_style(
+        Style::default()
+          .with(StyleDeclaration::display(Display::Flex))
+          .with(StyleDeclaration::width(Percentage(100.0)))
+          .with(StyleDeclaration::height(Percentage(100.0)))
+          .with(StyleDeclaration::padding_top(Px(16.0))),
+      ),
+      (460, 90),
+    )
   });
 }
 
@@ -2225,22 +2138,20 @@ fn image_orientation_from_exif() {
       })
       .collect();
 
-    PdfOptions::builder()
-      .node(
-        Node::container(images).with_style(
-          Style::default()
-            .with(StyleDeclaration::display(Display::Flex))
-            .with(StyleDeclaration::align_items(
-              takumi_core::style::AlignItems::FlexStart,
-            ))
-            .with(StyleDeclaration::width(Percentage(100.0)))
-            .with(StyleDeclaration::height(Percentage(100.0)))
-            .with(StyleDeclaration::padding_top(Px(16.0))),
-        ),
-      )
-      .viewport(Viewport::new((1100, 180)))
-      .fonts(fonts)
-      .build()
+    single(
+      fonts,
+      Node::container(images).with_style(
+        Style::default()
+          .with(StyleDeclaration::display(Display::Flex))
+          .with(StyleDeclaration::align_items(
+            takumi_core::style::AlignItems::FlexStart,
+          ))
+          .with(StyleDeclaration::width(Percentage(100.0)))
+          .with(StyleDeclaration::height(Percentage(100.0)))
+          .with(StyleDeclaration::padding_top(Px(16.0))),
+      ),
+      (1100, 180),
+    )
   });
 }
 
@@ -2252,15 +2163,15 @@ fn svg_zero_length_round_line() {
   <line x1="12" y1="12" x2="12" y2="12" stroke="#000" stroke-width="8" stroke-linecap="round"/>
 </svg>"##;
   let pdf = run_pdf_fixture("svg-zero-length-round-line", |fonts| {
-    PdfOptions::builder()
-      .node(Node::image(ImageData {
+    single(
+      fonts,
+      Node::image(ImageData {
         src: ImageSourceInput::Buffer(svg.as_bytes().to_vec()),
         width: Some(24.0),
         height: Some(24.0),
-      }))
-      .viewport(Viewport::new((24, 24)))
-      .fonts(fonts)
-      .build()
+      }),
+      (24, 24),
+    )
   });
 
   let lines: Vec<_> = content_lines(&pdf).collect();
@@ -2297,17 +2208,15 @@ fn svg_vector_image() {
       height: Some(22.0),
     });
 
-    PdfOptions::builder()
-      .node(
-        Node::container(vec![logo]).with_style(
-          Style::default()
-            .with(StyleDeclaration::display(Display::Flex))
-            .with(StyleDeclaration::padding_top(Px(8.0))),
-        ),
-      )
-      .viewport(Viewport::new((120, 60)))
-      .fonts(fonts)
-      .build()
+    single(
+      fonts,
+      Node::container(vec![logo]).with_style(
+        Style::default()
+          .with(StyleDeclaration::display(Display::Flex))
+          .with(StyleDeclaration::padding_top(Px(8.0))),
+      ),
+      (120, 60),
+    )
   });
   let text = String::from_utf8_lossy(&pdf);
 
@@ -2339,11 +2248,7 @@ fn svg_singular_gradient_transform() {
       height: Some(22.0),
     });
 
-    PdfOptions::builder()
-      .node(Node::container(vec![image]))
-      .viewport(Viewport::new((60, 60)))
-      .fonts(fonts)
-      .build()
+    single(fonts, Node::container(vec![image]), (60, 60))
   });
 }
 
@@ -2372,17 +2277,15 @@ fn svg_filters_masks_and_patterns() {
       height: Some(24.0),
     });
 
-    PdfOptions::builder()
-      .node(
-        Node::container(vec![image]).with_style(
-          Style::default()
-            .with(StyleDeclaration::display(Display::Flex))
-            .with(StyleDeclaration::padding_top(Px(8.0))),
-        ),
-      )
-      .viewport(Viewport::new((120, 60)))
-      .fonts(fonts)
-      .build()
+    single(
+      fonts,
+      Node::container(vec![image]).with_style(
+        Style::default()
+          .with(StyleDeclaration::display(Display::Flex))
+          .with(StyleDeclaration::padding_top(Px(8.0))),
+      ),
+      (120, 60),
+    )
   });
   let text = String::from_utf8_lossy(&pdf);
 
@@ -2430,11 +2333,11 @@ fn svg_embedded_png() {
     to_data_url("image/png", &read_asset("yeecord.png")),
   );
   let pdf = run_pdf_fixture("svg-embedded-png", |fonts| {
-    PdfOptions::builder()
-      .node(Node::container(vec![svg_image_node(&svg, 96.0, 48.0)]))
-      .viewport(Viewport::new((120, 60)))
-      .fonts(fonts)
-      .build()
+    single(
+      fonts,
+      Node::container(vec![svg_image_node(&svg, 96.0, 48.0)]),
+      (120, 60),
+    )
   });
   let text = String::from_utf8_lossy(&pdf);
 
@@ -2461,13 +2364,11 @@ fn svg_embedded_jpeg_passes_through() {
       &read_asset("luma-cover-0dfbf65d-0f58-4941-947c-d84a5b131dc0.jpeg")
     ),
   );
-  let pdf = render_pinned(
-    PdfOptions::builder()
-      .node(Node::container(vec![svg_image_node(&svg, 96.0, 48.0)]))
-      .viewport(Viewport::new((120, 60)))
-      .fonts(&fonts())
-      .build(),
-  );
+  let pdf = render_pinned(single(
+    &fonts(),
+    Node::container(vec![svg_image_node(&svg, 96.0, 48.0)]),
+    (120, 60),
+  ));
   let text = String::from_utf8_lossy(&pdf);
 
   assert!(text.contains("DCTDecode"), "jpeg was re-encoded");
@@ -2493,11 +2394,7 @@ fn svg_with_color_filter() {
     to_data_url("image/svg+xml", svg.as_bytes()),
   );
   let pdf = run_pdf_fixture("svg-with-color-filter", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse svg filter fixture"))
-      .viewport(Viewport::new((120, 70)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(&html), (120, 70))
   });
   let text = inflated_text(&pdf);
 
@@ -2520,15 +2417,8 @@ fn svg_color_filter_leaves_masks_alone() {
     r##"<img src="{}" style="width: 48px; height: 48px; filter: invert(1);">"##,
     to_data_url("image/svg+xml", svg.as_bytes()),
   );
-  let pdf = render(
-    PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse svg mask fixture"))
-      .viewport(Viewport::new((64, 64)))
-      .fonts(&fonts())
-      .build(),
-    &Warnings::empty(),
-  )
-  .expect("render svg mask fixture");
+  let pdf = render(single(&fonts(), parse(&html), (64, 64)), &Warnings::empty())
+    .expect("render svg mask fixture");
 
   assert!(
     inflated_text(&pdf).contains("1 1 1 rg"),
@@ -2549,11 +2439,7 @@ fn svg_background_image() {
       url = to_data_url("image/svg+xml", svg.as_bytes()),
     );
 
-    PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse svg background fixture"))
-      .viewport(Viewport::new((100, 100)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(&html), (100, 100))
   });
   let text = String::from_utf8_lossy(&pdf);
 
@@ -2569,13 +2455,9 @@ fn box_chrome() {
     let source = r##"<div style="display: flex; width: 100%; height: 100%; padding: 24px; background-color: #ebf0fa;">
       <div style="display: flex; width: 300px; height: 120px; padding: 16px; background-color: #ffffff; border: 3px solid #b42828; border-radius: 16px; opacity: 0.8; font-size: 20px; color: #14143c;">Chrome card</div>
     </div>"##;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse chrome fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((400, 200)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (400, 200))
   });
 }
 
@@ -2587,13 +2469,9 @@ fn gradients() {
       <div style="width: 110px; height: 110px; background-image: radial-gradient(circle, #fddb92, #4481eb);"></div>
       <div style="width: 110px; height: 110px; background-image: conic-gradient(from 0deg, red, yellow, lime, cyan, blue, magenta, red);"></div>
     </div>"##;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse gradients fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((440, 160)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (440, 160))
   });
 }
 
@@ -2606,13 +2484,9 @@ fn gradient_color_hints() {
       <div style="flex: 1; background-image: linear-gradient(to right, black, 25%, white);"></div>
       <div style="flex: 1; background-image: linear-gradient(to right, red, blue 50%, 50%, lime);"></div>
     </div>"##;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse color hint fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((440, 160)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (440, 160))
   });
   let haystack = inflated_text(&pdf);
   let bound_counts: Vec<usize> = haystack
@@ -2635,13 +2509,9 @@ fn mask_image() {
       <div style="width: 120px; height: 80px; background-color: #047857; mask-image: radial-gradient(circle, rgba(0,0,0,1), rgba(0,0,0,0)); mask-size: 30px 20px; mask-repeat: repeat;"></div>
       <div style="width: 120px; height: 80px; background-color: #b91c1c; filter: opacity(0.5); mask-image: linear-gradient(to bottom, rgba(0,0,0,1), rgba(0,0,0,0));"></div>
     </div>"##;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse mask fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((550, 110)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (550, 110))
   });
   let haystack = inflated_text(&pdf);
 
@@ -2691,13 +2561,9 @@ fn color_filters() {
       // A filter covers the whole rendered element, shadows included.
       r##"<div style="width: 70px; height: 70px; background-color: #ffffff; box-shadow: 4px 4px 0 0 #e11d48; filter: grayscale(1);"></div>"##,
     );
-    let node = from_html(&source, FromHtmlOptions::default()).expect("parse filter fixture");
+    let node = parse(&source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((520, 100)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (520, 100))
   });
   let fills = fill_colors(&pdf);
   // A fill line ends with the three color components before the `rg` operator.
@@ -2753,13 +2619,7 @@ fn fill_colors(pdf: &[u8]) -> Vec<String> {
 #[test]
 fn a_gradient_axis_is_measured_in_page_units() {
   let doc = r##"<div style="width: 300px; height: 120px; background-image: linear-gradient(to right, #ff5f6d, #3a1c71);"></div>"##;
-  let pdf = render_pinned(
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse gradient doc"))
-      .viewport(Viewport::new((300, 120)))
-      .fonts(&fonts())
-      .build(),
-  );
+  let pdf = render_pinned(single(&fonts(), parse(doc), (300, 120)));
 
   let (shading, matrix) = shading_pattern(&pdf).expect("a shading pattern");
   let coords = shading_coords(&pdf, shading).expect("shading coords");
@@ -2781,13 +2641,7 @@ fn a_gradient_axis_is_measured_in_page_units() {
 #[test]
 fn a_radial_gradient_is_centred_in_page_units() {
   let doc = r##"<div style="width: 120px; height: 120px; background-image: radial-gradient(circle, #fddb92, #4481eb);"></div>"##;
-  let pdf = render_pinned(
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse gradient doc"))
-      .viewport(Viewport::new((120, 120)))
-      .fonts(&fonts())
-      .build(),
-  );
+  let pdf = render_pinned(single(&fonts(), parse(doc), (120, 120)));
 
   let (shading, matrix) = shading_pattern(&pdf).expect("a shading pattern");
   let coords = shading_coords(&pdf, shading).expect("shading coords");
@@ -2817,13 +2671,7 @@ fn a_radial_gradient_is_centred_in_page_units() {
 #[test]
 fn a_conic_gradient_is_placed_in_page_units() {
   let doc = r##"<div style="width: 120px; height: 120px; background-image: conic-gradient(from 0deg, red, lime, blue, red);"></div>"##;
-  let pdf = render_pinned(
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse gradient doc"))
-      .viewport(Viewport::new((120, 120)))
-      .fonts(&fonts())
-      .build(),
-  );
+  let pdf = render_pinned(single(&fonts(), parse(doc), (120, 120)));
 
   let (_, matrix) = shading_pattern(&pdf).expect("a shading pattern");
   // The matrix rotates, so the scale is the length of a basis vector.
@@ -2846,11 +2694,7 @@ fn conic_gradients_in_one_box_keep_their_own_centers() {
     };
     let source = layer("25% 50%", "0 50% 0 0") + &layer("75% 50%", "0 0 0 50%");
 
-    PdfOptions::builder()
-      .node(from_html(&source, FromHtmlOptions::default()).expect("parse conic centers fixture"))
-      .viewport(Viewport::new((240, 120)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(&source), (240, 120))
   });
 }
 
@@ -2875,13 +2719,9 @@ fn box_shadows() {
       // shadows inside the padding box.
       cell("inset 0 0 0 6px rgba(17, 24, 39, 0.4); border: 10px solid transparent"),
     );
-    let node = from_html(&source, FromHtmlOptions::default()).expect("parse box shadow fixture");
+    let node = parse(&source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((450, 150)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (450, 150))
   });
   let haystack = inflated_text(&pdf);
 
@@ -2919,13 +2759,9 @@ fn clip_path_shapes() {
         "polygon(evenodd, 55px 5px, 105px 105px, 5px 105px, 105px 40px, 5px 40px); clip-rule: nonzero",
       ),
     );
-    let node = from_html(&source, FromHtmlOptions::default()).expect("parse clip path fixture");
+    let node = parse(&source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((800, 150)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (800, 150))
   });
 
   // Five non-zero shape clips (the sixth is even-odd), plus the rounded-box
@@ -2978,9 +2814,8 @@ fn tagging_a_long_table_stays_small() {
   let size = |tagging| {
     render(
       PdfOptions::builder()
-        .node(from_html(&html, FromHtmlOptions::default()).expect("parse the table"))
+        .document(RenderOptions::new(&fonts(), parse(&html)))
         .page(PageOptions::A4)
-        .fonts(&fonts())
         .tagged(tagging)
         .build(),
       &Warnings::empty(),
@@ -3167,13 +3002,9 @@ fn outlines() {
       // A negative offset pulls the ring inside the border box.
       cell("outline: 3px dashed #b91c1c; outline-offset: -12px;"),
     );
-    let node = from_html(&source, FromHtmlOptions::default()).expect("parse outline fixture");
+    let node = parse(&source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((420, 150)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (420, 150))
   });
   // A solid ring fills; a dashed one strokes its centerline so the dashes
   // survive. Both carry their outline color into the deflated content streams.
@@ -3198,13 +3029,9 @@ fn inline_outlines() {
     let source = r##"<div style="width: 100%; height: 100%; padding: 24px; background-color: #ffffff; font-size: 20px; line-height: 1.6; color: #111827;">
       Plain words, then <span style="outline: 2px solid #0e7490; outline-offset: 2px;">an outlined phrase that wraps onto the next line</span> and <span style="outline: 3px dashed #be123c; opacity: 0.5;">a faded one</span>.
     </div>"##;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse inline outline fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((360, 200)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (360, 200))
   });
   let content: Vec<Vec<u8>> = content_lines(&pdf).collect();
 
@@ -3226,14 +3053,9 @@ fn inline_zero_sized_parents() {
       <div style="height: 0; font-size: 20px;">Overflowing text</div>
       <div style="font-size: 20px; margin-top: 32px;">Before <span style="display: inline-block; height: 0;">inside</span> after</div>
     </div>"##;
-    let node =
-      from_html(source, FromHtmlOptions::default()).expect("parse zero-sized parent fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((360, 160)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (360, 160))
   });
   let shown = content_lines(&pdf)
     .filter(|line| find(line, b"TJ").is_some() || find(line, b"Tj").is_some())
@@ -3255,13 +3077,9 @@ fn text_decoration_styles() {
       <div style="text-decoration: underline dashed #16a34a 2px;">dashed</div>
       <div style="text-decoration: underline wavy #e11d48;">Typing wavy</div>
     </div>"##;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse decoration fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((360, 240)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (360, 240))
   });
   let content: Vec<Vec<u8>> = content_lines(&pdf).collect();
 
@@ -3292,13 +3110,9 @@ fn background_boxes() {
       cell("background-clip: border-area;"),
       cell("background-blend-mode: multiply;"),
     );
-    let node = from_html(&source, FromHtmlOptions::default()).expect("parse background boxes");
+    let node = parse(&source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((600, 130)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (600, 130))
   });
   let haystack = inflated_text(&pdf);
 
@@ -3318,15 +3132,15 @@ fn text_shadow_stays_on_its_line_page() {
     <div style="color:#f00;">next page</div>
   </div>"#;
   let pdf = run_pdf_fixture("text-shadow-page-cut", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse shadow doc"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(doc),
+      PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
   let streams = page_streams(&pdf);
   let page_of = |fill: &[u8]| {
@@ -3354,11 +3168,7 @@ fn text_decoration_shadow() {
   run_pdf_fixture("text-decoration-shadow", |fonts| {
     let source = r##"<div style="width: 100%; height: 100%; padding: 16px; background-color: #ffffff; font-size: 32px; color: #111827; text-decoration: underline 3px; text-shadow: 4px 4px 6px rgba(37, 99, 235, 0.8);">Underlined</div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse decoration shadow"))
-      .viewport(Viewport::new((260, 90)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (260, 90))
   });
 }
 
@@ -3373,11 +3183,7 @@ fn background_clip_border_area_gaps() {
       <div style="width: 80px; height: 80px; border: 10px double transparent; background-clip: border-area; background-color: #ea580c;"></div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse border-area fixture"))
-      .viewport(Viewport::new((400, 160)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (400, 160))
   });
 }
 
@@ -3399,11 +3205,7 @@ fn color_glyph_text_shadow() {
       <div style="text-shadow: 6px 6px 4px rgba(220, 38, 38, 0.8);">Blur 🎉🚀</div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse colour glyph shadow"))
-      .viewport(Viewport::new((320, 150)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (320, 150))
   });
 }
 
@@ -3425,11 +3227,7 @@ fn bitmap_glyph_text_shadow() {
       <div style="text-shadow: 8px 8px 8px rgba(220, 38, 38, 0.8);">😀</div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse bitmap glyph shadow"))
-      .viewport(Viewport::new((180, 100)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(source), (180, 100))
   });
 }
 
@@ -3452,13 +3250,9 @@ fn text_stroke_paint_order() {
       <div style="paint-order: stroke fill;">Stroke 🎉</div>
       <div style="paint-order: stroke;"><span>Stroke 🎉</span></div>
     </div>"##;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse paint order fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((420, 280)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (420, 280))
   });
 }
 
@@ -3479,13 +3273,9 @@ fn text_shadow_and_stroke() {
       <div style="background-image: linear-gradient(90deg, #ff5f6d, #3a1c71); background-clip: text; color: transparent; -webkit-text-stroke: 6px transparent;">Ringed text</div>
       <div style="background-image: url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%228%22 height=%228%22%3E%3Crect width=%228%22 height=%228%22 fill=%22%2316a34a%22/%3E%3C/svg%3E'); background-clip: text; color: transparent;">Image text</div>
     </div>"##;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse text shadow fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((360, 200)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (360, 200))
   });
   let content: Vec<Vec<u8>> = content_lines(&pdf).collect();
   let contains = |needle: &[u8]| content.iter().any(|line| find(line, needle).is_some());
@@ -3563,19 +3353,21 @@ fn url_layers() {
         "background-color: #1d4ed8; mask-image: url(checker); mask-size: 48px 48px; mask-repeat: repeat;"
       ),
     );
-    let node = from_html(&source, FromHtmlOptions::default()).expect("parse url layer fixture");
+    let node = parse(&source);
     let buffer =
       ImageBuffer::from_rgba_bytes(checker_pixels(), 8, 8).expect("checker image buffer");
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((460, 120)))
-      .images(HashMap::from([(
-        "checker".into(),
-        ImageSource::Bitmap(Arc::new(buffer)),
-      )]))
-      .fonts(fonts)
-      .build()
+    PdfOptions::from(
+      RenderOptions::builder()
+        .node(node)
+        .viewport(Viewport::new((460, 120)))
+        .images(HashMap::from([(
+          "checker".into(),
+          ImageSource::Bitmap(Arc::new(buffer)),
+        )]))
+        .fonts(fonts)
+        .build(),
+    )
   });
   let haystack = inflated_text(&pdf);
 
@@ -3611,14 +3403,9 @@ fn background_placement() {
       // The position still applies to the rescaled tile, shifting its phase.
       cell("background-repeat: round; background-position: center;"),
     );
-    let node =
-      from_html(&source, FromHtmlOptions::default()).expect("parse background placement fixture");
+    let node = parse(&source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((720, 160)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (720, 160))
   });
   let haystack = inflated_text(&pdf);
 
@@ -3663,15 +3450,15 @@ fn paged_clone_decorations() {
       </div>"#
     );
 
-    PdfOptions::builder()
-      .node(from_html(&source, FromHtmlOptions::default()).expect("parse clone fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(&source),
+      PageOptions {
         width: 360.0,
         height: 260.0,
         margin: PageMargins::uniform(20.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -3698,15 +3485,15 @@ fn paged_clone_cards_in_column() {
       </div>"#
     );
 
-    PdfOptions::builder()
-      .node(from_html(&source, FromHtmlOptions::default()).expect("parse clone cards fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(&source),
+      PageOptions {
         width: 360.0,
         height: 260.0,
         margin: PageMargins::uniform(20.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -3724,15 +3511,15 @@ fn paged_transforms() {
       <div style="height: 150px; background-color: #f3e8ff;"></div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse transforms fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(source),
+      PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -3745,15 +3532,15 @@ fn paged_overflow_clip_spans_the_stitched_box() {
       <div style="position: absolute; width: 200px; height: 120px; background-color: #ffee00; transform: translate(0px, 50px)"></div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse stitched clip fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(source),
+      PageOptions {
         width: 200.0,
         height: 100.0,
         margin: PageMargins::uniform(0.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
   let streams = page_streams(&pdf);
   let second_page = String::from_utf8_lossy(&streams[1]);
@@ -3772,15 +3559,15 @@ fn paged_rounded_clip_waits_for_the_whole_box() {
       <div style="height: 400px; background-color: #ffee00"></div>
     </div>"#;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse rounded clip fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(source),
+      PageOptions {
         width: 200.0,
         height: 100.0,
         margin: PageMargins::uniform(0.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
   let streams = page_streams(&pdf);
   let first_page = String::from_utf8_lossy(&streams[0]);
@@ -3805,15 +3592,15 @@ fn a_paged_table_background_spans_its_stitched_grid() {
       r#"<table style="width: 60px; border-spacing: 0; background-image: linear-gradient(#0d0035, #00a6a0)">{row}</table>"#
     );
 
-    PdfOptions::builder()
-      .node(from_html(&source, FromHtmlOptions::default()).expect("parse stitched table fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(&source),
+      PageOptions {
         width: 200.0,
         height: 100.0,
         margin: PageMargins::uniform(0.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
   let content: String = content_streams(&pdf)
     .iter()
@@ -3846,19 +3633,21 @@ fn paged_backgrounds_span_the_stitched_box() {
       ImageBuffer::from_rgba_bytes(checker_pixels(), 8, 8).expect("checker image buffer");
 
     PdfOptions::builder()
-      .node(
-        from_html(source, FromHtmlOptions::default()).expect("parse stitched background fixture"),
+      .document(
+        RenderOptions::builder()
+          .node(parse(source))
+          .images(HashMap::from([(
+            "checker".into(),
+            ImageSource::Bitmap(Arc::new(buffer)),
+          )]))
+          .fonts(fonts)
+          .build(),
       )
       .page(PageOptions {
         width: 200.0,
         height: 100.0,
         margin: PageMargins::uniform(0.0),
       })
-      .images(HashMap::from([(
-        "checker".into(),
-        ImageSource::Bitmap(Arc::new(buffer)),
-      )]))
-      .fonts(fonts)
       .build()
   });
   let streams = page_streams(&pdf);
@@ -3906,15 +3695,15 @@ fn paged_backgrounds_span_the_stitched_box() {
 #[test]
 fn content_moved_past_the_last_page_adds_pages() {
   fn options<'f>(html: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse the document"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(html),
+      PageOptions {
         width: 300.0,
         height: 100.0,
         margin: PageMargins::uniform(0.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   }
 
   let fonts = fonts();
@@ -4008,15 +3797,15 @@ fn paged_monolithic_overflow() {
       <div>Line B after the tall line</div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse overflow fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(source),
+      PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 
   assert_eq!(
@@ -4039,15 +3828,15 @@ fn paged_clipped_overflow() {
       </div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse clipped overflow fixture"))
-      .page(PageOptions {
+    paged(
+      fonts,
+      parse(source),
+      PageOptions {
         width: 200.0,
         height: 100.0,
         margin: PageMargins::uniform(0.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 
   assert_eq!(
@@ -4068,15 +3857,15 @@ fn an_overflowing_inline_block_emits_its_text_once() {
   </div>"##;
   let text_shows = |height: f32| {
     let pdf = render(
-      PdfOptions::builder()
-        .node(from_html(source, FromHtmlOptions::default()).expect("parse the doc"))
-        .page(PageOptions {
+      paged(
+        &fonts,
+        parse(source),
+        PageOptions {
           width: 400.0,
           height,
           margin: PageMargins::uniform(24.0),
-        })
-        .fonts(&fonts)
-        .build(),
+        },
+      ),
       &Warnings::empty(),
     )
     .expect("render the doc");
@@ -4096,21 +3885,15 @@ fn an_overflowing_inline_block_emits_its_text_once() {
 fn a_glyph_taller_than_a_page_runs_on_as_outlines() {
   let fonts = fonts();
   let pdf = render(
-    PdfOptions::builder()
-      .node(
-        from_html(
-          r#"<div style="font-size: 400px; line-height: 1">g</div>"#,
-          FromHtmlOptions::default(),
-        )
-        .expect("parse the doc"),
-      )
-      .page(PageOptions {
+    paged(
+      &fonts,
+      parse(r#"<div style="font-size: 400px; line-height: 1">g</div>"#),
+      PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(&fonts)
-      .build(),
+      },
+    ),
     &Warnings::empty(),
   )
   .expect("render the doc");
@@ -4143,20 +3926,16 @@ fn paged_header_footer() {
       </div>"#
     );
     let band = |label: &str| {
-      from_html(
-        &format!(
-          r#"<div style="display: flex; width: 100%; justify-content: space-between; font-size: 11px; color: #57534e; padding: 6px 0;">
+      parse(&format!(
+        r#"<div style="display: flex; width: 100%; justify-content: space-between; font-size: 11px; color: #57534e; padding: 6px 0;">
             <div>{label}</div>
             <div style="display: flex; column-gap: 3px">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>
           </div>"#
-        ),
-        FromHtmlOptions::default(),
-      )
-      .expect("parse band fixture")
+      ))
     };
 
     PdfOptions::builder()
-      .node(from_html(&source, FromHtmlOptions::default()).expect("parse header-footer fixture"))
+      .document(RenderOptions::new(fonts, parse(&source)))
       .page(PageOptions {
         width: 400.0,
         height: 320.0,
@@ -4164,7 +3943,6 @@ fn paged_header_footer() {
       })
       .header(band("Quarterly report"))
       .footer(band("Confidential"))
-      .fonts(fonts)
       .build()
   });
 }
@@ -4185,20 +3963,16 @@ fn auto_margin_bands() {
       let body: String = (1..=lines)
         .map(|line| format!(r#"<div style="font-size: 11px;">{label} line {line}</div>"#))
         .collect();
-      from_html(
-        &format!(
-          r#"<div style="display: flex; flex-direction: column; width: 100%; row-gap: 2px; padding: 6px 12px; background-color: #f5f5f4;">
+      parse(&format!(
+        r#"<div style="display: flex; flex-direction: column; width: 100%; row-gap: 2px; padding: 6px 12px; background-color: #f5f5f4;">
             {body}
             <div style="display: flex; column-gap: 3px; font-size: 11px;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>
           </div>"#
-        ),
-        FromHtmlOptions::default(),
-      )
-      .expect("parse auto margin band")
+      ))
     };
 
     PdfOptions::builder()
-      .node(from_html(&source, FromHtmlOptions::default()).expect("parse auto margin fixture"))
+      .document(RenderOptions::new(fonts, parse(&source)))
       .page(PageOptions {
         width: 400.0,
         height: 320.0,
@@ -4206,7 +3980,6 @@ fn auto_margin_bands() {
       })
       .header(band("Header", 3))
       .footer(band("Footer", 2))
-      .fonts(fonts)
       .build()
   });
 }
@@ -4222,13 +3995,9 @@ fn blend_opacity_isolation() {
         <div style="width: 110px; height: 110px; border-radius: 50%; margin-left: -40px; background-color: #22c55e; mix-blend-mode: screen; opacity: 0.6;"></div>
       </div>
     </div>"#;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse blend fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((320, 160)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (320, 160))
   });
 }
 
@@ -4250,11 +4019,16 @@ fn a_link_target_without_meaning_still_gets_an_element() {
     );
     let pdf = render(
       PdfOptions::builder()
-        .node(from_html(&doc, FromHtmlOptions::default()).expect("parse anchor doc"))
+        .document(
+          RenderOptions::builder()
+            .node(parse(&doc))
+            .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+            .fonts(&fonts())
+            .build(),
+        )
         .page(PageOptions::A4)
         .tagged(Tagging::Ua2)
         .standard(PdfStandard::A4)
-        .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
         .metadata(PdfMetadata {
           title: Some("Anchors".into()),
           creation_date: Some(PdfDate {
@@ -4268,7 +4042,6 @@ fn a_link_target_without_meaning_still_gets_an_element() {
           }),
           ..Default::default()
         })
-        .fonts(&fonts())
         .build(),
       &Warnings::empty(),
     )
@@ -4307,12 +4080,16 @@ fn root_matches_the_html_element() {
   for (css, html) in cases {
     let pdf = render(
       PdfOptions::builder()
-        .node(from_html(html, FromHtmlOptions::default()).expect("parse the document"))
-        .stylesheet(Arc::new(
-          StyleSheet::parse(&css).expect("parse the stylesheet"),
-        ))
+        .document(
+          RenderOptions::builder()
+            .node(parse(html))
+            .stylesheet(Arc::new(
+              StyleSheet::parse(&css).expect("parse the stylesheet"),
+            ))
+            .fonts(fonts)
+            .build(),
+        )
         .page(PageOptions::A4)
-        .fonts(fonts)
         .build(),
       &Warnings::empty(),
     )
@@ -4341,11 +4118,7 @@ fn a_clipped_away_line_reaches_no_page() {
     <div style="font-size:24px;height:2200px">visible after box</div>
   </div>"#;
   let pdf = render(
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse clipped doc"))
-      .page(PageOptions::A4)
-      .fonts(&fonts())
-      .build(),
+    paged(&fonts(), parse(doc), PageOptions::A4),
     &Warnings::empty(),
   )
   .expect("render clipped doc");
@@ -4375,13 +4148,9 @@ fn overflow_clipping() {
         <div style="width: 300px; height: 80px; background-color: #a3e635;"></div>
       </div>
     </div>"#;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse overflow fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((360, 150)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (360, 150))
   });
 }
 
@@ -4394,14 +4163,9 @@ fn transformed_overflow_clip() {
         <div style="width: 10px; height: 10px; background-color: #ff0000;"></div>
       </div>
     </div>"#;
-    let node =
-      from_html(source, FromHtmlOptions::default()).expect("parse transformed clip fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((240, 240)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (240, 240))
   });
 }
 
@@ -4414,13 +4178,9 @@ fn repeating_gradients() {
       <div style="width: 110px; height: 110px; background-image: repeating-radial-gradient(circle, #7c3aed 0px, #7c3aed 10px, #ede9fe 10px, #ede9fe 20px);"></div>
       <div style="width: 110px; height: 110px; background-image: linear-gradient(180deg, rgba(255, 0, 0, 0.5), rgba(255, 0, 0, 0)), conic-gradient(from 45deg, #fbbf24, #10b981, #fbbf24);"></div>
     </div>"#;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse repeating fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((440, 160)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (440, 160))
   });
 }
 
@@ -4437,13 +4197,9 @@ fn hard_stop_gradients() {
         <div style="width: 120px; height: 60px; background-image: linear-gradient(to right, #ff5a5f, transparent, #4357e0);"></div>
       </div>
     </div>"#;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse hard-stop fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((440, 240)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (440, 240))
   });
   let haystack = inflated_text(&pdf);
   let bounds: Vec<Vec<f32>> = haystack
@@ -4482,13 +4238,9 @@ fn text_decorations() {
       <div style="letter-spacing: 4px;">Wide tracking</div>
       <div style="font-weight: 700;">Bold weight text</div>
     </div>"#;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse decorations fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((360, 220)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (360, 220))
   });
 }
 
@@ -4521,15 +4273,15 @@ fn paged_images() {
       text("After the images", 14.0),
     ];
 
-    PdfOptions::builder()
-      .node(column(children))
-      .page(PageOptions {
+    paged(
+      fonts,
+      column(children),
+      PageOptions {
         width: 300.0,
         height: 260.0,
         margin: PageMargins::uniform(20.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -4549,13 +4301,9 @@ fn edge_degenerate() {
       <div style="width: 40px; height: 40px; border-radius: 50%; border: 1px solid #111111; background-color: #d4d4d8;"></div>
       <div style="font-size: 13px; color: #111111;">Visible sentinel after the degenerates</div>
     </div>"#;
-    let node = from_html(source, FromHtmlOptions::default()).expect("parse degenerate fixture");
+    let node = parse(source);
 
-    PdfOptions::builder()
-      .node(node)
-      .viewport(Viewport::new((300, 260)))
-      .fonts(fonts)
-      .build()
+    single(fonts, node, (300, 260))
   });
 }
 
@@ -4577,15 +4325,15 @@ fn wrapping_rows(count: usize) -> Node {
 #[test]
 fn paged_narrow() {
   run_pdf_fixture("paged-narrow", |fonts| {
-    PdfOptions::builder()
-      .node(wrapping_rows(10))
-      .page(PageOptions {
+    paged(
+      fonts,
+      wrapping_rows(10),
+      PageOptions {
         width: 200.0,
         height: 420.0,
         margin: PageMargins::uniform(16.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
 }
 
@@ -4594,11 +4342,11 @@ fn paged_narrow() {
 #[test]
 fn paged_landscape() {
   run_pdf_fixture("paged-landscape", |fonts| {
-    PdfOptions::builder()
-      .node(wrapping_rows(60))
-      .page(PageOptions::LETTER.landscape().with_margin(60.0))
-      .fonts(fonts)
-      .build()
+    paged(
+      fonts,
+      wrapping_rows(60),
+      PageOptions::LETTER.landscape().with_margin(60.0),
+    )
   });
 }
 
@@ -4606,10 +4354,9 @@ fn paged_landscape() {
 fn invoice() {
   run_pdf_fixture("invoice", |fonts| {
     PdfOptions::builder()
-      .node(html_fixture("invoice.html"))
+      .document(RenderOptions::new(fonts, html_fixture("invoice.html")))
       .page(invoice_page())
       .footer(html_fixture("invoice-footer.html"))
-      .fonts(fonts)
       .build()
   });
 }
@@ -4620,11 +4367,10 @@ fn invoice() {
 fn archival_standards() {
   let a2b = run_pdf_fixture("invoice-pdfa-2b", |fonts| {
     PdfOptions::builder()
-      .node(html_fixture("invoice.html"))
+      .document(RenderOptions::new(fonts, html_fixture("invoice.html")))
       .page(invoice_page())
       .footer(html_fixture("invoice-footer.html"))
       .standard(PdfStandard::A2b)
-      .fonts(fonts)
       .build()
   });
   let haystack = String::from_utf8_lossy(&a2b);
@@ -4634,11 +4380,10 @@ fn archival_standards() {
 
   let a4 = run_pdf_fixture("invoice-pdfa-4", |fonts| {
     PdfOptions::builder()
-      .node(html_fixture("invoice.html"))
+      .document(RenderOptions::new(fonts, html_fixture("invoice.html")))
       .page(invoice_page())
       .footer(html_fixture("invoice-footer.html"))
       .standard(PdfStandard::A4)
-      .fonts(fonts)
       .build()
   });
 
@@ -4673,9 +4418,13 @@ fn invalid_xmp_schema_rejects() {
   };
   let result = render(
     PdfOptions::builder()
-      .node(text("invalid xmp", 16.0))
-      .viewport(Viewport::new((200, 100)))
-      .fonts(&fonts())
+      .document(
+        RenderOptions::builder()
+          .node(text("invalid xmp", 16.0))
+          .viewport(Viewport::new((200, 100)))
+          .fonts(&fonts())
+          .build(),
+      )
       .metadata(metadata)
       .build(),
     &Warnings::empty(),
@@ -4704,11 +4453,7 @@ fn uncovered_character_stops_the_render() {
   };
   let render_with = |content: &str| {
     render(
-      PdfOptions::builder()
-        .node(text(content, 16.0))
-        .viewport(Viewport::new((200, 100)))
-        .fonts(&latin_only)
-        .build(),
+      single(&latin_only, text(content, 16.0), (200, 100)),
       &Warnings::empty(),
     )
   };
@@ -4726,9 +4471,13 @@ fn uncovered_character_renders_under_an_uncovered_text_policy() {
   let render_with = |policy: UncoveredText| {
     render(
       PdfOptions::builder()
-        .node(text("uncovered \u{76F4}", 16.0))
-        .viewport(Viewport::new((200, 100)))
-        .fonts(&latin_only)
+        .document(
+          RenderOptions::builder()
+            .node(text("uncovered \u{76F4}", 16.0))
+            .viewport(Viewport::new((200, 100)))
+            .fonts(&latin_only)
+            .build(),
+        )
         .uncovered_text(policy)
         .build(),
       &Warnings::empty(),
@@ -4758,15 +4507,15 @@ fn uncovered_character_renders_under_an_uncovered_text_policy() {
 #[test]
 fn text_control_characters() {
   run_pdf_fixture("text-control-characters", |fonts| {
-    PdfOptions::builder()
-      .node(column(vec![
+    single(
+      fonts,
+      column(vec![
         text("line\u{B}break", 24.0),
         text("form\u{C}feed bell\u{7}", 24.0),
         text("next\u{85}line", 24.0),
-      ]))
-      .viewport(Viewport::new((320, 120)))
-      .fonts(fonts)
-      .build()
+      ]),
+      (320, 120),
+    )
   });
 }
 
@@ -4781,9 +4530,13 @@ fn a_missing_glyph_reads_as_its_text() {
   ] {
     let pdf = render(
       PdfOptions::builder()
-        .node(text(value, 16.0))
-        .viewport(Viewport::new((200, 100)))
-        .fonts(&fonts)
+        .document(
+          RenderOptions::builder()
+            .node(text(value, 16.0))
+            .viewport(Viewport::new((200, 100)))
+            .fonts(&fonts)
+            .build(),
+        )
         .uncovered_text(UncoveredText::Placeholder)
         .build(),
       &Warnings::empty(),
@@ -4802,9 +4555,13 @@ fn a_control_character_satisfies_every_standard() {
   for policy in [UncoveredText::Error, UncoveredText::Placeholder] {
     let pdf = render(
       PdfOptions::builder()
-        .node(text("line\u{B}break", 16.0))
-        .viewport(Viewport::new((200, 100)))
-        .fonts(&fonts)
+        .document(
+          RenderOptions::builder()
+            .node(text("line\u{B}break", 16.0))
+            .viewport(Viewport::new((200, 100)))
+            .fonts(&fonts)
+            .build(),
+        )
         .uncovered_text(policy)
         .standard(PdfStandard::A2b)
         .build(),
@@ -4824,9 +4581,13 @@ fn a_forbidden_placeholder_names_the_standard() {
   let render_with = |standard: PdfStandard, tagged: Tagging| {
     render(
       PdfOptions::builder()
-        .node(text("uncovered \u{76F4}", 16.0))
-        .viewport(Viewport::new((200, 100)))
-        .fonts(&latin_only)
+        .document(
+          RenderOptions::builder()
+            .node(text("uncovered \u{76F4}", 16.0))
+            .viewport(Viewport::new((200, 100)))
+            .fonts(&latin_only)
+            .build(),
+        )
         .uncovered_text(UncoveredText::Placeholder)
         .standard(standard)
         .tagged(tagged)
@@ -4852,9 +4613,13 @@ fn a_forbidden_placeholder_names_the_standard() {
   assert!(
     render(
       PdfOptions::builder()
-        .node(text("uncovered \u{76F4}", 16.0))
-        .viewport(Viewport::new((200, 100)))
-        .fonts(&latin_only)
+        .document(
+          RenderOptions::builder()
+            .node(text("uncovered \u{76F4}", 16.0))
+            .viewport(Viewport::new((200, 100)))
+            .fonts(&latin_only)
+            .build()
+        )
         .uncovered_text(UncoveredText::Blank)
         .standard(PdfStandard::A2b)
         .build(),
@@ -4874,9 +4639,13 @@ fn an_uncovered_mark_survives_in_the_text_layer() {
   let accented = "e\u{301}";
   let blank = render(
     PdfOptions::builder()
-      .node(text(accented, 16.0))
-      .viewport(Viewport::new((200, 100)))
-      .fonts(&latin_only)
+      .document(
+        RenderOptions::builder()
+          .node(text(accented, 16.0))
+          .viewport(Viewport::new((200, 100)))
+          .fonts(&latin_only)
+          .build(),
+      )
       .uncovered_text(UncoveredText::Blank)
       .build(),
     &Warnings::empty(),
@@ -4884,11 +4653,7 @@ fn an_uncovered_mark_survives_in_the_text_layer() {
   .expect("render without the mark's glyph");
 
   let bare = render(
-    PdfOptions::builder()
-      .node(text("e", 16.0))
-      .viewport(Viewport::new((200, 100)))
-      .fonts(&latin_only)
-      .build(),
+    single(&latin_only, text("e", 16.0), (200, 100)),
     &Warnings::empty(),
   )
   .expect("render the letter alone");
@@ -4934,13 +4699,12 @@ fn attachments() {
   };
   let a3b = run_pdf_fixture("invoice-pdfa-3b-attachment", |fonts| {
     PdfOptions::builder()
-      .node(html_fixture("invoice.html"))
+      .document(RenderOptions::new(fonts, html_fixture("invoice.html")))
       .page(invoice_page())
       .footer(html_fixture("invoice-footer.html"))
       .standard(PdfStandard::A3b)
       .metadata(metadata())
       .attachments(vec![attachment()])
-      .fonts(fonts)
       .build()
   });
   let haystack = String::from_utf8_lossy(&a3b);
@@ -4978,13 +4742,12 @@ fn attachments() {
   // PDF/A-4f is the PDF 2.0 spelling of the same container.
   let a4f = run_pdf_fixture("invoice-pdfa-4f-attachment", |fonts| {
     PdfOptions::builder()
-      .node(html_fixture("invoice.html"))
+      .document(RenderOptions::new(fonts, html_fixture("invoice.html")))
       .page(invoice_page())
       .footer(html_fixture("invoice-footer.html"))
       .standard(PdfStandard::A4f)
       .metadata(metadata())
       .attachments(vec![attachment()])
-      .fonts(fonts)
       .build()
   });
   let haystack = String::from_utf8_lossy(&a4f);
@@ -4995,10 +4758,9 @@ fn attachments() {
   let fonts = fonts();
   let duplicate = render(
     PdfOptions::builder()
-      .node(text("dup", 16.0))
+      .document(RenderOptions::new(&fonts, text("dup", 16.0)))
       .page(PageOptions::A4)
       .attachments(vec![attachment(), attachment()])
-      .fonts(&fonts)
       .build(),
     &Warnings::empty(),
   );
@@ -5007,13 +4769,12 @@ fn attachments() {
 
   let invalid_mime = render(
     PdfOptions::builder()
-      .node(text("mime", 16.0))
+      .document(RenderOptions::new(&fonts, text("mime", 16.0)))
       .page(PageOptions::A4)
       .attachments(vec![Attachment {
         mime_type: Some("not-a-mime".to_string()),
         ..attachment()
       }])
-      .fonts(&fonts)
       .build(),
     &Warnings::empty(),
   );
@@ -5025,12 +4786,11 @@ fn attachments() {
   // which the TypeScript union cannot guard.
   let a2b = render(
     PdfOptions::builder()
-      .node(text("a2b", 16.0))
+      .document(RenderOptions::new(&fonts, text("a2b", 16.0)))
       .page(PageOptions::A4)
       .standard(PdfStandard::A2b)
       .metadata(metadata())
       .attachments(vec![attachment()])
-      .fonts(&fonts)
       .build(),
     &Warnings::empty(),
   );
@@ -5052,12 +4812,11 @@ fn attachments() {
   ] {
     let incomplete = render(
       PdfOptions::builder()
-        .node(text("incomplete", 16.0))
+        .document(RenderOptions::new(&fonts, text("incomplete", 16.0)))
         .page(PageOptions::A4)
         .standard(PdfStandard::A3b)
         .metadata(metadata())
         .attachments(vec![stripped])
-        .fonts(&fonts)
         .build(),
       &Warnings::empty(),
     );
@@ -5070,11 +4829,10 @@ fn attachments() {
 
   let dateless = render(
     PdfOptions::builder()
-      .node(text("dateless", 16.0))
+      .document(RenderOptions::new(&fonts, text("dateless", 16.0)))
       .page(PageOptions::A4)
       .standard(PdfStandard::A3b)
       .attachments(vec![attachment()])
-      .fonts(&fonts)
       .build(),
     &Warnings::empty(),
   );
@@ -5100,24 +4858,19 @@ fn list_marker_pagination() {
   };
   let pdf = run_pdf_fixture_with("list-marker-pagination", &fonts, |fonts| {
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse list doc"))
+      .document(RenderOptions::new(fonts, parse(doc)))
       .page(page)
       .tagged(Tagging::Off)
-      .fonts(fonts)
       .build()
   });
   let without_marker = render(
     PdfOptions::builder()
-      .node(
-        from_html(
-          &doc.replace("font-size:16px", "list-style:none;font-size:16px"),
-          FromHtmlOptions::default(),
-        )
-        .expect("parse markerless list doc"),
-      )
+      .document(RenderOptions::new(
+        &fonts,
+        parse(&doc.replace("font-size:16px", "list-style:none;font-size:16px")),
+      ))
       .page(page)
       .tagged(Tagging::Off)
-      .fonts(&fonts)
       .build(),
     &Warnings::empty(),
   )
@@ -5150,15 +4903,15 @@ fn a_marker_stays_on_the_page_of_the_first_line() {
       &format!("list-marker-beside-a-float-{list_style}"),
       &fonts,
       |fonts| {
-        PdfOptions::builder()
-          .node(from_html(&html, FromHtmlOptions::default()).expect("parse list doc"))
-          .page(PageOptions {
+        paged(
+          fonts,
+          parse(&html),
+          PageOptions {
             width: 300.0,
             height: 80.0,
             margin: PageMargins::uniform(0.0),
-          })
-          .fonts(fonts)
-          .build()
+          },
+        )
       },
     )
   };
@@ -5184,10 +4937,9 @@ fn inline_box_pagination() {
   let build = |source: &str| {
     render(
       PdfOptions::builder()
-        .node(from_html(source, FromHtmlOptions::default()).expect("parse paragraph doc"))
+        .document(RenderOptions::new(&fonts, parse(source)))
         .page(page)
         .tagged(Tagging::Off)
-        .fonts(&fonts)
         .build(),
       &Warnings::empty(),
     )
@@ -5221,14 +4973,13 @@ fn an_uppercase_list_item_renders_tagged() {
   let list = Node::container(vec![item]).with_tag_name("OL");
   let pdf = render(
     PdfOptions::builder()
-      .node(list)
+      .document(RenderOptions::new(&fonts(), list))
       .page(PageOptions {
         width: 240.0,
         height: 120.0,
         margin: PageMargins::uniform(0.0),
       })
       .tagged(Tagging::On)
-      .fonts(&fonts())
       .build(),
     &Warnings::empty(),
   )
@@ -5251,14 +5002,13 @@ fn a_programmatic_list_item_reads_its_marker_first() {
     r#"<div style="display:list-item;list-style-type:decimal;font-size:16px;">item text</div>"#;
   let pdf = render(
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse"))
+      .document(RenderOptions::new(&fonts(), parse(doc)))
       .page(PageOptions {
         width: 240.0,
         height: 120.0,
         margin: PageMargins::uniform(0.0),
       })
       .tagged(Tagging::On)
-      .fonts(&fonts())
       .build(),
     &Warnings::empty(),
   )
@@ -5284,14 +5034,13 @@ fn a_float_breaks_only_when_it_does_not_fit_its_page() {
     );
     let pdf = render(
       PdfOptions::builder()
-        .node(from_html(&doc, FromHtmlOptions::default()).expect("parse float doc"))
+        .document(RenderOptions::new(&fonts, parse(&doc)))
         .page(PageOptions {
           width: 240.0,
           height: 75.0,
           margin: PageMargins::uniform(0.0),
         })
         .tagged(Tagging::Off)
-        .fonts(&fonts)
         .build(),
       &Warnings::empty(),
     )
@@ -5327,14 +5076,18 @@ fn page_and_margin_boxes_draw_images() {
   };
   let pdf = run_pdf_fixture("page-box-images", |fonts| {
     PdfOptions::builder()
-      .node(from_html("<div>Content</div>", FromHtmlOptions::default()).expect("parse the page"))
-      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
-      .images(HashMap::from([
-        ("tile".into(), image([253, 230, 138, 255], 4)),
-        ("logo".into(), image([190, 24, 93, 255], 20)),
-      ]))
+      .document(
+        RenderOptions::builder()
+          .node(parse("<div>Content</div>"))
+          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .images(HashMap::from([
+            ("tile".into(), image([253, 230, 138, 255], 4)),
+            ("logo".into(), image([190, 24, 93, 255], 20)),
+          ]))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .fonts(fonts)
       .build()
   });
 
@@ -5370,10 +5123,14 @@ fn page_margin_boxes_draw_in_the_margins() {
   let html = format!("<html><body>{paragraphs}</body></html>");
   let pdf = run_pdf_fixture("page-margin-boxes", |fonts| {
     PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse the document"))
-      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+      .document(
+        RenderOptions::builder()
+          .node(parse(&html))
+          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .fonts(fonts)
       .build()
   });
 
@@ -5395,10 +5152,14 @@ fn a_page_margin_box_sized_to_nothing_draws_its_overflow() {
   ";
   run_pdf_fixture("page-margin-box-zero-width", |fonts| {
     PdfOptions::builder()
-      .node(from_html("<p>Body</p>", FromHtmlOptions::default()).expect("parse the document"))
-      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+      .document(
+        RenderOptions::builder()
+          .node(parse("<p>Body</p>"))
+          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .fonts(fonts)
       .build()
   });
 }
@@ -5429,10 +5190,14 @@ fn the_page_box_has_a_background_border_padding_and_width() {
   let html = format!("<html><body>{paragraphs}</body></html>");
   let pdf = run_pdf_fixture("page-box-model", |fonts| {
     PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse the document"))
-      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+      .document(
+        RenderOptions::builder()
+          .node(parse(&html))
+          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .fonts(fonts)
       .build()
   });
 
@@ -5457,10 +5222,14 @@ fn at_page_rules_read_the_root_element() {
   let html = format!("<html><body>{paragraphs}</body></html>");
   let pdf = run_pdf_fixture("at-page-root-element", |fonts| {
     PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse the document"))
-      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+      .document(
+        RenderOptions::builder()
+          .node(parse(&html))
+          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .fonts(fonts)
       .build()
   });
 
@@ -5500,8 +5269,10 @@ fn a_nonconforming_document_names_each_rule_it_breaks() {
   let fonts = fonts();
   let result = render(
     PdfOptions::builder()
-      .node(Node::container([text("Untitled", 16.0)]))
-      .fonts(&fonts)
+      .document(RenderOptions::new(
+        &fonts,
+        Node::container([text("Untitled", 16.0)]),
+      ))
       .page(PageOptions::A4)
       .tagged(Tagging::Ua1)
       .build(),
@@ -5541,13 +5312,17 @@ fn tagged_standards() {
   // PDF/UA-1 combined with PDF/A-2a: both validators run on one render.
   let ua1 = run_pdf_fixture("report-tagged-ua1", |fonts| {
     PdfOptions::builder()
-      .node(html_fixture("report.html"))
+      .document(
+        RenderOptions::builder()
+          .node(html_fixture("report.html"))
+          .lang(Some(lang()))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .tagged(Tagging::Ua1)
       .standard(PdfStandard::A2a)
-      .lang(Some(lang()))
       .metadata(metadata())
-      .fonts(fonts)
       .build()
   });
   let haystack = String::from_utf8_lossy(&ua1);
@@ -5567,12 +5342,16 @@ fn tagged_standards() {
 
   let list = run_pdf_fixture("list-tagged-ua1", |fonts| {
     PdfOptions::builder()
-      .node(from_html(list_doc, FromHtmlOptions::default()).expect("parse list doc"))
+      .document(
+        RenderOptions::builder()
+          .node(parse(list_doc))
+          .lang(Some(lang()))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .tagged(Tagging::Ua1)
-      .lang(Some(lang()))
       .metadata(metadata())
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&list);
@@ -5591,12 +5370,16 @@ fn tagged_standards() {
 
   run_pdf_fixture("report-tagged-a2a", |fonts| {
     PdfOptions::builder()
-      .node(html_fixture("report.html"))
+      .document(
+        RenderOptions::builder()
+          .node(html_fixture("report.html"))
+          .lang(Some(lang()))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .standard(PdfStandard::A2a)
-      .lang(Some(lang()))
       .metadata(metadata())
-      .fonts(fonts)
       .build()
   });
 }
@@ -5612,15 +5395,19 @@ fn tagged_inline_block_subtree() {
 
   let pdf = run_pdf_fixture("inline-block-tagged", |fonts| {
     PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse inline-block doc"))
+      .document(
+        RenderOptions::builder()
+          .node(parse(source))
+          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .tagged(Tagging::Ua1)
-      .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
       .metadata(PdfMetadata {
         title: Some("Report".into()),
         ..Default::default()
       })
-      .fonts(fonts)
       .build()
   });
 
@@ -5656,14 +5443,19 @@ fn structure_types_pdf20() {
     let buffer = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
 
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse structure doc"))
-      .images(HashMap::from([(
-        "pixel".into(),
-        ImageSource::Bitmap(Arc::new(buffer)),
-      )]))
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .images(HashMap::from([(
+            "pixel".into(),
+            ImageSource::Bitmap(Arc::new(buffer)),
+          )]))
+          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .standard(PdfStandard::A4)
-      .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
       .metadata(PdfMetadata {
         title: Some("Structure types".into()),
         creation_date: Some(PdfDate {
@@ -5677,7 +5469,6 @@ fn structure_types_pdf20() {
         }),
         ..Default::default()
       })
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -5722,11 +5513,16 @@ fn table_structure_tags() {
   </div>"##;
   let pdf = run_pdf_fixture("table-tagged-ua2", |fonts| {
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse table doc"))
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .standard(PdfStandard::A4)
       .tagged(Tagging::Ua2)
-      .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
       .metadata(PdfMetadata {
         title: Some("Quarterly totals".into()),
         creation_date: Some(PdfDate {
@@ -5740,7 +5536,6 @@ fn table_structure_tags() {
         }),
         ..Default::default()
       })
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -5792,11 +5587,16 @@ fn a_link_on_a_table_row_or_row_group_joins_the_structure_tree() {
     ] {
       let pdf = render(
         PdfOptions::builder()
-          .node(from_html(&doc, FromHtmlOptions::default()).expect("parse table doc"))
+          .document(
+            RenderOptions::builder()
+              .node(parse(&doc))
+              .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+              .fonts(&fonts())
+              .build(),
+          )
           .page(PageOptions::A4)
           .tagged(tagged)
           .standard(standard)
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
           .metadata(PdfMetadata {
             title: Some("Rows".into()),
             creation_date: Some(PdfDate {
@@ -5810,7 +5610,6 @@ fn a_link_on_a_table_row_or_row_group_joins_the_structure_tree() {
             }),
             ..Default::default()
           })
-          .fonts(&fonts())
           .build(),
         &Warnings::empty(),
       )
@@ -5844,15 +5643,20 @@ fn tagged_ua2() {
     let buffer = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
 
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse ua2 doc"))
-      .images(HashMap::from([(
-        "pixel".into(),
-        ImageSource::Bitmap(Arc::new(buffer)),
-      )]))
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .images(HashMap::from([(
+            "pixel".into(),
+            ImageSource::Bitmap(Arc::new(buffer)),
+          )]))
+          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .standard(PdfStandard::A4)
       .tagged(Tagging::Ua2)
-      .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
       .metadata(PdfMetadata {
         title: Some("Accessible report".into()),
         creation_date: Some(PdfDate {
@@ -5866,7 +5670,6 @@ fn tagged_ua2() {
         }),
         ..Default::default()
       })
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -5893,11 +5696,16 @@ fn tagged_borders_are_artifacts() {
   </main>"#;
   let pdf = run_pdf_fixture("borders-tagged-ua1", |fonts| {
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse border doc"))
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .standard(PdfStandard::A3a)
       .tagged(Tagging::Ua1)
-      .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
       .metadata(PdfMetadata {
         title: Some("Borders".into()),
         creation_date: Some(PdfDate {
@@ -5911,7 +5719,6 @@ fn tagged_borders_are_artifacts() {
         }),
         ..Default::default()
       })
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -5945,7 +5752,7 @@ fn tagged_ua2_needs_lang() {
   let doc = "<main><h1>No language</h1></main>";
   let error = render(
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse ua2 doc"))
+      .document(RenderOptions::new(&fonts(), parse(doc)))
       .page(PageOptions::A4)
       .standard(PdfStandard::A4)
       .tagged(Tagging::Ua2)
@@ -5962,7 +5769,6 @@ fn tagged_ua2_needs_lang() {
         }),
         ..Default::default()
       })
-      .fonts(&fonts())
       .build(),
     &Warnings::empty(),
   )
@@ -5990,13 +5796,17 @@ fn inline_images() {
     let inline = ImageBuffer::from_rgba_bytes(vec![192; 4 * 4 * 4], 4, 4).expect("image buffer");
 
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse image doc"))
-      .images(HashMap::from([
-        ("wrapped".into(), ImageSource::Bitmap(Arc::new(wrapped))),
-        ("inline".into(), ImageSource::Bitmap(Arc::new(inline))),
-      ]))
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .images(HashMap::from([
+            ("wrapped".into(), ImageSource::Bitmap(Arc::new(wrapped))),
+            ("inline".into(), ImageSource::Bitmap(Arc::new(inline))),
+          ]))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -6024,13 +5834,17 @@ fn inline_image_decorations_in_a_tagged_document() {
     let inline = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
 
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse image doc"))
-      .images(HashMap::from([(
-        "inline".into(),
-        ImageSource::Bitmap(Arc::new(inline)),
-      )]))
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .images(HashMap::from([(
+            "inline".into(),
+            ImageSource::Bitmap(Arc::new(inline)),
+          )]))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -6058,13 +5872,17 @@ fn a_rounded_image_is_clipped_to_its_corner_curve() {
 
     render_pinned(
       PdfOptions::builder()
-        .node(from_html(&doc, FromHtmlOptions::default()).expect("parse image doc"))
-        .images(HashMap::from([(
-          "photo".into(),
-          ImageSource::Bitmap(Arc::new(photo)),
-        )]))
+        .document(
+          RenderOptions::builder()
+            .node(parse(&doc))
+            .images(HashMap::from([(
+              "photo".into(),
+              ImageSource::Bitmap(Arc::new(photo)),
+            )]))
+            .fonts(&fonts())
+            .build(),
+        )
         .page(PageOptions::A4)
-        .fonts(&fonts())
         .build(),
     )
   };
@@ -6088,11 +5906,7 @@ fn a_rounded_image_is_clipped_to_its_corner_curve() {
 fn outline_over_content() {
   let doc = r#"<main style="display:flex;font-size:40px;color:#141414;"><div style="display:block;outline:8px solid #ff0000;outline-offset:-8px;background-color:#ffffff;">TEXT</div></main>"#;
   let pdf = run_pdf_fixture("outline-over-content", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse outline doc"))
-      .page(PageOptions::A4)
-      .fonts(fonts)
-      .build()
+    paged(fonts, parse(doc), PageOptions::A4)
   });
   let haystack = inflated_text(&pdf);
   let outline = haystack.find("1 0 0 rg").expect("no outline fill");
@@ -6110,11 +5924,7 @@ fn outline_over_content() {
 fn outline_under_transform() {
   let doc = r#"<main style="display:flex;font-size:30px;color:#141414;"><div style="display:block;transform:rotate(20deg);outline:6px solid #ff0000;">TEXT</div></main>"#;
   let pdf = run_pdf_fixture("outline-under-transform", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse outline doc"))
-      .page(PageOptions::A4)
-      .fonts(fonts)
-      .build()
+    paged(fonts, parse(doc), PageOptions::A4)
   });
   // The outline's fill has to sit inside the box's own rotation, so the two
   // land in the same `q` block.
@@ -6141,11 +5951,7 @@ fn inline_containers() {
     <div style="display:block"><span style="float:left;width:30px;height:30px;background-color:#ff00ff;"></span>floated</div>
   </main>"#;
   let pdf = run_pdf_fixture("inline-containers", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse inline doc"))
-      .page(PageOptions::A4)
-      .fonts(fonts)
-      .build()
+    paged(fonts, parse(doc), PageOptions::A4)
   });
   let haystack = inflated_text(&pdf);
 
@@ -6177,19 +5983,23 @@ fn decorative_image_artifact() {
     let buffer = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
 
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse image doc"))
-      .images(HashMap::from([(
-        "pixel".into(),
-        ImageSource::Bitmap(Arc::new(buffer)),
-      )]))
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .images(HashMap::from([(
+            "pixel".into(),
+            ImageSource::Bitmap(Arc::new(buffer)),
+          )]))
+          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .tagged(Tagging::Ua1)
-      .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
       .metadata(PdfMetadata {
         title: Some("Images".into()),
         ..Default::default()
       })
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -6204,11 +6014,7 @@ fn decorative_image_artifact() {
 #[test]
 fn certificate() {
   run_pdf_fixture("certificate", |fonts| {
-    PdfOptions::builder()
-      .node(html_fixture("certificate.html"))
-      .viewport(Viewport::new((1123, 794)))
-      .fonts(fonts)
-      .build()
+    single(fonts, html_fixture("certificate.html"), (1123, 794))
   });
 }
 
@@ -6219,7 +6025,7 @@ fn certificate() {
 fn report_links_outline() {
   let pdf = run_pdf_fixture("report-links-outline", |fonts| {
     PdfOptions::builder()
-      .node(html_fixture("report.html"))
+      .document(RenderOptions::new(fonts, html_fixture("report.html")))
       .page(PageOptions::A4)
       .outline(true)
       .metadata(PdfMetadata {
@@ -6231,7 +6037,6 @@ fn report_links_outline() {
         creation_date: None,
         xmp: Vec::new(),
       })
-      .fonts(fonts)
       .build()
   });
 
@@ -6262,19 +6067,14 @@ fn report_links_outline() {
 #[test]
 fn measure_band_at_page_width() {
   let fonts = fonts();
-  let band = from_html(
+  let band = parse(
     r#"<div style="display: flex; justify-content: center; font-size: 12px;">
       Page <span class="pageNumber"></span> of <span class="totalPages"></span>
     </div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parse band");
+  );
   let size = measure(
-    MeasureOptions::builder()
-      .node(band)
-      .page(PageOptions::A4)
-      .fonts(&fonts)
-      .build(),
+    RenderOptions::new(&fonts, band),
+    Some(PageOptions::A4),
     &Warnings::empty(),
   )
   .expect("measure band");
@@ -6288,19 +6088,11 @@ fn measure_band_at_page_width() {
 #[test]
 fn measure_reports_content_width() {
   let fonts = fonts();
-  let node = || {
-    from_html(
-      r#"<div style="border: 1px solid #000; width: 100px; height: 100px;">A</div>"#,
-      FromHtmlOptions::default(),
-    )
-    .expect("parse node")
-  };
+  let node =
+    || parse(r#"<div style="border: 1px solid #000; width: 100px; height: 100px;">A</div>"#);
   let at_page = measure(
-    MeasureOptions::builder()
-      .node(node())
-      .page(PageOptions::A4)
-      .fonts(&fonts)
-      .build(),
+    RenderOptions::new(&fonts, node()),
+    Some(PageOptions::A4),
     &Warnings::empty(),
   )
   .expect("measure at page");
@@ -6308,11 +6100,12 @@ fn measure_reports_content_width() {
   assert_eq!((at_page.width, at_page.height), (100.0, 100.0));
 
   let at_viewport = measure(
-    MeasureOptions::builder()
+    RenderOptions::builder()
       .node(node())
       .viewport(Viewport::new((600, Some(400))))
       .fonts(&fonts)
       .build(),
+    None,
     &Warnings::empty(),
   )
   .expect("measure at viewport");
@@ -6330,11 +6123,12 @@ fn measure_blockifies_the_root_node() {
       .with(StyleDeclaration::height(Px(100.0))),
   );
   let size = measure(
-    MeasureOptions::builder()
+    RenderOptions::builder()
       .node(node)
       .viewport(Viewport::new((600, Some(300))))
       .fonts(&fonts())
       .build(),
+    None,
     &Warnings::empty(),
   )
   .expect("measure the inline root");
@@ -6346,17 +6140,14 @@ fn measure_blockifies_the_root_node() {
 /// float measures tall enough to enclose it.
 #[test]
 fn measure_encloses_a_float_in_the_root_node() {
-  let node = from_html(
-    r#"<div><div style="float: left; width: 50px; height: 80px"></div></div>"#,
-    FromHtmlOptions::default(),
-  )
-  .expect("parse node");
+  let node = parse(r#"<div><div style="float: left; width: 50px; height: 80px"></div></div>"#);
   let size = measure(
-    MeasureOptions::builder()
+    RenderOptions::builder()
       .node(node)
       .viewport(Viewport::new((600, Some(300))))
       .fonts(&fonts())
       .build(),
+    None,
     &Warnings::empty(),
   )
   .expect("measure the floating content");
@@ -6369,40 +6160,36 @@ fn measure_encloses_a_float_in_the_root_node() {
 fn measure_viewport_and_missing_viewport() {
   let fonts = fonts();
   let node = || {
-    from_html(
+    parse(
       r#"<div style="font-size: 16px;">A line of wrapped text that needs several rows at a narrow width</div>"#,
-      FromHtmlOptions::default(),
     )
-    .expect("parse node")
   };
   let narrow = measure(
-    MeasureOptions::builder()
+    RenderOptions::builder()
       .node(node())
       .viewport(Viewport::new((120, None)))
       .fonts(&fonts)
       .build(),
+    None,
     &Warnings::empty(),
   )
   .expect("measure at viewport");
   let wide = measure(
-    MeasureOptions::builder()
+    RenderOptions::builder()
       .node(node())
       .viewport(Viewport::new((600, None)))
       .fonts(&fonts)
       .build(),
+    None,
     &Warnings::empty(),
   )
   .expect("measure at wide viewport");
 
   assert!(narrow.height > wide.height);
-  assert!(
-    measure(
-      MeasureOptions::builder().node(node()).fonts(&fonts).build(),
-      &Warnings::empty()
-    )
-    .is_err(),
-    "expected MissingViewport"
-  );
+  let unbounded = measure(RenderOptions::new(&fonts, node()), None, &Warnings::empty())
+    .expect("measure at the size of the content");
+
+  assert!(unbounded.width > narrow.width);
 }
 
 /// Font programs that leave the plain TrueType path: CFF outlines become a
@@ -6475,13 +6262,17 @@ fn font_format_standards() {
     };
     let pdf = run_pdf_fixture_with(&format!("font-formats-pdfa-{name}"), &fonts, |fonts| {
       PdfOptions::builder()
-        .node(from_html(&doc, FromHtmlOptions::default()).expect("parse font doc"))
+        .document(
+          RenderOptions::builder()
+            .node(parse(&doc))
+            .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+            .fonts(fonts)
+            .build(),
+        )
         .page(PageOptions::A4)
         .standard(standard)
         .tagged(tagging)
-        .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
         .metadata(metadata())
-        .fonts(fonts)
         .build()
     });
     let haystack = inflated_text(&pdf);
@@ -6514,11 +6305,16 @@ fn inline_box_language() {
   </main>"#;
   let pdf = run_pdf_fixture("inline-box-lang-ua1", |fonts| {
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse inline lang doc"))
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .standard(PdfStandard::A3a)
       .tagged(Tagging::Ua1)
-      .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
       .metadata(PdfMetadata {
         title: Some("Inline language".into()),
         creation_date: Some(PdfDate {
@@ -6532,7 +6328,6 @@ fn inline_box_language() {
         }),
         ..Default::default()
       })
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -6565,11 +6360,16 @@ fn heading_levels_and_orphan_list_item() {
   </main>"#;
   let pdf = run_pdf_fixture("heading-levels-ua1", |fonts| {
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse heading doc"))
+      .document(
+        RenderOptions::builder()
+          .node(parse(doc))
+          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .standard(PdfStandard::A3a)
       .tagged(Tagging::Ua1)
-      .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
       .metadata(PdfMetadata {
         title: Some("Headings".into()),
         creation_date: Some(PdfDate {
@@ -6583,7 +6383,6 @@ fn heading_levels_and_orphan_list_item() {
         }),
         ..Default::default()
       })
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -6676,10 +6475,14 @@ fn font_weights() {
 
   let pdf = run_pdf_fixture_with("font-weights", &fonts, |fonts| {
     PdfOptions::builder()
-      .node(from_html(&doc, FromHtmlOptions::default()).expect("parse weights doc"))
+      .document(
+        RenderOptions::builder()
+          .node(parse(&doc))
+          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -6724,11 +6527,7 @@ fn font_variation_settings() {
       <p style="font-variation-settings:'wdth' 62;">Condensed through settings</p>
     </main>"#;
   let pdf = run_pdf_fixture_with("font-variation-settings", &latin_font(), |fonts| {
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse variation doc"))
-      .page(PageOptions::A4)
-      .fonts(fonts)
-      .build()
+    paged(fonts, parse(doc), PageOptions::A4)
   });
 
   assert_eq!(
@@ -6748,11 +6547,7 @@ fn variable_font_instance_names() {
       <p style="font-weight:700;font-stretch:62.5%;">Condensed bold</p>
     </main>"#;
   let pdf = run_pdf_fixture_with("variable-font-instance-names", &latin_font(), |fonts| {
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse instance doc"))
-      .page(PageOptions::A4)
-      .fonts(fonts)
-      .build()
+    paged(fonts, parse(doc), PageOptions::A4)
   });
   let text = inflated_text(&pdf);
   let mut descriptors: Vec<_> = text
@@ -6799,11 +6594,7 @@ fn font_optical_sizing() {
       <p style="font-size:72px;font-optical-sizing:none;">Text cut</p>
     </main>"#;
   let pdf = run_pdf_fixture_with("font-optical-sizing", &fonts, |fonts| {
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse optical sizing doc"))
-      .page(PageOptions::A4)
-      .fonts(fonts)
-      .build()
+    paged(fonts, parse(doc), PageOptions::A4)
   });
 
   assert_eq!(
@@ -6838,10 +6629,14 @@ fn cid_default_width_is_an_integer() {
   );
   let pdf = render_pinned(
     PdfOptions::builder()
-      .node(from_html(&doc, FromHtmlOptions::default()).expect("parse arabic doc"))
+      .document(
+        RenderOptions::builder()
+          .node(parse(&doc))
+          .lang(Some(takumi_core::style::Lang::parse("ar").expect("lang")))
+          .fonts(&fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .lang(Some(takumi_core::style::Lang::parse("ar").expect("lang")))
-      .fonts(&fonts)
       .build(),
   );
 
@@ -6885,14 +6680,13 @@ fn counter_style_needs_a_covering_font() {
   let paged = |fonts: &Fonts| {
     render(
       PdfOptions::builder()
-        .node(from_html(&doc, FromHtmlOptions::default()).expect("parse counter doc"))
-        .footer(from_html(footer, FromHtmlOptions::default()).expect("parse counter footer"))
+        .document(RenderOptions::new(fonts, parse(&doc)))
+        .footer(parse(footer))
         .page(PageOptions {
           width: 400.0,
           height: 300.0,
           margin: PageMargins::uniform(24.0),
         })
-        .fonts(fonts)
         .build(),
       &Warnings::empty(),
     )
@@ -6978,11 +6772,7 @@ fn a_ranged_subset_keeps_a_latin_run_whole() {
     <p>Average App Rating</p>
   </main>"#;
   let pdf = render(
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
-      .page(PageOptions::A4)
-      .fonts(&fonts)
-      .build(),
+    paged(&fonts, parse(doc), PageOptions::A4),
     &Warnings::empty(),
   )
   .expect("render the ranged family");
@@ -7015,17 +6805,11 @@ fn combining_fonts() -> Fonts {
 fn a_cluster_closing_on_a_mark_spans_its_base() {
   let fonts = combining_fonts();
   let pdf = run_pdf_fixture_with("cluster-closing-on-a-mark", &fonts, |fonts| {
-    PdfOptions::builder()
-      .node(
-        from_html(
-          r#"<p style="font-size:16px;">Świnoujście</p>"#,
-          FromHtmlOptions::default(),
-        )
-        .expect("parse the doc"),
-      )
-      .viewport(Viewport::new((240, 48)))
-      .fonts(fonts)
-      .build()
+    single(
+      fonts,
+      parse(r#"<p style="font-size:16px;">Świnoujście</p>"#),
+      (240, 48),
+    )
   });
   let content = content_lines(&pdf)
     .map(|line| String::from_utf8_lossy(&line).into_owned())
@@ -7064,13 +6848,7 @@ fn a_cluster_closing_on_a_mark_spans_its_base() {
 fn a_clustered_glyph_maps_to_its_own_character() {
   let fonts = combining_fonts();
   let pdf = render(
-    PdfOptions::builder()
-      .node(
-        from_html("<p>Świnoujście Sopot</p>", FromHtmlOptions::default()).expect("parse the doc"),
-      )
-      .viewport(Viewport::new((240, 48)))
-      .fonts(&fonts)
-      .build(),
+    single(&fonts, parse("<p>Świnoujście Sopot</p>"), (240, 48)),
     &Warnings::empty(),
   )
   .expect("render the decomposed letters");
@@ -7107,13 +6885,7 @@ fn a_glyph_without_a_codepoint_maps_to_the_rest_of_its_cluster() {
     .expect("load devanagari font");
 
   let pdf = render(
-    PdfOptions::builder()
-      .node(
-        from_html(r#"<p lang="hi">तिरछा</p>"#, FromHtmlOptions::default()).expect("parse the doc"),
-      )
-      .viewport(Viewport::new((240, 48)))
-      .fonts(&fonts)
-      .build(),
+    single(&fonts, parse(r#"<p lang="hi">तिरछा</p>"#), (240, 48)),
     &Warnings::empty(),
   )
   .expect("render the reordered cluster");
@@ -7152,12 +6924,14 @@ fn encoded_bitmaps_embed_their_own_bytes() {
       <img src="webp" style="width: 32px; height: 32px;" />
     </div>"##;
   let pdf = run_pdf_fixture("encoded-bitmaps", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse the fixture"))
-      .viewport(Viewport::new((120, 48)))
-      .images(images.clone())
-      .fonts(fonts)
-      .build()
+    PdfOptions::from(
+      RenderOptions::builder()
+        .node(parse(source))
+        .viewport(Viewport::new((120, 48)))
+        .images(images.clone())
+        .fonts(fonts)
+        .build(),
+    )
   });
   let haystack = inflated_text(&pdf);
 
@@ -7201,12 +6975,14 @@ fn opaque_pngs_embed_their_own_streams() {
       <img src="indexed" style="width: 32px; height: 32px;" />
     </div>"##;
   let pdf = run_pdf_fixture("png-streams", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse the fixture"))
-      .viewport(Viewport::new((120, 48)))
-      .images(images.clone())
-      .fonts(fonts)
-      .build()
+    PdfOptions::from(
+      RenderOptions::builder()
+        .node(parse(source))
+        .viewport(Viewport::new((120, 48)))
+        .images(images.clone())
+        .fonts(fonts)
+        .build(),
+    )
   });
   let haystack = inflated_text(&pdf);
 
@@ -7237,15 +7013,8 @@ fn opaque_pngs_embed_their_own_streams() {
 #[test]
 fn the_producer_carries_the_crate_version() {
   let doc = r#"<div style="width: 40px; height: 40px; background: #000;"></div>"#;
-  let pdf = render(
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
-      .viewport(Viewport::new((80, 80)))
-      .fonts(&fonts())
-      .build(),
-    &Warnings::empty(),
-  )
-  .expect("render the doc");
+  let pdf =
+    render(single(&fonts(), parse(doc), (80, 80)), &Warnings::empty()).expect("render the doc");
   let haystack = inflated_text(&pdf);
 
   assert_eq!(
@@ -7269,11 +7038,7 @@ fn render_filtered(filter: &str) -> (Vec<u8>, Vec<String>) {
   );
   let doc = format!("<div>{cell}{cell}</div>");
   let fonts = fonts();
-  let mut options = PdfOptions::builder()
-    .node(from_html(&doc, FromHtmlOptions::default()).expect("parse the doc"))
-    .viewport(Viewport::new((80, 80)))
-    .fonts(&fonts)
-    .build();
+  let mut options = single(&fonts, parse(&doc), (80, 80));
   pin_producer(&mut options);
   let (pdf, warnings) = Warnings::collect(|warnings| render(options, warnings));
   (
@@ -7312,11 +7077,7 @@ fn omitted_filters_keep_the_element_and_its_color_functions() {
       <div style="filter: grayscale(1) blur(4px); width: 80px; height: 80px; background: #c33;">gray</div>
     </div>"##;
   run_pdf_fixture("omitted-filters", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
-      .viewport(Viewport::new((304, 112)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(doc), (304, 112))
   });
 }
 
@@ -7339,12 +7100,14 @@ fn an_undecodable_image_stops_the_render() {
     .expect("the png header still parses");
   let doc = r#"<img src="broken" style="filter: grayscale(1); width: 32px; height: 32px;" />"#;
   let error = render(
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
-      .viewport(Viewport::new((48, 48)))
-      .images(HashMap::from([("broken".into(), source)]))
-      .fonts(&fonts())
-      .build(),
+    PdfOptions::from(
+      RenderOptions::builder()
+        .node(parse(doc))
+        .viewport(Viewport::new((48, 48)))
+        .images(HashMap::from([("broken".into(), source)]))
+        .fonts(&fonts())
+        .build(),
+    ),
     &Warnings::empty(),
   )
   .expect_err("a broken image should stop the render");
@@ -7368,11 +7131,7 @@ fn a_fixed_box_fills_its_page_counters() {
       <p style="height: 900px;"></p>
     </main>"#;
   let pdf = run_pdf_fixture("fixed-page-counters", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
-      .page(PageOptions::A4)
-      .fonts(fonts)
-      .build()
+    paged(fonts, parse(doc), PageOptions::A4)
   });
   let shown: Vec<Vec<u8>> = content_lines(&pdf)
     .filter(|line| line.ends_with(b"TJ") || line.ends_with(b"Tj"))
@@ -7453,10 +7212,9 @@ fn a_fixed_box_repeats_on_every_page() {
     </main>"#;
   let pdf = run_pdf_fixture("fixed-repeats-per-page", |fonts| {
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
+      .document(RenderOptions::new(fonts, parse(doc)))
       .page(PageOptions::A4)
       .tagged(Tagging::On)
-      .fonts(fonts)
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -7564,10 +7322,9 @@ fn the_paper_paints_under_a_repeated_box() {
     </main>"#;
   let pdf = run_pdf_fixture("page-background", |fonts| {
     PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse the doc"))
+      .document(RenderOptions::new(fonts, parse(doc)))
       .page(PageOptions::A4)
       .background_color(Color([239, 231, 213, 255]))
-      .fonts(fonts)
       .build()
   });
   let lines: Vec<Vec<u8>> = content_lines(&pdf).collect();
@@ -7596,15 +7353,15 @@ fn scaled_overflow_clip_keeps_what_it_shows() {
   let fonts = fonts();
   let html = r##"<div style="display: block; width: 100px; height: 40px; overflow: hidden; transform: scale(2); transform-origin: 0 0"><div style="display: block; height: 30px"></div><div style="display: block; height: 10px; background-color: #123456"></div></div>"##;
   let pdf = render(
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse the doc"))
-      .page(PageOptions {
+    paged(
+      &fonts,
+      parse(html),
+      PageOptions {
         width: 300.0,
         height: 200.0,
         margin: PageMargins::uniform(10.0),
-      })
-      .fonts(&fonts)
-      .build(),
+      },
+    ),
     &Warnings::empty(),
   )
   .expect("render the doc");
@@ -7628,15 +7385,15 @@ fn paged_inline_span_background_paints_once() {
     r##"<p style="margin: 0; font-size: 16px; color: #141414">{words}<span style="background-color: #fee2e2; padding: 2px 8px; border-radius: 9999px">soon</span> {words}</p>"##
   );
   let pdf = render(
-    PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse the doc"))
-      .page(PageOptions {
+    paged(
+      &fonts,
+      parse(&html),
+      PageOptions {
         width: 400.0,
         height: 300.0,
         margin: PageMargins::uniform(24.0),
-      })
-      .fonts(&fonts)
-      .build(),
+      },
+    ),
     &Warnings::empty(),
   )
   .expect("render the doc");
@@ -7658,11 +7415,7 @@ fn page_sized_boxes<'g>(fonts: &'g Fonts, page: PageOptions, height: &str) -> Pd
        <div style="background: #94a3b8; height: {height}"></div>"#
   );
 
-  PdfOptions::builder()
-    .node(from_html(&html, FromHtmlOptions::default()).expect("parse boxes"))
-    .page(page)
-    .fonts(fonts)
-    .build()
+  paged(fonts, parse(&html), page)
 }
 
 /// A box as tall as the page takes one page, in whole pixels or not, as the
@@ -7708,14 +7461,14 @@ fn a_box_at_the_top_of_a_page_paints_only_on_that_page() {
     <div style="break-before: page; height: 200px"></div>
     <div style="break-before: page; height: 100px; background-color: #0d0035"></div>"##;
   let pdf = render(
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse the doc"))
-      .page(PageOptions {
+    paged(
+      &fonts,
+      parse(html),
+      PageOptions {
         margin: PageMargins::uniform(0.0),
         ..PageOptions::A4
-      })
-      .fonts(&fonts)
-      .build(),
+      },
+    ),
     &Warnings::empty(),
   )
   .expect("render the doc");
@@ -7746,23 +7499,19 @@ fn viewport_units_in_paged_content_take_the_page_area() {
     )),
     3
   );
-  let column = PdfOptions::builder()
-    .node(
-      from_html(
-        r#"<div style="width: 50vw; height: 50vh; background: #e2e8f0"></div>
+  let column = paged(
+    &fonts,
+    parse(
+      r#"<div style="width: 50vw; height: 50vh; background: #e2e8f0"></div>
            <div style="width: 100vw; height: 50vmin; background: #cbd5e1"></div>
            <div style="height: 40vmax; background: #94a3b8"></div>"#,
-        FromHtmlOptions::default(),
-      )
-      .expect("parse viewport unit boxes"),
-    )
-    .page(PageOptions {
+    ),
+    PageOptions {
       width: 300.0,
       height: 160.0,
       margin: PageMargins::uniform(20.0),
-    })
-    .fonts(&fonts)
-    .build();
+    },
+  );
 
   assert_eq!(
     page_count(&render_pinned(column)),
@@ -7778,7 +7527,7 @@ fn page_rule_options<'g>(fonts: &'g Fonts, pages: PageRules) -> PdfOptions<'g> {
   let html = format!(r#"<div style="font-size: 12px; color: #141414">{filler}</div>"#);
 
   PdfOptions::builder()
-    .node(from_html(&html, FromHtmlOptions::default()).expect("parse filler"))
+    .document(RenderOptions::new(fonts, parse(&html)))
     .page(PageOptions {
       width: 300.0,
       height: 200.0,
@@ -7787,7 +7536,6 @@ fn page_rule_options<'g>(fonts: &'g Fonts, pages: PageRules) -> PdfOptions<'g> {
     .header(text("Running header", 10.0))
     .footer(text("Page footer", 10.0))
     .pages(pages)
-    .fonts(fonts)
     .build()
 }
 
@@ -7893,27 +7641,22 @@ fn a_table_taller_than_one_grid_keeps_every_row() {
     </table>"#,
     r#"<tr><td style="height:4px;padding:0"></td></tr>"#.repeat(ROWS)
   );
-  let node = || from_html(&doc, FromHtmlOptions::default()).expect("parse table");
+  let node = || parse(&doc);
   let fonts = fonts();
   let size = measure(
-    MeasureOptions::builder()
+    RenderOptions::builder()
       .node(node())
       .viewport(Viewport::new((100, 100)))
       .fonts(&fonts)
       .build(),
+    None,
     &Warnings::empty(),
   )
   .expect("measure table");
 
   assert_eq!(size.height, (ROWS + 1) as f32 * 4.0);
 
-  let pdf = render_pinned(
-    PdfOptions::builder()
-      .node(node())
-      .page(PageOptions::A4)
-      .fonts(&fonts)
-      .build(),
-  );
+  let pdf = render_pinned(paged(&fonts, node(), PageOptions::A4));
 
   assert_eq!(inflated_text(&pdf).matches("/S/TR").count(), ROWS + 1);
 }
@@ -7940,13 +7683,7 @@ fn persian_zero_width_non_joiners_keep_their_own_glyph() {
   let doc = format!(
     r#"<p dir="rtl" lang="fa" style="font-family:{family};font-size:24px">سه‌ماهه می‌دهد لپ‌تاپ‌ها</p>"#
   );
-  let pdf = render_pinned(
-    PdfOptions::builder()
-      .node(from_html(&doc, FromHtmlOptions::default()).expect("parse persian doc"))
-      .page(PageOptions::A4)
-      .fonts(&fonts)
-      .build(),
-  );
+  let pdf = render_pinned(paged(&fonts, parse(&doc), PageOptions::A4));
   let mappings: Vec<String> = inflated_text(&pdf)
     .lines()
     .filter(|line| line.contains("200C"))
@@ -7967,13 +7704,7 @@ fn persian_zero_width_non_joiners_keep_their_own_glyph() {
 fn synthesized_italic_leans_right_about_the_baseline() {
   let fonts = latin_font();
   let doc = r#"<p style="margin:0">one <i>two</i> three</p><p style="margin:40px 0 0">one <i>two</i> three</p>"#;
-  let pdf = render_pinned(
-    PdfOptions::builder()
-      .node(from_html(doc, FromHtmlOptions::default()).expect("parse italic doc"))
-      .page(PageOptions::A4)
-      .fonts(&fonts)
-      .build(),
-  );
+  let pdf = render_pinned(paged(&fonts, parse(doc), PageOptions::A4));
   let lines: Vec<String> = content_lines(&pdf)
     .map(|line| String::from_utf8_lossy(&line).into_owned())
     .collect();
@@ -8039,11 +7770,7 @@ const STREAM_PAGE: PageOptions = PageOptions {
 };
 
 fn stream_options<'f>(source: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
-  PdfOptions::builder()
-    .node(from_html(source, FromHtmlOptions::default()).expect("parse the streaming fixture"))
-    .page(STREAM_PAGE)
-    .fonts(fonts)
-    .build()
+  paged(fonts, parse(source), STREAM_PAGE)
 }
 
 /// A section on a page of its own, with a heading and a few lines.
@@ -8120,13 +7847,9 @@ fn stream_total_pages_band() {
       },
       ..STREAM_PAGE
     });
-    options.header = Some(
-      from_html(
-        r#"<div style="font-size: 30px;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
-        FromHtmlOptions::default(),
-      )
-      .expect("parse the header"),
-    );
+    options.header = Some(parse(
+      r#"<div style="font-size: 30px;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#,
+    ));
     options
   });
 
@@ -8284,19 +8007,19 @@ fn at_page_rules_size_and_margin_the_first_left_and_right_pages() {
     .collect();
   let pdf = run_pdf_fixture("at-page-first-left-right", |fonts| {
     PdfOptions::builder()
-      .node(from_html(&paragraphs, FromHtmlOptions::default()).expect("parse the paragraphs"))
-      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+      .document(
+        RenderOptions::builder()
+          .node(parse(&paragraphs))
+          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
       .footer(
-        from_html(
-          r#"<div style="text-align: center; font-size: 10px; color: #141414; border-top: 1px solid #b4b4b4">
+        parse(r#"<div style="text-align: center; font-size: 10px; color: #141414; border-top: 1px solid #b4b4b4">
             Page <span class="pageNumber"></span> of <span class="totalPages"></span>
-          </div>"#,
-          FromHtmlOptions::default(),
-        )
-        .expect("parse the footer"),
+          </div>"#),
       )
-      .fonts(fonts)
       .build()
   });
   let boxes = media_boxes(&pdf);
@@ -8349,21 +8072,21 @@ fn named_pages_take_the_page_rules_of_their_name() {
   );
   let pdf = run_pdf_fixture("named-pages", |fonts| {
     PdfOptions::builder()
-      .node(from_html(&html, FromHtmlOptions::default()).expect("parse the document"))
-      .stylesheet(Arc::new(
-        StyleSheet::parse(CSS).expect("parse the named pages"),
-      ))
+      .document(
+        RenderOptions::builder()
+          .node(parse(&html))
+          .stylesheet(Arc::new(
+            StyleSheet::parse(CSS).expect("parse the named pages"),
+          ))
+          .fonts(fonts)
+          .build(),
+      )
       .page(PageOptions::A4)
-      .footer(
-        from_html(
-          r#"<div style="text-align: center; font-size: 10px; color: #141414">
+      .footer(parse(
+        r#"<div style="text-align: center; font-size: 10px; color: #141414">
             Page <span class="pageNumber"></span> of <span class="totalPages"></span>
           </div>"#,
-          FromHtmlOptions::default(),
-        )
-        .expect("parse the footer"),
-      )
-      .fonts(fonts)
+      ))
       .build()
   });
   let a5 = (148.0 * 72.0 / 25.4, 210.0 * 72.0 / 25.4);
@@ -8387,15 +8110,15 @@ fn named_pages_take_the_page_rules_of_their_name() {
 fn paged_lines_under_a_transform_or_a_clip() {
   let render_paged = |name: &str, html: &str, width: f32, height: f32| {
     run_pdf_fixture(name, |fonts| {
-      PdfOptions::builder()
-        .node(from_html(html, FromHtmlOptions::default()).expect("parse the document"))
-        .page(PageOptions {
+      paged(
+        fonts,
+        parse(html),
+        PageOptions {
           width,
           height,
           margin: PageMargins::uniform(0.0),
-        })
-        .fonts(fonts)
-        .build()
+        },
+      )
     })
   };
   let text = "Our new plan adds scheduled exports, row-level security and a redesigned mobile app.";
@@ -8496,14 +8219,7 @@ fn text_shows_per_page(pdf: &[u8]) -> Vec<Vec<Vec<u8>>> {
 fn png_claiming_billions_of_pixels_renders_without_it() {
   let fonts = fonts();
   let html = r#"<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAsoupuPTgCCAYAAADzTCL+AAAACElEQVR4nAMAAAAAAUgGidIAAAAASUVORK5CYII=">"#;
-  let pdf = render(
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse oversized png"))
-      .viewport(Viewport::new((200, 200)))
-      .fonts(&fonts)
-      .build(),
-    &Warnings::empty(),
-  );
+  let pdf = render(single(&fonts, parse(html), (200, 200)), &Warnings::empty());
 
   assert!(pdf.is_ok(), "{:?}", pdf.err());
 }
@@ -8613,11 +8329,7 @@ fn wrapped_arabic_paragraph<'a>(fonts: &'a Fonts, style: &str) -> PdfOptions<'a>
     r#"<html dir="rtl"><body style="font-family:Noto Sans Arabic;font-size:15px;width:130px"><p style="{style}">يلعب الأطفال في الحديقة بعد الظهر</p></body></html>"#
   );
 
-  PdfOptions::builder()
-    .node(from_html(&html, FromHtmlOptions::default()).expect("parse the doc"))
-    .viewport(Viewport::new((160, 120)))
-    .fonts(fonts)
-    .build()
+  single(fonts, parse(&html), (160, 120))
 }
 
 #[test]
@@ -8687,13 +8399,15 @@ fn image_glyphs() {
       <div style="background-image: linear-gradient(90deg, #10b981, #a855f7); background-clip: text; color: transparent">Clip 😀👍🏽</div>
     </div>"##;
 
-    PdfOptions::builder()
-      .node(from_html(source, FromHtmlOptions::default()).expect("parse image glyph fixture"))
-      .viewport(Viewport::new((420, 220)))
-      .fonts(fonts)
-      .images(images.clone())
-      .grapheme_images(grapheme_images.clone())
-      .build()
+    PdfOptions::from(
+      RenderOptions::builder()
+        .node(parse(source))
+        .viewport(Viewport::new((420, 220)))
+        .fonts(fonts)
+        .images(images.clone())
+        .grapheme_images(grapheme_images.clone())
+        .build(),
+    )
   });
 }
 
@@ -8711,17 +8425,15 @@ fn hostile_paged_backgrounds_render_bounded() {
   ];
 
   for source in cases {
-    let pdf = render_pinned(
-      PdfOptions::builder()
-        .node(from_html(source, FromHtmlOptions::default()).expect("parses"))
-        .page(PageOptions {
-          width: 400.0,
-          height: 300.0,
-          margin: PageMargins::uniform(0.0),
-        })
-        .fonts(&fonts())
-        .build(),
-    );
+    let pdf = render_pinned(paged(
+      &fonts(),
+      parse(source),
+      PageOptions {
+        width: 400.0,
+        height: 300.0,
+        margin: PageMargins::uniform(0.0),
+      },
+    ));
 
     assert!(pdf.len() < 8 << 20, "{} bytes for {source}", pdf.len());
   }
@@ -8740,11 +8452,7 @@ fn mask_composite() {
   <div style="width: 120px; height: 80px; background: #111; mask-image: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.6)), linear-gradient(#000, #000); mask-size: 70px 50px, 80px 80px; mask-position: 50px 15px, 0 0; mask-repeat: no-repeat; -webkit-mask-composite: destination-in"></div>
 </div>"##;
   let pdf = run_pdf_fixture("mask-composite", |fonts| {
-    PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse mask composite fixture"))
-      .viewport(Viewport::new((540, 320)))
-      .fonts(fonts)
-      .build()
+    single(fonts, parse(html), (540, 320))
   });
 
   assert!(
@@ -8766,20 +8474,24 @@ fn render_styled_paragraph(html: &str, css: &str, page: PageOptions) -> Vec<u8> 
 
   render(
     PdfOptions::builder()
-      .node(from_html(html, FromHtmlOptions::default()).expect("parse paragraph"))
-      .stylesheet(Arc::new(
-        StyleSheet::parse(css).expect("parse the stylesheet"),
-      ))
-      .images(HashMap::from([(
-        "pixel".into(),
-        ImageSource::Bitmap(Arc::new(buffer)),
-      )]))
-      .grapheme_images(GraphemeImages::from_iter([("*", "pixel")]))
+      .document(
+        RenderOptions::builder()
+          .node(parse(html))
+          .stylesheet(Arc::new(
+            StyleSheet::parse(css).expect("parse the stylesheet"),
+          ))
+          .images(HashMap::from([(
+            "pixel".into(),
+            ImageSource::Bitmap(Arc::new(buffer)),
+          )]))
+          .grapheme_images(GraphemeImages::from_iter([("*", "pixel")]))
+          .fonts(&fonts())
+          .build(),
+      )
       // The test fonts have no Hebrew, which only has to reorder.
       .uncovered_text(UncoveredText::Placeholder)
       .page(page)
       .tagged(Tagging::On)
-      .fonts(&fonts())
       .build(),
     &Warnings::empty(),
   )
@@ -8916,13 +8628,7 @@ fn mask_composite_draws_each_layer_once() {
       let html = format!(
         r#"<div style="width: 100px; height: 100px; background: #111; mask-image: {images}; mask-composite: {operator}"></div>"#
       );
-      let pdf = render_pinned(
-        PdfOptions::builder()
-          .node(from_html(&html, FromHtmlOptions::default()).expect("parse masked box"))
-          .viewport(Viewport::new((100, 100)))
-          .fonts(&fonts())
-          .build(),
-      );
+      let pdf = render_pinned(single(&fonts(), parse(&html), (100, 100)));
 
       inflated_text(&pdf).matches("/SMask").count()
     };
@@ -8934,21 +8640,15 @@ fn mask_composite_draws_each_layer_once() {
 #[test]
 fn float_in_a_block_in_an_inline() {
   let pdf = run_pdf_fixture("float-in-block-in-inline", |fonts| {
-    PdfOptions::builder()
-      .node(
-        from_html(
+    paged(fonts, from_html(
           r#"<div style="height:90px">Start</div><figure>before <span><p>Tx <input value="v1" style="float:left"></p>after text</span></figure>"#,
           FromHtmlOptions::default(),
         )
-        .unwrap(),
-      )
-      .page(PageOptions {
+        .unwrap(), PageOptions {
         width: 300.0,
         height: 260.0,
         margin: PageMargins::uniform(38.0),
       })
-      .fonts(fonts)
-      .build()
   });
   assert_eq!(text_show_operators(&pdf), 5);
 }
@@ -8956,26 +8656,24 @@ fn float_in_a_block_in_an_inline() {
 #[test]
 fn a_table_break_keeps_the_link_on_one_page() {
   let pdf = run_pdf_fixture("table-link-on-one-page", |fonts| {
-    PdfOptions::builder()
-      .node(
-        from_html(
-          r#"<div style="height:160px">Start</div>
+    paged(
+      fonts,
+      from_html(
+        r#"<div style="height:160px">Start</div>
              <table>
                <tr><td>word<br>word<br>word<br>word<br>word<br>word<br>word<br></td></tr>
                <p><a href="https://example.com">link</a></p>
                <tr><td style="break-before:avoid;height:70px">next</td></tr>
              </table>"#,
-          FromHtmlOptions::default(),
-        )
-        .unwrap(),
+        FromHtmlOptions::default(),
       )
-      .page(PageOptions {
+      .unwrap(),
+      PageOptions {
         width: 300.0,
         height: 260.0,
         margin: PageMargins::uniform(38.0),
-      })
-      .fonts(fonts)
-      .build()
+      },
+    )
   });
   assert_eq!(inflated_text(&pdf).matches("/Subtype/Link").count(), 1);
   assert_eq!(text_show_operators(&pdf), 10);
@@ -8984,9 +8682,7 @@ fn a_table_break_keeps_the_link_on_one_page() {
 #[test]
 fn inline_badge_and_ellipsis() {
   run_pdf_fixture("inline-badge-and-ellipsis", |fonts| {
-    PdfOptions::builder()
-      .node(
-        from_html(
+    paged(fonts, from_html(
           r#"<div style="position:relative;width:140px">
                <button>Inbox<b style="position:absolute;top:0;right:0">3</b></button>
              </div>
@@ -8995,15 +8691,11 @@ fn inline_badge_and_ellipsis() {
              </div>"#,
           FromHtmlOptions::default(),
         )
-        .unwrap(),
-      )
-      .page(PageOptions {
+        .unwrap(), PageOptions {
         width: 200.0,
         height: 120.0,
         margin: PageMargins::uniform(16.0),
       })
-      .fonts(fonts)
-      .build()
   });
 }
 
@@ -9029,8 +8721,10 @@ fn render_fragmented_html(name: &str, height: f32) -> Vec<u8> {
   }
   run_pdf_fixture_with(name, &fonts, |fonts| {
     PdfOptions::builder()
-      .node(html_fixture(&format!("{name}.html")))
-      .fonts(fonts)
+      .document(RenderOptions::new(
+        fonts,
+        html_fixture(&format!("{name}.html")),
+      ))
       .tagged(Tagging::Off)
       .page(PageOptions {
         width: 200.0,
