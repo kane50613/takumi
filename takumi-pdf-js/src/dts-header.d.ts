@@ -20,61 +20,32 @@ export type {
   RendererOptions,
 };
 
-/** One fragment's border box in points from the top left of its output page. */
-export type PdfRect = {
-  id: string;
-  page: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
 export type PdfOutput = { data: Uint8Array<ArrayBuffer>; pageCount: number; rects: PdfRect[] };
 
+import type {
+  FontScope,
+  ListedFont,
+  PdfRect,
+  RegisteredFamily,
+  RenderNeeds as AllNeeds,
+  FontDetails as Descriptor,
+} from "@takumi-rs/bindings-js";
+export type {
+  RegisteredFace,
+  PdfRect,
+  RegisteredFamily,
+  IgnoredDeclaration,
+  Fallback,
+} from "@takumi-rs/bindings-js";
+export type RenderNeeds = Omit<AllNeeds, "fontFiles" | "loadedFontFiles">;
 export type ByteBuf = Uint8Array | ArrayBuffer | Buffer;
-
-/** Cache policy for a decoded image. Defaults to `"auto"`. */
-export type ImageCacheMode = "auto" | "none";
-
-export type FontDetails = {
-  name?: string;
-  data: ByteBuf;
-  weight?: number;
-  style?: "normal" | "italic" | "oblique" | `oblique ${number}deg` | (string & {});
-  /**
-   * Inclusive codepoint ranges the font serves, as `@font-face` `unicode-range`. Register each
-   * subset of a family under the same `name` with its own ranges.
-   */
-  unicodeRange?: [number, number][];
-  /** CSS generic family keyword this font resolves for. */
+export type ImageCacheMode = CacheMode;
+export type FontDetails = Omit<Descriptor, "generic" | "data" | "subsetOf" | "subsetRank"> & {
   generic?: string;
-};
-
-export type Font = FontDetails | ByteBuf;
-
-/** A font of a render's `fonts` list, described before its bytes arrive. */
-type ListedFont = Pick<FontDetails, "name" | "weight" | "style" | "unicodeRange"> & { key: string };
-
-export type RegisteredFace = {
-  weight: number;
-  style: string;
-  width: number;
-  index: number;
-};
-
-export type RegisteredFamily = {
-  name: string;
-  faces: RegisteredFace[];
-};
-
-export type ImageSource = {
-  src: string;
   data: ByteBuf;
-  /** Cache policy for the decoded image. Defaults to `"auto"`. */
-  cache?: ImageCacheMode;
 };
-
+export type Font = FontDetails | ByteBuf;
+export type ImageSource = { src: string; data: ByteBuf; cache?: ImageCacheMode };
 /** Explicit page or viewport dimensions in CSS px (96 dpi). */
 export type Dimensions = { width: number; height: number };
 
@@ -175,12 +146,6 @@ export type Pdfa = "2a" | "2b" | "2u" | "3a" | "3b" | "3u" | "4" | "4f";
 /** Structure-tree emission: off, on (default), or validated against an accessibility standard. */
 export type Tagged = boolean | "ua1" | "ua2";
 
-/** @internal The fonts one render sees, by the keys of its `fonts` list in order and the `@font-face` files and optional fonts that failed to load. */
-type FontScope = {
-  listed?: string[];
-  failed?: string[];
-};
-
 export type PdfRenderOptions = {
   /**
    * Fixed viewport for single-page output. Mutually exclusive with the paged
@@ -257,33 +222,3 @@ export type MeasureOptions = (
 
 /** A node tree's laid-out size in CSS px. */
 export type MeasuredSize = { width: number; height: number };
-
-/** The images a node tree looks up by URL and the listed fonts the render loads, read after the cascade. */
-export type RenderNeeds = {
-  images: string[];
-  /** The ids of the listed fonts the render loads, sorted. */
-  fonts: number[];
-  /** The characters no font in their fallback chain draws, each once in document order. */
-  missingCharacters: string[];
-  /** The graphemes holding a missing character, each once in document order. */
-  fallbacks: Fallback[];
-  /** The families `font-family` or `fontFamilies` names that no font provides, each once. */
-  unresolvedFamilies: string[];
-  /** The declarations and at-rules the style parser dropped, each once. */
-  ignoredDeclarations: IgnoredDeclaration[];
-};
-
-/** A grapheme no font draws, by the presentation font fallback gives it. */
-export type Fallback = { type: "emoji"; grapheme: string } | { type: "text"; grapheme: string };
-
-/** A declaration or at-rule the style parser dropped. */
-export type IgnoredDeclaration = {
-  /** The property as written, or the at-rule's name with its `@`. */
-  property: string;
-  /** The value as written, or the at-rule's prelude. */
-  value: string;
-  /** Why it was dropped. */
-  reason: "unknown-property" | "invalid-value" | "unknown-at-rule";
-  /** Where it was written. */
-  origin: "style-attribute" | "style-sheet" | "style-object";
-};

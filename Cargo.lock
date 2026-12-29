@@ -1837,6 +1837,8 @@ dependencies = [
  "pdf-writer",
  "png",
  "rustc-hash",
+ "serde",
+ "serde_bytes",
  "siphasher",
  "skrifa",
  "smallvec",

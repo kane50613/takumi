@@ -1,23 +1,10 @@
-import type {
-  CacheMode,
-  FetchOptions,
-  GenericFontFamily,
-  ImageFetchCache,
-} from "@takumi-rs/helpers";
+import type { CacheMode, FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
 import { defaultStore, fetchImagesSettled, fontFromUrl } from "@takumi-rs/helpers/renderer";
-import type { JsonSource } from "./node-source";
-import type { ListedFont, PrepareExtras } from "./prepared";
+import type { ByteBuf, Font, FontDetails, ImageSource } from "./image";
+export type { ByteBuf, Font, FontDetails, ImageSource } from "./image";
+import type { ListedFont } from "./prepared";
 import { type WarningOptions, warnFontLoadFailed } from "./warning";
 import { unicodeRangeOf } from "./unicode-range";
-
-/**
- * Shared wrapper primitives for the `@takumi-rs/core` (napi) and `@takumi-rs/wasm` renderer
- * bindings. Both backends compose their public `Renderer` from these so the two surfaces cannot
- * drift: the font/image loader shapes, the output-format options, and the font-registration state
- * machine live here once. The concrete `Font`/`ImageSource`/`ByteBuf`/`RegisteredFamily` shapes
- * mirror each backend's generated types field-for-field; the register callback wiring in each
- * backend fails to compile if they diverge.
- */
 
 /**
  * What a wasm binding returns at once and a native one later.
@@ -25,45 +12,6 @@ import { unicodeRangeOf } from "./unicode-range";
  * @internal
  */
 export type Awaitable<T> = T | Promise<T>;
-
-/**
- * Font byte payloads accepted across environments.
- *
- * @internal
- */
-export type ByteBuf = Uint8Array | ArrayBuffer | Buffer;
-
-/** A font descriptor, matching each backend's generated `FontDetails`. */
-export type FontDetails = {
-  name?: string;
-  data: ByteBuf;
-  weight?: number;
-  style?: "normal" | "italic" | "oblique" | `oblique ${number}deg` | (string & {});
-  /**
-   * Inclusive codepoint ranges the font serves, as `@font-face` `unicode-range`. Register each
-   * subset of a family under the same `name` with its own ranges.
-   */
-  unicodeRange?: [number, number][];
-  /** @deprecated Register under `name` with `unicodeRange` instead. */
-  subsetOf?: string;
-  /** @deprecated Ignored; `unicodeRange` decides which subset serves a codepoint. */
-  subsetRank?: number;
-  /**
-   * CSS generic family keyword this font resolves for, so stacks ending in e.g.
-   * `monospace` reach it without naming the family.
-   */
-  generic?: GenericFontFamily;
-};
-
-/** A registered font, either detailed or raw bytes. */
-export type Font = FontDetails | ByteBuf;
-
-/** An image source with its URL and raw bytes, matching each backend's generated `ImageSource`. */
-export type ImageSource = {
-  src: string;
-  data: ByteBuf;
-  cache?: CacheMode;
-};
 
 /**
  * A font family produced by `registerFont`. Only `name` is read here; backends keep the full type.
@@ -144,16 +92,6 @@ export type AnimationOutputFormatOptions =
   | { format: "apng" }
   | { format: "gif" };
 
-/** The wrapper-managed extras every render entry point accepts on top of the binding options. */
-type RenderExtras = Omit<PrepareExtras, "images"> & { images?: ImagesInput };
-
-/**
- * The binding options the wrapper sets for a render, which its public options leave out.
- *
- * @internal
- */
-export type WrapperOptions = "images" | "fontScope";
-
 /**
  * The fonts one render sees, as a document's one `FontFaceSet` holds its faces and marks the ones
  * that failed.
@@ -176,52 +114,6 @@ export type FontScope = {
 export function fontScope(listed: string[] | undefined, failed: string[]): FontScope {
   return { ...(listed ? { listed } : {}), ...(failed.length > 0 ? { failed } : {}) };
 }
-
-/**
- * Public `render`/`measure` options for a backend whose binding options are {@link TInternal}.
- *
- * @internal
- */
-export type BackendRenderOptions<TInternal> = Omit<
-  TInternal,
-  WrapperOptions | "format" | "quality" | "lossless"
-> &
-  OutputFormatOptions &
-  RenderExtras;
-
-/** An animation's scenes and options, besides what a render loads, for a backend whose binding options are {@link TInternal}. */
-type AnimationLayout<TInternal extends { scenes: { node: unknown }[] }> = Omit<
-  TInternal,
-  WrapperOptions | "format" | "quality" | "lossless" | "scenes"
-> & {
-  /** The scenes to render in order, each a node tree or HTML markup. */
-  scenes: (Omit<TInternal["scenes"][number], "node"> & {
-    node: Exclude<TInternal["scenes"][number]["node"], JsonSource>;
-  })[];
-} & AnimationOutputFormatOptions;
-
-/**
- * Public `renderAnimation` options for a backend whose binding options are {@link TInternal}.
- *
- * @internal
- */
-export type BackendAnimationOptions<TInternal extends { scenes: { node: unknown }[] }> =
-  AnimationLayout<TInternal> & RenderExtras;
-
-/**
- * Public `prepareAnimation` options for a backend whose binding options are {@link TInternal}.
- *
- * @internal
- */
-export type BackendPrepareAnimationOptions<TInternal extends { scenes: { node: unknown }[] }> =
-  AnimationLayout<TInternal> & PrepareExtras;
-
-/**
- * Public `renderSvg` options for a backend whose binding options are {@link TInternal}.
- *
- * @internal
- */
-export type BackendSvgOptions<TInternal> = Omit<TInternal, WrapperOptions> & RenderExtras;
 
 function isBuffer(data: unknown): data is ByteBuf {
   return (

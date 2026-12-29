@@ -10,6 +10,7 @@ use std::{
 };
 
 use pdf_writer::types::AssociationKind;
+use serde::{Deserialize, Deserializer, de};
 use takumi_core::{
   Fonts,
   error::Error as TakumiError,
@@ -598,19 +599,23 @@ impl PageBand {
 }
 
 /// A file attached to the document.
-#[derive(Clone)]
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Attachment {
   /// The file name in the PDF, e.g. `factur-x.xml`.
   pub name: String,
   /// The file's bytes.
+  #[serde(deserialize_with = "attachment_bytes")]
   pub data: Vec<u8>,
   /// IANA media type, e.g. `application/xml`.
   pub mime_type: Option<String>,
   /// Human-readable description.
   pub description: Option<String>,
   /// How the file relates to the document (the PDF/A-3 AFRelationship).
+  #[serde(default, deserialize_with = "null_default")]
   pub relationship: AttachmentRelationship,
   /// Modification date; falls back to [`PdfMetadata::creation_date`].
+  #[serde(default, deserialize_with = "modification_date")]
   pub modification_date: Option<PdfDate>,
 }
 
@@ -643,7 +648,8 @@ impl Attachment {
 }
 
 /// How an attached file relates to the document it is embedded in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum AttachmentRelationship {
   /// The document was created from this file.
   Source,
@@ -672,29 +678,34 @@ impl AttachmentRelationship {
 
 /// Document metadata for the PDF's info dictionary. [`PdfOptions::lang`]
 /// doubles as the metadata language.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PdfMetadata {
   /// The document title.
   pub title: Option<String>,
   /// The document description (the info dictionary's subject).
   pub description: Option<String>,
   /// The document authors.
+  #[serde(default, deserialize_with = "null_default")]
   pub authors: Vec<String>,
   /// The document keywords.
+  #[serde(default, deserialize_with = "null_default")]
   pub keywords: Vec<String>,
   /// The tool that created the source document.
   pub creator: Option<String>,
   /// The document creation date. PDF/A output requires one when metadata is set,
   /// or a language on tagged output. Supplying it keeps output deterministic.
+  #[serde(default, deserialize_with = "creation_date")]
   pub creation_date: Option<PdfDate>,
   /// Custom XMP schemas written into the packet, for metadata the renderer
   /// knows nothing about, e.g. the `fx:` properties a Factur-X invoice needs.
+  #[serde(default, deserialize_with = "null_default")]
   pub xmp: Vec<XmpSchema>,
 }
 
 /// A namespace written into the XMP packet, with the schema description PDF/A
 /// requires for it.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Deserialize)]
 pub struct XmpSchema {
   /// Human-readable name, e.g. `Factur-X PDF/A Extension`.
   pub name: String,
@@ -708,7 +719,7 @@ pub struct XmpSchema {
 }
 
 /// A property of an [`XmpSchema`].
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Deserialize)]
 pub struct XmpProperty {
   /// Property name, e.g. `DocumentFileName`.
   pub name: String,
@@ -804,6 +815,45 @@ impl PdfMetadata {
     }
     Ok(result)
   }
+}
+
+fn attachment_bytes<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<u8>, D::Error> {
+  #[derive(Deserialize)]
+  #[serde(untagged)]
+  enum Data {
+    Bytes(serde_bytes::ByteBuf),
+    Text(String),
+  }
+  Ok(match Data::deserialize(input)? {
+    Data::Bytes(bytes) => bytes.into_vec(),
+    Data::Text(text) => text.into_bytes(),
+  })
+}
+
+fn null_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
+  input: D,
+) -> Result<T, D::Error> {
+  Ok(Option::<T>::deserialize(input)?.unwrap_or_default())
+}
+
+fn creation_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<PdfDate>, D::Error> {
+  date(input, "creationDate")
+}
+
+fn modification_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<PdfDate>, D::Error> {
+  date(input, "modificationDate")
+}
+
+fn date<'de, D: Deserializer<'de>>(input: D, name: &str) -> Result<Option<PdfDate>, D::Error> {
+  Option::<String>::deserialize(input)?
+    .map(|value| {
+      PdfDate::parse(&value).ok_or_else(|| {
+        de::Error::custom(format!(
+          "invalid {name}: expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss][Z|±HH:MM]"
+        ))
+      })
+    })
+    .transpose()
 }
 
 impl PdfDate {
