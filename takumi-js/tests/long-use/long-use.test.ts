@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { render, renderAnimation } from "../../src";
@@ -8,6 +9,10 @@ import { type Backend, documentOf, mix, rendererFactory } from "./documents";
 // stands for long use. `LONG_USE_SECONDS=600 bun test tests/long-use` runs it for longer.
 const seconds = Number(process.env.LONG_USE_SECONDS ?? 40);
 const allowedGrowth = 64 * 1024 * 1024;
+
+if (!(seconds > 0 && Number.isFinite(seconds))) {
+  throw new Error("LONG_USE_SECONDS must be a positive number");
+}
 
 const megabytes = (bytes: number) => Math.round(bytes / 1024 / 1024);
 
@@ -32,8 +37,9 @@ async function useRoughly(backend: Backend) {
 
   const count = { renders: 0, aborted: 0, refused: 0, workers: 0, renderers: 1 };
   const wrong = new Set<number>();
-  const start = performance.now();
-  const elapsed = () => (performance.now() - start) / 1000;
+  const failures: unknown[] = [];
+  const end = performance.now() + seconds * 1000;
+  const running = () => failures.length === 0 && performance.now() < end;
   let next = known.length;
 
   const steps = [
@@ -42,7 +48,7 @@ async function useRoughly(backend: Backend) {
       try {
         await draw(seed, signal);
       } catch (error) {
-        if (!signal.aborted) {
+        if (!(error instanceof DOMException && error.name === "TimeoutError")) {
           throw error;
         }
         count.aborted++;
@@ -66,8 +72,14 @@ async function useRoughly(backend: Backend) {
     },
   ];
 
+  const compare = async (seed: number) => {
+    if (!Buffer.from(known[seed] ?? []).equals(await draw(seed))) {
+      wrong.add(seed);
+    }
+  };
+
   const user = async () => {
-    while (elapsed() < seconds) {
+    while (running()) {
       const seed = next++;
       const bits = mix(seed);
       const step = steps[bits % 20];
@@ -75,10 +87,7 @@ async function useRoughly(backend: Backend) {
       if (step) {
         await step(seed);
       } else if (bits % 3 === 0) {
-        const again = (bits >>> 8) % known.length;
-        if (!Buffer.from(known[again] ?? []).equals(await draw(again))) {
-          wrong.add(again);
-        }
+        await compare((bits >>> 8) % known.length);
       } else {
         await draw(seed);
       }
@@ -94,15 +103,18 @@ async function useRoughly(backend: Backend) {
     }
   };
 
-  const failures: unknown[] = [];
   const terminateWorkers = async () => {
-    while (elapsed() < seconds) {
+    while (running()) {
       const worker = new Worker(new URL("./worker.ts", import.meta.url), {
         workerData: { backend, seed: 1e8 + count.workers * 1e5 },
       });
-      worker.on("error", (error) => failures.push(error));
-      await sleep(400 + (mix(count.workers) % 900));
-      await worker.terminate();
+      try {
+        await once(worker, "message", { signal: AbortSignal.timeout(30_000) });
+        worker.on("error", (error) => failures.push(error));
+        await sleep(mix(count.workers) % 900);
+      } finally {
+        await worker.terminate();
+      }
       count.workers++;
     }
   };
@@ -113,8 +125,14 @@ async function useRoughly(backend: Backend) {
     settled = memory();
   };
 
-  await Promise.all([user(), user(), user(), user(), terminateWorkers(), settle()]);
+  // Every task ends before the test does, so a failure cannot disturb the next one.
+  const tasks = [user(), user(), user(), user(), terminateWorkers(), settle()];
+  await Promise.all(tasks.map((task) => task.catch((error) => failures.push(error))));
   const growth = memory() - settled;
+
+  for (const seed of known.keys()) {
+    await compare(seed);
+  }
 
   console.log(
     `${backend}: ${JSON.stringify(count)}, ${megabytes(settled)} MB halfway, ${megabytes(growth)} MB more at the end`,
