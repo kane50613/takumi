@@ -6,8 +6,6 @@ use std::cell::RefCell;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-#[cfg(feature = "fragmentation")]
-use crate::layout::page_sizes::{PageSizer, PageSizes};
 use crate::{
   context::RenderContext,
   error::{Error, Result},
@@ -29,6 +27,12 @@ use crate::{
   sort_key::{sort_by, sort_by_key},
   style::{Affine, BlurType, ComputedStyle, Display, Float, expand_filter_bounds},
   viewport::Viewport,
+};
+#[cfg(feature = "fragmentation")]
+use crate::{
+  layout::page_sizes::{PageSizer, PageSizes},
+  paint_chunk::ChunkPart,
+  painter::LineItem,
 };
 
 /// A node's resolved paint inputs.
@@ -107,6 +111,37 @@ impl NodePaint {
         None => results.fragment_layout(self.node_id, self.fragment_index)?,
       }
     })
+  }
+
+  /// Visits the named border boxes this paint owns, with the line of each inline fragment.
+  #[cfg(feature = "fragmentation")]
+  pub fn for_each_named_rect(
+    &self,
+    root: &RenderNode,
+    results: LayoutView<'_>,
+    mut visit: impl FnMut(&str, Point<f32>, Size<f32>, Option<(LineItem, f32)>),
+  ) {
+    let Some(node) = root.node_at_path(&self.path) else {
+      return;
+    };
+    let Ok(layout) = self.layout(results) else {
+      return;
+    };
+    if self.inline_layer.is_none()
+      && node.context.style.is_visible()
+      && let Some(id) = node.node.as_ref().and_then(|source| source.id())
+    {
+      visit(id, Point::ZERO, layout.size, None);
+    }
+    if self.inline_layer.is_some() || node.should_create_inline_layout() {
+      let content = OwnContent::of_paint(root, node, self);
+      let font_style = content.font_style(&node.context);
+      if let Some(items) = content.fragment_items(&font_style, layout) {
+        for (id, origin, size, line) in items.named_rects(&content) {
+          visit(id, origin, size, Some((line, layout.size.width)));
+        }
+      }
+    }
   }
 
   /// The fragment it paints placed in its box's fragments stitched together, from `results`.
@@ -1503,6 +1538,14 @@ enum PageReach {
 
 #[cfg(feature = "fragmentation")]
 impl PageReach {
+  /// A point on a page boundary must reach both pages until the page window assigns it.
+  fn marker(y: f32) -> Self {
+    Self::Span {
+      top: (y.floor() as i32).saturating_sub(1),
+      bottom: (y.ceil() as i32).saturating_add(1),
+    }
+  }
+
   fn union(self, other: Self) -> Self {
     match (self, other) {
       (Self::Empty, reach) | (reach, Self::Empty) => reach,
@@ -1536,12 +1579,24 @@ impl PageReach {
 impl SceneLayers {
   /// How far down the scene paints. A chunk under a filter paints as far as the filter spreads it,
   /// which the bounds of the effects around it hold.
-  fn reach(&self) -> PageReach {
+  fn reach(&self, markers: Option<(&RenderNode, LayoutView<'_>)>) -> PageReach {
     let mut reach = PageReach::Empty;
 
     for chunk in PaintChunk::in_paint_order(&self.contexts) {
       let mut effect = chunk.state().effect;
       let mut bounds = vec![chunk.node.paint_bounds];
+      if let Some((root, layout)) = markers
+        && chunk.part == ChunkPart::Content
+      {
+        chunk
+          .node
+          .for_each_named_rect(root, layout, |_, origin, size, _| {
+            if !size.has_area() {
+              let (_, y) = chunk.node.transform.transform_point(origin.x, origin.y);
+              reach = reach.union(PageReach::marker(y));
+            }
+          });
+      }
 
       while let Some(id) = effect {
         let node = self.properties.effect(id);
@@ -1566,10 +1621,32 @@ impl SceneLayers {
   }
 }
 
+#[cfg(feature = "fragmentation")]
+impl RenderNode {
+  fn has_ids(&self) -> bool {
+    let mut stack = vec![self];
+    while let Some(node) = stack.pop() {
+      if node
+        .node
+        .as_ref()
+        .is_some_and(|source| source.id().is_some())
+      {
+        return true;
+      }
+      if let Some(children) = &node.children {
+        stack.extend(children.iter());
+      }
+    }
+    false
+  }
+}
+
 /// Which root fragments paint on each page of a paged layout, kept up to date by [`Self::refresh`].
 #[cfg(feature = "fragmentation")]
 #[derive(Default)]
 pub struct PageWindows {
+  /// Whether any box in this tree can contribute a named marker.
+  has_ids: bool,
   /// How far each page's root fragment paints.
   reaches: Vec<PageReach>,
   /// The pages each page's scene needs to paint the boxes they defer to its containing blocks.
@@ -1594,6 +1671,9 @@ impl PageWindows {
     sizes: &PageSizes,
     final_pages: usize,
   ) -> Result<()> {
+    if self.reaches.is_empty() {
+      self.has_ids = root.has_ids();
+    }
     let laid = sizes.len();
     let stable = self.stable.min(self.reaches.len());
 
@@ -1632,7 +1712,8 @@ impl PageWindows {
       &page_roots(layout, sizes, &[page]),
       Some(&mut trace),
     )?;
-    let mut reach = layers.reach();
+    let markers = self.has_ids.then_some((root, layout));
+    let mut reach = layers.reach(markers);
     // Every fragment of a parent visits the boxes it hoists, so this page reaches those of the
     // parents it visits itself.
     let reached: FxHashSet<NodeId> = trace.out_of_flow.iter().map(|&(child, _)| child).collect();
@@ -1666,8 +1747,9 @@ impl PageWindows {
     if !self.needs[page].is_empty() {
       let pages = self.pages_of(page);
 
-      reach = reach
-        .union(build_layers(root, layout, true, &page_roots(layout, sizes, &pages), None)?.reach());
+      reach = reach.union(
+        build_layers(root, layout, true, &page_roots(layout, sizes, &pages), None)?.reach(markers),
+      );
     } else {
       let measured = self.measured.get_mut();
 
@@ -1700,12 +1782,11 @@ impl PageWindows {
 
     let top = sizes.top(page);
     let bottom = top + sizes.size(page).height;
-    // The page owns its layout markers even when nothing on it has paint bounds.
     let reaching = self
       .reaches
       .iter()
       .enumerate()
-      .filter(|&(index, reach)| index == page || reach.intersects(top, bottom))
+      .filter(|(_, reach)| reach.intersects(top, bottom))
       .map(|(page, _)| page);
 
     self.with_needs(reaching)
@@ -2130,6 +2211,8 @@ fn merge_bounds(left: Option<SceneBounds>, right: Option<SceneBounds>) -> Option
 
 #[cfg(test)]
 mod tests {
+  #[cfg(feature = "fragmentation")]
+  use super::{PageReach, PageSizes, PageWindows};
   use super::{Scene, SceneBounds, merge_bounds};
   use crate::{
     geometry::{Point, Size},
@@ -2138,6 +2221,23 @@ mod tests {
     style::Affine,
     viewport::Viewport,
   };
+
+  #[cfg(feature = "fragmentation")]
+  #[test]
+  fn a_marker_keeps_its_source_page_until_the_destination_is_drawn() {
+    let sizes = PageSizes::uniform(Size::new(320.0, 192.0), 3);
+    let mut windows = PageWindows {
+      reaches: vec![PageReach::marker(192.0), PageReach::Empty, PageReach::Empty],
+      needs: vec![Vec::new(); 3],
+      stable: 3,
+      ..PageWindows::default()
+    };
+
+    assert_eq!(windows.pages_reaching(&sizes, 0), [0]);
+    assert_eq!(windows.pages_reaching(&sizes, 1), [0]);
+    assert_eq!(windows.releasable_pages(&sizes, 0, 1, |_| true), 0);
+    assert_eq!(windows.releasable_pages(&sizes, 0, 2, |_| true), 2);
+  }
 
   #[test]
   fn a_marker_paints_at_its_host_offset() {

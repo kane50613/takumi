@@ -3,9 +3,8 @@
 use takumi_core::{
   geometry::{Point, Rect, Size},
   paint_property::{ClipId, ClipKind, PropertyTrees},
-  painter::{FillShape, LineItem, OwnContent},
+  painter::{FillShape, LineItem},
   scene::{NodePaint, SceneView},
-  style::Visibility,
 };
 
 use crate::{
@@ -65,32 +64,18 @@ impl DocumentState<'_> {
 
 impl PageRects<'_> {
   fn record(&mut self, scene: SceneView<'_>, paint: &NodePaint) {
-    let Some(node) = scene.root.node_at_path(&paint.path) else {
-      return;
-    };
-    let Ok(layout) = paint.layout(scene.results) else {
-      return;
-    };
-    if paint.inline_layer.is_none()
-      && let Some(id) = node.node.as_ref().and_then(|source| source.id())
-      && node.context.style.inherited_data.visibility == Visibility::Visible
-    {
-      self.push_box(id, paint, layout.size, scene.properties);
-    }
-    if paint.inline_layer.is_some() || node.should_create_inline_layout() {
-      let content = OwnContent::of_paint(scene.root, node, paint);
-      let font_style = content.font_style(&node.context);
-      if let Some(items) = content.fragment_items(&font_style, layout) {
+    paint.for_each_named_rect(scene.root, scene.results, |id, origin, size, line| {
+      if let Some((line, width)) = line {
         let frame = LineFrame {
           transform: paint.transform,
           left: 0.0,
-          right: layout.size.width,
+          right: width,
         };
-        for (id, origin, size, line) in items.named_rects(&content) {
-          self.push_line(id, paint, (origin, size), (line, frame), scene.properties);
-        }
+        self.push_line(id, paint, (origin, size), (line, frame), scene.properties);
+      } else {
+        self.push_box(id, paint, size, scene.properties);
       }
-    }
+    });
   }
 
   fn push_box(&mut self, id: &str, paint: &NodePaint, size: Size<f32>, properties: &PropertyTrees) {

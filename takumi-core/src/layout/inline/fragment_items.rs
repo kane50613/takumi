@@ -479,7 +479,7 @@ impl FragmentItems {
 
   /// Named fragments and their lines in the coordinates of the box that paints them.
   #[cfg(feature = "fragmentation")]
-  pub fn named_rects(
+  pub(crate) fn named_rects(
     &self,
     content: &OwnContent<'_>,
   ) -> impl Iterator<Item = (&str, Point<f32>, Size<f32>, LineItem)> {
