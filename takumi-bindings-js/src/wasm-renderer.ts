@@ -139,9 +139,10 @@ export class WasmRenderer<
   }
 
   /** The renderer and its fonts, made once the module has loaded. */
-  protected async ready(
-    { fonts, signal }: Pick<SourceExtras, "fonts" | "signal"> = {},
-  ): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
+  protected async ready({ fonts, signal }: Pick<SourceExtras, "fonts" | "signal"> = {}): Promise<{
+    inner: TInner;
+    fonts: FontRegistry<TFamily>;
+  }> {
     await Promise.all([this.load(signal), fonts]);
 
     return this.bind();

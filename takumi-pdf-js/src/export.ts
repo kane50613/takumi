@@ -508,7 +508,10 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
    * The returned size is the tree's own, not the space it was laid out
    * against: a box with `width: 100px` measures 100 wide on any page.
    */
-  measure(document: PreparedSource, options?: Pick<MeasureOptions, "signal">): Promise<MeasuredSize>;
+  measure(
+    document: PreparedSource,
+    options?: Pick<MeasureOptions, "signal">,
+  ): Promise<MeasuredSize>;
   measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
   async measure(
     node: PreparedSource | NodeInput,
@@ -584,11 +587,16 @@ export function render(
 }
 
 /** Measures with a lazily created shared {@link PdfRenderer}. */
-export function measure(document: PreparedSource, options?: Pick<MeasureOptions, "signal">): Promise<MeasuredSize>;
+export function measure(
+  document: PreparedSource,
+  options?: Pick<MeasureOptions, "signal">,
+): Promise<MeasuredSize>;
 export function measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
 export function measure(
   node: PreparedSource | NodeInput,
   options?: MeasureOptions,
 ): Promise<MeasuredSize> {
-  return node instanceof Prepared ? shared().measure(node, options) : shared().measure(node, options);
+  return node instanceof Prepared
+    ? shared().measure(node, options)
+    : shared().measure(node, options);
 }

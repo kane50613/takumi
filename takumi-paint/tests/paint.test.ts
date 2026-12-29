@@ -421,8 +421,9 @@ it("only prepare downloads images for graphemes", async () => {
   const src = "https://example.com/wave.svg";
   const options = { width: 100, height: 40, graphemeImages: { "👋": src } };
   const source = "<p>Hi 👋</p>";
-  const fetch = mock(async (_url: string) =>
-    new Response('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'),
+  const fetch = mock(
+    async (_url: string) =>
+      new Response('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'),
   );
   const globalFetch = spyOn(globalThis, "fetch");
   try {

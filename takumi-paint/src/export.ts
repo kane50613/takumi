@@ -184,7 +184,10 @@ export function prepare(node: NodeInput, options?: PrepareOptions): Promise<Prep
 }
 
 /** Paints with a lazily created shared {@link Painter}. */
-export function paint(document: PreparedSource, options?: Pick<PaintOptions, "signal">): Promise<PaintTree>;
+export function paint(
+  document: PreparedSource,
+  options?: Pick<PaintOptions, "signal">,
+): Promise<PaintTree>;
 export function paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
 export function paint(
   node: PreparedSource | NodeInput,
