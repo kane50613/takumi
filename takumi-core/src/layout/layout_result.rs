@@ -547,19 +547,4 @@ impl LayoutResult {
       BaselineSource::Last => self.last_baseline,
     }
   }
-
-  /// A layout that stopped at `bfc_block_offset`, which its container resolves and lays it out at
-  /// again.
-  pub(crate) fn aborted(
-    status: LayoutStatus,
-    bfc_block_offset: Option<LayoutUnit>,
-    is_pushed_by_floats: bool,
-  ) -> Self {
-    Self {
-      status,
-      bfc_block_offset,
-      is_pushed_by_floats,
-      ..Self::new(LogicalSize::default())
-    }
-  }
 }
