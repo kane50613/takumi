@@ -1295,8 +1295,7 @@ impl Emitter<'_> {
     }
   }
 
-  /// Draws a text-bearing box's runs, from the pre-built inline map when the node is in it (content
-  /// tree) or built on the fly (band trees).
+  /// Draws a text-bearing box's runs and the replaced boxes among them.
   fn emit_node_text(
     &mut self,
     (node, content): (&RenderNode, OwnContent<'_>),
