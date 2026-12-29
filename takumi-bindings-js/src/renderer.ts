@@ -6,25 +6,25 @@ import {
   extractFontBuffer,
   faceKey,
   fetchImagesSettled,
-  type FontLoader,
-  type ImagesInput,
   isBuffer,
-  type RegisteredFamilyLike,
-  resolveImageLoaders,
+  resolveSharedImages as resolveImageLoaders,
+  type SharedFamily as RegisteredFamilyLike,
+  type SharedFontLoader as FontLoader,
+  type SharedImagesInput as ImagesInput,
   toLoader,
   unicodeRangeOf,
 } from "@takumi-rs/helpers/renderer";
 import type { ByteBuf, Font, ImageSource } from "./image";
 export type { ByteBuf, Font, FontDetails, ImageSource } from "./image";
 export type {
-  AnimationOutputFormatOptions,
-  FontLoader,
-  ImageLoader,
-  ImagesInput,
-  OutputFormatOptions,
-  RegisteredFamilyLike,
+  SharedAnimationOutputFormat as AnimationOutputFormatOptions,
+  SharedFamily as RegisteredFamilyLike,
+  SharedFontLoader as FontLoader,
+  SharedImageLoader as ImageLoader,
+  SharedImagesInput as ImagesInput,
+  SharedOutputFormat as OutputFormatOptions,
 } from "@takumi-rs/helpers/renderer";
-export { resolveImageLoaders } from "@takumi-rs/helpers/renderer";
+export { resolveSharedImages as resolveImageLoaders } from "@takumi-rs/helpers/renderer";
 import type { ListedFont } from "./prepared";
 import { type WarningOptions, warnFontLoadFailed } from "./warning";
 
