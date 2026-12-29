@@ -48,6 +48,10 @@ pub(crate) enum LayoutStatus {
   /// A flex row grew to fit its items on the page, so the container lays out again with it.
   #[cfg(feature = "fragmentation")]
   NeedsRelayoutWithRowCrossSizeChanges,
+  /// The table box ended in this fragment, which its layout did not know up front, so it lays out
+  /// again without a header to repeat or block-end decorations to clone.
+  #[cfg(feature = "fragmentation")]
+  NeedsRelayoutAsLastTableBox,
 }
 
 /// Blink's `LogicalStaticPosition::InlineEdge`.

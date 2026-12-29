@@ -671,6 +671,7 @@ css/css-break/table/oof-in-cell-with-alignment-001.html
 css/css-break/table/oof-in-cell-with-alignment-003.html
 css/css-break/table/repeated-section/abspos-uncontained-text.html
 css/css-break/table/repeated-section/background-001.tentative.html
+css/css-break/table/repeated-section/fixedpos-in-footer-forced-break-print.html
 css/css-break/table/repeated-section/image.tentative.html
 css/css-break/table/table-cell-expansion-006.html
 css/css-break/table/table-collapsed-borders-paint-htb-ltr.html
