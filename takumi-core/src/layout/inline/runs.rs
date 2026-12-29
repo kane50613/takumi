@@ -9,12 +9,17 @@ use crate::{
       ExactFontMetrics, FontBlob, FontUnderline, PrimaryFontMetrics, RunFace, RunSynthesis,
       cap_height, em_box_descent, zero_inline_size,
     },
-    glyph::{ResolvedGlyphs, ResolvedOutlineGlyph},
+    glyph::{GlyphTable, ResolvedGlyphs, ResolvedOutlineGlyph},
   },
   style::{Affine, Color},
 };
 use skrifa::{FontRef, MetadataProvider, instance::LocationRef, raw::types::F2Dot14};
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{
+  cell::RefCell,
+  ops::{Deref, Range},
+  rc::Rc,
+  sync::Arc,
+};
 
 use super::{
   ImageGlyph, InlineBrush,
@@ -62,15 +67,6 @@ pub(super) fn glyph_skips_ink(text: &str, cluster: Range<usize>) -> bool {
     .is_none_or(skips_ink)
 }
 
-/// What every [`ShapedRun::same_face`] pair agrees on, which narrows the faces worth comparing.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct FaceKey {
-  font_id: u64,
-  font_index: u32,
-  font_size_bits: u32,
-  source_span_id: Option<u64>,
-}
-
 /// A shaped, positioned glyph run, which Blink's `TextFragmentPainter` paints. Owns everything
 /// both backends need to paint a run.
 #[derive(Clone)]
@@ -83,6 +79,25 @@ pub struct ShapedRun {
   pub baseline: f32,
   /// Total horizontal advance of the run.
   pub advance: f32,
+  /// Byte range of the run's source text within its inline layout's
+  /// [`BuiltInlineLayout::text`].
+  pub text_range: Range<usize>,
+  /// Each glyph's cluster bytes in the line's text, empty when unknown.
+  pub cluster_ranges: Vec<Range<usize>>,
+  /// What it draws in, whose fields read as its own.
+  pub face: Rc<TextFace>,
+}
+
+impl Deref for ShapedRun {
+  type Target = TextFace;
+
+  fn deref(&self) -> &TextFace {
+    &self.face
+  }
+}
+
+/// The font, metrics and brush runs draw in, which every run of a render drawing alike shares.
+pub struct TextFace {
   /// Paint attributes carried by the run.
   pub brush: InlineBrush,
   /// Vertical font metrics for the run.
@@ -91,11 +106,6 @@ pub struct ShapedRun {
   pub font_size: f32,
   /// Collection index for `skrifa::FontRef::from_index`, paired with [`Self::font_data`].
   pub font_index: u32,
-  /// Byte range of the run's source text within its inline layout's
-  /// [`BuiltInlineLayout::text`].
-  pub text_range: Range<usize>,
-  /// Each glyph's cluster bytes in the line's text, empty when unknown.
-  pub cluster_ranges: Vec<Range<usize>>,
   /// User-space variation coordinates the run was shaped at, e.g. `[(*b"wght", 700.0)]`.
   /// A consumer that re-reads the font must apply these or it gets the default instance.
   pub variations: Vec<([u8; 4], f32)>,
@@ -112,11 +122,13 @@ pub struct ShapedRun {
   pub(crate) image_glyph: Option<Rc<ImageGlyph>>,
   // Accessor, not a `pub` field: the backing font bytes stay out of the public API.
   pub(super) font_data: FontBlob,
+  /// The glyphs its runs draw, resolved once for ink and paint.
+  pub(super) glyph_table: RefCell<GlyphTable>,
 }
 
-impl ShapedRun {
+impl TextFace {
   /// The face its glyphs resolve against.
-  pub(crate) fn face(&self) -> RunFace<'_> {
+  pub(crate) fn run_face(&self) -> RunFace<'_> {
     RunFace {
       font_id: self.font_id(),
       font_index: self.font_index,
@@ -129,24 +141,13 @@ impl ShapedRun {
     }
   }
 
-  /// The key every run [`Self::same_face`] as this one shares.
-  pub(super) fn face_key(&self) -> FaceKey {
-    FaceKey {
-      font_id: self.font_id(),
-      font_index: self.font_index,
-      // Adding zero folds -0.0 into 0.0, which compare equal.
-      font_size_bits: (self.font_size + 0.0).to_bits(),
-      source_span_id: self.brush.source_span_id,
-    }
-  }
-
   /// Whether `other` draws in the same face, metrics, brush and symbol, wherever it draws.
   pub(super) fn same_face(&self, other: &Self) -> bool {
-    self.brush == other.brush
+    self.font_id() == other.font_id()
+      && self.brush == other.brush
       && self.metrics == other.metrics
       && self.font_size == other.font_size
       && self.font_index == other.font_index
-      && self.font_id() == other.font_id()
       && self.variations == other.variations
       && self.synthetic_bold == other.synthetic_bold
       && self.synthetic_skew == other.synthetic_skew
