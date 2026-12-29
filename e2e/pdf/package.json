@@ -17,7 +17,7 @@
     "react-dom": "^19.2.8",
     "takumi-pdf": "file:.packs/takumi-pdf.tgz",
     "typescript": "7.0.2",
-    "vite": "8.3.5"
+    "vite": "8.3.7"
   },
   "overrides": {
     "@takumi-rs/core": "file:.packs/core.tgz",
