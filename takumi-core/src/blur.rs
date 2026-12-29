@@ -12,7 +12,10 @@ use std::{array, mem};
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
-use crate::geometry::{Placement, Point, Size};
+use crate::{
+  cpu::dispatch,
+  geometry::{Placement, Point, Size},
+};
 
 /// Smallest sigma that blurs, Skia's `SkBlurEngine::IsEffectivelyIdentity`.
 pub const MIN_SIGMA: f32 = 0.03;
@@ -332,18 +335,23 @@ impl Pass {
     let columns = (x.0 - rect[0].0) as usize..(x.1 - rect[0].0) as usize;
     let init = || Rows::new(input, self.ops, weights, x);
     let work = |rows: &mut Rows<'_, N>, (band, pixels): (usize, &mut [[u8; N]])| {
-      let top = rect[1].0 + (band * BAND_ROWS) as i64;
+      dispatch(
+        #[inline(always)]
+        || {
+          let top = rect[1].0 + (band * BAND_ROWS) as i64;
 
-      for (row_y, row) in (top..).zip(pixels.chunks_exact_mut(width)) {
-        if x.is_empty() || !y.contains(row_y) {
-          row.fill([0; N]);
-          continue;
-        }
+          for (row_y, row) in (top..).zip(pixels.chunks_exact_mut(width)) {
+            if x.is_empty() || !y.contains(row_y) {
+              row.fill([0; N]);
+              continue;
+            }
 
-        row[..columns.start].fill([0; N]);
-        rows.row(row_y, &mut row[columns.clone()]);
-        row[columns.end..].fill([0; N]);
-      }
+            row[..columns.start].fill([0; N]);
+            rows.row(row_y, &mut row[columns.clone()]);
+            row[columns.end..].fill([0; N]);
+          }
+        },
+      );
     };
 
     #[cfg(feature = "rayon")]
@@ -477,6 +485,7 @@ impl<'a, const N: usize> Rows<'a, N> {
   }
 
   /// Computes output row `y` into `out`.
+  #[inline(always)]
   #[optimize(speed)]
   fn row(&mut self, y: i64, out: &mut [[u8; N]]) {
     let (top, count) = self.ops[1].rows(y, self.weights[1]);
@@ -514,6 +523,7 @@ impl<'a, const N: usize> Rows<'a, N> {
   }
 
   /// Writes the horizontal result for input row `y` to the head of the ring.
+  #[inline(always)]
   #[optimize(speed)]
   fn horizontal(&mut self, y: i64) {
     let Self {
@@ -894,6 +904,23 @@ mod tests {
     Axis, Image, Layout, Op, Placement, Point, Rows, Size, Span, blur_alpha, blur_alpha_region,
     blur_rgba_axes, reach, spans,
   };
+  #[cfg(target_arch = "x86_64")]
+  use crate::cpu::at_each_level;
+
+  #[cfg(target_arch = "x86_64")]
+  #[test]
+  fn blur_is_the_same_at_each_vector_width() {
+    let results = at_each_level(|| {
+      let mut pixels: Vec<_> = (0_u32..257 * 170)
+        .map(|i| i.wrapping_mul(0x9e37_79b9).to_le_bytes())
+        .collect();
+
+      blur_rgba_axes(&mut pixels, 257, 170, Point { x: 3.5, y: 2.0 });
+      pixels
+    });
+
+    assert!(results.windows(2).all(|pair| pair[0] == pair[1]));
+  }
 
   #[test]
   fn reused_blur_rows_match_fresh_rows_across_band_boundaries_and_jumps() {
