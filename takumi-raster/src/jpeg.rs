@@ -1,7 +1,10 @@
 //! Baseline JPEG with adaptive AC quantization and optimized Huffman tables, ITU T.81.
 //! <https://www.w3.org/Graphics/JPEG/itu-t81.pdf>
 
-use std::io::{self, Write};
+use std::{
+  array,
+  io::{self, Write},
+};
 
 /// Most tokens held before the Huffman tables are settled, 16 MB of them. A larger picture codes
 /// the rest with the tables its first part gave, in constant memory.
@@ -95,25 +98,12 @@ struct Picture<'a> {
 }
 
 impl Picture<'_> {
-  /// The 8x8 pixels at `(x, y)`, with the last row and column repeated past the edges.
-  #[inline(always)]
-  fn block(&self, x: usize, y: usize) -> [[u8; 4]; 64] {
-    let mut block = [[0; 4]; 64];
-
-    for (row, out) in block.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+  /// Eight rows with the last repeated below the bottom edge.
+  fn rows(&self, y: usize) -> [&[[u8; 4]]; 8] {
+    array::from_fn(|row| {
       let start = (y + row).min(self.height - 1) * self.width;
-      let pixels = &self.pixels[start..start + self.width];
-
-      if let Some(pixels) = pixels[x..].first_chunk::<8>() {
-        *out = *pixels;
-      } else {
-        for (column, out) in out.iter_mut().enumerate() {
-          *out = pixels[(x + column).min(self.width - 1)];
-        }
-      }
-    }
-
-    block
+      &self.pixels[start..start + self.width]
+    })
   }
 }
 
@@ -225,6 +215,15 @@ enum Table {
 }
 
 impl Table {
+  #[inline(always)]
+  fn component(index: usize) -> (Self, Self) {
+    if index == 0 {
+      (Self::LumaDc, Self::LumaAc)
+    } else {
+      (Self::ChromaDc, Self::ChromaAc)
+    }
+  }
+
   const ALL: [Self; 4] = [Self::LumaDc, Self::LumaAc, Self::ChromaDc, Self::ChromaAc];
 
   /// The class and slot a Huffman segment names the table by.
@@ -292,50 +291,67 @@ impl BlockCoder {
     quant: &[QuantTable; 2],
     tokens: &mut Tokens,
   ) {
-    let mut flat_color = None;
+    let rows = picture.rows(y);
+    let mut previous = None;
 
     for x in (0..picture.width).step_by(8) {
-      let pixels = picture.block(x, y);
-      let color = u32::from_le_bytes(pixels[0]) << 8;
-      let difference = pixels.iter().fold(0, |all, &pixel| {
-        all | (u32::from_le_bytes(pixel) << 8 ^ color)
-      });
-      let is_flat = difference == 0;
+      let mut edge = [[[0; 4]; 8]; 8];
+      let block = if x + 8 <= picture.width {
+        rows.map(|row| &row.as_chunks::<8>().0[x / 8])
+      } else {
+        for (out, row) in edge.iter_mut().zip(rows) {
+          let tail = &row[x..];
+          out.fill(tail[tail.len() - 1]);
+          out[..tail.len()].copy_from_slice(tail);
+        }
+        edge.each_ref()
+      };
+      let color = u32::from_le_bytes(block[0][0]) << 8;
+      let mut difference = 0;
+      for row in block {
+        for &pixel in row {
+          difference |= u32::from_le_bytes(pixel) << 8 ^ color;
+        }
+      }
 
-      if is_flat && flat_color == Some(color) {
-        for (dc, ac) in [(Table::LumaDc, Table::LumaAc)]
-          .into_iter()
-          .chain([(Table::ChromaDc, Table::ChromaAc); 2])
-        {
-          tokens.push(dc, 0, 0);
+      if difference == 0 {
+        let values = ycc_from_rgb(&[block[0][0]]);
+        for (component, [sample]) in values.into_iter().enumerate() {
+          let (dc, ac) = Table::component(component);
+          let delta = if previous == Some(color) {
+            0
+          } else {
+            let step = i32::from(quant[component.min(1)].steps[0]);
+            let value = i32::from(sample) * 8;
+            let value = value.signum() * ((value.abs() + step / 2) / step);
+            let delta = value - i32::from(self.dc[component]);
+            self.dc[component] = value as i16;
+            delta
+          };
+          tokens.push(dc, 0, delta);
           tokens.push(ac, 0, 0);
         }
+        previous = Some(color);
         continue;
       }
-      flat_color = is_flat.then_some(color);
-
-      for (component, mut block) in ycc_from_rgb(&pixels).into_iter().enumerate() {
-        let quant = &quant[component.min(1)];
-
-        if is_flat {
-          block = flat_transform(block[0]);
-        } else {
-          transform(&mut block);
+      previous = None;
+      let mut planes = [[0; 64]; 3];
+      for (row, pixels) in block.into_iter().enumerate() {
+        for (plane, values) in planes.iter_mut().zip(ycc_from_rgb(pixels)) {
+          plane[row * 8..][..8].copy_from_slice(&values);
         }
-        quant.quantize(&mut block);
-        self.push_block(component, &block, tokens);
+      }
+      for (component, plane) in planes.iter_mut().enumerate() {
+        transform(plane);
+        quant[component.min(1)].quantize(plane);
+        self.push_block(component, plane, tokens);
       }
     }
   }
 
   #[inline(always)]
   fn push_block(&mut self, component: usize, block: &Block, tokens: &mut Tokens) {
-    let (dc, ac) = if component == 0 {
-      (Table::LumaDc, Table::LumaAc)
-    } else {
-      (Table::ChromaDc, Table::ChromaAc)
-    };
-
+    let (dc, ac) = Table::component(component);
     tokens.push(dc, 0, i32::from(block[0]) - i32::from(self.dc[component]));
     self.dc[component] = block[0];
 
@@ -387,10 +403,10 @@ fn nonzero_in_zigzag(block: &Block) -> u64 {
 /// `jccolor.c`'s conversion, less the 128 the transform takes off.
 /// <https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/src/jccolor.c>
 #[inline(always)]
-fn ycc_from_rgb(pixels: &[[u8; 4]; 64]) -> [Block; 3] {
-  let (mut luma, mut blue, mut red) = ([0; 64], [0; 64], [0; 64]);
+fn ycc_from_rgb<const N: usize>(pixels: &[[u8; 4]; N]) -> [[i16; N]; 3] {
+  let (mut luma, mut blue, mut red) = ([0; N], [0; N], [0; N]);
 
-  for index in 0..64 {
+  for index in 0..N {
     let [r, g, b, _] = pixels[index].map(i16::from);
     // Each factor fits 16 bits, so those of 2^15 and more are split in two.
     let mul = |value: i16, by: i16| i32::from(value) * i32::from(by);
@@ -406,15 +422,6 @@ fn ycc_from_rgb(pixels: &[[u8; 4]; 64]) -> [Block; 3] {
   }
 
   [luma, blue, red]
-}
-
-/// What [`transform`] makes of a block of one value.
-#[inline(always)]
-fn flat_transform(value: i16) -> Block {
-  let mut block = [0; 64];
-
-  block[0] = value * 64;
-  block
 }
 
 /// The cosine transform of `jpeg_fdct_islow`, along the rows and then the columns.
@@ -505,7 +512,8 @@ fn transpose(mut block: Block) -> Block {
 /// The file as written so far, up to its coded blocks.
 struct Scan {
   bytes: Vec<u8>,
-  /// The code of each symbol by bits 16 to 25 of its token, and its length from bit 16.
+  /// A code shifted past its value bits, with the total length from bit 26.
+  /// AC has up to 16 code and 10 value bits. DC has only 12 symbols and up to 11 value bits.
   codes: Box<[u32; 1024]>,
   /// The last `count` bits are yet to be written.
   bits: u64,
@@ -549,7 +557,8 @@ impl Scan {
 
       for (length, &count) in (1..).zip(&lengths) {
         for &symbol in next.by_ref().take(count.into()) {
-          scan.codes[base + usize::from(symbol)] = length << 16 | code;
+          let size = u32::from(symbol & 15);
+          scan.codes[base + usize::from(symbol)] = (length + size) << 26 | code << size;
           code += 1;
         }
         code <<= 1;
@@ -577,12 +586,8 @@ impl Scan {
 
     for token in tokens.list.drain(..) {
       let code = self.codes[(token >> 16) as usize & 1023];
-      let size = token >> 16 & 15;
 
-      self.put(
-        (code & 0xFFFF) << size | token & 0xFFFF,
-        (code >> 16) + size,
-      );
+      self.put((code & ((1 << 26) - 1)) | token & 0xFFFF, code >> 26);
     }
   }
 
@@ -636,31 +641,45 @@ fn huffman_code(counts: &[u32]) -> ([u8; 16], Vec<u8>) {
   const MAX_LENGTH: usize = 257;
 
   // Symbol 256 takes the code of all ones, which T.81 leaves unused.
-  let mut weights: Vec<u64> = counts.iter().copied().map(u64::from).chain([1]).collect();
-  let mut lengths = vec![0usize; weights.len()];
-  // Each tree, as the symbols in it, under its first symbol.
-  let mut trees: Vec<Vec<usize>> = (0..weights.len()).map(|symbol| vec![symbol]).collect();
+  let mut weights = [0u64; MAX_LENGTH];
+  let mut lengths = [0usize; MAX_LENGTH];
+  let mut next = [MAX_LENGTH; MAX_LENGTH];
 
+  for (weight, &count) in weights.iter_mut().zip(counts) {
+    *weight = u64::from(count);
+  }
+  weights[256] = 1;
   loop {
-    // The lightest tree, the last of those that weigh the same.
-    let lightest = |weights: &[u64], except: Option<usize>| {
-      (0..weights.len())
-        .rev()
-        .filter(|&tree| weights[tree] > 0 && Some(tree) != except)
-        .min_by_key(|&tree| weights[tree])
-    };
-    let Some(first) = lightest(&weights, None) else {
+    // Break ties in favor of the higher symbol.
+    let (mut first, mut second) = (MAX_LENGTH, MAX_LENGTH);
+    let (mut lightest, mut runner_up) = (u64::MAX, u64::MAX);
+    for (index, &weight) in weights.iter().enumerate() {
+      if weight == 0 {
+        continue;
+      }
+      if weight <= lightest {
+        (second, runner_up) = (first, lightest);
+        (first, lightest) = (index, weight);
+      } else if weight <= runner_up {
+        (second, runner_up) = (index, weight);
+      }
+    }
+    if second == MAX_LENGTH {
       break;
-    };
-    let Some(second) = lightest(&weights, Some(first)) else {
-      break;
-    };
-    let joined = std::mem::take(&mut trees[second]);
+    }
+    weights[first] += weights[second];
+    weights[second] = 0;
 
-    weights[first] += std::mem::take(&mut weights[second]);
-    trees[first].extend(joined);
-    for &symbol in &trees[first] {
-      lengths[symbol] += 1;
+    // Each tree is a list of symbols rooted at its first symbol.
+    while next[first] != MAX_LENGTH {
+      lengths[first] += 1;
+      first = next[first];
+    }
+    lengths[first] += 1;
+    next[first] = second;
+    while second != MAX_LENGTH {
+      lengths[second] += 1;
+      second = next[second];
     }
   }
 
@@ -709,7 +728,10 @@ fn huffman_code(counts: &[u32]) -> ([u8; 16], Vec<u8>) {
 mod tests {
   use takumi_core::resources::image::ImageSource;
 
-  use super::write_holding;
+  use super::{
+    BlockCoder, CHROMA_QUANT, LUMA_QUANT, Picture, QuantTable, Tokens, transform, write_holding,
+    ycc_from_rgb,
+  };
 
   /// The RGBA of a file the `cjpeg` references were made from.
   fn rgba() -> Vec<u8> {
@@ -731,6 +753,30 @@ mod tests {
   #[test]
   fn adaptive_quantization_matches_reference() {
     assert!(write(usize::MAX) == include_bytes!("../../takumi-core/tests/jpeg/adaptive.jpg"));
+  }
+
+  #[test]
+  fn solid_blocks_match_the_full_transform_at_every_quality() {
+    let mut coder = BlockCoder::default();
+    let pixels = [[17, 64, 230, 255]; 64];
+    let picture = Picture {
+      pixels: &pixels,
+      width: 8,
+      height: 8,
+    };
+    for quality in 1..=100 {
+      let quant = [LUMA_QUANT, CHROMA_QUANT].map(|table| QuantTable::new(&table, quality));
+      let mut reference = BlockCoder { dc: coder.dc };
+      let mut expected = Tokens::default();
+      let mut actual = Tokens::default();
+      for (component, mut block) in ycc_from_rgb(&pixels).into_iter().enumerate() {
+        transform(&mut block);
+        quant[component.min(1)].quantize(&mut block);
+        reference.push_block(component, &block, &mut expected);
+      }
+      coder.read_row(&picture, 0, &quant, &mut actual);
+      assert_eq!(actual.list, expected.list, "quality {quality}");
+    }
   }
 
   #[test]
