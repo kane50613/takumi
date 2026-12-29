@@ -410,9 +410,9 @@ impl<'i> QualifiedRuleParser<'i> for KeyframeRuleParser {
     }
     let set = declarations.longhands();
 
-    for warning in dropped.report(&set, &mut declarations.ignored) {
-      self.warnings.matched(&warning);
-    }
+    self
+      .warnings
+      .replay(&dropped.report(&set, &mut declarations.ignored));
 
     Ok(KeyframeRule {
       offsets,
@@ -489,9 +489,9 @@ impl RuleParser {
     for nested in recover(StyleSheetParser::new(input, self), lossy, &mut dropped) {
       fragment.extend(nested?);
     }
-    for warning in dropped.report(&PropertyMask::new(), &mut fragment.ignored) {
-      self.warnings.matched(&warning);
-    }
+    self
+      .warnings
+      .replay(&dropped.report(&PropertyMask::new(), &mut fragment.ignored));
 
     Ok(fragment)
   }
@@ -692,9 +692,9 @@ impl NestingContext<'_> {
     }
     let mut ignored = Vec::new();
 
-    for warning in dropped.report(&PropertyMask::new(), &mut ignored) {
-      self.warnings.matched(&warning);
-    }
+    self
+      .warnings
+      .replay(&dropped.report(&PropertyMask::new(), &mut ignored));
     for keyframe in &mut keyframes {
       ignored.extend(take(&mut keyframe.declarations.ignored));
     }
@@ -1211,7 +1211,7 @@ impl<'i> AtRuleParser<'i> for RuleParser {
       AtRulePrelude::Page(selector) => Ok(StyleSheetFragment {
         page_rules: vec![PageRule {
           layer: self.current_layer.clone(),
-          ..PageRule::parse(selector, input)
+          ..PageRule::parse(selector, input, &self.warnings)
         }],
         ..StyleSheetFragment::default()
       }),

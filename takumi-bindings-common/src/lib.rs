@@ -521,7 +521,7 @@ pub fn stylesheet(
   }
 
   let mut extended = (*sheet).clone();
-  extended.extend_keyframes(keyframes);
+  extended.extend_keyframes_with_warnings(keyframes, warnings);
   Ok(Arc::new(extended))
 }
 

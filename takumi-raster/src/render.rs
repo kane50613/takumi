@@ -1,6 +1,6 @@
 use std::{collections::HashMap, mem, rc::Rc, sync::Arc};
 
-use takumi_core::diagnostics::{AnimationWarnings, FrameWarnings, Warnings};
+use takumi_core::diagnostics::{Warning, Warnings};
 pub use takumi_core::layout::{
   measure::{MeasuredNode, MeasuredTextRun},
   needs::RenderNeeds,
@@ -24,7 +24,7 @@ use crate::{
   layout::{
     inline::GraphemeImages,
     node::Node,
-    omissions::Omissions,
+    omissions,
     tree::{LayoutResults, RenderNode},
   },
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
@@ -125,7 +125,7 @@ pub struct SequentialScene<'g> {
 impl RenderOptions<'_> {
   /// The render context a node lays out under, taking these options' images.
   pub fn take_render_context(&mut self) -> RenderContext {
-    self.context_with_warnings(&Warnings::default())
+    self.context_with_warnings(&Warnings::log())
   }
   fn context_with_warnings(&mut self, warnings: &Warnings) -> RenderContext {
     let images = Rc::new(mem::take(&mut self.images));
@@ -169,7 +169,7 @@ impl RenderOptions<'_> {
 
 /// Measures the layout of a node.
 pub fn measure<'g>(options: RenderOptions<'g>) -> Result<MeasuredNode> {
-  measure_with_warnings(options, &Warnings::default())
+  measure_with_warnings(options, &Warnings::log())
 }
 /// Like [`measure`], reporting to the current binding call.
 #[doc(hidden)]
@@ -199,7 +199,7 @@ pub fn uncovered_characters<'g>(mut options: RenderOptions<'g>) -> Result<Vec<ch
 
 /// What a node needs before it renders: the images it looks up by URL and the pending fonts its text loads.
 pub fn needs(options: RenderOptions<'_>) -> RenderNeeds {
-  needs_with_warnings(options, &Warnings::default())
+  needs_with_warnings(options, &Warnings::log())
 }
 /// Like [`needs`], reporting to the current binding call.
 #[doc(hidden)]
@@ -211,7 +211,7 @@ pub fn needs_with_warnings(mut options: RenderOptions<'_>, warnings: &Warnings) 
 
 /// Renders a node to an image.
 pub fn render<'g>(options: RenderOptions<'g>) -> Result<Bitmap> {
-  render_with_warnings(options, &Warnings::default())
+  render_with_warnings(options, &Warnings::log())
 }
 /// Like [`render`], reporting to the current binding call.
 #[doc(hidden)]
@@ -221,12 +221,7 @@ pub fn render_with_warnings<'g>(
 ) -> Result<Bitmap> {
   let render_context = options.context_with_warnings(warnings);
 
-  render_with_context(
-    &render_context,
-    options.node,
-    options.viewport,
-    &Omissions::default(),
-  )
+  render_with_context(&render_context, options.node, options.viewport)
 }
 
 /// Paints a laid-out scene to an image the size of `scene.size`.
@@ -276,7 +271,7 @@ pub(crate) fn render_pages_settling<'g>(
   let render_context = options.take_render_context();
   let root = RenderNode::from_node(&render_context, options.node);
 
-  Omissions::default().report(&root);
+  omissions::report(&root);
 
   let mut stream = PageStream::new(&root, pages, max_pages);
 
@@ -306,11 +301,10 @@ fn render_with_context(
   render_context: &RenderContext,
   node: Node,
   viewport: Viewport,
-  omissions: &Omissions,
 ) -> Result<Bitmap> {
   let root = RenderNode::from_node(render_context, node);
 
-  omissions.report(&root);
+  omissions::report(&root);
 
   let scene = Scene::lay_out(root, viewport, true)?;
 
@@ -337,12 +331,7 @@ impl<'a, 'g> PreparedScene<'a, 'g> {
     let options = &self.scene.options;
     let render_context =
       options.render_context(self.fonts.clone(), self.images.clone(), time_ms, warnings);
-    let image = render_with_context(
-      &render_context,
-      options.node.clone(),
-      options.viewport,
-      &Omissions::default(),
-    )?;
+    let image = render_with_context(&render_context, options.node.clone(), options.viewport)?;
 
     Ok(Sample {
       image,
@@ -458,10 +447,8 @@ impl HeldSample {
 pub(crate) fn render_span(
   prepared: &[PreparedScene<'_, '_>],
   span: FrameSpan,
-) -> (Result<Sample>, FrameWarnings) {
-  FrameWarnings::render(|warnings| {
-    prepared[span.scene].render_at_time(span.local_time_ms, warnings)
-  })
+) -> (Result<Sample>, Vec<Warning>) {
+  Warnings::collect(|warnings| prepared[span.scene].render_at_time(span.local_time_ms, warnings))
 }
 
 /// The frames of `spans` in order, painting only where one can differ from the last painted.
@@ -471,7 +458,6 @@ pub(crate) fn sequential_frames<'a>(
   warnings: &'a Warnings,
 ) -> impl Iterator<Item = Result<AnimationFrame>> + 'a {
   let prepared = prepare_scenes(scenes);
-  let mut join = AnimationWarnings::new(warnings);
   let mut held = HeldSample::default();
 
   spans.iter().enumerate().map(move |(index, &span)| {
@@ -480,7 +466,7 @@ pub(crate) fn sequential_frames<'a>(
     }
 
     let (sample, frame) = render_span(&prepared, span);
-    join.append(frame);
+    warnings.replay(&frame);
     let sample = sample?;
 
     Ok(held.keep(span, sample, spans.get(index + 1)))
@@ -495,7 +481,7 @@ pub fn render_animation<'g>(
   scenes: &[SequentialScene<'g>],
   fps: u32,
 ) -> Result<Vec<AnimationFrame>> {
-  sequential_frames(scenes, &frame_spans(scenes, fps), &Warnings::default()).collect()
+  sequential_frames(scenes, &frame_spans(scenes, fps), &Warnings::log()).collect()
 }
 
 fn total_sequence_duration<'g>(scenes: &[SequentialScene<'g>]) -> u64 {
@@ -536,7 +522,15 @@ fn resolve_at_time(
 #[cfg(test)]
 mod tests {
 
-  use super::{RenderOptions, SequentialScene, render, render_animation, resolve_at_time};
+  use takumi_core::{
+    Cache,
+    diagnostics::{Warning, Warnings},
+  };
+
+  use super::{
+    RenderOptions, SequentialScene, frame_spans, render, render_animation, resolve_at_time,
+    sequential_frames,
+  };
   use crate::{
     Fonts,
     layout::node::Node,
@@ -568,6 +562,56 @@ mod tests {
       .duration_ms(duration_ms)
       .options(options)
       .build()
+  }
+
+  fn animation_warnings(scenes: &[SequentialScene<'_>]) -> Vec<Warning> {
+    let spans = frame_spans(scenes, 20);
+
+    Warnings::collect(|warnings| {
+      for frame in sequential_frames(scenes, &spans, warnings) {
+        frame.unwrap();
+      }
+    })
+    .1
+  }
+
+  #[test]
+  fn scenes_that_miss_one_image_warn_once() {
+    let fonts = Fonts::default();
+    let scenes = ["div", "main"].map(|tag| {
+      let mut scene = make_scene(&fonts, 200);
+
+      scene.options.node = Node::container([Node::image("logo.png").with_tag_name(tag)]);
+      scene
+    });
+    let warnings = animation_warnings(&scenes);
+
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].to_string().contains("a <div>"));
+  }
+
+  #[cfg(feature = "svg")]
+  #[test]
+  fn a_cached_svg_prints_its_warnings_for_one_animation() {
+    let fonts = Fonts::default();
+    let cache = Cache::default();
+    let svg = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect style='unknown-attr: 1'/></svg>";
+    let printed = || {
+      let mut scene = make_scene(&fonts, 200);
+
+      scene.options.cache = cache.clone();
+      scene.options.node = Node::image(svg);
+
+      let warnings = animation_warnings(&[scene]);
+
+      assert_eq!(warnings.len(), 1, "{warnings:?}");
+      warnings
+        .iter()
+        .filter(|warning| warning.claim_print())
+        .count()
+    };
+
+    assert_eq!([printed(), printed()], [1, 0]);
   }
 
   #[test]

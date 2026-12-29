@@ -457,7 +457,7 @@ impl<'c> BoxPainter<'c> {
       context,
       fragment,
       border: BorderProperties::from_context(context, layout.size, layout.border),
-      snapped: SnappedBox::new(context.box_paint_offset(layout), layout.size),
+      snapped: SnappedBox::new(layout.location, layout.size),
     }
   }
 
@@ -499,7 +499,7 @@ impl<'c> BoxPainter<'c> {
       self.context,
       self.fragment,
       self.border,
-      self.context.box_paint_offset(self.layout()),
+      self.layout().location,
     )
   }
 

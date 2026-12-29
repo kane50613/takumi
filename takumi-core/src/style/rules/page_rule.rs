@@ -10,6 +10,7 @@ use cssparser::{
 
 use crate::{
   context::RenderContext,
+  diagnostics::Warnings,
   error::StyleSheetParseError,
   geometry::{Rect, Size},
   layout::counters::PAGES_COUNTER,
@@ -612,17 +613,17 @@ pub(crate) struct PageDeclarations {
 
 impl PageDeclarations {
   /// Reads the declarations of a rule's body.
-  fn parse(input: &mut Parser) -> Self {
+  fn parse(input: &mut Parser, warnings: &Warnings) -> Self {
     let mut declarations = Self::default();
 
     for declaration in RuleBodyParser::new(input, &mut RawDeclarationParser).flatten() {
-      declarations.push(&declaration);
+      declarations.push(&declaration, warnings);
     }
 
     declarations
   }
 
-  fn push(&mut self, declaration: &RawDeclaration<'_>) {
+  fn push(&mut self, declaration: &RawDeclaration<'_>, warnings: &Warnings) {
     // `size` is a page descriptor that `PageDescriptors` reads, not a property of the page box.
     if declaration.name.eq_ignore_ascii_case("size") {
       return;
@@ -635,7 +636,7 @@ impl PageDeclarations {
     };
     let css = format!("{}:{}", declaration.name, declaration.value);
 
-    for parsed in StyleDeclarationBlock::parse_loosy(&css).declarations {
+    for parsed in StyleDeclarationBlock::parse_attribute(&css, warnings).declarations {
       block.push(parsed, false);
     }
   }
@@ -675,9 +676,9 @@ enum PageBodyItem<'i> {
 }
 
 /// Reads an `@page` rule's body: declarations and page-margin rules.
-struct PageBodyParser;
+struct PageBodyParser<'w>(&'w Warnings);
 
-impl<'i> DeclarationParser<'i> for PageBodyParser {
+impl<'i> DeclarationParser<'i> for PageBodyParser<'_> {
   type Declaration = PageBodyItem<'i>;
   type Error = StyleSheetParseError;
 
@@ -693,7 +694,7 @@ impl<'i> DeclarationParser<'i> for PageBodyParser {
   }
 }
 
-impl<'i> AtRuleParser<'i> for PageBodyParser {
+impl<'i> AtRuleParser<'i> for PageBodyParser<'_> {
   type Prelude = PageMarginKind;
   type AtRule = PageBodyItem<'i>;
   type Error = StyleSheetParseError;
@@ -712,7 +713,7 @@ impl<'i> AtRuleParser<'i> for PageBodyParser {
     _start: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::AtRule, ParseError<Self::Error>> {
-    let declarations = PageDeclarations::parse(input);
+    let declarations = PageDeclarations::parse(input, self.0);
 
     Ok(PageBodyItem::Margin(Box::new(PageMarginRule {
       kind,
@@ -721,13 +722,13 @@ impl<'i> AtRuleParser<'i> for PageBodyParser {
   }
 }
 
-impl<'i> QualifiedRuleParser<'i> for PageBodyParser {
+impl<'i> QualifiedRuleParser<'i> for PageBodyParser<'_> {
   type Prelude = ();
   type QualifiedRule = PageBodyItem<'i>;
   type Error = StyleSheetParseError;
 }
 
-impl<'i> RuleBodyItemParser<'i, PageBodyItem<'i>, StyleSheetParseError> for PageBodyParser {
+impl<'i> RuleBodyItemParser<'i, PageBodyItem<'i>, StyleSheetParseError> for PageBodyParser<'_> {
   fn parse_declarations(&self) -> bool {
     true
   }
@@ -760,13 +761,13 @@ pub(crate) struct PageRule {
 
 impl PageRule {
   /// The rule `@page <selector> { ... }` makes.
-  pub(crate) fn parse(selector: PageSelector, input: &mut Parser) -> Self {
+  pub(crate) fn parse(selector: PageSelector, input: &mut Parser, warnings: &Warnings) -> Self {
     let mut rule = Self {
       selector,
       ..Self::default()
     };
 
-    for item in RuleBodyParser::new(input, &mut PageBodyParser).flatten() {
+    for item in RuleBodyParser::new(input, &mut PageBodyParser(warnings)).flatten() {
       let declaration = match item {
         PageBodyItem::Declaration(declaration) => declaration,
         PageBodyItem::Margin(margin) => {
@@ -782,7 +783,7 @@ impl PageRule {
       };
 
       declarations.extend(PageDeclaration::parse(&declaration.name, declaration.value));
-      rule.style.push(&declaration);
+      rule.style.push(&declaration, warnings);
     }
 
     rule

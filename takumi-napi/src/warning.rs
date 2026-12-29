@@ -3,7 +3,7 @@
 use std::{mem::take, ptr};
 
 use napi::{Env, bindgen_prelude::*, sys};
-use takumi_bindings_common::warning::{self, print, report};
+use takumi_bindings_common::warning::{print, report};
 use takumi_core::diagnostics::{Warning, Warnings};
 
 use crate::pool::install;
@@ -37,7 +37,7 @@ fn deliver(env: &Env, receiver: Option<&Receiver>, warnings: Vec<Warning>) {
     return;
   };
   if let Ok(callback) = receiver.borrow_back(env) {
-    report(warnings, |code, message| {
+    report(warnings, &mut |code, message| {
       let _ = callback.call((code.to_owned(), message).into());
     });
   }
@@ -54,9 +54,9 @@ impl<T: Work> Reported<T> {
       Some(options) => options.get_named_property("reportWarning")?,
       None => None,
     };
-    let warnings = warning::receiver(receiver.is_some());
-    let task = read(&warnings);
-    deliver(&env, receiver.as_ref(), warnings.into_vec());
+    let (task, warnings) = Warnings::collect(read);
+
+    deliver(&env, receiver.as_ref(), warnings);
     let task = task?;
     Ok(AsyncTask::with_optional_signal(
       Self {
@@ -79,9 +79,9 @@ impl<T: Work> Task for Reported<T> {
 
   fn compute(&mut self) -> Result<Self::Output> {
     install(|| {
-      let warnings = warning::receiver(self.receiver.is_some());
-      let result = self.task.compute(&warnings);
-      self.warnings = warnings.into_vec();
+      let (result, warnings) = Warnings::collect(|warnings| self.task.compute(warnings));
+
+      self.warnings = warnings;
       result
     })
   }

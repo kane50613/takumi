@@ -7,7 +7,7 @@ use cssparser::{
 
 use smallvec::smallvec;
 
-use crate::diagnostics::{Warning, Warnings};
+use crate::diagnostics::{WarningKind, Warnings};
 use crate::style::{
   CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
   ParseMode, ParseResult, ParsedDeclarations, PropertyMask, ShorthandId, StyleDeclaration,
@@ -338,7 +338,7 @@ pub(crate) fn log_unsupported_property(warnings: &Warnings, name: &str, location
     return;
   }
 
-  warnings.push(Warning::UnsupportedProperty {
+  warnings.push(WarningKind::UnsupportedProperty {
     property: name.to_owned(),
     line: location.line,
     column: location.column,

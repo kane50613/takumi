@@ -22,9 +22,7 @@ use crate::{
   diagnostics::Warnings,
   error::Result,
   geometry::Size,
-  layout::{
-    inline::GraphemeImages, needs::RenderNeeds, node::Node, omissions::Omissions, tree::RenderNode,
-  },
+  layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node, omissions, tree::RenderNode},
   resources::{cache::Cache, image::ImageSource as DecodedImage},
   scene::Scene,
   style::{Affine, ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
@@ -108,7 +106,7 @@ impl PaintTreeOptions<'_> {
 
 /// What `options.node` needs fetched before it paints; see [`RenderNode::needs`].
 pub fn paint_tree_needs(options: PaintTreeOptions<'_>) -> RenderNeeds {
-  paint_tree_needs_with_warnings(options, &Warnings::default())
+  paint_tree_needs_with_warnings(options, &Warnings::log())
 }
 /// Read a paint tree with this call's diagnostics.
 #[doc(hidden)]
@@ -121,7 +119,7 @@ pub fn paint_tree_needs_with_warnings(
 
 /// Lays out `options.node` and records what painting it would draw.
 pub fn paint_tree(options: PaintTreeOptions<'_>) -> Result<PaintTree> {
-  paint_tree_with_warnings(options, &Warnings::default())
+  paint_tree_with_warnings(options, &Warnings::log())
 }
 /// Paint with this call's diagnostics.
 #[doc(hidden)]
@@ -132,7 +130,7 @@ pub fn paint_tree_with_warnings(
   let viewport = options.viewport;
   let root = options.into_render_tree(warnings);
 
-  Omissions::default().report(&root);
+  omissions::report(&root);
 
   let scene = Scene::lay_out(root, viewport, false)?;
   let Size { width, height } = scene.size;

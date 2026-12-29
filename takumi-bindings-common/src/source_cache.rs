@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
 use takumi_core::{
-  diagnostics::{ParseWarnings, Warnings},
+  diagnostics::{Warning, Warnings},
   layout::node::Node,
 };
 
@@ -25,7 +25,7 @@ struct CachedSource {
   kind: SourceKind,
   text: Box<str>,
   parsed: ParsedSource,
-  warnings: ParseWarnings,
+  warnings: Vec<Warning>,
 }
 
 /// The one source text a renderer parsed last.
@@ -45,12 +45,12 @@ impl SourceCache {
       && held.kind == kind
       && *held.text == *text
     {
-      held.warnings.report(output);
+      output.replay(&held.warnings);
       return Ok(held.parsed.clone());
     }
 
-    let (parsed, warnings) = ParseWarnings::record(|warnings| parse(text, warnings));
-    warnings.report(output);
+    let (parsed, warnings) = Warnings::collect(|warnings| parse(text, warnings));
+    output.replay(&warnings);
     let parsed = parsed?;
 
     self.0.store(Some(Arc::new(CachedSource {
@@ -80,16 +80,16 @@ mod tests {
     };
 
     cache
-      .parse(SourceKind::Json, "a", &Warnings::default(), parse)
+      .parse(SourceKind::Json, "a", &Warnings::log(), parse)
       .unwrap();
     cache
-      .parse(SourceKind::Json, "a", &Warnings::default(), parse)
+      .parse(SourceKind::Json, "a", &Warnings::log(), parse)
       .unwrap();
     cache
-      .parse(SourceKind::Html, "a", &Warnings::default(), parse)
+      .parse(SourceKind::Html, "a", &Warnings::log(), parse)
       .unwrap();
     cache
-      .parse(SourceKind::Json, "b", &Warnings::default(), parse)
+      .parse(SourceKind::Json, "b", &Warnings::log(), parse)
       .unwrap();
 
     assert_eq!(parses.get(), 3);

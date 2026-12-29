@@ -4,7 +4,7 @@
 use std::{
   cell::RefCell,
   fmt,
-  mem::{size_of_val, take},
+  hash::{BuildHasher, Hash},
   rc::Rc,
   sync::{
     Arc,
@@ -12,31 +12,53 @@ use std::{
   },
 };
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use crate::{
+  layout::omissions::{element, excerpt, shortened},
   resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET},
-  style::HeldWarning,
 };
 
-/// Something a render could not draw as its source asks, and went on without.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// Something a render could not draw as its source asks, and went on without. Its text is written
+/// when it is displayed. Clones are the same warning.
+#[derive(Debug, Clone)]
+pub struct Warning(Arc<Fact>);
+
+#[derive(Debug)]
+struct Fact {
+  kind: WarningKind,
+  /// What a render says once however often it finds it, none for a warning that counts each time.
+  subject: Option<u64>,
+  printed: AtomicBool,
+}
+
+/// What a [`Warning`] is about.
+#[doc(hidden)]
+#[derive(Debug, PartialEq)]
 #[non_exhaustive]
-pub enum Warning {
+pub enum WarningKind {
   /// A class that did not resolve to a utility.
   UnknownUtility {
-    /// The class and its element.
-    message: String,
+    /// The `tw` attribute.
+    tw: Arc<str>,
+    /// The class's place among the classes of `tw`.
+    index: usize,
+    /// The element's tag.
+    tag: Option<Box<str>>,
   },
   /// An image the tree uses but no input supplies.
   MissingImage {
-    /// The image and its element.
-    message: String,
+    /// The image's URL.
+    src: Box<str>,
+    /// The property that names it, none for an element's own image.
+    property: Option<&'static str>,
+    /// The element's tag.
+    tag: Option<Box<str>>,
   },
   /// An image whose `src` is empty.
   EmptyImageSource {
-    /// The element.
-    message: String,
+    /// The element's tag.
+    tag: Option<Box<str>>,
   },
   /// A dropped value without a fallback.
   DroppedValue {
@@ -82,17 +104,17 @@ pub enum Warning {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WarningCode {
-  /// [`Warning::UnknownUtility`].
+  /// [`WarningKind::UnknownUtility`].
   UnknownUtility,
-  /// [`Warning::MissingImage`] or [`Warning::EmptyImageSource`].
+  /// [`WarningKind::MissingImage`] or [`WarningKind::EmptyImageSource`].
   MissingImage,
-  /// [`Warning::UnsupportedProperty`] or [`Warning::UnsupportedValue`].
+  /// [`WarningKind::UnsupportedProperty`] or [`WarningKind::UnsupportedValue`].
   UnsupportedCss,
-  /// [`Warning::InvalidCss`].
+  /// [`WarningKind::InvalidCss`].
   InvalidCss,
-  /// [`Warning::UnresolvedFontFamily`].
+  /// [`WarningKind::UnresolvedFontFamily`].
   UnresolvedFontFamily,
-  /// [`Warning::ImageDecodeFailed`].
+  /// [`WarningKind::ImageDecodeFailed`].
   ImageDecodeFailed,
 }
 
@@ -120,9 +142,8 @@ impl WarningCode {
   }
 }
 
-impl Warning {
-  /// The warning's kind.
-  pub fn code(&self) -> WarningCode {
+impl WarningKind {
+  fn code(&self) -> WarningCode {
     match self {
       Self::UnsupportedProperty { .. } | Self::UnsupportedValue { .. } => {
         WarningCode::UnsupportedCss
@@ -143,9 +164,75 @@ impl Warning {
       _ => self.code().log_target(),
     }
   }
+
+  /// The bytes its text retains.
+  fn text_bytes(&self) -> usize {
+    match self {
+      Self::UnsupportedProperty { property: text, .. }
+      | Self::UnresolvedFontFamily { family: text }
+      | Self::ImageDecodeFailed { error: text, .. }
+      | Self::DroppedValue { message: text }
+      | Self::UnsupportedValue { message: text }
+      | Self::InvalidCss { message: text } => text.capacity(),
+      Self::MissingImage { src, .. } => src.len(),
+      // The tree shares the attribute.
+      Self::UnknownUtility { .. } | Self::EmptyImageSource { .. } => 0,
+    }
+  }
+}
+
+impl Warning {
+  fn about(subject: Option<u64>, kind: WarningKind) -> Self {
+    Self(Arc::new(Fact {
+      kind,
+      subject,
+      printed: AtomicBool::new(false),
+    }))
+  }
+
+  /// The warning's kind.
+  pub fn code(&self) -> WarningCode {
+    self.0.kind.code()
+  }
+
+  /// What the warning is about.
+  #[doc(hidden)]
+  pub fn kind(&self) -> &WarningKind {
+    &self.0.kind
+  }
+
+  /// Marks it printed, true for the first caller, who prints it. A cached parse gives the same
+  /// warnings to every render, and prints them once.
+  #[doc(hidden)]
+  pub fn claim_print(&self) -> bool {
+    !self.0.printed.swap(true, Ordering::Relaxed)
+  }
+
+  /// The bytes a cache holds for it.
+  pub(crate) fn heap_bytes(&self) -> usize {
+    size_of::<Self>() + 2 * size_of::<usize>() + size_of::<Fact>() + self.0.kind.text_bytes()
+  }
+}
+
+impl From<WarningKind> for Warning {
+  fn from(kind: WarningKind) -> Self {
+    Self::about(None, kind)
+  }
+}
+
+impl PartialEq for Warning {
+  fn eq(&self, other: &Self) -> bool {
+    self.0.kind == other.0.kind
+  }
 }
 
 impl fmt::Display for Warning {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.0.kind.fmt(f)
+  }
+}
+
+impl fmt::Display for WarningKind {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::UnsupportedProperty {
@@ -157,11 +244,31 @@ impl fmt::Display for Warning {
         "ignored the property `{property}` at line {}, column {column} of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
         line + 1
       ),
-      Self::UnknownUtility { message }
-      | Self::MissingImage { message }
-      | Self::EmptyImageSource { message }
-      | Self::UnsupportedValue { message }
-      | Self::DroppedValue { message } => f.write_str(message),
+      Self::UnknownUtility { tw, index, tag } => write!(
+        f,
+        "ignored the class `{}` in `tw=\"{}\"` of {}, since takumi does not know it. Check its spelling.",
+        shortened(tw.split_whitespace().nth(*index).unwrap_or_default()),
+        excerpt(tw, *index),
+        element(tag.as_deref()),
+      ),
+      Self::MissingImage { src, property, tag } => {
+        write!(f, "left out the image \"{}\" of ", shortened(src))?;
+
+        if let Some(property) = property {
+          write!(f, "the `{property}` of ")?;
+        }
+        write!(
+          f,
+          "{}, since nothing provides it and it is not a full URL.",
+          element(tag.as_deref())
+        )
+      }
+      Self::EmptyImageSource { tag } => write!(
+        f,
+        "left out the image of {}, since its `src` is empty.",
+        element(tag.as_deref())
+      ),
+      Self::UnsupportedValue { message } | Self::DroppedValue { message } => f.write_str(message),
       Self::InvalidCss { message } => write!(f, "ignoring {message}"),
       Self::UnresolvedFontFamily { family } => write!(
         f,
@@ -193,235 +300,93 @@ impl fmt::Display for Warning {
   }
 }
 
+/// Where a call's warnings go: a list the caller gets back, or the logger. A parse or a render
+/// cannot start without one, and clones within the call share it.
+#[derive(Clone, Debug)]
+pub struct Warnings(Rc<Receiver>);
+
 #[derive(Debug)]
-enum Entry {
-  Immediate(Warning),
-  Matched(Arc<HeldWarning>),
+struct Receiver {
+  /// The warnings so far, none where they go to the logger.
+  list: Option<RefCell<Vec<Warning>>>,
+  /// The subjects and shared warnings already given.
+  seen: RefCell<FxHashSet<u64>>,
 }
-
-impl Entry {
-  fn into_warning(self) -> Warning {
-    match self {
-      Self::Immediate(warning) => warning,
-      Self::Matched(held) => Warning::DroppedValue {
-        message: held.message.clone(),
-      },
-    }
-  }
-}
-
-#[derive(Default)]
-struct Collection {
-  entries: Vec<Entry>,
-  held: FxHashSet<String>,
-  console: bool,
-  bounded: bool,
-  omitted: usize,
-}
-
-impl Collection {
-  fn push(&mut self, entry: Entry) {
-    if self.bounded && self.entries.len() >= PARSE_LIMIT {
-      self.omitted += 1;
-      return;
-    }
-    if let Entry::Matched(held) = &entry
-      && !self.held.insert(held.message.clone())
-    {
-      return;
-    }
-    self.entries.push(entry);
-  }
-}
-
-/// A single call's receiver. Copies within the call share the same list.
-/// The default sends warnings to the logger as they occur.
-#[derive(Clone, Default)]
-pub struct Warnings(Option<Rc<RefCell<Collection>>>);
 
 impl Warnings {
-  /// Start an independent list for a call with a receiver.
-  pub fn capture() -> Self {
-    Self(Some(Rc::default()))
+  fn new(list: Option<RefCell<Vec<Warning>>>) -> Self {
+    Self(Rc::new(Receiver {
+      list,
+      seen: RefCell::default(),
+    }))
   }
 
-  /// Collect for the calling environment's console, preserving print-once diagnostics.
-  pub fn console() -> Self {
-    Self(Some(Rc::new(RefCell::new(Collection {
-      console: true,
-      ..Collection::default()
-    }))))
+  /// Send each warning to the logger as it occurs.
+  pub fn log() -> Self {
+    Self::new(None)
   }
 
-  fn include(&self, printed: &AtomicBool) -> bool {
-    self.0.as_ref().is_some_and(|list| !list.borrow().console)
-      || !printed.swap(true, Ordering::Relaxed)
+  /// Run `call`, and give back its output with its warnings, in order.
+  pub fn collect<T>(call: impl FnOnce(&Self) -> T) -> (T, Vec<Warning>) {
+    let warnings = Self::new(Some(RefCell::default()));
+    let output = call(&warnings);
+
+    (output, warnings.take())
   }
 
-  /// Whether the call collects warnings or the logger handles this code.
+  fn take(self) -> Vec<Warning> {
+    self.0.list.as_ref().map(RefCell::take).unwrap_or_default()
+  }
+
+  /// Whether anyone hears warnings of this code.
   pub(crate) fn wanted(&self, code: WarningCode) -> bool {
-    self.0.is_some() || log::log_enabled!(target: code.log_target(), log::Level::Warn)
+    self.0.list.is_some() || log::log_enabled!(target: code.log_target(), log::Level::Warn)
   }
 
   /// Give this call one warning.
-  pub fn push(&self, warning: Warning) {
-    if let Some(list) = &self.0 {
-      list.borrow_mut().push(Entry::Immediate(warning));
-    } else {
-      log::warn!(target: warning.log_target(), "{warning}");
+  pub fn push(&self, kind: WarningKind) {
+    self.deliver(kind.into());
+  }
+
+  /// Give this call the warning `kind` builds, unless it has one about `subject`.
+  #[doc(hidden)]
+  pub fn push_once(&self, subject: impl Hash, kind: impl FnOnce() -> WarningKind) {
+    let subject = FxBuildHasher.hash_one(subject);
+
+    if self.is_new(subject) {
+      self.deliver(Warning::about(Some(subject), kind()));
     }
   }
 
-  pub(crate) fn matched(&self, held: &Arc<HeldWarning>) {
-    if !self.include(&held.said) {
+  /// Give this call warnings another call or a cached parse collected, each once.
+  pub fn replay<'w>(&self, warnings: impl IntoIterator<Item = &'w Warning>) {
+    for warning in warnings {
+      let is_new = match warning.0.subject {
+        Some(subject) => self.is_new(subject),
+        // The list keeps the address taken. The logger prints a shared warning once by itself.
+        None => self.0.list.is_none() || self.is_new(Arc::as_ptr(&warning.0).addr() as u64),
+      };
+
+      if is_new {
+        self.deliver(warning.clone());
+      }
+    }
+  }
+
+  fn is_new(&self, identity: u64) -> bool {
+    self.0.seen.borrow_mut().insert(identity)
+  }
+
+  fn deliver(&self, warning: Warning) {
+    if let Some(list) = &self.0.list {
+      list.borrow_mut().push(warning);
       return;
     }
-    if let Some(list) = &self.0 {
-      list.borrow_mut().push(Entry::Matched(Arc::clone(held)));
-    } else {
-      self.push(Warning::DroppedValue {
-        message: held.message.clone(),
-      });
-    }
-  }
 
-  fn finish(self) -> Vec<Entry> {
-    self
-      .0
-      .map(|list| take(&mut list.borrow_mut().entries))
-      .unwrap_or_default()
-  }
+    let target = warning.0.kind.log_target();
 
-  /// Finish the call and give its warnings to the binding.
-  pub fn into_vec(self) -> Vec<Warning> {
-    self.finish().into_iter().map(Entry::into_warning).collect()
-  }
-}
-
-/// The result of a frame can cross threads even though its live receiver cannot.
-pub struct FrameWarnings(Vec<Entry>);
-
-impl FrameWarnings {
-  /// Run a frame on its worker, keeping its warnings even when it fails.
-  pub fn render<T>(render: impl FnOnce(&Warnings) -> T) -> (T, Self) {
-    let warnings = Warnings::capture();
-    let output = render(&warnings);
-    (output, Self(warnings.finish()))
-  }
-}
-
-/// Replays frames in timeline order, once per distinct warning across the whole animation.
-pub struct AnimationWarnings<'a> {
-  output: &'a Warnings,
-  seen: FxHashSet<Warning>,
-}
-
-impl<'a> AnimationWarnings<'a> {
-  /// Start the animation's ordered join.
-  pub fn new(output: &'a Warnings) -> Self {
-    Self {
-      output,
-      seen: FxHashSet::default(),
-    }
-  }
-
-  /// Append the next frame's warnings, independent of the worker that rendered it.
-  pub fn append(&mut self, frame: FrameWarnings) {
-    for entry in frame.0 {
-      if let Entry::Matched(held) = &entry
-        && !self.output.include(&held.said)
-      {
-        continue;
-      }
-      let warning = entry.into_warning();
-      if self.seen.insert(warning.clone()) {
-        self.output.push(warning);
-      }
-    }
-  }
-}
-
-// Leave the last slot for the number omitted if more declarations fail.
-const PARSE_LIMIT: usize = 64;
-
-/// Diagnostics kept with a cached parse.
-#[derive(Debug, Clone, Default)]
-pub struct ParseWarnings(Option<Arc<Recorded>>);
-
-#[derive(Debug)]
-struct Recorded {
-  warnings: Box<[Entry]>,
-  printed: AtomicBool,
-}
-
-impl ParseWarnings {
-  /// Collect at most 64 diagnostics, including a final summary on overflow.
-  pub fn record<T>(parse: impl FnOnce(&Warnings) -> T) -> (T, Self) {
-    let list = Warnings(Some(Rc::new(RefCell::new(Collection {
-      bounded: true,
-      ..Collection::default()
-    }))));
-    let value = parse(&list);
-    let omitted = list.0.as_ref().map_or(0, |inner| inner.borrow().omitted);
-    let mut warnings = list.finish();
-    if omitted != 0 {
-      warnings.pop();
-      warnings.push(Entry::Immediate(Warning::UnsupportedValue { message: format!(
-        "showing the first {} parse warnings (limit {PARSE_LIMIT} including this notice). Omitted {} more.",
-        PARSE_LIMIT - 1, omitted + 1
-      ) }));
-    }
-    let recorded = (!warnings.is_empty()).then(|| {
-      Arc::new(Recorded {
-        warnings: warnings.into_boxed_slice(),
-        printed: AtomicBool::new(false),
-      })
-    });
-    (value, Self(recorded))
-  }
-
-  /// Bytes held by the shared record, list and owned text.
-  pub(crate) fn heap_bytes(&self) -> usize {
-    self.0.as_deref().map_or(0, |record| {
-      2 * size_of::<usize>()
-        + size_of_val(record)
-        + size_of_val(record.warnings.as_ref())
-        + record
-          .warnings
-          .iter()
-          .map(|entry| match entry {
-            Entry::Matched(held) => {
-              size_of::<HeldWarning>() + 2 * size_of::<usize>() + held.message.capacity()
-            }
-            Entry::Immediate(warning) => match warning {
-              Warning::UnsupportedProperty { property, .. } => property.capacity(),
-              Warning::UnresolvedFontFamily { family } => family.capacity(),
-              Warning::ImageDecodeFailed { src, error, .. } => {
-                src.as_ref().map_or(0, String::capacity) + error.capacity()
-              }
-              Warning::UnknownUtility { message }
-              | Warning::MissingImage { message }
-              | Warning::EmptyImageSource { message }
-              | Warning::DroppedValue { message }
-              | Warning::UnsupportedValue { message }
-              | Warning::InvalidCss { message } => message.capacity(),
-            },
-          })
-          .sum::<usize>()
-    })
-  }
-
-  /// Replay into the current call, printing a shared parse at most once.
-  pub fn report(&self, output: &Warnings) {
-    if let Some(recorded) = &self.0
-      && output.include(&recorded.printed)
-    {
-      for entry in &recorded.warnings {
-        match entry {
-          Entry::Immediate(warning) => output.push(warning.clone()),
-          Entry::Matched(held) => output.matched(held),
-        }
-      }
+    if log::log_enabled!(target: target, log::Level::Warn) && warning.claim_print() {
+      log::warn!(target: target, "{warning}");
     }
   }
 }
@@ -430,65 +395,12 @@ impl ParseWarnings {
 mod tests {
   use super::*;
 
-  #[test]
-  fn a_parse_replays_to_each_collector_after_logging() {
-    let ((), parsed) = ParseWarnings::record(|warnings| warnings.push(decode_failure(1)));
-    parsed.report(&Warnings::default());
-    for _ in 0..2 {
-      let warnings = Warnings::capture();
-      parsed.report(&warnings);
-      assert_eq!(warnings.into_vec(), [decode_failure(1)]);
-    }
+  fn texts(warnings: &[Warning]) -> Vec<String> {
+    warnings.iter().map(Warning::to_string).collect()
   }
 
-  #[test]
-  fn joining_frames_preserves_order_and_prints_held_values_only_once() {
-    let held = Arc::new(HeldWarning {
-      message: "dropped".into(),
-      said: AtomicBool::new(false),
-    });
-    let render = |output: Warnings| {
-      let mut animation = AnimationWarnings::new(&output);
-      for index in [2, 1, 2] {
-        let (_, frame) = FrameWarnings::render(|warnings| {
-          warnings.push(decode_failure(index));
-          warnings.matched(&held);
-        });
-        animation.append(frame);
-      }
-      output.into_vec()
-    };
-    let expected = [
-      decode_failure(2),
-      Warning::DroppedValue {
-        message: "dropped".into(),
-      },
-      decode_failure(1),
-    ];
-    assert_eq!(render(Warnings::capture()), expected);
-    assert_eq!(render(Warnings::console()), expected);
-    assert_eq!(
-      render(Warnings::console()),
-      [decode_failure(2), decode_failure(1)]
-    );
-    assert_eq!(render(Warnings::capture()), expected);
-  }
-
-  #[test]
-  fn a_large_sheet_keeps_only_the_first_warnings_and_a_count() {
-    let cache = crate::Cache::default();
-    let css = format!("div {{ {} }}", "unknown: 1;".repeat(100_000));
-    for _ in 0..2 {
-      let warnings = Warnings::capture();
-      cache.parse_stylesheet_with_warnings(vec![css.clone()], &warnings);
-      let warnings = warnings.into_vec();
-      assert_eq!(warnings.len(), PARSE_LIMIT);
-      assert!(warnings.last().unwrap().to_string().contains("99937"));
-    }
-  }
-
-  fn decode_failure(frame: usize) -> Warning {
-    Warning::ImageDecodeFailed {
+  fn decode_failure(frame: usize) -> WarningKind {
+    WarningKind::ImageDecodeFailed {
       src: None,
       frame: Some(frame),
       error: "bad".into(),
@@ -496,10 +408,85 @@ mod tests {
   }
 
   #[test]
+  fn a_parse_replays_to_each_call_and_prints_once() {
+    let ((), parsed) = Warnings::collect(|warnings| {
+      warnings.push(WarningKind::DroppedValue {
+        message: "color: invalid".into(),
+      });
+      warnings.push(WarningKind::DroppedValue {
+        message: "color: invalid".into(),
+      });
+    });
+
+    for _ in 0..2 {
+      let ((), warnings) = Warnings::collect(|warnings| {
+        warnings.replay(&parsed);
+        warnings.replay(&parsed);
+      });
+
+      assert_eq!(warnings, parsed);
+      assert!(Arc::ptr_eq(&warnings[0].0, &parsed[0].0));
+    }
+    assert!(parsed.iter().all(Warning::claim_print));
+    assert!(!parsed.iter().any(Warning::claim_print));
+  }
+
+  #[test]
+  fn a_repeated_subject_builds_its_message_once() {
+    let ((), warnings) = Warnings::collect(|warnings| {
+      warnings.push_once("same", || decode_failure(1));
+      warnings.push_once("same", || panic!("rebuilt a duplicate warning"));
+    });
+    assert_eq!(warnings.len(), 1);
+  }
+
+  #[test]
+  fn joined_frames_say_each_subject_once_in_order() {
+    let ((), shared) = Warnings::collect(|warnings| warnings.push(decode_failure(9)));
+    let ((), joined) = Warnings::collect(|output| {
+      for index in [2, 1, 2] {
+        let ((), frame) = Warnings::collect(|warnings| {
+          warnings.push_once(index, || decode_failure(index));
+          warnings.replay(&shared);
+        });
+
+        output.replay(&frame);
+      }
+    });
+
+    assert_eq!(
+      texts(&joined),
+      [decode_failure(2), decode_failure(9), decode_failure(1)].map(|kind| kind.to_string())
+    );
+  }
+
+  #[test]
+  fn a_large_sheet_keeps_every_warning() {
+    let cache = crate::Cache::default();
+    let css = format!("div {{ {} }}", "unknown: 1;".repeat(1_000));
+
+    for _ in 0..2 {
+      let (_, warnings) = Warnings::collect(|warnings| {
+        cache.parse_stylesheet_with_warnings(vec![css.clone()], warnings)
+      });
+
+      assert_eq!(warnings.len(), 1_000);
+      assert!(
+        warnings
+          .iter()
+          .all(|warning| warning.to_string().starts_with("ignored the property"))
+      );
+    }
+  }
+
+  #[test]
   fn an_empty_source_is_logged_apart_from_a_missing_image() {
-    let message = String::new;
-    let empty = Warning::EmptyImageSource { message: message() };
-    let missing = Warning::MissingImage { message: message() };
+    let empty = WarningKind::EmptyImageSource { tag: None };
+    let missing = WarningKind::MissingImage {
+      src: "a.png".into(),
+      property: None,
+      tag: None,
+    };
 
     assert_eq!(empty.code(), missing.code());
     assert_eq!(missing.log_target(), MISSING_IMAGE_LOG_TARGET);

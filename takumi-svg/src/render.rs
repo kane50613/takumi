@@ -15,7 +15,7 @@ use takumi_core::{
     inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
-    omissions::Omissions,
+    omissions,
     tree::RenderNode,
   },
   paint_chunk::OutlineRange,
@@ -81,7 +81,7 @@ pub struct SvgOptions<'g> {
 
 /// Renders a node tree to a vector SVG string.
 pub fn render(options: SvgOptions<'_>) -> Result<String> {
-  render_with_warnings(options, &Warnings::default())
+  render_with_warnings(options, &Warnings::log())
 }
 /// Render with the current call's diagnostics.
 #[doc(hidden)]
@@ -109,7 +109,7 @@ pub fn render_with_warnings(options: SvgOptions<'_>, warnings: &Warnings) -> Res
 
   let root = RenderNode::from_node(&context, options.node);
 
-  Omissions::default().report(&root);
+  omissions::report(&root);
 
   let scene = Scene::lay_out(root, viewport, true)?;
   let mut doc = SvgDocument::new(scene.size.width, scene.size.height)?;
@@ -170,7 +170,7 @@ impl<'n> PlacedBox<'n> {
       match OverflowClip::of(
         &self.node.context,
         self.frame.layout,
-        self.node.context.box_paint_offset(self.frame.layout),
+        self.frame.layout.location,
       )? {
         OverflowClip::Rounded(clip) => shape_path_data(&(*clip).into(), self.frame.origin),
         OverflowClip::Axes(edges) => edges_path_data(Rect {
@@ -209,7 +209,7 @@ impl<'n> PlacedBox<'n> {
       &self.node.context,
       self.frame.layout,
       border,
-      self.node.context.box_paint_offset(self.frame.layout),
+      self.frame.layout.location,
     );
 
     if !mask.layers.iter().all(BackgroundLayer::is_plain_mask) {
@@ -250,7 +250,7 @@ impl<'n> PlacedBox<'n> {
         layer.clip,
         self.frame.layout,
         *self.painter.border(),
-        self.node.context.box_paint_offset(self.frame.layout),
+        self.frame.layout.location,
       );
       let Some(shape) = area.shape(mask.size) else {
         continue;
@@ -360,7 +360,7 @@ impl<'n> PlacedBox<'n> {
         .emit_box(text_clip, paints_border, doc)?;
         for column in columns {
           for background in column.cells {
-            emit_cell_background(&column.context, self.frame, background, doc)?;
+            emit_cell_background(&column.node.context, self.frame, background, doc)?;
           }
         }
         Ok(())
@@ -429,7 +429,7 @@ impl<'n> PlacedBox<'n> {
     doc: &mut SvgDocument,
   ) -> io::Result<()> {
     match content {
-      OwnContent::Inline(_) | OwnContent::InlineLayer(..) => {
+      OwnContent::Inline(..) | OwnContent::InlineLayer(..) => {
         emit_inline_content(content, &self.node.context, self.frame, doc)
       }
       OwnContent::Image(image) => emit_image(
@@ -898,15 +898,15 @@ pub(crate) fn emit_inline_box(
   container: BoxFrame,
   doc: &mut SvgDocument,
 ) -> io::Result<()> {
-  let Some(ReplacedInlineBox { node, layout }) =
-    resolve_inline_box(inline_box, item, container.layout)
+  let Some(ReplacedInlineBox {
+    node,
+    layout,
+    offset,
+  }) = resolve_inline_box(inline_box, item, container.layout)
   else {
     return Ok(());
   };
-  let placed = PlacedBox::new(
-    node,
-    BoxFrame::new(layout, container.origin + layout.location),
-  );
+  let placed = PlacedBox::new(node, BoxFrame::new(layout, container.origin + offset));
   let group_transform = placed.element_transform().unwrap_or(Affine::IDENTITY);
   let groups = EffectGroups::open(&placed, group_transform, doc)?;
 

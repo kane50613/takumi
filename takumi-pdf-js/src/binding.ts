@@ -81,10 +81,20 @@ async function loadNative({ core }: NativeSource): Promise<void> {
   Renderer = WasmPdfRenderer;
 }
 
+function reportFallback({ onWarning }: WarningOptions = {}): void {
+  if (!fallback || (!onWarning && printedFallback)) {
+    return;
+  }
+
+  printedFallback ||= !onWarning;
+  warn(onWarning, "backend-fallback", fallback);
+}
+
 /** The binding every renderer is made from: the wasm one, unless {@link useNative} named another. */
 export const binding = {
   isLoaded: (): boolean => (native ? Renderer !== undefined : wasm.isLoaded()),
-  whenLoaded: async ({ onWarning }: WarningOptions = {}): Promise<unknown> => {
+  // `registerFont` passes no options, so the render after it reports the fallback.
+  whenLoaded: async (options?: WarningOptions): Promise<unknown> => {
     if (!native) {
       return wasm.whenLoaded();
     }
@@ -94,13 +104,12 @@ export const binding = {
         loading = undefined;
         throw error;
       }));
-    } finally {
-      if (fallback && (onWarning || !printedFallback)) {
-        if (!onWarning) {
-          printedFallback = true;
-        }
-        warn(onWarning, "backend-fallback", fallback);
-      }
+    } catch (error) {
+      reportFallback(options);
+      throw error;
+    }
+    if (options) {
+      reportFallback(options);
     }
   },
   create: (options?: RendererOptions): PdfBinding => new (Renderer ?? WasmPdfRenderer)(options),

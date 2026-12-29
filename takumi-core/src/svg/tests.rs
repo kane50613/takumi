@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 
 use super::{SvgDocument, SvgHost};
 use crate::{
+  diagnostics::Warnings,
   fonts::shaping::testing::{GEIST, register},
   geometry::{Point, Rect},
   resources::{
@@ -33,7 +34,7 @@ fn ops(body: &str) -> Vec<SvgOp> {
             current_color: Some(BLACK.into()),
             fonts: None,
             cache: None,
-            warnings: &Default::default(),
+            warnings: &Warnings::log(),
           },
           document.declared_size(),
         )
@@ -111,7 +112,7 @@ fn the_host_color_is_what_current_color_is() {
             current_color: Some(color.into()),
             fonts: None,
             cache: None,
-            warnings: &Default::default(),
+            warnings: &Warnings::log(),
           },
           document.declared_size(),
         )
@@ -135,7 +136,7 @@ fn a_colour_function_of_current_color_reads_the_host_color() {
             current_color: Some(Color([10, 20, 30, 255]).into()),
             fonts: None,
             cache: None,
-            warnings: &Default::default(),
+            warnings: &Warnings::log(),
           },
           document.declared_size(),
         )
@@ -465,7 +466,7 @@ fn only_the_presentation_attributes_blink_maps_are_styled() {
   .and_then(|document| document.ops(SvgHost::Image {
       current_color: Some(BLACK.into()),
       fonts: None,
-      cache: None,warnings:&Default::default(),
+      cache: None,warnings: &Warnings::log(),
     }, document.declared_size()).map(|(ops, _)| ops))
   .unwrap_or_default();
 
@@ -484,7 +485,7 @@ fn a_root_background_of_current_color_paints() {
         SvgHost::Image {
           current_color: Some(BLACK.into()),
           fonts: None,
-          cache: None,warnings:&Default::default(),
+          cache: None,warnings: &Warnings::log(),
         },
         document.declared_size(),
       )
@@ -647,7 +648,7 @@ fn text_ops(body: &str) -> Vec<SvgOp> {
             current_color: Some(BLACK.into()),
             fonts: Some(&geist()),
             cache: None,
-            warnings: &Default::default(),
+            warnings: &Warnings::log(),
           },
           document.declared_size(),
         )
@@ -696,7 +697,7 @@ fn text_draws_nothing_without_a_font() {
             current_color: Some(BLACK.into()),
             fonts: None,
             cache: None,
-            warnings: &Default::default(),
+            warnings: &Warnings::log(),
           },
           document.declared_size(),
         )
@@ -943,7 +944,7 @@ fn bitmap_glyphs_stop_at_the_image_byte_budget() {
             current_color: Some(BLACK.into()),
             fonts: Some(&fonts.snapshot()),
             cache: None,
-            warnings: &Default::default(),
+            warnings: &Warnings::log(),
           },
           document.declared_size(),
         )
@@ -1263,7 +1264,7 @@ fn a_root_and_attributes_with_declared_prefixes_resolve() {
         current_color: Some(BLACK.into()),
         fonts: None,
         cache: None,
-        warnings: &Default::default(),
+        warnings: &Warnings::log(),
       },
       document.declared_size(),
     )

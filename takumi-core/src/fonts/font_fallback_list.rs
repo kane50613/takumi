@@ -13,7 +13,7 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 use crate::{
-  diagnostics::{Warning, WarningCode, Warnings},
+  diagnostics::{WarningCode, WarningKind, Warnings},
   resources::font::{Fonts, MatchedFace},
   style::{FontFamilyToken, GenericFamilyType},
 };
@@ -163,8 +163,10 @@ impl FontFallbackList {
             .any(|alias| name.eq_ignore_ascii_case(alias))
     );
     let later = if asks_for_first {
-      warnings.push(Warning::UnresolvedFontFamily {
-        family: missing[0].to_owned(),
+      warnings.push_once(("family", missing[0]), || {
+        WarningKind::UnresolvedFontFamily {
+          family: missing[0].to_owned(),
+        }
       });
 
       &missing[1..]

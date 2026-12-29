@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use js_sys::{Error, JSON, Reflect};
 use serde_wasm_bindgen::Deserializer;
-use takumi_core::diagnostics::{ParseWarnings, Warnings};
+use takumi_core::diagnostics::{Warning, Warnings};
 use takumi_core::html::{FromHtmlOptions, parse_html_with_warnings};
 use takumi_core::layout::node::Node;
 use wasm_bindgen::{JsCast, JsValue};
@@ -16,7 +16,7 @@ use crate::source_cache::{ParsedSource, SourceCache, SourceKind};
 #[derive(Default)]
 pub struct JsSourceCache {
   texts: SourceCache,
-  tree: Cell<Option<(JsValue, ParsedSource, ParseWarnings)>>,
+  tree: Cell<Option<(JsValue, ParsedSource, Vec<Warning>)>>,
 }
 
 impl JsSourceCache {
@@ -25,16 +25,16 @@ impl JsSourceCache {
     if let Some((held, parsed, warnings)) = self.tree.take()
       && held == source
     {
-      warnings.report(output);
+      output.replay(&warnings);
       self.tree.set(Some((held, parsed.clone(), warnings)));
 
       return Ok(parsed);
     }
 
-    let (tree, warnings) = ParseWarnings::record(|warnings| {
+    let (tree, warnings) = Warnings::collect(|warnings| {
       Node::deserialize_with_warnings(Deserializer::from(source.clone()), warnings)
     });
-    warnings.report(output);
+    output.replay(&warnings);
     let parsed: ParsedSource = (tree.map_err(error)?, Vec::new());
 
     self.tree.set(Some((source, parsed.clone(), warnings)));

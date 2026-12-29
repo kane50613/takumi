@@ -9,7 +9,7 @@ use super::image_decoder::{
 };
 #[cfg(feature = "gif")]
 use super::image_decoder::{
-  decode_gif_frame_alone, decode_gif_frames, gif_dimensions, gif_frame_infos, is_gif,
+  decode_gif_frame_alone, decode_gif_frames, gif_first_frame_size, gif_frame_infos, is_gif,
 };
 #[cfg(feature = "webp")]
 use super::image_decoder::{
@@ -23,7 +23,7 @@ use super::{
   },
 };
 use crate::{
-  diagnostics::{Warning, Warnings},
+  diagnostics::{WarningKind, Warnings},
   style::ImageScalingAlgorithm,
 };
 
@@ -65,14 +65,16 @@ impl AnimatedFormat {
     None
   }
 
-  fn dimensions(self, bytes: &[u8]) -> Result<(u32, u32), DecodeError> {
+  fn validated_dimensions(self, bytes: &[u8]) -> Result<Option<(u32, u32)>, DecodeError> {
+    #[cfg(any(feature = "png", feature = "webp"))]
+    let check_first = |size| self.frame(bytes, 0, None).map(|frame| frame.map(|_| size));
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => gif_dimensions(bytes),
+      Self::Gif => gif_first_frame_size(bytes),
       #[cfg(feature = "png")]
-      Self::Apng => apng_dimensions(bytes),
+      Self::Apng => check_first(apng_dimensions(bytes)?),
       #[cfg(feature = "webp")]
-      Self::WebP => webp_dimensions(bytes),
+      Self::WebP => check_first(webp_dimensions(bytes)?),
     }
   }
 
@@ -172,16 +174,10 @@ impl AnimationTiming {
 
 impl AnimatedSource {
   pub(crate) fn from_bytes(format: AnimatedFormat, bytes: &[u8]) -> Result<Self, ImageError> {
-    let (width, height) = format.dimensions(bytes).map_err(ImageError::decode)?;
-
-    // Decoded only to reject a stream carrying no frame at all; the pixels go.
-    if format
-      .frame(bytes, 0, None)
+    let (width, height) = format
+      .validated_dimensions(bytes)
       .map_err(ImageError::decode)?
-      .is_none()
-    {
-      return Err(ImageError::InvalidAnimation);
-    }
+      .ok_or(ImageError::InvalidAnimation)?;
 
     Ok(Self {
       inner: Arc::new(AnimatedInner {
@@ -248,12 +244,13 @@ impl AnimatedSource {
     algorithm: ImageScalingAlgorithm,
   ) -> Arc<ImageBuffer> {
     self
-      .sample(time_ms, width, height, algorithm, &Warnings::default())
+      .sample(time_ms, width, height, algorithm, &Warnings::log())
       .0
   }
 
   /// [`Self::frame_at_time_covering`] with the playback time the next frame replaces it.
-  pub(crate) fn sample(
+  #[doc(hidden)]
+  pub fn sample(
     &self,
     time_ms: u64,
     width: u32,
@@ -282,15 +279,22 @@ impl AnimatedSource {
           .map(Arc::new)
       })
       .unwrap_or_else(|| {
-        warnings.push(Warning::ImageDecodeFailed {
-          src: None,
-          frame: None,
-          error: String::new(),
+        warnings.push_once(("frame", self.id(), None::<usize>), || {
+          WarningKind::ImageDecodeFailed {
+            src: None,
+            frame: None,
+            error: String::new(),
+          }
         });
         Arc::new(ImageBuffer::transparent_pixel())
       });
 
     (image, until)
+  }
+
+  /// Tells the image from the others of a render, whose clones share it.
+  fn id(&self) -> usize {
+    Arc::as_ptr(&self.inner).addr()
   }
 
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.
@@ -309,18 +313,27 @@ impl AnimatedSource {
       return Some(Arc::new(frame));
     }
 
-    self
+    // A decoder can stop at the last intact frame even when the timeline lists more.
+    let error = match self
       .inner
       .format
       .frame(&self.inner.bytes, index, Some(target))
-      .unwrap_or_else(|error| {
-        warnings.push(Warning::ImageDecodeFailed {
-          src: None,
-          frame: Some(index),
-          error: error.to_string(),
-        });
-        None
-      })
+    {
+      Ok(Some(frame)) => return Some(frame),
+      Ok(None) => None,
+      Err(error) => Some(error),
+    };
+    warnings.push_once(("frame", self.id(), Some(index)), || {
+      WarningKind::ImageDecodeFailed {
+        src: None,
+        frame: Some(index),
+        error: error.map_or_else(
+          || "the stream ended before this frame".into(),
+          |error| error.to_string(),
+        ),
+      }
+    });
+    None
   }
 
   /// Bytes retained for cache budgeting: decoded frames are never held.

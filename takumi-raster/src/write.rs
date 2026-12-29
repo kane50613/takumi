@@ -10,8 +10,6 @@ use std::{
 };
 
 use png::chunk::{acTL, fcTL};
-#[cfg(feature = "rayon")]
-use takumi_core::diagnostics::AnimationWarnings;
 use takumi_core::diagnostics::Warnings;
 use takumi_core::resources::{
   image_buffer::rgba_len,
@@ -886,7 +884,7 @@ pub fn write_animation<W: Write>(
   format: AnimationFormat,
   destination: &mut W,
 ) -> Result<()> {
-  write_animation_with_warnings(scenes, fps, format, destination, &Warnings::default())
+  write_animation_with_warnings(scenes, fps, format, destination, &Warnings::log())
 }
 /// Encode with a single ordered diagnostic stream across worker batches.
 #[doc(hidden)]
@@ -952,7 +950,7 @@ pub(crate) fn frame_batch_len() -> usize {
 /// and the last painted one paints no more.
 #[cfg(feature = "rayon")]
 struct ChunkedFrames<'a, 'g> {
-  join: AnimationWarnings<'a>,
+  warnings: &'a Warnings,
   scenes: &'a [SequentialScene<'g>],
   spans: &'a [FrameSpan],
   next: usize,
@@ -968,7 +966,7 @@ impl<'a, 'g> ChunkedFrames<'a, 'g> {
     warnings: &'a Warnings,
   ) -> Self {
     Self {
-      join: AnimationWarnings::new(warnings),
+      warnings,
       scenes,
       spans,
       next: 0,
@@ -1014,8 +1012,8 @@ impl Iterator for ChunkedFrames<'_, '_> {
     let next = self.spans.get(self.next);
 
     self.ready.extend(chunk.iter().zip(samples).enumerate().map(
-      |(index, (&span, (sample, warnings)))| {
-        self.join.append(warnings);
+      |(index, (&span, (sample, frame)))| {
+        self.warnings.replay(&frame);
         let sample = sample?;
 
         Ok(if index + 1 == chunk.len() {
@@ -1033,7 +1031,6 @@ impl Iterator for ChunkedFrames<'_, '_> {
 mod tests {
   use std::{assert_matches, borrow::Cow, io::Cursor, mem::MaybeUninit, slice::from_raw_parts};
 
-  use gif::{ColorOutput, DecodeOptions};
   use libwebp_sys::{WEBP_CSP_MODE::MODE_RGBA, *};
   use takumi_core::Error;
 
@@ -1042,6 +1039,8 @@ mod tests {
     OutputFormat, Quality, write_animated_gif, write_animated_png, write_animated_webp,
     write_image,
   };
+
+  use crate::gif::tests::play;
 
   fn mk_frame(image: Bitmap, duration_ms: u32) -> AnimationFrame {
     AnimationFrame { image, duration_ms }
@@ -1184,21 +1183,10 @@ mod tests {
     )
     .unwrap();
 
-    let mut decoder_options = DecodeOptions::new();
-
-    decoder_options.set_color_output(ColorOutput::RGBA);
-
-    let mut decoder = decoder_options.read_info(Cursor::new(&bytes)).unwrap();
-    let mut shown = Vec::new();
-    let mut corner = Vec::new();
-
-    while let Some(frame) = decoder.read_next_frame().unwrap() {
-      // A transparent pixel leaves the one before it on the canvas.
-      if frame.buffer[3] != 0 {
-        corner = frame.buffer[..4].to_vec();
-      }
-      shown.push((frame.delay, corner.clone()));
-    }
+    let shown: Vec<_> = play(&bytes)
+      .into_iter()
+      .map(|frame| (frame.delay, frame.pixels[0].to_vec()))
+      .collect();
 
     assert_eq!(
       shown,
@@ -1270,45 +1258,8 @@ mod tests {
     );
     assert!(encode_result.is_ok(), "failed to encode animated gif");
 
-    let mut decoder_options = DecodeOptions::new();
-    decoder_options.set_color_output(ColorOutput::RGBA);
-    let decode_result = decoder_options.read_info(Cursor::new(&bytes));
-    assert!(decode_result.is_ok(), "failed to decode animated gif");
-
-    let mut decoder = match decode_result {
-      Ok(decoder) => decoder,
-      Err(_) => return,
-    };
-    let frame_one = decoder.read_next_frame();
-    assert!(frame_one.is_ok(), "missing first decoded gif frame");
-    let frame_one = match frame_one {
-      Ok(frame_one) => frame_one,
-      Err(_) => return,
-    };
-    assert!(frame_one.is_some(), "missing first decoded gif frame");
-    let Some(frame_one) = frame_one else {
-      return;
-    };
-    assert_eq!(frame_one.delay, 5);
-
-    let frame_two = decoder.read_next_frame();
-    assert!(frame_two.is_ok(), "missing second decoded gif frame");
-    let frame_two = match frame_two {
-      Ok(frame_two) => frame_two,
-      Err(_) => return,
-    };
-    assert!(frame_two.is_some(), "missing second decoded gif frame");
-    let Some(frame_two) = frame_two else {
-      return;
-    };
-    assert_eq!(frame_two.delay, 1);
-
-    let frame_three = decoder.read_next_frame();
-    assert!(frame_three.is_ok(), "unexpected decoder error");
-    assert!(
-      frame_three.unwrap_or(None).is_none(),
-      "only two frames should be encoded"
-    );
+    let delays: Vec<_> = play(&bytes).iter().map(|frame| frame.delay).collect();
+    assert_eq!(delays, [5, 1]);
 
     assert!(
       bytes

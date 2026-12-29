@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Arc, sync::LazyLock};
+use std::{
+  collections::HashMap,
+  mem::take,
+  sync::{Arc, LazyLock},
+};
 
 use cssparser::{Parser, StyleSheetParser, ToCss};
 use selectors::parser::{Component, SelectorList};
@@ -245,6 +249,19 @@ impl StyleSheet {
 
   /// Extends the stylesheet with keyframes.
   pub fn extend_keyframes(&mut self, keyframes: Vec<KeyframesRule>) {
+    self.extend_keyframes_with_warnings(keyframes, &Warnings::log());
+  }
+
+  /// Like [`Self::extend_keyframes`], giving the keyframes' warnings to this call.
+  #[doc(hidden)]
+  pub fn extend_keyframes_with_warnings(
+    &mut self,
+    mut keyframes: Vec<KeyframesRule>,
+    warnings: &Warnings,
+  ) {
+    for keyframe in keyframes.iter_mut().flat_map(|rule| &mut rule.keyframes) {
+      warnings.replay(&take(&mut keyframe.declarations.warnings));
+    }
     self.keyframes.extend(keyframes);
   }
 
@@ -254,7 +271,7 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Self::parse_with_mode(stylesheets, false, &Warnings::default())
+    Self::parse_with_mode(stylesheets, false, &Warnings::log())
   }
 
   /// Parses a list of stylesheets while discarding invalid rules.
@@ -263,7 +280,7 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Self::parse_with_mode(stylesheets, true, &Warnings::default()).unwrap_or_default()
+    Self::parse_with_mode(stylesheets, true, &Warnings::log()).unwrap_or_default()
   }
 
   /// Parses a list of owned stylesheets while discarding invalid rules.

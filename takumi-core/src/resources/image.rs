@@ -55,7 +55,7 @@ use crate::{
 };
 #[cfg(feature = "svg")]
 use crate::{
-  diagnostics::{ParseWarnings, Warnings},
+  diagnostics::{Warning, Warnings},
   geometry::Size,
 };
 
@@ -104,7 +104,7 @@ pub struct SvgSource {
   #[cfg(feature = "svg")]
   document: Arc<SvgDocument>,
   #[cfg(feature = "svg")]
-  pub(crate) warnings: ParseWarnings,
+  pub(crate) warnings: Vec<Warning>,
   /// Whether the document is an inline `svg` element, which draws in the style of its box.
   #[cfg(feature = "svg")]
   inline: bool,
@@ -296,7 +296,8 @@ impl SvgSource {
 
   /// What the document retains, estimated from its node count.
   fn document_bytes(&self) -> usize {
-    self.document.node_count() * size_of::<Node>() + self.warnings.heap_bytes()
+    self.document.node_count() * size_of::<Node>()
+      + self.warnings.iter().map(Warning::heap_bytes).sum::<usize>()
   }
 
   /// The SVG laid out at `viewport`, the size it is drawn at in device pixels, in the box `host`
@@ -314,14 +315,18 @@ impl SvgSource {
     known: Option<(HostReads, u64)>,
   ) -> (Arc<SvgPicture>, HostReads) {
     let lay_out = || {
-      self
-        .document
-        .ops(self.host(host), viewport)
-        .unwrap_or_default()
+      Warnings::collect(|warnings| {
+        self
+          .document
+          .ops(self.host(host, warnings), viewport)
+          .unwrap_or_default()
+      })
     };
 
     let Some(source) = self.key else {
-      let (ops, reads) = lay_out();
+      let ((ops, reads), warnings) = lay_out();
+
+      host.warnings().replay(&warnings);
 
       return (Arc::new(SvgPicture { ops, key: None }), reads);
     };
@@ -330,17 +335,18 @@ impl SvgSource {
 
     if let Some((reads, key)) = known {
       let picture = cache.picture(key, || SvgPicture {
-        ops: lay_out().0,
+        ops: lay_out().0.0,
         key: Some(key),
       });
 
       return (picture, reads);
     }
 
-    let (ops, reads) = lay_out();
+    let ((ops, reads), warnings) = lay_out();
     let key = SvgPicture::key_of(source, viewport, reads, host);
 
-    cache.keep_host_reads(source, viewport, host.svg_element, reads);
+    host.warnings().replay(&warnings);
+    cache.keep_host_reads(source, viewport, host.svg_element, reads, warnings);
 
     let picture = cache.picture(key, || SvgPicture {
       ops,
@@ -351,18 +357,20 @@ impl SvgSource {
   }
 
   /// What a layout at `viewport` in `host` read from it and the key of its picture, once one has
-  /// said.
+  /// said, giving `host` the warnings of that layout.
   fn known(&self, host: &RenderContext, viewport: Size<f32>) -> Option<(HostReads, u64)> {
     let source = self.key?;
-    let reads = host
+    let (reads, warnings) = host
       .cache()
       .host_reads(source, viewport, host.svg_element)?;
 
+    host.warnings().replay(&warnings);
     Some((reads, SvgPicture::key_of(source, viewport, reads, host)))
   }
 
-  /// The box the document draws in when the box `host` styles shows it.
-  fn host<'a>(&self, host: &'a RenderContext) -> SvgHost<'a> {
+  /// The box the document draws in when the box `host` styles shows it, `warnings` taking what an
+  /// image gives.
+  fn host<'a>(&self, host: &'a RenderContext, warnings: &'a Warnings) -> SvgHost<'a> {
     if self.inline {
       SvgHost::Inline(host)
     } else {
@@ -370,20 +378,20 @@ impl SvgSource {
         current_color: host.svg_element.then_some(host.current_color),
         fonts: Some(host.fonts()),
         cache: Some(host.cache()),
-        warnings: host.warnings(),
+        warnings,
       }
     }
   }
 
   /// The text the document's `text` elements draw in `host`; approximate, white space uncollapsed.
   pub(crate) fn text_runs(&self, host: &RenderContext) -> Vec<(RenderContext, &str)> {
-    self.document.text_runs(self.host(host))
+    self.document.text_runs(self.host(host, host.warnings()))
   }
 
   /// An inline `svg` element of an HTML document and its subtree, every attribute kept in the
   /// attribute maps, with `markup` its serialization for vector backends to embed.
   pub fn from_inline_element(root: &Node, markup: &str) -> Result<Self, ImageError> {
-    Self::inline_with_warnings(root, markup, &Warnings::default())
+    Self::inline_with_warnings(root, markup, &Warnings::log())
   }
 
   pub(crate) fn inline_with_warnings(
@@ -402,7 +410,7 @@ impl SvgSource {
   /// Parses SVG markup, whose rasters a cache keeps under `key`.
   fn parse(src: &str, key: Option<u64>) -> Result<Self, ImageError> {
     let (document, warnings) =
-      ParseWarnings::record(|warnings| SvgDocument::parse_with_warnings(src, warnings));
+      Warnings::collect(|warnings| SvgDocument::parse_with_warnings(src, warnings));
     Ok(Self {
       key,
       warnings,
@@ -414,7 +422,7 @@ impl SvgSource {
   fn from_document(document: SvgDocument, src: &str) -> Self {
     Self {
       document: Arc::new(document),
-      warnings: ParseWarnings::default(),
+      warnings: Vec::new(),
       inline: false,
       source: Box::from(src),
       key: None,
@@ -597,7 +605,7 @@ impl FromStr for SvgSource {
   fn from_str(src: &str) -> Result<Self, Self::Err> {
     let svg = Self::parse(src, Some(xxh3_64(src.as_bytes())))?;
     #[cfg(feature = "svg")]
-    svg.warnings.report(&Warnings::default());
+    Warnings::log().replay(&svg.warnings);
     Ok(svg)
   }
 }
@@ -623,7 +631,7 @@ impl ImageSource {
       .unwrap_or_else(|| Self::from_still_bytes(bytes))?;
     #[cfg(feature = "svg")]
     if let Self::Svg(svg) = &source {
-      svg.warnings.report(&Warnings::default());
+      Warnings::log().replay(&svg.warnings);
     }
     Ok(source)
   }
@@ -1353,21 +1361,15 @@ mod tests {
   /// must be multiples of 10 (GIF stores centiseconds).
   #[cfg(feature = "gif")]
   fn encoded_gif(frames: &[(usize, u32)]) -> Vec<u8> {
-    use gif::{DisposalMethod, Encoder, Frame};
-
-    let mut bytes = Vec::new();
-    let mut encoder = Encoder::new(&mut bytes, 4, 4, &[]).unwrap();
-
+    let mut bytes = b"GIF89a\x04\0\x04\0\0\0\0".to_vec();
     for &(color, delay_ms) in frames {
-      let [r, g, b, _] = FRAME_COLORS[color];
-      let mut frame = Frame::from_palette_pixels(4, 4, [0; 16], [r, g, b], None);
-
-      frame.delay = (delay_ms / 10) as u16;
-      frame.dispose = DisposalMethod::Background;
-      encoder.write_frame(&frame).unwrap();
+      bytes.extend([0x21, 0xf9, 4, 8]);
+      bytes.extend(((delay_ms / 10) as u16).to_le_bytes());
+      bytes.extend(b"\0\0\x2c\0\0\0\0\x04\0\x04\0\x80");
+      bytes.extend(&FRAME_COLORS[color][..3]);
+      bytes.extend(b"\0\0\0\x02\x04\x84\x8f\x09\x05\0");
     }
-    drop(encoder);
-
+    bytes.push(0x3b);
     bytes
   }
 

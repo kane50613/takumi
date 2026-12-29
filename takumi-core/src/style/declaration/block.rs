@@ -1,6 +1,6 @@
-use std::{borrow::Cow, str::FromStr, sync::Arc};
+use std::{borrow::Cow, str::FromStr};
 
-use crate::diagnostics::{Warning, Warnings};
+use crate::diagnostics::{Warning, WarningKind, Warnings};
 use crate::error::StyleDeclarationBlockParseError;
 use cssparser::{Delimiter, Parser, RuleBodyParser};
 use smallvec::SmallVec;
@@ -8,8 +8,8 @@ use thin_vec::ThinVec;
 
 use crate::style::{
   BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, DroppedValues,
-  HeldWarning, IgnoredDeclaration, IgnoredReason, LonghandId, ParseMode, ParseResult,
-  ParsedDeclarations, ParsedValues, PropertyId, PropertyMask, Style, StyleDeclaration, drop_shows,
+  IgnoredDeclaration, IgnoredReason, LonghandId, ParseMode, ParseResult, ParsedDeclarations,
+  ParsedValues, PropertyId, PropertyMask, Style, StyleDeclaration, drop_shows,
   rules::parser::{StyleDeclarationParser, log_ignored},
   skip_to_bang, split_important,
 };
@@ -89,8 +89,8 @@ pub struct StyleDeclarationBlock {
   important: ImportantBits,
   /// The declarations parsing dropped from this block.
   pub(crate) ignored: ThinVec<IgnoredDeclaration>,
-  /// What to warn of when a style sheet's rule first matches.
-  pub(crate) warnings: ThinVec<Arc<HeldWarning>>,
+  /// What to warn of when a style sheet's rule first matches, or a sheet takes its keyframe.
+  pub(crate) warnings: ThinVec<Warning>,
 }
 
 /// A style object's value that did not parse.
@@ -213,12 +213,8 @@ impl StyleDeclarationBlock {
     None
   }
 
-  /// Warns of each of `dropped` whose loss shows beside what the object did set.
-  pub(in crate::style) fn warn_of_dropped(
-    &self,
-    warnings: &Warnings,
-    dropped: Vec<DroppedObjectValue>,
-  ) {
+  /// Holds the warning of each of `dropped` whose loss shows beside what the object did set.
+  pub(in crate::style) fn hold_dropped(&mut self, dropped: Vec<DroppedObjectValue>) {
     if dropped.is_empty() {
       return;
     }
@@ -238,7 +234,9 @@ impl StyleDeclarationBlock {
         .any(|prefix| key.starts_with(prefix));
 
       if !prefixed && drop_shows(&key, property, &value, &set) {
-        warnings.push(Warning::InvalidCss { message });
+        self
+          .warnings
+          .push(WarningKind::InvalidCss { message }.into());
       }
     }
   }
@@ -469,8 +467,9 @@ impl StyleDeclarationBlock {
 
   /// Parses a declaration list as a `style` attribute is read, dropping only the declarations that fail.
   pub fn parse_loosy(input: &str) -> Self {
-    Self::parse_attribute(input, &Warnings::default())
+    Self::parse_attribute(input, &Warnings::log())
   }
+
   pub(crate) fn parse_attribute(input: &str, warnings: &Warnings) -> Self {
     let origin = DeclarationOrigin::StyleAttribute;
     let mut parser = Parser::new(input);
@@ -493,9 +492,7 @@ impl StyleDeclarationBlock {
     }
     let set = block.longhands();
 
-    for warning in dropped.report(&set, &mut block.ignored) {
-      warnings.matched(&warning);
-    }
+    warnings.replay(&dropped.report(&set, &mut block.ignored));
     block
   }
 }
@@ -506,7 +503,7 @@ impl FromStr for StyleDeclarationBlock {
   fn from_str(input: &str) -> Result<Self, Self::Err> {
     let mut parser = Parser::new(input);
     let mut declaration_parser = StyleDeclarationParser {
-      warnings: &Warnings::default(),
+      warnings: &Warnings::log(),
       origin: DeclarationOrigin::StyleAttribute,
       takes_important: true,
     };

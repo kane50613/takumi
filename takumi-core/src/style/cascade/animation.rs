@@ -5,6 +5,7 @@ use typed_builder::TypedBuilder;
 
 use crate::{
   Xxh3HashSet,
+  keyframes::deserialize_stage,
   sort_key::sort_by,
   style::{
     StyleDeclarationBlock,
@@ -22,6 +23,7 @@ pub struct KeyframeRule {
   #[builder(setter(into))]
   pub offsets: Vec<f32>,
   /// Declarations applied at this step.
+  #[serde(deserialize_with = "deserialize_stage")]
   pub declarations: StyleDeclarationBlock,
 }
 

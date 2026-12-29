@@ -179,7 +179,7 @@ mod writer;
 use takumi_core::{
   diagnostics::Warnings,
   geometry::Point,
-  layout::{needs::RenderNeeds, omissions::Omissions, tree::RenderNode},
+  layout::{needs::RenderNeeds, tree::RenderNode},
   page_stream::{SETTLED_PAGES, Settle},
   style::{Color, Lang, page_rule::PageContext},
   viewport::MediaTarget,
@@ -219,7 +219,7 @@ use crate::{
 /// The size is the tree's own, not the space it laid out against: a box with
 /// `width: 100px` measures 100 wide on any page.
 pub fn measure(options: MeasureOptions<'_>) -> Result<MeasuredSize, PdfError> {
-  measure_with_warnings(options, &Warnings::default())
+  measure_with_warnings(options, &Warnings::log())
 }
 /// Like [`measure`], reporting to this binding call.
 #[doc(hidden)]
@@ -235,7 +235,6 @@ pub fn measure_with_warnings(
     cache: options.cache,
     font_families: options.font_families,
     lang: options.lang,
-    omissions: Omissions::default(),
     warnings: warnings.clone(),
   };
   let tree = match (options.page, options.viewport) {
@@ -265,7 +264,7 @@ pub fn measure_with_warnings(
 
 /// What a node tree needs fetched before it renders, with page counter hooks filled. See [`RenderNode::needs`].
 pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
-  needs_with_warnings(options, &Warnings::default())
+  needs_with_warnings(options, &Warnings::log())
 }
 /// Like [`needs`], reporting to this binding call.
 #[doc(hidden)]
@@ -281,7 +280,6 @@ pub fn needs_with_warnings(
     cache: options.cache,
     font_families: options.font_families,
     lang: options.lang,
-    omissions: Omissions::default(),
     warnings: warnings.clone(),
   };
   let viewport = match (options.page, options.viewport) {
@@ -307,7 +305,7 @@ pub fn needs_with_warnings(
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
 /// when [`PdfOptions::page`] is set.
 pub fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
-  render_with_warnings(options, &Warnings::default())
+  render_with_warnings(options, &Warnings::log())
 }
 /// Render with this call's diagnostics.
 #[doc(hidden)]
@@ -322,7 +320,7 @@ pub fn render_with_warnings(
 /// that streams are safe to draw.
 #[cfg(test)]
 fn render_settling(options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Vec<u8>, PdfError> {
-  render_document(options, settle, &Warnings::default())
+  render_document(options, settle, &Warnings::log())
 }
 fn render_document(
   mut options: PdfOptions<'_>,
@@ -340,7 +338,6 @@ fn render_document(
     cache: options.cache,
     font_families: options.font_families,
     lang: options.lang,
-    omissions: Omissions::default(),
     warnings: warnings.clone(),
   };
   let uncovered = Uncovered::new(

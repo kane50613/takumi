@@ -30,7 +30,7 @@ use xxhash_rust::xxh3::{Xxh3Builder, Xxh3Default, xxh3_64};
 #[cfg(feature = "font-face")]
 use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
 use crate::{
-  diagnostics::{ParseWarnings, Warnings},
+  diagnostics::{Warning, Warnings},
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
     glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey},
@@ -64,8 +64,8 @@ struct Caches {
   #[cfg(feature = "svg")]
   pictures: KindStore<Arc<SvgPicture>>,
   #[cfg(feature = "svg")]
-  host_reads: KindStore<HostReads>,
-  stylesheets: KindStore<(Arc<StyleSheet>, ParseWarnings)>,
+  host_reads: KindStore<(HostReads, Vec<Warning>)>,
+  stylesheets: KindStore<(Arc<StyleSheet>, Vec<Warning>)>,
   tailwind: TailwindCache,
   glyphs: GlyphCache,
   intercepts: InterceptCache,
@@ -172,7 +172,7 @@ impl Cache {
   /// The image `bytes` hold, decoded once across concurrent misses, and kept unless `mode` is
   /// [`ImageCacheMode::None`].
   pub fn decode_image(&self, bytes: &[u8], mode: ImageCacheMode) -> ImageResult {
-    self.decode_image_with_warnings(bytes, mode, &Warnings::default())
+    self.decode_image_with_warnings(bytes, mode, &Warnings::log())
   }
 
   /// Decode an image and replay the CSS diagnostics of a cached SVG.
@@ -185,7 +185,7 @@ impl Cache {
     let source = self.image(bytes, mode)?;
     #[cfg(feature = "svg")]
     if let ImageSource::Svg(svg) = &source {
-      svg.warnings.report(warnings);
+      warnings.replay(&svg.warnings);
     }
     #[cfg(not(feature = "svg"))]
     let _ = warnings;
@@ -212,7 +212,7 @@ impl Cache {
 
   /// The stylesheet `sources` parse to, parsed once across renders that send the same CSS.
   pub fn parse_stylesheet(&self, sources: Vec<String>) -> Arc<StyleSheet> {
-    self.parse_stylesheet_with_warnings(sources, &Warnings::default())
+    self.parse_stylesheet_with_warnings(sources, &Warnings::log())
   }
 
   /// Parse or reuse a sheet and replay its diagnostics into this call.
@@ -239,14 +239,18 @@ impl Cache {
       .0
       .stylesheets
       .get_or_insert_with(hasher.digest(), || {
-        let parsed = ParseWarnings::record(|warnings| {
+        let parsed = Warnings::collect(|warnings| {
           Arc::new(StyleSheet::parse_with_warnings(sources, warnings))
         });
-        let bytes = bytes.saturating_add(parsed.1.heap_bytes());
+        let bytes = parsed
+          .1
+          .iter()
+          .map(Warning::heap_bytes)
+          .fold(bytes, usize::saturating_add);
         Ok::<_, Infallible>(Weighed::new(parsed, bytes))
       })
       .unwrap_or_else(|never| match never {});
-    warnings.report(output);
+    output.replay(&warnings);
     sheet
   }
 
@@ -265,7 +269,7 @@ impl Cache {
       .unwrap_or_else(|never| match never {})
   }
 
-  /// What the layout of the SVG source `source` at `viewport` read from its host, once one said,
+  /// What the layout of the SVG source `source` at `viewport` read from its host and warned of, once one said,
   /// for the content of an `svg` element when `svg_element`.
   #[cfg(feature = "svg")]
   pub(crate) fn host_reads(
@@ -273,14 +277,14 @@ impl Cache {
     source: u64,
     viewport: Size<f32>,
     svg_element: bool,
-  ) -> Option<HostReads> {
+  ) -> Option<(HostReads, Vec<Warning>)> {
     self
       .0
       .host_reads
       .get(host_reads_key(source, viewport, svg_element))
   }
 
-  /// Keeps what the layout of the SVG source `source` at `viewport` read from its host, for the
+  /// Keeps what the layout of the SVG source `source` at `viewport` read from its host and warned of, for the
   /// content of an `svg` element when `svg_element`.
   #[cfg(feature = "svg")]
   pub(crate) fn keep_host_reads(
@@ -289,10 +293,13 @@ impl Cache {
     viewport: Size<f32>,
     svg_element: bool,
     reads: HostReads,
+    warnings: Vec<Warning>,
   ) {
+    let bytes = HOST_READS_BYTES + warnings.iter().map(Warning::heap_bytes).sum::<usize>();
+
     self.0.host_reads.insert(
       host_reads_key(source, viewport, svg_element),
-      Weighed::new(reads, HOST_READS_BYTES),
+      Weighed::new((reads, warnings), bytes),
     );
   }
 
@@ -898,8 +905,8 @@ kinds! {
   #[cfg(feature = "svg")]
   Picture(u64) => Arc<SvgPicture>, Other;
   #[cfg(feature = "svg")]
-  HostReads(HostReadsKey) => HostReads, Other;
-  Stylesheet(u64) => (Arc<StyleSheet>, ParseWarnings), Other;
+  HostReads(HostReadsKey) => (HostReads, Vec<Warning>), Other;
+  Stylesheet(u64) => (Arc<StyleSheet>, Vec<Warning>), Other;
   Tailwind(u64) => CompiledClasses, Other;
   Glyph(GlyphKey) => CachedGlyph, Glyphs;
   Intercept(InterceptKey) => Spans, Other;
@@ -910,7 +917,8 @@ kinds! {
 
 /// The bytes one entry of what SVG layouts read holds, its key and bookkeeping included.
 #[cfg(feature = "svg")]
-const HOST_READS_BYTES: usize = size_of::<(HostReadsKey, HostReads)>() + ENTRY_OVERHEAD;
+const HOST_READS_BYTES: usize =
+  size_of::<(HostReadsKey, HostReads, Vec<Warning>)>() + ENTRY_OVERHEAD;
 
 /// An SVG source, the bits of the width and height of a viewport it is laid out at, and whether it
 /// is the content of an `svg` element, which passes the host's `color` in.
@@ -1227,14 +1235,51 @@ mod tests {
     let cache = Cache::default();
     let svg=br#"<svg width="10" height="10"><style>rect { unknown-sheet: 1 }</style><rect style="unknown-attr: 2"/></svg>"#;
     for _ in 0..2 {
-      let warnings = Warnings::capture();
-      cache
-        .decode_image_with_warnings(svg, ImageCacheMode::Auto, &warnings)
-        .unwrap();
-      let received = warnings.into_vec();
+      let (image, received) = Warnings::collect(|warnings| {
+        cache.decode_image_with_warnings(svg, ImageCacheMode::Auto, warnings)
+      });
+      image.unwrap();
       assert_eq!(received.len(), 2);
       assert!(received[0].to_string().contains("unknown-attr"));
       assert!(received[1].to_string().contains("unknown-sheet"));
+    }
+  }
+
+  /// The nested document is read when the outer one is laid out.
+  #[test]
+  #[cfg(feature = "svg")]
+  fn a_kept_svg_layout_repeats_its_warnings_to_each_render() {
+    let cache = Cache::default();
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><image width='4' height='4' href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect style='unknown-nested: 1'/></svg>\"/></svg>";
+    let Ok(ImageSource::Svg(source)) = cache.decode_image(svg.as_bytes(), ImageCacheMode::Auto)
+    else {
+      unreachable!("valid svg");
+    };
+
+    for _ in 0..3 {
+      let ((), warnings) = Warnings::collect(|warnings| {
+        let host = RenderContext::builder()
+          .warnings(warnings.clone())
+          .fonts(Fonts::default().snapshot())
+          .sizing(
+            SizingContext::builder()
+              .viewport(Viewport::new((10, 10)))
+              .build(),
+          )
+          .cache(cache.clone())
+          .build();
+
+        source.picture(
+          &host,
+          Size {
+            width: 10.0,
+            height: 10.0,
+          },
+        );
+      });
+
+      assert_eq!(warnings.len(), 1, "{warnings:?}");
+      assert!(warnings[0].to_string().contains("unknown-nested"));
     }
   }
 
@@ -1242,10 +1287,9 @@ mod tests {
   fn a_stylesheet_counts_its_parse_warnings() {
     let cache = Cache::default();
     let css = "div { unknown: 1 }";
-    cache.parse_stylesheet_with_warnings(vec![css.to_owned()], &Warnings::capture());
+    cache.parse_stylesheet(vec![css.to_owned()]);
     assert!(
-      other(&cache).current as usize
-        >= css.len() * 3 + size_of::<crate::diagnostics::Warning>() + "unknown".len()
+      other(&cache).current as usize >= css.len() * 3 + size_of::<Warning>() + "unknown".len()
     );
   }
 

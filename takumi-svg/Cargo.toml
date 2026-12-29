@@ -22,7 +22,7 @@ features = ["svg", "png"]
 [dev-dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["svg-raster"]
+features = ["svg-raster", "gif"]
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{fmt, mem::take, sync::Arc};
 
 use serde::{
   Deserialize, Deserializer,
@@ -18,9 +18,10 @@ use crate::{
 
 impl<'de> Deserialize<'de> for Node {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    Node::deserialize_with_warnings(deserializer, &Warnings::default())
+    Node::deserialize_with_warnings(deserializer, &Warnings::log())
   }
 }
+
 impl Node {
   /// Read a node tree and give its style diagnostics to this call.
   pub fn deserialize_with_warnings<'de, D: Deserializer<'de>>(
@@ -29,10 +30,7 @@ impl Node {
   ) -> Result<Self, D::Error> {
     NodeSeed {
       depth: 0,
-      tree: &TreeInput {
-        warnings: warnings.clone(),
-        ..TreeInput::default()
-      },
+      tree: &TreeInput::new(warnings),
     }
     .deserialize(deserializer)
   }
@@ -87,26 +85,35 @@ impl<'de> Deserialize<'de> for NodeKind {
       .deserialize_map(NodeVisitor {
         reads_metadata: false,
         depth: 0,
-        tree: &TreeInput::default(),
+        tree: &TreeInput::new(&Warnings::log()),
       })
       .map(|(_, kind)| kind)
   }
 }
 
 /// What a node tree's nodes share as they are read.
-#[derive(Default)]
-struct TreeInput {
-  warnings: Warnings,
+struct TreeInput<'w> {
+  warnings: &'w Warnings,
   /// The element and attribute names read so far.
   names: Names,
   /// The CSS values its styles parsed so far.
   values: ParsedValues,
 }
 
+impl<'w> TreeInput<'w> {
+  fn new(warnings: &'w Warnings) -> Self {
+    Self {
+      warnings,
+      names: Names::default(),
+      values: ParsedValues::default(),
+    }
+  }
+}
+
 /// A node `depth` levels below the root, refused past [`MAXIMUM_DOM_TREE_DEPTH`].
 struct NodeSeed<'n> {
   depth: usize,
-  tree: &'n TreeInput,
+  tree: &'n TreeInput<'n>,
 }
 
 impl<'de> DeserializeSeed<'de> for NodeSeed<'_> {
@@ -132,7 +139,7 @@ impl<'de> DeserializeSeed<'de> for NodeSeed<'_> {
 /// A container's children, one level below it: absent, `null`, or a list.
 struct Children<'n> {
   depth: usize,
-  tree: &'n TreeInput,
+  tree: &'n TreeInput<'n>,
 }
 
 impl<'de> DeserializeSeed<'de> for Children<'_> {
@@ -177,7 +184,7 @@ impl<'de> Visitor<'de> for Children<'_> {
 }
 
 /// A node's `style` or `preset`: absent, `null`, or a style object.
-struct OptionalStyle<'v>(&'v TreeInput);
+struct OptionalStyle<'v>(&'v TreeInput<'v>);
 
 impl<'de> DeserializeSeed<'de> for OptionalStyle<'_> {
   type Value = Option<Style>;
@@ -203,9 +210,13 @@ impl<'de> Visitor<'de> for OptionalStyle<'_> {
   }
 
   fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-    StyleSeed(&self.0.values, &self.0.warnings)
-      .deserialize(deserializer)
-      .map(Some)
+    let mut style = StyleSeed(Some(&self.0.values)).deserialize(deserializer)?;
+
+    self
+      .0
+      .warnings
+      .replay(&take(&mut style.declarations.warnings));
+    Ok(Some(style))
   }
 }
 
@@ -304,7 +315,7 @@ struct NodeVisitor<'n> {
   /// How many levels below the root the node sits.
   depth: usize,
   /// The tree's element and attribute names read so far.
-  tree: &'n TreeInput,
+  tree: &'n TreeInput<'n>,
 }
 
 impl<'de> Visitor<'de> for NodeVisitor<'_> {

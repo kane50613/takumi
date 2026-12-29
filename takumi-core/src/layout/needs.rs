@@ -526,7 +526,10 @@ fn is_variation_selector(character: char) -> bool {
 
 /// Hands `visit` each URL the box's backgrounds, mask, list marker, and `@keyframes` draw an image
 /// from, with what names it.
-pub(crate) fn for_each_style_image(context: &RenderContext, mut visit: impl FnMut(&str, &str)) {
+pub(crate) fn for_each_style_image(
+  context: &RenderContext,
+  mut visit: impl FnMut(&'static str, &str),
+) {
   let style = &context.style;
 
   for (property, images) in [

@@ -1,4 +1,6 @@
-use std::{borrow::Cow, str::FromStr};
+use std::{borrow::Cow, mem::take, str::FromStr};
+
+use serde::de::DeserializeSeed;
 
 use crate::diagnostics::Warnings;
 use crate::error::StyleDeclarationBlockParseError;
@@ -17,28 +19,29 @@ impl<'de> serde::Deserialize<'de> for Style {
   where
     D: serde::Deserializer<'de>,
   {
-    deserializer.deserialize_map(StyleVisitor(None, &Warnings::default()))
+    let mut style = StyleSeed(None).deserialize(deserializer)?;
+
+    Warnings::log().replay(&take(&mut style.declarations.warnings));
+    Ok(style)
   }
 }
 
-/// A style object in a node tree, its values reused across the tree.
-pub(crate) struct StyleSeed<'v>(pub(crate) &'v ParsedValues, pub(crate) &'v Warnings);
+/// A style object that holds the warnings of its dropped values, its values reused when it has a
+/// tree's parsed values.
+pub(crate) struct StyleSeed<'v>(pub(crate) Option<&'v ParsedValues>);
 
-impl<'de> serde::de::DeserializeSeed<'de> for StyleSeed<'_> {
+impl<'de> DeserializeSeed<'de> for StyleSeed<'_> {
   type Value = Style;
 
   fn deserialize<D>(self, deserializer: D) -> Result<Style, D::Error>
   where
     D: serde::Deserializer<'de>,
   {
-    deserializer.deserialize_map(StyleVisitor(Some(self.0), self.1))
+    deserializer.deserialize_map(self)
   }
 }
 
-/// A style object, its values reused when it has a tree's parsed values.
-struct StyleVisitor<'v>(Option<&'v ParsedValues>, &'v Warnings);
-
-impl<'de> serde::de::Visitor<'de> for StyleVisitor<'_> {
+impl<'de> serde::de::Visitor<'de> for StyleSeed<'_> {
   type Value = Style;
 
   fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -59,7 +62,7 @@ impl<'de> serde::de::Visitor<'de> for StyleVisitor<'_> {
       dropped.extend(style.declarations.push_object_entry(key, css_input, self.0));
     }
 
-    style.declarations.warn_of_dropped(self.1, dropped);
+    style.declarations.hold_dropped(dropped);
 
     Ok(style)
   }

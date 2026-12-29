@@ -16,7 +16,7 @@ use takumi_bindings_common::{
 };
 use takumi_core::{
   Fonts,
-  diagnostics::{ParseWarnings, Warnings},
+  diagnostics::{Warning, Warnings},
   layout::node::Node,
 };
 
@@ -33,7 +33,7 @@ pub(crate) enum BandInput {
   #[default]
   Off,
   Html(String),
-  Tree(Box<Node>, ParseWarnings),
+  Tree(Box<Node>, Vec<Warning>),
 }
 
 impl<'de> Deserialize<'de> for BandInput {
@@ -60,7 +60,7 @@ impl<'de> Deserialize<'de> for BandInput {
       }
 
       fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<BandInput, A::Error> {
-        let (node, diagnostics) = ParseWarnings::record(|warnings| {
+        let (node, diagnostics) = Warnings::collect(|warnings| {
           Node::deserialize_with_warnings(MapAccessDeserializer::new(map), warnings)
         });
         node.map(|node| BandInput::Tree(Box::new(node), diagnostics))
@@ -104,7 +104,7 @@ impl PdfJob {
         Ok(match band {
           BandInput::Off => (Band::Off, Vec::new()),
           BandInput::Tree(node, diagnostics) => {
-            diagnostics.report(warnings);
+            warnings.replay(diagnostics);
             (Band::Node(node.clone()), Vec::new())
           }
           BandInput::Html(html) => {

@@ -120,7 +120,7 @@ impl SvgDocument {
   /// Parses SVG markup, whose root must be an `svg` element.
   #[cfg(any(test, feature = "svg-raster"))]
   pub(crate) fn parse(markup: &str) -> Result<Self, ImageError> {
-    Self::parse_with_warnings(markup, &Warnings::default())
+    Self::parse_with_warnings(markup, &Warnings::log())
   }
 
   pub(crate) fn parse_with_warnings(markup: &str, warnings: &Warnings) -> Result<Self, ImageError> {
@@ -152,8 +152,11 @@ impl SvgDocument {
     root.style_sheets(&mut sheets);
 
     let mut builder = TreeBuilder {
-      warnings: warnings.clone(),
-      ..TreeBuilder::default()
+      warnings,
+      elements: Vec::new(),
+      first_ids: HashMap::new(),
+      last_ids: HashMap::new(),
+      names: Names::default(),
     };
     let root_node = builder.element(root, "svg", true, None, 0);
 
@@ -271,12 +274,8 @@ impl SvgDocument {
   /// The filter the element `id` names, laid out for content of `width` by `height`.
   #[cfg(feature = "svg-raster")]
   pub(crate) fn filter(&self, id: &str, width: f32, height: f32) -> Option<Arc<SvgFilter>> {
-    layout::SvgLayout::new(
-      self,
-      SvgHost::black(&Warnings::default()),
-      self.declared_size(),
-    )
-    .filter_by_id(id, width, height)
+    layout::SvgLayout::new(self, SvgHost::black(&Warnings::log()), self.declared_size())
+      .filter_by_id(id, width, height)
   }
 
   /// The drawing ops of the document drawn in `host` at `viewport`, in its coordinates, and what
@@ -296,16 +295,15 @@ impl SvgDocument {
 }
 
 /// Builds the node tree and the element table together, numbering each node as the matcher will.
-#[derive(Default)]
-struct TreeBuilder {
-  warnings: Warnings,
+struct TreeBuilder<'w> {
+  warnings: &'w Warnings,
   elements: Vec<ElementEntry>,
   first_ids: HashMap<Box<str>, usize>,
   last_ids: HashMap<Box<str>, usize>,
   names: Names,
 }
 
-impl TreeBuilder {
+impl TreeBuilder<'_> {
   /// The node for `markup` and its subtree, none for a comment or an instruction, or a subtree
   /// that nests too deep.
   fn node<'a>(
@@ -376,7 +374,7 @@ impl TreeBuilder {
         (None, "style") => {
           node = node.with_style(Style::from(StyleDeclarationBlock::parse_attribute(
             value,
-            &self.warnings,
+            self.warnings,
           )));
         }
         (Some(XLINK_NAMESPACE), "href") => {

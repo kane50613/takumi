@@ -1083,7 +1083,7 @@ pub(crate) fn match_stylesheets_view<'a>(
     tailwind,
     None,
     None,
-    &Warnings::default(),
+    &Warnings::log(),
   )
 }
 
@@ -1631,9 +1631,7 @@ fn record_matches<'a>(
   };
   let layer = rule.layer_order.map(|layer| layer_offset + layer);
 
-  for warning in &rule.normal_declarations.warnings {
-    warnings.matched(warning);
-  }
+  warnings.replay(&rule.normal_declarations.warnings);
 
   for (important, declarations) in [
     (false, &rule.normal_declarations),
