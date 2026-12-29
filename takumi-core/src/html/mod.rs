@@ -42,7 +42,7 @@ use crate::{
   resources::{image::ImageSource, image_buffer::ImageBuffer},
   style::{
     Direction, FromCssStr, Lang, Length, Style, StyleDeclarationBlock, TailwindValues,
-    selector::STYLE_OWNER_RULE,
+    rules::selector::STYLE_OWNER_RULE,
   },
 };
 use typed_builder::TypedBuilder;

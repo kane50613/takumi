@@ -4,7 +4,7 @@ use takumi::{prelude::*, unstable::raster::render_pages, write_image};
 use takumi_core::{
   geometry::Size,
   layout::page_sizes::{PageBox, PageRules},
-  style::page_rule::PageContext,
+  style::rules::page_rule::PageContext,
 };
 
 use crate::test_utils::{CONTEXT, generated_path};

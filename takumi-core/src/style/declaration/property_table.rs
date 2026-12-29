@@ -20,30 +20,17 @@ use crate::{
   error::StyleDeclarationBlockParseError,
   style::{
     CssInput, CssValueSeed, CustomProperties, DeclarationOrigin, DroppedValues, HeldWarning,
-    IgnoredDeclaration, IgnoredReason, SizingContext, Stamped, drop_shows,
+    IgnoredDeclaration, IgnoredReason, ParsedValues, PropertyMask, RejectedValue, SizingContext,
+    Stamped, contains_var_function, contains_var_references,
+    declaration::property_value::{AnyValue, InterpolationContext},
+    drop_shows, important_start, normalize_camel_property_name, normalize_kebab_property_name,
     properties::*,
-    property_value::{AnyValue, InterpolationContext},
-    selector::{StyleDeclarationParser, log_ignored},
-    unexpected_token,
+    resolve_declared_custom_properties, resolve_var_references,
+    rules::selector::{StyleDeclarationParser, log_ignored},
+    skip_to_bang, split_important, unexpected_token,
+    values::*,
   },
   viewport::Viewport,
-};
-#[path = "stylesheets_helpers.rs"]
-mod stylesheets_helpers;
-#[path = "stylesheets_mask.rs"]
-mod stylesheets_mask;
-#[path = "stylesheets_query.rs"]
-mod stylesheets_query;
-#[path = "stylesheets_values.rs"]
-mod stylesheets_values;
-#[path = "stylesheets_vars.rs"]
-mod stylesheets_vars;
-
-use self::{stylesheets_helpers::*, stylesheets_vars::resolve_declared_custom_properties};
-pub(crate) use self::{
-  stylesheets_mask::PropertyMask,
-  stylesheets_values::ParsedValues,
-  stylesheets_vars::{contains_token, contains_var_references, resolve_var_references},
 };
 
 /// Whether a longhand declared `where inherit = true` inherits.
@@ -100,7 +87,7 @@ fn share_group<T: PartialEq>(
   }
 }
 
-type ParsedDeclarations = SmallVec<[StyleDeclaration; 8]>;
+pub(crate) type ParsedDeclarations = SmallVec<[StyleDeclaration; 8]>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeferredDeclaration {
@@ -3543,7 +3530,3 @@ impl FromStr for Style {
     StyleDeclarationBlock::from_str(input).map(Into::into)
   }
 }
-
-#[cfg(test)]
-#[path = "stylesheets_tests.rs"]
-mod tests;

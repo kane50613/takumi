@@ -1,13 +1,12 @@
 use std::borrow::Cow;
 
-use super::ComputedStyle;
 use crate::{
   fonts::{
     font_description::FontSelectionDescription,
     font_selection_types::{FontSelectionRequest, FontSelectionValue},
   },
   geometry::{Point, Size as CoreSize},
-  style::{Lang, SizingContext, properties::*},
+  style::{ComputedStyle, Lang, SizingContext, properties::*, values::*},
   text::{
     capitalize::capitalize,
     case_map::CaseMap,

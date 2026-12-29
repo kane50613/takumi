@@ -36,7 +36,7 @@ use takumi_core::{
     },
     image_buffer::{ImageBuffer, premultiply_pixel},
   },
-  style::{Affine, BlendMode, Color, ImageScalingAlgorithm, math::mul_div_255},
+  style::{Affine, BlendMode, Color, ImageScalingAlgorithm, values::math::mul_div_255},
 };
 
 /// The pixels nested layers may hold at once, takumi's own limit.

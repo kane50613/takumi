@@ -8,9 +8,11 @@ use crate::{
   sort_key::sort_by,
   style::{
     StyleDeclarationBlock,
-    calculation::CalculationNode,
-    math_expression::{Operator, ValueRange},
-    selector::{MediaQueryList, StyleSheet},
+    rules::selector::{MediaQueryList, StyleSheet},
+    values::{
+      calculation::CalculationNode,
+      math_expression::{Operator, ValueRange},
+    },
     *,
   },
   viewport::Viewport,
@@ -843,7 +845,9 @@ mod tests {
   use crate::{
     style::{
       SizingContext,
-      animation::{find_keyframes, sample_animation_progress, tailwind_animation_keyframes},
+      cascade::animation::{
+        find_keyframes, sample_animation_progress, tailwind_animation_keyframes,
+      },
       *,
     },
     viewport::Viewport,

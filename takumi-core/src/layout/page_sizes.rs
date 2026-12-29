@@ -10,7 +10,7 @@ use crate::{
   layout_unit::LayoutUnit,
   style::{
     PageName, StyleSheet,
-    page_rule::{PageContext, PageKind, PageStyles},
+    rules::page_rule::{PageContext, PageKind, PageStyles},
   },
   viewport::Viewport,
 };

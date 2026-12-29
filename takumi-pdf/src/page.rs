@@ -15,7 +15,7 @@ use takumi_core::{
   scene::{SceneRef, SceneView},
   style::{
     Affine, Color, PageName,
-    page_rule::{PageContext, PageStyles},
+    rules::page_rule::{PageContext, PageStyles},
   },
   viewport::{MediaTarget, Viewport},
 };

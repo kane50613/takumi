@@ -10,7 +10,7 @@ use crate::{
   style::{
     AbsoluteColor, Animatable, ColorInput, FromCss, Length, MakeComputed, NonNegative, ParseMode,
     ParseResult, SizingContext, ToCss, ValueError, discrete, impl_css_enum, impl_length_variant,
-    lerp, parse_nested_block, properties::interpolate_repeated_list, unexpected_token,
+    interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
   },
 };
 

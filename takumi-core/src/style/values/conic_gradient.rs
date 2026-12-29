@@ -276,7 +276,7 @@ mod tests {
   use super::*;
   use crate::style::{
     Color, ColorInput, ColorSpace, FromCssStr, HueDirection, Length, SpacePair, StopPosition,
-    properties::gradient_utils::{named_red_blue_stops, red_blue_stops},
+    values::gradient_utils::{named_red_blue_stops, red_blue_stops},
   };
 
   #[test]

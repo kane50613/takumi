@@ -3,7 +3,7 @@
 
 use std::{convert::Infallible, rc::Rc};
 
-use takumi_core::style::{Direction, PageName, page_rule::PageKind};
+use takumi_core::style::{Direction, PageName, rules::page_rule::PageKind};
 
 /// A value for the first, left, and right pages of each named page, and of the unnamed pages.
 #[derive(Debug, Clone, PartialEq)]
@@ -140,7 +140,7 @@ impl<T> PerPage<T> {
 mod tests {
   use std::rc::Rc;
 
-  use takumi_core::style::{Direction, PageName, page_rule::PageKind};
+  use takumi_core::style::{Direction, PageName, rules::page_rule::PageKind};
 
   use super::PerPage;
   use crate::test_support::per_kind;

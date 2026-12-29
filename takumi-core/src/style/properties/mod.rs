@@ -1,6 +1,5 @@
 //! CSS properties and their values.
 
-mod absolute_color;
 mod animation;
 mod appearance;
 mod aspect_ratio;
@@ -15,11 +14,7 @@ mod box_alignment;
 mod box_shadow;
 mod breaks;
 mod clip_path;
-mod color;
-mod color_function;
 mod color_scheme;
-mod color_space;
-pub(crate) mod conic_gradient;
 mod contain;
 mod container;
 mod content;
@@ -44,16 +39,11 @@ mod font_variant;
 mod font_variation_settings;
 mod font_weight;
 mod gap;
-pub(crate) mod gradient_utils;
 mod grid;
 mod hyphens;
-mod intrinsic_sizing;
-mod length;
 mod line_break;
 mod line_clamp;
 mod line_height;
-mod linear_easing;
-pub(crate) mod linear_gradient;
 mod list_style;
 mod mask;
 mod max_size;
@@ -61,11 +51,7 @@ mod offset_path;
 mod order;
 mod overflow;
 mod overflow_wrap;
-mod percentage_number;
-pub(crate) mod radial_gradient;
-mod sides;
 mod size;
-mod space_pair;
 mod svg;
 mod tab_size;
 mod text_align_last;
@@ -77,7 +63,6 @@ mod text_overflow;
 mod text_shadow;
 mod text_stroke;
 mod text_wrap;
-mod traits;
 mod transform;
 mod unicode_bidi;
 mod vertical_align;
@@ -87,7 +72,6 @@ mod z_index;
 
 use std::{array, borrow::Cow, fmt};
 
-pub use absolute_color::*;
 pub use animation::*;
 pub use appearance::*;
 pub use aspect_ratio::*;
@@ -102,11 +86,7 @@ pub use box_alignment::*;
 pub use box_shadow::*;
 pub use breaks::*;
 pub use clip_path::*;
-pub use color::*;
-pub use color_function::RelativeColorValue;
 pub use color_scheme::*;
-pub use color_space::{ColorSpace, HueDirection};
-pub use conic_gradient::ConicGradient;
 pub use contain::*;
 pub use container::*;
 pub use content::*;
@@ -139,17 +119,9 @@ pub use font_weight::*;
 pub use gap::*;
 pub use grid::*;
 pub use hyphens::*;
-pub use intrinsic_sizing::*;
-pub use length::*;
 pub use line_break::*;
 pub use line_clamp::*;
 pub use line_height::*;
-pub use linear_easing::LinearEasing;
-pub use linear_gradient::{
-  Angle, GradientKeywordDirection, GradientStop, HorizontalKeyword, LinearGradient,
-  LinearGradientDirection, ResolvedGradientItem, ResolvedGradientStop, StopPosition,
-  VerticalKeyword,
-};
 pub use list_style::*;
 pub use mask::*;
 pub use max_size::*;
@@ -157,12 +129,8 @@ pub use offset_path::*;
 pub use order::*;
 pub use overflow::*;
 pub use overflow_wrap::*;
-pub use percentage_number::*;
-pub use radial_gradient::{RadialGradient, RadialShape, RadialSize};
 use serde::Deserialize;
-pub use sides::*;
 pub use size::*;
-pub use space_pair::*;
 pub use svg::*;
 pub use tab_size::*;
 pub use text_align_last::*;
@@ -174,8 +142,6 @@ pub use text_overflow::*;
 pub use text_shadow::*;
 pub use text_stroke::*;
 pub use text_wrap::*;
-pub use traits::*;
-pub(crate) use traits::{declare_box_alignment_enum_impl, impl_comma_list_from_css, impl_css_enum};
 pub use transform::*;
 pub use unicode_bidi::*;
 pub use vertical_align::*;
@@ -185,7 +151,12 @@ pub use z_index::*;
 
 use crate::{
   layout::floats_utils::{Clear as PhysicalClear, Float as PhysicalFloat},
-  style::{CssWideKeyword, SizingContext, tw::TailwindPropertyParser},
+  style::{
+    AbsoluteColor, Animatable, CssExpectedMessage, CssWideKeyword, FromCss, Length, MakeComputed,
+    ParseMode, ParseResult, Sides, SizingContext, SpacePair, ToCss, ValueError,
+    tw::TailwindPropertyParser,
+    values::{declare_box_alignment_enum_impl, impl_css_enum},
+  },
 };
 
 /// Whether `ident` is a CSS-wide keyword or `default`, which a `<custom-ident>` excludes.
@@ -1664,7 +1635,7 @@ mod display_tests {
 
 #[cfg(test)]
 mod border_spacing_tests {
-  use crate::style::{BorderSpacing, Length, SpacePair, properties::traits::FromCssStr};
+  use crate::style::{BorderSpacing, Length, SpacePair, values::traits::FromCssStr};
 
   #[test]
   fn border_spacing_takes_one_or_two_lengths() {

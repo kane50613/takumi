@@ -4,8 +4,10 @@ use cssparser::{
   Delimiter, ParseError, ParseErrorKind, Parser, ToCss as CssParserToCss, Token, parse_important,
 };
 
-use super::{LonghandId, PropertyId, ShorthandId};
-use crate::style::{CssInput, CssWideKeyword, FromCss, ParseResult, ValueError, unexpected_token};
+use crate::style::{
+  CssInput, CssWideKeyword, FromCss, LonghandId, ParseResult, PropertyId, ShorthandId, ValueError,
+  unexpected_token,
+};
 
 /// A value its property does not take, and the token the parse stopped at when there is one.
 #[derive(Debug, Default)]

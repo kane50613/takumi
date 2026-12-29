@@ -355,7 +355,7 @@ mod tests {
     style::{
       Color, ColorInput, ColorSpace, FromCssStr, HueDirection, Length, PositionComponent,
       PositionKeywordX, PositionKeywordY, PositionValue, SpacePair, StopPosition,
-      properties::gradient_utils::red_blue_stops,
+      values::gradient_utils::red_blue_stops,
     },
     viewport::Viewport,
   };

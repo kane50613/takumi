@@ -23,7 +23,7 @@ use crate::layout::widget::{
   adjust_control, adjust_menu_list_inner, default_checkable_size, render_widgets, shown_child,
 };
 #[cfg(feature = "fragmentation")]
-use crate::style::page_rule::PageContext;
+use crate::style::rules::page_rule::PageContext;
 use crate::{
   context::{BoxId, RenderContext},
   font_style::SizedFontStyle,
@@ -4089,7 +4089,7 @@ mod tests {
   #[cfg(feature = "fragmentation")]
   use crate::style::{
     Direction, PageName,
-    page_rule::{PageContext, PageKind},
+    rules::page_rule::{PageContext, PageKind},
   };
   use crate::{
     context::RenderContext,

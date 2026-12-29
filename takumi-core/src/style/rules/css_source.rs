@@ -14,9 +14,11 @@ use crate::{
   error::StyleSheetParseError,
   style::{
     CssInput, CssValueSeed, ParseMode, PropertyId,
-    media_query::MediaQueryList,
-    selector::{SelectorImpl, TakumiSelectorParser, parse_layer_name},
-    supports::parse_supports_condition,
+    rules::{
+      media_query::MediaQueryList,
+      selector::{SelectorImpl, TakumiSelectorParser, parse_layer_name},
+      supports::parse_supports_condition,
+    },
   },
 };
 

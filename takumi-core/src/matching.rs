@@ -26,7 +26,7 @@ use crate::{
   style::{
     BreakpointOverrides, ContainerName, ContainerQuery, ContainerType, Direction, FontUnits,
     LonghandId, MediaQueryList, SizingContext, StyleDeclarationBlock, TwRule,
-    selector::{
+    rules::selector::{
       CssRule, FormState, Ident, PseudoClass, PseudoElement, Scope, SelectorImpl, StyleSheet,
     },
     tw::{TailwindCache, TwSelector},

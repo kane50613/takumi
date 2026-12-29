@@ -21,7 +21,8 @@ use crate::{
   sampler::{ImageFilter, ImageShader},
   shader::Shader,
   style::{
-    Affine, BlendMode, Color, FillRule, ImageScalingAlgorithm, PaintPhase, math::mul_div_255,
+    Affine, BlendMode, Color, FillRule, ImageScalingAlgorithm, PaintPhase,
+    values::math::mul_div_255,
   },
 };
 

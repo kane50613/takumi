@@ -12,13 +12,14 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 use super::{absolute_color::AbsoluteColor, color_space::ColorSpace};
 use crate::{
   style::{
-    ColorInput, FromCss, MathExpr, ParseResult, ToCss,
-    math_expression::{
-      ColorMathKind, clamp_double, is_math_function, numeric_value, parse_color_math,
+    ColorInput, FromCss, MathExpr, ParseResult, ToCss, unexpected_token,
+    values::{
+      math_expression::{
+        ColorMathKind, clamp_double, is_math_function, numeric_value, parse_color_math,
+      },
+      math_functions::clamp_angle,
+      number::NumericLiteral,
     },
-    math_functions::clamp_angle,
-    number::NumericLiteral,
-    unexpected_token,
   },
   viewport::ColorScheme,
 };

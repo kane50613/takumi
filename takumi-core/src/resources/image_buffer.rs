@@ -8,7 +8,7 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 #[cfg(feature = "png")]
 use crate::resources::png_encoder::{Pixels, PngEncoding};
-use crate::style::math::mul_div_255;
+use crate::style::values::math::mul_div_255;
 
 /// A decoded image as premultiplied, row-major RGBA bytes.
 #[derive(Debug, Clone)]

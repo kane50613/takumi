@@ -51,7 +51,7 @@ use takumi_core::{
   },
   resources::cache::Cache,
   scene::Scene,
-  style::{PageName, page_rule::PageContext},
+  style::{PageName, rules::page_rule::PageContext},
   viewport::MediaTarget,
 };
 use test_utils::{CONTEXT, matches_fragments};

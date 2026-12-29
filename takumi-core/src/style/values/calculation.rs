@@ -11,9 +11,11 @@ use crate::{
   math::clamp_to_finite,
   style::{
     ToCss,
-    math_expression::{Operator, ValueRange, write_calculation},
-    math_functions::{
-      Trigonometric, equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg, sign,
+    values::{
+      math_expression::{Operator, ValueRange, write_calculation},
+      math_functions::{
+        Trigonometric, equals_preserving_zero_sign, hypot_step, log, pow, rad_to_deg, sign,
+      },
     },
   },
 };
