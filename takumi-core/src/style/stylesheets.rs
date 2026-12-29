@@ -39,10 +39,7 @@ mod stylesheets_values;
 #[path = "stylesheets_vars.rs"]
 mod stylesheets_vars;
 
-use self::{
-  stylesheets_helpers::*,
-  stylesheets_vars::{apply_deferred_declaration, resolve_declared_custom_properties},
-};
+use self::{stylesheets_helpers::*, stylesheets_vars::resolve_declared_custom_properties};
 pub(crate) use self::{
   stylesheets_mask::PropertyMask,
   stylesheets_values::ParsedValues,
@@ -126,7 +123,7 @@ impl StyleDeclaration {
   /// The declarations it stands for once `var()` substitutes into it: a pending substitution its
   /// value, or `unset` on each longhand when it is invalid at computed-value time, and a utility
   /// reference its value, its fallback, or nothing.
-  fn substituted(self, custom_properties: &CustomProperties) -> ParsedDeclarations {
+  pub(crate) fn substituted(self, custom_properties: &CustomProperties) -> ParsedDeclarations {
     match self {
       Self::Deferred(deferred) => deferred
         .substituted(custom_properties)
@@ -163,18 +160,6 @@ impl DeferredDeclaration {
       .parse_text(&resolved_value, ParseMode::Css)
       .ok()
   }
-
-  /// Applies its substituted value, or `unset` when it is
-  /// [invalid at computed-value time](https://drafts.csswg.org/css-variables-1/#invalid-at-computed-value-time).
-  fn apply_with_parent(&self, style: &mut ComputedStyle, parent: &ComputedStyle) {
-    if apply_deferred_declaration(style, Some(parent), self) {
-      return;
-    }
-
-    for declaration in self.property.expand_keyword(CssWideKeyword::Unset) {
-      declaration.apply(style, Some(parent));
-    }
-  }
 }
 
 /// A utility value read from a custom property, with the built-in scale as its
@@ -208,22 +193,6 @@ fn snake_to_css_name(name: &&str) -> Box<str> {
   }
 
   kebab.into()
-}
-
-impl TwVarRef {
-  fn apply(&self, style: &mut ComputedStyle, parent: Option<&ComputedStyle>) {
-    let defined = style.custom_properties.contains(self.name.as_ref());
-
-    if defined && apply_deferred_declaration(style, parent, &self.deferred) {
-      return;
-    }
-
-    let Some(fallback) = &self.fallback else {
-      return;
-    };
-
-    (**fallback).clone().apply(style, parent);
-  }
 }
 
 /// An element's `lang` attribute: the language it names, and its text where that is not the
@@ -646,20 +615,12 @@ macro_rules! define_style {
       }
 
       impl LonghandId {
-        fn parse_declarations<'i>(
+        fn parse_value<'i>(
           self,
           input: &mut cssparser::Parser<'i>,
           mode: ParseMode,
-        ) -> ParseResult<'i, ParsedDeclarations> {
-          let state = input.state();
-          let keyword = input.try_parse(CssWideKeyword::parse_whole_value).ok();
-
-          if let Some(keyword) = keyword {
-            return Ok(smallvec![StyleDeclaration::CssWideKeyword(self, keyword)]);
-          }
-
-          input.reset(&state);
-          let declaration = match self {
+        ) -> ParseResult<'i, StyleDeclaration> {
+          Ok(match self {
             $($(
               Self::[<$longhand:camel>] => StyleDeclaration::[<$longhand:camel>](
                 define_style!(
@@ -675,9 +636,7 @@ macro_rules! define_style {
                 <$transient_ty as FromCss>::from_css_in(input, mode)?,
               ),
             )*
-          };
-
-          restrict_to_range(smallvec![declaration])
+          })
         }
 
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]); Self::COUNT] = [
@@ -691,7 +650,7 @@ macro_rules! define_style {
       }
 
       impl ShorthandId {
-        fn parse_declarations<'i>(
+        fn parse_values<'i>(
           self,
           input: &mut cssparser::Parser<'i>,
           mode: ParseMode,
@@ -707,7 +666,7 @@ macro_rules! define_style {
             )*
           }
 
-          restrict_to_range(declarations)
+          Ok(declarations)
         }
 
         const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]);
@@ -797,19 +756,29 @@ macro_rules! define_style {
                 input.slice_from(start).trim().to_owned(),
               )])
             }
-            Self::Shorthand(property) => {
-              let state = input.state();
-
+            Self::All => Ok(self.expand_keyword(CssWideKeyword::parse_whole_value(input)?)),
+            Self::Longhand(_) | Self::Shorthand(_) => {
               if let Ok(keyword) = input.try_parse(CssWideKeyword::parse_whole_value) {
                 return Ok(self.expand_keyword(keyword));
               }
 
-              input.reset(&state);
-              property.parse_declarations(input, mode)
+              restrict_to_range(match self {
+                Self::Longhand(property) => smallvec![property.parse_value(input, mode)?],
+                Self::Shorthand(property) => property.parse_values(input, mode)?,
+                _ => ParsedDeclarations::new(),
+              })
             }
-            Self::All => Ok(self.expand_keyword(CssWideKeyword::parse_whole_value(input)?)),
-            Self::Longhand(property) => property.parse_declarations(input, mode),
           }
+        }
+
+        /// The declaration that waits for the `var()` in `text`, when there is one.
+        fn deferred(self, text: &str) -> Option<ParsedDeclarations> {
+          contains_var_function(text).then(|| {
+            smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
+              property: self,
+              specified_value: text.to_owned(),
+            })]
+          })
         }
 
         /// The declarations a value written on its own gives, nothing after it.
@@ -824,11 +793,8 @@ macro_rules! define_style {
             return Ok(ParsedDeclarations::new());
           }
 
-          if contains_var_function(text) {
-            return Ok(smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
-              property: self,
-              specified_value: text.to_owned(),
-            })]);
+          if let Some(deferred) = self.deferred(text) {
+            return Ok(deferred);
           }
 
           Parser::new(text)
@@ -1699,13 +1665,9 @@ macro_rules! define_style {
                 style.custom_properties.enforce_syntax(&[name], parent);
               }
             }
-            Self::Deferred(deferred) => match parent {
-              Some(parent) => deferred.apply_with_parent(style, parent),
-              None => {
-                apply_deferred_declaration(style, None, &deferred);
-              }
-            },
-            Self::VarRef(var_ref) => var_ref.apply(style, parent),
+            Self::Deferred(..) | Self::VarRef(..) => {
+              debug_assert!(false, "`substituted` comes before `apply`");
+            }
             // Blink's `TextAlign::ApplyValue`: `th`'s `-internal-center` gives way to a parent's
             // non-initial alignment. <https://html.spec.whatwg.org/multipage/rendering.html#tables-2>
             Self::TextAlign(TextAlign::InternalCenter) => {
@@ -2784,55 +2746,16 @@ impl<'i> FromCss<'i> for CssWideKeyword {
   ];
 }
 
-/// The set of properties marked `!important`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DeclarationImportance {
-  pub(crate) longhands: PropertyMask,
-  /// A custom property affects no longhand, so the mask above cannot record
-  /// one and the cascade would read the block as carrying nothing important.
-  has_custom_property: bool,
-}
-
-impl DeclarationImportance {
-  /// Whether no property is marked important.
-  pub fn is_empty(&self) -> bool {
-    !self.has_custom_property && self.longhands.iter().next().is_none()
-  }
-
-  /// Records what a declaration marks important.
-  fn insert_declaration(&mut self, declaration: &StyleDeclaration) {
-    self
-      .longhands
-      .extend(declaration.affected_longhands().iter());
-
-    self.has_custom_property |= matches!(declaration, StyleDeclaration::CustomProperty(..));
-  }
-
-  /// Merges another importance set.
-  fn extend_from(&mut self, other: &Self) {
-    self.longhands.union(&other.longhands);
-    self.has_custom_property |= other.has_custom_property;
-  }
-}
-
-impl<T> From<T> for DeclarationImportance
-where
-  T: IntoIterator<Item = LonghandId>,
-{
-  fn from(value: T) -> Self {
-    Self {
-      longhands: value.into_iter().collect(),
-      has_custom_property: false,
-    }
-  }
-}
-
 /// Which declarations in a block carry `!important`, one bit per position.
 /// Stays unallocated while nothing is important, which is the common block.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct ImportantBits(ThinVec<u64>);
 
 impl ImportantBits {
+  fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
+
   fn get(&self, index: usize) -> bool {
     self
       .0
@@ -3178,11 +3101,8 @@ pub struct StyleDeclarationBlock {
   /// Custom property names a utility engine wrote as the element's own
   /// composition state, which stops at the element that set it.
   pub(crate) element_state: SmallVec<[Box<str>; 2]>,
-  /// Positional against `declarations`, because the mask below unions the block
-  /// and cannot tell `p-2 !p-4` apart once both have marked the same longhand.
+  /// Which of `declarations` are `!important`.
   important: ImportantBits,
-  /// Properties that were marked with `!important`.
-  pub importance: DeclarationImportance,
   /// The declarations parsing dropped from this block.
   pub(crate) ignored: ThinVec<IgnoredDeclaration>,
   /// What to warn of when a style sheet's rule first matches.
@@ -3228,9 +3148,6 @@ impl StyleDeclarationBlock {
 
   /// Appends a declaration and records whether it was important.
   pub fn push(&mut self, declaration: StyleDeclaration, important: bool) {
-    if important {
-      self.importance.insert_declaration(&declaration);
-    }
     self.important.push(self.declarations.len(), important);
     self.declarations.push(declaration);
   }
@@ -3355,19 +3272,34 @@ impl StyleDeclarationBlock {
     }
   }
 
+  /// Whether a declaration is `!important`.
+  pub fn has_important(&self) -> bool {
+    !self.important.is_empty()
+  }
+
+  /// The longhands its `!important` declarations set.
+  #[cfg(test)]
+  pub(crate) fn important_longhands(&self) -> PropertyMask {
+    let mut longhands = PropertyMask::new();
+
+    for (index, declaration) in self.declarations.iter().enumerate() {
+      if self.important.get(index) {
+        longhands.union(&declaration.affected_longhands());
+      }
+    }
+    longhands
+  }
+
   /// Marks the block `!important`, the way a shorthand hands the marker to
   /// every longhand it expands into.
   pub(crate) fn mark_important(&mut self) {
-    for declaration in &self.declarations {
-      self.importance.insert_declaration(declaration);
-    }
     self.important.set_all(self.declarations.len());
   }
 
   /// Splits the block at the two ends of the cascade: a layer's important
   /// declarations beat the layers that beat its normal ones.
   pub(crate) fn split_importance(self) -> (Self, Self) {
-    if self.importance.is_empty() {
+    if self.important.is_empty() {
       return (self, Self::default());
     }
 
@@ -3405,7 +3337,6 @@ impl StyleDeclarationBlock {
 
   /// Appends another block's declarations and importance.
   pub(crate) fn append(&mut self, other: Self) {
-    self.importance.extend_from(&other.importance);
     self.extend_element_state(other.element_state.iter().map(Box::as_ref));
     self
       .important
@@ -3537,15 +3468,8 @@ impl StyleDeclarationBlock {
     if property != PropertyId::Custom {
       let state = input.state();
       skip_to_bang(input);
-      let specified_value = input.slice_from(start).trim();
-      if contains_var_function(specified_value) {
-        return Ok(Self::from_parsed_declarations(
-          smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
-            property,
-            specified_value: specified_value.to_owned(),
-          })],
-          false,
-        ));
+      if let Some(deferred) = property.deferred(input.slice_from(start).trim()) {
+        return Ok(Self::from_parsed_declarations(deferred, false));
       }
       input.reset(&state);
     }

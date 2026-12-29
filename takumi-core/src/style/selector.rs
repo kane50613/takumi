@@ -509,10 +509,10 @@ struct RuleDeclarations {
 impl RuleDeclarations {
   /// Adds one parsed declaration, whose block is important as a whole or not at all.
   fn push(&mut self, block: StyleDeclarationBlock) {
-    if block.importance.is_empty() {
-      self.normal.append(block);
-    } else {
+    if block.has_important() {
       self.important.append(block);
+    } else {
+      self.normal.append(block);
     }
   }
 
