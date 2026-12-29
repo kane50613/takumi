@@ -3,6 +3,10 @@ name = "example"
 edition = "2024"
 publish = false
 
+[[bin]]
+name = "example"
+test = false
+
 [dependencies.takumi]
 path = "../../takumi"
 

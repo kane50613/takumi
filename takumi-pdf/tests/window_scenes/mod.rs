@@ -1,43 +1,20 @@
 //! A page painted from the window of a layout that has laid out only the pages before it has the
 //! chunks the scene of every page gives it.
 
-use std::{fs, path::Path};
+use super::{fonts, html_fixture};
 
 use takumi_core::{
-  Fonts,
   context::BoxStyle,
   geometry::Size,
-  html::{FromHtmlOptions, from_html},
   layout::{node::Node, paged_layout::PagedLayout, tree::RenderNode},
   paint_chunk::PaintChunk,
-  resources::font::FontResource,
   scene::{PageWindows, PagedScene, SceneBounds, SceneRef, StackingContextNode},
   style::{Display, Length, SizingContext, Style, StyleDeclaration},
   viewport::Viewport,
 };
 
-fn fonts() -> Fonts {
-  let mut fonts = Fonts::default();
-
-  for path in [
-    "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf",
-    "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
-  ] {
-    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
-
-    fonts
-      .register(FontResource::new(data))
-      .expect("load test font");
-  }
-  fonts
-}
-
 fn document(name: &str, page_size: Size<f32>) -> RenderNode {
-  let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("fixtures")
-    .join(name);
-  let source = fs::read_to_string(path).expect("read html fixture");
-  let node = from_html(&source, FromHtmlOptions::default()).expect("parse html fixture");
+  let node = html_fixture(name);
   let root = Node::container([node]).with_style(
     Style::default()
       .with(StyleDeclaration::display(Display::FlowRoot))
