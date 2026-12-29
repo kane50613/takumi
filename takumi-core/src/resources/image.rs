@@ -17,14 +17,10 @@ use typed_builder::TypedBuilder;
 use xxhash_rust::xxh3::Xxh3Default;
 use xxhash_rust::xxh3::xxh3_64;
 
-#[cfg(feature = "svg-raster")]
-use crate::geometry::Point;
 #[cfg(feature = "html-svg-nodes")]
 use crate::html::dom::NodeRef;
-#[cfg(feature = "webp")]
-use crate::resources::image_decoder::DetectedImageFormat;
-#[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
-use crate::resources::image_decoder::decoder_compiled_out;
+#[cfg(any(feature = "svg-raster", doc))]
+use crate::resources::cache::Cache;
 pub use crate::resources::image_decoder::{DecodeFailure, Orientation};
 #[cfg(all(feature = "svg-sizing", any(test, not(feature = "svg"))))]
 use crate::resources::svg_size::SvgSize;
@@ -44,12 +40,8 @@ pub use crate::svg_vector::{
 use crate::{
   context::BoxStyle,
   resources::{
-    cache::{Cache, SizedKey},
     image_buffer::ImageBuffer,
-    image_decoder::{
-      DecodeError, DecodeTarget, bitmap_dimensions, decode_bitmap_scaled, decode_image,
-      detect_image_format,
-    },
+    image_decoder::{DecodeError, DecodeTarget, DetectedImageFormat, detect_image_format},
   },
   style::{ImageScalingAlgorithm, IntrinsicSizing, SizingContext},
 };
@@ -58,6 +50,8 @@ use crate::{
   diagnostics::{Warning, Warnings},
   geometry::Size,
 };
+#[cfg(feature = "svg-raster")]
+use crate::{geometry::Point, resources::cache::SizedKey};
 
 /// The most pixels an image, a canvas or a filter buffer may hold, 256 MiB at 4 bytes per pixel.
 pub const MAX_RASTER_PIXELS: u64 = 64 << 20;
@@ -508,8 +502,9 @@ impl From<SvgSource> for ImageSource {
 #[derive(Debug)]
 pub struct EncodedBitmap {
   bytes: Box<[u8]>,
-  width: u32,
-  height: u32,
+  format: DetectedImageFormat,
+  orientation: Orientation,
+  size: (u32, u32),
   /// The key the cache keeps its downscaled buffers under, none for a source no cache holds.
   key: Option<u64>,
 }
@@ -517,35 +512,12 @@ pub struct EncodedBitmap {
 impl EncodedBitmap {
   /// The bitmap dimensions in pixels, from the format header.
   pub fn dimensions(&self) -> (u32, u32) {
-    (self.width, self.height)
+    self.size
   }
 
   /// The original encoded bytes.
   pub fn bytes(&self) -> &[u8] {
     &self.bytes
-  }
-
-  /// The buffer for a `width` x `height` box, never upscaled, and its scale from the source.
-  fn decode_at(
-    &self,
-    width: u32,
-    height: u32,
-    algorithm: ImageScalingAlgorithm,
-    cache: &Cache,
-  ) -> Result<(Arc<ImageBuffer>, (f32, f32)), ImageError> {
-    let target = DecodeTarget::covering((self.width, self.height), (width, height), algorithm);
-    let sized = SizedKey::new(0, target.width, target.height, algorithm);
-    let buffer = cache.sized(self.key, sized, || {
-      decode_bitmap_scaled(&self.bytes, target)
-        .map(Arc::new)
-        .map_err(ImageError::decode)
-    })?;
-    let scale = (
-      target.width as f32 / self.width as f32,
-      target.height as f32 / self.height as f32,
-    );
-
-    Ok((buffer, scale))
   }
 }
 
@@ -633,38 +605,32 @@ impl ImageSource {
       return AnimatedSource::from_bytes(format, bytes, limits, source_key()).map(Self::Animated);
     }
 
-    // Uncached WebP decodes have always accepted the format's full edge length.
+    let format =
+      detect_image_format(bytes).ok_or_else(|| ImageError::decode(DecodeError::Unsupported))?;
     #[cfg(feature = "webp")]
-    let limits =
-      if key.is_none() && matches!(detect_image_format(bytes), Some(DetectedImageFormat::WebP)) {
-        limits.webp()
-      } else {
-        limits
-      };
-    if let Some(size) = bitmap_dimensions(bytes, limits) {
-      let size = size.map_err(ImageError::decode)?;
-      if key.is_some() {
-        return Ok(Self::encoded(bytes, size, key));
-      }
-      #[cfg(not(all(feature = "png", feature = "jpeg", feature = "webp", feature = "gif")))]
-      if decoder_compiled_out(bytes) {
-        return Ok(Self::encoded(bytes, size, None));
-      }
+    let limits = if key.is_none() && matches!(format, DetectedImageFormat::WebP) {
+      limits.webp()
+    } else {
+      limits
+    };
+    let stored = format
+      .dimensions(bytes, limits)
+      .map_err(ImageError::decode)?;
+    let orientation = Orientation::read(bytes);
+    if key.is_some() || !format.is_compiled_in() {
+      return Ok(Self::Encoded(Arc::new(EncodedBitmap {
+        bytes: bytes.into(),
+        format,
+        orientation,
+        size: orientation.orient(stored),
+        key,
+      })));
     }
-
-    decode_image(bytes)
+    format
+      .decode(bytes, None)
+      .and_then(|buffer| orientation.apply(buffer))
       .map(|buffer| Self::Bitmap(Arc::new(buffer)))
       .map_err(ImageError::decode)
-  }
-
-  /// A bitmap kept in the bytes it arrived in.
-  fn encoded(bytes: &[u8], (width, height): (u32, u32), key: Option<u64>) -> Self {
-    ImageSource::Encoded(Arc::new(EncodedBitmap {
-      bytes: bytes.into(),
-      width,
-      height,
-      key,
-    }))
   }
 
   /// Whether a backend can draw it at `width` by `height`: a nonzero size, within the raster budget
@@ -728,19 +694,13 @@ impl ImageSource {
     time_ms: Option<u64>,
     host: &BoxStyle,
   ) -> Result<RenderedImage, ImageError> {
-    match self {
-      ImageSource::Bitmap(bitmap) => Ok(RenderedImage::Sampled {
-        source: bitmap.clone(),
-        width,
-        height,
-        algorithm: image_rendering,
-        source_scale: (1.0, 1.0),
-      }),
+    let source = match self {
+      Self::Bitmap(bitmap) => Arc::clone(bitmap),
       #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
-      ImageSource::Animated(animated) => {
-        let sample = |time_ms| {
+      Self::Animated(animated) => {
+        let sample = |time| {
           animated.sample(
-            time_ms,
+            time,
             width,
             height,
             image_rendering,
@@ -748,37 +708,45 @@ impl ImageSource {
             host.resources.warnings(),
           )
         };
-        let source = match time_ms {
-          Some(time_ms) => sample(time_ms).0,
+        match time_ms {
+          Some(time) => sample(time).0,
           None => host.resources.sample_time(sample),
-        };
-        let (native_width, native_height) = animated.dimensions();
-        Ok(RenderedImage::Sampled {
-          source_scale: (
-            source.width() as f32 / native_width as f32,
-            source.height() as f32 / native_height as f32,
-          ),
-          source,
-          width,
-          height,
-          algorithm: image_rendering,
-        })
+        }
       }
-      ImageSource::Encoded(encoded) => {
-        let (source, source_scale) =
-          encoded.decode_at(width, height, image_rendering, host.resources.cache())?;
-        Ok(RenderedImage::Sampled {
-          source,
-          width,
-          height,
-          algorithm: image_rendering,
-          source_scale,
-        })
+      Self::Encoded(image) => {
+        let target = DecodeTarget::covering(image.size, (width, height), image_rendering);
+        target.cached(
+          Some(host.resources.cache()),
+          image.key,
+          0,
+          image.orientation,
+          |stored| {
+            image
+              .format
+              .decode(&image.bytes, Some(stored))
+              .map_err(ImageError::decode)
+          },
+        )?
       }
-      // A raster backend draws an SVG through its own rasterizer, before it gets here.
       #[cfg(feature = "svg-sizing")]
-      ImageSource::Svg(_) => Err(ImageError::SvgParseNotSupported),
-    }
+      Self::Svg(_) => return Err(ImageError::SvgParseNotSupported),
+    };
+    let source_scale = if matches!(self, Self::Bitmap(_)) {
+      (1.0, 1.0)
+    } else {
+      let (native_width, native_height) = self.dimensions();
+      (
+        source.width() as f32 / native_width,
+        source.height() as f32 / native_height,
+      )
+    };
+    Ok(RenderedImage::Sampled {
+      source,
+      width,
+      height,
+      algorithm: image_rendering,
+      source_scale,
+    })
   }
 
   /// The image's natural size, in the pixels of its own source.
@@ -1519,6 +1487,44 @@ mod tests {
 
   #[cfg(feature = "png")]
   #[test]
+  fn apng_disposal_only_changes_later_frames() {
+    use png::{BitDepth, ColorType, DisposeOp, Encoder};
+
+    let mut bytes = Vec::new();
+    let mut encoder = Encoder::new(&mut bytes, 4, 4);
+    encoder.set_color(ColorType::Rgba);
+    encoder.set_depth(BitDepth::Eight);
+    encoder.set_animated(4, 0).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    writer.set_frame_delay(100, 1000).unwrap();
+    writer
+      .write_image_data(&FRAME_COLORS[0].repeat(16))
+      .unwrap();
+    writer.set_frame_dimension(1, 1).unwrap();
+    for (column, disposal) in [DisposeOp::Previous, DisposeOp::Background, DisposeOp::None]
+      .into_iter()
+      .enumerate()
+    {
+      writer.set_frame_position(column as u32, 0).unwrap();
+      writer.set_dispose_op(disposal).unwrap();
+      writer.write_image_data(&FRAME_COLORS[1]).unwrap();
+    }
+    writer.finish().unwrap();
+
+    let ImageSource::Animated(source) = ImageSource::from_bytes(&bytes).unwrap() else {
+      panic!("expected APNG");
+    };
+    assert_eq!(source.frame_at_time(150).pixel(0, 0), FRAME_COLORS[1]);
+    assert_eq!(source.frame_at_time(250).pixel(1, 0), FRAME_COLORS[1]);
+    let last = source.frame_at_time(350);
+    assert_eq!(last.pixel(0, 0), FRAME_COLORS[0]);
+    assert_eq!(last.pixel(1, 0), [0; 4]);
+    assert_eq!(last.pixel(2, 0), FRAME_COLORS[1]);
+    assert_eq!(last.pixel(3, 0), FRAME_COLORS[0]);
+  }
+
+  #[cfg(feature = "png")]
+  #[test]
   fn apng_default_image_stays_off_the_timeline() {
     use png::{BitDepth, ColorType, Encoder};
 
@@ -1572,7 +1578,7 @@ mod tests {
       ] {
         let cache = CacheOptions::builder().image_limits(limits).build();
         assert!(cache.decode_image(&data, ImageCacheMode::Auto).is_err());
-        if let Some(size) = bitmap_dimensions(&data, limits) {
+        if let Some(size) = crate::resources::image_decoder::bitmap_dimensions(&data, limits) {
           assert!(size.is_err());
         }
       }
