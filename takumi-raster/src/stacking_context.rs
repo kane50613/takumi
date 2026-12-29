@@ -390,9 +390,8 @@ impl<'s> ScenePainter<'s, '_> {
         Some(desired) => filter_image(
           image,
           filters,
-          &context.render.sizing,
+          context.render,
           scale,
-          context.render.current_color,
           reference_box,
           desired,
           &canvas.budget,

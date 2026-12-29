@@ -98,6 +98,8 @@ pub(super) struct SvgLayout<'a> {
   /// The filters in user units, by element and the viewport their percentages resolved against.
   #[cfg(feature = "svg-raster")]
   filters: FxHashMap<(usize, [u32; 4]), Arc<SvgFilter>>,
+  #[cfg(feature = "svg-raster")]
+  draw_filter_images: bool,
   /// Whether each clip path or mask, or one it chains to, is in bounding box units.
   bounding_box_units: FxHashMap<(clip_mask::Resource, usize), bool>,
   /// The paint servers laid out, by element and the viewport their percentages resolved against.
@@ -156,6 +158,8 @@ impl<'a> SvgLayout<'a> {
       masks: FxHashMap::default(),
       #[cfg(feature = "svg-raster")]
       filters: FxHashMap::default(),
+      #[cfg(feature = "svg-raster")]
+      draw_filter_images: true,
       bounding_box_units: FxHashMap::default(),
       paint_servers: FxHashMap::default(),
       gradient_stops: FxHashMap::default(),

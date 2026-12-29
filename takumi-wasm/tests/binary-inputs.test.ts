@@ -79,3 +79,26 @@ describe("malformed binary inputs", () => {
     await expectRecovery();
   });
 });
+
+test("imageLimits applies before scaling and belongs to one renderer", async () => {
+  const data = new Uint8Array(
+    await Bun.file(new URL("../../assets/images/yeecord.png", import.meta.url)).arrayBuffer(),
+  );
+  const source = image({ src: data, width: 16, height: 16 });
+  using ordinary = new Renderer();
+  using limited = new Renderer({
+    imageLimits: {
+      maxDimension: 16384,
+      maxPixels: 1,
+      maxAnimationPixels: Infinity,
+      maxAnimationFrames: 2,
+    },
+  });
+
+  const first = await ordinary.render(source, { width: 16, height: 16, format: "raw" });
+  const omitted = await limited.render(source, { width: 16, height: 16, format: "raw" });
+
+  expect(first.some((value) => value !== 0)).toBe(true);
+  expect(omitted.every((value) => value === 0)).toBe(true);
+  expect(await ordinary.render(source, { width: 16, height: 16, format: "raw" })).toEqual(first);
+});

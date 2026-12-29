@@ -18,7 +18,10 @@ use skrifa::{
 };
 
 #[cfg(feature = "png")]
-use crate::resources::image_decoder::decode_png;
+use crate::resources::{
+  image::ImageLimits,
+  image_decoder::{bitmap_dimensions, decode_png},
+};
 use crate::{
   geometry::{PathCommand as Command, Placement, Point},
   resources::image_buffer::{ImageBuffer, rgba_len},
@@ -606,7 +609,10 @@ fn transform_commands(paths: &mut [Command], skew_degrees: f32) {
 fn decode_bitmap_image(bitmap: &BitmapGlyph<'_>) -> Option<(ImageBuffer, Origin)> {
   let image = match &bitmap.data {
     #[cfg(feature = "png")]
-    BitmapData::Png(bytes) => decode_png(bytes).ok()?,
+    BitmapData::Png(bytes) => {
+      bitmap_dimensions(bytes, ImageLimits::default())?.ok()?;
+      decode_png(bytes).ok()?
+    }
     #[cfg(not(feature = "png"))]
     BitmapData::Png(_) => return None,
     BitmapData::Bgra(bytes) => {
