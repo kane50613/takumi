@@ -33,7 +33,7 @@ use takumi_core::{
     unicode_range::{UnicodeRange, UnicodeRangeSet},
   },
   style::{
-    BreakBetween, Color, ColorInput, Display, FlexDirection, FontSize, Length::*, LineHeight,
+    BreakBetween, Color, ColorInput, Display, FlexDirection, FontSize, Lang, Length::*, LineHeight,
     ListStyleType, ObjectFit, Style, StyleDeclaration, StyleSheet,
   },
   viewport::{Viewport, ViewportSize},
@@ -44,17 +44,54 @@ use takumi_pdf::{
   Tagging, UncoveredText, XmpProperty, XmpSchema, measure, render,
 };
 
-fn latin_font() -> Fonts {
-  let mut fonts = Fonts::default();
-  let data = fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf"),
-  )
-  .expect("read latin font");
+fn register(fonts: &mut Fonts, path: &str) {
+  let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
 
   fonts
     .register(FontResource::new(data))
-    .expect("load latin font");
+    .expect("load test font");
+}
+
+fn language(tag: &str) -> Option<Lang> {
+  Some(Lang::parse(tag).expect("parse the language"))
+}
+
+fn stylesheet(css: &str) -> Arc<StyleSheet> {
+  Arc::new(StyleSheet::parse(css).expect("parse the stylesheet"))
+}
+
+fn bitmaps<const N: usize>(images: [(&str, ImageBuffer); N]) -> HashMap<Arc<str>, ImageSource> {
+  images
+    .map(|(name, image)| (name.into(), ImageSource::Bitmap(Arc::new(image))))
+    .into()
+}
+
+fn midnight(year: u16, month: u8, day: u8) -> PdfDate {
+  PdfDate {
+    year,
+    month,
+    day,
+    hour: 0,
+    minute: 0,
+    second: 0,
+    utc_offset_minutes: 0,
+  }
+}
+
+fn titled(title: &str, created: PdfDate) -> PdfMetadata {
+  PdfMetadata {
+    title: Some(title.into()),
+    creation_date: Some(created),
+    ..Default::default()
+  }
+}
+
+fn latin_font() -> Fonts {
+  let mut fonts = Fonts::default();
+  register(
+    &mut fonts,
+    "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf",
+  );
   fonts
 }
 
@@ -75,6 +112,64 @@ fn html_fixture(name: &str) -> Node {
 
 fn parse(source: &str) -> Node {
   from_html(source, FromHtmlOptions::default()).expect("parse the html")
+}
+
+/// A page of `width` by `height` with the same margin on every side.
+const fn sheet(width: f32, height: f32, margin: f32) -> PageOptions {
+  PageOptions {
+    width,
+    height,
+    margin: PageMargins::uniform(margin),
+  }
+}
+
+/// The golden of `source` laid out across pages like `page`.
+fn draw_html(name: &str, source: &str, page: PageOptions) -> Vec<u8> {
+  run_pdf_fixture(name, |fonts| paged(fonts, parse(source), page))
+}
+
+/// The golden of `source` on one page of `size`.
+fn draw_one(name: &str, source: &str, size: (u32, u32)) -> Vec<u8> {
+  run_pdf_fixture(name, |fonts| single(fonts, parse(source), size))
+}
+
+/// [`paged`] with the structure tree set to `tagging`.
+fn tagged(fonts: &Fonts, node: Node, page: PageOptions, tagging: Tagging) -> PdfOptions<'_> {
+  let mut options = paged(fonts, node, page);
+  options.tagged = tagging;
+  options
+}
+
+/// Thirty rows of two cells, which take more than one page of 400 by 300.
+fn inventory_rows() -> String {
+  (1..=30)
+    .map(|i| format!("<tr><td>Item {i}</td><td>{}</td></tr>", i * 3))
+    .collect()
+}
+
+/// A table of [`inventory_rows`] under a header row of `name`, with `caption` above it.
+fn inventory(caption: &str, thead: &str, name: &str) -> String {
+  format!(
+    r#"<table style="width: 100%; font-size: 12px; color: #141414">
+      {caption}
+      <{thead}><tr>{name}<th>Qty</th></tr></thead>
+      <tbody>{}</tbody>
+    </table>"#,
+    inventory_rows()
+  )
+}
+
+fn draw_inventory(html: &str, tagging: Tagging) -> Vec<u8> {
+  draw(tagged(
+    &fonts(),
+    parse(html),
+    sheet(400.0, 300.0, 24.0),
+    tagging,
+  ))
+}
+
+fn draw(options: PdfOptions<'_>) -> Vec<u8> {
+  render(options, &Warnings::empty()).expect("render the document")
 }
 
 /// `node` on one page of `size`.
@@ -114,7 +209,7 @@ fn pin_producer(options: &mut PdfOptions<'_>) {
 /// a golden against a second document.
 fn render_pinned(mut options: PdfOptions<'_>) -> Vec<u8> {
   pin_producer(&mut options);
-  render(options, &Warnings::empty()).expect("render pdf")
+  draw(options)
 }
 
 fn run_pdf_fixture_with(
@@ -128,8 +223,8 @@ fn run_pdf_fixture_with(
   pin_producer(&mut once);
   pin_producer(&mut twice);
 
-  let first = render(once, &Warnings::empty()).expect("render pdf fixture");
-  let second = render(twice, &Warnings::empty()).expect("render pdf fixture again");
+  let first = draw(once);
+  let second = draw(twice);
 
   assert_eq!(first, second, "nondeterministic pdf output for {name}");
   assert!(first.starts_with(b"%PDF-"), "not a pdf: {name}");
@@ -183,7 +278,7 @@ fn text_basic() {
 fn media_print_applies_to_pdf_output() {
   const PRINTED: &str = ".card { background-color: rgb(20, 120, 60); }";
 
-  let sheet = |css: &str| Arc::new(StyleSheet::parse(css).expect("parse stylesheet"));
+  let sheet = |css: &str| stylesheet(css);
   let card = || {
     Node::container([text("Hello print", 32.0)])
       .with_class_name("card")
@@ -239,11 +334,7 @@ fn text_fallback_after_uncovered() {
     "../assets/fonts/noto-sans/NotoSansTC-VariableFont_wght.woff2",
     "../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2",
   ] {
-    let data = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("read test font");
-
-    fonts
-      .register(FontResource::new(data))
-      .expect("load test font");
+    register(&mut fonts, path);
   }
 
   run_pdf_fixture_with("text-fallback-after-uncovered", &fonts, |fonts| {
@@ -289,15 +380,10 @@ fn text_ligatures() {
 #[test]
 fn text_reordered_clusters() {
   let mut fonts = latin_font();
-  let data = fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2"),
-  )
-  .expect("read devanagari font");
-
-  fonts
-    .register(FontResource::new(data))
-    .expect("load devanagari font");
+  register(
+    &mut fonts,
+    "../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2",
+  );
 
   fn build(fonts: &Fonts) -> PdfOptions<'_> {
     single(
@@ -323,47 +409,39 @@ fn text_reordered_clusters() {
 /// page.
 #[test]
 fn canvas_background_pages() {
-  run_pdf_fixture("canvas-background-pages", |fonts| {
-    let source = r##"<html><body style="margin: 20px; background: linear-gradient(#fde68a, #f472b6)">
+  draw_html(
+    "canvas-background-pages",
+    r##"<html><body style="margin: 20px; background: linear-gradient(#fde68a, #f472b6)">
       <div style="height: 160px; background: #ffffff">One</div>
       <div style="height: 160px; margin-top: 20px; background: #ffffff">Two</div>
       <div style="height: 60px; margin-top: 20px; background: #ffffff">Three</div>
-    </body></html>"##;
-
-    paged(
-      fonts,
-      parse(source),
-      PageOptions {
-        width: 300.0,
-        height: 260.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    )
-  });
+    </body></html>"##,
+    sheet(300.0, 260.0, 24.0),
+  );
 }
 
 /// The background of `<body>` covers a single page past the box it belongs to.
 #[test]
 fn canvas_background_viewport() {
-  run_pdf_fixture("canvas-background-viewport", |fonts| {
-    let source = r##"<html><body style="margin: 20px; border-radius: 16px; background: #fdba74"><div style="height: 40px; background: #ffffff">One</div></body></html>"##;
-
-    single(fonts, parse(source), (300, 200))
-  });
+  draw_one(
+    "canvas-background-viewport",
+    r##"<html><body style="margin: 20px; border-radius: 16px; background: #fdba74"><div style="height: 40px; background: #ffffff">One</div></body></html>"##,
+    (300, 200),
+  );
 }
 
 /// An inline `<span>` with a background paints a rounded fragment under its
 /// text, padding included.
 #[test]
 fn inline_span_background() {
-  let pdf = run_pdf_fixture("inline-span-background", |fonts| {
-    let source = r##"<div style="display: flex; flex-direction: column; row-gap: 10px; width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 18px; color: #141414">
+  let pdf = draw_one(
+    "inline-span-background",
+    r##"<div style="display: flex; flex-direction: column; row-gap: 10px; width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 18px; color: #141414">
       <p style="margin: 0">Due <span style="background-color: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 9999px">August 31</span> at noon.</p>
       <p style="margin: 0; width: 190px">Wraps: <span style="background-color: #dcfce7; padding: 2px 6px; border-radius: 6px">green badge text long enough to wrap</span> done.</p>
-    </div>"##;
-
-    single(fonts, parse(source), (420, 200))
-  });
+    </div>"##,
+    (420, 200),
+  );
   let haystack = inflated_text(&pdf);
 
   assert!(
@@ -376,14 +454,14 @@ fn inline_span_background() {
 /// with `background-clip: text` shows its gradient through its glyphs.
 #[test]
 fn inline_span_background_image() {
-  let pdf = run_pdf_fixture("inline-span-background-image", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 18px; line-height: 1.6; color: #141414">
+  let pdf = draw_one(
+    "inline-span-background-image",
+    r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 18px; line-height: 1.6; color: #141414">
       <div style="width: 220px">Ship <span style="padding: 0 6px; background-image: linear-gradient(90deg, #facc15, #ec4899)">a sliced gradient across lines</span> today</div>
       <div style="font-size: 32px; font-weight: 700">Make it <span style="background-image: linear-gradient(90deg, #6366f1, #ec4899); background-clip: text; color: transparent">shine</span></div>
-    </div>"##;
-
-    single(fonts, parse(source), (420, 200))
-  });
+    </div>"##,
+    (420, 200),
+  );
   let haystack = inflated_text(&pdf);
 
   assert!(
@@ -410,67 +488,59 @@ fn inline_span_background_image() {
 /// first, under an inner span's own background.
 #[test]
 fn inline_span_background_clip_text_nested() {
-  run_pdf_fixture("inline-span-background-clip-text-nested", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 32px; font-weight: 700; color: #141414">
+  draw_one(
+    "inline-span-background-clip-text-nested",
+    r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 32px; font-weight: 700; color: #141414">
       <div><span style="background-image: linear-gradient(90deg, #2563eb, #db2777); background-clip: text; color: transparent">Base <span style="background-image: linear-gradient(180deg, transparent 50%, #facc15 50%); background-clip: text">over</span> <span style="background-clip: text">bare</span></span></div>
       <div><span style="background-image: linear-gradient(90deg, #16a34a, #0891b2); background-clip: text; color: transparent">Clip <span style="background-color: #fee2e2">boxed</span></span></div>
-    </div>"##;
-
-    single(fonts, parse(source), (420, 140))
-  });
+    </div>"##,
+    (420, 140),
+  );
 }
 
 /// A `background-clip: text` span shows its background through its decorations and its
 /// `-webkit-text-stroke` too, whatever their colour.
 #[test]
 fn inline_span_background_clip_text_decoration() {
-  run_pdf_fixture("inline-span-background-clip-text-decoration", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 32px; font-weight: 700; line-height: 1.5">
+  draw_one(
+    "inline-span-background-clip-text-decoration",
+    r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 32px; font-weight: 700; line-height: 1.5">
       <div><span style="background-image: linear-gradient(90deg, #2563eb, #db2777); background-clip: text; color: transparent; text-decoration: underline 4px">Underlined</span></div>
       <div><span style="background-image: linear-gradient(90deg, #16a34a, #0891b2); background-clip: text; color: transparent; text-decoration: line-through wavy 3px">Wavy strike</span></div>
       <div><span style="background-image: linear-gradient(90deg, #ea580c, #9333ea); background-clip: text; color: transparent; -webkit-text-stroke: 4px transparent">Stroked</span></div>
-    </div>"##;
-
-    single(fonts, parse(source), (420, 200))
-  });
+    </div>"##,
+    (420, 200),
+  );
 }
 
 /// A block with `background-clip: text` shows its background through the text of every box inside
 /// it, under a child's own background, and before its text shadows.
 #[test]
 fn background_clip_text_descendants() {
-  run_pdf_fixture("background-clip-text-descendants", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 28px; font-weight: 700; line-height: 1.4">
+  draw_one(
+    "background-clip-text-descendants",
+    r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 28px; font-weight: 700; line-height: 1.4">
       <div style="background-image: linear-gradient(90deg, #2563eb, #db2777); background-clip: text; color: transparent; text-shadow: 2px 2px 0 rgba(15, 23, 42, 0.35)">
         <div>Nested block</div>
         <div><span style="display: inline-block; padding: 0 6px">Inline block</span> <span style="text-decoration: underline 3px">line</span></div>
         <div style="background-color: #fee2e2">Own background</div>
       </div>
-    </div>"##;
-
-    single(fonts, parse(source), (420, 200))
-  });
+    </div>"##,
+    (420, 200),
+  );
 }
 
 /// A `background-clip: text` block broken over pages shows its background through the text of every
 /// page, also when its last fragment is shorter than the others.
 #[test]
 fn background_clip_text_over_pages() {
-  run_pdf_fixture("background-clip-text-over-pages", |fonts| {
-    let source = r##"<div style="font-size: 24px; font-weight: 700; line-height: 1.5; background-image: linear-gradient(#2563eb, #db2777); background-clip: text; color: transparent">
+  draw_html(
+    "background-clip-text-over-pages",
+    r##"<div style="font-size: 24px; font-weight: 700; line-height: 1.5; background-image: linear-gradient(#2563eb, #db2777); background-clip: text; color: transparent">
       <div>One</div><div>Two</div><div>Three</div><div>Four</div><div>Five</div>
-    </div>"##;
-
-    paged(
-      fonts,
-      parse(source),
-      PageOptions {
-        width: 200.0,
-        height: 130.0,
-        margin: PageMargins::uniform(12.0),
-      },
-    )
-  });
+    </div>"##,
+    sheet(200.0, 130.0, 12.0),
+  );
 }
 
 /// A `background-clip: text` block shows its background through the text of a box at zero opacity
@@ -478,8 +548,9 @@ fn background_clip_text_over_pages() {
 /// out-of-flow box whose containing block is outside it.
 #[test]
 fn background_clip_text_reach() {
-  run_pdf_fixture("background-clip-text-reach", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 28px; font-weight: 700; line-height: 1.4">
+  draw_one(
+    "background-clip-text-reach",
+    r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 28px; font-weight: 700; line-height: 1.4">
       <div style="background-image: linear-gradient(90deg, #2563eb, #db2777); background-clip: text; color: transparent">
         <div style="float: right">Float</div>
         <div style="float: right; opacity: 0.5">Layered</div>
@@ -487,35 +558,34 @@ fn background_clip_text_reach() {
         <div style="transform: scale(0)">Scale zero</div>
         <div style="position: absolute; left: 240px; top: 60px">Outside</div>
       </div>
-    </div>"##;
-
-    single(fonts, parse(source), (420, 200))
-  });
+    </div>"##,
+    (420, 200),
+  );
 }
 
 /// A `box-decoration-break: clone` span repeats its border and padding on every line it wraps
 /// onto, and each line makes room for the repeated start edge.
 #[test]
 fn inline_span_box_decoration_break_clone() {
-  run_pdf_fixture("inline-span-box-decoration-break-clone", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 18px; line-height: 2; color: #141414">
+  draw_one(
+    "inline-span-box-decoration-break-clone",
+    r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 18px; line-height: 2; color: #141414">
       <div style="width: 220px">Ship <span style="padding: 2px 10px; border: 3px solid #2563eb; border-radius: 8px; background-color: #dbeafe; box-decoration-break: clone">a cloned badge that wraps across lines</span> today</div>
-    </div>"##;
-
-    single(fonts, parse(source), (320, 160))
-  });
+    </div>"##,
+    (320, 160),
+  );
 }
 
 /// An inline `<span>` with a border strokes it on every line, without the sides the line wraps at.
 #[test]
 fn inline_span_border() {
-  let pdf = run_pdf_fixture("inline-span-border", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 18px; line-height: 2; color: #141414">
+  let pdf = draw_one(
+    "inline-span-border",
+    r##"<div style="width: 100%; height: 100%; padding: 12px; background-color: #ffffff; font-size: 18px; line-height: 2; color: #141414">
       Due <span style="border: 2px solid #16a34a">August 31</span> at noon, <span style="border: 2px dashed #e11d48; padding: 0 4px; background-color: #fee2e2">a dashed border long enough to wrap</span> done.
-    </div>"##;
-
-    single(fonts, parse(source), (320, 140))
-  });
+    </div>"##,
+    (320, 140),
+  );
   let haystack = inflated_text(&pdf);
 
   assert!(
@@ -531,15 +601,7 @@ fn paged_lines() {
       .map(|i| text(&format!("Line {i} of the paginated report body"), 16.0))
       .collect();
 
-    paged(
-      fonts,
-      column(lines),
-      PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    )
+    paged(fonts, column(lines), sheet(400.0, 300.0, 24.0))
   });
 }
 
@@ -550,11 +612,7 @@ fn paged_footer_counters() {
 
     PdfOptions::builder()
       .document(RenderOptions::new(fonts, column(rows)))
-      .page(PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      })
+      .page(sheet(400.0, 300.0, 24.0))
       .footer(parse(
         r#"<div style="display: flex; column-gap: 3px; font-size: 12px; color: #141414;">
             Page <span class="pageNumber"></span> of <span class="totalPages"></span>,
@@ -575,11 +633,7 @@ fn paged_page_ranges() {
     let rows = (1..=40).map(|i| text(&format!("Row {i}"), 16.0)).collect();
     let mut options = PdfOptions::builder()
       .document(RenderOptions::new(fonts, column(rows)))
-      .page(PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      })
+      .page(sheet(400.0, 300.0, 24.0))
       .footer(
         parse(r#"<div style="display: flex; column-gap: 3px; font-size: 12px; color: #141414;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#),
       )
@@ -624,17 +678,13 @@ fn page_ranges_drop_destinations_to_dropped_pages() {
   let document = |ranges: Option<Vec<PageRange>>| {
     let mut options = PdfOptions::builder()
       .document(RenderOptions::new(&fonts, parse(source)))
-      .page(PageOptions {
-        width: 320.0,
-        height: 240.0,
-        margin: PageMargins::uniform(24.0),
-      })
+      .page(sheet(320.0, 240.0, 24.0))
       .outline(true)
       .tagged(Tagging::Off)
       .build();
 
     options.page_ranges = ranges;
-    render(options, &Warnings::empty()).expect("render the doc")
+    draw(options)
   };
   let full = document(None);
   let first_only = document(Some(vec![PageRange::single(1)]));
@@ -678,45 +728,33 @@ fn page_ranges_selecting_no_page_reject_the_render() {
 /// column width, and rows split across pages.
 #[test]
 fn paged_table() {
-  run_pdf_fixture("paged-table", |fonts| {
-    let rows: String = (1..=30)
-      .map(|i| {
-        format!(
-          "<tr><td>Item {i}</td><td>Description of item {i}</td><td>{}</td></tr>",
-          i * 3
-        )
-      })
-      .collect();
-    let html = format!(
-      r#"<table style="width: 100%; font-size: 12px; color: #141414">
+  let rows: String = (1..=30)
+    .map(|i| {
+      format!(
+        "<tr><td>Item {i}</td><td>Description of item {i}</td><td>{}</td></tr>",
+        i * 3
+      )
+    })
+    .collect();
+  let html = format!(
+    r#"<table style="width: 100%; font-size: 12px; color: #141414">
         <tfoot><tr><td colspan="2">Total</td><td>1395</td></tr></tfoot>
         <tbody>{rows}</tbody>
         <thead><tr style="background: #e2e8f0"><th>Name</th><th>Description</th><th style="width: 48px">Qty</th></tr></thead>
       </table>"#
-    );
-
-    paged(
-      fonts,
-      parse(&html),
-      PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    )
-  });
+  );
+  draw_html("paged-table", &html, sheet(400.0, 300.0, 24.0));
 }
 
 /// css-break-3 §7: the legacy `page-break-*` names drive the same pagination
 /// as `break-*`.
 #[test]
 fn legacy_page_break_properties_split_the_page() {
-  run_pdf_fixture("legacy-page-break", |fonts| {
-    let filler: String = (1..=8)
-      .map(|i| format!("<p style=\"margin: 0\">line {i}</p>"))
-      .collect();
-    let html = format!(
-      r#"<div style="font-size: 12px; color: #141414">
+  let filler: String = (1..=8)
+    .map(|i| format!("<p style=\"margin: 0\">line {i}</p>"))
+    .collect();
+  let html = format!(
+    r#"<div style="font-size: 12px; color: #141414">
         <div style="page-break-after: always">first page</div>
         <div>{filler}</div>
         <div style="page-break-inside: avoid; background: #e2e8f0; padding: 8px">
@@ -725,30 +763,19 @@ fn legacy_page_break_properties_split_the_page() {
           <p style="margin: 0">by page-break-inside</p>
         </div>
       </div>"#
-    );
-
-    paged(
-      fonts,
-      parse(&html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(20.0),
-      },
-    )
-  });
+  );
+  draw_html("legacy-page-break", &html, sheet(300.0, 160.0, 20.0));
 }
 
 /// css-break-3 §3.1: a sided break such as `recto` forces a page break, and
 /// `avoid-page` keeps a box on one page as `avoid` does.
 #[test]
 fn sided_and_page_avoiding_breaks_split_the_page() {
-  run_pdf_fixture("sided-avoid-page-breaks", |fonts| {
-    let filler: String = (1..=8)
-      .map(|i| format!("<p style=\"margin: 0\">line {i}</p>"))
-      .collect();
-    let html = format!(
-      r#"<div style="font-size: 12px; color: #141414">
+  let filler: String = (1..=8)
+    .map(|i| format!("<p style=\"margin: 0\">line {i}</p>"))
+    .collect();
+  let html = format!(
+    r#"<div style="font-size: 12px; color: #141414">
         <div>first page</div>
         <div style="break-before: recto">{filler}</div>
         <div style="break-inside: avoid-page; background: #e2e8f0; padding: 8px">
@@ -757,104 +784,72 @@ fn sided_and_page_avoiding_breaks_split_the_page() {
           <p style="margin: 0">by avoid-page</p>
         </div>
       </div>"#
-    );
-
-    paged(
-      fonts,
-      parse(&html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(20.0),
-      },
-    )
-  });
+  );
+  draw_html("sided-avoid-page-breaks", &html, sheet(300.0, 160.0, 20.0));
 }
 
 /// css-break-3 §4.1: an absolute box that starts past the page leaves its
 /// `break-inside: avoid` containing block where it fits, and goes on alone.
 #[test]
 fn an_absolute_box_past_the_page_leaves_an_avoiding_box_in_place() {
-  run_pdf_fixture("avoid-break-out-of-flow-overflow", |fonts| {
-    let filler: String = (1..=5)
-      .map(|i| format!("<p style=\"margin: 0\">line {i}</p>"))
-      .collect();
-    let html = format!(
-      r#"<div style="font-size: 12px; color: #141414">
+  let filler: String = (1..=5)
+    .map(|i| format!("<p style=\"margin: 0\">line {i}</p>"))
+    .collect();
+  let html = format!(
+    r#"<div style="font-size: 12px; color: #141414">
         {filler}
         <div style="position: relative; break-inside: avoid; background: #e2e8f0; padding: 8px">
           kept on the first page
           <div style="position: absolute; left: 0; bottom: -40px; color: #b91c1c">badge</div>
         </div>
       </div>"#
-    );
-
-    paged(
-      fonts,
-      parse(&html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(20.0),
-      },
-    )
-  });
+  );
+  draw_html(
+    "avoid-break-out-of-flow-overflow",
+    &html,
+    sheet(300.0, 160.0, 20.0),
+  );
 }
 
 /// HTML §15.4.3: an `<img>` that represents nothing is still a replaced element, so a tall one
 /// that does not fit moves to the next page whole, as Chromium prints it.
 #[test]
 fn an_img_without_a_source_moves_to_the_next_page_whole() {
-  run_pdf_fixture("img-without-source-past-page", |fonts| {
-    let html = r#"<div style="font-size: 12px; color: #141414">
+  draw_html(
+    "img-without-source-past-page",
+    r#"<div style="font-size: 12px; color: #141414">
       <div style="height: 60px">before the image</div>
       <img width="120" height="110" style="display: block; background: #93c5fd">
       <div>after the image</div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(10.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(300.0, 160.0, 10.0),
+  );
 }
 
 /// css-break-3 §4.4: a flex row whose item margin runs past the page reaches that far, so the
 /// container moves to the next page whole, as Chromium prints it.
 #[test]
 fn a_flex_row_whose_item_margin_runs_past_the_page_moves_to_the_next() {
-  run_pdf_fixture("flex-item-margin-past-page", |fonts| {
-    let html = r#"<div style="font-size: 12px; color: #141414">
+  draw_html(
+    "flex-item-margin-past-page",
+    r#"<div style="font-size: 12px; color: #141414">
       <div style="height: 40px">before the row</div>
       <div style="display: flex; gap: 8px; background: #e2e8f0">
         <div style="height: 80px; margin-bottom: 30px; background: #93c5fd">item</div>
         <div style="height: 50px; background: #fca5a5">short item</div>
       </div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(10.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(300.0, 160.0, 10.0),
+  );
 }
 
 /// css-break-3 §3.1: a forced break after the last child of a flex item propagates out through
 /// the item and its row, so the content after the container starts a new page, as Chromium prints.
 #[test]
 fn a_forced_break_after_a_flex_items_last_child_breaks_after_the_container() {
-  run_pdf_fixture("flex-item-child-break-after", |fonts| {
-    let html = r#"<div style="font-size: 12px; color: #141414">
+  draw_html(
+    "flex-item-child-break-after",
+    r#"<div style="font-size: 12px; color: #141414">
       <div style="display: flex; gap: 8px">
         <div style="background: #e2e8f0">
           <div>first item</div>
@@ -863,18 +858,9 @@ fn a_forced_break_after_a_flex_items_last_child_breaks_after_the_container() {
         <div style="background: #fde68a">second item</div>
       </div>
       <div>after the row, on the next page</div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(10.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(300.0, 160.0, 10.0),
+  );
 }
 
 /// css-break-3 §3.1: a forced break after a table row inside a flex item propagates out through
@@ -882,8 +868,9 @@ fn a_forced_break_after_a_flex_items_last_child_breaks_after_the_container() {
 /// prints it.
 #[test]
 fn a_forced_break_after_a_table_row_in_a_flex_item_breaks_after_the_container() {
-  run_pdf_fixture("flex-item-table-row-break-after", |fonts| {
-    let html = r#"<div style="font-size: 12px; color: #141414">
+  draw_html(
+    "flex-item-table-row-break-after",
+    r#"<div style="font-size: 12px; color: #141414">
       <div style="display: flex">
         <table style="border-collapse: collapse">
           <tr><td style="background: #e2e8f0">first row</td></tr>
@@ -891,42 +878,25 @@ fn a_forced_break_after_a_table_row_in_a_flex_item_breaks_after_the_container() 
         </table>
       </div>
       <div>after the table, on the next page</div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(10.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(300.0, 160.0, 10.0),
+  );
 }
 
 /// css-flexbox-1 §4: `float` does not apply to a flex item, so a floated item lays out and breaks
 /// as any other item, and its `break-after: page` starts a new page, as Chromium prints it.
 #[test]
 fn a_floated_flex_item_breaks_after_as_any_other_item() {
-  run_pdf_fixture("floated-flex-item-break-after", |fonts| {
-    let html = r#"<div style="font-size: 12px; color: #141414">
+  draw_html(
+    "floated-flex-item-break-after",
+    r#"<div style="font-size: 12px; color: #141414">
       <div style="display: flex; flex-direction: column; background: #e2e8f0">
         <div style="float: left; width: 120px; background: #93c5fd; break-after: page">floated item</div>
         <div style="background: #fde68a">next item, on the next page</div>
       </div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(10.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(300.0, 160.0, 10.0),
+  );
 }
 
 /// css-break-3 §3.1: a forced break after a box applies once, where its content ends, even when an
@@ -934,26 +904,18 @@ fn a_floated_flex_item_breaks_after_as_any_other_item() {
 /// Chromium prints it.
 #[test]
 fn a_forced_break_after_a_box_whose_absolute_child_runs_on_applies_once() {
-  run_pdf_fixture("break-after-with-running-absolute", |fonts| {
-    let html = r#"<div style="font-size: 12px; color: #141414">
+  draw_html(
+    "break-after-with-running-absolute",
+    r#"<div style="font-size: 12px; color: #141414">
       <div style="height: 80px">before the box</div>
       <div style="position: relative; break-after: page; background: #e2e8f0">
         the box
         <div style="position: absolute; top: 110px; background: #fca5a5">absolute, next page</div>
       </div>
       <div style="float: left; background: #93c5fd">float after the box, next page</div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(10.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(300.0, 160.0, 10.0),
+  );
 }
 
 /// A box at the top of a page that overflows it moves the content after it below the overflow on
@@ -961,26 +923,18 @@ fn a_forced_break_after_a_box_whose_absolute_child_runs_on_applies_once() {
 /// the outermost box whose break token records monolithic overflow.
 #[test]
 fn content_after_a_box_overflowing_the_first_page_starts_below_the_overflow() {
-  run_pdf_fixture("root-monolithic-overflow", |fonts| {
-    let html = r#"<div style="font-size: 12px; color: #141414">
+  draw_html(
+    "root-monolithic-overflow",
+    r#"<div style="font-size: 12px; color: #141414">
       <div style="display: flex; background: #e2e8f0">
         <div style="margin: 20px 0 30px; background: #93c5fd; width: 140px; height: 110px">
           item whose margin runs past the page
         </div>
       </div>
       <div style="background: #fde68a">after the overflow</div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(html),
-      PageOptions {
-        width: 300.0,
-        height: 160.0,
-        margin: PageMargins::uniform(10.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(300.0, 160.0, 10.0),
+  );
 }
 
 /// CSS 2.2 §17.6.2: a collapsing table paints one border per shared line, the
@@ -989,10 +943,9 @@ fn content_after_a_box_overflowing_the_first_page_starts_below_the_overflow() {
 /// stops where the column ends, above the cell spanning both.
 #[test]
 fn a_collapsing_table_paints_one_border_per_line() {
-  run_pdf_fixture("collapsed-table", |fonts| {
-    let cell = "border: 1px solid #94a3b8; padding: 4px 8px";
-    let html = format!(
-      r#"<div style="font-size: 12px; color: #141414; display: flex; flex-direction: column; gap: 16px">
+  let cell = "border: 1px solid #94a3b8; padding: 4px 8px";
+  let html = format!(
+    r#"<div style="font-size: 12px; color: #141414; display: flex; flex-direction: column; gap: 16px">
         <table style="border-collapse: collapse">
           <thead><tr><th style="{cell}; border-bottom-width: 3px; background: #e2e8f0">Name</th><th style="{cell}; border-bottom-width: 3px; background: #e2e8f0">Qty</th></tr></thead>
           <tbody>
@@ -1009,75 +962,32 @@ fn a_collapsing_table_paints_one_border_per_line() {
           <tr><td style="{cell}" colspan="2">one winner spans both segments</td></tr>
         </table>
       </div>"#
-    );
-
-    paged(
-      fonts,
-      parse(&html),
-      PageOptions {
-        width: 300.0,
-        height: 320.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    )
-  });
+  );
+  draw_html("collapsed-table", &html, sheet(300.0, 320.0, 24.0));
 }
 
 /// css-backgrounds-3 §border-style: each side paints its own style, so a
 /// dashed or dotted side keeps its pattern beside sides of other styles.
 #[test]
 fn mixed_border_sides_keep_their_styles() {
-  run_pdf_fixture("border-mixed-sides", |fonts| {
-    let html = r#"<div style="display: flex; gap: 24px">
+  draw_html(
+    "border-mixed-sides",
+    r#"<div style="display: flex; gap: 24px">
       <div style="width: 140px; height: 90px; border-width: 8px; border-style: dashed dotted solid double; border-color: #dc2626 #2563eb #16a34a #9333ea"></div>
       <div style="width: 140px; height: 90px; border-width: 10px; border-style: dotted solid dashed groove; border-color: #0f172a #f59e0b #0f172a #64748b; border-radius: 24px"></div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(html),
-      PageOptions {
-        width: 420.0,
-        height: 170.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(420.0, 170.0, 24.0),
+  );
 }
 
 /// css-tables-3 §repeated-headers: every page that starts inside the table's
 /// body paints the header rows again.
 #[test]
 fn a_table_header_repeats_on_every_page() {
-  let fonts = fonts();
-  let table = |thead_style: &str| {
-    let rows: String = (1..=30)
-      .map(|i| format!("<tr><td>Item {i}</td><td>{}</td></tr>", i * 3))
-      .collect();
-    let html = format!(
-      r#"<table style="width: 100%; font-size: 12px; color: #141414">
-        <thead{thead_style}><tr><th>Name</th><th>Qty</th></tr></thead>
-        <tbody>{rows}</tbody>
-      </table>"#
-    );
-
-    render(
-      PdfOptions::builder()
-        .document(RenderOptions::new(&fonts, parse(&html)))
-        .page(PageOptions {
-          width: 400.0,
-          height: 300.0,
-          margin: PageMargins::uniform(24.0),
-        })
-        .tagged(Tagging::Off)
-        .build(),
-      &Warnings::empty(),
-    )
-    .expect("render table")
-  };
-  let repeating = table("");
+  let table = |thead: &str| draw_inventory(&inventory("", thead, "<th>Name</th>"), Tagging::Off);
+  let repeating = table("thead");
   // A `table-row-group` header is not a header group, so nothing repeats.
-  let plain = table(r#" style="display: table-row-group""#);
+  let plain = table(r#"thead style="display: table-row-group""#);
   let pages = page_count(&repeating);
 
   assert!(pages > 1, "the table did not paginate");
@@ -1092,11 +1002,8 @@ fn a_table_header_repeats_on_every_page() {
 /// of the page stays on the page it belongs to.
 #[test]
 fn content_beside_a_table_does_not_replay_with_its_header() {
-  let fonts = fonts();
   let table = |beside: &str| {
-    let rows: String = (1..=30)
-      .map(|i| format!("<tr><td>Item {i}</td><td>{}</td></tr>", i * 3))
-      .collect();
+    let rows = inventory_rows();
     let html = format!(
       r#"<div style="display: flex; font-size: 12px; color: #141414">
         <table style="width: 280px">
@@ -1107,19 +1014,7 @@ fn content_beside_a_table_does_not_replay_with_its_header() {
       </div>"#
     );
 
-    render(
-      PdfOptions::builder()
-        .document(RenderOptions::new(&fonts, parse(&html)))
-        .page(PageOptions {
-          width: 400.0,
-          height: 300.0,
-          margin: PageMargins::uniform(24.0),
-        })
-        .tagged(Tagging::Off)
-        .build(),
-      &Warnings::empty(),
-    )
-    .expect("render table")
+    draw_inventory(&html, Tagging::Off)
   };
   let with_sidebar = table("<div>Beside</div>");
   let plain = table("");
@@ -1140,15 +1035,7 @@ fn a_tagged_rowspan_stays_in_its_row_group() {
     <thead><tr><th rowspan="0">Name</th><th>Qty</th></tr></thead>
     <tbody><tr><td>Item</td><td>3</td></tr><tr><td rowspan="5">Last</td><td>4</td></tr></tbody>
   </table>"#;
-  let pdf = render(
-    PdfOptions::builder()
-      .document(RenderOptions::new(&fonts, parse(html)))
-      .page(PageOptions::A4)
-      .tagged(Tagging::On)
-      .build(),
-    &Warnings::empty(),
-  )
-  .expect("render table");
+  let pdf = draw(tagged(&fonts, parse(html), PageOptions::A4, Tagging::On));
 
   assert!(
     !inflated_text(&pdf).contains("/RowSpan"),
@@ -1160,36 +1047,10 @@ fn a_tagged_rowspan_stays_in_its_row_group() {
 /// clips it, so the header still repeats.
 #[test]
 fn a_header_rowspan_stays_in_its_row_group() {
-  let fonts = fonts();
-  let table = |rowspan: &str| {
-    let rows: String = (1..=30)
-      .map(|i| format!("<tr><td>Item {i}</td><td>{}</td></tr>", i * 3))
-      .collect();
-    let html = format!(
-      r#"<table style="width: 100%; font-size: 12px; color: #141414">
-        <thead><tr><th{rowspan}>Name</th><th>Qty</th></tr></thead>
-        <tbody>{rows}</tbody>
-      </table>"#
-    );
-
-    render(
-      PdfOptions::builder()
-        .document(RenderOptions::new(&fonts, parse(&html)))
-        .page(PageOptions {
-          width: 400.0,
-          height: 300.0,
-          margin: PageMargins::uniform(24.0),
-        })
-        .tagged(Tagging::Off)
-        .build(),
-      &Warnings::empty(),
-    )
-    .expect("render table")
-  };
-
+  let table = |name: &str| draw_inventory(&inventory("", "thead", name), Tagging::Off);
   assert_eq!(
-    text_show_operators(&table(r#" rowspan="2""#)),
-    text_show_operators(&table("")),
+    text_show_operators(&table(r#"<th rowspan="2">Name</th>"#)),
+    text_show_operators(&table("<th>Name</th>")),
     "a header rowspan reached into the body"
   );
 }
@@ -1198,33 +1059,8 @@ fn a_header_rowspan_stays_in_its_row_group() {
 /// header rows repeat.
 #[test]
 fn a_top_caption_does_not_repeat_with_the_header() {
-  let fonts = fonts();
-  let table = |caption: &str| {
-    let rows: String = (1..=30)
-      .map(|i| format!("<tr><td>Item {i}</td><td>{}</td></tr>", i * 3))
-      .collect();
-    let html = format!(
-      r#"<table style="width: 100%; font-size: 12px; color: #141414">
-        {caption}
-        <thead><tr><th>Name</th><th>Qty</th></tr></thead>
-        <tbody>{rows}</tbody>
-      </table>"#
-    );
-
-    render(
-      PdfOptions::builder()
-        .document(RenderOptions::new(&fonts, parse(&html)))
-        .page(PageOptions {
-          width: 400.0,
-          height: 300.0,
-          margin: PageMargins::uniform(24.0),
-        })
-        .tagged(Tagging::Off)
-        .build(),
-      &Warnings::empty(),
-    )
-    .expect("render table")
-  };
+  let table =
+    |caption: &str| draw_inventory(&inventory(caption, "thead", "<th>Name</th>"), Tagging::Off);
   let with_caption = table("<caption>Inventory</caption>");
   let plain = table("");
 
@@ -1240,29 +1076,7 @@ fn a_top_caption_does_not_repeat_with_the_header() {
 /// order.
 #[test]
 fn a_repeated_table_header_replays_as_an_artifact() {
-  let rows: String = (1..=30)
-    .map(|i| format!("<tr><td>Item {i}</td><td>{}</td></tr>", i * 3))
-    .collect();
-  let html = format!(
-    r#"<table style="width: 100%; font-size: 12px; color: #141414">
-      <thead><tr><th>Name</th><th>Qty</th></tr></thead>
-      <tbody>{rows}</tbody>
-    </table>"#
-  );
-  let pdf = render(
-    PdfOptions::builder()
-      .document(RenderOptions::new(&fonts(), parse(&html)))
-      .page(PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      })
-      .tagged(Tagging::On)
-      .build(),
-    &Warnings::empty(),
-  )
-  .expect("render tagged table");
-
+  let pdf = draw_inventory(&inventory("", "thead", "<th>Name</th>"), Tagging::On);
   let haystack = inflated_text(&pdf);
 
   assert!(
@@ -1281,38 +1095,25 @@ fn a_repeated_table_header_replays_as_an_artifact() {
 /// begins marks it as the header's `Figure`.
 #[test]
 fn an_image_in_a_repeated_table_header_is_tagged_once() {
-  let rows: String = (1..=30)
-    .map(|i| format!("<tr><td>Item {i}</td><td>{}</td></tr>", i * 3))
-    .collect();
-  let html = format!(
-    r#"<table style="width: 100%; font-size: 12px; color: #141414">
-      <thead><tr><th>Name <img src="pixel" alt="logo" style="width: 8px; height: 8px" /></th><th>Qty</th></tr></thead>
-      <tbody>{rows}</tbody>
-    </table>"#
+  let html = inventory(
+    "",
+    "thead",
+    r#"<th>Name <img src="pixel" alt="logo" style="width: 8px; height: 8px" /></th>"#,
   );
   let buffer = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
-  let pdf = render(
+  let pdf = draw(
     PdfOptions::builder()
       .document(
         RenderOptions::builder()
           .node(parse(&html))
-          .images(HashMap::from([(
-            "pixel".into(),
-            ImageSource::Bitmap(Arc::new(buffer)),
-          )]))
+          .images(bitmaps([("pixel", buffer)]))
           .fonts(&fonts())
           .build(),
       )
-      .page(PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      })
+      .page(sheet(400.0, 300.0, 24.0))
       .tagged(Tagging::On)
       .build(),
-    &Warnings::empty(),
-  )
-  .expect("render tagged table");
+  );
 
   // An image drawn after a `BDC` sits in tagged content, after a `BMC` in the artifact.
   let (tagged_images, _) = content_lines(&pdf).fold((0, false), |(count, in_tagged), line| {
@@ -1397,17 +1198,12 @@ fn paged_widow_orphan_control() {
     }
   };
   fn page() -> PageOptions {
-    PageOptions {
-      width: 400.0,
-      height: 300.0,
-      margin: PageMargins::uniform(20.0),
-    }
+    sheet(400.0, 300.0, 20.0)
   }
   let strict = run_pdf_fixture_with("paged-widows-orphans", &fonts, |fonts| {
     paged(fonts, document(false), page())
   });
-  let relaxed = render(paged(&fonts, document(true), page()), &Warnings::empty())
-    .expect("render relaxed variant");
+  let relaxed = draw(paged(&fonts, document(true), page()));
 
   assert_ne!(
     strict, relaxed,
@@ -1424,15 +1220,7 @@ fn a_page_skips_the_clips_of_other_pages() {
   let boxes = r#"<div style="overflow:hidden;height:40px;margin-bottom:10px;break-inside:avoid;border:1px solid #888"><div style="opacity:0.5">clipped</div></div>"#
     .repeat(BOXES);
   let pdf = run_pdf_fixture("paged-offpage-clips", |fonts| {
-    paged(
-      fonts,
-      parse(&boxes),
-      PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(20.0),
-      },
-    )
+    paged(fonts, parse(&boxes), sheet(400.0, 300.0, 20.0))
   });
   let clips = content_lines(&pdf)
     .filter(|line| line == b"W" || line == b"W*")
@@ -1449,15 +1237,7 @@ fn a_page_skips_the_clips_of_other_pages() {
 #[test]
 fn a_long_paragraph_starts_on_the_first_page() {
   let doc = format!("<p>{}</p>", "Lorem ipsum dolor sit amet. ".repeat(200));
-  let pdf = render_pinned(paged(
-    &fonts(),
-    parse(&doc),
-    PageOptions {
-      width: 400.0,
-      height: 300.0,
-      margin: PageMargins::uniform(20.0),
-    },
-  ));
+  let pdf = render_pinned(paged(&fonts(), parse(&doc), sheet(400.0, 300.0, 20.0)));
 
   // Page content is ASCII, unlike the embedded font that can spell `]TJ` too.
   let pages_with_text = content_streams(&pdf)
@@ -1489,11 +1269,7 @@ fn paged_breaks() {
     paged(
       fonts,
       column(vec![section("Alpha"), section("Beta")]),
-      PageOptions {
-        width: 400.0,
-        height: 400.0,
-        margin: PageMargins::uniform(24.0),
-      },
+      sheet(400.0, 400.0, 24.0),
     )
   });
 }
@@ -1508,11 +1284,7 @@ fn break_after_a_padded_box_cuts_once() {
     <div style="display: flex; padding-bottom: 64px; break-after: page;">One</div>
     <div style="display: flex;">Two</div>
   </div>"#;
-  let pdf = render(
-    paged(&fonts, parse(source), PageOptions::A4),
-    &Warnings::empty(),
-  )
-  .expect("render the doc");
+  let pdf = draw(paged(&fonts, parse(source), PageOptions::A4));
 
   assert_eq!(
     String::from_utf8_lossy(&pdf).matches("/Count 2").count(),
@@ -1537,11 +1309,7 @@ fn page_count(pdf: &[u8]) -> usize {
 #[test]
 fn a_forced_break_on_a_node_that_opens_a_page_adds_no_empty_page() {
   let fonts = fonts();
-  let page = || PageOptions {
-    width: 400.0,
-    height: 300.0,
-    margin: PageMargins::uniform(20.0),
-  };
+  let page = || sheet(400.0, 300.0, 20.0);
   let document = |spacer: u32, list: &str, first: &str, second: &str| {
     format!(
       r#"<div style="display: flex; flex-direction: column;">
@@ -1553,9 +1321,7 @@ fn a_forced_break_on_a_node_that_opens_a_page_adds_no_empty_page() {
       </div>"#
     )
   };
-  let render_with = |source: &str| {
-    render(paged(&fonts, parse(source), page()), &Warnings::empty()).expect("render the doc")
-  };
+  let render_with = |source: &str| draw(paged(&fonts, parse(source), page()));
   let plain = render_with(&document(235, "gap: 16px;", "", ""));
 
   assert_eq!(
@@ -1647,9 +1413,7 @@ fn a_flex_gap_at_a_page_break_is_left_out() {
       .document(
         RenderOptions::builder()
           .node(parse(html))
-          .stylesheet(Arc::new(
-            StyleSheet::parse(CSS).expect("parse the stylesheet"),
-          ))
+          .stylesheet(stylesheet(CSS))
           .fonts(fonts)
           .build(),
       )
@@ -1663,8 +1427,7 @@ fn a_flex_gap_at_a_page_break_is_left_out() {
 #[test]
 fn forced_breaks_beside_spacing_break_as_blink_separates_them() {
   let fonts = fonts();
-  let render_with =
-    |source: &str| render(a4_options(source, &fonts), &Warnings::empty()).expect("render the doc");
+  let render_with = |source: &str| draw(a4_options(source, &fonts));
   let leading = render_with(
     r#"<div style="display: flex; flex-direction: column;">
       <div style="display: flex; margin-top: 16px; break-before: page;">One</div>
@@ -1706,24 +1469,16 @@ fn forced_breaks_beside_spacing_break_as_blink_separates_them() {
 #[test]
 fn trailing_padding_past_the_page_end_goes_to_the_next_page() {
   let fonts = fonts();
-  let page = PageOptions {
-    width: 400.0,
-    height: 300.0,
-    margin: PageMargins::uniform(20.0),
-  };
-  let pdf = render(
-    paged(
-      &fonts,
-      parse(
-        r#"<div style="display: flex; flex-direction: column; padding-bottom: 40px;">
+  let page = sheet(400.0, 300.0, 20.0);
+  let pdf = draw(paged(
+    &fonts,
+    parse(
+      r#"<div style="display: flex; flex-direction: column; padding-bottom: 40px;">
             <div style="height: 240px;"><span style="font-size: 10px;">A</span></div>
           </div>"#,
-      ),
-      page,
     ),
-    &Warnings::empty(),
-  )
-  .expect("render the doc");
+    page,
+  ));
 
   assert_eq!(page_count(&pdf), 2, "the trailing padding stayed on page 1");
 }
@@ -1757,15 +1512,7 @@ fn toc_document(cells: [&str; 3]) -> String {
 }
 
 fn toc_options<'f>(source: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
-  paged(
-    fonts,
-    parse(source),
-    PageOptions {
-      width: 320.0,
-      height: 240.0,
-      margin: PageMargins::uniform(24.0),
-    },
-  )
+  paged(fonts, parse(source), sheet(320.0, 240.0, 24.0))
 }
 
 #[test]
@@ -1817,8 +1564,7 @@ fn wrapping_toc_document(cells: [&str; 8]) -> String {
 #[test]
 fn target_counters_settle_after_they_move_their_own_page() {
   let hooked = wrapping_toc_document([r#"<span class="targetPageNumber"></span>"#; 8]);
-  let pdf =
-    render(toc_options(&hooked, &fonts()), &Warnings::empty()).expect("render wrapping toc");
+  let pdf = draw(toc_options(&hooked, &fonts()));
   // The first pass numbers a contents page one line per entry, which puts the
   // sections on pages 2 to 9. Those numbers wrap the entries, and the second
   // pass has to renumber them from the taller contents page.
@@ -1832,8 +1578,7 @@ fn target_counters_settle_after_they_move_their_own_page() {
     "<span>9</span>",
     "<span>10</span>",
   ]);
-  let expected = render(toc_options(&numbered, &fonts()), &Warnings::empty())
-    .expect("render numbered wrapping toc");
+  let expected = draw(toc_options(&numbered, &fonts()));
 
   assert_eq!(pdf, expected, "target counters did not settle after rewrap");
 }
@@ -1860,8 +1605,7 @@ fn a_fractional_column_paints_the_lines_layout_reserved() {
   )
   .expect("measure the doc");
   let reserved = (size.height / 16.5).round() as usize;
-  let pdf =
-    render(paged(&fonts, node, PageOptions::A4), &Warnings::empty()).expect("render the doc");
+  let pdf = draw(paged(&fonts, node, PageOptions::A4));
   let mut baselines: Vec<String> = content_lines(&pdf)
     .map(|line| String::from_utf8_lossy(&line).into_owned())
     .filter(|line| line.starts_with("BT"))
@@ -1908,11 +1652,9 @@ fn an_inline_page_counter_follows_the_flow_that_precedes_it() {
     )
   };
   let hooked = document(r#"<span class="pageNumber"></span>"#);
-  let pdf =
-    render(a4_options(&hooked, &fonts()), &Warnings::empty()).expect("render the hooked document");
+  let pdf = draw(a4_options(&hooked, &fonts()));
   let numbered = document("2");
-  let expected = render(a4_options(&numbered, &fonts()), &Warnings::empty())
-    .expect("render the numbered document");
+  let expected = draw(a4_options(&numbered, &fonts()));
 
   assert_eq!(
     pdf, expected,
@@ -1920,10 +1662,8 @@ fn an_inline_page_counter_follows_the_flow_that_precedes_it() {
   );
 
   let hooked = transformed(r#"<span class="pageNumber"></span>"#);
-  let pdf = render(a4_options(&hooked, &fonts()), &Warnings::empty())
-    .expect("render the transformed document");
-  let expected = render(a4_options(&transformed("2"), &fonts()), &Warnings::empty())
-    .expect("render the numbered transformed document");
+  let pdf = draw(a4_options(&hooked, &fonts()));
+  let expected = draw(a4_options(&transformed("2"), &fonts()));
 
   assert_eq!(
     pdf, expected,
@@ -1947,13 +1687,11 @@ fn a_repeated_table_header_does_not_move_the_counters_after_it() {
       </table>"#
     )
   };
-  let pdf = render(
-    a4_options(&document(r#"<span class="pageNumber"></span>"#), &fonts()),
-    &Warnings::empty(),
-  )
-  .expect("render the hooked table");
-  let expected = render(a4_options(&document("1"), &fonts()), &Warnings::empty())
-    .expect("render the numbered table");
+  let pdf = draw(a4_options(
+    &document(r#"<span class="pageNumber"></span>"#),
+    &fonts(),
+  ));
+  let expected = draw(a4_options(&document("1"), &fonts()));
 
   assert!(page_count(&pdf) > 1, "the table did not paginate");
   assert_eq!(
@@ -1981,11 +1719,9 @@ fn a_page_counter_renumbers_the_target_it_moves() {
     r#"<span class="pageNumber"></span>"#,
     r#"<span class="targetPageNumber"></span>"#,
   );
-  let pdf =
-    render(toc_options(&hooked, &fonts()), &Warnings::empty()).expect("render the hooked document");
+  let pdf = draw(toc_options(&hooked, &fonts()));
   let numbered = document("<span>1</span>", "<span>2</span>");
-  let expected = render(toc_options(&numbered, &fonts()), &Warnings::empty())
-    .expect("render the numbered document");
+  let expected = draw(toc_options(&numbered, &fonts()));
 
   assert_eq!(
     pdf, expected,
@@ -2005,11 +1741,7 @@ fn target_counter_in_a_band_drops_its_placeholder() {
     render(
       PdfOptions::builder()
         .document(RenderOptions::new(fonts, parse(&body)))
-        .page(PageOptions {
-          width: 320.0,
-          height: 240.0,
-          margin: PageMargins::uniform(24.0),
-        })
+        .page(sheet(320.0, 240.0, 24.0))
         .footer(parse(&footer))
         .build(),
       &Warnings::empty(),
@@ -2032,13 +1764,11 @@ fn target_counter_without_a_target_renders_empty() {
   let dangling = toc_document([r#"<span class="targetPageNumber"></span>"#; 3])
     .replace("#alpha", "#missing")
     .replace("#beta", "#missing-too");
-  let pdf =
-    render(toc_options(&dangling, &fonts()), &Warnings::empty()).expect("render dangling toc");
+  let pdf = draw(toc_options(&dangling, &fonts()));
   let blank = toc_document(["<span></span>", "<span></span>", "<span>4</span>"])
     .replace("#alpha", "#missing")
     .replace("#beta", "#missing-too");
-  let expected =
-    render(toc_options(&blank, &fonts()), &Warnings::empty()).expect("render blank toc");
+  let expected = draw(toc_options(&blank, &fonts()));
 
   assert_eq!(
     pdf, expected,
@@ -2417,8 +2147,7 @@ fn svg_color_filter_leaves_masks_alone() {
     r##"<img src="{}" style="width: 48px; height: 48px; filter: invert(1);">"##,
     to_data_url("image/svg+xml", svg.as_bytes()),
   );
-  let pdf = render(single(&fonts(), parse(&html), (64, 64)), &Warnings::empty())
-    .expect("render svg mask fixture");
+  let pdf = draw(single(&fonts(), parse(&html), (64, 64)));
 
   assert!(
     inflated_text(&pdf).contains("1 1 1 rg"),
@@ -2432,15 +2161,12 @@ fn svg_background_image() {
   let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
   <circle cx="12" cy="12" r="10" fill="#16a34a"/>
 </svg>"##;
-  let pdf = run_pdf_fixture("svg-background-image", |fonts| {
-    let html = format!(
-      r##"<div style="width: 80px; height: 40px; background-image: url('{url}'); background-size: 100% 100%;"></div>
+  let html = format!(
+    r##"<div style="width: 80px; height: 40px; background-image: url('{url}'); background-size: 100% 100%;"></div>
       <div style="font-size: 28px; background-image: url('{url}'); background-clip: text; color: transparent;">Clip</div>"##,
-      url = to_data_url("image/svg+xml", svg.as_bytes()),
-    );
-
-    single(fonts, parse(&html), (100, 100))
-  });
+    url = to_data_url("image/svg+xml", svg.as_bytes()),
+  );
+  let pdf = draw_one("svg-background-image", &html, (100, 100));
   let text = String::from_utf8_lossy(&pdf);
 
   assert!(
@@ -2451,43 +2177,40 @@ fn svg_background_image() {
 
 #[test]
 fn box_chrome() {
-  run_pdf_fixture("box-chrome", |fonts| {
-    let source = r##"<div style="display: flex; width: 100%; height: 100%; padding: 24px; background-color: #ebf0fa;">
+  draw_one(
+    "box-chrome",
+    r##"<div style="display: flex; width: 100%; height: 100%; padding: 24px; background-color: #ebf0fa;">
       <div style="display: flex; width: 300px; height: 120px; padding: 16px; background-color: #ffffff; border: 3px solid #b42828; border-radius: 16px; opacity: 0.8; font-size: 20px; color: #14143c;">Chrome card</div>
-    </div>"##;
-    let node = parse(source);
-
-    single(fonts, node, (400, 200))
-  });
+    </div>"##,
+    (400, 200),
+  );
 }
 
 #[test]
 fn gradients() {
-  run_pdf_fixture("gradients", |fonts| {
-    let source = r##"<div style="display: flex; width: 100%; height: 100%; padding: 20px; column-gap: 20px; background-color: #ffffff;">
+  draw_one(
+    "gradients",
+    r##"<div style="display: flex; width: 100%; height: 100%; padding: 20px; column-gap: 20px; background-color: #ffffff;">
       <div style="width: 110px; height: 110px; background-image: linear-gradient(135deg, #ff5f6d, #3a1c71);"></div>
       <div style="width: 110px; height: 110px; background-image: radial-gradient(circle, #fddb92, #4481eb);"></div>
       <div style="width: 110px; height: 110px; background-image: conic-gradient(from 0deg, red, yellow, lime, cyan, blue, magenta, red);"></div>
-    </div>"##;
-    let node = parse(source);
-
-    single(fonts, node, (440, 160))
-  });
+    </div>"##,
+    (440, 160),
+  );
 }
 
 /// A color hint curves its transition through the nine stops Blink puts in its place, and a hint on
 /// a stop makes a hard edge.
 #[test]
 fn gradient_color_hints() {
-  let pdf = run_pdf_fixture("gradient-color-hints", |fonts| {
-    let source = r##"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 20px; row-gap: 20px; background-color: #ffffff;">
+  let pdf = draw_one(
+    "gradient-color-hints",
+    r##"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 20px; row-gap: 20px; background-color: #ffffff;">
       <div style="flex: 1; background-image: linear-gradient(to right, black, 25%, white);"></div>
       <div style="flex: 1; background-image: linear-gradient(to right, red, blue 50%, 50%, lime);"></div>
-    </div>"##;
-    let node = parse(source);
-
-    single(fonts, node, (440, 160))
-  });
+    </div>"##,
+    (440, 160),
+  );
   let haystack = inflated_text(&pdf);
   let bound_counts: Vec<usize> = haystack
     .split("/Bounds[")
@@ -2502,17 +2225,16 @@ fn gradient_color_hints() {
 /// rasterized copy of it.
 #[test]
 fn mask_image() {
-  let pdf = run_pdf_fixture("mask-image", |fonts| {
-    let source = r##"<div style="display: flex; width: 100%; height: 100%; padding: 12px; column-gap: 12px; background-color: #ffffff;">
+  let pdf = draw_one(
+    "mask-image",
+    r##"<div style="display: flex; width: 100%; height: 100%; padding: 12px; column-gap: 12px; background-color: #ffffff;">
       <div style="width: 120px; height: 80px; background-color: #1d4ed8; mask-image: linear-gradient(to right, rgba(0,0,0,1), rgba(0,0,0,0));"></div>
       <div style="width: 120px; height: 80px; background-image: linear-gradient(135deg, #ff5f6d, #3a1c71); mask-image: radial-gradient(circle, rgba(0,0,0,1), rgba(0,0,0,0));"></div>
       <div style="width: 120px; height: 80px; background-color: #047857; mask-image: radial-gradient(circle, rgba(0,0,0,1), rgba(0,0,0,0)); mask-size: 30px 20px; mask-repeat: repeat;"></div>
       <div style="width: 120px; height: 80px; background-color: #b91c1c; filter: opacity(0.5); mask-image: linear-gradient(to bottom, rgba(0,0,0,1), rgba(0,0,0,0));"></div>
-    </div>"##;
-    let node = parse(source);
-
-    single(fonts, node, (550, 110))
-  });
+    </div>"##,
+    (550, 110),
+  );
   let haystack = inflated_text(&pdf);
 
   assert!(
@@ -2542,29 +2264,25 @@ fn mask_image() {
 /// different filter, so the fills carry different colors.
 #[test]
 fn color_filters() {
-  let pdf = run_pdf_fixture("color-filters", |fonts| {
-    let cell = |filter: &str| {
-      format!(
-        r##"<div style="width: 70px; height: 70px; background-color: #e11d48; filter: {filter};"></div>"##
-      )
-    };
-    let source = format!(
-      r##"<div style="display: flex; width: 100%; height: 100%; padding: 10px; column-gap: 10px; background-color: #ffffff;">
+  let cell = |filter: &str| {
+    format!(
+      r##"<div style="width: 70px; height: 70px; background-color: #e11d48; filter: {filter};"></div>"##
+    )
+  };
+  let source = format!(
+    r##"<div style="display: flex; width: 100%; height: 100%; padding: 10px; column-gap: 10px; background-color: #ffffff;">
         {}{}{}{}{}{}{}
       </div>"##,
-      cell("none"),
-      cell("grayscale(1)"),
-      cell("sepia(1)"),
-      cell("invert(1)"),
-      cell("hue-rotate(180deg)"),
-      cell("hue-rotate(90deg)"),
-      // A filter covers the whole rendered element, shadows included.
-      r##"<div style="width: 70px; height: 70px; background-color: #ffffff; box-shadow: 4px 4px 0 0 #e11d48; filter: grayscale(1);"></div>"##,
-    );
-    let node = parse(&source);
-
-    single(fonts, node, (520, 100))
-  });
+    cell("none"),
+    cell("grayscale(1)"),
+    cell("sepia(1)"),
+    cell("invert(1)"),
+    cell("hue-rotate(180deg)"),
+    cell("hue-rotate(90deg)"),
+    // A filter covers the whole rendered element, shadows included.
+    r##"<div style="width: 70px; height: 70px; background-color: #ffffff; box-shadow: 4px 4px 0 0 #e11d48; filter: grayscale(1);"></div>"##,
+  );
+  let pdf = draw_one("color-filters", &source, (520, 100));
   let fills = fill_colors(&pdf);
   // A fill line ends with the three color components before the `rg` operator.
   let rounded = |color: &str| {
@@ -2686,43 +2404,36 @@ fn a_conic_gradient_is_placed_in_page_units() {
 /// Two gradients in one box that only their centers tell apart, the second over the right half.
 #[test]
 fn conic_gradients_in_one_box_keep_their_own_centers() {
-  run_pdf_fixture("conic-gradient-centers", |fonts| {
-    let layer = |center: &str, clip: &str| {
-      format!(
-        r##"<div style="position: absolute; inset: 0; clip-path: inset({clip}); background-image: conic-gradient(from 90deg at {center}, red, lime, blue, red);"></div>"##
-      )
-    };
-    let source = layer("25% 50%", "0 50% 0 0") + &layer("75% 50%", "0 0 0 50%");
-
-    single(fonts, parse(&source), (240, 120))
-  });
+  let layer = |center: &str, clip: &str| {
+    format!(
+      r##"<div style="position: absolute; inset: 0; clip-path: inset({clip}); background-image: conic-gradient(from 90deg at {center}, red, lime, blue, red);"></div>"##
+    )
+  };
+  let source = layer("25% 50%", "0 50% 0 0") + &layer("75% 50%", "0 0 0 50%");
+  draw_one("conic-gradient-centers", &source, (240, 120));
 }
 
 /// `box-shadow`: a sharp shadow is one exact ring, a blurred one is a stack of
 /// bands, and an inset shadow fills the box minus the hole it casts.
 #[test]
 fn box_shadows() {
-  let pdf = run_pdf_fixture("box-shadows", |fonts| {
-    let cell = |shadow: &str| {
-      format!(
-        r##"<div style="width: 90px; height: 90px; margin: 20px; border-radius: 12px; background-color: #ffffff; box-shadow: {shadow};"></div>"##
-      )
-    };
-    let source = format!(
-      r##"<div style="display: flex; width: 100%; height: 100%; padding: 8px; background-color: #f4f4f5;">
+  let cell = |shadow: &str| {
+    format!(
+      r##"<div style="width: 90px; height: 90px; margin: 20px; border-radius: 12px; background-color: #ffffff; box-shadow: {shadow};"></div>"##
+    )
+  };
+  let source = format!(
+    r##"<div style="display: flex; width: 100%; height: 100%; padding: 8px; background-color: #f4f4f5;">
         {}{}{}{}
       </div>"##,
-      cell("6px 6px 0 0 #111827"),
-      cell("0 8px 16px rgba(17, 24, 39, 0.45)"),
-      cell("inset 0 0 0 8px #111827"),
-      // A transparent border must not carry inset shadow paint: CSS draws inset
-      // shadows inside the padding box.
-      cell("inset 0 0 0 6px rgba(17, 24, 39, 0.4); border: 10px solid transparent"),
-    );
-    let node = parse(&source);
-
-    single(fonts, node, (450, 150))
-  });
+    cell("6px 6px 0 0 #111827"),
+    cell("0 8px 16px rgba(17, 24, 39, 0.45)"),
+    cell("inset 0 0 0 8px #111827"),
+    // A transparent border must not carry inset shadow paint: CSS draws inset
+    // shadows inside the padding box.
+    cell("inset 0 0 0 6px rgba(17, 24, 39, 0.4); border: 10px solid transparent"),
+  );
+  let pdf = draw_one("box-shadows", &source, (450, 150));
   let haystack = inflated_text(&pdf);
 
   // The blurred cell needs partial opacity, and so does the translucent inset
@@ -2737,32 +2448,28 @@ fn box_shadows() {
 /// a radius, an ellipse, a polygon, and a `path()`.
 #[test]
 fn clip_path_shapes() {
-  let pdf = run_pdf_fixture("clip-path-shapes", |fonts| {
-    let cell = |clip: &str| {
-      format!(
-        r##"<div style="width: 110px; height: 110px; background-image: linear-gradient(135deg, #ff5f6d, #3a1c71); border: 4px solid #111827; clip-path: {clip};"></div>"##
-      )
-    };
-    let source = format!(
-      r##"<div style="display: flex; width: 100%; height: 100%; padding: 16px; column-gap: 16px; background-color: #ffffff;">
+  let cell = |clip: &str| {
+    format!(
+      r##"<div style="width: 110px; height: 110px; background-image: linear-gradient(135deg, #ff5f6d, #3a1c71); border: 4px solid #111827; clip-path: {clip};"></div>"##
+    )
+  };
+  let source = format!(
+    r##"<div style="display: flex; width: 100%; height: 100%; padding: 16px; column-gap: 16px; background-color: #ffffff;">
         {}{}{}{}{}{}
       </div>"##,
-      cell("inset(10px 12px round 16px)"),
-      cell("ellipse(45px 30px at 55px 55px)"),
-      cell("polygon(50% 0%, 100% 100%, 0% 100%)"),
-      cell("path('M 10 10 H 100 V 100 H 10 Z')"),
-      // A shape with no area hides the element instead of leaving it visible.
-      cell("inset(50% 0)"),
-      // An even-odd rule leaves the inner ring of a self-overlapping polygon
-      // unpainted, and the shape's own rule wins over `clip-rule`.
-      cell(
-        "polygon(evenodd, 55px 5px, 105px 105px, 5px 105px, 105px 40px, 5px 40px); clip-rule: nonzero",
-      ),
-    );
-    let node = parse(&source);
-
-    single(fonts, node, (800, 150))
-  });
+    cell("inset(10px 12px round 16px)"),
+    cell("ellipse(45px 30px at 55px 55px)"),
+    cell("polygon(50% 0%, 100% 100%, 0% 100%)"),
+    cell("path('M 10 10 H 100 V 100 H 10 Z')"),
+    // A shape with no area hides the element instead of leaving it visible.
+    cell("inset(50% 0)"),
+    // An even-odd rule leaves the inner ring of a self-overlapping polygon
+    // unpainted, and the shape's own rule wins over `clip-rule`.
+    cell(
+      "polygon(evenodd, 55px 5px, 105px 105px, 5px 105px, 105px 40px, 5px 40px); clip-rule: nonzero",
+    ),
+  );
+  let pdf = draw_one("clip-path-shapes", &source, (800, 150));
 
   // Five non-zero shape clips (the sixth is even-odd), plus the rounded-box
   // clip each gradient layer pushes.
@@ -2812,15 +2519,13 @@ fn tagging_a_long_table_stays_small() {
     .collect();
   let html = format!("<table>{rows}</table>");
   let size = |tagging| {
-    render(
+    draw(
       PdfOptions::builder()
         .document(RenderOptions::new(&fonts(), parse(&html)))
         .page(PageOptions::A4)
         .tagged(tagging)
         .build(),
-      &Warnings::empty(),
     )
-    .expect("render the table")
     .len()
   };
   let bytes_per_cell = (size(Tagging::On) - size(Tagging::Off)) / 1500;
@@ -2987,25 +2692,21 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// border radius, with no effect on layout.
 #[test]
 fn outlines() {
-  let pdf = run_pdf_fixture("outlines", |fonts| {
-    let cell = |style: &str| {
-      format!(
-        r##"<div style="width: 90px; height: 90px; margin: 24px; background-color: #e0e7ff; border-radius: 10px; {style}"></div>"##
-      )
-    };
-    let source = format!(
-      r##"<div style="display: flex; width: 100%; height: 100%; padding: 8px; background-color: #ffffff;">
+  let cell = |style: &str| {
+    format!(
+      r##"<div style="width: 90px; height: 90px; margin: 24px; background-color: #e0e7ff; border-radius: 10px; {style}"></div>"##
+    )
+  };
+  let source = format!(
+    r##"<div style="display: flex; width: 100%; height: 100%; padding: 8px; background-color: #ffffff;">
         {}{}{}
       </div>"##,
-      cell("outline: 4px solid #4338ca;"),
-      cell("outline: 4px solid #4338ca; outline-offset: 6px;"),
-      // A negative offset pulls the ring inside the border box.
-      cell("outline: 3px dashed #b91c1c; outline-offset: -12px;"),
-    );
-    let node = parse(&source);
-
-    single(fonts, node, (420, 150))
-  });
+    cell("outline: 4px solid #4338ca;"),
+    cell("outline: 4px solid #4338ca; outline-offset: 6px;"),
+    // A negative offset pulls the ring inside the border box.
+    cell("outline: 3px dashed #b91c1c; outline-offset: -12px;"),
+  );
+  let pdf = draw_one("outlines", &source, (420, 150));
   // A solid ring fills; a dashed one strokes its centerline so the dashes
   // survive. Both carry their outline color into the deflated content streams.
   let content: Vec<Vec<u8>> = content_lines(&pdf).collect();
@@ -3025,14 +2726,13 @@ fn outlines() {
 /// contour, at the box's opacity.
 #[test]
 fn inline_outlines() {
-  let pdf = run_pdf_fixture("inline-outlines", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 24px; background-color: #ffffff; font-size: 20px; line-height: 1.6; color: #111827;">
+  let pdf = draw_one(
+    "inline-outlines",
+    r##"<div style="width: 100%; height: 100%; padding: 24px; background-color: #ffffff; font-size: 20px; line-height: 1.6; color: #111827;">
       Plain words, then <span style="outline: 2px solid #0e7490; outline-offset: 2px;">an outlined phrase that wraps onto the next line</span> and <span style="outline: 3px dashed #be123c; opacity: 0.5;">a faded one</span>.
-    </div>"##;
-    let node = parse(source);
-
-    single(fonts, node, (360, 200))
-  });
+    </div>"##,
+    (360, 200),
+  );
   let content: Vec<Vec<u8>> = content_lines(&pdf).collect();
 
   assert!(
@@ -3047,16 +2747,15 @@ fn inline_outlines() {
 /// that overflows a box or an inline block with no height.
 #[test]
 fn inline_zero_sized_parents() {
-  let pdf = run_pdf_fixture("inline-zero-sized-parents", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 24px; background-color: #ffffff; color: #111827;">
+  let pdf = draw_one(
+    "inline-zero-sized-parents",
+    r##"<div style="width: 100%; height: 100%; padding: 24px; background-color: #ffffff; color: #111827;">
       <div style="font-size: 0;"><span style="font-size: 24px;">Sized</span> <span style="font-size: 24px; color: #be123c;">spans</span></div>
       <div style="height: 0; font-size: 20px;">Overflowing text</div>
       <div style="font-size: 20px; margin-top: 32px;">Before <span style="display: inline-block; height: 0;">inside</span> after</div>
-    </div>"##;
-    let node = parse(source);
-
-    single(fonts, node, (360, 160))
-  });
+    </div>"##,
+    (360, 160),
+  );
   let shown = content_lines(&pdf)
     .filter(|line| find(line, b"TJ").is_some() || find(line, b"Tj").is_some())
     .count();
@@ -3070,17 +2769,16 @@ fn inline_zero_sized_parents() {
 /// Each `text-decoration-style` draws its own line, and `skip-ink` keeps a pattern's phase.
 #[test]
 fn text_decoration_styles() {
-  let pdf = run_pdf_fixture("text-decoration-styles", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 24px; background-color: #ffffff; font-size: 24px; color: #0f172a; display: flex; flex-direction: column; gap: 12px;">
+  let pdf = draw_one(
+    "text-decoration-styles",
+    r##"<div style="width: 100%; height: 100%; padding: 24px; background-color: #ffffff; font-size: 24px; color: #0f172a; display: flex; flex-direction: column; gap: 12px;">
       <div style="text-decoration: underline double;">double</div>
       <div style="text-decoration: underline dotted;">dotted</div>
       <div style="text-decoration: underline dashed #16a34a 2px;">dashed</div>
       <div style="text-decoration: underline wavy #e11d48;">Typing wavy</div>
-    </div>"##;
-    let node = parse(source);
-
-    single(fonts, node, (360, 240))
-  });
+    </div>"##,
+    (360, 240),
+  );
   let content: Vec<Vec<u8>> = content_lines(&pdf).collect();
 
   assert!(
@@ -3094,26 +2792,22 @@ fn text_decoration_styles() {
 /// `background-blend-mode` blends a layer into the one below.
 #[test]
 fn background_boxes() {
-  let pdf = run_pdf_fixture("background-boxes", |fonts| {
-    let cell = |style: &str| {
-      format!(
-        r##"<div style="width: 100px; height: 100px; padding: 14px; border: 8px solid rgba(17, 24, 39, 0.35); background-color: #fef3c7; background-image: linear-gradient(135deg, #ff5f6d, #3a1c71); background-size: 40px 40px; background-repeat: no-repeat; {style}"></div>"##
-      )
-    };
-    let source = format!(
-      r##"<div style="display: flex; width: 100%; height: 100%; padding: 10px; column-gap: 10px; background-color: #ffffff;">
+  let cell = |style: &str| {
+    format!(
+      r##"<div style="width: 100px; height: 100px; padding: 14px; border: 8px solid rgba(17, 24, 39, 0.35); background-color: #fef3c7; background-image: linear-gradient(135deg, #ff5f6d, #3a1c71); background-size: 40px 40px; background-repeat: no-repeat; {style}"></div>"##
+    )
+  };
+  let source = format!(
+    r##"<div style="display: flex; width: 100%; height: 100%; padding: 10px; column-gap: 10px; background-color: #ffffff;">
         {}{}{}{}{}
       </div>"##,
-      cell("background-origin: border-box;"),
-      cell("background-origin: content-box;"),
-      cell("background-clip: content-box;"),
-      cell("background-clip: border-area;"),
-      cell("background-blend-mode: multiply;"),
-    );
-    let node = parse(&source);
-
-    single(fonts, node, (600, 130))
-  });
+    cell("background-origin: border-box;"),
+    cell("background-origin: content-box;"),
+    cell("background-clip: content-box;"),
+    cell("background-clip: border-area;"),
+    cell("background-blend-mode: multiply;"),
+  );
+  let pdf = draw_one("background-boxes", &source, (600, 130));
   let haystack = inflated_text(&pdf);
 
   assert!(
@@ -3132,15 +2826,7 @@ fn text_shadow_stays_on_its_line_page() {
     <div style="color:#f00;">next page</div>
   </div>"#;
   let pdf = run_pdf_fixture("text-shadow-page-cut", |fonts| {
-    paged(
-      fonts,
-      parse(doc),
-      PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    )
+    paged(fonts, parse(doc), sheet(400.0, 300.0, 24.0))
   });
   let streams = page_streams(&pdf);
   let page_of = |fill: &[u8]| {
@@ -3165,40 +2851,36 @@ fn text_shadow_stays_on_its_line_page() {
 /// A blurred `text-shadow` fades the underline's shadow through the same bands as the glyphs'.
 #[test]
 fn text_decoration_shadow() {
-  run_pdf_fixture("text-decoration-shadow", |fonts| {
-    let source = r##"<div style="width: 100%; height: 100%; padding: 16px; background-color: #ffffff; font-size: 32px; color: #111827; text-decoration: underline 3px; text-shadow: 4px 4px 6px rgba(37, 99, 235, 0.8);">Underlined</div>"##;
-
-    single(fonts, parse(source), (260, 90))
-  });
+  draw_one(
+    "text-decoration-shadow",
+    r##"<div style="width: 100%; height: 100%; padding: 16px; background-color: #ffffff; font-size: 32px; color: #111827; text-decoration: underline 3px; text-shadow: 4px 4px 6px rgba(37, 99, 235, 0.8);">Underlined</div>"##,
+    (260, 90),
+  );
 }
 
 /// `background-clip: border-area` keeps the background where a dashed, dotted or double border
 /// paints.
 #[test]
 fn background_clip_border_area_gaps() {
-  run_pdf_fixture("background-clip-border-area-gaps", |fonts| {
-    let source = r##"<div style="display: flex; gap: 24px; width: 100%; height: 100%; padding: 24px; background-color: #ffffff;">
+  draw_one(
+    "background-clip-border-area-gaps",
+    r##"<div style="display: flex; gap: 24px; width: 100%; height: 100%; padding: 24px; background-color: #ffffff;">
       <div style="width: 80px; height: 80px; border: 10px dashed transparent; background-clip: border-area; background-image: linear-gradient(135deg, #2563eb, #dc2626);"></div>
       <div style="width: 80px; height: 80px; border: 10px dotted transparent; border-radius: 16px; background-clip: border-area; background-color: #16a34a;"></div>
       <div style="width: 80px; height: 80px; border: 10px double transparent; background-clip: border-area; background-color: #ea580c;"></div>
-    </div>"##;
-
-    single(fonts, parse(source), (400, 160))
-  });
+    </div>"##,
+    (400, 160),
+  );
 }
 
 /// A colour glyph's `text-shadow` is its silhouette in the shadow colour.
 #[test]
 fn color_glyph_text_shadow() {
   let mut fonts = fonts();
-  let data = fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/twemoji/TwemojiMozilla-colr.woff2"),
-  )
-  .expect("read emoji font");
-
-  fonts
-    .register(FontResource::new(data))
-    .expect("load emoji font");
+  register(
+    &mut fonts,
+    "../assets/fonts/twemoji/TwemojiMozilla-colr.woff2",
+  );
   run_pdf_fixture_with("color-glyph-text-shadow", &fonts, |fonts| {
     let source = r##"<div style="display: flex; flex-direction: column; row-gap: 12px; width: 100%; height: 100%; padding: 16px; background-color: #ffffff; font-size: 40px; color: #111827;">
       <div style="text-shadow: 6px 6px 0 #2563eb;">Party 🎉🚀</div>
@@ -3213,14 +2895,7 @@ fn color_glyph_text_shadow() {
 #[test]
 fn bitmap_glyph_text_shadow() {
   let mut fonts = Fonts::default();
-  let data = fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/noto-sans/NotoColorEmoji.ttf"),
-  )
-  .expect("read bitmap emoji font");
-
-  fonts
-    .register(FontResource::new(data))
-    .expect("load bitmap emoji font");
+  register(&mut fonts, "../assets/fonts/noto-sans/NotoColorEmoji.ttf");
   run_pdf_fixture_with("bitmap-glyph-text-shadow", &fonts, |fonts| {
     let source = r##"<div style="display: flex; column-gap: 24px; width: 100%; height: 100%; padding: 16px; background-color: #ffffff; font-size: 48px; line-height: 1;">
       <div style="text-shadow: 8px 8px 0 rgba(37, 99, 235, 0.6);">😀</div>
@@ -3236,23 +2911,18 @@ fn bitmap_glyph_text_shadow() {
 #[test]
 fn text_stroke_paint_order() {
   let mut fonts = fonts();
-  let data = fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/fonts/twemoji/TwemojiMozilla-colr.woff2"),
-  )
-  .expect("read emoji font");
-
-  fonts
-    .register(FontResource::new(data))
-    .expect("load emoji font");
+  register(
+    &mut fonts,
+    "../assets/fonts/twemoji/TwemojiMozilla-colr.woff2",
+  );
   run_pdf_fixture_with("text-stroke-paint-order", &fonts, |fonts| {
     let source = r##"<div style="padding: 16px; background-color: #3070c0; color: white; font-size: 64px; font-weight: 700; letter-spacing: -0.05em; -webkit-text-stroke: 8px black;">
       <div>Stroke 🎉</div>
       <div style="paint-order: stroke fill;">Stroke 🎉</div>
       <div style="paint-order: stroke;"><span>Stroke 🎉</span></div>
     </div>"##;
-    let node = parse(source);
 
-    single(fonts, node, (420, 280))
+    single(fonts, parse(source), (420, 280))
   });
 }
 
@@ -3260,8 +2930,9 @@ fn text_stroke_paint_order() {
 /// `-webkit-text-stroke` strokes the glyph outlines around the fill.
 #[test]
 fn text_shadow_and_stroke() {
-  let pdf = run_pdf_fixture("text-shadow-stroke", |fonts| {
-    let source = r##"<div style="display: flex; flex-direction: column; row-gap: 8px; width: 100%; height: 100%; padding: 16px; background-color: #ffffff; font-size: 28px; color: #111827;">
+  let pdf = draw_one(
+    "text-shadow-stroke",
+    r##"<div style="display: flex; flex-direction: column; row-gap: 8px; width: 100%; height: 100%; padding: 16px; background-color: #ffffff; font-size: 28px; color: #111827;">
       <div style="text-shadow: 3px 3px 0 #f59e0b;">Sharp shadow</div>
       <div style="text-shadow: 2px 2px 4px rgba(17, 24, 39, 0.5);">Blurred shadow</div>
       <div style="-webkit-text-stroke: 1px #b91c1c; color: #fef3c7;">Stroked text</div>
@@ -3272,11 +2943,9 @@ fn text_shadow_and_stroke() {
       <div style="background-image: linear-gradient(90deg, #ff5f6d, #3a1c71); background-clip: text; color: transparent;">Gradient text</div>
       <div style="background-image: linear-gradient(90deg, #ff5f6d, #3a1c71); background-clip: text; color: transparent; -webkit-text-stroke: 6px transparent;">Ringed text</div>
       <div style="background-image: url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%228%22 height=%228%22%3E%3Crect width=%228%22 height=%228%22 fill=%22%2316a34a%22/%3E%3C/svg%3E'); background-clip: text; color: transparent;">Image text</div>
-    </div>"##;
-    let node = parse(source);
-
-    single(fonts, node, (360, 200))
-  });
+    </div>"##,
+    (360, 200),
+  );
   let content: Vec<Vec<u8>> = content_lines(&pdf).collect();
   let contains = |needle: &[u8]| content.iter().any(|line| find(line, needle).is_some());
 
@@ -3361,10 +3030,7 @@ fn url_layers() {
       RenderOptions::builder()
         .node(node)
         .viewport(Viewport::new((460, 120)))
-        .images(HashMap::from([(
-          "checker".into(),
-          ImageSource::Bitmap(Arc::new(buffer)),
-        )]))
+        .images(bitmaps([("checker", buffer)]))
         .fonts(fonts)
         .build(),
     )
@@ -3385,28 +3051,24 @@ fn url_layers() {
 /// placed once, tiled, spaced out, and rounded to fit whole tiles.
 #[test]
 fn background_placement() {
-  let pdf = run_pdf_fixture("background-placement", |fonts| {
-    let cell = |style: &str| {
-      format!(
-        r##"<div style="width: 120px; height: 120px; background-color: #f4f4f5; background-image: linear-gradient(135deg, #ff5f6d, #3a1c71); background-size: 50px 35px; {style}"></div>"##
-      )
-    };
-    let source = format!(
-      r##"<div style="display: flex; width: 100%; height: 100%; padding: 16px; column-gap: 16px; background-color: #ffffff;">
+  let cell = |style: &str| {
+    format!(
+      r##"<div style="width: 120px; height: 120px; background-color: #f4f4f5; background-image: linear-gradient(135deg, #ff5f6d, #3a1c71); background-size: 50px 35px; {style}"></div>"##
+    )
+  };
+  let source = format!(
+    r##"<div style="display: flex; width: 100%; height: 100%; padding: 16px; column-gap: 16px; background-color: #ffffff;">
         {}{}{}{}{}
       </div>"##,
-      cell("background-repeat: no-repeat; background-position: right bottom;"),
-      // A tile as wide as the box still tiles: the phase pulls a second one in.
-      cell("background-repeat: repeat; background-size: 120px 120px; background-position: 20px 0;"),
-      cell("background-repeat: repeat;"),
-      cell("background-repeat: space;"),
-      // The position still applies to the rescaled tile, shifting its phase.
-      cell("background-repeat: round; background-position: center;"),
-    );
-    let node = parse(&source);
-
-    single(fonts, node, (720, 160))
-  });
+    cell("background-repeat: no-repeat; background-position: right bottom;"),
+    // A tile as wide as the box still tiles: the phase pulls a second one in.
+    cell("background-repeat: repeat; background-size: 120px 120px; background-position: 20px 0;"),
+    cell("background-repeat: repeat;"),
+    cell("background-repeat: space;"),
+    // The position still applies to the rescaled tile, shifting its phase.
+    cell("background-repeat: round; background-position: center;"),
+  );
+  let pdf = draw_one("background-placement", &source, (720, 160));
   let haystack = inflated_text(&pdf);
 
   // Three of the four cells tile, and a tiling pattern is one shading reused
@@ -3431,16 +3093,13 @@ fn background_placement() {
 /// fragment paints full borders and radius; the avoided child moves whole.
 #[test]
 fn paged_clone_decorations() {
-  run_pdf_fixture("paged-clone-decorations", |fonts| {
-    let rows: String = (1..=24)
-      .map(|i| {
-        format!(
-          r#"<div style="font-size: 13px; color: #1c1917;">Clause {i} of the agreement</div>"#
-        )
-      })
-      .collect();
-    let source = format!(
-      r#"<div style="display: flex; flex-direction: column; width: 100%; padding: 14px; row-gap: 4px; border: 3px solid #1c1917; border-radius: 14px; box-decoration-break: clone; background-color: #fafaf9;">
+  let rows: String = (1..=24)
+    .map(|i| {
+      format!(r#"<div style="font-size: 13px; color: #1c1917;">Clause {i} of the agreement</div>"#)
+    })
+    .collect();
+  let source = format!(
+    r#"<div style="display: flex; flex-direction: column; width: 100%; padding: 14px; row-gap: 4px; border: 3px solid #1c1917; border-radius: 14px; box-decoration-break: clone; background-color: #fafaf9;">
         {rows}
         <div style="display: flex; flex-direction: column; row-gap: 4px; padding: 10px; background-color: #e7e5e4; break-inside: avoid;">
           <div style="font-size: 13px;">Kept-together block line one</div>
@@ -3448,30 +3107,23 @@ fn paged_clone_decorations() {
           <div style="font-size: 13px;">Kept-together block line three</div>
         </div>
       </div>"#
-    );
-
-    paged(
-      fonts,
-      parse(&source),
-      PageOptions {
-        width: 360.0,
-        height: 260.0,
-        margin: PageMargins::uniform(20.0),
-      },
-    )
-  });
+  );
+  draw_html(
+    "paged-clone-decorations",
+    &source,
+    sheet(360.0, 260.0, 20.0),
+  );
 }
 
 /// The card after a cloned card that breaks starts below the decorations its continuation repeats.
 #[test]
 fn paged_clone_cards_in_column() {
-  run_pdf_fixture("paged-clone-cards-in-column", |fonts| {
-    let rows: String = (1..=9)
-      .map(|i| format!(r#"<div style="font-size: 13px;">Route detail {i}</div>"#))
-      .collect();
-    let card = r#"display: flex; flex-direction: column; row-gap: 4px; padding: 16px; border-radius: 14px; box-decoration-break: clone; background-color: #fef3c7;"#;
-    let source = format!(
-      r#"<div style="display: flex; flex-direction: column; width: 100%; row-gap: 8px; color: #1c1917;">
+  let rows: String = (1..=9)
+    .map(|i| format!(r#"<div style="font-size: 13px;">Route detail {i}</div>"#))
+    .collect();
+  let card = r#"display: flex; flex-direction: column; row-gap: 4px; padding: 16px; border-radius: 14px; box-decoration-break: clone; background-color: #fef3c7;"#;
+  let source = format!(
+    r#"<div style="display: flex; flex-direction: column; width: 100%; row-gap: 8px; color: #1c1917;">
         <div style="{card}">
           {rows}
           <div style="display: flex; flex-direction: column; row-gap: 4px; break-inside: avoid;">
@@ -3483,65 +3135,43 @@ fn paged_clone_cards_in_column() {
           <div style="font-size: 13px;">The next card starts below</div>
         </div>
       </div>"#
-    );
-
-    paged(
-      fonts,
-      parse(&source),
-      PageOptions {
-        width: 360.0,
-        height: 260.0,
-        margin: PageMargins::uniform(20.0),
-      },
-    )
-  });
+  );
+  draw_html(
+    "paged-clone-cards-in-column",
+    &source,
+    sheet(360.0, 260.0, 20.0),
+  );
 }
 
 /// A transformed box breaks across pages like any other, each fragment transformed about its own
 /// border box as Blink's `ComputeReferenceBox` takes it: the rotated card splits at the page end.
 #[test]
 fn paged_transforms() {
-  run_pdf_fixture("paged-transforms", |fonts| {
-    let source = r#"<div style="display: flex; flex-direction: column; width: 100%; row-gap: 10px;">
+  draw_html(
+    "paged-transforms",
+    r#"<div style="display: flex; flex-direction: column; width: 100%; row-gap: 10px;">
       <div style="height: 150px; background-color: #dbeafe;"></div>
       <div style="width: 100%; height: 10px; transform: skewY(4deg); background-color: #111111;"></div>
       <div style="width: 220px; height: 90px; transform: rotate(8deg); background-color: #fecaca; border: 2px solid #b91c1c;"></div>
       <div style="height: 140px; background-color: #dcfce7;"></div>
       <div style="width: 200px; height: 70px; transform: scale(1.2) translate(20px, 0px); background-color: #fde68a;"></div>
       <div style="height: 150px; background-color: #f3e8ff;"></div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(source),
-      PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(400.0, 300.0, 24.0),
+  );
 }
 
 /// A clipping box broken across pages clips each page to the whole box, so a positioned child its
 /// transform pushes past the first page shows on the second, as Chromium prints it.
 #[test]
 fn paged_overflow_clip_spans_the_stitched_box() {
-  let pdf = run_pdf_fixture("paged-overflow-clip-stitched", |fonts| {
-    let source = r#"<div style="height: 200px; overflow: hidden; position: relative">
+  let pdf = draw_html(
+    "paged-overflow-clip-stitched",
+    r#"<div style="height: 200px; overflow: hidden; position: relative">
       <div style="position: absolute; width: 200px; height: 120px; background-color: #ffee00; transform: translate(0px, 50px)"></div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(source),
-      PageOptions {
-        width: 200.0,
-        height: 100.0,
-        margin: PageMargins::uniform(0.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(200.0, 100.0, 0.0),
+  );
   let streams = page_streams(&pdf);
   let second_page = String::from_utf8_lossy(&streams[1]);
 
@@ -3554,21 +3184,13 @@ fn paged_overflow_clip_spans_the_stitched_box() {
 /// though the stream reaches that page before the box ends.
 #[test]
 fn paged_rounded_clip_waits_for_the_whole_box() {
-  let pdf = run_pdf_fixture("paged-rounded-clip-stitched", |fonts| {
-    let source = r#"<div style="height: 400px; overflow: hidden; border-radius: 50%">
+  let pdf = draw_html(
+    "paged-rounded-clip-stitched",
+    r#"<div style="height: 400px; overflow: hidden; border-radius: 50%">
       <div style="height: 400px; background-color: #ffee00"></div>
-    </div>"#;
-
-    paged(
-      fonts,
-      parse(source),
-      PageOptions {
-        width: 200.0,
-        height: 100.0,
-        margin: PageMargins::uniform(0.0),
-      },
-    )
-  });
+    </div>"#,
+    sheet(200.0, 100.0, 0.0),
+  );
   let streams = page_streams(&pdf);
   let first_page = String::from_utf8_lossy(&streams[0]);
 
@@ -3586,22 +3208,15 @@ fn paged_rounded_clip_waits_for_the_whole_box() {
 /// `OffsetInStitchedTableGrid` places it, so each page shows the part of one gradient.
 #[test]
 fn a_paged_table_background_spans_its_stitched_grid() {
-  let pdf = run_pdf_fixture("paged-table-background-stitched", |fonts| {
-    let row = r#"<tr><td style="height: 50px; padding: 0"></td></tr>"#.repeat(5);
-    let source = format!(
-      r#"<table style="width: 60px; border-spacing: 0; background-image: linear-gradient(#0d0035, #00a6a0)">{row}</table>"#
-    );
-
-    paged(
-      fonts,
-      parse(&source),
-      PageOptions {
-        width: 200.0,
-        height: 100.0,
-        margin: PageMargins::uniform(0.0),
-      },
-    )
-  });
+  let row = r#"<tr><td style="height: 50px; padding: 0"></td></tr>"#.repeat(5);
+  let source = format!(
+    r#"<table style="width: 60px; border-spacing: 0; background-image: linear-gradient(#0d0035, #00a6a0)">{row}</table>"#
+  );
+  let pdf = draw_html(
+    "paged-table-background-stitched",
+    &source,
+    sheet(200.0, 100.0, 0.0),
+  );
   let content: String = content_streams(&pdf)
     .iter()
     .map(|stream| String::from_utf8_lossy(stream))
@@ -3636,18 +3251,11 @@ fn paged_backgrounds_span_the_stitched_box() {
       .document(
         RenderOptions::builder()
           .node(parse(source))
-          .images(HashMap::from([(
-            "checker".into(),
-            ImageSource::Bitmap(Arc::new(buffer)),
-          )]))
+          .images(bitmaps([("checker", buffer)]))
           .fonts(fonts)
           .build(),
       )
-      .page(PageOptions {
-        width: 200.0,
-        height: 100.0,
-        margin: PageMargins::uniform(0.0),
-      })
+      .page(sheet(200.0, 100.0, 0.0))
       .build()
   });
   let streams = page_streams(&pdf);
@@ -3695,21 +3303,11 @@ fn paged_backgrounds_span_the_stitched_box() {
 #[test]
 fn content_moved_past_the_last_page_adds_pages() {
   fn options<'f>(html: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
-    paged(
-      fonts,
-      parse(html),
-      PageOptions {
-        width: 300.0,
-        height: 100.0,
-        margin: PageMargins::uniform(0.0),
-      },
-    )
+    paged(fonts, parse(html), sheet(300.0, 100.0, 0.0))
   }
 
   let fonts = fonts();
-  let pages = |html: &str| {
-    page_count(&render(options(html, &fonts), &Warnings::empty()).expect("render the document"))
-  };
+  let pages = |html: &str| page_count(&draw(options(html, &fonts)));
   let lead = r#"<div style="height: 60px; background: #ddd"></div>"#;
   let transformed = format!(
     r#"{lead}<div style="height: 30px; background: #f87171; transform: translateY(120px)"></div>"#
@@ -3787,26 +3385,18 @@ fn content_moved_past_the_last_page_adds_pages() {
 /// page after it, where its text and the lines after it follow.
 #[test]
 fn paged_monolithic_overflow() {
-  let pdf = run_pdf_fixture("paged-monolithic-overflow", |fonts| {
-    let source = r##"<div style="font-size: 16px; line-height: 24px; color: #141414">
+  let pdf = draw_html(
+    "paged-monolithic-overflow",
+    r##"<div style="font-size: 16px; line-height: 24px; color: #141414">
       <div>Line 1 before the tall line</div>
       <div>Line 2 before the tall line</div>
       <div>Line 3 before the tall line</div>
       <div><span style="display: inline-block; width: 120px; height: 360px; background-image: linear-gradient(#2563eb, #db2777)"></span> tall line text</div>
       <div>Line A after the tall line</div>
       <div>Line B after the tall line</div>
-    </div>"##;
-
-    paged(
-      fonts,
-      parse(source),
-      PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    )
-  });
+    </div>"##,
+    sheet(400.0, 300.0, 24.0),
+  );
 
   assert_eq!(
     page_count(&pdf),
@@ -3818,26 +3408,18 @@ fn paged_monolithic_overflow() {
 /// Content an `overflow: hidden` box clips past its end adds no pages after it, as in Chromium.
 #[test]
 fn paged_clipped_overflow() {
-  let pdf = run_pdf_fixture("paged-clipped-overflow", |fonts| {
-    let source = r##"<div>
+  let pdf = draw_html(
+    "paged-clipped-overflow",
+    r##"<div>
       <div style="width: 200px; height: 100px; overflow: hidden; background: #eee">
         <div style="height: 50px; background: red"></div>
       </div>
       <div style="width: 200px; height: 100px; overflow: hidden; background: #eee">
         <div style="height: 400px; background: red"></div>
       </div>
-    </div>"##;
-
-    paged(
-      fonts,
-      parse(source),
-      PageOptions {
-        width: 200.0,
-        height: 100.0,
-        margin: PageMargins::uniform(0.0),
-      },
-    )
-  });
+    </div>"##,
+    sheet(200.0, 100.0, 0.0),
+  );
 
   assert_eq!(
     page_count(&pdf),
@@ -3856,19 +3438,15 @@ fn an_overflowing_inline_block_emits_its_text_once() {
     <div><span style="display: inline-block; width: 200px; height: 360px">First inside<br>Second inside<br>Third inside</span> after</div>
   </div>"##;
   let text_shows = |height: f32| {
-    let pdf = render(
-      paged(
-        &fonts,
-        parse(source),
-        PageOptions {
-          width: 400.0,
-          height,
-          margin: PageMargins::uniform(24.0),
-        },
-      ),
-      &Warnings::empty(),
-    )
-    .expect("render the doc");
+    let pdf = draw(paged(
+      &fonts,
+      parse(source),
+      PageOptions {
+        width: 400.0,
+        height,
+        margin: PageMargins::uniform(24.0),
+      },
+    ));
 
     content_lines(&pdf)
       .filter(|line| line.ends_with(b"Tj") || line.ends_with(b"TJ"))
@@ -3884,19 +3462,11 @@ fn an_overflowing_inline_block_emits_its_text_once() {
 #[test]
 fn a_glyph_taller_than_a_page_runs_on_as_outlines() {
   let fonts = fonts();
-  let pdf = render(
-    paged(
-      &fonts,
-      parse(r#"<div style="font-size: 400px; line-height: 1">g</div>"#),
-      PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    ),
-    &Warnings::empty(),
-  )
-  .expect("render the doc");
+  let pdf = draw(paged(
+    &fonts,
+    parse(r#"<div style="font-size: 400px; line-height: 1">g</div>"#),
+    sheet(400.0, 300.0, 24.0),
+  ));
 
   assert_eq!(page_count(&pdf), 2);
   assert_eq!(
@@ -3936,11 +3506,7 @@ fn paged_header_footer() {
 
     PdfOptions::builder()
       .document(RenderOptions::new(fonts, parse(&source)))
-      .page(PageOptions {
-        width: 400.0,
-        height: 320.0,
-        margin: PageMargins::uniform(24.0),
-      })
+      .page(sheet(400.0, 320.0, 24.0))
       .header(band("Quarterly report"))
       .footer(band("Confidential"))
       .build()
@@ -3987,18 +3553,17 @@ fn auto_margin_bands() {
 /// Blend modes, nested opacity, and isolation on overlapping circles.
 #[test]
 fn blend_opacity_isolation() {
-  run_pdf_fixture("blend-opacity", |fonts| {
-    let source = r#"<div style="display: flex; width: 100%; height: 100%; padding: 20px; background-color: #ffffff;">
+  draw_one(
+    "blend-opacity",
+    r#"<div style="display: flex; width: 100%; height: 100%; padding: 20px; background-color: #ffffff;">
       <div style="display: flex; isolation: isolate; opacity: 0.9;">
         <div style="width: 110px; height: 110px; border-radius: 50%; background-color: #ef4444; mix-blend-mode: multiply;"></div>
         <div style="width: 110px; height: 110px; border-radius: 50%; margin-left: -40px; background-color: #3b82f6; mix-blend-mode: multiply;"></div>
         <div style="width: 110px; height: 110px; border-radius: 50%; margin-left: -40px; background-color: #22c55e; mix-blend-mode: screen; opacity: 0.6;"></div>
       </div>
-    </div>"#;
-    let node = parse(source);
-
-    single(fonts, node, (320, 160))
-  });
+    </div>"#,
+    (320, 160),
+  );
 }
 
 /// PDF/UA-2 asks every link inside a document to name a structure element. A
@@ -4017,35 +3582,21 @@ fn a_link_target_without_meaning_still_gets_an_element() {
         {target}
       </div>"##
     );
-    let pdf = render(
+    let pdf = draw(
       PdfOptions::builder()
         .document(
           RenderOptions::builder()
             .node(parse(&doc))
-            .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+            .lang(language("en"))
             .fonts(&fonts())
             .build(),
         )
         .page(PageOptions::A4)
         .tagged(Tagging::Ua2)
         .standard(PdfStandard::A4)
-        .metadata(PdfMetadata {
-          title: Some("Anchors".into()),
-          creation_date: Some(PdfDate {
-            year: 2026,
-            month: 8,
-            day: 7,
-            hour: 0,
-            minute: 0,
-            second: 0,
-            utc_offset_minutes: 0,
-          }),
-          ..Default::default()
-        })
+        .metadata(titled("Anchors", midnight(2026, 8, 7)))
         .build(),
-      &Warnings::empty(),
-    )
-    .expect("render anchor doc");
+    );
 
     // The destination names this element, so the element has to be in the file.
     assert!(
@@ -4078,22 +3629,18 @@ fn root_matches_the_html_element() {
   ];
 
   for (css, html) in cases {
-    let pdf = render(
+    let pdf = draw(
       PdfOptions::builder()
         .document(
           RenderOptions::builder()
             .node(parse(html))
-            .stylesheet(Arc::new(
-              StyleSheet::parse(&css).expect("parse the stylesheet"),
-            ))
+            .stylesheet(stylesheet(&css))
             .fonts(fonts)
             .build(),
         )
         .page(PageOptions::A4)
         .build(),
-      &Warnings::empty(),
-    )
-    .expect("render the document");
+    );
     let haystack = inflated_text(&pdf);
 
     assert_eq!(embedded_subsets(&haystack, "Archivo"), 0, "{css}");
@@ -4117,11 +3664,7 @@ fn a_clipped_away_line_reaches_no_page() {
     </div>
     <div style="font-size:24px;height:2200px">visible after box</div>
   </div>"#;
-  let pdf = render(
-    paged(&fonts(), parse(doc), PageOptions::A4),
-    &Warnings::empty(),
-  )
-  .expect("render clipped doc");
+  let pdf = draw(paged(&fonts(), parse(doc), PageOptions::A4));
   let haystack = inflated_text(&pdf);
 
   assert!(
@@ -4139,68 +3682,64 @@ fn a_clipped_away_line_reaches_no_page() {
 /// leaves the other axis unbounded.
 #[test]
 fn overflow_clipping() {
-  run_pdf_fixture("overflow-clip", |fonts| {
-    let source = r#"<div style="display: flex; width: 100%; height: 100%; padding: 16px; column-gap: 24px; background-color: #ffffff;">
+  draw_one(
+    "overflow-clip",
+    r#"<div style="display: flex; width: 100%; height: 100%; padding: 16px; column-gap: 24px; background-color: #ffffff;">
       <div style="overflow: hidden; border-radius: 24px; width: 140px; height: 110px; border: 2px solid #333333;">
         <div style="width: 300px; height: 300px; background-image: linear-gradient(45deg, #f97316, #0ea5e9);"></div>
       </div>
       <div style="overflow-x: clip; width: 120px; height: 110px; border: 2px solid #999999;">
         <div style="width: 300px; height: 80px; background-color: #a3e635;"></div>
       </div>
-    </div>"#;
-    let node = parse(source);
-
-    single(fonts, node, (360, 150))
-  });
+    </div>"#,
+    (360, 150),
+  );
 }
 
 /// An overflow clip on a scaled box scales its content once.
 #[test]
 fn transformed_overflow_clip() {
-  run_pdf_fixture("transformed-overflow-clip", |fonts| {
-    let source = r#"<div style="display: block; width: 100%; height: 100%; background-color: #ffffff;">
+  draw_one(
+    "transformed-overflow-clip",
+    r#"<div style="display: block; width: 100%; height: 100%; background-color: #ffffff;">
       <div style="width: 100px; height: 100px; transform: scale(2); transform-origin: 0 0; overflow: hidden; background-color: #e2e8f0;">
         <div style="width: 10px; height: 10px; background-color: #ff0000;"></div>
       </div>
-    </div>"#;
-    let node = parse(source);
-
-    single(fonts, node, (240, 240))
-  });
+    </div>"#,
+    (240, 240),
+  );
 }
 
 /// Repeating gradient variants and a stacked multi-layer background.
 #[test]
 fn repeating_gradients() {
-  run_pdf_fixture("repeating-gradients", |fonts| {
-    let source = r#"<div style="display: flex; width: 100%; height: 100%; padding: 20px; column-gap: 20px; background-color: #ffffff;">
+  draw_one(
+    "repeating-gradients",
+    r#"<div style="display: flex; width: 100%; height: 100%; padding: 20px; column-gap: 20px; background-color: #ffffff;">
       <div style="width: 110px; height: 110px; background-image: repeating-linear-gradient(45deg, #0f172a 0px, #0f172a 8px, #f8fafc 8px, #f8fafc 16px);"></div>
       <div style="width: 110px; height: 110px; background-image: repeating-radial-gradient(circle, #7c3aed 0px, #7c3aed 10px, #ede9fe 10px, #ede9fe 20px);"></div>
       <div style="width: 110px; height: 110px; background-image: linear-gradient(180deg, rgba(255, 0, 0, 0.5), rgba(255, 0, 0, 0)), conic-gradient(from 45deg, #fbbf24, #10b981, #fbbf24);"></div>
-    </div>"#;
-    let node = parse(source);
-
-    single(fonts, node, (440, 160))
-  });
+    </div>"#,
+    (440, 160),
+  );
 }
 
 /// Hard stops write no zero-width stitching subdomain, stops each opaque or transparent paint
 /// through a clip with no soft mask, and gradients toward transparent keep their colour.
 #[test]
 fn hard_stop_gradients() {
-  let pdf = run_pdf_fixture("hard-stop-gradients", |fonts| {
-    let source = r#"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 20px; row-gap: 16px; background-color: #fffbec; font-size: 32px; color: #1c2452;">
+  let pdf = draw_one(
+    "hard-stop-gradients",
+    r#"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 20px; row-gap: 16px; background-color: #fffbec; font-size: 32px; color: #1c2452;">
       <div>A <span style="background: linear-gradient(transparent 55%, #f4ef3a 55%); font-weight: 800;">highlighted</span> word</div>
       <div>A <span style="background: linear-gradient(transparent 58%, #f4ef3a 58%, #f4ef3a 92%, transparent 92%);">marked</span> word</div>
       <div style="display: flex; column-gap: 16px;">
         <div style="width: 120px; height: 60px; background-image: repeating-linear-gradient(90deg, #4357e0 0px, #4357e0 6px, transparent 6px, transparent 14px);"></div>
         <div style="width: 120px; height: 60px; background-image: linear-gradient(to right, #ff5a5f, transparent, #4357e0);"></div>
       </div>
-    </div>"#;
-    let node = parse(source);
-
-    single(fonts, node, (440, 240))
-  });
+    </div>"#,
+    (440, 240),
+  );
   let haystack = inflated_text(&pdf);
   let bounds: Vec<Vec<f32>> = haystack
     .split("/Bounds[")
@@ -4230,18 +3769,17 @@ fn hard_stop_gradients() {
 /// Decoration lines with custom colors, letter spacing, and variable weight.
 #[test]
 fn text_decorations() {
-  run_pdf_fixture("text-decorations", |fonts| {
-    let source = r#"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 16px; row-gap: 8px; background-color: #ffffff; font-size: 18px; color: #111111;">
+  draw_one(
+    "text-decorations",
+    r#"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 16px; row-gap: 8px; background-color: #ffffff; font-size: 18px; color: #111111;">
       <div style="text-decoration-line: underline; text-decoration-color: #dc2626;">Underlined in red</div>
       <div style="text-decoration-line: line-through;">Struck through</div>
       <div style="text-decoration-line: overline underline;">Over and under</div>
       <div style="letter-spacing: 4px;">Wide tracking</div>
       <div style="font-weight: 700;">Bold weight text</div>
-    </div>"#;
-    let node = parse(source);
-
-    single(fonts, node, (360, 220))
-  });
+    </div>"#,
+    (360, 220),
+  );
 }
 
 /// Images flowing across a page cut are atoms: the straddling image moves
@@ -4273,15 +3811,7 @@ fn paged_images() {
       text("After the images", 14.0),
     ];
 
-    paged(
-      fonts,
-      column(children),
-      PageOptions {
-        width: 300.0,
-        height: 260.0,
-        margin: PageMargins::uniform(20.0),
-      },
-    )
+    paged(fonts, column(children), sheet(300.0, 260.0, 20.0))
   });
 }
 
@@ -4289,8 +3819,9 @@ fn paged_images() {
 /// zero-sized boxes, empty and zero-font-size text, transparent paint.
 #[test]
 fn edge_degenerate() {
-  run_pdf_fixture("edge-degenerate", |fonts| {
-    let source = r#"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 12px; row-gap: 6px; background-color: #ffffff;">
+  draw_one(
+    "edge-degenerate",
+    r#"<div style="display: flex; flex-direction: column; width: 100%; height: 100%; padding: 12px; row-gap: 6px; background-color: #ffffff;">
       <div style="width: 0px; height: 40px; background-color: #ef4444;"></div>
       <div style="width: 120px; height: 0px; background-color: #22c55e;"></div>
       <div style="font-size: 14px;"> </div>
@@ -4300,11 +3831,9 @@ fn edge_degenerate() {
       <div style="width: 1px; height: 1px; background-color: #3b82f6;"></div>
       <div style="width: 40px; height: 40px; border-radius: 50%; border: 1px solid #111111; background-color: #d4d4d8;"></div>
       <div style="font-size: 13px; color: #111111;">Visible sentinel after the degenerates</div>
-    </div>"#;
-    let node = parse(source);
-
-    single(fonts, node, (300, 260))
-  });
+    </div>"#,
+    (300, 260),
+  );
 }
 
 fn wrapping_rows(count: usize) -> Node {
@@ -4325,15 +3854,7 @@ fn wrapping_rows(count: usize) -> Node {
 #[test]
 fn paged_narrow() {
   run_pdf_fixture("paged-narrow", |fonts| {
-    paged(
-      fonts,
-      wrapping_rows(10),
-      PageOptions {
-        width: 200.0,
-        height: 420.0,
-        margin: PageMargins::uniform(16.0),
-      },
-    )
+    paged(fonts, wrapping_rows(10), sheet(200.0, 420.0, 16.0))
   });
 }
 
@@ -4440,15 +3961,10 @@ fn invalid_xmp_schema_rejects() {
 fn uncovered_character_stops_the_render() {
   let latin_only = {
     let mut fonts = Fonts::default();
-    let data = fs::read(
-      Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf"),
-    )
-    .expect("read test font");
-
-    fonts
-      .register(FontResource::new(data))
-      .expect("load test font");
+    register(
+      &mut fonts,
+      "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf",
+    );
     fonts
   };
   let render_with = |content: &str| {
@@ -4528,7 +4044,7 @@ fn a_missing_glyph_reads_as_its_text() {
     ("line\u{B}break", "<0000> <0020>"),
     ("a\u{4E2D}b", "<0000> <4E2D>"),
   ] {
-    let pdf = render(
+    let pdf = draw(
       PdfOptions::builder()
         .document(
           RenderOptions::builder()
@@ -4539,9 +4055,7 @@ fn a_missing_glyph_reads_as_its_text() {
         )
         .uncovered_text(UncoveredText::Placeholder)
         .build(),
-      &Warnings::empty(),
-    )
-    .expect("render a missing glyph");
+    );
 
     assert!(inflated_text(&pdf).contains(mapping), "{value:?}");
   }
@@ -4553,7 +4067,7 @@ fn a_control_character_satisfies_every_standard() {
   let fonts = latin_font();
 
   for policy in [UncoveredText::Error, UncoveredText::Placeholder] {
-    let pdf = render(
+    let pdf = draw(
       PdfOptions::builder()
         .document(
           RenderOptions::builder()
@@ -4565,9 +4079,7 @@ fn a_control_character_satisfies_every_standard() {
         .uncovered_text(policy)
         .standard(PdfStandard::A2b)
         .build(),
-      &Warnings::empty(),
-    )
-    .expect("render a control character as PDF/A-2b");
+    );
 
     assert!(!inflated_text(&pdf).contains("\\000\\000"));
   }
@@ -4637,7 +4149,7 @@ fn an_uncovered_mark_survives_in_the_text_layer() {
   let latin_only = latin_font();
   // U+0301 COMBINING ACUTE ACCENT, which Archivo does not cover.
   let accented = "e\u{301}";
-  let blank = render(
+  let blank = draw(
     PdfOptions::builder()
       .document(
         RenderOptions::builder()
@@ -4648,15 +4160,9 @@ fn an_uncovered_mark_survives_in_the_text_layer() {
       )
       .uncovered_text(UncoveredText::Blank)
       .build(),
-    &Warnings::empty(),
-  )
-  .expect("render without the mark's glyph");
+  );
 
-  let bare = render(
-    single(&latin_only, text("e", 16.0), (200, 100)),
-    &Warnings::empty(),
-  )
-  .expect("render the letter alone");
+  let bare = draw(single(&latin_only, text("e", 16.0), (200, 100)));
 
   // The bare letter is the control: no mark in the source, no such codepoint.
   assert!(
@@ -4685,15 +4191,7 @@ fn attachments() {
   };
   let metadata = || PdfMetadata {
     title: Some("Invoice".to_string()),
-    creation_date: Some(PdfDate {
-      year: 2026,
-      month: 8,
-      day: 6,
-      hour: 0,
-      minute: 0,
-      second: 0,
-      utc_offset_minutes: 0,
-    }),
+    creation_date: Some(midnight(2026, 8, 6)),
     xmp: vec![factur_x_schema()],
     ..PdfMetadata::default()
   };
@@ -4851,19 +4349,11 @@ fn list_marker_pagination() {
     <li>one<br>two<br>three<br>four<br>five<br>six<br>seven<br>eight</li>
   </ol>"#;
   let fonts = fonts();
-  let page = PageOptions {
-    width: 240.0,
-    height: 75.0,
-    margin: PageMargins::uniform(0.0),
-  };
+  let page = sheet(240.0, 75.0, 0.0);
   let pdf = run_pdf_fixture_with("list-marker-pagination", &fonts, |fonts| {
-    PdfOptions::builder()
-      .document(RenderOptions::new(fonts, parse(doc)))
-      .page(page)
-      .tagged(Tagging::Off)
-      .build()
+    tagged(fonts, parse(doc), page, Tagging::Off)
   });
-  let without_marker = render(
+  let without_marker = draw(
     PdfOptions::builder()
       .document(RenderOptions::new(
         &fonts,
@@ -4872,9 +4362,7 @@ fn list_marker_pagination() {
       .page(page)
       .tagged(Tagging::Off)
       .build(),
-    &Warnings::empty(),
-  )
-  .expect("render markerless list");
+  );
 
   let extra_shows: Vec<usize> = text_shows_per_page(&pdf)
     .iter()
@@ -4902,17 +4390,7 @@ fn a_marker_stays_on_the_page_of_the_first_line() {
     run_pdf_fixture_with(
       &format!("list-marker-beside-a-float-{list_style}"),
       &fonts,
-      |fonts| {
-        paged(
-          fonts,
-          parse(&html),
-          PageOptions {
-            width: 300.0,
-            height: 80.0,
-            margin: PageMargins::uniform(0.0),
-          },
-        )
-      },
+      |fonts| paged(fonts, parse(&html), sheet(300.0, 80.0, 0.0)),
     )
   };
   let shows =
@@ -4929,22 +4407,8 @@ fn a_marker_stays_on_the_page_of_the_first_line() {
 fn inline_box_pagination() {
   let doc = r#"<p style="font-size:16px;line-height:20px;margin:0;">one<br><span style="display:inline-block">boxed</span><br>three<br>four<br>five<br>six<br>seven<br>eight</p>"#;
   let fonts = fonts();
-  let page = PageOptions {
-    width: 240.0,
-    height: 75.0,
-    margin: PageMargins::uniform(0.0),
-  };
-  let build = |source: &str| {
-    render(
-      PdfOptions::builder()
-        .document(RenderOptions::new(&fonts, parse(source)))
-        .page(page)
-        .tagged(Tagging::Off)
-        .build(),
-      &Warnings::empty(),
-    )
-    .expect("render paragraph doc")
-  };
+  let page = sheet(240.0, 75.0, 0.0);
+  let build = |source: &str| draw(tagged(&fonts, parse(source), page, Tagging::Off));
   let boxed = build(doc);
   let plain = build(&doc.replace(
     r#"<span style="display:inline-block">boxed</span>"#,
@@ -4971,19 +4435,12 @@ fn an_uppercase_list_item_renders_tagged() {
         .with(StyleDeclaration::list_style_type(ListStyleType::Decimal)),
     );
   let list = Node::container(vec![item]).with_tag_name("OL");
-  let pdf = render(
-    PdfOptions::builder()
-      .document(RenderOptions::new(&fonts(), list))
-      .page(PageOptions {
-        width: 240.0,
-        height: 120.0,
-        margin: PageMargins::uniform(0.0),
-      })
-      .tagged(Tagging::On)
-      .build(),
-    &Warnings::empty(),
-  )
-  .expect("render uppercase list item tagged");
+  let pdf = draw(tagged(
+    &fonts(),
+    list,
+    sheet(240.0, 120.0, 0.0),
+    Tagging::On,
+  ));
 
   let haystack = inflated_text(&pdf);
 
@@ -5000,19 +4457,12 @@ fn an_uppercase_list_item_renders_tagged() {
 fn a_programmatic_list_item_reads_its_marker_first() {
   let doc =
     r#"<div style="display:list-item;list-style-type:decimal;font-size:16px;">item text</div>"#;
-  let pdf = render(
-    PdfOptions::builder()
-      .document(RenderOptions::new(&fonts(), parse(doc)))
-      .page(PageOptions {
-        width: 240.0,
-        height: 120.0,
-        margin: PageMargins::uniform(0.0),
-      })
-      .tagged(Tagging::On)
-      .build(),
-    &Warnings::empty(),
-  )
-  .expect("render");
+  let pdf = draw(tagged(
+    &fonts(),
+    parse(doc),
+    sheet(240.0, 120.0, 0.0),
+    Tagging::On,
+  ));
   let haystack = inflated_text(&pdf);
 
   // The item's text paints first and takes MCID 0; the marker follows as
@@ -5032,19 +4482,12 @@ fn a_float_breaks_only_when_it_does_not_fit_its_page() {
     let doc = format!(
       r#"<p style="font-size:16px;line-height:20px;margin:0;"><span style="float:right;width:40px;height:{height}px;background:#f00;"></span>one<br>two<br>three<br>four<br>five<br>six</p>"#
     );
-    let pdf = render(
-      PdfOptions::builder()
-        .document(RenderOptions::new(&fonts, parse(&doc)))
-        .page(PageOptions {
-          width: 240.0,
-          height: 75.0,
-          margin: PageMargins::uniform(0.0),
-        })
-        .tagged(Tagging::Off)
-        .build(),
-      &Warnings::empty(),
-    )
-    .expect("render float doc");
+    let pdf = draw(tagged(
+      &fonts,
+      parse(&doc),
+      sheet(240.0, 75.0, 0.0),
+      Tagging::Off,
+    ));
 
     page_fill_heights(&pdf)
   };
@@ -5079,7 +4522,7 @@ fn page_and_margin_boxes_draw_images() {
       .document(
         RenderOptions::builder()
           .node(parse("<div>Content</div>"))
-          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .stylesheet(stylesheet(CSS))
           .images(HashMap::from([
             ("tile".into(), image([253, 230, 138, 255], 4)),
             ("logo".into(), image([190, 24, 93, 255], 20)),
@@ -5126,7 +4569,7 @@ fn page_margin_boxes_draw_in_the_margins() {
       .document(
         RenderOptions::builder()
           .node(parse(&html))
-          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .stylesheet(stylesheet(CSS))
           .fonts(fonts)
           .build(),
       )
@@ -5155,7 +4598,7 @@ fn a_page_margin_box_sized_to_nothing_draws_its_overflow() {
       .document(
         RenderOptions::builder()
           .node(parse("<p>Body</p>"))
-          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .stylesheet(stylesheet(CSS))
           .fonts(fonts)
           .build(),
       )
@@ -5193,7 +4636,7 @@ fn the_page_box_has_a_background_border_padding_and_width() {
       .document(
         RenderOptions::builder()
           .node(parse(&html))
-          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .stylesheet(stylesheet(CSS))
           .fonts(fonts)
           .build(),
       )
@@ -5225,7 +4668,7 @@ fn at_page_rules_read_the_root_element() {
       .document(
         RenderOptions::builder()
           .node(parse(&html))
-          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .stylesheet(stylesheet(CSS))
           .fonts(fonts)
           .build(),
       )
@@ -5295,19 +4738,7 @@ fn a_nonconforming_document_names_each_rule_it_breaks() {
 /// validators, and the structure tree serializes.
 #[test]
 fn tagged_standards() {
-  let metadata = || PdfMetadata {
-    title: Some("Annual report".into()),
-    creation_date: Some(PdfDate {
-      year: 2026,
-      month: 8,
-      day: 6,
-      hour: 0,
-      minute: 0,
-      second: 0,
-      utc_offset_minutes: 0,
-    }),
-    ..Default::default()
-  };
+  let metadata = || titled("Annual report", midnight(2026, 8, 6));
   let lang = || takumi_core::style::Lang::parse("en").expect("lang");
   // PDF/UA-1 combined with PDF/A-2a: both validators run on one render.
   let ua1 = run_pdf_fixture("report-tagged-ua1", |fonts| {
@@ -5398,7 +4829,7 @@ fn tagged_inline_block_subtree() {
       .document(
         RenderOptions::builder()
           .node(parse(source))
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .lang(language("en"))
           .fonts(fonts)
           .build(),
       )
@@ -5446,29 +4877,14 @@ fn structure_types_pdf20() {
       .document(
         RenderOptions::builder()
           .node(parse(doc))
-          .images(HashMap::from([(
-            "pixel".into(),
-            ImageSource::Bitmap(Arc::new(buffer)),
-          )]))
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .images(bitmaps([("pixel", buffer)]))
+          .lang(language("en"))
           .fonts(fonts)
           .build(),
       )
       .page(PageOptions::A4)
       .standard(PdfStandard::A4)
-      .metadata(PdfMetadata {
-        title: Some("Structure types".into()),
-        creation_date: Some(PdfDate {
-          year: 2026,
-          month: 8,
-          day: 8,
-          hour: 0,
-          minute: 0,
-          second: 0,
-          utc_offset_minutes: 0,
-        }),
-        ..Default::default()
-      })
+      .metadata(titled("Structure types", midnight(2026, 8, 8)))
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -5516,26 +4932,14 @@ fn table_structure_tags() {
       .document(
         RenderOptions::builder()
           .node(parse(doc))
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .lang(language("en"))
           .fonts(fonts)
           .build(),
       )
       .page(PageOptions::A4)
       .standard(PdfStandard::A4)
       .tagged(Tagging::Ua2)
-      .metadata(PdfMetadata {
-        title: Some("Quarterly totals".into()),
-        creation_date: Some(PdfDate {
-          year: 2026,
-          month: 8,
-          day: 30,
-          hour: 0,
-          minute: 0,
-          second: 0,
-          utc_offset_minutes: 0,
-        }),
-        ..Default::default()
-      })
+      .metadata(titled("Quarterly totals", midnight(2026, 8, 30)))
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -5590,26 +4994,14 @@ fn a_link_on_a_table_row_or_row_group_joins_the_structure_tree() {
           .document(
             RenderOptions::builder()
               .node(parse(&doc))
-              .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+              .lang(language("en"))
               .fonts(&fonts())
               .build(),
           )
           .page(PageOptions::A4)
           .tagged(tagged)
           .standard(standard)
-          .metadata(PdfMetadata {
-            title: Some("Rows".into()),
-            creation_date: Some(PdfDate {
-              year: 2026,
-              month: 11,
-              day: 2,
-              hour: 0,
-              minute: 0,
-              second: 0,
-              utc_offset_minutes: 0,
-            }),
-            ..Default::default()
-          })
+          .metadata(titled("Rows", midnight(2026, 11, 2)))
           .build(),
         &Warnings::empty(),
       )
@@ -5646,30 +5038,15 @@ fn tagged_ua2() {
       .document(
         RenderOptions::builder()
           .node(parse(doc))
-          .images(HashMap::from([(
-            "pixel".into(),
-            ImageSource::Bitmap(Arc::new(buffer)),
-          )]))
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .images(bitmaps([("pixel", buffer)]))
+          .lang(language("en"))
           .fonts(fonts)
           .build(),
       )
       .page(PageOptions::A4)
       .standard(PdfStandard::A4)
       .tagged(Tagging::Ua2)
-      .metadata(PdfMetadata {
-        title: Some("Accessible report".into()),
-        creation_date: Some(PdfDate {
-          year: 2026,
-          month: 8,
-          day: 8,
-          hour: 0,
-          minute: 0,
-          second: 0,
-          utc_offset_minutes: 0,
-        }),
-        ..Default::default()
-      })
+      .metadata(titled("Accessible report", midnight(2026, 8, 8)))
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -5699,26 +5076,14 @@ fn tagged_borders_are_artifacts() {
       .document(
         RenderOptions::builder()
           .node(parse(doc))
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .lang(language("en"))
           .fonts(fonts)
           .build(),
       )
       .page(PageOptions::A4)
       .standard(PdfStandard::A3a)
       .tagged(Tagging::Ua1)
-      .metadata(PdfMetadata {
-        title: Some("Borders".into()),
-        creation_date: Some(PdfDate {
-          year: 2026,
-          month: 8,
-          day: 9,
-          hour: 0,
-          minute: 0,
-          second: 0,
-          utc_offset_minutes: 0,
-        }),
-        ..Default::default()
-      })
+      .metadata(titled("Borders", midnight(2026, 8, 9)))
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -5756,19 +5121,7 @@ fn tagged_ua2_needs_lang() {
       .page(PageOptions::A4)
       .standard(PdfStandard::A4)
       .tagged(Tagging::Ua2)
-      .metadata(PdfMetadata {
-        title: Some("No language".into()),
-        creation_date: Some(PdfDate {
-          year: 2026,
-          month: 8,
-          day: 8,
-          hour: 0,
-          minute: 0,
-          second: 0,
-          utc_offset_minutes: 0,
-        }),
-        ..Default::default()
-      })
+      .metadata(titled("No language", midnight(2026, 8, 8)))
       .build(),
     &Warnings::empty(),
   )
@@ -5799,10 +5152,7 @@ fn inline_images() {
       .document(
         RenderOptions::builder()
           .node(parse(doc))
-          .images(HashMap::from([
-            ("wrapped".into(), ImageSource::Bitmap(Arc::new(wrapped))),
-            ("inline".into(), ImageSource::Bitmap(Arc::new(inline))),
-          ]))
+          .images(bitmaps([("wrapped", wrapped), ("inline", inline)]))
           .fonts(fonts)
           .build(),
       )
@@ -5837,10 +5187,7 @@ fn inline_image_decorations_in_a_tagged_document() {
       .document(
         RenderOptions::builder()
           .node(parse(doc))
-          .images(HashMap::from([(
-            "inline".into(),
-            ImageSource::Bitmap(Arc::new(inline)),
-          )]))
+          .images(bitmaps([("inline", inline)]))
           .fonts(fonts)
           .build(),
       )
@@ -5875,10 +5222,7 @@ fn a_rounded_image_is_clipped_to_its_corner_curve() {
         .document(
           RenderOptions::builder()
             .node(parse(&doc))
-            .images(HashMap::from([(
-              "photo".into(),
-              ImageSource::Bitmap(Arc::new(photo)),
-            )]))
+            .images(bitmaps([("photo", photo)]))
             .fonts(&fonts())
             .build(),
         )
@@ -5986,11 +5330,8 @@ fn decorative_image_artifact() {
       .document(
         RenderOptions::builder()
           .node(parse(doc))
-          .images(HashMap::from([(
-            "pixel".into(),
-            ImageSource::Bitmap(Arc::new(buffer)),
-          )]))
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .images(bitmaps([("pixel", buffer)]))
+          .lang(language("en"))
           .fonts(fonts)
           .build(),
       )
@@ -6231,19 +5572,7 @@ fn font_format_standards() {
       <p lang="hi" style="font-family:{devanagari};">संयुक्ताक्षर क्षत्र</p>
     </main>"#
   );
-  let metadata = || PdfMetadata {
-    title: Some("Font formats".into()),
-    creation_date: Some(PdfDate {
-      year: 2026,
-      month: 8,
-      day: 7,
-      hour: 0,
-      minute: 0,
-      second: 0,
-      utc_offset_minutes: 0,
-    }),
-    ..Default::default()
-  };
+  let metadata = || titled("Font formats", midnight(2026, 8, 7));
 
   for (name, standard) in [
     ("2b", PdfStandard::A2b),
@@ -6265,7 +5594,7 @@ fn font_format_standards() {
         .document(
           RenderOptions::builder()
             .node(parse(&doc))
-            .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+            .lang(language("en"))
             .fonts(fonts)
             .build(),
         )
@@ -6308,26 +5637,14 @@ fn inline_box_language() {
       .document(
         RenderOptions::builder()
           .node(parse(doc))
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .lang(language("en"))
           .fonts(fonts)
           .build(),
       )
       .page(PageOptions::A4)
       .standard(PdfStandard::A3a)
       .tagged(Tagging::Ua1)
-      .metadata(PdfMetadata {
-        title: Some("Inline language".into()),
-        creation_date: Some(PdfDate {
-          year: 2026,
-          month: 8,
-          day: 7,
-          hour: 0,
-          minute: 0,
-          second: 0,
-          utc_offset_minutes: 0,
-        }),
-        ..Default::default()
-      })
+      .metadata(titled("Inline language", midnight(2026, 8, 7)))
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -6363,26 +5680,14 @@ fn heading_levels_and_orphan_list_item() {
       .document(
         RenderOptions::builder()
           .node(parse(doc))
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .lang(language("en"))
           .fonts(fonts)
           .build(),
       )
       .page(PageOptions::A4)
       .standard(PdfStandard::A3a)
       .tagged(Tagging::Ua1)
-      .metadata(PdfMetadata {
-        title: Some("Headings".into()),
-        creation_date: Some(PdfDate {
-          year: 2026,
-          month: 8,
-          day: 7,
-          hour: 0,
-          minute: 0,
-          second: 0,
-          utc_offset_minutes: 0,
-        }),
-        ..Default::default()
-      })
+      .metadata(titled("Headings", midnight(2026, 8, 7)))
       .build()
   });
   let haystack = inflated_text(&pdf);
@@ -6478,7 +5783,7 @@ fn font_weights() {
       .document(
         RenderOptions::builder()
           .node(parse(&doc))
-          .lang(Some(takumi_core::style::Lang::parse("en").expect("lang")))
+          .lang(language("en"))
           .fonts(fonts)
           .build(),
       )
@@ -6580,13 +5885,10 @@ fn variable_font_instance_names() {
 #[test]
 fn font_optical_sizing() {
   let mut fonts = Fonts::default();
-  let data = fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../assets/fonts/inter/inter-latin-opsz-wght-normal.woff2"),
-  )
-  .expect("read inter");
-
-  fonts.register(FontResource::new(data)).expect("load inter");
+  register(
+    &mut fonts,
+    "../assets/fonts/inter/inter-latin-opsz-wght-normal.woff2",
+  );
 
   let doc = r#"<main style="display:flex;flex-direction:column;font-family:Inter;color:#141414;">
       <p style="font-size:14px;">Text size</p>
@@ -6632,7 +5934,7 @@ fn cid_default_width_is_an_integer() {
       .document(
         RenderOptions::builder()
           .node(parse(&doc))
-          .lang(Some(takumi_core::style::Lang::parse("ar").expect("lang")))
+          .lang(language("ar"))
           .fonts(&fonts)
           .build(),
       )
@@ -6682,26 +5984,17 @@ fn counter_style_needs_a_covering_font() {
       PdfOptions::builder()
         .document(RenderOptions::new(fonts, parse(&doc)))
         .footer(parse(footer))
-        .page(PageOptions {
-          width: 400.0,
-          height: 300.0,
-          margin: PageMargins::uniform(24.0),
-        })
+        .page(sheet(400.0, 300.0, 24.0))
         .build(),
       &Warnings::empty(),
     )
   };
   let latin = {
     let mut latin = Fonts::default();
-    let data = fs::read(
-      Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf"),
-    )
-    .expect("read latin font");
-
-    latin
-      .register(FontResource::new(data))
-      .expect("load latin font");
+    register(
+      &mut latin,
+      "../assets/fonts/archivo/Archivo-VariableFont_wdth,wght.ttf",
+    );
     latin
   };
 
@@ -6771,11 +6064,7 @@ fn a_ranged_subset_keeps_a_latin_run_whole() {
   let doc = r#"<main style="font-family:Grouped;font-size:16px;">
     <p>Average App Rating</p>
   </main>"#;
-  let pdf = render(
-    paged(&fonts, parse(doc), PageOptions::A4),
-    &Warnings::empty(),
-  )
-  .expect("render the ranged family");
+  let pdf = draw(paged(&fonts, parse(doc), PageOptions::A4));
 
   let shows = content_lines(&pdf)
     .filter(|line| line.ends_with(b"TJ") || line.ends_with(b"Tj"))
@@ -6787,14 +6076,7 @@ fn a_ranged_subset_keeps_a_latin_run_whole() {
 /// Archivo without its precomposed accented letters, so `Ś` shapes as `S` and a positioned acute.
 fn combining_fonts() -> Fonts {
   let mut fonts = Fonts::default();
-  let data = fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts/archivo-combining.subset.ttf"),
-  )
-  .expect("read combining font");
-
-  fonts
-    .register(FontResource::new(data))
-    .expect("load combining font");
+  register(&mut fonts, "tests/fonts/archivo-combining.subset.ttf");
   fonts
 }
 
@@ -6847,11 +6129,7 @@ fn a_cluster_closing_on_a_mark_spans_its_base() {
 #[test]
 fn a_clustered_glyph_maps_to_its_own_character() {
   let fonts = combining_fonts();
-  let pdf = render(
-    single(&fonts, parse("<p>Świnoujście Sopot</p>"), (240, 48)),
-    &Warnings::empty(),
-  )
-  .expect("render the decomposed letters");
+  let pdf = draw(single(&fonts, parse("<p>Świnoujście Sopot</p>"), (240, 48)));
   let haystack = inflated_text(&pdf);
 
   // A ToUnicode entry reads `<glyph> <codepoint>`.
@@ -6874,21 +6152,16 @@ fn a_clustered_glyph_maps_to_its_own_character() {
 #[test]
 fn a_glyph_without_a_codepoint_maps_to_the_rest_of_its_cluster() {
   let mut fonts = Fonts::default();
-  let data = fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2"),
-  )
-  .expect("read devanagari font");
+  register(
+    &mut fonts,
+    "../assets/fonts/noto-sans/noto-sans-devanagari-v30-devanagari-regular.woff2",
+  );
 
-  fonts
-    .register(FontResource::new(data))
-    .expect("load devanagari font");
-
-  let pdf = render(
-    single(&fonts, parse(r#"<p lang="hi">तिरछा</p>"#), (240, 48)),
-    &Warnings::empty(),
-  )
-  .expect("render the reordered cluster");
+  let pdf = draw(single(
+    &fonts,
+    parse(r#"<p lang="hi">तिरछा</p>"#),
+    (240, 48),
+  ));
   let haystack = inflated_text(&pdf);
 
   assert!(
@@ -7013,8 +6286,7 @@ fn opaque_pngs_embed_their_own_streams() {
 #[test]
 fn the_producer_carries_the_crate_version() {
   let doc = r#"<div style="width: 40px; height: 40px; background: #000;"></div>"#;
-  let pdf =
-    render(single(&fonts(), parse(doc), (80, 80)), &Warnings::empty()).expect("render the doc");
+  let pdf = draw(single(&fonts(), parse(doc), (80, 80)));
   let haystack = inflated_text(&pdf);
 
   assert_eq!(
@@ -7211,11 +6483,7 @@ fn a_fixed_box_repeats_on_every_page() {
       <p style="height: 900px;">second</p>
     </main>"#;
   let pdf = run_pdf_fixture("fixed-repeats-per-page", |fonts| {
-    PdfOptions::builder()
-      .document(RenderOptions::new(fonts, parse(doc)))
-      .page(PageOptions::A4)
-      .tagged(Tagging::On)
-      .build()
+    tagged(fonts, parse(doc), PageOptions::A4, Tagging::On)
   });
   let haystack = inflated_text(&pdf);
 
@@ -7352,19 +6620,7 @@ fn the_paper_paints_under_a_repeated_box() {
 fn scaled_overflow_clip_keeps_what_it_shows() {
   let fonts = fonts();
   let html = r##"<div style="display: block; width: 100px; height: 40px; overflow: hidden; transform: scale(2); transform-origin: 0 0"><div style="display: block; height: 30px"></div><div style="display: block; height: 10px; background-color: #123456"></div></div>"##;
-  let pdf = render(
-    paged(
-      &fonts,
-      parse(html),
-      PageOptions {
-        width: 300.0,
-        height: 200.0,
-        margin: PageMargins::uniform(10.0),
-      },
-    ),
-    &Warnings::empty(),
-  )
-  .expect("render the doc");
+  let pdf = draw(paged(&fonts, parse(html), sheet(300.0, 200.0, 10.0)));
 
   assert!(
     inflated_text(&pdf).contains("0.0706 0.2039 0.3373 rg"),
@@ -7384,19 +6640,7 @@ fn paged_inline_span_background_paints_once() {
   let html = format!(
     r##"<p style="margin: 0; font-size: 16px; color: #141414">{words}<span style="background-color: #fee2e2; padding: 2px 8px; border-radius: 9999px">soon</span> {words}</p>"##
   );
-  let pdf = render(
-    paged(
-      &fonts,
-      parse(&html),
-      PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(24.0),
-      },
-    ),
-    &Warnings::empty(),
-  )
-  .expect("render the doc");
+  let pdf = draw(paged(&fonts, parse(&html), sheet(400.0, 300.0, 24.0)));
   let haystack = inflated_text(&pdf);
   let pages = page_count(&pdf);
 
@@ -7423,11 +6667,7 @@ fn page_sized_boxes<'g>(fonts: &'g Fonts, page: PageOptions, height: &str) -> Pd
 #[test]
 fn a_box_as_tall_as_the_window_fills_exactly_one_page() {
   let fonts = fonts();
-  let small = PageOptions {
-    width: 300.0,
-    height: 160.0,
-    margin: PageMargins::uniform(20.0),
-  };
+  let small = sheet(300.0, 160.0, 20.0);
   let a4 = PageOptions {
     margin: PageMargins::uniform(0.0),
     ..PageOptions::A4
@@ -7460,18 +6700,14 @@ fn a_box_at_the_top_of_a_page_paints_only_on_that_page() {
   let html = r##"<div style="height: 200px"></div>
     <div style="break-before: page; height: 200px"></div>
     <div style="break-before: page; height: 100px; background-color: #0d0035"></div>"##;
-  let pdf = render(
-    paged(
-      &fonts,
-      parse(html),
-      PageOptions {
-        margin: PageMargins::uniform(0.0),
-        ..PageOptions::A4
-      },
-    ),
-    &Warnings::empty(),
-  )
-  .expect("render the doc");
+  let pdf = draw(paged(
+    &fonts,
+    parse(html),
+    PageOptions {
+      margin: PageMargins::uniform(0.0),
+      ..PageOptions::A4
+    },
+  ));
 
   assert_eq!(page_count(&pdf), 3);
   assert_eq!(
@@ -7506,11 +6742,7 @@ fn viewport_units_in_paged_content_take_the_page_area() {
            <div style="width: 100vw; height: 50vmin; background: #cbd5e1"></div>
            <div style="height: 40vmax; background: #94a3b8"></div>"#,
     ),
-    PageOptions {
-      width: 300.0,
-      height: 160.0,
-      margin: PageMargins::uniform(20.0),
-    },
+    sheet(300.0, 160.0, 20.0),
   );
 
   assert_eq!(
@@ -7763,11 +6995,7 @@ fn synthesized_italic_leans_right_about_the_baseline() {
 }
 
 /// 320x240 pages with 24px margins, so a few lines fill one.
-const STREAM_PAGE: PageOptions = PageOptions {
-  width: 320.0,
-  height: 240.0,
-  margin: PageMargins::uniform(24.0),
-};
+const STREAM_PAGE: PageOptions = sheet(320.0, 240.0, 24.0);
 
 fn stream_options<'f>(source: &str, fonts: &'f Fonts) -> PdfOptions<'f> {
   paged(fonts, parse(source), STREAM_PAGE)
@@ -8010,7 +7238,7 @@ fn at_page_rules_size_and_margin_the_first_left_and_right_pages() {
       .document(
         RenderOptions::builder()
           .node(parse(&paragraphs))
-          .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+          .stylesheet(stylesheet(CSS))
           .fonts(fonts)
           .build(),
       )
@@ -8075,9 +7303,7 @@ fn named_pages_take_the_page_rules_of_their_name() {
       .document(
         RenderOptions::builder()
           .node(parse(&html))
-          .stylesheet(Arc::new(
-            StyleSheet::parse(CSS).expect("parse the named pages"),
-          ))
+          .stylesheet(stylesheet(CSS))
           .fonts(fonts)
           .build(),
       )
@@ -8302,15 +7528,10 @@ fn a_repeated_svg_image_keeps_each_host_color() {
 /// Noto Sans Arabic (SIL OFL 1.1) with an added `kern` lookup between `space` and each letter.
 fn arabic_space_kern_fonts() -> Fonts {
   let mut fonts = Fonts::default();
-  let data = fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../assets/fonts/noto-sans/noto-sans-arabic-space-kern.subset.ttf"),
-  )
-  .expect("read arabic font");
-
-  fonts
-    .register(FontResource::new(data))
-    .expect("load arabic font");
+  register(
+    &mut fonts,
+    "../assets/fonts/noto-sans/noto-sans-arabic-space-kern.subset.ttf",
+  );
   fonts
 }
 
@@ -8425,15 +7646,7 @@ fn hostile_paged_backgrounds_render_bounded() {
   ];
 
   for source in cases {
-    let pdf = render_pinned(paged(
-      &fonts(),
-      parse(source),
-      PageOptions {
-        width: 400.0,
-        height: 300.0,
-        margin: PageMargins::uniform(0.0),
-      },
-    ));
+    let pdf = render_pinned(paged(&fonts(), parse(source), sheet(400.0, 300.0, 0.0)));
 
     assert!(pdf.len() < 8 << 20, "{} bytes for {source}", pdf.len());
   }
@@ -8472,18 +7685,13 @@ fn render_generated_content(content: &str) -> Vec<u8> {
 fn render_styled_paragraph(html: &str, css: &str, page: PageOptions) -> Vec<u8> {
   let buffer = ImageBuffer::from_rgba_bytes(vec![128; 4 * 4 * 4], 4, 4).expect("image buffer");
 
-  render(
+  draw(
     PdfOptions::builder()
       .document(
         RenderOptions::builder()
           .node(parse(html))
-          .stylesheet(Arc::new(
-            StyleSheet::parse(css).expect("parse the stylesheet"),
-          ))
-          .images(HashMap::from([(
-            "pixel".into(),
-            ImageSource::Bitmap(Arc::new(buffer)),
-          )]))
+          .stylesheet(stylesheet(css))
+          .images(bitmaps([("pixel", buffer)]))
           .grapheme_images(GraphemeImages::from_iter([("*", "pixel")]))
           .fonts(&fonts())
           .build(),
@@ -8493,9 +7701,7 @@ fn render_styled_paragraph(html: &str, css: &str, page: PageOptions) -> Vec<u8> 
       .page(page)
       .tagged(Tagging::On)
       .build(),
-    &Warnings::empty(),
   )
-  .expect("render generated content")
 }
 
 /// How many text-show operators sit in an artifact.
@@ -8644,11 +7850,7 @@ fn float_in_a_block_in_an_inline() {
           r#"<div style="height:90px">Start</div><figure>before <span><p>Tx <input value="v1" style="float:left"></p>after text</span></figure>"#,
           FromHtmlOptions::default(),
         )
-        .unwrap(), PageOptions {
-        width: 300.0,
-        height: 260.0,
-        margin: PageMargins::uniform(38.0),
-      })
+        .unwrap(), sheet(300.0, 260.0, 38.0))
   });
   assert_eq!(text_show_operators(&pdf), 5);
 }
@@ -8668,11 +7870,7 @@ fn a_table_break_keeps_the_link_on_one_page() {
         FromHtmlOptions::default(),
       )
       .unwrap(),
-      PageOptions {
-        width: 300.0,
-        height: 260.0,
-        margin: PageMargins::uniform(38.0),
-      },
+      sheet(300.0, 260.0, 38.0),
     )
   });
   assert_eq!(inflated_text(&pdf).matches("/Subtype/Link").count(), 1);
@@ -8691,11 +7889,7 @@ fn inline_badge_and_ellipsis() {
              </div>"#,
           FromHtmlOptions::default(),
         )
-        .unwrap(), PageOptions {
-        width: 200.0,
-        height: 120.0,
-        margin: PageMargins::uniform(16.0),
-      })
+        .unwrap(), sheet(200.0, 120.0, 16.0))
   });
 }
 
