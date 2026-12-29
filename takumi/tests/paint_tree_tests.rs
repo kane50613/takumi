@@ -1039,8 +1039,11 @@ fn a_moved_span_keeps_its_dither_on_the_pixel_grid() {
     )
     .unwrap();
 
+    image.as_raw().to_vec()
+  };
+  let shared = |image: &[u8]| {
     (12..32)
-      .map(|y| image.as_raw()[(y * 160 + 10) * 4..(y * 160 + 70) * 4].to_vec())
+      .map(|y| image[(y * 160 + 10) * 4..(y * 160 + 70) * 4].to_vec())
       .collect::<Vec<_>>()
   };
 
@@ -1048,8 +1051,13 @@ fn a_moved_span_keeps_its_dither_on_the_pixel_grid() {
   for (angle, step) in [("180deg", (3, 0)), ("90deg", (0, 3))] {
     let still = draw(angle, (0, 0), (0, 0));
 
-    assert_eq!(still, draw(angle, step, (0, 0)), "{angle}, laid out");
-    assert_eq!(still, draw(angle, (0, 0), step), "{angle}, transformed");
-    assert!(still.iter().any(|row| row[..4] != row[4..8]), "{angle}");
+    for moved in [draw(angle, step, (0, 0)), draw(angle, (0, 0), step)] {
+      assert_ne!(still, moved, "{angle} moves");
+      assert_eq!(shared(&still), shared(&moved), "{angle}");
+    }
+    assert!(
+      shared(&still).iter().any(|row| row[..4] != row[4..8]),
+      "{angle}"
+    );
   }
 }
