@@ -320,6 +320,14 @@ mod tests {
   }
 
   #[test]
+  fn a_complete_picture_survives_a_missing_terminator() {
+    let bytes =
+      b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01";
+    assert_eq!(gif_first_frame_size(bytes).unwrap(), Some((1, 1)));
+    assert!(decode_gif_frame_alone(bytes, 0, None).is_some());
+  }
+
+  #[test]
   fn interlaced_rows_need_every_pixel() {
     let head = b"GIF89a\x01\0\x03\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x03\0\x40\x02";
     let two_pixels = [&head[..], b"\x01\0"].concat();

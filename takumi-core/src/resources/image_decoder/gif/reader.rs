@@ -234,16 +234,12 @@ struct Codes<'a> {
 }
 
 impl Codes<'_> {
-  fn resume(&mut self, complete: bool) -> DecodeResult<()> {
-    if self.data.is_empty() {
-      if let Some((&length, tail)) = self.blocks.split_first() {
-        (self.data, self.blocks) = tail.split_at(tail.len().min(usize::from(length)));
-      }
-      if self.data.is_empty() && !complete {
-        return Err(error(Truncated));
-      }
+  fn resume(&mut self) {
+    if self.data.is_empty()
+      && let Some((&length, tail)) = self.blocks.split_first()
+    {
+      (self.data, self.blocks) = tail.split_at(tail.len().min(usize::from(length)));
     }
-    Ok(())
   }
 
   #[inline(always)]
@@ -300,7 +296,7 @@ impl Lzw {
       };
     }
     loop {
-      input.resume(frame.complete)?;
+      input.resume();
       if next == clear + 2 {
         if input.bits < size {
           input.refill();
