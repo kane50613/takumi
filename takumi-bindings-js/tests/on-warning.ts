@@ -115,13 +115,18 @@ export function testRasterWarnings<Source>(renderer: {
     expect(read).toHaveLength(1);
   });
 
-  test("HTML represents an empty image as a loaded image with no pixels", async () => {
+  test("HTML reports an empty image source without a fetch hint", async () => {
     const warnings: TakumiWarning[] = [];
     await renderer.render('<img src="">', {
       ...size,
       onWarning: (warning) => warnings.push(warning),
     });
-    expect(warnings).toEqual([]);
+    expect(warnings).toEqual([
+      {
+        code: "missing-image",
+        message: "left out the image of an <img>, since its `src` is empty.",
+      },
+    ]);
   });
 
   test("only a missing image with a name gets the binding hint", async () => {
