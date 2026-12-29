@@ -32,7 +32,7 @@ use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 use std::iter::once;
 
 #[cfg(feature = "svg")]
-use crate::fonts::font_baseline::FontBaseline;
+use crate::{fonts::font_baseline::FontBaseline, resources::glyph::ResolvedGlyph};
 use crate::{
   fonts::{
     css_font_selector::CssFontSelector,
@@ -45,7 +45,7 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   resources::{
-    glyph::{GlyphResolveContext, GlyphTable, ResolvedGlyph},
+    glyph::{GlyphResolveContext, GlyphTable},
     glyph_cache::GlyphCache,
     unicode_range::UnicodeRangeSet,
   },
