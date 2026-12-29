@@ -24,13 +24,7 @@ mod entities;
 pub(crate) mod markup;
 mod named_references;
 
-use std::{
-  cell::{Cell, RefCell},
-  collections::HashMap,
-  ops::Range,
-  str::FromStr,
-  sync::Arc,
-};
+use std::{collections::HashMap, ops::Range, str::FromStr, sync::Arc};
 
 #[cfg(feature = "html-svg-nodes")]
 use crate::resources::image::SvgSource;
@@ -260,7 +254,7 @@ impl Default for FromHtmlOptions {
 /// closes `p`, `li`, `dt`, `dd`, `option`, and table rows and cells implicitly, but does not
 /// reconstruct misnested formatting elements or foster-parent table content.
 pub fn from_html(source: &str, options: FromHtmlOptions) -> Result<Node, HtmlError> {
-  Warnings::logged(|warnings| parse_html(source, options, warnings)).map(|parsed| parsed.node)
+  Warnings::logged(|warnings| build_tree(source, &options, warnings)).map(|(node, _)| node)
 }
 
 /// A node tree, the CSS of its `<style>` elements, and the style sheets it links.
@@ -369,28 +363,9 @@ pub fn parse_html(
   options: FromHtmlOptions,
   warnings: &Warnings,
 ) -> Result<ParsedHtml, HtmlError> {
-  // Decoding drops a leading byte order mark: https://encoding.spec.whatwg.org/#decode
-  let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-  let mut builder = NodeBuilder {
-    warnings,
-    presets: &options.presets,
-    tw_property: options.tailwind_property.as_deref().unwrap_or("tw"),
-    max_depth: options.max_depth,
-    styles: RefCell::default(),
-    names: Names::default(),
-    disabling_fieldsets: Cell::new(0),
-    list_depth: Cell::new(None),
-  };
-  let dom = markup::parse(
-    source,
-    options.document || (!options.fragment && is_document(source)),
-  );
-  let mut nodes = Vec::new();
-
-  builder.build_nodes(dom.document(), 0, &mut nodes)?;
-
+  let (node, dom) = build_tree(source, &options, warnings)?;
   let mut parsed = ParsedHtml {
-    node: collapse(nodes),
+    node,
     css: Vec::new(),
     styles: Vec::new(),
     links: Vec::new(),
@@ -399,10 +374,31 @@ pub fn parse_html(
     lang: None,
     meta: Vec::new(),
   };
-
   parsed.read_document(dom.document());
-
   Ok(parsed)
+}
+
+fn build_tree(
+  source: &str,
+  options: &FromHtmlOptions,
+  warnings: &Warnings,
+) -> Result<(Node, dom::Dom), HtmlError> {
+  // Decoding drops a leading byte order mark: https://encoding.spec.whatwg.org/#decode
+  let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+  let mut builder = NodeBuilder {
+    warnings,
+    presets: &options.presets,
+    tw_property: options.tailwind_property.as_deref().unwrap_or("tw"),
+    max_depth: options.max_depth,
+    styles: HashMap::new(),
+    names: Names::default(),
+  };
+  let dom = markup::parse(
+    source,
+    options.document || (!options.fragment && is_document(source)),
+  );
+  let nodes = builder.children(dom.document(), Ancestors::default(), false)?;
+  Ok((collapse(nodes), dom))
 }
 
 impl ParsedHtml {
@@ -411,124 +407,99 @@ impl ParsedHtml {
   /// Blink's `CSSStyleSheet::CanBeActivated` would.
   fn read_document(&mut self, document: NodeRef<'_>) {
     let mut sheets = Vec::new();
-    let mut preferred_set: Option<&str> = None;
-    let mut pending: Vec<_> = document
-      .children()
-      .rev()
-      .map(|child| (child, None))
-      .collect();
-
-    while let Some((node, parent)) = pending.pop() {
-      let NodeData::Element { name, .. } = node.data() else {
-        continue;
+    let mut preferred = None;
+    let mut pending = vec![(document, None)];
+    while let Some((node, owner)) = pending.pop() {
+      let tag = match node.data() {
+        NodeData::Element { name, .. } if name.ns == Namespace::Html => &*name.local,
+        NodeData::Document | NodeData::Element { .. } => "",
+        _ => continue,
       };
-
-      if name.ns != Namespace::Html {
-        pending.extend(node.children().rev().map(|child| (child, Some(node))));
-        continue;
-      }
-
-      let sheet = match &*name.local {
-        "style" => style_element(node, parent).map(DocumentStyleSheet::Inline),
-        "link" => stylesheet_href(node).map(|href| {
-          DocumentStyleSheet::Link(StyleSheetLink {
-            href: href.to_owned(),
-            media: media_attribute(node).map(str::to_owned),
-            css_index: 0,
-            owner: parent.and_then(style_owner),
-          })
-        }),
+      match tag {
+        "style" | "link" => {
+          let href = if tag == "link" {
+            let Some(href) = stylesheet_href(node) else {
+              continue;
+            };
+            Some(href)
+          } else if is_css_type(node.attribute("type")) {
+            None
+          } else {
+            continue;
+          };
+          let title = node.attribute("title").filter(|title| !title.is_empty());
+          if href.is_some() && has_rel(node, "alternate") {
+            if title.is_none() {
+              continue;
+            }
+          } else {
+            preferred = preferred.or(title);
+          }
+          sheets.push((node, owner, href, title));
+        }
         "base" => {
           if self.base_href.is_none() {
             self.base_href = node.attribute("href").map(str::to_owned);
           }
-          None
         }
         "title" => {
-          if self.title.is_none() {
-            let text = element_text(node);
-            let words: Vec<&str> = text.split_ascii_whitespace().collect();
-
-            self.title = Some(words.join(" "));
-          }
-          None
+          self.title.get_or_insert_with(|| {
+            element_text(node)
+              .split_ascii_whitespace()
+              .collect::<Vec<_>>()
+              .join(" ")
+          });
         }
         "meta" => {
-          if let Some((name, content)) = node.attribute("name").zip(node.attribute("content")) {
-            self.meta.push((name.to_owned(), content.to_owned()));
+          if let Some(content) = node.attribute("content") {
+            if let Some(name) = node.attribute("name") {
+              self.meta.push((name.to_owned(), content.to_owned()));
+            }
+            if !content.is_empty()
+              && node
+                .attribute("http-equiv")
+                .is_some_and(|v| v.eq_ignore_ascii_case("default-style"))
+            {
+              preferred.get_or_insert(content);
+            }
           }
-          if node
-            .attribute("http-equiv")
-            .is_some_and(|equiv| equiv.eq_ignore_ascii_case("default-style"))
-          {
-            preferred_set =
-              preferred_set.or(node.attribute("content").filter(|name| !name.is_empty()));
-          }
-          None
         }
-        local => {
-          if local == "html" {
+        _ => {
+          if tag == "html" {
             self.lang = node.attribute("lang").map(str::to_owned);
           }
-          pending.extend(node.children().rev().map(|child| (child, Some(node))));
-          None
+          let owner = if node.id() == document.id() {
+            None
+          } else {
+            style_owner(node)
+          };
+          pending.extend(node.children().rev().map(|child| (child, owner)));
         }
-      };
-
-      if let Some(sheet) = sheet {
-        let title = node.attribute("title").filter(|title| !title.is_empty());
-        let is_alternate = &*name.local == "link" && has_rel(node, "alternate");
-
-        if !is_alternate {
-          preferred_set = preferred_set.or(title);
-        }
-        sheets.push((sheet, title, is_alternate));
       }
     }
-
-    for (sheet, title, is_alternate) in sheets {
-      let can_be_activated = match title {
-        Some(title) => preferred_set == Some(title),
-        None => !is_alternate,
-      };
-
-      if !can_be_activated {
+    // An empty style can select the set. Copy text only after the choice is final.
+    for (node, owner, href, title) in sheets {
+      if title.is_some() && title != preferred {
         continue;
       }
-
-      match sheet {
-        DocumentStyleSheet::Inline(style) if style.text.is_empty() => {}
-        DocumentStyleSheet::Inline(style) => {
+      let media = media_attribute(node).map(str::to_owned);
+      if let Some(href) = href {
+        self.links.push(StyleSheetLink {
+          href: href.to_owned(),
+          media,
+          css_index: self.css.len(),
+          owner,
+        });
+      } else {
+        let text = element_text(node);
+        if !text.is_empty() {
+          let style = StyleElement { text, media, owner };
           self.css.push(style.css());
           self.styles.push(style);
         }
-        DocumentStyleSheet::Link(link) => self.links.push(StyleSheetLink {
-          css_index: self.css.len(),
-          ..link
-        }),
       }
     }
   }
-}
-
-/// A style sheet an element holds or links, before the document picks the ones it applies.
-enum DocumentStyleSheet {
-  Inline(StyleElement),
-  Link(StyleSheetLink),
-}
-
-/// A `<style>` element with no type or `text/css`. An empty one still takes part in picking the
-/// preferred style sheet set, as in Blink.
-fn style_element(style: NodeRef<'_>, parent: Option<NodeRef<'_>>) -> Option<StyleElement> {
-  if !is_css_type(style.attribute("type")) {
-    return None;
-  }
-
-  Some(StyleElement {
-    text: element_text(style),
-    media: media_attribute(style).map(str::to_owned),
-    owner: parent.and_then(style_owner),
-  })
 }
 
 /// The text `element` holds itself.
@@ -665,137 +636,96 @@ struct NodeBuilder<'a> {
   tw_property: &'a str,
   max_depth: usize,
   /// Parsed `style` attributes, by source text.
-  styles: RefCell<HashMap<Box<str>, CachedStyle>>,
-  /// The element and attribute names built so far.
+  styles: HashMap<Box<str>, CachedStyle>,
   names: Names,
-  /// How many `<fieldset disabled>` hold the element being built outside their first `<legend>`.
-  disabling_fieldsets: Cell<usize>,
-  /// The number of enclosing marker lists, or None outside all lists. A dl only resets margins.
-  list_depth: Cell<Option<usize>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Ancestors {
+  depth: usize,
+  list_depth: Option<usize>,
+  disabled: bool,
 }
 
 impl NodeBuilder<'_> {
-  fn build_nodes(
+  fn children(
     &mut self,
-    handle: NodeRef<'_>,
-    depth: usize,
-    out: &mut Vec<Node>,
-  ) -> Result<(), HtmlError> {
-    match handle.data() {
-      NodeData::Comment | NodeData::Doctype => {}
-      NodeData::Document => {
-        for child in handle.children() {
-          self.build_nodes(child, depth, out)?;
-        }
-      }
-      NodeData::Text(contents) => {
-        if !contents.is_empty() {
-          out.push(Node::text(contents.clone()));
-        }
-      }
-      NodeData::Element { name, .. } => {
-        if let Some(node) = self.build_element(handle, &name.local, depth)? {
-          out.push(node);
-        }
-      }
-    }
-
-    Ok(())
-  }
-
-  fn build_element(
-    &mut self,
-    handle: NodeRef<'_>,
-    tag: &str,
-    depth: usize,
-  ) -> Result<Option<Node>, HtmlError> {
-    if depth >= self.max_depth {
-      return Err(HtmlError::MaxDepthExceeded(self.max_depth));
-    }
-
-    let node = match tag {
-      "br" => Node::text("\n"),
-      "img" => match handle.attribute("src") {
-        Some(src) => Node::image(ImageData {
-          src: ImageSourceInput::from_src(src.into()),
-          width: pixels(handle, tag, "width"),
-          height: pixels(handle, tag, "height"),
-        }),
-        // An `<img>` that represents nothing is a replaced element with natural dimensions of 0:
-        // https://html.spec.whatwg.org/multipage/rendering.html#images-3
-        None => Node::image(ImageData {
-          src: ImageSourceInput::Loaded(ImageSource::from(ImageBuffer::empty())),
-          width: pixels(handle, tag, "width"),
-          height: pixels(handle, tag, "height"),
-        }),
-      },
-      _ if UNRENDERED_TAGS.contains(&tag) => return Ok(None),
-      "svg" => Node::image(ImageData {
-        src: self.inline_svg(handle, depth)?,
-        width: pixels(handle, tag, "width"),
-        height: pixels(handle, tag, "height"),
-      }),
-      _ => match text_only_contents(handle) {
-        Some(text) => Node::text(text),
-        None => Node::container(self.build_children(handle, tag, depth)?),
-      },
-    };
-
-    Ok(Some(self.apply_metadata(node, handle, tag)))
-  }
-
-  fn build_children(
-    &mut self,
-    handle: NodeRef<'_>,
-    tag: &str,
-    depth: usize,
+    parent: NodeRef<'_>,
+    ancestors: Ancestors,
+    fieldset: bool,
   ) -> Result<Vec<Node>, HtmlError> {
-    let outer = self.list_depth.get();
-    match tag {
-      "ol" | "ul" | "menu" | "dir" => self.list_depth.set(Some(outer.unwrap_or_default() + 1)),
-      "dl" => self.list_depth.set(Some(outer.unwrap_or_default())),
-      _ => {}
-    }
-
-    let disables = tag == "fieldset" && handle.attribute("disabled").is_some();
-    let first_legend = handle.children().position(
-      |child| matches!(child.data(), NodeData::Element { name, .. } if &*name.local == "legend"),
-    );
-    let mut children = Vec::new();
-
-    if disables {
-      self.disabling_fieldsets.update(|count| count + 1);
-    }
-
-    for (index, child) in handle.children().enumerate() {
-      // HTML exempts the first `<legend>` of a disabled fieldset.
-      let exempts = disables && Some(index) == first_legend;
-
-      if exempts {
-        self.disabling_fieldsets.update(|count| count - 1);
+    let mut nodes = Vec::new();
+    let mut first_legend = fieldset;
+    for child in parent.children() {
+      match child.data() {
+        NodeData::Text(text) if !text.is_empty() => nodes.push(Node::text(text.clone())),
+        NodeData::Element { name, .. } => {
+          let tag = &*name.local;
+          if ancestors.depth >= self.max_depth {
+            return Err(HtmlError::MaxDepthExceeded(self.max_depth));
+          }
+          if UNRENDERED_TAGS.contains(&tag) {
+            continue;
+          }
+          // A disabled fieldset exempts only its first legend, even with siblings before it.
+          let exempt = first_legend && tag == "legend";
+          first_legend &= !exempt;
+          let disabled = ancestors.disabled || (fieldset && !exempt);
+          let node = match tag {
+            "br" => Node::text("\n"),
+            "img" | "svg" => Node::image(ImageData {
+              src: if tag == "svg" {
+                self.inline_svg(child, ancestors.depth)?
+              } else {
+                child.attribute("src").map_or_else(
+                  || ImageSourceInput::Loaded(ImageSource::from(ImageBuffer::empty())),
+                  |src| ImageSourceInput::from_src(src.into()),
+                )
+              },
+              width: pixels(child, tag, "width"),
+              height: pixels(child, tag, "height"),
+            }),
+            _ if let Some(text) = text_only_contents(child) => Node::text(text),
+            _ => {
+              let list_depth = match tag {
+                "ol" | "ul" | "menu" | "dir" => Some(ancestors.list_depth.unwrap_or_default() + 1),
+                "dl" => Some(ancestors.list_depth.unwrap_or_default()),
+                _ => ancestors.list_depth,
+              };
+              let nested = Ancestors {
+                depth: ancestors.depth + 1,
+                list_depth,
+                disabled,
+              };
+              let fieldset = tag == "fieldset" && child.attribute("disabled").is_some();
+              Node::container(self.children(child, nested, fieldset)?)
+            }
+          };
+          nodes.push(self.apply_metadata(
+            node,
+            child,
+            tag,
+            Ancestors {
+              disabled,
+              ..ancestors
+            },
+          ));
+        }
+        _ => {}
       }
-
-      let built = self.build_nodes(child, depth + 1, &mut children);
-
-      if exempts {
-        self.disabling_fieldsets.update(|count| count + 1);
-      }
-
-      built?;
     }
-
-    if disables {
-      self.disabling_fieldsets.update(|count| count - 1);
-    }
-
-    self.list_depth.set(outer);
-    Ok(children)
+    Ok(nodes)
   }
 
   /// The presets of an `<input>`, `<textarea>`, or `<button>`, which `html.css` picks by its `type`
   /// and whether it is disabled: those of a text field, a hidden input, a textarea, or a button.
   /// Other input types take none yet.
-  fn form_control_preset(&self, handle: NodeRef<'_>, tag: &str) -> Option<Arc<Style>> {
+  fn form_control_preset(
+    &self,
+    handle: NodeRef<'_>,
+    tag: &str,
+    disabled: bool,
+  ) -> Option<Arc<Style>> {
     let (keys, disabled_key): (&[&str], _) = if tag == "button" {
       (&["button"], Some("button:disabled"))
     } else if tag == "textarea" {
@@ -823,7 +753,7 @@ impl NodeBuilder<'_> {
 
       (keys, input_type.is_text_field().then_some("input:disabled"))
     };
-    let is_disabled = self.disabling_fieldsets.get() > 0 || handle.attribute("disabled").is_some();
+    let is_disabled = disabled || handle.attribute("disabled").is_some();
     self.presets.combine(
       keys
         .iter()
@@ -832,12 +762,18 @@ impl NodeBuilder<'_> {
     )
   }
 
-  fn apply_metadata(&mut self, mut node: Node, handle: NodeRef<'_>, tag: &str) -> Node {
+  fn apply_metadata(
+    &mut self,
+    mut node: Node,
+    handle: NodeRef<'_>,
+    tag: &str,
+    ancestors: Ancestors,
+  ) -> Node {
     node = node.with_tag_name(self.names.get(tag));
 
     let preset = if matches!(tag, "input" | "textarea" | "button") {
-      self.form_control_preset(handle, tag)
-    } else if let Some(depth) = self.list_depth.get()
+      self.form_control_preset(handle, tag, ancestors.disabled)
+    } else if let Some(depth) = ancestors.list_depth
       && matches!(tag, "dir" | "dl" | "menu" | "ol" | "ul")
     {
       // https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/html/resources/html.css
@@ -984,8 +920,8 @@ impl NodeBuilder<'_> {
   }
 
   /// The style a `style` attribute of `css` sets.
-  fn style(&self, css: &str) -> Style {
-    if let Some(cached) = self.styles.borrow().get(css) {
+  fn style(&mut self, css: &str) -> Style {
+    if let Some(cached) = self.styles.get(css) {
       self.warnings.repeat(cached.warnings.clone());
       return cached.style.clone();
     }
@@ -994,7 +930,7 @@ impl NodeBuilder<'_> {
       .warnings
       .record(|| Style::from(StyleDeclarationBlock::parse_attribute(css, self.warnings)));
 
-    self.styles.borrow_mut().insert(
+    self.styles.insert(
       css.into(),
       CachedStyle {
         style: style.clone(),
