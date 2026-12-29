@@ -1016,7 +1016,7 @@ impl Stroker {
     self.recursion_depth += 1;
 
     if self.recursion_depth > limit {
-      // Skia leaves the depth raised, so the spans beside this one get a line at once too.
+      // Skia leaves the depth raised, so a span beside this one that needs a split is a line too.
       self.add_degenerate_line(quad_points);
       return true;
     }
