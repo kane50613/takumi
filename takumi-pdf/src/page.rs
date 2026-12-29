@@ -444,7 +444,8 @@ impl PageDrawing<'_, '_> {
       selection = selection.with_pages(pages)?;
     }
 
-    let sizes = walk_pages(&root, frames.page_sizer(), settle, |stream, index| {
+    let markers = self.state.rects.is_some();
+    let sizes = walk_pages(&root, frames.page_sizer(), settle, markers, |stream, index| {
       let kept = match counted_pages {
         Some(_) => selection.keeps(index),
         None => selection.push_page().is_some(),
