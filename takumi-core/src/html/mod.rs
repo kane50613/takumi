@@ -805,7 +805,7 @@ impl NodeBuilder<'_> {
 
     let node = match tag {
       "br" => Node::text("\n"),
-      "img" => match handle.attribute("src").filter(|src| !src.trim().is_empty()) {
+      "img" => match handle.attribute("src") {
         Some(src) => Node::image(ImageData {
           src: ImageSourceInput::from_src(src.into()),
           width: pixels(handle, tag, "width"),
@@ -1367,8 +1367,19 @@ mod tests {
   }
 
   #[test]
+  fn an_empty_src_stays_a_url() {
+    let node = parse(r#"<img src=" ">"#);
+    let NodeKind::Image(data) = &node.kind else {
+      panic!("expected image");
+    };
+
+    assert!(matches!(&data.src, ImageSourceInput::Url(url) if url.is_empty()));
+    assert!(node.to_html().contains(r#"src="""#));
+  }
+
+  #[test]
   fn an_img_without_a_source_is_a_replaced_element_with_no_pixels() {
-    let node = parse(r#"<img src="" width="10" height="20">"#);
+    let node = parse(r#"<img width="10" height="20">"#);
     let NodeKind::Image(data) = &node.kind else {
       panic!("expected image");
     };
