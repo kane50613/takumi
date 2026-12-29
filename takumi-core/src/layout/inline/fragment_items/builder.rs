@@ -307,6 +307,9 @@ impl FragmentItems {
             items.push_inline_box(&mut ink.content, visual);
           }
           Some(LineFragment::InlineBox(fragment)) => {
+            if fragment.is_opaque {
+              continue;
+            }
             let Some(decoration) = spans.decoration_of(fragment.node) else {
               continue;
             };
