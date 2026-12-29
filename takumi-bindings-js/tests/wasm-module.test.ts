@@ -95,3 +95,31 @@ test("a rejected font list rejects the call while the module is loading", async 
   setImmediate(() => loading.resolve());
   await expect(result).rejects.toThrow("fonts failed");
 });
+
+test("an abort stops a call that waits for the module or its fonts", async () => {
+  class Renderer extends WasmRenderer<never, never> {
+    start(signal: AbortSignal, fonts?: Promise<never>) {
+      return this.ready({ fonts, signal });
+    }
+  }
+  const create = () => {
+    throw new Error("made a renderer");
+  };
+  const never = new Promise<never>(() => {});
+  const loading = new Renderer({ isLoaded: () => false, whenLoaded: () => never }, create);
+  const loaded = new Renderer(
+    { isLoaded: () => false, whenLoaded: () => Promise.resolve() },
+    create,
+  );
+  const controller = new AbortController();
+  const calls = [loading.start(controller.signal), loaded.start(controller.signal, never)];
+
+  controller.abort(new Error("cancelled"));
+
+  for (const call of calls) {
+    await expect(call).rejects.toThrow("cancelled");
+  }
+  await expect(
+    loading.start(controller.signal, Promise.reject(new Error("fonts failed"))),
+  ).rejects.toThrow("cancelled");
+});

@@ -2308,6 +2308,20 @@ mod tests {
   }
 
   #[test]
+  fn a_registered_face_joins_a_generic_family_later() {
+    let mut fonts = Fonts::default();
+    let monospace = || FontFamilyToken::Generic(GenericFamilyType::Monospace);
+
+    fonts.register(FontResource::new(geist_bytes())).unwrap();
+    assert_eq!(matched_id(&fonts, monospace()), None);
+
+    fonts
+      .register(FontResource::new(geist_bytes()).generic_family(GenericFamily::MONOSPACE))
+      .unwrap();
+    assert!(matched_id(&fonts, monospace()).is_some());
+  }
+
+  #[test]
   fn a_resolved_subset_holds_the_whole_font() {
     let basic_latin =
       || -> UnicodeRangeSet { [UnicodeRange::new(0x20, 0x7e)].into_iter().collect() };

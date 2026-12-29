@@ -143,13 +143,12 @@ export class WasmRenderer<
     inner: TInner;
     fonts: FontRegistry<TFamily>;
   }> {
-    await Promise.all([this.load(signal), fonts]);
+    await untilAborted(Promise.all([this.load(), fonts]), signal);
 
     return this.bind();
   }
 
-  private async load(signal?: AbortSignal): Promise<void> {
-    signal?.throwIfAborted();
+  private async load(): Promise<void> {
     this.live();
     await this.module.whenLoaded();
   }
@@ -215,6 +214,29 @@ export class WasmRenderer<
   /** Releases the underlying wasm memory at the end of a `using` block. */
   [Symbol.dispose](): void {
     this.free();
+  }
+}
+
+/** `promise`, or a rejection with `signal`'s reason when it aborts first. */
+async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+
+  let abort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+  });
+
+  if (signal.aborted) {
+    abort();
+  }
+  signal.addEventListener("abort", abort);
+
+  try {
+    return await Promise.race([aborted, promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
   }
 }
 
