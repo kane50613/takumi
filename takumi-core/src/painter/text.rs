@@ -309,7 +309,7 @@ impl InlineLines<'_> {
       background.paint(fragment, frame, runs, device);
     }
 
-    let snapped = fragment.snapped_box();
+    let snapped = fragment.snapped_box(frame.layout.location);
 
     device.set_role(PaintRole::Border);
     BoxBorderPainter::new(&fragment.border, snapped.size()).paint(
@@ -459,7 +459,7 @@ impl<'c> FragmentBackground<'c> {
         &self.node.context,
         self.strip,
         fragment.border,
-        self.node.context.paint_offset() + self.strip_origin,
+        frame.layout.location + self.strip_origin,
       ),
       strip: BoxFrame::new(self.strip, frame.origin + self.strip_origin),
     }
@@ -474,7 +474,7 @@ impl<'c> FragmentBackground<'c> {
     device: &mut dyn GlyphDevice,
   ) {
     let context = &self.node.context;
-    let snapped = fragment.snapped_box();
+    let snapped = fragment.snapped_box(frame.layout.location);
     let at = frame.origin + self.fragment.location + snapped.offset();
     let transform = Affine::translation(at.x, at.y);
     let background = self.background(fragment, frame);
@@ -721,9 +721,9 @@ impl DisclosureOrientation {
 
 impl InlineBackgroundFragment<'_> {
   /// The fragment's border box pixel-snapped where its span paints.
-  fn snapped_box(&self) -> SnappedBox {
+  fn snapped_box(&self, offset: Point<f32>) -> SnappedBox {
     SnappedBox::new(
-      self.owner().context.paint_offset()
+      offset
         + Point {
           x: self.x,
           y: self.y,

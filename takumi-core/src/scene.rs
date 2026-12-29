@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(feature = "fragmentation")]
 use crate::layout::page_sizes::{PageSizer, PageSizes};
 use crate::{
-  context::{BoxId, RenderContext},
+  context::RenderContext,
   error::{Error, Result},
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, NodeId, Point, Size, transformed_rect_extents},
@@ -82,21 +82,39 @@ pub struct InlineLayer {
   pub(crate) block: ComputedLayout,
 }
 
+impl RenderNode {
+  pub(crate) fn paint_layout(
+    &self,
+    parent: Point<f32>,
+    mut layout: ComputedLayout,
+  ) -> ComputedLayout {
+    let style = &self.context.style;
+    let local = style.local_transform(layout.size.width, layout.size.height, &self.context.sizing);
+    layout.location = style.paint_offset_after_translation(parent + layout.location, local);
+    layout
+  }
+}
+
 impl NodePaint {
-  /// The layout of the box it paints, from `results`.
+  /// The fragment's layout with its border box in the space that paint snaps to pixels in.
   pub fn layout(&self, results: LayoutView<'_>) -> Result<ComputedLayout> {
-    match &self.inline_layer {
-      Some(layer) => Ok(layer.layout),
-      None => results.fragment_layout(self.node_id, self.fragment_index),
-    }
+    Ok(ComputedLayout {
+      location: self.paint_offset,
+      ..match self.inline_layer {
+        Some(layer) => layer.layout,
+        None => results.fragment_layout(self.node_id, self.fragment_index)?,
+      }
+    })
   }
 
   /// The fragment it paints placed in its box's fragments stitched together, from `results`.
   pub(crate) fn stitched_fragment(&self, results: LayoutView<'_>) -> Result<StitchedFragment> {
-    match &self.inline_layer {
-      Some(layer) => Ok(StitchedFragment::unbroken(layer.layout)),
-      None => results.stitched_fragment(self.node_id, self.fragment_index),
-    }
+    let mut fragment = match self.inline_layer {
+      Some(layer) => StitchedFragment::unbroken(layer.layout),
+      None => results.stitched_fragment(self.node_id, self.fragment_index)?,
+    };
+    fragment.layout.location = self.paint_offset;
+    Ok(fragment)
   }
 }
 
@@ -572,7 +590,8 @@ fn build_layers(
       continue;
     }
 
-    // A transform applies to no box that is not atomic.
+    let placed = visit.base.paint_offset + layout.location;
+    // A transform or containment applies to no box that is not atomic.
     let local_transform = if layer.is_some() {
       Affine::IDENTITY
     } else {
@@ -590,10 +609,14 @@ fn build_layers(
     }
     let child_base = ChildBase {
       transform: current_transform,
-      paint_offset: current
-        .context
-        .style
-        .paint_offset_after_translation(visit.base.paint_offset + layout.location, local_transform),
+      paint_offset: if layer.is_some() {
+        placed
+      } else {
+        current
+          .context
+          .style
+          .paint_offset_after_translation(placed, local_transform)
+      },
     };
     // An inline layer shares its block's node, whose placement and contents stay the block's.
     if layer.is_none() {
@@ -831,7 +854,10 @@ fn build_layers(
       current,
       &visit.path,
       visit.fragment_index,
-      layout,
+      ComputedLayout {
+        location: child_base.paint_offset,
+        ..layout
+      },
       |path, layer| StackingContextBuildVisit {
         path,
         node_id: visit.node_id,
@@ -1018,8 +1044,6 @@ pub struct Scene {
   pub properties: PropertyTrees,
   /// The size it paints at: the viewport on a definite axis, the root's border box otherwise.
   pub size: Size<f32>,
-  /// The boxes it paints more than one fragment of, set up before each paints.
-  pub fragments: Option<FragmentPlacements>,
 }
 
 impl Scene {
@@ -1043,16 +1067,13 @@ impl Scene {
     Ok(Self::new(root, results, layers, size))
   }
 
-  /// The scene of `root` laid out as `results` and stacked as `layers`, its boxes' contexts set to
-  /// their paint offsets.
+  /// The scene of `root` laid out as `results` and stacked as `layers`.
   pub(crate) fn new(
     root: RenderNode,
     results: LayoutResults,
     layers: SceneLayers,
     size: Size<f32>,
   ) -> Self {
-    set_paint_offsets(&root, &layers.placements(results.view()));
-
     let SceneLayers {
       contexts,
       properties,
@@ -1064,7 +1085,6 @@ impl Scene {
       contexts,
       properties,
       size,
-      fragments: None,
     }
   }
 }
@@ -1077,7 +1097,6 @@ impl Scene {
       results: self.results.view(),
       contexts: &self.contexts,
       properties: &self.properties,
-      fragments: self.fragments.as_ref(),
     }
   }
 }
@@ -1093,21 +1112,9 @@ pub struct SceneView<'a> {
   pub contexts: &'a [StackingContextNode],
   /// The clips and effects the boxes paint under.
   pub properties: &'a PropertyTrees,
-  fragments: Option<&'a FragmentPlacements>,
 }
 
 impl SceneView<'_> {
-  /// The layout of the fragment `paint` paints, with its box set to paint it.
-  pub fn enter(&self, paint: &NodePaint) -> Result<ComputedLayout> {
-    let layout = paint.layout(self.results)?;
-
-    // An inline layer paints with its block's paint offset, which its block's entry set.
-    if let Some(fragments) = self.fragments.filter(|_| paint.inline_layer.is_none()) {
-      fragments.enter(self.root, paint, layout.location);
-    }
-    Ok(layout)
-  }
-
   /// The characters of the scene's text that no font it can use draws, each once, in paint order.
   pub fn uncovered_characters(self) -> Vec<char> {
     let mut characters = Vec::new();
@@ -1117,7 +1124,7 @@ impl SceneView<'_> {
       let Some(node) = self.root.node_at_path(&paint.path) else {
         return;
       };
-      let Ok(layout) = self.enter(paint) else {
+      let Ok(layout) = paint.layout(self.results) else {
         return;
       };
       let Some(items) = node.fragment_items_of(paint.fragment_index, layout) else {
@@ -1283,121 +1290,6 @@ impl FragmentChildren {
   }
 }
 
-/// For a scene that paints several fragments of a box: by each box's child path, the indices of
-/// its children that no paint of their own places.
-pub struct FragmentPlacements(FxHashMap<BoxId, Vec<usize>>);
-
-impl FragmentPlacements {
-  /// The placements of the content of the boxes at `placed`, whose paths paint on their own: only
-  /// a box with inline content, or children that are not boxes of their own, has any.
-  #[cfg(feature = "fragmentation")]
-  fn new(
-    root: &RenderNode,
-    layout: LayoutView<'_>,
-    placed: &FxHashMap<Vec<usize>, ScenePlacement>,
-  ) -> Self {
-    let mut unplaced = FxHashMap::default();
-    let mut stack: Vec<(&RenderNode, Vec<usize>)> = placed
-      .iter()
-      .filter_map(|(path, placement)| {
-        let node = root.node_at_path(path)?;
-        let has_boxes_only = !node.should_create_inline_layout()
-          && layout
-            .box_children(placement.node_id)
-            .is_ok_and(|children| children.len() == node.children.as_deref().map_or(0, <[_]>::len));
-
-        (!has_boxes_only).then(|| (node, path.clone()))
-      })
-      .collect();
-
-    while let Some((node, path)) = stack.pop() {
-      let mut children = Vec::new();
-
-      for (index, child) in node.children.iter().flatten().enumerate() {
-        let mut child_path = path.clone();
-
-        child_path.push(index);
-        if !placed.contains_key(&child_path) {
-          children.push(index);
-          stack.push((child, child_path));
-        }
-      }
-      if !children.is_empty() {
-        unplaced.insert(node.context.box_id(), children);
-      }
-    }
-    Self(unplaced)
-  }
-
-  /// [`set_paint_offsets`] for the fragment `paint` names.
-  pub fn enter(&self, root: &RenderNode, paint: &NodePaint, location: Point<f32>) {
-    let Some(node) = root.node_at_path(&paint.path) else {
-      return;
-    };
-
-    node
-      .context
-      .enter_fragment(paint.paint_offset - location, paint.fragment_index);
-
-    let mut stack: Vec<_> = self
-      .unplaced_children(node)
-      .map(|child| (child, paint.paint_offset))
-      .collect();
-
-    while let Some((node, base)) = stack.pop() {
-      node.context.enter_fragment(base, paint.fragment_index);
-      stack.extend(self.unplaced_children(node).map(|child| (child, base)));
-    }
-  }
-
-  /// The children of `node` no paint of their own places.
-  fn unplaced_children<'n>(&'n self, node: &'n RenderNode) -> impl Iterator<Item = &'n RenderNode> {
-    self
-      .0
-      .get(&node.context.box_id())
-      .into_iter()
-      .flatten()
-      .filter_map(|&index| node.children.as_deref()?.get(index))
-  }
-}
-
-impl SceneLayers {
-  /// Where these layers place each box they paint, by child path.
-  fn placements(&self, results: LayoutView<'_>) -> FxHashMap<Vec<usize>, ScenePlacement> {
-    let mut placements = FxHashMap::default();
-
-    for context in &self.contexts {
-      let items = context.buckets.in_paint_order().into_iter().flatten();
-      let paints = items.filter_map(|item| match &item.kind {
-        PaintItemKind::Node(paint) | PaintItemKind::CollapsedBorders(paint) => Some(paint),
-        PaintItemKind::Context(_) => None,
-      });
-
-      // An inline layer shares its block's fragment and paints with its paint offset.
-      for paint in context
-        .roots
-        .iter()
-        .chain(paints)
-        .filter(|paint| paint.inline_layer.is_none())
-      {
-        if let Ok(layout) = results.fragment_layout(paint.node_id, paint.fragment_index) {
-          placements.insert(
-            paint.path.clone(),
-            ScenePlacement {
-              #[cfg(feature = "fragmentation")]
-              node_id: paint.node_id,
-              paint_offset: paint.paint_offset,
-              location: layout.location,
-              fragment_index: paint.fragment_index,
-            },
-          );
-        }
-      }
-    }
-    placements
-  }
-}
-
 /// The scene of every page stacked, which the windows of [`SceneRef`] are checked against.
 #[cfg(feature = "fragmentation")]
 pub struct PagedScene {
@@ -1421,11 +1313,8 @@ impl PagedScene {
     // A page the root starts after holds none of it.
     let roots = page_roots(results.view(), &sizes, &(0..page_count).collect::<Vec<_>>());
     let layers = build_layers(&root, results.view(), paint_bounds, &roots, None)?;
-    let fragments =
-      FragmentPlacements::new(&root, results.view(), &layers.placements(results.view()));
-    let mut scene = Scene::new(root, results, layers, sizes.size(0));
+    let scene = Scene::new(root, results, layers, sizes.size(0));
 
-    scene.fragments = Some(fragments);
     Ok(Self { scene, page_count })
   }
 
@@ -1452,8 +1341,6 @@ pub struct SceneRef<'a> {
   pub contexts: Vec<StackingContextNode>,
   /// The clips and effects its boxes paint under.
   pub properties: PropertyTrees,
-  /// The boxes it paints more than one fragment of, set up before each paints.
-  fragments: FragmentPlacements,
 }
 
 #[cfg(feature = "fragmentation")]
@@ -1478,24 +1365,12 @@ impl<'a> SceneRef<'a> {
     Ok(Self::of_layers(root, layout, layers))
   }
 
-  /// The scene `layers` stacks, its boxes' contexts set to paint them.
+  /// The scene `layers` stacks.
   pub(crate) fn of_layers(
     root: &'a RenderNode,
     layout: LayoutView<'a>,
     layers: SceneLayers,
   ) -> Self {
-    let placements = layers.placements(layout);
-    let fragments = FragmentPlacements::new(root, layout, &placements);
-
-    for (path, placement) in &placements {
-      if let Some(node) = root.node_at_path(path) {
-        node.context.enter_fragment(
-          placement.paint_offset - placement.location,
-          placement.fragment_index,
-        );
-      }
-    }
-
     let SceneLayers {
       contexts,
       properties,
@@ -1506,7 +1381,6 @@ impl<'a> SceneRef<'a> {
       results: layout,
       contexts,
       properties,
-      fragments,
     }
   }
 
@@ -1517,7 +1391,6 @@ impl<'a> SceneRef<'a> {
       results: self.results,
       contexts: &self.contexts,
       properties: &self.properties,
-      fragments: Some(&self.fragments),
     }
   }
 }
@@ -1882,66 +1755,6 @@ impl PageWindows {
   }
 }
 
-/// Where a scene placed a box.
-#[derive(Clone, Copy)]
-struct ScenePlacement {
-  #[cfg(feature = "fragmentation")]
-  node_id: NodeId,
-  /// Blink's paint offset of the border box.
-  paint_offset: Point<f32>,
-  /// The layout location the paint offset adds to.
-  location: Point<f32>,
-  fragment_index: usize,
-}
-
-/// Sets each box's paint offset and fragment from `offsets`, or from the box whose content it
-/// paints in.
-fn set_paint_offsets(root: &RenderNode, offsets: &FxHashMap<Vec<usize>, ScenePlacement>) {
-  let mut path = Vec::new();
-  let mut stack = vec![(root, OffsetSlot::Root, Point::ZERO, 0)];
-
-  while let Some((node, slot, inherited, inherited_fragment_index)) = stack.pop() {
-    let placed = match slot {
-      OffsetSlot::Root => offsets.get(path.as_slice()),
-      OffsetSlot::Child { depth, index } => {
-        path.truncate(depth);
-        path.push(index);
-        offsets.get(path.as_slice())
-      }
-    };
-    let (base, own, fragment_index) = match placed {
-      Some(placement) => (
-        placement.paint_offset - placement.location,
-        placement.paint_offset,
-        placement.fragment_index,
-      ),
-      None => (inherited, inherited, inherited_fragment_index),
-    };
-    let depth = path.len();
-
-    node.context.enter_fragment(base, fragment_index);
-    for (index, child) in node.children.iter().flatten().enumerate() {
-      stack.push((
-        child,
-        OffsetSlot::Child { depth, index },
-        own,
-        fragment_index,
-      ));
-    }
-  }
-}
-
-/// Where a box sits in the child paths that key the scene's placed boxes.
-#[derive(Clone, Copy)]
-enum OffsetSlot {
-  Root,
-  /// Child `index` of the box whose path is `depth` long.
-  Child {
-    depth: usize,
-    index: usize,
-  },
-}
-
 /// Bounds each effect of `properties` by what paints under it, nested effects grown by their
 /// owners' filters first.
 fn set_effect_bounds(
@@ -2237,7 +2050,7 @@ fn compute_node_paint_bounds(
 }
 
 pub(crate) fn has_inline_paint_content(node: &RenderNode) -> bool {
-  matches!(OwnContent::of(node), OwnContent::Inline(_))
+  matches!(OwnContent::of(node), OwnContent::Inline(..))
 }
 
 /// [`NodePaint::inline_outlines`] for the box `node` at `path`, which paints its own inline
@@ -2310,40 +2123,54 @@ fn merge_bounds(left: Option<SceneBounds>, right: Option<SceneBounds>) -> Option
 
 #[cfg(test)]
 mod tests {
-  use std::sync::Arc;
-
   use super::{Scene, SceneBounds, merge_bounds};
   use crate::{
-    context::RenderContext,
     geometry::{Point, Size},
-    layout::{node::Node, tree::RenderNode},
-    resources::font::Fonts,
-    style::{Affine, SizingContext, StyleSheet},
+    layout::{inline::testing::render_tree, node::Node},
+    painter::OwnContent,
+    style::Affine,
     viewport::Viewport,
   };
 
   #[test]
   fn a_marker_paints_at_its_host_offset() {
-    let viewport = Viewport::new((200, 200));
-    let stylesheet = StyleSheet::parse(
-      ".list { padding: 10.5px; list-style-type: decimal } \
-       .item { display: list-item; list-style-position: inside }",
-    )
-    .expect("stylesheet parses");
-    let context = RenderContext::builder()
-      .fonts(Fonts::default().snapshot())
-      .sizing(SizingContext::builder().viewport(viewport).build())
-      .stylesheet(Arc::new(stylesheet))
-      .build();
-    let list = Node::container([Node::container([Node::text("item")]).with_class_name("item")])
-      .with_class_name("list");
-
-    let scene = Scene::lay_out(RenderNode::from_node(&context, list), viewport, false)
-      .expect("scene lays out");
+    let root = render_tree(
+      [Node::container([Node::text("item")]).with_class_name("item")],
+      ".container { padding: 10.5px; list-style-type: decimal } .item { display: list-item; list-style-position: inside }",
+    );
+    let scene = Scene::lay_out(root, Viewport::new((200, 200)), false).expect("scene lays out");
     let item = &scene.root.children.as_deref().expect("children")[0];
-    let marker = item.marker().expect("marker");
+    item.marker().expect("marker");
+    let mut marker_offset = None;
+    scene.view().for_each_paint(|paint| {
+      if paint.path == [0] {
+        let layout = paint.layout(scene.results.view()).expect("host layout");
+        let content = OwnContent::of_paint(&scene.root, item, paint);
+        let style = content.font_style(&item.context);
+        let inline = content
+          .lay_out_inline(&style, layout)
+          .expect("inline content")
+          .expect("resolved runs");
+        marker_offset = inline.runs.runs.first().map(|run| run.paint_offset);
+      }
+    });
+    assert_eq!(marker_offset, Some(Point { x: 10.5, y: 10.5 }));
+  }
 
-    assert_eq!(marker.context.paint_offset(), Point { x: 10.5, y: 10.5 });
+  #[test]
+  fn containment_moves_no_layer_of_a_span() {
+    let root = render_tree(
+      [Node::container([Node::text("note")]).with_class_name("note")],
+      ".container { padding: 10.5px } .note { display: inline; position: relative; contain: paint }",
+    );
+    let scene = Scene::lay_out(root, Viewport::new((200, 200)), false).expect("scene lays out");
+    let mut left = None;
+    scene.view().for_each_paint(|paint| {
+      if paint.inline_layer.is_some() {
+        left = Some(paint.paint_offset.x);
+      }
+    });
+    assert_eq!(left, Some(10.5));
   }
 
   #[test]

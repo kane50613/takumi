@@ -82,10 +82,10 @@ impl PaintedInline<'_> {
 #[derive(Clone, Copy)]
 pub enum OwnContent<'n> {
   /// Lines of inline content: the node's inline formatting context, or a text node's own text.
-  Inline(&'n RenderNode),
+  Inline(&'n RenderNode, usize),
   /// The part of the inline content of the block `0` a `display: inline` element painting as a
   /// layer of its own paints.
-  InlineLayer(&'n RenderNode, InlineLayer),
+  InlineLayer(&'n RenderNode, InlineLayer, usize),
   /// A replaced image.
   Image(&'n ImageData),
   /// Nothing, including a box whose text an anonymous child box lays out.
@@ -95,15 +95,20 @@ pub enum OwnContent<'n> {
 impl<'n> OwnContent<'n> {
   /// What `node` paints inside its box.
   pub fn of(node: &'n RenderNode) -> Self {
+    Self::of_fragment(node, 0)
+  }
+
+  /// What fragment `index` of `node` paints inside its box.
+  pub(super) fn of_fragment(node: &'n RenderNode, index: usize) -> Self {
     if node.should_create_inline_layout() {
-      return Self::Inline(node);
+      return Self::Inline(node, index);
     }
 
     match node.node.as_ref().map(|input| &input.kind) {
       Some(NodeKind::Text(_) | NodeKind::Image(_)) if node.has_anonymous_text_item_child() => {
         Self::None
       }
-      Some(NodeKind::Text(_)) => Self::Inline(node),
+      Some(NodeKind::Text(_)) => Self::Inline(node, index),
       Some(NodeKind::Image(image)) if node.context.style.is_visible() => Self::Image(image),
       _ => Self::None,
     }
@@ -112,12 +117,14 @@ impl<'n> OwnContent<'n> {
   /// What the box `paint` paints inside its box decorations, its node being `node` under `root`.
   pub fn of_paint(root: &'n RenderNode, node: &'n RenderNode, paint: &NodePaint) -> Self {
     let Some(layer) = paint.inline_layer else {
-      return Self::of(node);
+      return Self::of_fragment(node, paint.fragment_index);
     };
 
     root
       .node_at_path(&paint.path[..paint.path.len() - layer.span_depth])
-      .map_or(Self::None, |block| Self::InlineLayer(block, layer))
+      .map_or(Self::None, |block| {
+        Self::InlineLayer(block, layer, paint.fragment_index)
+      })
   }
 
   /// The style its inline content lays out in: the node's, its context being `context`, or the
@@ -127,7 +134,7 @@ impl<'n> OwnContent<'n> {
     'n: 'c,
   {
     let context = match *self {
-      Self::InlineLayer(block, _) => &block.context,
+      Self::InlineLayer(block, ..) => &block.context,
       _ => context,
     };
 
@@ -137,7 +144,7 @@ impl<'n> OwnContent<'n> {
   /// Whether the inline content lays anything out in the node's own `font_style`.
   pub(crate) fn has_inline_content(&self, font_style: &SizedFontStyle) -> bool {
     let node = match *self {
-      Self::Inline(node) => node,
+      Self::Inline(node, _) => node,
       Self::InlineLayer(..) => return true,
       Self::Image(_) | Self::None => return false,
     };
@@ -157,20 +164,20 @@ impl<'n> OwnContent<'n> {
     font_style: &SizedFontStyle<'_>,
     layout: ComputedLayout,
   ) -> Option<Rc<FragmentItems>> {
-    let (node, layout) = self.block(layout)?;
+    let (node, layout, index) = self.block(layout)?;
 
     if !self.has_inline_content(font_style) {
       return None;
     }
 
-    node.fragment_items_in(layout)
+    node.fragment_items_of(index, layout)
   }
 
   /// The span whose layer it paints, none for the block's own content, and where the block's
   /// border box sits in the box that paints it.
   fn layer_placement(&self) -> (Option<usize>, Point<f32>) {
     match self {
-      Self::InlineLayer(_, layer) => (
+      Self::InlineLayer(_, layer, _) => (
         Some(layer.span),
         Point::new(-layer.layout.location.x, -layer.layout.location.y),
       ),
@@ -193,10 +200,10 @@ impl<'n> OwnContent<'n> {
   }
 
   /// The block whose inline content it paints, and the block's layout given the box's `layout`.
-  fn block(&self, layout: ComputedLayout) -> Option<(&'n RenderNode, ComputedLayout)> {
+  fn block(&self, layout: ComputedLayout) -> Option<(&'n RenderNode, ComputedLayout, usize)> {
     match *self {
-      Self::Inline(node) => Some((node, layout)),
-      Self::InlineLayer(block, layer) => Some((block, layer.block)),
+      Self::Inline(node, index) => Some((node, layout, index)),
+      Self::InlineLayer(block, layer, index) => Some((block, layer.block, index)),
       Self::Image(_) | Self::None => None,
     }
   }
@@ -210,7 +217,7 @@ impl<'n> OwnContent<'n> {
   where
     'n: 'c,
   {
-    let (node, block_layout) = self.block(layout)?;
+    let (node, block_layout, _) = self.block(layout)?;
     let items = self.fragment_items(font_style, layout)?;
     let spans = node.inline_spans(&items);
     let (layer, origin) = self.layer_placement();

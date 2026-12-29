@@ -452,6 +452,27 @@ fn background_clip_text_descendants() {
   });
 }
 
+/// A `background-clip: text` block broken over pages shows its background through the text of every
+/// page, also when its last fragment is shorter than the others.
+#[test]
+fn background_clip_text_over_pages() {
+  run_pdf_fixture("background-clip-text-over-pages", |fonts| {
+    let source = r##"<div style="font-size: 24px; font-weight: 700; line-height: 1.5; background-image: linear-gradient(#2563eb, #db2777); background-clip: text; color: transparent">
+      <div>One</div><div>Two</div><div>Three</div><div>Four</div><div>Five</div>
+    </div>"##;
+
+    PdfOptions::builder()
+      .node(from_html(source, FromHtmlOptions::default()).expect("parse clip-text pages fixture"))
+      .page(PageOptions {
+        width: 200.0,
+        height: 130.0,
+        margin: PageMargins::uniform(12.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+}
+
 /// A `background-clip: text` block shows its background through the text of a box at zero opacity
 /// or under a non-invertible transform, but not through a float in a layer of its own or an
 /// out-of-flow box whose containing block is outside it.
