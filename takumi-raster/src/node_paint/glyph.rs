@@ -9,10 +9,10 @@ impl GlyphDevice for CanvasDevice<'_> {
     let context = background.context;
     // The strip rasterizes on the device pixel grid, so its layers land where they snapped.
     let origin = background.strip.origin;
-    let device = if self.transform.only_translation() {
+    let device = if self.canvas.transform.only_translation() {
       Point {
-        x: origin.x + self.transform.x,
-        y: origin.y + self.transform.y,
+        x: origin.x + self.canvas.transform.x,
+        y: origin.y + self.canvas.transform.y,
       }
     } else {
       origin
@@ -41,10 +41,8 @@ impl GlyphDevice for CanvasDevice<'_> {
         right: window.right() as f32 - fraction.x,
         bottom: window.bottom() as f32 - fraction.y,
       },
-      RasterContext {
-        render: context,
-        transform: self.transform * Affine::translation(origin.x, origin.y),
-      },
+      context,
+      self.canvas.transform * Affine::translation(origin.x, origin.y),
     )
     .and_then(|layers| {
       rasterize_layers(
@@ -131,7 +129,7 @@ impl CanvasDevice<'_> {
     size: Size<f32>,
     transform: Affine,
   ) -> Result<()> {
-    let (scale_x, scale_y) = (self.transform * transform).scale_components();
+    let (scale_x, scale_y) = (self.canvas.transform * transform).scale_components();
     let width = (size.width * scale_x).ceil().max(1.0) as u32;
     let height = (size.height * scale_y).ceil().max(1.0) as u32;
     let rendering = glyph.host().style.misc_inherited_data.image_rendering;
@@ -157,9 +155,10 @@ impl CanvasDevice<'_> {
     };
 
     if let Some(shadow) = self.shadow {
-      let blur_radius = shadow.blur_radius * self.transform.uniform_scale();
+      let blur_radius = shadow.blur_radius * self.canvas.transform.uniform_scale();
       let viewport = self.shadow_viewport(blur_radius);
-      let cast = self.transform * Affine::translation(shadow.offset_x, shadow.offset_y) * transform;
+      let cast =
+        self.canvas.transform * Affine::translation(shadow.offset_x, shadow.offset_y) * transform;
 
       if let Some(coverage) = bitmap_coverage(&bitmap, cast, viewport) {
         self.draw_blurred_coverage(coverage, blur_radius, shadow.color);
@@ -167,7 +166,12 @@ impl CanvasDevice<'_> {
       return Ok(());
     }
 
-    draw_bitmap_glyph(self.canvas, &bitmap, self.transform * transform, rendering);
+    draw_bitmap_glyph(
+      self.canvas,
+      &bitmap,
+      self.canvas.transform * transform,
+      rendering,
+    );
     Ok(())
   }
 }

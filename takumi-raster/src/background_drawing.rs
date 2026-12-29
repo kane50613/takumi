@@ -20,8 +20,8 @@ use crate::resources::image::{ImageSource, SvgRaster};
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
   Bilerp, BilinearAxis, BilinearColumns, BilinearRows, BorderProperties, BoxStyle, DrawTarget,
-  GradientTile, MaskView, PaddedTile, PaintSource, RasterContext, Result, SamplingOptions,
-  checked_area, coverage, interpolate,
+  GradientTile, MaskView, PaddedTile, PaintSource, Result, SamplingOptions, checked_area, coverage,
+  interpolate,
   layout::node::resolve_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
   style::*,
@@ -440,7 +440,8 @@ pub(crate) fn tile_layers(
   layers: &[BackgroundLayer<'_>],
   paint: Rect<f32>,
   visible: Rect<f32>,
-  context: RasterContext<'_>,
+  context: &BoxStyle,
+  transform: Affine,
 ) -> Result<TileLayers> {
   let mut resolved = Vec::with_capacity(layers.len());
   // Bilinear taps at the edge of `visible` read one pixel past it.
@@ -459,7 +460,7 @@ pub(crate) fn tile_layers(
         continue;
       };
 
-      if let Some(pattern) = rasterize_pattern(layer.image, &tiling, pixels, context.render)? {
+      if let Some(pattern) = rasterize_pattern(layer.image, &tiling, pixels, context)? {
         resolved.push(TileLayer::whole(
           BackgroundTile::Pixmap(pattern),
           Point {
@@ -477,7 +478,7 @@ pub(crate) fn tile_layers(
     // picture shader rasterizes it.
     let origin = lone.and_then(|Point { x, y }| {
       device_pixel(
-        context.transform * Affine::translation(x, y),
+        transform * Affine::translation(x, y),
         Size::new(tiling.tile.width as u32, tiling.tile.height as u32),
       )
     });
@@ -487,7 +488,7 @@ pub(crate) fn tile_layers(
       tiling.tile.width as u32,
       tiling.tile.height as u32,
       origin.unwrap_or_default(),
-      context.render,
+      context,
     )?
     else {
       continue;
@@ -662,13 +663,15 @@ fn rasterize_pattern(
 pub(crate) fn background_image_layers(
   background: &BoxBackground<'_>,
   visible: Rect<f32>,
-  context: RasterContext<'_>,
+  context: &BoxStyle,
+  transform: Affine,
 ) -> Result<TileLayers> {
   tile_layers(
     &background.layers,
     background.border_box(),
     visible,
     context,
+    transform,
   )
 }
 
@@ -677,9 +680,10 @@ pub(crate) fn background_image_layers(
 pub(crate) fn collect_background_layers(
   background: &BoxBackground<'_>,
   visible: Rect<f32>,
-  context: RasterContext<'_>,
+  context: &BoxStyle,
+  transform: Affine,
 ) -> Result<TileLayers> {
-  let mut layers = background_image_layers(background, visible, context)?;
+  let mut layers = background_image_layers(background, visible, context, transform)?;
 
   if let Some(color) = background.color {
     layers.insert(
