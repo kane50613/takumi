@@ -5,7 +5,7 @@ use super::{
   Category, Keyword, Length, Lengths, MathExpr, Node, Operator, Rounding, Step, Trigonometric,
   Unit, ValueRange, arithmetic::simplify_sum_or_product, clamp_to_finite,
 };
-use crate::style::{ParseMode, ParseResult, parse_nested_block};
+use crate::style::{ParseMode, ParseResult, ValueParser, parse_nested_block};
 
 /// Blink's `kMaxExpressionDepth`, from css_math_expression_node.h.
 const MAX_DEPTH: u32 = 100;
@@ -388,8 +388,7 @@ pub(crate) enum ColorMathKind {
 /// The length the math function `name` reads from `input` in `mode`.
 pub(crate) fn parse_length<'i>(
   name: &str,
-  input: &mut Parser<'i>,
-  mode: ParseMode,
+  input: &mut ValueParser<'_, 'i>,
 ) -> ParseResult<'i, Length> {
   let node = ExpressionParser {
     allow_percent: true,
@@ -402,7 +401,9 @@ pub(crate) fn parse_length<'i>(
     Category::Length | Category::Percent | Category::LengthFunction => {
       Ok(Length::Math(MathExpr::new(node)))
     }
-    Category::Number if mode == ParseMode::SvgAttribute => Ok(Length::Math(MathExpr::new(node))),
+    Category::Number if input.mode == ParseMode::SvgAttribute => {
+      Ok(Length::Math(MathExpr::new(node)))
+    }
     _ => Err(CssParseError::unexpected_token()),
   }
 }

@@ -5,7 +5,7 @@ use cssparser::{Parser, Token};
 use super::{AbsoluteColor, ColorInput, ColorInterpolationMethod};
 use crate::{
   style::{
-    FromCss, MathExpr, ParseMode, ParseResult, ToCss, unexpected_token,
+    FromCss, MathExpr, ParseResult, ToCss, ValueParser, unexpected_token,
     values::{
       math_expression::{ColorMathKind, is_math_function, numeric_value, parse_color_math},
       number::NumericLiteral,
@@ -177,7 +177,7 @@ fn parse_color_mix_percentage<'i>(input: &mut Parser<'i>) -> ParseResult<'i, Mix
 
 impl<'i> FromCss<'i> for ColorMixValue {
   /// Blink's `ConsumeColorMixFunction`, inside the function's block.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     // Only an explicit `in <space>` is followed by a comma.
     let interpolation = match input.try_parse(ColorInterpolationMethod::from_css) {
       Ok(interpolation) => {

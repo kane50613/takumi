@@ -1,6 +1,4 @@
-use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case};
-
-use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, TextWrapMode, impl_css_enum};
+use crate::style::{ComputedValue, TextWrapMode, impl_css_enum, values::grammar::css_value};
 
 /// Controls how whitespace should be handled.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -46,57 +44,19 @@ impl WhiteSpace {
       white_space_collapse: WhiteSpaceCollapse::PreserveBreaks,
     }
   }
-
-  fn parse_keyword<'i>(input: &mut Parser<'i>) -> ParseResult<'i, WhiteSpace> {
-    let ident = input.expect_ident()?;
-
-    match_ignore_ascii_case! {&ident,
-      "normal" => Ok(WhiteSpace::normal()),
-      "pre" => Ok(WhiteSpace::pre()),
-      "pre-wrap" => Ok(WhiteSpace::pre_wrap()),
-      "pre-line" => Ok(WhiteSpace::pre_line()),
-      _ => Err(CssParseError::unexpected_token())
-    }
-  }
 }
 
-impl<'i> FromCss<'i> for WhiteSpace {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    if let Ok(ident) = input.try_parse(WhiteSpace::parse_keyword) {
-      return Ok(ident);
+// white-space: normal | pre | pre-wrap | pre-line | [ <white-space-collapse> || <text-wrap-mode> ]
+css_value! {
+  WhiteSpace:
+    "normal" => Self::normal(),
+    "pre" => Self::pre(),
+    "pre-wrap" => Self::pre_wrap(),
+    "pre-line" => Self::pre_line(),
+    Repeated {
+      text_wrap_mode: TextWrapMode => "<text-wrap-mode>",
+      white_space_collapse: WhiteSpaceCollapse => "<white-space-collapse>",
     }
-
-    let mut text_wrap_mode = TextWrapMode::default();
-    let mut white_space_collapse = WhiteSpaceCollapse::default();
-
-    while !input.is_exhausted() {
-      if let Ok(value) = input.try_parse(TextWrapMode::from_css) {
-        text_wrap_mode = value;
-        continue;
-      }
-
-      if let Ok(value) = input.try_parse(WhiteSpaceCollapse::from_css) {
-        white_space_collapse = value;
-        continue;
-      }
-
-      return Err(input.new_error_for_next_token());
-    }
-
-    Ok(WhiteSpace {
-      text_wrap_mode,
-      white_space_collapse,
-    })
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "normal",
-    "pre",
-    "pre-wrap",
-    "pre-line",
-    "<text-wrap-mode>",
-    "<white-space-collapse>",
-  ];
 }
 
 impl_css_enum! {

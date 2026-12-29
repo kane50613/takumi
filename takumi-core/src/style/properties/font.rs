@@ -1,10 +1,10 @@
 //! The `font` shorthand. <https://drafts.csswg.org/css-fonts-4/#font-prop>
 
-use cssparser::{Parser, Token};
+use cssparser::Token;
 
 use crate::style::{
   FontFamily, FontSize, FontStretch, FontStyle, FontVariantCaps, FontWeight, FromCss, LineHeight,
-  ParseMode, ParseResult, unexpected_token,
+  ParseResult, ValueParser, unexpected_token,
 };
 
 /// The `font` shorthand: the values it sets, the other font longhands taking their initial values.
@@ -28,7 +28,7 @@ pub struct FontShorthand {
 }
 
 impl<'i> FromCss<'i> for FontShorthand {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut style = None;
     let mut caps = None;
     let mut weight = None;
@@ -91,9 +91,9 @@ impl<'i> FromCss<'i> for FontShorthand {
       break;
     }
 
-    let size = FontSize::from_css_in(input, mode)?;
+    let size = FontSize::from_css_in(input)?;
     let line_height = if input.try_parse(|input| input.expect_delim('/')).is_ok() {
-      LineHeight::from_css_in(input, mode)?
+      LineHeight::from_css_in(input)?
     } else {
       LineHeight::default()
     };

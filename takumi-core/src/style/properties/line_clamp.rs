@@ -2,7 +2,7 @@ use std::fmt;
 
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_string};
 
-use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, ToCss, impl_css_enum};
+use crate::style::{ComputedValue, FromCss, ParseResult, ToCss, ValueParser, impl_css_enum};
 
 /// `block-ellipsis`: `no-ellipsis | auto | <string>`. Inherited.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -19,7 +19,7 @@ pub enum BlockEllipsis {
 
 impl ComputedValue for BlockEllipsis {}
 impl<'i> FromCss<'i> for BlockEllipsis {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input
       .try_parse(|i| i.expect_ident_matching("no-ellipsis"))
       .or_else(|_| input.try_parse(|i| i.expect_ident_matching("none")))
@@ -132,7 +132,7 @@ impl From<Option<u32>> for MaxLines {
 impl ComputedValue for MaxLines {}
 impl<'i> FromCss<'i> for MaxLines {
   /// Blink's `MaxLines::ParseSingleValue`.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut lines = None;
     let mut auto = false;
 
@@ -204,7 +204,7 @@ impl ComputedValue for LineClamp {}
 
 impl<'i> FromCss<'i> for LineClamp {
   /// Blink's `AlternativeLineClampShorthand::ParseShorthand`, with a `<string>` ellipsis too.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
       return Ok(Self::default());
     }
@@ -270,7 +270,7 @@ pub struct WebkitLineClamp(pub LineClamp);
 impl ComputedValue for WebkitLineClamp {}
 
 impl<'i> FromCss<'i> for WebkitLineClamp {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
       return Ok(Self::default());
     }

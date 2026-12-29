@@ -78,17 +78,6 @@ macro_rules! expand_shorthand {
   };
 }
 
-/// Rejects negative literals on properties Blink parses in the `kNonNegative` range.
-pub(super) fn restrict_to_range<'i>(
-  declarations: ParsedDeclarations,
-) -> ParseResult<'i, ParsedDeclarations> {
-  declarations
-    .into_iter()
-    .map(StyleDeclaration::in_property_range)
-    .collect::<Option<_>>()
-    .ok_or_else(|| ValueError::invalid("a negative value is invalid here"))
-}
-
 #[macro_use]
 mod macros;
 

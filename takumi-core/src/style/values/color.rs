@@ -10,7 +10,7 @@ use std::{
 };
 
 use cssparser::{
-  Parser, Token,
+  Token,
   color::{all_named_colors, parse_hash_color},
   match_ignore_ascii_case,
 };
@@ -24,7 +24,7 @@ use super::{
 use crate::{
   resources::image_buffer::premultiply_pixel,
   style::{
-    ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss, impl_css_enum,
+    ComputedValue, FromCss, ParseResult, SizingContext, ToCss, ValueParser, impl_css_enum,
     parse_nested_block, unexpected_token, values::math::interpolate_number,
   },
   viewport::ColorScheme,
@@ -109,7 +109,7 @@ impl ColorInterpolationMethod {
 }
 
 impl<'i> FromCss<'i> for ColorInterpolationMethod {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     input.expect_ident_matching("in")?;
 
     let token = input.next()?;
@@ -784,7 +784,7 @@ impl LightDarkValuePair {
 
 impl<'i> FromCss<'i> for LightDarkValuePair {
   /// Blink's `ConsumeLightDark`, inside the function's block.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let first = ColorInput::from_css(input)?;
 
     input.expect_comma()?;
@@ -810,7 +810,7 @@ impl ToCss for LightDarkValuePair {
 
 impl<'i> FromCss<'i> for ColorInput {
   /// Blink's `ConsumeColor`.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let token = input.next()?;
 
     match *token {
@@ -852,7 +852,7 @@ impl<'i> FromCss<'i> for Color {
   /// A `<color>` that resolves without a current colour, in the light color scheme.
   // Unlike Blink's `ConsumeAbsoluteColor`, which rejects them, `light-dark()` and system colours
   // take their light colour.
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let start = input.state();
 
     match ColorInput::from_css(input)?.resolve_color_value(ColorScheme::Light) {

@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  ComputedValue, FontFeature, FromCss, ParseMode, ParseResult, Tag, ToCss, impl_css_enum,
+  ComputedValue, FontFeature, FromCss, ParseResult, Tag, ToCss, ValueParser, impl_css_enum,
   merge_token_lists, merged_token_len, unexpected_token, write_keywords,
 };
 
@@ -101,7 +101,7 @@ macro_rules! feature_groups {
     impl<'i> FromCss<'i> for $name {
       const VALID_TOKENS: &'static [&'static str] = &["normal", $($special,)? $($($keyword,)+)+];
 
-      fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+      fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
         parse_keyword_set(input, Self::set_keyword)
       }
     }
@@ -293,7 +293,7 @@ pub struct FontVariant {
 }
 
 impl<'i> FromCss<'i> for FontVariant {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
     let mut value = Self::default();
     while !input.is_exhausted() {
       let ident = input.expect_ident()?;

@@ -777,6 +777,45 @@ fn parse_style_declaration_expands_shorthands_in_order() {
 }
 
 #[test]
+fn unordered_components_keep_their_grammar_order() {
+  for (property, first, second) in [
+    ("list-style", "inside none", "none inside"),
+    ("border", "solid red 2px", "2px solid red"),
+    (
+      "text-decoration",
+      "underline red overline",
+      "red underline overline",
+    ),
+    (
+      "text-indent",
+      "hanging 2em each-line",
+      "2em each-line hanging",
+    ),
+    ("flex-flow", "wrap row-reverse", "row-reverse wrap"),
+    ("white-space", "nowrap preserve", "pre"),
+    ("text-wrap", "balance nowrap", "nowrap balance"),
+  ] {
+    assert!(
+      parse_declarations(property, first)
+        .iter()
+        .eq(parse_declarations(property, second).iter()),
+      "{property}: {first}"
+    );
+  }
+  for (property, invalid) in [
+    ("text-indent", "each-line each-line 2em"),
+    ("flex-flow", "column row"),
+    ("list-style", "inside outside"),
+    ("text-transform", "uppercase lowercase"),
+  ] {
+    assert!(
+      parse_declarations_is_err(property, invalid),
+      "{property}: {invalid}"
+    );
+  }
+}
+
+#[test]
 fn parse_style_declaration_expands_flex_flow() {
   let declarations = parse_declarations("flex-flow", "wrap row-reverse");
 
@@ -886,6 +925,25 @@ fn parse_style_declaration_expands_grid_row_shorthand() {
       &StyleDeclaration::grid_row_end(GridPlacement::Line(5)),
     ]
   );
+}
+
+#[test]
+fn omitted_grid_lines_repeat_only_bare_names() {
+  for (short, full) in [
+    ("header", "header / header / header / header"),
+    ("2 / nav", "2 / nav / auto / nav"),
+    ("span 2 / 3 / main", "span 2 / 3 / main / auto"),
+  ] {
+    assert!(
+      parse_declarations("grid-area", short)
+        .iter()
+        .eq(parse_declarations("grid-area", full).iter()),
+      "{short}"
+    );
+  }
+  for property in ["grid-row", "grid-column", "grid-area", "container"] {
+    assert!(parse_declarations_is_err(property, "main /"), "{property}");
+  }
 }
 
 #[test]

@@ -1,9 +1,6 @@
 use std::fmt;
 
-use crate::style::{
-  ComputedValue, FromCss, Length, ParseMode, ParseResult, ToCss, impl_length_variant,
-};
-use cssparser::Parser;
+use crate::style::{ComputedValue, FromCss, Length, ParseResult, ToCss, impl_length_variant};
 
 crate::style::impl_css_enum! {
   /// Represents the `max-width`/`max-height` value: either `none` (unbounded) or a [`Length`].

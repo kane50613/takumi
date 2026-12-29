@@ -2,9 +2,8 @@ use std::fmt;
 
 use crate::style::{
   ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, NonNegative, Overflow,
-  ParseMode, ParseResult, SizingContext, ToCss,
+  ParseResult, SizingContext, ToCss, ValueParser,
 };
-use cssparser::Parser;
 
 /// A pair of values for horizontal and vertical axes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,9 +21,9 @@ impl<T: Default> Default for SpacePair<T> {
 }
 
 impl<'i, T: Clone + FromCss<'i>> FromCss<'i> for SpacePair<T> {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    let first = T::from_css_in(input, mode)?;
-    if let Ok(second) = input.try_parse(|input| T::from_css_in(input, mode)) {
+  fn from_css_in(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Self> {
+    let first = T::from_css_in(input)?;
+    if let Ok(second) = input.try_value(T::from_css_in) {
       Ok(Self::from_pair(first, second))
     } else {
       Ok(Self::from_pair(first.clone(), first))
