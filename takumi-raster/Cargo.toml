@@ -15,14 +15,11 @@ smallvec.workspace = true
 skrifa.workspace = true
 xxhash-rust.workspace = true
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-libwebp-sys.workspace = true
-
 [dependencies.takumi-core]
 path = "../takumi-core"
 version = "0.41.2"
 default-features = false
-features = ["png"]
+features = ["png", "webp-reader"]
 
 [dependencies.serde]
 workspace = true
