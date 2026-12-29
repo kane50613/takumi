@@ -484,7 +484,7 @@ macro_rules! define_style {
 
       impl LonghandId {
         pub(crate) const COUNT: usize = [$($(Self::[<$longhand:camel>],)*)* $(Self::[<$transient:camel>],)*].len();
-        const ALL: [Self; Self::COUNT] = [
+        pub(super) const ALL: [Self; Self::COUNT] = [
           $($(Self::[<$longhand:camel>],)*)*
           $(Self::[<$transient:camel>],)*
         ];
@@ -695,7 +695,7 @@ macro_rules! define_style {
       }
 
       impl PropertyId {
-        fn from_normalized_name(name: &str) -> Self {
+        pub(super) fn from_normalized_name(name: &str) -> Self {
           match name {
             $($(stringify!($longhand) => Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
             $(stringify!($transient) => Self::Longhand(LonghandId::[<$transient:camel>]),)*
@@ -821,7 +821,7 @@ macro_rules! define_style {
         }
 
         /// Parse-error "expected ..." text for this property's value type.
-        fn expected_message(self, token: &str) -> String {
+        pub(super) fn expected_message(self, token: &str) -> String {
           let (message, valid_tokens) = match self {
             Self::Longhand(property) => property.expect_info(),
             Self::Shorthand(property) => property.expect_info(),
@@ -1327,7 +1327,7 @@ macro_rules! define_style {
 
         /// Points each group still at its initial values to the computed one every such box
         /// shares.
-        fn share_computed_initial_groups(&mut self) {
+        pub(in crate::style) fn share_computed_initial_groups(&mut self) {
           INITIAL_STYLE.with(|initial| {
             $(
               if Rc::ptr_eq(&self.$group, &initial.$group) {
@@ -1339,7 +1339,7 @@ macro_rules! define_style {
 
         /// Resolves relative units in the groups this style owns alone. A shared group came
         /// from the parent or the computed initial style, which resolved it already.
-        fn make_computed_values(&mut self, sizing: &SizingContext) {
+        pub(in crate::style) fn make_computed_values(&mut self, sizing: &SizingContext) {
           $(
             if let Some(group) = Rc::get_mut(&mut self.$group) {
               group.make_computed(sizing);
@@ -1350,7 +1350,7 @@ macro_rules! define_style {
         /// A copy that shares no group, for checking the shared groups against values resolved
         /// in full.
         #[cfg(debug_assertions)]
-        fn unshared(&self) -> Self {
+        pub(in crate::style) fn unshared(&self) -> Self {
           Self {
             $($group: Rc::new((*self.$group).clone()),)*
             ..self.clone()
