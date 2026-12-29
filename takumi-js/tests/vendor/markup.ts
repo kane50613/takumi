@@ -10,7 +10,7 @@ import {
   isReactMemo,
   isValidElement,
 } from "../../../takumi-helpers/src/jsx/utils";
-import { isEscapedHtml, resolveEscapedHtml } from "../../../takumi-bindings-js/src/escaped-html";
+import { isEscapedHtml, resolveEscapedHtml } from "../../../takumi-helpers/src/jsx/escaped-html";
 
 function isIterable(value: object): value is Iterable<unknown> {
   return Symbol.iterator in value;
