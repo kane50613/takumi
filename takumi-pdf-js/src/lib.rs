@@ -206,7 +206,7 @@ impl PdfRenderer {
     let options: PdfRenderOptions<_> = read_options(options)?;
     let fonts = self.fonts.for_render(&options.font_scope);
     let rendered = self
-      .read_document(node, options)?
+      .read_document(node, options, Pass::Render)?
       .render_document(&fonts, &self.cache)
       .map_err(map_error)?;
     let output: PdfOutputType = Object::new().unchecked_into();
