@@ -41,6 +41,9 @@ fn report_to(tree: &RenderNode, warnings: &Warnings) {
   while let Some(node) = stack.pop() {
     unknown_classes(node, warnings);
     missing_images(node, warnings);
+    if let Some(canvas) = &node.canvas_background {
+      missing_images(canvas, warnings);
+    }
     stack.extend(
       node
         .children
@@ -230,7 +233,12 @@ mod tests {
   use crate::html::{FromHtmlOptions, from_html};
   use crate::{
     diagnostics::Warnings,
-    layout::{inline::testing::render_tree, node::Node, tree::RenderNode},
+    fonts::shaping::testing::GEIST_MONO,
+    layout::{
+      inline::testing::{render_root, render_tree},
+      node::Node,
+      tree::RenderNode,
+    },
     style::TailwindValues,
   };
 
@@ -320,6 +328,20 @@ mod tests {
     let tree = render_tree([Node::container([]).with_class_name("bg-bleu-600")], "");
 
     assert!(warnings(&tree).is_empty());
+  }
+
+  #[test]
+  fn names_a_missing_background_moved_to_the_canvas() {
+    let tree = render_root(
+      GEIST_MONO,
+      "Geist Mono",
+      Node::container([]).with_tag_name("body"),
+      "body { background-image: url(/canvas.png) }",
+    );
+    assert!(tree.canvas_background.is_some());
+    let messages = warnings(&tree);
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("/canvas.png"));
   }
 
   #[test]

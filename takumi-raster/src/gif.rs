@@ -440,6 +440,7 @@ pub(crate) mod tests {
           width,
           height,
           ImageScalingAlgorithm::Auto,
+          None,
           &takumi_core::diagnostics::Warnings::empty(),
         )
         .0;

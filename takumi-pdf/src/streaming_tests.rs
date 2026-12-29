@@ -8,11 +8,13 @@ use takumi_core::{
   Fonts,
   html::{FromHtmlOptions, from_html},
   layout::paged_layout::PagedLayout,
+  resources::font::FontResource,
+  viewport::Viewport,
 };
 
 use crate::{
-  PageMargin, PageMargins, PageOptions, PageRange, PdfError, PdfOptions, Tagging, render,
-  render_document, test_support::fonts,
+  PageMargin, PageMargins, PageOptions, PageRange, PdfError, PdfOptions, RenderedPdf, Tagging,
+  render, render_document, render_settling, test_support::fonts,
 };
 
 const PAGE: PageOptions = PageOptions {
@@ -75,8 +77,9 @@ struct Rendered {
 fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
   let laid_at_first_page = Cell::new(usize::MAX);
   let layouts = Cell::new(0);
-  let pdf = render_document(
+  let pdf = render_settling(
     options,
+    true,
     &|layout| {
       let settled = layout.settled_pages();
 
@@ -93,18 +96,20 @@ fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
   )
   .expect("the document renders");
 
+  assert_eq!(pdf.page_count, page_count(&pdf.bytes));
   Rendered {
-    pages: page_count(&pdf),
-    pdf,
+    pages: pdf.page_count,
+    pdf: pdf.bytes,
     layouts: layouts.get(),
     laid_at_first_page: laid_at_first_page.get(),
   }
 }
 
 /// The document with the layout run to its end before the first page is drawn.
-fn render_after_layout(options: PdfOptions<'_>) -> Vec<u8> {
-  render_document(
+fn render_after_layout(options: PdfOptions<'_>) -> RenderedPdf {
+  render_settling(
     options,
+    true,
     &|layout: &PagedLayout<'_>| {
       if layout.is_finished() {
         layout.page_count()
@@ -127,7 +132,7 @@ fn assert_draws_like_after_layout(
   let whole = render_after_layout(configure(&fonts));
 
   assert!(
-    rendered.pdf == whole,
+    rendered.pdf == whole.bytes,
     "{name} draws differently as it is laid out"
   );
   assert_eq!(
@@ -542,8 +547,9 @@ fn an_absolute_box_found_on_a_later_page_holds_the_pages_of_its_containing_block
     options(&source, fonts)
   });
   let fonts = fonts();
-  let next_page_laid = render_document(
+  let next_page_laid = render_settling(
     options(&source, &fonts),
+    true,
     &|layout| {
       if layout.is_finished() {
         layout.page_count()
@@ -557,7 +563,7 @@ fn an_absolute_box_found_on_a_later_page_holds_the_pages_of_its_containing_block
 
   assert!(rendered.pages > 3);
   assert_ne!(
-    next_page_laid, rendered.pdf,
+    next_page_laid.bytes, rendered.pdf,
     "the box paints on a page before the one that lays it out"
   );
   assert!(rendered.laid_at_first_page > 3);
@@ -580,8 +586,9 @@ fn an_invalid_page_range_fails_before_any_page_is_laid_out() {
 
     options.page_ranges = Some(vec![range]);
 
-    let result = render_document(
+    let result = render_settling(
       options,
+      true,
       &|layout| {
         asked.set(asked.get() + 1);
         layout.settled_pages()
@@ -595,4 +602,331 @@ fn an_invalid_page_range_fails_before_any_page_is_laid_out() {
     );
     assert_eq!(asked.get(), 0);
   }
+}
+
+#[test]
+fn named_boxes_use_output_pages_and_page_points() {
+  let fonts = fonts();
+  let source = r#"<div><div id="first" style="height:40px"></div><div id="second" style="break-before:page;width:100px;height:40px;transform:translateX(8px)"></div></div>"#;
+  let mut input = options(source, &fonts);
+  input.page_ranges = Some(vec![PageRange::single(2)]);
+  let result = render_document(input, &Warnings::empty()).unwrap();
+  let [rect] = result.rects.as_slice() else {
+    panic!("expected one fragment, got {:?}", result.rects);
+  };
+  assert_eq!(rect.id, "second");
+  assert_eq!((rect.page, rect.x, rect.y), (1, 24.0, 18.0));
+  assert_eq!((rect.width, rect.height), (75.0, 30.0));
+}
+
+#[test]
+fn repeated_table_rows_and_split_elements_have_a_rect_on_each_page() {
+  let fonts = fonts();
+  let rows = "<tr><td style='height:36px'>row</td></tr>".repeat(25);
+  let source = format!(
+    r#"<div id="body"><table><thead><tr id="head"><th>Header</th></tr></thead><tbody>{rows}</tbody></table></div>"#
+  );
+  let result = render_document(options(&source, &fonts), &Warnings::empty()).unwrap();
+  assert!(result.page_count > 2);
+  for id in ["body", "head"] {
+    let pages: Vec<_> = result
+      .rects
+      .iter()
+      .filter(|rect| rect.id == id)
+      .map(|rect| rect.page)
+      .collect();
+    assert_eq!(pages, (1..=result.page_count).collect::<Vec<_>>(), "{id}");
+  }
+  assert_eq!(
+    result.bytes,
+    render(options(&source, &fonts), &Warnings::empty()).unwrap()
+  );
+}
+
+#[test]
+fn inline_rects_follow_the_lines_of_a_span() {
+  let fonts = fonts();
+  let source = r#"<div style="width:100px">a <span id="words">one two three four five six seven eight</span></div>"#;
+  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  assert!(result.rects.len() > 1, "{:?}", result.rects);
+  assert!(
+    result
+      .rects
+      .iter()
+      .all(|rect| rect.id == "words" && rect.page == 1)
+  );
+  assert!(result.rects.windows(2).all(|pair| pair[0].y < pair[1].y));
+}
+
+#[test]
+fn inline_rects_unite_the_text_of_each_named_span() {
+  let fonts = fonts();
+  let source = r#"<div><span id="outer">a<span id="inner">b<span>c</span></span>d</span></div>"#;
+  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let [outer, inner] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!((outer.id.as_str(), inner.id.as_str()), ("outer", "inner"));
+  assert_eq!(
+    (outer.x, outer.y, outer.height),
+    (18.0, inner.y, inner.height)
+  );
+  assert!(inner.x > outer.x && inner.x + inner.width < outer.x + outer.width);
+  let plain = render_document(
+    options("<div><span id='plain'>bc</span></div>", &fonts),
+    &Warnings::empty(),
+  )
+  .unwrap();
+  assert_eq!(inner.width, plain.rects[0].width);
+}
+
+#[test]
+fn inline_rects_follow_subscripts_superscripts_and_relative_offsets() {
+  let fonts = fonts();
+  let source = r#"<div><span id="base">x</span><sub id="sub">x</sub><sup id="sup">x</sup><span style="position:relative;top:8px"><span id="moved">x</span></span></div>"#;
+  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let [base, sub, sup, moved] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert!(sub.y > base.y && sup.y < base.y, "{:?}", result.rects);
+  assert_eq!((moved.y, moved.height), (base.y + 6.0, base.height));
+}
+
+#[test]
+fn inline_rects_keep_the_border_box_around_an_image() {
+  let fonts = fonts();
+  let source = r#"<div><span id="outer"><span id="padded" style="padding:4px"><img style="width:32px;height:48px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mOwbvr2Hx9mGBkKAKAwrIFG5bLTAAAAAElFTkSuQmCC"></span></span></div>"#;
+  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let [outer, padded] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!((outer.id.as_str(), padded.id.as_str()), ("outer", "padded"));
+  assert_eq!((padded.x, padded.width), (18.0, 30.0));
+  assert!(padded.height < 36.0);
+  assert_eq!(
+    (outer.x, outer.y, outer.width, outer.height),
+    (padded.x, padded.y, padded.width, padded.height)
+  );
+}
+
+#[test]
+fn inline_rects_use_visual_positions_in_rtl_text() {
+  let mut fonts = Fonts::default();
+  let arabic =
+    include_bytes!("../../assets/fonts/noto-sans/noto-sans-arabic-space-kern.subset.ttf");
+  fonts
+    .register(FontResource::new(arabic.as_slice()))
+    .unwrap();
+  let source = r#"<div dir="rtl" style="width:160px;font-family:Noto Sans Arabic"><span id="first">يلعب</span> <span id="second">الأطفال</span></div>"#;
+  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let [first, second] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!(first.x + first.width, 138.0);
+  assert!(second.x + second.width < first.x);
+}
+
+#[test]
+fn inline_rects_skip_hidden_and_out_of_flow_items() {
+  let fonts = fonts();
+  let source = r#"<div><span id="outer"><span id="shown">x</span><span style="visibility:hidden">hidden</span><span style="float:right;width:50px;height:30px"></span><span style="position:absolute;left:80px">abs</span></span></div>"#;
+  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let [outer, shown] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!((outer.x, outer.width), (shown.x, shown.width));
+}
+
+#[test]
+fn inline_rects_exclude_the_text_replaced_by_an_ellipsis() {
+  let fonts = fonts();
+  let source = r#"<div style="width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span id="start">abcdefghijklmno</span><span id="end">hidden</span></div>"#;
+  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let [start] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!(start.id, "start");
+  assert!(start.width > 0.0 && start.width < 45.0);
+}
+
+#[test]
+fn inline_rects_leave_decorated_text_unchanged() {
+  let fonts = fonts();
+  let source = r#"<div><span id="line" style="text-decoration:line-through green"><sub id="low" style="text-decoration:overline gray">subscript text</sub> <sup id="high" style="text-decoration:underline blue">superscript text</sup></span></div>"#;
+  let plain = source
+    .replace(" id=\"line\"", "")
+    .replace(" id=\"low\"", "")
+    .replace(" id=\"high\"", "");
+  let named = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let unnamed = render_document(options(&plain, &fonts), &Warnings::empty()).unwrap();
+  assert_eq!(named.rects.len(), 3);
+  assert!(unnamed.rects.is_empty());
+  assert!(named.bytes == unnamed.bytes);
+}
+
+#[test]
+fn inline_rects_follow_layer_fragments() {
+  let fonts = fonts();
+  let source = r#"<div style="width:100px">prefix <span id="words">one two three four five six seven eight</span> suffix</div>"#;
+  let plain = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  assert!(plain.rects.len() > 1);
+  for style in [
+    "position:relative",
+    "opacity:.9",
+    "position:relative;opacity:.9",
+  ] {
+    let layered = source.replace("<span", &format!(r#"<span style="{style}""#));
+    let result = render_document(options(&layered, &fonts), &Warnings::empty()).unwrap();
+    assert_eq!(result.rects, plain.rects, "{style}");
+  }
+}
+
+#[test]
+fn rects_keep_empty_markers_at_their_layout_position() {
+  let fonts = fonts();
+  let source = r#"<div><div style="height:40px"></div><div id="sign-here" style="transform:translateX(8px)"></div><div style="height:20px"></div></div>"#;
+  let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+  let [marker] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!(marker.id, "sign-here");
+  assert_eq!((marker.page, marker.x, marker.y), (1, 24.0, 48.0));
+  assert_eq!((marker.width, marker.height), (0.0, 0.0));
+}
+
+#[test]
+fn a_span_at_a_page_edge_has_a_rect_on_the_page_that_draws_it() {
+  let fonts = fonts();
+  let lines = "<div>Line</div>".repeat(12);
+  for style in ["", "opacity:.9"] {
+    let source = format!(
+      r#"<div style="font-size:16px;line-height:1">{lines}<b id="total" style="{style}">Total</b></div>"#
+    );
+    let result = render_document(options(&source, &fonts), &Warnings::empty()).unwrap();
+    let [total] = result.rects.as_slice() else {
+      panic!("{style}: {:?}", result.rects);
+    };
+    assert_eq!((result.page_count, total.page, total.y), (2, 2, 18.0));
+  }
+}
+
+#[test]
+fn markers_reach_the_page_their_transform_moves_them_to() {
+  let fonts = fonts();
+  for (offset, shift, page) in [(0, 208, 2), (208, -192, 1)] {
+    let source = format!(
+      r#"<div><div style="height:{offset}px"></div><div id="m" style="transform:translateY({shift}px)"></div><div style="height:400px"></div></div>"#
+    );
+    let streamed = render_document(options(&source, &fonts), &Warnings::empty()).unwrap();
+    let complete = render_after_layout(options(&source, &fonts));
+    for result in [streamed, complete] {
+      let [marker] = result.rects.as_slice() else {
+        panic!("{source}: {:?}", result.rects);
+      };
+      assert_eq!(
+        (marker.id.as_str(), marker.page, marker.y),
+        ("m", page, 30.0)
+      );
+    }
+  }
+}
+
+#[test]
+fn viewport_rects_include_fixed_boxes_and_html_headers_and_footers() {
+  let fonts = fonts();
+  let source = r#"<div><header id="head">A</header><footer id="foot">B</footer><div id="fixed" style="position:fixed;top:0">C</div></div>"#;
+  let mut viewport = options(source, &fonts);
+  viewport.page = None;
+  viewport.viewport = Some(Viewport::new((320, 240)));
+  let result = render_document(viewport, &Warnings::empty()).unwrap();
+  let mut ids: Vec<_> = result.rects.iter().map(|rect| rect.id.as_str()).collect();
+  ids.sort_unstable();
+  assert_eq!(ids, ["fixed", "foot", "head"]);
+}
+
+#[test]
+fn rects_keep_markers_on_the_edges_of_clips_and_pages() {
+  let fonts = fonts();
+  for (source, page, x, y) in [
+    (
+      r#"<div style="overflow:hidden"><div style="height:40px"></div><div id="m"></div></div>"#,
+      1,
+      18.0,
+      48.0,
+    ),
+    (
+      r#"<div style="overflow:hidden"><div id="m"></div></div>"#,
+      1,
+      18.0,
+      18.0,
+    ),
+    (
+      r#"<div style="position:relative;height:20px"><div id="m" style="position:absolute;right:0;top:0"></div></div>"#,
+      1,
+      222.0,
+      18.0,
+    ),
+    (
+      r#"<div><div style="height:192px"></div><div id="m"></div></div>"#,
+      1,
+      18.0,
+      162.0,
+    ),
+    (
+      r#"<div><div style="height:192px"></div><div id="m"></div><div style="height:20px"></div></div>"#,
+      1,
+      18.0,
+      162.0,
+    ),
+    (
+      r#"<div><div style="height:192px"></div><div id="m" style="break-before:page"></div><div style="height:20px"></div></div>"#,
+      2,
+      18.0,
+      18.0,
+    ),
+  ] {
+    let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+    let [marker] = result.rects.as_slice() else {
+      panic!("{source}: {:?}", result.rects);
+    };
+    assert_eq!((marker.page, marker.x, marker.y), (page, x, y), "{source}");
+    assert_eq!((marker.width, marker.height), (0.0, 0.0), "{source}");
+  }
+}
+
+#[test]
+fn inline_rects_cover_the_line_of_a_block_inside_them() {
+  let fonts = fonts();
+  for (source, y) in [
+    (
+      r#"<div><a id="card"><div style="width:100px;height:40px"></div></a></div>"#,
+      18.0,
+    ),
+    (
+      r#"<div><a id="card"><div style="height:20px"></div><div style="height:20px"></div></a></div>"#,
+      18.0,
+    ),
+    (
+      r#"<div style="border-top:4px solid"><a id="card"><b><div style="height:40px"></div></b></a></div>"#,
+      21.0,
+    ),
+  ] {
+    let result = render_document(options(source, &fonts), &Warnings::empty()).unwrap();
+    let [card] = result.rects.as_slice() else {
+      panic!("{source}: {:?}", result.rects);
+    };
+    assert_eq!(
+      (card.x, card.y, card.width, card.height),
+      (18.0, y, 204.0, 30.0),
+      "{source}"
+    );
+  }
+  let split = r#"<div><a id="card"><div style="height:300px"></div></a></div>"#;
+  let result = render_document(options(split, &fonts), &Warnings::empty()).unwrap();
+  let pages: Vec<_> = result
+    .rects
+    .iter()
+    .map(|rect| (rect.page, rect.height))
+    .collect();
+  assert_eq!(pages, [(1, 144.0), (2, 81.0)]);
 }

@@ -25,12 +25,11 @@ pub(crate) mod markup;
 mod named_references;
 
 use std::{
-  borrow::Cow,
   cell::{Cell, RefCell},
   collections::HashMap,
   ops::Range,
   str::FromStr,
-  sync::{Arc, LazyLock, OnceLock},
+  sync::Arc,
 };
 
 #[cfg(feature = "html-svg-nodes")]
@@ -41,12 +40,15 @@ use crate::{
   layout::node::{
     ImageData, ImageSourceInput, MAXIMUM_DOM_TREE_DEPTH, Names, Node, NodeKind, size_attribute,
   },
+  layout::preset::Preset,
   resources::{image::ImageSource, image_buffer::ImageBuffer},
   style::{
     Direction, FromCssStr, Lang, Length, Style, StyleDeclarationBlock, TailwindValues,
     rules::stylesheet::STYLE_OWNER_RULE,
   },
 };
+#[cfg(feature = "html-svg-nodes")]
+use std::borrow::Cow;
 use typed_builder::TypedBuilder;
 
 #[cfg(feature = "html-svg-nodes")]
@@ -56,54 +58,32 @@ use self::dom::{Namespace, NodeData, NodeRef};
 /// Tags whose subtree never reaches the tree, unlike the `display: none` presets.
 const UNRENDERED_TAGS: [&str; 5] = ["head", "meta", "link", "style", "script"];
 
-const DEFAULT_PRESETS: &[(&str, &str)] = &[
-  ("html", "display:block"),
-  ("head", "display:none"),
-  ("meta", "display:none"),
-  ("title", "display:none"),
-  ("link", "display:none"),
-  ("style", "display:none"),
-  ("script", "display:none"),
-  ("noscript", "display:none"),
-  ("datalist", "display:none"),
-  ("template", "display:none"),
-  ("source", "display:none"),
-  ("body", "margin:8px;display:block"),
-  ("p", "margin-top:1em;margin-bottom:1em;display:block"),
-  (
-    "blockquote",
-    "margin-top:1em;margin-bottom:1em;margin-left:40px;margin-right:40px;display:block",
-  ),
-  (
-    "figure",
-    "margin-top:1em;margin-bottom:1em;margin-left:40px;margin-right:40px;display:block",
-  ),
-  ("figcaption", "display:block"),
-  ("address", "font-style:italic;display:block"),
-  ("article", "display:block"),
-  ("aside", "display:block"),
-  ("footer", "display:block"),
-  ("header", "display:block"),
-  ("hgroup", "display:block"),
-  ("main", "display:block"),
-  ("nav", "display:block"),
-  ("section", "display:block"),
-  ("center", "text-align:center;display:block"),
+macro_rules! presets {
+  ($lookup:ident, $table:ident, $(($tag:literal, $css:literal $(,)?)),+ $(,)?) => {
+    #[cfg(test)]
+    const $table: &[(&str, &str)] = &[$(($tag, $css)),+];
+
+    pub(crate) fn $lookup(tag: &str) -> Option<&'static Arc<Style>> {
+      match tag {
+        $($tag => {
+          static PRESET: Preset = Preset::new($css);
+          Some(PRESET.style())
+        },)+
+        _ => None,
+      }
+    }
+  };
+}
+
+include!(concat!(env!("OUT_DIR"), "/presets.rs"));
+
+// HTML has additional controls and a few defaults that differ from the 2.x JSX table.
+presets!(
+  html_preset,
+  DEFAULT_PRESETS,
   (
     "hr",
     "margin-top:0.5em;margin-bottom:0.5em;margin-left:auto;margin-right:auto;border:1px inset;color:gray;overflow:hidden;display:block",
-  ),
-  (
-    "ul",
-    "margin-top:1em;margin-bottom:1em;padding-inline-start:40px;display:block;list-style-type:disc",
-  ),
-  (
-    "ol",
-    "margin-top:1em;margin-bottom:1em;padding-inline-start:40px;display:block;list-style-type:decimal",
-  ),
-  (
-    "menu",
-    "margin-top:1em;margin-bottom:1em;padding-inline-start:40px;display:block;list-style-type:disc",
   ),
   (
     "dir",
@@ -112,89 +92,17 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   (":nested-list", "margin-block:0"),
   (":nested-circle", "list-style-type:circle"),
   (":nested-square", "list-style-type:square"),
-  ("li", "display:list-item"),
-  ("dl", "margin-top:1em;margin-bottom:1em;display:block"),
-  ("dt", "display:block"),
-  ("dd", "margin-left:40px;display:block"),
-  ("form", "display:block"),
   (
     "fieldset",
     "margin-left:2px;margin-right:2px;padding-top:0.35em;padding-right:0.75em;padding-bottom:0.625em;padding-left:0.75em;border-width:2px;min-inline-size:min-content;display:block",
   ),
-  ("legend", "padding-left:2px;padding-right:2px;display:block"),
-  ("details", "display:block"),
-  ("summary", "display:block"),
   (
     "dialog",
     "position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:canvas;color:canvastext;display:block",
   ),
-  ("search", "display:block"),
-  (
-    "h1",
-    "font-size:2em;margin-top:0.67em;margin-bottom:0.67em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h2",
-    "font-size:1.5em;margin-top:0.83em;margin-bottom:0.83em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h3",
-    "font-size:1.17em;margin-top:1em;margin-bottom:1em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h4",
-    "margin-top:1.33em;margin-bottom:1.33em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h5",
-    "font-size:0.83em;margin-top:1.67em;margin-bottom:1.67em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  (
-    "h6",
-    "font-size:0.67em;margin-top:2.33em;margin-bottom:2.33em;margin-left:0;margin-right:0;font-weight:bold;display:block",
-  ),
-  ("bdo", "unicode-bidi:isolate-override"),
-  ("u", "text-decoration:underline"),
-  ("ins", "text-decoration:underline"),
-  ("strong", "font-weight:bolder"),
-  ("b", "font-weight:bolder"),
-  ("i", "font-style:italic"),
-  ("em", "font-style:italic"),
-  ("cite", "font-style:italic"),
-  ("dfn", "font-style:italic"),
-  ("var", "font-style:italic"),
-  ("code", "font-family:monospace"),
-  ("kbd", "font-family:monospace"),
-  ("samp", "font-family:monospace"),
   ("tt", "font-family:monospace"),
-  (
-    "pre",
-    "font-family:monospace;white-space:pre;margin:1em 0;display:block",
-  ),
-  ("mark", "background-color:yellow;color:black"),
-  ("big", "font-size:larger"),
-  ("small", "font-size:smaller"),
-  ("s", "text-decoration:line-through"),
   ("strike", "text-decoration:line-through"),
-  ("del", "text-decoration:line-through"),
   ("nobr", "white-space:nowrap"),
-  ("sub", "font-size:smaller;vertical-align:sub"),
-  ("sup", "font-size:smaller;vertical-align:super"),
-  ("div", "display:block"),
-  (
-    "table",
-    "display:table;box-sizing:border-box;border-spacing:2px",
-  ),
-  (
-    "thead",
-    "display:table-header-group;vertical-align:middle;break-inside:avoid",
-  ),
-  ("tbody", "display:table-row-group;vertical-align:middle"),
-  (
-    "tfoot",
-    "display:table-footer-group;vertical-align:middle;break-inside:avoid",
-  ),
-  ("tr", "display:table-row;vertical-align:inherit"),
   (
     "td",
     "display:table-cell;padding:1px;vertical-align:inherit",
@@ -203,9 +111,6 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
     "th",
     "display:table-cell;padding:1px;vertical-align:inherit;font-weight:bold;text-align:-internal-center",
   ),
-  ("caption", "display:table-caption;text-align:center"),
-  ("colgroup", "display:table-column-group"),
-  ("col", "display:table-column"),
   // `html.css` for a text field, which `input_preset` picks by the element's `type`.
   // Approximate: Blink's `-webkit-small-control` resolves to Arial, which a document rarely loads,
   // so this names `system-ui`, and a document that loads Arial still draws its fields without it.
@@ -240,46 +145,7 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ),
   // Blink's `HTMLTextAreaElement::CollectStyleForPresentationAttribute` for `wrap="off"`.
   ("textarea[wrap=off]", "white-space:pre;overflow-wrap:normal"),
-];
-
-static DEFAULT_STYLE_PRESETS: LazyLock<HashMap<Box<str>, Preset>> = LazyLock::new(|| {
-  DEFAULT_PRESETS
-    .iter()
-    .map(|&(tag, css)| {
-      (
-        tag.into(),
-        Preset {
-          css,
-          style: OnceLock::new(),
-        },
-      )
-    })
-    .collect()
-});
-
-/// The style of a tag, read from its CSS when an element first takes it.
-#[derive(Debug, Clone)]
-struct Preset {
-  css: &'static str,
-  style: OnceLock<Arc<Style>>,
-}
-
-impl Preset {
-  fn style(&self) -> &Arc<Style> {
-    self
-      .style
-      .get_or_init(|| Arc::new(Style::from(StyleDeclarationBlock::parse_loosy(self.css))))
-  }
-}
-
-impl From<Style> for Preset {
-  fn from(style: Style) -> Self {
-    Self {
-      css: "",
-      style: Arc::new(style).into(),
-    }
-  }
-}
+);
 
 /// Errors raised while parsing HTML into a node tree.
 #[derive(Debug, thiserror::Error)]
@@ -296,22 +162,26 @@ pub enum HtmlError {
 /// static at no allocation cost. Supply your own with [`From`]; disable presets
 /// with [`StylePresets::empty`].
 #[derive(Debug, Clone)]
-pub struct StylePresets(Cow<'static, HashMap<Box<str>, Preset>>);
+pub struct StylePresets(Option<HashMap<Box<str>, Arc<Style>>>);
 
 impl StylePresets {
   /// Built-in Chromium element presets.
   pub fn chromium() -> Self {
-    Self(Cow::Borrowed(&DEFAULT_STYLE_PRESETS))
+    Self(None)
   }
 
   /// Empty presets — every element keeps its bare style.
   pub fn empty() -> Self {
-    Self(Cow::Owned(HashMap::new()))
+    Self(Some(HashMap::new()))
   }
 
   /// The preset of `tag`, shared until an element changes its copy.
   fn get(&self, tag: &str) -> Option<&Arc<Style>> {
-    self.0.get(tag).map(Preset::style)
+    match &self.0 {
+      Some(presets) => presets.get(tag),
+      None if tag == "br" => None,
+      None => html_preset(tag).or_else(|| jsx_preset(tag)),
+    }
   }
 
   fn combine<'a>(&self, keys: impl IntoIterator<Item = &'a str>) -> Option<Arc<Style>> {
@@ -334,7 +204,7 @@ impl Default for StylePresets {
 
 impl From<HashMap<Box<str>, Style>> for StylePresets {
   fn from(presets: HashMap<Box<str>, Style>) -> Self {
-    Self(Cow::Owned(
+    Self(Some(
       presets
         .into_iter()
         .map(|(tag, style)| (tag, style.into()))
@@ -1271,13 +1141,15 @@ mod tests {
 
   #[test]
   fn builtin_presets_parse() {
-    let presets = StylePresets::default();
     for (tag, _) in DEFAULT_PRESETS {
-      let style = presets.get(tag).expect("preset present");
-      assert!(
-        !style.declarations.is_empty(),
-        "preset `{tag}` produced no declarations",
-      );
+      assert!(!html_preset(tag).unwrap().declarations.is_empty(), "{tag}");
+    }
+    let groups: HashMap<String, Style> =
+      serde_json::from_str(include_str!("presets.json")).unwrap();
+    for (tags, expected) in groups {
+      for tag in tags.split_ascii_whitespace() {
+        assert_eq!(jsx_preset(tag).unwrap().as_ref(), &expected, "{tag}");
+      }
     }
   }
 
@@ -1290,7 +1162,7 @@ mod tests {
       ("ul", "list-style-type:disc"),
       ("li", "display:list-item"),
     ] {
-      let (_, css) = DEFAULT_PRESETS
+      let (_, css) = JSX_PRESETS
         .iter()
         .find(|(name, _)| *name == tag)
         .expect("preset present");

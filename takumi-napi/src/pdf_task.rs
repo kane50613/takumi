@@ -10,9 +10,10 @@ use serde::{
   Deserialize, Deserializer,
   de::{self, MapAccess, Unexpected, Visitor, value::MapAccessDeserializer},
 };
+use takumi_bindings_common::source_cache::Pass;
 use takumi_bindings_common::{
   input::{ListedFont, ListedFonts},
-  pdf::{Band, Document, MeasuredSize, PdfRenderOptions},
+  pdf::{Band, Document, MeasuredSize, PdfRenderOptions, RenderedPdf},
 };
 use takumi_core::{
   Fonts,
@@ -23,7 +24,7 @@ use takumi_core::{
 use crate::{
   NodeSource, map_error,
   needs_task::with_listed,
-  renderer::{PdfMeasuredSize, RenderNeeds, RendererState},
+  renderer::{PdfMeasuredSize, PdfOutput, PdfRect, RenderNeeds, RendererState},
   warning::Work,
 };
 
@@ -92,13 +93,13 @@ impl PdfJob {
   }
 
   /// The document with its main tree and bands parsed.
-  fn document(&mut self, warnings: &Warnings) -> Result<Document<BandInput>> {
+  fn document(&mut self, pass: Pass, warnings: &Warnings) -> Result<Document<BandInput>> {
     let Some((source, options)) = self.input.take() else {
       return Err(Error::from_reason("this PDF job already used its input"));
     };
 
     Document::read(
-      source.into_parts(&self.state.sources, warnings)?,
+      source.into_parts(&self.state.sources, pass, warnings)?,
       options,
       |band| {
         Ok(match band {
@@ -109,7 +110,7 @@ impl PdfJob {
           }
           BandInput::Html(html) => {
             let (node, css) =
-              NodeSource::Html(html.clone()).into_parts(&self.state.bands, warnings)?;
+              NodeSource::Html(html.clone()).into_parts(&self.state.bands, pass, warnings)?;
 
             (node.into(), css)
           }
@@ -126,7 +127,7 @@ impl Work for PdfRenderTask {
   type JsValue = Uint8Array;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    let document = self.0.document(warnings)?;
+    let document = self.0.document(Pass::Render, warnings)?;
 
     document
       .render(&self.0.fonts, &self.0.state.cache, warnings)
@@ -138,6 +139,40 @@ impl Work for PdfRenderTask {
   }
 }
 
+pub struct PdfLayoutTask(pub(crate) PdfJob);
+
+impl Work for PdfLayoutTask {
+  type Output = RenderedPdf;
+  type JsValue = PdfOutput;
+
+  fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
+    let document = self.0.document(Pass::Render, warnings)?;
+
+    document
+      .render_document(&self.0.fonts, &self.0.state.cache, warnings)
+      .map_err(map_error)
+  }
+
+  fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+    Ok(PdfOutput {
+      data: output.bytes.into(),
+      page_count: output.page_count as u32,
+      rects: output
+        .rects
+        .into_iter()
+        .map(|rect| PdfRect {
+          id: rect.id,
+          page: rect.page as u32,
+          x: rect.x.into(),
+          y: rect.y.into(),
+          width: rect.width.into(),
+          height: rect.height.into(),
+        })
+        .collect(),
+    })
+  }
+}
+
 pub struct PdfMeasureTask(pub(crate) PdfJob);
 
 impl Work for PdfMeasureTask {
@@ -145,7 +180,7 @@ impl Work for PdfMeasureTask {
   type JsValue = PdfMeasuredSize;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    let document = self.0.document(warnings)?;
+    let document = self.0.document(Pass::Render, warnings)?;
 
     document
       .measure(&self.0.fonts, &self.0.state.cache, warnings)
@@ -186,7 +221,7 @@ impl Work for PdfNeedsTask {
   type JsValue = RenderNeeds;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    let document = self.job.document(warnings)?;
+    let document = self.job.document(Pass::Needs, warnings)?;
 
     document
       .needs(&self.job.fonts, &self.job.state.cache, warnings)

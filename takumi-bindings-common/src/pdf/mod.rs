@@ -18,7 +18,7 @@ use takumi_pdf::{
   Attachment, MeasureOptions, PageOverride, PageRange, PageRules, PdfMetadata, PdfOptions,
   PdfStandard, Tagging, UncoveredText,
 };
-pub use takumi_pdf::{Band, MeasuredSize};
+pub use takumi_pdf::{Band, MeasuredSize, RenderedPdf};
 
 use crate::{
   append_css,
@@ -89,6 +89,53 @@ impl<B> Document<B> {
     })
   }
 
+  /// The document ready for the PDF writer.
+  fn into_options<'f>(
+    self,
+    fonts: &'f Fonts,
+    cache: &Cache,
+    warnings: &Warnings,
+  ) -> Result<PdfOptions<'f>, String> {
+    let options = self.options;
+    let (viewport, page) = options.geometry()?;
+
+    Ok(PdfOptions {
+      viewport,
+      fonts,
+      node: self.node,
+      stylesheet: stylesheet(warnings, cache, options.css, Vec::new())
+        .map_err(|error| error.to_string())?,
+      images: decode_images(warnings, cache, &options.images.unwrap_or_default()),
+      grapheme_images: options.grapheme_images.unwrap_or_default(),
+      cache: cache.clone(),
+      page,
+      page_ranges: options
+        .page_ranges
+        .map(|ranges| ranges.into_iter().map(PageRange::from).collect()),
+      background_color: page_background(options.background_color.as_deref())?,
+      header: self.header,
+      footer: self.footer,
+      pages: self.pages,
+      font_families: options.font_families.map(FontFamily::from_names),
+      lang: parse_lang(options.lang.as_deref()).map_err(|error| error.to_string())?,
+      metadata: options.metadata.map(PdfMetadata::try_from).transpose()?,
+      producer: None,
+      outline: options.outline.unwrap_or(false),
+      standard: options.pdfa.map(PdfStandard::from).unwrap_or_default(),
+      tagged: options.tagged.map(Tagging::from).unwrap_or_default(),
+      attachments: options
+        .attachments
+        .unwrap_or_default()
+        .into_iter()
+        .map(Attachment::try_from)
+        .collect::<Result<_, _>>()?,
+      uncovered_text: options
+        .uncovered_text
+        .map(UncoveredText::from)
+        .unwrap_or_default(),
+    })
+  }
+
   /// The document as PDF bytes, drawn with `fonts`.
   pub fn render(
     self,
@@ -96,48 +143,19 @@ impl<B> Document<B> {
     cache: &Cache,
     warnings: &Warnings,
   ) -> Result<Vec<u8>, String> {
-    let options = self.options;
-    let (viewport, page) = options.geometry()?;
+    takumi_pdf::render(self.into_options(fonts, cache, warnings)?, warnings)
+      .map_err(|error| error.to_string())
+  }
 
-    takumi_pdf::render(
-      PdfOptions {
-        viewport,
-        fonts,
-        node: self.node,
-        stylesheet: stylesheet(warnings, cache, options.css, Vec::new())
-          .map_err(|error| error.to_string())?,
-        images: decode_images(warnings, cache, &options.images.unwrap_or_default()),
-        grapheme_images: options.grapheme_images.unwrap_or_default(),
-        cache: cache.clone(),
-        page,
-        page_ranges: options
-          .page_ranges
-          .map(|ranges| ranges.into_iter().map(PageRange::from).collect()),
-        background_color: page_background(options.background_color.as_deref())?,
-        header: self.header,
-        footer: self.footer,
-        pages: self.pages,
-        font_families: options.font_families.map(FontFamily::from_names),
-        lang: parse_lang(options.lang.as_deref()).map_err(|error| error.to_string())?,
-        metadata: options.metadata.map(PdfMetadata::try_from).transpose()?,
-        producer: None,
-        outline: options.outline.unwrap_or(false),
-        standard: options.pdfa.map(PdfStandard::from).unwrap_or_default(),
-        tagged: options.tagged.map(Tagging::from).unwrap_or_default(),
-        attachments: options
-          .attachments
-          .unwrap_or_default()
-          .into_iter()
-          .map(Attachment::try_from)
-          .collect::<Result<_, _>>()?,
-        uncovered_text: options
-          .uncovered_text
-          .map(UncoveredText::from)
-          .unwrap_or_default(),
-      },
-      warnings,
-    )
-    .map_err(|error| error.to_string())
+  /// The PDF and its layout from the same render.
+  pub fn render_document(
+    self,
+    fonts: &Fonts,
+    cache: &Cache,
+    warnings: &Warnings,
+  ) -> Result<RenderedPdf, String> {
+    takumi_pdf::render_document(self.into_options(fonts, cache, warnings)?, warnings)
+      .map_err(|error| error.to_string())
   }
 
   /// The main tree's laid-out size in CSS px.

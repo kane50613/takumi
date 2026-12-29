@@ -1,3 +1,4 @@
+use crate::resources::cache::Allocation;
 use std::{borrow::Cow, str::FromStr};
 
 use crate::diagnostics::{Warning, WarningKind, Warnings};
@@ -101,6 +102,36 @@ pub(in crate::style) struct DroppedObjectValue {
 }
 
 impl StyleDeclarationBlock {
+  /// The storage of its lists, without the text in them.
+  pub(crate) fn list_bytes(&self) -> usize {
+    self.declarations.allocated_bytes()
+      + self.important.0.allocated_bytes()
+      + self.element_state.allocated_bytes()
+      + self.ignored.allocated_bytes()
+      + Warning::list_bytes(&self.warnings)
+  }
+
+  /// What the block retains outside itself.
+  pub(crate) fn heap_bytes(&self) -> usize {
+    let declarations = self.declarations.iter().map(|value| match value {
+      StyleDeclaration::CustomProperty(name, value) => name.capacity() + value.capacity(),
+      _ => value
+        .deferred()
+        .map_or(0, |deferred| deferred.specified_value.capacity()),
+    });
+    let element_state = self.element_state.iter().map(|name| name.len());
+    let ignored = self
+      .ignored
+      .iter()
+      .map(|ignored| ignored.property.capacity() + ignored.value.capacity());
+
+    self.list_bytes()
+      + declarations
+        .chain(element_state)
+        .chain(ignored)
+        .sum::<usize>()
+  }
+
   fn from_parsed_declarations(declarations: ParsedDeclarations, important: bool) -> Self {
     let mut block = Self::default();
     block.append_parsed_declarations(declarations, important);
@@ -126,7 +157,7 @@ impl StyleDeclarationBlock {
 
   /// Reserves room for `additional` more declarations.
   pub(crate) fn reserve(&mut self, additional: usize) {
-    self.declarations.reserve(additional);
+    self.declarations.reserve_exact(additional);
   }
 
   /// Appends a declaration and records whether it was important.
@@ -329,6 +360,17 @@ impl StyleDeclarationBlock {
     self.declarations.extend(other.declarations);
     self.ignored.extend(other.ignored);
     self.warnings.extend(other.warnings);
+  }
+
+  /// Copies a shared preset straight into the cascade, including custom preset importance.
+  pub(crate) fn append_shared(&mut self, other: &Self) {
+    self.extend_element_state(other.element_state.iter().map(Box::as_ref));
+    self
+      .important
+      .append(self.declarations.len(), &other.important);
+    self.declarations.extend(other.declarations.iter().cloned());
+    self.ignored.extend(other.ignored.iter().cloned());
+    self.warnings.extend(other.warnings.iter().cloned());
   }
 
   /// Iterates over the declarations in source order.

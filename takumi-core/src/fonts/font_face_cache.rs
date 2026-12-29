@@ -19,6 +19,10 @@ use super::{
 
 /// The key a family name looks up under, as Blink's `DeprecatedCaseFoldingHashTraits` compares.
 pub(crate) fn fold_family_name(family: &str) -> String {
+  if family.is_ascii() {
+    return family.to_ascii_lowercase();
+  }
+
   family.chars().flat_map(char::to_lowercase).collect()
 }
 
@@ -47,12 +51,30 @@ struct SegmentedFacesByFamily {
 }
 
 /// Blink's `FontFaceCache::CapabilitiesSet`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct CapabilitiesSet {
   map: Vec<CssSegmentedFontFace>,
 }
 
 impl FontFaceCache {
+  #[cfg(feature = "font-face")]
+  pub(super) fn heap_bytes(&self) -> usize {
+    let families = &self.segmented_faces.map;
+    families.capacity() * size_of::<(String, CapabilitiesSet)>()
+      + families
+        .iter()
+        .map(|(name, set)| {
+          name.capacity()
+            + set.map.capacity() * size_of::<CssSegmentedFontFace>()
+            + set
+              .map
+              .iter()
+              .map(CssSegmentedFontFace::heap_bytes)
+              .sum::<usize>()
+        })
+        .sum::<usize>()
+  }
+
   /// Blink's `AddFontFace`.
   pub(crate) fn add_font_face(&mut self, font_face: Arc<FontFace>) {
     debug_assert!(font_face.get_font_selection_capabilities().is_valid());
@@ -103,7 +125,9 @@ impl SegmentedFacesByFamily {
     self
       .map
       .entry(fold_family_name(&font_face.family))
-      .or_default()
+      .or_insert_with(|| CapabilitiesSet {
+        map: Vec::with_capacity(1),
+      })
       .add_font_face(font_face);
   }
 

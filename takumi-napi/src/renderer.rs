@@ -18,7 +18,7 @@ use crate::{
   map_error,
   measure_task::MeasureTask,
   needs_task::{AnimationNeedsTask, NeedsTask},
-  pdf_task::{PdfJob, PdfMeasureTask, PdfNeedsTask, PdfRenderTask},
+  pdf_task::{PdfJob, PdfLayoutTask, PdfMeasureTask, PdfNeedsTask, PdfRenderTask},
   read_font, read_options,
   render_animation_task::{AnimationInput, RenderAnimationTask},
   render_job::RenderJob,
@@ -183,6 +183,35 @@ impl RenderNeeds {
   }
 }
 
+/// One named fragment on an output page, in points.
+#[napi(object, object_from_js = false)]
+pub struct PdfRect {
+  /// The element id.
+  pub id: String,
+  /// One-based output page.
+  pub page: u32,
+  /// Left edge.
+  pub x: f64,
+  /// Top edge.
+  pub y: f64,
+  /// Horizontal extent.
+  pub width: f64,
+  /// Vertical extent.
+  pub height: f64,
+}
+
+/// The PDF with its layout.
+#[napi(object, object_from_js = false)]
+pub struct PdfOutput {
+  /// PDF bytes.
+  #[napi(ts_type = "Uint8Array<ArrayBuffer>")]
+  pub data: Uint8Array,
+  /// Pages in the file.
+  pub page_count: u32,
+  /// Named fragments on the pages in the file.
+  pub rects: Vec<PdfRect>,
+}
+
 /// A PDF document's laid-out size in CSS px.
 #[napi(object)]
 pub struct PdfMeasuredSize {
@@ -289,6 +318,12 @@ impl Renderer {
     signal: Option<AbortSignal>,
   ) -> Result<AsyncTask<LoadFontTask>> {
     self.load_font(env, font, Some(key), Retention::Evictable, lease, signal)
+  }
+
+  /// A hash of a font's bytes, by which its key finds it again in another buffer.
+  #[napi(js_name = "hashFont")]
+  pub fn hash_font(&self, data: &[u8]) -> f64 {
+    takumi_bindings_common::hash_font(data)
   }
 
   /// The families a registration under `key` added, while the renderer holds its file. Leases the
@@ -534,6 +569,24 @@ impl Renderer {
   ) -> Result<AsyncTask<Reported<PdfRenderTask>>> {
     Reported::start(env, options, signal, |warnings| {
       Ok(PdfRenderTask(self.pdf_job(source, options, warnings)?))
+    })
+  }
+
+  /// Renders a document and reports its layout, for `takumi-pdf`.
+  #[napi(
+    js_name = "renderPdfWithLayout",
+    ts_args_type = "source: Node | string | { json: string }, options?: PdfOptions, signal?: AbortSignal",
+    ts_return_type = "Promise<PdfOutput>"
+  )]
+  pub fn render_pdf_with_layout(
+    &self,
+    env: Env,
+    source: Either<String, Object>,
+    options: Option<Object>,
+    signal: Option<AbortSignal>,
+  ) -> Result<AsyncTask<Reported<PdfLayoutTask>>> {
+    Reported::start(env, options, signal, |warnings| {
+      Ok(PdfLayoutTask(self.pdf_job(source, options, warnings)?))
     })
   }
 

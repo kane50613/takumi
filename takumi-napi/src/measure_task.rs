@@ -1,4 +1,5 @@
 use napi::bindgen_prelude::*;
+use takumi_bindings_common::source_cache::Pass;
 use takumi_core::diagnostics::Warnings;
 use takumi_raster::measure;
 
@@ -11,7 +12,7 @@ impl Work for MeasureTask {
   type JsValue = MeasuredNode;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    measure(self.0.raster(warnings)?, warnings).map_err(map_error)
+    measure(self.0.raster(Pass::Render, warnings)?, warnings).map_err(map_error)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

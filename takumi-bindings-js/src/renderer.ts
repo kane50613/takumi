@@ -1,11 +1,10 @@
-import {
-  type CacheMode,
-  type FetchOptions,
-  fontFromUrl,
-  type GenericFontFamily,
-  type ImageFetchCache,
+import type {
+  CacheMode,
+  FetchOptions,
+  GenericFontFamily,
+  ImageFetchCache,
 } from "@takumi-rs/helpers";
-import { defaultStore, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
+import { defaultStore, fetchImagesSettled, fontFromUrl } from "@takumi-rs/helpers/renderer";
 import type { JsonSource } from "./node-source";
 import type { ListedFont, PrepareExtras } from "./prepared";
 import { type WarningOptions, warnFontLoadFailed } from "./warning";
@@ -309,6 +308,8 @@ export async function resolveImageLoaders(images: ImagesInput): Promise<ImageSou
  * @internal
  */
 export type FontBackend<TFamily extends RegisteredFamilyLike> = {
+  /** A hash of a font's bytes, which keys a font passed as bytes. */
+  hashFont(data: Uint8Array): number;
   /** Registers a font under `key`; it is never evicted. */
   registerFont(font: Font, key: string): Awaitable<TFamily[]>;
   /** Registers a font a render's `fonts` list loaded under `key`, its file leased to `lease`. */
@@ -382,29 +383,6 @@ export function downloadStore(
   fetch: FetchOptions["fetch"],
 ): ReturnType<typeof defaultStore> | null {
   return fetch === undefined ? defaultStore() : null;
-}
-
-/**
- * A 53-bit hash of `bytes` with their length, after
- * [cyrb53](https://github.com/bryc/code/blob/master/jshash/experimental/cyrb53.js).
- */
-function hashBytes(bytes: Uint8Array): string {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-
-  for (let index = 0; index < bytes.length; index++) {
-    const byte = bytes[index] ?? 0;
-
-    h1 = Math.imul(h1 ^ byte, 2654435761);
-    h2 = Math.imul(h2 ^ byte, 1597334677);
-  }
-
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
-  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
-  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-
-  return `${bytes.length}:${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`;
 }
 
 /**
@@ -639,7 +617,8 @@ export class FontRegistry<TFamily extends RegisteredFamilyLike> {
       return known;
     }
 
-    const assigned = `buffer:${hashBytes(asView(buffer))}`;
+    const view = asView(buffer);
+    const assigned = `buffer:${view.length}:${this.backend.hashFont(view)}`;
 
     this.bufferKeys.set(buffer, assigned);
 

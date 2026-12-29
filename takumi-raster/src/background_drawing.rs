@@ -233,7 +233,7 @@ pub(crate) fn rasterize_layers(
   let Some(pixmap) = Pixmap::from_vec(composed, pixmap_size) else {
     return Ok(None);
   };
-  Ok(Some(BackgroundTile::Pixmap(Arc::new(pixmap))))
+  Ok(Some(BackgroundTile::Pixmap(pixmap)))
 }
 
 pub(crate) struct ColorTile {
@@ -347,7 +347,7 @@ impl<'a> SampledBitmapView<'a> {
 
 pub(crate) enum BackgroundTile {
   Gradient(GradientTile),
-  Pixmap(Arc<Pixmap>),
+  Pixmap(Pixmap),
   SampledBitmap {
     source: Arc<ImageBuffer>,
     width: u32,
@@ -375,7 +375,7 @@ impl BackgroundTile {
 
   fn into_raster(self) -> Self {
     match self.rasterize() {
-      Some(pixmap) => Self::Pixmap(Arc::new(pixmap)),
+      Some(pixmap) => Self::Pixmap(pixmap),
       None => self,
     }
   }
@@ -405,7 +405,7 @@ impl BackgroundTile {
   pub(crate) fn get_pixel(&self, x: u32, y: u32) -> [u8; 4] {
     match self {
       Self::Gradient(t) => t.get_pixel(x, y),
-      Self::Pixmap(t) => PaintSource::from(t.as_ref()).get_pixel(x, y),
+      Self::Pixmap(t) => PaintSource::from(t).get_pixel(x, y),
       Self::SampledBitmap { .. } => self
         .sampled_bitmap_view()
         .map_or([0; 4], |view| view.sample(x, y)),
@@ -510,7 +510,7 @@ fn render_tile(
 
           Pixmap::try_from(buffer.as_ref())
             .ok()
-            .map(|pixmap| BackgroundTile::Pixmap(Arc::new(pixmap)))
+            .map(BackgroundTile::Pixmap)
         }
         _ => match source.render_in_context(tile_w, tile_h, context)? {
           RenderedImage::Sampled { source, .. } => Some(BackgroundTile::SampledBitmap {
@@ -554,7 +554,7 @@ pub(crate) fn tile_layers(
 
       if let Some(pattern) = rasterize_pattern(layer.image, &tiling, pixels, context.render)? {
         resolved.push(TileLayer::whole(
-          BackgroundTile::Pixmap(Arc::new(pattern)),
+          BackgroundTile::Pixmap(pattern),
           Point {
             x: tiling.dest.left + pixels.left as f32,
             y: tiling.dest.top + pixels.top as f32,
@@ -693,9 +693,7 @@ fn rasterize_pattern(
     (_, Some((image, decoded, algorithm))) => {
       (decoded.pixmap(*image).map(PaintSource::Pixmap), *algorithm)
     }
-    (BackgroundTile::Pixmap(pixmap), None) => {
-      (Some(PaintSource::from(pixmap.as_ref())), image_rendering)
-    }
+    (BackgroundTile::Pixmap(pixmap), None) => (Some(PaintSource::from(pixmap)), image_rendering),
     (BackgroundTile::Gradient(_), None) => {
       (Some(PaintSource::BackgroundTile(&content)), image_rendering)
     }

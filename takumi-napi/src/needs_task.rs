@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
+use takumi_bindings_common::source_cache::Pass;
 use takumi_bindings_common::{
   input::{ListedFont, ListedFonts, retain_svg},
   options::RenderOptions,
@@ -53,7 +54,7 @@ impl Work for NeedsTask {
   type JsValue = RenderNeeds;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    Ok(needs(self.job.raster(warnings)?, warnings))
+    Ok(needs(self.job.raster(Pass::Needs, warnings)?, warnings))
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

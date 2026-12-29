@@ -460,7 +460,9 @@ impl PropertyId {
           input.slice_from(start).trim().to_owned(),
         )])
       }
-      Self::All => Ok(self.expand_keyword(CssWideKeyword::parse_whole_value(input)?)),
+      Self::All => Ok(smallvec![StyleDeclaration::All(
+        CssWideKeyword::parse_whole_value(input)?
+      )]),
       Self::Longhand(_) | Self::Shorthand(_) => {
         if let Ok(keyword) = input.try_parse(CssWideKeyword::parse_whole_value) {
           return Ok(self.expand_keyword(keyword));

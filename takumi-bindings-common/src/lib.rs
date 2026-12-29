@@ -55,7 +55,7 @@ use renderer::CacheStats;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "wasm")]
 use serde_wasm_bindgen::{from_value, to_value};
-use source_cache::ParsedSource;
+use source_cache::{ParsedSource, Pass};
 #[cfg(feature = "wasm")]
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -423,6 +423,12 @@ impl FontStore {
   }
 }
 
+/// A hash of a font's bytes, by which a renderer finds the font again in another buffer. It has the 53
+/// bits a JavaScript number holds.
+pub fn hash_font(data: &[u8]) -> f64 {
+  (FontSource::hash(data) >> 11) as f64
+}
+
 /// `error` as the JavaScript error a wasm binding throws.
 #[cfg(feature = "wasm")]
 fn js_error(error: impl Display) -> js_sys::Error {
@@ -478,13 +484,13 @@ impl Scenes {
   pub fn read<S, C: Default, E>(
     scenes: impl IntoIterator<Item = (S, u32)>,
     css: Option<Vec<CssSource>>,
-    read: impl Fn(S, &C) -> Result<ParsedSource, E>,
+    read: impl Fn(S, &C, Pass) -> Result<ParsedSource, E>,
   ) -> Result<Self, E> {
     let mut document_css = Vec::new();
     let nodes = scenes
       .into_iter()
       .map(|(source, duration_ms)| {
-        let (node, css) = read(source, &C::default())?;
+        let (node, css) = read(source, &C::default(), Pass::Render)?;
 
         document_css.extend(css);
 

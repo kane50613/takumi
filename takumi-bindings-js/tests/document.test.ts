@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { isNode } from "@takumi-rs/helpers";
+import { defaultStylePresets } from "@takumi-rs/helpers/jsx";
+import { toNativeSource } from "../src/node-source";
 import { resolveDocument } from "../src/document";
 import { lazy, sheetsOf } from "../src/wasm-renderer";
 
@@ -31,4 +33,33 @@ test("lazy creates its value once", () => {
   const value = lazy(() => ++made);
 
   expect([value(), value()]).toEqual([1, 1]);
+});
+
+test("only unchanged built-in presets cross as tag names", async () => {
+  const { node } = await resolveDocument(createElement("div"));
+  if (typeof node === "string") {
+    throw new Error("expected a node");
+  }
+  expect(node.preset).toBe(defaultStylePresets.div);
+  expect(node.preset).toEqual({ display: "block" });
+  const wire = () => {
+    const source = toNativeSource(node);
+    if (typeof source === "string" || !("json" in source)) {
+      throw new Error("expected JSON");
+    }
+    return source.json;
+  };
+  expect(wire()).toContain('"preset":"div"');
+  const preset = defaultStylePresets.div;
+  if (!preset) {
+    throw new Error("missing div preset");
+  }
+  try {
+    preset.display = "flex";
+    expect(wire()).toContain('"preset":{"display":"flex"}');
+  } finally {
+    preset.display = "block";
+  }
+  node.preset = { display: "block" };
+  expect(wire()).toContain('"preset":{"display":"block"}');
 });

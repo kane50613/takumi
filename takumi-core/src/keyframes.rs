@@ -80,7 +80,7 @@ impl<'de> Deserialize<'de> for KeyframesVec {
       where
         A: SeqAccess<'de>,
       {
-        let mut rules = Vec::with_capacity(access.size_hint().unwrap_or(0));
+        let mut rules = Vec::new();
         while let Some(rule) = access.next_element::<KeyframesRule>()? {
           rules.push(rule);
         }
@@ -126,7 +126,7 @@ where
   A: MapAccess<'de>,
   V: Deserialize<'de>,
 {
-  let mut entries = Vec::with_capacity(access.size_hint().unwrap_or(0));
+  let mut entries = Vec::new();
 
   while let Some(entry) = access.next_entry::<String, V>()? {
     entries.push(entry);
@@ -242,7 +242,13 @@ fn unsupported_keyframe_selector(selector: &str) -> String {
 mod tests {
   use std::assert_matches;
 
-  use serde::Deserialize;
+  use serde::{
+    Deserialize,
+    de::{
+      DeserializeSeed, MapAccess, SeqAccess,
+      value::{Error, MapAccessDeserializer, SeqAccessDeserializer},
+    },
+  };
   use serde_json::from_value;
 
   use super::{deserialize_keyframes, deserialize_optional_keyframes};
@@ -250,6 +256,52 @@ mod tests {
     diagnostics::Warnings,
     style::{KeyframesRule, StyleSheet},
   };
+
+  /// A list or map that states more entries than memory holds and has none.
+  struct Overstated;
+
+  impl<'de> SeqAccess<'de> for Overstated {
+    type Error = Error;
+
+    fn next_element_seed<T: DeserializeSeed<'de>>(
+      &mut self,
+      _seed: T,
+    ) -> Result<Option<T::Value>, Error> {
+      Ok(None)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+      Some(usize::MAX)
+    }
+  }
+
+  impl<'de> MapAccess<'de> for Overstated {
+    type Error = Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+      &mut self,
+      _seed: K,
+    ) -> Result<Option<K::Value>, Error> {
+      Ok(None)
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, _seed: V) -> Result<V::Value, Error> {
+      unreachable!("no key was read")
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+      Some(usize::MAX)
+    }
+  }
+
+  #[test]
+  fn keyframes_reserve_nothing_for_a_stated_length() {
+    let list = deserialize_keyframes(SeqAccessDeserializer::new(Overstated));
+    let map = deserialize_keyframes(MapAccessDeserializer::new(Overstated));
+
+    assert_eq!(list, Ok(Vec::new()));
+    assert_eq!(map, Ok(Vec::new()));
+  }
 
   #[derive(Debug, Deserialize)]
   struct KeyframesDocument {

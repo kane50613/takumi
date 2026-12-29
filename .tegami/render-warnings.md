@@ -40,6 +40,6 @@ The Rust backends now take a warning list. Pass the same list through HTML parsi
 +let pdf = pdf?;
 ```
 
-Pass the list to `render`, `measure`, `needs`, `render_animation`, `write_animation`, `uncovered_characters`, `parse_html`, `paint_tree` and `paint_tree_needs` as the last argument. For `render_pages`, pass it before the page callback. A standalone `RenderContext` owns a fresh list. Call `context.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
+Pass the list to `render`, `render_document`, `measure`, `needs`, `render_animation`, `write_animation`, `uncovered_characters`, `parse_html`, `paint_tree` and `paint_tree_needs` as the last argument. For `render_pages`, pass it before the page callback. A standalone `RenderContext` owns a fresh list. Call `context.warnings().take()` to read it or pass an existing list with `.warnings(warnings.clone())`.
 
-For an animated image, replace `frame_at_time_covering(time, width, height, scaling)` with `sample(time, width, height, scaling, warnings).0`. The second tuple item gives the time of the next frame.
+For an animated image, replace `frame_at_time_covering(time, width, height, scaling)` with `sample(time, width, height, scaling, None, warnings).0`. The second tuple item gives the time of the next frame.

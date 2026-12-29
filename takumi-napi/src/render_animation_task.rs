@@ -77,7 +77,7 @@ impl AnimationInput {
     let Scenes { nodes, css } = Scenes::read(
       scenes,
       css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      |source, cache| source.into_parts(cache, warnings),
+      |source, cache, pass| source.into_parts(cache, pass, warnings),
     )?;
     let stylesheet = stylesheet(
       warnings,

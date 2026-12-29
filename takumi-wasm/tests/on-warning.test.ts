@@ -127,11 +127,26 @@ test("a GIF whose second frame has an invalid code falls back silently", async (
   }
 });
 
-test("SVG export keeps the first GIF frame at later render times", async () => {
+test("SVG export selects the second GIF frame at 100 ms", async () => {
   const data = twoFrameGif("4c");
   const node: Node = { type: "image", width: 24, height: 24, src: "two.gif" };
   const options = { ...size, images: [{ src: "two.gif", data }] };
   const later = { ...options, timeMs: 100 };
   expect(await renderer.render(node, later)).not.toEqual(await renderer.render(node, options));
-  expect(await renderer.renderSvg(node, later)).toEqual(await renderer.renderSvg(node, options));
+  expect(await renderer.renderSvg(node, later)).not.toEqual(
+    await renderer.renderSvg(node, options),
+  );
+});
+
+test("an explicit monospace request warns even after a code preset", async () => {
+  const messages: string[] = [];
+  await new Renderer().render('<code>a</code><p style="font-family: monospace">b</p>', {
+    ...size,
+    onWarning: ({ code, message }) => {
+      if (code === "unresolved-font-family") {
+        messages.push(message);
+      }
+    },
+  });
+  expect(messages).toEqual([expect.stringContaining('generic: "monospace"')]);
 });

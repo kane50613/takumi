@@ -53,6 +53,7 @@ fn gif_transparency_past_256_colors() {
       SIZE,
       SIZE,
       ImageScalingAlgorithm::Auto,
+      None,
       &takumi_core::diagnostics::Warnings::empty(),
     )
     .0;

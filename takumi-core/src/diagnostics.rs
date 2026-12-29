@@ -5,6 +5,7 @@ use std::{
   cell::RefCell,
   fmt,
   hash::{BuildHasher, Hash},
+  ops::Deref,
   rc::Rc,
   sync::{
     Arc,
@@ -15,6 +16,7 @@ use std::{
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use crate::layout::omissions::{element, excerpt, shortened};
+use crate::resources::cache::Allocation;
 
 /// Something a render could not draw as its source asks, and went on without. Its text is written
 /// when it is displayed. Clones are the same warning.
@@ -206,9 +208,11 @@ impl Warning {
     !self.0.printed.swap(true, Ordering::Relaxed)
   }
 
-  /// The bytes a cache holds for it.
-  pub(crate) fn heap_bytes(&self) -> usize {
-    size_of::<Self>() + 2 * size_of::<usize>() + size_of::<Fact>() + self.0.kind.text_bytes()
+  /// The collection owns its slots. Each warning also retains an Arc and its text.
+  pub(crate) fn list_bytes(list: &(impl Allocation + Deref<Target = [Self]>)) -> usize {
+    list.iter().fold(list.allocated_bytes(), |bytes, warning| {
+      bytes.saturating_add(2 * size_of::<usize>() + size_of::<Fact>() + warning.0.kind.text_bytes())
+    })
   }
 }
 
@@ -289,6 +293,11 @@ impl fmt::Display for WarningKind {
         f,
         "Failed to decode frame {frame} of an animated image: {error}"
       ),
+      Self::ImageDecodeFailed {
+        src: None,
+        frame: None,
+        error,
+      } if !error.is_empty() => write!(f, "Failed to decode the image, so it is left out: {error}"),
       Self::ImageDecodeFailed {
         src: None,
         frame: None,

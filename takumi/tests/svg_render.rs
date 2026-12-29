@@ -266,3 +266,65 @@ fn filtered_inline_svg_embeds_as_a_standalone_document() {
   assert!(embedded.contains(r#" xmlns="http://www.w3.org/2000/svg""#));
   assert!(embedded.contains(r#" xmlns:xlink="http://www.w3.org/1999/xlink""#));
 }
+
+/// `cc::ImageAnimationController` shows a frame until its duration has passed, then the next one.
+#[test]
+fn animated_image_uses_the_frame_at_the_svg_time() {
+  let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+  // One black pixel for 100 ms, then a white one for 100 ms.
+  for pixel in [0x44, 0x4c] {
+    gif.extend_from_slice(b"\x21\xf9\x04\0\x0a\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02");
+    gif.extend_from_slice(&[pixel, 1, 0]);
+  }
+  gif.push(0x3b);
+  let fonts = Fonts::default();
+  let image = ImageSource::from_bytes(&gif).expect("two valid frames");
+  let draw = |node: Node, time_ms: u64| {
+    render(
+      SvgOptions::builder()
+        .node(node)
+        .images([("a.gif".into(), image.clone())].into())
+        .viewport(Viewport::new((1, 1)))
+        .time_ms(time_ms)
+        .fonts(&fonts)
+        .build(),
+    )
+    .expect("render svg")
+  };
+
+  for node in [Node::image("a.gif"), Node::image(gif)] {
+    for (time_ms, color) in [(99, 0), (100, 255)] {
+      let svg = draw(node.clone(), time_ms);
+
+      assert_eq!(
+        pixel(&rasterize_svg(svg, 1, 1), 0, 0),
+        [color, color, color, 255]
+      );
+    }
+  }
+  fs::write(
+    generated_path("svg_export_animation.svg"),
+    draw(Node::image("a.gif"), 100),
+  )
+  .expect("write golden");
+}
+
+#[test]
+fn an_image_of_raw_pixels_is_drawn() {
+  let fonts = Fonts::default();
+  let red = RgbaImage::new(vec![255, 0, 0, 255], 1, 1, false).expect("one pixel");
+  let svg = render(
+    SvgOptions::builder()
+      .node(Node::image(ImageData {
+        src: ImageSourceInput::Rgba(red),
+        width: None,
+        height: None,
+      }))
+      .viewport(Viewport::new((1, 1)))
+      .fonts(&fonts)
+      .build(),
+  )
+  .expect("render svg");
+
+  assert_eq!(pixel(&rasterize_svg(svg, 1, 1), 0, 0), [255, 0, 0, 255]);
+}

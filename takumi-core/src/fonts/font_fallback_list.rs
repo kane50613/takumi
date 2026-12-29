@@ -74,6 +74,8 @@ pub(crate) struct FontFallbackList {
   primary_with_digit_zero: OnceCell<Option<Rc<SimpleFontData>>>,
   /// Whether the registry the list resolved from holds a pending face.
   has_pending_faces: bool,
+  /// A preset and an explicit request can share the list. Only the latter should warn.
+  pub(crate) missing_monospace: bool,
 }
 
 impl FontFallbackList {
@@ -130,6 +132,13 @@ impl FontFallbackList {
       primary_with_space: OnceCell::new(),
       primary_with_digit_zero: OnceCell::new(),
       has_pending_faces: fonts.has_pending_faces(),
+      missing_monospace: key
+        .family
+        .tokens()
+        .contains(&FontFamilyToken::Generic(GenericFamilyType::Monospace))
+        && fonts
+          .missing_requested_families(key, false)
+          .any(|family| family == "monospace"),
     };
 
     Self::report_missing_families(

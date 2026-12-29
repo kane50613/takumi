@@ -227,7 +227,8 @@ impl SvgLayout<'_> {
 
     match source {
       Source::Bitmap(data) => {
-        let (width, height) = bitmap_dimensions(&data)?.ok()?;
+        let (width, height) =
+          bitmap_dimensions(&data, self.styles.root_context().cache().image_limits())?.ok()?;
         let size = positive_size(width as f32, height as f32)?;
 
         Some((
@@ -260,7 +261,8 @@ impl SvgLayout<'_> {
 
   #[cfg(feature = "gif")]
   fn gif_content(&mut self, data: Vec<u8>) -> Option<(PictureContent, Size<f32>)> {
-    let (width, height) = gif_dimensions(&data).ok()?;
+    let limits = self.styles.root_context().cache().image_limits();
+    let (width, height) = gif_dimensions(&data, limits).ok()?;
     let size = positive_size(width as f32, height as f32)?;
 
     // A frame decodes to four bytes a pixel.
@@ -274,8 +276,10 @@ impl SvgLayout<'_> {
 
     let mut first = None;
 
-    let decoded =
-      decode_gif_frames(&data, 0, Some(1), None, &mut |frame| first = Some(frame)).is_ok();
+    let decoded = decode_gif_frames(&data, limits, 0, Some(1), None, &mut |frame| {
+      first = Some(frame)
+    })
+    .is_ok();
     let image = first
       .filter(|_| decoded)
       .map(|frame| Rc::new(SvgImageData::Bitmap(Arc::unwrap_or_clone(frame))));

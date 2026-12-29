@@ -163,6 +163,7 @@ fn bench_last_frame(c: &mut Criterion) {
                 SIZE,
                 SIZE,
                 ImageScalingAlgorithm::Auto,
+                None,
                 &takumi_core::diagnostics::Warnings::empty(),
               )
               .0,

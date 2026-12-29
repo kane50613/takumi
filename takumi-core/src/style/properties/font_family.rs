@@ -74,11 +74,13 @@ pub struct FontFamily {
   /// Unique to the stack it was built as, and shared by every clone of it.
   id: u64,
   tokens: Arc<[FontFamilyToken]>,
+  /// Whether an element's default style set it, not the author.
+  is_preset: bool,
 }
 
 impl PartialEq for FontFamily {
   fn eq(&self, other: &Self) -> bool {
-    self.tokens == other.tokens
+    self.is_preset == other.is_preset && self.tokens == other.tokens
   }
 }
 
@@ -117,7 +119,18 @@ impl FontFamily {
     Self {
       id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
       tokens: tokens.into(),
+      is_preset: false,
     }
+  }
+
+  /// Whether an element's default style set it, not the author.
+  pub(crate) fn is_preset(&self) -> bool {
+    self.is_preset
+  }
+
+  /// Marks the stack as an element's default style's.
+  pub(crate) fn mark_preset(&mut self) {
+    self.is_preset = true;
   }
 
   /// Names the stack it was built as, which every clone of it shares.

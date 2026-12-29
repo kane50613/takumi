@@ -12,6 +12,7 @@
 
 use std::fmt::Display;
 
+use js_sys::{Object, Uint8Array};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_wasm_bindgen::{from_value, preserve, to_value};
 use takumi_bindings_common::{
@@ -19,6 +20,7 @@ use takumi_bindings_common::{
   pdf::{Band, Document, PdfRenderOptions},
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
+  source_cache::Pass,
   warning::Reporter,
   wasm_renderer,
 };
@@ -63,6 +65,17 @@ extern "C" {
   #[wasm_bindgen(typescript_type = "PdfRenderOptions")]
   pub type PdfRenderOptionsType;
 
+  /// PDF bytes and layout.
+  #[wasm_bindgen(typescript_type = "PdfOutput")]
+  pub type PdfOutputType;
+
+  #[wasm_bindgen(method, setter)]
+  fn set_data(this: &PdfOutputType, data: Uint8Array);
+  #[wasm_bindgen(method, setter, js_name = pageCount)]
+  fn set_page_count(this: &PdfOutputType, count: u32);
+  #[wasm_bindgen(method, setter)]
+  fn set_rects(this: &PdfOutputType, rects: JsValue);
+
   /// JavaScript object representing measure options.
   #[wasm_bindgen(typescript_type = "MeasureOptions")]
   pub type MeasureOptionsType;
@@ -77,6 +90,16 @@ extern "C" {
   /// JavaScript list of a render's fonts, described before their bytes arrive.
   #[wasm_bindgen(typescript_type = "ListedFont[]")]
   pub type ListedFontsType;
+}
+
+#[derive(serde::Serialize)]
+struct PdfRect<'a> {
+  id: &'a str,
+  page: usize,
+  x: f32,
+  y: f32,
+  width: f32,
+  height: f32,
 }
 
 /// The size returned by [`PdfRenderer::measure`].
@@ -114,9 +137,10 @@ impl PdfRenderer {
     &self,
     node: NodeType,
     options: PdfRenderOptions<BandInput>,
+    pass: Pass,
     warnings: &Warnings,
   ) -> Result<Document<BandInput>, js_sys::Error> {
-    let source = read_source(node.into(), &self.sources, warnings)?;
+    let source = read_source(node.into(), &self.sources, pass, warnings)?;
 
     Document::read(source, options, |BandInput(value)| {
       match value.as_bool() {
@@ -125,7 +149,7 @@ impl PdfRenderer {
           "a band is a node, HTML, or false; true names nothing",
         )),
         None if value.is_string() => {
-          let (node, css) = read_source(value.clone(), &self.bands, warnings)?;
+          let (node, css) = read_source(value.clone(), &self.bands, pass, warnings)?;
 
           Ok((node.into(), css))
         }
@@ -173,9 +197,44 @@ impl PdfRenderer {
       let fonts = self.fonts.for_render(&options.font_scope);
 
       self
-        .read_document(node, options, warnings)?
+        .read_document(node, options, Pass::Render, warnings)?
         .render(&fonts, &self.cache, warnings)
         .map_err(map_error)
+    })
+  }
+
+  /// Renders a PDF with its layout.
+  #[wasm_bindgen(js_name = renderPdfWithLayout)]
+  pub fn render_with_layout(
+    &self,
+    node: NodeType,
+    options: Option<PdfRenderOptionsType>,
+  ) -> Result<PdfOutputType, js_sys::Error> {
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
+      let options: PdfRenderOptions<_> = read_options(options)?;
+      let fonts = self.fonts.for_render(&options.font_scope);
+      let rendered = self
+        .read_document(node, options, Pass::Render, warnings)?
+        .render_document(&fonts, &self.cache, warnings)
+        .map_err(map_error)?;
+      let output: PdfOutputType = Object::new().unchecked_into();
+
+      output.set_data(Uint8Array::from(rendered.bytes.as_slice()));
+      output.set_page_count(rendered.page_count as u32);
+      let rects = rendered
+        .rects
+        .iter()
+        .map(|rect| PdfRect {
+          id: &rect.id,
+          page: rect.page,
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+        })
+        .collect::<Vec<_>>();
+      output.set_rects(to_value(&rects).map_err(map_error)?);
+      Ok(output)
     })
   }
 
@@ -192,7 +251,7 @@ impl PdfRenderer {
       let options: PdfRenderOptions<_> = read_options(options)?;
       let fonts = self.fonts.for_render(&options.font_scope);
       let measured = self
-        .read_document(node, options, warnings)?
+        .read_document(node, options, Pass::Render, warnings)?
         .measure(&fonts, &self.cache, warnings)
         .map_err(map_error)?;
 
@@ -224,7 +283,7 @@ impl PdfRenderer {
         &options.font_scope,
       );
       let needs = self
-        .read_document(node, options, warnings)?
+        .read_document(node, options, Pass::Needs, warnings)?
         .needs(&fonts, &self.cache, warnings)
         .map_err(map_error)?;
 

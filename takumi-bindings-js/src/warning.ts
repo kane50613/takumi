@@ -174,6 +174,8 @@ function warnFamily(family: string, onWarning: WarningOptions["onWarning"]): voi
   warn(
     onWarning,
     "unresolved-font-family",
-    `No font provides the family "${family}". Add a font named "${family}" to \`fonts\`, or correct the name.`,
+    family === "monospace"
+      ? 'No font provides the family "monospace". Set `generic: "monospace"` for the CSS keyword or `name: "monospace"` for the quoted family.'
+      : `No font provides the family "${family}". Add a font named "${family}" to \`fonts\`, or correct the name.`,
   );
 }

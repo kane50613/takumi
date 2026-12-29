@@ -38,7 +38,9 @@ impl SvgLayout<'_> {
     id: &str,
     width: f32,
     height: f32,
+    draw_images: bool,
   ) -> Option<Arc<SvgFilter>> {
+    self.draw_filter_images = draw_images;
     let link = *self.document.last_ids.get(id)?;
     let bounds = Rect::positive_from_xywh(0.0, 0.0, width, height)?;
 
@@ -521,6 +523,8 @@ impl SvgLayout<'_> {
       "feTile" => Kind::Tile {
         input: input(self, "in"),
       },
+      // An image and a flood have the same subregion and neither reads the source graphic.
+      "feImage" if !self.draw_filter_images => Self::dummy_primitive(),
       "feImage" => self.image_primitive(fe, subregion, scope),
       "feComponentTransfer" => Kind::ComponentTransfer {
         input: input(self, "in"),

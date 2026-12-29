@@ -11,7 +11,7 @@ use takumi_core::{
   viewport::Viewport,
 };
 
-use crate::{PageMargins, PageOptions, PdfOptions, render_document, test_support::fonts};
+use crate::{PageMargins, PageOptions, PdfOptions, render_settling, test_support::fonts};
 
 thread_local! {
   static LIVE_BYTES: Cell<isize> = const { Cell::new(0) };
@@ -91,8 +91,9 @@ fn live_bytes_per_pass(source: &str, early: usize, late: usize) -> Vec<[isize; 2
     .build();
   let passes = RefCell::new(Vec::new());
 
-  render_document(
+  render_settling(
     options,
+    false,
     &|layout| {
       let pages = layout.page_count();
       let mut passes = passes.borrow_mut();

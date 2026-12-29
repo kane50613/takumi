@@ -128,6 +128,7 @@ pub fn resolve_image(src: &str, context: &RenderContext) -> ImageResult {
     return context.cache().decode_image_with_warnings(
       &decoded.bytes,
       ImageCacheMode::Auto,
+      None,
       context.warnings(),
     );
   }
@@ -137,6 +138,7 @@ pub fn resolve_image(src: &str, context: &RenderContext) -> ImageResult {
     return context.cache().decode_image_with_warnings(
       src.as_bytes(),
       ImageCacheMode::Auto,
+      None,
       context.warnings(),
     );
     #[cfg(not(feature = "svg-sizing"))]

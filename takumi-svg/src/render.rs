@@ -964,7 +964,7 @@ fn emit_cell_background(
 
 /// Emits the background `painter` paints at `frame` (color then image layers) clipped to the
 /// region selected by `background-clip`, or through `text_clip` when it has one.
-fn emit_background(
+pub(crate) fn emit_background(
   painter: &BoxPainter<'_>,
   frame: BoxFrame,
   text_clip: Option<&TextClip>,

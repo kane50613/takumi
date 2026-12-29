@@ -9,10 +9,10 @@ use takumi_core::html::{FromHtmlOptions, parse_html};
 use takumi_core::layout::node::Node;
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::source_cache::{ParsedSource, SourceCache, SourceKind};
+use crate::source_cache::{ParsedSource, Pass, SourceCache, SourceKind};
 
-/// The source text and the node tree object a wasm renderer read last, so a render after `needs`
-/// reads each once. Reading the last tree object again returns its earlier parse, so it must not change.
+/// Each call owns a fresh root object. Its needs pass and render share that object,
+/// so edits to its children after preparation cannot change the parsed tree.
 #[derive(Default)]
 pub struct JsSourceCache {
   texts: SourceCache,
@@ -48,12 +48,13 @@ impl JsSourceCache {
 pub fn read_source(
   source: JsValue,
   sources: &JsSourceCache,
+  pass: Pass,
   output: &Warnings,
 ) -> Result<ParsedSource, Error> {
   if let Some(html) = source.as_string() {
     return sources
       .texts
-      .parse(SourceKind::Html, &html, output, |html, warnings| {
+      .parse(SourceKind::Html, html, pass, output, |html, warnings| {
         let parsed = parse_html(html, FromHtmlOptions::default(), warnings).map_err(error)?;
 
         Ok((parsed.node, parsed.css))
@@ -66,7 +67,7 @@ pub fn read_source(
   {
     return sources
       .texts
-      .parse(SourceKind::Json, &json, output, |json, warnings| {
+      .parse(SourceKind::Json, json, pass, output, |json, warnings| {
         let tree = JSON::parse(json).map_err(JsCast::unchecked_into::<Error>)?;
 
         Ok((

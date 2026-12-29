@@ -85,6 +85,9 @@ name = "integration"
 path = "tests/integration.rs"
 
 [[test]]
+name = "cache_weights"
+
+[[test]]
 name = "memory_retention"
 
 [[test]]

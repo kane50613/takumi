@@ -39,14 +39,16 @@ pub(crate) fn reads_layout(node: &Node) -> bool {
 }
 
 /// Lays `root` out a page at a time and calls `visit` with the stream and each page once `settle`
-/// says it is settled. Returns the pages the layout came to.
+/// says it is settled. `markers` is [`PageWindows::with_markers`]'s. Returns the pages the layout
+/// came to.
 pub(crate) fn walk_pages(
   root: &RenderNode,
   sizer: PageSizer,
   settle: Settle<'_>,
+  markers: bool,
   mut visit: impl FnMut(&PageStream<'_>, usize) -> Result<(), PdfError>,
 ) -> Result<PageSizes, PdfError> {
-  let mut stream = PageStream::new(root, sizer, MAX_PAGES);
+  let mut stream = PageStream::new(root, sizer, MAX_PAGES).with_markers(markers);
 
   loop {
     let Settled { pages, laid } = stream.advance(settle)?;
@@ -196,6 +198,7 @@ impl CountingPass {
       &content.root,
       frames.page_sizer(),
       settle,
+      false,
       |stream, index| {
         if let Some(summary) = &mut summary {
           summary.absorb(PageSummary::of_page(
@@ -328,7 +331,7 @@ impl PageSlice {
 impl Paginated {
   fn lay_out(node: Node, inputs: &TreeInputs<'_>, frames: &PageFrames) -> Result<Self, PdfError> {
     let (content, repeated) = inputs.prepare_paged(node, frames)?;
-    let mut windows = PageWindows::default();
+    let mut windows = PageWindows::default().with_markers(true);
 
     windows.refresh(
       &content.root,

@@ -2,17 +2,17 @@
 //! so cache-budget regressions and allocator-retention bugs fail a test
 //! instead of surfacing as server memory growth.
 
+mod counting_allocator;
 mod test_utils;
 
+use counting_allocator::{LIVE_BYTES, PEAK_BYTES};
+
 use std::{
-  alloc::{GlobalAlloc, Layout, System},
   collections::HashMap,
-  sync::{
-    Arc, Mutex,
-    atomic::{AtomicIsize, Ordering},
-  },
+  sync::{Arc, Mutex, atomic::Ordering},
 };
 
+use serde_json::{from_value, json};
 use takumi::{
   prelude::{Length::*, *},
   render,
@@ -24,45 +24,45 @@ use takumi_core::{
 };
 use test_utils::{CONTEXT, create_test_viewport};
 
-struct CountingAllocator;
-
-static LIVE_BYTES: AtomicIsize = AtomicIsize::new(0);
-
-// SAFETY: every method forwards to `System` with the caller's arguments, only counting bytes.
-unsafe impl GlobalAlloc for CountingAllocator {
-  unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-    LIVE_BYTES.fetch_add(layout.size() as isize, Ordering::Relaxed);
-    // SAFETY: the caller meets `GlobalAlloc::alloc`'s contract, which `System` shares.
-    unsafe { System.alloc(layout) }
-  }
-
-  unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-    LIVE_BYTES.fetch_sub(layout.size() as isize, Ordering::Relaxed);
-    // SAFETY: `ptr` came from `System` through this allocator, with the same `layout`.
-    unsafe { System.dealloc(ptr, layout) }
-  }
-
-  unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-    LIVE_BYTES.fetch_add(
-      new_size as isize - layout.size() as isize,
-      Ordering::Relaxed,
-    );
-    // SAFETY: `ptr` came from `System` with `layout`, and the caller meets `realloc`'s contract.
-    unsafe { System.realloc(ptr, layout, new_size) }
-  }
-
-  unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-    LIVE_BYTES.fetch_add(layout.size() as isize, Ordering::Relaxed);
-    // SAFETY: the caller meets `GlobalAlloc::alloc_zeroed`'s contract, which `System` shares.
-    unsafe { System.alloc_zeroed(layout) }
-  }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
-
 /// `LIVE_BYTES` is process-wide; serialize tests that measure it.
 static MEASURE_LOCK: Mutex<()> = Mutex::new(());
+
+#[test]
+fn subgrids_share_the_line_names_of_their_parent() {
+  let _guard = MEASURE_LOCK.lock().unwrap();
+  let lay_out_subgrids = |columns: String| {
+    let subgrid = json!({
+      "type": "container",
+      "style": { "display": "grid", "gridColumn": "1 / -1", "gridTemplateColumns": "subgrid" },
+    });
+    let node: Node = from_value(json!({
+      "type": "container",
+      "style": { "display": "grid", "gridTemplateColumns": columns },
+      "children": vec![subgrid; 200],
+    }))
+    .unwrap();
+    let options = RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&CONTEXT)
+      .build();
+
+    peak_bytes(|| {
+      render(options).unwrap();
+    })
+  };
+  let plain = lay_out_subgrids("1px ".repeat(300));
+  let named = lay_out_subgrids(
+    (0..300)
+      .map(|line| format!("[a{line} b{line} c{line}] 1px "))
+      .collect(),
+  );
+
+  assert!(
+    named - plain < 4 << 20,
+    "named lines take {named} bytes where plain ones take {plain}"
+  );
+}
 
 const CSS: &str = ".card { background-color: #1e293b; border-radius: 12px; padding: 24px; }";
 
@@ -245,5 +245,45 @@ fn a_streamed_document_keeps_live_bytes_flat_across_pages() {
   assert!(
     late <= early + early / 20,
     "live bytes grew from {early} after page {EARLY_PAGE} to {late} after page {LATE_PAGE}"
+  );
+}
+
+/// The most bytes `run` holds beyond those live before it.
+fn peak_bytes(run: impl FnOnce()) -> isize {
+  let baseline = LIVE_BYTES.load(Ordering::Relaxed);
+
+  PEAK_BYTES.store(baseline, Ordering::Relaxed);
+  run();
+  PEAK_BYTES.load(Ordering::Relaxed) - baseline
+}
+
+#[test]
+fn has_selectors_hold_little_for_each_element() {
+  let _guard = MEASURE_LOCK.lock().unwrap();
+  let render_list = |css: &str| {
+    let items: Vec<Node> = (0..4000)
+      .map(|_| {
+        Node::container([Node::container([]).with_class_name("mark")]).with_class_name("item")
+      })
+      .collect();
+    let node = Node::container(items)
+      .with_style(Style::default().with(StyleDeclaration::display(Display::None)));
+    let options = RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&CONTEXT)
+      .stylesheet(Cache::default().parse_stylesheet(vec![css.to_owned()]))
+      .build();
+
+    peak_bytes(|| {
+      render(options).unwrap();
+    })
+  };
+  let plain = render_list(".item { color: red } .item { color: blue }");
+  let has = render_list(".item:has(.a) { color: red } .item:has(.b) { color: blue }");
+
+  assert!(
+    has - plain < 6 << 20,
+    "`:has()` takes {has} bytes where a class takes {plain}"
   );
 }

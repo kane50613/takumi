@@ -14,7 +14,7 @@ use typed_builder::TypedBuilder;
 use crate::{resources::font::Fonts, viewport::Viewport};
 
 use crate::{
-  diagnostics::Warnings,
+  diagnostics::{WarningKind, Warnings},
   font_style::ExpandedFamilies,
   fonts::{
     font::Font,
@@ -330,10 +330,18 @@ impl RenderContext {
 
   /// Blink's `FontFallbackMap::Get`: the fallback list `key` names, shared across the render.
   pub(crate) fn font_fallback_list(&self, key: &FontFallbackKey) -> Rc<FontFallbackList> {
-    self
+    let list = self
       .shared
       .font_fallback_map
-      .get(&self.shared.fonts, key, self.warnings())
+      .get(&self.shared.fonts, key, self.warnings());
+    if list.missing_monospace && !key.family.is_preset {
+      self.warnings().push_once(("family", "monospace"), || {
+        WarningKind::UnresolvedFontFamily {
+          family: "monospace".into(),
+        }
+      });
+    }
+    list
   }
 
   /// Blink's `CreateAnonymousStyleWithDisplay`, keeping the parent's applied text decorations.
@@ -389,6 +397,17 @@ impl RenderContext {
   /// The style to change in place, copied first when another box shares it.
   pub(crate) fn style_mut(&mut self) -> &mut ComputedStyle {
     Rc::make_mut(&mut self.style)
+  }
+
+  /// Blink's `ComputedStyle::HasBackground`.
+  pub(crate) fn has_background(&self) -> bool {
+    self.style.has_background_image()
+      || !self
+        .style
+        .background_data
+        .background_color
+        .resolve(self.current_color)
+        .is_fully_transparent()
   }
 
   /// Blockifies `display`, leaving a shared style shared when it is already block-level.

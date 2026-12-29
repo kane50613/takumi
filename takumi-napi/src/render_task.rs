@@ -1,4 +1,5 @@
 use napi::bindgen_prelude::*;
+use takumi_bindings_common::source_cache::Pass;
 use takumi_core::diagnostics::Warnings;
 use takumi_raster::{render, write_image};
 
@@ -17,7 +18,7 @@ impl Work for RenderTask {
       .unwrap_or_default()
       .raster(options.quality, options.lossless);
 
-    let image = render(self.0.raster(warnings)?, warnings).map_err(map_error)?;
+    let image = render(self.0.raster(Pass::Render, warnings)?, warnings).map_err(map_error)?;
     let Some(format) = format else {
       return Ok(image.into_raw());
     };

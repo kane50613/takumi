@@ -35,3 +35,11 @@ test("a band is a node, HTML, or false", async () => {
   expect(needs.images.toSorted()).toEqual(["first", "html", "node"]);
   expect(() => renderer.renderPdf(html, { header: true })).toThrow("a node, HTML, or `false`");
 });
+
+test("the native layout describes the same bytes", async () => {
+  const renderer = new Renderer();
+  const { data, pageCount } = await renderer.renderPdfWithLayout(html);
+
+  expect(data).toEqual(await renderer.renderPdf(html));
+  expect(pageCount).toBe(1);
+});

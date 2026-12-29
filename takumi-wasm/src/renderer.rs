@@ -8,6 +8,7 @@ use takumi_bindings_common::{
   input::{decode_images, retain_svg},
   options::Draw,
   source::{JsSourceCache, read_source},
+  source_cache::Pass,
   stylesheet,
   warning::Reporter,
   wasm_renderer,
@@ -79,7 +80,7 @@ impl Renderer {
     options: Option<RenderOptionsType>,
   ) -> Result<Vec<u8>, JsValue> {
     Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
-      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render, warnings)?;
       let mut options: RenderOptions = options
         .map(|options| from_value(options.into()).map_err(map_error))
         .transpose()?
@@ -132,7 +133,7 @@ impl Renderer {
     options: Option<SvgRenderOptionsType>,
   ) -> Result<String, JsValue> {
     Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
-      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render, warnings)?;
       let mut options: RenderOptions = options
         .map(|options| from_value(options.into()).map_err(map_error))
         .transpose()?
@@ -177,7 +178,7 @@ impl Renderer {
     options: Option<RenderOptionsType>,
   ) -> Result<MeasuredNodeType, JsValue> {
     Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
-      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render, warnings)?;
       let mut options: RenderOptions = options
         .map(|options| from_value(options.into()).map_err(map_error))
         .transpose()?
@@ -213,7 +214,7 @@ impl Renderer {
   ) -> Result<RenderNeedsType, JsValue> {
     Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|warnings| {
       let listed = self.fonts.listed(fonts.map(Into::into))?;
-      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Needs, warnings)?;
       let mut options: RenderOptions = options
         .map(|options| from_value(options.into()).map_err(map_error))
         .transpose()?
@@ -259,7 +260,7 @@ impl Renderer {
     options: RenderOptionsType,
   ) -> Result<String, js_sys::Error> {
     Reporter::from_options(Some(options.as_ref())).run(|warnings| {
-      let (node, document_css) = read_source(source.into(), &self.sources, warnings)?;
+      let (node, document_css) = read_source(source.into(), &self.sources, Pass::Render, warnings)?;
       let mut options: RenderOptions = from_value(options.into()).map_err(map_error)?;
 
       options.css = append_css(
@@ -370,7 +371,7 @@ impl Renderer {
         .into_iter()
         .map(|scene| (scene.node, scene.duration_ms)),
       css_or_stylesheets(options.css.take(), options.stylesheets.take()),
-      |source, cache| read_source(source, cache, warnings),
+      |source, cache, pass| read_source(source, cache, pass, warnings),
     )?;
     let stylesheet = stylesheet(
       warnings,

@@ -185,7 +185,50 @@ impl<'de> Visitor<'de> for Children<'_> {
   }
 }
 
-/// A node's `style` or `preset`: absent, `null`, or a style object.
+struct PresetSeed<'v>(&'v TreeInput<'v>);
+
+impl<'de> DeserializeSeed<'de> for PresetSeed<'_> {
+  type Value = Option<Arc<Style>>;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+    deserializer.deserialize_any(self)
+  }
+}
+
+impl<'de> Visitor<'de> for PresetSeed<'_> {
+  type Value = Option<Arc<Style>>;
+
+  fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+    formatter.write_str("a preset name or style object")
+  }
+
+  fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
+    Ok(None)
+  }
+
+  fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
+    Ok(None)
+  }
+
+  #[cfg(feature = "html")]
+  fn visit_str<E: Error>(self, tag: &str) -> Result<Self::Value, E> {
+    crate::html::jsx_preset(tag)
+      .cloned()
+      .map(Some)
+      .ok_or_else(|| E::custom("unknown preset"))
+  }
+
+  fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+    let mut style = StyleSeed(Some(&self.0.values)).deserialize(MapAccessDeserializer::new(map))?;
+    self
+      .0
+      .warnings
+      .replay(&take(&mut style.declarations.warnings));
+    Ok(Some(Arc::new(style)))
+  }
+}
+
+/// A node's `style`: absent, `null`, or a style object.
 struct OptionalStyle<'v>(&'v TreeInput<'v>);
 
 impl<'de> DeserializeSeed<'de> for OptionalStyle<'_> {
@@ -253,7 +296,7 @@ impl<'de> Visitor<'de> for OptionalAttributes<'_> {
   }
 
   fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-    let mut attributes = Vec::with_capacity(map.size_hint().unwrap_or(0));
+    let mut attributes = Vec::new();
 
     while let Some((name, value)) = map.next_entry::<Box<str>, Box<str>>()? {
       attributes.push((self.0.get(&name), value));
@@ -360,7 +403,7 @@ impl<'de> Visitor<'de> for NodeVisitor<'_> {
           fields.metadata.attributes = map.next_value_seed(OptionalAttributes(&self.tree.names))?;
         }
         NodeField::Preset => {
-          fields.metadata.preset = map.next_value_seed(OptionalStyle(self.tree))?.map(Arc::new);
+          fields.metadata.preset = map.next_value_seed(PresetSeed(self.tree))?;
         }
         NodeField::Style => {
           fields.metadata.style = map.next_value_seed(OptionalStyle(self.tree))?.map(Box::new);
@@ -448,6 +491,22 @@ mod tests {
     layout::node::{MAXIMUM_DOM_TREE_DEPTH, Node, NodeKind},
     style::{Lang, Style},
   };
+
+  #[cfg(feature = "html")]
+  #[test]
+  fn only_an_explicit_preset_styles_a_tag() {
+    let node = |preset| {
+      from_value::<Node>(json!({"type":"container", "tagName":"div", "preset":preset})).unwrap()
+    };
+    assert!(node(json!(null)).metadata.preset.is_none());
+    let bare: Node = from_str(r#"{"type":"container","tagName":"div"}"#).unwrap();
+    assert!(bare.metadata.preset.is_none());
+    assert_eq!(
+      node(json!("div")).metadata.preset,
+      node(json!({"display":"block"})).metadata.preset
+    );
+    assert!(from_str::<Node>(r#"{"type":"container","style":"div"}"#).is_err());
+  }
 
   fn error(value: serde_json::Value) -> String {
     from_value::<Node>(value).unwrap_err().to_string()
