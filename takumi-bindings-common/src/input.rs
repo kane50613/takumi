@@ -138,7 +138,7 @@ impl ListedFonts {
 
   /// The ids of the listed fonts a render loads, without the `unicodeRange` subsets it does not reach.
   /// <https://drafts.csswg.org/css-fonts-4/#unicode-range-desc>
-  pub fn to_load(&self, faces: &BTreeSet<usize>) -> Vec<usize> {
+  pub fn to_load(&self, faces: &BTreeSet<usize>) -> BTreeSet<usize> {
     (0..self.len)
       .filter(|id| !self.subsets.contains(id) || faces.contains(id))
       .collect()
