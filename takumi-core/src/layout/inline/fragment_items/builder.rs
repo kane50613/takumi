@@ -4,8 +4,12 @@
 use std::{cell::RefCell, ops::Range, ptr, rc::Rc};
 
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 
-use super::{ContentBox, FragmentItems, GlyphStore, Ink, InkBox, InlineLayerRect, RunPlacement};
+use super::{
+  ContentBox, FragmentItems, FullGlyph, GlyphStore, Ink, InkBox, InlineLayerRect, RunGlyphs,
+  SimpleGlyph, TextItem,
+};
 use crate::{
   context::RenderContext,
   font_style::SizedFontStyle,
@@ -26,7 +30,7 @@ use crate::{
       logical_line_item::{LineFragment, LogicalLineItem},
       metrics::VisualInlineBox,
       outline::{InlineOutlineRect, OutlineBox, OutlineOrder},
-      runs::{PositionedGlyph, RunMetrics, ShapedRun, TextFace, glyph_skips_ink},
+      runs::{PositionedGlyph, RunMetrics, TextFace, glyph_skips_ink},
       text_fit::LineScaleState,
       unpositioned_list_marker::UnpositionedListMarker,
     },
@@ -71,6 +75,51 @@ struct ItemGlyph<'a> {
   font_data: Option<&'a SimpleFontData>,
 }
 
+impl GlyphStore {
+  /// Encodes a nonempty group directly from the shaping result.
+  fn push(
+    &mut self,
+    group: &[ItemGlyph<'_>],
+    position: impl Fn(&ItemGlyph<'_>) -> PositionedGlyph,
+  ) -> RunGlyphs {
+    let first = &group[0];
+    let cluster_start = first.cluster.start;
+    let y = position(first).y;
+    let adjoining = group.windows(2).all(|pair| {
+      pair[0].cluster.end == pair[1].cluster.start && pair[0].cluster.start < pair[1].cluster.start
+    });
+    if adjoining {
+      let start = self.simple.len();
+      self.simple.reserve(group.len());
+      for glyph in group {
+        let Some(encoded) =
+          SimpleGlyph::of(&position(glyph), glyph.cluster.start - cluster_start, y)
+        else {
+          self.simple.truncate(start);
+          break;
+        };
+        self.simple.push(encoded);
+      }
+      if self.simple.len() > start {
+        return RunGlyphs::Simple {
+          glyphs: start as u32..self.simple.len() as u32,
+          y,
+          cluster_start,
+          cluster_end: group[group.len() - 1].cluster.end,
+        };
+      }
+    }
+    let start = self.full.len() as u32;
+    self.full.extend(group.iter().map(|glyph| FullGlyph {
+      glyph: position(glyph),
+      cluster: (glyph.cluster.start as u32, glyph.cluster.end as u32),
+    }));
+    RunGlyphs::Full {
+      glyphs: start..self.full.len() as u32,
+    }
+  }
+}
+
 impl ItemGlyph<'_> {
   /// Blink's `ClusterStarts::Finish` in logical order, including nonadjacent repeated starts.
   fn finish_clusters(glyphs: &mut [Self], text_end: usize) {
@@ -107,16 +156,20 @@ impl FragmentItems {
     context: &RenderContext,
     atomic_inline: &mut BoxAtomicInline<'_, 'c>,
   ) -> Self {
+    let texts = lines
+      .iter()
+      .flat_map(|line| &line.items.children)
+      .filter(|child| child.shape_result.is_some())
+      .count();
     let mut items = Self {
       content_box: ContentBox::of(layout),
       text: items_data.text_content.clone(),
       generated_text_start: items_data.text_content.len(),
-      ellipsized: false,
-      line_boxes: Vec::new(),
+      line_boxes: Vec::with_capacity(lines.len()),
       baselines: None,
       ink: Ink::default(),
       span_ink_reach: 0.0,
-      text_items: Vec::new(),
+      text_items: Vec::with_capacity(texts),
       glyphs: GlyphStore::default(),
       inline_boxes: Vec::new(),
       outline_rects: Vec::new(),
@@ -130,8 +183,7 @@ impl FragmentItems {
     let content = layout.content_box_offset();
     let root_font = BoxFont::of(context);
     let mut outline_boxes = Vec::new();
-    let (leaves, leaf_indices) = DecoratedLeaves::of_lines(lines);
-    let insets = leaves.insets();
+    let insets = DecoratedLeaves::insets_of_lines(lines);
 
     for (line_index, line) in lines.iter().enumerate() {
       // Blink's `PropagateBaselineFromLineBox` skips a line past the clamp point, and its items
@@ -292,7 +344,6 @@ impl FragmentItems {
           }
           None => {
             if child.shape_result.is_some() {
-              items.ellipsized |= child.inline_item.is_none();
               let text_line = TextLine {
                 content,
                 baseline,
@@ -307,8 +358,9 @@ impl FragmentItems {
                 context,
               };
 
-              let child_insets = leaf_indices[line_index][child_index]
-                .map_or(&[][..], |leaf| insets[leaf].as_slice());
+              let child_insets = insets
+                .get(&(line_index, child_index))
+                .map_or(&[][..], Vec::as_slice);
 
               items.push_text(&source, child, origin, &text_line, child_insets, &mut ink);
             }
@@ -395,10 +447,7 @@ impl FragmentItems {
     let Some(shape_result) = &child.shape_result else {
       return;
     };
-    let Some(object) = child
-      .layout_object
-      .or_else(|| child.inline_item?.layout_object)
-    else {
+    let Some(object) = DecoratedLeaf::object_of(child) else {
       return;
     };
     let node = object.node();
@@ -489,7 +538,8 @@ impl FragmentItems {
       }
       None => 0,
     };
-    let mut glyphs = Vec::with_capacity(shape_result.num_glyphs());
+    let mut glyphs: SmallVec<[ItemGlyph<'_>; 32]> =
+      SmallVec::with_capacity(shape_result.num_glyphs());
     let total_advance =
       shape_result.for_each_glyph(0.0, |character_index, glyph, offset, advance, font_data| {
         let start = (character_index + index_offset) as usize;
@@ -538,28 +588,23 @@ impl FragmentItems {
       };
       let face = &font_data.face;
       let is_color = face.typeface.is_color;
-      let cluster_ranges: Vec<Range<usize>> =
-        group.iter().map(|glyph| glyph.cluster.clone()).collect();
-      let text_range = cluster_ranges
+      let text_range = group
         .iter()
-        .map(|range| range.start)
+        .map(|glyph| glyph.cluster.start)
         .min()
         .unwrap_or(0)
-        ..cluster_ranges
+        ..group
           .iter()
-          .map(|range| range.end)
+          .map(|glyph| glyph.cluster.end)
           .max()
           .unwrap_or(0);
-      let positioned = group
-        .iter()
-        .zip(&cluster_ranges)
-        .map(|(glyph, cluster)| PositionedGlyph {
-          id: u32::from(glyph.glyph),
-          x: origin.x + glyph.x,
-          y: baseline + glyph.y,
-          skips_ink: !is_color && glyph_skips_ink(&self.text, cluster.clone()),
-        })
-        .collect();
+      let positioned = |glyph: &ItemGlyph<'_>| PositionedGlyph {
+        id: u32::from(glyph.glyph),
+        x: origin.x + glyph.x,
+        y: baseline + glyph.y,
+        skips_ink: !is_color && glyph_skips_ink(&self.text, glyph.cluster.clone()),
+      };
+      let stored = self.glyphs.push(group, positioned);
       let metrics = font_data.font_metrics();
       let synthesis = font_data.synthesis();
       let face = context.inline_cache().share_face(TextFace {
@@ -589,15 +634,6 @@ impl FragmentItems {
         brush: brush.clone(),
         glyph_table: RefCell::default(),
       });
-      let run = ShapedRun {
-        glyphs: positioned,
-        offset: origin.x + start_x,
-        baseline,
-        advance: end_x - start_x,
-        text_range,
-        cluster_ranges,
-        face,
-      };
       let line_scale = LineScaleState {
         scale,
         layout_origin: Point {
@@ -615,7 +651,18 @@ impl FragmentItems {
       } else {
         end_x
       };
-      let decoration_placement = DecorationPlacement::for_run(
+      let mut run = TextItem {
+        glyphs: stored,
+        offset: origin.x + start_x,
+        baseline,
+        advance: end_x - start_x,
+        text_range,
+        face,
+        line_scale,
+        decoration_placement: DecorationPlacement::default(),
+        line_box: line.line_box,
+      };
+      run.decoration_placement = DecorationPlacement::for_run(
         (&run, origin.x + decorated_start..origin.x + decorated_end),
         line_scale.transform(Affine::IDENTITY),
         line.content,
@@ -631,7 +678,7 @@ impl FragmentItems {
 
       if !run.brush.decorations.is_empty() {
         for decoration_line in run.decoration_lines(
-          &decoration_placement,
+          &run.decoration_placement,
           Affine::IDENTITY,
           Affine::IDENTITY,
           Point::ZERO,
@@ -666,50 +713,49 @@ impl FragmentItems {
           height: (ascent + descent) * scale,
         },
       );
-      self.push_run(
-        context,
-        run,
-        RunPlacement {
-          line_scale,
-          decoration_placement,
-          relative_offset: Point::ZERO,
-          line_box: line.line_box,
-        },
-        |glyph, resolved| {
-          include_glyph_ink(&mut ink.content, glyph, resolved, scaled, scale);
-        },
-      );
+      self.push_run(context, run, |glyph, resolved| {
+        include_glyph_ink(&mut ink.content, glyph, resolved, scaled, scale);
+      });
     }
   }
 }
 
 impl DecoratedLeaves {
-  /// The leaves of `lines` in order, and the leaf each line's child is, by line and child.
-  fn of_lines(lines: &[LineBoxFragment<'_, '_>]) -> (Self, Vec<Vec<Option<usize>>>) {
-    let mut leaves = Vec::new();
-    let indices = lines
-      .iter()
-      .enumerate()
-      .map(|(line_index, line)| {
-        line
-          .items
-          .children
-          .iter()
-          .map(|child| {
-            let leaf = DecoratedLeaf::of(child, line_index)?;
+  /// The insets of each decorated text on `lines`, by line and child.
+  fn insets_of_lines(
+    lines: &[LineBoxFragment<'_, '_>],
+  ) -> FxHashMap<(usize, usize), Vec<DecorationInset>> {
+    let children = || {
+      lines.iter().enumerate().flat_map(|(line, fragment)| {
+        let children = fragment.items.children.iter().enumerate();
 
-            leaves.push(leaf);
-            Some(leaves.len() - 1)
-          })
-          .collect()
+        children.map(move |(index, child)| ((line, index), child))
       })
-      .collect();
+    };
+    let decorated = children().any(|(_, child)| {
+      DecoratedLeaf::object_of(child)
+        .is_some_and(|object| !object.context().text_decorations.as_slice().is_empty())
+    });
 
-    (Self(leaves), indices)
+    if !decorated {
+      return FxHashMap::default();
+    }
+
+    let (places, leaves): (Vec<_>, Vec<_>) = children()
+      .filter_map(|(place, child)| Some((place, DecoratedLeaf::of(child, place.0)?)))
+      .unzip();
+
+    places.into_iter().zip(Self(leaves).insets()).collect()
   }
 }
 
 impl DecoratedLeaf {
+  fn object_of<'c>(child: &LogicalLineItem<'_, 'c>) -> Option<LayoutObject<'c>> {
+    child
+      .layout_object
+      .or_else(|| child.inline_item?.layout_object)
+  }
+
   /// `child` of the line at `line` as a leaf of Blink's `InlineCursor`, none for a box that is not
   /// one: an inline box, a float, an out-of-flow box, or one a line hides.
   fn of(child: &LogicalLineItem<'_, '_>, line: usize) -> Option<Self> {
@@ -730,10 +776,7 @@ impl DecoratedLeaf {
       None if child.shape_result.is_some() || line_break => true,
       None => return None,
     };
-    let object = child
-      .layout_object
-      .or_else(|| child.inline_item?.layout_object);
-    let context = object.map(LayoutObject::context);
+    let context = Self::object_of(child).map(LayoutObject::context);
 
     Some(Self {
       line,

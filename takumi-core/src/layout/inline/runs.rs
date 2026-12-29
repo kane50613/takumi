@@ -1,7 +1,7 @@
 //! Shaped glyph runs resolved for painting and measuring.
 
 use crate::{
-  geometry::{ComputedLayout, PathCommand, Point},
+  geometry::{ComputedLayout, PathCommand},
   layout::{intercept::skips_ink, list_marker::SymbolMarker},
   resources::{
     cache::Cache,
@@ -9,24 +9,16 @@ use crate::{
       ExactFontMetrics, FontBlob, FontUnderline, PrimaryFontMetrics, RunFace, RunSynthesis,
       cap_height, em_box_descent, zero_inline_size,
     },
-    glyph::{GlyphTable, ResolvedGlyphs, ResolvedOutlineGlyph},
+    glyph::{GlyphTable, ResolvedOutlineGlyph},
   },
   style::{Affine, Color},
 };
 use skrifa::{FontRef, MetadataProvider, instance::LocationRef, raw::types::F2Dot14};
-use std::{
-  cell::RefCell,
-  ops::{Deref, Range},
-  rc::Rc,
-  sync::Arc,
-};
+use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use super::{
-  ImageGlyph, InlineBrush,
-  background::InlineBackgroundFragment,
-  decorations::{DecorationLine, DecorationPlacement, DecorationSpace},
-  metrics::VisualInlineBox,
-  text_fit::LineScaleState,
+  ImageGlyph, InlineBrush, TextFragment,
+  decorations::{DecorationLine, DecorationSpace},
 };
 
 /// A shaped glyph positioned within its run, in run-local coordinates.
@@ -65,35 +57,6 @@ pub(super) fn glyph_skips_ink(text: &str, cluster: Range<usize>) -> bool {
     .get(cluster)
     .and_then(|text| text.chars().next())
     .is_none_or(skips_ink)
-}
-
-/// A shaped, positioned glyph run, which Blink's `TextFragmentPainter` paints. Owns everything
-/// both backends need to paint a run.
-#[derive(Clone)]
-pub struct ShapedRun {
-  /// The run's glyphs, positioned from the line origin.
-  pub glyphs: Vec<PositionedGlyph>,
-  /// The run's start from the line origin, for what the glyphs do not place, such as decorations.
-  pub offset: f32,
-  /// Baseline position within the line.
-  pub baseline: f32,
-  /// Total horizontal advance of the run.
-  pub advance: f32,
-  /// Byte range of the run's source text within its inline layout's
-  /// [`BuiltInlineLayout::text`].
-  pub text_range: Range<usize>,
-  /// Each glyph's cluster bytes in the line's text, empty when unknown.
-  pub cluster_ranges: Vec<Range<usize>>,
-  /// What it draws in, whose fields read as its own.
-  pub face: Rc<TextFace>,
-}
-
-impl Deref for ShapedRun {
-  type Target = TextFace;
-
-  fn deref(&self) -> &TextFace {
-    &self.face
-  }
 }
 
 /// The font, metrics and brush runs draw in, which every run of a render drawing alike shares.
@@ -210,29 +173,7 @@ impl TextFace {
   }
 }
 
-/// One glyph run positioned on its line, carrying everything both backends need to paint it.
-#[non_exhaustive]
-pub struct PositionedInlineRun {
-  /// The shaped glyph run (metrics, brush, positioned glyphs, font).
-  pub glyph_run: ShapedRun,
-  /// Glyphs resolved to outlines/bitmaps, keyed by glyph id.
-  pub resolved_glyphs: ResolvedGlyphs,
-  /// Text-fit scale state for the line.
-  pub(crate) line_scale: LineScaleState,
-  /// Where the run's decorations go.
-  pub(crate) decoration_placement: DecorationPlacement,
-  /// Where the block's border box sits in the space paint snaps to pixels in.
-  pub(crate) paint_offset: Point<f32>,
-  /// How far `position: relative` on its spans moves it.
-  pub(crate) relative_offset: Point<f32>,
-  /// The top and bottom of the line box it sits in, below the content box's top.
-  pub(crate) line_box: (f32, f32),
-  /// Where the run sits among its block's runs.
-  #[cfg(feature = "paint-tree")]
-  pub(crate) index: usize,
-}
-
-impl PositionedInlineRun {
+impl TextFragment<'_> {
   /// The lines the run's `text-decoration` paints in `layout`, drawn through `base` onto a device
   /// at `device`.
   pub fn decorations(
@@ -242,33 +183,21 @@ impl PositionedInlineRun {
     base: Affine,
     device: Affine,
   ) -> Vec<DecorationLine> {
-    self.glyph_run.decorations(
+    self.placed_decorations(
       cache,
-      &self.resolved_glyphs,
       layout,
       &self.decoration_placement,
       DecorationSpace {
-        transform: base * Affine::translation(self.relative_offset.x, self.relative_offset.y),
+        transform: base,
         device,
-        paint_offset: self.paint_offset + self.relative_offset,
+        paint_offset: self.paint_offset,
       },
     )
   }
 
   /// The run's transform composed onto `base`.
   pub fn transform(&self, base: Affine) -> Affine {
-    let Point { x, y } = self.relative_offset;
-
-    self.line_scale.transform(base * Affine::translation(x, y)) * Affine::translation(-x, -y)
-  }
-
-  /// Per-glyph inline-offset origin: the content box's top-left, moved by the relative offset.
-  pub fn glyph_offset(&self, layout: ComputedLayout) -> Point<f32> {
-    let offset = layout.content_box_offset();
-    Point {
-      x: offset.x + self.relative_offset.x,
-      y: offset.y + self.relative_offset.y,
-    }
+    self.line_scale.transform(base)
   }
 
   /// Resolves a COLR glyph to color and path layers for vector emission.
@@ -280,7 +209,7 @@ impl PositionedInlineRun {
     let Some(layers) = outline.color_layers() else {
       return Vec::new();
     };
-    let font = FontRef::from_index(self.glyph_run.font_data(), self.glyph_run.font_index).ok();
+    let font = FontRef::from_index(self.font_data(), self.font_index).ok();
     let palettes = font.as_ref().map(MetadataProvider::color_palettes);
     let palette = palettes.as_ref().and_then(|palettes| palettes.get(0));
 
@@ -294,19 +223,6 @@ impl PositionedInlineRun {
       })
       .collect()
   }
-}
-
-/// A positioned inline paint item shared by the backends.
-#[non_exhaustive]
-pub struct InlineRunLayout<'c> {
-  /// Glyph runs in line/visual order.
-  pub runs: Vec<PositionedInlineRun>,
-  /// In-flow and out-of-flow inline boxes, positioned, sorted by id.
-  pub inline_boxes: Vec<VisualInlineBox>,
-  /// Inline-span background fragments, in paint order (outer spans first).
-  pub background_fragments: Vec<InlineBackgroundFragment<'c>>,
-  /// The cache of the render that laid the runs out, which their decorations consult.
-  pub(crate) cache: Cache,
 }
 
 /// A measured glyph run: its text (borrowed from the layout) and local bounding box, with text-fit

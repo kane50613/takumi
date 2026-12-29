@@ -325,8 +325,7 @@ impl Walker {
     }
 
     for inline_box in painted
-      .runs
-      .inline_boxes
+      .inline_boxes()
       .iter()
       .filter(|inline_box| inline_box.kind == InlineBoxKind::InFlow)
     {
@@ -612,7 +611,6 @@ impl Walker {
     let text_runs = runs
       .iter()
       .map(|run| {
-        let shaped = &run.glyph_run;
         let origin = run.origin(layout);
         let line_scale = run.transform(Affine::IDENTITY);
         let style = run.style(spans).unwrap_or(font_style);
@@ -622,25 +620,24 @@ impl Walker {
           element: ElementInfo::authored(block, run.element(spans), block_path),
           x: origin.x,
           y: origin.y,
-          width: shaped.advance,
+          width: run.advance,
           line: baselines
             .iter()
-            .position(|baseline| (baseline - shaped.baseline).abs() < 0.01)
+            .position(|baseline| (baseline - run.baseline).abs() < 0.01)
             .unwrap_or_default(),
-          ascent: shaped.metrics.ascent,
-          descent: shaped.metrics.descent,
-          font: self.fonts.intern(context.fonts(), shaped),
-          font_size: shaped.font_size,
-          line_height: shaped.metrics.line_height,
+          ascent: run.metrics.ascent,
+          descent: run.metrics.descent,
+          font: self.fonts.intern(context.fonts(), run),
+          font_size: run.font_size,
+          line_height: run.metrics.line_height,
           letter_spacing: style.letter_spacing,
-          glyphs: shaped
-            .glyphs
-            .iter()
+          glyphs: run
+            .glyphs()
             .zip(run.glyph_clusters(text, spans))
             .map(|(glyph, cluster)| PaintGlyph {
               id: glyph.id,
-              x: glyph.x - shaped.offset,
-              y: glyph.y - shaped.baseline,
+              x: glyph.x - run.offset,
+              y: glyph.y - run.baseline,
               cluster,
             })
             .collect(),

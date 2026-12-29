@@ -3,7 +3,8 @@
 //! underlines and overlines, text, then line-through.
 
 use super::{
-  BoxBorderPainter, BoxFrame, FillShape, PaintDevice, PaintRole, SnappedBox, StrokeStyle,
+  BoxBorderPainter, BoxFrame, FillShape, PaintDevice, PaintRole, PaintedInline, SnappedBox,
+  StrokeStyle,
   background::{BackgroundClipArea, BoxBackground},
 };
 use crate::{
@@ -14,7 +15,7 @@ use crate::{
   layout::{
     inline::{
       DecorationLine, DecorationLink, FragmentBackground, ImageGlyph, InlineBackgroundFragment,
-      InlineRunLayout, PositionedInlineRun, ProcessedInlineSpan,
+      ProcessedInlineSpan, TextFragment,
     },
     list_marker::{DisclosureOrientation, SymbolMarker, SymbolShape},
     tree::RenderNode,
@@ -56,12 +57,12 @@ pub trait GlyphDevice: PaintDevice {
 
   /// Writes `run`'s text for selection and search without painting it, under the image an image
   /// glyph draws in its place.
-  fn write_hidden_text(&mut self, _run: &PositionedInlineRun, _frame: BoxFrame) {}
+  fn write_hidden_text(&mut self, _run: &TextFragment<'_>, _frame: BoxFrame) {}
 
   /// Draws `run`'s glyphs in the block at `frame`, filled as `fill` says.
   fn draw_glyph_run(
     &mut self,
-    run: &PositionedInlineRun,
+    run: &TextFragment<'_>,
     style: &SizedFontStyle,
     fill: GlyphFill,
     frame: BoxFrame,
@@ -112,7 +113,7 @@ impl StripBackground<'_> {
 
 /// A run as the paint passes see it.
 struct PaintedRun<'r> {
-  run: &'r PositionedInlineRun,
+  run: &'r TextFragment<'r>,
   decorations: Vec<DecorationLine>,
   style: &'r SizedFontStyle<'r>,
   /// The spans around the run, innermost first.
@@ -145,7 +146,7 @@ impl RunPass {
 /// Some of an inline layout's lines: the runs and span backgrounds on them.
 pub struct InlineLines<'l> {
   cache: &'l Cache,
-  runs: Vec<&'l PositionedInlineRun>,
+  runs: Vec<TextFragment<'l>>,
   background_fragments: Vec<&'l InlineBackgroundFragment<'l>>,
 }
 
@@ -166,16 +167,15 @@ pub struct LineItem {
 impl LineItem {
   /// `run`'s glyphs in the block at `layout`, between its ascent and descent, or `None` when it
   /// has none.
-  pub fn of_run(run: &PositionedInlineRun, layout: ComputedLayout) -> Option<Self> {
-    let shaped = &run.glyph_run;
-    let offset = run.glyph_offset(layout).y;
-    let baseline = offset + shaped.glyphs.first()?.y;
+  pub fn of_run(run: &TextFragment<'_>, layout: ComputedLayout) -> Option<Self> {
+    let offset = layout.content_box_offset().y;
+    let baseline = offset + run.glyphs().next()?.y;
     let (line_top, line_bottom) = run.line_box;
 
     Some(Self {
       baseline,
-      top: baseline - shaped.metrics.ascent,
-      bottom: baseline + shaped.metrics.descent,
+      top: baseline - run.metrics.ascent,
+      bottom: baseline + run.metrics.descent,
       line: (offset + line_top, offset + line_bottom),
     })
   }
@@ -202,19 +202,20 @@ impl LineItem {
   }
 }
 
-impl InlineRunLayout<'_> {
+impl PaintedInline<'_> {
   /// The runs and span backgrounds of the block at `layout` that `keep` accepts, as a page keeps
   /// the items it shows.
-  pub fn lines(&self, layout: ComputedLayout, keep: impl Fn(LineItem) -> bool) -> InlineLines<'_> {
+  pub(super) fn all_lines(&self, keep: impl Fn(LineItem) -> bool) -> InlineLines<'_> {
+    let layout = self.layout;
     InlineLines {
-      cache: &self.cache,
+      cache: self.node.context.cache(),
       runs: self
-        .runs
-        .iter()
+        .items
+        .runs(self.node.context.box_paint_offset(layout))
         .filter(|run| LineItem::of_run(run, layout).is_none_or(&keep))
         .collect(),
       background_fragments: self
-        .background_fragments
+        .backgrounds
         .iter()
         .filter(|fragment| {
           keep(LineItem::spanning(
@@ -246,7 +247,7 @@ impl InlineLines<'_> {
   }
 
   /// The runs on these lines, in visual order.
-  pub fn runs(&self) -> &[&PositionedInlineRun] {
+  pub fn runs(&self) -> &[TextFragment<'_>] {
     &self.runs
   }
 
@@ -415,7 +416,7 @@ impl InlineLines<'_> {
     self
       .runs
       .iter()
-      .filter_map(|&run| {
+      .filter_map(|run| {
         let style = run.style(spans).unwrap_or(style);
 
         // A run of `visibility: hidden` text keeps its place on the line but paints nothing.
@@ -503,13 +504,13 @@ impl<'c> FragmentBackground<'c> {
   }
 }
 
-impl PositionedInlineRun {
+impl TextFragment<'_> {
   /// The style of the span the run came from, when it came from one.
   pub(crate) fn style<'s>(
     &self,
     spans: &'s [ProcessedInlineSpan<'_>],
   ) -> Option<&'s SizedFontStyle<'s>> {
-    let span_id = self.glyph_run.brush.source_span_id?;
+    let span_id = self.brush.source_span_id?;
 
     match spans.get(span_id as usize)? {
       ProcessedInlineSpan::Text { style, .. } => Some(style),
@@ -522,9 +523,7 @@ impl PositionedInlineRun {
     &self,
     spans: &'s [ProcessedInlineSpan<'c>],
   ) -> Option<&'s DecorationLink<'c>> {
-    spans
-      .get(self.glyph_run.brush.source_span_id? as usize)?
-      .chain()
+    spans.get(self.brush.source_span_id? as usize)?.chain()
   }
 }
 
@@ -550,14 +549,14 @@ impl PaintedRun<'_> {
   /// Paints the run's glyphs and decorations into a `background-clip: text` mask, as Blink's
   /// `kTextClip` phase does: in black, without shadows or opacity.
   fn paint_mask(&self, frame: BoxFrame, device: &mut dyn GlyphDevice) {
-    if let Some(symbol_marker) = self.run.glyph_run.symbol_marker {
+    if let Some(symbol_marker) = self.run.symbol_marker {
       return symbol_marker.paint(self.run, Color::black(), frame, device);
     }
 
     for decoration in &self.decorations {
       decoration.paint_mask(device);
     }
-    match &self.run.glyph_run.image_glyph {
+    match &self.run.image_glyph {
       Some(glyph) => paint_image_glyph(self.run, glyph, GlyphFill::Mask, frame, device),
       None => device.draw_glyph_run(self.run, self.style, GlyphFill::Mask, frame),
     }
@@ -576,10 +575,10 @@ impl PaintedRun<'_> {
 
     // Blink's `TextFragmentPainter::Paint` paints a symbol marker's shape alone: no shadow, no
     // decoration.
-    if let Some(symbol_marker) = run.glyph_run.symbol_marker {
+    if let Some(symbol_marker) = run.symbol_marker {
       if !shadow_pass {
         device.set_role(PaintRole::Text);
-        symbol_marker.paint(run, run.glyph_run.brush.color, frame, device);
+        symbol_marker.paint(run, run.brush.color, frame, device);
       }
       return;
     }
@@ -597,7 +596,7 @@ impl PaintedRun<'_> {
       if !shadow_pass {
         device.set_role(PaintRole::Text);
       }
-      match &run.glyph_run.image_glyph {
+      match &run.image_glyph {
         Some(glyph) => {
           paint_image_glyph(run, glyph, fill, frame, device);
           if !shadow_pass {
@@ -622,18 +621,17 @@ impl PaintedRun<'_> {
 /// Paints the image of `run`, a grapheme cluster the render draws as an image, placed from the pen
 /// on the baseline at the start of its space, which also holds its letter spacing.
 fn paint_image_glyph(
-  run: &PositionedInlineRun,
+  run: &TextFragment<'_>,
   glyph: &ImageGlyph,
   fill: GlyphFill,
   frame: BoxFrame,
   device: &mut dyn GlyphDevice,
 ) {
-  let shaped = &run.glyph_run;
-  let (placed, size) = glyph.placement(shaped.font_size);
-  let origin = run.glyph_offset(frame.layout)
+  let (placed, size) = glyph.placement(run.font_size);
+  let origin = frame.layout.content_box_offset()
     + Point {
-      x: shaped.offset,
-      y: shaped.baseline,
+      x: run.offset,
+      y: run.baseline,
     }
     + placed;
 
@@ -649,16 +647,15 @@ impl SymbolMarker {
   /// Blink's `TextFragmentPainter::PaintSymbol`: paints `run`'s marker in the block at `frame`.
   fn paint(
     self,
-    run: &PositionedInlineRun,
+    run: &TextFragment<'_>,
     color: Color,
     frame: BoxFrame,
     device: &mut dyn GlyphDevice,
   ) {
-    let shaped = &run.glyph_run;
-    let origin = run.glyph_offset(frame.layout)
+    let origin = frame.layout.content_box_offset()
       + Point {
-        x: shaped.offset + self.offset.x,
-        y: shaped.baseline + self.offset.y,
+        x: run.offset + self.offset.x,
+        y: run.baseline + self.offset.y,
       };
     let size = Size {
       width: self.side,

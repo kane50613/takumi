@@ -51,15 +51,12 @@ pub(crate) mod unpositioned_list_marker;
 pub use self::{
   background::{FragmentBackground, InlineBackgroundFragment},
   decorations::DecorationLine,
-  fragment_items::FragmentItems,
+  fragment_items::{FragmentItems, TextFragment, TextItem},
   image_glyph::{GraphemeImages, ImageGlyph},
   items::{DecorationLink, InlineBoxItem, ProcessedInlineSpan},
   metrics::{InlineBoxKind, VisualInlineBox},
   outline::InlineOutlineRect,
-  runs::{
-    InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, PositionedInlineRun,
-    RunMetrics, ShapedRun, TextFace,
-  },
+  runs::{MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, RunMetrics, TextFace},
 };
 pub(crate) use self::{
   fragment_items::{ContentBox, InkBox},

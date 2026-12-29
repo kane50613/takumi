@@ -2151,7 +2151,11 @@ mod tests {
           .lay_out_inline(&style, layout)
           .expect("inline content")
           .expect("resolved runs");
-        marker_offset = inline.runs.runs.first().map(|run| run.paint_offset);
+        marker_offset = inline
+          .lines(|_| true)
+          .runs()
+          .first()
+          .map(|run| run.paint_offset);
       }
     });
     assert_eq!(marker_offset, Some(Point { x: 10.5, y: 10.5 }));

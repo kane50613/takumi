@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use super::outlines::{OutlineGlyph, RunOutline};
 use crate::{
   geometry::{ComputedLayout, PathCommand, Point},
-  layout::inline::{PositionedInlineRun, ProcessedInlineSpan},
+  layout::inline::{ProcessedInlineSpan, TextFragment},
   resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
   style::{Affine, Color},
 };
@@ -42,15 +42,15 @@ pub(super) struct PlacedGlyph<'g> {
   pub(super) paint: GlyphPaint<'g>,
 }
 
-impl PositionedInlineRun {
+impl TextFragment<'_> {
   /// The start of the run's baseline in the border box of the block at `layout`, before the
   /// line's `text-fit` scale.
   pub(super) fn origin(&self, layout: ComputedLayout) -> Point<f32> {
-    let glyph_offset = self.glyph_offset(layout);
+    let glyph_offset = layout.content_box_offset();
 
     Point {
-      x: glyph_offset.x + self.glyph_run.offset,
-      y: glyph_offset.y + self.glyph_run.baseline,
+      x: glyph_offset.x + self.offset,
+      y: glyph_offset.y + self.baseline,
     }
   }
 
@@ -66,14 +66,13 @@ impl PositionedInlineRun {
   /// resolve.
   fn each_glyph(&self, layout: ComputedLayout) -> impl Iterator<Item = Option<PlacedGlyph<'_>>> {
     let run_transform = self.transform(Affine::IDENTITY);
-    let glyph_offset = self.glyph_offset(layout);
-    let shaped = &self.glyph_run;
+    let glyph_offset = layout.content_box_offset();
 
-    shaped.glyphs.iter().map(move |glyph| {
-      let resolved = self.resolved_glyphs.get(&glyph.id)?;
+    self.glyphs().map(move |glyph| {
+      let resolved = self.resolved_glyph(glyph.id)?;
       let paint = match resolved.as_ref() {
         ResolvedGlyph::Outline(outline) => {
-          let layers = self.resolve_color_layers(outline, shaped.brush.color);
+          let layers = self.resolve_color_layers(outline, self.brush.color);
 
           if layers.is_empty() {
             GlyphPaint::Outline {
@@ -92,8 +91,8 @@ impl PositionedInlineRun {
         transform: run_transform
           * Affine::translation(glyph_offset.x + glyph.x, glyph_offset.y + glyph.y),
         offset: Point {
-          x: glyph.x - shaped.offset,
-          y: glyph.y - shaped.baseline,
+          x: glyph.x - self.offset,
+          y: glyph.y - self.baseline,
         },
         paint,
       })
@@ -127,7 +126,7 @@ impl PositionedInlineRun {
 
   /// Source order of the element the run's text belongs to.
   pub(super) fn element(&self, spans: &[ProcessedInlineSpan<'_>]) -> Option<usize> {
-    let span_id = self.glyph_run.brush.source_span_id?;
+    let span_id = self.brush.source_span_id?;
 
     match spans.get(span_id as usize)? {
       ProcessedInlineSpan::Text { element, .. } => *element,
@@ -149,11 +148,7 @@ impl PositionedInlineRun {
     text: &str,
     spans: &[ProcessedInlineSpan<'_>],
   ) -> Vec<Option<u32>> {
-    let clusters = &self.glyph_run.cluster_ranges;
-
-    if clusters.len() != self.glyph_run.glyphs.len() {
-      return vec![None; self.glyph_run.glyphs.len()];
-    }
+    let clusters = self.clusters();
 
     let (start, slice) = self.text_slice(text, spans);
     let mut units = vec![0; slice.len() + 1];
@@ -168,7 +163,6 @@ impl PositionedInlineRun {
     units[slice.len()] = count;
 
     clusters
-      .iter()
       .map(|cluster| {
         let offset = cluster.start.checked_sub(start)?;
 
@@ -190,10 +184,9 @@ impl PositionedInlineRun {
   /// The run's byte range narrowed to the span it was shaped for, since several spans can share
   /// one run.
   fn text_range(&self, spans: &[ProcessedInlineSpan<'_>]) -> Range<usize> {
-    let range = self.glyph_run.text_range.clone();
+    let range = self.text_range.clone();
 
     match self
-      .glyph_run
       .brush
       .source_span_id
       .and_then(|id| spans.get(id as usize))

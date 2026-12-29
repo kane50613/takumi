@@ -11,7 +11,7 @@ use takumi_core::{
   layout::{
     background_image_geometry::BackgroundLayer,
     border::BorderProperties,
-    inline::{GraphemeImages, ImageGlyph, InlineBoxItem, PositionedInlineRun, VisualInlineBox},
+    inline::{GraphemeImages, ImageGlyph, InlineBoxItem, TextFragment, VisualInlineBox},
     inline_box::{ReplacedInlineBox, resolve_inline_box},
     node::Node,
     omissions::Omissions,
@@ -809,12 +809,12 @@ impl GlyphDevice for DocumentDevice<'_> {
 
   fn draw_glyph_run(
     &mut self,
-    run: &PositionedInlineRun,
+    run: &TextFragment<'_>,
     style: &SizedFontStyle,
     fill: GlyphFill,
     frame: BoxFrame,
   ) {
-    let stroke = run_stroke(&run.glyph_run, style);
+    let stroke = run_stroke(run, style);
 
     if let Some((color, offset)) = self.shadow {
       let color = Rgba(color.0);
@@ -825,7 +825,7 @@ impl GlyphDevice for DocumentDevice<'_> {
     }
     if fill == GlyphFill::Mask {
       let black = Rgba(Color::black().0);
-      let brush = &run.glyph_run.brush;
+      let brush = &run.brush;
       let stroke = (brush.stroke_width > 0.0).then_some(GlyphStroke {
         color: black,
         width: brush.stroke_width,
@@ -836,7 +836,7 @@ impl GlyphDevice for DocumentDevice<'_> {
     }
 
     self.write(|doc| {
-      for phase in run.glyph_run.brush.paint_order.text_phases() {
+      for phase in run.brush.paint_order.text_phases() {
         match (phase, stroke) {
           (PaintPhase::Fill, _) => emit_run_glyphs(run, style, frame, None, None, doc)?,
           (PaintPhase::Stroke, Some(stroke)) => emit_run_strokes(run, frame, stroke, doc)?,

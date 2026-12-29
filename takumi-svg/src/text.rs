@@ -7,8 +7,8 @@ use std::io;
 use takumi_core::{
   context::RenderContext,
   font_style::SizedFontStyle,
-  layout::inline::{InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
-  painter::{BoxFrame, OwnContent, PaintedInline},
+  layout::inline::{InlineBoxKind, ProcessedInlineSpan, TextFragment},
+  painter::{BoxFrame, OwnContent},
   path_data::path_data,
   resources::{font::FontError, glyph::ResolvedGlyph, image::to_data_url},
   style::Affine,
@@ -41,14 +41,12 @@ pub(crate) fn emit_inline_content(
     return Ok(());
   }
 
-  let PaintedInline { spans, runs, .. } = painted;
-
-  for inline_box in runs
-    .inline_boxes
+  for inline_box in painted
+    .inline_boxes()
     .iter()
     .filter(|inline_box| inline_box.kind == InlineBoxKind::InFlow)
   {
-    if let Some(ProcessedInlineSpan::Box(item)) = spans.get(inline_box.id as usize) {
+    if let Some(ProcessedInlineSpan::Box(item)) = painted.spans.get(inline_box.id as usize) {
       emit_inline_box(inline_box, item, frame, doc)?;
     }
   }
@@ -57,7 +55,10 @@ pub(crate) fn emit_inline_content(
 
 /// The `-webkit-text-stroke` a run carries. A span may set it for itself, so it
 /// comes off the run; the join is a box-level property and stays with the node.
-pub(crate) fn run_stroke(run: &ShapedRun, font_style: &SizedFontStyle) -> Option<GlyphStroke> {
+pub(crate) fn run_stroke(
+  run: &TextFragment<'_>,
+  font_style: &SizedFontStyle,
+) -> Option<GlyphStroke> {
   let brush = &run.brush;
 
   (brush.stroke_width > 0.0 && brush.stroke_color.0[3] != 0).then_some(GlyphStroke {
@@ -68,15 +69,15 @@ pub(crate) fn run_stroke(run: &ShapedRun, font_style: &SizedFontStyle) -> Option
 }
 
 /// Each of `run`'s resolved glyphs with the matrix that places it in the document.
-fn placed_glyphs(
-  run: &PositionedInlineRun,
+fn placed_glyphs<'a>(
+  run: &'a TextFragment<'_>,
   frame: BoxFrame,
-) -> impl Iterator<Item = (u32, &ResolvedGlyph, Affine)> {
+) -> impl Iterator<Item = (u32, &'a ResolvedGlyph, Affine)> {
   let run_transform = run.transform(Affine::IDENTITY);
-  let glyph_offset = run.glyph_offset(frame.layout);
+  let glyph_offset = frame.layout.content_box_offset();
 
-  run.glyph_run.glyphs.iter().filter_map(move |glyph| {
-    let resolved = run.resolved_glyphs.get(&glyph.id)?;
+  run.glyphs().filter_map(move |glyph| {
+    let resolved = run.resolved_glyph(glyph.id)?;
     let matrix =
       run_transform * Affine::translation(glyph_offset.x + glyph.x, glyph_offset.y + glyph.y);
 
@@ -87,7 +88,7 @@ fn placed_glyphs(
 /// Emits the `-webkit-text-stroke` of `run`'s outline glyphs alone, unfilled, as one pass of
 /// Blink's `GraphicsContext::DrawTextPasses`.
 pub(crate) fn emit_run_strokes(
-  run: &PositionedInlineRun,
+  run: &TextFragment<'_>,
   frame: BoxFrame,
   stroke: GlyphStroke,
   doc: &mut SvgDocument,
@@ -108,14 +109,14 @@ pub(crate) fn emit_run_strokes(
 /// Emits a run's glyphs. `color_override` (for shadows) recolors every glyph and
 /// suppresses bitmaps/COLR; `stroke` adds `-webkit-text-stroke` to outlines.
 pub(crate) fn emit_run_glyphs(
-  run: &PositionedInlineRun,
+  run: &TextFragment<'_>,
   font_style: &SizedFontStyle,
   frame: BoxFrame,
   color_override: Option<Rgba>,
   stroke: Option<GlyphStroke>,
   doc: &mut SvgDocument,
 ) -> io::Result<()> {
-  let fill_color = run.glyph_run.brush.color;
+  let fill_color = run.brush.color;
   let bold_join = font_style.parent.misc_inherited_data.stroke_linejoin;
 
   // Outline glyphs become `<use>` references to interned outlines, other glyphs paint their own.
@@ -174,10 +175,10 @@ pub(crate) fn emit_run_glyphs(
       // pixmap as a `data:image/png` `<image>`, as a silhouette in the shadow pass.
       ResolvedGlyph::Bitmap(bitmap) => {
         let key = ImageKey::BitmapGlyph {
-          font: run.glyph_run.font_id(),
-          index: run.glyph_run.font_index,
+          font: run.font_id(),
+          index: run.font_index,
           glyph: glyph_id,
-          size: run.glyph_run.font_size.to_bits(),
+          size: run.font_size.to_bits(),
         };
         let Some(href) = doc.image_href(&key, || {
           bitmap

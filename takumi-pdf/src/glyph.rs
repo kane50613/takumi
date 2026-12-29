@@ -5,7 +5,7 @@ use std::ops::Range;
 use indexmap::IndexSet;
 use takumi_core::{
   geometry::{PathCommand, Point},
-  layout::inline::{PositionedInlineRun, ShapedRun},
+  layout::inline::TextFragment,
   path::Path,
   resources::glyph::{ResolvedBitmapGlyph, ResolvedGlyph},
 };
@@ -32,20 +32,20 @@ pub(crate) struct ColorGlyphs<'r> {
 
 impl<'r> ColorGlyphs<'r> {
   /// The colour glyphs of `run` placed from `origin`.
-  pub(crate) fn of(run: &'r PositionedInlineRun, origin: Point<f32>) -> Self {
+  pub(crate) fn of(run: &'r TextFragment<'_>, origin: Point<f32>) -> Self {
     let mut opaque: Vec<PathCommand> = Vec::new();
     let mut outlines = Vec::new();
     let mut bitmaps = Vec::new();
 
-    for glyph in &run.glyph_run.glyphs {
+    for glyph in run.glyphs() {
       let at = Point {
         x: origin.x + glyph.x,
         y: origin.y + glyph.y,
       };
 
-      match run.resolved_glyphs.get(&glyph.id).map(AsRef::as_ref) {
+      match run.resolved_glyph(glyph.id).map(AsRef::as_ref) {
         Some(ResolvedGlyph::Outline(outline)) => {
-          for (color, paths) in run.resolve_color_layers(outline, run.glyph_run.brush.color) {
+          for (color, paths) in run.resolve_color_layers(outline, run.brush.color) {
             let placed = paths
               .iter()
               .map(|command| command.map_points(|point| point + at));
@@ -89,8 +89,8 @@ impl<'r> ColorGlyphs<'r> {
   }
 
   /// Whether `run` paints the glyph `id` in the font's own colours.
-  pub(crate) fn contains(run: &PositionedInlineRun, id: GlyphId) -> bool {
-    match run.resolved_glyphs.get(&id.to_u32()).map(AsRef::as_ref) {
+  pub(crate) fn contains(run: &TextFragment<'_>, id: GlyphId) -> bool {
+    match run.resolved_glyph(id.to_u32()).map(AsRef::as_ref) {
       Some(ResolvedGlyph::Outline(outline)) => outline.color_layers().is_some(),
       Some(ResolvedGlyph::Bitmap(_)) => true,
       None => false,
@@ -148,7 +148,7 @@ impl Uncovered {
 
 /// The run's glyphs, each with the source text it maps to.
 pub(crate) fn run_glyphs(
-  shaped: &ShapedRun,
+  shaped: &TextFragment<'_>,
   run_text: &str,
   uncovered: &mut Uncovered,
 ) -> Vec<PdfGlyph> {
@@ -160,12 +160,11 @@ pub(crate) fn run_glyphs(
 
   let mut spans = clusters
     // Alignment unknown: map every glyph to the whole run.
-    .unwrap_or_else(|| vec![0..run_text.len(); shaped.glyphs.len()]);
+    .unwrap_or_else(|| vec![0..run_text.len(); shaped.glyphs().len()]);
 
   merge_overlapping_spans(&mut spans);
   shaped
-    .glyphs
-    .iter()
+    .glyphs()
     .zip(spans)
     .filter(|(glyph, _)| glyph.id != 0 || uncovered.draws_placeholder())
     .map(|(glyph, range)| PdfGlyph {
@@ -179,12 +178,12 @@ pub(crate) fn run_glyphs(
 
 /// Adds the characters that came out as `.notdef`, from the shaper's unmerged clusters.
 fn collect_uncovered(
-  shaped: &ShapedRun,
+  shaped: &TextFragment<'_>,
   run_text: &str,
   clusters: &[Range<usize>],
   uncovered: &mut Uncovered,
 ) {
-  for (glyph, cluster) in shaped.glyphs.iter().zip(clusters) {
+  for (glyph, cluster) in shaped.glyphs().zip(clusters) {
     if glyph.id != 0 {
       continue;
     }
@@ -195,22 +194,17 @@ fn collect_uncovered(
 }
 
 /// Each glyph's bytes in `run_text`, `None` when the clusters do not line up.
-fn cluster_spans(shaped: &ShapedRun, run_text: &str) -> Option<Vec<Range<usize>>> {
-  if shaped.cluster_ranges.len() != shaped.glyphs.len() {
-    return None;
-  }
-
-  run_cluster_spans(&shaped.cluster_ranges, shaped.text_range.start, run_text)
+fn cluster_spans(shaped: &TextFragment<'_>, run_text: &str) -> Option<Vec<Range<usize>>> {
+  run_cluster_spans(shaped.clusters(), shaped.text_range.start, run_text)
 }
 
 /// `clusters` rebased onto `run_text`, or `None` when one falls inside a character.
 fn run_cluster_spans(
-  clusters: &[Range<usize>],
+  clusters: impl Iterator<Item = Range<usize>>,
   base: usize,
   run_text: &str,
 ) -> Option<Vec<Range<usize>>> {
   let spans: Vec<Range<usize>> = clusters
-    .iter()
     .map(|range| {
       let start = range.start.saturating_sub(base).min(run_text.len());
       let end = range.end.saturating_sub(base).min(run_text.len());
@@ -303,7 +297,10 @@ mod tests {
     let run_text = "يحب الناس القهوة";
     let skewed = [26..28, 24..26, 22..24, 21..22, 49..51];
 
-    assert_eq!(run_cluster_spans(&skewed, 21, run_text), None);
+    assert_eq!(
+      run_cluster_spans(skewed.iter().cloned(), 21, run_text),
+      None
+    );
   }
 
   #[test]
@@ -312,7 +309,7 @@ mod tests {
     let clusters = [25..27, 23..25, 21..23];
 
     assert_eq!(
-      run_cluster_spans(&clusters, 21, run_text),
+      run_cluster_spans(clusters.iter().cloned(), 21, run_text),
       Some(vec![4..6, 2..4, 0..2])
     );
   }

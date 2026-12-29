@@ -6,7 +6,7 @@ use takumi_core::{
   geometry::{ComputedLayout as Layout, CoverageMask, PathCommand, Point, Rect, Size},
   layout::{
     decoration::ClipBox,
-    inline::{ImageGlyph, PositionedGlyph, PositionedInlineRun},
+    inline::{ImageGlyph, PositionedGlyph, TextFragment},
   },
   paint_property::{ClipKind, ClipNode},
   painter::{
@@ -538,20 +538,19 @@ impl<'c> CanvasDevice<'c> {
   /// the stroke each cover the whole run, in the order `paint-order` gives.
   fn draw_glyphs(
     &mut self,
-    run: &PositionedInlineRun,
+    run: &TextFragment<'_>,
     style: &SizedFontStyle,
     fill: GlyphFill,
     frame: BoxFrame,
   ) -> Result<()> {
-    let glyph_run = &run.glyph_run;
     let local = run.transform(frame.translation());
-    let offset = run.glyph_offset(frame.layout);
+    let offset = frame.layout.content_box_offset();
     let (color, stroke_color) = match fill {
       GlyphFill::Mask => (Color::black(), Color::black()),
-      GlyphFill::Text => (glyph_run.brush.color, glyph_run.brush.stroke_color),
+      GlyphFill::Text => (run.brush.color, run.brush.stroke_color),
     };
     // A span may set `-webkit-text-stroke` for itself, so it comes off the run.
-    let stroke = (glyph_run.brush.stroke_width, stroke_color);
+    let stroke = (run.brush.stroke_width, stroke_color);
     let placed = |glyph: &PositionedGlyph| Point {
       x: offset.x + glyph.x,
       y: offset.y + glyph.y,
@@ -568,13 +567,13 @@ impl<'c> CanvasDevice<'c> {
         line_join: style.parent.misc_inherited_data.stroke_linejoin,
         ..Stroke::default()
       });
-      let mut coverages = Vec::with_capacity(glyph_run.glyphs.len());
+      let mut coverages = Vec::with_capacity(run.glyphs().len());
 
-      for glyph in &glyph_run.glyphs {
-        let at = placed(glyph);
+      for glyph in run.glyphs() {
+        let at = placed(&glyph);
         let transform = cast * local * Affine::translation(at.x, at.y);
 
-        match run.resolved_glyphs.get(&glyph.id).map(AsRef::as_ref) {
+        match run.resolved_glyph(glyph.id).map(AsRef::as_ref) {
           Some(ResolvedGlyph::Outline(outline)) => {
             let signature = outline.cache_signature();
 
@@ -582,7 +581,7 @@ impl<'c> CanvasDevice<'c> {
               self.canvas.glyphs(),
               signature,
               outline.paths(),
-              glyph_run.font_size,
+              run.font_size,
               transform,
               None,
               viewport,
@@ -592,7 +591,7 @@ impl<'c> CanvasDevice<'c> {
                 self.canvas.glyphs(),
                 signature,
                 outline.paths(),
-                glyph_run.font_size,
+                run.font_size,
                 transform,
                 Some(text_stroke),
                 viewport,
@@ -618,27 +617,27 @@ impl<'c> CanvasDevice<'c> {
     }
 
     let transform = self.transform * local;
-    let font = FontRef::from_index(glyph_run.font_data(), glyph_run.font_index)
+    let font = FontRef::from_index(run.font_data(), run.font_index)
       .map_err(|_| FontError::InvalidFontIndex)?;
     let palettes = font.color_palettes();
     let palette = palettes.get(0);
 
-    for phase in glyph_run.brush.paint_order.text_phases() {
+    for phase in run.brush.paint_order.text_phases() {
       if phase == PaintPhase::Stroke && stroke.0 <= 0.0 {
         continue;
       }
 
-      for glyph in &glyph_run.glyphs {
-        if let Some(content) = run.resolved_glyphs.get(&glyph.id) {
+      for glyph in run.glyphs() {
+        if let Some(content) = run.resolved_glyph(glyph.id) {
           draw_glyph(
             phase,
             content,
             self.canvas,
             style,
             stroke,
-            glyph_run.font_size,
+            run.font_size,
             transform,
-            placed(glyph),
+            placed(&glyph),
             color,
             palette.as_ref(),
           )?;
@@ -985,7 +984,7 @@ impl GlyphDevice for CanvasDevice<'_> {
 
   fn draw_glyph_run(
     &mut self,
-    run: &PositionedInlineRun,
+    run: &TextFragment<'_>,
     style: &SizedFontStyle,
     fill: GlyphFill,
     frame: BoxFrame,

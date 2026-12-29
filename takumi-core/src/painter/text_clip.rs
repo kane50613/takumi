@@ -1,9 +1,7 @@
 //! The text a box's `background-clip: text` background shows through: the inline content of the
 //! box and of every box inside it, as Blink's `kTextClip` paint phase walks them.
 
-use super::{
-  BoxFrame, BoxPainter, FillShape, GlyphDevice, OwnContent, PaintedInline, StripBackground,
-};
+use super::{BoxFrame, BoxPainter, FillShape, GlyphDevice, OwnContent, StripBackground};
 use crate::{
   context::RenderContext,
   error::{Error, Result},
@@ -201,11 +199,11 @@ impl<'r> TextMask<'r> {
     else {
       return Ok(());
     };
-    let PaintedInline { spans, runs, .. } = painted?;
+    let painted = painted?;
 
-    runs
-      .lines(layout, |_| true)
-      .paint_mask(&spans, &font_style, frame, device);
+    painted
+      .all_lines(|_| true)
+      .paint_mask(&painted.spans, &font_style, frame, device);
 
     Ok(())
   }

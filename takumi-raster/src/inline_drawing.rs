@@ -89,8 +89,7 @@ pub(crate) fn draw_own_content(
   }
 
   for positioned in painted
-    .runs
-    .inline_boxes
+    .inline_boxes()
     .iter()
     .filter(|positioned| positioned.kind == InlineBoxKind::InFlow)
   {

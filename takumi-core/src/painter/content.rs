@@ -10,7 +10,7 @@ use crate::{
   font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point},
   layout::{
-    inline::{FragmentItems, InlineRunLayout, ProcessedInlineSpan},
+    inline::{FragmentItems, InlineBackgroundFragment, ProcessedInlineSpan, VisualInlineBox},
     node::{ImageData, NodeKind},
     tree::RenderNode,
   },
@@ -24,11 +24,11 @@ use crate::{
 pub struct PaintedInline<'c> {
   /// The spans its items process into.
   pub spans: Vec<ProcessedInlineSpan<'c>>,
-  /// Its runs, inline boxes and span fragments, resolved for painting.
-  pub runs: InlineRunLayout<'c>,
-  items: Rc<FragmentItems>,
+  pub(super) backgrounds: Vec<InlineBackgroundFragment<'c>>,
+  pub(super) node: &'c RenderNode,
+  pub(super) items: Rc<FragmentItems>,
   /// The block's layout, which the content lays out in.
-  layout: ComputedLayout,
+  pub(super) layout: ComputedLayout,
   /// The inline layer the box paints, none for the block itself.
   layer: Option<usize>,
   /// Where the block's border box sits in the box that paints the content.
@@ -62,12 +62,18 @@ impl PaintedInline<'_> {
     self.items.run_baselines()
   }
 
-  /// The lines whose items `keep` accepts, holding what the box paints.
+  /// The boxes placed by the block, in source order.
+  pub fn inline_boxes(&self) -> &[VisualInlineBox] {
+    if self.layer.is_some() {
+      &[]
+    } else {
+      self.items.inline_boxes()
+    }
+  }
+
+  /// The lines whose items the box paints.
   pub fn lines(&self, keep: impl Fn(LineItem) -> bool) -> InlineLines<'_> {
-    self
-      .runs
-      .lines(self.layout, keep)
-      .in_layer(&self.spans, self.layer)
+    self.all_lines(keep).in_layer(&self.spans, self.layer)
   }
 
   /// Paints what the box paints of the content, the box at `origin`, in the block's `style`.
@@ -222,17 +228,14 @@ impl<'n> OwnContent<'n> {
     let spans = node.inline_spans(&items);
     let (layer, origin) = self.layer_placement();
 
-    Some(
-      items
-        .resolve_runs(&spans, &node.context, block_layout, layer)
-        .map(|runs| PaintedInline {
-          spans: spans.spans,
-          runs,
-          items,
-          layout: block_layout,
-          layer,
-          origin,
-        }),
-    )
+    Some(items.validate_fonts().map(|()| PaintedInline {
+      backgrounds: items.backgrounds(&spans),
+      node,
+      spans: spans.spans,
+      items,
+      layout: block_layout,
+      layer,
+      origin,
+    }))
   }
 }
