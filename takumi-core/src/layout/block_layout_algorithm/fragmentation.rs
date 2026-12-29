@@ -19,7 +19,7 @@ use crate::{
     floats_utils::{FloatFragmentation, PositionedFloat, UnpositionedFloat},
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     fragmentation_utils::{
-      BlockChildIterator, FlexItemBreak, FragmentationChild, adjust_margins_for_fragmentation,
+      BlockChildIterator, FragmentationChild, adjust_margins_for_fragmentation,
       adjusted_margin_after_final_child_fragment, attempt_soft_break,
       calculate_break_appeal_before, calculate_break_between_value, finish_fragmentation,
       fragment_index, fragmentation_layout_input_for_child, is_break_inside, is_early_break_target,
@@ -550,7 +550,7 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
         result,
         fragmentainer_block_offset,
         appeal_before,
-        &mut FlexItemBreak::default(),
+        false,
       )
     {
       return Ok(false);
@@ -598,7 +598,6 @@ impl<'r> BlockLayoutAlgorithm<'_, 'r> {
       child,
       Some(result),
       appeal_before,
-      &FlexItemBreak::default(),
     ) {
       return Err(LayoutStatus::NeedsEarlierBreak);
     }

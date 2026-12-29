@@ -24,43 +24,6 @@ use crate::{
   style::{BoxDecorationBreak, BreakBetween, BreakInside, PageName},
 };
 
-/// Blink's `FlexColumnBreakInfo`: the break state of one column of a multi-line column flex
-/// container, which breaks on its own.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct FlexColumnBreakInfo {
-  pub(crate) column_intrinsic_block_size: LayoutUnit,
-  pub(crate) early_break: Option<Rc<EarlyBreak>>,
-  pub(crate) break_after: BreakBetween,
-}
-
-/// How a flex item takes part in Blink's breakpoint checks.
-#[derive(Debug, Default)]
-pub(crate) struct FlexItemBreak<'f> {
-  pub(crate) is_row_item: bool,
-  pub(crate) column: Option<&'f mut FlexColumnBreakInfo>,
-}
-
-impl FlexItemBreak<'_> {
-  /// The appeal of the early break the breakpoint competes with: its column's, or the builder's.
-  fn early_break_appeal(&self, builder: &BoxFragmentBuilder) -> Option<BreakAppeal> {
-    match &self.column {
-      Some(column) => column
-        .early_break
-        .as_ref()
-        .map(|early_break| early_break.break_appeal),
-      None => builder.early_break_appeal(),
-    }
-  }
-
-  /// Keeps `early_break` as the column's, or the builder's.
-  fn set_early_break(&mut self, builder: &mut BoxFragmentBuilder, early_break: EarlyBreak) {
-    match &mut self.column {
-      Some(column) => column.early_break = Some(Rc::new(early_break)),
-      None => builder.early_break = Some(Rc::new(early_break)),
-    }
-  }
-}
-
 /// Blink's `FragmentainerBreakPrecedence`.
 fn fragmentainer_break_precedence(value: BreakBetween) -> u8 {
   match value {
@@ -504,7 +467,7 @@ pub(crate) fn setup_space_for_fragmentation(
 }
 
 /// Blink's `BreakBeforeChildIfNeeded` for a block-level `child` laid out as `result` at
-/// `fragmentainer_block_offset`, a flex item as `flex` says: whether the layout broke before it.
+/// `fragmentainer_block_offset`: whether the layout broke before it.
 pub(crate) fn break_before_child_if_needed(
   space: &ConstraintSpace,
   builder: &mut BoxFragmentBuilder,
@@ -512,9 +475,9 @@ pub(crate) fn break_before_child_if_needed(
   result: &LayoutResult,
   fragmentainer_block_offset: LayoutUnit,
   has_container_separation: bool,
-  mut flex: FlexItemBreak<'_>,
+  is_row_item: bool,
 ) -> Result<bool, LayoutStatus> {
-  if has_container_separation && !flex.is_row_item {
+  if has_container_separation && !is_row_item {
     let break_between = calculate_break_between_value(Some(child.1), result, builder);
 
     if is_forced_break_value(space, break_between) {
@@ -545,18 +508,11 @@ pub(crate) fn break_before_child_if_needed(
     result,
     fragmentainer_block_offset,
     appeal_before,
-    &mut flex,
+    is_row_item,
   ) {
     return Ok(false);
   }
-  if !attempt_soft_break(
-    space,
-    builder,
-    Some(child),
-    Some(result),
-    appeal_before,
-    &flex,
-  ) {
+  if !attempt_soft_break(space, builder, Some(child), Some(result), appeal_before) {
     return Err(LayoutStatus::NeedsEarlierBreak);
   }
   Ok(true)
@@ -592,7 +548,7 @@ pub(crate) fn move_past_breakpoint(
   result: &LayoutResult,
   fragmentainer_block_offset: LayoutUnit,
   appeal_before: BreakAppeal,
-  flex: &mut FlexItemBreak<'_>,
+  is_row_item: bool,
 ) -> bool {
   if result.status != LayoutStatus::Success {
     return false;
@@ -631,8 +587,8 @@ pub(crate) fn move_past_breakpoint(
       if is_break_inside(break_token) || appeal_inside < BreakAppeal::Perfect {
         // Breaking inside is better than before only where it is as good.
         if appeal_inside >= appeal_before
-          && flex
-            .early_break_appeal(builder)
+          && builder
+            .early_break_appeal()
             .is_none_or(|early_appeal| appeal_inside >= early_appeal)
         {
           move_past = true;
@@ -647,10 +603,10 @@ pub(crate) fn move_past_breakpoint(
   }
 
   if move_past
-    && !flex.is_row_item
+    && !is_row_item
     && let Some(child) = child
   {
-    update_early_break_at_block_child(space, builder, child, result, appeal_before, flex);
+    update_early_break_at_block_child(space, builder, child, result, appeal_before);
   }
   move_past
 }
@@ -683,7 +639,7 @@ pub(crate) fn move_past_breakpoint_without_builder(
     result,
     fragmentainer_block_offset,
     appeal_before,
-    &mut FlexItemBreak::default(),
+    false,
   )
 }
 
@@ -695,7 +651,6 @@ fn update_early_break_at_block_child(
   (child, child_style): (NodeId, &LayoutStyle),
   result: &LayoutResult,
   appeal_before: BreakAppeal,
-  flex: &mut FlexItemBreak<'_>,
 ) {
   let mut appeal_inside = BreakAppeal::LastResort;
 
@@ -708,26 +663,27 @@ fn update_early_break_at_block_child(
         child_style.breaks.break_inside,
       )),
     );
-    if flex
-      .early_break_appeal(builder)
+    if builder
+      .early_break_appeal()
       .is_none_or(|early_appeal| early_appeal <= breakpoint.break_appeal)
     {
-      flex.set_early_break(
-        builder,
-        EarlyBreak::block(child, appeal_inside, Some(Rc::clone(breakpoint))),
-      );
+      builder.early_break = Some(Rc::new(EarlyBreak::block(
+        child,
+        appeal_inside,
+        Some(Rc::clone(breakpoint)),
+      )));
     }
   }
   if appeal_before <= appeal_inside {
     return;
   }
-  if flex
-    .early_break_appeal(builder)
+  if builder
+    .early_break_appeal()
     .is_some_and(|early_appeal| early_appeal > appeal_before)
   {
     return;
   }
-  flex.set_early_break(builder, EarlyBreak::block(child, appeal_before, None));
+  builder.early_break = Some(Rc::new(EarlyBreak::block(child, appeal_before, None)));
 }
 
 /// Blink's `AttemptSoftBreak`: breaks before a block child, or the next line as `None`, unless a
@@ -738,10 +694,9 @@ pub(crate) fn attempt_soft_break(
   child: Option<(NodeId, &LayoutStyle)>,
   result: Option<&LayoutResult>,
   appeal_before: BreakAppeal,
-  flex: &FlexItemBreak<'_>,
 ) -> bool {
-  if flex
-    .early_break_appeal(builder)
+  if builder
+    .early_break_appeal()
     .is_some_and(|early_appeal| early_appeal > appeal_before)
   {
     return false;
