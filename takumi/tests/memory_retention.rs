@@ -12,6 +12,7 @@ use std::{
   sync::{Arc, Mutex, atomic::Ordering},
 };
 
+use serde_json::{from_value, json};
 use takumi::{
   prelude::{Length::*, *},
   render,
@@ -25,6 +26,43 @@ use test_utils::{CONTEXT, create_test_viewport};
 
 /// `LIVE_BYTES` is process-wide; serialize tests that measure it.
 static MEASURE_LOCK: Mutex<()> = Mutex::new(());
+
+#[test]
+fn subgrids_share_the_line_names_of_their_parent() {
+  let _guard = MEASURE_LOCK.lock().unwrap();
+  let lay_out_subgrids = |columns: String| {
+    let subgrid = json!({
+      "type": "container",
+      "style": { "display": "grid", "gridColumn": "1 / -1", "gridTemplateColumns": "subgrid" },
+    });
+    let node: Node = from_value(json!({
+      "type": "container",
+      "style": { "display": "grid", "gridTemplateColumns": columns },
+      "children": vec![subgrid; 200],
+    }))
+    .unwrap();
+    let options = RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&CONTEXT)
+      .build();
+
+    peak_bytes(|| {
+      render(options).unwrap();
+    })
+  };
+  let plain = lay_out_subgrids("1px ".repeat(300));
+  let named = lay_out_subgrids(
+    (0..300)
+      .map(|line| format!("[a{line} b{line} c{line}] 1px "))
+      .collect(),
+  );
+
+  assert!(
+    named - plain < 4 << 20,
+    "named lines take {named} bytes where plain ones take {plain}"
+  );
+}
 
 const CSS: &str = ".card { background-color: #1e293b; border-radius: 12px; padding: 24px; }";
 
