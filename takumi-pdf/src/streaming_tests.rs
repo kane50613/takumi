@@ -8,11 +8,12 @@ use takumi_core::{
   html::{FromHtmlOptions, from_html},
   layout::paged_layout::PagedLayout,
   resources::font::FontResource,
+  viewport::Viewport,
 };
 
 use crate::{
-  PageMargin, PageMargins, PageOptions, PageRange, PdfError, PdfOptions, Tagging, render,
-  render_document, render_settling, test_support::fonts,
+  PageMargin, PageMargins, PageOptions, PageRange, PdfError, PdfOptions, RenderedPdf, Tagging,
+  render, render_document, render_settling, test_support::fonts,
 };
 
 const PAGE: PageOptions = PageOptions {
@@ -99,7 +100,7 @@ fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
 }
 
 /// The document with the layout run to its end before the first page is drawn.
-fn render_after_layout(options: PdfOptions<'_>) -> Vec<u8> {
+fn render_after_layout(options: PdfOptions<'_>) -> RenderedPdf {
   render_settling(options, true, &|layout: &PagedLayout<'_>| {
     if layout.is_finished() {
       layout.page_count()
@@ -108,7 +109,6 @@ fn render_after_layout(options: PdfOptions<'_>) -> Vec<u8> {
     }
   })
   .expect("the document renders")
-  .bytes
 }
 
 /// Renders the document both ways and checks the bytes, and returns how the first went.
@@ -121,7 +121,7 @@ fn assert_draws_like_after_layout(
   let whole = render_after_layout(configure(&fonts));
 
   assert!(
-    rendered.pdf == whole,
+    rendered.pdf == whole.bytes,
     "{name} draws differently as it is laid out"
   );
   assert_eq!(
@@ -780,6 +780,40 @@ fn a_span_at_a_page_edge_has_a_rect_on_the_page_that_draws_it() {
     };
     assert_eq!((result.page_count, total.page, total.y), (2, 2, 18.0));
   }
+}
+
+#[test]
+fn markers_reach_the_page_their_transform_moves_them_to() {
+  let fonts = fonts();
+  for (offset, shift, page) in [(0, 208, 2), (208, -192, 1)] {
+    let source = format!(
+      r#"<div><div style="height:{offset}px"></div><div id="m" style="transform:translateY({shift}px)"></div><div style="height:400px"></div></div>"#
+    );
+    let streamed = render_document(options(&source, &fonts)).unwrap();
+    let complete = render_after_layout(options(&source, &fonts));
+    for result in [streamed, complete] {
+      let [marker] = result.rects.as_slice() else {
+        panic!("{source}: {:?}", result.rects);
+      };
+      assert_eq!(
+        (marker.id.as_str(), marker.page, marker.y),
+        ("m", page, 30.0)
+      );
+    }
+  }
+}
+
+#[test]
+fn viewport_rects_include_fixed_boxes_and_html_headers_and_footers() {
+  let fonts = fonts();
+  let source = r#"<div><header id="head">A</header><footer id="foot">B</footer><div id="fixed" style="position:fixed;top:0">C</div></div>"#;
+  let mut viewport = options(source, &fonts);
+  viewport.page = None;
+  viewport.viewport = Some(Viewport::new((320, 240)));
+  let result = render_document(viewport).unwrap();
+  let mut ids: Vec<_> = result.rects.iter().map(|rect| rect.id.as_str()).collect();
+  ids.sort_unstable();
+  assert_eq!(ids, ["fixed", "foot", "head"]);
 }
 
 #[test]
