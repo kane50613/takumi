@@ -23,8 +23,6 @@ pub(crate) mod inline_node_data;
 mod items;
 pub(crate) mod justification_utils;
 pub(crate) mod leading_floats;
-pub(crate) mod line_break_candidate;
-pub(crate) mod line_break_point;
 pub(crate) mod line_breaker;
 pub(crate) mod line_builder;
 pub(crate) mod line_info;

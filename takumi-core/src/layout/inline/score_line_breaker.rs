@@ -4,24 +4,20 @@
 //! reusing the lines it breaks; layout breaks them again at the points it finds.
 
 use super::{
-  inline_break_token::InlineBreakToken,
-  inline_node::InlineNode,
-  inline_node_data::InlineNodeData,
-  leading_floats::LeadingFloats,
-  line_break_candidate::{LineBreakCandidate, LineBreakCandidateContext},
-  line_break_point::LineBreakPoint,
-  line_breaker::{AtomicInlineLayout, LineBreaker, LineBreakerMode},
+  inline_break_token::{BreakTokenStyle, LineBreakPoint},
+  inline_item::InlineItemType,
+  inline_item_result::{HyphenResult, InlineItemResult},
+  inline_item_text_index::InlineItemTextIndex,
+  line_breaker::{LineBreaker, is_breakable_space, shape_text},
   line_info::LineInfo,
   line_widths::LineWidths,
 };
 use crate::{
   context::ResolvedStyle,
-  layout::{
-    constraint_space::ConstraintSpace,
-    exclusions::{exclusion_space::ExclusionSpace, layout_opportunity::LineLayoutOpportunity},
-  },
+  layout::exclusions::layout_opportunity::LineLayoutOpportunity,
   layout_unit::LayoutUnit,
   style::TextAlign,
+  text::character::{SOFT_HYPHEN, char_before},
 };
 
 /// Blink's `kMaxLinesForBalance`.
@@ -50,11 +46,6 @@ impl ScoreLineBreakContext {
   /// Blink's `IsActive`: no break points yet, and not waiting for the paragraph's end.
   pub(crate) fn is_active(&self) -> bool {
     self.line_break_points.is_empty() && !self.is_suspended
-  }
-
-  /// Blink's `SuspendUntilEndParagraph`.
-  fn suspend_until_end_paragraph(&mut self) {
-    self.is_suspended = true;
   }
 
   /// Blink's `DidCreateLine`.
@@ -87,20 +78,313 @@ struct LineBreakScore {
   line_index: usize,
 }
 
-/// Blink's `ScoreLineBreaker`: line breaks by penalties and scores, as Knuth's TeX does, after
-/// Android's `LineBreak.Strategy.HighQuality`.
-/// <https://cs.android.com/android/platform/superproject/+/master:frameworks/minikin/libs/minikin/OptimalLineBreaker.cpp>
-pub(crate) struct ScoreLineBreaker<'s, 'a, 'c> {
-  node: InlineNode<'c>,
-  items_data: &'a InlineNodeData<'c>,
-  space: &'s ConstraintSpace,
-  break_token: Option<InlineBreakToken>,
-  exclusion_space: &'s mut ExclusionSpace,
-  atomic_inline: &'s mut dyn AtomicInlineLayout<'c>,
-  parameters: ScoreParameters,
+/// Blink's `LineBreakCandidate`: a break opportunity, with the line's end position if it breaks
+/// there and if it does not.
+#[derive(Debug, Clone, Copy)]
+struct LineBreakCandidate {
+  point: LineBreakPoint,
+  pos_no_break: f32,
+  pos_if_break: f32,
+  penalty: f32,
 }
 
-/// What Blink's `ScoreLineBreaker` scores the break candidates by.
+/// Blink's `LineBreakCandidateContext`: the break candidates of a paragraph, from its lines.
+struct LineBreakCandidates {
+  list: Vec<LineBreakCandidate>,
+  position: f32,
+  /// Whether the last candidate is no break, so that the next one takes its place.
+  is_mid_word: bool,
+  /// Where the last item ended.
+  last_end_offset: Option<usize>,
+  hyphen_penalty: f32,
+}
+
+impl LineBreakCandidates {
+  /// The candidates of `lines`, after one at their start. None for an item of negative size, which
+  /// breaks the order of their positions.
+  fn new<'a, 'c>(
+    lines: &mut [LineInfo<'a, 'c>],
+    line_breaker: &mut LineBreaker<'a, '_, 'c>,
+    hyphen_penalty: f32,
+  ) -> Option<Self> {
+    let start = lines.first()?.results.first()?.start();
+    let mut candidates = Self {
+      list: Vec::new(),
+      position: 0.0,
+      is_mid_word: false,
+      last_end_offset: None,
+      hyphen_penalty,
+    };
+
+    candidates.append(true, start, start, (0.0, 0.0), None);
+
+    for line in lines {
+      candidates.append_line(line, line_breaker)?;
+    }
+
+    Some(candidates)
+  }
+
+  /// Blink's `Append`: a candidate at `positions`, without and with a break. `hyphen_penalty` is
+  /// what it costs when it ends in a hyphen.
+  fn append(
+    &mut self,
+    can_break: bool,
+    offset: InlineItemTextIndex,
+    end: InlineItemTextIndex,
+    (pos_no_break, pos_if_break): (f32, f32),
+    hyphen_penalty: Option<f32>,
+  ) {
+    if self.is_mid_word {
+      self.list.pop();
+    }
+
+    self.list.push(LineBreakCandidate {
+      point: LineBreakPoint {
+        offset,
+        end,
+        is_hyphenated: hyphen_penalty.is_some(),
+      },
+      pos_no_break,
+      pos_if_break,
+      penalty: hyphen_penalty.unwrap_or(0.0),
+    });
+    self.position = pos_no_break;
+    self.is_mid_word = !can_break;
+  }
+
+  /// Blink's `AppendTrailingSpaces`: trailing spaces move the last candidate's offset and its
+  /// position without a break, not its position with one.
+  fn append_trailing_spaces(
+    &mut self,
+    can_break: bool,
+    offset: InlineItemTextIndex,
+    position: f32,
+  ) {
+    if let Some(last) = self.list.last_mut() {
+      last.point.offset = offset;
+      last.pos_no_break = position;
+    }
+
+    self.position = position;
+    self.is_mid_word = !can_break;
+  }
+
+  /// Blink's `AppendLine`.
+  fn append_line<'a, 'c>(
+    &mut self,
+    line: &mut LineInfo<'a, 'c>,
+    line_breaker: &mut LineBreaker<'a, '_, 'c>,
+  ) -> Option<()> {
+    // The line breaker leaves some lines' last `can_break_after` unset, as only cutting the line
+    // back reads it.
+    if let Some(last) = line
+      .results
+      .iter_mut()
+      .rfind(|result| result.item.item_type != InlineItemType::OutOfFlowPositioned)
+    {
+      last.can_break_after = true;
+    }
+
+    let line_end = line.end_text_offset();
+
+    for result in &line.results {
+      if result.inline_size < LayoutUnit::ZERO {
+        return None;
+      }
+
+      let end = result.end_offset();
+      let end_position =
+        (LayoutUnit::from_float_ceil(self.position) + result.inline_size).to_float();
+
+      match result.item.item_type {
+        InlineItemType::Text => {
+          self.append_text(result, line_end, line_breaker);
+
+          continue;
+        }
+        InlineItemType::OutOfFlowPositioned => continue,
+        InlineItemType::Control => {
+          self.append_trailing_spaces(result.can_break_after, result.end(), end_position);
+        }
+        _ => {
+          let offset = InlineItemTextIndex::new(result.item.index + 1, end);
+          // Opaque items, such as tags, leave the position with a break, as trailing spaces do.
+          let (end, pos_if_break) = match self.list.last() {
+            Some(last) if result.item.length() == 0 => (last.point.end, last.pos_if_break),
+            _ => (offset, end_position),
+          };
+
+          self.append(
+            result.can_break_after,
+            offset,
+            end,
+            (end_position, pos_if_break),
+            None,
+          );
+        }
+      }
+
+      self.last_end_offset = Some(end);
+    }
+
+    Some(())
+  }
+
+  /// Blink's `AppendCandidates`: the breaks in the text of `result`, on a line that ends at
+  /// `line_end`.
+  fn append_text(
+    &mut self,
+    result: &InlineItemResult<'_, '_>,
+    line_end: usize,
+    line_breaker: &mut LineBreaker<'_, '_, '_>,
+  ) {
+    let item = result.item;
+    let at = |offset| InlineItemTextIndex::new(item.index, offset);
+
+    // Fully collapsed spaces have no break opportunities.
+    if item.length() == 0 {
+      self.append_trailing_spaces(
+        result.can_break_after || !self.is_mid_word,
+        at(item.end_offset()),
+        self.position,
+      );
+      self.last_end_offset = Some(item.end_offset());
+
+      return;
+    }
+
+    let Some(shape_result) = &item.shape_result else {
+      return;
+    };
+    let text = line_breaker.text();
+    // Up to the item's end or the line's, whichever is first, for the trailing spaces the line
+    // breaker removed.
+    let end = result.end_offset().max(item.end_offset().min(line_end));
+    // From where the last item ended, past spaces skipped or already handled.
+    let mut start = self.last_end_offset.unwrap_or(result.start_offset());
+
+    if start >= end {
+      return;
+    }
+
+    shape_result.ensure_position_data();
+
+    // The item's positions, counted from the paragraph's start.
+    let sign = if shape_result.is_ltr() { 1.0 } else { -1.0 };
+    let visual_position = |offset: usize| {
+      sign
+        * shape_result
+          .cached_position_for_offset(offset as u32 - shape_result.start_index)
+          .to_float()
+    };
+    let base = self.position - visual_position(start);
+    let position = |offset: usize| base + visual_position(offset);
+    let spaces = &text[start..end];
+    let spaces = spaces.len() - spaces.trim_start_matches(is_breakable_space).len();
+
+    if self.last_end_offset.is_some() && spaces != 0 {
+      start += spaces;
+
+      let is_all_spaces = start == end;
+
+      self.append_trailing_spaces(
+        if is_all_spaces {
+          result.can_break_after
+        } else {
+          line_breaker.auto_wrap
+        },
+        at(start),
+        position(start),
+      );
+
+      if is_all_spaces {
+        self.last_end_offset = Some(end);
+
+        return;
+      }
+    }
+
+    self.last_end_offset = Some(end);
+    line_breaker.set_style(BreakTokenStyle::Item(item.index));
+
+    let mut hyphen_advance = None;
+
+    while start < end {
+      let limit = (end + 1).min(text.len());
+      let mut next = if line_breaker.auto_wrap {
+        line_breaker
+          .break_iterator
+          .next_break_opportunity(start + 1, limit)
+      } else {
+        end + 1
+      };
+
+      // A break allowed after the item wins over the next opportunity.
+      if next > end && result.can_break_after {
+        next = end;
+      }
+
+      // The next opportunity is past this item, so it stops mid-word at its end.
+      if next > end {
+        self.append(
+          false,
+          at(end),
+          at(end),
+          (position(end), position(end)),
+          None,
+        );
+
+        return;
+      }
+
+      // Higher level protocols forbid the break, as in `<span>1 </span>2`.
+      let can_break = next < end || result.can_break_after;
+      let word = text[start..next].trim_end_matches(is_breakable_space);
+      let word_end = start + word.len();
+      let safe_end = if can_break {
+        (shape_result.cached_previous_safe_to_break_offset(word_end as u32) as usize).max(start)
+      } else {
+        word_end
+      };
+      let mut end_position = position(safe_end);
+
+      if safe_end != word_end {
+        end_position += shape_text(line_breaker.items_data, item, safe_end, word_end).width();
+      }
+
+      let is_hyphenated = if word_end == result.end_offset() {
+        result.is_hyphenated
+      } else {
+        can_break && !word.is_empty() && char_before(text, word_end) == SOFT_HYPHEN
+      };
+
+      if is_hyphenated {
+        end_position += *hyphen_advance.get_or_insert_with(|| {
+          let inline_size = result.hyphen.as_ref().map_or_else(
+            || HyphenResult::new(line_breaker.current_context()).inline_size(),
+            HyphenResult::inline_size,
+          );
+
+          sign * inline_size.to_float()
+        });
+      }
+
+      self.append(
+        can_break,
+        at(next),
+        at(word_end),
+        (position(next), end_position),
+        is_hyphenated.then_some(self.hyphen_penalty),
+      );
+      start = next;
+    }
+  }
+}
+
+/// What Blink's `ScoreLineBreaker` scores the break candidates by: penalties and scores, as Knuth's
+/// TeX does, after Android's `LineBreak.Strategy.HighQuality`.
+/// <https://cs.android.com/android/platform/superproject/+/master:frameworks/minikin/libs/minikin/OptimalLineBreaker.cpp>
 #[derive(Debug, Clone, Copy)]
 struct ScoreParameters {
   line_widths: LineWidths,
@@ -108,227 +392,128 @@ struct ScoreParameters {
   first_line_indent: LayoutUnit,
   hyphen_penalty: f32,
   line_penalty: f32,
-  zoom: f32,
   is_justified: bool,
 }
 
-impl<'s, 'a, 'c> ScoreLineBreaker<'s, 'a, 'c> {
-  pub(crate) fn new(
-    node: InlineNode<'c>,
-    items_data: &'a InlineNodeData<'c>,
-    space: &'s ConstraintSpace,
-    line_widths: LineWidths,
-    break_token: Option<InlineBreakToken>,
-    exclusion_space: &'s mut ExclusionSpace,
-    atomic_inline: &'s mut dyn AtomicInlineLayout<'c>,
-  ) -> Self {
-    debug_assert!(!items_data.is_score_line_break_disabled);
+/// Blink's `OptimalBreakPoints` and `BalanceBreakPoints`: breaks the paragraph greedily with
+/// `line_breaker`, then, to balance it or when its last line is short, gives `context` the break
+/// points with the best score.
+pub(crate) fn find_break_points<'a, 'c>(
+  line_breaker: &mut LineBreaker<'a, '_, 'c>,
+  line_widths: LineWidths,
+  is_balanced: bool,
+  context: &mut ScoreLineBreakContext,
+) {
+  debug_assert!(context.is_active());
 
-    Self {
-      node,
-      items_data,
-      space,
-      break_token,
-      exclusion_space,
-      atomic_inline,
-      parameters: ScoreParameters {
-        line_widths,
-        is_balanced: false,
-        first_line_indent: LayoutUnit::ZERO,
-        hyphen_penalty: 0.0,
-        line_penalty: 0.0,
-        zoom: 1.0,
-        is_justified: false,
-      },
-    }
-  }
+  let max_lines = if is_balanced {
+    MAX_LINES_FOR_BALANCE
+  } else {
+    MAX_LINES_FOR_OPTIMAL
+  };
+  // The clamp ends the paragraph too.
+  let lines_until_clamp = line_breaker
+    .constraint_space
+    .line_clamp_data
+    .lines_until_clamp(false)
+    .and_then(|lines| usize::try_from(lines).ok())
+    .filter(|&lines| lines > 0);
+  let mut lines = Vec::new();
 
-  /// Blink's `MaxLines`.
-  fn max_lines(&self) -> usize {
-    if self.parameters.is_balanced {
-      MAX_LINES_FOR_BALANCE
-    } else {
-      MAX_LINES_FOR_OPTIMAL
-    }
-  }
+  loop {
+    line_breaker.line_opportunity = LineLayoutOpportunity::new(line_widths[lines.len()]);
+    lines.push(line_breaker.next_line());
 
-  /// Blink's `BalanceBreakPoints`.
-  pub(crate) fn balance_break_points(
-    &mut self,
-    leading_floats: &LeadingFloats,
-    context: &mut ScoreLineBreakContext,
-  ) {
-    self.parameters.is_balanced = true;
-    self.optimal_break_points(leading_floats, context);
-  }
+    let is_end = lines.last().is_some_and(LineInfo::is_end_paragraph)
+      || lines_until_clamp == Some(lines.len());
 
-  /// Blink's `OptimalBreakPoints`: breaks the paragraph greedily, then, when that leaves its last
-  /// line short, finds the break points with the best score.
-  pub(crate) fn optimal_break_points(
-    &mut self,
-    leading_floats: &LeadingFloats,
-    context: &mut ScoreLineBreakContext,
-  ) {
-    debug_assert!(context.line_break_points.is_empty());
-    debug_assert!(context.is_active());
-
-    let max_lines = self.max_lines();
-    let mut line_index = 0;
-    let mut line_width = self.parameters.line_widths[line_index];
-    let mut line_info_list: Vec<LineInfo<'a, 'c>> = Vec::new();
-    let mut line_breaker = LineBreaker::new(
-      self.node,
-      self.items_data,
-      LineBreakerMode::Content,
-      self.space.clone(),
-      LineLayoutOpportunity::new(line_width),
-      leading_floats,
-      self.break_token.clone(),
-      &mut *self.atomic_inline,
-      &mut *self.exclusion_space,
-    );
-
-    loop {
-      let mut line_info = LineInfo::new(self.items_data, &self.node.block.context);
-
-      line_breaker.next_line(&mut line_info);
-
-      if line_breaker.disable_score_line_break {
-        context.suspend_until_end_paragraph();
-
-        return;
-      }
-
-      let is_end_paragraph = line_info.is_end_paragraph();
-
-      line_info_list.push(line_info);
-
-      // The clamp ends the paragraph too.
-      if is_end_paragraph
-        || self
-          .space
-          .line_clamp_data
-          .lines_until_clamp(false)
-          .is_some_and(|lines| lines > 0 && line_info_list.len() == lines as usize)
-      {
-        context.suspend_until_end_paragraph();
-
-        break;
-      }
-
-      if line_info_list.len() >= max_lines {
-        return;
-      }
-
-      line_index += 1;
-
-      let next_line_width = self.parameters.line_widths[line_index];
-
-      if next_line_width != line_width {
-        line_width = next_line_width;
-        line_breaker.set_line_opportunity(LineLayoutOpportunity::new(line_width));
-      }
+    if line_breaker.disable_score_line_break || is_end {
+      context.is_suspended = true;
     }
 
-    // Now `line_info_list` holds a paragraph: the block, or a part of it a forced break ends.
-    if line_info_list.len() <= 1 {
+    if line_breaker.disable_score_line_break {
       return;
     }
 
-    if !self.parameters.is_balanced && !should_optimize(&line_info_list, &mut line_breaker) {
+    if is_end {
+      break;
+    }
+
+    if lines.len() >= max_lines {
       return;
     }
+  }
 
-    let mut break_points = Vec::new();
-
-    self.parameters.setup(&self.node.block.context);
-
-    if self
-      .parameters
-      .optimize(&mut line_info_list, &mut line_breaker, &mut break_points)
-    {
-      context.line_break_points = break_points;
-    }
+  // Now `lines` holds a paragraph, the block or a part of it a forced break ends.
+  if lines.len() > 1 && (is_balanced || should_optimize(&lines, line_breaker)) {
+    context.line_break_points =
+      ScoreParameters::new(line_widths, is_balanced, line_breaker.block_context())
+        .optimize(&mut lines, line_breaker)
+        .unwrap_or_default();
   }
 }
 
 impl ScoreParameters {
-  /// Blink's `Optimize`.
-  fn optimize<'a, 'c>(
-    &mut self,
-    line_info_list: &mut [LineInfo<'a, 'c>],
-    line_breaker: &mut LineBreaker<'a, '_, 'c>,
-    break_points: &mut Vec<LineBreakPoint>,
-  ) -> bool {
-    debug_assert!(break_points.is_empty());
+  /// Blink's `SetupParameters`: Minikin's `computePenalties` heuristics. Justified text
+  /// hyphenates more and has no line penalty.
+  fn new(line_widths: LineWidths, is_balanced: bool, block: &ResolvedStyle) -> Self {
+    let available_width = line_widths.default_width.clamp_negative_to_zero();
+    let area = available_width.to_float() * block.sizing.font_size;
+    let is_justified = block.style.inherited_data.text_align == TextAlign::Justify;
 
-    let mut candidates = Vec::new();
-
-    if !self.compute_candidates(line_info_list, line_breaker, &mut candidates) {
-      return false;
+    Self {
+      line_widths,
+      is_balanced,
+      first_line_indent: LayoutUnit::ZERO,
+      hyphen_penalty: if is_justified { area / 2.0 } else { area * 2.0 },
+      line_penalty: if is_justified { 0.0 } else { area * 4.0 },
+      is_justified,
     }
+  }
 
+  /// Blink's `Optimize`: the break points with the best score, when there are enough candidates.
+  fn optimize<'a, 'c>(
+    mut self,
+    lines: &mut [LineInfo<'a, 'c>],
+    line_breaker: &mut LineBreaker<'a, '_, 'c>,
+  ) -> Option<Vec<LineBreakPoint>> {
     // Sentinels at the front and the back leave fewer than three break opportunities nothing to
     // optimize.
     const MIN_CANDIDATES: usize = 3;
-
-    if candidates.len() < MIN_CANDIDATES + 2 {
-      return false;
-    }
-
     // Typographic orphans cost more: the last opportunity, and the hyphenated ones before it.
     const ORPHANS_PENALTY: f32 = 10000.0;
 
-    let orphans_penalty = ORPHANS_PENALTY * self.zoom;
-    let last = candidates.len() - 1;
+    let mut candidates = LineBreakCandidates::new(lines, line_breaker, self.hyphen_penalty)?.list;
 
-    for candidate in candidates[..last].iter_mut().rev() {
-      candidate.penalty += orphans_penalty;
+    if candidates.len() < MIN_CANDIDATES + 2 {
+      return None;
+    }
+
+    for candidate in candidates.iter_mut().rev().skip(1) {
+      candidate.penalty += ORPHANS_PENALTY;
 
       if !candidate.point.is_hyphenated {
         break;
       }
     }
 
-    self.first_line_indent = line_info_list[0].text_indent;
+    self.first_line_indent = lines[0].text_indent;
 
+    // The best breaks, from the paragraph's end back.
     let scores = self.compute_scores(&candidates);
+    let mut index = scores.len() - 1;
+    let mut break_points = Vec::with_capacity(lines.len());
 
-    compute_break_points(&candidates, &scores, break_points);
+    while index > 0 {
+      break_points.push(candidates[index].point);
+      index = scores[index].prev_index;
+    }
+
+    break_points.reverse();
 
     // css-text-4 allows another number of lines for `pretty`, and for `balance` past five lines,
     // but layout takes the greedy number. <https://drafts.csswg.org/css-text-4/#text-wrap-style>
-    if break_points.len() != line_info_list.len() {
-      break_points.clear();
-
-      return false;
-    }
-
-    true
-  }
-
-  /// Blink's `ComputeCandidates`: every break opportunity of the paragraph, between sentinels.
-  fn compute_candidates<'a, 'c>(
-    &self,
-    line_info_list: &mut [LineInfo<'a, 'c>],
-    line_breaker: &mut LineBreaker<'a, '_, 'c>,
-    candidates: &mut Vec<LineBreakCandidate>,
-  ) -> bool {
-    let mut context = LineBreakCandidateContext::new(candidates);
-
-    context.hyphen_penalty = self.hyphen_penalty;
-    context.ensure_first_sentinel(&line_info_list[0]);
-
-    for line_info in line_info_list.iter_mut() {
-      if !context.append_line(line_info, line_breaker) {
-        context.candidates.clear();
-
-        return false;
-      }
-    }
-
-    context.ensure_last_sentinel();
-    true
+    (break_points.len() == lines.len()).then_some(break_points)
   }
 
   /// Blink's `AvailableWidth`.
@@ -345,24 +530,6 @@ impl ScoreParameters {
   /// Blink's `AvailableWidthToFit`, with the epsilon `LineBreaker` allows.
   fn available_width_to_fit(&self, line_index: usize) -> LayoutUnit {
     self.available_width(line_index).add_epsilon()
-  }
-
-  /// Blink's `SetupParameters`: Minikin's `computePenalties` heuristics. Justified text
-  /// hyphenates more and has no line penalty.
-  fn setup(&mut self, block_context: &ResolvedStyle) {
-    let available_width = self.line_widths.default_width.clamp_negative_to_zero();
-    let font_size = block_context.sizing.font_size;
-    let width_times_font_size = available_width.to_float() * font_size / self.zoom;
-
-    self.is_justified = block_context.style.inherited_data.text_align == TextAlign::Justify;
-
-    if self.is_justified {
-      self.hyphen_penalty = width_times_font_size / 2.0;
-      self.line_penalty = 0.0;
-    } else {
-      self.hyphen_penalty = width_times_font_size * 2.0;
-      self.line_penalty = self.hyphen_penalty * 2.0;
-    }
   }
 
   /// Blink's `ComputeScores`: each candidate's best score as a line's end, and the line start it
@@ -423,7 +590,7 @@ impl ScoreParameters {
         } else if delta < 0.0 {
           width_score = SCORE_OVERFULL;
         } else {
-          width_score = delta * delta / self.zoom;
+          width_score = delta * delta;
         }
 
         if delta < 0.0 {
@@ -467,7 +634,7 @@ fn should_optimize<'a, 'c>(
   };
 
   if last_line.width() < last_line.available_width() / SHORT_LINE_DENOMINATOR
-    && !line_breaker.can_break_inside(last_line)
+    && !can_break_inside(last_line, line_breaker)
   {
     return true;
   }
@@ -479,22 +646,28 @@ fn should_optimize<'a, 'c>(
     && line_info_list[num_lines - 3].is_hyphenated()
 }
 
-/// Blink's `ComputeBreakPoints`: the best scores' breaks, from the paragraph's end back.
-fn compute_break_points(
-  candidates: &[LineBreakCandidate],
-  scores: &[LineBreakScore],
-  break_points: &mut Vec<LineBreakPoint>,
-) {
-  debug_assert!(candidates.len() >= 3);
-  debug_assert_eq!(candidates.len(), scores.len());
-  debug_assert!(break_points.is_empty());
+/// Blink's `CanBreakInside`: whether `line` has a break opportunity before its end.
+fn can_break_inside(line: &LineInfo<'_, '_>, line_breaker: &mut LineBreaker<'_, '_, '_>) -> bool {
+  let results = &line.results;
 
-  let mut index = scores.len() - 1;
-
-  while index > 0 {
-    break_points.push(candidates[index].point);
-    index = scores[index].prev_index;
+  if let Some(index) = results.iter().position(|result| result.can_break_after)
+    && results[index + 1..]
+      .iter()
+      .any(|result| !result.item.is_floating_or_out_of_flow_positioned())
+  {
+    return true;
   }
 
-  break_points.reverse();
+  results.iter().any(|result| {
+    if result.item.item_type != InlineItemType::Text || !result.may_break_inside {
+      return false;
+    }
+
+    line_breaker.set_style(BreakTokenStyle::Item(result.item.index));
+    line_breaker.auto_wrap
+      && line_breaker
+        .break_iterator
+        .next_break_opportunity(result.start_offset() + 1, line_breaker.text().len())
+        < result.end_offset()
+  })
 }

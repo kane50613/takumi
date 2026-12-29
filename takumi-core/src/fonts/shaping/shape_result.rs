@@ -784,12 +784,6 @@ impl ShapeResult {
     self.runs.rotate_left(run_size_before);
   }
 
-  #[cfg(test)]
-  /// Blink's `CopyRange`.
-  pub(crate) fn copy_range(&self, start_offset: u32, end_offset: u32, target: &mut Self) {
-    self.copy_range_internal(0, start_offset, end_offset, target);
-  }
-
   /// Blink's `CopyRanges`.
   pub(crate) fn copy_ranges(&self, ranges: &mut [ShapeRange<'_>]) {
     debug_assert!(!ranges.is_empty());
