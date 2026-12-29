@@ -13,8 +13,7 @@ use std::iter::successors;
 use crate::{
   context::{BoxStyle, ResolvedStyle},
   geometry::{ComputedLayout, Point, Size},
-  layout::tree::StitchedFragment,
-  painter::{BoxPainter, FillShape, OverflowClip, UNBOUNDED},
+  painter::{BoxPainter, FillShape, UNBOUNDED},
   scene::SceneBounds,
   style::{Affine, Filter},
 };
@@ -119,18 +118,17 @@ pub struct NodeProperties {
 }
 
 impl NodeProperties {
-  /// Adds the box's clip and effect stages in Blink's self and children order; an inline layer's,
-  /// whose `display: inline` box has no overflow to clip, with `clips_overflow` false.
+  /// Adds the box's clip and effect stages in Blink's self and children order.
   pub(crate) fn build(
     trees: &mut PropertyTrees,
     state: PropertyState,
     subtree: &std::ops::Range<usize>,
     context: &BoxStyle,
-    (fragment, clips_overflow): (StitchedFragment, bool),
+    layout: ComputedLayout,
     transform: Affine,
-    paint_offset: Point<f32>,
+    overflow_clip: Option<(FillShape, Point<f32>)>,
   ) -> Self {
-    let output_clip = BoxPainter::new(context, fragment.layout)
+    let output_clip = BoxPainter::new(context, layout)
       .clip_path()
       .map(|shape| {
         trees.add_clip(ClipNode {
@@ -183,15 +181,8 @@ impl NodeProperties {
     } else {
       output_clip
     };
-    // Blink's `PhysicalBoxFragment::OverflowClipRect` when printing, and its
-    // `UpdateInnerBorderRadiusClip`, clip a fragment to the stitched box.
-    let stitched_offset = Point::new(0.0, fragment.block_offset);
-    let clip = OverflowClip::of(context, fragment.stitched, paint_offset - stitched_offset)
-      .filter(|_| clips_overflow)
-      .map(|clip| {
-        let (shape, origin) = clip.shape();
-        let origin = origin - stitched_offset;
-
+    let clip = overflow_clip
+      .map(|(shape, origin)| {
         trees.add_clip(ClipNode {
           parent: input_clip,
           transform: transform * Affine::translation(origin.x, origin.y),

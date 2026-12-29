@@ -27,7 +27,7 @@ use crate::{
   },
   layout_unit::LayoutUnit,
   scene::scrollable_block_end,
-  style::{Direction, Length, PageName, Position, SpacePair},
+  style::{Direction, PageName, Position},
 };
 
 /// A render tree laid out across pages sized as a [`PageSizer`] says, one page at a time, each
@@ -345,7 +345,7 @@ impl<'r> PagedLayout<'r> {
   }
 
   // A box a containing block holds back, or placed from the block's start in a later fragment,
-  // keeps the block's first page open until it is laid out. A box clipping to rounded corners, or
+  // keeps the block's first page open until it is laid out. A box clipping to its stitched padding box, or
   // painting a background image, keeps its own first page open until it ends, and so does a block
   // in an inline, which its line's break token resumes.
   fn pin_pending_boxes(
@@ -405,25 +405,14 @@ impl<'r> PagedLayout<'r> {
   /// Whether the height of `node`'s stitched box, unknown until its last fragment, shapes what it
   /// paints on every page.
   fn paints_by_stitched_box(&self, node: NodeId) -> bool {
-    self.clips_to_rounded_box(node) || self.paints_background_image(node)
-  }
-
-  /// Whether `node` clips its content to rounded corners, which the height of its stitched box,
-  /// unknown until its last fragment, shapes on every page.
-  fn clips_to_rounded_box(&self, node: NodeId) -> bool {
-    let style = &self.tree.render_node(node).context.style;
-    let square = SpacePair::from_single(Length::zero());
-    let corners = &style.surround_data;
-
-    style.resolve_overflows().should_clip_content()
-      && [
-        corners.border_top_left_radius.clone(),
-        corners.border_top_right_radius.clone(),
-        corners.border_bottom_right_radius.clone(),
-        corners.border_bottom_left_radius.clone(),
-      ]
-      .into_iter()
-      .any(|radius| radius != square)
+    self
+      .tree
+      .render_node(node)
+      .context
+      .style
+      .resolve_overflows()
+      .should_clip_content()
+      || self.paints_background_image(node)
   }
 
   /// Whether `node` paints a background image in its stitched box, whose height, unknown until its

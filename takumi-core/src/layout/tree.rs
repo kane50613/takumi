@@ -492,6 +492,14 @@ impl BoxFragment {
     start..start + len
   }
 
+  /// Where the next fragment starts, excluding repetitions and trailing overflow.
+  pub(crate) fn continuation_offset(&self) -> Option<f32> {
+    self
+      .break_token
+      .filter(|token| !token.is_repeated && !token.is_at_block_end)
+      .map(|token| token.consumed_block_size.to_float())
+  }
+
   /// `fragments[index]` placed in its stitched box, as Blink's `OffsetInStitchedFragments` places it.
   pub(crate) fn stitched(fragments: &[Self], index: usize) -> StitchedFragment {
     let fragment = fragments[index].layout;
@@ -515,11 +523,7 @@ impl BoxFragment {
 
     // The box ends in the first fragment that reaches its block end, past which only its overflow
     // goes on, or in the last one so far.
-    let goes_on = |fragment: &Self| {
-      fragment
-        .break_token
-        .is_some_and(|token| !token.is_repeated && !token.is_at_block_end)
-    };
+    let goes_on = |fragment: &Self| fragment.continuation_offset().is_some();
     let end = fragments.partition_point(goes_on);
 
     debug_assert_eq!(

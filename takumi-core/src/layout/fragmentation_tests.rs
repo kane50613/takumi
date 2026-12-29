@@ -2310,19 +2310,18 @@ const BLOCK_IN_INLINE_BACKGROUND_CSS: &str = ".inline { display: inline } \
   .red { background: red } .absolute { position: absolute; top: 0; width: 100px } \
   .flow { height: 500px }";
 
-/// A box clipping to rounded corners keeps its pages open until it ends, since its whole height
-/// shapes the corners on every page. A square clip leaves them alone.
 #[test]
-fn a_rounded_clip_keeps_its_pages_open_until_it_ends() {
+fn a_stitched_clip_keeps_its_pages_open_until_it_ends() {
   for (container, finalized) in [
     ("clipping rounded", [0, 0, 0, 4]),
-    ("clipping", [1, 2, 3, 4]),
+    ("clipping", [0, 0, 0, 4]),
+    ("clipping cloned", [0, 0, 0, 4]),
   ] {
     let tree = render(
       root([
         Node::container([block("child", "tall")]).with_class_name(format!("block {container}"))
       ]),
-      ".clipping { overflow: hidden } .rounded { border-radius: 50% } .tall { height: 400px }",
+      ".clipping { overflow: hidden } .cloned { box-decoration-break: clone } .rounded { border-radius: 50% } .tall { height: 400px }",
     );
 
     assert_eq!(

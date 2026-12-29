@@ -313,6 +313,12 @@ impl<'a> LayoutView<'a> {
     self.fragment_containers(node_id).next().is_some()
   }
 
+  #[cfg(feature = "fragmentation")]
+  pub(crate) fn placed_fragments(self, node_id: NodeId, index: usize) -> Result<&'a [BoxFragment]> {
+    let (fragments, _) = self.parts(node_id)?;
+    Ok(&fragments[..self.placed_count(fragments, index)])
+  }
+
   #[cfg(all(test, feature = "fragmentation"))]
   pub(crate) fn fragments(self, node_id: NodeId) -> Result<&'a [BoxFragment]> {
     self

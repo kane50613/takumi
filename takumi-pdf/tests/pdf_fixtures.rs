@@ -8880,3 +8880,61 @@ fn inline_badge_and_ellipsis() {
       .build()
   });
 }
+
+fn render_fragmented_html(name: &str, height: f32) -> Vec<u8> {
+  let mut fonts = Fonts::default();
+  for (family, path) in [
+    ("Inter", "inter/inter-latin-opsz-wght-normal.woff2"),
+    ("TC", "noto-sans/NotoSansTC-VariableFont_wght.woff2"),
+    ("Arab", "sil/scheherazade-new-v17-arabic-regular.woff2"),
+  ] {
+    let data = fs::read(
+      Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/fonts")
+        .join(path),
+    )
+    .unwrap();
+    fonts
+      .register(FontResource::new(data).override_info(FontOverride {
+        family_name: Some(family.into()),
+        ..Default::default()
+      }))
+      .unwrap();
+  }
+  run_pdf_fixture_with(name, &fonts, |fonts| {
+    PdfOptions::builder()
+      .node(html_fixture(&format!("{name}.html")))
+      .fonts(fonts)
+      .tagged(Tagging::Off)
+      .page(PageOptions {
+        width: 200.0,
+        height,
+        margin: PageMargins::uniform(10.0),
+      })
+      .build()
+  })
+}
+
+#[test]
+fn last_page_keeps_the_repeated_footer() {
+  let pdf = render_fragmented_html("repeated-footer-last-page", 90.0);
+  assert!(
+    text_shows_per_page(&pdf)
+      .last()
+      .unwrap()
+      .iter()
+      .any(|line| line.windows(8).any(|bytes| bytes == b"3 307 Tm"))
+  );
+}
+
+#[test]
+fn cloned_cell_clips_background_inside_its_border() {
+  let pdf = render_fragmented_html("cloned-cell-clip", 100.0);
+  assert!(inflated_text(&pdf).contains("10.5 64.5 9 -55.5 re 10.5 6 9 -28.5 re"));
+}
+
+#[test]
+fn sliced_overflow_includes_the_next_fragment() {
+  let pdf = render_fragmented_html("sliced-overflow", 70.0);
+  assert!(inflated_text(&pdf).contains("14.25 38.25 121.5 -42 re"));
+}

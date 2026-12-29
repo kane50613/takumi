@@ -413,15 +413,18 @@ impl FragmentItems {
     self.span_ink_reach = self.span_ink_reach.max(text_ink_reach(&style));
     let mut decorating = Vec::new();
     let mut text_font = line.root_font;
-    for ancestor in block.inline_ancestors(node.order) {
-      text_font = BoxFont::of(&ancestor.context);
-      if ancestor
+    let mut ancestors = block.inline_ancestors(node.order).peekable();
+    while let Some(ancestor) = ancestors.next() {
+      let decorates = ancestor
         .context
         .style
         .visual_data
         .text_decoration_line
-        .is_some_and(|line| !line.is_empty())
-      {
+        .is_some_and(|line| !line.is_empty());
+      if decorates || ancestors.peek().is_none() {
+        text_font = BoxFont::of(&ancestor.context);
+      }
+      if decorates {
         let baseline = line
           .span_baselines
           .get(&ancestor.order)

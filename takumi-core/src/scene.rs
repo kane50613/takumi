@@ -23,7 +23,7 @@ use crate::{
     ClipId, ContainerContents, EffectKind, LineClampFloatClip, NodeProperties, PropertyState,
     PropertyTrees,
   },
-  painter::{BoxPainter, OwnContent},
+  painter::{BoxPainter, OverflowClip, OwnContent},
   shadow::SizedShadow,
   sort_key::{sort_by, sort_by_key},
   style::{Affine, BlurType, ComputedStyle, Display, Float, SizingContext, expand_filter_bounds},
@@ -642,18 +642,31 @@ fn build_layers(
     };
     let line_clamp_float_clip = LineClampFloatClip::of(&current.context, layout, current_transform)
       .or(visit.line_clamp_float_clip);
-    let fragment = match layer {
-      Some(_) => StitchedFragment::unbroken(layout),
-      None => layout_results.stitched_fragment(visit.node_id, visit.fragment_index)?,
+    let overflow_clip = if layer.is_none()
+      && current
+        .context
+        .style
+        .resolve_overflows()
+        .should_clip_content()
+    {
+      OverflowClip::for_fragment(
+        &current.context,
+        layout_results,
+        visit.node_id,
+        visit.fragment_index,
+        child_base.paint_offset,
+      )?
+    } else {
+      None
     };
     let node_properties = NodeProperties::build(
       &mut properties,
       state,
       &current.subtree(),
       &current.context,
-      (fragment, layer.is_none()),
+      layout,
       current_transform,
-      child_base.paint_offset,
+      overflow_clip,
     );
 
     if layer.is_none() {
@@ -1708,7 +1721,8 @@ impl PageWindows {
     let below = sizes.top(drawn.min(sizes.len()));
     // [`Self::refresh`] measures the pages from `stable` on again.
     let drawn = drawn.min(self.stable).min(self.reaches.len());
-    let reaches = self.reaches.get(released..drawn).unwrap_or_default();
+    // A laid-out page can still need an earlier parent after the hoisted box ended.
+    let reaches = self.reaches.get(released..).unwrap_or_default();
     let reaching = reaches
       .iter()
       .enumerate()
@@ -2093,6 +2107,9 @@ fn merge_bounds(left: Option<SceneBounds>, right: Option<SceneBounds>) -> Option
 
 #[cfg(test)]
 mod tests {
+  #[cfg(feature = "fragmentation")]
+  use super::{PageReach, PageSizes, PageWindows};
+
   use super::{Scene, SceneBounds, merge_bounds};
   use crate::{
     geometry::{AvailableSpace, NodeId, Point, Size},
@@ -2101,6 +2118,35 @@ mod tests {
     style::Affine,
     viewport::Viewport,
   };
+
+  #[cfg(feature = "fragmentation")]
+  #[test]
+  fn an_undrawn_page_keeps_the_pages_its_scene_needs() {
+    let sizes = PageSizes::uniform(
+      Size {
+        width: 100.0,
+        height: 100.0,
+      },
+      3,
+    );
+    let mut windows = PageWindows {
+      reaches: vec![
+        PageReach::Empty,
+        PageReach::Empty,
+        PageReach::Span {
+          top: 200,
+          bottom: 300,
+        },
+      ],
+      needs: vec![vec![], vec![0], vec![1]],
+      stable: 3,
+      ..Default::default()
+    };
+
+    assert_eq!(windows.releasable_pages(&sizes, 0, 2, |_| true), 0);
+    assert_eq!(windows.releasable_pages(&sizes, 0, 3, |_| true), 3);
+  }
+
   #[test]
   fn a_second_layout_leaves_the_first_layouts_lines_intact() {
     let root = render_tree(

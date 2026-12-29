@@ -319,10 +319,14 @@ impl BoxFragmentBuilder {
   /// Blink's `FragmentBuilder::PropagateFromFragment` collecting a block child's break token.
   fn add_child_break_token(&mut self, result: &LayoutResult) {
     if let Some(token) = &result.break_info.break_token {
-      self
-        .child_break_tokens
-        .push(BreakToken::Block(Rc::clone(token)));
+      self.resume_child(token);
     }
+  }
+
+  pub(crate) fn resume_child(&mut self, token: &Rc<BlockBreakToken>) {
+    self
+      .child_break_tokens
+      .push(BreakToken::Block(Rc::clone(token)));
   }
 
   /// Blink's `FragmentBuilder::PropagateFromFragment` collecting a line's break token: the lines

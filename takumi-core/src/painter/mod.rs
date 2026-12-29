@@ -30,7 +30,7 @@ pub use self::{
 use crate::{
   context::BoxStyle,
   error::Result,
-  geometry::{ComputedLayout, PathCommand, Point, Rect, Size},
+  geometry::{ComputedLayout, NodeId, PathCommand, Point, Rect, Size},
   layout::{
     border::{BorderDash, BorderProperties},
     clip::push_ellipse,
@@ -225,6 +225,57 @@ pub enum OverflowClip {
 }
 
 impl OverflowClip {
+  /// Printing slices monolithic descendants visually. A child can therefore paint into
+  /// any fragment's padding box, even when each fragment clones its own border.
+  pub(crate) fn for_fragment(
+    context: &BoxStyle,
+    results: LayoutView<'_>,
+    node: NodeId,
+    index: usize,
+    paint_offset: Point<f32>,
+  ) -> Result<Option<(FillShape, Point<f32>)>> {
+    let fragment = results.stitched_fragment(node, index)?;
+    let offset = Point::new(0.0, fragment.block_offset);
+    let origin = paint_offset - offset;
+    let Some(clip) = Self::of(context, fragment.stitched, origin) else {
+      return Ok(None);
+    };
+    #[cfg(feature = "fragmentation")]
+    if fragment.has_multiple_fragments
+      && context.style.box_data.box_decoration_break == crate::style::BoxDecorationBreak::Clone
+      && (matches!(clip, Self::Rounded(_))
+        || (context.style.resolve_overflows().y != Overflow::Visible
+          && (fragment.stitched.border.top != 0.0 || fragment.stitched.border.bottom != 0.0)))
+    {
+      let mut commands = Vec::new();
+      let mut position = Point::ZERO;
+      for part in results.placed_fragments(node, index)? {
+        if let Some(clip) = Self::of(context, part.layout, origin + position) {
+          let (shape, inset) = clip.shape();
+          commands.extend(
+            shape
+              .to_commands()
+              .into_iter()
+              .map(|command| command.map_points(|point| point + inset + position)),
+          );
+        }
+        let Some(next) = part.continuation_offset() else {
+          break;
+        };
+        position.y = next;
+      }
+      return Ok(Some((
+        FillShape::Path {
+          commands,
+          rule: FillRule::NonZero,
+        },
+        Point::ZERO - offset,
+      )));
+    }
+    let (shape, inset) = clip.shape();
+    Ok(Some((shape, inset - offset)))
+  }
+
   /// The clip as a shape in the border box, with where the shape's origin sits.
   pub fn shape(self) -> (FillShape, Point<f32>) {
     match self {

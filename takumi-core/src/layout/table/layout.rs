@@ -1394,6 +1394,14 @@ impl<'t, 'r> TableLayoutAlgorithm<'t, 'r> {
         perform,
       );
     }
+    // A break before the table box can skip a footer that already repeated.
+    // Keep its sequence number along with any other unconsumed continuations.
+    #[cfg(feature = "fragmentation")]
+    for (_, token) in &entries[next_entry..] {
+      let Some(token) = token else { break };
+      self.builder.resume_child(token);
+      next_entry += 1;
+    }
     if next_entry == entries.len() {
       self.set_has_seen_all_children();
     }
