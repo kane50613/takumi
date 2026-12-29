@@ -7,7 +7,7 @@
     "test": "bun run.ts"
   },
   "dependencies": {
-    "@cloudflare/vite-plugin": "1.72.3",
+    "@cloudflare/vite-plugin": "2.2.3",
     "@sveltejs/adapter-cloudflare": "9.1.0",
     "@sveltejs/kit": "3.5.3",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
