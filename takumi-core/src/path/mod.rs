@@ -23,6 +23,7 @@ pub(crate) use measure::PathMeasure;
 pub use rect_contour::RectContour;
 pub use stroke::Stroke;
 
+use conic::{Conic, ConicSplit};
 use skrifa::outline::OutlinePen;
 
 use crate::{
@@ -184,6 +185,14 @@ impl Path {
   }
 }
 
+/// Whether all of `points` lie on one side of `rect`.
+fn outside(points: &[Point<f32>], rect: Rect<f32>) -> bool {
+  points.iter().all(|point| point.x < rect.left)
+    || points.iter().all(|point| point.x > rect.right)
+    || points.iter().all(|point| point.y < rect.top)
+    || points.iter().all(|point| point.y > rect.bottom)
+}
+
 /// Builds a [`Path`] as Skia's `SkPathBuilder` does: a line or curve with no contour open starts
 /// one at the last contour's start, and a move after a move replaces it.
 #[derive(Clone, Debug)]
@@ -271,8 +280,8 @@ impl PathBuilder {
     self.points.push(Point::new(x, y));
   }
 
-  /// `SkPathBuilder::conicTo`, split into quads within `tolerance`.
-  fn conic_to_within(&mut self, x1: f32, y1: f32, x: f32, y: f32, weight: f32, tolerance: f32) {
+  /// `SkPathBuilder::conicTo`, made quads as `split` says.
+  fn conic_to(&mut self, x1: f32, y1: f32, x: f32, y: f32, weight: f32, split: ConicSplit) {
     self.inject_move_to_if_needed();
 
     if weight <= 0.0 {
@@ -284,12 +293,12 @@ impl PathBuilder {
       self.line_to(x, y);
     } else {
       let start = self.last_point().unwrap_or_default();
-      let conic = conic::Conic {
+      let conic = Conic {
         points: [start, Point::new(x1, y1), Point::new(x, y)],
         weight,
       };
 
-      for quad in conic.to_quads(tolerance).as_chunks::<2>().0 {
+      for quad in conic.to_quads(split).as_chunks::<2>().0 {
         self.quad_to(quad[0].x, quad[0].y, quad[1].x, quad[1].y);
       }
     }

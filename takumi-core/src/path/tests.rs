@@ -1,10 +1,10 @@
 use super::{
   Path, PathBuilder, RectContour, Stroke, StrokeDash,
-  conic::{CONIC_TOLERANCE, Conic},
+  conic::{CONIC_TOLERANCE, Conic, ConicSplit},
   find_unit_quad_roots,
 };
 use crate::{
-  geometry::{Point, Rect},
+  geometry::{PathCommand, Point, Rect},
   style::{Affine, LineCap, LineJoin},
 };
 
@@ -380,7 +380,15 @@ fn a_heavy_conic_whose_halves_nearly_meet_splits_into_two_lines() {
     weight: 1e7,
   };
 
-  assert_eq!(conic.to_quads(CONIC_TOLERANCE).len(), 4);
+  assert_eq!(
+    conic
+      .to_quads(ConicSplit {
+        tolerance: CONIC_TOLERANCE,
+        cull: None,
+      })
+      .len(),
+    4
+  );
 }
 
 #[test]
@@ -509,13 +517,38 @@ fn a_culled_stroke_keeps_every_contour_that_reaches_the_cull_rect() {
     let culled = path.stroke(&stroke, 1.0, Some(cull)).unwrap();
     let first = (0..200).find(|dash| (dash * 5 + 2) as f32 >= 400.0 - reach);
     let last = (0..200).rfind(|dash| (dash * 5) as f32 <= 420.0 + reach);
-    let per_dash = whole.points().len().div_ceil(200);
+    let starts = |path: &Path| {
+      path
+        .segments()
+        .filter_map(|segment| match segment {
+          PathCommand::MoveTo(point) => Some(point),
+          _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
 
     assert_eq!(
-      culled.points(),
-      &whole.points()[first.unwrap() * per_dash..(last.unwrap() + 1) * per_dash]
+      starts(&culled),
+      starts(&whole)[first.unwrap()..=last.unwrap()]
     );
   }
+}
+
+#[test]
+fn a_round_cap_far_wider_than_the_cull_rect_takes_few_pieces() {
+  let path = line((0.0, 10.0), (1000.0, 10.0));
+  let stroke = Stroke {
+    width: 1e30,
+    line_cap: LineCap::Round,
+    dash: StrokeDash::new(vec![0.0, 10.0], 0.0),
+    ..Stroke::default()
+  };
+  let cull = Rect::from_ltrb(400.0, 0.0, 420.0, 20.0);
+  let whole = path.stroke(&stroke, 1.0, None).unwrap();
+  let culled = path.stroke(&stroke, 1.0, cull).unwrap();
+
+  assert!(whole.points().len() > 100 * 256);
+  assert!(culled.points().len() < 100 * 32);
 }
 
 #[test]
