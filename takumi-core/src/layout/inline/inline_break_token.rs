@@ -10,8 +10,9 @@ use crate::layout::block_break_token::BlockBreakToken;
 use crate::layout::fragmentation_layout_input::ChildBreakToken;
 
 /// The style a break token resumes with: the block's, or that of the inline item whose box has it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum BreakTokenStyle {
+  #[default]
   Block,
   Item(usize),
 }
@@ -20,12 +21,11 @@ pub(crate) enum BreakTokenStyle {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct InlineBreakToken {
   /// The style at the break, where the next line's items start.
-  pub(crate) style: Option<BreakTokenStyle>,
+  pub(crate) style: BreakTokenStyle,
   pub(crate) start: InlineItemTextIndex,
   pub(crate) is_forced_break: bool,
   pub(crate) has_cloned_box_decorations: bool,
   pub(crate) is_past_first_formatted_line: bool,
-  pub(crate) is_line_clamp_displaced_line: bool,
   /// Blink's `IsInParallelBlockFlow`: the token resumes a block-in-inline whose content overflowed
   /// its end, beside the lines after it.
   pub(crate) is_in_parallel_block_flow: bool,
@@ -42,11 +42,18 @@ impl InlineBreakToken {
     block_break_token: Rc<BlockBreakToken>,
   ) -> Self {
     Self {
-      style: Some(BreakTokenStyle::Block),
       start,
       is_in_parallel_block_flow: true,
       block_break_token: Some(block_break_token),
       ..Self::default()
     }
   }
+}
+
+/// Blink's `LineBreakPoint`: a line breaks before `offset`, its trailing spaces starting at `end`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LineBreakPoint {
+  pub(crate) offset: InlineItemTextIndex,
+  pub(crate) end: InlineItemTextIndex,
+  pub(crate) is_hyphenated: bool,
 }

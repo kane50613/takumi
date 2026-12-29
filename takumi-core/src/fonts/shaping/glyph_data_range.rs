@@ -28,10 +28,6 @@ impl<'a> GlyphDataRange<'a> {
     Self { run, index, size }
   }
 
-  pub(crate) fn run(self) -> Option<&'a ShapeResultRun> {
-    self.run
-  }
-
   pub(crate) fn index(self) -> usize {
     self.index
   }

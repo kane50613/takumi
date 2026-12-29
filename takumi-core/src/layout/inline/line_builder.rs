@@ -12,7 +12,6 @@ use super::{
   inline_box_state::{InlineBoxState, LineSpan, PendingBox, computed_line_height_as_fixed},
   inline_item::{InlineItem, InlineItemType, LayoutObject},
   inline_item_result::{HyphenResult, InlineItemResult, LineBoxStrut, find_text_scale},
-  line_breaker::LineBreaker,
   line_info::LineInfo,
   line_item::{InlineBoxFragment, LineContent, LineText, PlacedItem},
   text_fit_scale::TextFitBlockScale,
@@ -123,20 +122,9 @@ impl<'s, 'a, 'c> LineBuilder<'s, 'a, 'c> {
     let count = items.len();
 
     for (index, item) in items.into_iter().enumerate() {
-      let mut item_result = InlineItemResult::new(
-        item,
-        item.index,
-        item.start_offset()..item.end_offset(),
-        false,
-        false,
-        false,
-      );
+      let mut item_result = InlineItemResult::new(item, item.start_offset()..item.end_offset());
 
-      LineBreaker::compute_open_tag_result(
-        item,
-        &mut item_result,
-        self.constraint_space.percentage_basis(),
-      );
+      item_result.compute_open_tag(self.constraint_space.percentage_basis());
 
       let scale = find_text_scale(
         self.scales_line_height,
@@ -989,12 +977,10 @@ mod tests {
   use crate::{
     layout::{
       constraint_space::ConstraintSpace,
-      exclusions::{exclusion_space::ExclusionSpace, layout_opportunity::LineLayoutOpportunity},
+      exclusions::layout_opportunity::LineLayoutOpportunity,
       inline::{
         inline_node::InlineNode,
-        leading_floats::LeadingFloats,
         line_breaker::{LineBreaker, LineBreakerMode},
-        line_info::LineInfo,
         line_item::{LineContent, apply_relative_positions},
         testing::{TestAtomicInline, render_tree, span},
       },
@@ -1014,21 +1000,16 @@ mod tests {
       block.context.style.inherited_data.direction,
     );
     let mut atomic_inline = TestAtomicInline;
-    let mut exclusion_space = ExclusionSpace::default();
-    let mut line_info = LineInfo::new(&data, &block.context);
-
-    LineBreaker::new(
+    let line_info = LineBreaker::new(
       node,
       &data,
       LineBreakerMode::Content,
-      space.clone(),
+      &space,
       LineLayoutOpportunity::new(available_width),
-      &LeadingFloats::default(),
       None,
       &mut atomic_inline,
-      &mut exclusion_space,
     )
-    .next_line(&mut line_info);
+    .next_line();
 
     let mut open = Vec::new();
     let mut items = LineBuilder::new(&space, &line_info, &mut open, false)
