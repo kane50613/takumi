@@ -34,8 +34,7 @@ type Band = { header?: unknown; footer?: unknown };
 type Options = Band & {
   fonts?: Face[];
   renderer?: Renderer;
-  images?: { src: string }[];
-  persistentImages?: { src: string }[];
+  images?: { src: string }[] | { sources?: { src: string }[] };
   signal?: AbortSignal;
   pages?: Record<string, Band>;
 };
@@ -43,8 +42,9 @@ async function bands<T extends Band>(page: T): Promise<T> {
   return { ...page, header: await markup(page.header), footer: await markup(page.footer) };
 }
 async function capture(input: unknown, opts: Options = {}, pdf = false) {
-  const { renderer, fonts, images, persistentImages, signal: _, pages, ...rest } = opts;
+  const { renderer, fonts, images, signal: _, pages, ...rest } = opts;
   const rules = Object.entries(pages ?? {}).map(async ([rule, page]) => [rule, await bands(page)]);
+  const sources = Array.isArray(images) ? images : images?.sources;
   return {
     pdf,
     node: await markup(input),
@@ -53,7 +53,7 @@ async function capture(input: unknown, opts: Options = {}, pdf = false) {
       pages: pages && Object.fromEntries(await Promise.all(rules)),
     },
     fonts: (fonts ?? renderer?.fonts)?.map(({ name, weight, style }) => ({ name, weight, style })),
-    images: (images ?? persistentImages)?.map((i) => i.src),
+    images: sources?.map((i) => i.src),
   };
 }
 function render(input: unknown, opts?: Options, pdf = false) {

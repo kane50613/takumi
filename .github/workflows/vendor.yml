@@ -6,7 +6,13 @@ on:
   push:
     branches: [master]
   pull_request:
-    paths: ["takumi-js/tests/vendor/**", "e2e/vendor/**", ".github/workflows/vendor.yml"]
+    paths:
+      - "takumi-js/tests/vendor/**"
+      - "takumi-js/tests/long-use/**"
+      - "takumi-helpers/src/jsx/**"
+      - "takumi-bindings-js/src/escaped-html.ts"
+      - "e2e/vendor/**"
+      - ".github/workflows/vendor.yml"
 concurrency:
   # Every merge gets its own comparison. Only a newer push to a pull request cancels one.
   group: vendor-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
@@ -48,6 +54,10 @@ jobs:
           COPY bun /usr/local/bin/
           DOCKER
           mkdir "$RUNNER_TEMP/report" "$V/input"
+          # A template's output reaches this log, and the runner would obey a command in it.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::$token"
+          trap 'echo "::$token::"' EXIT
           bun "$V/run.ts" > "$RUNNER_TEMP/input.json"
           bash "$V/sandbox.sh" < "$RUNNER_TEMP/input.json"
       # The container can leave links in its folder, and the upload would follow them.
