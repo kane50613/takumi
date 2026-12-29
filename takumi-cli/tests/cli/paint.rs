@@ -1,6 +1,6 @@
 //! Runs `takumi paint` and reads what it says of a document.
 
-use std::{env, fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 use crate::common::TempDir;
 
@@ -20,13 +20,22 @@ fn paint_html(name: &str, html: &str, arguments: &[&str]) -> String {
 
   fs::write(dir.join("page.html"), html).unwrap();
 
-  let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
-    .arg("paint")
-    .arg(dir.join("page.html"))
-    .args(["-o", "-", "--width", "300", "--height", "100"])
-    .args(arguments)
-    .output()
-    .expect("runs takumi");
+  let output = dir.takumi(
+    &[
+      &[
+        "paint",
+        "page.html",
+        "-o",
+        "-",
+        "--width",
+        "300",
+        "--height",
+        "100",
+      ],
+      arguments,
+    ]
+    .concat(),
+  );
 
   assert!(
     output.status.success(),
