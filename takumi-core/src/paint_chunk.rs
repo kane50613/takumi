@@ -171,7 +171,7 @@ impl<'s> OpenBox<'s> {
     let Some(order) = self.node.inline_outlines.as_ref().and_then(|outlines| {
       outlines
         .iter()
-        .find(|(path, _)| *path == child.path)
+        .find(|(path, _)| path[..] == child.path[..])
         .map(|&(_, order)| order)
     }) else {
       return;
