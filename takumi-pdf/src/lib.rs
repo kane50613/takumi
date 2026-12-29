@@ -137,18 +137,24 @@
 //! [`needs`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.needs.html
 //! [`parse_html`]: https://docs.rs/takumi-core/latest/takumi_core/html/fn.parse_html.html
 //! [`render`]: https://docs.rs/takumi-pdf/latest/takumi_pdf/fn.render.html
-use std::{mem::take, rc::Rc};
+use std::{io::Write, mem::take, rc::Rc};
 
 use takumi_core::{geometry::Size, style::Affine};
 
+mod background;
 mod bands;
 mod chunks;
 mod color_glyph;
 mod counters;
 mod date;
+mod device;
+mod document;
 mod emitter;
 mod filter;
 mod glyph;
+mod gradient;
+#[cfg(feature = "images")]
+mod image;
 mod inline;
 mod interactive;
 #[cfg(test)]
@@ -199,7 +205,8 @@ pub use crate::options::{
 pub use crate::rects::PageRect;
 use crate::{
   counters::substitute_counter_characters,
-  emitter::{DocumentState, Emitter},
+  document::DocumentState,
+  emitter::Emitter,
   glyph::Uncovered,
   interactive::{Interactive, PageSummary, add_link_annotations, xyz_destination},
   options::{PT_PER_PX, PageSelection},
@@ -294,7 +301,20 @@ pub fn needs(options: MeasureOptions<'_>, warnings: &Warnings) -> Result<RenderN
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
 /// when [`PdfOptions::page`] is set.
 pub fn render(options: PdfOptions<'_>, warnings: &Warnings) -> Result<Vec<u8>, PdfError> {
-  Ok(render_settling(options, false, SETTLED_PAGES, warnings)?.bytes)
+  let mut bytes = Vec::new();
+  render_to(options, &mut bytes, warnings)?;
+  Ok(bytes)
+}
+
+/// [`render`] into a writer. Each page is written as soon as no later page paints on it, so discard
+/// what was written when this fails.
+pub fn render_to(
+  options: PdfOptions<'_>,
+  writer: &mut dyn Write,
+  warnings: &Warnings,
+) -> Result<(), PdfError> {
+  write_settling(options, false, SETTLED_PAGES, writer, warnings)?;
+  Ok(())
 }
 
 /// The PDF and the number of pages written to it.
@@ -320,13 +340,30 @@ pub fn render_document(
 /// [`render`] with `settle`, given the layout, saying how many of the first pages of a document
 /// that streams are safe to draw.
 fn render_settling(
-  mut options: PdfOptions<'_>,
+  options: PdfOptions<'_>,
   collect_rects: bool,
   settle: Settle<'_>,
   warnings: &Warnings,
 ) -> Result<RenderedPdf, PdfError> {
+  let mut bytes = Vec::new();
+  let (page_count, rects) = write_settling(options, collect_rects, settle, &mut bytes, warnings)?;
+  Ok(RenderedPdf {
+    bytes,
+    page_count,
+    rects,
+  })
+}
+
+/// Writes the document, and returns its page count and the rects of its named elements.
+fn write_settling(
+  mut options: PdfOptions<'_>,
+  collect_rects: bool,
+  settle: Settle<'_>,
+  writer: &mut dyn Write,
+  warnings: &Warnings,
+) -> Result<(usize, Vec<PageRect>), PdfError> {
   let attachments = take(&mut options.attachments);
-  let mut pdf = open_document(&options, attachments)?;
+  let mut pdf = open_document(&options, attachments, writer)?;
   let tagged = options.writes_structure();
   let inputs = TreeInputs {
     fonts: options.fonts,
@@ -345,12 +382,7 @@ fn render_settling(
       .forbids_placeholder()
       .or_else(|| options.tagged.forbids_placeholder()),
   );
-  let state = DocumentState::new(
-    tagged,
-    collect_rects,
-    inputs.lang.as_ref().map(Lang::as_str),
-    uncovered,
-  );
+  let mut state = DocumentState::new(tagged, collect_rects, options.lang, uncovered);
   let structural = options.tagged.names_structure_destinations();
   let rendered = match options.page {
     Some(page) => {
@@ -362,7 +394,7 @@ fn render_settling(
       let plan = PageDrawing {
         pdf: &mut pdf,
         inputs: &inputs,
-        state: &state,
+        state: &mut state,
         background: options.background_color,
       }
       .render(page, bands, options.node, structural, settle)?;
@@ -380,7 +412,7 @@ fn render_settling(
       let page = SinglePage::compose(
         &mut pdf,
         content,
-        &state,
+        &mut state,
         options.background_color,
         structural,
       )?;
@@ -398,39 +430,41 @@ fn render_settling(
         .outline(|heading| rendered.destination(heading.top, &heading.id)),
     );
   }
-  if let Some(collector) = &state.tags {
-    pdf.set_tag_tree(collector.borrow_mut().build_tree(
+  if let Some(collector) = &mut state.tags {
+    pdf.set_tag_tree(collector.build_tree(
       rendered.root(),
-      state.lang,
+      state.lang.as_ref().map(Lang::as_str),
       &rendered.summary().destination_targets(),
     ));
   }
   // The layout and scene are done with; serializing the fonts and objects needs neither.
   drop(rendered);
-  Ok(RenderedPdf {
-    rects: state.finish()?,
-    page_count: pdf.page_count(),
-    bytes: pdf.finish().map_err(PdfError::Writer)?,
-  })
+  let rects = state.finish()?;
+  let page_count = pdf.page_count();
+  pdf.finish()?;
+  Ok((page_count, rects))
 }
 
 /// A document with its validators, metadata and attachments set, before any
 /// page is drawn.
-fn open_document(
+fn open_document<'a>(
   options: &PdfOptions<'_>,
   attachments: Vec<Attachment>,
-) -> Result<Document, PdfError> {
+  writer: &'a mut dyn Write,
+) -> Result<Document<'a>, PdfError> {
   let configuration =
     Configuration::new(options.standard.archival(), options.tagged.accessibility())
       .ok_or(PdfError::InvalidStandard)?;
-  let mut document = Document::new_with(SerializeSettings {
-    configuration,
-    producer: options
-      .producer
-      .clone()
-      .unwrap_or_else(|| PRODUCER.to_string()),
-    ..SerializeSettings::default()
-  });
+  let mut document = Document::new(
+    SerializeSettings {
+      configuration,
+      producer: options
+        .producer
+        .clone()
+        .unwrap_or_else(|| PRODUCER.to_string()),
+    },
+    writer,
+  )?;
 
   if let Some(metadata) = &options.metadata {
     document.set_metadata(metadata.metadata(options.lang)?);
@@ -493,7 +527,7 @@ impl SinglePage {
   fn compose(
     pdf: &mut Document,
     content: PreparedTree,
-    state: &DocumentState<'_>,
+    state: &mut DocumentState,
     background: Option<Color>,
     structural: bool,
   ) -> Result<Self, PdfError> {
@@ -507,8 +541,6 @@ impl SinglePage {
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));
     paint_page_background(background, content.scene.size, &mut surface);
-
-    let mut emitter = Emitter::new(content.view(), state, None, true);
 
     state.record_rects(
       content.view(),
@@ -525,7 +557,7 @@ impl SinglePage {
         artifact: false,
       },
     );
-    emitter.emit(&mut surface)?;
+    Emitter::new(content.view(), state, None, true).emit(&mut surface)?;
     surface.pop();
     surface.finish();
     let rendered = Self {
@@ -539,7 +571,7 @@ impl SinglePage {
       &rendered.interactive.links,
       (0.0, rendered.content.scene.size.height),
       Point::ZERO,
-      state.tags.as_ref(),
+      state.tags.as_mut(),
       |id| {
         rendered
           .interactive
@@ -549,7 +581,7 @@ impl SinglePage {
           .map(|anchor| rendered.destination(anchor.top, &anchor.id))
       },
     );
-    page.finish();
+    page.finish()?;
     Ok(rendered)
   }
 

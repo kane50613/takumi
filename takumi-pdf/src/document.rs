@@ -1,0 +1,126 @@
+//! What the pages of one document share while they are drawn.
+
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+use takumi_core::{layout::inline::TextFragment, style::Lang};
+
+#[cfg(feature = "images")]
+use crate::paint::RasterizedImages;
+#[cfg(all(feature = "svg", feature = "images"))]
+use crate::writer::xobject::XObject;
+use crate::{
+  PageRect,
+  glyph::Uncovered,
+  options::PdfError,
+  tags::TagCollector,
+  writer::{
+    Data,
+    text::{Font, Tag},
+  },
+};
+
+/// Blob identity, collection index, and the variation coordinates the run was shaped at.
+type FontKey = (u64, u32, SmallVec<[([u8; 4], u32); 4]>);
+
+/// Writer fonts embedded so far, one per distinct instance.
+type FontMap = FxHashMap<FontKey, Font>;
+
+/// What every page of one document shares while it is emitted.
+pub(crate) struct DocumentState {
+  fonts: FontMap,
+  pub(crate) rects: Option<Vec<PageRect>>,
+  /// Present when the document is tagged.
+  pub(crate) tags: Option<TagCollector>,
+  /// The characters no font drew.
+  pub(crate) uncovered: Uncovered,
+  /// The first failure worth stopping for, raised once the surface is closed.
+  failure: Option<PdfError>,
+  /// The document's default language.
+  pub(crate) lang: Option<Lang>,
+  #[cfg(feature = "images")]
+  pub(crate) images: RasterizedImages,
+  /// How the document has drawn each SVG picture so far, by its key.
+  #[cfg(all(feature = "svg", feature = "images"))]
+  pub(crate) pictures: FxHashMap<u64, PictureDraws>,
+}
+
+/// How a document has drawn one SVG picture. Approximate: Chromium's PDF output, through Skia's
+/// [`SkPDFDevice`](https://github.com/google/skia/blob/main/src/pdf/SkPDFDevice.cpp), shares only
+/// raster images and writes a vector drawing again at each draw, where takumi writes a repeated
+/// SVG once.
+#[cfg(all(feature = "svg", feature = "images"))]
+pub(crate) enum PictureDraws {
+  /// Drawn once, in place, so a picture the document shows once costs no form XObject.
+  Once,
+  /// Drawn more than once, each time by invoking this form XObject.
+  Shared(XObject),
+  /// Drawn in place each time, as a soft mask in it would wrap its form in a transparency group,
+  /// which blends its marks with each other before the blend mode it is drawn under.
+  InPlace,
+}
+
+impl DocumentState {
+  pub(crate) fn new(
+    tagged: bool,
+    collect_rects: bool,
+    lang: Option<Lang>,
+    uncovered: Uncovered,
+  ) -> Self {
+    Self {
+      fonts: FontMap::default(),
+      rects: collect_rects.then(Vec::new),
+      tags: tagged.then(TagCollector::default),
+      uncovered,
+      failure: None,
+      lang,
+      #[cfg(feature = "images")]
+      images: RasterizedImages::default(),
+      #[cfg(all(feature = "svg", feature = "images"))]
+      pictures: FxHashMap::default(),
+    }
+  }
+
+  /// Keeps `error` when it is the first.
+  pub(crate) fn fail(&mut self, error: PdfError) {
+    self.failure.get_or_insert(error);
+  }
+
+  /// A writer font for a run's backing blob, instanced at the run's variation
+  /// coordinates, sharing the blob's bytes.
+  pub(crate) fn cached_font(&mut self, shaped: &TextFragment<'_>) -> Option<Font> {
+    let key = (
+      shaped.font_id(),
+      shaped.font_index,
+      shaped
+        .variations
+        .iter()
+        .map(|(axis, value)| (*axis, value.to_bits()))
+        .collect(),
+    );
+
+    if let Some(font) = self.fonts.get(&key) {
+      return Some(font.clone());
+    }
+    let variations: Vec<(Tag, f32)> = shaped
+      .variations
+      .iter()
+      .map(|(axis, value)| (Tag::new(axis), *value))
+      .collect();
+    let font = Font::new_variable(
+      Data::from(shaped.font_blob().shared_data()),
+      shaped.font_index,
+      &variations,
+    )?;
+
+    self.fonts.insert(key, font.clone());
+    Some(font)
+  }
+
+  /// The requested rectangles once every page has succeeded.
+  pub(crate) fn finish(self) -> Result<Vec<PageRect>, PdfError> {
+    if let Some(error) = self.failure.or_else(|| self.uncovered.into_error()) {
+      return Err(error);
+    }
+    Ok(self.rects.unwrap_or_default())
+  }
+}

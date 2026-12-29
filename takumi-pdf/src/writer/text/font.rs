@@ -1,7 +1,6 @@
 use std::{
   fmt::{Debug, Formatter},
   hash::{Hash, Hasher},
-  ops::Deref,
   sync::{
     Arc, OnceLock,
     atomic::{AtomicU32, Ordering},
@@ -46,19 +45,19 @@ impl Font {
   pub fn new_variable(data: Data, index: u32, variation_coords: &[(Tag, f32)]) -> Option<Self> {
     let font_info = FontInfo::new(data.as_ref(), index, variation_coords)?;
 
-    Font::new_with_info(data.clone(), Arc::new(font_info))
+    Font::new_with_info(data, Arc::new(font_info))
   }
 
   fn new_with_info(data: Data, font_info: Arc<FontInfo>) -> Option<Self> {
     let yoke_data = YokeData {
-      data: data.0.clone(),
+      data,
       location: font_info.location.clone(),
     };
 
     let font_ref_yoke = Yoke::<FontRefYoke<'static>, Box<YokeData>>::try_attach_to_cart(
       Box::new(yoke_data),
       |data| {
-        let font_ref = FontRef::from_index(data.data.as_ref().as_ref(), font_info.index)?;
+        let font_ref = FontRef::from_index(data.data.as_ref(), font_info.index)?;
 
         Ok::<_, ReadError>(FontRefYoke {
           font_ref: font_ref.clone(),
@@ -70,7 +69,6 @@ impl Font {
     .ok()?;
 
     Some(Font(Arc::new(Prehashed::new(Repr {
-      font_data: data,
       font_ref_yoke,
       font_info,
       advance_widths: AdvanceWidths::default(),
@@ -152,8 +150,8 @@ impl Font {
     &self.0.font_ref_yoke.get().outline_glyphs
   }
 
-  pub(crate) fn font_data(&self) -> Data {
-    self.0.font_data.clone()
+  pub(crate) fn font_data(&self) -> &[u8] {
+    self.0.font_ref_yoke.backing_cart().data.as_ref()
   }
 
   /// The lowest codepoint the font's `cmap` maps to `glyph_id`.
@@ -209,16 +207,8 @@ impl Debug for Font {
 }
 
 struct YokeData {
-  data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+  data: Data,
   location: Location,
-}
-
-impl Deref for YokeData {
-  type Target = YokeData;
-
-  fn deref(&self) -> &Self::Target {
-    self
-  }
 }
 
 /// `FontInfo` holds basic information about the font which is necessary
@@ -256,7 +246,6 @@ pub(crate) struct FontInfo {
 
 struct Repr {
   font_info: Arc<FontInfo>,
-  font_data: Data,
   font_ref_yoke: Yoke<FontRefYoke<'static>, Box<YokeData>>,
   /// Each glyph's advance once read: a variable font recomputes it from its variation store on
   /// every read, and a document reads the same few glyphs again and again.

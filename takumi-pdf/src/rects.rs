@@ -8,7 +8,8 @@ use takumi_core::{
 };
 
 use crate::{
-  emitter::{DocumentState, vertical_extent},
+  document::DocumentState,
+  emitter::vertical_extent,
   options::PT_PER_PX,
   paint::shape_path,
   window::{ContentWindow, LineFrame, Window},
@@ -40,10 +41,15 @@ struct PageRects<'a> {
   rects: &'a mut Vec<PageRect>,
 }
 
-impl DocumentState<'_> {
+impl DocumentState {
   /// Records the named fragments `content` shows of `scene` on output page `page`.
-  pub(crate) fn record_rects(&self, scene: SceneView<'_>, page: usize, content: &ContentWindow) {
-    let Some(rects) = &self.rects else { return };
+  pub(crate) fn record_rects(
+    &mut self,
+    scene: SceneView<'_>,
+    page: usize,
+    content: &ContentWindow,
+  ) {
+    let Some(rects) = &mut self.rects else { return };
     let (x, y, width, height) = content.clip;
     let translate = content.translate;
     // The page's own top, which subtracting the translation again would round.
@@ -56,7 +62,7 @@ impl DocumentState<'_> {
       translate,
       clip,
       window: content.window,
-      rects: &mut rects.borrow_mut(),
+      rects,
     };
     scene.for_each_paint(|paint| page.record(scene, paint));
   }

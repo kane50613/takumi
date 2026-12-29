@@ -4,10 +4,7 @@ use pdf_writer::{Finish, Name, Ref};
 use takumi_core::style::Affine;
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
   graphics::shading_function::{GradientProperties, ShadingFunction},
-  resource,
-  resource::Resourceable,
   serialize::{Cacheable, SerializeContext},
 };
 
@@ -40,22 +37,14 @@ impl ShadingPattern {
 }
 
 impl Cacheable for ShadingPattern {
-  fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
-    let shading_ref = sc.register_cacheable(chunk_container, self.0.shading_function.clone());
-    let chunk = &mut chunk_container.non_stream.patterns;
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
+    let shading_ref = sc.register_cacheable(self.0.shading_function.clone());
+    let mut chunk = sc.new_chunk();
     let mut shading_pattern = chunk.shading_pattern(root_ref);
     shading_pattern.pair(Name(b"Shading"), shading_ref);
     shading_pattern.matrix(self.0.shading_transform.to_cols_array());
 
     shading_pattern.finish();
+    sc.output.object(chunk);
   }
-}
-
-impl Resourceable for ShadingPattern {
-  type Resource = resource::Pattern;
 }
