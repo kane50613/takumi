@@ -315,7 +315,7 @@ impl RepeatablePage<'_> {
       artifact: state.tags.is_some(),
     }
     .emit(
-      Emitter::new(self.tree().view(), state, None, None, false),
+      Emitter::new(self.tree().view(), state, None, false),
       surface,
     )
   }

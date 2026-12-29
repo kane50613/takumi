@@ -122,6 +122,9 @@ impl<'r> PageStream<'r> {
       return Err(Error::PageReleased(released));
     }
 
+    if let Some(layers) = self.windows.take_measured(&pages) {
+      return Ok(SceneRef::of_layers(self.root, self.layout.view(), layers));
+    }
     SceneRef::window(
       self.root,
       self.layout.view(),

@@ -196,7 +196,6 @@ use crate::{
   counters::substitute_counter_characters,
   emitter::{DocumentState, Emitter},
   glyph::Uncovered,
-  inline::{InlineCache, TextBox},
   interactive::{Interactive, PageSummary, add_link_annotations, xyz_destination},
   options::{PT_PER_PX, PageSelection},
   page::{PageBands, PageDrawing, PagePlan, band_viewport},
@@ -467,15 +466,13 @@ impl SinglePage {
       content.scene.size.height * PT_PER_PX,
     )
     .ok_or(PdfError::InvalidPageSize)?;
-    let text_boxes = TextBox::collect(content.view());
-    let inline = InlineCache::new(&text_boxes);
     let mut page = pdf.start_page_with(PageSettings::new(page_size));
     let mut surface = page.surface();
 
     surface.push_transform(&Affine::scale(PT_PER_PX, PT_PER_PX));
     paint_page_background(background, content.scene.size, &mut surface);
 
-    let mut emitter = Emitter::new(content.view(), state, Some(&inline), None, true);
+    let mut emitter = Emitter::new(content.view(), state, None, true);
 
     emitter.emit(&mut surface)?;
     surface.pop();

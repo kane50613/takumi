@@ -20,7 +20,7 @@ use takumi_core::{
 };
 use takumi_core::{
   font_style::SizedFontStyle,
-  geometry::{ComputedLayout as Layout, NodeId, PathCommand, Point, Rect, Size},
+  geometry::{ComputedLayout as Layout, PathCommand, Point, Rect, Size},
   layout::{
     background_image_geometry::{BackgroundLayer, ImageTiling},
     border::BorderProperties,
@@ -55,7 +55,7 @@ use crate::{
   chunks::{ResolvedChunk, SceneChunks},
   filter::{ColorFilter, filtered, omitted_filters, unsupported_filter},
   glyph::{ColorGlyphs, PdfGlyph, Uncovered, run_glyphs},
-  inline::{InlineCache, visit_inline_layout},
+  inline::visit_inline_layout,
   options::{PT_PER_PX, PdfError},
   paint::{
     draw_stream, empty_path, expanded_radial_stops, fill_from_rgba, normalized, opaque_runs,
@@ -93,8 +93,6 @@ type FontMap = FxHashMap<FontKey, Font>;
 pub(crate) struct Emitter<'a> {
   pub(crate) scene: SceneView<'a>,
   pub(crate) document: &'a DocumentState<'a>,
-  /// The content tree's inline layouts; band trees build theirs on the fly.
-  pub(crate) inline: Option<&'a InlineCache<'a>>,
   /// Pre-resolved chunks for the content tree; other trees resolve theirs per walk.
   pub(crate) chunks: Option<&'a SceneChunks<'a>>,
   /// The page window this walk paints through.
@@ -176,14 +174,12 @@ impl<'a> Emitter<'a> {
   pub(crate) fn new(
     scene: SceneView<'a>,
     document: &'a DocumentState<'a>,
-    inline: Option<&'a InlineCache<'a>>,
     chunks: Option<&'a SceneChunks<'a>>,
     tagged: bool,
   ) -> Self {
     Self {
       scene,
       document,
-      inline,
       chunks,
       window: Window::default(),
       tagged: tagged && document.tags.is_some(),
@@ -513,7 +509,7 @@ impl Emitter<'_> {
     let tagging = self.tagged;
 
     self.tagged = tagging && !is_repeated;
-    let emitted = self.emit_own_content(node, content, paint.node_id, frame, surface);
+    let emitted = self.emit_own_content(node, content, frame, surface);
 
     self.tagged = tagging;
     emitted?;
@@ -1069,16 +1065,14 @@ impl Emitter<'_> {
 
   fn emit_own_content(
     &mut self,
-
     node: &RenderNode,
     content: &OwnContent<'_>,
-    node_id: NodeId,
     frame: BoxFrame,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
     match *content {
       OwnContent::Inline(_) | OwnContent::InlineLayer(..) => {
-        self.emit_node_text((node, *content), node_id, frame, surface)
+        self.emit_node_text((node, *content), frame, surface)
       }
       #[cfg(feature = "images")]
       OwnContent::Image(image) => {
@@ -1306,23 +1300,16 @@ impl Emitter<'_> {
   fn emit_node_text(
     &mut self,
     (node, content): (&RenderNode, OwnContent<'_>),
-    node_id: NodeId,
     frame: BoxFrame,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
-    visit_inline_layout(
-      self.inline,
-      (node, content),
-      node_id,
-      frame.layout,
-      |painted, font_style| {
-        self.draw_runs(node, painted, frame, font_style, surface);
+    visit_inline_layout((node, content), frame.layout, |painted, font_style| {
+      self.draw_runs(node, painted, frame, font_style, surface);
 
-        if let OwnContent::Inline(_) = content {
-          self.emit_inline_boxes(node, painted, frame, surface);
-        }
-      },
-    )?;
+      if let OwnContent::Inline(_) = content {
+        self.emit_inline_boxes(node, painted, frame, surface);
+      }
+    })?;
     Ok(())
   }
 

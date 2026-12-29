@@ -1,6 +1,9 @@
 //! Backend-agnostic paint scene: the stacking-context tree that decides paint order, grouping, and
 //! bounds.
 
+#[cfg(feature = "fragmentation")]
+use std::cell::RefCell;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cfg(feature = "fragmentation")]
@@ -1471,6 +1474,16 @@ impl<'a> SceneRef<'a> {
       &page_roots(layout, sizes, pages),
       None,
     )?;
+
+    Ok(Self::of_layers(root, layout, layers))
+  }
+
+  /// The scene `layers` stacks, its boxes' contexts set to paint them.
+  pub(crate) fn of_layers(
+    root: &'a RenderNode,
+    layout: LayoutView<'a>,
+    layers: SceneLayers,
+  ) -> Self {
     let placements = layers.placements(layout);
     let fragments = FragmentPlacements::new(root, layout, &placements);
 
@@ -1488,13 +1501,13 @@ impl<'a> SceneRef<'a> {
       properties,
     } = layers;
 
-    Ok(Self {
+    Self {
       root,
       results: layout,
       contexts,
       properties,
       fragments,
-    })
+    }
   }
 
   /// The scene as the painters read it.
@@ -1686,6 +1699,9 @@ pub struct PageWindows {
   parents: FxHashMap<NodeId, Vec<(NodeId, usize)>>,
   /// How many of the first pages were added once their fragments could no longer change.
   stable: usize,
+  /// The layers that measured the last two pages, which the scene painting one of them is built
+  /// from instead of stacking the same boxes again.
+  measured: RefCell<Vec<(usize, SceneLayers)>>,
 }
 
 #[cfg(feature = "fragmentation")]
@@ -1704,6 +1720,7 @@ impl PageWindows {
 
     self.reaches.truncate(stable);
     self.needs.truncate(stable);
+    self.measured.get_mut().retain(|(page, _)| *page < stable);
     self.parents.retain(|_, parents| {
       parents.retain(|&(_, page)| page < stable);
       !parents.is_empty()
@@ -1772,9 +1789,27 @@ impl PageWindows {
 
       reach = reach
         .union(build_layers(root, layout, true, &page_roots(layout, sizes, &pages), None)?.reach());
+    } else {
+      let measured = self.measured.get_mut();
+
+      if measured.len() == 2 {
+        measured.remove(0);
+      }
+      measured.push((page, layers));
     }
     self.reaches.push(reach);
     Ok(())
+  }
+
+  /// Hands over the layers that measured the only page of `pages`, when they are still held.
+  pub(crate) fn take_measured(&self, pages: &[usize]) -> Option<SceneLayers> {
+    let &[page] = pages else {
+      return None;
+    };
+    let mut measured = self.measured.borrow_mut();
+    let at = measured.iter().position(|&(held, _)| held == page)?;
+
+    Some(measured.remove(at).1)
   }
 
   /// The pages, in order, whose root fragments a scene needs to paint page `page` as the scene of
