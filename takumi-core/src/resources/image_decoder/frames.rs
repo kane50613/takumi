@@ -40,30 +40,35 @@ impl FrameInfo {
 }
 
 /// Whether frame `index` needs an earlier frame, as Blink's `FindRequiredPreviousFrame` decides.
-pub(crate) fn needs_previous_frame(frames: &[FrameInfo], index: usize, canvas: (u32, u32)) -> bool {
-  let Some(frame) = frames.get(index) else {
-    return false;
-  };
-  if index == 0 || (!frame.blends && frame.covers(canvas)) {
-    return false;
-  }
-
-  // A frame restoring what came before it leaves the canvas as it found it, so
-  // it is not the starting state for anything after it.
-  let mut previous = index - 1;
-  while frames[previous].dispose == Dispose::Previous {
-    let Some(earlier) = previous.checked_sub(1) else {
+pub(crate) fn needs_previous_frame(
+  frames: &[FrameInfo],
+  mut index: usize,
+  canvas: (u32, u32),
+) -> bool {
+  loop {
+    let Some(frame) = frames.get(index) else {
       return false;
     };
-    previous = earlier;
-  }
-
-  match frames[previous].dispose {
-    Dispose::Keep => true,
-    Dispose::Background => {
-      !frames[previous].covers(canvas) && needs_previous_frame(frames, previous, canvas)
+    if index == 0 || (!frame.blends && frame.covers(canvas)) {
+      return false;
     }
-    Dispose::Previous => false,
+
+    // A frame restoring what came before it leaves the canvas as it found it, so
+    // it is not the starting state for anything after it.
+    let Some(previous) = frames[..index]
+      .iter()
+      .rposition(|frame| frame.dispose != Dispose::Previous)
+    else {
+      return false;
+    };
+
+    if frames[previous].dispose == Dispose::Keep {
+      return true;
+    }
+    if frames[previous].covers(canvas) {
+      return false;
+    }
+    index = previous;
   }
 }
 
@@ -71,4 +76,25 @@ pub(crate) fn needs_previous_frame(frames: &[FrameInfo], index: usize, canvas: (
 pub(crate) fn covers_canvas(rect: (u32, u32, u32, u32), canvas: (u32, u32)) -> bool {
   let (x, y, width, height) = rect;
   x == 0 && y == 0 && width == canvas.0 && height == canvas.1
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_long_run_of_cleared_frames_is_walked_without_recursion() {
+    let cleared = FrameInfo {
+      rect: (0, 0, 1, 1),
+      duration_ms: 1,
+      blends: true,
+      dispose: Dispose::Background,
+    };
+    let mut frames = vec![cleared; 1_000_000];
+
+    assert!(!needs_previous_frame(&frames, frames.len() - 1, (4, 4)));
+
+    frames[0].dispose = Dispose::Keep;
+    assert!(needs_previous_frame(&frames, frames.len() - 1, (4, 4)));
+  }
 }

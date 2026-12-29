@@ -113,7 +113,7 @@ impl AnimatedFormat {
     target: DecodeTarget,
     limits: ImageLimits,
   ) -> Option<ImageBuffer> {
-    #[cfg(not(feature = "gif"))]
+    #[cfg(not(any(feature = "gif", feature = "webp")))]
     let _ = limits;
     match self {
       #[cfg(feature = "gif")]
@@ -121,7 +121,7 @@ impl AnimatedFormat {
       #[cfg(feature = "png")]
       Self::Apng => decode_apng_frame_alone(bytes, index, Some(target)),
       #[cfg(feature = "webp")]
-      Self::WebP => decode_webp_frame_alone(bytes, index, Some(target)),
+      Self::WebP => decode_webp_frame_alone(bytes, limits, index, Some(target)),
     }
   }
 
