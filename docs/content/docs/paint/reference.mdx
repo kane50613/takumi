@@ -25,6 +25,8 @@ description: Options, methods, and types of takumi-paint.
 
 ## Paint options
 
+Use these options with `paint(node, options)` or `prepare(node, options)`. Once you have a prepared document, `paint(document, { signal })` accepts only the abort signal.
+
 | Option             | Type                               | Default   | Effect                                            |
 | ------------------ | ---------------------------------- | --------- | ------------------------------------------------- |
 | `width`, `height`  | `number`                           | Content   | Canvas size in device pixels                      |
@@ -40,7 +42,7 @@ description: Options, methods, and types of takumi-paint.
 | `lang`             | `string`                           |           | BCP 47 language of the root                       |
 | `colorScheme`      | `"light" \| "dark"`                | `"light"` | Used by `prefers-color-scheme` and `light-dark()` |
 
-`prepare()` also takes `images` with fetch options such as [`fetch`](/docs/images#fetch-limits).
+Only `prepare()` downloads images, including URLs from `graphemeImages` and `loadFallbacks`. Set [fetch options](/docs/images#fetch-limits) in `images`. When you call `paint()` directly, supply the image bytes in `images` under the same URLs.
 
 ## PaintTree
 

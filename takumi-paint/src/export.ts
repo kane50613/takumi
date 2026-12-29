@@ -133,30 +133,20 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
   }
 
   /** Reads what a node tree, JSX, or HTML needs under `options`, then loads its font subsets and fetches its images. */
-  async prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+  prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
     warnUnknownOptions("prepare", options, optionNames);
 
-    const { inner, fonts } = await this.ready();
-    const {
-      extras,
-      layout: { css, jsx, ...rest },
-    } = splitExtras(options);
-    const main = await resolveNode(node, jsx);
-    const layout = { ...rest, css: sheetsOf(css, main.css) };
-
-    return prepareSource(fonts, main.node, layout, extras, (request) =>
-      inner.needs(main.node, ...needsArgs(layout, request)),
-    );
+    return this.read(node, options, prepareSource);
   }
 
   /** Lays out a node tree, JSX, an HTML string, or a prepared document and returns what painting it would draw. */
-  paint(document: PreparedSource): Promise<PaintTree>;
+  paint(document: PreparedSource, options?: Pick<PaintOptions, "signal">): Promise<PaintTree>;
   paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
   async paint(node: PreparedSource | NodeInput, options: PaintOptions = {}): Promise<PaintTree> {
     warnUnknownOptions("paint", options, optionNames);
 
+    const prepared = node instanceof Prepared ? node : await this.read(node, options, readSource);
     const { inner, fonts } = await this.ready();
-    const prepared = node instanceof Prepared ? node : await this.read(node, options);
     const painted = await renderPrepared(
       fonts,
       prepared,
@@ -167,8 +157,12 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
     return new PaintTreeView(painted.tree(), painted);
   }
 
-  private async read(node: NodeInput, options: PaintOptions): Promise<PreparedSource> {
-    const { inner, fonts } = await this.ready();
+  private async read(
+    node: NodeInput,
+    options: PrepareOptions | PaintOptions,
+    collect: typeof prepareSource,
+  ): Promise<PreparedSource> {
+    const { inner, fonts } = await this.ready(options);
     const {
       extras,
       layout: { css, jsx, ...rest },
@@ -176,7 +170,7 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
     const main = await resolveNode(node, jsx);
     const layout = { ...rest, css: sheetsOf(css, main.css) };
 
-    return readSource(fonts, main.node, layout, extras, (request) =>
+    return collect(fonts, main.node, layout, extras, (request) =>
       inner.needs(main.node, ...needsArgs(layout, request)),
     );
   }
@@ -190,11 +184,11 @@ export function prepare(node: NodeInput, options?: PrepareOptions): Promise<Prep
 }
 
 /** Paints with a lazily created shared {@link Painter}. */
-export function paint(document: PreparedSource): Promise<PaintTree>;
+export function paint(document: PreparedSource, options?: Pick<PaintOptions, "signal">): Promise<PaintTree>;
 export function paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
 export function paint(
   node: PreparedSource | NodeInput,
   options?: PaintOptions,
 ): Promise<PaintTree> {
-  return node instanceof Prepared ? shared().paint(node) : shared().paint(node, options);
+  return node instanceof Prepared ? shared().paint(node, options) : shared().paint(node, options);
 }

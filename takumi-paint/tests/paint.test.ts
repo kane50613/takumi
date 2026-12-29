@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createElement } from "react";
@@ -9,6 +9,8 @@ import {
   type SerializedPaintTree,
   type TextRun,
   Painter,
+  paint,
+  prepare,
 } from "takumi-paint";
 
 const painter = new Painter();
@@ -397,4 +399,41 @@ it("paint and prepare share jsx and promised fonts", async () => {
 
   expect([direct.width, direct.height]).toEqual([80, 40]);
   expect(prepared.toJSON()).toEqual(direct.toJSON());
+});
+
+it("honors cancellation when painting a prepared document", async () => {
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  const source = "<p>Test</p>";
+  const document = await prepare(source);
+  await expect(paint(document, { signal })).rejects.toThrow("cancelled");
+  await expect(painter.paint(await painter.prepare(source), { signal })).rejects.toThrow(
+    "cancelled",
+  );
+});
+
+it("observes rejected fonts even when painting is already cancelled", async () => {
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  const fonts = Promise.reject(new Error("fonts failed"));
+  await expect(painter.paint("<p>Test</p>", { signal, fonts })).rejects.toThrow("cancelled");
+});
+
+it("only prepare downloads images for graphemes", async () => {
+  const src = "https://example.com/wave.svg";
+  const options = { width: 100, height: 40, graphemeImages: { "👋": src } };
+  const source = "<p>Hi 👋</p>";
+  const fetch = mock(async (_url: string) =>
+    new Response('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'),
+  );
+  const globalFetch = spyOn(globalThis, "fetch");
+  try {
+    const direct = await painter.paint(source, options);
+    direct.free();
+    expect(globalFetch).not.toHaveBeenCalled();
+  } finally {
+    globalFetch.mockRestore();
+  }
+  const document = await painter.prepare(source, { ...options, images: { fetch } });
+  using prepared = await painter.paint(document);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([src]);
+  expect(JSON.stringify(prepared.toJSON())).toContain(src);
 });

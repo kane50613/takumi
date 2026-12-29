@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, test } from "bun:test";
 import { createElement } from "react";
-import { PdfRenderer, prepare, render } from "takumi-pdf";
+import { PdfRenderer, measure, prepare, render } from "takumi-pdf";
 
 const renderer = new PdfRenderer();
 const png = readFileSync(
@@ -135,4 +135,20 @@ test("fonts and jsx apply to measurement, body, and page bands", async () => {
   await expect(
     renderer.measure(body, { fonts: Promise.reject(new Error("fonts failed")) }),
   ).rejects.toThrow("fonts failed");
+});
+
+test("honors cancellation when measuring a prepared document", async () => {
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  const source = "<p>Test</p>";
+  const document = await prepare(source);
+  await expect(measure(document, { signal })).rejects.toThrow("cancelled");
+  await expect(renderer.measure(await renderer.prepare(source), { signal })).rejects.toThrow(
+    "cancelled",
+  );
+});
+
+test("observes rejected fonts even when preparation is already cancelled", async () => {
+  const signal = AbortSignal.abort(new Error("cancelled"));
+  const fonts = Promise.reject(new Error("fonts failed"));
+  await expect(renderer.prepare("<p>Test</p>", { signal, fonts })).rejects.toThrow("cancelled");
 });

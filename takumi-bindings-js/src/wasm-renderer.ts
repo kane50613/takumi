@@ -4,6 +4,7 @@ import {
   FontRegistry,
   type RegisteredFamilyLike,
 } from "./renderer";
+import type { SourceExtras } from "./prepared";
 import type { CacheStats, CssInput } from "@takumi-rs/helpers";
 
 /**
@@ -138,11 +139,18 @@ export class WasmRenderer<
   }
 
   /** The renderer and its fonts, made once the module has loaded. */
-  protected async ready(): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
-    this.live();
-    await this.module.whenLoaded();
+  protected async ready(
+    { fonts, signal }: Pick<SourceExtras, "fonts" | "signal"> = {},
+  ): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
+    await Promise.all([this.load(signal), fonts]);
 
     return this.bind();
+  }
+
+  private async load(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    this.live();
+    await this.module.whenLoaded();
   }
 
   /** The renderer if it has been made, throwing once it has been freed. */

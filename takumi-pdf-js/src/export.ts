@@ -508,7 +508,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
    * The returned size is the tree's own, not the space it was laid out
    * against: a box with `width: 100px` measures 100 wide on any page.
    */
-  measure(document: PreparedSource): Promise<MeasuredSize>;
+  measure(document: PreparedSource, options?: Pick<MeasureOptions, "signal">): Promise<MeasuredSize>;
   measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
   async measure(
     node: PreparedSource | NodeInput,
@@ -516,10 +516,12 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
   ): Promise<MeasuredSize> {
     warnUnknownOptions("measure", options, measureOptionNames);
 
-    const { inner, fonts } = await this.ready();
+    const { inner, fonts } = await this.ready(options);
 
     if (node instanceof Prepared) {
-      return renderPrepared(fonts, node, {}, (native, opts) => inner.measurePdf(native, opts));
+      return renderPrepared(fonts, node, { signal: options.signal }, (native, opts, signal) =>
+        inner.measurePdf(native, opts, signal),
+      );
     }
 
     const {
@@ -550,7 +552,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
       layout: { header, footer, pages, css, jsx, ...rest },
     } = splitExtras(options);
     const [{ inner, fonts }, document] = await Promise.all([
-      this.ready(),
+      this.ready(extras),
       resolveLayout(node, { header, footer, pages, css, jsx }),
     ]);
     const layout = { ...rest, ...document.layout };
@@ -582,11 +584,11 @@ export function render(
 }
 
 /** Measures with a lazily created shared {@link PdfRenderer}. */
-export function measure(document: PreparedSource): Promise<MeasuredSize>;
+export function measure(document: PreparedSource, options?: Pick<MeasureOptions, "signal">): Promise<MeasuredSize>;
 export function measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
 export function measure(
   node: PreparedSource | NodeInput,
   options?: MeasureOptions,
 ): Promise<MeasuredSize> {
-  return node instanceof Prepared ? shared().measure(node) : shared().measure(node, options);
+  return node instanceof Prepared ? shared().measure(node, options) : shared().measure(node, options);
 }
