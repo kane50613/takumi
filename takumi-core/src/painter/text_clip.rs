@@ -64,7 +64,6 @@ impl<'s> TextClip<'s> {
     let background = StripBackground {
       node: self.node,
       context,
-      id: usize::MAX,
       background,
       strip: BoxFrame::new(self.layout, origin),
     };

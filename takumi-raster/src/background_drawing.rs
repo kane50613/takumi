@@ -20,8 +20,8 @@ use crate::resources::image::{ImageSource, SvgRaster};
 use crate::svg::SvgPixmapRasterizer;
 use crate::{
   Bilerp, BilinearAxis, BilinearColumns, BilinearRows, BorderProperties, DrawTarget, GradientTile,
-  MaskView, OverlayOptions, PaddedTile, PaintSource, RenderContext, ResolvedSource, Result,
-  checked_area, coverage, interpolate,
+  MaskView, OverlayOptions, PaddedTile, PaintSource, RasterContext, RenderContext, ResolvedSource,
+  Result, checked_area, coverage, interpolate,
   layout::node::resolve_image,
   overlay_image,
   resources::{image::RenderedImage, image_buffer::ImageBuffer},
@@ -533,7 +533,7 @@ pub(crate) fn tile_layers(
   layers: &[BackgroundLayer<'_>],
   paint: Rect<f32>,
   visible: Rect<f32>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
 ) -> Result<TileLayers> {
   let mut resolved = Vec::with_capacity(layers.len());
   // Bilinear taps at the edge of `visible` read one pixel past it.
@@ -552,7 +552,7 @@ pub(crate) fn tile_layers(
         continue;
       };
 
-      if let Some(pattern) = rasterize_pattern(layer.image, &tiling, pixels, context)? {
+      if let Some(pattern) = rasterize_pattern(layer.image, &tiling, pixels, context.render)? {
         resolved.push(TileLayer::whole(
           BackgroundTile::Pixmap(Arc::new(pattern)),
           Point {
@@ -580,7 +580,7 @@ pub(crate) fn tile_layers(
       tiling.tile.width as u32,
       tiling.tile.height as u32,
       origin.unwrap_or_default(),
-      context,
+      context.render,
     )?
     else {
       continue;
@@ -760,7 +760,7 @@ fn rasterize_pattern(
 pub(crate) fn background_image_layers(
   background: &BoxBackground<'_>,
   visible: Rect<f32>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
 ) -> Result<TileLayers> {
   tile_layers(
     &background.layers,
@@ -775,7 +775,7 @@ pub(crate) fn background_image_layers(
 pub(crate) fn collect_background_layers(
   background: &BoxBackground<'_>,
   visible: Rect<f32>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
 ) -> Result<TileLayers> {
   let mut layers = background_image_layers(background, visible, context)?;
 

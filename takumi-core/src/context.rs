@@ -26,8 +26,8 @@ use crate::{
   layout::inline::{GraphemeImages, InlineLayoutCache},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
-    AbsoluteColor, Affine, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext,
-    Style, StyleSheet,
+    AbsoluteColor, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext, Style,
+    StyleSheet,
   },
 };
 
@@ -58,8 +58,6 @@ struct RenderShared {
 pub struct RenderContextInit {
   fonts: FontsSnapshot,
   sizing: SizingContext,
-  #[builder(default = Affine::IDENTITY)]
-  transform: Affine,
   #[builder(default = AbsoluteColor::BLACK)]
   current_color: AbsoluteColor,
   #[builder(default, setter(into))]
@@ -131,7 +129,6 @@ impl From<RenderContextInit> for RenderContext {
         dither_gradients: init.dither_gradients,
       }),
       sizing: init.sizing,
-      transform: init.transform,
       paint_offset: Cell::new(Point::ZERO),
       fragment_index: Cell::new(0),
       current_color: init.current_color,
@@ -179,8 +176,6 @@ pub struct RenderContext {
   shared: Rc<RenderShared>,
   /// The sizing context.
   pub sizing: SizingContext,
-  /// The scale factor for the image renderer.
-  pub transform: Affine,
   /// Blink's paint offset of the space the box's layout location is measured in.
   paint_offset: Cell<Point<f32>>,
   /// Which of the box's fragments the painter entered, as [`Self::paint_offset`] is.
@@ -210,7 +205,7 @@ pub struct RenderContext {
 
 /// A [`RenderContextBuilder`] with nothing set yet.
 type UnsetRenderContextBuilder =
-  RenderContextBuilder<((), (), (), (), (), (), (), (), (), (), (), (), ())>;
+  RenderContextBuilder<((), (), (), (), (), (), (), (), (), (), (), ())>;
 
 impl RenderContext {
   /// Starts a root context; `fonts` and `sizing` are required.
@@ -358,7 +353,6 @@ impl RenderContext {
     Self {
       shared: parent.shared.clone(),
       sizing: parent.sizing.clone(),
-      transform: parent.transform,
       paint_offset: parent.paint_offset.clone(),
       fragment_index: parent.fragment_index.clone(),
       current_color: parent.current_color,
@@ -392,7 +386,6 @@ impl RenderContext {
         current_color,
       ),
       sizing,
-      transform: parent.transform,
       paint_offset: parent.paint_offset.clone(),
       fragment_index: parent.fragment_index.clone(),
       current_color,

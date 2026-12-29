@@ -11,8 +11,8 @@ use takumi_core::{
   paint_property::{ClipKind, ClipNode},
   painter::{
     BackgroundClipArea, BoxBackground, BoxBorderPainter, BoxFrame, BoxPainter, CellArea,
-    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, PaintDevice, PendingOutline,
-    ShadowShape, StripBackground, StrokeStyle, TableDecorations, TextClip,
+    CellBackground, FillShape, GlyphDevice, GlyphFill, LayerBounds, PaintDevice, ShadowShape,
+    StripBackground, StrokeStyle, TableDecorations, TextClip,
   },
   path::Stroke,
   resources::{font::FontError, glyph::ResolvedGlyph},
@@ -46,20 +46,45 @@ use crate::{
   union_alpha_masks,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) struct RasterContext<'a> {
+  pub(crate) render: &'a RenderContext,
+  pub(crate) transform: Affine,
+}
+
+impl RasterContext<'_> {
+  pub(crate) fn algorithm(self) -> ImageScalingAlgorithm {
+    self.render.style.misc_inherited_data.image_rendering
+  }
+
+  pub(crate) fn draw_outline(self, layout: Layout, canvas: &mut Canvas) -> Result<()> {
+    let Some(outline) = BoxPainter::new(self.render, layout).pending_outline(Point::ZERO) else {
+      return Ok(());
+    };
+    CanvasDevice::paint(canvas, self, |device| outline.paint(device))
+  }
+
+  pub(crate) fn translated(self, at: Point<f32>) -> Self {
+    Self {
+      transform: self.transform * Affine::translation(at.x, at.y),
+      ..self
+    }
+  }
+}
+
 /// Paints the own decorations of the box `painter` paints, bottom to top: outset shadows,
 /// background, through `text_clip` when it has one, inset shadows, and border when `paints_border`.
 pub(crate) fn draw_box_shell(
   painter: &BoxPainter<'_>,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
   text_clip: Option<&TextClip>,
   paints_border: bool,
 ) -> Result<()> {
-  let context = painter.context();
-
   CanvasDevice::paint(canvas, context, |device| {
     painter.paint_normal_box_shadows(Point::ZERO, device);
   })?;
-  draw_background(painter, canvas, text_clip)?;
+  draw_background(painter, context, canvas, text_clip)?;
   CanvasDevice::paint(canvas, context, |device| {
     painter.paint_inset_box_shadows(Point::ZERO, device);
   })?;
@@ -74,24 +99,24 @@ pub(crate) fn draw_box_shell(
 /// Paints the own decorations of the box `painter` paints as its part in a table paints them.
 pub(crate) fn draw_table_box_shell(
   painter: &BoxPainter<'_>,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
   text_clip: Option<&TextClip>,
   table: TableDecorations,
 ) -> Result<()> {
-  let context = painter.context();
   let layout = painter.layout();
 
   match table {
-    TableDecorations::None => draw_box_shell(painter, canvas, text_clip, true),
+    TableDecorations::None => draw_box_shell(painter, context, canvas, text_clip, true),
     TableDecorations::Cell {
       paints_border,
       clip: None,
-    } => draw_box_shell(painter, canvas, text_clip, paints_border),
+    } => draw_box_shell(painter, context, canvas, text_clip, paints_border),
     TableDecorations::Cell {
       paints_border,
       clip: Some(clip),
     } => within_cell(canvas, context.transform, clip, |canvas| {
-      draw_box_shell(painter, canvas, text_clip, paints_border)
+      draw_box_shell(painter, context, canvas, text_clip, paints_border)
     }),
     TableDecorations::Table {
       grid,
@@ -99,12 +124,9 @@ pub(crate) fn draw_table_box_shell(
       paints_border,
       columns,
     } => {
-      let mut grid_context = context.clone();
-
-      grid_context.transform =
-        context.transform * Affine::translation(grid_offset.x, grid_offset.y);
       draw_box_shell(
-        &BoxPainter::of_fragment(&grid_context, grid),
+        &BoxPainter::of_fragment(context.render, grid),
+        context.translated(grid_offset),
         canvas,
         text_clip,
         paints_border,
@@ -113,9 +135,11 @@ pub(crate) fn draw_table_box_shell(
       for column in columns {
         for background in column.cells {
           draw_cell_background(
-            &column.context,
+            RasterContext {
+              render: &column.context,
+              ..context
+            },
             canvas,
-            context.transform,
             layout,
             background,
           )?;
@@ -128,7 +152,7 @@ pub(crate) fn draw_table_box_shell(
         painter.paint_normal_box_shadows(Point::ZERO, device);
       })?;
       for background in cells {
-        draw_cell_background(context, canvas, context.transform, layout, background)?;
+        draw_cell_background(context, canvas, layout, background)?;
       }
       CanvasDevice::paint(canvas, context, |device| {
         painter.paint_inset_box_shadows(Point::ZERO, device);
@@ -138,18 +162,15 @@ pub(crate) fn draw_table_box_shell(
 }
 
 /// Draws the background of `context`, a table part, over `background.area` inside its cell, both
-/// placed under `transform` relative to `layout`, the box painting it.
+/// placed relative to the box painting it.
 fn draw_cell_background(
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
-  transform: Affine,
   layout: Layout,
   background: CellBackground,
 ) -> Result<()> {
   let at = background.area.offset;
-  let mut part_context = context.clone();
 
-  part_context.transform = transform * Affine::translation(at.x, at.y);
   let part_layout = Layout {
     location: layout.location + at,
     size: background.area.size,
@@ -157,8 +178,13 @@ fn draw_cell_background(
     padding: Rect::default(),
   };
 
-  within_cell(canvas, transform, background.cell, |canvas| {
-    draw_background(&BoxPainter::new(&part_context, part_layout), canvas, None)
+  within_cell(canvas, context.transform, background.cell, |canvas| {
+    draw_background(
+      &BoxPainter::new(context.render, part_layout),
+      context.translated(at),
+      canvas,
+      None,
+    )
   })
 }
 
@@ -212,8 +238,6 @@ pub(crate) struct CanvasDevice<'c> {
   layers: Vec<Option<(CanvasSubcanvas, f32)>>,
   /// The shadow every draw becomes while one is open.
   shadow: Option<SizedShadow>,
-  /// The span background strips already rasterized, reused on every line.
-  strip_tiles: Vec<(StripTileKey, Option<BackgroundTile>)>,
   /// The first error a draw hit.
   error: Option<Error>,
 }
@@ -240,7 +264,6 @@ impl<'c> CanvasDevice<'c> {
       clips: Vec::new(),
       layers: Vec::new(),
       shadow: None,
-      strip_tiles: Vec::new(),
       error: None,
     }
   }
@@ -256,12 +279,8 @@ impl<'c> CanvasDevice<'c> {
   }
 
   /// The canvas as a device for the box `context` paints.
-  pub(crate) fn of(canvas: &'c mut Canvas, context: &RenderContext) -> Self {
-    Self::new(
-      canvas,
-      context.transform,
-      context.style.misc_inherited_data.image_rendering,
-    )
+  pub(crate) fn of(canvas: &'c mut Canvas, context: RasterContext<'_>) -> Self {
+    Self::new(canvas, context.transform, context.algorithm())
   }
 
   /// Surfaces the first error a draw hit.
@@ -273,7 +292,7 @@ impl<'c> CanvasDevice<'c> {
   /// draw hit.
   pub(crate) fn paint(
     canvas: &'c mut Canvas,
-    context: &RenderContext,
+    context: RasterContext<'_>,
     paint: impl FnOnce(&mut Self),
   ) -> Result<()> {
     let mut device = Self::of(canvas, context);
@@ -829,9 +848,6 @@ impl PaintDevice for CanvasDevice<'_> {
   }
 }
 
-/// A strip background's id, size, and subpixel origin, then the window of it a fill shows.
-type StripTileKey = ((usize, u32, u32, u32, u32), (i32, i32, u32, u32));
-
 /// The part of a fill the clips leave, with the canvas pixels it covers.
 struct VisibleFill {
   mask: Vec<u8>,
@@ -889,13 +905,6 @@ impl GlyphDevice for CanvasDevice<'_> {
       width: (background.strip.layout.size.width + fraction.x).ceil() as u32,
       height: (background.strip.layout.size.height + fraction.y).ceil() as u32,
     };
-    let key = (
-      background.id,
-      size.width,
-      size.height,
-      fraction.x.to_bits(),
-      fraction.y.to_bits(),
-    );
     let box_to_strip = Affine::translation(fraction.x - origin.x, fraction.y - origin.y);
     let Some(fill) = self.visible_fill(clip, transform) else {
       return;
@@ -904,41 +913,35 @@ impl GlyphDevice for CanvasDevice<'_> {
     let Some(window) = fill.source_window(box_to_strip, size) else {
       return;
     };
-    let key = (key, (window.left, window.top, window.width, window.height));
-    let cached = self
-      .strip_tiles
-      .iter()
-      .position(|(cached, _)| *cached == key)
-      .map(|index| self.strip_tiles.swap_remove(index).1);
-    let tile = match cached {
-      Some(tile) => tile,
-      None => background_image_layers(
-        &background.background,
-        Rect {
-          left: window.left as f32 - fraction.x,
-          top: window.top as f32 - fraction.y,
-          right: window.right() as f32 - fraction.x,
-          bottom: window.bottom() as f32 - fraction.y,
-        },
+    let tile = background_image_layers(
+      &background.background,
+      Rect {
+        left: window.left as f32 - fraction.x,
+        top: window.top as f32 - fraction.y,
+        right: window.right() as f32 - fraction.x,
+        bottom: window.bottom() as f32 - fraction.y,
+      },
+      RasterContext {
+        render: context,
+        transform: self.transform * Affine::translation(origin.x, origin.y),
+      },
+    )
+    .and_then(|layers| {
+      rasterize_layers(
+        layers,
+        Size::new(window.width, window.height),
         context,
+        BorderProperties::default(),
+        Affine::translation(
+          fraction.x - window.left as f32,
+          fraction.y - window.top as f32,
+        ),
       )
-      .and_then(|layers| {
-        rasterize_layers(
-          layers,
-          Size::new(window.width, window.height),
-          context,
-          BorderProperties::default(),
-          Affine::translation(
-            fraction.x - window.left as f32,
-            fraction.y - window.top as f32,
-          ),
-        )
-      })
-      .unwrap_or_else(|error| {
-        self.error.get_or_insert(error);
-        None
-      }),
-    };
+    })
+    .unwrap_or_else(|error| {
+      self.error.get_or_insert(error);
+      None
+    });
 
     if let Some(tile) = &tile {
       self.composite_fill(
@@ -948,7 +951,6 @@ impl GlyphDevice for CanvasDevice<'_> {
         context.style.misc_inherited_data.image_rendering,
       );
     }
-    self.strip_tiles.push((key, tile));
   }
 
   fn fill_text_clip(
@@ -1058,10 +1060,10 @@ impl CanvasDevice<'_> {
 
 fn draw_background(
   painter: &BoxPainter<'_>,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
   text_clip: Option<&TextClip>,
 ) -> Result<()> {
-  let context = painter.context();
   let background = painter.background();
   let visible = visible_box(&background, context, canvas);
   let mut device = CanvasDevice::of(canvas, context);
@@ -1118,7 +1120,7 @@ fn draw_background(
       let tile = rasterize_layers(
         collect_background_layers(&background, visible, context)?,
         background.size.map(|size| size as u32),
-        context,
+        context.render,
         BorderProperties::default(),
         into_frame,
       )?;
@@ -1126,7 +1128,7 @@ fn draw_background(
       if let Some(tile) = &tile
         && let Some(shape) = background.clip.shape(background.size)
       {
-        let algorithm = context.style.misc_inherited_data.image_rendering;
+        let algorithm = context.algorithm();
         let at = Affine::translation(offset.x, offset.y);
 
         match background.clip.border_mask() {
@@ -1163,7 +1165,7 @@ pub(crate) fn draw_border_box_layers(
   layers: TileLayers,
   border_radius: BorderProperties,
   isolated: bool,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
 ) -> Result<()> {
   let offset = background.offset;
@@ -1173,7 +1175,7 @@ pub(crate) fn draw_border_box_layers(
     if let Some(tile) = rasterize_layers(
       layers,
       background.size.map(|size| size as u32),
-      context,
+      context.render,
       BorderProperties::default(),
       Affine::translation(-offset.x, -offset.y),
     )? {
@@ -1181,7 +1183,7 @@ pub(crate) fn draw_border_box_layers(
         &tile,
         border_radius,
         frame_transform,
-        context.style.misc_inherited_data.image_rendering,
+        context.algorithm(),
         BlendMode::Normal,
       );
     }
@@ -1197,7 +1199,7 @@ pub(crate) fn draw_border_box_layers(
       layer.tile,
       border_radius,
       context.transform * Affine::translation(layer.x, layer.y),
-      context.style.misc_inherited_data.image_rendering,
+      context.algorithm(),
       layer.blend_mode,
     );
     return Ok(());
@@ -1237,10 +1239,10 @@ pub(crate) fn draw_frame_layers(
   layers: TileLayers,
   background: &BoxBackground<'_>,
   frame_transform: Affine,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
 ) -> Result<()> {
-  let algorithm = context.style.misc_inherited_data.image_rendering;
+  let algorithm = context.algorithm();
   let border_box = background.border_box();
   let visible = visible_frame(
     background.size.map(|size| size as u32),
@@ -1263,7 +1265,7 @@ pub(crate) fn draw_frame_layers(
     if let Some(tile) = rasterize_layers(
       vec![layer],
       visible.size(),
-      context,
+      context.render,
       BorderProperties::default(),
       Affine::translation(
         -background.offset.x - visible.left as f32,
@@ -1286,7 +1288,7 @@ pub(crate) fn draw_frame_layers(
 /// The part of `background`'s border box that shows on `canvas`, empty when none does.
 pub(crate) fn visible_box(
   background: &BoxBackground<'_>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &Canvas,
 ) -> Rect<f32> {
   let offset = background.offset;
@@ -1333,10 +1335,10 @@ fn visible_frame(
 fn blit_background_tiles(
   layer: &TileLayer,
   border_box: Rect<f32>,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
 ) {
-  let algorithm = context.style.misc_inherited_data.image_rendering;
+  let algorithm = context.algorithm();
   let (width, height) = layer.tile.dimensions();
   let mut cuts: Vec<(IntRect, Pixmap)> = Vec::new();
 
@@ -1413,7 +1415,7 @@ fn draw_clipped_background(
   clip: ClipBox,
   offset: Point<f32>,
   layers: TileLayers,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
 ) -> Result<()> {
   let start = Point {
@@ -1433,7 +1435,7 @@ fn draw_clipped_background(
   if let Some(tile) = rasterize_layers(
     layers,
     size.map(|size| size as u32),
-    context,
+    context.render,
     clip.border,
     Affine::translation(-at.x, -at.y),
   )? {
@@ -1441,37 +1443,12 @@ fn draw_clipped_background(
       &tile,
       BorderProperties::default(),
       context.transform * Affine::translation(at.x, at.y),
-      context.style.misc_inherited_data.image_rendering,
+      context.algorithm(),
       BlendMode::Normal,
     );
   }
 
   Ok(())
-}
-
-/// A box's outline and the device state it paints with, kept until the box's children are done.
-pub(crate) struct DeferredOutline {
-  outline: PendingOutline,
-  transform: Affine,
-  algorithm: ImageScalingAlgorithm,
-}
-
-impl DeferredOutline {
-  /// The outline of the box `context` paints at `layout`, or `None` when it paints none.
-  pub(crate) fn of(context: &RenderContext, layout: Layout) -> Option<Self> {
-    Some(Self {
-      outline: BoxPainter::new(context, layout).pending_outline(Point::ZERO)?,
-      transform: context.transform,
-      algorithm: context.style.misc_inherited_data.image_rendering,
-    })
-  }
-
-  pub(crate) fn paint(&self, canvas: &mut Canvas) -> Result<()> {
-    let mut device = CanvasDevice::new(canvas, self.transform, self.algorithm);
-
-    self.outline.paint(&mut device);
-    device.finish()
-  }
 }
 
 struct SolidColorLayer<'a> {
@@ -1512,11 +1489,11 @@ fn single_solid_color_layer<'a>(
 
 pub(crate) fn draw_image_node_content(
   image: &ImageData,
-  context: &RenderContext,
+  context: RasterContext<'_>,
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let Ok(image_source) = image.src.resolve(context) else {
+  let Ok(image_source) = image.src.resolve(context.render) else {
     return Ok(());
   };
 

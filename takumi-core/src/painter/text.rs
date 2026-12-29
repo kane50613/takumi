@@ -92,8 +92,6 @@ pub struct StripBackground<'a> {
   pub node: &'a RenderNode,
   /// The context it paints under, which holds the sizing and transform the box paints with.
   pub context: &'a RenderContext,
-  /// Unique among the backgrounds one device paints.
-  pub id: usize,
   /// Its background.
   pub background: BoxBackground<'a>,
   /// The strip, placed in the block.
@@ -457,7 +455,6 @@ impl<'c> FragmentBackground<'c> {
     StripBackground {
       node: self.node,
       context: &self.node.context,
-      id: fragment.link.decoration.id,
       background: BoxBackground::new(
         &self.node.context,
         self.strip,
