@@ -1022,3 +1022,31 @@ fn image_glyph_records_its_src_as_an_image() {
 
   assert_eq!(images, [("assets/images/yeecord.png", 26.0, Role::Text)]);
 }
+
+#[test]
+fn a_moved_span_keeps_its_dither_on_the_pixel_grid() {
+  let draw = |left: u32| {
+    let html = format!(
+      r#"<div style="padding: 5px 0 0 {left}px; font-size: 32px"><span style="background: linear-gradient(#101010, #131313); color: transparent">Dither</span></div>"#
+    );
+
+    takumi::render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((160, 60)))
+        .node(Node::from_html(&html, FromHtmlOptions::default()).unwrap())
+        .fonts(&CONTEXT)
+        .dithering(DitheringAlgorithm::OrderedBayer)
+        .build(),
+    )
+    .unwrap()
+  };
+  let rows = |image: Bitmap| -> Vec<Vec<u8>> {
+    (12..36)
+      .map(|y| image.as_raw()[(y * 160 + 10) * 4..(y * 160 + 70) * 4].to_vec())
+      .collect()
+  };
+  let still = rows(draw(0));
+
+  assert_eq!(still, rows(draw(3)));
+  assert!(still.iter().any(|row| row[..4] != row[4..8]));
+}
