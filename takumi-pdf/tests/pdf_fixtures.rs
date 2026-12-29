@@ -8807,11 +8807,11 @@ fn mask_composite_draws_each_layer_once() {
 
 #[test]
 fn float_in_a_block_in_an_inline() {
-  run_pdf_fixture("float-in-block-in-inline", |fonts| {
+  let pdf = run_pdf_fixture("float-in-block-in-inline", |fonts| {
     PdfOptions::builder()
       .node(
         from_html(
-          r#"<div style="height:80px"></div><figure>before <span><p>Tx <input value="v1" style="float:left"></p>after text</span></figure>"#,
+          r#"<div style="height:90px">Start</div><figure>before <span><p>Tx <input value="v1" style="float:left"></p>after text</span></figure>"#,
           FromHtmlOptions::default(),
         )
         .unwrap(),
@@ -8824,17 +8824,18 @@ fn float_in_a_block_in_an_inline() {
       .fonts(fonts)
       .build()
   });
+  assert_eq!(text_show_operators(&pdf), 5);
 }
 
 #[test]
 fn a_table_break_keeps_the_link_on_one_page() {
-  run_pdf_fixture("table-link-on-one-page", |fonts| {
+  let pdf = run_pdf_fixture("table-link-on-one-page", |fonts| {
     PdfOptions::builder()
       .node(
         from_html(
-          r#"<div style="height:160px"></div>
+          r#"<div style="height:160px">Start</div>
              <table>
-               <tr><td>word<br>word<br>word<br>word<br>word<br></td></tr>
+               <tr><td>word<br>word<br>word<br>word<br>word<br>word<br>word<br></td></tr>
                <p><a href="https://example.com">link</a></p>
                <tr><td style="break-before:avoid;height:70px">next</td></tr>
              </table>"#,
@@ -8846,6 +8847,34 @@ fn a_table_break_keeps_the_link_on_one_page() {
         width: 300.0,
         height: 260.0,
         margin: PageMargins::uniform(38.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+  assert_eq!(inflated_text(&pdf).matches("/Subtype/Link").count(), 1);
+  assert_eq!(text_show_operators(&pdf), 10);
+}
+
+#[test]
+fn inline_badge_and_ellipsis() {
+  run_pdf_fixture("inline-badge-and-ellipsis", |fonts| {
+    PdfOptions::builder()
+      .node(
+        from_html(
+          r#"<div style="position:relative;width:140px">
+               <button>Inbox<b style="position:absolute;top:0;right:0">3</b></button>
+             </div>
+             <div style="text-overflow:ellipsis;overflow:hidden;white-space:nowrap;width:80px;text-shadow:3px 3px lime">
+               <span style="display:inline-block;width:40px;visibility:hidden">a</span><span style="display:inline-block;width:60px">b</span>
+             </div>"#,
+          FromHtmlOptions::default(),
+        )
+        .unwrap(),
+      )
+      .page(PageOptions {
+        width: 200.0,
+        height: 120.0,
+        margin: PageMargins::uniform(16.0),
       })
       .fonts(fonts)
       .build()

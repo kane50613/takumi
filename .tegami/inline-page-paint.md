@@ -8,7 +8,7 @@ packages:
 
 # Keep text and links on the right PDF page
 
-A page break in a table could repeat text and its link on the next page. A floated `<input>` inside a block nested in an inline element could also disappear at a page break. Both now appear once on the page where they belong.
+A page break in a table could repeat text and its link on the next page. A floated `<input>` inside a block nested in an inline element could also lose its value at a page break. Both now appear once on the page where they belong.
 
 An ellipsis now uses the line’s text style, even when the first inline box is hidden. In `takumi-paint`, a hyphen added at a line break has no `cluster` because it has no character in the run’s source text.
 
