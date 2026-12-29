@@ -40,7 +40,9 @@ if (namesFile) {
 }
 
 // Keep the module's target features until Binaryen has rewritten every function reference.
-const optimized = Buffer.from(await $`wasm-opt ${optimize} ${strip} ${wasmFile} -o -`.arrayBuffer());
+const optimized = Buffer.from(
+  await $`wasm-opt ${optimize} ${strip} ${wasmFile} -o -`.arrayBuffer(),
+);
 const named = Buffer.concat([optimized, functionNames(optimized)]);
 await $`wasm-opt --reorder-functions-by-name --strip-debug --strip-target-features - -o ${wasmFile} < ${named}`;
 
