@@ -16,436 +16,218 @@ use crate::{
   style::Direction as TextDirection,
 };
 
-/// Blink's `ShelfEdge`: a float's side against a shelf's edge.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct ShelfEdge {
-  block_start: LayoutUnit,
-  block_end: LayoutUnit,
+/// The floats touching one side of an open shelf.
+#[derive(Debug, Default)]
+struct Edge(Vec<(LayoutUnit, LayoutUnit)>);
+
+impl Edge {
+  fn below(&self, top: LayoutUnit) -> Self {
+    Self(self.0.iter().filter(|span| span.1 > top).copied().collect())
+  }
+
+  // A query may start anywhere above the last float that reaches this area.
+  fn supported_until(&self, bottom: LayoutUnit) -> LayoutUnit {
+    if self.0.is_empty() {
+      return bottom;
+    }
+    self
+      .0
+      .iter()
+      .filter(|span| span.0 < bottom)
+      .map(|span| span.1)
+      .max()
+      .unwrap_or(LayoutUnit::MIN)
+      .min(bottom)
+  }
 }
 
-/// Blink's `Shelf`: the block end of a float, where the space beside the floats above it starts.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Default)]
 struct Shelf {
-  block_offset: LayoutUnit,
-  line_left: LayoutUnit,
-  line_right: LayoutUnit,
-  /// The floats against the shelf's line-left edge.
-  line_left_edges: Vec<ShelfEdge>,
-  /// The floats against the shelf's line-right edge.
-  line_right_edges: Vec<ShelfEdge>,
+  space: LayoutOpportunity,
+  left: Edge,
+  right: Edge,
 }
 
 impl Shelf {
-  fn new(block_offset: LayoutUnit) -> Self {
+  fn below(&self, top: LayoutUnit) -> Self {
+    let left = self.left.below(top);
+    let right = self.right.below(top);
+    let mut rect = LayoutOpportunity::default().rect;
+    rect.start_offset.block_offset = top;
+    if !left.0.is_empty() {
+      rect.start_offset.line_offset = self.space.rect.line_start_offset();
+    }
+    if !right.0.is_empty() {
+      rect.end_offset.line_offset = self.space.rect.line_end_offset();
+    }
     Self {
-      block_offset,
-      line_left: LayoutUnit::MIN,
-      line_right: LayoutUnit::MAX,
-      line_left_edges: Vec::new(),
-      line_right_edges: Vec::new(),
+      space: LayoutOpportunity::new(rect),
+      left,
+      right,
+    }
+  }
+
+  fn supported_until(&self, bottom: LayoutUnit) -> LayoutUnit {
+    self
+      .left
+      .supported_until(bottom)
+      .min(self.right.supported_until(bottom))
+  }
+
+  fn cut(&mut self, float: &ExclusionArea, closed: &mut Vec<ClosedArea>) {
+    let rect = float.rect;
+    let top = rect.block_start_offset();
+    let start = rect.line_start_offset();
+    let end = rect.line_end_offset();
+    let left = float.float_type == Float::Left;
+    let mut area = self.space.rect;
+    let line_start = area.line_start_offset();
+    let line_end = area.line_end_offset();
+
+    // Contact on the far side closes the space above a float, contact on its own side doesn't.
+    let overlaps = if left {
+      start <= line_end && end > line_start
+    } else {
+      start < line_end && end >= line_start
+    };
+    if top > area.block_start_offset() && overlaps {
+      let until = self.supported_until(top);
+      if until > area.block_start_offset() {
+        area.end_offset.block_offset = top;
+        let at = closed
+          .partition_point(|other| other.rect.block_start_offset() <= area.block_start_offset());
+        closed.insert(at, ClosedArea { rect: area, until });
+      }
+    }
+
+    let (line, edge, position) = if left {
+      (
+        &mut self.space.rect.start_offset.line_offset,
+        &mut self.left,
+        line_start.max(end),
+      )
+    } else {
+      (
+        &mut self.space.rect.end_offset.line_offset,
+        &mut self.right,
+        line_end.min(start),
+      )
+    };
+    if position != *line {
+      edge.0.clear();
+      *line = position;
+    }
+    if (left && end >= line_start) || (!left && start <= line_end) {
+      edge.0.push((top, rect.block_end_offset()));
     }
   }
 }
 
-/// Blink's `ClosedArea`: an area above a float, which floats aligning their block starts never
-/// change once closed off.
-#[derive(Debug, Clone, PartialEq)]
+/// Once closed, the two lists of floats reduce to one exclusive bound on query starts.
+#[derive(Debug)]
 struct ClosedArea {
-  opportunity: LayoutOpportunity,
-  line_left_edges: Vec<ShelfEdge>,
-  line_right_edges: Vec<ShelfEdge>,
+  rect: BfcRect,
+  until: LayoutUnit,
 }
 
-/// Blink's `InsertClosedArea`: by block start, then by shrinking inline size.
-fn insert_closed_area(area: ClosedArea, areas: &mut Vec<ClosedArea>) {
-  // Most areas go at the end.
-  let block_start = area.opportunity.rect.block_start_offset();
-
-  match areas
-    .iter()
-    .rposition(|other| other.opportunity.rect.block_start_offset() <= block_start)
-  {
-    Some(index) => areas.insert(index + 1, area),
-    None => {
-      // A float at the minimum offset can leave an area there after the first one.
-      debug_assert!(areas.is_empty() || block_start == LayoutUnit::MIN);
-
-      areas.insert(0, area);
-    }
-  }
-}
-
-/// Blink's `HasSolidEdges`: at least one float against the edge between `block_start` and
-/// `block_end`. The initial shelf's edges, with no floats, are always solid.
-fn has_solid_edges(edges: &[ShelfEdge], block_start: LayoutUnit, block_end: LayoutUnit) -> bool {
-  edges.is_empty()
-    || edges
-      .iter()
-      .any(|edge| edge.block_end > block_start && edge.block_start < block_end)
-}
-
-/// Blink's `CollectSolidEdges`: the edges below `block_offset`.
-fn collect_solid_edges(edges: &[ShelfEdge], block_offset: LayoutUnit) -> Vec<ShelfEdge> {
-  edges
-    .iter()
-    .filter(|edge| edge.block_end > block_offset)
-    .copied()
-    .collect()
-}
-
-/// Blink's `Intersects`: whether the opportunity meets the area from `offset`, `inline_size`
-/// wide and endlessly tall.
-fn intersects(opportunity: &LayoutOpportunity, offset: BfcOffset, inline_size: LayoutUnit) -> bool {
-  opportunity.rect.line_end_offset() >= offset.line_offset
-    && opportunity.rect.line_start_offset() <= offset.line_offset + inline_size
-    && opportunity.rect.block_end_offset() > offset.block_offset
-}
-
-/// Blink's `CreateLayoutOpportunity` from a closed area's opportunity meeting the area.
-fn create_layout_opportunity_from_area(
-  other: &LayoutOpportunity,
-  offset: BfcOffset,
-  inline_size: LayoutUnit,
-) -> LayoutOpportunity {
-  debug_assert!(intersects(other, offset, inline_size));
-
-  let start_offset = BfcOffset::new(
-    other.rect.line_start_offset().max(offset.line_offset),
-    other
-      .rect
-      .start_offset
-      .block_offset
-      .max(offset.block_offset),
-  );
-  let end_offset = BfcOffset::new(
-    other
-      .rect
-      .line_end_offset()
-      .min(offset.line_offset + inline_size),
-    other.rect.block_end_offset(),
-  );
-
-  LayoutOpportunity::new(BfcRect::new(start_offset, end_offset))
-}
-
-/// Blink's `CreateLayoutOpportunity` from a shelf meeting the area.
-fn create_layout_opportunity_from_shelf(
-  shelf: &Shelf,
-  offset: BfcOffset,
-  inline_size: LayoutUnit,
-  direction: TextDirection,
-) -> LayoutOpportunity {
-  let mut line_left = shelf.line_left.max(offset.line_offset);
-  let mut line_right = shelf.line_right.min(offset.line_offset + inline_size);
-
-  // A negative inline size collapses to the dominant side.
-  match direction {
-    TextDirection::Ltr => line_right = line_right.max(line_left),
-    TextDirection::Rtl => line_left = line_left.min(line_right),
-  }
-
-  LayoutOpportunity::new(BfcRect::new(
-    BfcOffset::new(line_left, shelf.block_offset.max(offset.block_offset)),
-    BfcOffset::new(line_right, LayoutUnit::MAX),
-  ))
-}
-
-/// Blink's `DerivedGeometry`: the shelves and closed areas queries walk, rebuilt from the
-/// exclusions when needed.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct DerivedGeometry {
-  /// Always one at the minimum offset first.
   shelves: Vec<Shelf>,
   areas: Vec<ClosedArea>,
-  /// The highest block offset the geometry is valid for.
   block_offset_limit: LayoutUnit,
 }
 
 impl DerivedGeometry {
   fn new(block_offset_limit: LayoutUnit) -> Self {
     Self {
-      shelves: vec![Shelf::new(LayoutUnit::MIN)],
+      shelves: vec![Shelf::default()],
       areas: Vec::new(),
       block_offset_limit,
     }
   }
 
-  /// Blink's `DerivedGeometry::Add`: the shelves and areas `exclusion` changes.
-  fn add(&mut self, exclusion: &ExclusionArea) {
-    debug_assert!(exclusion.rect.block_start_offset() >= self.block_offset_limit);
-
-    // An exclusion without inline size only moves later floats down.
-    if exclusion.rect.line_end_offset() <= exclusion.rect.line_start_offset() {
+  fn add(&mut self, float: &ExclusionArea) {
+    let rect = float.rect;
+    debug_assert!(rect.block_start_offset() >= self.block_offset_limit);
+    if rect.line_end_offset() <= rect.line_start_offset() {
       return;
     }
 
-    let exclusion_end_offset = exclusion.rect.block_end_offset();
-    let mut i = 0;
-
-    while i < self.shelves.len() {
-      // A new shelf between two others, which needs this one as it was.
-      let is_between_shelves = exclusion_end_offset >= self.shelves[i].block_offset
-        && (i + 1 >= self.shelves.len() || exclusion_end_offset < self.shelves[i + 1].block_offset);
-      let shelf_copy = is_between_shelves.then(|| self.shelves[i].clone());
-      let mut removed = false;
-
-      {
-        let shelf_block_offset = self.shelves[i].block_offset;
-        let is_below = exclusion.rect.block_start_offset() > shelf_block_offset;
-
-        if is_below {
-          let shelf = &self.shelves[i];
-          // An area closes off only between solid edges, with floats against both sides.
-          let solid = has_solid_edges(
-            &shelf.line_left_edges,
-            shelf.block_offset,
-            exclusion.rect.block_start_offset(),
-          ) && has_solid_edges(
-            &shelf.line_right_edges,
-            shelf.block_offset,
-            exclusion.rect.block_start_offset(),
-          );
-          // A right exclusion against the shelf's right edge closes nothing; a left exclusion
-          // against it does.
-          let is_overlapping = match exclusion.float_type {
-            Float::Left => {
-              exclusion.rect.line_start_offset() <= shelf.line_right
-                && exclusion.rect.line_end_offset() > shelf.line_left
-            }
-            _ => {
-              exclusion.rect.line_start_offset() < shelf.line_right
-                && exclusion.rect.line_end_offset() >= shelf.line_left
-            }
-          };
-
-          if solid && is_overlapping {
-            let opportunity = LayoutOpportunity::new(BfcRect::new(
-              BfcOffset::new(shelf.line_left, shelf.block_offset),
-              BfcOffset::new(shelf.line_right, exclusion.rect.block_start_offset()),
-            ));
-
-            insert_closed_area(
-              ClosedArea {
-                opportunity,
-                line_left_edges: shelf.line_left_edges.clone(),
-                line_right_edges: shelf.line_right_edges.clone(),
-              },
-              &mut self.areas,
-            );
-          }
-        }
-
-        // The exclusion cuts across the shelf.
-        let is_intersecting = !is_below && exclusion_end_offset > shelf_block_offset;
-
-        if is_below || is_intersecting {
-          let shelf = &mut self.shelves[i];
-          let edge = ShelfEdge {
-            block_start: exclusion.rect.block_start_offset(),
-            block_end: exclusion.rect.block_end_offset(),
-          };
-
-          match exclusion.float_type {
-            Float::Left => {
-              if exclusion.rect.line_end_offset() >= shelf.line_left {
-                // Pushing the edge in clears its floats.
-                if exclusion.rect.line_end_offset() > shelf.line_left {
-                  shelf.line_left_edges.clear();
-                }
-
-                shelf.line_left = exclusion.rect.line_end_offset();
-                shelf.line_left_edges.push(edge);
-              }
-            }
-            _ => {
-              if exclusion.rect.line_start_offset() <= shelf.line_right {
-                if exclusion.rect.line_start_offset() < shelf.line_right {
-                  shelf.line_right_edges.clear();
-                }
-
-                shelf.line_right = exclusion.rect.line_start_offset();
-                shelf.line_right_edges.push(edge);
-              }
-            }
-          }
-
-          // A shelf closed off entirely, or the same as the one before, goes.
-          let is_closed_off = shelf.line_left > shelf.line_right;
-          let is_same_as_previous = i > 0
-            && self.shelves[i].line_left == self.shelves[i - 1].line_left
-            && self.shelves[i].line_right == self.shelves[i - 1].line_right;
-
-          if is_closed_off || is_same_as_previous {
-            self.shelves.remove(i);
-            removed = true;
-          }
-        }
-      }
-
-      if let Some(shelf_copy) = shelf_copy {
-        // Only at another block offset.
-        if exclusion_end_offset != shelf_copy.block_offset {
-          let mut new_shelf = Shelf::new(exclusion_end_offset);
-
-          new_shelf.line_left_edges =
-            collect_solid_edges(&shelf_copy.line_left_edges, exclusion_end_offset);
-          new_shelf.line_right_edges =
-            collect_solid_edges(&shelf_copy.line_right_edges, exclusion_end_offset);
-          // Without edges, the shelf reaches as far as it can.
-          new_shelf.line_left = if new_shelf.line_left_edges.is_empty() {
-            LayoutUnit::MIN
-          } else {
-            shelf_copy.line_left
-          };
-          new_shelf.line_right = if new_shelf.line_right_edges.is_empty() {
-            LayoutUnit::MAX
-          } else {
-            shelf_copy.line_right
-          };
-
-          let insert_at = if removed { i } else { i + 1 };
-
-          self.shelves.insert(insert_at, new_shelf);
-        }
-
-        // Later shelves stay as they are.
-        break;
-      }
-
-      if !removed {
-        i += 1;
-      }
+    // Split before narrowing so the lower shelf inherits only floats that extend past the cut.
+    let bottom = rect.block_end_offset();
+    let at = self
+      .shelves
+      .partition_point(|s| s.space.rect.block_start_offset() < bottom);
+    if at > 0
+      && self
+        .shelves
+        .get(at)
+        .is_none_or(|s| s.space.rect.block_start_offset() != bottom)
+    {
+      self.shelves.insert(at, self.shelves[at - 1].below(bottom));
     }
+
+    let mut previous = None;
+    self.shelves.retain_mut(|shelf| {
+      if shelf.space.rect.block_start_offset() >= bottom {
+        return true;
+      }
+      shelf.cut(float, &mut self.areas);
+      let rect = shelf.space.rect;
+      let span = (rect.line_start_offset(), rect.line_end_offset());
+      if span.0 > span.1 || previous == Some(span) {
+        return false;
+      }
+      previous = Some(span);
+      true
+    });
   }
 
-  /// Blink's `IterateAllLayoutOpportunities`: each opportunity meeting the area from `offset`,
-  /// until `visit` returns true.
-  fn iterate_all_layout_opportunities(
+  fn opportunities(
     &self,
     offset: BfcOffset,
-    available_inline_size: LayoutUnit,
+    width: LayoutUnit,
     direction: TextDirection,
-    mut visit: impl FnMut(LayoutOpportunity) -> bool,
-  ) {
+  ) -> impl Iterator<Item = LayoutOpportunity> + '_ {
+    debug_assert!(offset.block_offset >= self.block_offset_limit);
+    let top = offset.block_offset;
+    let left = offset.line_offset;
+    let right = left + width;
     let mut shelves = self.shelves.iter().peekable();
     let mut areas = self.areas.iter().peekable();
 
-    // The endless last shelf outlasts the areas.
-    while let Some(&shelf) = shelves.peek() {
-      if let Some(&area) = areas.peek() {
-        if !intersects(&area.opportunity, offset, available_inline_size) {
-          areas.next();
-
-          continue;
-        }
-
-        let block_start_offset = area
-          .opportunity
-          .rect
-          .block_start_offset()
-          .max(offset.block_offset);
-
-        // A closed area wins over a shelf at its offset.
-        if block_start_offset <= shelf.block_offset.max(offset.block_offset) {
-          let block_end_offset = area.opportunity.rect.block_end_offset();
-          let solid = has_solid_edges(&area.line_left_edges, block_start_offset, block_end_offset)
-            && has_solid_edges(&area.line_right_edges, block_start_offset, block_end_offset);
-
-          if solid
-            && visit(create_layout_opportunity_from_area(
-              &area.opportunity,
-              offset,
-              available_inline_size,
-            ))
+    std::iter::from_fn(move || {
+      loop {
+        let shelf = shelves.peek()?;
+        let start = shelf.space.rect.block_start_offset().max(top);
+        // Closed areas go first at a tied start, even when clipping creates the tie.
+        let mut rect = if let Some(area) = areas.next_if(|a| a.rect.block_start_offset() <= start) {
+          if top >= area.until
+            || area.rect.line_end_offset() < left
+            || area.rect.line_start_offset() > right
           {
-            return;
+            continue;
           }
-
-          areas.next();
-
-          continue;
+          area.rect
+        } else {
+          let shelf = shelves.next()?;
+          if top >= shelf.supported_until(LayoutUnit::MAX) {
+            continue;
+          }
+          shelf.space.rect
+        };
+        rect.start_offset.block_offset = rect.block_start_offset().max(top);
+        let mut line_start = rect.line_start_offset().max(left);
+        let mut end = rect.line_end_offset().min(right);
+        match direction {
+          TextDirection::Ltr => end = end.max(line_start),
+          TextDirection::Rtl => line_start = line_start.min(end),
         }
+        rect.start_offset.line_offset = line_start;
+        rect.end_offset.line_offset = end;
+        return Some(LayoutOpportunity::new(rect));
       }
-
-      let solid = has_solid_edges(&shelf.line_left_edges, offset.block_offset, LayoutUnit::MAX)
-        && has_solid_edges(
-          &shelf.line_right_edges,
-          offset.block_offset,
-          LayoutUnit::MAX,
-        );
-
-      if solid
-        && visit(create_layout_opportunity_from_shelf(
-          shelf,
-          offset,
-          available_inline_size,
-          direction,
-        ))
-      {
-        return;
-      }
-
-      shelves.next();
-    }
-  }
-
-  /// Blink's `DerivedGeometry::FindLayoutOpportunity`.
-  fn find_layout_opportunity(
-    &self,
-    offset: BfcOffset,
-    available_inline_size: LayoutUnit,
-    direction: TextDirection,
-    minimum_inline_size: LayoutUnit,
-  ) -> LayoutOpportunity {
-    debug_assert!(offset.block_offset >= self.block_offset_limit);
-
-    let mut found = LayoutOpportunity::default();
-
-    self.iterate_all_layout_opportunities(
-      offset,
-      available_inline_size,
-      direction,
-      |opportunity| {
-        // An opportunity as wide as the available size fits, even below the minimum.
-        if opportunity.rect.inline_size() >= minimum_inline_size
-          || (opportunity.rect.inline_size() == available_inline_size
-            && opportunity.rect.line_start_offset() == offset.line_offset)
-        {
-          found = opportunity;
-
-          return true;
-        }
-
-        false
-      },
-    );
-
-    found
-  }
-
-  /// Blink's `DerivedGeometry::AllLayoutOpportunities`.
-  fn all_layout_opportunities(
-    &self,
-    offset: BfcOffset,
-    available_inline_size: LayoutUnit,
-    direction: TextDirection,
-  ) -> Vec<LayoutOpportunity> {
-    debug_assert!(offset.block_offset >= self.block_offset_limit);
-
-    let mut opportunities = Vec::new();
-
-    self.iterate_all_layout_opportunities(
-      offset,
-      available_inline_size,
-      direction,
-      |opportunity| {
-        opportunities.push(opportunity);
-
-        false
-      },
-    );
-
-    opportunities
+    })
   }
 }
 
@@ -628,12 +410,14 @@ impl ExclusionSpace {
     }
 
     self.with_derived_geometry(offset.block_offset, |geometry| {
-      geometry.find_layout_opportunity(
-        offset,
-        available_inline_size,
-        direction,
-        minimum_inline_size,
-      )
+      geometry
+        .opportunities(offset, available_inline_size, direction)
+        .find(|o| {
+          let width = o.rect.inline_size();
+          width >= minimum_inline_size
+            || (width == available_inline_size && o.rect.line_start_offset() == offset.line_offset)
+        })
+        .unwrap_or_default()
     })
   }
 
@@ -655,7 +439,9 @@ impl ExclusionSpace {
     }
 
     self.with_derived_geometry(offset.block_offset, |geometry| {
-      geometry.all_layout_opportunities(offset, available_inline_size, direction)
+      geometry
+        .opportunities(offset, available_inline_size, direction)
+        .collect()
     })
   }
 
