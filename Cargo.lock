@@ -1790,7 +1790,6 @@ version = "0.11.2"
 dependencies = [
  "png",
  "rayon",
- "serde",
  "serde_json",
  "skrifa",
  "smallvec",
