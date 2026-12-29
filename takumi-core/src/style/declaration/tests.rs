@@ -65,6 +65,20 @@ fn an_invalid_value_drops_only_its_declaration() {
   );
 }
 
+#[test]
+fn deeply_nested_calc_keeps_the_previous_width() {
+  let value = format!("calc({}20px{})", "(".repeat(75), ")".repeat(75));
+  let block = StyleDeclarationBlock::parse_loosy(&format!("width: 10px; width: {value}"));
+  assert_eq!(block.ignored.len(), 1);
+  assert_eq!(block.ignored[0].reason, IgnoredReason::InvalidValue);
+  assert_eq!(block.ignored[0].value, value);
+
+  let mut style = Style::default();
+  style.append_block(block);
+  let computed = style.inherit(&ComputedStyle::default());
+  assert_eq!(computed.box_data.width, SizeValue::Length(Length::Px(10.0)));
+}
+
 fn inherited_style_from_pairs(
   declarations: impl IntoIterator<Item = (&'static str, &'static str)>,
   parent: &ComputedStyle,

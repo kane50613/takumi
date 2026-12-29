@@ -375,8 +375,8 @@ impl CalculationValue {
   }
 
   /// The value clamped to `range` when it evaluates.
-  pub(crate) fn in_range(self, range: ValueRange) -> Self {
-    Self { range, ..self }
+  pub(in crate::style) fn set_range(&mut self, range: ValueRange) {
+    self.range = range;
   }
 
   pub(crate) fn node(&self) -> &CalculationNode {

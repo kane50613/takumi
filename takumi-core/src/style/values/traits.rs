@@ -429,10 +429,10 @@ macro_rules! impl_length_variant {
   };
   (NonNegative for $type:ty) => {
     impl $crate::style::NonNegative for $type {
-      fn non_negative(self) -> Option<Self> {
+      fn restrict(&mut self) -> bool {
         match self {
-          Self::Length(length) => length.non_negative().map(Self::Length),
-          value => Some(value),
+          Self::Length(length) => length.restrict(),
+          _ => true,
         }
       }
 
@@ -760,6 +760,24 @@ pub(crate) use impl_comma_list_from_css;
 
 /// Treats the first keyword in each group as canonical and the rest as aliases.
 macro_rules! impl_css_enum {
+  (
+    $([$($mode:ident)+])?
+    $(#[$attr:meta])+
+    $vis:vis enum $name:ident {
+      $($(#[$variant_attr:meta])* $variant:ident => $canonical:literal $(| $alias:literal)*,)+
+    }
+  ) => {
+    $(#[$attr])*
+    $vis enum $name {
+      $($(#[$variant_attr])* $variant,)+
+    }
+
+    $crate::style::impl_css_enum!(
+      $($($mode)+)? $name,
+      $($canonical $(| $alias)* => $name::$variant),+
+    );
+  };
+
   (
     $enum_type:ty,
     $($canonical:literal $(| $alias:literal)* => $variant:path),* $(,)?

@@ -435,28 +435,22 @@ impl ComputedValue for Flex {
   }
 }
 
-/// The `flex-direction` property.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[non_exhaustive]
-pub enum FlexDirection {
-  /// Items are laid out in the same direction as the text direction (left-to-right for English)
-  #[default]
-  Row,
-  /// Items are laid out perpendicular to the text direction (top-to-bottom)
-  Column,
-  /// Items are laid out in the opposite direction to the text direction (right-to-left for English)
-  RowReverse,
-  /// Items are laid out opposite to the column direction (bottom-to-top)
-  ColumnReverse,
+impl_css_enum! {
+  /// The `flex-direction` property.
+  #[derive(Debug, Clone, Copy, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum FlexDirection {
+    /// Items are laid out in the same direction as the text direction (left-to-right for English)
+    #[default]
+    Row => "row",
+    /// Items are laid out perpendicular to the text direction (top-to-bottom)
+    Column => "column",
+    /// Items are laid out in the opposite direction to the text direction (right-to-left for English)
+    RowReverse => "row-reverse",
+    /// Items are laid out opposite to the column direction (bottom-to-top)
+    ColumnReverse => "column-reverse",
+  }
 }
-
-impl_css_enum!(
-  FlexDirection,
-  "row" => FlexDirection::Row,
-  "column" => FlexDirection::Column,
-  "row-reverse" => FlexDirection::RowReverse,
-  "column-reverse" => FlexDirection::ColumnReverse
-);
 
 #[cfg(test)]
 mod tests {

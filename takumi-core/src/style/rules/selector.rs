@@ -56,13 +56,20 @@ impl ToCss for Ident {
 
 impl PrecomputedHash for Ident {
   fn precomputed_hash(&self) -> u32 {
-    let mut hash = 0x811c9dc5u32;
-    for byte in self.0.as_bytes() {
-      hash ^= u32::from(byte.to_ascii_lowercase());
-      hash = hash.wrapping_mul(0x0100_0193);
-    }
-    hash
+    hash_ascii_case_insensitive(&self.0)
   }
+}
+
+/// FNV-1a over ASCII-folded bytes. The selector and its ancestor filter must agree.
+pub(crate) const fn hash_ascii_case_insensitive(value: &str) -> u32 {
+  let mut bytes = value.as_bytes();
+  let mut hash = 0x811c_9dc5u32;
+  while let [byte, rest @ ..] = bytes {
+    hash ^= byte.to_ascii_lowercase() as u32;
+    hash = hash.wrapping_mul(0x0100_0193);
+    bytes = rest;
+  }
+  hash
 }
 
 /// Selector type bindings for the `selectors` crate.
