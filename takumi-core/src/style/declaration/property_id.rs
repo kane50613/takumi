@@ -1,7 +1,7 @@
 use std::{borrow::Cow, sync::OnceLock};
 
 use cssparser::{
-  Delimiter, ParseError, ParseErrorKind, Parser, SourceLocation, ToCss as CssParserToCss, Token,
+  Delimiter, ParseError, ParseErrorKind, Parser, SourceLocation, ToCss as CssParserToCss,
   parse_important,
 };
 
@@ -10,7 +10,8 @@ use smallvec::smallvec;
 use crate::style::{
   CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
   ParseMode, ParseResult, ParsedDeclarations, PropertyMask, ShorthandId, StyleDeclaration,
-  ValueError, declaration::property_table::restrict_to_range, merge_enum_values, unexpected_token,
+  ValueError, contains_var_references, declaration::property_table::restrict_to_range,
+  merge_enum_values, unexpected_token,
 };
 
 /// A value its property does not take, and the token the parse stopped at when there is one.
@@ -194,37 +195,6 @@ fn without_leading_underscores(mut normalized: String) -> Cow<'static, str> {
 
   normalized.drain(..leading);
   Cow::Owned(normalized)
-}
-
-pub(crate) fn contains_var_function(specified_value: &str) -> bool {
-  fn contains_in_parser(input: &mut Parser<'_>) -> bool {
-    loop {
-      let should_check_nested_block = match input.next_including_whitespace_and_comments() {
-        Ok(Token::Function(name)) if name.eq_ignore_ascii_case("var") => return true,
-        Ok(
-          Token::Function(_)
-          | Token::ParenthesisBlock
-          | Token::SquareBracketBlock
-          | Token::CurlyBracketBlock,
-        ) => true,
-        Ok(_) => false,
-        Err(_) => break,
-      };
-
-      if should_check_nested_block
-        && input
-          .parse_nested_block(|input| Ok::<_, ParseError<Cow<'_, str>>>(contains_in_parser(input)))
-          .unwrap_or(true)
-      {
-        return true;
-      }
-    }
-
-    false
-  }
-
-  let mut parser = Parser::new(specified_value);
-  contains_in_parser(&mut parser)
 }
 
 /// Advances to the first top-level `!`, leaving it unread.
@@ -479,7 +449,7 @@ impl PropertyId {
 
   /// The declaration that waits for the `var()` in `text`, when there is one.
   pub(in crate::style) fn deferred(self, text: &str) -> Option<ParsedDeclarations> {
-    contains_var_function(text).then(|| {
+    contains_var_references(text).then(|| {
       smallvec![StyleDeclaration::Deferred(DeferredDeclaration {
         property: self,
         specified_value: text.to_owned(),

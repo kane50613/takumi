@@ -464,6 +464,10 @@ impl StyleDeclarationBlock {
 
   /// Parses a declaration list as a `style` attribute is read, dropping only the declarations that fail.
   pub fn parse_loosy(input: &str) -> Self {
+    Self::parse_list(input, true).unwrap_or_default()
+  }
+
+  fn parse_list(input: &str, lossy: bool) -> Result<Self, StyleDeclarationBlockParseError> {
     let origin = DeclarationOrigin::StyleAttribute;
     let mut parser = Parser::new(input);
     let mut declaration_parser = StyleDeclarationParser {
@@ -476,35 +480,10 @@ impl StyleDeclarationBlock {
     for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
       match result {
         Ok(declarations) => block.append(declarations),
-        Err((_, source, location)) => {
+        Err((_, source, location)) if lossy => {
           log_ignored(source, location);
           dropped.push(source, origin, location);
         }
-      }
-    }
-    let set = block.longhands();
-
-    for warning in dropped.report(&set, &mut block.ignored) {
-      warning.say();
-    }
-    block
-  }
-}
-
-impl FromStr for StyleDeclarationBlock {
-  type Err = StyleDeclarationBlockParseError;
-
-  fn from_str(input: &str) -> Result<Self, Self::Err> {
-    let mut parser = Parser::new(input);
-    let mut declaration_parser = StyleDeclarationParser {
-      origin: DeclarationOrigin::StyleAttribute,
-      takes_important: true,
-    };
-    let mut block = Self::default();
-
-    for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
-      match result {
-        Ok(declarations) => block.append(declarations),
         Err((error, context, _)) => {
           return Err(StyleDeclarationBlockParseError::InvalidDeclarationBlock {
             input: input.to_owned(),
@@ -515,6 +494,20 @@ impl FromStr for StyleDeclarationBlock {
       }
     }
 
+    if lossy {
+      let set = block.longhands();
+      for warning in dropped.report(&set, &mut block.ignored) {
+        warning.say();
+      }
+    }
     Ok(block)
+  }
+}
+
+impl FromStr for StyleDeclarationBlock {
+  type Err = StyleDeclarationBlockParseError;
+
+  fn from_str(input: &str) -> Result<Self, Self::Err> {
+    Self::parse_list(input, false)
   }
 }
