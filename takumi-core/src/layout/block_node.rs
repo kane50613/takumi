@@ -853,9 +853,6 @@ impl<'r> LayoutTree<'r> {
     result: &LayoutResult,
     repeated: bool,
   ) {
-    if fragment_index == 0 {
-      self.clear_hoisted_children(node);
-    }
     let display = self.layout_style(node).display;
     if display == Display::None || self.node_state(node).table_box.hidden {
       self.hide(node);
@@ -912,6 +909,19 @@ impl<'r> LayoutTree<'r> {
       } else {
         child.fragment_index
       };
+      #[cfg(feature = "fragmentation")]
+      if child
+        .result
+        .break_info
+        .break_token
+        .as_ref()
+        .is_some_and(|token| token.is_repeated)
+        && !child.result.is_repeated()
+      {
+        self
+          .repeated_roots
+          .insert(child.node, Rc::clone(&child.result));
+      }
       self.commit_fragment(
         child.node,
         index,
@@ -921,7 +931,7 @@ impl<'r> LayoutTree<'r> {
         repeated || child.result.is_repeated(),
       );
       if self.layout_style(child.node).is_out_of_flow() {
-        self.add_hoisted_child(node, child.node);
+        self.add_hoisted_child(node, child.node, index);
       }
     }
     self.running.pop();
@@ -961,12 +971,7 @@ impl<'r> LayoutTree<'r> {
         result.out_of_flow.clear();
         result
       }
-      None => {
-        let result = self.layout(node, space);
-
-        self.repeated_roots.insert(node, Rc::clone(&result));
-        (*result).clone()
-      }
+      None => (*self.layout(node, space)).clone(),
     };
 
     result.break_info.break_token = space.should_repeat.then(|| {
@@ -979,33 +984,27 @@ impl<'r> LayoutTree<'r> {
   }
 
   /// Records that `container` laid out the out-of-flow `node` as its containing block.
-  pub(crate) fn add_hoisted_child(&mut self, container: NodeId, node: NodeId) {
-    if self.hoisted_pairs.insert((container, node)) {
-      self
-        .results
-        .hoisted_children
-        .entry(container)
-        .or_default()
-        .push(node);
-      #[cfg(feature = "fragmentation")]
-      {
-        self.hoisted_by.insert(container, node);
-        self.link_hoisted_child(node);
-      }
+  pub(crate) fn add_hoisted_child(&mut self, container: NodeId, node: NodeId, fragment: usize) {
+    if fragment != 0 {
+      return;
     }
-  }
-
-  fn clear_hoisted_children(&mut self, container: NodeId) {
-    for child in self
+    self
       .results
       .hoisted_children
-      .remove(&container)
-      .into_iter()
-      .flatten()
-    {
-      self.hoisted_pairs.remove(&(container, child));
-      #[cfg(feature = "fragmentation")]
-      self.hoisted_by.remove(container, child);
+      .entry(container)
+      .or_default()
+      .push(node);
+    if let Some((parent, position)) = self.node_state(node).box_parent {
+      let parent = NodeId::new(parent as usize);
+      if parent != container {
+        let output = self.results.node_mut(parent);
+        output.box_children[position as usize].hoisted_cb = Some(container);
+        #[cfg(feature = "fragmentation")]
+        output
+          .child_links
+          .get_or_insert_default()
+          .link_hoisted(position);
+      }
     }
   }
 
@@ -1025,7 +1024,6 @@ impl<'r> LayoutTree<'r> {
 
         self.link_child(node, container_fragment_index);
       }
-      self.clear_hoisted_children(node);
     }
   }
 
@@ -1293,17 +1291,32 @@ mod hoisting_tests {
 
     let [a, b, c] = [1, 2, 3].map(NodeId::new);
 
-    for node in [b, a, b, c, a, c] {
-      tree.add_hoisted_child(NodeId::ROOT, node);
+    for (child, index) in [(b, 0), (a, 0), (b, 1), (c, 0), (a, 1), (c, 1)] {
+      tree.add_hoisted_child(NodeId::ROOT, child, index);
     }
     assert_eq!(tree.hoisted_children_of(NodeId::ROOT), [b, a, c]);
+  }
 
-    tree.clear_hoisted_children(NodeId::ROOT);
-    assert!(tree.hoisted_children_of(NodeId::ROOT).is_empty());
-
-    for node in [c, a, c] {
-      tree.add_hoisted_child(NodeId::ROOT, node);
-    }
-    assert_eq!(tree.hoisted_children_of(NodeId::ROOT), [c, a]);
+  #[test]
+  fn the_first_fragment_records_the_containing_block_on_the_box_child() {
+    let root = render_tree(
+      [
+        Node::container([Node::container([]).with_class_name("absolute")])
+          .with_class_name("parent"),
+      ],
+      ".parent { display:block } .absolute { position:absolute }",
+    );
+    let mut tree = LayoutTree::from_render_node(&root);
+    let parent = NodeId::new(1);
+    let child = NodeId::new(2);
+    tree.add_hoisted_child(NodeId::ROOT, child, 0);
+    assert_eq!(
+      tree.output(parent).box_children[0].hoisted_cb,
+      Some(NodeId::ROOT)
+    );
+    assert_eq!(
+      tree.into_results().box_children(parent).unwrap()[0].hoisted_cb,
+      Some(NodeId::ROOT)
+    );
   }
 }

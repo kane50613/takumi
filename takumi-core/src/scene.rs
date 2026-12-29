@@ -818,7 +818,7 @@ fn build_layers(
       }
       fragment_children
         .entry(visit.node_id)
-        .or_insert_with(|| FragmentChildren::of(layout_results, visit.node_id, layout_children))
+        .or_insert_with(|| FragmentChildren::of(layout_results, layout_children))
         .in_fragment(visit.fragment_index)
     });
     // Flex and grid items paint in order-modified document order, where an out-of-flow child
@@ -887,7 +887,7 @@ fn build_layers(
 
     for position in positions {
       let child = &layout_children[position];
-      let hoisted_cb = layout_results.hoisted_cb(visit.node_id, child);
+      let hoisted_cb = child.hoisted_cb;
       // A hoisted box belongs to the fragment of its containing block that positioned it.
       let container_fragment_index = hoisted_cb
         .and_then(|cb| contents.get(&cb))
@@ -1258,12 +1258,12 @@ pub(crate) struct FragmentChildren {
 }
 
 impl FragmentChildren {
-  pub(crate) fn of(results: LayoutView<'_>, parent: NodeId, children: &[OrderedChild]) -> Self {
+  pub(crate) fn of(results: LayoutView<'_>, children: &[OrderedChild]) -> Self {
     let mut held: Vec<Vec<usize>> = Vec::new();
     let mut hoisted = Vec::new();
 
     for (position, child) in children.iter().enumerate() {
-      if results.hoisted_cb(parent, child).is_some() {
+      if child.hoisted_cb.is_some() {
         hoisted.push(position);
         continue;
       }

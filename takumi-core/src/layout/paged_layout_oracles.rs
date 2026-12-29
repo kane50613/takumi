@@ -41,9 +41,7 @@ fn answers(view: LayoutView<'_>, page_count: usize) -> Vec<String> {
       for child in view.box_children(node).expect("children") {
         answer += &format!(
           " ({} {:?} {:?})",
-          child.render_index,
-          child.node_id,
-          view.hoisted_cb(node, child)
+          child.render_index, child.node_id, child.hoisted_cb
         );
       }
       for container in 0..=page_count {
@@ -142,7 +140,7 @@ fn assert_child_links(view: LayoutView<'_>) {
       continue;
     }
 
-    let scanned = FragmentChildren::of(view, node, view.box_children(node).expect("children"));
+    let scanned = FragmentChildren::of(view, view.box_children(node).expect("children"));
 
     for fragment in fragments {
       assert_eq!(
@@ -172,7 +170,7 @@ fn assert_hoisting(layout: &PagedLayout<'_>) {
 
     for child in view.box_children(node).expect("children") {
       assert_eq!(
-        view.hoisted_cb(node, child),
+        child.hoisted_cb,
         containing_blocks
           .get(&usize::from(child.node_id))
           .filter(|&&container| container != index)

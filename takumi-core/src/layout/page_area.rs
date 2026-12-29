@@ -153,6 +153,6 @@ impl FixedBox {
       &self.result,
       repetition > 0,
     );
-    tree.add_hoisted_child(NodeId::ROOT, self.node);
+    tree.add_hoisted_child(NodeId::ROOT, self.node, repetition);
   }
 }

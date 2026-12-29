@@ -1,11 +1,6 @@
 //! A layout read through one interface whether it is finished or still laying out pages.
 
 #[cfg(feature = "fragmentation")]
-use rustc_hash::FxHashMap;
-#[cfg(feature = "fragmentation")]
-use smallvec::SmallVec;
-
-#[cfg(feature = "fragmentation")]
 use crate::layout::tree::BoxFragment;
 use crate::{
   Error, Result,
@@ -18,51 +13,6 @@ use crate::{
   },
 };
 
-/// Which boxes each out-of-flow box was hoisted to, as the layout so far says.
-#[cfg(feature = "fragmentation")]
-#[derive(Default)]
-pub(crate) struct HoistedBy(FxHashMap<NodeId, SmallVec<[NodeId; 1]>>);
-
-#[cfg(feature = "fragmentation")]
-impl HoistedBy {
-  pub(crate) fn insert(&mut self, container: NodeId, child: NodeId) {
-    let containers = self.0.entry(child).or_default();
-
-    if !containers.contains(&container) {
-      containers.push(container);
-    }
-  }
-
-  pub(crate) fn remove(&mut self, container: NodeId, child: NodeId) {
-    let Some(containers) = self.0.get_mut(&child) else {
-      return;
-    };
-
-    containers.retain(|other| *other != container);
-    if containers.is_empty() {
-      self.0.remove(&child);
-    }
-  }
-
-  /// The last box in layout order that positioned `child`, which wins when several did.
-  pub(crate) fn containing_block(&self, child: NodeId) -> Option<NodeId> {
-    self
-      .0
-      .get(&child)?
-      .iter()
-      .copied()
-      .max_by_key(|&container| usize::from(container))
-  }
-}
-
-/// A tree that is still laying out pages, as [`LayoutView::Live`] reads it.
-#[cfg(feature = "fragmentation")]
-#[derive(Clone, Copy)]
-pub struct LiveLayout<'a> {
-  pub(in crate::layout) results: &'a LayoutResults,
-  pub(in crate::layout) hoisted_by: &'a HoistedBy,
-}
-
 /// The methods of [`LayoutResults`] that painting reads, for a finished layout or one still laying
 /// out pages.
 #[derive(Clone, Copy)]
@@ -71,7 +21,7 @@ pub enum LayoutView<'a> {
   Final(&'a LayoutResults),
   /// A layout that has laid out some pages.
   #[cfg(feature = "fragmentation")]
-  Live(LiveLayout<'a>),
+  Live(&'a LayoutResults),
 }
 
 impl<'a> LayoutView<'a> {
@@ -79,7 +29,7 @@ impl<'a> LayoutView<'a> {
     match self {
       Self::Final(results) => results,
       #[cfg(feature = "fragmentation")]
-      Self::Live(live) => live.results,
+      Self::Live(live) => live,
     }
   }
 
@@ -265,26 +215,9 @@ impl<'a> LayoutView<'a> {
       .into_iter();
   }
 
-  /// Paint-ordered children of a node. A live layout leaves
-  /// [`hoisted_cb`](OrderedChild::hoisted_cb) unset: read it with [`Self::hoisted_cb`].
+  /// Paint-ordered children of a node.
   pub fn box_children(self, node_id: NodeId) -> Result<&'a [OrderedChild]> {
     self.parts(node_id).map(|(_, children)| children)
-  }
-
-  /// The box that positioned `child`, a box child of `parent`, when that is not `parent`.
-  pub fn hoisted_cb(
-    self,
-    #[cfg_attr(not(feature = "fragmentation"), allow(unused_variables))] parent: NodeId,
-    child: &OrderedChild,
-  ) -> Option<NodeId> {
-    match self {
-      Self::Final(_) => child.hoisted_cb,
-      #[cfg(feature = "fragmentation")]
-      Self::Live(live) => live
-        .hoisted_by
-        .containing_block(child.node_id)
-        .filter(|&container| container != parent),
-    }
   }
 
   /// The boxes `node_id` positioned as their containing block, parent or not.
@@ -310,7 +243,7 @@ impl<'a> LayoutView<'a> {
     let Self::Live(live) = self else {
       return None;
     };
-    let node = live.results.get(node_id)?;
+    let node = live.get(node_id)?;
     let Some(links) = node.child_links.as_deref() else {
       return Some(Vec::new());
     };
@@ -318,14 +251,12 @@ impl<'a> LayoutView<'a> {
     let placed = links.placed_in(fragment_index).iter().filter(|&&position| {
       let child = &children[position as usize];
 
-      self.hoisted_cb(node_id, child).is_none()
-        && self.fragment_in(child.node_id, fragment_index).is_some()
+      child.hoisted_cb.is_none() && self.fragment_in(child.node_id, fragment_index).is_some()
     });
-    let hoisted = links.hoisted().iter().filter(|&&position| {
-      self
-        .hoisted_cb(node_id, &children[position as usize])
-        .is_some()
-    });
+    let hoisted = links
+      .hoisted()
+      .iter()
+      .filter(|&&position| children[position as usize].hoisted_cb.is_some());
     let mut positions: Vec<usize> = placed
       .chain(hoisted)
       .map(|&position| position as usize)
@@ -440,28 +371,5 @@ impl<'a> LayoutView<'a> {
       Self::Final(_) => true,
       Self::Live(_) => fragment.is_laid_out,
     }
-  }
-}
-
-#[cfg(all(test, feature = "fragmentation"))]
-mod tests {
-  use super::HoistedBy;
-  use crate::geometry::NodeId;
-
-  #[test]
-  fn the_last_box_to_hoist_a_child_is_its_containing_block() {
-    let (inner, outer, child) = (NodeId::new(2), NodeId::new(7), NodeId::new(9));
-    let mut hoisted_by = HoistedBy::default();
-
-    hoisted_by.insert(outer, child);
-    hoisted_by.insert(inner, child);
-    hoisted_by.insert(outer, child);
-    assert_eq!(hoisted_by.containing_block(child), Some(outer));
-
-    hoisted_by.remove(outer, child);
-    assert_eq!(hoisted_by.containing_block(child), Some(inner));
-
-    hoisted_by.remove(inner, child);
-    assert_eq!(hoisted_by.containing_block(child), None);
   }
 }

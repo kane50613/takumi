@@ -9,7 +9,6 @@ use smallvec::SmallVec;
 use crate::layout::{
   block_break_token::BlockBreakToken,
   layout_result::LayoutResult,
-  layout_view::{HoistedBy, LiveLayout},
   page_sizes::{PageSizer, PageSizes},
   paged_layout::PagedLayout,
   releases::{Finished, Releases},
@@ -292,11 +291,6 @@ pub struct LayoutTree<'r> {
   table_columns: FxHashMap<usize, Rc<ColumnConstraints>>,
   /// The cells and rows each table's layout hid, which every fragment of it shares.
   table_hidden: FxHashMap<NodeId, Rc<HiddenParts>>,
-  /// Every (container, out-of-flow box) pair in some node's `hoisted_children`.
-  pub(in crate::layout) hoisted_pairs: FxHashSet<(NodeId, NodeId)>,
-  /// Which boxes positioned each out-of-flow box as their containing block.
-  #[cfg(feature = "fragmentation")]
-  pub(in crate::layout) hoisted_by: HoistedBy,
   pub(in crate::layout) running: Vec<NodeId>,
   /// The layout styles the latest table parts took, which an equal part's shares.
   table_part_styles: RecentStyles<LayoutStyle>,
@@ -407,7 +401,6 @@ pub(crate) struct LayoutInput<'r> {
   #[cfg(feature = "fragmentation")]
   pub(crate) ended_by: Option<NonZeroUsize>,
   /// The box whose box children hold it, and its position among them.
-  #[cfg(feature = "fragmentation")]
   pub(crate) box_parent: Option<(u32, u32)>,
 }
 
@@ -675,7 +668,6 @@ impl LayoutInput<'_> {
       claims,
       #[cfg(feature = "fragmentation")]
       ended_by: None,
-      #[cfg(feature = "fragmentation")]
       box_parent: None,
     }
   }
@@ -950,9 +942,6 @@ impl<'r> LayoutTree<'r> {
       tables: FxHashMap::default(),
       table_columns: FxHashMap::default(),
       table_hidden: FxHashMap::default(),
-      hoisted_pairs: FxHashSet::default(),
-      #[cfg(feature = "fragmentation")]
-      hoisted_by: HoistedBy::default(),
       running: Vec::new(),
       table_part_styles: RecentStyles::default(),
       #[cfg(feature = "fragmentation")]
@@ -1013,17 +1002,19 @@ impl<'r> LayoutTree<'r> {
     }
     sort_by_key(&mut box_children, |(child, _)| usize::from(child.node_id));
     #[cfg(feature = "fragmentation")]
-    {
-      let mut moved = vec![0; box_children.len()];
+    let mut moved = vec![0; box_children.len()];
 
-      for (position, (child, previous)) in box_children.iter().enumerate() {
-        moved[*previous] = position as u32;
-        self.node_state_mut(child.node_id).box_parent =
-          Some((usize::from(parent) as u32, position as u32));
+    for (position, (child, _previous)) in box_children.iter().enumerate() {
+      #[cfg(feature = "fragmentation")]
+      {
+        moved[*_previous] = position as u32;
       }
-      if let Some(links) = &mut self.results.node_mut(parent).child_links {
-        links.reorder(&moved);
-      }
+      self.node_state_mut(child.node_id).box_parent =
+        Some((usize::from(parent) as u32, position as u32));
+    }
+    #[cfg(feature = "fragmentation")]
+    if let Some(links) = &mut self.results.node_mut(parent).child_links {
+      links.reorder(&moved);
     }
     self.results.node_mut(parent).box_children =
       box_children.into_iter().map(|(child, _)| child).collect();
@@ -1234,7 +1225,6 @@ impl<'r> LayoutTree<'r> {
         }
         parent.child_ids.push(finished.node_id);
 
-        #[cfg(feature = "fragmentation")]
         {
           nodes[index].box_parent = Some((
             usize::from(parent.node_id) as u32,
@@ -1369,26 +1359,7 @@ impl<'r> LayoutTree<'r> {
   }
 
   /// Consumes the tree into immutable per-node layout results.
-  pub(crate) fn into_results(mut self) -> LayoutResults {
-    if !self.results.hoisted_children.is_empty() {
-      let mut containing_blocks = FxHashMap::default();
-      for (&container, children) in &self.results.hoisted_children {
-        for &child in children {
-          let last = containing_blocks.entry(child).or_insert(container);
-          if usize::from(container) > usize::from(*last) {
-            *last = container;
-          }
-        }
-      }
-      for node in &mut self.results.nodes {
-        for child in &mut node.box_children {
-          child.hoisted_cb = containing_blocks
-            .get(&child.node_id)
-            .copied()
-            .filter(|&container| container != node.id);
-        }
-      }
-    }
+  pub(crate) fn into_results(self) -> LayoutResults {
     self.results
   }
 
@@ -1427,10 +1398,7 @@ impl<'r> LayoutTree<'r> {
   /// The layout so far, for reading while it lays out more pages.
   #[cfg(feature = "fragmentation")]
   pub fn view(&self) -> LayoutView<'_> {
-    LayoutView::Live(LiveLayout {
-      results: &self.results,
-      hoisted_by: &self.hoisted_by,
-    })
+    LayoutView::Live(&self.results)
   }
 
   pub(crate) fn node_state(&self, node: NodeId) -> &LayoutInput<'r> {
@@ -1481,19 +1449,6 @@ impl<'r> LayoutTree<'r> {
         .child_links
         .get_or_insert_default()
         .link(container_fragment_index, position);
-    }
-  }
-
-  /// Logs that a box other than its box parent may position `child`.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) fn link_hoisted_child(&mut self, child: NodeId) {
-    if let Some((parent, position)) = self.node_state(child).box_parent {
-      self
-        .results
-        .node_mut(NodeId::new(parent as usize))
-        .child_links
-        .get_or_insert_default()
-        .link_hoisted(position);
     }
   }
 

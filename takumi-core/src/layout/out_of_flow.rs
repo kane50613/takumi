@@ -625,7 +625,7 @@ impl<'r> LayoutTree<'r> {
               offset,
               &result,
             );
-            self.add_hoisted_child(part.container, candidate.node);
+            self.add_hoisted_child(part.container, candidate.node, candidate.fragment_index());
           }
         }
       }
