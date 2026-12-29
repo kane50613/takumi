@@ -1818,6 +1818,14 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
     let emitter = &mut *self.emitter;
     let surface = &mut *self.surface;
     let result = match chunk.part {
+      ChunkPart::Canvas => {
+        if let Some(canvas) = node.canvas_background.as_deref()
+          && let Some(painter) = BoxPainter::of_canvas(chunk.node, node)
+        {
+          emitter.emit_background(canvas, &painter, frame, surface);
+        }
+        Ok(())
+      }
       ChunkPart::Decorations => {
         let scene = emitter.scene;
 

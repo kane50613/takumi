@@ -22,12 +22,15 @@ impl StyleDeclaration {
       _ => None,
     }
   }
-}
 
-impl StyleDeclaration {
+  /// Whether [`Self::substituted`] may turn it into other declarations.
+  pub(in crate::style) fn stands_for_others(&self) -> bool {
+    matches!(self, Self::Deferred(_) | Self::VarRef(_) | Self::All(_))
+  }
+
   /// The declarations it stands for once `var()` substitutes into it: a pending substitution its
   /// value, or `unset` on each longhand when it is invalid at computed-value time, and a utility
-  /// reference its value, its fallback, or nothing.
+  /// reference its value, its fallback, or nothing. `all` stands for every longhand it sets.
   pub(crate) fn substituted(self, custom_properties: &CustomProperties) -> ParsedDeclarations {
     match self {
       Self::Deferred(deferred) => deferred
@@ -44,6 +47,7 @@ impl StyleDeclaration {
           .map(|fallback| fallback.substituted(custom_properties))
           .unwrap_or_default()
       }
+      Self::All(keyword) => PropertyId::All.expand_keyword(keyword),
       declaration => smallvec![declaration],
     }
   }
@@ -64,6 +68,10 @@ impl DeferredDeclaration {
       .property
       .parse_text(&resolved_value, ParseMode::Css)
       .ok()
+      .map(|declarations| match declarations.as_slice() {
+        [StyleDeclaration::All(keyword)] => PropertyId::All.expand_keyword(*keyword),
+        _ => declarations,
+      })
   }
 }
 

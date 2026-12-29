@@ -5,13 +5,14 @@
 mod counting_allocator;
 mod test_utils;
 
-use counting_allocator::LIVE_BYTES;
+use counting_allocator::{LIVE_BYTES, PEAK_BYTES};
 
 use std::{
   collections::HashMap,
   sync::{Arc, Mutex, atomic::Ordering},
 };
 
+use serde_json::{from_value, json};
 use takumi::{
   prelude::{Length::*, *},
   render,
@@ -25,6 +26,43 @@ use test_utils::{CONTEXT, create_test_viewport};
 
 /// `LIVE_BYTES` is process-wide; serialize tests that measure it.
 static MEASURE_LOCK: Mutex<()> = Mutex::new(());
+
+#[test]
+fn subgrids_share_the_line_names_of_their_parent() {
+  let _guard = MEASURE_LOCK.lock().unwrap();
+  let lay_out_subgrids = |columns: String| {
+    let subgrid = json!({
+      "type": "container",
+      "style": { "display": "grid", "gridColumn": "1 / -1", "gridTemplateColumns": "subgrid" },
+    });
+    let node: Node = from_value(json!({
+      "type": "container",
+      "style": { "display": "grid", "gridTemplateColumns": columns },
+      "children": vec![subgrid; 200],
+    }))
+    .unwrap();
+    let options = RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&CONTEXT)
+      .build();
+
+    peak_bytes(|| {
+      render(options).unwrap();
+    })
+  };
+  let plain = lay_out_subgrids("1px ".repeat(300));
+  let named = lay_out_subgrids(
+    (0..300)
+      .map(|line| format!("[a{line} b{line} c{line}] 1px "))
+      .collect(),
+  );
+
+  assert!(
+    named - plain < 4 << 20,
+    "named lines take {named} bytes where plain ones take {plain}"
+  );
+}
 
 const CSS: &str = ".card { background-color: #1e293b; border-radius: 12px; padding: 24px; }";
 
@@ -201,5 +239,45 @@ fn a_streamed_document_keeps_live_bytes_flat_across_pages() {
   assert!(
     late <= early + early / 20,
     "live bytes grew from {early} after page {EARLY_PAGE} to {late} after page {LATE_PAGE}"
+  );
+}
+
+/// The most bytes `run` holds beyond those live before it.
+fn peak_bytes(run: impl FnOnce()) -> isize {
+  let baseline = LIVE_BYTES.load(Ordering::Relaxed);
+
+  PEAK_BYTES.store(baseline, Ordering::Relaxed);
+  run();
+  PEAK_BYTES.load(Ordering::Relaxed) - baseline
+}
+
+#[test]
+fn has_selectors_hold_little_for_each_element() {
+  let _guard = MEASURE_LOCK.lock().unwrap();
+  let render_list = |css: &str| {
+    let items: Vec<Node> = (0..4000)
+      .map(|_| {
+        Node::container([Node::container([]).with_class_name("mark")]).with_class_name("item")
+      })
+      .collect();
+    let node = Node::container(items)
+      .with_style(Style::default().with(StyleDeclaration::display(Display::None)));
+    let options = RenderOptions::builder()
+      .viewport(create_test_viewport())
+      .node(node)
+      .fonts(&CONTEXT)
+      .stylesheet(Cache::default().parse_stylesheet(vec![css.to_owned()]))
+      .build();
+
+    peak_bytes(|| {
+      render(options).unwrap();
+    })
+  };
+  let plain = render_list(".item { color: red } .item { color: blue }");
+  let has = render_list(".item:has(.a) { color: red } .item:has(.b) { color: blue }");
+
+  assert!(
+    has - plain < 6 << 20,
+    "`:has()` takes {has} bytes where a class takes {plain}"
   );
 }

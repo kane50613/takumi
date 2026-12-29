@@ -69,6 +69,27 @@ pub struct NodePaint {
   /// Whether it paints an outline of its own, which an inline layer paints among its inline
   /// content's.
   pub(crate) outline: bool,
+  /// The canvas it paints instead of its box, when its node is the root element.
+  pub(crate) canvas: Option<PaintedCanvas>,
+}
+
+/// The canvas a root element's background covers: the viewport, or the area of a page.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PaintedCanvas {
+  size: Size<f32>,
+  /// The root element's box, in the space paint snaps to pixels in, which positions the background.
+  pub(crate) root: StitchedFragment,
+}
+
+impl PaintedCanvas {
+  /// The canvas as a box at `location`.
+  pub(crate) fn layout(self, location: Point<f32>) -> ComputedLayout {
+    ComputedLayout {
+      location,
+      size: self.size,
+      ..ComputedLayout::default()
+    }
+  }
 }
 
 /// A `display: inline` element painting as a layer of its own, as Blink paints the self-painting
@@ -104,6 +125,10 @@ impl RenderNode {
 impl NodePaint {
   /// The fragment's layout with its border box in the space that paint snaps to pixels in.
   pub fn layout(&self, results: LayoutView<'_>) -> Result<ComputedLayout> {
+    if let Some(canvas) = self.canvas {
+      return Ok(canvas.layout(self.paint_offset));
+    }
+
     Ok(ComputedLayout {
       location: self.paint_offset,
       ..match self.inline_layer {
@@ -344,6 +369,8 @@ pub(crate) enum PaintPhase<'a> {
 pub struct StackingContextNode {
   /// The node that owns this context, one paint per fragment for the root of a paged scene.
   roots: Vec<NodePaint>,
+  /// The canvas of each fragment of the root element, which only the scene's first context holds.
+  canvases: Vec<NodePaint>,
   buckets: StackingBuckets,
   paint_bounds: Option<SceneBounds>,
 }
@@ -357,6 +384,11 @@ impl StackingContextNode {
   /// Each fragment of the node that owns this context, in page order.
   pub fn roots(&self) -> &[NodePaint] {
     &self.roots
+  }
+
+  /// The canvases the root element's background paints, in page order.
+  pub(crate) fn canvases(&self) -> &[NodePaint] {
+    &self.canvases
   }
 
   /// The context's device-space paint bounds, once computed.
@@ -388,6 +420,7 @@ impl StackingContextNode {
   fn with_root(root: Option<NodePaint>) -> Self {
     Self {
       roots: root.into_iter().collect(),
+      canvases: Vec::new(),
       buckets: StackingBuckets::default(),
       paint_bounds: None,
     }
@@ -643,9 +676,6 @@ fn build_layers(
     let mut current_transform = visit.base.transform;
     current_transform *= Affine::translation(layout.location.x, layout.location.y);
     current_transform *= local_transform;
-    if !current_transform.is_invertible() {
-      continue;
-    }
     let child_base = ChildBase {
       transform: current_transform,
       paint_offset: if layer.is_some() {
@@ -658,11 +688,6 @@ fn build_layers(
       },
       page_top: visit.base.page_top,
     };
-    // An inline layer shares its block's node, whose placement and contents stay the block's.
-    if layer.is_none() {
-      containing_blocks.record_placement(visit.node_id, child_base);
-    }
-
     let state = match visit.line_clamp_float_clip {
       Some(clip) if layout_results.is_line_clamp_clipped_float(visit.node_id) => {
         clip.apply(&mut properties, visit.state, &visit.path)
@@ -684,30 +709,6 @@ fn build_layers(
       current_transform,
       child_base.paint_offset,
     );
-
-    if layer.is_none() {
-      contents.insert(
-        visit.node_id,
-        ContainerContents {
-          clip: node_properties.contents.clip,
-          path: visit.path.clone(),
-          fragment_index: visit.fragment_index,
-        },
-      );
-      hoisted.enter((visit.node_id, visit.fragment_index), visits.len());
-    }
-    #[cfg(feature = "fragmentation")]
-    if let Some(trace) = trace.as_deref_mut()
-      && layer.is_none()
-      && layout_results
-        .hoisted_children(visit.node_id)
-        .next()
-        .is_some()
-    {
-      trace
-        .containing_blocks
-        .push((visit.node_id, visit.fragment_index));
-    }
 
     let node_paint = NodePaint {
       path: visit.path.clone(),
@@ -745,7 +746,69 @@ fn build_layers(
         && BoxPainter::new(&current.context, layout)
           .outline()
           .is_some(),
+      canvas: None,
     };
+
+    // Blink's `ViewPainter` paints the canvas under the root element's effects and clips, at its
+    // offset but not its transform.
+    if current.canvas_background.is_some()
+      && let Some(page) = roots
+        .iter()
+        .find(|page| page.fragment_index == visit.context_fragment)
+    {
+      let root_size = layout_results
+        .fragment_layout(NodeId::ROOT, page.fragment_index)?
+        .size;
+      let size = page.container_size.zip_map(root_size, Option::unwrap_or);
+      let mut root = fragment;
+
+      root.layout.location = placed;
+      contexts[0].canvases.push(NodePaint {
+        transform: Affine::translation(page.paint_offset.x, page.paint_offset.y),
+        paint_offset: page.paint_offset,
+        paint_bounds: paint_bounds.then(|| {
+          SceneBounds::enclosing(
+            page.paint_offset.x,
+            page.paint_offset.y,
+            page.paint_offset.x + size.width,
+            page.paint_offset.y + size.height,
+          )
+        }),
+        canvas: Some(PaintedCanvas { size, root }),
+        ..node_paint.clone()
+      });
+    }
+
+    if !current_transform.is_invertible() {
+      continue;
+    }
+
+    // An inline layer shares its block's node, whose placement and contents stay the block's.
+    if layer.is_none() {
+      containing_blocks.record_placement(visit.node_id, child_base);
+      contents.insert(
+        visit.node_id,
+        ContainerContents {
+          clip: node_properties.contents.clip,
+          path: visit.path.clone(),
+          fragment_index: visit.fragment_index,
+        },
+      );
+      hoisted.enter((visit.node_id, visit.fragment_index), visits.len());
+    }
+    #[cfg(feature = "fragmentation")]
+    if let Some(trace) = trace.as_deref_mut()
+      && layer.is_none()
+      && layout_results
+        .hoisted_children(visit.node_id)
+        .next()
+        .is_some()
+    {
+      trace
+        .containing_blocks
+        .push((visit.node_id, visit.fragment_index));
+    }
+
     let block_bounds = node_paint.paint_bounds;
     let table_borders = (layer.is_none()
       && layout_results
@@ -1039,7 +1102,9 @@ impl SceneLayers {
     for context_id in (0..self.contexts.len()).rev() {
       let mut paint_bounds = None;
       let mut unknown = false;
-      for root in &self.contexts[context_id].roots {
+      let context = &self.contexts[context_id];
+
+      for root in context.roots.iter().chain(&context.canvases) {
         match root.paint_bounds {
           Some(bounds) => paint_bounds = merge_bounds(paint_bounds, Some(bounds)),
           None => unknown = true,

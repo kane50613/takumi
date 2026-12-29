@@ -58,6 +58,8 @@ A prepared document keeps its page setup. Rendering it takes only `metadata`, `o
 
 ## measure()
 
+To cancel measurement of a prepared document, pass an `AbortSignal` to `measure(document, { signal })`. The document already holds its layout options.
+
 Use it to find how tall a header or footer is.
 
 ```ts twoslash

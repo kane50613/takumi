@@ -103,6 +103,12 @@ export function warnUndrawn(
   }
 
   for (const family of unresolvedFamilies) {
+    if (family === "monospace") {
+      warn(
+        'No font provides the family "monospace". Set `generic: "monospace"` for the CSS keyword or `name: "monospace"` for the quoted family.',
+      );
+      continue;
+    }
     warn(
       `No font provides the family "${family}". Add a font named "${family}" to \`fonts\`, or correct the name.`,
     );

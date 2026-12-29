@@ -188,6 +188,17 @@ export interface CacheKindStats {
 
 /** Options for constructing a renderer. */
 export interface RendererOptions {
+  /** Per-image limits checked before scaling to the requested size. */
+  imageLimits?: {
+    /** Maximum width or height in pixels. Defaults to 8192, or 16384 for animated or uncached WebP. */
+    maxDimension?: number;
+    /** Maximum canvas pixels. The raster limit is 67,108,864. */
+    maxPixels?: number;
+    /** Total pixels across frames, counting at least a canvas per frame. Defaults to 268,435,456. */
+    maxAnimationPixels?: number;
+    /** Frames to keep, starting with the first. Defaults to 1024. */
+    maxAnimationFrames?: number;
+  };
   /** The memory the renderer keeps across renders. */
   cache?: CacheOptions;
   /** @deprecated Use `cache.maxBytes`. */

@@ -599,3 +599,13 @@ test("onLayout clips named boxes to the viewport and ancestor overflow", async (
   });
   expect(pdf).toEqual(await renderer.render(source, { viewport }));
 });
+
+test("imageLimits covers a JPEG the PDF can embed without decoding", async () => {
+  const data = readFileSync(new URL("../../takumi-pdf/tests/images/checker.jpg", import.meta.url));
+  const options = { viewport: { width: 48, height: 48 }, images: [{ src: "photo", data }] };
+  const source = '<img src="photo" style="width:32px;height:32px" />';
+  using limited = new PdfRenderer({ imageLimits: { maxDimension: 1 } });
+
+  expect(decoder.decode(await renderer.render(source, options))).toContain("/DCTDecode");
+  expect(decoder.decode(await limited.render(source, options))).not.toContain("/DCTDecode");
+});

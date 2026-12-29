@@ -4,6 +4,7 @@ import {
   FontRegistry,
   type RegisteredFamilyLike,
 } from "./renderer";
+import type { SourceExtras } from "./prepared";
 import type { CacheStats, CssInput } from "@takumi-rs/helpers";
 
 /**
@@ -138,11 +139,18 @@ export class WasmRenderer<
   }
 
   /** The renderer and its fonts, made once the module has loaded. */
-  protected async ready(): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
-    this.live();
-    await this.module.whenLoaded();
+  protected async ready({ fonts, signal }: Pick<SourceExtras, "fonts" | "signal"> = {}): Promise<{
+    inner: TInner;
+    fonts: FontRegistry<TFamily>;
+  }> {
+    await untilAborted(Promise.all([this.load(), fonts]), signal);
 
     return this.bind();
+  }
+
+  private async load(): Promise<void> {
+    this.live();
+    await this.module.whenLoaded();
   }
 
   /** The renderer if it has been made, throwing once it has been freed. */
@@ -206,6 +214,29 @@ export class WasmRenderer<
   /** Releases the underlying wasm memory at the end of a `using` block. */
   [Symbol.dispose](): void {
     this.free();
+  }
+}
+
+/** `promise`, or a rejection with `signal`'s reason when it aborts first. */
+async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) {
+    return promise;
+  }
+
+  let abort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+  });
+
+  if (signal.aborted) {
+    abort();
+  }
+  signal.addEventListener("abort", abort);
+
+  try {
+    return await Promise.race([aborted, promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
   }
 }
 

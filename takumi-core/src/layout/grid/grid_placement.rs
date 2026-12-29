@@ -5,7 +5,7 @@
 //!
 //! Follows Blink under the notice in LICENSE-CHROMIUM.
 
-use std::{cmp::Ordering, collections::BinaryHeap};
+use std::{cmp::Ordering, collections::BinaryHeap, rc::Rc};
 
 use rustc_hash::FxHashMap;
 
@@ -25,7 +25,7 @@ use crate::{
 /// Blink's `GridPlacementData`: each item's grid area, and how far placement moved the lines.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GridPlacementData {
-  pub(crate) line_resolver: GridLineResolver,
+  pub(crate) line_resolver: Rc<GridLineResolver>,
   pub(crate) grid_item_positions: Vec<GridArea>,
   pub(crate) column_start_offset: usize,
   pub(crate) row_start_offset: usize,
@@ -309,7 +309,7 @@ pub(crate) struct GridPlacement {
 }
 
 impl GridPlacement {
-  pub(crate) fn new(style: &GridStyle, line_resolver: GridLineResolver) -> Self {
+  pub(crate) fn new(style: &GridStyle, line_resolver: Rc<GridLineResolver>) -> Self {
     let major_direction = if style.is_column_auto_flow {
       GridTrackSizingDirection::ForColumns
     } else {

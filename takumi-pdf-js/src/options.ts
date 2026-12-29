@@ -16,6 +16,8 @@ export const measureOptionNames: Record<NamesOf<MeasureOptions>, true> = {
   fontFamilies: true,
   fonts: true,
   images: true,
+  jsx: true,
+  graphemeImages: true,
   landscape: true,
   lang: true,
   size: true,
