@@ -243,26 +243,6 @@ struct FillLayer {
   origin: FillBox,
 }
 
-impl FillLayer {
-  /// Blink's `PositionX` as a length.
-  fn position_x(&self) -> Length {
-    position_length(&self.position.0.x)
-  }
-
-  /// Blink's `PositionY` as a length.
-  fn position_y(&self) -> Length {
-    position_length(&self.position.0.y)
-  }
-
-  /// Blink's `SizeLength`, `auto` on both axes for `cover` and `contain`.
-  fn size_length(&self) -> (Length, Length) {
-    match &self.size {
-      BackgroundSize::Explicit { width, height } => (width.clone(), height.clone()),
-      BackgroundSize::Cover | BackgroundSize::Contain => (Length::Auto, Length::Auto),
-    }
-  }
-}
-
 /// A position component as the length Blink stores, keywords as the percentages they compute to.
 fn position_length(component: &PositionComponent) -> Length {
   match Length::from(component.clone()) {
@@ -350,22 +330,6 @@ pub struct BoxBackgroundPaintContext {
 }
 
 impl BoxBackgroundPaintContext {
-  /// The context of the box at `layout` with `style`, its borders from `border`, its border box at
-  /// `paint_offset` in the space Blink snaps it in.
-  pub fn new(
-    style: &ComputedStyle,
-    layout: ComputedLayout,
-    border: &BorderProperties,
-    paint_offset: Point<f32>,
-  ) -> Self {
-    Self::of_fragment(
-      style,
-      StitchedFragment::unbroken(layout),
-      border,
-      paint_offset,
-    )
-  }
-
   /// The context of `fragment` with `style`, its borders from `border`, its border box at
   /// `paint_offset` in the space Blink snaps it in, as Blink's
   /// `BoxBackgroundPaintContext(const PhysicalBoxFragment&)` sets it up.
@@ -392,21 +356,11 @@ impl BoxBackgroundPaintContext {
       } else {
         UnitOffset::default()
       };
-    let strut = |sides: Rect<f32>| BoxStrut {
-      top: LayoutUnit::from_float(sides.top),
-      right: LayoutUnit::from_float(sides.right),
-      bottom: LayoutUnit::from_float(sides.bottom),
-      left: LayoutUnit::from_float(sides.left),
-    };
     let obscures = |width: f32, color: AbsoluteColor, style: BorderStyle| {
       obscures_background(width as i32, color.is_opaque(), style)
     };
 
     Self {
-      paint_offset,
-      border_box: UnitRect::nearest(paint_offset, layout.size),
-      border: strut(layout.border),
-      padding: strut(layout.padding),
       obscuring: Rect {
         top: obscures(border.width.top, border.color.top, border.style.top),
         right: obscures(border.width.right, border.color.right, border.style.right),
@@ -421,6 +375,7 @@ impl BoxBackgroundPaintContext {
         || style.inherited_data.border_collapse == BorderCollapse::Collapse,
       positioning_size_override: box_has_multiple_fragments.then_some(positioning_size_override),
       element_positioning_area_offset,
+      ..Self::mask(layout, paint_offset)
     }
   }
 
@@ -591,200 +546,62 @@ impl BackgroundImageGeometry {
     paint_rect: UnitRect,
     sizing: &SizingContext,
   ) -> Self {
+    let area = paint_context.normal_positioning_area(paint_rect);
+    let adjust =
+      fill_layer.kind != FillLayerType::Mask && !paint_context.disallow_border_derived_adjustment;
+    let outsets = |kind, rect| {
+      let border = paint_context.border;
+      let padding = paint_context.padding;
+      let (unsnapped, snapped) = match kind {
+        FillBox::Content if !padding.is_zero() => (padding + border, padding + border),
+        FillBox::Content | FillBox::Padding if adjust => {
+          (border, paint_context.inner_border_outsets(rect, area))
+        }
+        FillBox::Content | FillBox::Padding => (border, border),
+        _ => (BoxStrut::ZERO, BoxStrut::ZERO),
+      };
+      SnappedAndUnsnappedOutsets { unsnapped, snapped }
+    };
+    // Opaque borders can hide part of the destination, but never move the origin.
+    let clip = if adjust && matches!(fill_layer.clip, FillBox::Border) {
+      paint_context.obscured_border_outsets(paint_rect, area)
+    } else {
+      outsets(fill_layer.clip, paint_rect)
+    };
+    let origin = outsets(fill_layer.origin, area);
+    let position = |dest: BoxStrut, inset: BoxStrut, snap: bool| {
+      let contract = |rect: UnitRect, sides| {
+        let inner = rect.contract(sides);
+        let rect = if snap { inner.pixel_snapped() } else { inner };
+        rect.clamp_negative_size_to_zero()
+      };
+      let relative = UnitRect {
+        offset: inset.offset() - dest.offset(),
+        size: contract(area, inset).size,
+      };
+      (contract(paint_rect, dest), relative)
+    };
+    let (unsnapped_dest_rect, layout) = position(clip.unsnapped, origin.unsnapped, false);
+    let (snapped_dest_rect, pixels) = position(clip.snapped, origin.snapped, true);
     let mut geometry = Self {
-      unsnapped_dest_rect: paint_rect,
+      unsnapped_dest_rect,
+      snapped_dest_rect,
       ..Self::default()
     };
-    let mut unsnapped_positioning_area = paint_context.normal_positioning_area(paint_rect);
-    let mut snapped_positioning_area = UnitRect::default();
-    let mut unsnapped_box_offset = UnitOffset::default();
-    let mut snapped_box_offset = UnitOffset::default();
-
-    geometry.adjust_positioning_area(
-      fill_layer,
-      paint_context,
-      &mut unsnapped_positioning_area,
-      &mut snapped_positioning_area,
-      &mut unsnapped_box_offset,
-      &mut snapped_box_offset,
-    );
-    geometry.calculate_fill_tile_size(
-      fill_layer,
-      unsnapped_positioning_area.size,
-      snapped_positioning_area.size,
-      sizing,
-    );
+    geometry.calculate_fill_tile_size(fill_layer, layout.size, pixels.size, sizing);
     geometry.calculate_repeat_and_position(
       fill_layer,
       paint_context.element_positioning_area_offset,
-      unsnapped_positioning_area.size,
-      snapped_positioning_area.size,
-      unsnapped_box_offset,
-      snapped_box_offset,
+      layout,
+      pixels,
       sizing,
     );
-
     geometry.unsnapped_dest_rect = geometry.unsnapped_dest_rect.intersect(paint_rect);
-    geometry.snapped_dest_rect = geometry.snapped_dest_rect.intersect(paint_rect);
-    geometry.snapped_dest_rect = geometry.snapped_dest_rect.pixel_snapped();
+    geometry.snapped_dest_rect = geometry
+      .snapped_dest_rect
+      .intersect(paint_rect)
+      .pixel_snapped();
     geometry
-  }
-
-  fn set_no_repeat_x(&mut self, x_offset: LayoutUnit, snapped_x_offset: LayoutUnit) {
-    if x_offset > LayoutUnit::ZERO {
-      self.unsnapped_dest_rect.offset.left += x_offset;
-      self.snapped_dest_rect.offset.left =
-        LayoutUnit::from_int(self.unsnapped_dest_rect.x().round());
-      self.unsnapped_dest_rect.size.width = self.tile_size.width;
-      self.snapped_dest_rect.size.width = self.tile_size.width;
-      self.phase.left = LayoutUnit::ZERO;
-    } else {
-      self.phase.left = -x_offset;
-      self.unsnapped_dest_rect.size.width = self.tile_size.width + x_offset;
-      self.snapped_dest_rect.size.width = self.tile_size.width + snapped_x_offset;
-    }
-
-    self.repeat_spacing.width = LayoutUnit::ZERO;
-  }
-
-  fn set_no_repeat_y(&mut self, y_offset: LayoutUnit, snapped_y_offset: LayoutUnit) {
-    if y_offset > LayoutUnit::ZERO {
-      self.unsnapped_dest_rect.offset.top += y_offset;
-      self.snapped_dest_rect.offset.top =
-        LayoutUnit::from_int(self.unsnapped_dest_rect.y().round());
-      self.unsnapped_dest_rect.size.height = self.tile_size.height;
-      self.snapped_dest_rect.size.height = self.tile_size.height;
-      self.phase.top = LayoutUnit::ZERO;
-    } else {
-      self.phase.top = -y_offset;
-      self.unsnapped_dest_rect.size.height = self.tile_size.height + y_offset;
-      self.snapped_dest_rect.size.height = self.tile_size.height + snapped_y_offset;
-    }
-
-    self.repeat_spacing.height = LayoutUnit::ZERO;
-  }
-
-  fn set_repeat_x(&mut self, x_offset: LayoutUnit) {
-    self.phase.left = compute_tile_phase(x_offset, self.tile_size.width);
-    self.repeat_spacing.width = LayoutUnit::ZERO;
-  }
-
-  fn set_repeat_y(&mut self, y_offset: LayoutUnit) {
-    self.phase.top = compute_tile_phase(y_offset, self.tile_size.height);
-    self.repeat_spacing.height = LayoutUnit::ZERO;
-  }
-
-  fn set_space_x(&mut self, space: LayoutUnit, extra_offset: LayoutUnit) {
-    self.repeat_spacing.width = space;
-    self.phase.left = compute_tile_phase(extra_offset, self.tile_size.width + space);
-  }
-
-  fn set_space_y(&mut self, space: LayoutUnit, extra_offset: LayoutUnit) {
-    self.repeat_spacing.height = space;
-    self.phase.top = compute_tile_phase(extra_offset, self.tile_size.height + space);
-  }
-
-  fn compute_dest_rect_adjustments(
-    &self,
-    fill_layer: &FillLayer,
-    paint_context: &BoxBackgroundPaintContext,
-    unsnapped_positioning_area: UnitRect,
-    disallow_border_derived_adjustment: bool,
-  ) -> SnappedAndUnsnappedOutsets {
-    let mut dest_adjust = SnappedAndUnsnappedOutsets::default();
-
-    match fill_layer.clip {
-      FillBox::Content if !paint_context.padding.is_zero() => {
-        dest_adjust.unsnapped = paint_context.padding + paint_context.border;
-        dest_adjust.snapped = dest_adjust.unsnapped;
-      }
-      FillBox::Content | FillBox::Padding => {
-        dest_adjust.unsnapped = paint_context.border;
-        dest_adjust.snapped = if disallow_border_derived_adjustment {
-          dest_adjust.unsnapped
-        } else {
-          paint_context.inner_border_outsets(self.unsnapped_dest_rect, unsnapped_positioning_area)
-        };
-      }
-      FillBox::Border => {
-        if !disallow_border_derived_adjustment {
-          dest_adjust = paint_context
-            .obscured_border_outsets(self.unsnapped_dest_rect, unsnapped_positioning_area);
-        }
-      }
-      FillBox::Text | FillBox::BorderArea => {}
-    }
-
-    dest_adjust
-  }
-
-  fn compute_positioning_area_adjustments(
-    fill_layer: &FillLayer,
-    paint_context: &BoxBackgroundPaintContext,
-    unsnapped_positioning_area: UnitRect,
-    disallow_border_derived_adjustment: bool,
-  ) -> SnappedAndUnsnappedOutsets {
-    let mut box_outset = SnappedAndUnsnappedOutsets::default();
-
-    match fill_layer.origin {
-      FillBox::Content if !paint_context.padding.is_zero() => {
-        box_outset.unsnapped = paint_context.padding + paint_context.border;
-        box_outset.snapped = box_outset.unsnapped;
-      }
-      FillBox::Content | FillBox::Padding => {
-        box_outset.unsnapped = paint_context.border;
-        box_outset.snapped = if disallow_border_derived_adjustment {
-          box_outset.unsnapped
-        } else {
-          paint_context.inner_border_outsets(unsnapped_positioning_area, unsnapped_positioning_area)
-        };
-      }
-      FillBox::Border | FillBox::Text | FillBox::BorderArea => {}
-    }
-
-    box_outset
-  }
-
-  fn adjust_positioning_area(
-    &mut self,
-    fill_layer: &FillLayer,
-    paint_context: &BoxBackgroundPaintContext,
-    unsnapped_positioning_area: &mut UnitRect,
-    snapped_positioning_area: &mut UnitRect,
-    unsnapped_box_offset: &mut UnitOffset,
-    snapped_box_offset: &mut UnitOffset,
-  ) {
-    let disallow_border_derived_adjustment =
-      fill_layer.kind == FillLayerType::Mask || paint_context.disallow_border_derived_adjustment;
-    let dest_adjust = self.compute_dest_rect_adjustments(
-      fill_layer,
-      paint_context,
-      *unsnapped_positioning_area,
-      disallow_border_derived_adjustment,
-    );
-    let box_outset = Self::compute_positioning_area_adjustments(
-      fill_layer,
-      paint_context,
-      *unsnapped_positioning_area,
-      disallow_border_derived_adjustment,
-    );
-
-    *unsnapped_box_offset = box_outset.unsnapped.offset() - dest_adjust.unsnapped.offset();
-    *snapped_box_offset = box_outset.snapped.offset() - dest_adjust.snapped.offset();
-
-    self.snapped_dest_rect = self.unsnapped_dest_rect.contract(dest_adjust.snapped);
-    self.snapped_dest_rect = self.snapped_dest_rect.pixel_snapped();
-    self.snapped_dest_rect = self.snapped_dest_rect.clamp_negative_size_to_zero();
-    self.unsnapped_dest_rect = self
-      .unsnapped_dest_rect
-      .contract(dest_adjust.unsnapped)
-      .clamp_negative_size_to_zero();
-    *snapped_positioning_area = unsnapped_positioning_area.contract(box_outset.snapped);
-    *snapped_positioning_area = snapped_positioning_area.pixel_snapped();
-    *snapped_positioning_area = snapped_positioning_area.clamp_negative_size_to_zero();
-    *unsnapped_positioning_area = unsnapped_positioning_area
-      .contract(box_outset.unsnapped)
-      .clamp_negative_size_to_zero();
   }
 
   fn calculate_fill_tile_size(
@@ -823,7 +640,11 @@ impl BackgroundImageGeometry {
         match (*layer_width == Length::Auto, *layer_height == Length::Auto) {
           (true, false) => {
             self.tile_size.width = if !image_aspect_ratio.is_empty() {
-              resolve_clamped_width_for_ratio(self.tile_size.height, image_aspect_ratio)
+              scaled_length(
+                self.tile_size.height,
+                image_aspect_ratio.width,
+                image_aspect_ratio.height,
+              )
             } else if let Some(width) = sizing_info.width {
               LayoutUnit::from_float_floor(width)
             } else {
@@ -832,7 +653,11 @@ impl BackgroundImageGeometry {
           }
           (false, true) => {
             self.tile_size.height = if !image_aspect_ratio.is_empty() {
-              resolve_clamped_height_for_ratio(self.tile_size.width, image_aspect_ratio)
+              scaled_length(
+                self.tile_size.width,
+                image_aspect_ratio.height,
+                image_aspect_ratio.width,
+              )
             } else if let Some(height) = sizing_info.height {
               LayoutUnit::from_float_floor(height)
             } else {
@@ -877,126 +702,95 @@ impl BackgroundImageGeometry {
     }
   }
 
-  #[allow(clippy::too_many_arguments)]
   fn calculate_repeat_and_position(
     &mut self,
-    fill_layer: &FillLayer,
-    offset_in_background: UnitOffset,
-    unsnapped_positioning_area_size: UnitSize,
-    snapped_positioning_area_size: UnitSize,
-    unsnapped_box_offset: UnitOffset,
-    snapped_box_offset: UnitOffset,
+    layer: &FillLayer,
+    origin: UnitOffset,
+    area: UnitRect,
+    snapped: UnitRect,
     sizing: &SizingContext,
   ) {
-    let BackgroundRepeat(mut background_repeat_x, mut background_repeat_y) = fill_layer.repeat;
-    let (size_width, size_height) = fill_layer.size_length();
-    let resolve_x = |available_width: LayoutUnit| {
-      fill_layer
-        .position_x()
-        .minimum_value_for(sizing, available_width)
-        - offset_in_background.left
-    };
-    let resolve_y = |available_height: LayoutUnit| {
-      fill_layer
-        .position_y()
-        .minimum_value_for(sizing, available_height)
-        - offset_in_background.top
+    let BackgroundRepeat(rx, ry) = layer.repeat;
+    let initial = self.tile_size;
+    let (auto_width, auto_height) = match &layer.size {
+      BackgroundSize::Explicit { width, height } => {
+        (*width == Length::Auto, *height == Length::Auto)
+      }
+      _ => (true, true),
     };
 
-    let unsnapped_available_width = unsnapped_positioning_area_size.width - self.tile_size.width;
-    let unsnapped_available_height = unsnapped_positioning_area_size.height - self.tile_size.height;
-    let snapped_available_width = snapped_positioning_area_size.width - self.tile_size.width;
-    let snapped_available_height = snapped_positioning_area_size.height - self.tile_size.height;
-
-    if background_repeat_x == BackgroundRepeatStyle::Round
-      && snapped_positioning_area_size.width > LayoutUnit::ZERO
-      && self.tile_size.width > LayoutUnit::ZERO
-    {
-      let rounded_width =
-        compute_rounded_tile_size(snapped_positioning_area_size.width, self.tile_size.width);
-
-      if size_height == Length::Auto && background_repeat_y != BackgroundRepeatStyle::Round {
-        self.tile_size.height = resolve_clamped_height_for_ratio(rounded_width, self.tile_size);
-      }
-      self.tile_size.width = rounded_width;
-
-      let x_offset = resolve_x(snapped_available_width);
-
-      self.phase.left =
-        compute_tile_phase(x_offset + unsnapped_box_offset.left, self.tile_size.width);
-      self.repeat_spacing = UnitSize::default();
-    }
-
-    if background_repeat_y == BackgroundRepeatStyle::Round
-      && snapped_positioning_area_size.height > LayoutUnit::ZERO
-      && self.tile_size.height > LayoutUnit::ZERO
-    {
-      let rounded_height =
-        compute_rounded_tile_size(snapped_positioning_area_size.height, self.tile_size.height);
-
-      if size_width == Length::Auto && background_repeat_x != BackgroundRepeatStyle::Round {
-        self.tile_size.width = resolve_clamped_width_for_ratio(rounded_height, self.tile_size);
-      }
-      self.tile_size.height = rounded_height;
-
-      let y_offset = resolve_y(snapped_available_height);
-
-      self.phase.top =
-        compute_tile_phase(y_offset + unsnapped_box_offset.top, self.tile_size.height);
-      self.repeat_spacing = UnitSize::default();
-    }
-
-    if background_repeat_x == BackgroundRepeatStyle::Repeat {
-      let x_offset = resolve_x(unsnapped_available_width);
-
-      self.set_repeat_x(unsnapped_box_offset.left + x_offset);
-    } else if background_repeat_x == BackgroundRepeatStyle::Space
-      && self.tile_size.width > LayoutUnit::ZERO
-    {
-      let space =
-        get_space_between_image_tiles(snapped_positioning_area_size.width, self.tile_size.width);
-
-      if space >= LayoutUnit::ZERO {
-        self.set_space_x(space, snapped_box_offset.left);
-      } else {
-        background_repeat_x = BackgroundRepeatStyle::NoRepeat;
+    // Round changes the other dimension only when it is auto and does not round independently.
+    let round = |repeat, extent: LayoutUnit, tile: LayoutUnit| {
+      (repeat == BackgroundRepeatStyle::Round
+        && extent > LayoutUnit::ZERO
+        && tile > LayoutUnit::ZERO)
+        .then(|| extent / (extent / tile).round().max(1))
+    };
+    if let Some(width) = round(rx, snapped.width(), initial.width) {
+      self.tile_size.width = width;
+      if auto_height && ry != BackgroundRepeatStyle::Round {
+        self.tile_size.height = scaled_length(width, initial.height, initial.width);
       }
     }
-    if background_repeat_x == BackgroundRepeatStyle::NoRepeat {
-      let x_offset = resolve_x(unsnapped_available_width);
-      let snapped_x_offset = resolve_x(snapped_available_width);
-
-      self.set_no_repeat_x(
-        unsnapped_box_offset.left + x_offset,
-        snapped_box_offset.left + snapped_x_offset,
-      );
-    }
-
-    if background_repeat_y == BackgroundRepeatStyle::Repeat {
-      let y_offset = resolve_y(unsnapped_available_height);
-
-      self.set_repeat_y(unsnapped_box_offset.top + y_offset);
-    } else if background_repeat_y == BackgroundRepeatStyle::Space
-      && self.tile_size.height > LayoutUnit::ZERO
-    {
-      let space =
-        get_space_between_image_tiles(snapped_positioning_area_size.height, self.tile_size.height);
-
-      if space >= LayoutUnit::ZERO {
-        self.set_space_y(space, snapped_box_offset.top);
-      } else {
-        background_repeat_y = BackgroundRepeatStyle::NoRepeat;
+    if let Some(height) = round(ry, snapped.height(), initial.height) {
+      self.tile_size.height = height;
+      if auto_width && rx != BackgroundRepeatStyle::Round {
+        self.tile_size.width = scaled_length(height, initial.width, initial.height);
       }
     }
-    if background_repeat_y == BackgroundRepeatStyle::NoRepeat {
-      let y_offset = resolve_y(unsnapped_available_height);
-      let snapped_y_offset = resolve_y(snapped_available_height);
 
-      self.set_no_repeat_y(
-        unsnapped_box_offset.top + y_offset,
-        snapped_box_offset.top + snapped_y_offset,
-      );
+    // Percentages refer to the space left by the original tile, even after rounding.
+    let available = area.size - initial;
+    let pixels = snapped.size - initial;
+    let dest = &mut self.unsnapped_dest_rect;
+    let aligned = &mut self.snapped_dest_rect;
+    macro_rules! place {
+      ($repeat:ident, $axis:ident, $side:ident, $extent:ident) => {{
+        let tile = self.tile_size.$extent;
+        let inset = area.offset.$side;
+        let grid_inset = snapped.offset.$side;
+        let extent = snapped.size.$extent;
+        let position = position_length(&layer.position.0.$axis);
+        let resolve = |free| position.minimum_value_for(sizing, free) - origin.$side;
+        let spacing = if $repeat == BackgroundRepeatStyle::Space && tile > LayoutUnit::ZERO {
+          get_space_between_image_tiles(extent, tile)
+        } else {
+          LayoutUnit::from_int(-1)
+        };
+
+        self.phase.$side = match $repeat {
+          BackgroundRepeatStyle::Round if extent > LayoutUnit::ZERO && tile > LayoutUnit::ZERO => {
+            compute_tile_phase(inset + resolve(pixels.$extent), tile)
+          }
+          BackgroundRepeatStyle::Round => LayoutUnit::ZERO,
+          BackgroundRepeatStyle::Repeat => {
+            compute_tile_phase(inset + resolve(available.$extent), tile)
+          }
+          BackgroundRepeatStyle::Space if tile <= LayoutUnit::ZERO => LayoutUnit::ZERO,
+          BackgroundRepeatStyle::Space if spacing >= LayoutUnit::ZERO => {
+            self.repeat_spacing.$extent = spacing;
+            compute_tile_phase(grid_inset, tile + spacing)
+          }
+          BackgroundRepeatStyle::Space | BackgroundRepeatStyle::NoRepeat => {
+            let shift = inset + resolve(available.$extent);
+            if shift > LayoutUnit::ZERO {
+              dest.offset.$side += shift;
+              aligned.offset.$side = LayoutUnit::from_int(dest.offset.$side.round());
+              dest.size.$extent = tile;
+              aligned.size.$extent = tile;
+              LayoutUnit::ZERO
+            } else {
+              dest.size.$extent = tile + shift;
+              aligned.size.$extent = tile + (grid_inset + resolve(pixels.$extent));
+              -shift
+            }
+          }
+        };
+      }};
     }
+
+    place!(rx, x, left, width);
+    place!(ry, y, top, height);
   }
 
   /// Blink's `ComputePhase`: the phase kept within one tile and its spacing.
@@ -1150,13 +944,6 @@ fn get_space_between_image_tiles(area_size: LayoutUnit, tile_size: LayoutUnit) -
   LayoutUnit::from_int(-1)
 }
 
-/// Blink's `ComputeRoundedTileSize`.
-fn compute_rounded_tile_size(area_size: LayoutUnit, tile_size: LayoutUnit) -> LayoutUnit {
-  let nr_tiles = (area_size / tile_size).round().max(1);
-
-  area_size / nr_tiles
-}
-
 /// Blink's `ComputeTilePhase`.
 fn compute_tile_phase(position: LayoutUnit, tile_extent: LayoutUnit) -> LayoutUnit {
   if tile_extent == LayoutUnit::ZERO {
@@ -1166,28 +953,14 @@ fn compute_tile_phase(position: LayoutUnit, tile_extent: LayoutUnit) -> LayoutUn
   tile_extent - position.int_mod(tile_extent)
 }
 
-/// Blink's `ResolveClampedWidthForRatio`.
-fn resolve_clamped_width_for_ratio(height: LayoutUnit, natural_ratio: UnitSize) -> LayoutUnit {
-  let resolved_width = height.mul_div(natural_ratio.width, natural_ratio.height);
+fn scaled_length(size: LayoutUnit, numerator: LayoutUnit, denominator: LayoutUnit) -> LayoutUnit {
+  let length = size.mul_div(numerator, denominator);
   let one = LayoutUnit::from_int(1);
-
-  if natural_ratio.width >= one && resolved_width < one {
-    return one;
+  if numerator >= one {
+    length.max(one)
+  } else {
+    length
   }
-
-  resolved_width
-}
-
-/// Blink's `ResolveClampedHeightForRatio`.
-fn resolve_clamped_height_for_ratio(width: LayoutUnit, natural_ratio: UnitSize) -> LayoutUnit {
-  let resolved_height = width.mul_div(natural_ratio.height, natural_ratio.width);
-  let one = LayoutUnit::from_int(1);
-
-  if natural_ratio.height >= one && resolved_height < one {
-    return one;
-  }
-
-  resolved_height
 }
 
 /// Blink's `ImageTilingInfo`.
