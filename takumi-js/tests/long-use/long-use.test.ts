@@ -45,7 +45,8 @@ async function useRoughly(backend: Backend) {
   const count = { renders: 0, aborted: 0, refused: 0, workers: 0, renderers: 1 };
   const wrong = new Set<number>();
   const failures: unknown[] = [];
-  const end = performance.now() + seconds * 1000;
+  const start = performance.now();
+  const end = start + seconds * 1000;
   const running = () => failures.length === 0 && performance.now() < end;
   let next = known.length;
 
@@ -126,23 +127,34 @@ async function useRoughly(backend: Backend) {
     }
   };
 
-  let settled = 0;
-  const settle = async () => {
-    await sleep(seconds * 500);
-    settled = memory();
+  // One reading depends on what is being drawn at that moment. A leak also lifts the lowest one.
+  const lowest = async (from: number, to: number) => {
+    let bytes = Infinity;
+    await sleep(Math.max(0, start + from * seconds * 1000 - performance.now()));
+    while (failures.length === 0 && performance.now() < start + to * seconds * 1000) {
+      bytes = Math.min(bytes, memory());
+      await sleep(250);
+    }
+    return bytes;
   };
+  const measure = async () => {
+    settled = await lowest(1 / 3, 2 / 3);
+    ended = await lowest(2 / 3, 1);
+  };
+  let settled = 0;
+  let ended = 0;
 
   // Every task ends before the test does, so a failure cannot disturb the next one.
-  const tasks = [user(), user(), user(), user(), terminateWorkers(), settle()];
+  const tasks = [user(), user(), user(), user(), terminateWorkers(), measure()];
   await Promise.all(tasks.map((task) => task.catch((error) => failures.push(error))));
-  const growth = memory() - settled;
+  const growth = ended - settled;
 
   for (const seed of known.keys()) {
     await compare(seed);
   }
 
   console.log(
-    `${backend}: ${JSON.stringify(count)}, ${megabytes(settled)} MB halfway, ${megabytes(growth)} MB more at the end`,
+    `${backend}: ${JSON.stringify(count)}, at least ${megabytes(settled)} MB in the second third, ${megabytes(growth)} MB more in the last`,
   );
   return { wrong: [...wrong], failures, growth };
 }
