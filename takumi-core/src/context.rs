@@ -1,4 +1,4 @@
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
 
 use typed_builder::TypedBuilder;
 
@@ -17,14 +17,11 @@ use crate::{
   geometry::{ComputedLayout, Point},
   layout::inline::{GraphemeImages, InlineLayoutCache},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
-  style::{
-    AbsoluteColor, AppliedTextDecorations, ComputedStyle, MatchedStyleCache, SizingContext, Style,
-    StyleSheet,
-  },
+  style::{AbsoluteColor, AppliedTextDecorations, ComputedStyle, SizingContext, Style, StyleSheet},
 };
 
 /// What every context of one render shares.
-struct RenderShared {
+pub(crate) struct RenderShared {
   fonts: FontsSnapshot,
   images: Rc<HashMap<Arc<str>, ImageSource>>,
   grapheme_images: GraphemeImages,
@@ -33,7 +30,7 @@ struct RenderShared {
   font_families: ExpandedFamilies,
   font_fallback_map: FontFallbackMap,
   inline_cache: InlineLayoutCache,
-  matched_styles: MatchedStyleCache,
+
   time_ms: u64,
   /// What [`RenderContext::valid_until_ms`] returns.
   valid_until_ms: Rc<Cell<u64>>,
@@ -98,31 +95,32 @@ fn keyed_by_url(
 impl From<RenderContextInit> for RenderContext {
   fn from(init: RenderContextInit) -> Self {
     Self {
-      shared: Rc::new(RenderShared {
-        #[cfg(feature = "font-face")]
-        fonts: init.fonts.with_font_faces(
-          &init.stylesheet,
-          init.sizing.viewport,
-          init.cache.font_faces(),
-        ),
-        #[cfg(not(feature = "font-face"))]
-        fonts: init.fonts,
-        images: keyed_by_url(init.images),
-        grapheme_images: init.grapheme_images,
-        cache: init.cache,
-        stylesheet: init.stylesheet,
-        font_families: ExpandedFamilies::default(),
-        font_fallback_map: FontFallbackMap::default(),
-        inline_cache: InlineLayoutCache::default(),
-        matched_styles: MatchedStyleCache::default(),
-        time_ms: init.time_ms,
-        valid_until_ms: Rc::new(Cell::new(u64::MAX)),
-        draw_debug_border: init.draw_debug_border,
-        dither_gradients: init.dither_gradients,
+      resolved: Rc::new(ResolvedStyle {
+        shared: Rc::new(RenderShared {
+          #[cfg(feature = "font-face")]
+          fonts: init.fonts.with_font_faces(
+            &init.stylesheet,
+            init.sizing.viewport,
+            init.cache.font_faces(),
+          ),
+          #[cfg(not(feature = "font-face"))]
+          fonts: init.fonts,
+          images: keyed_by_url(init.images),
+          grapheme_images: init.grapheme_images,
+          cache: init.cache,
+          stylesheet: init.stylesheet,
+          font_families: ExpandedFamilies::default(),
+          font_fallback_map: FontFallbackMap::default(),
+          inline_cache: InlineLayoutCache::default(),
+          time_ms: init.time_ms,
+          valid_until_ms: Rc::new(Cell::new(u64::MAX)),
+          draw_debug_border: init.draw_debug_border,
+          dither_gradients: init.dither_gradients,
+        }),
+        sizing: init.sizing,
+        current_color: init.current_color,
+        style: Rc::unwrap_or_clone(init.style),
       }),
-      sizing: init.sizing,
-      current_color: init.current_color,
-      style: init.style,
       text_decorations: AppliedTextDecorations::default(),
       collapsed_borders: init.collapsed_borders,
       table_cell_style: None,
@@ -135,17 +133,30 @@ impl From<RenderContextInit> for RenderContext {
   }
 }
 
+/// The result of resolving declarations under a parent, shared across cache hits.
+#[derive(Clone)]
+pub struct ResolvedStyle {
+  pub(crate) shared: Rc<RenderShared>,
+  /// The inherited and cascaded properties.
+  pub style: ComputedStyle,
+  /// The bases for resolving lengths in this style.
+  pub sizing: SizingContext,
+  /// The computed value of currentColor.
+  pub current_color: AbsoluteColor,
+}
+
+impl Deref for RenderContext {
+  type Target = ResolvedStyle;
+  fn deref(&self) -> &ResolvedStyle {
+    &self.resolved
+  }
+}
+
 /// The style and resources available while constructing a box.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct RenderContext {
-  shared: Rc<RenderShared>,
-  /// The sizing context.
-  pub sizing: SizingContext,
-  /// What the `currentColor` value is resolved to.
-  pub current_color: AbsoluteColor,
-  /// The style after inheritance.
-  pub style: Rc<ComputedStyle>,
+  pub(crate) resolved: Rc<ResolvedStyle>,
   /// The decorations the box's text paints, from it and the boxes around it.
   pub(crate) text_decorations: AppliedTextDecorations,
   /// Whether this box is a table that collapses its borders, or one of its cells.
@@ -225,7 +236,7 @@ impl RenderContext {
   /// Takes the time of `host`, so what reads it here ends the host's hold too.
   #[cfg(feature = "svg")]
   pub(crate) fn share_clock(&mut self, host: &Self) {
-    if let Some(shared) = Rc::get_mut(&mut self.shared) {
+    if let Some(shared) = Rc::get_mut(&mut Rc::make_mut(&mut self.resolved).shared) {
       shared.time_ms = host.shared.time_ms;
       shared.valid_until_ms = Rc::clone(&host.shared.valid_until_ms);
     }
@@ -268,11 +279,6 @@ impl RenderContext {
     &self.shared.font_families
   }
 
-  /// Per-render cache of the styles boxes resolved from the declarations they matched.
-  pub(crate) fn matched_styles(&self) -> &MatchedStyleCache {
-    &self.shared.matched_styles
-  }
-
   /// The font `description` names, its fallback list shared across the render.
   pub(crate) fn font(&self, description: FontDescription) -> Font {
     Font {
@@ -290,10 +296,12 @@ impl RenderContext {
   /// https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/css/resolver/style_resolver.cc
   pub(crate) fn for_anonymous(parent: &Self) -> Self {
     Self {
-      shared: parent.shared.clone(),
-      sizing: parent.sizing.clone(),
-      current_color: parent.current_color,
-      style: Rc::new(ComputedStyle::for_anonymous(&parent.style, &parent.sizing)),
+      resolved: Rc::new(ResolvedStyle {
+        shared: Rc::clone(&parent.shared),
+        sizing: parent.sizing.clone(),
+        current_color: parent.current_color,
+        style: ComputedStyle::for_anonymous(&parent.style, &parent.sizing),
+      }),
       text_decorations: parent.text_decorations.clone(),
       collapsed_borders: parent.collapsed_borders,
       table_cell_style: parent.table_cell_style.clone(),
@@ -307,23 +315,30 @@ impl RenderContext {
 
   pub(crate) fn from_parent(
     parent: &Self,
-    style: impl Into<Rc<ComputedStyle>>,
+    style: ComputedStyle,
     sizing: SizingContext,
     current_color: AbsoluteColor,
   ) -> Self {
-    let style = style.into();
+    Self::from_resolved(
+      parent,
+      Rc::new(ResolvedStyle {
+        shared: Rc::clone(&parent.shared),
+        style,
+        sizing,
+        current_color,
+      }),
+    )
+  }
 
+  pub(crate) fn from_resolved(parent: &Self, resolved: Rc<ResolvedStyle>) -> Self {
     Self {
-      shared: parent.shared.clone(),
       text_decorations: parent.text_decorations.for_child(
         &parent.style,
-        &style,
-        &sizing,
-        current_color,
+        &resolved.style,
+        &resolved.sizing,
+        resolved.current_color,
       ),
-      sizing,
-      current_color,
-      style,
+      resolved,
       collapsed_borders: false,
       table_cell_style: parent.table_cell_style.clone(),
       is_rule: false,
@@ -336,7 +351,7 @@ impl RenderContext {
 
   /// The style to change in place, copied first when another box shares it.
   pub(crate) fn style_mut(&mut self) -> &mut ComputedStyle {
-    Rc::make_mut(&mut self.style)
+    &mut Rc::make_mut(&mut self.resolved).style
   }
 
   /// Blockifies `display`, leaving a shared style shared when it is already block-level.

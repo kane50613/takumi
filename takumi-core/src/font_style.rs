@@ -17,7 +17,7 @@ use crate::{
   resources::font::PrimaryFontMetrics,
   shadow::SizedShadow,
   style::{
-    Color, ComputedStyle, FontFamily, FontFamilyToken, FontVariantCaps,
+    AbsoluteColor, Color, ComputedStyle, FontFamily, FontFamilyToken, FontVariantCaps,
     LineHeight as CssLineHeight, SizingContext,
   },
 };
@@ -130,9 +130,18 @@ impl SizedFontStyle<'_> {
 }
 
 #[inline]
-fn resolved_text_shadows(
+pub(crate) fn stroke_width(style: &ComputedStyle, sizing: &SizingContext) -> f32 {
+  style
+    .misc_inherited1_data
+    .webkit_text_stroke_width
+    .as_ref()
+    .map_or(0.0, |width| width.to_px(sizing, sizing.font_size))
+}
+
+pub(crate) fn resolved_text_shadows(
   style: &ComputedStyle,
-  context: &RenderContext,
+  sizing: &SizingContext,
+  current_color: AbsoluteColor,
 ) -> SmallVec<[SizedShadow; 4]> {
   style
     .misc_inherited1_data
@@ -144,9 +153,9 @@ fn resolved_text_shadows(
         .map(|shadow| {
           SizedShadow::from_text_shadow(
             shadow,
-            &context.sizing,
-            context.current_color,
-            Size::new(context.sizing.font_size, context.sizing.font_size),
+            sizing,
+            current_color,
+            Size::new(sizing.font_size, sizing.font_size),
           )
         })
         .collect()
@@ -234,12 +243,7 @@ impl<'s> SizedFontStyle<'s> {
       parent: style,
       font_family: context.expand_font_family(&style.inherited_data.font_family),
       caps: style.inherited_data.font_variant_caps,
-      stroke_width: style
-        .misc_inherited1_data
-        .webkit_text_stroke_width
-        .clone()
-        .unwrap_or_default()
-        .to_px(&context.sizing, context.sizing.font_size),
+      stroke_width: stroke_width(style, &context.sizing),
       letter_spacing: style
         .inherited_data
         .letter_spacing
@@ -248,7 +252,7 @@ impl<'s> SizedFontStyle<'s> {
         .inherited_data
         .word_spacing
         .to_px(&context.sizing, context.sizing.font_size),
-      text_shadow: resolved_text_shadows(style, context),
+      text_shadow: resolved_text_shadows(style, &context.sizing, context.current_color),
       color: style
         .misc_inherited1_data
         .webkit_text_fill_color

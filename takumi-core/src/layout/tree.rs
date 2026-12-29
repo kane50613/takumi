@@ -23,7 +23,7 @@ use crate::layout::widget::{
 #[cfg(feature = "fragmentation")]
 use crate::style::rules::page_rule::PageContext;
 use crate::{
-  context::RenderContext,
+  context::{RenderContext, ResolvedStyle},
   font_style::SizedFontStyle,
   fonts::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList},
   form_control::{ControlPart, is_drop_down_select, text_content},
@@ -63,9 +63,9 @@ use crate::{
     AbsoluteColor, Affine, AnimationOrigin, BackgroundImage, BackgroundImages, CascadeOrigin,
     CascadeSource, ColorInput, ComputedStyle, ComputedValue, ContainerName, ContainerType,
     ContentItem, ContentValue, Direction, Display, ElementAnimations, Float, FontUnits,
-    LangAttribute, Length, LineHeight, LonghandId, MatchedStyleKey, Position, PropertyMask,
-    Registrations, SizingContext, Style as NodeStyle, StyleDeclaration, StyleDeclarationBlock,
-    TextAlign, UnicodeBidi, WhiteSpaceCollapse,
+    LangAttribute, Length, LineHeight, LonghandId, MatchedStyleCache, MatchedStyleKey, Position,
+    PropertyMask, Registrations, SizingContext, Style as NodeStyle, StyleDeclaration,
+    StyleDeclarationBlock, TextAlign, UnicodeBidi, WhiteSpaceCollapse,
   },
   viewport::ColorScheme,
 };
@@ -2463,6 +2463,7 @@ impl RenderNode {
     list_item_counts: &mut ListItemCounts,
   ) -> Self {
     let mut walk = TreeWalk {
+      styles: MatchedStyleCache::default(),
       matched_declarations,
       containers,
       source_cursor: 0,
@@ -2860,6 +2861,7 @@ fn drop_collapsible_boundary_whitespace(
 /// declarations by source order, the query containers by source order, the next source order, the
 /// counters in scope, and the item count of each list that numbers its items from it.
 struct TreeWalk<'a, 'm> {
+  styles: MatchedStyleCache,
   matched_declarations: &'a [NodeMatchedDeclarations<'m>],
   containers: Option<&'a QueryContainers>,
   source_cursor: usize,
@@ -2949,8 +2951,12 @@ impl PendingRenderNode {
 
     walk.source_cursor += 1;
     let is_rule = node.is_rule();
-    let (style, sizing, current_color) =
-      parent_context.resolve_child_style(&mut node, source_order, walk.matched_declarations);
+    let resolved = parent_context.resolve_child_style(
+      &mut node,
+      source_order,
+      walk.matched_declarations,
+      Some(&mut walk.styles),
+    );
     // A textarea's value is its text content, which its children stop carrying once taken.
     if node.is_element(HtmlTag::Textarea) && matches!(node.kind, NodeKind::Container { .. }) {
       walk.source_cursor += node.subtree_len() - 1;
@@ -2963,7 +2969,7 @@ impl PendingRenderNode {
     let children_is_some = children.is_some();
     let children = children.map_or_else(Vec::new, <[Node]>::into_vec);
     let shown_child = shown_child(&node, &children);
-    let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
+    let mut context = RenderContext::from_resolved(parent_context, resolved);
 
     context.is_rule = is_rule;
     if let Some(mut control) = node.metadata.control {
@@ -2990,8 +2996,9 @@ impl PendingRenderNode {
       .map(|container| {
         let mut container_context = context.clone();
 
-        container_context.sizing.container_size =
-          container.size_within(context.sizing.container_size);
+        Rc::make_mut(&mut container_context.resolved)
+          .sizing
+          .container_size = container.size_within(context.sizing.container_size);
         container_context
       });
     let display = context.style.base_data.display;
@@ -3346,7 +3353,7 @@ impl RenderContext {
     // Registrations come only from this render's stylesheet, so a style that carries any carries
     // them all, and its descendants take them through `inherited`.
     let mut style = if self.style.custom_properties.has_registrations() {
-      Cow::Borrowed(self.style.as_ref())
+      Cow::Borrowed(&self.style)
     } else {
       self.registered_inherited_style()
     };
@@ -3395,7 +3402,8 @@ impl RenderContext {
     node: &mut Node,
     source_order: usize,
     matched_declarations: &[NodeMatchedDeclarations<'_>],
-  ) -> (Rc<ComputedStyle>, SizingContext, AbsoluteColor) {
+    cache: Option<&mut MatchedStyleCache>,
+  ) -> Rc<ResolvedStyle> {
     let default_matched = MatchedDeclarationsView::default();
     let matched = matched_declarations
       .get(source_order)
@@ -3419,20 +3427,21 @@ impl RenderContext {
 
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
-    let key =
-      (layers.is_preset_only() && !is_document_root && self.sizing.current_color_read.is_none())
-        .then(|| {
-          MatchedStyleKey::new(
-            matched,
-            layers.direction.isolate,
-            &self.sizing,
-            self.current_color,
-          )
-        });
-    let cache = self.matched_styles();
+    let key = (cache.is_some()
+      && layers.is_preset_only()
+      && !is_document_root
+      && self.sizing.current_color_read.is_none())
+    .then(|| {
+      MatchedStyleKey::new(
+        matched,
+        layers.direction.isolate,
+        &self.sizing,
+        self.current_color,
+      )
+    });
 
-    if let Some(key) = &key
-      && let Some(resolved) = cache.get(key, &self.style, &self.sizing, layers.preset.as_deref())
+    if let (Some(cache), Some(key)) = (cache.as_deref(), &key)
+      && let Some(resolved) = cache.get(key, self, layers.preset.as_deref())
     {
       return resolved;
     }
@@ -3440,12 +3449,17 @@ impl RenderContext {
     let preset = key.as_ref().and(layers.preset.clone());
     let (style, sizing, current_color) =
       self.resolve_uncached_child_style(layers, matched, is_document_root);
-    let style = Rc::new(style);
+    let resolved = Rc::new(ResolvedStyle {
+      shared: Rc::clone(&self.shared),
+      style,
+      sizing,
+      current_color,
+    });
 
     // A style an animation or a query container decided holds for this box alone.
-    if let Some(key) = key
-      && style.misc1_data.animation_name.is_empty()
-      && !sizing.container_read.get()
+    if let (Some(cache), Some(key)) = (cache, key)
+      && resolved.style.misc1_data.animation_name.is_empty()
+      && !resolved.sizing.container_read.get()
     {
       let inherits_explicitly = matched.inherits_explicitly()
         || preset
@@ -3454,15 +3468,14 @@ impl RenderContext {
 
       cache.insert(
         key,
-        Rc::clone(&self.style),
-        self.sizing.clone(),
+        Rc::clone(&self.resolved),
         preset,
         inherits_explicitly,
-        (Rc::clone(&style), sizing.clone(), current_color),
+        Rc::clone(&resolved),
       );
     }
 
-    (style, sizing, current_color)
+    resolved
   }
 
   /// Resolves a child's style and sizing from its style layers and matched declarations.
@@ -3811,12 +3824,13 @@ impl PageContext {
     ) else {
       return Self::default();
     };
-    let (style, sizing, current_color) = parent_context.resolve_child_style(
+    let resolved = parent_context.resolve_child_style(
       &mut initial_containing_block.without_children_keeping_direction(),
       0,
       &matched,
+      None,
     );
-    let context = RenderContext::from_parent(parent_context, style, sizing, current_color);
+    let context = RenderContext::from_resolved(parent_context, resolved);
     let mut source_order = 1;
 
     for root in initial_containing_block.children().unwrap_or_default() {
@@ -3860,22 +3874,18 @@ impl PageContext {
     source_order: usize,
     matched: &[NodeMatchedDeclarations<'_>],
   ) -> Self {
-    let (style, sizing, current_color) = context.resolve_child_style(
+    let resolved = context.resolve_child_style(
       &mut root.without_children_keeping_direction(),
       source_order,
       matched,
+      None,
     );
 
-    if style.base_data.display == Display::None {
+    if resolved.style.base_data.display == Display::None {
       return Self::of_hidden_root();
     }
 
-    Self::of_root_context(RenderContext::from_parent(
-      context,
-      style,
-      sizing,
-      current_color,
-    ))
+    Self::of_root_context(RenderContext::from_resolved(context, resolved))
   }
 }
 
@@ -4842,8 +4852,8 @@ mod tests {
     let second = rows[1].children.as_deref().expect("cells");
 
     assert!(Rc::ptr_eq(
-      &first[0].context.style,
-      &second[0].context.style
+      &first[0].context.resolved,
+      &second[0].context.resolved
     ));
     assert_eq!(
       first[1].context.style.box_data.width,

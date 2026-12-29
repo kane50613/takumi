@@ -7,7 +7,7 @@ use crate::{
     border::BorderProperties,
     contoured_rect::{Corner, append_inset_contour, has_round_curvature},
   },
-  style::Sides,
+  style::{ComputedStyle, Sides, SizingContext},
 };
 
 /// A rounded-rect clip region: its corner geometry (radii after any inset or
@@ -202,36 +202,27 @@ pub struct OutlineGeometry {
 }
 
 impl OutlineGeometry {
-  /// The outline a box paints, decided as Blink's `ComputedStyle::HasOutline`.
-  pub(crate) fn painted(context: &RenderContext, size: Size<f32>) -> Option<Self> {
-    let style = &context.style;
-    let width = style
-      .misc3_data
-      .outline_width
-      .to_used_px(&context.sizing)
-      .max(0.0);
-
+  pub(crate) fn dimensions(
+    style: &ComputedStyle,
+    sizing: &SizingContext,
+    size: Size<f32>,
+  ) -> Option<(f32, f32)> {
+    let width = style.misc3_data.outline_width.to_used_px(sizing).max(0.0);
     if width <= 0.0 || !style.misc_data.outline_style.is_rendered() {
       return None;
     }
-    Some(Self::of(context, size))
-  }
-
-  /// The outline ring's border geometry and how far it grows past the border box, whether or not
-  /// it paints.
-  fn of(context: &RenderContext, size: Size<f32>) -> Self {
-    let style = &context.style;
-    let width = style
-      .misc3_data
-      .outline_width
-      .to_used_px(&context.sizing)
-      .max(0.0);
     let offset = style
       .misc3_data
       .outline_offset
-      .to_border_px(&context.sizing, size.width);
+      .to_border_px(sizing, size.width);
+    Some((width, offset))
+  }
 
-    Self::ring(
+  /// The outline a box paints, decided as Blink's ComputedStyle::HasOutline.
+  pub(crate) fn painted(context: &RenderContext, size: Size<f32>) -> Option<Self> {
+    let style = &context.style;
+    let (width, offset) = Self::dimensions(style, &context.sizing, size)?;
+    Some(Self::ring(
       size,
       offset,
       BorderProperties {
@@ -249,7 +240,7 @@ impl OutlineGeometry {
         shape: BorderProperties::resolve_shape_part(context),
         collapsed: false,
       },
-    )
+    ))
   }
 
   /// The ring `border` draws `offset` past a box of `size`, `border` holding the outline's width,

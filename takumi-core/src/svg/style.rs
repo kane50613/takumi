@@ -108,7 +108,7 @@ impl<'a> StyleResolver<'a> {
               .noting_current_color_reads(Rc::clone(&current_color_read)),
           )
           .current_color(host.current_color)
-          .style(Rc::clone(&host.style))
+          .style(host.style.clone())
           .cache(host.cache().clone())
           .stylesheet(Arc::clone(page))
           .build();
@@ -165,20 +165,19 @@ impl<'a> StyleResolver<'a> {
   /// The context of the element at `index` inheriting from `parent`.
   pub(super) fn resolve(&self, index: usize, parent: &RenderContext) -> RenderContext {
     let mut shell = self.nodes[index].styling_clone();
-    let (mut style, sizing, current_color) =
-      parent.resolve_child_style(&mut shell, index, &self.matched);
+    let mut resolved = parent.resolve_child_style(&mut shell, index, &self.matched, None);
 
     if self.inline && index == 0 {
       let host = &self.root_context.style;
 
       for property in ROOT_BOX_EFFECTS {
         if !host.is_initial_longhand(property) {
-          Rc::make_mut(&mut style).reset_longhand(property);
+          Rc::make_mut(&mut resolved).style.reset_longhand(property);
         }
       }
     }
 
-    RenderContext::from_parent(parent, style, sizing, current_color)
+    RenderContext::from_resolved(parent, resolved)
   }
 
   /// The context of the element at `index` where it stands in the document, inheriting along its

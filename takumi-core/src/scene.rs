@@ -27,7 +27,7 @@ use crate::{
   painter::{BoxPainter, OwnContent},
   shadow::SizedShadow,
   sort_key::{sort_by, sort_by_key},
-  style::{Affine, BlurType, ComputedStyle, Display, Float, expand_filter_bounds},
+  style::{Affine, BlurType, ComputedStyle, Display, Float, SizingContext, expand_filter_bounds},
   viewport::Viewport,
 };
 
@@ -1831,34 +1831,39 @@ fn filter_bounds(
 }
 
 /// How far box shadows and the outline reach past the border box, in local px.
-pub(crate) fn box_ink_reach(context: &RenderContext, size: Size<f32>) -> f32 {
+pub(crate) fn box_ink_reach(
+  context: &RenderContext,
+  sizing: &SizingContext,
+  size: Size<f32>,
+) -> f32 {
   let shadows = context.style.misc1_data.box_shadow.iter().flatten();
   let shadow_reach = shadows
     .filter(|shadow| !shadow.inset)
     .map(|shadow| {
       shadow_reach(&SizedShadow::from_box_shadow(
         shadow,
-        &context.sizing,
+        sizing,
         context.current_color,
         size,
       ))
     })
     .fold(0.0_f32, f32::max);
-  let outline_reach =
-    OutlineGeometry::painted(context, size).map_or(0.0, |outline| outline.grow.max(0.0));
+  let outline_reach = OutlineGeometry::dimensions(&context.style, sizing, size)
+    .map_or(0.0, |(width, offset)| (width + offset).max(0.0));
 
   shadow_reach.max(outline_reach)
 }
 
 /// How far text shadows and the text stroke reach past glyph ink, in local px.
 pub(crate) fn text_ink_reach(font_style: &SizedFontStyle) -> f32 {
-  let shadow_reach = font_style
-    .text_shadow
+  text_shadow_reach(&font_style.text_shadow, font_style.stroke_width)
+}
+
+pub(crate) fn text_shadow_reach(shadows: &[SizedShadow], stroke: f32) -> f32 {
+  shadows
     .iter()
     .map(shadow_reach)
-    .fold(0.0_f32, f32::max);
-
-  shadow_reach.max(font_style.stroke_width)
+    .fold(stroke.max(0.0), f32::max)
 }
 
 /// Grows `bounds` by `reach` local px on every side, taking the transform's per-axis envelope.
@@ -2021,7 +2026,7 @@ fn compute_node_paint_bounds(
 ) -> Option<SceneBounds> {
   let mut bounds = box_visual_rect(
     layout.size,
-    box_ink_reach(&node.context, layout.size),
+    box_ink_reach(&node.context, &node.context.sizing, layout.size),
     paint_offset,
     transform,
   );
