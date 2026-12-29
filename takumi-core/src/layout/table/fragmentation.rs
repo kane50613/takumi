@@ -108,7 +108,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   /// Blink's `TableChildIterator`: the captions and sections this fragment resumes or starts, top
   /// captions first and bottom captions last, with the tokens they resume at.
   pub(super) fn child_entries(&self) -> Vec<(TableChild, ChildBreakToken)> {
-    let structure = Rc::clone(&self.structure);
+    let structure = &self.structure;
     let caption_side = |index: usize| {
       self
         .tree
@@ -129,21 +129,7 @@ impl TableLayoutAlgorithm<'_, '_> {
       )
       .collect();
 
-    self
-      .resumed_child_entries(
-        children
-          .iter()
-          .map(|child| child.node(&structure))
-          .collect(),
-      )
-      .into_iter()
-      .filter_map(|(node, token)| {
-        children
-          .iter()
-          .find(|child| child.node(&structure) == node)
-          .map(|&child| (child, token))
-      })
-      .collect()
+    self.resumed_child_entries(children)
   }
 }
 
@@ -168,12 +154,18 @@ impl TableLayoutAlgorithm<'_, '_> {
     margins.bottom = logical.block_end;
   }
 
-  fn resumed_child_entries(&self, children: Vec<NodeId>) -> Vec<(NodeId, ChildBreakToken)> {
+  fn resumed_child_entries(&self, children: Vec<TableChild>) -> Vec<(TableChild, ChildBreakToken)> {
     let break_token = self
       .tree
       .without_out_of_flow_tokens(self.input.break_token.as_ref());
 
-    BlockChildIterator::new(children.into(), break_token.as_deref()).collect()
+    BlockChildIterator::new(
+      &children,
+      |child| child.node(&self.structure),
+      break_token.as_deref(),
+    )
+    .map(|(index, token)| (children[index], token))
+    .collect()
   }
 
   /// Blink's `FragmentIndex` of the table fragment this layout makes.
@@ -625,7 +617,7 @@ impl TableLayoutAlgorithm<'_, '_> {
   ) {
   }
 
-  fn resumed_child_entries(&self, children: Vec<NodeId>) -> Vec<(NodeId, ChildBreakToken)> {
+  fn resumed_child_entries(&self, children: Vec<TableChild>) -> Vec<(TableChild, ChildBreakToken)> {
     children.into_iter().map(|child| (child, ())).collect()
   }
 

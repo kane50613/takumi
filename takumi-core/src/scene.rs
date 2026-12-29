@@ -1,38 +1,47 @@
 //! Backend-agnostic paint scene: the stacking-context tree that decides paint order, grouping, and
 //! bounds.
 
+mod bounds;
+#[cfg(feature = "fragmentation")]
+mod pages;
+mod stacking_context;
+
 #[cfg(all(test, feature = "fragmentation"))]
 use crate::layout::tree::OrderedChild;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+#[cfg(feature = "fragmentation")]
+use crate::painter::{LineItem, OwnContent};
 use crate::{
-  context::ResolvedStyle,
   error::{Error, Result},
-  font_style::SizedFontStyle,
-  geometry::{ComputedLayout, NodeId, Point, Size, transformed_rect_extents},
+  geometry::{ComputedLayout, NodeId, Point, Size},
   layout::{
-    decoration::OutlineGeometry,
-    inline::{FragmentItems, InkBox, OutlineOrder},
+    inline::{FragmentItems, OutlineOrder},
     layout_view::LayoutView,
     tree::{ContainingBlocks, LayoutResults, RenderNode, StitchedFragment},
   },
-  paint_chunk::PaintChunk,
   paint_property::{
-    ClipId, ContainerContents, EffectKind, LineClampFloatClip, NodeProperties, PropertyState,
-    PropertyTrees,
+    ClipId, ContainerContents, LineClampFloatClip, NodeProperties, PropertyState, PropertyTrees,
   },
-  painter::{BoxPainter, OverflowClip, OwnContent},
-  shadow::SizedShadow,
+  painter::{BoxPainter, OverflowClip},
   sort_key::{sort_by, sort_by_key},
-  style::{Affine, BlurType, ComputedStyle, Display, Float, SizingContext, expand_filter_bounds},
+  style::{Affine, Display},
   viewport::Viewport,
 };
+pub use bounds::SceneBounds;
+pub(crate) use bounds::text_ink_reach;
 #[cfg(feature = "fragmentation")]
-use crate::{
-  layout::page_sizes::{PageSizer, PageSizes},
-  paint_chunk::ChunkPart,
-  painter::LineItem,
+pub(crate) use bounds::{box_ink_reach, has_inline_paint_content, text_shadow_reach};
+use bounds::{
+  compute_node_paint_bounds, filter_bounds, inline_outlines, merge_bounds, set_effect_bounds,
 };
+#[cfg(feature = "fragmentation")]
+pub(crate) use pages::scrollable_block_end;
+#[cfg(feature = "fragmentation")]
+pub use pages::{PageWindows, PagedScene, SceneRef};
+use stacking_context::PaintBucket;
+pub(crate) use stacking_context::{BoxPart, PaintPhase};
+pub use stacking_context::{PaintItem, PaintItemKind, StackingContextNode};
 
 /// A node's resolved paint inputs.
 #[derive(Clone)]
@@ -101,9 +110,6 @@ pub struct InlineLayer {
   /// The element's decoration id among the spans its block's inline content opens.
   pub(crate) span: usize,
   pub(crate) block_order: usize,
-  #[cfg(feature = "paint-tree")]
-  /// How far the element's path runs past its block's.
-  pub(crate) span_depth: usize,
   /// The union of its fragments' border boxes, placed in its block's border box.
   pub(crate) layout: ComputedLayout,
   /// The layout of its block's fragment, whose inline content it paints part of.
@@ -193,272 +199,6 @@ impl NodePaint {
   }
 }
 
-/// Device-space integer bounds of a node or stacking context's paint output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SceneBounds {
-  /// Left edge, inclusive; negative past the canvas's left edge.
-  pub left: i32,
-  /// Top edge, inclusive; negative past the canvas's top edge.
-  pub top: i32,
-  /// Right edge, exclusive.
-  pub right: i32,
-  /// Bottom edge, exclusive.
-  pub bottom: i32,
-}
-
-impl SceneBounds {
-  /// The pixels a rectangle of `size` at the origin covers under `transform`.
-  pub fn of_rect(size: Size<f32>, transform: Affine) -> Option<Self> {
-    let (min_x, min_y, max_x, max_y) = transformed_rect_extents(Point::ZERO, size, transform)?;
-    // Empty bounds mean "paints nothing"; None means "unknown" and forces full-viewport isolation.
-    Some(Self::enclosing(min_x, min_y, max_x, max_y))
-  }
-
-  /// The pixels these bounds cover once `transform` moves them.
-  pub fn mapped(self, transform: Affine) -> Option<Self> {
-    Self::of_rect(
-      Size {
-        width: self.right as f32 - self.left as f32,
-        height: self.bottom as f32 - self.top as f32,
-      },
-      transform * Affine::translation(self.left as f32, self.top as f32),
-    )
-  }
-
-  /// Whether the bounds enclose zero area.
-  pub fn is_empty(self) -> bool {
-    self.left >= self.right || self.top >= self.bottom
-  }
-
-  /// The pixels a rectangle from `(left, top)` to `(right, bottom)` touches, as
-  /// `gfx::ToEnclosingRect` rounds it.
-  pub fn enclosing(left: f32, top: f32, right: f32, bottom: f32) -> Self {
-    Self {
-      left: left.floor() as i32,
-      top: top.floor() as i32,
-      right: right.ceil() as i32,
-      bottom: bottom.ceil() as i32,
-    }
-  }
-
-  /// The smallest bounds holding both, as `gfx::Rect::Union` builds them.
-  pub fn union(self, other: Self) -> Self {
-    Self {
-      left: self.left.min(other.left),
-      top: self.top.min(other.top),
-      right: self.right.max(other.right),
-      bottom: self.bottom.max(other.bottom),
-    }
-  }
-}
-
-/// What a [`PaintItem`] paints.
-#[derive(Clone)]
-pub enum PaintItemKind {
-  /// A single node's paint inputs.
-  Node(NodePaint),
-  /// Index of a nested stacking context.
-  Context(usize),
-  /// A table's collapsed borders, which paint once its cells' backgrounds have, as Blink paints
-  /// them in the descendant block backgrounds phase.
-  CollapsedBorders(NodePaint),
-}
-
-/// A paint entry plus its z-index and source order, which together order it uniquely.
-#[derive(Clone)]
-pub struct PaintItem {
-  /// The node or nested stacking context to paint.
-  pub kind: PaintItemKind,
-  z_index: i32,
-  source_order: usize,
-  /// Whether an in-flow item paints whole with the content, as a flex or grid item does.
-  atomic: bool,
-}
-
-impl PaintItem {
-  fn z_order(&self) -> (i32, usize) {
-    (self.z_index, self.source_order)
-  }
-
-  /// What the item paints in a phase painting `part`: a nested context paints whole once.
-  pub(crate) fn part_in(&self, part: BoxPart) -> Option<BoxPart> {
-    match (&self.kind, part) {
-      (PaintItemKind::Node(_), part) => Some(part),
-      (PaintItemKind::CollapsedBorders(_), BoxPart::Content) => None,
-      (PaintItemKind::CollapsedBorders(_), part) => Some(part),
-      (PaintItemKind::Context(_), BoxPart::Whole) => Some(BoxPart::Whole),
-      (PaintItemKind::Context(_), BoxPart::Decorations) => (!self.atomic).then_some(BoxPart::Whole),
-      (PaintItemKind::Context(_), BoxPart::Content) => self.atomic.then_some(BoxPart::Whole),
-    }
-  }
-}
-
-#[derive(Clone, Copy)]
-/// The buckets of [CSS 2.1 Appendix E](https://www.w3.org/TR/CSS21/zindex.html) paint order.
-enum PaintBucket {
-  /// Negative `z-index`.
-  Negative,
-  /// In-flow, non-positioned boxes.
-  InFlow,
-  /// Non-positioned floats.
-  Float,
-  /// Positioned boxes and stacking contexts at `z-index: auto` or `0`, in tree order.
-  Positioned,
-  /// Positive `z-index`.
-  Positive,
-}
-
-#[derive(Default)]
-struct StackingBuckets {
-  negative: Vec<PaintItem>,
-  in_flow: Vec<PaintItem>,
-  floats: Vec<PaintItem>,
-  positioned: Vec<PaintItem>,
-  positive: Vec<PaintItem>,
-}
-
-impl StackingBuckets {
-  fn push(&mut self, bucket: PaintBucket, item: PaintItem) {
-    match bucket {
-      PaintBucket::Negative => self.negative.push(item),
-      PaintBucket::InFlow => self.in_flow.push(item),
-      PaintBucket::Float => self.floats.push(item),
-      PaintBucket::Positioned => self.positioned.push(item),
-      PaintBucket::Positive => self.positive.push(item),
-    }
-  }
-
-  /// Orders the z-indexed buckets; the others are pushed in tree order already.
-  fn sort(&mut self) {
-    sort_by_key(&mut self.negative, PaintItem::z_order);
-    sort_by_key(&mut self.positive, PaintItem::z_order);
-  }
-
-  /// Frees the room the buckets grew past their items: most boxes paint one item or none, and a
-  /// scene keeps them all until the render ends.
-  fn shrink_to_fit(&mut self) {
-    self.negative.shrink_to_fit();
-    self.in_flow.shrink_to_fit();
-    self.floats.shrink_to_fit();
-    self.positioned.shrink_to_fit();
-    self.positive.shrink_to_fit();
-  }
-
-  fn in_paint_order(&self) -> [&[PaintItem]; 5] {
-    [
-      &self.negative,
-      &self.in_flow,
-      &self.floats,
-      &self.positioned,
-      &self.positive,
-    ]
-  }
-}
-
-/// Which part of a box a [`PaintPhase`] paints.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BoxPart {
-  /// Everything the box paints.
-  Whole,
-  /// Its shadows, background and border.
-  Decorations,
-  /// Its text, replaced content and outline.
-  Content,
-}
-
-/// One phase of painting a stacking context.
-#[derive(Clone, Copy)]
-pub(crate) enum PaintPhase<'a> {
-  /// The context root's own content.
-  RootContent,
-  /// Items, each painting what [`PaintItem::part_in`] says for `part`.
-  Items(&'a [PaintItem], BoxPart),
-  /// The outlines of the in-flow boxes, then the root's own, before the children painting as
-  /// layers of their own, as Blink's `PaintLayerPainter::PaintLayerContents` paints them.
-  Outlines,
-}
-
-/// One stacking context: an optional root node and its descendants bucketed into CSS paint order.
-pub struct StackingContextNode {
-  /// The node that owns this context, one paint per fragment for the root of a paged scene.
-  roots: Vec<NodePaint>,
-  /// The canvas of each fragment of the root element, which only the scene's first context holds.
-  canvases: Vec<NodePaint>,
-  buckets: StackingBuckets,
-  paint_bounds: Option<SceneBounds>,
-}
-
-impl StackingContextNode {
-  /// The node that owns this context, if any (the synthetic root has none).
-  pub fn root(&self) -> Option<&NodePaint> {
-    self.roots.first()
-  }
-
-  /// Each fragment of the node that owns this context, in page order.
-  pub fn roots(&self) -> &[NodePaint] {
-    &self.roots
-  }
-
-  /// The canvases the root element's background paints, in page order.
-  pub(crate) fn canvases(&self) -> &[NodePaint] {
-    &self.canvases
-  }
-
-  /// The context's device-space paint bounds, once computed.
-  pub fn paint_bounds(&self) -> Option<SceneBounds> {
-    self.paint_bounds
-  }
-
-  /// Paint items grouped by stacking layer in paint order.
-  pub fn in_paint_order(&self) -> [&[PaintItem]; 5] {
-    self.buckets.in_paint_order()
-  }
-
-  /// The phases after the root's decorations, in [CSS 2.1 Appendix E](https://www.w3.org/TR/CSS21/zindex.html) order.
-  pub(crate) fn paint_phases(&self) -> [PaintPhase<'_>; 8] {
-    let buckets = &self.buckets;
-
-    [
-      PaintPhase::Items(&buckets.negative, BoxPart::Whole),
-      PaintPhase::Items(&buckets.in_flow, BoxPart::Decorations),
-      PaintPhase::Items(&buckets.floats, BoxPart::Whole),
-      PaintPhase::RootContent,
-      PaintPhase::Items(&buckets.in_flow, BoxPart::Content),
-      PaintPhase::Outlines,
-      PaintPhase::Items(&buckets.positioned, BoxPart::Whole),
-      PaintPhase::Items(&buckets.positive, BoxPart::Whole),
-    ]
-  }
-
-  fn with_root(root: Option<NodePaint>) -> Self {
-    Self {
-      roots: root.into_iter().collect(),
-      canvases: Vec::new(),
-      buckets: StackingBuckets::default(),
-      paint_bounds: None,
-    }
-  }
-
-  fn push_item(
-    &mut self,
-    bucket: PaintBucket,
-    kind: PaintItemKind,
-    z_index: i32,
-    source_order: usize,
-    atomic: bool,
-  ) {
-    self.buckets.push(
-      bucket,
-      PaintItem {
-        kind,
-        z_index,
-        source_order,
-        atomic,
-      },
-    );
-  }
-}
-
 /// Where a box's children start: the device transform and Blink's paint offset of the space
 /// their layout locations are measured in.
 #[derive(Clone, Copy)]
@@ -500,36 +240,6 @@ struct LayerVisit<'a> {
   block_clip: Option<ClipId>,
   /// The visits of the boxes inside it, as its block's children made them.
   inner: Vec<StackingContextBuildVisit<'a>>,
-}
-
-impl PaintBucket {
-  /// The bucket a child with `style` paints in, and its z-index there.
-  fn of(
-    style: &ComputedStyle,
-    is_flex_or_grid_item: bool,
-    creates_stacking_context: bool,
-  ) -> (Self, i32) {
-    let z = style.paint_order_z(is_flex_or_grid_item);
-
-    if z < 0 {
-      (Self::Negative, z)
-    } else if z > 0 {
-      (Self::Positive, z)
-    } else if creates_stacking_context
-      || style.participates_in_positioned_paint_bucket(is_flex_or_grid_item)
-    {
-      (Self::Positioned, 0)
-    } else if style.base_data.float != Float::None && !is_flex_or_grid_item {
-      (Self::Float, 0)
-    } else {
-      (Self::InFlow, 0)
-    }
-  }
-
-  /// Whether the bucket belongs to the nearest stacking context, not the nearest atomic box.
-  fn lifts(&self) -> bool {
-    matches!(self, Self::Negative | Self::Positioned | Self::Positive)
-  }
 }
 
 /// What a scene is built from.
@@ -985,7 +695,7 @@ fn build_layers(
         })),
       },
     );
-    let mut children = Vec::new();
+    let first_child = visits.len();
 
     for position in positions {
       let child = &layout_children[position];
@@ -1046,7 +756,7 @@ fn build_layers(
           None => node_properties.contents.clip,
         };
 
-        children.push(child_visit(
+        visits.push(child_visit(
           child_fragment_index,
           base,
           base_container,
@@ -1068,7 +778,10 @@ fn build_layers(
         }
       }
     }
-    visits.extend(nest_in_layers(layers, children));
+    if !layers.is_empty() {
+      let children = visits.split_off(first_child);
+      visits.extend(nest_in_layers(layers, children));
+    }
   }
 
   for context in &mut contexts {
@@ -1401,631 +1114,6 @@ impl FragmentChildren {
   }
 }
 
-/// The scene of every page stacked, which the windows of [`SceneRef`] are checked against.
-#[cfg(feature = "fragmentation")]
-pub struct PagedScene {
-  scene: Scene,
-  page_count: usize,
-}
-
-#[cfg(feature = "fragmentation")]
-impl PagedScene {
-  /// Lays `root` out on at most `max_pages` pages sized as `sizer` says and builds the scene of
-  /// them all.
-  pub fn lay_out(
-    root: RenderNode,
-    sizer: PageSizer,
-    max_pages: usize,
-    paint_bounds: bool,
-  ) -> Result<Self> {
-    let (results, sizes) = LayoutResults::compute_pages(&root, sizer, max_pages)?;
-    let page_count = sizes.len();
-    // A page the root starts after holds none of it.
-    let roots = page_roots(results.view(), &sizes, &(0..page_count).collect::<Vec<_>>());
-    let layers = build_layers(&root, results.view(), paint_bounds, &roots, None)?;
-    let scene = Scene::new(root, results, layers, sizes.size(0));
-
-    Ok(Self { scene, page_count })
-  }
-
-  /// The number of pages.
-  pub fn page_count(&self) -> usize {
-    self.page_count
-  }
-
-  /// The scene of every page stacked.
-  pub fn into_scene(self) -> Scene {
-    self.scene
-  }
-}
-
-/// The scene of some of a paged layout's root fragments, built from the layout so far. It borrows
-/// the tree and the layout instead of owning them, so painting one page does not keep the rest.
-#[cfg(feature = "fragmentation")]
-pub struct SceneRef<'a> {
-  /// The tree.
-  pub root: &'a RenderNode,
-  /// The layout.
-  pub results: LayoutView<'a>,
-  /// Its stacking contexts; the first is the synthetic root.
-  pub contexts: Vec<StackingContextNode>,
-  /// The clips and effects its boxes paint under.
-  pub properties: PropertyTrees,
-}
-
-#[cfg(feature = "fragmentation")]
-impl<'a> SceneRef<'a> {
-  /// The scene of the root's fragments on `pages`, which stack as in [`PagedScene`], provided
-  /// `pages` holds every page [`PageWindows`] names for it.
-  pub fn window(
-    root: &'a RenderNode,
-    layout: LayoutView<'a>,
-    sizes: &PageSizes,
-    pages: &[usize],
-    paint_bounds: bool,
-  ) -> Result<Self> {
-    let layers = build_layers(
-      root,
-      layout,
-      paint_bounds,
-      &page_roots(layout, sizes, pages),
-      None,
-    )?;
-
-    Ok(Self::of_layers(root, layout, layers))
-  }
-
-  /// The scene `layers` stacks.
-  pub(crate) fn of_layers(
-    root: &'a RenderNode,
-    layout: LayoutView<'a>,
-    layers: SceneLayers,
-  ) -> Self {
-    let SceneLayers {
-      contexts,
-      properties,
-    } = layers;
-
-    Self {
-      root,
-      results: layout,
-      contexts,
-      properties,
-    }
-  }
-
-  /// The scene as the painters read it.
-  pub fn view(&self) -> SceneView<'_> {
-    SceneView {
-      root: self.root,
-      results: self.results,
-      contexts: &self.contexts,
-      properties: &self.properties,
-    }
-  }
-}
-
-/// Blink's `BlockEndScrollableOverflow` of page `page`'s root fragment, which the paginated root
-/// adds pages for: how far down its boxes' border boxes reach once transformed, leaving out the
-/// boxes inside one that clips its overflow, and their line boxes with them. `None` when the page
-/// holds no root fragment.
-#[cfg(feature = "fragmentation")]
-pub(crate) fn scrollable_block_end(
-  root: &RenderNode,
-  layout: LayoutView<'_>,
-  sizes: &PageSizes,
-  page: usize,
-) -> Result<Option<f32>> {
-  let roots = page_roots(layout, sizes, &[page]);
-
-  if roots.is_empty() {
-    return Ok(None);
-  }
-
-  let layers = build_layers(root, layout, false, &roots, None)?;
-  let mut seen = FxHashSet::default();
-  let mut end = None::<f32>;
-
-  for chunk in PaintChunk::in_paint_order(&layers.contexts) {
-    let node = chunk.node;
-
-    if !seen.insert((node.node_id, node.fragment_index)) {
-      continue;
-    }
-
-    let mut clip = node.properties.border_box.clip;
-    let mut clipped = false;
-
-    while let Some(id) = clip {
-      let clip_node = layers.properties.clip(id);
-
-      clipped |= clip_node.clips_block_end();
-      clip = clip_node.parent;
-    }
-    if clipped {
-      continue;
-    }
-
-    let fragment = layout.fragment_layout(node.node_id, node.fragment_index)?;
-    let content = fragment.content_box_offset();
-    let lines = layout
-      .fragment_items(node.node_id, node.fragment_index)
-      .and_then(|items| {
-        let (first, last) = (items.line_boxes().first()?.0, items.line_boxes().last()?.1);
-
-        Some((
-          Point::new(content.x, content.y + first),
-          Size {
-            width: fragment.content_box_width(),
-            height: last - first,
-          },
-        ))
-      });
-    let reaches = [(Point::ZERO, fragment.size)]
-      .into_iter()
-      .chain(lines)
-      .filter_map(|(origin, size)| transformed_rect_extents(origin, size, node.transform))
-      .map(|(_, _, _, bottom)| bottom);
-
-    for bottom in reaches {
-      end = Some(end.map_or(bottom, |end| end.max(bottom)));
-    }
-  }
-
-  Ok(end)
-}
-
-#[cfg(feature = "fragmentation")]
-fn page_roots(layout: LayoutView<'_>, sizes: &PageSizes, pages: &[usize]) -> Vec<RootFragment> {
-  pages
-    .iter()
-    .filter_map(|&page| {
-      layout
-        .fragment_in(NodeId::ROOT, page)
-        .map(|fragment_index| RootFragment {
-          fragment_index,
-          paint_offset: sizes.origin(page),
-          container_size: sizes.size(page).map(Some),
-        })
-    })
-    .collect()
-}
-
-#[cfg(feature = "fragmentation")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PageReach {
-  Empty,
-  /// It paints between two heights.
-  Span {
-    top: i32,
-    bottom: i32,
-  },
-  /// A chunk's bounds are unknown, so it may paint on any page.
-  Unbounded,
-}
-
-#[cfg(feature = "fragmentation")]
-impl PageReach {
-  /// A point on a page boundary must reach both pages until the page window assigns it.
-  fn marker(y: f32) -> Self {
-    Self::Span {
-      top: (y.floor() as i32).saturating_sub(1),
-      bottom: (y.ceil() as i32).saturating_add(1),
-    }
-  }
-
-  fn union(self, other: Self) -> Self {
-    match (self, other) {
-      (Self::Empty, reach) | (reach, Self::Empty) => reach,
-      (Self::Unbounded, _) | (_, Self::Unbounded) => Self::Unbounded,
-      (
-        Self::Span { top, bottom },
-        Self::Span {
-          top: other_top,
-          bottom: other_bottom,
-        },
-      ) => Self::Span {
-        top: top.min(other_top),
-        bottom: bottom.max(other_bottom),
-      },
-    }
-  }
-
-  fn intersects(self, top: f32, bottom: f32) -> bool {
-    match self {
-      Self::Empty => false,
-      Self::Span {
-        top: reach_top,
-        bottom: reach_bottom,
-      } => (reach_top as f32) < bottom && (reach_bottom as f32) > top,
-      Self::Unbounded => true,
-    }
-  }
-}
-
-#[cfg(feature = "fragmentation")]
-impl SceneLayers {
-  /// How far down the scene paints. A chunk under a filter paints as far as the filter spreads it,
-  /// which the bounds of the effects around it hold.
-  fn reach(&self, markers: Option<(&RenderNode, LayoutView<'_>)>) -> PageReach {
-    let mut reach = PageReach::Empty;
-
-    for chunk in PaintChunk::in_paint_order(&self.contexts) {
-      let mut effect = chunk.state().effect;
-      let mut bounds = vec![chunk.node.paint_bounds];
-      if let Some((root, layout)) = markers
-        && chunk.part == ChunkPart::Content
-      {
-        let scene = SceneView {
-          root,
-          results: layout,
-          contexts: &self.contexts,
-          properties: &self.properties,
-        };
-
-        chunk.node.for_each_named_rect(scene, |_, origin, size, _| {
-          if !size.has_area() {
-            let (_, y) = chunk.node.transform.transform_point(origin.x, origin.y);
-            reach = reach.union(PageReach::marker(y));
-          }
-        });
-      }
-
-      while let Some(id) = effect {
-        let node = self.properties.effect(id);
-
-        bounds.push(node.bounds);
-        effect = node.parent;
-      }
-      for bounds in bounds {
-        match bounds {
-          None => return PageReach::Unbounded,
-          Some(bounds) if bounds.is_empty() => {}
-          Some(bounds) => {
-            reach = reach.union(PageReach::Span {
-              top: bounds.top,
-              bottom: bounds.bottom,
-            });
-          }
-        }
-      }
-    }
-    reach
-  }
-}
-
-/// Which root fragments paint on each page of a paged layout, kept up to date by [`Self::refresh`].
-#[cfg(feature = "fragmentation")]
-#[derive(Default)]
-pub struct PageWindows {
-  /// Whether a page also reaches the pages its named boxes without area land on.
-  markers: bool,
-  /// How far each page's root fragment paints.
-  reaches: Vec<PageReach>,
-  /// The pages each page's scene needs to paint the boxes they defer to its containing blocks.
-  needs: Vec<Vec<usize>>,
-  /// By out-of-flow box, the parents whose fragments pages visited, with those pages.
-  parents: FxHashMap<NodeId, Vec<(NodeId, usize)>>,
-  /// How many of the first pages were added once their fragments could no longer change.
-  stable: usize,
-  /// The layers that measured the last two pages, which the scene painting one of them is built
-  /// from instead of stacking the same boxes again.
-  measured: Vec<(usize, SceneLayers)>,
-}
-
-#[cfg(feature = "fragmentation")]
-impl PageWindows {
-  /// Whether to keep a page for the named boxes without area that a transform moves to another,
-  /// which only a caller that reports where they are needs.
-  pub fn with_markers(mut self, markers: bool) -> Self {
-    self.markers = markers;
-    self
-  }
-
-  /// Brings the pages up to the `sizes` laid out in `layout`, measuring again those added before
-  /// their fragments were final.
-  pub fn refresh(
-    &mut self,
-    root: &RenderNode,
-    layout: LayoutView<'_>,
-    sizes: &PageSizes,
-    final_pages: usize,
-  ) -> Result<()> {
-    let laid = sizes.len();
-    let stable = self.stable.min(self.reaches.len());
-
-    self.reaches.truncate(stable);
-    self.needs.truncate(stable);
-    self.measured.retain(|(page, _)| *page < stable);
-    self.parents.retain(|_, parents| {
-      parents.retain(|&(_, page)| page < stable);
-      !parents.is_empty()
-    });
-    while self.reaches.len() < laid {
-      self.add_page(root, layout, sizes)?;
-    }
-    self.stable = final_pages.min(laid);
-    Ok(())
-  }
-
-  /// How many pages are added.
-  pub fn page_count(&self) -> usize {
-    self.reaches.len()
-  }
-
-  /// Measures how far the next page's root fragment paints.
-  fn add_page(
-    &mut self,
-    root: &RenderNode,
-    layout: LayoutView<'_>,
-    sizes: &PageSizes,
-  ) -> Result<()> {
-    let page = self.reaches.len();
-    let mut trace = BuildTrace::default();
-    let layers = build_layers(
-      root,
-      layout,
-      true,
-      &page_roots(layout, sizes, &[page]),
-      Some(&mut trace),
-    )?;
-    let markers = self.markers.then_some((root, layout));
-    let mut reach = layers.reach(markers);
-    // Every fragment of a parent visits the boxes it hoists, so this page reaches those of the
-    // parents it visits itself.
-    let reached: FxHashSet<NodeId> = trace.out_of_flow.iter().map(|&(child, _)| child).collect();
-    // A box an earlier page's parent of it hoisted to a fragment of its containing block this page
-    // visited paints with this page, wherever the parent is.
-    let mut needs: Vec<usize> = trace
-      .containing_blocks
-      .iter()
-      .flat_map(|&(container, fragment_index)| {
-        let reached = &reached;
-
-        layout
-          .hoisted_children(container)
-          .filter(move |&child| {
-            !reached.contains(&child) && layout.fragments_in(child, fragment_index).next().is_some()
-          })
-          .filter_map(|child| self.parents.get(&child))
-          .flatten()
-          .filter(move |&&(parent, _)| parent != container)
-          .map(|&(_, source)| source)
-      })
-      .collect();
-
-    for (child, parent) in trace.out_of_flow {
-      self.parents.entry(child).or_default().push((parent, page));
-    }
-    needs.sort_unstable();
-    needs.dedup();
-    self.needs.push(needs);
-
-    if !self.needs[page].is_empty() {
-      let pages = self.pages_of(page);
-
-      reach = reach.union(
-        build_layers(root, layout, true, &page_roots(layout, sizes, &pages), None)?.reach(markers),
-      );
-    } else {
-      let measured = &mut self.measured;
-
-      if measured.len() == 2 {
-        measured.remove(0);
-      }
-      measured.push((page, layers));
-    }
-    self.reaches.push(reach);
-    Ok(())
-  }
-
-  /// Hands over the layers that measured the only page of `pages`, when they are still held.
-  pub(crate) fn take_measured(&mut self, pages: &[usize]) -> Option<SceneLayers> {
-    let &[page] = pages else {
-      return None;
-    };
-    let measured = &mut self.measured;
-    let at = measured.iter().position(|&(held, _)| held == page)?;
-
-    Some(measured.remove(at).1)
-  }
-
-  /// The pages, in order, whose root fragments a scene needs to paint page `page` as the scene of
-  /// every page would. A page not laid out yet has none.
-  pub fn pages_reaching(&self, sizes: &PageSizes, page: usize) -> Vec<usize> {
-    if page >= sizes.len() {
-      return Vec::new();
-    }
-
-    let top = sizes.top(page);
-    let bottom = top + sizes.size(page).height;
-    let reaching = self
-      .reaches
-      .iter()
-      .enumerate()
-      .filter(|(_, reach)| reach.intersects(top, bottom))
-      .map(|(page, _)| page);
-
-    self.with_needs(reaching)
-  }
-
-  /// How many of the first `drawn` pages no later scene paints from.
-  pub fn releasable_pages(
-    &mut self,
-    sizes: &PageSizes,
-    released: usize,
-    drawn: usize,
-    is_complete: impl Fn(NodeId) -> bool,
-  ) -> usize {
-    self.parents.retain(|&child, _| !is_complete(child));
-
-    let below = sizes.top(drawn.min(sizes.len()));
-    // [`Self::refresh`] measures the pages from `stable` on again.
-    let drawn = drawn.min(self.stable).min(self.reaches.len());
-    // A laid-out page can still need an earlier parent after the hoisted box ended.
-    let reaches = self.reaches.get(released..).unwrap_or_default();
-    let reaching = reaches
-      .iter()
-      .enumerate()
-      .filter(|(_, reach)| reach.intersects(below, f32::INFINITY))
-      .map(|(page, _)| released + page);
-    let parents = self.parents.values().flatten().map(|&(_, page)| page);
-
-    self
-      .with_needs(reaching.chain(parents))
-      .first()
-      .map_or(drawn, |&first| first.min(drawn))
-  }
-
-  /// The pages whose root fragments a scene needs to paint the root fragment of `page`.
-  pub fn pages_of(&self, page: usize) -> Vec<usize> {
-    self.with_needs([page])
-  }
-
-  /// `pages` and every page their scenes need, in order.
-  fn with_needs(&self, pages: impl IntoIterator<Item = usize>) -> Vec<usize> {
-    let mut visited = vec![false; self.needs.len()];
-    let mut included = Vec::new();
-    let mut stack: Vec<usize> = pages.into_iter().collect();
-
-    while let Some(page) = stack.pop() {
-      if !visited[page] {
-        visited[page] = true;
-        included.push(page);
-        stack.extend(&self.needs[page]);
-      }
-    }
-
-    included.sort_unstable();
-    included
-  }
-}
-
-/// Bounds each effect of `properties` by what paints under it, nested effects grown by their
-/// owners' filters first.
-fn set_effect_bounds(
-  root: &RenderNode,
-  contexts: &[StackingContextNode],
-  properties: &mut PropertyTrees,
-) {
-  let chunks = PaintChunk::in_paint_order(contexts);
-  let owners = PaintChunk::effect_owners(&chunks, properties);
-  let mut bounds = vec![(None, false); properties.effect_count()];
-
-  for chunk in &chunks {
-    if let Some(id) = chunk.state().effect {
-      let (union, unknown) = &mut bounds[id.index()];
-
-      match chunk.node.paint_bounds {
-        Some(node_bounds) => *union = merge_bounds(*union, Some(node_bounds)),
-        None => *unknown = true,
-      }
-    }
-  }
-
-  let ids: Vec<_> = properties.effect_ids().collect();
-
-  for &id in ids.iter().rev() {
-    let (union, unknown) = bounds[id.index()];
-    let grown = if properties.effect(id).kind == EffectKind::Filter {
-      match owners[id.index()].and_then(|owner| Some((owner, owner.resolve(root)?))) {
-        Some((owner, node)) => filter_bounds(union, &node.context, owner.transform),
-        None => union,
-      }
-    } else {
-      union
-    };
-
-    if let Some(parent) = properties.effect(id).parent {
-      let (parent_union, parent_unknown) = &mut bounds[parent.index()];
-
-      *parent_union = merge_bounds(*parent_union, grown);
-      *parent_unknown |= unknown;
-    }
-
-    properties.set_effect_bounds(
-      id,
-      (!unknown).then_some(grown).flatten(),
-      (!unknown).then_some(union).flatten(),
-    );
-  }
-}
-
-/// How far a shadow's ink reaches past the shape that casts it.
-fn shadow_reach(shadow: &SizedShadow) -> f32 {
-  shadow.offset_x.abs().max(shadow.offset_y.abs())
-    + shadow.spread_radius.max(0.0)
-    + BlurType::Shadow.extent(shadow.blur_radius)
-}
-
-/// `bounds` grown by what the node's filters write and read past them under `transform`, each
-/// axis outset in the layer the filters run in and mapped back through the transform left over.
-fn filter_bounds(
-  bounds: Option<SceneBounds>,
-  context: &ResolvedStyle,
-  transform: Affine,
-) -> Option<SceneBounds> {
-  let filters = &context.style.misc1_data.filter;
-
-  bounds.map(|bounds| expand_filter_bounds(filters, bounds, &context.sizing, transform))
-}
-
-/// How far box shadows and the outline reach past the border box, in local px.
-pub(crate) fn box_ink_reach(
-  context: &ResolvedStyle,
-  sizing: &SizingContext,
-  size: Size<f32>,
-) -> f32 {
-  let shadows = context.style.misc1_data.box_shadow.iter().flatten();
-  let shadow_reach = shadows
-    .filter(|shadow| !shadow.inset)
-    .map(|shadow| {
-      shadow_reach(&SizedShadow::from_box_shadow(
-        shadow,
-        sizing,
-        context.current_color,
-        size,
-      ))
-    })
-    .fold(0.0_f32, f32::max);
-  let outline_reach = OutlineGeometry::dimensions(&context.style, sizing, size)
-    .map_or(0.0, |(width, offset)| (width + offset).max(0.0));
-
-  shadow_reach.max(outline_reach)
-}
-
-/// How far text shadows and the text stroke reach past glyph ink, in local px.
-pub(crate) fn text_ink_reach(font_style: &SizedFontStyle) -> f32 {
-  text_shadow_reach(&font_style.text_shadow, font_style.stroke_width)
-}
-
-pub(crate) fn text_shadow_reach(shadows: &[SizedShadow], stroke: f32) -> f32 {
-  shadows
-    .iter()
-    .map(shadow_reach)
-    .fold(stroke.max(0.0), f32::max)
-}
-
-/// Grows `bounds` by `reach` local px on every side, taking the transform's per-axis envelope.
-fn outset_bounds(
-  bounds: Option<SceneBounds>,
-  reach: f32,
-  transform: Affine,
-) -> Option<SceneBounds> {
-  let mut bounds = bounds?;
-  if reach <= 0.0 {
-    return Some(bounds);
-  }
-
-  let pad_x = (reach * (transform.a.abs() + transform.c.abs())).ceil() as i32;
-  let pad_y = (reach * (transform.b.abs() + transform.d.abs())).ceil() as i32;
-  bounds.left = bounds.left.saturating_sub(pad_x);
-  bounds.top = bounds.top.saturating_sub(pad_y);
-  bounds.right = bounds.right.saturating_add(pad_x);
-  bounds.bottom = bounds.bottom.saturating_add(pad_y);
-  Some(bounds)
-}
-
 /// The visits of the `display: inline` elements painting as layers of their own on the lines of
 /// the block's fragment, in tree order.
 fn inline_layer_visits<'a>(
@@ -2043,13 +1131,9 @@ fn inline_layer_visits<'a>(
     .iter()
     .filter_map(|rect| {
       let owner = block.box_at(rect.span)?;
-      #[cfg(feature = "paint-tree")]
-      let span_depth = block.box_path(owner.order).skip(1).count();
       let layer = InlineLayer {
         span: rect.span,
         block_order: block.order,
-        #[cfg(feature = "paint-tree")]
-        span_depth,
         layout: ComputedLayout::new(
           rect.origin,
           rect.size,
@@ -2070,10 +1154,6 @@ fn nest_in_layers<'a>(
   layers: Vec<StackingContextBuildVisit<'a>>,
   children: Vec<StackingContextBuildVisit<'a>>,
 ) -> Vec<StackingContextBuildVisit<'a>> {
-  if layers.is_empty() {
-    return children;
-  }
-
   let mut layers: Vec<Option<StackingContextBuildVisit<'a>>> =
     layers.into_iter().map(Some).collect();
   let innermost = |layers: &[Option<StackingContextBuildVisit<'a>>], order: usize| {
@@ -2130,127 +1210,13 @@ fn in_visit_order<'a>(
   visits
 }
 
-/// Blink's `BoxFragmentPainter::VisualRect`: the box's ink overflow at `paint_offset`, enclosed in
-/// whole pixels of the space the box paints in, mapped to the canvas. `transform` maps the box's
-/// origin, so the box paints in `transform` moved back by `paint_offset`.
-/// <https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/paint/box_fragment_painter.cc>
-fn box_visual_rect(
-  size: Size<f32>,
-  reach: f32,
-  paint_offset: Point<f32>,
-  transform: Affine,
-) -> Option<SceneBounds> {
-  let reach = reach.max(0.0);
-  let left = (paint_offset.x - reach).floor();
-  let top = (paint_offset.y - reach).floor();
-  let right = (paint_offset.x + size.width + reach).ceil();
-  let bottom = (paint_offset.y + size.height + reach).ceil();
-  let (min_x, min_y, max_x, max_y) = transformed_rect_extents(
-    Point { x: left, y: top },
-    Size {
-      width: right - left,
-      height: bottom - top,
-    },
-    transform * Affine::translation(-paint_offset.x, -paint_offset.y),
-  )?;
-
-  Some(SceneBounds::enclosing(min_x, min_y, max_x, max_y))
-}
-
-fn compute_node_paint_bounds(
-  node: &RenderNode,
-  items: Option<&FragmentItems>,
-  layout: ComputedLayout,
-  transform: Affine,
-  paint_offset: Point<f32>,
-) -> Option<SceneBounds> {
-  let mut bounds = box_visual_rect(
-    layout.size,
-    box_ink_reach(&node.context, &node.context.sizing, layout.size),
-    paint_offset,
-    transform,
-  );
-  if !has_inline_paint_content(node) {
-    return bounds;
-  }
-
-  let font_style = SizedFontStyle::from_style(&node.context.style, &node.context);
-  if font_style.sizing.font_size == 0.0 {
-    return bounds;
-  }
-
-  let content_offset = layout.content_box_offset();
-  let inline_transform = Affine::translation(content_offset.x, content_offset.y) * transform;
-
-  let Some(items) = items else {
-    return bounds;
-  };
-  let placed = |ink: Option<InkBox>, transform| {
-    let (origin, size) = ink?.rect();
-
-    bounds_for_placed_rect(origin, size, transform)
-  };
-
-  bounds = merge_bounds(bounds, placed(items.ink.content, inline_transform));
-  bounds = merge_bounds(bounds, placed(items.ink.decorations, transform));
-
-  outset_bounds(
-    bounds,
-    items.span_ink_reach.max(text_ink_reach(&font_style)),
-    inline_transform,
-  )
-}
-
-pub(crate) fn has_inline_paint_content(node: &RenderNode) -> bool {
-  matches!(OwnContent::of(node), OwnContent::Inline(..))
-}
-
-/// The outlines of this block or the inline layer it contains.
-fn inline_outlines(
-  node: &RenderNode,
-  items: Option<&FragmentItems>,
-  span: Option<usize>,
-) -> Option<Vec<(usize, OutlineOrder)>> {
-  let items = items?;
-  items.outline_rects_in(span).first()?;
-
-  let block_in_inlines = items.block_in_inline_outlines();
-
-  // A layer paints only the block-in-inlines inside its own span.
-  Some(
-    block_in_inlines
-      .iter()
-      .copied()
-      .filter(|(id, _)| node.subtree().contains(id))
-      .collect(),
-  )
-}
-
-/// [`SceneBounds::of_rect`] for a rect at `origin` in `transform`'s space.
-fn bounds_for_placed_rect(
-  origin: Point<f32>,
-  size: Size<f32>,
-  transform: Affine,
-) -> Option<SceneBounds> {
-  SceneBounds::of_rect(size, Affine::translation(origin.x, origin.y) * transform)
-}
-
-fn merge_bounds(left: Option<SceneBounds>, right: Option<SceneBounds>) -> Option<SceneBounds> {
-  match (left, right) {
-    // Empty bounds paint nothing, so they never expand the union.
-    (Some(left), Some(right)) if left.is_empty() => Some(right),
-    (Some(left), Some(right)) if right.is_empty() => Some(left),
-    (Some(left), Some(right)) => Some(left.union(right)),
-    (Some(bounds), None) | (None, Some(bounds)) => Some(bounds),
-    (None, None) => None,
-  }
-}
-
 #[cfg(test)]
 mod tests {
   #[cfg(feature = "fragmentation")]
-  use super::{PageReach, PageSizes, PageWindows};
+  use super::{PageWindows, pages::PageReach};
   use super::{Scene, SceneBounds, merge_bounds};
+  #[cfg(feature = "fragmentation")]
+  use crate::layout::page_sizes::PageSizes;
   use crate::{
     geometry::{AvailableSpace, NodeId, Point, Size},
     layout::{inline::testing::render_tree, node::Node, tree::LayoutResults},

@@ -12,13 +12,14 @@ use crate::{
     layout_result::{LayoutResult, PlacedChild},
     logical_rect::LogicalSize,
     table::{
-      columns::span_inline_size,
+      columns::{ColumnLocation, span_inline_size},
       constraint_space_data::TableConstraintSpaceData,
       rows::{CellMeasure, RowBaselineTabulator, cell_block_size},
     },
     tree::LayoutTree,
   },
   layout_unit::LayoutUnit,
+  style::EmptyCells,
 };
 #[cfg(feature = "fragmentation")]
 use crate::{
@@ -26,7 +27,7 @@ use crate::{
     box_fragment_builder::BoxFragmentBuilder,
     break_token_algorithm_data::BreakTokenAlgorithmData,
     fragmentation_utils::{
-      IndexedBlockChildIterator, finish_fragmentation, fragment_index,
+      BlockChildIterator, finish_fragmentation, fragment_index,
       fragmentation_layout_input_for_child, is_break_inside, join_fragmentainer_break_values,
       setup_fragment_builder_for_fragmentation, setup_space_builder_for_fragmentation,
     },
@@ -34,6 +35,15 @@ use crate::{
   },
   style::BreakBetween,
 };
+
+/// Whether every column a cell spans is collapsed, which hides it.
+fn is_hidden_due_to_layout(locations: &[ColumnLocation], column: usize, colspan: usize) -> bool {
+  let Some(last) = locations.len().checked_sub(1) else {
+    return false;
+  };
+
+  (column.min(last)..=(column + colspan - 1).min(last)).all(|index| locations[index].is_collapsed)
+}
 
 /// What laying a row's cells out found.
 #[derive(Default)]
@@ -206,11 +216,17 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
         self.space.cache_slot,
       );
 
+      let render_node = self.tree.render_node(cell.node);
+      let has_content = render_node.has_table_cell_content();
+      space.is_hidden_due_to_layout = row_data.is_collapsed
+        || is_hidden_due_to_layout(&data.column_locations, cell.column, cell.colspan)
+        || (!data.structure.borders.is_collapsed
+          && render_node.context.style.inherited_data.empty_cells == EmptyCells::Hide
+          && !has_content);
       space.table_cell_alignment_baseline = row_baseline;
       self.setup_cell_space_for_fragmentation(&mut space, cell.node, encompasses_intrinsic_size);
 
       let result = self.lay_out_cell(cell.node, &space, &token);
-      let render_node = self.tree.render_node(cell.node);
       let padding = self.tree.padding(cell.node, Some(data.inline_size));
 
       placed.baselines.process_cell(
@@ -220,7 +236,7 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
         },
         cell.borders.bottom + padding.bottom,
         BlockContentAlignment::for_table_cell(&render_node.context.style),
-        render_node.has_table_cell_content(),
+        has_content,
         has_rowspan,
         constraint.has_descendant_that_depends_on_percentage_block_size,
       );
@@ -260,14 +276,9 @@ impl<'t, 'r> TableRowLayoutAlgorithm<'t, 'r> {
 #[cfg(feature = "fragmentation")]
 impl TableRowLayoutAlgorithm<'_, '_> {
   /// Blink's `BlockChildIterator` over the row's cells, by index in the row.
-  fn cell_entries(&self) -> IndexedBlockChildIterator {
-    let cells: Rc<[NodeId]> = self.data.structure.sections[self.section].rows[self.row]
-      .cells
-      .iter()
-      .map(|cell| cell.node)
-      .collect();
-
-    IndexedBlockChildIterator::new(cells, self.input.break_token.as_deref())
+  fn cell_entries(&self) -> BlockChildIterator {
+    let cells = &self.data.structure.sections[self.section].rows[self.row].cells;
+    BlockChildIterator::new(cells, |cell| cell.node, self.input.break_token.as_deref())
   }
 
   /// A cell's block size in this fragment: what the row gives it, less what its earlier fragments

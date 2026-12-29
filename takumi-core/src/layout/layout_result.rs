@@ -14,7 +14,7 @@ use crate::{
     layout_style::LayoutStyle,
     logical_rect::{LogicalOffset, LogicalSize},
     margin_strut::MarginStrut,
-    table::{HiddenParts, TableFragment},
+    table::TableFragment,
   },
   layout_unit::LayoutUnit,
   style::{BaselineSource, Direction},
@@ -291,7 +291,7 @@ pub(crate) struct PlacedChild {
 pub(crate) enum FragmentContent {
   Grid(Rc<GridGeometry>),
   Inline(Rc<FragmentItems>),
-  Table(Rc<(TableFragment, Rc<HiddenParts>)>),
+  Table(Rc<TableFragment>),
 }
 
 impl std::fmt::Debug for FragmentContent {

@@ -40,7 +40,6 @@ use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 struct InlineText<'t> {
   block: &'t RenderNode,
-  block_path: &'t [usize],
   lines: &'t InlineLines<'t>,
   /// Maps the block's border box onto the page.
   transform: Affine,
@@ -55,29 +54,30 @@ struct Placed<'n> {
   node: &'n RenderNode,
   layout: ComputedLayout,
   transform: Affine,
-  path: &'n [usize],
   parent: usize,
 }
 
 /// Builds a document's nodes and steps from laid-out scenes.
-pub(super) struct Walker {
+pub(super) struct Walker<'s> {
+  scene: &'s Scene,
   pub(super) fonts: FontTable,
   pub(super) nodes: Vec<PaintNode>,
   pub(super) steps: Vec<PaintStep>,
   pub(super) outlines: Outlines,
-  /// Each node's element path, `None` for a node without one.
-  paths: Vec<Option<Vec<usize>>>,
+  /// Preorder of the box that determines each node's place among its siblings.
+  orders: Vec<Option<usize>>,
 }
 
-impl Walker {
+impl<'s> Walker<'s> {
   /// A walker with `root` as its first node.
-  pub(super) fn new(root: Option<PaintNode>) -> Self {
+  pub(super) fn new(scene: &'s Scene, root: Option<PaintNode>) -> Self {
     let mut walker = Self {
       fonts: FontTable::default(),
       nodes: Vec::new(),
       steps: Vec::new(),
       outlines: Outlines::default(),
-      paths: Vec::new(),
+      scene,
+      orders: Vec::new(),
     };
 
     if let Some(root) = root {
@@ -86,9 +86,9 @@ impl Walker {
     walker
   }
 
-  /// Records `scene`, its element paths under `prefix`, chunk by chunk under their clips and
-  /// effects.
-  pub(super) fn scene(&mut self, scene: &Scene, prefix: &[usize]) -> Result<()> {
+  /// Records the chunks under their clips and effects.
+  pub(super) fn walk(&mut self) -> Result<()> {
+    let scene = self.scene;
     let chunks = PaintChunk::in_paint_order(&scene.contexts);
     let owners = PaintChunk::effect_owners(&chunks, &scene.properties);
     let paints: FxHashMap<usize, &NodePaint> = chunks
@@ -98,8 +98,6 @@ impl Walker {
     let mut conversion = ConversionContext::new(&scene.properties);
     let mut writer = StepWriter {
       walker: self,
-      scene,
-      prefix,
       owners: &owners,
       paints: &paints,
       boxes: FxHashMap::default(),
@@ -123,7 +121,6 @@ impl Walker {
     node: &RenderNode,
     (layout, inline_layer): (ComputedLayout, bool),
     transform: Affine,
-    path: Vec<usize>,
     text_clip: Option<&TextClip>,
     table: &TableDecorations,
   ) -> Result<usize> {
@@ -164,7 +161,7 @@ impl Walker {
       PaintNode {
         id,
         parent: None,
-        element: ElementInfo::of(node, path.clone()),
+        element: ElementInfo::of(&self.scene.root, node),
         transform: transform.to_cols_array(),
         width: size.width,
         height: size.height,
@@ -184,7 +181,7 @@ impl Walker {
           overflow_clip,
         },
       },
-      Some(path),
+      Some(node.order),
     );
 
     Ok(id)
@@ -209,7 +206,6 @@ impl Walker {
       layout,
       transform,
       parent,
-      ..
     } = placed;
     let context = &node.context;
     let offset = layout.content_box_offset();
@@ -302,12 +298,11 @@ impl Walker {
       node,
       layout,
       transform,
-      path,
       ..
     } = placed;
     let block = match content {
-      OwnContent::InlineLayer(block, layer, _) => (block, &path[..path.len() - layer.span_depth]),
-      _ => (node, path),
+      OwnContent::InlineLayer(block, ..) => block,
+      _ => node,
     };
     let font_style = content.font_style(&node.context);
     let Some(painted) = content.lay_out_inline(&font_style, layout) else {
@@ -330,11 +325,7 @@ impl Walker {
       },
     ) in painted.replaced_boxes()
     {
-      let Some(relative) = node.path_to(child) else {
-        continue;
-      };
       let node = child;
-      let box_path = [path, &relative].concat();
 
       let local = node.context.style.local_transform(
         layout.size.width,
@@ -342,14 +333,7 @@ impl Walker {
         &node.context.sizing,
       );
       let placed = transform * Affine::translation(offset.x, offset.y) * local;
-      let id = self.record_box(
-        node,
-        (layout, false),
-        placed,
-        box_path.clone(),
-        None,
-        &TableDecorations::None,
-      )?;
+      let id = self.record_box(node, (layout, false), placed, None, &TableDecorations::None)?;
       let (group, clip, outline) = match &self.nodes[id].kind {
         NodeKind::Box {
           effects,
@@ -378,7 +362,6 @@ impl Walker {
           node,
           layout,
           transform: placed,
-          path: &box_path,
           parent: id,
         },
         OwnContent::of(node),
@@ -399,20 +382,13 @@ impl Walker {
     Ok(())
   }
 
-  /// Records the inline content `painted` the box at `placed` paints of the block `block` at
-  /// `block_path`: each span fragment with a background or border as a box, then the text.
-  fn text(
-    &mut self,
-    placed: Placed<'_>,
-    (block, block_path): (&RenderNode, &[usize]),
-    painted: &PaintedInline<'_>,
-  ) {
+  /// Records each painted inline box and then the text of the block.
+  fn text(&mut self, placed: Placed<'_>, block: &RenderNode, painted: &PaintedInline<'_>) {
     let lines = painted.lines(|_| true);
     let (transform, frame) = painted.block_placement(placed.transform);
     let baselines = painted.line_baselines();
     let inline = InlineText {
       block,
-      block_path,
       lines: &lines,
       transform,
       frame,
@@ -443,8 +419,6 @@ impl Walker {
     parent: usize,
   ) -> Option<usize> {
     let InlineText {
-      block,
-      block_path,
       lines,
       transform,
       frame,
@@ -466,12 +440,7 @@ impl Walker {
       return None;
     }
 
-    let element_path = block
-      .path_to(fragment.owner())
-      .map(|relative| [block_path, &relative].concat());
-    let element = element_path
-      .clone()
-      .and_then(|element_path| ElementInfo::of(fragment.owner(), element_path));
+    let element = ElementInfo::of(&self.scene.root, fragment.owner());
     let size = Size {
       width: fragment.width,
       height: fragment.height,
@@ -504,8 +473,7 @@ impl Walker {
           overflow_clip: None,
         },
       },
-      // The span's path orders the box among its siblings; its parent is already set.
-      element_path,
+      Some(fragment.owner().order),
     );
     self.draw(id);
 
@@ -568,7 +536,6 @@ impl Walker {
   fn text_node(&mut self, inline: &InlineText<'_>, parent: usize) {
     let InlineText {
       block,
-      block_path,
       lines,
       transform,
       frame,
@@ -596,7 +563,7 @@ impl Walker {
 
         TextRun {
           text: run.text(),
-          element: ElementInfo::authored(block, run.element(), block_path),
+          element: ElementInfo::authored(&self.scene.root, block, run.element()),
           x: origin.x,
           y: origin.y,
           width: run.advance,
@@ -656,19 +623,18 @@ impl Walker {
     self.draw(id);
   }
 
-  /// Adds `node`, placed in the tree by its element `path` when its parent is not yet known.
-  fn add(&mut self, node: PaintNode, path: Option<Vec<usize>>) {
+  fn add(&mut self, node: PaintNode, order: Option<usize>) {
+    self.orders.push(order);
     self.nodes.push(node);
-    self.paths.push(path);
   }
 
-  /// Records what the box at `path` paints apart from its own decorations, such as a table's
+  /// Records what the box `owner` paints apart from its own decorations, such as a table's
   /// collapsed borders, as a node of its own inside the box's, and draws it.
   fn record_drawables(
     &mut self,
+    owner: usize,
     drawables: Vec<Drawable>,
     (size, transform): (Size<f32>, Affine),
-    path: Vec<usize>,
   ) {
     let id = self.nodes.len();
     let Size { width, height } = size;
@@ -676,7 +642,7 @@ impl Walker {
     self.add(
       PaintNode {
         id,
-        parent: None,
+        parent: Some(owner),
         element: None,
         transform: transform.to_cols_array(),
         width,
@@ -691,7 +657,7 @@ impl Walker {
           overflow_clip: None,
         },
       },
-      Some(path),
+      None,
     );
     self.draw(id);
   }
@@ -703,81 +669,45 @@ impl Walker {
     });
   }
 
-  /// Links every node to its parent and lists each box's children in document order. A box that
-  /// shares its path with an earlier one, such as a list item's marker, belongs to that box.
+  /// A box belongs to the closest recorded ancestor, or to the first box for the same
+  /// element when several paint it. Inline fragments already name their parent.
   pub(super) fn link(&mut self) {
-    let mut boxes: FxHashMap<&[usize], usize> = FxHashMap::default();
-
-    // A node with its parent already set, such as an inline span's fragment, keeps its path only
-    // for ordering, so it never becomes the parent of another node.
-    for (id, (node, path)) in self.nodes.iter().zip(&self.paths).enumerate() {
-      if let Some(path) = path
+    let mut boxes = FxHashMap::default();
+    for (node, &order) in self.nodes.iter().zip(&self.orders) {
+      if let Some(order) = order
         && node.parent.is_none()
       {
-        boxes.entry(path).or_insert(id);
+        boxes.entry(order).or_insert(node.id);
       }
     }
 
-    let parents: Vec<Option<usize>> = self
-      .nodes
-      .iter()
-      .zip(&self.paths)
-      .map(|(node, path)| {
-        if node.id == 0 {
-          return None;
-        }
-        if node.parent.is_some() {
-          return node.parent;
-        }
-
-        let path = path.as_deref().unwrap_or_default();
-
-        if let Some(&owner) = boxes.get(path)
-          && owner != node.id
-        {
-          return Some(owner);
-        }
-
-        Some(
-          (0..path.len())
-            .rev()
-            .find_map(|length| boxes.get(&path[..length]).copied())
-            .unwrap_or_default(),
-        )
-      })
-      .collect();
-
-    for (id, parent) in parents.into_iter().enumerate() {
-      self.nodes[id].parent = parent;
-      if let Some(parent) = parent {
-        self.nodes[parent].children.push(id);
-      }
-    }
-
-    let order: Vec<Vec<usize>> = self
-      .nodes
-      .iter()
-      .map(|node| {
-        self.paths[node.id]
-          .clone()
-          .or_else(|| node.parent.and_then(|parent| self.paths[parent].clone()))
+    let root = &self.scene.root;
+    for id in 1..self.nodes.len() {
+      let parent = self.nodes[id].parent.unwrap_or_else(|| {
+        root
+          .box_path(self.orders[id].unwrap_or(root.order))
+          .filter_map(|node| boxes.get(&node.order).copied())
+          .filter(|&owner| owner != id)
+          .last()
           .unwrap_or_default()
-      })
-      .collect();
+      });
+      self.nodes[id].parent = Some(parent);
+      self.nodes[parent].children.push(id);
+    }
 
     for node in &mut self.nodes {
-      sort_by(&mut node.children, |a, b| order[*a].cmp(&order[*b]));
+      let fallback = self.orders[node.id].unwrap_or(root.order);
+      let order = |id: &usize| self.orders[*id].unwrap_or(fallback);
+      sort_by(&mut node.children, |a, b| order(a).cmp(&order(b)));
     }
   }
 }
 
 /// A [`PropertySink`] turning a scene's chunks into steps.
 struct StepWriter<'w, 's> {
-  walker: &'w mut Walker,
-  scene: &'s Scene,
-  prefix: &'w [usize],
+  walker: &'w mut Walker<'s>,
   owners: &'w [Option<&'s NodePaint>],
-  /// Every box the chunks paint, by path.
+  /// Every box the chunks paint, by preorder.
   paints: &'w FxHashMap<usize, &'s NodePaint>,
   /// The node each box recorded as, by preorder.
   boxes: FxHashMap<usize, Option<usize>>,
@@ -793,7 +723,7 @@ impl StepWriter<'_, '_> {
       return node;
     }
 
-    let scene = self.scene;
+    let scene = self.walker.scene;
     let node = recorded(scene, paint)
       .and_then(|recorded| {
         let Some((node, layout)) = recorded else {
@@ -808,7 +738,6 @@ impl StepWriter<'_, '_> {
             node,
             (layout, paint.inline_layer.is_some()),
             paint.transform,
-            [self.prefix, &paint.path_in(&scene.root)].concat(),
             text_clip.as_ref(),
             &table,
           )
@@ -838,13 +767,14 @@ impl StepWriter<'_, '_> {
     let Some(node) = owner.and_then(|owner| self.node(owner)) else {
       return;
     };
+    let scene = self.walker.scene;
     let walker = &mut *self.walker;
 
     match chunk.part {
       ChunkPart::Canvas => {
         let Some(painter) = chunk
           .node
-          .resolve(&self.scene.root)
+          .resolve(&scene.root)
           .and_then(|root| BoxPainter::of_canvas(chunk.node, root))
         else {
           return;
@@ -857,9 +787,9 @@ impl StepWriter<'_, '_> {
         }
 
         walker.record_drawables(
+          node,
           recorder.finish(),
           (painter.layout().size, chunk.node.transform),
-          [self.prefix, &chunk.node.path_in(&self.scene.root)].concat(),
         );
       }
       ChunkPart::Decorations => {
@@ -868,7 +798,7 @@ impl StepWriter<'_, '_> {
         }
       }
       ChunkPart::Content => {
-        let result = recorded(self.scene, chunk.node).and_then(|recorded| {
+        let result = recorded(scene, chunk.node).and_then(|recorded| {
           let Some((render_node, layout)) = recorded else {
             return Ok(());
           };
@@ -878,10 +808,9 @@ impl StepWriter<'_, '_> {
               node: render_node,
               layout,
               transform: chunk.node.transform,
-              path: &[self.prefix, &chunk.node.path_in(&self.scene.root)].concat(),
               parent: node,
             },
-            OwnContent::of_paint(self.scene.view(), render_node, chunk.node),
+            OwnContent::of_paint(scene.view(), render_node, chunk.node),
           )
         });
 
@@ -892,14 +821,14 @@ impl StepWriter<'_, '_> {
       ChunkPart::CollapsedBorders => {
         if !chunk
           .node
-          .resolve(&self.scene.root)
+          .resolve(&scene.root)
           .is_some_and(RenderNode::paints_collapsed_borders)
         {
           return;
         }
         let mut recorder = Recorder::new(chunk.node.transform);
         let result = paint_collapsed_borders(
-          self.scene.results.view(),
+          scene.results.view(),
           chunk.node,
           Affine::IDENTITY,
           None,
@@ -916,21 +845,17 @@ impl StepWriter<'_, '_> {
           let table = &walker.nodes[node];
           let size = Size::new(table.width, table.height);
 
-          walker.record_drawables(
-            drawables,
-            (size, chunk.node.transform),
-            [self.prefix, &chunk.node.path_in(&self.scene.root)].concat(),
-          );
+          walker.record_drawables(node, drawables, (size, chunk.node.transform));
         }
       }
       ChunkPart::InlineOutlines(range) => {
-        let result = recorded(self.scene, chunk.node).map(|recorded| {
+        let result = recorded(scene, chunk.node).map(|recorded| {
           let Some((render_node, layout)) = recorded else {
             return;
           };
 
           walker.inline_outlines(
-            OwnContent::of_paint(self.scene.view(), render_node, chunk.node),
+            OwnContent::of_paint(scene.view(), render_node, chunk.node),
             (render_node, layout, range),
             chunk.node.transform,
             node,
@@ -994,7 +919,7 @@ impl PropertySink for StepWriter<'_, '_> {
   fn begin_effect(&mut self, id: EffectId, effect: &EffectNode) {
     if effect.kind == EffectKind::Filter
       && effect.parent.is_some_and(|parent| {
-        let parent = self.scene.properties.effect(parent);
+        let parent = self.walker.scene.properties.effect(parent);
 
         parent.kind == EffectKind::Group && parent.owner == effect.owner
       })
@@ -1276,9 +1201,10 @@ fn text_align(context: &ResolvedStyle) -> &'static str {
 }
 
 impl ElementInfo {
-  /// The element `node` renders, at `path` from the input root, or `None` for an anonymous box.
-  fn of(node: &RenderNode, path: Vec<usize>) -> Option<Self> {
+  /// The public document identifies authored elements by child indices.
+  fn of(root: &RenderNode, node: &RenderNode) -> Option<Self> {
     let input = node.node.as_ref()?;
+    let path = root.inline_child_path(node.order)?.into_vec();
 
     Some(Self {
       id: input.id().map(str::to_owned),
@@ -1293,9 +1219,9 @@ impl Unpainted {
   /// The outermost elements under `root` that painting skips, in document order.
   pub(super) fn under(root: &RenderNode) -> Vec<Self> {
     let mut unpainted = Vec::new();
-    let mut pending = vec![(root, Vec::new())];
+    let mut pending = vec![root];
 
-    while let Some((node, path)) = pending.pop() {
+    while let Some(node) = pending.pop() {
       let style = &node.context.style;
       let reason = if style.base_data.display == Display::None {
         Some(UnpaintedReason::DisplayNone)
@@ -1306,18 +1232,13 @@ impl Unpainted {
       };
 
       if let Some(reason) = reason {
-        unpainted.extend(ElementInfo::of(node, path).map(|element| Self { element, reason }));
+        unpainted.extend(ElementInfo::of(root, node).map(|element| Self { element, reason }));
         continue;
       }
 
       let children = node.children.as_deref().unwrap_or_default();
 
-      pending.extend(children.iter().enumerate().rev().map(|(index, child)| {
-        let mut child_path = path.clone();
-
-        child_path.push(index);
-        (child, child_path)
-      }));
+      pending.extend(children.iter().rev());
     }
 
     unpainted
@@ -1325,17 +1246,21 @@ impl Unpainted {
 }
 
 impl ElementInfo {
-  /// The element under `root` at `source_order`, at `path` from the input root. `None` for `root`
-  /// itself.
-  fn authored(root: &RenderNode, source_order: Option<usize>, path: &[usize]) -> Option<Self> {
+  /// The element of a text run, omitted when the block itself supplies the text.
+  fn authored(root: &RenderNode, block: &RenderNode, source_order: Option<usize>) -> Option<Self> {
     let source_order = source_order?;
-    let relative = root.path_where(|candidate| candidate.source_order() == Some(source_order))?;
-
-    if relative.is_empty() {
-      return None;
+    let mut pending = vec![block];
+    while let Some(node) = pending.pop() {
+      if node.source_order() == Some(source_order) {
+        return if node.order == block.order {
+          None
+        } else {
+          Self::of(root, node)
+        };
+      }
+      pending.extend(node.children.iter().flatten().rev());
     }
-
-    Self::of(root.node_at_path(&relative)?, [path, &relative].concat())
+    None
   }
 }
 
