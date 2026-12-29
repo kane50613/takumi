@@ -1,7 +1,7 @@
 //! Path, gradient, decoration and image helpers translating takumi paint into the writer.
 
 #[cfg(feature = "images")]
-use std::sync::Arc;
+use std::{collections::hash_map::Entry, sync::Arc};
 
 #[cfg(feature = "images")]
 use rustc_hash::FxHashMap;
@@ -171,14 +171,11 @@ impl RasterizedImages {
       filter: filter.map(ColorFilter::key).unwrap_or_default(),
     };
 
-    if let Some(image) = self.images.get(&key) {
-      return Ok(image.clone());
-    }
-
-    let image = rasterized_image(source, context, filter)?;
-
-    self.images.insert(key, image.clone());
-    Ok(image)
+    let image = match self.images.entry(key) {
+      Entry::Occupied(entry) => entry.into_mut(),
+      Entry::Vacant(entry) => entry.insert(rasterized_image(source, context, filter)?),
+    };
+    Ok(image.clone())
   }
 }
 

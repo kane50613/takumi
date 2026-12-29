@@ -135,17 +135,44 @@ impl RuleDeclarations {
   }
 }
 
+/// A group borrows its enclosing conditions. Only a rule that survives parsing
+/// needs an owned list, even when many groups surround it.
+struct Condition<'a, T> {
+  query: T,
+  outer: Option<&'a Self>,
+  in_style_rule: bool,
+}
+
+impl<T: Clone> Condition<'_, T> {
+  fn list(mut condition: Option<&Self>) -> Vec<T> {
+    let mut queries = Vec::new();
+    // Inside a style rule, conditional blocks follow source order. Enclosing
+    // stylesheet groups follow them from the innermost to the outermost.
+    while let Some(inner) = condition.filter(|inner| inner.in_style_rule) {
+      queries.push(inner.query.clone());
+      condition = inner.outer;
+    }
+    queries.reverse();
+    while let Some(group) = condition {
+      queries.push(group.query.clone());
+      condition = group.outer;
+    }
+    queries
+  }
+}
+
 /// What a nested rule inherits from the rules around it: the media queries, layer, scope, and
 /// container queries gating it, and whether invalid items are dropped.
 #[derive(Clone, Copy)]
 pub(super) struct NestingContext<'a> {
+  top_level: bool,
   pub(super) warnings: &'a Warnings,
-  pub(super) media_queries: &'a [MediaQueryList],
+  media_queries: Option<&'a Condition<'a, MediaQueryList>>,
   pub(super) layer: Option<&'a LayerPath>,
   /// The scope of an `@scope` rule nested in a style rule around it.
   pub(super) scope: Option<&'a Arc<Scope>>,
   /// The queries of `@container` rules nested in style rules around it.
-  pub(super) container_queries: &'a [Arc<ContainerQuery>],
+  container_queries: Option<&'a Condition<'a, Arc<ContainerQuery>>>,
   /// In the direct body of a nested `@scope`, where a selector is relative to the scope's root.
   pub(super) scope_body: bool,
   /// The owner the sheet's [`STYLE_OWNER_RULE`] names.
@@ -173,7 +200,7 @@ pub(super) fn recover<'i, T>(
 }
 
 pub(super) struct NestedStyleRuleParser<'a> {
-  pub(super) parent_selectors: SelectorList<SelectorImpl>,
+  parent_selectors: Option<&'a SelectorList<SelectorImpl>>,
   pub(super) context: NestingContext<'a>,
   /// Whether the body takes declarations as well as rules.
   pub(super) declarations: bool,
@@ -220,7 +247,7 @@ impl<'i> QualifiedRuleParser<'i> for NestedStyleRuleParser<'_> {
     &mut self,
     input: &mut Parser<'i>,
   ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-    let relative = if self.context.scope_body {
+    let relative = if self.parent_selectors.is_none() || self.context.scope_body {
       ParseRelative::ForScope
     } else {
       ParseRelative::ForNesting
@@ -235,7 +262,10 @@ impl<'i> QualifiedRuleParser<'i> for NestedStyleRuleParser<'_> {
     _location: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
-    let selectors = expand_nested_selector(&nested_selectors, &self.parent_selectors)?;
+    let selectors = match self.parent_selectors {
+      Some(parent) => expand_nested_selector(&nested_selectors, parent)?,
+      None => nested_selectors,
+    };
 
     NestingContext {
       scope_body: false,
@@ -256,7 +286,12 @@ impl<'i> AtRuleParser<'i> for NestedStyleRuleParser<'_> {
     name: CowRcStr<'i>,
     input: &mut Parser<'i>,
   ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-    parse_at_rule_prelude(name, input, ParseRelative::ForNesting)
+    let relative = if self.parent_selectors.is_some() {
+      ParseRelative::ForNesting
+    } else {
+      self.context.relative()
+    };
+    parse_at_rule_prelude(name, input, relative)
   }
 
   fn parse_block(
@@ -267,25 +302,32 @@ impl<'i> AtRuleParser<'i> for NestedStyleRuleParser<'_> {
   ) -> Result<Self::AtRule, ParseError<Self::Error>> {
     self
       .context
-      .parse_nested_at_rule_block(&self.parent_selectors, prelude, input)
+      .parse_at_rule_block(self.parent_selectors, prelude, input)
       .map(StyleRuleBodyItem::Rules)
   }
 
   fn rule_without_block(
     &mut self,
     prelude: Self::Prelude,
-    _start: &ParserState,
+    start: &ParserState,
   ) -> Result<Self::AtRule, ()> {
+    let Some(parent) = self.parent_selectors else {
+      return self
+        .context
+        .rule_without_block(prelude, start)
+        .map(StyleRuleBodyItem::Rules);
+    };
     match prelude {
       // A rule on the parent's selectors, so declarations around `@apply` keep their order.
       AtRulePrelude::Apply(block) => {
         let (normal, important) = block.split_importance();
 
         Ok(StyleRuleBodyItem::Rules(StyleSheetFragment {
-          rules: vec![self.context.rule(
-            self.parent_selectors.clone(),
-            RuleDeclarations { normal, important },
-          )],
+          rules: vec![
+            self
+              .context
+              .rule(parent.clone(), RuleDeclarations { normal, important }),
+          ],
           ..StyleSheetFragment::default()
         }))
       }
@@ -309,43 +351,18 @@ impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>
   }
 }
 
-pub(super) struct RuleParser {
-  pub(super) warnings: Warnings,
-  pub(super) current_layer: Option<LayerPath>,
-  /// The owner the sheet's [`STYLE_OWNER_RULE`] names.
-  pub(super) style_owner: Option<u32>,
-  pub(super) lossy: bool,
-  /// Inside `@scope`, where a selector without `:scope` or `&` is relative to the scope's root.
-  pub(super) scoped: bool,
-  /// False inside `@media`, `@layer` and `@supports` blocks, where `@import`
-  /// is invalid and its preflight flag must not escape the gate.
-  pub(super) top_level: bool,
-}
-
-impl RuleParser {
-  /// The parser for a block gated by an at-rule, filling `current_layer`.
-  pub(super) fn nested(&self, current_layer: Option<LayerPath>) -> Self {
+impl<'a> NestingContext<'a> {
+  pub(super) fn root(warnings: &'a Warnings, lossy: bool) -> Self {
     Self {
-      warnings: self.warnings.clone(),
-      current_layer,
-      style_owner: self.style_owner,
-      lossy: self.lossy,
-      scoped: self.scoped,
-      top_level: false,
-    }
-  }
-
-  /// What a rule at this level hands the rules nested in it.
-  pub(super) fn context(&self) -> NestingContext<'_> {
-    NestingContext {
-      warnings: &self.warnings,
-      media_queries: &[],
-      layer: self.current_layer.as_ref(),
+      top_level: true,
+      warnings,
+      media_queries: None,
+      layer: None,
       scope: None,
-      container_queries: &[],
+      container_queries: None,
       scope_body: false,
-      style_owner: self.style_owner,
-      lossy: self.lossy,
+      style_owner: None,
+      lossy,
     }
   }
 
@@ -356,7 +373,7 @@ impl RuleParser {
   ) -> Result<Vec<LayerPath>, ParseError<StyleSheetParseError>> {
     layer_names
       .iter()
-      .map(|layer_name| extend_layer_name(self.current_layer.as_ref(), layer_name))
+      .map(|layer_name| extend_layer_name(self.layer, layer_name))
       .collect()
   }
 
@@ -495,11 +512,11 @@ impl NestingContext<'_> {
       selectors,
       normal_declarations: declarations.normal,
       important_declarations: declarations.important,
-      media_queries: self.media_queries.to_vec(),
+      media_queries: Condition::list(self.media_queries),
       layer: self.layer.cloned(),
       layer_order: None,
       scope: self.scope.cloned(),
-      container_queries: self.container_queries.to_vec(),
+      container_queries: Condition::list(self.container_queries),
     }
   }
 
@@ -529,8 +546,10 @@ impl NestingContext<'_> {
         StyleRuleBodyItem::Rules(keyframes) => fragment.extend(keyframes),
       }
     }
-    let warnings = dropped.report(&declarations.longhands(), &mut fragment.ignored);
-    declarations.normal.warnings.extend(warnings);
+    if !dropped.is_empty() {
+      let warnings = dropped.report(&declarations.longhands(), &mut fragment.ignored);
+      declarations.normal.warnings.extend(warnings);
+    }
     fragment.ignored.extend(declarations.take_ignored());
 
     if !declarations.is_blank() {
@@ -545,28 +564,31 @@ impl NestingContext<'_> {
     selectors: SelectorList<SelectorImpl>,
     input: &mut Parser<'i>,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
-    self.parse_nested_body(selectors, input, true)
+    self.parse_nested_body(&selectors, input, true)
   }
 
   /// The body of a conditional group rule or `@layer` nested in a rule on `parent_selectors`,
   /// which takes rules only in a nested `@scope`'s body, as Blink's
   /// `ConsumeRuleListOrNestedDeclarationList` reads declarations only under a style rule.
   pub(super) fn parse_group_rule_block<'i>(
-    self,
-    parent_selectors: &SelectorList<SelectorImpl>,
+    mut self,
+    parent: Option<&SelectorList<SelectorImpl>>,
     input: &mut Parser<'i>,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
-    self.parse_nested_body(parent_selectors.clone(), input, !self.scope_body)
+    match parent {
+      Some(selectors) => self.parse_nested_body(selectors, input, !self.scope_body),
+      None => self.parse_fragment(input),
+    }
   }
 
   pub(super) fn parse_nested_body<'i>(
     self,
-    selectors: SelectorList<SelectorImpl>,
+    selectors: &SelectorList<SelectorImpl>,
     input: &mut Parser<'i>,
     declarations: bool,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
     let mut parser = NestedStyleRuleParser {
-      parent_selectors: selectors.clone(),
+      parent_selectors: Some(selectors),
       context: self,
       declarations,
     };
@@ -578,7 +600,7 @@ impl NestingContext<'_> {
   /// order with the rules nested in it.
   pub(super) fn parse_rule_body<'i>(
     self,
-    selectors: SelectorList<SelectorImpl>,
+    selectors: &SelectorList<SelectorImpl>,
     input: &mut Parser<'i>,
     parser: &mut impl RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError>,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
@@ -590,12 +612,12 @@ impl NestingContext<'_> {
     for item in recover(RuleBodyParser::new(input, parser), self.lossy, &mut dropped) {
       match item? {
         StyleRuleBodyItem::Declarations(block) => {
-          set.union(&block.longhands());
           declarations.push(*block);
         }
         StyleRuleBodyItem::Rules(nested_rules) => {
           fragment.ignored.extend(declarations.take_ignored());
           if !declarations.is_empty() {
+            set.union(&declarations.longhands());
             fragment
               .rules
               .push(self.rule(selectors.clone(), take(&mut declarations)));
@@ -605,22 +627,28 @@ impl NestingContext<'_> {
       }
     }
     fragment.ignored.extend(declarations.take_ignored());
-    let warnings = dropped.report(&set, &mut fragment.ignored);
-    declarations.normal.warnings.extend(warnings);
+    if !dropped.is_empty() {
+      set.union(&declarations.longhands());
+      let warnings = dropped.report(&set, &mut fragment.ignored);
+      declarations.normal.warnings.extend(warnings);
+    }
 
     if !declarations.is_blank() {
-      fragment.rules.push(self.rule(selectors, declarations));
+      fragment
+        .rules
+        .push(self.rule(selectors.clone(), declarations));
     }
 
     Ok(fragment)
   }
 
-  pub(super) fn parse_nested_at_rule_block<'i>(
-    self,
-    parent_selectors: &SelectorList<SelectorImpl>,
+  fn parse_at_rule_block<'i>(
+    mut self,
+    parent: Option<&SelectorList<SelectorImpl>>,
     prelude: AtRulePrelude,
     input: &mut Parser<'i>,
   ) -> Result<StyleSheetFragment, ParseError<StyleSheetParseError>> {
+    self.top_level = false;
     match prelude {
       AtRulePrelude::Layer(layer_names) => {
         ensure_single_layer_name(&layer_names)?;
@@ -632,73 +660,102 @@ impl NestingContext<'_> {
           layer: Some(&nested_layer),
           ..self
         }
-        .parse_group_rule_block(parent_selectors, input)?;
+        .parse_group_rule_block(parent, input)?;
 
         fragment.declared_layers.insert(0, nested_layer);
         Ok(fragment)
       }
-      AtRulePrelude::Media(media_query) => {
-        let mut media_queries = self.media_queries.to_vec();
-        media_queries.push(media_query);
-
-        NestingContext {
-          media_queries: &media_queries,
-          ..self
-        }
-        .parse_group_rule_block(parent_selectors, input)
+      AtRulePrelude::Media(query) => NestingContext {
+        media_queries: Some(&Condition {
+          query,
+          outer: self.media_queries,
+          in_style_rule: parent.is_some(),
+        }),
+        ..self
       }
-      AtRulePrelude::Supports(true) => self.parse_group_rule_block(parent_selectors, input),
+      .parse_group_rule_block(parent, input),
+      AtRulePrelude::Supports(true) => self.parse_group_rule_block(parent, input),
       AtRulePrelude::Supports(false) => Ok(skip_block(input)),
-      AtRulePrelude::Container(query) => {
-        let mut container_queries = self.container_queries.to_vec();
-
-        container_queries.push(Arc::new(query));
-        NestingContext {
-          container_queries: &container_queries,
-          ..self
-        }
-        .parse_group_rule_block(parent_selectors, input)
+      AtRulePrelude::Container(query) => NestingContext {
+        container_queries: Some(&Condition {
+          query: Arc::new(query),
+          outer: self.container_queries,
+          in_style_rule: parent.is_some(),
+        }),
+        ..self
       }
+      .parse_group_rule_block(parent, input),
       // A nested `@scope` roots at the elements its start selects relative to the rule around it,
       // or without a start at its `<style>` element's parent as Blink's `ConsumeScopeRule` makes an
       // implicit scope at any nesting, and its declarations apply to the root itself.
       // <https://drafts.csswg.org/css-cascade-6/#nested-scope>
       AtRulePrelude::Scope(scope) => {
         let owner = scope.start.is_none().then_some(self.style_owner).flatten();
+        let start = match (scope.start, parent) {
+          (Some(start), Some(parent)) => Some(expand_nested_selector(&start, parent)?),
+          (start, _) => start,
+        };
         let scope = Arc::new(Scope {
-          start: scope
-            .start
-            .map(|start| expand_nested_selector(&start, parent_selectors))
-            .transpose()?,
+          start,
           end: scope.end,
           owner,
           parent: self.scope.cloned(),
         });
-        NestingContext {
+        let context = NestingContext {
           scope: Some(&scope),
-          scope_body: true,
+          scope_body: parent.is_some(),
           ..self
+        };
+        let selectors = scope_root_selectors()?;
+        if parent.is_some() {
+          context.parse_style_rule_block(selectors, input)
+        } else {
+          let mut body = NestedStyleRuleParser {
+            parent_selectors: None,
+            context,
+            declarations: true,
+          };
+          context.parse_rule_body(&selectors, input, &mut body)
         }
-        .parse_style_rule_block(scope_root_selectors()?, input)
       }
       AtRulePrelude::Unknown(at_rule) => {
         skip_block(input);
         Ok(StyleSheetFragment::ignoring(*at_rule))
       }
       AtRulePrelude::Theme => self.parse_theme_block(input),
+      _ if parent.is_some() => Err(ParseError::custom(
+        StyleSheetParseErrorKind::UnsupportedNestedAtRule,
+      )),
+      AtRulePrelude::Keyframes(name) => self.parse_keyframes_block(name, input),
+      AtRulePrelude::Property(name) => Ok(StyleSheetFragment {
+        property_rules: vec![PropertyRule {
+          media_queries: Condition::list(self.media_queries),
+          ..parse_property_rule(name, input)?
+        }],
+        ..StyleSheetFragment::default()
+      }),
       #[cfg(feature = "font-face")]
-      AtRulePrelude::FontFace => Err(ParseError::custom(
-        StyleSheetParseErrorKind::UnsupportedNestedAtRule,
-      )),
+      AtRulePrelude::FontFace => Ok(StyleSheetFragment {
+        font_faces: FontFaceRule::parse(input)
+          .map(|rule| FontFaceRule {
+            layer: self.layer.cloned(),
+            media_queries: Condition::list(self.media_queries),
+            ..rule
+          })
+          .into_iter()
+          .collect(),
+        ..StyleSheetFragment::default()
+      }),
       #[cfg(feature = "fragmentation")]
-      AtRulePrelude::Page(_) => Err(ParseError::custom(
-        StyleSheetParseErrorKind::UnsupportedNestedAtRule,
-      )),
-      AtRulePrelude::Keyframes(_)
-      | AtRulePrelude::Property(_)
-      | AtRulePrelude::TailwindImport { .. }
-      | AtRulePrelude::StyleOwner(_)
-      | AtRulePrelude::Apply(_) => Err(ParseError::custom(
+      AtRulePrelude::Page(selector) => Ok(StyleSheetFragment {
+        page_rules: vec![PageRule {
+          layer: self.layer.cloned(),
+          media_queries: Condition::list(self.media_queries),
+          ..PageRule::parse(selector, input, self.warnings)
+        }],
+        ..StyleSheetFragment::default()
+      }),
+      _ => Err(ParseError::custom(
         StyleSheetParseErrorKind::UnsupportedNestedAtRule,
       )),
     }
@@ -882,10 +939,10 @@ pub(super) fn skip_block(input: &mut Parser<'_>) -> StyleSheetFragment {
   StyleSheetFragment::default()
 }
 
-impl RuleParser {
+impl NestingContext<'_> {
   /// How a selector at this level reads: relative to the scope root inside an `@scope`.
   pub(super) fn relative(&self) -> ParseRelative {
-    if self.scoped {
+    if self.scope.is_some() {
       ParseRelative::ForScope
     } else {
       ParseRelative::No
@@ -893,7 +950,7 @@ impl RuleParser {
   }
 }
 
-impl<'i> QualifiedRuleParser<'i> for RuleParser {
+impl<'i> QualifiedRuleParser<'i> for NestingContext<'_> {
   type Prelude = SelectorList<SelectorImpl>;
   type QualifiedRule = StyleSheetFragment;
   type Error = StyleSheetParseError;
@@ -911,11 +968,11 @@ impl<'i> QualifiedRuleParser<'i> for RuleParser {
     _location: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
-    self.context().parse_style_rule_block(selectors, input)
+    self.parse_style_rule_block(selectors, input)
   }
 }
 
-impl<'i> AtRuleParser<'i> for RuleParser {
+impl<'i> AtRuleParser<'i> for NestingContext<'_> {
   type Prelude = AtRulePrelude;
   type AtRule = StyleSheetFragment;
   type Error = StyleSheetParseError;
@@ -934,116 +991,7 @@ impl<'i> AtRuleParser<'i> for RuleParser {
     _location: &ParserState,
     input: &mut Parser<'i>,
   ) -> Result<Self::AtRule, ParseError<Self::Error>> {
-    match prelude {
-      AtRulePrelude::Layer(layer_names) => {
-        ensure_single_layer_name(&layer_names)?;
-        let declared_layers = self.declared_layers(&layer_names)?;
-        let Some(nested_layer) = declared_layers.first().cloned() else {
-          return Ok(StyleSheetFragment {
-            declared_layers,
-            ..StyleSheetFragment::default()
-          });
-        };
-        let mut fragment = self.nested(Some(nested_layer)).parse_fragment(input)?;
-        fragment.declared_layers.splice(0..0, declared_layers);
-        Ok(fragment)
-      }
-      AtRulePrelude::Keyframes(name) => self.context().parse_keyframes_block(name, input),
-      AtRulePrelude::Theme => self.context().parse_theme_block(input),
-      // `@import` and `@apply` end at their semicolon; a block after them is invalid.
-      AtRulePrelude::TailwindImport { .. }
-      | AtRulePrelude::StyleOwner(_)
-      | AtRulePrelude::Apply(_) => Err(ParseError::custom(
-        StyleSheetParseErrorKind::UnsupportedNestedAtRule,
-      )),
-      AtRulePrelude::Media(media_query) => {
-        let mut fragment = self
-          .nested(self.current_layer.clone())
-          .parse_fragment(input)?;
-
-        for rule in &mut fragment.rules {
-          rule.media_queries.push(media_query.clone());
-        }
-        for keyframes in &mut fragment.keyframes {
-          keyframes.media_queries.push(media_query.clone());
-        }
-        for property_rule in &mut fragment.property_rules {
-          property_rule.media_queries.push(media_query.clone());
-        }
-        #[cfg(feature = "font-face")]
-        for font_face in &mut fragment.font_faces {
-          font_face.media_queries.push(media_query.clone());
-        }
-        #[cfg(feature = "fragmentation")]
-        for page_rule in &mut fragment.page_rules {
-          page_rule.media_queries.push(media_query.clone());
-        }
-
-        Ok(fragment)
-      }
-      AtRulePrelude::Container(query) => {
-        let query = Arc::new(query);
-        let mut fragment = self
-          .nested(self.current_layer.clone())
-          .parse_fragment(input)?;
-
-        for rule in &mut fragment.rules {
-          rule.container_queries.push(Arc::clone(&query));
-        }
-        Ok(fragment)
-      }
-      AtRulePrelude::Scope(scope) => {
-        let owner = scope.start.is_none().then_some(self.style_owner).flatten();
-        let scope = Arc::new(Scope { owner, ..scope });
-        let mut body = ScopeBodyParser(Self {
-          scoped: true,
-          ..self.nested(self.current_layer.clone())
-        });
-        let mut fragment =
-          self
-            .context()
-            .parse_rule_body(scope_root_selectors()?, input, &mut body)?;
-
-        for rule in &mut fragment.rules {
-          rule.scope = Some(match &rule.scope {
-            Some(inner) => inner.within(&scope),
-            None => Arc::clone(&scope),
-          });
-        }
-        Ok(fragment)
-      }
-      AtRulePrelude::Supports(true) => self
-        .nested(self.current_layer.clone())
-        .parse_fragment(input),
-      AtRulePrelude::Supports(false) => Ok(skip_block(input)),
-      AtRulePrelude::Unknown(at_rule) => {
-        skip_block(input);
-        Ok(StyleSheetFragment::ignoring(*at_rule))
-      }
-      AtRulePrelude::Property(name) => Ok(StyleSheetFragment {
-        property_rules: vec![parse_property_rule(name, input)?],
-        ..StyleSheetFragment::default()
-      }),
-      #[cfg(feature = "font-face")]
-      AtRulePrelude::FontFace => Ok(StyleSheetFragment {
-        font_faces: FontFaceRule::parse(input)
-          .map(|rule| FontFaceRule {
-            layer: self.current_layer.clone(),
-            ..rule
-          })
-          .into_iter()
-          .collect(),
-        ..StyleSheetFragment::default()
-      }),
-      #[cfg(feature = "fragmentation")]
-      AtRulePrelude::Page(selector) => Ok(StyleSheetFragment {
-        page_rules: vec![PageRule {
-          layer: self.current_layer.clone(),
-          ..PageRule::parse(selector, input, &self.warnings)
-        }],
-        ..StyleSheetFragment::default()
-      }),
-    }
+    self.parse_at_rule_block(None, prelude, input)
   }
 
   fn rule_without_block(
@@ -1073,90 +1021,5 @@ impl<'i> AtRuleParser<'i> for RuleParser {
       AtRulePrelude::Unknown(at_rule) => Ok(StyleSheetFragment::ignoring(*at_rule)),
       _ => Err(()),
     }
-  }
-}
-
-/// The direct body of a top-level `@scope`, which takes the rules a style sheet does and, as
-/// Blink's `ConsumeBlockContents` reads it, declarations.
-pub(super) struct ScopeBodyParser(RuleParser);
-
-impl<'i> DeclarationParser<'i> for ScopeBodyParser {
-  type Declaration = StyleRuleBodyItem;
-  type Error = StyleSheetParseError;
-
-  fn parse_value(
-    &mut self,
-    name: CowRcStr<'i>,
-    input: &mut Parser<'i>,
-    state: &ParserState,
-  ) -> Result<Self::Declaration, ParseError<Self::Error>> {
-    parse_body_declaration(&self.0.warnings, name, input, state)
-  }
-}
-
-impl<'i> QualifiedRuleParser<'i> for ScopeBodyParser {
-  type Prelude = SelectorList<SelectorImpl>;
-  type QualifiedRule = StyleRuleBodyItem;
-  type Error = StyleSheetParseError;
-
-  fn parse_prelude(
-    &mut self,
-    input: &mut Parser<'i>,
-  ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-    QualifiedRuleParser::parse_prelude(&mut self.0, input)
-  }
-
-  fn parse_block(
-    &mut self,
-    selectors: Self::Prelude,
-    location: &ParserState,
-    input: &mut Parser<'i>,
-  ) -> Result<Self::QualifiedRule, ParseError<Self::Error>> {
-    QualifiedRuleParser::parse_block(&mut self.0, selectors, location, input)
-      .map(StyleRuleBodyItem::Rules)
-  }
-}
-
-impl<'i> AtRuleParser<'i> for ScopeBodyParser {
-  type Prelude = AtRulePrelude;
-  type AtRule = StyleRuleBodyItem;
-  type Error = StyleSheetParseError;
-
-  fn parse_prelude(
-    &mut self,
-    name: CowRcStr<'i>,
-    input: &mut Parser<'i>,
-  ) -> Result<Self::Prelude, ParseError<Self::Error>> {
-    AtRuleParser::parse_prelude(&mut self.0, name, input)
-  }
-
-  fn parse_block(
-    &mut self,
-    prelude: Self::Prelude,
-    location: &ParserState,
-    input: &mut Parser<'i>,
-  ) -> Result<Self::AtRule, ParseError<Self::Error>> {
-    AtRuleParser::parse_block(&mut self.0, prelude, location, input).map(StyleRuleBodyItem::Rules)
-  }
-
-  fn rule_without_block(
-    &mut self,
-    prelude: Self::Prelude,
-    start: &ParserState,
-  ) -> Result<Self::AtRule, ()> {
-    self
-      .0
-      .rule_without_block(prelude, start)
-      .map(StyleRuleBodyItem::Rules)
-  }
-}
-
-impl<'i> RuleBodyItemParser<'i, StyleRuleBodyItem, StyleSheetParseError> for ScopeBodyParser {
-  fn parse_qualified(&self) -> bool {
-    true
-  }
-
-  fn parse_declarations(&self) -> bool {
-    true
   }
 }

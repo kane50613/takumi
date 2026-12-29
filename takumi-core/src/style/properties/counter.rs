@@ -41,12 +41,12 @@ impl<const DEFAULT: i32, const REVERSIBLE: bool> CounterChanges<DEFAULT, REVERSI
 
   /// A counter's name, then its integer when it has one.
   fn change<'i>(input: &mut Parser<'i>) -> ParseResult<'i, CounterChange> {
-    let (name, reversed) = match input.next()?.clone() {
+    let (name, reversed) = match input.next()? {
       Token::Function(function) if REVERSIBLE && function.eq_ignore_ascii_case("reversed") => {
         (parse_nested_block(input, counter_name::<Self>)?, true)
       }
-      token @ Token::Ident(_) => (name_of::<Self>(&token)?, false),
-      token => return Err(unexpected_token!(Self, &token)),
+      token @ Token::Ident(_) => (name_of::<Self>(token)?, false),
+      token => return Err(unexpected_token!(Self, token)),
     };
     let value = input.try_parse(Parser::expect_integer).unwrap_or(DEFAULT);
 
@@ -117,9 +117,9 @@ impl<const DEFAULT: i32, const REVERSIBLE: bool> ToCss for CounterChanges<DEFAUL
 pub(crate) fn counter_name<'i, T: FromCss<'i>>(
   input: &mut Parser<'i>,
 ) -> ParseResult<'i, Arc<str>> {
-  let token = input.next()?.clone();
+  let token = input.next()?;
 
-  name_of::<T>(&token)
+  name_of::<T>(token)
 }
 
 /// The counter name `token` spells, which excludes `none` and the CSS-wide keywords.

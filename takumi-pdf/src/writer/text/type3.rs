@@ -1,11 +1,12 @@
 use std::hash::Hash;
 
+use indexmap::IndexMap;
 use pdf_writer::{
   Filter, Finish, Name, Ref, Str,
   types::{FontFlags, UnicodeCmap},
   writers::WMode,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::FxBuildHasher;
 use takumi_core::style::Affine;
 
 use crate::writer::{
@@ -15,7 +16,6 @@ use crate::writer::{
   resource::{Resource, ResourceDictionaryBuilder, ResourceName},
   serialize::SerializeContext,
   stream::Stream,
-  surface::Location,
   text::{
     self, Font, GlyphId,
     cid::{CMAP_NAME, IDENTITY_H, SYSTEM_INFO, write_cmap_entry},
@@ -23,8 +23,6 @@ use crate::writer::{
   },
   util::NameExt,
 };
-
-pub(crate) type Gid = u8;
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub(crate) struct ColoredGlyph {
@@ -43,338 +41,209 @@ impl ColoredGlyph {
   }
 }
 
-#[derive(Debug)]
-pub(crate) struct Type3Font {
-  font: Font,
-  glyphs: Vec<ColoredGlyph>,
-  widths: Vec<f32>,
-  cmap_entries: Vec<Option<(String, Option<Location>)>>,
-  glyph_indices: FxHashMap<ColoredGlyph, Gid>,
-  pub(crate) reference: Option<Ref>,
+/// A Type 3 code occupies one byte. The high bytes of the insertion index
+/// select a PDF font, and its low byte is the character code in that font.
+#[derive(Default)]
+pub(super) struct ColorGlyphs {
+  entries: IndexMap<ColoredGlyph, String, FxBuildHasher>,
+  pub(super) refs: Vec<Option<Ref>>,
 }
-
-impl Type3Font {
-  pub(crate) fn new(font: Font) -> Self {
-    Self {
-      font,
-      glyphs: Vec::new(),
-      cmap_entries: Vec::new(),
-      widths: Vec::new(),
-      glyph_indices: FxHashMap::default(),
-      reference: None,
+impl ColorGlyphs {
+  pub(super) fn lookup(&self, glyph: &ColoredGlyph) -> Option<usize> {
+    self.entries.get_index_of(glyph)
+  }
+  pub(super) fn insert(&mut self, glyph: ColoredGlyph, text: &str) -> usize {
+    let index = self.entries.len();
+    if index.is_multiple_of(256) {
+      self.refs.push(None);
+    }
+    self.entries.insert(glyph, text.to_owned());
+    index
+  }
+  pub(super) fn text(&self, index: usize) -> &str {
+    &self.entries[index]
+  }
+  pub(super) fn serialize(&self, font: &Font, sc: &mut SerializeContext) {
+    for (i, reference) in self.refs.iter().enumerate() {
+      let glyphs = &self.entries[i * 256..((i + 1) * 256).min(self.entries.len())];
+      if let Some(id) = reference {
+        write_font(font, glyphs, sc, *id);
+      }
     }
   }
+}
+fn write_font(
+  font: &Font,
+  glyphs: &indexmap::map::Slice<ColoredGlyph, String>,
+  sc: &mut SerializeContext,
+  root_ref: Ref,
+) {
+  let widths = || {
+    glyphs
+      .keys()
+      .map(|g| font.advance_width(g.glyph_id).unwrap_or_default())
+  };
+  let mut rd_builder = ResourceDictionaryBuilder::default();
+  let mut font_bbox = UNIT_RECT;
 
-  // Unlike CID fonts, the units per em of type 3 fonts does not have to be 1000.
-  pub(crate) fn unit_per_em(&self) -> f32 {
-    self.font.units_per_em()
-  }
-
-  pub(crate) fn is_full(&self) -> bool {
-    self.count() == 256
-  }
-
-  pub(crate) fn count(&self) -> u16 {
-    u16::try_from(self.glyphs.len()).unwrap_or(u16::MAX)
-  }
-
-  #[inline]
-  pub(crate) fn get_gid(&self, glyph: &ColoredGlyph) -> Option<u8> {
-    self.glyph_indices.get(glyph).copied()
-  }
-
-  #[inline]
-  pub(crate) fn add_glyph(&mut self, glyph: ColoredGlyph) -> u8 {
-    if let Some(&pos) = self.glyph_indices.get(&glyph) {
-      pos
-    } else {
-      // The mapper starts a new font once this one is full.
-      debug_assert!(!self.is_full());
-
-      let gid = u8::try_from(self.glyphs.len()).unwrap_or(u8::MAX);
-
-      self.glyph_indices.insert(glyph, gid);
-      self.glyphs.push(glyph);
-      self
-        .widths
-        .push(self.font.advance_width(glyph.glyph_id).unwrap_or(0.0));
-      gid
-    }
-  }
-
-  #[inline]
-  pub(crate) fn get_codepoints(&self, gid: Gid) -> Option<&str> {
-    self
-      .cmap_entries
-      .get(gid as usize)
-      .and_then(|entry| entry.as_ref())
-      .map(|s| s.0.as_str())
-  }
-
-  #[inline]
-  pub(crate) fn set_codepoints(&mut self, gid: Gid, text: String, location: Option<Location>) {
-    let idx = gid as usize;
-    if idx >= self.cmap_entries.len() {
-      self.cmap_entries.resize_with(idx + 1, || None);
-    }
-    self.cmap_entries[idx] = Some((text, location));
-  }
-
-  #[inline]
-  pub(crate) fn font(&self) -> &Font {
-    &self.font
-  }
-
-  pub(crate) fn serialize(&self, sc: &mut SerializeContext, root_ref: Ref) {
-    let mut rd_builder = ResourceDictionaryBuilder::default();
-    let mut font_bbox = UNIT_RECT;
-
-    let glyph_streams = self
-      .glyphs
-      .iter()
-      .enumerate()
-      .map(|(index, glyph)| {
-        let stream = Stream::draw(sc, |surface| {
-          if text::draw_color_glyph(
-            &self.font,
-            glyph.context_color,
-            glyph.glyph_id,
-            Affine::IDENTITY,
-            surface,
-          )
-          .is_none()
-            && let Some(path) = glyph_path(&self.font, glyph.glyph_id)
-          {
-            // Viewers disagree on the paint inherited by uncolored Type 3 glyphs.
-            surface.set_fill(Some(Fill::default()));
-            surface.set_stroke(None);
-            surface.draw_path(&path);
-          }
-        });
-        let mut content = sc.new_content();
-
-        // I considered writing into the stream directly instead of creating an XObject
-        // and showing that, but it seems like many viewers don't like that, and emojis
-        // look messed up. Using XObjects seems like the best choice here.
-        content.start_color_glyph(self.widths[index]);
-        let x_object = XObject::new(stream, false, false, None);
-        if !x_object.is_empty() {
-          expand(&mut font_bbox, &x_object.bbox());
-          let x_name = rd_builder.register(Resource::XObject, sc.register_cacheable(x_object));
-          content.x_object(x_name.to_pdf_name());
-        }
-
-        let stream = content.finish();
-
-        let font_stream = sc.compress(stream.as_slice());
-
-        let stream_ref = sc.new_ref();
-        let mut chunk = sc.new_chunk();
-        let mut stream = chunk.stream(stream_ref, &[]);
-        stream.filter(Filter::FlateDecode);
-
-        stream.finish();
-        sc.output.stream(chunk, &font_stream);
-        stream_ref
-      })
-      .collect::<Vec<Ref>>();
-
-    let resource_dictionary = rd_builder.finish();
-    let mut chunk = sc.new_chunk();
-
-    let descriptor_ref = sc.new_ref();
-    let cmap_ref = sc.new_ref();
-
-    let mut flags = FontFlags::empty();
-    flags.set(
-      FontFlags::SERIF,
-      self
-        .font
-        .postscript_name()
-        .is_some_and(|n| n.contains("Serif")),
-    );
-    flags.set(FontFlags::FIXED_PITCH, self.font.is_monospaced());
-    flags.set(FontFlags::ITALIC, self.font.italic_angle() != 0.0);
-    flags.insert(FontFlags::SYMBOLIC);
-    flags.insert(FontFlags::SMALL_CAP);
-
-    let italic_angle = self.font.italic_angle();
-    let ascender = font_bbox.bottom;
-    let descender = font_bbox.top;
-    let base_font = base_font_name(&self.font);
-
-    // Write the font descriptor (contains metrics about the font).
-    let mut font_descriptor = chunk.font_descriptor(descriptor_ref);
-    font_descriptor
-      .name(Name(base_font.as_bytes()))
-      .flags(flags)
-      .bbox(pdf_rect(font_bbox))
-      .italic_angle(italic_angle)
-      .ascent(ascender)
-      .descent(descender)
-      // Adobe recommends these for tagged PDF for 1.5+ (descriptors for Type3 fonts
-      // are only written for 1.5+ in the first place, so no additional checks needed)
-      // so we write them as well.
-      // Unfortunately we have no way of determining the actual family name, so we just
-      // take the next best thing
-      .family(Str(base_font.as_bytes()))
-      .stretch(
-        match skrifa::attribute::Stretch::new(self.font().stretch()) {
-          skrifa::attribute::Stretch::ULTRA_CONDENSED => {
-            pdf_writer::types::FontStretch::UltraCondensed
-          }
-          skrifa::attribute::Stretch::EXTRA_CONDENSED => {
-            pdf_writer::types::FontStretch::ExtraCondensed
-          }
-          skrifa::attribute::Stretch::CONDENSED => pdf_writer::types::FontStretch::Condensed,
-          skrifa::attribute::Stretch::SEMI_CONDENSED => {
-            pdf_writer::types::FontStretch::SemiCondensed
-          }
-          skrifa::attribute::Stretch::NORMAL => pdf_writer::types::FontStretch::Normal,
-          skrifa::attribute::Stretch::SEMI_EXPANDED => pdf_writer::types::FontStretch::SemiExpanded,
-          skrifa::attribute::Stretch::EXPANDED => pdf_writer::types::FontStretch::Expanded,
-          skrifa::attribute::Stretch::EXTRA_EXPANDED => {
-            pdf_writer::types::FontStretch::ExtraExpanded
-          }
-          skrifa::attribute::Stretch::ULTRA_EXPANDED => {
-            pdf_writer::types::FontStretch::UltraExpanded
-          }
-          // Fallback
-          _ => pdf_writer::types::FontStretch::Normal,
-        },
-      )
-      .weight(match self.font.weight() as i32 {
-        150..250 => 200,
-        250..350 => 300,
-        350..450 => 400,
-        450..550 => 500,
-        550..650 => 600,
-        650..750 => 700,
-        750..850 => 800,
-        other => {
-          if other < 150 {
-            100
-          } else {
-            900
-          }
+  let glyph_streams = glyphs
+    .keys()
+    .zip(widths())
+    .map(|(glyph, width)| {
+      let stream = Stream::draw(sc, |surface| {
+        if text::draw_color_glyph(
+          font,
+          glyph.context_color,
+          glyph.glyph_id,
+          Affine::IDENTITY,
+          surface,
+        )
+        .is_none()
+          && let Some(path) = glyph_path(font, glyph.glyph_id)
+        {
+          // Viewers disagree on the paint inherited by uncolored Type 3 glyphs.
+          surface.set_fill(Some(Fill::default()));
+          surface.set_stroke(None);
+          surface.draw_path(&path);
         }
       });
+      let mut content = sc.new_content();
 
-    font_descriptor.finish();
-    sc.output.object(chunk);
-
-    let mut chunk = sc.new_chunk();
-    let mut type3_font = chunk.type3_font(root_ref);
-    resource_dictionary.to_pdf_resources(&mut type3_font, sc, false);
-
-    // See https://github.com/typst/typst/issues/5067 as to why we write this.
-    type3_font.name(Name(base_font.as_bytes()));
-    type3_font.bbox(pdf_rect(font_bbox));
-    type3_font.to_unicode(cmap_ref);
-    type3_font.matrix(
-      Affine::scale(
-        1.0 / (self.font.units_per_em()),
-        1.0 / (self.font.units_per_em()),
-      )
-      .to_cols_array(),
-    );
-    type3_font.first_char(0);
-    type3_font.last_char(u8::try_from(self.glyphs.len().saturating_sub(1)).unwrap_or(u8::MAX));
-    type3_font.widths(self.widths.iter().copied());
-    type3_font.font_descriptor(descriptor_ref);
-
-    let mut char_procs = type3_font.char_procs();
-    for (gid, ref_) in glyph_streams.iter().enumerate() {
-      let name = ResourceName::from_prefix_and_number("g", gid as u32);
-      char_procs.pair(name.to_pdf_name(), *ref_);
-    }
-    char_procs.finish();
-
-    let names: Vec<ResourceName> = (0..self.glyphs.len() as u32)
-      .map(|gid| ResourceName::from_prefix_and_number("g", gid))
-      .collect();
-
-    type3_font
-      .encoding_custom()
-      .differences()
-      .consecutive(0, names.iter().map(NameExt::to_pdf_name));
-
-    type3_font.finish();
-    sc.output.object(chunk);
-
-    let cmap = {
-      let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
-
-      for g in (0..=u8::MAX).take(self.glyphs.len()) {
-        let entry = self.cmap_entries.get(g as usize).and_then(Option::as_ref);
-        write_cmap_entry(&self.font, entry, sc, &mut cmap, g);
+      // I considered writing into the stream directly instead of creating an XObject
+      // and showing that, but it seems like many viewers don't like that, and emojis
+      // look messed up. Using XObjects seems like the best choice here.
+      content.start_color_glyph(width);
+      if !stream.is_empty() {
+        let x_object = XObject::new(&stream, false, false, None);
+        expand(&mut font_bbox, &x_object.bbox());
+        let x_name = rd_builder.register(Resource::XObject, sc.register_cacheable(x_object));
+        content.x_object(x_name.to_pdf_name());
       }
 
-      cmap
-    };
+      let stream = content.finish();
 
-    let cmap_stream = cmap.finish();
-    let cmap_stream = sc.compress(&cmap_stream);
-    let mut chunk = sc.new_chunk();
-    let mut cmap = chunk.cmap(cmap_ref, &[]);
-    cmap.filter(Filter::FlateDecode);
-    cmap.writing_mode(WMode::Horizontal);
-    cmap.finish();
-    sc.output.stream(chunk, &cmap_stream);
+      let font_stream = sc.compress(stream.as_slice());
+
+      let stream_ref = sc.new_ref();
+      let mut chunk = sc.new_chunk();
+      let mut stream = chunk.stream(stream_ref, &[]);
+      stream.filter(Filter::FlateDecode);
+
+      stream.finish();
+      sc.output.stream(chunk, &font_stream);
+      stream_ref
+    })
+    .collect::<Vec<Ref>>();
+
+  let resource_dictionary = rd_builder.finish();
+  let mut chunk = sc.new_chunk();
+
+  let descriptor_ref = sc.new_ref();
+  let cmap_ref = sc.new_ref();
+
+  let mut flags = FontFlags::empty();
+  flags.set(
+    FontFlags::SERIF,
+    font.postscript_name().is_some_and(|n| n.contains("Serif")),
+  );
+  flags.set(FontFlags::FIXED_PITCH, font.is_monospaced());
+  flags.set(FontFlags::ITALIC, font.italic_angle() != 0.0);
+  flags.insert(FontFlags::SYMBOLIC);
+  flags.insert(FontFlags::SMALL_CAP);
+
+  let italic_angle = font.italic_angle();
+  let ascender = font_bbox.bottom;
+  let descender = font_bbox.top;
+  let base_font = base_font_name(font);
+
+  // Write the font descriptor (contains metrics about the font).
+  let mut font_descriptor = chunk.font_descriptor(descriptor_ref);
+  font_descriptor
+    .name(Name(base_font.as_bytes()))
+    .flags(flags)
+    .bbox(pdf_rect(font_bbox))
+    .italic_angle(italic_angle)
+    .ascent(ascender)
+    .descent(descender)
+    // Adobe recommends these for tagged PDF for 1.5+ (descriptors for Type3 fonts
+    // are only written for 1.5+ in the first place, so no additional checks needed)
+    // so we write them as well.
+    // Unfortunately we have no way of determining the actual family name, so we just
+    // take the next best thing
+    .family(Str(base_font.as_bytes()))
+    .stretch(match skrifa::attribute::Stretch::new(font.stretch()) {
+      skrifa::attribute::Stretch::ULTRA_CONDENSED => pdf_writer::types::FontStretch::UltraCondensed,
+      skrifa::attribute::Stretch::EXTRA_CONDENSED => pdf_writer::types::FontStretch::ExtraCondensed,
+      skrifa::attribute::Stretch::CONDENSED => pdf_writer::types::FontStretch::Condensed,
+      skrifa::attribute::Stretch::SEMI_CONDENSED => pdf_writer::types::FontStretch::SemiCondensed,
+      skrifa::attribute::Stretch::NORMAL => pdf_writer::types::FontStretch::Normal,
+      skrifa::attribute::Stretch::SEMI_EXPANDED => pdf_writer::types::FontStretch::SemiExpanded,
+      skrifa::attribute::Stretch::EXPANDED => pdf_writer::types::FontStretch::Expanded,
+      skrifa::attribute::Stretch::EXTRA_EXPANDED => pdf_writer::types::FontStretch::ExtraExpanded,
+      skrifa::attribute::Stretch::ULTRA_EXPANDED => pdf_writer::types::FontStretch::UltraExpanded,
+      // Fallback
+      _ => pdf_writer::types::FontStretch::Normal,
+    })
+    .weight(((font.weight() as u16).clamp(100, 900) + 50) / 100 * 100);
+
+  font_descriptor.finish();
+  sc.output.object(chunk);
+
+  let mut chunk = sc.new_chunk();
+  let mut type3_font = chunk.type3_font(root_ref);
+  resource_dictionary.to_pdf_resources(&mut type3_font, sc, false);
+
+  // See https://github.com/typst/typst/issues/5067 as to why we write this.
+  type3_font.name(Name(base_font.as_bytes()));
+  type3_font.bbox(pdf_rect(font_bbox));
+  type3_font.to_unicode(cmap_ref);
+  type3_font.matrix(
+    Affine::scale(1.0 / (font.units_per_em()), 1.0 / (font.units_per_em())).to_cols_array(),
+  );
+  type3_font.first_char(0);
+  type3_font.last_char(u8::try_from(glyphs.len().saturating_sub(1)).unwrap_or(u8::MAX));
+  type3_font.widths(widths());
+  type3_font.font_descriptor(descriptor_ref);
+
+  let mut char_procs = type3_font.char_procs();
+  for (gid, ref_) in glyph_streams.iter().enumerate() {
+    let name = ResourceName::from_prefix_and_number("g", gid as u32);
+    char_procs.pair(name.to_pdf_name(), *ref_);
   }
-}
+  char_procs.finish();
 
-pub(crate) type Type3ID = usize;
+  let names: Vec<ResourceName> = (0..glyphs.len() as u32)
+    .map(|gid| ResourceName::from_prefix_and_number("g", gid))
+    .collect();
 
-// A font can have multiple Type3 fonts, if more than 256 glyphs are used.
-// We use this struct to keep track of them.
-#[derive(Debug)]
-pub(crate) struct Type3FontMapper {
-  font: Font,
-  fonts: Vec<Type3Font>,
-}
+  type3_font
+    .encoding_custom()
+    .differences()
+    .consecutive(0, names.iter().map(NameExt::to_pdf_name));
 
-impl Type3FontMapper {
-  pub(crate) fn new(font: Font) -> Type3FontMapper {
-    Self {
-      font,
-      fonts: Vec::new(),
+  type3_font.finish();
+  sc.output.object(chunk);
+
+  let cmap = {
+    let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
+
+    for g in (0..=u8::MAX).take(glyphs.len()) {
+      let entry = Some(&glyphs[g as usize]);
+      write_cmap_entry(font, entry, sc, &mut cmap, g);
     }
-  }
+
+    cmap
+  };
+
+  let cmap_stream = cmap.finish();
+  let cmap_stream = sc.compress(&cmap_stream);
+  let mut chunk = sc.new_chunk();
+  let mut cmap = chunk.cmap(cmap_ref, &[]);
+  cmap.filter(Filter::FlateDecode);
+  cmap.writing_mode(WMode::Horizontal);
+  cmap.finish();
+  sc.output.stream(chunk, &cmap_stream);
 }
-
-impl Type3FontMapper {
-  #[inline]
-  pub(crate) fn get_slot_mut(&mut self, id: Type3ID) -> Option<&mut Type3Font> {
-    self.fonts.get_mut(id)
-  }
-
-  pub(crate) fn fonts(&self) -> &[Type3Font] {
-    &self.fonts
-  }
-
-  pub(crate) fn add_glyph_slot(&mut self, glyph: ColoredGlyph) -> (Type3ID, Gid) {
-    for (id, font) in self.fonts.iter().enumerate() {
-      if let Some(gid) = font.get_gid(&glyph) {
-        return (id, gid);
-      }
-    }
-
-    let last_id = self.fonts.len().saturating_sub(1);
-    if let Some(last_font) = self.fonts.last_mut() {
-      if !last_font.is_full() {
-        return (last_id, last_font.add_glyph(glyph));
-      }
-    }
-
-    let id = self.fonts.len();
-    let mut font = Type3Font::new(self.font.clone());
-    let gid = font.add_glyph(glyph);
-    self.fonts.push(font);
-    (id, gid)
-  }
-}
-
 pub(crate) fn base_font_name(font: &Font) -> String {
   const REST_LEN: usize = 1 + 1 + IDENTITY_H.len();
   let postscript_name = font.postscript_name().unwrap_or("unknown");
@@ -388,31 +257,17 @@ pub(crate) fn base_font_name(font: &Font) -> String {
 
 #[cfg(test)]
 mod tests {
-  use crate::writer::{
-    color::rgb,
-    text::{
-      Font, GlyphId,
-      type3::{ColoredGlyph, Type3FontMapper},
-    },
-    util::test_utils::NOTO_COLOR_EMOJI_COLR,
-  };
-
+  use super::*;
   #[test]
   fn type3_more_than_256_glyphs() {
-    let font = Font::new(NOTO_COLOR_EMOJI_COLR.clone(), 0).unwrap();
-    let mut t3 = Type3FontMapper::new(font.clone());
-
+    let mut colors = ColorGlyphs::default();
+    let glyph = |i| ColoredGlyph::new(GlyphId::new(i), rgb::Color::black());
     for i in 2..258 {
-      t3.add_glyph_slot(ColoredGlyph::new(GlyphId::new(i), rgb::Color::black()));
+      colors.insert(glyph(i), "x");
     }
-
-    assert_eq!(t3.fonts.len(), 1);
-    assert_eq!(
-      t3.fonts[0].add_glyph(ColoredGlyph::new(GlyphId::new(20), rgb::Color::black())),
-      18
-    );
-
-    t3.add_glyph_slot(ColoredGlyph::new(GlyphId::new(512), rgb::Color::black()));
-    assert_eq!(t3.fonts.len(), 2);
+    assert_eq!(colors.refs.len(), 1);
+    assert_eq!(colors.lookup(&glyph(20)), Some(18));
+    assert_eq!(colors.insert(glyph(512), "y"), 256);
+    assert_eq!(colors.refs.len(), 2);
   }
 }

@@ -9,8 +9,8 @@ use crate::math::{NEARLY_ZERO, eq_f32, hash_f32};
 use cssparser::{ParseError as CssParseError, Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, Angle, ComputedValue, FromCss, Length, ListInterpolationStrategy, ParseMode,
-  ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, discrete, lerp,
+  Angle, ComputedValue, FromCss, InterpolationContext, Length, ListInterpolationStrategy,
+  ParseMode, ParseResult, PercentageNumber, SizingContext, SpacePair, ToCss, discrete, lerp,
   parse_nested_block, unexpected_token,
 };
 
@@ -54,41 +54,31 @@ impl ComputedValue for Transform {
     })
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from.clone(), to.clone()) {
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
       (Transform::Translate(from_x, from_y), Transform::Translate(to_x, to_y)) => {
-        Transform::Translate(
-          ComputedValue::interpolated(&from_x, &to_x, progress, sizing, current_color),
-          ComputedValue::interpolated(&from_y, &to_y, progress, sizing, current_color),
-        )
+        Transform::Translate(at.between(from_x, to_x), at.between(from_y, to_y))
       }
-      (Transform::Scale(from_x, from_y), Transform::Scale(to_x, to_y)) => {
-        Transform::Scale(lerp(from_x, to_x, progress), lerp(from_y, to_y, progress))
+      (Transform::Scale(from_x, from_y), Transform::Scale(to_x, to_y)) => Transform::Scale(
+        lerp(*from_x, *to_x, at.progress),
+        lerp(*from_y, *to_y, at.progress),
+      ),
+      (Transform::Rotate(from_angle), Transform::Rotate(to_angle)) => {
+        Transform::Rotate(at.between(from_angle, to_angle))
       }
-      (Transform::Rotate(from_angle), Transform::Rotate(to_angle)) => Transform::Rotate(
-        Angle::interpolated(&from_angle, &to_angle, progress, sizing, current_color),
-      ),
-      (Transform::Skew(from_x, from_y), Transform::Skew(to_x, to_y)) => Transform::Skew(
-        ComputedValue::interpolated(&from_x, &to_x, progress, sizing, current_color),
-        ComputedValue::interpolated(&from_y, &to_y, progress, sizing, current_color),
-      ),
+      (Transform::Skew(from_x, from_y), Transform::Skew(to_x, to_y)) => {
+        Transform::Skew(at.between(from_x, to_x), at.between(from_y, to_y))
+      }
       (Transform::Matrix(from_affine), Transform::Matrix(to_affine)) => Transform::Matrix(Affine {
-        a: lerp(from_affine.a, to_affine.a, progress),
-        b: lerp(from_affine.b, to_affine.b, progress),
-        c: lerp(from_affine.c, to_affine.c, progress),
-        d: lerp(from_affine.d, to_affine.d, progress),
-        x: lerp(from_affine.x, to_affine.x, progress),
-        y: lerp(from_affine.y, to_affine.y, progress),
+        a: lerp(from_affine.a, to_affine.a, at.progress),
+        b: lerp(from_affine.b, to_affine.b, at.progress),
+        c: lerp(from_affine.c, to_affine.c, at.progress),
+        d: lerp(from_affine.d, to_affine.d, at.progress),
+        x: lerp(from_affine.x, to_affine.x, at.progress),
+        y: lerp(from_affine.y, to_affine.y, at.progress),
       }),
-      _ => discrete(from, to, progress),
-    };
+      _ => discrete(from, to, at.progress),
+    }
   }
 }
 
@@ -597,17 +587,8 @@ impl ComputedValue for Transforms {
     <Box<[Transform]>>::missing_value().map(Self)
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    self
-      .0
-      .interpolate(&from.0, &to.0, progress, sizing, current_color);
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(at.between(&from.0, &to.0))
   }
 }
 
