@@ -195,6 +195,12 @@ macro_rules! wasm_renderer {
           .register_value(font, Some(key), $crate::registrations::Retention::Evictable, lease)
       }
 
+      /// A hash of a font's bytes, by which its key finds it again in another buffer.
+      #[wasm_bindgen(js_name = hashFont)]
+      pub fn hash_font(&self, data: &[u8]) -> f64 {
+        $crate::hash_font(data)
+      }
+
       /// The families a registration under `key` added, while the renderer holds its file. Leases the
       /// file to `lease`, or with `pin` keeps it from eviction for good.
       #[wasm_bindgen(js_name = cachedFonts)]

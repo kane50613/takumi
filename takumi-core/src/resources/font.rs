@@ -1226,6 +1226,13 @@ impl<'a> FontSource<'a> {
     }
   }
 
+  /// A hash of a font's bytes. It stays out of line so that a binding shares its code.
+  #[doc(hidden)]
+  #[inline(never)]
+  pub fn hash(bytes: &[u8]) -> u64 {
+    xxh3_64(bytes)
+  }
+
   /// The decoded sfnt bytes and the id the glyph caches key them by.
   pub(crate) fn into_sfnt_with_id(self) -> Result<(SharedBytes, u64), FontError> {
     let passthrough = self.is_decoded || self.is_sfnt();
@@ -1237,7 +1244,7 @@ impl<'a> FontSource<'a> {
 
     // The id keys the shared glyph caches, so registering the same face again — a second
     // renderer, a rebuilt one — keeps every glyph it had already resolved.
-    let id = cache_id.unwrap_or_else(|| xxh3_64((*decoded).as_ref()));
+    let id = cache_id.unwrap_or_else(|| Self::hash((*decoded).as_ref()));
 
     Ok((decoded, id))
   }

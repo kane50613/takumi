@@ -292,6 +292,12 @@ impl Renderer {
     self.load_font(env, font, Some(key), Retention::Evictable, lease, signal)
   }
 
+  /// A hash of a font's bytes, by which its key finds it again in another buffer.
+  #[napi(js_name = "hashFont")]
+  pub fn hash_font(&self, data: &[u8]) -> f64 {
+    takumi_bindings_common::hash_font(data)
+  }
+
   /// The families a registration under `key` added, while the renderer holds its file. Leases the
   /// file to `lease`, or with `pin` keeps it from eviction for good.
   #[napi(js_name = "cachedFonts")]
