@@ -23,8 +23,6 @@ pub(crate) use fragmentation::GridBreakTokenData;
 #[cfg(feature = "fragmentation")]
 use fragmentation::GridFragmentation;
 
-#[cfg(not(feature = "fragmentation"))]
-use crate::layout::layout_result::LayoutStatus;
 #[cfg(feature = "fragmentation")]
 use crate::layout::{
   box_fragment_builder::BoxFragmentBuilder,
@@ -39,13 +37,13 @@ use crate::{
     grid::{
       grid_area::{GridArea, GridSpan},
       grid_data::GridLayoutData,
-      grid_item::{AxisEdge, BaselineGroup, GridItemData, GridItemIndices, GridItems},
+      grid_item::{AxisEdge, GridItemData, GridItemIndices, GridItems},
       grid_line_resolver::GridLineResolver,
       grid_placement::{GridPlacement, GridPlacementData},
       grid_sizing_tree::{
         GridLayoutSubtree, GridLayoutTree, GridSizingTree, GridTreeNode, SubgriddedItemData,
       },
-      grid_style::{GridStyle, GridTrackList, GridTrackSizingDirection, RepeatType},
+      grid_style::{GridStyle, GridTrackSizingDirection, RepeatType},
       grid_track_collection::{GridRangeBuilder, GridTrackCollection},
       grid_track_sizing_algorithm::{
         GridItemContributionType, GridTrackSizingAlgorithm, SizingConstraint, calculate_gutter_size,
@@ -59,7 +57,7 @@ use crate::{
     logical_rect::{
       AvailableLogicalSize, LogicalBoxStrut, LogicalOffset, LogicalRect, LogicalSize,
     },
-    min_max_sizes::{MinMaxSizes, MinMaxSizesResult, SizeType},
+    min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
     out_of_flow::ContainingBlock,
     relative_utils::compute_relative_offset,
     tree::LayoutTree,
@@ -71,9 +69,8 @@ use crate::{
 
 use GridTrackSizingDirection::{ForColumns, ForRows};
 use baselines::{
-  BaselineCollectionPhase, GridBaselineAccumulator, extra_margin_for_baseline,
-  first_baseline_or_synthesize, item_baseline, set_track_baseline, synthesized_baseline,
-  track_baseline,
+  GridBaselineAccumulator, extra_margin_for_baseline, first_baseline_or_synthesize, item_baseline,
+  set_track_baseline, synthesized_baseline, track_baseline,
 };
 pub(crate) use track_geometry::GridGeometry;
 use track_geometry::{
@@ -85,45 +82,26 @@ use track_geometry::{
 #[derive(Clone, PartialEq)]
 struct GridLayoutState {
   grid_items: GridItems,
-  layout_data: GridLayoutData,
   layout_subtree: GridLayoutSubtree,
-  placement_data: Rc<GridPlacementData>,
+  geometry: Rc<GridGeometry>,
 }
 
 impl GridLayoutState {
-  fn geometry(&self, direction: Direction, inline_size: LayoutUnit) -> GridGeometry {
-    GridGeometry {
-      placement_data: Rc::clone(&self.placement_data),
-      direction,
-      inline_size,
-      layout_data: self.layout_data.clone(),
-    }
-  }
-
-  /// The layout subtree of each item that is a subgrid, in the items' order.
-  fn item_layout_subtrees(&self) -> Vec<Option<GridLayoutSubtree>> {
-    let mut subgrid_subtrees = self.layout_subtree.children().into_iter();
-
-    self
-      .grid_items
-      .iter()
-      .map(|item| {
-        if item.is_subgrid() {
-          subgrid_subtrees.next()
-        } else {
-          None
-        }
-      })
-      .collect()
+  fn item_layout_subtrees(&self) -> impl Iterator<Item = Option<GridLayoutSubtree>> + '_ {
+    let mut children = self.layout_subtree.children();
+    self.grid_items.iter().map(move |item| {
+      if item.is_subgrid() {
+        children.next()
+      } else {
+        None
+      }
+    })
   }
 }
 
 /// Blink's `SubgriddedAreaInParent`: the area of `subgrid` in its parent's lines in the axes it
 /// subgrids, the other axes indefinite.
-fn subgridded_area_in_parent(subgrid: Option<&GridItemData>) -> GridArea {
-  let Some(subgrid) = subgrid.filter(|item| item.is_subgrid()) else {
-    return GridArea::default();
-  };
+fn subgridded_area_in_parent(subgrid: &GridItemData) -> GridArea {
   let mut area = subgrid.resolved_position;
 
   if !subgrid.has_subgridded_columns {
@@ -135,81 +113,36 @@ fn subgridded_area_in_parent(subgrid: Option<&GridItemData>) -> GridArea {
   area
 }
 
-/// Blink's `ValidateMinMaxSizesCache`: drops the intrinsic sizes a subgrid in the subtree at `index`
-/// kept when the tracks it takes from its parent changed, whether any did.
-fn validate_min_max_sizes_cache(
+/// A change in inherited tracks invalidates all enclosing intrinsic measurements.
+fn invalidate_sizes(
   tree: &mut LayoutTree<'_>,
-  sizing_tree: &GridSizingTree,
+  sizing: &GridSizingTree,
   index: usize,
-  direction: GridTrackSizingDirection,
+  axis: GridTrackSizingDirection,
 ) -> bool {
-  let mut should_invalidate_min_max_sizes_cache = false;
-
-  for subtree in sizing_tree.children(index) {
-    should_invalidate_min_max_sizes_cache |=
-      validate_min_max_sizes_cache(tree, sizing_tree, subtree, direction);
+  let mut dirty = false;
+  for child in sizing.children(index) {
+    dirty |= invalidate_sizes(tree, sizing, child, axis);
   }
-
-  let tree_node = sizing_tree.node(index);
-
-  if tree_node
-    .layout_data
-    .is_subgrid_with_standalone_axis(direction)
+  let node = sizing.node(index);
+  if node.layout_data.is_subgrid_with_standalone_axis(axis)
+    && let Some(grid) = &mut tree.node_state_mut(node.node).layout_grid
   {
-    let Some(layout_grid) = &mut tree.node_state_mut(tree_node.node).layout_grid else {
-      return should_invalidate_min_max_sizes_cache;
-    };
-
-    if !should_invalidate_min_max_sizes_cache {
-      should_invalidate_min_max_sizes_cache =
-        layout_grid.should_invalidate_subgrid_min_max_sizes_cache_for(&tree_node.layout_data);
-    }
-    if should_invalidate_min_max_sizes_cache {
-      layout_grid.invalidate_subgrid_min_max_sizes_cache();
+    dirty = dirty || grid.should_invalidate_subgrid_min_max_sizes_cache_for(&node.layout_data);
+    if dirty {
+      grid.invalidate_subgrid_min_max_sizes_cache();
     }
   }
-  should_invalidate_min_max_sizes_cache
+  dirty
 }
 
-/// Blink's `BlockSizeDependentGridItem`.
-struct BlockSizeDependentGridItem {
-  row_set_indices: (usize, usize),
-  cached_block_size: Option<LayoutUnit>,
+#[derive(Clone, Copy)]
+enum BaselinePass<'a> {
+  Measure(&'a Rc<GridLayoutTree>, GridTrackSizingDirection),
+  Deferred,
+  Layout(&'a Rc<GridLayoutTree>),
 }
 
-/// What measuring an item's contribution to the tracks of `direction` reads: its measure space, and
-/// of the subgrid that holds it, where it lies in that subgrid's tracks and what the subgrid adds
-/// around them.
-struct ItemMeasure {
-  space: ConstraintSpace,
-  margins: LogicalBoxStrut,
-  direction: GridTrackSizingDirection,
-  /// Blink's `GetTrackBaseline` of the item in the measuring grid.
-  track_baseline: Option<LayoutUnit>,
-  /// Blink's `GetExtraMarginForBaseline`.
-  extra_margin_for_baseline: LayoutUnit,
-  /// Blink's `StartExtraMargin` and `EndExtraMargin` of the sets the item spans.
-  start_extra_margin: LayoutUnit,
-  end_extra_margin: LayoutUnit,
-  spanned_tracks_definite_max_size: Option<LayoutUnit>,
-  /// The item in its own grid, Blink's `SubgriddedItemData`, and its measure grid area there.
-  subgridded_item: GridItemData,
-  containing_grid_area_size: AvailableLogicalSize,
-}
-
-impl ItemMeasure {
-  /// Blink's `CalculateBaselineShim`: the space before an item's `baseline` that lines it up with
-  /// its track's, less `GetExtraMarginForBaseline`.
-  fn baseline_shim(&self, baseline: LayoutUnit) -> LayoutUnit {
-    self
-      .track_baseline
-      .map_or(LayoutUnit::ZERO, |track_baseline| {
-        track_baseline - baseline - self.extra_margin_for_baseline
-      })
-  }
-}
-
-/// Blink's `AlignmentOffset`.
 fn alignment_offset(
   container_size: LayoutUnit,
   size: LayoutUnit,
@@ -231,86 +164,6 @@ fn alignment_offset(
     AxisEdge::End => margin_start + free_space,
     AxisEdge::FirstBaseline => baseline_offset,
   }
-}
-
-/// Blink's `ClampIntrinsicMinSize`.
-fn clamp_intrinsic_min_size(
-  min_content_contribution: LayoutUnit,
-  min_clamp_size: LayoutUnit,
-  spanned_tracks_definite_max_size: LayoutUnit,
-) -> LayoutUnit {
-  min_content_contribution.min(spanned_tracks_definite_max_size.max(min_clamp_size))
-}
-
-/// Blink's `CalculateAutomaticRepetitions`, with no intrinsic sizes for an intrinsic repeater.
-fn calculate_automatic_repetitions(
-  track_list: &GridTrackList,
-  gutter_size: LayoutUnit,
-  available_size: Option<LayoutUnit>,
-  min_available_size: LayoutUnit,
-  max_available_size: LayoutUnit,
-) -> usize {
-  let (available_size, max_available_size) = match available_size {
-    Some(size) => (size, size),
-    None => (min_available_size, max_available_size),
-  };
-  let mut auto_repeater_size = LayoutUnit::ZERO;
-  let mut non_auto_specified_size = LayoutUnit::ZERO;
-
-  for repeater_index in 0..track_list.repeater_count() {
-    let is_auto_repeater = matches!(
-      track_list.repeat_type(repeater_index),
-      RepeatType::AutoFill | RepeatType::AutoFit
-    );
-    let mut repeater_size = LayoutUnit::ZERO;
-
-    for index in 0..track_list.repeat_size(repeater_index) {
-      let track_size = track_list.repeat_track_size(repeater_index, index);
-
-      if track_size.is_track_definition_intrinsic() {
-        return 0;
-      }
-
-      let resolve = |length: LayoutLength| {
-        length
-          .resolve(Some(available_size))
-          .unwrap_or(LayoutUnit::ZERO)
-      };
-      let fixed_min = track_size
-        .has_fixed_min_track_breadth()
-        .then(|| resolve(track_size.min_track_breadth.length()));
-      let fixed_max = track_size
-        .has_fixed_max_track_breadth()
-        .then(|| resolve(track_size.max_track_breadth.length()));
-      let mut contribution = match (fixed_min, fixed_max) {
-        (Some(min), Some(max)) => max.max(min),
-        (None, Some(max)) => max,
-        (Some(min), None) => min,
-        (None, None) => LayoutUnit::ZERO,
-      };
-
-      if is_auto_repeater {
-        contribution = contribution.max(LayoutUnit::from_int(1));
-      }
-      repeater_size += contribution + gutter_size;
-    }
-
-    if is_auto_repeater {
-      auto_repeater_size = repeater_size;
-    } else {
-      non_auto_specified_size += repeater_size * track_list.repeat_count(repeater_index, 0) as i32;
-    }
-  }
-
-  non_auto_specified_size -= gutter_size;
-
-  let count = if max_available_size == LayoutUnit::MAX {
-    ((available_size - non_auto_specified_size) / auto_repeater_size).ceil()
-  } else {
-    ((max_available_size - non_auto_specified_size) / auto_repeater_size).floor()
-  };
-
-  usize::try_from(count).unwrap_or(0).max(1)
 }
 
 impl<'r> LayoutTree<'r> {
@@ -378,13 +231,10 @@ pub(crate) struct GridLayoutAlgorithm<'t, 'r> {
   fragmentation: GridFragmentation,
 }
 
-/// The intrinsic sizes a box's inline size reads, by size type.
-type MinMaxSizesFn<'f, 'r> = dyn FnMut(&mut LayoutTree<'r>, SizeType) -> MinMaxSizesResult + 'f;
-
 /// The callback Blink's `ForEachSubgrid` runs with each subgrid's algorithm, the index of its
 /// subtree, and its data in the grid.
 type SubgridCallback<'f, 'r> =
-  dyn FnMut(&mut GridLayoutAlgorithm<'_, 'r>, &mut GridSizingTree, usize, SubgriddedItemData) + 'f;
+  dyn FnMut(&mut GridLayoutAlgorithm<'_, 'r>, &mut GridSizingTree, usize) + 'f;
 
 impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// The algorithm for `node` in `space`, resumed as `input` says, with an indefinite inline size
@@ -396,33 +246,25 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     is_intrinsic: bool,
     input: &FragmentationLayoutInput,
   ) -> Self {
-    Self::with_min_max_sizes(
-      tree,
-      node,
-      space,
-      is_intrinsic,
-      input,
-      &mut |tree, size_type| tree.min_max_sizes(node, space, size_type),
-    )
+    let width = (!is_intrinsic).then(|| {
+      LengthResolver::new(space, tree.layout_style(node))
+        .inline_size_for_fragment(&mut |ty| tree.min_max_sizes(node, space, ty))
+    });
+    Self::with_width(tree, node, space, width, input)
   }
 
-  /// [`Self::new`] with the intrinsic sizes `min_max_sizes` gives, Blink's `CalculateInitialFragmentGeometry`
-  /// callback.
-  fn with_min_max_sizes(
+  fn with_width(
     tree: &'t mut LayoutTree<'r>,
     node: NodeId,
     space: &'t ConstraintSpace,
-    is_intrinsic: bool,
+    inline_size: Option<LayoutUnit>,
     #[cfg_attr(not(feature = "fragmentation"), expect(unused_variables))]
     input: &FragmentationLayoutInput,
-    min_max_sizes: &mut MinMaxSizesFn<'_, 'r>,
   ) -> Self {
     let style = tree.layout_style(node);
     let grid_style = style.grid.clone().unwrap_or_default();
     let resolver = LengthResolver::new(space, style);
     let border_padding = resolver.border_padding;
-    let inline_size = (!is_intrinsic)
-      .then(|| resolver.inline_size_for_fragment(&mut |size_type| min_max_sizes(tree, size_type)));
     let grid_available_size = child_available_size(
       AvailableLogicalSize {
         inline_size,
@@ -437,36 +279,35 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     );
     let mut grid_min_available_size = available_or_zero;
     let mut grid_max_available_size = available_or_zero;
-    let content_size = |sizes: MinMaxSizes, border_padding_sum: LayoutUnit| {
+    let content = |sizes: MinMaxSizes, inset: LayoutUnit| {
+      let shrink = |size: LayoutUnit| (size - inset).clamp_negative_to_zero();
       (
-        (sizes.min_size - border_padding_sum).clamp_negative_to_zero(),
+        shrink(sizes.min_size),
         if sizes.max_size == LayoutUnit::MAX {
-          sizes.max_size
+          LayoutUnit::MAX
         } else {
-          (sizes.max_size - border_padding_sum).clamp_negative_to_zero()
+          shrink(sizes.max_size)
         },
       )
     };
-
     if grid_available_size.inline_size.is_none() {
-      let sizes = resolver.min_max_inline_sizes(
+      let limits = resolver.min_max_inline_sizes(
         None,
         &mut |_| MinMaxSizesResult::default(),
         true,
         FitContentMode::Normal,
         None,
       );
-
       (
         grid_min_available_size.inline_size,
         grid_max_available_size.inline_size,
-      ) = content_size(sizes, border_padding.inline_sum());
+      ) = content(limits, border_padding.inline_sum());
     }
     if grid_available_size.block_size.is_none() {
       (
         grid_min_available_size.block_size,
         grid_max_available_size.block_size,
-      ) = content_size(
+      ) = content(
         resolver.initial_min_max_block_sizes(None),
         border_padding.block_sum(),
       );
@@ -510,111 +351,85 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
   /// an intrinsic inline size when its inline size reads them.
   fn for_subgrid(
     tree: &'t mut LayoutTree<'r>,
-    subgrid: &GridItemData,
+    node: NodeId,
     space: &'t ConstraintSpace,
     sizing_subtree: Option<(&mut GridSizingTree, usize)>,
   ) -> Self {
-    let node = subgrid.node;
-    let input = FragmentationLayoutInput::default();
-    let mut needs_to_compute_min_max_sizes = false;
-
-    LengthResolver::new(space, tree.layout_style(node)).inline_size_for_fragment(&mut |_| {
-      needs_to_compute_min_max_sizes = true;
-      MinMaxSizesResult::default()
-    });
-
-    if !needs_to_compute_min_max_sizes {
-      return Self::with_min_max_sizes(tree, node, space, false, &input, &mut |_, _| {
-        MinMaxSizesResult::default()
+    let mut unresolved = false;
+    let mut sizes = None;
+    let mut subtree = sizing_subtree;
+    let width =
+      LengthResolver::new(space, tree.layout_style(node)).inline_size_for_fragment(&mut |_| {
+        *sizes.get_or_insert_with(|| {
+          if let Some((sizing, index)) = subtree.take() {
+            let bounds = GridLayoutAlgorithm::subgrid_sizes(tree, sizing, index, space, ForColumns);
+            MinMaxSizesResult::new(bounds, false)
+          } else {
+            unresolved = true;
+            MinMaxSizesResult::default()
+          }
+        })
       });
-    }
-    if !subgrid.has_subgridded_columns
-      && let Some((sizing_tree, index)) = sizing_subtree
-    {
-      let sizes = GridLayoutAlgorithm::subgrid_min_max_sizes(tree, sizing_tree, index, space);
-
-      return Self::with_min_max_sizes(tree, node, space, false, &input, &mut |_, _| {
-        MinMaxSizesResult::new(sizes, false)
-      });
-    }
-
-    Self::new(tree, node, space, true, &input)
+    Self::with_width(
+      tree,
+      node,
+      space,
+      (!unresolved).then_some(width),
+      &FragmentationLayoutInput::default(),
+    )
   }
 
-  /// Blink's `GridNode::ComputeSubgridMinMaxSizes`: the intrinsic inline sizes of the subgrid at
-  /// `index` measured in `space`, kept until its subgridded tracks change.
-  fn subgrid_min_max_sizes(
+  /// Only the standalone axis needs intrinsic sizing. Rows contribute one
+  /// block size, columns have distinct min-content and max-content widths.
+  fn subgrid_sizes(
     tree: &mut LayoutTree<'r>,
-    sizing_tree: &mut GridSizingTree,
+    sizing: &mut GridSizingTree,
     index: usize,
     space: &ConstraintSpace,
+    axis: GridTrackSizingDirection,
   ) -> MinMaxSizes {
-    let node = sizing_tree.node(index).node;
-
-    if let Some(sizes) = tree
+    let node = sizing.node(index).node;
+    if let Some(hit) = tree
       .node_state(node)
       .layout_grid
       .as_deref()
       .and_then(LayoutGrid::cached_subgrid_min_max_sizes)
     {
-      return sizes;
+      return hit;
     }
-
-    let sizes = GridLayoutAlgorithm::new(
+    let mut grid = GridLayoutAlgorithm::with_width(
       tree,
       node,
       space,
-      true,
+      None,
       &FragmentationLayoutInput::default(),
-    )
-    .compute_subgrid_min_max_sizes(sizing_tree, index);
-
+    );
+    let padding = match axis {
+      ForRows => grid.border_padding.block_sum(),
+      ForColumns => grid.border_padding.inline_sum(),
+    };
+    let mut measure = |constraint| {
+      grid.compute_used_track_sizes(sizing, index, axis, constraint);
+      padding
+        + sizing
+          .node(index)
+          .layout_data
+          .collection(axis)
+          .total_track_size()
+    };
+    let sizes = match axis {
+      ForRows => MinMaxSizes::both(measure(SizingConstraint::MaxContent)),
+      ForColumns => MinMaxSizes {
+        min_size: measure(SizingConstraint::MinContent),
+        max_size: measure(SizingConstraint::MaxContent),
+      },
+    };
     tree
       .node_state_mut(node)
       .layout_grid
       .get_or_insert_default()
-      .set_subgrid_min_max_sizes_cache(sizes, &sizing_tree.node(index).layout_data);
+      .set_subgrid_min_max_sizes_cache(sizes, &sizing.node(index).layout_data);
     sizes
-  }
-
-  /// Blink's `GridNode::ComputeSubgridIntrinsicBlockSize`: the block size of the subgrid at `index`
-  /// measured in `space`, both its intrinsic sizes, kept until its subgridded tracks change.
-  fn subgrid_intrinsic_block_size(
-    tree: &mut LayoutTree<'r>,
-    sizing_tree: &mut GridSizingTree,
-    index: usize,
-    space: &ConstraintSpace,
-  ) -> LayoutUnit {
-    let node = sizing_tree.node(index).node;
-
-    if let Some(sizes) = tree
-      .node_state(node)
-      .layout_grid
-      .as_deref()
-      .and_then(LayoutGrid::cached_subgrid_min_max_sizes)
-    {
-      return sizes.max_size;
-    }
-
-    let block_size = GridLayoutAlgorithm::new(
-      tree,
-      node,
-      space,
-      true,
-      &FragmentationLayoutInput::default(),
-    )
-    .compute_subgrid_intrinsic_block_size(sizing_tree, index);
-
-    // The min-content and max-content block sizes are both the box's size after layout.
-    tree
-      .node_state_mut(node)
-      .layout_grid
-      .get_or_insert_default()
-      .set_subgrid_min_max_sizes_cache(
-        MinMaxSizes::both(block_size),
-        &sizing_tree.node(index).layout_data,
-      );
-    block_size
   }
 
   fn direction(&self) -> Direction {
@@ -650,431 +465,297 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     )
   }
 
-  /// Blink's `ComputeAutomaticRepetitions`, a subgridded axis's in `subgrid_span` of its parent.
-  /// <https://drafts.csswg.org/css-grid-2/#auto-repeat>
-  fn compute_automatic_repetitions(
-    &self,
-    subgrid_span: GridSpan,
-    direction: GridTrackSizingDirection,
-  ) -> usize {
-    let track_list = &self.grid_style.template_tracks(direction).track_list;
-
-    if !track_list.has_auto_repeater() {
+  /// An inherited axis repeats line names. A standalone axis repeats tracks
+  /// up to its maximum or, when unbounded, until it reaches its minimum.
+  fn repetitions(&self, axis: GridTrackSizingDirection, span: GridSpan) -> usize {
+    let list = &self.grid_style.template_tracks(axis).track_list;
+    if !list.has_auto_repeater() {
       return 0;
     }
-    if track_list.is_subgridded_axis() {
-      // A subgridded axis with no parent grid has the used value `none`.
-      // <https://drafts.csswg.org/css-grid-2/#subgrid-listing>
-      if subgrid_span.is_indefinite() {
+    if list.is_subgridded_axis() {
+      if span.is_indefinite() {
         return 0;
       }
-      return self
-        .compute_automatic_repetitions_for_subgrid(subgrid_span.integer_span(), direction);
+      let count = span.integer_span();
+      let names = list.non_auto_repeat_line_count();
+      let repeat = list.auto_repeat_track_count();
+      if names > count || repeat > count {
+        return 0;
+      }
+      return (count - names + 1) / repeat;
     }
 
-    let (min_available_size, max_available_size) = match direction {
-      ForColumns => (
-        self.grid_min_available_size.inline_size,
-        self.grid_max_available_size.inline_size,
-      ),
-      ForRows => (
-        self.grid_min_available_size.block_size,
-        self.grid_max_available_size.block_size,
-      ),
+    let component = |size: LogicalSize| match axis {
+      ForColumns => size.inline_size,
+      ForRows => size.block_size,
     };
-
-    calculate_automatic_repetitions(
-      track_list,
-      self.gutter_size(direction, LayoutUnit::ZERO),
-      self.available_size(direction),
-      min_available_size,
-      max_available_size,
-    )
-  }
-
-  /// Blink's `ComputeAutomaticRepetitionsForSubgrid`: an `auto-fill` name list repeats enough to fill
-  /// the subgrid's span, none when the other line names already do.
-  fn compute_automatic_repetitions_for_subgrid(
-    &self,
-    subgrid_span_size: usize,
-    direction: GridTrackSizingDirection,
-  ) -> usize {
-    let track_list = &self.grid_style.template_tracks(direction).track_list;
-    let non_auto_repeat_line_count = track_list.non_auto_repeat_line_count();
-    let tracks_per_repeat = track_list.auto_repeat_track_count();
-
-    if non_auto_repeat_line_count > subgrid_span_size || tracks_per_repeat > subgrid_span_size {
-      return 0;
+    let basis = component(self.grid_min_available_size);
+    let limit = component(self.grid_max_available_size);
+    let gap = self.gutter_size(axis, LayoutUnit::ZERO);
+    let mut fixed = LayoutUnit::ZERO;
+    let mut repeated = LayoutUnit::ZERO;
+    for i in 0..list.repeater_count() {
+      let auto = matches!(
+        list.repeat_type(i),
+        RepeatType::AutoFill | RepeatType::AutoFit
+      );
+      let mut width = LayoutUnit::ZERO;
+      for j in 0..list.repeat_size(i) {
+        let track = list.repeat_track_size(i, j);
+        if track.is_track_definition_intrinsic() {
+          return 0;
+        }
+        let resolve = |length: LayoutLength| length.resolve(Some(basis)).unwrap_or_default();
+        let min = track
+          .has_fixed_min_track_breadth()
+          .then(|| resolve(track.min_track_breadth.length()));
+        let max = track
+          .has_fixed_max_track_breadth()
+          .then(|| resolve(track.max_track_breadth.length()));
+        let breadth = min.max(max).unwrap_or_default();
+        let used = if auto {
+          breadth.max(LayoutUnit::from_int(1))
+        } else {
+          breadth
+        };
+        width += used + gap;
+      }
+      if auto {
+        repeated = width;
+      } else {
+        fixed += width * list.repeat_count(i, 0) as i32;
+      }
     }
-
-    (subgrid_span_size - non_auto_repeat_line_count + 1) / tracks_per_repeat
+    fixed -= gap;
+    let count = if limit == LayoutUnit::MAX {
+      ((basis - fixed) / repeated).ceil()
+    } else {
+      ((limit - fixed) / repeated).floor()
+    };
+    usize::try_from(count).unwrap_or(0).max(1)
   }
 
-  /// Blink's `BuildGridLineResolver`: this grid's, a subgrid's in its area of the grid `parent` resolves.
   fn build_grid_line_resolver(
     &self,
     parent: Option<(&Rc<GridLineResolver>, GridArea)>,
   ) -> Rc<GridLineResolver> {
-    let subgrid_area = parent
-      .as_ref()
-      .map_or_else(GridArea::default, |(_, area)| *area);
-    let column_auto_repetitions =
-      self.compute_automatic_repetitions(subgrid_area.columns, ForColumns);
-    let row_auto_repetitions = self.compute_automatic_repetitions(subgrid_area.rows, ForRows);
-
+    let area = parent.map(|(_, area)| area).unwrap_or_default();
+    let columns = self.repetitions(ForColumns, area.columns);
+    let rows = self.repetitions(ForRows, area.rows);
+    let style = Rc::clone(&self.grid_style);
+    let direction = self.direction();
     Rc::new(match parent {
-      Some((parent_line_resolver, subgrid_area)) => GridLineResolver::for_subgrid(
-        Rc::clone(&self.grid_style),
-        self.direction(),
-        Rc::clone(parent_line_resolver),
-        subgrid_area,
-        column_auto_repetitions,
-        row_auto_repetitions,
-      ),
-      None => GridLineResolver::new(
-        Rc::clone(&self.grid_style),
-        self.direction(),
-        column_auto_repetitions,
-        row_auto_repetitions,
-      ),
+      Some((lines, area)) => {
+        GridLineResolver::for_subgrid(style, direction, Rc::clone(lines), area, columns, rows)
+      }
+      None => GridLineResolver::new(style, direction, columns, rows),
     })
   }
 
-  /// Blink's `GridNode::ConstructGridItems`: the in-flow children as items placed as `line_resolver`
-  /// resolves them, the placement the grid keeps unless it or an ancestor must place anew, the
-  /// out-of-flow children, and whether an item is a subgrid.
-  fn construct_grid_items(
+  /// A resolver change invalidates placement throughout this subtree.
+  fn place_children(
     &mut self,
-    line_resolver: &Rc<GridLineResolver>,
-    must_invalidate_placement_cache: &mut bool,
-    mut out_of_flow_children: Option<&mut Vec<NodeId>>,
+    lines: &Rc<GridLineResolver>,
+    mut pending: Option<&mut Vec<NodeId>>,
+    inherited_change: bool,
   ) -> (GridItems, Rc<GridPlacementData>, bool) {
-    let mut grid_items = GridItems::default();
-    let mut has_nested_subgrid = false;
-
-    for &child in self.tree.child_nodes(self.node).iter() {
-      let child_style = self.tree.layout_style(child);
-
-      if child_style.display == Display::None {
+    let mut items = GridItems::default();
+    for &node in self.tree.child_nodes(self.node).iter() {
+      let style = self.tree.layout_style(node);
+      if style.display == Display::None {
         continue;
       }
-      if child_style.is_out_of_flow() {
-        if let Some(out_of_flow_children) = out_of_flow_children.as_deref_mut() {
-          out_of_flow_children.push(child);
+      if style.is_out_of_flow() {
+        if let Some(list) = pending.as_deref_mut() {
+          list.push(node);
         }
         continue;
       }
-
-      let item = GridItemData::new_in_grid(
-        child,
-        child_style,
+      items.append(GridItemData::new_in_grid(
+        node,
+        style,
         self.style,
         self.style,
-        self.tree.is_replaced(child),
-        line_resolver.has_standalone_axis(ForColumns),
-        line_resolver.has_standalone_axis(ForRows),
-      );
-
-      has_nested_subgrid |= item.is_subgrid();
-      grid_items.append(item);
+        self.tree.is_replaced(node),
+        lines.has_standalone_axis(ForColumns),
+        lines.has_standalone_axis(ForRows),
+      ));
     }
-
-    let cached_placement_data = self
+    let cached = self
       .tree
       .node_state(self.node)
       .layout_grid
       .as_deref()
-      .and_then(|grid| grid.cached_placement_data())
-      .filter(|placement_data| {
-        !*must_invalidate_placement_cache && placement_data.line_resolver == *line_resolver
-      })
-      .cloned();
-
-    // A subgrid places its items anew when an ancestor did.
-    *must_invalidate_placement_cache |= cached_placement_data.is_none();
-
-    let placement_data = cached_placement_data.unwrap_or_else(|| {
-      let item_styles: Vec<&LayoutStyle> = grid_items
+      .and_then(LayoutGrid::cached_placement_data)
+      .filter(|p| !inherited_change && p.line_resolver == *lines);
+    let changed = cached.is_none();
+    let placement = if let Some(hit) = cached {
+      Rc::clone(hit)
+    } else {
+      let styles: Vec<_> = items
         .iter()
         .map(|item| self.tree.layout_style(item.node))
         .collect();
-      let placement_data = Rc::new(
-        GridPlacement::new(&self.grid_style, Rc::clone(line_resolver))
-          .run_auto_placement_algorithm(&item_styles),
+      let placed = Rc::new(
+        GridPlacement::new(&self.grid_style, Rc::clone(lines))
+          .run_auto_placement_algorithm(&styles),
       );
-
       self
         .tree
         .node_state_mut(self.node)
         .layout_grid
         .get_or_insert_default()
-        .set_cached_placement_data(Rc::clone(&placement_data));
-      placement_data
-    });
-
-    for (item, position) in grid_items
-      .iter_mut()
-      .zip(&placement_data.grid_item_positions)
-    {
-      item.resolved_position = *position;
+        .set_cached_placement_data(Rc::clone(&placed));
+      placed
+    };
+    for (item, &area) in items.iter_mut().zip(&placement.grid_item_positions) {
+      item.resolved_position = area;
     }
-    (grid_items, placement_data, has_nested_subgrid)
+    (items, placement, changed)
   }
 
-  /// Blink's `AppendSubgriddedItems`: the items of the subgrids among `grid_items` that this grid sizes,
-  /// in its lines, theirs after them.
-  fn append_subgridded_items(&self, sizing_tree: &GridSizingTree, grid_items: &mut GridItems) {
-    let mut index = 0;
-
-    while index < grid_items.include_subgridded_items().len() {
-      let current_item = grid_items.include_subgridded_items()[index].clone();
-
-      index += 1;
-      if !current_item.must_consider_grid_items_for_column_sizing
-        && !current_item.must_consider_grid_items_for_row_sizing
-      {
+  /// Walk appended items too, so a nested subgrid contributes in root coordinates.
+  fn include_descendants(&self, tree: &GridSizingTree, items: &mut GridItems) {
+    let mut cursor = 0;
+    while cursor < items.include_subgridded_items().len() {
+      let i = cursor;
+      cursor += 1;
+      let parent = &items.include_subgridded_items()[i];
+      let columns = parent.must_consider_grid_items_for_column_sizing;
+      let rows = parent.must_consider_grid_items_for_row_sizing;
+      if !columns && !rows {
         continue;
       }
-
-      let subgrid_node = sizing_tree.node(sizing_tree.lookup_subgrid_index(current_item.node));
-
-      for subgrid_item in subgrid_node.grid_items.iter() {
-        let mut subgridded_item = GridItemData::new_in_grid(
-          subgrid_item.node,
-          self.tree.layout_style(subgrid_item.node),
-          self.tree.layout_style(current_item.node),
+      let style = self.tree.layout_style(parent.node);
+      let child = tree.node(tree.lookup_subgrid_index(parent.node));
+      for local in child.grid_items.iter() {
+        let mut item = GridItemData::new_in_grid(
+          local.node,
+          self.tree.layout_style(local.node),
+          style,
           self.style,
-          self.tree.is_replaced(subgrid_item.node),
-          current_item.must_consider_grid_items_for_column_sizing,
-          current_item.must_consider_grid_items_for_row_sizing,
+          self.tree.is_replaced(local.node),
+          columns,
+          rows,
         );
-
-        subgridded_item.resolved_position = subgrid_item.resolved_position;
-        subgridded_item.is_subgridded_to_parent_grid = true;
-        subgridded_item.adjust_subgridded_item_span(&current_item);
-        grid_items.append(subgridded_item);
+        item.resolved_position = local.resolved_position;
+        item.is_subgridded_to_parent_grid = true;
+        item.adjust_subgridded_item_span(&items.include_subgridded_items()[i]);
+        items.append(item);
       }
     }
   }
 
-  /// Blink's `BuildSizingCollection`: the ranges of `direction`'s tracks the items placed as
-  /// `placement_data` cover, and the items' first and last ranges.
-  fn build_sizing_collection(
+  fn collect_tracks(
     &self,
-    direction: GridTrackSizingDirection,
-    placement_data: &GridPlacementData,
-    grid_items: &mut GridItems,
-    layout_data: &mut GridLayoutData,
+    placed: &GridPlacementData,
+    items: &mut GridItems,
+    data: &mut GridLayoutData,
   ) {
-    let mut range_builder = GridRangeBuilder::new(
-      &self.grid_style,
-      direction,
-      placement_data.line_resolver.auto_repetitions(direction),
-      placement_data.start_offset(direction),
-    );
-    let items = grid_items.include_subgridded_items_mut();
-    let mut must_create_baselines = false;
-    let mut covered_items = Vec::new();
-
-    for (index, item) in items.iter().enumerate() {
-      if item.is_considered_for_sizing(direction) {
-        must_create_baselines |= item.is_baseline_specified(direction);
+    let all = items.include_subgridded_items_mut();
+    for axis in [ForColumns, ForRows] {
+      if !placed.line_resolver.has_standalone_axis(axis) {
+        continue;
       }
-      if item.must_cache_placement_indices(direction) {
-        range_builder.ensure_track_coverage(
-          item.start_line(direction),
-          item.span_size(direction),
-          index,
-        );
-        covered_items.push(index);
+      let mut builder = GridRangeBuilder::new(
+        &self.grid_style,
+        axis,
+        placed.line_resolver.auto_repetitions(axis),
+        placed.start_offset(axis),
+      );
+      for (i, item) in all.iter().enumerate() {
+        if item.is_considered_for_sizing(axis) && item.is_baseline_specified(axis) {
+          data.create_baselines(axis);
+        }
+        if item.must_cache_placement_indices(axis) {
+          builder.ensure_track_coverage(item.start_line(axis), item.span_size(axis), i);
+        }
       }
-    }
-
-    let (ranges, item_ranges) = range_builder.finalize_ranges(items.len());
-
-    for index in covered_items {
-      let (begin, end) = item_ranges[index];
-
-      *items[index].range_indices_mut(direction) = GridItemIndices {
-        begin: Some(begin),
-        end: Some(end),
-      };
-    }
-    layout_data.set_track_collection(GridTrackCollection::new(ranges, direction));
-    if must_create_baselines {
-      layout_data.create_baselines(direction);
+      let (ranges, indices) = builder.finalize_ranges(all.len());
+      for (item, (begin, end)) in all.iter_mut().zip(indices) {
+        if item.must_cache_placement_indices(axis) {
+          *item.range_indices_mut(axis) = GridItemIndices {
+            begin: Some(begin),
+            end: Some(end),
+          };
+        }
+      }
+      data.set_track_collection(GridTrackCollection::new(ranges, axis));
     }
   }
 
-  /// Blink's `BuildGridSizingTree`: this grid and its nested subgrids, their items placed, and its
-  /// out-of-flow children.
-  fn build_grid_sizing_tree(&mut self) -> (GridSizingTree, Vec<NodeId>, Rc<GridPlacementData>) {
-    let line_resolver = self.build_grid_line_resolver(None);
-    let mut sizing_tree = GridSizingTree::default();
-    let mut out_of_flow_children = Vec::new();
-    let placement_data = self.build_grid_sizing_subtree(
-      &mut sizing_tree,
-      &line_resolver,
-      Some(&mut out_of_flow_children),
-      None,
-      false,
-      false,
-    );
-
-    (sizing_tree, out_of_flow_children, placement_data)
-  }
-
-  /// Blink's `BuildGridSizingTreeIgnoringChildren`: the explicit grid alone, which a size-contained
-  /// grid sizes its tracks from.
-  fn build_grid_sizing_tree_ignoring_children(&mut self) -> GridSizingTree {
-    let line_resolver = self.build_grid_line_resolver(None);
-    let mut sizing_tree = GridSizingTree::default();
-
-    self.build_grid_sizing_subtree(&mut sizing_tree, &line_resolver, None, None, false, true);
-    sizing_tree
-  }
-
-  /// Blink's `BuildGridSizingSubtree`: this grid's node, the subtrees of its subgrids after it, and the
-  /// items of those subgrids it sizes, and the placement of its own items.
-  fn build_grid_sizing_subtree(
+  fn build_grid_sizing_tree(
     &mut self,
-    sizing_tree: &mut GridSizingTree,
-    line_resolver: &Rc<GridLineResolver>,
-    out_of_flow_children: Option<&mut Vec<NodeId>>,
-    subgrid_data: Option<SubgriddedItemData>,
-    mut must_invalidate_placement_cache: bool,
-    must_ignore_children: bool,
-  ) -> Rc<GridPlacementData> {
-    let (mut grid_items, placement_data, has_nested_subgrid) = if must_ignore_children {
-      (
-        GridItems::default(),
-        Rc::new(
-          GridPlacement::new(&self.grid_style, Rc::clone(line_resolver))
-            .run_auto_placement_algorithm(&[]),
-        ),
-        false,
-      )
+    ignore_children: bool,
+  ) -> (GridSizingTree, Vec<NodeId>, Rc<GridPlacementData>) {
+    let mut tree = GridSizingTree::default();
+    let mut pending = Vec::new();
+    let lines = self.build_grid_line_resolver(None);
+    let (items, placement, changed) = if ignore_children {
+      let empty = GridPlacement::new(&self.grid_style, lines).run_auto_placement_algorithm(&[]);
+      (GridItems::default(), Rc::new(empty), false)
     } else {
-      self.construct_grid_items(
-        line_resolver,
-        &mut must_invalidate_placement_cache,
-        out_of_flow_children,
-      )
+      self.place_children(&lines, Some(&mut pending), false)
     };
-    let subgrid_area = subgridded_area_in_parent(subgrid_data.map(|data| data.item(sizing_tree)));
-    let has_standalone_columns = subgrid_area.columns.is_indefinite();
-    let has_standalone_rows = subgrid_area.rows.is_indefinite();
-    let mut layout_data = GridLayoutData::default();
-
-    if has_standalone_columns {
-      self.build_sizing_collection(
-        ForColumns,
-        &placement_data,
-        &mut grid_items,
-        &mut layout_data,
-      );
-    }
-    if has_standalone_rows {
-      self.build_sizing_collection(ForRows, &placement_data, &mut grid_items, &mut layout_data);
-    }
-
-    let index = sizing_tree.add_to_preorder_traversal(self.node);
-
-    if !has_nested_subgrid {
-      sizing_tree.set_sizing_node_data(index, grid_items, layout_data);
-      return placement_data;
-    }
-
-    for direction in [ForColumns, ForRows] {
-      self.initialize_track_collection(sizing_tree, subgrid_data, direction, &mut layout_data);
-    }
-    if has_standalone_columns {
-      layout_data.columns.cache_definite_sets_geometry();
-    }
-    if has_standalone_rows {
-      layout_data.rows.cache_definite_sets_geometry();
-    }
-
-    // The subgrids read this grid's tracks and their own data in it through the tree.
-    {
-      let tree_node = sizing_tree.node_mut(index);
-
-      tree_node.grid_items = grid_items;
-      tree_node.layout_data = layout_data;
-    }
-
-    let subgrid_item_indices: Vec<usize> = sizing_tree
-      .node(index)
-      .grid_items
-      .iter()
-      .enumerate()
-      .filter(|(_, item)| item.is_subgrid())
-      .map(|(item_index, _)| item_index)
-      .collect();
-
-    for item_index in subgrid_item_indices {
-      let GridTreeNode {
-        grid_items,
-        layout_data,
-        ..
-      } = sizing_tree.node_mut(index);
-
-      // Blink's `ComputeSetIndicesForSubgrid`.
-      grid_items[item_index].compute_set_indices(&layout_data.columns);
-      grid_items[item_index].compute_set_indices(&layout_data.rows);
-
-      let subgrid_data = SubgriddedItemData {
-        item_index_in_parent: item_index,
-        parent_grid_index: index,
-      };
-      let subgrid_item = subgrid_data.item(sizing_tree).clone();
-      let (space, _) = self.create_constraint_space_for_layout(
-        &subgrid_item,
-        subgrid_data.parent_layout_data(sizing_tree),
-        None,
-      );
-      let mut subgrid_algorithm =
-        GridLayoutAlgorithm::for_subgrid(&mut *self.tree, &subgrid_item, &space, None);
-      let subgrid_line_resolver = subgrid_algorithm.build_grid_line_resolver(Some((
-        line_resolver,
-        subgridded_area_in_parent(Some(&subgrid_item)),
-      )));
-
-      subgrid_algorithm.build_grid_sizing_subtree(
-        sizing_tree,
-        &subgrid_line_resolver,
-        None,
-        Some(subgrid_data),
-        must_invalidate_placement_cache,
-        false,
-      );
-      // Sizing the subgridded items moves the ranges, so the item finds its own again.
-      sizing_tree.node_mut(index).grid_items[item_index].reset_placement_indices();
-    }
-
-    let mut grid_items = take(&mut sizing_tree.node_mut(index).grid_items);
-    let mut layout_data = take(&mut sizing_tree.node_mut(index).layout_data);
-
-    self.append_subgridded_items(sizing_tree, &mut grid_items);
-    // The ranges cover the subgridded items now, which a subgrid's automatic repetitions needed
-    // the ranges for.
-    if has_standalone_columns {
-      self.build_sizing_collection(
-        ForColumns,
-        &placement_data,
-        &mut grid_items,
-        &mut layout_data,
-      );
-    }
-    if has_standalone_rows {
-      self.build_sizing_collection(ForRows, &placement_data, &mut grid_items, &mut layout_data);
-    }
-    sizing_tree.set_sizing_node_data(index, grid_items, layout_data);
-    placement_data
+    self.build_subtree(&mut tree, None, items, &placement, changed);
+    (tree, pending, placement)
   }
 
-  /// Blink's `CreateSubgridTrackCollection`: the tracks of this subgrid's `direction`, its parent's
-  /// tracks it spans.
+  /// Establish provisional tracks for subgrids, then include their descendants
+  /// when collecting the final ranges. The preorder interval closes on return.
+  fn build_subtree(
+    &mut self,
+    tree: &mut GridSizingTree,
+    parent: Option<SubgriddedItemData>,
+    mut items: GridItems,
+    placed: &GridPlacementData,
+    changed: bool,
+  ) {
+    let index = tree.add_to_preorder_traversal(self.node, parent);
+    let mut data = GridLayoutData::default();
+    self.collect_tracks(placed, &mut items, &mut data);
+    if items.iter().any(GridItemData::is_subgrid) {
+      for axis in [ForColumns, ForRows] {
+        self.initialize_track_collection(tree, parent, axis, &mut data);
+        if placed.line_resolver.has_standalone_axis(axis) {
+          data.collection_mut(axis).cache_definite_sets_geometry();
+        }
+      }
+      let count = items.len();
+      let root = tree.node_mut(index);
+      root.grid_items = items;
+      root.layout_data = data;
+      for i in 0..count {
+        let root = tree.node_mut(index);
+        let item = &mut root.grid_items[i];
+        if !item.is_subgrid() {
+          continue;
+        }
+        item.compute_set_indices(&root.layout_data.columns);
+        item.compute_set_indices(&root.layout_data.rows);
+        let (space, _) = self.item_space(item, &root.layout_data, None, None);
+        let mut grid = GridLayoutAlgorithm::for_subgrid(self.tree, item.node, &space, None);
+        let lines = grid.build_grid_line_resolver(Some((
+          &placed.line_resolver,
+          subgridded_area_in_parent(item),
+        )));
+        let (children, placement, dirty) = grid.place_children(&lines, None, changed);
+        let link = SubgriddedItemData {
+          parent_grid_index: index,
+          item_index_in_parent: i,
+        };
+        grid.build_subtree(tree, Some(link), children, &placement, dirty);
+        tree.node_mut(index).grid_items[i].reset_placement_indices();
+      }
+      let root = tree.node_mut(index);
+      items = take(&mut root.grid_items);
+      data = take(&mut root.layout_data);
+      self.include_descendants(tree, &mut items);
+      self.collect_tracks(placed, &mut items, &mut data);
+    }
+    tree.set_sizing_node_data(index, items, data);
+  }
+
   fn create_subgrid_track_collection(
     &self,
     sizing_tree: &GridSizingTree,
@@ -1102,35 +783,24 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     )
   }
 
-  /// Blink's `InitializeTrackCollection`: a subgridded axis's tracks from the parent, a standalone
-  /// one's sets.
   fn initialize_track_collection(
     &self,
-    sizing_tree: &GridSizingTree,
-    subgrid_data: Option<SubgriddedItemData>,
-    direction: GridTrackSizingDirection,
-    layout_data: &mut GridLayoutData,
+    tree: &GridSizingTree,
+    parent: Option<SubgriddedItemData>,
+    axis: GridTrackSizingDirection,
+    data: &mut GridLayoutData,
   ) {
-    if layout_data.has_subgridded_axis(direction) {
-      if let Some(subgrid_data) = subgrid_data {
-        layout_data.set_track_collection(self.create_subgrid_track_collection(
-          sizing_tree,
-          subgrid_data,
-          direction,
-        ));
-      }
-      return;
+    if !data.has_subgridded_axis(axis) {
+      data.collection_mut(axis).build_sets(
+        &self.grid_style,
+        self.available_size(axis),
+        self.gutter_size(axis, LayoutUnit::ZERO),
+      );
+    } else if let Some(link) = parent {
+      data.set_track_collection(self.create_subgrid_track_collection(tree, link, axis));
     }
-
-    layout_data.collection_mut(direction).build_sets(
-      &self.grid_style,
-      self.available_size(direction),
-      self.gutter_size(direction, LayoutUnit::ZERO),
-    );
   }
 
-  /// Blink's `ForEachSubgrid`: `callback` with each subgrid of the grid at `index`, its algorithm's
-  /// intrinsic sizes from its subtree when `should_compute_min_max_sizes`.
   fn for_each_subgrid(
     &mut self,
     sizing_tree: &mut GridSizingTree,
@@ -1138,113 +808,68 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     should_compute_min_max_sizes: bool,
     callback: &mut SubgridCallback<'_, 'r>,
   ) {
-    let subgrid_subtrees = sizing_tree.children(index);
-
-    if subgrid_subtrees.is_empty() {
-      return;
-    }
-
-    let subgrid_item_indices = sizing_tree
-      .node(index)
-      .grid_items
-      .iter()
-      .enumerate()
-      .filter(|(_, item)| item.is_subgrid())
-      .map(|(item_index, _)| item_index);
-
-    for (item_index, subtree) in subgrid_item_indices
-      .collect::<Vec<_>>()
-      .into_iter()
-      .zip(subgrid_subtrees)
-    {
-      let subgrid_data = SubgriddedItemData {
-        item_index_in_parent: item_index,
-        parent_grid_index: index,
+    let mut child = index + 1;
+    while child < index + sizing_tree.node(index).subtree_size {
+      let Some(parent) = sizing_tree.node(child).parent else {
+        break;
       };
-      let subgrid_item = subgrid_data.item(sizing_tree).clone();
-      let (space, _) = self.create_constraint_space_for_layout(
-        &subgrid_item,
-        subgrid_data.parent_layout_data(sizing_tree),
-        None,
-      );
-      let mut subgrid_algorithm = GridLayoutAlgorithm::for_subgrid(
-        &mut *self.tree,
-        &subgrid_item,
+      let item = parent.item(sizing_tree);
+      let (space, _) = self.item_space(item, parent.parent_layout_data(sizing_tree), None, None);
+      let measure = should_compute_min_max_sizes && !item.has_subgridded_columns;
+      let mut grid = GridLayoutAlgorithm::for_subgrid(
+        self.tree,
+        item.node,
         &space,
-        should_compute_min_max_sizes.then_some((&mut *sizing_tree, subtree)),
+        measure.then_some((&mut *sizing_tree, child)),
       );
-
-      callback(&mut subgrid_algorithm, sizing_tree, subtree, subgrid_data);
+      callback(&mut grid, sizing_tree, child);
+      child += sizing_tree.node(child).subtree_size;
     }
   }
 
-  /// Blink's `InitializeTrackSizes` for the subtree at `index`, the subgrid `subgrid_data` or the root,
-  /// in `direction` or both.
+  /// Initial geometry is available to descendants before intrinsic measurement.
   fn initialize_track_sizes(
     &mut self,
-    sizing_tree: &mut GridSizingTree,
+    tree: &mut GridSizingTree,
     index: usize,
-    subgrid_data: Option<SubgriddedItemData>,
-    direction: Option<GridTrackSizingDirection>,
+    only: Option<GridTrackSizingDirection>,
   ) {
-    let directions = match direction {
-      Some(direction) => vec![direction],
-      None => vec![ForColumns, ForRows],
-    };
-
-    for direction in directions {
-      let mut layout_data = take(&mut sizing_tree.node_mut(index).layout_data);
-
-      self.initialize_track_collection(sizing_tree, subgrid_data, direction, &mut layout_data);
-
-      let grid_items = &mut sizing_tree.node_mut(index).grid_items;
-      let mut has_indefinite_standalone_axis = false;
-
-      if layout_data.has_subgridded_axis(direction) {
-        for item in grid_items.iter_mut() {
-          item.compute_set_indices(layout_data.collection(direction));
-        }
-      } else {
-        let track_collection = layout_data.collection_mut(direction);
-
-        GridTrackSizingAlgorithm::cache_grid_items_properties(
-          track_collection,
-          grid_items.include_subgridded_items_mut(),
-        );
-
-        if track_collection.has_non_definite_track() {
-          has_indefinite_standalone_axis = subgrid_data.is_some();
-          track_collection.cache_initialized_sets_geometry(self.border_padding_start(direction));
-        } else {
-          self.finalize_sets_geometry(track_collection);
-        }
-
-        let set_count = track_collection.set_count();
-
-        if layout_data.has_baselines(direction) {
-          layout_data.reset_baselines(direction, set_count);
-        }
+    let parent = tree.node(index).parent;
+    let mut data = take(&mut tree.node_mut(index).layout_data);
+    for axis in [ForColumns, ForRows] {
+      if only.is_some_and(|a| a != axis) {
+        continue;
       }
-      sizing_tree.node_mut(index).layout_data = layout_data;
-      if has_indefinite_standalone_axis {
-        sizing_tree.set_subgrid_has_indefinite_standalone_axis();
+      self.initialize_track_collection(tree, parent, axis, &mut data);
+      let items = &mut tree.node_mut(index).grid_items;
+      if data.has_subgridded_axis(axis) {
+        for item in items.iter_mut() {
+          item.compute_set_indices(data.collection(axis));
+        }
+        continue;
+      }
+      let tracks = data.collection_mut(axis);
+      GridTrackSizingAlgorithm::cache_grid_items_properties(
+        tracks,
+        items.include_subgridded_items_mut(),
+      );
+      if tracks.has_non_definite_track() {
+        if parent.is_some() {
+          tree.set_subgrid_has_indefinite_standalone_axis();
+        }
+        tracks.cache_initialized_sets_geometry(self.border_padding_start(axis));
+      } else {
+        self.finalize_sets_geometry(tracks);
+      }
+      let count = tracks.set_count();
+      if data.has_baselines(axis) {
+        data.reset_baselines(axis, count);
       }
     }
-
-    // Blink's `InitializeTrackSizesForEachSubgrid`.
-    self.for_each_subgrid(
-      sizing_tree,
-      index,
-      false,
-      &mut |subgrid_algorithm, sizing_tree, subtree, subgrid_data| {
-        subgrid_algorithm.initialize_track_sizes(
-          sizing_tree,
-          subtree,
-          Some(subgrid_data),
-          direction,
-        );
-      },
-    );
+    tree.node_mut(index).layout_data = data;
+    self.for_each_subgrid(tree, index, false, &mut |grid, tree, child| {
+      grid.initialize_track_sizes(tree, child, only)
+    });
   }
 
   /// Blink's `ComputeFirstSetGeometry` then `FinalizeSetsGeometry`.
@@ -1260,446 +885,205 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     track_collection.finalize_sets_geometry(geometry.start_offset, geometry.gutter_size);
   }
 
-  /// Blink's `CreateConstraintSpace`: a space in the item's grid area `containing_grid_area_size`,
-  /// its sizes fixed to those of `fixed_available_size` that are definite, a subgrid's with the
-  /// tracks it lays out in.
-  fn create_constraint_space(
+  /// The measured axis is indefinite. In layout only inherited axes fill
+  /// their tracks, while measurement fixes every definite subgrid dimension.
+  fn item_space(
     &self,
-    cache_slot: CacheSlot,
     item: &GridItemData,
-    containing_grid_area_size: AvailableLogicalSize,
-    fixed_available_size: AvailableLogicalSize,
-    layout_subtree: Option<GridLayoutSubtree>,
-  ) -> ConstraintSpace {
-    let mut space = ConstraintSpace::for_child(
-      self.space,
-      containing_grid_area_size.inline_size,
-      self.tree.layout_style(item.node).direction,
-    );
-
+    data: &GridLayoutData,
+    measure: Option<GridTrackSizingDirection>,
+    subtree: Option<GridLayoutSubtree>,
+  ) -> (ConstraintSpace, LogicalRect) {
+    let span = |axis| {
+      if measure == Some(axis) {
+        (None, LayoutUnit::ZERO)
+      } else {
+        item.calculate_available_size(data.collection(axis))
+      }
+    };
+    let (width, x) = span(ForColumns);
+    let (height, y) = span(ForRows);
+    let style = self.tree.layout_style(item.node);
+    let mut space = ConstraintSpace::for_child(self.space, width, style.direction);
     space.is_new_formatting_context = true;
-    space.cache_slot = cache_slot;
-    if let Some(inline_size) = fixed_available_size.inline_size {
-      space.available_inline_size = Some(inline_size);
-      space.is_fixed_inline_size = true;
-    }
-    space.available_block_size = containing_grid_area_size.block_size;
-    if let Some(block_size) = fixed_available_size.block_size {
-      space.available_block_size = Some(block_size);
-      space.is_fixed_block_size = true;
-    }
-    space.percentage_resolution_inline_size = containing_grid_area_size.inline_size;
-    space.percentage_resolution_block_size = containing_grid_area_size.block_size;
+    space.cache_slot = if measure.is_some() {
+      CacheSlot::Measure
+    } else {
+      self.space.cache_slot
+    };
+    space.available_block_size = height;
+    space.percentage_resolution_inline_size = width;
+    space.percentage_resolution_block_size = height;
     space.inline_auto_behavior = item.column_auto_behavior;
     space.block_auto_behavior = item.row_auto_behavior;
-    space.grid_layout_subtree = layout_subtree;
-    space
-  }
-
-  /// A subgrid's grid area less its margins, Blink's `ShrinkLogicalSize`, which a subgrid fills.
-  fn subgrid_fixed_available_size(
-    &self,
-    subgrid: &GridItemData,
-    containing_grid_area_size: AvailableLogicalSize,
-  ) -> AvailableLogicalSize {
-    let margins = margins_for(
-      self.tree.layout_style(subgrid.node),
-      containing_grid_area_size.inline_size,
-      self.direction(),
-    );
-
-    AvailableLogicalSize {
-      inline_size: containing_grid_area_size
-        .inline_size
-        .map(|size| (size - margins.inline_sum()).clamp_negative_to_zero()),
-      block_size: containing_grid_area_size
-        .block_size
-        .map(|size| (size - margins.block_sum()).clamp_negative_to_zero()),
-    }
-  }
-
-  /// Blink's `CreateConstraintSpaceForLayout`: the space and the grid area of `subgridded_item` in
-  /// its parent's tracks `layout_data`, a subgrid's sized to the area in the axes it subgrids and
-  /// laid out in `layout_subtree`.
-  fn create_constraint_space_for_layout(
-    &self,
-    subgridded_item: &GridItemData,
-    layout_data: &GridLayoutData,
-    layout_subtree: Option<GridLayoutSubtree>,
-  ) -> (ConstraintSpace, LogicalRect) {
-    let (inline_size, inline_offset) =
-      subgridded_item.calculate_available_size(&layout_data.columns);
-    let (block_size, block_offset) = subgridded_item.calculate_available_size(&layout_data.rows);
-    let containing_grid_area = LogicalRect::new(
-      inline_offset,
-      block_offset,
-      inline_size.unwrap_or_default(),
-      block_size.unwrap_or_default(),
-    );
-    let containing_grid_area_size = AvailableLogicalSize {
-      inline_size,
-      block_size,
-    };
-    let fixed_available_size = if subgridded_item.is_subgrid() {
-      let fixed = self.subgrid_fixed_available_size(subgridded_item, containing_grid_area_size);
-
-      AvailableLogicalSize {
-        inline_size: fixed
-          .inline_size
-          .filter(|_| subgridded_item.has_subgridded_columns),
-        block_size: fixed
-          .block_size
-          .filter(|_| subgridded_item.has_subgridded_rows),
+    space.grid_layout_subtree = subtree;
+    if item.is_subgrid() {
+      let margin = margins_for(style, width, self.direction());
+      if let Some(w) = width
+        && (measure.is_some() || item.has_subgridded_columns)
+      {
+        space.available_inline_size = Some((w - margin.inline_sum()).clamp_negative_to_zero());
+        space.is_fixed_inline_size = true;
       }
-    } else {
-      AvailableLogicalSize::default()
-    };
-    let space = self.create_constraint_space(
-      self.space.cache_slot,
-      subgridded_item,
-      containing_grid_area_size,
-      fixed_available_size,
-      layout_subtree,
-    );
-
-    (space, containing_grid_area)
-  }
-
-  /// The grid area Blink's `CreateConstraintSpaceForMeasure` measures `subgridded_item` for
-  /// `direction`'s tracks in: the size of the tracks it spans in the other axis.
-  fn measure_grid_area_size(
-    subgridded_item: &GridItemData,
-    layout_data: &GridLayoutData,
-    direction: GridTrackSizingDirection,
-  ) -> AvailableLogicalSize {
-    match direction {
-      ForColumns => AvailableLogicalSize {
-        inline_size: None,
-        block_size: subgridded_item
-          .calculate_available_size(&layout_data.rows)
-          .0,
-      },
-      ForRows => AvailableLogicalSize {
-        inline_size: subgridded_item
-          .calculate_available_size(&layout_data.columns)
-          .0,
-        block_size: None,
-      },
+      if let Some(h) = height
+        && (measure.is_some() || item.has_subgridded_rows)
+      {
+        space.available_block_size = Some((h - margin.block_sum()).clamp_negative_to_zero());
+        space.is_fixed_block_size = true;
+      }
     }
-  }
-
-  /// Blink's `CreateConstraintSpaceForMeasure` in `containing_grid_area_size`, from
-  /// [`Self::measure_grid_area_size`], a subgrid's sized to the area.
-  fn create_constraint_space_for_measure(
-    &self,
-    subgridded_item: &GridItemData,
-    containing_grid_area_size: AvailableLogicalSize,
-    fixed_inline_size: Option<LayoutUnit>,
-  ) -> ConstraintSpace {
-    let mut fixed_available_size = if subgridded_item.is_subgrid() {
-      self.subgrid_fixed_available_size(subgridded_item, containing_grid_area_size)
-    } else {
-      AvailableLogicalSize::default()
-    };
-
-    if fixed_inline_size.is_some() {
-      fixed_available_size.inline_size = fixed_inline_size;
-    }
-    self.create_constraint_space(
-      CacheSlot::Measure,
-      subgridded_item,
-      containing_grid_area_size,
-      fixed_available_size,
-      None,
+    (
+      space,
+      LogicalRect::new(x, y, width.unwrap_or_default(), height.unwrap_or_default()),
     )
   }
 
-  /// Blink's `ContributionSizeForGridItem` for an item of the subtree at `index`, a subgridded one
-  /// measured in the tracks of the subgrid that holds it.
+  /// A subgridded item measures in its parent grid but contributes to the root's tracks.
   fn contribution_size_for_grid_item(
     &mut self,
-    sizing_tree: &mut GridSizingTree,
+    tree: &mut GridSizingTree,
     index: usize,
-    contribution_type: GridItemContributionType,
-    direction: GridTrackSizingDirection,
+    kind: GridItemContributionType,
+    axis: GridTrackSizingDirection,
     item: &mut GridItemData,
   ) -> LayoutUnit {
-    let item_style = self.tree.layout_style(item.node);
-    let measure = {
-      let (subgridded_item, parent_layout_data) = if item.is_subgridded_to_parent_grid {
-        let subgridded_item_data = sizing_tree.lookup_subgridded_item_data(item);
-
-        (
-          subgridded_item_data.item(sizing_tree),
-          subgridded_item_data.parent_layout_data(sizing_tree),
-        )
-      } else {
-        (&*item, &sizing_tree.node(index).layout_data)
-      };
-      let containing_grid_area_size =
-        Self::measure_grid_area_size(subgridded_item, parent_layout_data, direction);
-      let space =
-        self.create_constraint_space_for_measure(subgridded_item, containing_grid_area_size, None);
-      let track_collection = parent_layout_data.collection(direction);
-      let (begin_set_index, end_set_index) = subgridded_item.set_indices(direction);
-      let margins = margins_for(
-        item_style,
-        space.percentage_resolution_inline_size,
-        self.direction(),
-      );
-
-      ItemMeasure {
-        track_baseline: track_baseline(item, &sizing_tree.node(index).layout_data, direction),
-        extra_margin_for_baseline: extra_margin_for_baseline(
-          margins,
-          subgridded_item,
-          track_collection,
-        ),
-        start_extra_margin: track_collection.start_extra_margin(begin_set_index),
-        end_extra_margin: track_collection.end_extra_margin(end_set_index),
-        spanned_tracks_definite_max_size: track_collection
-          .calculate_set_span_size(begin_set_index, end_set_index),
-        subgridded_item: subgridded_item.clone(),
-        containing_grid_area_size,
-        space,
-        margins,
-        direction,
-      }
+    let style = self.tree.layout_style(item.node);
+    let root = &tree.node(index).layout_data;
+    let (local, data) = tree.local_item(index, item);
+    let (mut space, _) = self.item_space(local, data, Some(axis), None);
+    let margins = margins_for(
+      style,
+      space.percentage_resolution_inline_size,
+      self.direction(),
+    );
+    let tracks = data.collection(axis);
+    let (start, end) = local.set_indices(axis);
+    let (main, min, overflow, margin) = match axis {
+      ForColumns => (
+        &style.size.width,
+        &style.min_size.width,
+        style.overflow.x,
+        margins.inline_sum(),
+      ),
+      ForRows => (
+        &style.size.height,
+        &style.min_size.height,
+        style.overflow.y,
+        margins.block_sum(),
+      ),
     };
-    let margin_sum = match direction {
-      ForColumns => measure.margins.inline_sum(),
-      ForRows => measure.margins.block_sum(),
-    } + measure.start_extra_margin
-      + measure.end_extra_margin;
-    let contribution = match contribution_type {
-      GridItemContributionType::ContentBasedMinimums
-      | GridItemContributionType::IntrinsicMaximums => {
-        self
-          .content_contribution(sizing_tree, &measure, item, true)
-          .0
-      }
+    let outside = margin + tracks.start_extra_margin(start) + tracks.end_extra_margin(end);
+    let span = tracks.calculate_set_span_size(start, end);
+    let baseline = item
+      .is_baseline_aligned(axis)
+      .then(|| track_baseline(item, root, axis))
+      .flatten();
+    let extra = extra_margin_for_baseline(margins, local, tracks);
+    let shim = |value| baseline.map_or(LayoutUnit::ZERO, |line| line - value - extra);
+    let subgrid = item
+      .is_subgrid()
+      .then(|| tree.lookup_subgrid_index(item.node));
+    let mut clamp = None;
+    let maximum = match kind {
+      GridItemContributionType::FreeSpace => return outside.clamp_negative_to_zero(),
       GridItemContributionType::MaxContentMinimums
-      | GridItemContributionType::MaxContentMaximums => {
-        self
-          .content_contribution(sizing_tree, &measure, item, false)
-          .0
-      }
-      GridItemContributionType::IntrinsicMinimums => {
-        self.intrinsic_minimum_contribution(sizing_tree, &measure, item, margin_sum)
-      }
-      GridItemContributionType::FreeSpace => LayoutUnit::ZERO,
+      | GridItemContributionType::MaxContentMaximums => true,
+      GridItemContributionType::IntrinsicMaximums
+      | GridItemContributionType::ContentBasedMinimums => false,
+      GridItemContributionType::IntrinsicMinimums => match main {
+        LayoutLength::MaxContent => true,
+        LayoutLength::MinContent | LayoutLength::MinIntrinsic | LayoutLength::Fixed(_) => false,
+        _ => {
+          let resolver = LengthResolver::new(&space, style);
+          // CSS Grid §6.6. An automatic minimum can use content only on an auto
+          // track, and a multi-track span must not cross a flexible track.
+          if !min.is_auto()
+            || !overflow.is_clip_or_visible()
+            || !item.is_spanning_auto_minimum_track(axis)
+            || (item.span_size(axis) > 1 && item.is_spanning_flexible_track(axis))
+          {
+            let size = if axis == ForRows {
+              resolver.resolve_initial_min_block_length(min, None)
+            } else {
+              let intrinsic = subgrid.map(|id| {
+                let sizes = if tree
+                  .node(id)
+                  .layout_data
+                  .is_subgrid_with_standalone_axis(ForColumns)
+                {
+                  Self::subgrid_sizes(self.tree, tree, id, &space, ForColumns)
+                } else {
+                  MinMaxSizes::default()
+                };
+                MinMaxSizesResult::new(sizes, false)
+              });
+              resolver.resolve_min_inline_length(
+                &mut |ty| {
+                  intrinsic.unwrap_or_else(|| self.tree.min_max_sizes(item.node, &space, ty))
+                },
+                min,
+                None,
+                None,
+                FitContentMode::Normal,
+              )
+            };
+            return (size + outside).clamp_negative_to_zero();
+          }
+          let padding = match axis {
+            ForColumns => resolver.border_padding.inline_sum(),
+            ForRows => resolver.border_padding.block_sum(),
+          };
+          clamp = span.map(|size| (size, padding));
+          false
+        }
+      },
     };
 
-    (contribution + margin_sum).clamp_negative_to_zero()
-  }
-
-  /// Blink's `CalculateIntrinsicMinimumContribution`, clamped by the definite tracks it spans as
-  /// `ContributionSizeForGridItem` does.
-  fn intrinsic_minimum_contribution(
-    &mut self,
-    sizing_tree: &mut GridSizingTree,
-    measure: &ItemMeasure,
-    item: &mut GridItemData,
-    margin_sum: LayoutUnit,
-  ) -> LayoutUnit {
-    let direction = measure.direction;
-    let is_for_columns = direction == ForColumns;
-    let item_style = self.tree.layout_style(item.node);
-    let special_spanning_criteria = !item.is_spanning_auto_minimum_track(direction)
-      || (item.is_spanning_flexible_track(direction) && item.span_size(direction) > 1);
-    let (main_length, min_length, overflow) = if is_for_columns {
-      (
-        item_style.size.width.clone(),
-        item_style.min_size.width.clone(),
-        item_style.overflow.x,
-      )
-    } else {
-      (
-        item_style.size.height.clone(),
-        item_style.min_size.height.clone(),
-        item_style.overflow.y,
-      )
-    };
-
-    match main_length {
-      LayoutLength::MaxContent => {
-        return self
-          .content_contribution(sizing_tree, measure, item, false)
-          .0;
-      }
-      LayoutLength::MinContent | LayoutLength::Fixed(_) | LayoutLength::MinIntrinsic => {
-        return self
-          .content_contribution(sizing_tree, measure, item, true)
-          .0;
-      }
-      LayoutLength::Auto
-      | LayoutLength::FitContent
-      | LayoutLength::Stretch
-      | LayoutLength::Percent(_)
-      | LayoutLength::Calculated(_) => {}
-    }
-
-    let resolver = LengthResolver::new(&measure.space, item_style);
-
-    if !min_length.is_auto() || !overflow.is_clip_or_visible() || special_spanning_criteria {
-      if !is_for_columns {
-        return resolver.resolve_initial_min_block_length(&min_length, None);
-      }
-
-      let subgrid_min_max_sizes = if item.is_subgrid() {
-        let subgrid_index = sizing_tree.lookup_subgrid_index(item.node);
-        let sizes = if sizing_tree
-          .node(subgrid_index)
-          .layout_data
-          .is_subgrid_with_standalone_axis(ForColumns)
-        {
-          GridLayoutAlgorithm::subgrid_min_max_sizes(
-            self.tree,
-            sizing_tree,
-            subgrid_index,
-            &measure.space,
-          )
-        } else {
-          MinMaxSizes::default()
-        };
-
-        Some(MinMaxSizesResult::new(sizes, false))
+    // An indefinite row measurement first fixes the item's width to max-content.
+    let mut inline = LayoutUnit::ZERO;
+    let mut shift = LayoutUnit::ZERO;
+    if axis == ForColumns || (subgrid.is_none() && space.available_inline_size.is_none()) {
+      let content = if let Some(id) = subgrid {
+        let sizes = Self::subgrid_sizes(self.tree, tree, id, &space, ForColumns);
+        LengthResolver::new(&space, style)
+          .min_and_max_content_contribution(&mut |_| MinMaxSizesResult::new(sizes, false))
       } else {
-        None
+        self
+          .tree
+          .min_and_max_content_contribution(item.node, &space)
       };
-      let tree = &mut *self.tree;
-
-      return resolver.resolve_min_inline_length(
-        &mut |size_type| {
-          subgrid_min_max_sizes
-            .unwrap_or_else(|| tree.min_max_sizes(item.node, &measure.space, size_type))
-        },
-        &min_length,
-        None,
-        None,
-        FitContentMode::Normal,
-      );
+      if content.depends_on_block_constraints {
+        item.is_sizing_dependent_on_block_size = true;
+        tree.set_has_block_size_dependent_grid_item();
+      }
+      inline = if maximum || axis == ForRows {
+        content.sizes.max_size
+      } else {
+        content.sizes.min_size
+      };
+      shift = shim(synthesized_baseline(axis, self.direction(), inline));
     }
-
-    let (contribution, baseline_shim) = self.content_contribution(sizing_tree, measure, item, true);
-    let Some(spanned_tracks_definite_max_size) = measure.spanned_tracks_definite_max_size else {
-      return contribution;
-    };
-    let border_padding_sum = if is_for_columns {
-      resolver.border_padding.inline_sum()
+    let extent = if axis == ForColumns {
+      inline
+    } else if let Some(id) = subgrid {
+      let height = Self::subgrid_sizes(self.tree, tree, id, &space, ForRows).max_size;
+      LengthResolver::new(&space, style)
+        .block_size_for_fragment(Some(height), space.available_inline_size, None)
+        .unwrap_or(height)
     } else {
-      resolver.border_padding.block_sum()
+      if space.available_inline_size.is_none() {
+        space.available_inline_size = Some(inline + shift);
+        space.is_fixed_inline_size = true;
+      }
+      let result = self.tree.layout(item.node, &space);
+      shift = shim(first_baseline_or_synthesize(item, &result));
+      result.size.block_size
     };
-
-    clamp_intrinsic_min_size(
-      contribution + margin_sum,
-      margin_sum + baseline_shim + border_padding_sum,
-      spanned_tracks_definite_max_size,
-    ) - margin_sum
-  }
-
-  /// Blink's `MinContentSize` or `MaxContentSize` for a column and `BlockContributionSize` for a
-  /// row: the contribution and the baseline shim in it. A subgrid sizes its standalone axis from
-  /// its subtree.
-  fn content_contribution(
-    &mut self,
-    sizing_tree: &mut GridSizingTree,
-    measure: &ItemMeasure,
-    item: &mut GridItemData,
-    is_min_content: bool,
-  ) -> (LayoutUnit, LayoutUnit) {
-    let direction = measure.direction;
-
-    if direction == ForColumns {
-      return self.min_or_max_content_size(sizing_tree, measure, item, is_min_content);
-    }
-    if item.is_subgrid() {
-      // Blink's `ComputeBlockSizeForSubgrid`.
-      let subgrid_index = sizing_tree.lookup_subgrid_index(item.node);
-      let intrinsic_block_size = GridLayoutAlgorithm::subgrid_intrinsic_block_size(
-        self.tree,
-        sizing_tree,
-        subgrid_index,
-        &measure.space,
-      );
-      let block_size = LengthResolver::new(&measure.space, self.tree.layout_style(item.node))
-        .block_size_for_fragment(
-          Some(intrinsic_block_size),
-          measure.space.available_inline_size,
-          None,
-        )
-        .unwrap_or(intrinsic_block_size);
-
-      return (block_size, LayoutUnit::ZERO);
-    }
-
-    let result = if measure.space.available_inline_size.is_none() {
-      let (max_content_size, _) = self.min_or_max_content_size(sizing_tree, measure, item, false);
-      let fallback_space = self.create_constraint_space_for_measure(
-        &measure.subgridded_item,
-        measure.containing_grid_area_size,
-        Some(max_content_size),
-      );
-
-      self.tree.layout(item.node, &fallback_space)
-    } else {
-      self.tree.layout(item.node, &measure.space)
-    };
-    let baseline_shim = if item.is_baseline_aligned(direction) {
-      measure.baseline_shim(first_baseline_or_synthesize(item, &result))
-    } else {
-      LayoutUnit::ZERO
-    };
-
-    (result.size.block_size + baseline_shim, baseline_shim)
-  }
-
-  /// Blink's `MinOrMaxContentSize`.
-  fn min_or_max_content_size(
-    &mut self,
-    sizing_tree: &mut GridSizingTree,
-    measure: &ItemMeasure,
-    item: &mut GridItemData,
-    is_min_content: bool,
-  ) -> (LayoutUnit, LayoutUnit) {
-    let result = if item.is_subgrid() {
-      let subgrid_index = sizing_tree.lookup_subgrid_index(item.node);
-      let sizes = GridLayoutAlgorithm::subgrid_min_max_sizes(
-        self.tree,
-        sizing_tree,
-        subgrid_index,
-        &measure.space,
-      );
-
-      LengthResolver::new(&measure.space, self.tree.layout_style(item.node))
-        .min_and_max_content_contribution(&mut |_| MinMaxSizesResult::new(sizes, false))
-    } else {
-      self
-        .tree
-        .min_and_max_content_contribution(item.node, &measure.space)
-    };
-
-    if result.depends_on_block_constraints {
-      item.is_sizing_dependent_on_block_size = true;
-      sizing_tree.set_has_block_size_dependent_grid_item();
-    }
-
-    let content_size = if is_min_content {
-      result.sizes.min_size
-    } else {
-      result.sizes.max_size
-    };
-    let baseline_shim = if item.is_baseline_aligned(measure.direction) {
-      measure.baseline_shim(synthesized_baseline(
-        measure.direction,
-        self.direction(),
-        content_size,
-      ))
-    } else {
-      LayoutUnit::ZERO
-    };
-
-    (content_size + baseline_shim, baseline_shim)
+    let content = extent + shift;
+    let used = clamp.map_or(content, |(limit, padding)| {
+      (content + outside).min(limit.max(outside + shift + padding)) - outside
+    });
+    (used + outside).clamp_negative_to_zero()
   }
 
   /// Blink's `AccommodateSubgridExtraMargins`: the edge sets of a subgrid's span in `track_collection`
@@ -1800,319 +1184,198 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     *tree_node.layout_data.collection_mut(direction) = track_collection;
   }
 
-  /// Blink's `CompleteTrackSizingAlgorithm` for the subtree at `index`: a subgridded axis's tracks
-  /// from its parent's sized ones, a standalone one's sized.
-  fn complete_track_sizing_algorithm(
+  // A subgrid takes its parent's finished sets before it sizes its children.
+  fn size_subtree(
     &mut self,
-    sizing_tree: &mut GridSizingTree,
+    tree: &mut GridSizingTree,
     index: usize,
-    subgrid_data: Option<SubgriddedItemData>,
-    direction: GridTrackSizingDirection,
-    sizing_constraint: SizingConstraint,
-    mut needs_additional_pass: Option<&mut bool>,
-  ) {
-    let layout_data = &sizing_tree.node(index).layout_data;
-
-    if layout_data.collection(direction).has_non_definite_track() {
-      if layout_data.has_subgridded_axis(direction) {
-        if let Some(subgrid_data) = subgrid_data {
-          let track_collection =
-            self.create_subgrid_track_collection(sizing_tree, subgrid_data, direction);
-
-          sizing_tree
+    axis: GridTrackSizingDirection,
+    constraint: SizingConstraint,
+    watch_rows: bool,
+  ) -> bool {
+    let data = &tree.node(index).layout_data;
+    let mut changed = false;
+    if data.collection(axis).has_non_definite_track() {
+      if data.has_subgridded_axis(axis) {
+        if let Some(parent) = tree.node(index).parent {
+          let inherited = self.create_subgrid_track_collection(tree, parent, axis);
+          tree
             .node_mut(index)
             .layout_data
-            .set_track_collection(track_collection);
+            .set_track_collection(inherited);
         }
       } else {
-        self.compute_used_track_sizes(sizing_tree, index, direction, sizing_constraint);
+        self.compute_used_track_sizes(tree, index, axis, constraint);
+        let node = tree.node_mut(index);
+        let mut spans = Vec::new();
+        if watch_rows {
+          for item in node
+            .grid_items
+            .iter()
+            .filter(|item| item.is_sizing_dependent_on_block_size)
+          {
+            let (a, b) = item.set_indices(ForRows);
+            spans.push((a, b, node.layout_data.rows.calculate_set_span_size(a, b)));
+          }
+        }
+        self.finalize_sets_geometry(node.layout_data.collection_mut(axis));
+        changed = spans
+          .into_iter()
+          .any(|(a, b, old)| node.layout_data.rows.calculate_set_span_size(a, b) != old);
+      }
+    }
+    self.for_each_subgrid(tree, index, true, &mut |grid, tree, child| {
+      changed |= grid.size_subtree(tree, child, axis, constraint, watch_rows && !changed);
+    });
+    changed
+  }
 
-        let needs_to_check_block_size_dependent_grid_items = direction == ForRows
-          && needs_additional_pass
-            .as_deref()
-            .is_some_and(|needs_additional_pass| !needs_additional_pass);
-        let tree_node = sizing_tree.node_mut(index);
-        let block_size_dependent_items: Vec<BlockSizeDependentGridItem> =
-          if needs_to_check_block_size_dependent_grid_items {
-            tree_node
-              .grid_items
-              .iter()
-              .filter(|item| item.is_sizing_dependent_on_block_size)
-              .map(|item| {
-                let row_set_indices = item.set_indices(ForRows);
+  fn size_axis(
+    &mut self,
+    tree: &mut GridSizingTree,
+    axis: GridTrackSizingDirection,
+    constraint: SizingConstraint,
+    watch_rows: bool,
+  ) -> bool {
+    invalidate_sizes(self.tree, tree, 0, axis);
+    if tree.has_baselines() {
+      self.baselines(tree, 0, BaselinePass::Measure(&tree.finalize_tree(), axis));
+    }
+    self.size_subtree(tree, 0, axis, constraint, watch_rows)
+  }
 
-                BlockSizeDependentGridItem {
-                  row_set_indices,
-                  cached_block_size: tree_node
-                    .layout_data
-                    .rows
-                    .calculate_set_span_size(row_set_indices.0, row_set_indices.1),
-                }
-              })
-              .collect()
-          } else {
-            Vec::new()
-          };
-
-        self.finalize_sets_geometry(tree_node.layout_data.collection_mut(direction));
-
-        // Blink's `MayChangeBlockSizeDependentGridItemContributions`.
-        if needs_to_check_block_size_dependent_grid_items
-          && let Some(needs_additional_pass) = needs_additional_pass.as_deref_mut()
-        {
-          *needs_additional_pass = block_size_dependent_items.iter().any(|item| {
-            tree_node
-              .layout_data
-              .rows
-              .calculate_set_span_size(item.row_set_indices.0, item.row_set_indices.1)
-              != item.cached_block_size
-          });
+  /// CSS Grid §11.1. Intrinsic widths need rows only when an item's width
+  /// depends on its height. A layout also resolves the container's used height.
+  fn size_tracks(&mut self, tree: &mut GridSizingTree, constraint: SizingConstraint) -> LayoutUnit {
+    let layout = constraint == SizingConstraint::Layout;
+    self.initialize_track_sizes(tree, 0, None);
+    self.size_axis(tree, ForColumns, constraint, false);
+    let dependent = tree.has_block_size_dependent_grid_item();
+    let mut intrinsic = LayoutUnit::ZERO;
+    if layout || dependent {
+      let mut repeat = self.size_axis(tree, ForRows, constraint, true);
+      if layout {
+        intrinsic = self.calculate_intrinsic_block_size(&tree.node(0).layout_data.rows);
+        let auto_min = self.style.aspect_ratio.is_some()
+          && self.style.overflow.y.is_clip_or_visible()
+          && self.style.min_size.height.is_auto();
+        if self.grid_available_size.block_size.is_none() || auto_min {
+          let used = LengthResolver::new(self.space, self.style)
+            .block_size_for_fragment(Some(intrinsic), self.inline_size, None)
+            .unwrap_or(intrinsic);
+          let content = (used - self.border_padding.block_sum()).clamp_negative_to_zero();
+          self.grid_available_size.block_size = Some(content);
+          self.grid_min_available_size.block_size = content;
+          self.grid_max_available_size.block_size = content;
+          let rows = &mut tree.node_mut(0).layout_data.rows;
+          repeat |= self.needs_additional_layout_pass(rows);
+          if !repeat && self.style.align_content != Default::default() {
+            self.finalize_sets_geometry(rows);
+          }
         }
       }
-    }
-
-    // Blink's `CompleteTrackSizingAlgorithmForEachSubgrid`.
-    self.for_each_subgrid(
-      sizing_tree,
-      index,
-      true,
-      &mut |subgrid_algorithm, sizing_tree, subtree, subgrid_data| {
-        subgrid_algorithm.complete_track_sizing_algorithm(
-          sizing_tree,
-          subtree,
-          Some(subgrid_data),
-          direction,
-          sizing_constraint,
-          needs_additional_pass.as_deref_mut(),
-        );
-      },
-    );
-  }
-
-  /// Blink's `CompleteTrackSizingAlgorithm` for the whole sizing tree.
-  fn complete_track_sizing_algorithm_for_tree(
-    &mut self,
-    sizing_tree: &mut GridSizingTree,
-    direction: GridTrackSizingDirection,
-    sizing_constraint: SizingConstraint,
-    needs_additional_pass: Option<&mut bool>,
-  ) {
-    validate_min_max_sizes_cache(self.tree, sizing_tree, 0, direction);
-    if sizing_tree.has_baselines() {
-      let layout_tree = sizing_tree.finalize_tree();
-
-      self.compute_baseline_alignment(&layout_tree, sizing_tree, 0, None, Some(direction));
-    }
-    self.complete_track_sizing_algorithm(
-      sizing_tree,
-      0,
-      None,
-      direction,
-      sizing_constraint,
-      needs_additional_pass,
-    );
-  }
-
-  /// Blink's `ComputeSubgridMinMaxSizes`: the subgrid at `index`'s columns sized at min-content and
-  /// max-content.
-  fn compute_subgrid_min_max_sizes(
-    &mut self,
-    sizing_tree: &mut GridSizingTree,
-    index: usize,
-  ) -> MinMaxSizes {
-    MinMaxSizes {
-      min_size: self.compute_subgrid_intrinsic_size(
-        sizing_tree,
-        index,
-        ForColumns,
-        SizingConstraint::MinContent,
-      ),
-      max_size: self.compute_subgrid_intrinsic_size(
-        sizing_tree,
-        index,
-        ForColumns,
-        SizingConstraint::MaxContent,
-      ),
-    }
-  }
-
-  /// Blink's `ComputeSubgridIntrinsicBlockSize`.
-  fn compute_subgrid_intrinsic_block_size(
-    &mut self,
-    sizing_tree: &mut GridSizingTree,
-    index: usize,
-  ) -> LayoutUnit {
-    self.compute_subgrid_intrinsic_size(sizing_tree, index, ForRows, SizingConstraint::MaxContent)
-  }
-
-  /// Blink's `ComputeSubgridIntrinsicSize`: the border box of the subgrid at `index` around its
-  /// `direction` tracks sized for `sizing_constraint`.
-  fn compute_subgrid_intrinsic_size(
-    &mut self,
-    sizing_tree: &mut GridSizingTree,
-    index: usize,
-    direction: GridTrackSizingDirection,
-    sizing_constraint: SizingConstraint,
-  ) -> LayoutUnit {
-    self.compute_used_track_sizes(sizing_tree, index, direction, sizing_constraint);
-
-    let border_padding = match direction {
-      ForColumns => self.border_padding.inline_sum(),
-      ForRows => self.border_padding.block_sum(),
-    };
-
-    border_padding
-      + sizing_tree
-        .node(index)
-        .layout_data
-        .collection(direction)
-        .total_track_size()
-  }
-
-  /// Blink's `ComputeBaselineAlignment` for the subtree at `index`, the subgrid `subgrid_data` or the
-  /// root, in `direction` or both, its subgrids measured from `layout_tree`: a subgridded axis's
-  /// baselines its parent's.
-  fn compute_baseline_alignment(
-    &mut self,
-    layout_tree: &Rc<GridLayoutTree>,
-    sizing_tree: &mut GridSizingTree,
-    index: usize,
-    subgrid_data: Option<SubgriddedItemData>,
-    direction: Option<GridTrackSizingDirection>,
-  ) {
-    let (directions, phase) = match direction {
-      Some(direction) => (
-        vec![direction],
-        BaselineCollectionPhase::BaselinesForTrackSizing,
-      ),
-      None => (
-        vec![ForColumns, ForRows],
-        BaselineCollectionPhase::FinalBaselines,
-      ),
-    };
-
-    for direction in directions {
-      if !sizing_tree
-        .node(index)
-        .layout_data
-        .has_subgridded_axis(direction)
-      {
-        self.compute_grid_item_baselines(layout_tree, 0, sizing_tree, index, direction, phase);
-        continue;
+      if repeat || (dependent && tree.has_subgrid_with_indefinite_standalone_axis()) {
+        self.initialize_track_sizes(tree, 0, Some(ForColumns));
+        self.size_axis(tree, ForColumns, constraint, false);
       }
-
-      let Some(subgrid_data) = subgrid_data else {
-        continue;
-      };
-      let subgrid_item = subgrid_data.item(sizing_tree);
-      let parent_layout_data = subgrid_data.parent_layout_data(sizing_tree);
-      let Some(parent_baselines) = parent_layout_data.baselines(direction) else {
-        continue;
-      };
-      let parent_track_collection = parent_layout_data.collection(direction);
-      let range_indices = subgrid_item.range_indices(direction);
-      let baselines = parent_track_collection.create_subgrid_baselines(
-        range_indices.begin.unwrap_or(0),
-        range_indices.end.unwrap_or(0),
-        self.gutter_size(direction, parent_track_collection.gutter_size),
-        margins_for(
-          self.style,
-          self.space.percentage_resolution_inline_size,
-          self.direction(),
-        ),
-        self.border_padding,
-        direction,
-        subgrid_item.is_opposite_direction_in_root_grid(direction),
-        parent_baselines,
-      );
-
-      sizing_tree
-        .node_mut(index)
-        .layout_data
-        .set_baselines(direction, baselines);
-    }
-
-    // Blink's `ComputeBaselineAlignmentForEachSubgrid`.
-    self.for_each_subgrid(
-      sizing_tree,
-      index,
-      true,
-      &mut |subgrid_algorithm, sizing_tree, subtree, subgrid_data| {
-        subgrid_algorithm.compute_baseline_alignment(
-          layout_tree,
-          sizing_tree,
-          subtree,
-          Some(subgrid_data),
-          direction,
-        );
-      },
-    );
-  }
-
-  /// Blink's `ResolveBaselinesInStandaloneAxes`: the baselines of the subgrids in the subtree at `index`
-  /// whose geometry track sizing had yet to resolve, the innermost first, so each grid measures
-  /// its subgrids finalized.
-  fn resolve_baselines_in_standalone_axes(
-    &mut self,
-    sizing_tree: &mut GridSizingTree,
-    index: usize,
-  ) {
-    self.for_each_subgrid(
-      sizing_tree,
-      index,
-      true,
-      &mut |subgrid_algorithm, sizing_tree, subtree, _| {
-        subgrid_algorithm.resolve_baselines_in_standalone_axes(sizing_tree, subtree);
-      },
-    );
-
-    let layout_data = &sizing_tree.node(index).layout_data;
-
-    if layout_data.has_subgridded_axis(ForColumns) && layout_data.has_subgridded_axis(ForRows) {
-      return;
-    }
-
-    let layout_tree = Rc::new(sizing_tree.finalize_subtree_at(index));
-
-    for direction in [ForColumns, ForRows] {
-      if !sizing_tree
-        .node(index)
-        .layout_data
-        .has_subgridded_axis(direction)
-      {
-        self.compute_grid_item_baselines(
-          &layout_tree,
-          index,
-          sizing_tree,
-          index,
-          direction,
-          BaselineCollectionPhase::BaselinesForStandaloneAxes,
-        );
+      if layout && repeat {
+        self.initialize_track_sizes(tree, 0, Some(ForRows));
+        self.size_axis(tree, ForRows, constraint, false);
       }
     }
+    if layout {
+      intrinsic
+    } else {
+      tree
+        .node(0)
+        .layout_data
+        .columns
+        .total_set_span_size()
+        .unwrap_or_default()
+    }
   }
 
-  /// Blink's `ComputeGridItemBaselines`: each set's baselines in `direction` for `phase`, a subgrid
-  /// measured in its subtree of `layout_tree`, which is rooted at sizing tree index
-  /// `layout_tree_root`.
-  fn compute_grid_item_baselines(
+  /// Unresolved subgrids need their descendants first. Otherwise the
+  /// parent's aligned baselines are available when visiting its children.
+  fn baselines(&mut self, tree: &mut GridSizingTree, index: usize, pass: BaselinePass<'_>) {
+    let mut visit = |grid: &mut GridLayoutAlgorithm<'_, 'r>, tree: &mut GridSizingTree, child| {
+      grid.baselines(tree, child, pass)
+    };
+    let snapshot;
+    let (layout, root, measure) = match pass {
+      BaselinePass::Deferred => {
+        self.for_each_subgrid(tree, index, true, &mut visit);
+        let data = &tree.node(index).layout_data;
+        if [ForColumns, ForRows]
+          .into_iter()
+          .all(|a| data.has_subgridded_axis(a) || !data.has_baselines(a))
+        {
+          return;
+        }
+        snapshot = Rc::new(tree.finalize_subtree_at(index));
+        (&snapshot, index, None)
+      }
+      BaselinePass::Measure(layout, axis) => (layout, 0, Some(axis)),
+      BaselinePass::Layout(layout) => (layout, 0, None),
+    };
+    let deferred = matches!(pass, BaselinePass::Deferred);
+    for axis in [ForColumns, ForRows] {
+      if measure.is_some_and(|a| a != axis) {
+        continue;
+      }
+      let node = tree.node(index);
+      if !node.layout_data.has_subgridded_axis(axis) {
+        if node.layout_data.has_baselines(axis) {
+          self.align_items(tree, index, axis, layout, root, pass);
+        }
+      } else if !deferred && let Some(parent) = node.parent {
+        let data = parent.parent_layout_data(tree);
+        let Some(values) = data.baselines(axis) else {
+          continue;
+        };
+        let item = parent.item(tree);
+        let range = item.range_indices(axis);
+        let tracks = data.collection(axis);
+        let inherited = tracks.create_subgrid_baselines(
+          range.begin.unwrap_or(0),
+          range.end.unwrap_or(0),
+          self.gutter_size(axis, tracks.gutter_size),
+          margins_for(
+            self.style,
+            self.space.percentage_resolution_inline_size,
+            self.direction(),
+          ),
+          self.border_padding,
+          axis,
+          item.is_opposite_direction_in_root_grid(axis),
+          values,
+        );
+        tree
+          .node_mut(index)
+          .layout_data
+          .set_baselines(axis, inherited);
+      }
+    }
+    if !deferred {
+      self.for_each_subgrid(tree, index, true, &mut visit);
+    }
+  }
+
+  fn align_items(
     &mut self,
+    sizing_tree: &mut GridSizingTree,
+    index: usize,
+    direction: GridTrackSizingDirection,
     layout_tree: &Rc<GridLayoutTree>,
     layout_tree_root: usize,
-    sizing_tree: &mut GridSizingTree,
-    index: usize,
-    direction: GridTrackSizingDirection,
-    phase: BaselineCollectionPhase,
+    pass: BaselinePass<'_>,
   ) {
-    if !sizing_tree.node(index).layout_data.has_baselines(direction) {
-      return;
-    }
-
+    let deferred = matches!(pass, BaselinePass::Deferred);
     let tree_node = sizing_tree.node_mut(index);
     let set_count = tree_node.layout_data.collection(direction).set_count();
 
     // The standalone-axes phase adds the subgrids' baselines to those track sizing found.
-    if phase != BaselineCollectionPhase::BaselinesForStandaloneAxes {
+    if !deferred {
       tree_node.layout_data.reset_baselines(direction, set_count);
     }
 
@@ -2126,7 +1389,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
       if !item.is_baseline_specified(direction)
         || !item.is_considered_for_sizing(direction)
-        || (phase == BaselineCollectionPhase::BaselinesForStandaloneAxes && !item.is_subgrid())
+        || (deferred && !item.is_subgrid())
       {
         continue;
       }
@@ -2148,44 +1411,24 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
         None
       };
       let node = item.node;
-      let (space, extra_margin) = {
-        let (subgridded_item, parent_layout_data) = if item.is_subgridded_to_parent_grid {
-          let subgridded_item_data = sizing_tree.lookup_subgridded_item_data(item);
-
-          (
-            subgridded_item_data.item(sizing_tree),
-            subgridded_item_data.parent_layout_data(sizing_tree),
-          )
+      let (local, data) = sizing_tree.local_item(index, item);
+      let measuring = matches!(pass, BaselinePass::Measure(..));
+      let (space, _) = self.item_space(
+        local,
+        data,
+        measuring.then_some(direction),
+        if measuring {
+          None
         } else {
-          (item, &sizing_tree.node(index).layout_data)
-        };
-        let space = if phase == BaselineCollectionPhase::BaselinesForTrackSizing {
-          let containing_grid_area_size =
-            Self::measure_grid_area_size(subgridded_item, parent_layout_data, direction);
-
-          self.create_constraint_space_for_measure(subgridded_item, containing_grid_area_size, None)
-        } else {
-          self
-            .create_constraint_space_for_layout(
-              subgridded_item,
-              parent_layout_data,
-              subgrid_layout_subtree,
-            )
-            .0
-        };
-        let margins = margins_for(
-          self.tree.layout_style(item.node),
-          space.percentage_resolution_inline_size,
-          self.direction(),
-        );
-        let extra_margin = extra_margin_for_baseline(
-          margins,
-          subgridded_item,
-          parent_layout_data.collection(direction),
-        );
-
-        (space, extra_margin)
-      };
+          subgrid_layout_subtree
+        },
+      );
+      let margins = margins_for(
+        self.tree.layout_style(node),
+        space.percentage_resolution_inline_size,
+        self.direction(),
+      );
+      let extra_margin = extra_margin_for_baseline(margins, local, data.collection(direction));
       let result = self.tree.layout(node, &space);
       let GridTreeNode {
         grid_items,
@@ -2242,7 +1485,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     };
     let mut out_of_flow_children = Vec::new();
     let (mut grid_items, placement_data, _) =
-      self.construct_grid_items(&line_resolver, &mut false, Some(&mut out_of_flow_children));
+      self.place_children(&line_resolver, Some(&mut out_of_flow_children), false);
     let layout_data = layout_subtree.layout_data().clone();
 
     GridTrackSizingAlgorithm::cache_grid_items_properties(
@@ -2259,9 +1502,13 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     (
       GridLayoutState {
         grid_items,
-        layout_data,
         layout_subtree,
-        placement_data,
+        geometry: Rc::new(GridGeometry {
+          placement_data,
+          layout_data,
+          direction: self.direction(),
+          inline_size: self.inline_size.unwrap_or_default(),
+        }),
       },
       out_of_flow_children,
       intrinsic_block_size,
@@ -2286,15 +1533,10 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
   /// Blink's `ComputeIntrinsicBlockSizeIgnoringChildren` without the border and padding.
   fn rows_block_size_ignoring_children(&mut self) -> LayoutUnit {
-    let mut sizing_tree = self.build_grid_sizing_tree_ignoring_children();
+    let mut sizing_tree = self.build_grid_sizing_tree(true).0;
 
-    self.initialize_track_sizes(&mut sizing_tree, 0, None, Some(ForRows));
-    self.complete_track_sizing_algorithm_for_tree(
-      &mut sizing_tree,
-      ForRows,
-      SizingConstraint::Layout,
-      None,
-    );
+    self.initialize_track_sizes(&mut sizing_tree, 0, Some(ForRows));
+    self.size_axis(&mut sizing_tree, ForRows, SizingConstraint::Layout, false);
 
     sizing_tree
       .node(0)
@@ -2311,83 +1553,18 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       return self.subgrid_geometry(layout_subtree);
     }
 
-    let (mut sizing_tree, out_of_flow_children, placement_data) = self.build_grid_sizing_tree();
-    let mut needs_additional_pass = false;
-
-    self.initialize_track_sizes(&mut sizing_tree, 0, None, None);
-    self.complete_track_sizing_algorithm_for_tree(
-      &mut sizing_tree,
-      ForColumns,
-      SizingConstraint::Layout,
-      Some(&mut needs_additional_pass),
-    );
-    self.complete_track_sizing_algorithm_for_tree(
-      &mut sizing_tree,
-      ForRows,
-      SizingConstraint::Layout,
-      Some(&mut needs_additional_pass),
-    );
-
-    let intrinsic_block_size =
-      self.calculate_intrinsic_block_size(&sizing_tree.node(0).layout_data.rows);
-    let applies_auto_min_size = self.style.aspect_ratio.is_some()
-      && self.style.overflow.y.is_clip_or_visible()
-      && self.style.min_size.height.is_auto();
-
-    if self.grid_available_size.block_size.is_none() || applies_auto_min_size {
-      let block_size = LengthResolver::new(self.space, self.style)
-        .block_size_for_fragment(Some(intrinsic_block_size), self.inline_size, None)
-        .unwrap_or(intrinsic_block_size);
-      let content_block_size =
-        (block_size - self.border_padding.block_sum()).clamp_negative_to_zero();
-
-      self.grid_available_size.block_size = Some(content_block_size);
-      self.grid_min_available_size.block_size = content_block_size;
-      self.grid_max_available_size.block_size = content_block_size;
-      needs_additional_pass |=
-        self.needs_additional_layout_pass(&sizing_tree.node(0).layout_data.rows);
-
-      if !needs_additional_pass && self.style.align_content != Default::default() {
-        self.finalize_sets_geometry(&mut sizing_tree.node_mut(0).layout_data.rows);
-      }
-    }
-
-    if needs_additional_pass {
-      self.initialize_track_sizes(&mut sizing_tree, 0, None, Some(ForColumns));
-      self.complete_track_sizing_algorithm_for_tree(
-        &mut sizing_tree,
-        ForColumns,
-        SizingConstraint::Layout,
-        None,
-      );
-      self.initialize_track_sizes(&mut sizing_tree, 0, None, Some(ForRows));
-      self.complete_track_sizing_algorithm_for_tree(
-        &mut sizing_tree,
-        ForRows,
-        SizingConstraint::Layout,
-        None,
-      );
-    } else if sizing_tree.has_subgrid_with_indefinite_standalone_axis()
-      && sizing_tree.has_block_size_dependent_grid_item()
-    {
-      // A subgrid's indefinite rows the first column pass measured against are sized now.
-      self.initialize_track_sizes(&mut sizing_tree, 0, None, Some(ForColumns));
-      self.complete_track_sizing_algorithm_for_tree(
-        &mut sizing_tree,
-        ForColumns,
-        SizingConstraint::Layout,
-        None,
-      );
-    }
+    let (mut sizing_tree, out_of_flow_children, placement_data) =
+      self.build_grid_sizing_tree(false);
+    let intrinsic_block_size = self.size_tracks(&mut sizing_tree, SizingConstraint::Layout);
 
     if sizing_tree.has_deferred_subgrid_baseline() {
-      self.resolve_baselines_in_standalone_axes(&mut sizing_tree, 0);
+      self.baselines(&mut sizing_tree, 0, BaselinePass::Deferred);
     }
     // Blink's `CompleteFinalBaselineAlignment`.
     if sizing_tree.has_baselines() {
       let layout_tree = sizing_tree.finalize_tree();
 
-      self.compute_baseline_alignment(&layout_tree, &mut sizing_tree, 0, None, None);
+      self.baselines(&mut sizing_tree, 0, BaselinePass::Layout(&layout_tree));
     }
 
     let layout_subtree = GridLayoutSubtree::new(sizing_tree.finalize_tree());
@@ -2396,114 +1573,93 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     (
       GridLayoutState {
         grid_items: take(&mut root.grid_items),
-        layout_data: take(&mut root.layout_data),
         layout_subtree,
-        placement_data,
+        geometry: Rc::new(GridGeometry {
+          placement_data,
+          layout_data: take(&mut root.layout_data),
+          direction: self.direction(),
+          inline_size: self.inline_size.unwrap_or_default(),
+        }),
       },
       out_of_flow_children,
       intrinsic_block_size,
     )
   }
 
-  /// Blink's `PlaceGridItems`: the items laid out in their grid areas, and the grid's baselines.
   fn place_grid_items(
     &mut self,
-    grid_state: &GridLayoutState,
+    state: &GridLayoutState,
   ) -> (Vec<PlacedChild>, GridBaselineAccumulator) {
-    let layout_data = &grid_state.layout_data;
-    let mut baseline_accumulator = GridBaselineAccumulator::default();
-    let mut children = Vec::with_capacity(grid_state.grid_items.len());
+    let mut baselines = GridBaselineAccumulator::default();
+    let data = &state.geometry.layout_data;
+    let mut children = Vec::with_capacity(state.grid_items.len());
+    #[cfg(feature = "fragmentation")]
+    self.reset_row_break_between(data.rows.set_count());
 
-    self.reset_row_break_between(layout_data.rows.set_count());
-    for (item, layout_subtree) in grid_state
-      .grid_items
-      .iter()
-      .zip(grid_state.item_layout_subtrees())
-    {
-      let (space, mut containing_grid_area) =
-        self.create_constraint_space_for_layout(item, layout_data, layout_subtree);
-      let margins = margins_for(
+    for (item, subtree) in state.grid_items.iter().zip(state.item_layout_subtrees()) {
+      let (space, area) = self.item_space(item, data, None, subtree);
+      let result = self.tree.layout(item.node, &space);
+      let margin = margins_for(
         self.tree.layout_style(item.node),
         space.percentage_resolution_inline_size,
         self.direction(),
       );
-      let result = self.tree.layout(item.node, &space);
-      let containing_grid_area_size = containing_grid_area.size;
-      let baseline_offset = |direction: GridTrackSizingDirection| {
-        // Blink's `ComputeBaselineOffset`.
-        if !item.is_baseline_aligned(direction) {
-          return LayoutUnit::ZERO;
-        }
-
-        let baseline_delta = track_baseline(item, layout_data, direction).unwrap_or_default()
-          - item_baseline(item, direction, self.direction(), &result);
-
-        match item.baseline_group(direction) {
-          BaselineGroup::Major => baseline_delta,
-          BaselineGroup::Minor => {
-            let (available_size, item_size) = match direction {
-              ForColumns => (
-                containing_grid_area_size.inline_size,
-                result.size.inline_size,
-              ),
-              ForRows => (containing_grid_area_size.block_size, result.size.block_size),
-            };
-
-            available_size - baseline_delta - item_size
-          }
-        }
+      let align = |axis, available, used, start, end| {
+        let baseline = if item.is_baseline_aligned(axis) {
+          track_baseline(item, data, axis).unwrap_or_default()
+            - item_baseline(item, axis, self.direction(), &result)
+        } else {
+          LayoutUnit::ZERO
+        };
+        alignment_offset(
+          available,
+          used,
+          start,
+          end,
+          baseline,
+          item.alignment(axis),
+          item.is_overflow_safe(axis),
+        )
       };
-
-      containing_grid_area.offset.inline_offset += alignment_offset(
-        containing_grid_area.size.inline_size,
+      let mut offset = area.offset;
+      offset.inline_offset += align(
+        ForColumns,
+        area.size.inline_size,
         result.size.inline_size,
-        margins.inline_start,
-        margins.inline_end,
-        baseline_offset(ForColumns),
-        item.alignment(ForColumns),
-        item.is_overflow_safe(ForColumns),
+        margin.inline_start,
+        margin.inline_end,
       );
-      containing_grid_area.offset.block_offset += alignment_offset(
-        containing_grid_area.size.block_size,
+      offset.block_offset += align(
+        ForRows,
+        area.size.block_size,
         result.size.block_size,
-        margins.block_start,
-        margins.block_end,
-        baseline_offset(ForRows),
-        item.alignment(ForRows),
-        item.is_overflow_safe(ForRows),
+        margin.block_start,
+        margin.block_end,
       );
-
-      let relative_offset = compute_relative_offset(
+      let relative = compute_relative_offset(
         self.tree.render_node(item.node),
         self.direction(),
-        Some(containing_grid_area.size.inline_size.to_float()),
-        Some(containing_grid_area.size.block_size.to_float()),
+        Some(area.size.inline_size.to_float()),
+        Some(area.size.block_size.to_float()),
       )
       .map(LayoutUnit::from_float);
-
-      self.join_row_break_between(item, &result);
-      // A grid that breaks lays its items out on each page from where they sit here.
-      if self.keeps_placement(item, containing_grid_area.offset, relative_offset) {
-        continue;
+      #[cfg(feature = "fragmentation")]
+      {
+        self.join_row_break_between(item, &result);
+        if self.keeps_placement(item, offset, relative) {
+          continue;
+        }
       }
-
-      let location = self.physical_offset(containing_grid_area.offset, result.size.inline_size)
-        + relative_offset;
-
-      baseline_accumulator.accumulate(item, &result, containing_grid_area.offset.block_offset);
+      baselines.accumulate(item, &result, offset.block_offset);
       children.push(PlacedChild {
-        fragment_index: result.fragment_index(),
         node: item.node,
-        location,
+        fragment_index: result.fragment_index(),
+        location: self.physical_offset(offset, result.size.inline_size) + relative,
         result,
       });
     }
-
-    if layout_data.has_baselines(ForRows) {
-      baseline_accumulator.accumulate_rows(layout_data);
-    }
-
-    (children, baseline_accumulator)
+    baselines.accumulate_rows(data);
+    (children, baselines)
   }
 
   /// The border-box location of a child `child_inline_size` wide at the logical `offset`.
@@ -2519,152 +1675,161 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     )
   }
 
-  /// Blink's `PlaceOutOfFlowItems`.
-  fn place_out_of_flow_items(
+  /// Position absolute children against their grid areas. Children without a
+  /// containing block here still take a static position from the content box.
+  fn position_children(
     &self,
-    grid_state: &GridLayoutState,
-    block_size: LayoutUnit,
-    out_of_flow_children: Vec<NodeId>,
-  ) -> (Vec<OutOfFlowCandidate>, Vec<NodeId>) {
-    let should_process_block_end = self.should_process_out_of_flow_block_end();
-    let previously_consumed_block_size = self.previously_consumed_block_size();
-    let capacity = self.fragmentainer_capacity_for_children();
-    let mut held = Vec::new();
-    let mut candidates = Vec::new();
-    let inline_size = self.inline_size.unwrap_or_default();
+    state: &GridLayoutState,
+    height: LayoutUnit,
+    mut pending: Vec<NodeId>,
+    candidates: &mut Vec<OutOfFlowCandidate>,
+  ) -> Vec<NodeId> {
+    let width = self.inline_size.unwrap_or_default();
     let claims = self.tree.claims(self.node);
-    let border = LogicalBoxStrut::from_physical(
+    let inset = |edges: LogicalBoxStrut| {
+      LogicalRect::new(
+        edges.inline_start,
+        edges.block_start,
+        (width - edges.inline_sum()).clamp_negative_to_zero(),
+        (height - edges.block_sum()).clamp_negative_to_zero(),
+      )
+    };
+    let padding = inset(LogicalBoxStrut::from_physical(
       self.style.border.map(LayoutUnit::from_float),
       self.direction(),
-    );
-    let padding_box_rect = LogicalRect::new(
-      border.inline_start,
-      border.block_start,
-      (inline_size - border.inline_sum()).clamp_negative_to_zero(),
-      (block_size - border.block_sum()).clamp_negative_to_zero(),
-    );
-    let default_containing_block_size = LogicalSize::new(
-      (inline_size - self.border_padding.inline_sum()).clamp_negative_to_zero(),
-      (block_size - self.border_padding.block_sum()).clamp_negative_to_zero(),
-    );
-    for child in out_of_flow_children {
-      let mut item = GridItemData::new(
-        child,
-        self.tree.layout_style(child),
-        self.style,
-        self.tree.is_replaced(child),
-      );
-      let position = self.tree.layout_style(item.node).position;
-      let containing_block_rect = ((claims.absolute && position == Position::Absolute)
-        || (claims.fixed && position == Position::Fixed))
-        .then(|| {
-          compute_out_of_flow_item_containing_rect(
-            &grid_state.placement_data,
-            &grid_state.layout_data,
-            padding_box_rect,
-            &mut item,
-            self.tree.layout_style(child),
-          )
-        });
-      let mut static_position = LogicalStaticPosition {
-        offset: containing_block_rect.map_or(
-          LogicalOffset::new(
-            self.border_padding.inline_start,
-            self.border_padding.block_start,
-          ),
-          |rect| rect.offset,
-        ),
-        ..LogicalStaticPosition::default()
+    ));
+    let content = inset(self.border_padding);
+    pending.retain(|&node| {
+      let style = self.tree.layout_style(node);
+      let mut item = GridItemData::new(node, style, self.style, self.tree.is_replaced(node));
+      let rect = if (claims.absolute && style.position == Position::Absolute)
+        || (claims.fixed && style.position == Position::Fixed)
+      {
+        compute_out_of_flow_item_containing_rect(
+          &state.geometry.placement_data,
+          &state.geometry.layout_data,
+          padding,
+          &mut item,
+          style,
+        )
+      } else {
+        content
       };
-
+      let mut position = LogicalStaticPosition {
+        offset: rect.offset,
+        ..Default::default()
+      };
       alignment_offset_for_out_of_flow(
         item.alignment(ForColumns),
         item.alignment(ForRows),
-        containing_block_rect.map_or(default_containing_block_size, |rect| rect.size),
-        &mut static_position,
+        rect.size,
+        &mut position,
       );
-      static_position.offset.block_offset -= previously_consumed_block_size;
-
-      if !should_process_block_end && static_position.offset.block_offset > capacity {
-        held.push(child);
-        continue;
+      #[cfg(feature = "fragmentation")]
+      {
+        position.offset.block_offset -= self.builder.previously_consumed_block_size();
+        if !self.should_process_out_of_flow_block_end()
+          && position.offset.block_offset > self.fragmentainer_capacity_for_children()
+        {
+          return true;
+        }
       }
       candidates.push(OutOfFlowCandidate::new(
-        child,
-        static_position.to_physical(self.direction(), inline_size),
+        node,
+        position.to_physical(self.direction(), width),
       ));
-    }
-    (candidates, held)
+      false
+    });
+    pending
   }
 
-  /// Blink's `Layout`.
   pub(crate) fn layout(mut self) -> LayoutResult {
-    let (mut grid_state, out_of_flow_children, mut intrinsic_block_size) =
-      match self.resumed_grid_state() {
-        Some(resumed) => resumed,
-        None => self.compute_grid_geometry(),
+    #[cfg(feature = "fragmentation")]
+    let (state, pending, intrinsic, placed) = {
+      let (mut state, pending, mut height) = self
+        .resumed_grid_state()
+        .unwrap_or_else(|| self.compute_grid_geometry());
+      let whole = if self.is_resuming() {
+        Default::default()
+      } else {
+        self.place_grid_items(&state)
       };
-    let (children, baselines) = if self.is_resuming() {
-      (Vec::new(), GridBaselineAccumulator::default())
-    } else {
-      self.place_grid_items(&grid_state)
+      let page = self.place_grid_items_for_fragmentation(&mut state, &mut height, whole);
+      (state, pending, height, page)
     };
-    let (children, baselines) = self.place_grid_items_for_fragmentation(
-      &mut grid_state,
-      &mut intrinsic_block_size,
-      (children, baselines),
-    );
-    let inline_size = self.inline_size.unwrap_or_default();
-    let style = self.style;
-    let mut resolver = LengthResolver::new(self.space, style);
-
-    resolver.border_padding = self.border_padding_for_size(resolver.border_padding);
-
-    let block_size = resolver
-      .block_size_for_fragment(Some(intrinsic_block_size), Some(inline_size), None)
-      .unwrap_or(intrinsic_block_size);
-    let fragment_block_size = match self.finish_fragmentation(block_size) {
-      Ok(fragment_block_size) => fragment_block_size,
+    #[cfg(not(feature = "fragmentation"))]
+    let (state, pending, intrinsic, placed) = {
+      let (state, pending, height) = self.compute_grid_geometry();
+      let placed = self.place_grid_items(&state);
+      (state, pending, height, placed)
+    };
+    let (children, baselines) = placed;
+    let width = self.inline_size.unwrap_or_default();
+    let resolver = LengthResolver::new(self.space, self.style);
+    #[cfg(feature = "fragmentation")]
+    let resolver = {
+      let mut resolver = resolver;
+      resolver.border_padding = self
+        .builder
+        .border_padding_for_size(resolver.border_padding);
+      resolver
+    };
+    let height = resolver
+      .block_size_for_fragment(Some(intrinsic), Some(width), None)
+      .unwrap_or(intrinsic);
+    #[cfg(feature = "fragmentation")]
+    let (fragment, page_height, mut candidates) = match self.finish_fragmentation(height) {
       Err(status) => return self.relayout(status),
+      Ok(size) => (
+        self.fragment_index(),
+        size,
+        self.tree.resumed_out_of_flow(&self.builder),
+      ),
     };
-    let mut out_of_flow = self.resumed_out_of_flow();
+    #[cfg(not(feature = "fragmentation"))]
+    let (fragment, page_height, mut candidates) = (0, height, Vec::new());
 
-    out_of_flow.extend(
-      children
-        .iter()
-        .flat_map(|child| child.result.out_of_flow_moved_by(child.location)),
-    );
-    let (candidates, held_out_of_flow) =
-      self.place_out_of_flow_items(&grid_state, block_size, out_of_flow_children);
-
-    out_of_flow.extend(candidates);
-    let geometry = grid_state.geometry(self.direction(), inline_size);
-    self.keep_break_token_data(grid_state, intrinsic_block_size, held_out_of_flow);
-
-    let size = LogicalSize::new(inline_size, fragment_block_size);
-    let mut result = LayoutResult::of_box(size, style, self.space);
-    result.content = Some(FragmentContent::Grid(Rc::new(geometry)));
-
+    for child in &children {
+      candidates.extend(child.result.out_of_flow_moved_by(child.location));
+    }
+    let _remaining = self.position_children(&state, height, pending, &mut candidates);
+    let mut result =
+      LayoutResult::of_box(LogicalSize::new(width, page_height), self.style, self.space);
+    #[cfg(feature = "fragmentation")]
+    let geometry = if self.space.has_block_fragmentation() {
+      let geometry = Rc::clone(&state.geometry);
+      self.keep_break_token_data(state, intrinsic, _remaining);
+      geometry
+    } else {
+      state.geometry
+    };
+    #[cfg(not(feature = "fragmentation"))]
+    let geometry = state.geometry;
+    result.content = Some(FragmentContent::Grid(geometry));
     if self.space.cache_slot == CacheSlot::Layout {
       result.children = children;
     }
-    out_of_flow = self.tree.lay_out_container_out_of_flow(
-      (self.node, self.fragment_index()),
+    result.out_of_flow = self.tree.lay_out_container_out_of_flow(
+      (self.node, fragment),
       self.style,
       &mut result,
       self.space,
-      out_of_flow,
+      candidates,
       #[cfg(feature = "fragmentation")]
       &mut self.builder,
     );
-
-    result.intrinsic_block_size = self.fragment_intrinsic_block_size(intrinsic_block_size);
+    result.intrinsic_block_size = intrinsic;
     result.bfc_line_offset = self.space.bfc_offset.line_offset;
     result.bfc_block_offset = Some(self.space.bfc_offset.block_offset);
     result.first_baseline = baselines.first_baseline();
     result.last_baseline = baselines.last_baseline();
-    result.out_of_flow = out_of_flow;
-    self.finish_break_info(&mut result);
+    #[cfg(feature = "fragmentation")]
+    {
+      if self.is_involved_in_block_fragmentation() {
+        result.intrinsic_block_size = self.builder.intrinsic_block_size;
+      }
+      self.finish_break_info(&mut result);
+    }
     result
   }
 
@@ -2684,147 +1849,20 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
     }
 
     // An inline-size-contained grid sizes its columns as if it had no items.
-    let mut sizing_tree = if self.style.contains_inline_size() {
-      self.build_grid_sizing_tree_ignoring_children()
-    } else {
-      self.build_grid_sizing_tree().0
+    let mut sizing_tree = self
+      .build_grid_sizing_tree(self.style.contains_inline_size())
+      .0;
+    let max = self.size_tracks(&mut sizing_tree, SizingConstraint::MaxContent);
+    let min = self
+      .size_tracks(&mut sizing_tree, SizingConstraint::MinContent)
+      .max(LayoutUnit::ZERO);
+    let sizes = MinMaxSizes {
+      min_size: min,
+      max_size: max.max(min),
     };
-    let mut depends_on_block_constraints = false;
-    let mut compute_total_column_size = |this: &mut Self, sizing_constraint| {
-      let mut needs_additional_pass = false;
-
-      this.initialize_track_sizes(&mut sizing_tree, 0, None, None);
-      this.complete_track_sizing_algorithm_for_tree(
-        &mut sizing_tree,
-        ForColumns,
-        sizing_constraint,
-        Some(&mut needs_additional_pass),
-      );
-
-      let needs_additional_pass_for_column_subtree = sizing_tree
-        .has_subgrid_with_indefinite_standalone_axis()
-        && sizing_tree.has_block_size_dependent_grid_item();
-
-      if needs_additional_pass || sizing_tree.has_block_size_dependent_grid_item() {
-        depends_on_block_constraints = true;
-        this.complete_track_sizing_algorithm_for_tree(
-          &mut sizing_tree,
-          ForRows,
-          sizing_constraint,
-          Some(&mut needs_additional_pass),
-        );
-
-        if needs_additional_pass || needs_additional_pass_for_column_subtree {
-          this.initialize_track_sizes(&mut sizing_tree, 0, None, Some(ForColumns));
-          this.complete_track_sizing_algorithm_for_tree(
-            &mut sizing_tree,
-            ForColumns,
-            sizing_constraint,
-            None,
-          );
-        }
-      }
-
-      sizing_tree
-        .node(0)
-        .layout_data
-        .columns
-        .total_set_span_size()
-        .unwrap_or_default()
-    };
-    let mut sizes = MinMaxSizes {
-      min_size: LayoutUnit::ZERO,
-      max_size: compute_total_column_size(&mut self, SizingConstraint::MaxContent),
-    };
-
-    sizes.encompass(compute_total_column_size(
-      &mut self,
-      SizingConstraint::MinContent,
-    ));
-
     MinMaxSizesResult::new(
       sizes + self.border_padding.inline_sum(),
-      depends_on_block_constraints,
+      sizing_tree.has_block_size_dependent_grid_item(),
     )
   }
-}
-
-/// The block fragmentation hooks without the `fragmentation` feature, where nothing breaks.
-#[cfg(not(feature = "fragmentation"))]
-impl GridLayoutAlgorithm<'_, '_> {
-  fn is_resuming(&self) -> bool {
-    false
-  }
-
-  fn fragment_index(&self) -> usize {
-    0
-  }
-
-  fn border_padding_for_size(&self, border_padding: LogicalBoxStrut) -> LogicalBoxStrut {
-    border_padding
-  }
-
-  fn previously_consumed_block_size(&self) -> LayoutUnit {
-    LayoutUnit::ZERO
-  }
-
-  fn fragmentainer_capacity_for_children(&self) -> LayoutUnit {
-    LayoutUnit::MAX
-  }
-
-  fn should_process_out_of_flow_block_end(&self) -> bool {
-    true
-  }
-
-  fn resumed_grid_state(&mut self) -> Option<(GridLayoutState, Vec<NodeId>, LayoutUnit)> {
-    None
-  }
-
-  fn reset_row_break_between(&mut self, _set_count: usize) {}
-
-  fn join_row_break_between(&mut self, _item: &GridItemData, _result: &LayoutResult) {}
-
-  fn keeps_placement(
-    &mut self,
-    _item: &GridItemData,
-    _offset: LogicalOffset,
-    _relative_offset: Point<LayoutUnit>,
-  ) -> bool {
-    false
-  }
-
-  fn place_grid_items_for_fragmentation(
-    &mut self,
-    _grid_state: &mut GridLayoutState,
-    _intrinsic_block_size: &mut LayoutUnit,
-    unfragmented: (Vec<PlacedChild>, GridBaselineAccumulator),
-  ) -> (Vec<PlacedChild>, GridBaselineAccumulator) {
-    unfragmented
-  }
-
-  fn finish_fragmentation(&mut self, block_size: LayoutUnit) -> Result<LayoutUnit, LayoutStatus> {
-    Ok(block_size)
-  }
-
-  fn relayout(self, status: LayoutStatus) -> LayoutResult {
-    LayoutResult::failed(status)
-  }
-
-  fn fragment_intrinsic_block_size(&self, intrinsic_block_size: LayoutUnit) -> LayoutUnit {
-    intrinsic_block_size
-  }
-
-  fn keep_break_token_data(
-    &mut self,
-    _grid_state: GridLayoutState,
-    _intrinsic_block_size: LayoutUnit,
-    _out_of_flow_children: Vec<NodeId>,
-  ) {
-  }
-
-  fn resumed_out_of_flow(&self) -> Vec<OutOfFlowCandidate> {
-    Vec::new()
-  }
-
-  fn finish_break_info(&mut self, _result: &mut LayoutResult) {}
 }
