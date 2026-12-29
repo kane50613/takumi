@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use js_sys::{Error, JSON, Reflect};
 use serde_wasm_bindgen::from_value;
+use takumi_core::diagnostics::ParseWarnings;
 use takumi_core::html::{FromHtmlOptions, parse_html};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -14,23 +15,26 @@ use crate::source_cache::{ParsedSource, SourceCache, SourceKind};
 #[derive(Default)]
 pub struct JsSourceCache {
   texts: SourceCache,
-  tree: Cell<Option<(JsValue, ParsedSource)>>,
+  tree: Cell<Option<(JsValue, ParsedSource, ParseWarnings)>>,
 }
 
 impl JsSourceCache {
   /// The tree `source` deserializes to, unless `source` is the object read last.
   fn read_tree(&self, source: JsValue) -> Result<ParsedSource, Error> {
-    if let Some((held, parsed)) = self.tree.take()
+    if let Some((held, parsed, warnings)) = self.tree.take()
       && held == source
     {
-      self.tree.set(Some((held, parsed.clone())));
+      warnings.report();
+      self.tree.set(Some((held, parsed.clone(), warnings)));
 
       return Ok(parsed);
     }
 
-    let parsed: ParsedSource = (from_value(source.clone()).map_err(error)?, Vec::new());
+    let (tree, warnings) = ParseWarnings::record(|| from_value(source.clone()));
+    warnings.report();
+    let parsed: ParsedSource = (tree.map_err(error)?, Vec::new());
 
-    self.tree.set(Some((source, parsed.clone())));
+    self.tree.set(Some((source, parsed.clone(), warnings)));
 
     Ok(parsed)
   }

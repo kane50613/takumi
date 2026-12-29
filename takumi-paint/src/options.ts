@@ -11,6 +11,7 @@ export const optionNames: Record<keyof PaintOptions | keyof PrepareOptions, true
   images: true,
   lang: true,
   loadFallbacks: true,
+  onWarning: true,
   signal: true,
   width: true,
 };

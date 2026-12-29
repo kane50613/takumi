@@ -1,3 +1,4 @@
+import { warn, type WarningOptions } from "./warning";
 import { container, percentage } from "./helpers";
 import type { FromJsxResult } from "./jsx";
 import type { Node } from "./types";
@@ -11,14 +12,23 @@ export interface ConvertedNodes {
 let warnedStylesheets = false;
 
 /** Wraps converted nodes in one root, with `stylesheets` as a hidden, deprecated alias of `css`. */
-export function rootResult({ nodes, css }: ConvertedNodes): FromJsxResult {
+export function rootResult(
+  { nodes, css }: ConvertedNodes,
+  onWarning?: WarningOptions["onWarning"],
+): FromJsxResult {
   const result = {
     node: rootNode(nodes),
     css,
     get stylesheets() {
-      if (!warnedStylesheets) {
-        warnedStylesheets = true;
-        console.warn("takumi: the `stylesheets` result field is deprecated, use `css` instead.");
+      if (onWarning || !warnedStylesheets) {
+        if (!onWarning) {
+          warnedStylesheets = true;
+        }
+        warn(
+          onWarning,
+          "deprecated-option",
+          "the `stylesheets` result field is deprecated, use `css` instead.",
+        );
       }
 
       return css;

@@ -19,7 +19,6 @@ use takumi_core::{Fonts, layout::node::Node};
 use crate::{
   NodeSource, map_error,
   needs_task::with_listed,
-  pool::install,
   renderer::{PdfMeasuredSize, RenderNeeds, RendererState},
 };
 
@@ -112,13 +111,11 @@ impl Task for PdfRenderTask {
   type JsValue = Uint8Array;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    install(|| {
-      let document = self.0.document()?;
+    let document = self.0.document()?;
 
-      document
-        .render(&self.0.fonts, &self.0.state.cache)
-        .map_err(map_error)
-    })
+    document
+      .render(&self.0.fonts, &self.0.state.cache)
+      .map_err(map_error)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -133,13 +130,11 @@ impl Task for PdfMeasureTask {
   type JsValue = PdfMeasuredSize;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    install(|| {
-      let document = self.0.document()?;
+    let document = self.0.document()?;
 
-      document
-        .measure(&self.0.fonts, &self.0.state.cache)
-        .map_err(map_error)
-    })
+    document
+      .measure(&self.0.fonts, &self.0.state.cache)
+      .map_err(map_error)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -176,13 +171,11 @@ impl Task for PdfNeedsTask {
   type JsValue = RenderNeeds;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    install(|| {
-      let document = self.job.document()?;
+    let document = self.job.document()?;
 
-      document
-        .needs(&self.job.fonts, &self.job.state.cache)
-        .map_err(map_error)
-    })
+    document
+      .needs(&self.job.fonts, &self.job.state.cache)
+      .map_err(map_error)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

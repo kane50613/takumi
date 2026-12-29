@@ -1,3 +1,4 @@
+import { warn } from "../warning";
 import type { ComponentProps, ReactElement } from "react";
 import { callWithDispatcher, enterContext, getProperty, type RenderEnv } from "./dispatcher";
 import { attributeText } from "./metadata";
@@ -123,16 +124,16 @@ async function serializeElement(element: ReactElementLike, env: RenderEnv): Prom
   const html = getProperty(props.dangerouslySetInnerHTML, "__html");
   const content = html == null ? await serializeNode(props.children, env) : String(html);
 
-  return `<${type}${serializeAttributes(props)}>${content}</${type}>`;
+  return `<${type}${serializeAttributes(props, env)}>${content}</${type}>`;
 }
 
-function serializeAttributes(props: Record<string, unknown>): string {
+function serializeAttributes(props: Record<string, unknown>, env: RenderEnv): string {
   let attributes = "";
 
   for (const [key, value] of Object.entries(props)) {
     if (value == null || nonAttributeProps.has(key)) continue;
 
-    const text = svgAttributeText(key, value);
+    const text = svgAttributeText(key, value, env);
     if (text === undefined) continue;
 
     const name = attributeName(key);
@@ -145,9 +146,9 @@ function serializeAttributes(props: Record<string, unknown>): string {
 }
 
 /** The text React DOM writes for a prop of an SVG element, `undefined` when it writes none. */
-function svgAttributeText(key: string, value: unknown): string | undefined {
+function svgAttributeText(key: string, value: unknown, env: RenderEnv): string | undefined {
   if (key === "style" && typeof value === "object" && value !== null) {
-    return serializeStyle(value) || undefined;
+    return serializeStyle(value, env) || undefined;
   }
 
   if (typeof value === "function" || typeof value === "symbol") return;
@@ -166,7 +167,7 @@ function attributeName(prop: string): string {
 
 // Skips the values React DOM's `pushStyleAttribute` skips:
 // https://github.com/facebook/react/blob/main/packages/react-dom-bindings/src/server/ReactFizzConfigDOM.js
-function serializeStyle(style: object): string {
+function serializeStyle(style: object, { onWarning }: RenderEnv): string {
   return Object.entries(style)
     .filter(([, value]) => value != null && typeof value !== "boolean" && value !== "")
     .map(([key, value]) => {
@@ -177,12 +178,15 @@ function serializeStyle(style: object): string {
           ? `${value}px`
           : String(value).trim();
 
-      if (!cssPropertyName.test(property)) {
-        throw new Error(`Invalid SVG style property: ${JSON.stringify(key)}`);
-      }
-
-      if (!isCssDeclarationValue(text)) {
-        throw new Error(`Invalid SVG style value: ${JSON.stringify(text)}`);
+      const validName = cssPropertyName.test(property);
+      if (!validName || !isCssDeclarationValue(text)) {
+        const message = validName
+          ? `Invalid SVG style value: ${JSON.stringify(text)}`
+          : `Invalid SVG style property: ${JSON.stringify(key)}`;
+        if (onWarning) {
+          warn(onWarning, "invalid-css", message);
+        }
+        throw new Error(message);
       }
 
       return `${property}:${text}`;

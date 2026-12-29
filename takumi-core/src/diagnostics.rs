@@ -1,7 +1,15 @@
 //! The warnings a render gives when it goes on without something its source asks for, collected
 //! for the render that gave them.
 
-use std::{cell::RefCell, fmt};
+use rustc_hash::FxHashSet;
+use std::{
+  cell::RefCell,
+  fmt,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+};
 
 use crate::resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET};
 
@@ -38,6 +46,11 @@ pub enum Warning {
     /// The column on that line.
     column: u32,
   },
+  /// An unsupported part of a property that the output format leaves out.
+  UnsupportedValue {
+    /// The value and its element.
+    message: String,
+  },
   /// A declaration of a supported property whose value does not parse.
   InvalidCss {
     /// What the parser reports of the declaration.
@@ -67,7 +80,7 @@ pub enum WarningCode {
   UnknownUtility,
   /// [`Warning::MissingImage`] or [`Warning::EmptyImageSource`].
   MissingImage,
-  /// [`Warning::UnsupportedProperty`].
+  /// [`Warning::UnsupportedProperty`] or [`Warning::UnsupportedValue`].
   UnsupportedCss,
   /// [`Warning::InvalidCss`].
   InvalidCss,
@@ -105,7 +118,9 @@ impl Warning {
   /// The warning's kind.
   pub fn code(&self) -> WarningCode {
     match self {
-      Self::UnsupportedProperty { .. } => WarningCode::UnsupportedCss,
+      Self::UnsupportedProperty { .. } | Self::UnsupportedValue { .. } => {
+        WarningCode::UnsupportedCss
+      }
       Self::UnknownUtility { .. } => WarningCode::UnknownUtility,
       Self::MissingImage { .. } | Self::EmptyImageSource { .. } => WarningCode::MissingImage,
       Self::DroppedValue { .. } | Self::InvalidCss { .. } => WarningCode::InvalidCss,
@@ -139,6 +154,7 @@ impl fmt::Display for Warning {
       Self::UnknownUtility { message }
       | Self::MissingImage { message }
       | Self::EmptyImageSource { message }
+      | Self::UnsupportedValue { message }
       | Self::DroppedValue { message } => f.write_str(message),
       Self::InvalidCss { message } => write!(f, "ignoring {message}"),
       Self::UnresolvedFontFamily { family } => write!(
@@ -171,13 +187,19 @@ impl fmt::Display for Warning {
   }
 }
 
+#[derive(Default)]
+struct Collection {
+  warnings: Vec<Warning>,
+  held: FxHashSet<String>,
+}
+
 thread_local! {
   /// The warnings of the render running on this thread, when its caller collects them.
-  static COLLECTED: RefCell<Option<Vec<Warning>>> = const { RefCell::new(None) };
+  static COLLECTED: RefCell<Option<Collection>> = const { RefCell::new(None) };
 }
 
 /// Puts back the collection a [`collect`] call replaced, even when the render panics.
-struct Restore(Option<Vec<Warning>>);
+struct Restore(Option<Collection>);
 
 impl Drop for Restore {
   fn drop(&mut self) {
@@ -190,13 +212,64 @@ impl Drop for Restore {
 /// A render gives its warnings on the thread that calls it, so a caller collects each render's
 /// own, whatever renders run on other threads.
 pub fn collect<T>(render: impl FnOnce() -> T) -> (T, Vec<Warning>) {
-  let restore = Restore(COLLECTED.with(|collected| collected.replace(Some(Vec::new()))));
+  let restore = Restore(COLLECTED.with(|collected| collected.replace(Some(Collection::default()))));
   let output = render();
-  let warnings = COLLECTED.with(RefCell::take).unwrap_or_default();
+  let collection = COLLECTED.with(RefCell::take).unwrap_or_default();
 
   drop(restore);
 
-  (output, warnings)
+  (output, collection.warnings)
+}
+
+/// Whether to report a matched declaration to this collection, or once to the logger.
+pub(crate) fn first_use(message: &str, logged: &AtomicBool) -> bool {
+  COLLECTED.with(|slot| {
+    if let Some(collection) = slot.borrow_mut().as_mut() {
+      if collection.held.contains(message) {
+        return false;
+      }
+      collection.held.insert(message.to_owned());
+      true
+    } else {
+      !logged.swap(true, Ordering::Relaxed)
+    }
+  })
+}
+
+/// The warnings retained with a cached parse, shared by all its readers.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct ParseWarnings(Option<Arc<Recorded>>);
+
+struct Recorded {
+  warnings: Vec<Warning>,
+  logged: AtomicBool,
+}
+
+impl ParseWarnings {
+  /// Records a parse's warnings for replay, including when the parse fails.
+  pub fn record<T>(parse: impl FnOnce() -> T) -> (T, Self) {
+    let (value, warnings) = collect(parse);
+    let recorded = if warnings.is_empty() {
+      None
+    } else {
+      Some(Arc::new(Recorded {
+        warnings,
+        logged: AtomicBool::new(false),
+      }))
+    };
+    (value, Self(recorded))
+  }
+
+  /// Gives every collector its own copy while logging at most once.
+  pub fn report(&self) {
+    if let Some(recorded) = &self.0
+      && (COLLECTED.with(|slot| slot.borrow().is_some())
+        || !recorded.logged.swap(true, Ordering::Relaxed))
+    {
+      recorded.warnings.iter().cloned().for_each(warn);
+    }
+  }
 }
 
 /// Whether a warning of kind `code` reaches anyone: a render collecting on this thread, or a logger
@@ -210,8 +283,8 @@ pub(crate) fn wanted(code: WarningCode) -> bool {
 /// is.
 pub fn warn(warning: Warning) {
   let unclaimed = COLLECTED.with(|collected| match collected.borrow_mut().as_mut() {
-    Some(warnings) => {
-      warnings.push(warning);
+    Some(collection) => {
+      collection.warnings.push(warning);
       None
     }
     None => Some(warning),
@@ -227,6 +300,30 @@ mod tests {
   use std::panic::catch_unwind;
 
   use super::*;
+
+  #[test]
+  fn collectors_do_not_consume_the_loggers_first_use() {
+    let logged = AtomicBool::new(false);
+    for _ in 0..2 {
+      collect(|| {
+        assert!(first_use("red", &logged));
+        assert!(!first_use("red", &logged));
+      });
+    }
+    assert!(first_use("red", &logged));
+    assert!(!first_use("red", &logged));
+    collect(|| assert!(first_use("red", &logged)));
+  }
+
+  #[test]
+  fn a_parse_replays_to_each_collector_after_logging() {
+    let ((), parsed) = ParseWarnings::record(|| warn(decode_failure(1)));
+    parsed.report();
+    for _ in 0..2 {
+      let ((), warnings) = collect(|| parsed.report());
+      assert_eq!(warnings, [decode_failure(1)]);
+    }
+  }
 
   fn decode_failure(frame: usize) -> Warning {
     Warning::ImageDecodeFailed {

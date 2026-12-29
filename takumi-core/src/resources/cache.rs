@@ -29,9 +29,8 @@ use xxhash_rust::xxh3::{Xxh3Builder, Xxh3Default, xxh3_64};
 
 #[cfg(feature = "font-face")]
 use crate::resources::font::{DocumentKey, DocumentRegistries, FontRegistry};
-#[cfg(feature = "svg")]
-use crate::{geometry::Size, resources::image::SvgPicture, svg::HostReads};
 use crate::{
+  diagnostics::ParseWarnings,
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
     glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey},
@@ -44,6 +43,8 @@ use crate::{
     tw::{CompiledClasses, TailwindCache},
   },
 };
+#[cfg(feature = "svg")]
+use crate::{geometry::Size, resources::image::SvgPicture, svg::HostReads};
 
 /// Bytes each shard holds, enough for one decoded photo, since `quick_cache` rejects an entry over
 /// 97% of its shard.
@@ -64,7 +65,7 @@ struct Caches {
   pictures: KindStore<Arc<SvgPicture>>,
   #[cfg(feature = "svg")]
   host_reads: KindStore<HostReads>,
-  stylesheets: KindStore<Arc<StyleSheet>>,
+  stylesheets: KindStore<(Arc<StyleSheet>, ParseWarnings)>,
   tailwind: TailwindCache,
   glyphs: GlyphCache,
   intercepts: InterceptCache,
@@ -204,16 +205,17 @@ impl Cache {
       .sum::<usize>()
       .saturating_mul(3);
 
-    self
+    let (sheet, warnings) = self
       .0
       .stylesheets
       .get_or_insert_with(hasher.digest(), || {
-        Ok::<_, Infallible>(Weighed::new(
-          Arc::new(StyleSheet::parse_owned_list_loosy(sources)),
-          bytes,
-        ))
+        let parsed =
+          ParseWarnings::record(|| Arc::new(StyleSheet::parse_owned_list_loosy(sources)));
+        Ok::<_, Infallible>(Weighed::new(parsed, bytes))
       })
-      .unwrap_or_else(|never| match never {})
+      .unwrap_or_else(|never| match never {});
+    warnings.report();
+    sheet
   }
 
   /// The picture kept under `key`, `lay_out` once across concurrent misses.
@@ -865,7 +867,7 @@ kinds! {
   Picture(u64) => Arc<SvgPicture>, Other;
   #[cfg(feature = "svg")]
   HostReads(HostReadsKey) => HostReads, Other;
-  Stylesheet(u64) => Arc<StyleSheet>, Other;
+  Stylesheet(u64) => (Arc<StyleSheet>, ParseWarnings), Other;
   Tailwind(u64) => CompiledClasses, Other;
   Glyph(GlyphKey) => CachedGlyph, Glyphs;
   Intercept(InterceptKey) => Spans, Other;

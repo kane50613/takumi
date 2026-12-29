@@ -15,6 +15,7 @@ use serde_wasm_bindgen::{Error as JsError, from_value};
 use takumi_core::layout::node::Node;
 use takumi_core::{
   Cache, Fonts,
+  diagnostics::{self, Warning},
   resources::{
     font::{
       FontError, FontOverride, FontResource, FontSource, LoadedFont, PendingFontFace,
@@ -341,7 +342,11 @@ pub fn decode_images(cache: &Cache, sources: &[ImageSource]) -> HashMap<Arc<str>
       |source| match cache.decode_image(&source.data, source.cache.unwrap_or_default()) {
         Ok(image) => Some((source.src.clone(), image)),
         Err(error) => {
-          log::warn!(target: "takumi::image", "Failed to decode the image {}, so it is left out: {error}", source.src);
+          diagnostics::warn(Warning::ImageDecodeFailed {
+            src: Some(source.src.to_string()),
+            frame: None,
+            error: error.to_string(),
+          });
 
           None
         }

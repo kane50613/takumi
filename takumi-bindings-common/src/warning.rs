@@ -2,8 +2,15 @@
 
 use std::sync::Once;
 
+#[cfg(feature = "wasm")]
+use js_sys::{Function, Reflect};
 use log::{Level, LevelFilter, Log, Metadata, Record};
+#[cfg(feature = "wasm")]
+use takumi_core::diagnostics;
+use takumi_core::diagnostics::Warning;
 use takumi_core::resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET};
+#[cfg(feature = "wasm")]
+use wasm_bindgen::JsCast;
 #[cfg(feature = "wasm")]
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 
@@ -12,6 +19,55 @@ use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
 extern "C" {
   #[wasm_bindgen(catch, js_namespace = console, js_name = warn)]
   fn console_warn(message: String) -> Result<(), JsValue>;
+}
+
+const IMAGE_HINT: &str = " Pass its bytes in `images`, or use a full URL.";
+
+/// The warning codes and messages a binding passes to JavaScript.
+pub fn report(warnings: Vec<Warning>, mut send: impl FnMut(&str, String)) {
+  for warning in warnings {
+    let code = warning.code().as_str();
+    // The JS binding adds its font-loading hint using the same text as RenderNeeds.
+    if let Warning::UnresolvedFontFamily { family } = warning {
+      send(code, family);
+      continue;
+    }
+    let mut message = warning.to_string();
+    if matches!(warning, Warning::MissingImage { .. }) {
+      message.push_str(IMAGE_HINT);
+    }
+    send(code, message);
+  }
+}
+
+#[cfg(feature = "wasm")]
+/// The receiver for a single synchronous binding call.
+#[non_exhaustive]
+pub struct Reporter(Option<Function>);
+
+#[cfg(feature = "wasm")]
+impl Reporter {
+  /// Reads the receiver before moving the options into the render.
+  pub fn from_options(options: Option<&JsValue>) -> Self {
+    Self(options.and_then(|options| {
+      Reflect::get(options, &"reportWarning".into())
+        .ok()?
+        .dyn_into()
+        .ok()
+    }))
+  }
+
+  /// Reports after collection has ended, even when the operation returns an error.
+  pub fn run<T>(self, render: impl FnOnce() -> T) -> T {
+    let Some(callback) = self.0 else {
+      return render();
+    };
+    let (result, warnings) = diagnostics::collect(render);
+    report(warnings, |code, message| {
+      let _ = callback.call2(&JsValue::UNDEFINED, &code.into(), &message.into());
+    });
+    result
+  }
 }
 
 /// The prefix of every target takumi logs under.
@@ -54,7 +110,7 @@ impl Log for WarningLog {
     if self.enabled(record.metadata()) {
       // Only a binding has the `images` option.
       let hint = if record.target() == MISSING_IMAGE_LOG_TARGET {
-        " Pass its bytes in `images`, or use a full URL."
+        IMAGE_HINT
       } else {
         ""
       };

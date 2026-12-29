@@ -1,3 +1,4 @@
+export type { TakumiWarning } from "@takumi-rs/bindings-js";
 import type { CssInput, Node } from "@takumi-rs/helpers";
 import {
   type DocumentInput,
@@ -12,6 +13,8 @@ import {
   prepareSource,
   readSource,
   renderPrepared,
+  type WarningOptions,
+  withWarnings,
   resolveDocument,
   sheetsOf,
   toNativeSource,
@@ -170,21 +173,22 @@ type ViewportOptions = {
  * Options for {@link PdfRenderer.measure}: page geometry (or a viewport) plus
  * layout resources. Margins do not affect the result.
  */
-export type MeasureOptions = (
-  | { size?: PageSize; landscape?: boolean; viewport?: never }
-  | { viewport: ViewportInput; size?: never; landscape?: never }
-) & {
-  /** Fonts to register before layout, deduped across calls. */
-  fonts?: FontLoader[];
-  /** Pre-fetched images for `src` URLs in the tree. */
-  images?: ImagesInput;
-  /** CSS to apply before layout, one string or a list cascading in order. */
-  css?: CssInput | readonly CssInput[];
-  /** Per-render font stack: ordered family names used as the fallback chain. */
-  fontFamilies?: string[];
-  /** Default BCP-47 language tag applied to the root. */
-  lang?: string;
-};
+export type MeasureOptions = WarningOptions &
+  (
+    | { size?: PageSize; landscape?: boolean; viewport?: never }
+    | { viewport: ViewportInput; size?: never; landscape?: never }
+  ) & {
+    /** Fonts to register before layout, deduped across calls. */
+    fonts?: FontLoader[];
+    /** Pre-fetched images for `src` URLs in the tree. */
+    images?: ImagesInput;
+    /** CSS to apply before layout, one string or a list cascading in order. */
+    css?: CssInput | readonly CssInput[];
+    /** Per-render font stack: ordered family names used as the fallback chain. */
+    fontFamilies?: string[];
+    /** Default BCP-47 language tag applied to the root. */
+    lang?: string;
+  };
 
 /** A node tree's laid-out size in CSS px. */
 export type MeasuredSize = { width: number; height: number };
@@ -298,7 +302,8 @@ type ConformanceOptions =
   | { pdfa: "4"; tagged?: boolean | "ua2"; attachments?: never }
   | { pdfa: "4f"; tagged?: boolean | "ua2"; attachments?: ArchivalAttachment[] };
 
-export type RenderOptions = (PagedOptions | ViewportOptions) &
+export type RenderOptions = WarningOptions &
+  (PagedOptions | ViewportOptions) &
   ConformanceOptions & {
     /** Fonts to register before rendering, deduped across calls. */
     fonts?: FontLoader[];
@@ -358,7 +363,8 @@ export type PrepareOptions = DistributiveOmit<RenderOptions, OutputOnly | "image
 };
 
 /** Options for rendering a {@link PreparedSource}: how its pages are written to the file. */
-export type PreparedRenderOptions = ConformanceOptions &
+export type PreparedRenderOptions = WarningOptions &
+  ConformanceOptions &
   Pick<
     PagedOptions & RenderOptions,
     "metadata" | "outline" | "backgroundColor" | "uncoveredText"
@@ -400,7 +406,10 @@ function rejectUnknownKeys(object: object, known: readonly string[], what: strin
   }
 }
 
-async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
+async function resolveRules(
+  input: PageRulesInput,
+  warnings: WarningOptions,
+): Promise<ResolvedRules> {
   const resolved: ResolvedRules = { pages: {}, css: [] };
 
   rejectNonObject(input, "pages");
@@ -422,7 +431,7 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
         page[band] = false;
         continue;
       }
-      const { node, css } = await resolveDocument(value);
+      const { node, css } = await resolveDocument(value, warnings);
 
       page[band] = node;
       resolved.css.push(...css);
@@ -435,8 +444,9 @@ async function resolveRules(input: PageRulesInput): Promise<ResolvedRules> {
 /** What a binding reads a document as: HTML as written, a tree as JSON when it can, or JSX rendered. */
 async function resolveNode(
   input: NodeInput,
+  warnings: WarningOptions,
 ): Promise<{ node: Node | string | JsonSource; css: string[] }> {
-  const { node, css } = await resolveDocument(input);
+  const { node, css } = await resolveDocument(input, warnings);
 
   return { node: toNativeSource(node), css };
 }
@@ -450,12 +460,13 @@ async function resolveLayout(
     pages,
     css,
   }: Pick<RenderOptions & PagedOptions, "header" | "footer" | "pages" | "css">,
+  warnings: WarningOptions,
 ) {
   const [main, headerResult, footerResult, pagesResult] = await Promise.all([
-    resolveNode(node),
-    header == null || header === false ? undefined : resolveDocument(header),
-    footer == null || footer === false ? undefined : resolveDocument(footer),
-    pages == null ? undefined : resolveRules(pages),
+    resolveNode(node, warnings),
+    header == null || header === false ? undefined : resolveDocument(header, warnings),
+    footer == null || footer === false ? undefined : resolveDocument(footer, warnings),
+    pages == null ? undefined : resolveRules(pages, warnings),
   ]);
 
   return {
@@ -482,6 +493,7 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
 
   /** Reads what a document and its bands need under `options`, then loads their font subsets and fetches their images. */
   prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
+    options = withWarnings(options);
     warnUnknownOptions("prepare", options, prepareOptionNames);
 
     return this.read(node, options, prepareSource);
@@ -497,17 +509,18 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     node: PreparedSource | NodeInput,
     options: RenderOptions = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
+    options = withWarnings(options);
     warnUnknownOptions("render", options, renderOptionNames);
 
     const [{ inner, fonts }, prepared] = await Promise.all([
-      this.ready(),
+      this.ready(options),
       node instanceof Prepared ? node : this.read(node, options, readSource),
     ]);
 
     return renderPrepared(
       fonts,
       prepared,
-      node instanceof Prepared ? options : { signal: options.signal },
+      node instanceof Prepared ? options : { signal: options.signal, onWarning: options.onWarning },
       (native, opts, signal) => inner.renderPdf(native, opts, signal),
     );
   }
@@ -523,25 +536,28 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
    * The returned size is the tree's own, not the space it was laid out
    * against: a box with `width: 100px` measures 100 wide on any page.
    */
-  measure(document: PreparedSource): Promise<MeasuredSize>;
+  measure(document: PreparedSource, options?: WarningOptions): Promise<MeasuredSize>;
   measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
   async measure(
     node: PreparedSource | NodeInput,
     options: MeasureOptions = {},
   ): Promise<MeasuredSize> {
+    options = withWarnings(options);
     warnUnknownOptions("measure", options, measureOptionNames);
 
-    const { inner, fonts } = await this.ready();
+    const { inner, fonts } = await this.ready(options);
 
     if (node instanceof Prepared) {
-      return renderPrepared(fonts, node, {}, (native, opts) => inner.measurePdf(native, opts));
+      return renderPrepared(fonts, node, { onWarning: options.onWarning }, (native, opts) =>
+        inner.measurePdf(native, opts),
+      );
     }
 
     const {
       extras,
       layout: { css, ...rest },
     } = splitExtras(options);
-    const main = await resolveNode(node);
+    const main = await resolveNode(node, { onWarning: options.onWarning });
     const layout = { ...rest, css: sheetsOf(css, main.css) };
 
     // The tree measured may itself be a band, so its counters are always in play.
@@ -549,7 +565,9 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
       inner.pdfNeeds(main.node, ...needsArgs(layout, request)),
     );
 
-    return renderPrepared(fonts, prepared, {}, (native, opts) => inner.measurePdf(native, opts));
+    return renderPrepared(fonts, prepared, { onWarning: options.onWarning }, (native, opts) =>
+      inner.measurePdf(native, opts),
+    );
   }
 
   /** A document and its bands read under `options` with `collect`, which fetches their images when it prepares them. */
@@ -563,8 +581,8 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
       layout: { header, footer, pages, css, ...rest },
     } = splitExtras(options);
     const [{ inner, fonts }, document] = await Promise.all([
-      this.ready(),
-      resolveLayout(node, { header, footer, pages, css }),
+      this.ready(options),
+      resolveLayout(node, { header, footer, pages, css }, { onWarning: options.onWarning }),
     ]);
     const layout = { ...rest, ...document.layout };
 
@@ -595,11 +613,13 @@ export function render(
 }
 
 /** Measures with a lazily created shared {@link PdfRenderer}. */
-export function measure(document: PreparedSource): Promise<MeasuredSize>;
+export function measure(document: PreparedSource, options?: WarningOptions): Promise<MeasuredSize>;
 export function measure(node: NodeInput, options?: MeasureOptions): Promise<MeasuredSize>;
 export function measure(
   node: PreparedSource | NodeInput,
   options?: MeasureOptions,
 ): Promise<MeasuredSize> {
-  return node instanceof Prepared ? shared().measure(node) : shared().measure(node, options);
+  return node instanceof Prepared
+    ? shared().measure(node, options)
+    : shared().measure(node, options);
 }

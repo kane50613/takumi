@@ -1,5 +1,7 @@
 import {
   type Awaitable,
+  type WarningOptions,
+  warn,
   type JsonSource,
   type ListedFont,
   type WasmBinding,
@@ -48,6 +50,8 @@ export type NativeSource = {
   wasm: () => Promise<InitInput>;
 };
 
+let fallback: string | undefined;
+let printedFallback = false;
 let native: NativeSource | undefined;
 const wasm = new WasmModule<InitInput, SyncInitInput, InitOutput>(initWasm, initWasmSync, () =>
   native?.wasm(),
@@ -68,9 +72,7 @@ async function loadNative({ core }: NativeSource): Promise<void> {
 
       return;
     } catch (error) {
-      console.warn(
-        `takumi: PDFs render with WebAssembly on the JavaScript thread, because @takumi-rs/core did not load. See https://takumi.kane.tw/docs/pdf/runtimes\n${error instanceof Error ? error.message : error}`,
-      );
+      fallback = `PDFs render with WebAssembly on the JavaScript thread, because @takumi-rs/core did not load. See https://takumi.kane.tw/docs/pdf/runtimes\n${error instanceof Error ? error.message : error}`;
     }
   }
 
@@ -81,15 +83,21 @@ async function loadNative({ core }: NativeSource): Promise<void> {
 /** The binding every renderer is made from: the wasm one, unless {@link useNative} named another. */
 export const binding = {
   isLoaded: (): boolean => (native ? Renderer !== undefined : wasm.isLoaded()),
-  whenLoaded: (): Promise<unknown> => {
+  whenLoaded: async ({ onWarning }: WarningOptions = {}): Promise<unknown> => {
     if (!native) {
       return wasm.whenLoaded();
     }
 
-    return (loading ??= loadNative(native).catch((error: unknown) => {
+    await (loading ??= loadNative(native).catch((error: unknown) => {
       loading = undefined;
       throw error;
     }));
+    if (fallback && (onWarning || !printedFallback)) {
+      if (!onWarning) {
+        printedFallback = true;
+      }
+      warn(onWarning, "backend-fallback", fallback);
+    }
   },
   create: (options?: RendererOptions): PdfBinding => new (Renderer ?? WasmPdfRenderer)(options),
 };

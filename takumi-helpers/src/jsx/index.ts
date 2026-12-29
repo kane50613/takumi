@@ -1,3 +1,4 @@
+import { warn, type WarningOptions } from "../warning";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { container, image, text } from "../helpers";
 import { rootResult, type ConvertedNodes } from "../root";
@@ -53,7 +54,7 @@ export function Bitmap({
   };
 }
 
-export interface FromJsxOptions {
+export interface FromJsxOptions extends WarningOptions {
   /** Style presets replacing Chromium's defaults, or `false` for none. */
   defaultStyles?: typeof defaultStylePresets | false;
   /**
@@ -75,9 +76,14 @@ export async function fromJsx(
   element: ReactNode | ReactElementLike,
   options?: FromJsxOptions,
 ): Promise<FromJsxResult> {
-  const builder = new NodeBuilder(new NodeMetadataReader(options), new Map(), { current: 0 });
+  const builder = new NodeBuilder(
+    new NodeMetadataReader(options),
+    new Map(),
+    { current: 0 },
+    options?.onWarning,
+  );
 
-  return rootResult(await builder.build(element));
+  return rootResult(await builder.build(element), options?.onWarning);
 }
 
 const MAX_CONCURRENT_ITERABLE_RESOLUTION = 8;
@@ -113,6 +119,7 @@ class NodeBuilder implements RenderEnv {
     private readonly metadata: NodeMetadataReader,
     readonly contexts: ReadonlyMap<unknown, unknown>,
     readonly ids: { current: number },
+    readonly onWarning?: WarningOptions["onWarning"],
     private readonly selectValues?: ReadonlySet<string>,
     private readonly inPicture = false,
   ) {}
@@ -184,6 +191,13 @@ class NodeBuilder implements RenderEnv {
       const { src, srcSet } = element.props;
       // In a `<picture>`, a preceding `<source>` can give the image.
       if (!src && !srcSet && !this.inPicture) {
+        if (this.onWarning) {
+          warn(
+            this.onWarning,
+            "missing-image",
+            "An <img> has no source. Set its `src` or `srcSet` prop.",
+          );
+        }
         throw new Error("Image element must have a 'src' or 'srcSet' prop.");
       }
 
@@ -242,7 +256,14 @@ class NodeBuilder implements RenderEnv {
       return this;
     }
 
-    return new NodeBuilder(this.metadata, contexts, this.ids, this.selectValues, this.inPicture);
+    return new NodeBuilder(
+      this.metadata,
+      contexts,
+      this.ids,
+      this.onWarning,
+      this.selectValues,
+      this.inPicture,
+    );
   }
 
   /**
@@ -265,7 +286,14 @@ class NodeBuilder implements RenderEnv {
       return this;
     }
 
-    return new NodeBuilder(this.metadata, this.contexts, this.ids, selectValues, inPicture);
+    return new NodeBuilder(
+      this.metadata,
+      this.contexts,
+      this.ids,
+      this.onWarning,
+      selectValues,
+      inPicture,
+    );
   }
 
   /** Whether an `<option>` is selected, as React DOM's `pushStartOption` decides. */

@@ -3,10 +3,7 @@
 
 use std::{
   fmt,
-  sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-  },
+  sync::{Arc, atomic::AtomicBool},
 };
 
 use cssparser::SourceLocation;
@@ -177,7 +174,7 @@ pub(crate) struct HeldWarning {
 
 impl HeldWarning {
   pub(crate) fn say(&self) {
-    if !self.said.swap(true, Ordering::Relaxed) {
+    if diagnostics::first_use(&self.message, &self.said) {
       diagnostics::warn(Warning::DroppedValue {
         message: self.message.clone(),
       });

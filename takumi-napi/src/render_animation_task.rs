@@ -14,7 +14,6 @@ use takumi_raster::{RenderOptions, SequentialScene, write_animation};
 
 use crate::{
   NodeSource, deserialize_with_tracing, map_error,
-  pool::install,
   renderer::{AnimationScene, RendererState},
 };
 
@@ -108,24 +107,22 @@ impl Task for RenderAnimationTask {
       .raster(options.quality, options.lossless);
     let fps = options.fps;
 
-    install(move || {
-      let scenes = self
-        .0
-        .scenes()?
-        .into_iter()
-        .map(|(options, duration_ms)| {
-          SequentialScene::builder()
-            .duration_ms(duration_ms)
-            .options(options)
-            .build()
-        })
-        .collect::<Vec<_>>();
-      let mut buffer = Vec::new();
+    let scenes = self
+      .0
+      .scenes()?
+      .into_iter()
+      .map(|(options, duration_ms)| {
+        SequentialScene::builder()
+          .duration_ms(duration_ms)
+          .options(options)
+          .build()
+      })
+      .collect::<Vec<_>>();
+    let mut buffer = Vec::new();
 
-      write_animation(&scenes, fps, format, &mut buffer).map_err(map_error)?;
+    write_animation(&scenes, fps, format, &mut buffer).map_err(map_error)?;
 
-      Ok(buffer)
-    })
+    Ok(buffer)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

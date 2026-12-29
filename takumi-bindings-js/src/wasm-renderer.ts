@@ -4,7 +4,7 @@ import {
   FontRegistry,
   type RegisteredFamilyLike,
 } from "./renderer";
-import type { CacheStats, CssInput } from "@takumi-rs/helpers";
+import type { CacheStats, CssInput, WarningOptions } from "@takumi-rs/helpers";
 
 /**
  * A wasm binding renderer whose fonts a {@link FontRegistry} loads.
@@ -129,7 +129,10 @@ export class WasmRenderer<
   private freed = false;
 
   constructor(
-    private readonly module: Pick<WasmModule<unknown, unknown, unknown>, "isLoaded" | "whenLoaded">,
+    private readonly module: {
+      isLoaded(): boolean;
+      whenLoaded(options?: WarningOptions): Promise<unknown>;
+    },
     private readonly create: () => TInner,
   ) {
     if (module.isLoaded()) {
@@ -138,9 +141,11 @@ export class WasmRenderer<
   }
 
   /** The renderer and its fonts, made once the module has loaded. */
-  protected async ready(): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
+  protected async ready(
+    options?: WarningOptions,
+  ): Promise<{ inner: TInner; fonts: FontRegistry<TFamily> }> {
     this.live();
-    await this.module.whenLoaded();
+    await this.module.whenLoaded(options);
 
     return this.bind();
   }

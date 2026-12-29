@@ -473,3 +473,4 @@ export async function withRenderInput<
     },
   );
 }
+export { warn } from "./warning";

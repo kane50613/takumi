@@ -23,7 +23,7 @@ use takumi_bindings_common::{
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
   stylesheet,
-  warning::WarningLog,
+  warning::{Reporter, WarningLog},
 };
 use takumi_core::{
   layout::inline::GraphemeImages,
@@ -296,14 +296,16 @@ impl Painter {
     node: NodeType,
     options: Option<RenderOptionsType>,
   ) -> Result<RenderedPaint, js_sys::Error> {
-    let mut tree = self
-      .with_tree_options(node, RenderOptions::read(options)?, None, paint_tree)?
-      .map_err(map_error)?;
-    let raw = take(&mut tree.document)
-      .serialize(&Serializer::json_compatible())
-      .map_err(map_error)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+      let mut tree = self
+        .with_tree_options(node, RenderOptions::read(options)?, None, paint_tree)?
+        .map_err(map_error)?;
+      let raw = take(&mut tree.document)
+        .serialize(&Serializer::json_compatible())
+        .map_err(map_error)?;
 
-    Ok(RenderedPaint { tree, raw })
+      Ok(RenderedPaint { tree, raw })
+    })
   }
 
   /// Reads the images a node tree looks up and the pending fonts its text loads.
@@ -313,18 +315,20 @@ impl Painter {
     options: Option<RenderOptionsType>,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, js_sys::Error> {
-    let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let mut options = RenderOptions::read(options)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+      let listed = self.fonts.listed(fonts.map(Into::into))?;
+      let mut options = RenderOptions::read(options)?;
 
-    retain_svg(&mut options.images);
+      retain_svg(&mut options.images);
 
-    let needs = self.with_tree_options(node, options, listed.as_ref(), paint_tree_needs)?;
+      let needs = self.with_tree_options(node, options, listed.as_ref(), paint_tree_needs)?;
 
-    Ok(
-      to_value(&NeedsOutput::new(needs, listed.as_ref()))
-        .map_err(map_error)?
-        .unchecked_into(),
-    )
+      Ok(
+        to_value(&NeedsOutput::new(needs, listed.as_ref()))
+          .map_err(map_error)?
+          .unchecked_into(),
+      )
+    })
   }
 }
 

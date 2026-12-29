@@ -1,3 +1,4 @@
+import type { WarningOptions } from "../warning";
 import type { ReactNode } from "react";
 import { isFunctionComponent, type ReactElementLike } from "./utils";
 
@@ -10,7 +11,7 @@ import { isFunctionComponent, type ReactElementLike } from "./utils";
 const CLIENT_INTERNALS = "__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE";
 const SECRET_INTERNALS = "__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED";
 
-export interface RenderEnv {
+export interface RenderEnv extends WarningOptions {
   contexts: ReadonlyMap<unknown, unknown>;
   ids: { current: number };
 }

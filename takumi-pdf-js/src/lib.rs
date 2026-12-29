@@ -20,7 +20,7 @@ use takumi_bindings_common::{
   registrations::Retention,
   renderer::RendererOptions,
   source::{JsSourceCache, read_source},
-  warning::WarningLog,
+  warning::{Reporter, WarningLog},
 };
 use takumi_core::{layout::node::Node, resources::cache::Cache};
 use wasm_bindgen::prelude::*;
@@ -278,13 +278,15 @@ impl PdfRenderer {
     node: NodeType,
     options: Option<PdfRenderOptionsType>,
   ) -> Result<Vec<u8>, js_sys::Error> {
-    let options: PdfRenderOptions<_> = read_options(options)?;
-    let fonts = self.fonts.for_render(&options.font_scope);
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+      let options: PdfRenderOptions<_> = read_options(options)?;
+      let fonts = self.fonts.for_render(&options.font_scope);
 
-    self
-      .read_document(node, options)?
-      .render(&fonts, &self.cache)
-      .map_err(map_error)
+      self
+        .read_document(node, options)?
+        .render(&fonts, &self.cache)
+        .map_err(map_error)
+    })
   }
 
   /// Lays out a node tree without rendering and returns its size in CSS px.
@@ -296,21 +298,23 @@ impl PdfRenderer {
     node: NodeType,
     options: Option<MeasureOptionsType>,
   ) -> Result<MeasuredSizeType, js_sys::Error> {
-    let options: PdfRenderOptions<_> = read_options(options)?;
-    let fonts = self.fonts.for_render(&options.font_scope);
-    let measured = self
-      .read_document(node, options)?
-      .measure(&fonts, &self.cache)
-      .map_err(map_error)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+      let options: PdfRenderOptions<_> = read_options(options)?;
+      let fonts = self.fonts.for_render(&options.font_scope);
+      let measured = self
+        .read_document(node, options)?
+        .measure(&fonts, &self.cache)
+        .map_err(map_error)?;
 
-    Ok(
-      to_value(&MeasuredSizeOutput {
-        width: measured.width,
-        height: measured.height,
-      })
-      .map_err(map_error)?
-      .unchecked_into(),
-    )
+      Ok(
+        to_value(&MeasuredSizeOutput {
+          width: measured.width,
+          height: measured.height,
+        })
+        .map_err(map_error)?
+        .unchecked_into(),
+      )
+    })
   }
 
   /// Reads the images a document and its bands look up and the pending fonts their text loads.
@@ -321,22 +325,24 @@ impl PdfRenderer {
     options: Option<PdfRenderOptionsType>,
     fonts: Option<ListedFontsType>,
   ) -> Result<RenderNeedsType, js_sys::Error> {
-    let listed = self.fonts.listed(fonts.map(Into::into))?;
-    let mut options: PdfRenderOptions<_> = read_options(options)?;
-    let fonts = self.fonts.for_needs(
-      &mut options.font_families,
-      listed.as_ref(),
-      &options.font_scope,
-    );
-    let needs = self
-      .read_document(node, options)?
-      .needs(&fonts, &self.cache)
-      .map_err(map_error)?;
+    Reporter::from_options(options.as_ref().map(AsRef::as_ref)).run(|| {
+      let listed = self.fonts.listed(fonts.map(Into::into))?;
+      let mut options: PdfRenderOptions<_> = read_options(options)?;
+      let fonts = self.fonts.for_needs(
+        &mut options.font_families,
+        listed.as_ref(),
+        &options.font_scope,
+      );
+      let needs = self
+        .read_document(node, options)?
+        .needs(&fonts, &self.cache)
+        .map_err(map_error)?;
 
-    Ok(
-      to_value(&NeedsOutput::new(needs, listed.as_ref()))
-        .map_err(map_error)?
-        .unchecked_into(),
-    )
+      Ok(
+        to_value(&NeedsOutput::new(needs, listed.as_ref()))
+          .map_err(map_error)?
+          .unchecked_into(),
+      )
+    })
   }
 }

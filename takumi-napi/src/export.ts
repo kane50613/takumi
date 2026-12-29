@@ -1,3 +1,4 @@
+export type { TakumiWarning } from "@takumi-rs/bindings-js";
 import type {
   CacheStats,
   MeasuredNode,
@@ -28,6 +29,8 @@ import {
   readSource,
   splitExtras,
   renderPrepared,
+  type WarningOptions,
+  withWarnings,
   toNativeSource,
 } from "@takumi-rs/bindings-js";
 import type {
@@ -90,7 +93,7 @@ export class Renderer {
 
   /** Reads what `source` needs under `options`, then loads its font subsets and fetches its images. */
   prepare(source: Node | string, options?: PrepareOptions): Promise<PreparedSource> {
-    const { extras, layout } = splitExtras(options ?? {});
+    const { extras, layout } = splitExtras(withWarnings(options ?? {}));
     const native = toNativeSource(source);
 
     return prepareSource(this.fonts, native, layout, extras, (request, signal) =>
@@ -104,38 +107,53 @@ export class Renderer {
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
   ): Promise<Buffer<ArrayBuffer>> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "render");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts, signal) => this.inner.render(native, opts, signal),
     );
   }
 
-  renderSvg(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<string>;
+  renderSvg(
+    source: PreparedSource,
+    options?: WarningOptions & { signal?: AbortSignal },
+  ): Promise<string>;
   renderSvg(source: Node | string, options?: SvgRenderOptions): Promise<string>;
   async renderSvg(
     source: PreparedSource | Node | string,
     options: SvgRenderOptions = {},
   ): Promise<string> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "renderSvg");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts, signal) => this.inner.renderSvg(native, opts, signal),
     );
   }
 
-  measure(source: PreparedSource, options?: { signal?: AbortSignal }): Promise<MeasuredNode>;
+  measure(
+    source: PreparedSource,
+    options?: WarningOptions & { signal?: AbortSignal },
+  ): Promise<MeasuredNode>;
   measure(source: Node | string, options?: RenderOptions): Promise<MeasuredNode>;
   async measure(
     source: PreparedSource | Node | string,
     options: RenderOptions = {},
   ): Promise<MeasuredNode> {
+    options = withWarnings(options, source instanceof Prepared ? undefined : "measure");
     return renderPrepared(
       this.fonts,
       source instanceof Prepared ? source : await this.read(source, options),
-      source instanceof Prepared ? options : { signal: options.signal },
+      source instanceof Prepared
+        ? options
+        : { signal: options.signal, onWarning: options.onWarning },
       (native, opts, signal) => this.inner.measure(native, opts, signal),
     );
   }
@@ -155,25 +173,27 @@ export class Renderer {
 
   /** Reads what every scene needs under `options`, then loads their font subsets and fetches their images. */
   prepareAnimation(options: PrepareAnimationOptions): Promise<PreparedAnimation> {
-    return this.readAnimation(options, prepareSource);
+    return this.readAnimation(withWarnings(options), prepareSource);
   }
 
   renderAnimation(
     source: PreparedAnimation,
-    options?: { signal?: AbortSignal },
+    options?: WarningOptions & { signal?: AbortSignal },
   ): Promise<Buffer<ArrayBuffer>>;
   renderAnimation(options: RenderAnimationOptions): Promise<Buffer<ArrayBuffer>>;
   async renderAnimation(
     source: PreparedAnimation | RenderAnimationOptions,
-    options: { signal?: AbortSignal } = {},
+    options: WarningOptions & { signal?: AbortSignal } = {},
   ): Promise<Buffer<ArrayBuffer>> {
+    const input = source instanceof Prepared ? source : withWarnings(source, "renderAnimation");
+    const call = input instanceof Prepared ? withWarnings(options) : input;
     const prepared =
-      source instanceof Prepared ? source : await this.readAnimation(source, readSource);
+      input instanceof Prepared ? input : await this.readAnimation(input, readSource);
 
     return renderPrepared(
       this.fonts,
       prepared,
-      { signal: source instanceof Prepared ? options.signal : source.signal },
+      { signal: call.signal, onWarning: call.onWarning },
       (scenes, opts, signal) => this.inner.renderAnimation({ ...opts, scenes }, signal),
     );
   }

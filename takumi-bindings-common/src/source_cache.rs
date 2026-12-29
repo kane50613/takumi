@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
-use takumi_core::layout::node::Node;
+use takumi_core::{diagnostics::ParseWarnings, layout::node::Node};
 
 /// What a source text holds: the node tree, and the CSS of its `<style>` elements.
 pub type ParsedSource = (Node, Vec<String>);
@@ -22,6 +22,7 @@ struct CachedSource {
   kind: SourceKind,
   text: Box<str>,
   parsed: ParsedSource,
+  warnings: ParseWarnings,
 }
 
 /// The one source text a renderer parsed last.
@@ -40,15 +41,19 @@ impl SourceCache {
       && held.kind == kind
       && *held.text == *text
     {
+      held.warnings.report();
       return Ok(held.parsed.clone());
     }
 
-    let parsed = parse(text)?;
+    let (parsed, warnings) = ParseWarnings::record(|| parse(text));
+    warnings.report();
+    let parsed = parsed?;
 
     self.0.store(Some(Arc::new(CachedSource {
       kind,
       text: text.into(),
       parsed: parsed.clone(),
+      warnings,
     })));
 
     Ok(parsed)
