@@ -19,6 +19,7 @@ pub(crate) mod number;
 pub mod page_rule;
 pub(crate) mod properties;
 mod property_syntax;
+mod property_value;
 mod raw_declaration;
 pub(crate) mod selector;
 mod sizing;

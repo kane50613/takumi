@@ -23,6 +23,7 @@ use crate::{
     DroppedValues, HeldWarning, IgnoredDeclaration, IgnoredReason, SizingContext, Stamped,
     drop_shows,
     properties::*,
+    property_value::{AnyValue, InterpolationContext},
     selector::{StyleDeclarationParser, log_ignored},
     unexpected_token,
   },
@@ -328,13 +329,6 @@ impl Lang {
   }
 }
 
-#[derive(Clone, Copy)]
-struct InterpolationContext<'a> {
-  progress: f32,
-  sizing: &'a SizingContext,
-  current_color: AbsoluteColor,
-}
-
 /// The value `progress` of the way from `from` to `to`, standing `missing_from`
 /// or `missing_to` in for an endpoint that is unset.
 fn interpolated_with_missing<T: Animatable>(
@@ -463,7 +457,7 @@ macro_rules! define_style {
   // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
   (@restrict $value:ident, true) => { restrict($value) };
   (@restrict $value:ident) => { true };
-  (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated($value) };
+  (@clamp_interpolated $value:expr, true) => { NonNegative::clamp_interpolated(&mut $value) };
   (@clamp_interpolated $value:expr) => {};
   // `where parse = path` parses the property with `path` instead of its type's `FromCss`.
   (@parse $ty:ty, $input:ident, $mode:expr, $parse:path) => { $parse($input, $mode) };
@@ -504,7 +498,6 @@ macro_rules! define_style {
       $(
         $transient:ident: $transient_ty:ty
           $(where non_negative = $transient_non_negative:literal)?
-          $(= $transient_default:expr)?
           => ($ltr_group:ident . $transient_ltr:ident, $rtl_group:ident . $transient_rtl:ident),
       )*
     }
@@ -1347,16 +1340,48 @@ macro_rules! define_style {
           }
         )*
 
-        /// Copies `property`'s value from `source`; a logical-axis longhand has no field of its
-        /// own, so it copies nothing.
-        fn copy_longhand(&mut self, property: LonghandId, source: &Self) {
+        /// `property`'s value, `None` for a logical-axis longhand, which has no field of its own.
+        fn value(&self, property: LonghandId) -> Option<&AnyValue> {
+          Some(match property {
+            $($(LonghandId::[<$longhand:camel>] => &self.$group.$longhand,)*)*
+            $(LonghandId::[<$transient:camel>] => return None,)*
+          })
+        }
+
+        /// [`Self::value`] to change in place.
+        fn value_mut(&mut self, property: LonghandId) -> Option<&mut AnyValue> {
+          Some(match property {
+            $($(LonghandId::[<$longhand:camel>] => &mut self.[<$group _mut>]().$longhand,)*)*
+            $(LonghandId::[<$transient:camel>] => return None,)*
+          })
+        }
+
+        /// Brings an interpolated value back into the range of `property`.
+        fn clamp_interpolated(&mut self, property: LonghandId) {
           match property {
             $($(LonghandId::[<$longhand:camel>] => {
-              if self.$group.$longhand != source.$group.$longhand {
-                self.[<$group _mut>]().$longhand.clone_from(&source.$group.$longhand);
-              }
+              define_style!(@clamp_interpolated self.[<$group _mut>]().$longhand $(, $longhand_non_negative)?);
             })*)*
             $(LonghandId::[<$transient:camel>] => {})*
+          }
+        }
+
+        /// Copies `property`'s value from `source`.
+        fn copy_longhand(&mut self, property: LonghandId, source: &Self) {
+          self.copy_value(property, source.value(property));
+        }
+
+        /// Sets `property` to `source` without copying the group when it holds that already.
+        fn copy_value(&mut self, property: LonghandId, source: Option<&AnyValue>) {
+          let (Some(source), Some(value)) = (source, self.value(property)) else {
+            return;
+          };
+
+          if value.equals(source) {
+            return;
+          }
+          if let Some(value) = self.value_mut(property) {
+            value.copy_from(source);
           }
         }
 
@@ -1364,9 +1389,11 @@ macro_rules! define_style {
         /// own, so it always does.
         #[cfg(feature = "svg")]
         pub(crate) fn is_initial_longhand(&self, property: LonghandId) -> bool {
-          INITIAL_STYLE.with(|initial| match property {
-            $($(LonghandId::[<$longhand:camel>] => self.$group.$longhand == initial.$group.$longhand,)*)*
-            $(LonghandId::[<$transient:camel>] => true,)*
+          INITIAL_STYLE.with(|initial| {
+            self
+              .value(property)
+              .zip(initial.value(property))
+              .is_none_or(|(value, initial)| value.equals(initial))
           })
         }
 
@@ -1514,23 +1541,12 @@ macro_rules! define_style {
           };
 
           for property in animated_properties.iter() {
-            match property {
-              $($(
-                LonghandId::[<$longhand:camel>] => {
-                  let value = &mut self.[<$group _mut>]().$longhand;
-
-                  value.interpolate(
-                    &from.$group.$longhand,
-                    &to.$group.$longhand,
-                    progress,
-                    sizing,
-                    current_color,
-                  );
-                  define_style!(@clamp_interpolated value $(, $longhand_non_negative)?);
-                }
-              )*)*
-              $(LonghandId::[<$transient:camel>] => {})*
+            if let (Some(value), Some(from), Some(to)) =
+              (self.value_mut(property), from.value(property), to.value(property))
+            {
+              value.set_between(from, to, interpolation_context);
             }
+            self.clamp_interpolated(property);
           }
 
           // special cases
@@ -1639,6 +1655,15 @@ macro_rules! define_style {
           fn [<push_ $shorthand>]($value: $shorthand_ty, $target_var: &mut ParsedDeclarations) $expand
         )*
 
+        /// The value it sets its longhand to, when it has one of the longhand's type.
+        fn value_mut(&mut self) -> Option<&mut AnyValue> {
+          Some(match self {
+            $($(Self::[<$longhand:camel>](value) => value,)*)*
+            $(Self::[<$transient:camel>](value) => value,)*
+            _ => return None,
+          })
+        }
+
         /// The longhand this declaration targets.
         pub(crate) fn longhand_id(&self) -> LonghandId {
           match self {
@@ -1686,28 +1711,15 @@ macro_rules! define_style {
                 (_, parent) => parent.filter(|_| LonghandId::INHERITED[property.index()]),
               };
 
-              match property {
-                $(
-                  LonghandId::[<$transient:camel>] => {
-                    let value = match inherited_from {
-                      Some(parent) if parent.inherited_data.direction == Direction::Rtl => {
-                        parent.$rtl_group.$transient_rtl.to_owned()
-                      }
-                      Some(parent) => parent.$ltr_group.$transient_ltr.to_owned(),
-                      None => define_style!(@default $($transient_default)?),
-                    };
+              let target = property.physical(is_rtl);
 
-                    if is_rtl {
-                      style.[<$rtl_group _mut>]().$transient_rtl = value;
-                    } else {
-                      style.[<$ltr_group _mut>]().$transient_ltr = value;
-                    }
-                  }
-                )*
-                _ => match inherited_from {
-                  Some(parent) => style.copy_longhand(property, parent),
-                  None => INITIAL_STYLE.with(|initial| style.copy_longhand(property, initial)),
-                },
+              match inherited_from {
+                Some(parent) => {
+                  let is_rtl = parent.inherited_data.direction == Direction::Rtl;
+
+                  style.copy_value(target, parent.value(property.physical(is_rtl)));
+                }
+                None => INITIAL_STYLE.with(|initial| style.copy_longhand(target, initial)),
               }
             }
             Self::CustomProperty(name, value) => {
@@ -1738,16 +1750,15 @@ macro_rules! define_style {
                 parent_align
               };
             }
-            $($(Self::[<$longhand:camel>](value) => style.[<$group _mut>]().$longhand = value,)*)*
-            $(
-              Self::[<$transient:camel>](value) => {
-                if is_rtl {
-                  style.[<$rtl_group _mut>]().$transient_rtl = value;
-                } else {
-                  style.[<$ltr_group _mut>]().$transient_ltr = value;
-                }
+            mut declaration => {
+              let property = declaration.longhand_id().physical(is_rtl);
+
+              if let (Some(value), Some(declared)) =
+                (style.value_mut(property), declaration.value_mut())
+              {
+                value.swap_with(declared);
               }
-            )*
+            }
           }
         }
       }
@@ -2108,10 +2119,10 @@ define_style! {
     }
   }
   transient_longhands {
-    margin_inline_start: Length = Length::zero() => (box_data.margin_left, box_data.margin_right),
-    margin_inline_end: Length = Length::zero() => (box_data.margin_right, box_data.margin_left),
-    padding_inline_start: Length where non_negative = true = Length::zero() => (box_data.padding_left, box_data.padding_right),
-    padding_inline_end: Length where non_negative = true = Length::zero() => (box_data.padding_right, box_data.padding_left),
+    margin_inline_start: Length => (box_data.margin_left, box_data.margin_right),
+    margin_inline_end: Length => (box_data.margin_right, box_data.margin_left),
+    padding_inline_start: Length where non_negative = true => (box_data.padding_left, box_data.padding_right),
+    padding_inline_end: Length where non_negative = true => (box_data.padding_right, box_data.padding_left),
     inset_inline_start: Length => (surround_data.left, surround_data.right),
     inset_inline_end: Length => (surround_data.right, surround_data.left),
     border_inline_start_width: LineWidth where non_negative = true => (box_data.border_left_width, box_data.border_right_width),
@@ -2120,10 +2131,10 @@ define_style! {
     border_inline_end_style: BorderStyle => (box_data.border_right_style, box_data.border_left_style),
     border_inline_start_color: ColorInput => (surround_data.border_left_color, surround_data.border_right_color),
     border_inline_end_color: ColorInput => (surround_data.border_right_color, surround_data.border_left_color),
-    border_start_start_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_top_left_radius, surround_data.border_top_right_radius),
-    border_start_end_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_top_right_radius, surround_data.border_top_left_radius),
-    border_end_start_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_left_radius, surround_data.border_bottom_right_radius),
-    border_end_end_radius: SpacePair<Length> where non_negative = true = SpacePair::from_single(Length::zero()) => (surround_data.border_bottom_right_radius, surround_data.border_bottom_left_radius),
+    border_start_start_radius: SpacePair<Length> where non_negative = true => (surround_data.border_top_left_radius, surround_data.border_top_right_radius),
+    border_start_end_radius: SpacePair<Length> where non_negative = true => (surround_data.border_top_right_radius, surround_data.border_top_left_radius),
+    border_end_start_radius: SpacePair<Length> where non_negative = true => (surround_data.border_bottom_left_radius, surround_data.border_bottom_right_radius),
+    border_end_end_radius: SpacePair<Length> where non_negative = true => (surround_data.border_bottom_right_radius, surround_data.border_bottom_left_radius),
   }
   shorthands {
     list_style: ListStyleShorthand => [ListStyleType, ListStylePosition, ListStyleImage] |value, target| {
