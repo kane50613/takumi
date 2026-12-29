@@ -1834,7 +1834,6 @@ dependencies = [
  "fdeflate",
  "icu_normalizer",
  "indexmap",
- "log",
  "pdf-writer",
  "png",
  "rustc-hash",

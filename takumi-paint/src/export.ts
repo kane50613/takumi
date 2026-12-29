@@ -14,7 +14,6 @@ import {
   readSource,
   renderPrepared,
   type WarningOptions,
-  withWarnings,
   resolveDocument,
   sheetsOf,
   toNativeSource,
@@ -163,7 +162,6 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
 
   /** Reads what a node tree, JSX, or HTML needs under `options`, then loads its font subsets and fetches its images. */
   async prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
-    options = withWarnings(options);
     warnUnknownOptions("prepare", options, optionNames);
 
     const { inner, fonts } = await this.ready();
@@ -183,7 +181,6 @@ export class Painter extends WasmRenderer<RegisteredFamily, PainterInternal> {
   paint(document: PreparedSource, options?: WarningOptions): Promise<PaintTree>;
   paint(node: NodeInput, options?: PaintOptions): Promise<PaintTree>;
   async paint(node: PreparedSource | NodeInput, options: PaintOptions = {}): Promise<PaintTree> {
-    options = withWarnings(options);
     warnUnknownOptions("paint", options, optionNames);
 
     const { inner, fonts } = await this.ready();

@@ -1083,7 +1083,7 @@ pub(crate) fn match_stylesheets_view<'a>(
     tailwind,
     None,
     None,
-    &Warnings::log(),
+    &Warnings::empty(),
   )
 }
 

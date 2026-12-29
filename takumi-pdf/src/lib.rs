@@ -34,7 +34,7 @@
 //! use std::{error::Error, fs, sync::Arc};
 //!
 //! use takumi_core::{
-//!   Fonts,
+//!   Fonts, diagnostics::Warnings,
 //!   html::{FromHtmlOptions, parse_html},
 //!   resources::font::FontResource,
 //!   style::StyleSheet,
@@ -45,7 +45,8 @@
 //!   let mut fonts = Fonts::default();
 //!   fonts.register(FontResource::new(fs::read("Geist.woff2")?))?;
 //!
-//!   let html = parse_html(&fs::read_to_string("invoice.html")?, FromHtmlOptions::default())?;
+//!   let warnings = Warnings::empty();
+//!   let html = parse_html(&fs::read_to_string("invoice.html")?, FromHtmlOptions::default(), &warnings)?;
 //!   let pdf = render(
 //!     PdfOptions::builder()
 //!       .node(html.node)
@@ -53,6 +54,7 @@
 //!       .page(PageOptions::A4)
 //!       .fonts(&fonts)
 //!       .build(),
+//!     &warnings,
 //!   )?;
 //!
 //!   fs::write("invoice.pdf", pdf)?;
@@ -218,15 +220,7 @@ use crate::{
 ///
 /// The size is the tree's own, not the space it laid out against: a box with
 /// `width: 100px` measures 100 wide on any page.
-pub fn measure(options: MeasureOptions<'_>) -> Result<MeasuredSize, PdfError> {
-  measure_with_warnings(options, &Warnings::log())
-}
-/// Like [`measure`], reporting to this binding call.
-#[doc(hidden)]
-pub fn measure_with_warnings(
-  options: MeasureOptions<'_>,
-  warnings: &Warnings,
-) -> Result<MeasuredSize, PdfError> {
+pub fn measure(options: MeasureOptions<'_>, warnings: &Warnings) -> Result<MeasuredSize, PdfError> {
   let inputs = TreeInputs {
     fonts: options.fonts,
     stylesheet: options.stylesheet,
@@ -263,15 +257,7 @@ pub fn measure_with_warnings(
 }
 
 /// What a node tree needs fetched before it renders, with page counter hooks filled. See [`RenderNode::needs`].
-pub fn needs(options: MeasureOptions<'_>) -> Result<RenderNeeds, PdfError> {
-  needs_with_warnings(options, &Warnings::log())
-}
-/// Like [`needs`], reporting to this binding call.
-#[doc(hidden)]
-pub fn needs_with_warnings(
-  options: MeasureOptions<'_>,
-  warnings: &Warnings,
-) -> Result<RenderNeeds, PdfError> {
+pub fn needs(options: MeasureOptions<'_>, warnings: &Warnings) -> Result<RenderNeeds, PdfError> {
   let inputs = TreeInputs {
     fonts: options.fonts,
     stylesheet: options.stylesheet,
@@ -304,24 +290,10 @@ pub fn needs_with_warnings(
 
 /// Renders a node tree to a PDF: single-page at the viewport size, or paged
 /// when [`PdfOptions::page`] is set.
-pub fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
-  render_with_warnings(options, &Warnings::log())
-}
-/// Render with this call's diagnostics.
-#[doc(hidden)]
-pub fn render_with_warnings(
-  options: PdfOptions<'_>,
-  warnings: &Warnings,
-) -> Result<Vec<u8>, PdfError> {
+pub fn render(options: PdfOptions<'_>, warnings: &Warnings) -> Result<Vec<u8>, PdfError> {
   render_document(options, SETTLED_PAGES, warnings)
 }
 
-/// [`render`] with `settle`, given the layout, saying how many of the first pages of a document
-/// that streams are safe to draw.
-#[cfg(test)]
-fn render_settling(options: PdfOptions<'_>, settle: Settle<'_>) -> Result<Vec<u8>, PdfError> {
-  render_document(options, settle, &Warnings::log())
-}
 fn render_document(
   mut options: PdfOptions<'_>,
   settle: Settle<'_>,

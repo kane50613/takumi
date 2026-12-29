@@ -18,7 +18,7 @@ use crate::{
 
 impl<'de> Deserialize<'de> for Node {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    Node::deserialize_with_warnings(deserializer, &Warnings::log())
+    Warnings::logged(|warnings| Node::deserialize_with_warnings(deserializer, warnings))
   }
 }
 
@@ -81,13 +81,15 @@ impl<'de> Visitor<'de> for ImageSourceVisitor {
 
 impl<'de> Deserialize<'de> for NodeKind {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    deserializer
-      .deserialize_map(NodeVisitor {
-        reads_metadata: false,
-        depth: 0,
-        tree: &TreeInput::new(&Warnings::log()),
-      })
-      .map(|(_, kind)| kind)
+    Warnings::logged(|warnings| {
+      deserializer
+        .deserialize_map(NodeVisitor {
+          reads_metadata: false,
+          depth: 0,
+          tree: &TreeInput::new(warnings),
+        })
+        .map(|(_, kind)| kind)
+    })
   }
 }
 

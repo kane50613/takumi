@@ -29,7 +29,7 @@ use std::{
   cell::{Cell, RefCell},
   collections::HashMap,
   str::FromStr,
-  sync::{Arc, LazyLock},
+  sync::{Arc, LazyLock, OnceLock},
 };
 
 #[cfg(feature = "html-svg-nodes")]
@@ -241,17 +241,44 @@ const DEFAULT_PRESETS: &[(&str, &str)] = &[
   ("textarea[wrap=off]", "white-space:pre;overflow-wrap:normal"),
 ];
 
-static DEFAULT_STYLE_PRESETS: LazyLock<HashMap<Box<str>, Arc<Style>>> = LazyLock::new(|| {
+static DEFAULT_STYLE_PRESETS: LazyLock<HashMap<Box<str>, Preset>> = LazyLock::new(|| {
   DEFAULT_PRESETS
     .iter()
     .map(|&(tag, css)| {
       (
         tag.into(),
-        Arc::new(Style::from(StyleDeclarationBlock::parse_loosy(css))),
+        Preset {
+          css,
+          style: OnceLock::new(),
+        },
       )
     })
     .collect()
 });
+
+/// The style of a tag, read from its CSS when an element first takes it.
+#[derive(Debug, Clone)]
+struct Preset {
+  css: &'static str,
+  style: OnceLock<Arc<Style>>,
+}
+
+impl Preset {
+  fn style(&self) -> &Arc<Style> {
+    self
+      .style
+      .get_or_init(|| Arc::new(Style::from(StyleDeclarationBlock::parse_loosy(self.css))))
+  }
+}
+
+impl From<Style> for Preset {
+  fn from(style: Style) -> Self {
+    Self {
+      css: "",
+      style: Arc::new(style).into(),
+    }
+  }
+}
 
 /// Errors raised while parsing HTML into a node tree.
 #[derive(Debug, thiserror::Error)]
@@ -268,7 +295,7 @@ pub enum HtmlError {
 /// static at no allocation cost. Supply your own with [`From`]; disable presets
 /// with [`StylePresets::empty`].
 #[derive(Debug, Clone)]
-pub struct StylePresets(Cow<'static, HashMap<Box<str>, Arc<Style>>>);
+pub struct StylePresets(Cow<'static, HashMap<Box<str>, Preset>>);
 
 impl StylePresets {
   /// Built-in Chromium element presets.
@@ -283,7 +310,7 @@ impl StylePresets {
 
   /// The preset of `tag`, shared until an element changes its copy.
   fn get(&self, tag: &str) -> Option<&Arc<Style>> {
-    self.0.get(tag)
+    self.0.get(tag).map(Preset::style)
   }
 
   fn combine<'a>(&self, keys: impl IntoIterator<Item = &'a str>) -> Option<Arc<Style>> {
@@ -309,7 +336,7 @@ impl From<HashMap<Box<str>, Style>> for StylePresets {
     Self(Cow::Owned(
       presets
         .into_iter()
-        .map(|(tag, style)| (tag, Arc::new(style)))
+        .map(|(tag, style)| (tag, style.into()))
         .collect(),
     ))
   }
@@ -362,7 +389,7 @@ impl Default for FromHtmlOptions {
 /// closes `p`, `li`, `dt`, `dd`, `option`, and table rows and cells implicitly, but does not
 /// reconstruct misnested formatting elements or foster-parent table content.
 pub fn from_html(source: &str, options: FromHtmlOptions) -> Result<Node, HtmlError> {
-  parse_html(source, options).map(|parsed| parsed.node)
+  Warnings::logged(|warnings| parse_html(source, options, warnings)).map(|parsed| parsed.node)
 }
 
 /// A node tree, the CSS of its `<style>` elements, and the style sheets it links.
@@ -466,11 +493,7 @@ pub struct StyleSheetLink {
 }
 
 /// Parse HTML markup into a node tree, its `<style>` elements, and the style sheets it links.
-pub fn parse_html(source: &str, options: FromHtmlOptions) -> Result<ParsedHtml, HtmlError> {
-  parse_html_with_warnings(source, options, &Warnings::log())
-}
-/// Parse a document with the current call's style diagnostics.
-pub fn parse_html_with_warnings(
+pub fn parse_html(
   source: &str,
   options: FromHtmlOptions,
   warnings: &Warnings,
@@ -1033,9 +1056,7 @@ impl NodeBuilder<'_> {
     let source = str::from_utf8(&markup)
       .ok()
       .zip(root)
-      .and_then(|(markup, root)| {
-        SvgSource::inline_with_warnings(&root, markup, self.warnings).ok()
-      });
+      .and_then(|(markup, root)| SvgSource::from_inline_element(&root, markup, self.warnings).ok());
 
     Ok(match source {
       Some(source) => ImageSourceInput::Loaded(ImageSource::from(source)),
@@ -1307,7 +1328,7 @@ mod tests {
   #[test]
   fn the_document_option_wraps_a_fragment_in_html_and_body() {
     let options = FromHtmlOptions::builder().document(true).build();
-    let node = parse_html("<style>p{}</style><p>hi</p>", options)
+    let node = parse_html("<style>p{}</style><p>hi</p>", options, &Warnings::empty())
       .unwrap()
       .node;
 
@@ -1326,6 +1347,7 @@ mod tests {
     let node = parse_html(
       "<!doctype html><html><body><p>hi</p></body></html>",
       options,
+      &Warnings::empty(),
     )
     .unwrap()
     .node;
@@ -1535,8 +1557,7 @@ mod tests {
   fn style_elements_become_css_in_document_order() {
     let parsed = parse_html(
       "<!doctype html><head><style>a{}</style></head><body><style></style><div><style>b{}</style></div><svg><style>c{}</style></svg></body>",
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["a{}", "b{}"]);
@@ -1547,6 +1568,7 @@ mod tests {
     let parsed = parse_html(
       r#"<style media=" print ">a{}</style><style media="">b{}</style>"#,
       FromHtmlOptions::default(),
+      &Warnings::empty(),
     )
     .unwrap();
 
@@ -1565,8 +1587,7 @@ mod tests {
   fn a_style_inside_an_svg_integration_point_becomes_css() {
     let parsed = parse_html(
       "<svg><style>a{}</style><foreignObject><div><style>b{}</style></div></foreignObject><desc><style>c{}</style></desc></svg>",
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["b{}", "c{}"]);
@@ -1576,8 +1597,7 @@ mod tests {
   fn a_style_of_another_type_holds_no_css() {
     let parsed = parse_html(
       r#"<style type="text/plain">a{}</style><style type="TEXT/CSS">b{}</style><style type="">c{}</style>"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["b{}", "c{}"]);
@@ -1587,8 +1607,7 @@ mod tests {
   fn stylesheet_links_keep_their_place_among_the_style_elements() {
     let parsed = parse_html(
       r#"<!doctype html><head><link rel="stylesheet" href="a.css"><style>b{}</style><link rel="Preload StyleSheet" href="c.css" media=" print "></head><body><style>d{}</style><link rel=stylesheet href="e.css"></body>"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
     let css =
       parsed.css_with_links(|link| (link.href != "c.css").then(|| format!("{}{{}}", link.href)));
@@ -1616,8 +1635,7 @@ mod tests {
   fn a_link_that_loads_no_style_sheet_is_left_out() {
     let parsed = parse_html(
       r#"<link rel="icon" href="a.css"><link rel="alternate stylesheet" href="b.css"><link rel="stylesheet" href="c.css" disabled><link rel="stylesheet" href="d.css" type="text/less"><link rel="stylesheet" href=" "><link rel="stylesheet"><link rel="stylesheet" href="e.css" type=" TEXT/CSS; charset=utf-8">"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(
@@ -1634,8 +1652,7 @@ mod tests {
   fn only_the_preferred_style_sheet_set_applies() {
     let parsed = parse_html(
       r#"<style>a{}</style><style title="dark">b{}</style><style title="light">c{}</style><link rel="alternate stylesheet" title="dark" href="d.css"><link rel="alternate stylesheet" title="light" href="e.css"><link rel="stylesheet" title="light" href="f.css">"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["a{}", "b{}"]);
@@ -1654,6 +1671,7 @@ mod tests {
     let parsed = parse_html(
       r#"<style title="dark"></style><style title="light">a{}</style><style>b{}</style>"#,
       FromHtmlOptions::default(),
+      &Warnings::empty(),
     )
     .unwrap();
 
@@ -1664,8 +1682,7 @@ mod tests {
   fn a_default_style_meta_picks_the_style_sheet_set() {
     let parsed = parse_html(
       r#"<meta http-equiv="Default-Style" content="light"><style title="dark">a{}</style><style title="light">b{}</style>"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.css, ["b{}"]);
@@ -1675,8 +1692,7 @@ mod tests {
   fn the_first_base_with_an_href_sets_the_base() {
     let parsed = parse_html(
       r#"<!doctype html><head><base target="_top"><base href="https://example.com/a/"><base href="/b/"></head>"#,
-      FromHtmlOptions::default(),
-    )
+      FromHtmlOptions::default(), &Warnings::empty())
     .unwrap();
 
     assert_eq!(parsed.base_href.as_deref(), Some("https://example.com/a/"));

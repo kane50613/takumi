@@ -467,7 +467,7 @@ impl StyleDeclarationBlock {
 
   /// Parses a declaration list as a `style` attribute is read, dropping only the declarations that fail.
   pub fn parse_loosy(input: &str) -> Self {
-    Self::parse_attribute(input, &Warnings::log())
+    Warnings::logged(|warnings| Self::parse_attribute(input, warnings))
   }
 
   pub(crate) fn parse_attribute(input: &str, warnings: &Warnings) -> Self {
@@ -501,27 +501,29 @@ impl FromStr for StyleDeclarationBlock {
   type Err = StyleDeclarationBlockParseError;
 
   fn from_str(input: &str) -> Result<Self, Self::Err> {
-    let mut parser = Parser::new(input);
-    let mut declaration_parser = StyleDeclarationParser {
-      warnings: &Warnings::log(),
-      origin: DeclarationOrigin::StyleAttribute,
-      takes_important: true,
-    };
-    let mut block = Self::default();
+    Warnings::logged(|warnings| {
+      let mut parser = Parser::new(input);
+      let mut declaration_parser = StyleDeclarationParser {
+        warnings,
+        origin: DeclarationOrigin::StyleAttribute,
+        takes_important: true,
+      };
+      let mut block = Self::default();
 
-    for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
-      match result {
-        Ok(declarations) => block.append(declarations),
-        Err((error, context, _)) => {
-          return Err(StyleDeclarationBlockParseError::InvalidDeclarationBlock {
-            input: input.to_owned(),
-            context: context.to_owned(),
-            reason: error.to_string(),
-          });
+      for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
+        match result {
+          Ok(declarations) => block.append(declarations),
+          Err((error, context, _)) => {
+            return Err(StyleDeclarationBlockParseError::InvalidDeclarationBlock {
+              input: input.to_owned(),
+              context: context.to_owned(),
+              reason: error.to_string(),
+            });
+          }
         }
       }
-    }
 
-    Ok(block)
+      Ok(block)
+    })
   }
 }

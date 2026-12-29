@@ -6,31 +6,16 @@ export { warn };
 
 const shownCharacters = 20;
 
-/** The same source can be read several times before it is drawn. */
+/** Check options before the renderer splits them between preparation and drawing. */
 export function withWarnings<T extends WarningOptions>(
   options: T,
-  caller?: keyof typeof backendNames,
+  caller: keyof typeof backendNames | undefined,
 ): T {
-  const { onWarning } = options;
-  if (!onWarning) {
-    return options;
-  }
-
-  if (caller) {
+  if (caller && options.onWarning) {
     warnUnknownOptions(caller, options, backendNames[caller]);
   }
 
-  const seen = new Set<string>();
-  return {
-    ...options,
-    onWarning(warning: TakumiWarning) {
-      const key = warning.code + "\n" + warning.message;
-      if (!seen.has(key)) {
-        seen.add(key);
-        warn(onWarning, warning.code, warning.message);
-      }
-    },
-  };
+  return options;
 }
 
 /** The binding calls this after leaving the render's collection scope. */

@@ -2,6 +2,7 @@
 //! to its end first.
 
 use std::cell::Cell;
+use takumi_core::diagnostics::Warnings;
 
 use takumi_core::{
   Fonts,
@@ -11,7 +12,7 @@ use takumi_core::{
 
 use crate::{
   PageMargin, PageMargins, PageOptions, PageRange, PdfError, PdfOptions, Tagging, render,
-  render_settling, test_support::fonts,
+  render_document, test_support::fonts,
 };
 
 const PAGE: PageOptions = PageOptions {
@@ -74,18 +75,22 @@ struct Rendered {
 fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
   let laid_at_first_page = Cell::new(usize::MAX);
   let layouts = Cell::new(0);
-  let pdf = render_settling(options, &|layout| {
-    let settled = layout.settled_pages();
+  let pdf = render_document(
+    options,
+    &|layout| {
+      let settled = layout.settled_pages();
 
-    if layout.page_count() == 1 {
-      layouts.set(layouts.get() + 1);
-      laid_at_first_page.set(usize::MAX);
-    }
-    if settled > 0 {
-      laid_at_first_page.set(laid_at_first_page.get().min(layout.page_count()));
-    }
-    settled
-  })
+      if layout.page_count() == 1 {
+        layouts.set(layouts.get() + 1);
+        laid_at_first_page.set(usize::MAX);
+      }
+      if settled > 0 {
+        laid_at_first_page.set(laid_at_first_page.get().min(layout.page_count()));
+      }
+      settled
+    },
+    &Warnings::empty(),
+  )
   .expect("the document renders");
 
   Rendered {
@@ -98,13 +103,17 @@ fn render_drawing_as_settled(options: PdfOptions<'_>) -> Rendered {
 
 /// The document with the layout run to its end before the first page is drawn.
 fn render_after_layout(options: PdfOptions<'_>) -> Vec<u8> {
-  render_settling(options, &|layout: &PagedLayout<'_>| {
-    if layout.is_finished() {
-      layout.page_count()
-    } else {
-      0
-    }
-  })
+  render_document(
+    options,
+    &|layout: &PagedLayout<'_>| {
+      if layout.is_finished() {
+        layout.page_count()
+      } else {
+        0
+      }
+    },
+    &Warnings::empty(),
+  )
   .expect("the document renders")
 }
 
@@ -123,7 +132,7 @@ fn assert_draws_like_after_layout(
   );
   assert_eq!(
     rendered.pdf,
-    render(configure(&fonts)).expect("the document renders"),
+    render(configure(&fonts), &Warnings::empty()).expect("the document renders"),
     "{name} draws differently through render"
   );
   rendered
@@ -533,13 +542,17 @@ fn an_absolute_box_found_on_a_later_page_holds_the_pages_of_its_containing_block
     options(&source, fonts)
   });
   let fonts = fonts();
-  let next_page_laid = render_settling(options(&source, &fonts), &|layout| {
-    if layout.is_finished() {
-      layout.page_count()
-    } else {
-      layout.page_count() - 1
-    }
-  })
+  let next_page_laid = render_document(
+    options(&source, &fonts),
+    &|layout| {
+      if layout.is_finished() {
+        layout.page_count()
+      } else {
+        layout.page_count() - 1
+      }
+    },
+    &Warnings::empty(),
+  )
   .expect("the document renders");
 
   assert!(rendered.pages > 3);
@@ -567,10 +580,14 @@ fn an_invalid_page_range_fails_before_any_page_is_laid_out() {
 
     options.page_ranges = Some(vec![range]);
 
-    let result = render_settling(options, &|layout| {
-      asked.set(asked.get() + 1);
-      layout.settled_pages()
-    });
+    let result = render_document(
+      options,
+      &|layout| {
+        asked.set(asked.get() + 1);
+        layout.settled_pages()
+      },
+      &Warnings::empty(),
+    );
 
     assert!(
       matches!(result, Err(PdfError::InvalidPageRange(_))),

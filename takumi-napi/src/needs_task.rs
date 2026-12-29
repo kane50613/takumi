@@ -6,7 +6,7 @@ use takumi_bindings_common::{
   options::RenderOptions,
 };
 use takumi_core::{Fonts, diagnostics::Warnings};
-use takumi_raster::needs_with_warnings;
+use takumi_raster::needs;
 
 use crate::{
   NodeSource,
@@ -53,7 +53,7 @@ impl Work for NeedsTask {
   type JsValue = RenderNeeds;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    Ok(needs_with_warnings(self.job.raster(warnings)?, warnings))
+    Ok(needs(self.job.raster(warnings)?, warnings))
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -99,7 +99,7 @@ impl Work for AnimationNeedsTask {
         .input
         .scenes(warnings)?
         .into_iter()
-        .map(|(options, _)| needs_with_warnings(options, warnings))
+        .map(|(options, _)| needs(options, warnings))
         .collect(),
     )
   }

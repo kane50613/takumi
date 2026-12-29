@@ -19,8 +19,8 @@ use takumi::{
   measure, prelude::*, render, write_animated_gif, write_animated_png, write_animated_webp,
   write_image,
 };
+use takumi::{prelude::SvgOptions, render_svg as svg_render};
 use takumi_core::resources::{cache::Cache, image::ImageSource, image_buffer::demultiply_pixel};
-use takumi_svg::{SvgOptions, render as svg_render};
 
 const TEST_FONTS: &[(&str, &str, GenericFamily)] = &[
   (

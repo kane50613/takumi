@@ -28,9 +28,7 @@ use takumi_bindings_common::{
 use takumi_core::{
   diagnostics::Warnings,
   layout::inline::GraphemeImages,
-  paint_tree::{
-    PaintTree, PaintTreeOptions, paint_tree_needs_with_warnings, paint_tree_with_warnings,
-  },
+  paint_tree::{PaintTree, PaintTreeOptions, paint_tree, paint_tree_needs},
   resources::cache::Cache,
   style::{CssSource, FontFamily, Lang},
   viewport::{ColorScheme, DEFAULT_DEVICE_PIXEL_RATIO, Viewport},
@@ -310,7 +308,7 @@ impl Painter {
           RenderOptions::read(options)?,
           None,
           warnings,
-          paint_tree_with_warnings,
+          paint_tree,
         )?
         .map_err(map_error)?;
       let raw = take(&mut tree.document)
@@ -334,13 +332,8 @@ impl Painter {
 
       retain_svg(&mut options.images);
 
-      let needs = self.with_tree_options(
-        node,
-        options,
-        listed.as_ref(),
-        warnings,
-        paint_tree_needs_with_warnings,
-      )?;
+      let needs =
+        self.with_tree_options(node, options, listed.as_ref(), warnings, paint_tree_needs)?;
 
       Ok(
         to_value(&NeedsOutput::new(needs, listed.as_ref()))

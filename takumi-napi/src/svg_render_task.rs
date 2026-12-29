@@ -1,6 +1,6 @@
 use napi::bindgen_prelude::*;
 use takumi_core::diagnostics::Warnings;
-use takumi_svg::render_with_warnings;
+use takumi_svg::render;
 
 use crate::{map_error, render_job::RenderJob, warning::Work};
 
@@ -11,7 +11,7 @@ impl Work for SvgRenderTask {
   type JsValue = String;
 
   fn compute(&mut self, warnings: &Warnings) -> Result<Self::Output> {
-    render_with_warnings(self.0.svg(warnings)?, warnings).map_err(map_error)
+    render(self.0.svg(warnings)?, warnings).map_err(map_error)
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {

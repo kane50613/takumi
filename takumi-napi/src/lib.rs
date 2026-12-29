@@ -50,7 +50,7 @@ use takumi_bindings_common::{
 };
 use takumi_core::{
   diagnostics::Warnings,
-  html::{FromHtmlOptions, parse_html_with_warnings},
+  html::{FromHtmlOptions, parse_html},
   layout::node::Node,
   resources::font::{FontResource, Fonts},
   style::{CssSource, KeyframesRule, StyleSheet},
@@ -225,8 +225,7 @@ impl NodeSource {
     match self {
       Self::Tree(node) => Ok((*node, Vec::new())),
       Self::Html(html) => sources.parse(SourceKind::Html, &html, output, |html, warnings| {
-        let parsed = parse_html_with_warnings(html, FromHtmlOptions::default(), warnings)
-          .map_err(map_error)?;
+        let parsed = parse_html(html, FromHtmlOptions::default(), warnings).map_err(map_error)?;
 
         Ok((parsed.node, parsed.css))
       }),

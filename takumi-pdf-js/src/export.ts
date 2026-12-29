@@ -14,7 +14,6 @@ import {
   readSource,
   renderPrepared,
   type WarningOptions,
-  withWarnings,
   resolveDocument,
   sheetsOf,
   toNativeSource,
@@ -493,7 +492,6 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
 
   /** Reads what a document and its bands need under `options`, then loads their font subsets and fetches their images. */
   prepare(node: NodeInput, options: PrepareOptions = {}): Promise<PreparedSource> {
-    options = withWarnings(options);
     warnUnknownOptions("prepare", options, prepareOptionNames);
 
     return this.read(node, options, prepareSource);
@@ -509,13 +507,10 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     node: PreparedSource | NodeInput,
     options: RenderOptions = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
-    options = withWarnings(options);
     warnUnknownOptions("render", options, renderOptionNames);
 
-    const [{ inner, fonts }, prepared] = await Promise.all([
-      this.ready(options),
-      node instanceof Prepared ? node : this.read(node, options, readSource),
-    ]);
+    const prepared = node instanceof Prepared ? node : await this.read(node, options, readSource);
+    const { inner, fonts } = await this.ready(node instanceof Prepared ? options : undefined);
 
     return renderPrepared(
       fonts,
@@ -542,7 +537,6 @@ export class PdfRenderer extends WasmRenderer<RegisteredFamily, PdfBinding> {
     node: PreparedSource | NodeInput,
     options: MeasureOptions = {},
   ): Promise<MeasuredSize> {
-    options = withWarnings(options);
     warnUnknownOptions("measure", options, measureOptionNames);
 
     const { inner, fonts } = await this.ready(options);

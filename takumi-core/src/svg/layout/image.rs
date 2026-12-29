@@ -245,7 +245,7 @@ impl SvgLayout<'_> {
           return None;
         }
 
-        let document = SvgDocument::parse_with_warnings(
+        let document = SvgDocument::parse(
           str::from_utf8(&data).ok()?,
           self.styles.root_context().warnings(),
         )

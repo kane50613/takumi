@@ -4,7 +4,7 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
   context::RenderContext,
-  diagnostics::{WarningCode, WarningKind, Warnings},
+  diagnostics::{WarningKind, Warnings},
   layout::{
     needs::for_each_style_image,
     node::{ImageSourceInput, Node, NodeKind, is_image_reference},
@@ -29,24 +29,6 @@ const INTERACTION_PREFIXES: [&str; 9] = [
   "will-change-",
 ];
 
-/// Warns about what `tree` leaves out.
-#[doc(hidden)]
-#[derive(Debug, Clone)]
-pub struct Omissions(Warnings);
-
-impl Default for Omissions {
-  fn default() -> Self {
-    Self(Warnings::log())
-  }
-}
-
-impl Omissions {
-  /// Reports each omission once across trees that share this collector.
-  pub fn report(&self, tree: &RenderNode) {
-    report_to(tree, &self.0);
-  }
-}
-
 /// Reports omissions to the render that owns the tree.
 #[doc(hidden)]
 pub fn report(tree: &RenderNode) {
@@ -54,10 +36,6 @@ pub fn report(tree: &RenderNode) {
 }
 
 fn report_to(tree: &RenderNode, warnings: &Warnings) {
-  if !warnings.wanted(WarningCode::UnknownUtility) && !warnings.wanted(WarningCode::MissingImage) {
-    return;
-  }
-
   let mut stack = vec![tree];
 
   while let Some(node) = stack.pop() {

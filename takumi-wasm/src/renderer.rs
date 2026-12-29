@@ -21,10 +21,7 @@ use takumi_core::{
     image::{ImageSource as LoadedImageSource, to_data_url},
   },
 };
-use takumi_raster::{
-  SequentialScene, measure_with_warnings, needs_with_warnings, render_with_warnings,
-  write_animation_with_warnings, write_image,
-};
+use takumi_raster::{SequentialScene, measure, needs, render, write_animation, write_image};
 use wasm_bindgen::prelude::*;
 
 use crate::{helper::map_error, model::*};
@@ -231,7 +228,7 @@ impl Renderer {
       .unwrap_or_default()
       .raster(options.quality, options.lossless);
     let render_options = raster_options(warnings, &self.cache, fonts, node, options, images)?;
-    let image = render_with_warnings(render_options, warnings).map_err(map_error)?;
+    let image = render(render_options, warnings).map_err(map_error)?;
     let Some(format) = format else {
       return Ok(image.into_raw());
     };
@@ -280,9 +277,8 @@ impl Renderer {
         stylesheet,
         images,
       };
-      let svg =
-        takumi_svg::render_with_warnings(options.svg(node, draw).map_err(map_error)?, warnings)
-          .map_err(map_error)?;
+      let svg = takumi_svg::render(options.svg(node, draw).map_err(map_error)?, warnings)
+        .map_err(map_error)?;
 
       Ok(svg)
     })
@@ -316,7 +312,7 @@ impl Renderer {
       let fonts = self.fonts.for_render(&options.font_scope);
       let render_options = raster_options(warnings, &self.cache, &fonts, node, options, images)?;
 
-      let layout = measure_with_warnings(render_options, warnings).map_err(map_error)?;
+      let layout = measure(render_options, warnings).map_err(map_error)?;
 
       Ok(to_value(&layout).map_err(map_error)?.into())
     })
@@ -359,7 +355,7 @@ impl Renderer {
 
       Ok(
         to_value(&NeedsOutput::new(
-          needs_with_warnings(render_options, warnings),
+          needs(render_options, warnings),
           listed.as_ref(),
         ))
         .map_err(map_error)?
@@ -425,7 +421,7 @@ impl Renderer {
       let needs = self
         .animation_scenes(&fonts, options, warnings)?
         .into_iter()
-        .map(|(options, _)| needs_with_warnings(options, warnings))
+        .map(|(options, _)| needs(options, warnings))
         .collect::<RenderNeeds>();
 
       Ok(
@@ -464,8 +460,7 @@ impl Renderer {
         .collect::<Vec<_>>();
 
       let mut buffer = Vec::new();
-      write_animation_with_warnings(&scenes, fps, format, &mut buffer, warnings)
-        .map_err(map_error)?;
+      write_animation(&scenes, fps, format, &mut buffer, warnings).map_err(map_error)?;
 
       Ok(buffer)
     })

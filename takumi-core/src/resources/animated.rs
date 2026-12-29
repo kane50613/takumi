@@ -1,7 +1,10 @@
 //! An animated image kept as its encoded bytes plus frame timing: a GIF, APNG or animated WebP
 //! decoded one frame at a time, at the size it is drawn.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+  Arc, OnceLock,
+  atomic::{AtomicU64, Ordering},
+};
 
 #[cfg(feature = "png")]
 use super::image_decoder::{
@@ -133,6 +136,7 @@ impl AnimatedFormat {
 
 #[derive(Debug)]
 struct AnimatedInner {
+  id: u64,
   format: AnimatedFormat,
   bytes: Box<[u8]>,
   /// The canvas as the file stores it, which frames decode and composite in.
@@ -179,8 +183,10 @@ impl AnimatedSource {
       .map_err(ImageError::decode)?
       .ok_or(ImageError::InvalidAnimation)?;
 
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     Ok(Self {
       inner: Arc::new(AnimatedInner {
+        id: NEXT.fetch_add(1, Ordering::Relaxed),
         format,
         bytes: bytes.into(),
         width,
@@ -231,25 +237,18 @@ impl AnimatedSource {
   #[cfg(test)]
   pub(crate) fn frame_at_time(&self, time_ms: u64) -> Arc<ImageBuffer> {
     let (width, height) = self.dimensions();
-    self.frame_at_time_covering(time_ms, width, height, ImageScalingAlgorithm::Auto)
-  }
-
-  /// Frame shown at the given playback time, looping over total duration,
-  /// decoded to cover a `width` x `height` draw box (never upscaled).
-  pub fn frame_at_time_covering(
-    &self,
-    time_ms: u64,
-    width: u32,
-    height: u32,
-    algorithm: ImageScalingAlgorithm,
-  ) -> Arc<ImageBuffer> {
     self
-      .sample(time_ms, width, height, algorithm, &Warnings::log())
+      .sample(
+        time_ms,
+        width,
+        height,
+        ImageScalingAlgorithm::Auto,
+        &crate::diagnostics::Warnings::empty(),
+      )
       .0
   }
 
-  /// [`Self::frame_at_time_covering`] with the playback time the next frame replaces it.
-  #[doc(hidden)]
+  /// The frame at this playback time, decoded to cover the draw box, and the time of the next frame.
   pub fn sample(
     &self,
     time_ms: u64,
@@ -279,7 +278,7 @@ impl AnimatedSource {
           .map(Arc::new)
       })
       .unwrap_or_else(|| {
-        warnings.push_once(("frame", self.id(), None::<usize>), || {
+        warnings.push_once(("frame", self.inner.id, None::<usize>), || {
           WarningKind::ImageDecodeFailed {
             src: None,
             frame: None,
@@ -290,11 +289,6 @@ impl AnimatedSource {
       });
 
     (image, until)
-  }
-
-  /// Tells the image from the others of a render, whose clones share it.
-  fn id(&self) -> usize {
-    Arc::as_ptr(&self.inner).addr()
   }
 
   /// Decodes frame `index` resampled to `target`, replaying the earlier frames it depends on.
@@ -314,26 +308,23 @@ impl AnimatedSource {
     }
 
     // A decoder can stop at the last intact frame even when the timeline lists more.
-    let error = match self
+    match self
       .inner
       .format
       .frame(&self.inner.bytes, index, Some(target))
     {
-      Ok(Some(frame)) => return Some(frame),
-      Ok(None) => None,
-      Err(error) => Some(error),
-    };
-    warnings.push_once(("frame", self.id(), Some(index)), || {
-      WarningKind::ImageDecodeFailed {
-        src: None,
-        frame: Some(index),
-        error: error.map_or_else(
-          || "the stream ended before this frame".into(),
-          |error| error.to_string(),
-        ),
+      Ok(frame) => frame,
+      Err(error) => {
+        warnings.push_once(("frame", self.inner.id, Some(index)), || {
+          WarningKind::ImageDecodeFailed {
+            src: None,
+            frame: Some(index),
+            error: error.to_string(),
+          }
+        });
+        None
       }
-    });
-    None
+    }
   }
 
   /// Bytes retained for cache budgeting: decoded frames are never held.

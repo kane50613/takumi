@@ -309,7 +309,7 @@ fn loaded_data_url(
       let (width, height) = animated.dimensions();
       animated
         .sample(
-          context.time_ms(),
+          0,
           width,
           height,
           ImageScalingAlgorithm::Auto,
@@ -324,47 +324,5 @@ fn loaded_data_url(
       svg.embedded_source(context, viewport).as_bytes(),
     )),
     _ => None,
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use takumi_core::{
-    Fonts,
-    diagnostics::{WarningCode, Warnings},
-    layout::node::Node,
-    resources::image::ImageSource,
-    viewport::Viewport,
-  };
-
-  use crate::{SvgOptions, render_with_warnings};
-
-  #[test]
-  fn reports_a_corrupt_frame_to_the_svg_render_that_samples_it() {
-    // Two 1x1 frames of 100 ms each. Only the second lacks pixel data.
-    let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
-    for data in [b"\x44\x01", b"\x2c\x01"] {
-      gif.extend_from_slice(b"\x21\xf9\x04\0\x0a\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02");
-      gif.extend_from_slice(data);
-      gif.push(0);
-    }
-    gif.push(0x3b);
-    let image = ImageSource::from_bytes(&gif).unwrap();
-    let fonts = Fonts::default();
-    for time in [0, 100] {
-      let options = SvgOptions::builder()
-        .fonts(&fonts)
-        .viewport(Viewport::new((8, 8)))
-        .node(Node::container([Node::image("a.gif")]))
-        .images([("a.gif".into(), image.clone())].into())
-        .time_ms(time)
-        .build();
-      let (svg, warnings) = Warnings::collect(|warnings| render_with_warnings(options, warnings));
-      assert!(svg.unwrap().contains("data:image/png"));
-      assert_eq!(warnings.len(), usize::from(time == 100));
-      if time == 100 {
-        assert_eq!(warnings[0].code(), WarningCode::ImageDecodeFailed);
-      }
-    }
   }
 }

@@ -5,7 +5,7 @@ use std::cell::Cell;
 use js_sys::{Error, JSON, Reflect};
 use serde_wasm_bindgen::Deserializer;
 use takumi_core::diagnostics::{Warning, Warnings};
-use takumi_core::html::{FromHtmlOptions, parse_html_with_warnings};
+use takumi_core::html::{FromHtmlOptions, parse_html};
 use takumi_core::layout::node::Node;
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -54,8 +54,7 @@ pub fn read_source(
     return sources
       .texts
       .parse(SourceKind::Html, &html, output, |html, warnings| {
-        let parsed =
-          parse_html_with_warnings(html, FromHtmlOptions::default(), warnings).map_err(error)?;
+        let parsed = parse_html(html, FromHtmlOptions::default(), warnings).map_err(error)?;
 
         Ok((parsed.node, parsed.css))
       });

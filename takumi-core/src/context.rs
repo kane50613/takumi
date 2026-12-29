@@ -58,7 +58,7 @@ struct RenderShared {
   build_method(into = RenderContext)
 )]
 pub struct RenderContextInit {
-  #[builder(default = Warnings::log())]
+  #[builder(default = Warnings::empty())]
   warnings: Warnings,
   fonts: FontsSnapshot,
   sizing: SizingContext,

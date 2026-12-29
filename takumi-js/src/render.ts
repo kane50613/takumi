@@ -8,7 +8,6 @@ import {
   warnUnknownOptions,
   warn,
   type WarningOptions,
-  withWarnings,
 } from "@takumi-rs/bindings-js";
 import type { EmojiType } from "@takumi-rs/helpers/emoji";
 import {
@@ -216,6 +215,24 @@ type PreparedRenderer = {
   ): Promise<RenderedImage>;
 };
 
+/** The final draw reports the source diagnostics. Preparation owns resource loading. */
+function loadingWarnings(onWarning: WarningOptions["onWarning"]): WarningOptions["onWarning"] {
+  if (!onWarning) {
+    return undefined;
+  }
+  return (warning) => {
+    switch (warning.code) {
+      case "backend-fallback":
+      case "missing-glyph":
+      case "image-load-failed":
+      case "font-load-failed":
+      case "deprecated-option":
+      case "unknown-option":
+        return onWarning(warning);
+    }
+  };
+}
+
 /** Readies a single scene for its render, fetching what the renderer reads after the cascade. */
 async function prepareScene(
   element: RenderInput,
@@ -223,7 +240,7 @@ async function prepareScene(
 ): Promise<{ renderer: PreparedRenderer; prepared: PreparedSource; output: SceneOutput }> {
   options?.signal?.throwIfAborted();
 
-  options = withWarnings(options ?? {});
+  options ??= {};
   const [renderer, { node, css }] = await Promise.all([
     resolveRenderer(options),
     resolveDocument(element, { ...options.jsx, onWarning: options.onWarning }),
@@ -231,6 +248,7 @@ async function prepareScene(
   const layout = bindingOptions(options, mergeCss(options, css));
   const prepared = await renderer.prepare(node, {
     ...layout,
+    onWarning: loadingWarnings(options.onWarning),
     images: options?.images,
     signal: options?.signal,
     loadFallbacks:
@@ -352,7 +370,6 @@ export async function renderAnimation(
 ): Promise<Buffer<ArrayBuffer> | Uint8Array<ArrayBuffer>> {
   warnUnknownOptions("renderAnimation", options, animationOptionNames);
 
-  options = withWarnings(options);
   const { renderer, prepared } = await prepareAnimation(options);
 
   return renderer.renderAnimation(prepared, {
@@ -380,6 +397,7 @@ async function prepareAnimation(
   const { css: _, stylesheets: _alias, emoji: _emoji, ...forward } = options;
   const prepared = await renderer.prepareAnimation({
     ...forward,
+    onWarning: loadingWarnings(options.onWarning),
     loadFallbacks:
       forward.loadFallbacks ??
       defaultFallbacks({ emoji: emojiSet(options.emoji, options.onWarning) }),

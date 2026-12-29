@@ -21,7 +21,7 @@ impl<'de> serde::Deserialize<'de> for Style {
   {
     let mut style = StyleSeed(None).deserialize(deserializer)?;
 
-    Warnings::log().replay(&take(&mut style.declarations.warnings));
+    Warnings::logged(|warnings| warnings.replay(&take(&mut style.declarations.warnings)));
     Ok(style)
   }
 }

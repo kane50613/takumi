@@ -130,15 +130,68 @@ pub mod prelude {
   pub use takumi_svg::SvgOptions;
 }
 
+#[cfg(any(
+  feature = "from-html",
+  feature = "raster-backend",
+  feature = "svg-backend"
+))]
+use takumi_core::diagnostics::Warnings;
 #[cfg(feature = "from-html")]
-pub use takumi_core::html::{from_html, parse_html};
+pub use takumi_core::html::from_html;
+#[cfg(feature = "from-html")]
+/// Parse HTML and keep the stylesheets alongside the document.
+pub fn parse_html(
+  source: &str,
+  options: prelude::FromHtmlOptions,
+) -> Result<prelude::ParsedHtml, prelude::HtmlError> {
+  Warnings::logged(|w| takumi_core::html::parse_html(source, options, w))
+}
 #[cfg(feature = "raster-backend")]
-pub use takumi_raster::{
-  measure, needs, render, render_animation, uncovered_characters, write_animated_gif,
-  write_animated_png, write_animated_webp, write_animation, write_image,
-};
+pub use takumi_raster::{write_animated_gif, write_animated_png, write_animated_webp, write_image};
 #[cfg(feature = "svg-backend")]
-pub use takumi_svg::render as render_svg;
+/// Render a node tree as SVG.
+pub fn render_svg(options: prelude::SvgOptions<'_>) -> prelude::Result<String> {
+  Warnings::logged(|w| takumi_svg::render(options, w))
+}
+
+#[cfg(feature = "raster-backend")]
+/// Render a node tree to a bitmap.
+pub fn render(options: prelude::RenderOptions<'_>) -> prelude::Result<prelude::Bitmap> {
+  Warnings::logged(|w| takumi_raster::render(options, w))
+}
+#[cfg(feature = "raster-backend")]
+/// Measure the layout of a node.
+pub fn measure(options: prelude::RenderOptions<'_>) -> prelude::Result<prelude::MeasuredNode> {
+  Warnings::logged(|w| takumi_raster::measure(options, w))
+}
+#[cfg(feature = "raster-backend")]
+/// Return the resources a node needs to render.
+pub fn needs(options: prelude::RenderOptions<'_>) -> prelude::RenderNeeds {
+  Warnings::logged(|w| takumi_raster::needs(options, w))
+}
+#[cfg(feature = "raster-backend")]
+/// Return each character the registered fonts cannot draw.
+pub fn uncovered_characters(options: prelude::RenderOptions<'_>) -> prelude::Result<Vec<char>> {
+  Warnings::logged(|w| takumi_raster::uncovered_characters(options, w))
+}
+#[cfg(feature = "raster-backend")]
+/// Render all frames of a timeline at a fixed frame rate.
+pub fn render_animation(
+  scenes: &[prelude::SequentialScene<'_>],
+  fps: u32,
+) -> prelude::Result<Vec<prelude::AnimationFrame>> {
+  Warnings::logged(|w| takumi_raster::render_animation(scenes, fps, w))
+}
+#[cfg(feature = "raster-backend")]
+/// Encode a timeline as its frames render. All scenes must have the same size.
+pub fn write_animation<W: std::io::Write>(
+  scenes: &[prelude::SequentialScene<'_>],
+  fps: u32,
+  format: prelude::AnimationFormat,
+  destination: &mut W,
+) -> prelude::Result<()> {
+  Warnings::logged(|w| takumi_raster::write_animation(scenes, fps, format, destination, w))
+}
 
 /// Unstable, semver-exempt access to the backend crates in full.
 ///

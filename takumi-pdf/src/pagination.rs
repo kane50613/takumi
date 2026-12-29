@@ -481,7 +481,7 @@ mod tests {
       cache: Cache::shared(),
       font_families: None,
       lang: None,
-      warnings: Warnings::log(),
+      warnings: Warnings::empty(),
     };
     let mut documents = synthetic_documents();
 
@@ -549,7 +549,7 @@ mod tests {
       cache: Cache::shared(),
       font_families: None,
       lang: None,
-      warnings: Warnings::log(),
+      warnings: Warnings::empty(),
     };
     let frame = |height| {
       PageFrame::resolve(

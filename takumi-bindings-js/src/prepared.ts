@@ -1,4 +1,4 @@
-import type { FetchOptions, ImageFetchCache } from "@takumi-rs/helpers";
+import type { FetchOptions, ImageFetchCache, TakumiWarning } from "@takumi-rs/helpers";
 import { type FailedImage, fetchImages, fetchImagesSettled } from "@takumi-rs/helpers/renderer";
 import type { Fallback, FallbacksLoader } from "./fallbacks";
 import {
@@ -19,7 +19,7 @@ import {
   resolveImageLoaders,
   type WrapperOptions,
 } from "./renderer";
-import { bindingWarnings, type WarningOptions, warnUndrawn } from "./warning";
+import { bindingWarnings, warn, type WarningOptions, warnUndrawn } from "./warning";
 
 /** The binding options that only change how a laid-out page is encoded. */
 type OutputOnly = "format" | "quality" | "lossless" | "dithering" | "drawDebugBorder";
@@ -415,6 +415,43 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   needs: SourceReader,
   fetchMissing: boolean,
 ): Promise<PreparedState<TSource, TLayout>> {
+  // Each read parses the whole source. Report the last pass, including one that fails.
+  const pending: TakumiWarning[] = [];
+  const readWarnings = () => {
+    pending.length = 0;
+    return extras.onWarning ? (warning: TakumiWarning) => pending.push(warning) : undefined;
+  };
+  try {
+    const state = await readResources(
+      registry,
+      source,
+      layout,
+      extras,
+      needs,
+      fetchMissing,
+      readWarnings,
+    );
+    if (!fetchMissing) {
+      // A direct render will report the source diagnostics itself.
+      pending.length = 0;
+    }
+    return state;
+  } finally {
+    for (const { code, message } of pending) {
+      warn(extras.onWarning, code, message);
+    }
+  }
+}
+
+async function readResources<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
+  registry: FontRegistry<TFamily>,
+  source: TSource,
+  layout: TLayout,
+  extras: SourceExtras,
+  needs: SourceReader,
+  fetchMissing: boolean,
+  readWarnings: () => WarningOptions["onWarning"],
+): Promise<PreparedState<TSource, TLayout>> {
   const {
     fonts,
     fontFamilies,
@@ -441,7 +478,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
   };
   let first: Promise<SourceNeeds> | undefined;
   const readNeeds = (input: NeedsRequest) =>
-    needs({ ...input, ...bindingWarnings(onWarning, "needs") }, signal);
+    needs({ ...input, ...bindingWarnings(readWarnings(), "needs") }, signal);
   const read = () => (first ??= Promise.resolve(readNeeds(request)));
   const {
     sources = [],
@@ -561,7 +598,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       (resolved, keys) =>
         needs(
           {
-            ...bindingWarnings(onWarning, "needs"),
+            ...bindingWarnings(readWarnings(), "needs"),
             images: svgs(entries),
             fontFamilies: resolved,
             fontScope: fontScope(keys, failedFontFiles),
@@ -581,7 +618,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
       const reached = await loadReached(
         registry,
         firstReached,
-        (failed) => reread(failed, signal, onWarning),
+        (failed) => reread(failed, signal, readWarnings()),
         {
           tried,
           fetch: fontFileFetch,
@@ -622,7 +659,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
         () =>
           resolvedFonts
             ? readLoaded(kept, fontFamilies)
-            : reread(failedFontFiles, signal, onWarning),
+            : reread(failedFontFiles, signal, readWarnings()),
       );
       const characters = coverage?.missingCharacters ?? [];
       const added = [
@@ -675,7 +712,7 @@ async function collect<TFamily extends RegisteredFamilyLike, TSource, TLayout>(
 
   warnUndrawn(
     settled.coverage?.missingCharacters ?? [],
-    settled.coverage?.unresolvedFamilies ?? [],
+    fetchMissing || !onWarning ? (settled.coverage?.unresolvedFamilies ?? []) : [],
     failedImages,
     onWarning,
   );

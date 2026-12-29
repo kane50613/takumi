@@ -45,7 +45,7 @@
       "entry": ["tests/**/*.test.{ts,tsx}"]
     },
     "takumi-js": {
-      "entry": ["tests/**/*.test.{ts,tsx}", "tests/types/*.{ts,tsx}"],
+      "entry": ["tests/**/*.test.{ts,tsx}", "tests/types/*.{ts,tsx}", "tests/vendor/*.ts"],
       "ignoreUnresolved": ["#backend"]
     },
     "takumi-napi": {

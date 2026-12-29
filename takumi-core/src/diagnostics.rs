@@ -14,10 +14,7 @@ use std::{
 
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
-use crate::{
-  layout::omissions::{element, excerpt, shortened},
-  resources::{font::MISSING_FAMILY_LOG_TARGET, image::MISSING_IMAGE_LOG_TARGET},
-};
+use crate::layout::omissions::{element, excerpt, shortened};
 
 /// Something a render could not draw as its source asks, and went on without. Its text is written
 /// when it is displayed. Clones are the same warning.
@@ -134,9 +131,9 @@ impl WarningCode {
   /// The `log` target a warning of this kind is logged under without a collector.
   fn log_target(self) -> &'static str {
     match self {
-      Self::MissingImage => MISSING_IMAGE_LOG_TARGET,
+      Self::MissingImage => "takumi::image::missing",
       Self::UnknownUtility | Self::UnsupportedCss | Self::InvalidCss => "takumi::style",
-      Self::UnresolvedFontFamily => MISSING_FAMILY_LOG_TARGET,
+      Self::UnresolvedFontFamily => "takumi::font::missing",
       Self::ImageDecodeFailed => "takumi::image",
     }
   }
@@ -156,8 +153,6 @@ impl WarningKind {
     }
   }
 
-  /// The `log` target it goes to without a collector. Loggers leave out [`MISSING_IMAGE_LOG_TARGET`]
-  /// where they say the same themselves, which an empty `src` is not part of.
   fn log_target(&self) -> &'static str {
     match self {
       Self::EmptyImageSource { .. } => "takumi::image",
@@ -300,93 +295,72 @@ impl fmt::Display for WarningKind {
   }
 }
 
-/// Where a call's warnings go: a list the caller gets back, or the logger. A parse or a render
-/// cannot start without one, and clones within the call share it.
+/// The warnings of one call. Clones share the same ordered list.
 #[derive(Clone, Debug)]
-pub struct Warnings(Rc<Receiver>);
+pub struct Warnings(Rc<RefCell<Collection>>);
 
-#[derive(Debug)]
-struct Receiver {
-  /// The warnings so far, none where they go to the logger.
-  list: Option<RefCell<Vec<Warning>>>,
-  /// The subjects and shared warnings already given.
-  seen: RefCell<FxHashSet<u64>>,
+#[derive(Debug, Default)]
+struct Collection {
+  list: Vec<Warning>,
+  seen: FxHashSet<u64>,
 }
 
 impl Warnings {
-  fn new(list: Option<RefCell<Vec<Warning>>>) -> Self {
-    Self(Rc::new(Receiver {
-      list,
-      seen: RefCell::default(),
-    }))
+  /// Start a new list for one call.
+  pub fn empty() -> Self {
+    Self(Rc::new(RefCell::new(Collection::default())))
   }
 
-  /// Send each warning to the logger as it occurs.
-  pub fn log() -> Self {
-    Self::new(None)
-  }
-
-  /// Run `call`, and give back its output with its warnings, in order.
+  /// Return the output and the warnings raised before the call finished.
   pub fn collect<T>(call: impl FnOnce(&Self) -> T) -> (T, Vec<Warning>) {
-    let warnings = Self::new(Some(RefCell::default()));
+    let warnings = Self::empty();
     let output = call(&warnings);
-
-    (output, warnings.take())
+    let list = warnings.take();
+    (output, list)
   }
 
-  fn take(self) -> Vec<Warning> {
-    self.0.list.as_ref().map(RefCell::take).unwrap_or_default()
+  /// Take all warnings collected so far, starting a fresh list for the next call.
+  pub fn take(&self) -> Vec<Warning> {
+    std::mem::take(&mut *self.0.borrow_mut()).list
   }
 
-  /// Whether anyone hears warnings of this code.
-  pub(crate) fn wanted(&self, code: WarningCode) -> bool {
-    self.0.list.is_some() || log::log_enabled!(target: code.log_target(), log::Level::Warn)
-  }
-
-  /// Give this call one warning.
-  pub fn push(&self, kind: WarningKind) {
-    self.deliver(kind.into());
-  }
-
-  /// Give this call the warning `kind` builds, unless it has one about `subject`.
-  #[doc(hidden)]
-  pub fn push_once(&self, subject: impl Hash, kind: impl FnOnce() -> WarningKind) {
-    let subject = FxBuildHasher.hash_one(subject);
-
-    if self.is_new(subject) {
-      self.deliver(Warning::about(Some(subject), kind()));
-    }
-  }
-
-  /// Give this call warnings another call or a cached parse collected, each once.
-  pub fn replay<'w>(&self, warnings: impl IntoIterator<Item = &'w Warning>) {
+  /// Forward the warnings of a Rust entry point to its logger.
+  pub fn logged<T>(call: impl FnOnce(&Self) -> T) -> T {
+    let (result, warnings) = Self::collect(call);
     for warning in warnings {
-      let is_new = match warning.0.subject {
-        Some(subject) => self.is_new(subject),
-        // The list keeps the address taken. The logger prints a shared warning once by itself.
-        None => self.0.list.is_none() || self.is_new(Arc::as_ptr(&warning.0).addr() as u64),
-      };
-
-      if is_new {
-        self.deliver(warning.clone());
+      let target = warning.0.kind.log_target();
+      if log::log_enabled!(target: target, log::Level::Warn) && warning.claim_print() {
+        log::warn!(target: target, "{warning}");
       }
     }
+    result
   }
 
-  fn is_new(&self, identity: u64) -> bool {
-    self.0.seen.borrow_mut().insert(identity)
+  /// Append a warning.
+  pub fn push(&self, kind: WarningKind) {
+    self.0.borrow_mut().list.push(kind.into());
   }
 
-  fn deliver(&self, warning: Warning) {
-    if let Some(list) = &self.0.list {
-      list.borrow_mut().push(warning);
-      return;
+  /// Build the warning only on the first occurrence of its subject.
+  pub fn push_once(&self, subject: impl Hash, kind: impl FnOnce() -> WarningKind) {
+    let subject = FxBuildHasher.hash_one(subject);
+    if self.0.borrow_mut().seen.insert(subject) {
+      let warning = Warning::about(Some(subject), kind());
+      self.0.borrow_mut().list.push(warning);
     }
+  }
 
-    let target = warning.0.kind.log_target();
-
-    if log::log_enabled!(target: target, log::Level::Warn) && warning.claim_print() {
-      log::warn!(target: target, "{warning}");
+  /// Append cached warnings once per call. The list keeps their addresses live.
+  pub fn replay<'w>(&self, warnings: impl IntoIterator<Item = &'w Warning>) {
+    let mut collection = self.0.borrow_mut();
+    for warning in warnings {
+      let id = warning
+        .0
+        .subject
+        .unwrap_or_else(|| Arc::as_ptr(&warning.0).addr() as u64);
+      if collection.seen.insert(id) {
+        collection.list.push(warning.clone());
+      }
     }
   }
 }
@@ -489,7 +463,7 @@ mod tests {
     };
 
     assert_eq!(empty.code(), missing.code());
-    assert_eq!(missing.log_target(), MISSING_IMAGE_LOG_TARGET);
+    assert_eq!(missing.log_target(), "takumi::image::missing");
     assert_ne!(empty.log_target(), missing.log_target());
   }
 

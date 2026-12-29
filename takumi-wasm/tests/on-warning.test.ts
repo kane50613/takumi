@@ -54,3 +54,84 @@ test("a wasm trap during a read leaves no receiver for the next call", async () 
     printed.mockRestore();
   }
 });
+
+test("equal declarations on different elements each warn", async () => {
+  const codes: string[] = [];
+  await renderer.render('<div style="colr:1"></div><p style="colr:1"></p><b style="colr:1"></b>', {
+    ...size,
+    fonts: [],
+    onWarning: ({ code }) => codes.push(code),
+  });
+  expect(codes).toEqual(Array(3).fill("unsupported-css"));
+});
+
+test("cached SVG warnings follow each render's fonts", async () => {
+  const data = await Bun.file(
+    new URL("../../assets/fonts/geist/Geist%5Bwght%5D.woff2", import.meta.url),
+  ).arrayBuffer();
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><text y="20" font-family="Foo">Hi</text></svg>';
+  const node: Node = {
+    type: "image",
+    width: 60,
+    height: 30,
+    src: "data:image/svg+xml," + encodeURIComponent(svg),
+  };
+  for (const first of [true, false]) {
+    const r = new Renderer();
+    const draw = async (loaded: boolean) => {
+      const messages: string[] = [];
+      await r.render(node, {
+        width: 60,
+        height: 30,
+        fonts: loaded ? [{ name: "Foo", data }] : [],
+        onWarning: ({ code, message }) => {
+          if (code === "unresolved-font-family") {
+            messages.push(message);
+          }
+        },
+      });
+      expect(messages).toEqual(loaded ? [] : [expect.stringContaining("Foo")]);
+    };
+    await draw(first);
+    await draw(!first);
+    await Promise.all([draw(true), draw(false)]);
+  }
+});
+
+function twoFrameGif(secondCode: string): Buffer<ArrayBuffer> {
+  const frame = "21f904000a0000002c00000000010001000002";
+  return Buffer.from(
+    "47494638396101000100800000000000ffffff" +
+      frame +
+      "02440100" +
+      frame +
+      "02" +
+      secondCode +
+      "01003b",
+    "hex",
+  );
+}
+
+test("a GIF whose second frame has an invalid code falls back silently", async () => {
+  const data = twoFrameGif("2c");
+  const printed = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await new Renderer().render(
+      { type: "image", src: "cut.gif", width: 24, height: 24 },
+      { ...size, timeMs: 100, images: [{ src: "cut.gif", data }] },
+    );
+    expect(printed).not.toHaveBeenCalled();
+  } finally {
+    printed.mockRestore();
+  }
+});
+
+test("SVG export keeps the first GIF frame at later render times", async () => {
+  const data = twoFrameGif("4c");
+  const node: Node = { type: "image", width: 24, height: 24, src: "two.gif" };
+  const options = { ...size, images: [{ src: "two.gif", data }] };
+  const later = { ...options, timeMs: 100 };
+  expect(await renderer.render(node, later)).not.toEqual(await renderer.render(node, options));
+  expect(await renderer.renderSvg(node, later)).toEqual(await renderer.renderSvg(node, options));
+});

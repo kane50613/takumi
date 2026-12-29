@@ -105,28 +105,12 @@ impl PaintTreeOptions<'_> {
 }
 
 /// What `options.node` needs fetched before it paints; see [`RenderNode::needs`].
-pub fn paint_tree_needs(options: PaintTreeOptions<'_>) -> RenderNeeds {
-  paint_tree_needs_with_warnings(options, &Warnings::log())
-}
-/// Read a paint tree with this call's diagnostics.
-#[doc(hidden)]
-pub fn paint_tree_needs_with_warnings(
-  options: PaintTreeOptions<'_>,
-  warnings: &Warnings,
-) -> RenderNeeds {
+pub fn paint_tree_needs(options: PaintTreeOptions<'_>, warnings: &Warnings) -> RenderNeeds {
   options.into_render_tree(warnings).needs()
 }
 
 /// Lays out `options.node` and records what painting it would draw.
-pub fn paint_tree(options: PaintTreeOptions<'_>) -> Result<PaintTree> {
-  paint_tree_with_warnings(options, &Warnings::log())
-}
-/// Paint with this call's diagnostics.
-#[doc(hidden)]
-pub fn paint_tree_with_warnings(
-  options: PaintTreeOptions<'_>,
-  warnings: &Warnings,
-) -> Result<PaintTree> {
+pub fn paint_tree(options: PaintTreeOptions<'_>, warnings: &Warnings) -> Result<PaintTree> {
   let viewport = options.viewport;
   let root = options.into_render_tree(warnings);
 

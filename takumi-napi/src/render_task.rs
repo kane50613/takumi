@@ -1,6 +1,6 @@
 use napi::bindgen_prelude::*;
 use takumi_core::diagnostics::Warnings;
-use takumi_raster::{render_with_warnings, write_image};
+use takumi_raster::{render, write_image};
 
 use crate::{map_error, render_job::RenderJob, warning::Work};
 
@@ -17,7 +17,7 @@ impl Work for RenderTask {
       .unwrap_or_default()
       .raster(options.quality, options.lossless);
 
-    let image = render_with_warnings(self.0.raster(warnings)?, warnings).map_err(map_error)?;
+    let image = render(self.0.raster(warnings)?, warnings).map_err(map_error)?;
     let Some(format) = format else {
       return Ok(image.into_raw());
     };

@@ -6,12 +6,12 @@
 //! diff` is a real rendering change to review.
 
 use std::{
-  cell::RefCell,
   collections::{HashMap, HashSet},
   fs, iter,
   path::Path,
   sync::Arc,
 };
+use takumi_core::diagnostics::Warnings;
 
 use fdeflate::decompress_to_vec;
 use takumi_core::{
@@ -116,7 +116,7 @@ fn pin_producer(options: &mut PdfOptions<'_>) {
 /// a golden against a second document.
 fn render_pinned(mut options: PdfOptions<'_>) -> Vec<u8> {
   pin_producer(&mut options);
-  render(options).expect("render pdf")
+  render(options, &Warnings::empty()).expect("render pdf")
 }
 
 fn run_pdf_fixture_with(
@@ -130,8 +130,8 @@ fn run_pdf_fixture_with(
   pin_producer(&mut once);
   pin_producer(&mut twice);
 
-  let first = render(once).expect("render pdf fixture");
-  let second = render(twice).expect("render pdf fixture again");
+  let first = render(once, &Warnings::empty()).expect("render pdf fixture");
+  let second = render(twice, &Warnings::empty()).expect("render pdf fixture again");
 
   assert_eq!(first, second, "nondeterministic pdf output for {name}");
   assert!(first.starts_with(b"%PDF-"), "not a pdf: {name}");
@@ -657,7 +657,7 @@ fn page_ranges_drop_destinations_to_dropped_pages() {
       .build();
 
     options.page_ranges = ranges;
-    render(options).expect("render the doc")
+    render(options, &Warnings::empty()).expect("render the doc")
   };
   let full = document(None);
   let first_only = document(Some(vec![PageRange::single(1)]));
@@ -696,7 +696,7 @@ fn page_ranges_selecting_no_page_reject_the_render() {
     to: None,
   }]);
   assert!(matches!(
-    render(options),
+    render(options, &Warnings::empty()),
     Err(PdfError::PageRangesOutOfBounds(1))
   ));
 }
@@ -1099,6 +1099,7 @@ fn a_table_header_repeats_on_every_page() {
         .tagged(Tagging::Off)
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render table")
   };
@@ -1145,6 +1146,7 @@ fn content_beside_a_table_does_not_replay_with_its_header() {
         .tagged(Tagging::Off)
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render table")
   };
@@ -1174,6 +1176,7 @@ fn a_tagged_rowspan_stays_in_its_row_group() {
       .tagged(Tagging::On)
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render table");
 
@@ -1210,6 +1213,7 @@ fn a_header_rowspan_stays_in_its_row_group() {
         .tagged(Tagging::Off)
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render table")
   };
@@ -1249,6 +1253,7 @@ fn a_top_caption_does_not_repeat_with_the_header() {
         .tagged(Tagging::Off)
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render table")
   };
@@ -1287,6 +1292,7 @@ fn a_repeated_table_header_replays_as_an_artifact() {
       .tagged(Tagging::On)
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("render tagged table");
 
@@ -1333,6 +1339,7 @@ fn an_image_in_a_repeated_table_header_is_tagged_once() {
       .tagged(Tagging::On)
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("render tagged table");
 
@@ -1443,6 +1450,7 @@ fn paged_widow_orphan_control() {
       .page(page())
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render relaxed variant");
 
@@ -1553,6 +1561,7 @@ fn break_after_a_padded_box_cuts_once() {
       .page(PageOptions::A4)
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the doc");
 
@@ -1602,6 +1611,7 @@ fn a_forced_break_on_a_node_that_opens_a_page_adds_no_empty_page() {
         .page(page())
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render the doc")
   };
@@ -1708,7 +1718,8 @@ fn a_flex_gap_at_a_page_break_is_left_out() {
 #[test]
 fn forced_breaks_beside_spacing_break_as_blink_separates_them() {
   let fonts = fonts();
-  let render_with = |source: &str| render(a4_options(source, &fonts)).expect("render the doc");
+  let render_with =
+    |source: &str| render(a4_options(source, &fonts), &Warnings::empty()).expect("render the doc");
   let leading = render_with(
     r#"<div style="display: flex; flex-direction: column;">
       <div style="display: flex; margin-top: 16px; break-before: page;">One</div>
@@ -1769,6 +1780,7 @@ fn trailing_padding_past_the_page_end_goes_to_the_next_page() {
       .page(page)
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the doc");
 
@@ -1864,7 +1876,8 @@ fn wrapping_toc_document(cells: [&str; 8]) -> String {
 #[test]
 fn target_counters_settle_after_they_move_their_own_page() {
   let hooked = wrapping_toc_document([r#"<span class="targetPageNumber"></span>"#; 8]);
-  let pdf = render(toc_options(&hooked, &fonts())).expect("render wrapping toc");
+  let pdf =
+    render(toc_options(&hooked, &fonts()), &Warnings::empty()).expect("render wrapping toc");
   // The first pass numbers a contents page one line per entry, which puts the
   // sections on pages 2 to 9. Those numbers wrap the entries, and the second
   // pass has to renumber them from the taller contents page.
@@ -1878,7 +1891,8 @@ fn target_counters_settle_after_they_move_their_own_page() {
     "<span>9</span>",
     "<span>10</span>",
   ]);
-  let expected = render(toc_options(&numbered, &fonts())).expect("render numbered wrapping toc");
+  let expected = render(toc_options(&numbered, &fonts()), &Warnings::empty())
+    .expect("render numbered wrapping toc");
 
   assert_eq!(pdf, expected, "target counters did not settle after rewrap");
 }
@@ -1904,6 +1918,7 @@ fn a_fractional_column_paints_the_lines_layout_reserved() {
       .viewport(Viewport::new((800, None)))
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("measure the doc");
   let reserved = (size.height / 16.5).round() as usize;
@@ -1913,6 +1928,7 @@ fn a_fractional_column_paints_the_lines_layout_reserved() {
       .page(PageOptions::A4)
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the doc");
   let mut baselines: Vec<String> = content_lines(&pdf)
@@ -1961,9 +1977,11 @@ fn an_inline_page_counter_follows_the_flow_that_precedes_it() {
     )
   };
   let hooked = document(r#"<span class="pageNumber"></span>"#);
-  let pdf = render(a4_options(&hooked, &fonts())).expect("render the hooked document");
+  let pdf =
+    render(a4_options(&hooked, &fonts()), &Warnings::empty()).expect("render the hooked document");
   let numbered = document("2");
-  let expected = render(a4_options(&numbered, &fonts())).expect("render the numbered document");
+  let expected = render(a4_options(&numbered, &fonts()), &Warnings::empty())
+    .expect("render the numbered document");
 
   assert_eq!(
     pdf, expected,
@@ -1971,8 +1989,9 @@ fn an_inline_page_counter_follows_the_flow_that_precedes_it() {
   );
 
   let hooked = transformed(r#"<span class="pageNumber"></span>"#);
-  let pdf = render(a4_options(&hooked, &fonts())).expect("render the transformed document");
-  let expected = render(a4_options(&transformed("2"), &fonts()))
+  let pdf = render(a4_options(&hooked, &fonts()), &Warnings::empty())
+    .expect("render the transformed document");
+  let expected = render(a4_options(&transformed("2"), &fonts()), &Warnings::empty())
     .expect("render the numbered transformed document");
 
   assert_eq!(
@@ -1997,12 +2016,13 @@ fn a_repeated_table_header_does_not_move_the_counters_after_it() {
       </table>"#
     )
   };
-  let pdf = render(a4_options(
-    &document(r#"<span class="pageNumber"></span>"#),
-    &fonts(),
-  ))
+  let pdf = render(
+    a4_options(&document(r#"<span class="pageNumber"></span>"#), &fonts()),
+    &Warnings::empty(),
+  )
   .expect("render the hooked table");
-  let expected = render(a4_options(&document("1"), &fonts())).expect("render the numbered table");
+  let expected = render(a4_options(&document("1"), &fonts()), &Warnings::empty())
+    .expect("render the numbered table");
 
   assert!(page_count(&pdf) > 1, "the table did not paginate");
   assert_eq!(
@@ -2030,9 +2050,11 @@ fn a_page_counter_renumbers_the_target_it_moves() {
     r#"<span class="pageNumber"></span>"#,
     r#"<span class="targetPageNumber"></span>"#,
   );
-  let pdf = render(toc_options(&hooked, &fonts())).expect("render the hooked document");
+  let pdf =
+    render(toc_options(&hooked, &fonts()), &Warnings::empty()).expect("render the hooked document");
   let numbered = document("<span>1</span>", "<span>2</span>");
-  let expected = render(toc_options(&numbered, &fonts())).expect("render the numbered document");
+  let expected = render(toc_options(&numbered, &fonts()), &Warnings::empty())
+    .expect("render the numbered document");
 
   assert_eq!(
     pdf, expected,
@@ -2060,6 +2082,7 @@ fn target_counter_in_a_band_drops_its_placeholder() {
         .footer(from_html(&footer, FromHtmlOptions::default()).expect("parse band"))
         .fonts(fonts)
         .build(),
+      &Warnings::empty(),
     )
   };
   let fonts = fonts();
@@ -2079,11 +2102,13 @@ fn target_counter_without_a_target_renders_empty() {
   let dangling = toc_document([r#"<span class="targetPageNumber"></span>"#; 3])
     .replace("#alpha", "#missing")
     .replace("#beta", "#missing-too");
-  let pdf = render(toc_options(&dangling, &fonts())).expect("render dangling toc");
+  let pdf =
+    render(toc_options(&dangling, &fonts()), &Warnings::empty()).expect("render dangling toc");
   let blank = toc_document(["<span></span>", "<span></span>", "<span>4</span>"])
     .replace("#alpha", "#missing")
     .replace("#beta", "#missing-too");
-  let expected = render(toc_options(&blank, &fonts())).expect("render blank toc");
+  let expected =
+    render(toc_options(&blank, &fonts()), &Warnings::empty()).expect("render blank toc");
 
   assert_eq!(
     pdf, expected,
@@ -2486,6 +2511,7 @@ fn svg_color_filter_leaves_masks_alone() {
       .viewport(Viewport::new((64, 64)))
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("render svg mask fixture");
 
@@ -2942,6 +2968,7 @@ fn tagging_a_long_table_stays_small() {
         .fonts(&fonts())
         .tagged(tagging)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render the table")
     .len()
@@ -3859,7 +3886,9 @@ fn content_moved_past_the_last_page_adds_pages() {
   }
 
   let fonts = fonts();
-  let pages = |html: &str| page_count(&render(options(html, &fonts)).expect("render the document"));
+  let pages = |html: &str| {
+    page_count(&render(options(html, &fonts), &Warnings::empty()).expect("render the document"))
+  };
   let lead = r#"<div style="height: 60px; background: #ddd"></div>"#;
   let transformed = format!(
     r#"{lead}<div style="height: 30px; background: #f87171; transform: translateY(120px)"></div>"#
@@ -4016,6 +4045,7 @@ fn an_overflowing_inline_block_emits_its_text_once() {
         })
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render the doc");
 
@@ -4049,6 +4079,7 @@ fn a_glyph_taller_than_a_page_runs_on_as_outlines() {
       })
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the doc");
 
@@ -4207,6 +4238,7 @@ fn a_link_target_without_meaning_still_gets_an_element() {
         })
         .fonts(&fonts())
         .build(),
+      &Warnings::empty(),
     )
     .expect("render anchor doc");
 
@@ -4250,6 +4282,7 @@ fn root_matches_the_html_element() {
         .page(PageOptions::A4)
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render the document");
     let haystack = inflated_text(&pdf);
@@ -4281,6 +4314,7 @@ fn a_clipped_away_line_reaches_no_page() {
       .page(PageOptions::A4)
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("render clipped doc");
   let haystack = inflated_text(&pdf);
@@ -4612,6 +4646,7 @@ fn invalid_xmp_schema_rejects() {
       .fonts(&fonts())
       .metadata(metadata)
       .build(),
+    &Warnings::empty(),
   );
 
   assert!(matches!(result, Err(PdfError::InvalidXmpSchema(prefix)) if prefix == "1fx bad"));
@@ -4642,6 +4677,7 @@ fn uncovered_character_stops_the_render() {
         .viewport(Viewport::new((200, 100)))
         .fonts(&latin_only)
         .build(),
+      &Warnings::empty(),
     )
   };
 
@@ -4663,6 +4699,7 @@ fn uncovered_character_renders_under_an_uncovered_text_policy() {
         .fonts(&latin_only)
         .uncovered_text(policy)
         .build(),
+      &Warnings::empty(),
     )
   };
 
@@ -4717,6 +4754,7 @@ fn a_missing_glyph_reads_as_its_text() {
         .fonts(&fonts)
         .uncovered_text(UncoveredText::Placeholder)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render a missing glyph");
 
@@ -4738,6 +4776,7 @@ fn a_control_character_satisfies_every_standard() {
         .uncovered_text(policy)
         .standard(PdfStandard::A2b)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render a control character as PDF/A-2b");
 
@@ -4760,6 +4799,7 @@ fn a_forbidden_placeholder_names_the_standard() {
         .standard(standard)
         .tagged(tagged)
         .build(),
+      &Warnings::empty(),
     )
   };
 
@@ -4786,6 +4826,7 @@ fn a_forbidden_placeholder_names_the_standard() {
         .uncovered_text(UncoveredText::Blank)
         .standard(PdfStandard::A2b)
         .build(),
+      &Warnings::empty()
     )
     .is_ok(),
     "the blank policy should satisfy PDF/A-2b"
@@ -4806,6 +4847,7 @@ fn an_uncovered_mark_survives_in_the_text_layer() {
       .fonts(&latin_only)
       .uncovered_text(UncoveredText::Blank)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render without the mark's glyph");
 
@@ -4815,6 +4857,7 @@ fn an_uncovered_mark_survives_in_the_text_layer() {
       .viewport(Viewport::new((200, 100)))
       .fonts(&latin_only)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the letter alone");
 
@@ -4925,6 +4968,7 @@ fn attachments() {
       .attachments(vec![attachment(), attachment()])
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   );
 
   assert!(matches!(duplicate, Err(PdfError::DuplicateAttachment(name)) if name == "factur-x.xml"));
@@ -4939,6 +4983,7 @@ fn attachments() {
       }])
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   );
 
   assert!(matches!(invalid_mime, Err(PdfError::InvalidMimeType(mime)) if mime == "not-a-mime"));
@@ -4955,6 +5000,7 @@ fn attachments() {
       .attachments(vec![attachment()])
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   );
 
   assert!(
@@ -4981,6 +5027,7 @@ fn attachments() {
         .attachments(vec![stripped])
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     );
 
     assert!(
@@ -4997,6 +5044,7 @@ fn attachments() {
       .attachments(vec![attachment()])
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   );
 
   assert!(
@@ -5039,6 +5087,7 @@ fn list_marker_pagination() {
       .tagged(Tagging::Off)
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render markerless list");
 
@@ -5108,6 +5157,7 @@ fn inline_box_pagination() {
         .tagged(Tagging::Off)
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render paragraph doc")
   };
@@ -5148,6 +5198,7 @@ fn an_uppercase_list_item_renders_tagged() {
       .tagged(Tagging::On)
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("render uppercase list item tagged");
 
@@ -5177,6 +5228,7 @@ fn a_programmatic_list_item_reads_its_marker_first() {
       .tagged(Tagging::On)
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("render");
   let haystack = inflated_text(&pdf);
@@ -5209,6 +5261,7 @@ fn a_float_breaks_only_when_it_does_not_fit_its_page() {
         .tagged(Tagging::Off)
         .fonts(&fonts)
         .build(),
+      &Warnings::empty(),
     )
     .expect("render float doc");
 
@@ -5383,6 +5436,7 @@ fn a_nonconforming_document_names_each_rule_it_breaks() {
       .page(PageOptions::A4)
       .tagged(Tagging::Ua1)
       .build(),
+    &Warnings::empty(),
   );
   let message = result.expect_err("breaks PDF/UA-1").to_string();
 
@@ -5689,6 +5743,7 @@ fn a_link_on_a_table_row_or_row_group_joins_the_structure_tree() {
           })
           .fonts(&fonts())
           .build(),
+        &Warnings::empty(),
       )
       .unwrap_or_else(|error| panic!("a link on <{tag}> failed to render: {error}"));
       let haystack = inflated_text(&pdf);
@@ -5840,6 +5895,7 @@ fn tagged_ua2_needs_lang() {
       })
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect_err("a document without a language cannot claim PDF/UA-2");
 
@@ -6150,6 +6206,7 @@ fn measure_band_at_page_width() {
       .page(PageOptions::A4)
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("measure band");
 
@@ -6175,6 +6232,7 @@ fn measure_reports_content_width() {
       .page(PageOptions::A4)
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("measure at page");
 
@@ -6186,6 +6244,7 @@ fn measure_reports_content_width() {
       .viewport(Viewport::new((600, Some(400))))
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("measure at viewport");
 
@@ -6207,6 +6266,7 @@ fn measure_blockifies_the_root_node() {
       .viewport(Viewport::new((600, Some(300))))
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("measure the inline root");
 
@@ -6228,6 +6288,7 @@ fn measure_encloses_a_float_in_the_root_node() {
       .viewport(Viewport::new((600, Some(300))))
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("measure the floating content");
 
@@ -6251,6 +6312,7 @@ fn measure_viewport_and_missing_viewport() {
       .viewport(Viewport::new((120, None)))
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("measure at viewport");
   let wide = measure(
@@ -6259,12 +6321,17 @@ fn measure_viewport_and_missing_viewport() {
       .viewport(Viewport::new((600, None)))
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("measure at wide viewport");
 
   assert!(narrow.height > wide.height);
   assert!(
-    measure(MeasureOptions::builder().node(node()).fonts(&fonts).build()).is_err(),
+    measure(
+      MeasureOptions::builder().node(node()).fonts(&fonts).build(),
+      &Warnings::empty()
+    )
+    .is_err(),
     "expected MissingViewport"
   );
 }
@@ -6758,6 +6825,7 @@ fn counter_style_needs_a_covering_font() {
         })
         .fonts(fonts)
         .build(),
+      &Warnings::empty(),
     )
   };
   let latin = {
@@ -6846,6 +6914,7 @@ fn a_ranged_subset_keeps_a_latin_run_whole() {
       .page(PageOptions::A4)
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the ranged family");
 
@@ -6933,6 +7002,7 @@ fn a_clustered_glyph_maps_to_its_own_character() {
       .viewport(Viewport::new((240, 48)))
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the decomposed letters");
   let haystack = inflated_text(&pdf);
@@ -6975,6 +7045,7 @@ fn a_glyph_without_a_codepoint_maps_to_the_rest_of_its_cluster() {
       .viewport(Viewport::new((240, 48)))
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the reordered cluster");
   let haystack = inflated_text(&pdf);
@@ -7103,6 +7174,7 @@ fn the_producer_carries_the_crate_version() {
       .viewport(Viewport::new((80, 80)))
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the doc");
   let haystack = inflated_text(&pdf);
@@ -7122,45 +7194,23 @@ fn the_producer_carries_the_crate_version() {
   );
 }
 
-/// Keeps this thread's warnings. It is the test binary's only logger.
-struct Warnings;
-
-thread_local! {
-  static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-impl log::Log for Warnings {
-  fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-    metadata.level() <= log::Level::Warn
-  }
-
-  fn log(&self, record: &log::Record<'_>) {
-    if self.enabled(record.metadata()) {
-      WARNINGS.with_borrow_mut(|warnings| warnings.push(record.args().to_string()));
-    }
-  }
-
-  fn flush(&self) {}
-}
-
 fn render_filtered(filter: &str) -> (Vec<u8>, Vec<String>) {
-  log::set_logger(&Warnings).ok();
-  log::set_max_level(log::LevelFilter::Warn);
-  WARNINGS.take();
-
   let cell = format!(
     r#"<div style="filter: {filter}; width: 40px; height: 40px; background: #c33;"></div>"#
   );
   let doc = format!("<div>{cell}{cell}</div>");
-  let pdf = render_pinned(
-    PdfOptions::builder()
-      .node(from_html(&doc, FromHtmlOptions::default()).expect("parse the doc"))
-      .viewport(Viewport::new((80, 80)))
-      .fonts(&fonts())
-      .build(),
-  );
-
-  (pdf, WARNINGS.take())
+  let fonts = fonts();
+  let mut options = PdfOptions::builder()
+    .node(from_html(&doc, FromHtmlOptions::default()).expect("parse the doc"))
+    .viewport(Viewport::new((80, 80)))
+    .fonts(&fonts)
+    .build();
+  pin_producer(&mut options);
+  let (pdf, warnings) = Warnings::collect(|warnings| render(options, warnings));
+  (
+    pdf.expect("render pdf"),
+    warnings.iter().map(ToString::to_string).collect(),
+  )
 }
 
 #[test]
@@ -7226,6 +7276,7 @@ fn an_undecodable_image_stops_the_render() {
       .images(HashMap::from([("broken".into(), source)]))
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect_err("a broken image should stop the render");
 
@@ -7485,6 +7536,7 @@ fn scaled_overflow_clip_keeps_what_it_shows() {
       })
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the doc");
 
@@ -7516,6 +7568,7 @@ fn paged_inline_span_background_paints_once() {
       })
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the doc");
   let haystack = inflated_text(&pdf);
@@ -7594,6 +7647,7 @@ fn a_box_at_the_top_of_a_page_paints_only_on_that_page() {
       })
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("render the doc");
 
@@ -7778,6 +7832,7 @@ fn a_table_taller_than_one_grid_keeps_every_row() {
       .viewport(Viewport::new((100, 100)))
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   )
   .expect("measure table");
 
@@ -8378,6 +8433,7 @@ fn png_claiming_billions_of_pixels_renders_without_it() {
       .viewport(Viewport::new((200, 200)))
       .fonts(&fonts)
       .build(),
+    &Warnings::empty(),
   );
 
   assert!(pdf.is_ok(), "{:?}", pdf.err());
@@ -8656,6 +8712,7 @@ fn render_styled_paragraph(html: &str, css: &str, page: PageOptions) -> Vec<u8> 
       .tagged(Tagging::On)
       .fonts(&fonts())
       .build(),
+    &Warnings::empty(),
   )
   .expect("render generated content")
 }

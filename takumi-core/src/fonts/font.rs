@@ -25,7 +25,7 @@ impl Font {
     let fallback_list = Rc::new(FontFallbackList::new(
       fonts,
       &description.fallback,
-      &Warnings::log(),
+      &Warnings::empty(),
     ));
 
     Self {

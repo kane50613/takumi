@@ -572,7 +572,10 @@ mod tests {
       .node(node)
       .fonts(&fonts)
       .build();
-    Ok(render(options)?)
+    Ok(render(
+      options,
+      &takumi_core::diagnostics::Warnings::empty(),
+    )?)
   }
 
   #[test]
@@ -651,6 +654,7 @@ mod tests {
         .node(node)
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )?;
 
     assert_eq!(image.get_pixel(8999, 50)[..3], [0, 0, 0]);

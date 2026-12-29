@@ -86,7 +86,7 @@ export class Renderer {
 
   /** Reads what `source` needs under `options`, then loads its font subsets and fetches its images. */
   prepare(source: Node | string, options?: PrepareOptions): Promise<PreparedSource> {
-    const { extras, layout } = splitExtras(withWarnings(options ?? {}));
+    const { extras, layout } = splitExtras(options ?? {});
     const native = toNativeSource(source);
 
     return prepareSource(this.fonts, native, layout, extras, (request) =>
@@ -183,7 +183,7 @@ export class Renderer {
 
   /** Reads what every scene needs under `options`, then loads their font subsets and fetches their images. */
   prepareAnimation(options: PrepareAnimationOptions): Promise<PreparedAnimation> {
-    return this.readAnimation(withWarnings(options), prepareSource);
+    return this.readAnimation(options, prepareSource);
   }
 
   renderAnimation(
@@ -196,7 +196,7 @@ export class Renderer {
     options: WarningOptions & { signal?: AbortSignal } = {},
   ): Promise<Uint8Array<ArrayBuffer>> {
     const input = source instanceof Prepared ? source : withWarnings(source, "renderAnimation");
-    const call = input instanceof Prepared ? withWarnings(options) : input;
+    const call = input instanceof Prepared ? options : input;
     const prepared =
       input instanceof Prepared ? input : await this.readAnimation(input, readSource);
 

@@ -249,7 +249,7 @@ impl StyleSheet {
 
   /// Extends the stylesheet with keyframes.
   pub fn extend_keyframes(&mut self, keyframes: Vec<KeyframesRule>) {
-    self.extend_keyframes_with_warnings(keyframes, &Warnings::log());
+    Warnings::logged(|warnings| self.extend_keyframes_with_warnings(keyframes, warnings));
   }
 
   /// Like [`Self::extend_keyframes`], giving the keyframes' warnings to this call.
@@ -271,7 +271,7 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Self::parse_with_mode(stylesheets, false, &Warnings::log())
+    Warnings::logged(|warnings| Self::parse_with_mode(stylesheets, false, warnings))
   }
 
   /// Parses a list of stylesheets while discarding invalid rules.
@@ -280,7 +280,9 @@ impl StyleSheet {
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
   {
-    Self::parse_with_mode(stylesheets, true, &Warnings::log()).unwrap_or_default()
+    Warnings::logged(|warnings| {
+      Self::parse_with_mode(stylesheets, true, warnings).unwrap_or_default()
+    })
   }
 
   /// Parses a list of owned stylesheets while discarding invalid rules.

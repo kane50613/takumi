@@ -99,7 +99,7 @@ impl<B> Document<B> {
     let options = self.options;
     let (viewport, page) = options.geometry()?;
 
-    takumi_pdf::render_with_warnings(
+    takumi_pdf::render(
       PdfOptions {
         viewport,
         fonts,
@@ -149,7 +149,7 @@ impl<B> Document<B> {
   ) -> Result<MeasuredSize, String> {
     let options = measure_options(self.node, self.options, fonts, cache, warnings)?;
 
-    takumi_pdf::measure_with_warnings(options, warnings).map_err(|error| error.to_string())
+    takumi_pdf::measure(options, warnings).map_err(|error| error.to_string())
   }
 
   /// The images the document and its bands look up, and the pending fonts their text loads.
@@ -191,7 +191,7 @@ impl<B> Document<B> {
 
     once(main)
       .chain(bands)
-      .map(|options| takumi_pdf::needs_with_warnings(options, warnings))
+      .map(|options| takumi_pdf::needs(options, warnings))
       .collect::<Result<RenderNeeds, _>>()
       .map_err(|error| error.to_string())
   }

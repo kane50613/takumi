@@ -13,7 +13,7 @@ use super::{
   simple_font_data::SimpleFontData,
 };
 use crate::{
-  diagnostics::{WarningCode, WarningKind, Warnings},
+  diagnostics::{WarningKind, Warnings},
   resources::font::{Fonts, MatchedFace},
   style::{FontFamilyToken, GenericFamilyType},
 };
@@ -132,21 +132,19 @@ impl FontFallbackList {
       has_pending_faces: fonts.has_pending_faces(),
     };
 
-    if warnings.wanted(WarningCode::UnresolvedFontFamily) {
-      Self::log_missing_families(
-        warnings,
-        fonts,
-        key,
-        list.primary_simple_font_data().as_deref(),
-      );
-    }
+    Self::report_missing_families(
+      warnings,
+      fonts,
+      key,
+      list.primary_simple_font_data().as_deref(),
+    );
 
     list
   }
 
   /// Logs the families `key` names that no loaded face has: the first, the one the style asks
   /// for, as a warning, and the rest at debug level with the family text falls back to.
-  fn log_missing_families(
+  fn report_missing_families(
     warnings: &Warnings,
     fonts: &Fonts,
     key: &FontFallbackKey,

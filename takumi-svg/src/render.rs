@@ -80,12 +80,7 @@ pub struct SvgOptions<'g> {
 }
 
 /// Renders a node tree to a vector SVG string.
-pub fn render(options: SvgOptions<'_>) -> Result<String> {
-  render_with_warnings(options, &Warnings::log())
-}
-/// Render with the current call's diagnostics.
-#[doc(hidden)]
-pub fn render_with_warnings(options: SvgOptions<'_>, warnings: &Warnings) -> Result<String> {
+pub fn render(options: SvgOptions<'_>, warnings: &Warnings) -> Result<String> {
   let viewport = options.viewport;
 
   let context = RenderContext::builder()
@@ -1125,6 +1120,7 @@ mod tests {
         .viewport(Viewport::new((300, 200)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .expect("renders");
     assert_tags_close(&svg);
@@ -1145,6 +1141,7 @@ mod tests {
         .viewport(Viewport::new((120, 80)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
@@ -1175,6 +1172,7 @@ mod tests {
         .viewport(Viewport::new((32, 32)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let embedded = markup.replacen("<svg", r#"<svg color="rgb(0, 0, 255)""#, 1);
@@ -1200,6 +1198,7 @@ mod tests {
         .viewport(Viewport::new((8, 8)))
         .fonts(&fonts)
         .build(),
+      &takumi_core::diagnostics::Warnings::empty(),
     )
     .unwrap();
     let definition = svg
@@ -1229,6 +1228,7 @@ mod tests {
           .viewport(Viewport::new((16, 8)))
           .fonts(&fonts)
           .build(),
+        &takumi_core::diagnostics::Warnings::empty(),
       )
       .unwrap()
     };

@@ -47,7 +47,15 @@ fn gif_transparency_past_256_colors() {
   let ImageSource::Animated(gif) = ImageSource::from_bytes(&bytes).unwrap() else {
     panic!("expected an animation");
   };
-  let decoded = gif.frame_at_time_covering(0, SIZE, SIZE, ImageScalingAlgorithm::Auto);
+  let decoded = gif
+    .sample(
+      0,
+      SIZE,
+      SIZE,
+      ImageScalingAlgorithm::Auto,
+      &takumi_core::diagnostics::Warnings::empty(),
+    )
+    .0;
   let decoded_alpha: Vec<u8> = decoded
     .data()
     .as_chunks::<4>()

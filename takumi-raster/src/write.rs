@@ -883,16 +883,6 @@ pub fn write_animation<W: Write>(
   fps: u32,
   format: AnimationFormat,
   destination: &mut W,
-) -> Result<()> {
-  write_animation_with_warnings(scenes, fps, format, destination, &Warnings::log())
-}
-/// Encode with a single ordered diagnostic stream across worker batches.
-#[doc(hidden)]
-pub fn write_animation_with_warnings<W: Write>(
-  scenes: &[SequentialScene<'_>],
-  fps: u32,
-  format: AnimationFormat,
-  destination: &mut W,
   warnings: &Warnings,
 ) -> Result<()> {
   let max_fps = format.max_fps();

@@ -64,7 +64,7 @@ struct Caches {
   #[cfg(feature = "svg")]
   pictures: KindStore<Arc<SvgPicture>>,
   #[cfg(feature = "svg")]
-  host_reads: KindStore<(HostReads, Vec<Warning>)>,
+  host_reads: KindStore<HostReads>,
   stylesheets: KindStore<(Arc<StyleSheet>, Vec<Warning>)>,
   tailwind: TailwindCache,
   glyphs: GlyphCache,
@@ -172,7 +172,7 @@ impl Cache {
   /// The image `bytes` hold, decoded once across concurrent misses, and kept unless `mode` is
   /// [`ImageCacheMode::None`].
   pub fn decode_image(&self, bytes: &[u8], mode: ImageCacheMode) -> ImageResult {
-    self.decode_image_with_warnings(bytes, mode, &Warnings::log())
+    Warnings::logged(|warnings| self.decode_image_with_warnings(bytes, mode, warnings))
   }
 
   /// Decode an image and replay the CSS diagnostics of a cached SVG.
@@ -212,7 +212,7 @@ impl Cache {
 
   /// The stylesheet `sources` parse to, parsed once across renders that send the same CSS.
   pub fn parse_stylesheet(&self, sources: Vec<String>) -> Arc<StyleSheet> {
-    self.parse_stylesheet_with_warnings(sources, &Warnings::log())
+    Warnings::logged(|warnings| self.parse_stylesheet_with_warnings(sources, warnings))
   }
 
   /// Parse or reuse a sheet and replay its diagnostics into this call.
@@ -269,7 +269,7 @@ impl Cache {
       .unwrap_or_else(|never| match never {})
   }
 
-  /// What the layout of the SVG source `source` at `viewport` read from its host and warned of, once one said,
+  /// What the layout of the SVG source `source` at `viewport` read from its host, once one said,
   /// for the content of an `svg` element when `svg_element`.
   #[cfg(feature = "svg")]
   pub(crate) fn host_reads(
@@ -277,14 +277,14 @@ impl Cache {
     source: u64,
     viewport: Size<f32>,
     svg_element: bool,
-  ) -> Option<(HostReads, Vec<Warning>)> {
+  ) -> Option<HostReads> {
     self
       .0
       .host_reads
       .get(host_reads_key(source, viewport, svg_element))
   }
 
-  /// Keeps what the layout of the SVG source `source` at `viewport` read from its host and warned of, for the
+  /// Keeps what the layout of the SVG source `source` at `viewport` read from its host, for the
   /// content of an `svg` element when `svg_element`.
   #[cfg(feature = "svg")]
   pub(crate) fn keep_host_reads(
@@ -293,13 +293,10 @@ impl Cache {
     viewport: Size<f32>,
     svg_element: bool,
     reads: HostReads,
-    warnings: Vec<Warning>,
   ) {
-    let bytes = HOST_READS_BYTES + warnings.iter().map(Warning::heap_bytes).sum::<usize>();
-
     self.0.host_reads.insert(
       host_reads_key(source, viewport, svg_element),
-      Weighed::new((reads, warnings), bytes),
+      Weighed::new(reads, HOST_READS_BYTES),
     );
   }
 
@@ -905,7 +902,7 @@ kinds! {
   #[cfg(feature = "svg")]
   Picture(u64) => Arc<SvgPicture>, Other;
   #[cfg(feature = "svg")]
-  HostReads(HostReadsKey) => (HostReads, Vec<Warning>), Other;
+  HostReads(HostReadsKey) => HostReads, Other;
   Stylesheet(u64) => (Arc<StyleSheet>, Vec<Warning>), Other;
   Tailwind(u64) => CompiledClasses, Other;
   Glyph(GlyphKey) => CachedGlyph, Glyphs;
@@ -917,8 +914,7 @@ kinds! {
 
 /// The bytes one entry of what SVG layouts read holds, its key and bookkeeping included.
 #[cfg(feature = "svg")]
-const HOST_READS_BYTES: usize =
-  size_of::<(HostReadsKey, HostReads, Vec<Warning>)>() + ENTRY_OVERHEAD;
+const HOST_READS_BYTES: usize = size_of::<(HostReadsKey, HostReads)>() + ENTRY_OVERHEAD;
 
 /// An SVG source, the bits of the width and height of a viewport it is laid out at, and whether it
 /// is the content of an `svg` element, which passes the host's `color` in.

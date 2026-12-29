@@ -23,7 +23,6 @@ pdf-writer.workspace = true
 rustc-hash.workspace = true
 siphasher.workspace = true
 skrifa.workspace = true
-log.workspace = true
 xmp-writer.workspace = true
 yoke.workspace = true
 zlib-rs.workspace = true

@@ -434,7 +434,15 @@ pub(crate) mod tests {
       assert_eq!(rest[8], 0x2c);
       let delay = u16::from_le_bytes([rest[4], rest[5]]);
       let rect = [9, 11, 13, 15].map(|i| u16::from_le_bytes([rest[i], rest[i + 1]]));
-      let image = gif.frame_at_time_covering(time, width, height, ImageScalingAlgorithm::Auto);
+      let image = gif
+        .sample(
+          time,
+          width,
+          height,
+          ImageScalingAlgorithm::Auto,
+          &takumi_core::diagnostics::Warnings::empty(),
+        )
+        .0;
       shown.push(Shown {
         rect,
         delay,

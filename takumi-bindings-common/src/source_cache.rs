@@ -80,16 +80,16 @@ mod tests {
     };
 
     cache
-      .parse(SourceKind::Json, "a", &Warnings::log(), parse)
+      .parse(SourceKind::Json, "a", &Warnings::empty(), parse)
       .unwrap();
     cache
-      .parse(SourceKind::Json, "a", &Warnings::log(), parse)
+      .parse(SourceKind::Json, "a", &Warnings::empty(), parse)
       .unwrap();
     cache
-      .parse(SourceKind::Html, "a", &Warnings::log(), parse)
+      .parse(SourceKind::Html, "a", &Warnings::empty(), parse)
       .unwrap();
     cache
-      .parse(SourceKind::Json, "b", &Warnings::log(), parse)
+      .parse(SourceKind::Json, "b", &Warnings::empty(), parse)
       .unwrap();
 
     assert_eq!(parses.get(), 3);

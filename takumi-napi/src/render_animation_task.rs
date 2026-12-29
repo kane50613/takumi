@@ -10,7 +10,7 @@ use takumi_bindings_common::{
   stylesheet,
 };
 use takumi_core::{Fonts, diagnostics::Warnings};
-use takumi_raster::{RenderOptions, SequentialScene, write_animation_with_warnings};
+use takumi_raster::{RenderOptions, SequentialScene, write_animation};
 
 use crate::{
   NodeSource, deserialize_with_tracing, map_error,
@@ -124,8 +124,7 @@ impl Work for RenderAnimationTask {
       .collect::<Vec<_>>();
     let mut buffer = Vec::new();
 
-    write_animation_with_warnings(&scenes, fps, format, &mut buffer, warnings)
-      .map_err(map_error)?;
+    write_animation(&scenes, fps, format, &mut buffer, warnings).map_err(map_error)?;
 
     Ok(buffer)
   }

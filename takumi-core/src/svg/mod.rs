@@ -118,12 +118,7 @@ pub(crate) struct SvgDocument {
 
 impl SvgDocument {
   /// Parses SVG markup, whose root must be an `svg` element.
-  #[cfg(any(test, feature = "svg-raster"))]
-  pub(crate) fn parse(markup: &str) -> Result<Self, ImageError> {
-    Self::parse_with_warnings(markup, &Warnings::log())
-  }
-
-  pub(crate) fn parse_with_warnings(markup: &str, warnings: &Warnings) -> Result<Self, ImageError> {
+  pub(crate) fn parse(markup: &str, warnings: &Warnings) -> Result<Self, ImageError> {
     let dom = parse_svg_image(markup);
     let root = dom
       .document()
@@ -136,6 +131,7 @@ impl SvgDocument {
 
   /// The document of an inline `svg` element, every attribute of it and of its descendants kept in
   /// their attribute maps.
+  #[cfg(feature = "html-svg-nodes")]
   pub(crate) fn from_element(root: &Node, warnings: &Warnings) -> Result<Self, ImageError> {
     Self::build(root, warnings)
   }
@@ -273,8 +269,14 @@ impl SvgDocument {
 
   /// The filter the element `id` names, laid out for content of `width` by `height`.
   #[cfg(feature = "svg-raster")]
-  pub(crate) fn filter(&self, id: &str, width: f32, height: f32) -> Option<Arc<SvgFilter>> {
-    layout::SvgLayout::new(self, SvgHost::black(&Warnings::log()), self.declared_size())
+  pub(crate) fn filter(
+    &self,
+    id: &str,
+    width: f32,
+    height: f32,
+    warnings: &Warnings,
+  ) -> Option<Arc<SvgFilter>> {
+    layout::SvgLayout::new(self, SvgHost::black(warnings), self.declared_size())
       .filter_by_id(id, width, height)
   }
 

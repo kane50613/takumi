@@ -125,9 +125,10 @@ pub struct SequentialScene<'g> {
 impl RenderOptions<'_> {
   /// The render context a node lays out under, taking these options' images.
   pub fn take_render_context(&mut self) -> RenderContext {
-    self.context_with_warnings(&Warnings::log())
+    self.take_context(&Warnings::empty())
   }
-  fn context_with_warnings(&mut self, warnings: &Warnings) -> RenderContext {
+
+  fn take_context(&mut self, warnings: &Warnings) -> RenderContext {
     let images = Rc::new(mem::take(&mut self.images));
 
     self.render_context(self.fonts_snapshot(), images, self.time_ms, warnings)
@@ -168,16 +169,8 @@ impl RenderOptions<'_> {
 }
 
 /// Measures the layout of a node.
-pub fn measure<'g>(options: RenderOptions<'g>) -> Result<MeasuredNode> {
-  measure_with_warnings(options, &Warnings::log())
-}
-/// Like [`measure`], reporting to the current binding call.
-#[doc(hidden)]
-pub fn measure_with_warnings<'g>(
-  mut options: RenderOptions<'g>,
-  warnings: &Warnings,
-) -> Result<MeasuredNode> {
-  let render_context = options.context_with_warnings(warnings);
+pub fn measure<'g>(mut options: RenderOptions<'g>, warnings: &Warnings) -> Result<MeasuredNode> {
+  let render_context = options.take_context(warnings);
   let root = RenderNode::from_node(&render_context, options.node);
   let layout_results = LayoutResults::compute_document(&root, options.viewport.into());
 
@@ -186,8 +179,11 @@ pub fn measure_with_warnings<'g>(
 
 /// The characters of a node's text that no registered font it can use draws, each once. They
 /// render as the font's missing-glyph box.
-pub fn uncovered_characters<'g>(mut options: RenderOptions<'g>) -> Result<Vec<char>> {
-  let render_context = options.take_render_context();
+pub fn uncovered_characters<'g>(
+  mut options: RenderOptions<'g>,
+  warnings: &Warnings,
+) -> Result<Vec<char>> {
+  let render_context = options.take_context(warnings);
   let root = RenderNode::from_node(&render_context, options.node);
 
   Ok(
@@ -198,28 +194,15 @@ pub fn uncovered_characters<'g>(mut options: RenderOptions<'g>) -> Result<Vec<ch
 }
 
 /// What a node needs before it renders: the images it looks up by URL and the pending fonts its text loads.
-pub fn needs(options: RenderOptions<'_>) -> RenderNeeds {
-  needs_with_warnings(options, &Warnings::log())
-}
-/// Like [`needs`], reporting to the current binding call.
-#[doc(hidden)]
-pub fn needs_with_warnings(mut options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
-  let render_context = options.context_with_warnings(warnings);
+pub fn needs(mut options: RenderOptions<'_>, warnings: &Warnings) -> RenderNeeds {
+  let render_context = options.take_context(warnings);
 
   RenderNode::from_node(&render_context, options.node).needs()
 }
 
 /// Renders a node to an image.
-pub fn render<'g>(options: RenderOptions<'g>) -> Result<Bitmap> {
-  render_with_warnings(options, &Warnings::log())
-}
-/// Like [`render`], reporting to the current binding call.
-#[doc(hidden)]
-pub fn render_with_warnings<'g>(
-  mut options: RenderOptions<'g>,
-  warnings: &Warnings,
-) -> Result<Bitmap> {
-  let render_context = options.context_with_warnings(warnings);
+pub fn render<'g>(mut options: RenderOptions<'g>, warnings: &Warnings) -> Result<Bitmap> {
+  let render_context = options.take_context(warnings);
 
   render_with_context(&render_context, options.node, options.viewport)
 }
@@ -254,9 +237,17 @@ pub fn render_pages<'g>(
   options: RenderOptions<'g>,
   pages: impl Into<PageSizer>,
   max_pages: usize,
+  warnings: &Warnings,
   page: impl FnMut(Bitmap) -> Result<()>,
 ) -> Result<()> {
-  render_pages_settling(options, pages.into(), max_pages, SETTLED_PAGES, page)
+  render_pages_settling(
+    options,
+    pages.into(),
+    max_pages,
+    warnings,
+    SETTLED_PAGES,
+    page,
+  )
 }
 
 /// [`render_pages`] with `settle` saying how many of the first pages are safe to hand over.
@@ -265,10 +256,11 @@ pub(crate) fn render_pages_settling<'g>(
   mut options: RenderOptions<'g>,
   pages: PageSizer,
   max_pages: usize,
+  warnings: &Warnings,
   settle: Settle<'_>,
   mut page: impl FnMut(Bitmap) -> Result<()>,
 ) -> Result<()> {
-  let render_context = options.take_render_context();
+  let render_context = options.take_context(warnings);
   let root = RenderNode::from_node(&render_context, options.node);
 
   omissions::report(&root);
@@ -480,8 +472,9 @@ pub(crate) fn sequential_frames<'a>(
 pub fn render_animation<'g>(
   scenes: &[SequentialScene<'g>],
   fps: u32,
+  warnings: &Warnings,
 ) -> Result<Vec<AnimationFrame>> {
-  sequential_frames(scenes, &frame_spans(scenes, fps), &Warnings::log()).collect()
+  sequential_frames(scenes, &frame_spans(scenes, fps), warnings).collect()
 }
 
 fn total_sequence_duration<'g>(scenes: &[SequentialScene<'g>]) -> u64 {
@@ -645,8 +638,18 @@ mod tests {
       ]
     };
 
-    let plain = render_animation(&scene(crate::DitheringAlgorithm::None), 10).unwrap();
-    let dithered = render_animation(&scene(crate::DitheringAlgorithm::OrderedBayer), 10).unwrap();
+    let plain = render_animation(
+      &scene(crate::DitheringAlgorithm::None),
+      10,
+      &Warnings::empty(),
+    )
+    .unwrap();
+    let dithered = render_animation(
+      &scene(crate::DitheringAlgorithm::OrderedBayer),
+      10,
+      &Warnings::empty(),
+    )
+    .unwrap();
 
     assert_ne!(
       plain[0].image.as_raw(),
@@ -699,7 +702,7 @@ mod tests {
       ),
       scene(200, svg, filled),
     ];
-    let frames = render_animation(&scenes, 50).unwrap();
+    let frames = render_animation(&scenes, 50, &Warnings::empty()).unwrap();
 
     for (index, frame) in frames.iter().enumerate() {
       let (scene, local_time_ms) = resolve_scene_at_time(&scenes, index as u64 * 20).unwrap();
@@ -709,7 +712,7 @@ mod tests {
 
       assert_eq!(
         frame.image.as_raw(),
-        render(options).unwrap().as_raw(),
+        render(options, &Warnings::empty()).unwrap().as_raw(),
         "frame {index}"
       );
     }
@@ -751,7 +754,7 @@ mod tests {
     let fonts = Fonts::default();
     let scenes = vec![make_scene(&fonts, 0)];
 
-    let frames_result = render_animation(&scenes, 30);
+    let frames_result = render_animation(&scenes, 30, &Warnings::empty());
     assert!(frames_result.is_ok());
     let frames = frames_result.unwrap_or_default();
 
@@ -770,7 +773,7 @@ mod tests {
       .build();
 
     assert!(matches!(
-      render(options),
+      render(options, &Warnings::empty()),
       Err(crate::Error::InvalidViewport)
     ));
   }
@@ -785,7 +788,7 @@ mod tests {
       .build();
 
     assert!(matches!(
-      render(options),
+      render(options, &Warnings::empty()),
       Err(crate::Error::InvalidViewport)
     ));
   }
@@ -799,7 +802,7 @@ mod tests {
       .node(Node::container([]))
       .build();
 
-    let bitmap = render(options).unwrap();
+    let bitmap = render(options, &Warnings::empty()).unwrap();
     assert_eq!((bitmap.width(), bitmap.height()), (100, 100));
   }
 
@@ -815,7 +818,7 @@ mod tests {
     let fonts = Fonts::default();
     let scenes = vec![make_scene(&fonts, 100), make_scene(&fonts, 100)];
     let fps = 30;
-    let frames = render_animation(&scenes, fps)?;
+    let frames = render_animation(&scenes, fps, &Warnings::empty())?;
     assert!(!frames.is_empty());
 
     let mut eager = Vec::new();
@@ -830,6 +833,7 @@ mod tests {
       fps,
       AnimationFormat::Gif(AnimatedGifOptions::default()),
       &mut streamed,
+      &Warnings::empty(),
     )?;
     assert_eq!(eager, streamed, "gif");
 
@@ -841,6 +845,7 @@ mod tests {
       fps,
       AnimationFormat::Apng(AnimatedPngOptions::default()),
       &mut streamed,
+      &Warnings::empty(),
     )?;
     assert_eq!(eager, streamed, "apng");
 
@@ -856,6 +861,7 @@ mod tests {
       fps,
       AnimationFormat::WebP(AnimatedWebpOptions::default()),
       &mut streamed,
+      &Warnings::empty(),
     )?;
     assert_eq!(eager, streamed, "webp");
 
@@ -875,6 +881,7 @@ mod tests {
       91,
       AnimationFormat::WebP(AnimatedWebpOptions::default()),
       &mut sink,
+      &Warnings::empty(),
     );
     assert!(matches!(
       over_webp,
@@ -891,6 +898,7 @@ mod tests {
       51,
       AnimationFormat::Gif(AnimatedGifOptions::default()),
       &mut sink,
+      &Warnings::empty(),
     );
     assert!(matches!(
       over_gif,
@@ -906,6 +914,7 @@ mod tests {
       90,
       AnimationFormat::WebP(AnimatedWebpOptions::default()),
       &mut sink,
+      &Warnings::empty(),
     );
     assert!(at_cap.is_ok());
     assert!(!sink.is_empty());
@@ -916,7 +925,7 @@ mod tests {
     let fonts = Fonts::default();
     let scenes = vec![make_scene(&fonts, 150)];
 
-    let frames_result = render_animation(&scenes, 30);
+    let frames_result = render_animation(&scenes, 30, &Warnings::empty());
     assert!(frames_result.is_ok());
     let frames = frames_result.unwrap_or_default();
     let durations = frames
@@ -986,7 +995,7 @@ mod tests {
       .time_ms(500)
       .build();
 
-    let layout = measure(options).unwrap();
+    let layout = measure(options, &Warnings::empty()).unwrap();
 
     assert_eq!(layout.width, 150.0);
   }
@@ -1029,7 +1038,7 @@ mod tests {
       .node(root)
       .build();
 
-    let layout = measure(options).unwrap();
+    let layout = measure(options, &Warnings::empty()).unwrap();
     let mid_node = &layout.children[0];
     let abs_node = &mid_node.children[0];
 
@@ -1070,12 +1079,12 @@ mod tests {
       .viewport(Viewport::new((256, 256)))
       .node(node.clone())
       .build();
-    let measured = measure(options.clone()).unwrap();
+    let measured = measure(options.clone(), &Warnings::empty()).unwrap();
     assert_eq!(measured.children.len(), 1);
     assert_eq!(measured.children[0].width, 128.0);
     assert_eq!(measured.children[0].height, 128.0);
 
-    let rendered = render(options).unwrap();
+    let rendered = render(options, &Warnings::empty()).unwrap();
 
     let top_left = rendered.get_pixel(10, 10);
     let bottom_right = rendered.get_pixel(220, 220);
