@@ -2,6 +2,7 @@
 //! so cache-budget regressions and allocator-retention bugs fail a test
 //! instead of surfacing as server memory growth.
 
+mod cache_weights;
 mod counting_allocator;
 mod test_utils;
 
