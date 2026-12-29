@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, mock, test } from "bun:test";
+import { text } from "@takumi-rs/helpers";
 import { PdfRenderer, prepare, render } from "takumi-pdf";
 
 const renderer = new PdfRenderer();
@@ -104,4 +105,16 @@ test("loads the font subsets only the bands' text uses", async () => {
   expect(cyrillic.data).toHaveBeenCalledTimes(1);
   expect(greek.data).toHaveBeenCalledTimes(1);
   expect(armenian.data).not.toHaveBeenCalled();
+});
+
+test.each([false, true])("reads an edited header with a footer present = %s", async (both) => {
+  const header = text("Before");
+  const options = { header, footer: both ? text("Footer") : undefined, margin: 40 };
+  const body = "<p>Body</p>";
+  const prepared = await renderer.prepare(body, options);
+  header.text = "After";
+
+  const actual = await renderer.render(prepared);
+  expect(actual).toEqual(await renderer.render(body, options));
+  expect(actual).not.toEqual(await renderer.render(body, { ...options, header: text("Before") }));
 });

@@ -1,10 +1,9 @@
-//! An owned Rayon pool per N-API environment. Its workers share the environment's console and
-//! must exit before teardown. Detached workers still running at Windows ExitProcess can fault
-//! with 0xC0000005 (#763).
+//! One Rayon pool per process. Each task sends warnings to its own N-API environment.
+//! Join the workers before Windows ExitProcess can terminate them mid-render (#763).
 
 use std::{
   cell::RefCell,
-  sync::{Arc, OnceLock, Weak},
+  sync::{Arc, Mutex, OnceLock, PoisonError, Weak},
   thread::{Builder, JoinHandle, yield_now},
 };
 
@@ -19,15 +18,29 @@ thread_local! {
   static CURRENT: RefCell<Weak<Pool>> = const { RefCell::new(Weak::new()) };
 }
 
-type Workers = (ThreadPool, Vec<JoinHandle<()>>);
+static SHARED: Mutex<Weak<Workers>> = Mutex::new(Weak::new());
+
+struct Workers {
+  pool: Option<ThreadPool>,
+  handles: Vec<JoinHandle<()>>,
+}
+
+impl Drop for Workers {
+  fn drop(&mut self) {
+    drop(self.pool.take());
+    for handle in self.handles.drain(..) {
+      let _ = handle.join();
+    }
+  }
+}
 
 pub(crate) struct Pool {
   print: PrintWarning,
-  workers: OnceLock<Option<Workers>>,
+  workers: OnceLock<Arc<Workers>>,
 }
 
 impl Pool {
-  /// The JS thread and all workers of its pool log through the same JS function.
+  /// Keep the console alive until this environment finishes its last task.
   pub(crate) fn register(env: &Env) -> Result<Weak<Self>> {
     if let Some(pool) = CURRENT.with_borrow(Weak::upgrade) {
       return Ok(Arc::downgrade(&pool));
@@ -52,13 +65,27 @@ impl Pool {
     }
   }
 
-  fn build(self: &Arc<Self>) -> Option<Workers> {
-    let owner = Arc::downgrade(self);
+  fn workers(&self) -> Option<&Workers> {
+    if let Some(workers) = self.workers.get() {
+      return Some(workers);
+    }
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    let workers = match shared.upgrade() {
+      Some(workers) => workers,
+      None => {
+        let workers = Arc::new(Self::build()?);
+        *shared = Arc::downgrade(&workers);
+        workers
+      }
+    };
+    Some(self.workers.get_or_init(|| workers))
+  }
+
+  fn build() -> Option<Workers> {
     let mut handles = Vec::new();
     let pool = ThreadPoolBuilder::new()
       .stack_size(RENDER_STACK_SIZE)
       .spawn_handler(|thread| {
-        let owner = owner.clone();
         let mut builder = Builder::new();
         if let Some(name) = thread.name() {
           builder = builder.name(name.to_owned());
@@ -66,31 +93,23 @@ impl Pool {
         if let Some(size) = thread.stack_size() {
           builder = builder.stack_size(size);
         }
-        handles.push(builder.spawn(move || {
-          CURRENT.set(owner);
-          thread.run();
-        })?);
+        handles.push(builder.spawn(|| thread.run())?);
         Ok(())
       })
       .build()
       .ok()?;
 
-    Some((pool, handles))
+    Some(Workers {
+      pool: Some(pool),
+      handles,
+    })
   }
 
   /// The cleanup hook owns the pool. Only work still running holds another strong reference.
   fn shutdown(mut pool: Arc<Self>) {
     loop {
       match Arc::try_unwrap(pool) {
-        Ok(pool) => {
-          if let Some(Some((workers, handles))) = pool.workers.into_inner() {
-            drop(workers);
-            for handle in handles {
-              let _ = handle.join();
-            }
-          }
-          return;
-        }
+        Ok(_) => return,
         Err(shared) => {
           pool = shared;
           yield_now();
@@ -99,18 +118,24 @@ impl Pool {
     }
   }
 
-  /// Runs the task and its nested Rayon work on the workers of the calling environment.
+  /// Bind the console for the duration of the task, including a retry after a build failure.
   pub(crate) fn install<R: Send>(
     self: &Arc<Self>,
     op: impl FnOnce() -> Result<R> + Send,
   ) -> Result<R> {
-    if let Some((workers, _)) = self.workers.get_or_init(|| self.build()) {
-      return workers.install(op);
+    let run = || {
+      struct Restore(Weak<Pool>);
+      impl Drop for Restore {
+        fn drop(&mut self) {
+          CURRENT.set(std::mem::take(&mut self.0));
+        }
+      }
+      let _restore = Restore(CURRENT.replace(Arc::downgrade(self)));
+      op()
+    };
+    match self.workers().and_then(|workers| workers.pool.as_ref()) {
+      Some(pool) => pool.install(run),
+      None => run(),
     }
-
-    let previous = CURRENT.replace(Arc::downgrade(self));
-    let output = op();
-    CURRENT.set(previous);
-    output
   }
 }

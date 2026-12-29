@@ -12,7 +12,6 @@ use std::{
     Arc, LazyLock, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
   },
-  thread::available_parallelism,
 };
 
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
@@ -35,7 +34,7 @@ use crate::{
   layout::intercept::{InterceptCache, InterceptKey, Spans},
   resources::{
     glyph_cache::{self, CachedGlyph, GlyphCache, GlyphKey},
-    held_fonts::{HeldFont, HeldFonts},
+    held_fonts::{HeldFonts, IdleFont},
     image::{ImageCacheMode, ImageError, ImageResult, ImageSource},
     image_buffer::ImageBuffer,
   },
@@ -45,13 +44,9 @@ use crate::{
   },
 };
 
-/// Bytes each shard holds, enough for one decoded photo, since `quick_cache` rejects an entry over
-/// 97% of its shard.
-const SHARD_BYTES: u64 = 64 << 20;
-
 /// What renders keep across renders: decoded images and the rasters drawn from them, parsed
 /// stylesheets and Tailwind classes, glyphs and their masks, the faces of `@font-face` rules, and
-/// the font files a host holds. Every kind shares one pool of bytes. Clones share the same data.
+/// the font files a host holds. Only evictable entries share the budget. Clones share the same data.
 #[derive(Clone)]
 pub struct Cache(Arc<Caches>);
 
@@ -73,12 +68,13 @@ struct Caches {
   fonts: HeldFonts,
 }
 
-/// The bytes a [`Cache`] keeps, and which kinds of data it keeps in them. `0` keeps nothing.
+/// The budget for evictable entries in a [`Cache`]. `0` disables reuse of those entries.
 #[derive(TypedBuilder, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[builder(build_method(into = Cache))]
 pub struct CacheOptions {
-  /// The bytes every kind of data shares. Approximate: entries are weighed by estimated size.
+  /// The bytes every kind of data shares, not counting the fonts a render leases or the host pins.
+  /// Approximate: entries are weighed by estimated size.
   #[builder(default = CacheOptions::DEFAULT_MAX_BYTES)]
   pub max_bytes: u64,
   /// Whether to keep decoded images, and the SVG rasters and downscaled bitmaps drawn from them.
@@ -98,7 +94,7 @@ pub struct CacheOptions {
 impl CacheOptions {
   /// The bytes a cache keeps unless its builder sets `max_bytes`.
   pub const DEFAULT_MAX_BYTES: u64 = if cfg!(target_family = "wasm") {
-    8 << 20
+    32 << 20
   } else {
     128 << 20
   };
@@ -109,8 +105,8 @@ impl CacheOptions {
       let mode = match kind {
         Kind::Images => self.images,
         Kind::Glyphs => self.glyphs,
-        // A leased font is held whatever the mode, which `HeldFonts` applies once it is not.
-        Kind::Fonts | Kind::Other => ImageCacheMode::Auto,
+        Kind::Fonts => self.fonts,
+        Kind::Other => ImageCacheMode::Auto,
       };
 
       matches!(mode, ImageCacheMode::Auto)
@@ -147,7 +143,7 @@ impl From<CacheOptions> for Cache {
       intercepts: KindStore::new(&pool),
       #[cfg(feature = "font-face")]
       font_faces: KindStore::new(&pool),
-      fonts: HeldFonts::new(KindStore::new(&pool), options.fonts),
+      fonts: HeldFonts::new(KindStore::new(&pool)),
       pool,
     }))
   }
@@ -358,7 +354,7 @@ pub(crate) struct EncodedImage(Arc<dyn Any + Send + Sync>);
 type EncodedImageKey = (TypeId, u64, u64);
 
 /// What a [`Cache`] holds of every kind together and of each kind, and how its lookups went since
-/// it was built. Sizes are the estimates the cache weighs entries by, not process memory.
+/// it was built. Estimates include pinned and leased fonts, so totals can exceed the budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CacheStats {
@@ -468,7 +464,9 @@ struct Pool {
   store: PoolStore,
   max_bytes: u64,
   kept: PerKind<bool>,
-  /// The most bytes the pool held after an entry was kept.
+  /// The bytes of the fonts in use, which are not in the store and count toward no limit.
+  held_fonts: AtomicU64,
+  /// The most bytes the pool and the fonts in use took after either grew.
   high: AtomicU64,
   lifecycle: PoolLifecycle,
 }
@@ -481,24 +479,17 @@ impl Pool {
       store: store(options.max_bytes, &lifecycle),
       max_bytes: options.max_bytes,
       kept: options.kept(),
+      held_fonts: AtomicU64::new(0),
       high: AtomicU64::new(0),
       lifecycle,
     }
   }
 
-  /// Evicts what the pool holds past its size, as an entry that was pinned when it was kept no
-  /// longer is.
-  fn trim(&self) {
-    let capacity = self.store.capacity();
-
-    if self.store.weight() > capacity {
-      self.store.set_capacity(capacity);
-    }
-  }
-
   /// Records the bytes held after an entry was kept.
   fn kept_one(&self) {
-    self.high.fetch_max(self.store.weight(), Ordering::Relaxed);
+    let held = self.store.weight() + self.held_fonts.load(Ordering::Relaxed);
+
+    self.high.fetch_max(held, Ordering::Relaxed);
   }
 
   fn stats(&self) -> CacheStats {
@@ -519,6 +510,8 @@ impl Pool {
   /// What each kind holds and how its lookups went.
   fn kind_stats(&self) -> PerKind<CacheKindStats> {
     let mut held = PerKind::from_fn(|_| 0);
+
+    held[Kind::Fonts] = self.held_fonts.load(Ordering::Relaxed);
 
     for (key, entry) in self.store.iter() {
       held[key.kind()] += ByBytes.weight(&key, &entry);
@@ -597,11 +590,6 @@ impl<V: Kept> KindStore<V> {
     self.pool.store.remove(&V::pool_key(key));
   }
 
-  /// Evicts what the pool holds past its size, once values pinned when they were kept are not.
-  pub(crate) fn trim(&self) {
-    self.pool.trim();
-  }
-
   /// Keeps `value` under `key`.
   pub(crate) fn insert(&self, key: V::Key, value: Weighed<V>) {
     if !self.kept() {
@@ -657,38 +645,52 @@ impl<V: Kept> KindStore<V> {
   }
 }
 
-impl KindStore<Arc<HeldFont>> {
-  /// Evicts the font kept under `id` unless a lease or pin holds it again, and reports it as
-  /// evicted, as a cache that keeps no fonts does once the last lease drops.
-  pub(crate) fn evict(&self, id: u64) {
-    let removed = self
-      .pool
-      .store
-      .remove_if(&PoolKey::Font(id), |entry| match &entry.value {
-        PoolEntry::Font(font) => !font.is_held(),
-        _ => false,
-      });
+impl KindStore<IdleFont> {
+  pub(crate) fn looked_up(&self, found: bool) {
+    self.counts().looked_up(found);
+  }
 
-    if removed.is_some() {
-      self.counts().evictions.fetch_add(1, Ordering::Relaxed);
-      self.pool.lifecycle.evicted_fonts.push(id);
+  /// Counts a font of `bytes` as in use, outside what the pool may evict.
+  pub(crate) fn hold(&self, bytes: usize) {
+    self
+      .pool
+      .held_fonts
+      .fetch_add(bytes as u64, Ordering::Relaxed);
+    self.pool.kept_one();
+  }
+
+  /// Stops counting a font of `bytes` as in use.
+  pub(crate) fn release(&self, bytes: usize) {
+    self
+      .pool
+      .held_fonts
+      .fetch_sub(bytes as u64, Ordering::Relaxed);
+  }
+
+  /// Takes the font `id` names out of the pool, returning its bytes.
+  pub(crate) fn take(&self, id: u64) -> Option<usize> {
+    let (_, entry) = self.pool.store.remove(&PoolKey::Font(id))?;
+
+    Some(entry.bytes)
+  }
+
+  /// Keeps the font `id` names, no longer in use, as long as the pool has room for it.
+  pub(crate) fn keep_idle(&self, id: u64, bytes: usize) {
+    if self.kept() {
+      self.insert(id, Weighed::new(IdleFont, bytes));
+    } else {
+      self.pool.lifecycle.evicted(&PoolKey::Font(id));
     }
   }
 
-  /// The ids of the fonts evicted since the last call, without the ones kept again since.
+  /// The ids of the fonts evicted since the last call.
   pub(crate) fn take_evicted(&self) -> Vec<u64> {
-    let mut evicted = self.pool.lifecycle.evicted_fonts.take();
-
-    evicted.sort_unstable();
-    evicted.dedup();
-    evicted.retain(|&id| self.peek(id).is_none());
-
-    evicted
+    self.pool.lifecycle.evicted_fonts.take()
   }
 }
 
-/// Counts the entries each kind loses to eviction, keeps a held font from eviction and records the
-/// fonts evicted, and releases entries as `quick_cache`'s default lifecycle does.
+/// Counts the entries each kind loses to eviction, records the fonts evicted, and releases entries
+/// as `quick_cache`'s default lifecycle does.
 #[derive(Clone)]
 struct PoolLifecycle {
   counts: Arc<PerKind<KindCounts>>,
@@ -739,25 +741,26 @@ impl Default for PoolLifecycle {
   }
 }
 
+impl PoolLifecycle {
+  fn evicted(&self, key: &PoolKey) {
+    self.counts[key.kind()]
+      .evictions
+      .fetch_add(1, Ordering::Relaxed);
+
+    if let PoolKey::Font(id) = key {
+      self.evicted_fonts.push(*id);
+    }
+  }
+}
+
 impl Lifecycle<PoolKey, Weighed<PoolEntry>> for PoolLifecycle {
   type RequestState = <DefaultLifecycle<PoolKey, Weighed<PoolEntry>> as Lifecycle<
     PoolKey,
     Weighed<PoolEntry>,
   >>::RequestState;
 
-  fn is_pinned(&self, _key: &PoolKey, entry: &Weighed<PoolEntry>) -> bool {
-    matches!(&entry.value, PoolEntry::Font(font) if font.is_held())
-  }
-
   fn on_evict(&self, state: &mut Self::RequestState, key: PoolKey, entry: Weighed<PoolEntry>) {
-    self.counts[key.kind()]
-      .evictions
-      .fetch_add(1, Ordering::Relaxed);
-
-    if let PoolKey::Font(id) = key {
-      self.evicted_fonts.push(id);
-    }
-
+    self.evicted(&key);
     self.release.on_evict(state, key, entry);
   }
 }
@@ -766,17 +769,13 @@ impl Lifecycle<PoolKey, Weighed<PoolEntry>> for PoolLifecycle {
 fn store(max_bytes: u64, lifecycle: &PoolLifecycle) -> PoolStore {
   // ~4 KiB average entry, as glyphs and masks outnumber the rest ⇒ an item-count hint.
   let estimated_items = (max_bytes / (4 << 10)).max(1) as usize;
-  let parallelism = available_parallelism().map_or(1, |n| n.get() as u64);
-  let shards = (max_bytes / SHARD_BYTES).clamp(1, parallelism);
-  let shards = if shards.is_power_of_two() {
-    shards
-  } else {
-    shards.next_power_of_two() / 2
-  } as usize;
+  // `quick_cache` refuses an entry over the hot part of its shard, so one shard that is all hot
+  // takes any entry of up to `max_bytes`.
   let options = OptionsBuilder::new()
     .estimated_items_capacity(estimated_items)
     .weight_capacity(max_bytes)
-    .shards(shards)
+    .shards(1)
+    .hot_allocation(1.0)
     .build();
   match options {
     Ok(options) => Store::with_options(
@@ -868,7 +867,7 @@ kinds! {
   Intercept(InterceptKey) => Spans, Other;
   #[cfg(feature = "font-face")]
   FontFaces(DocumentKey) => Arc<FontRegistry>, Other;
-  Font(u64) => Arc<HeldFont>, Fonts;
+  Font(u64) => IdleFont, Fonts;
 }
 
 /// An SVG source, the bits of the width and height of a viewport it is laid out at, and whether it
@@ -967,7 +966,7 @@ impl<T> Weighed<T> {
 
 impl<V: Kept> Weighed<V> {
   fn into_entry(self) -> Weighed<PoolEntry> {
-    // A font lease accounts for exactly the file bytes the host holds.
+    // A font weighs exactly the file bytes the host holds.
     let bytes = if V::KIND == Kind::Fonts {
       self.bytes
     } else {
@@ -1289,35 +1288,39 @@ mod tests {
   }
 
   #[test]
-  fn a_sized_entry_near_the_size_is_retained() {
-    let cache = CacheOptions::builder().max_bytes(16 << 20).build();
-    let buffer = Arc::new(ImageBuffer::new(2400, 1601).unwrap());
-    let kept = cache
-      .sized(Some(1), sized(2400, 1601), || Ok(buffer.clone()))
-      .unwrap();
+  fn an_entry_can_fill_the_entire_budget() {
+    let probe = Cache::default();
 
-    assert!(Arc::ptr_eq(
-      &kept,
-      &cache
-        .sized(Some(1), sized(2400, 1601), || unreachable!())
-        .unwrap()
-    ));
+    keep_buffer(&probe, 1, 5000);
+
+    let cache = CacheOptions::builder()
+      .max_bytes(pool_weight(&probe))
+      .build();
+
+    keep_buffer(&cache, 1, 5000);
+
+    assert!(keeps_buffer(&cache, 1, 5000));
   }
 
   #[test]
-  fn an_uneven_size_keeps_a_whole_shard_per_entry() {
-    let cache = CacheOptions::builder().max_bytes(192 << 20).build();
-    let buffer = Arc::new(ImageBuffer::new(4000, 3900).unwrap());
+  fn pinned_and_leased_fonts_leave_the_budget_available_for_images() {
+    let cache = CacheOptions::builder().max_bytes(2 << 20).build();
+    let lease = cache.fonts().keep(1, 64 << 20);
 
-    cache
-      .sized(Some(1), sized(4000, 3900), || Ok(buffer.clone()))
-      .unwrap();
+    drop(cache.fonts().keep(2, 64 << 20));
+    drop(cache.fonts().keep(3, 1 << 20));
+    assert!(cache.fonts().pin(3, true));
+    keep_buffer(&cache, 1, 700);
 
-    assert!(
-      cache
-        .sized(Some(1), sized(4000, 3900), || unreachable!())
-        .is_ok()
-    );
+    assert!(keeps_buffer(&cache, 1, 700));
+    assert!(cache.fonts().is_held(1));
+    assert_eq!(cache.stats().fonts.current, 65 << 20);
+
+    drop(lease);
+
+    assert!(keeps_buffer(&cache, 1, 700));
+    assert_eq!(cache.fonts().take_evicted(), [1, 2]);
+    assert_eq!(cache.stats().fonts.current, 1 << 20);
   }
 
   #[test]

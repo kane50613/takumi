@@ -9,7 +9,7 @@ Caching works without setup. Create your `fonts` list, and any `Renderer`, once 
 
 ## What a renderer keeps
 
-A renderer keeps decoded images, glyphs, fonts, and parsed styles in one pool. By default, each renderer keeps up to 8 MiB in WebAssembly or 128 MiB on native targets. When the pool fills up, the renderer evicts entries it hasn't reused.
+A renderer keeps decoded images, glyphs, fonts, and parsed styles in one pool. By default, each renderer keeps up to 32 MiB in WebAssembly or 128 MiB on native targets. When the pool fills up, the renderer evicts entries it hasn't reused. Registered fonts, fonts in use and persistent images stay outside this limit.
 
 In WebAssembly, leave room for the document and the pixels you're drawing. A 2400 × 1260 image needs about 12 MiB for the RGBA pixels alone. `maxBytes` limits the cache. It doesn't limit the memory a render can use or shrink WebAssembly memory after a large render.
 
@@ -27,7 +27,7 @@ const renderer = new Renderer({
 
 | `cache` option | Default                                         | Effect                                               |
 | :------------- | :---------------------------------------------- | :--------------------------------------------------- |
-| `maxBytes`     | 8 MiB in WebAssembly, 128 MiB on native targets | The pool size. `0` keeps only `registerFont` fonts.  |
+| `maxBytes`     | 32 MiB in WebAssembly, 128 MiB on native targets | Set to `0` to keep no evictable entries.  |
 | `images`       | `"auto"`                                        | `"none"` keeps no decoded images.                    |
 | `glyphs`       | `"auto"`                                        | `"none"` keeps no glyph outlines or masks.           |
 | `fonts`        | `"auto"`                                        | `"none"` [releases fonts](#release-fonts) after use. |
@@ -83,9 +83,9 @@ With your own `images.fetch`, images, emoji, and `@font-face` files skip the sto
 
 ## Release fonts
 
-A font stays in the pool until the renderer needs the room. `cache: { fonts: "none" }` drops each one as soon as no render uses it.
+Once a render releases a font, the renderer can keep it in the pool for reuse. Set `cache: { fonts: "none" }` to release it as soon as the last render finishes.
 
-A font in use is never evicted, even past `maxBytes`. Fonts from `registerFont` always stay and count toward `maxBytes`. To remove them, see [Releasing fonts](/docs/font-loading#releasing-fonts).
+`cacheStats()` includes registered fonts and fonts in use, so the total can exceed `maxBytes`. To remove registered fonts, see [Releasing fonts](/docs/font-loading#releasing-fonts).
 
 ## Google Fonts downloads
 

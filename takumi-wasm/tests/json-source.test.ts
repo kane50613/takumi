@@ -63,14 +63,20 @@ describe("a JSON source", () => {
   );
 });
 
-test("reads edits to a child between calls on the same tree", () => {
-  const child = text("A");
-  const tree = container({ children: [child] });
-  const first = inner.render(tree, options);
+test("each render and prepare reads its own root when a string is too long for JSON", async () => {
+  const tree = container({ className: "x".repeat(65537), children: [text("A")] });
+  const first = renderer.render(tree, options);
+  tree.children = [text("B")];
+  const second = renderer.render(tree, options);
+  const a = await renderer.render(container({ children: [text("A")] }), options);
+  const b = await renderer.render(container({ children: [text("B")] }), options);
+  expect(a).not.toEqual(b);
+  expect(await first).toEqual(a);
+  expect(await second).toEqual(b);
 
-  child.text = "B";
-  const second = inner.render(tree, options);
-
-  expect(second).toEqual(inner.render(container({ children: [text("B")] }), options));
-  expect(second).not.toEqual(first);
+  const preparedB = await renderer.prepare(tree, { width: 64, height: 32 });
+  tree.children = [text("A")];
+  const preparedA = await renderer.prepare(tree, { width: 64, height: 32 });
+  expect(await renderer.render(preparedB, { format: "raw" })).toEqual(b);
+  expect(await renderer.render(preparedA, { format: "raw" })).toEqual(a);
 });

@@ -4685,6 +4685,66 @@ fn uncovered_character_renders_under_an_uncovered_text_policy() {
   );
 }
 
+/// A control character draws the font's missing glyph, as in an image, and copies as a space.
+#[test]
+fn text_control_characters() {
+  run_pdf_fixture("text-control-characters", |fonts| {
+    PdfOptions::builder()
+      .node(column(vec![
+        text("line\u{B}break", 24.0),
+        text("form\u{C}feed bell\u{7}", 24.0),
+        text("next\u{85}line", 24.0),
+      ]))
+      .viewport(Viewport::new((320, 120)))
+      .fonts(fonts)
+      .build()
+  });
+}
+
+/// The box a missing character draws copies as that character, and a control character's as a space.
+#[test]
+fn a_missing_glyph_reads_as_its_text() {
+  let fonts = latin_font();
+
+  for (value, mapping) in [
+    ("line\u{B}break", "<0000> <0020>"),
+    ("a\u{4E2D}b", "<0000> <4E2D>"),
+  ] {
+    let pdf = render(
+      PdfOptions::builder()
+        .node(text(value, 16.0))
+        .viewport(Viewport::new((200, 100)))
+        .fonts(&fonts)
+        .uncovered_text(UncoveredText::Placeholder)
+        .build(),
+    )
+    .expect("render a missing glyph");
+
+    assert!(inflated_text(&pdf).contains(mapping), "{value:?}");
+  }
+}
+
+/// A standard that forbids glyph 0 leaves a control character's place empty.
+#[test]
+fn a_control_character_satisfies_every_standard() {
+  let fonts = latin_font();
+
+  for policy in [UncoveredText::Error, UncoveredText::Placeholder] {
+    let pdf = render(
+      PdfOptions::builder()
+        .node(text("line\u{B}break", 16.0))
+        .viewport(Viewport::new((200, 100)))
+        .fonts(&fonts)
+        .uncovered_text(policy)
+        .standard(PdfStandard::A2b)
+        .build(),
+    )
+    .expect("render a control character as PDF/A-2b");
+
+    assert!(!inflated_text(&pdf).contains("\\000\\000"));
+  }
+}
+
 /// The render names the standard itself, rather than failing as a generic
 /// write error once the writer validates the file.
 #[test]

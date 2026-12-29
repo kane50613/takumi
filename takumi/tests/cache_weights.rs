@@ -75,6 +75,28 @@ fn charged_bytes_track_the_allocations_kept_by_the_cache() {
     cache.parse_stylesheet(vec![css]);
     Vec::new()
   });
+  measure(&["Stylesheet"], &|cache, i, extreme| {
+    let text = "x".repeat(if extreme { 20_000 } else { 200 });
+    let css = (0..12)
+      .map(|j| {
+        format!(
+          "@media (min-width:1px) and (min-height:{j}px){{@property --p{i}-{j}{{syntax:'*';\
+           inherits:false;initial-value:{text}}}}}"
+        )
+      })
+      .collect::<String>();
+    cache.parse_stylesheet(vec![css]);
+    Vec::new()
+  });
+  measure(&["Stylesheet"], &|cache, i, extreme| {
+    let text = "x".repeat(if extreme { 20_000 } else { 200 });
+    let boxes = ["top-left", "top-center", "bottom-left", "bottom-right"]
+      .map(|name| format!("@{name}{{content:'{text}';color:red;padding:1px 2px 3px 4px}}"))
+      .concat();
+    let css = format!("@page p{i}{{size:A4;margin:1cm;{boxes}}}").repeat(12);
+    cache.parse_stylesheet(vec![css]);
+    Vec::new()
+  });
   measure(&["Tailwind"], &|cache, i, extreme| {
     let tw = if extreme {
       (0..128).map(|j| format!("p-[{i}px] m-[{j}px] ")).collect()

@@ -102,16 +102,11 @@ pub(in crate::style) struct DroppedObjectValue {
 }
 
 impl StyleDeclarationBlock {
-  /// Storage shared by style rules, inline styles and compiled utilities.
-  pub(crate) fn heap_bytes(&self) -> usize {
+  /// The storage of its lists, without the text in them.
+  pub(crate) fn list_bytes(&self) -> usize {
     self.declarations.allocated_bytes()
       + self.important.0.allocated_bytes()
       + self.element_state.allocated_bytes()
-      + self
-        .element_state
-        .iter()
-        .map(|name| name.len())
-        .sum::<usize>()
       + self.ignored.allocated_bytes()
       + self.warnings.allocated_bytes()
       + self
@@ -119,20 +114,26 @@ impl StyleDeclarationBlock {
         .iter()
         .map(|warning| warning.estimated_bytes())
         .sum::<usize>()
-      + self
-        .ignored
-        .iter()
-        .map(|ignored| ignored.property.capacity() + ignored.value.capacity())
-        .sum::<usize>()
-      + self
-        .declarations
-        .iter()
-        .map(|value| match value {
-          StyleDeclaration::CustomProperty(name, value) => name.capacity() + value.capacity(),
-          _ => value
-            .deferred()
-            .map_or(0, |deferred| deferred.specified_value.capacity()),
-        })
+  }
+
+  /// What the block retains outside itself.
+  pub(crate) fn heap_bytes(&self) -> usize {
+    let declarations = self.declarations.iter().map(|value| match value {
+      StyleDeclaration::CustomProperty(name, value) => name.capacity() + value.capacity(),
+      _ => value
+        .deferred()
+        .map_or(0, |deferred| deferred.specified_value.capacity()),
+    });
+    let element_state = self.element_state.iter().map(|name| name.len());
+    let ignored = self
+      .ignored
+      .iter()
+      .map(|ignored| ignored.property.capacity() + ignored.value.capacity());
+
+    self.list_bytes()
+      + declarations
+        .chain(element_state)
+        .chain(ignored)
         .sum::<usize>()
   }
 

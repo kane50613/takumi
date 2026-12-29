@@ -4,7 +4,7 @@ use cssparser::{Parser, StyleSheetParser, ToCss};
 use selectors::parser::{Component, SelectorList};
 
 #[cfg(feature = "font-face")]
-use crate::style::rules::font_face_rule::{FontFaceRule, FontFaceSrc};
+use crate::style::rules::font_face_rule::FontFaceRule;
 #[cfg(feature = "fragmentation")]
 use crate::style::{
   PageName,
@@ -19,12 +19,13 @@ use crate::{
     BreakpointOverrides, ContainerQuery, FromCssStr, IgnoredDeclaration, KeyframesRule, Length,
     LonghandId, Registrations, Stamped, StyleDeclaration, StyleDeclarationBlock,
     rules::{
-      layer::{LayerPath, LayerTree},
+      layer::{LayerName, LayerPath, LayerTree},
       media_query::MediaQueryList,
       media_query::is_media_length,
       parser::{RuleParser, StyleSheetFragment, log_ignored},
       preflight::PREFLIGHT_CSS,
       property_rule::PropertyRule,
+      property_syntax::PropertySyntax,
       selector::SelectorImpl,
     },
   },
@@ -114,6 +115,20 @@ pub struct StyleSheet {
   pub(crate) breakpoints: BreakpointOverrides,
   /// The declarations and at-rules parsing dropped, each once.
   pub(super) ignored: Box<[IgnoredDeclaration]>,
+  /// The length of the CSS it was read from.
+  source_bytes: usize,
+}
+
+/// What the media queries and the layer of a rule retain, which each rule in them has a copy of.
+fn gate_bytes(media_queries: &Vec<MediaQueryList>, layer: Option<&LayerPath>) -> usize {
+  media_queries.allocated_bytes()
+    + media_queries
+      .iter()
+      .map(MediaQueryList::heap_bytes)
+      .sum::<usize>()
+    + layer.map_or(0, |layer| {
+      layer.allocated_bytes() + layer.iter().map(LayerName::heap_bytes).sum::<usize>()
+    })
 }
 
 impl From<Vec<KeyframesRule>> for StyleSheet {
@@ -135,53 +150,69 @@ impl From<Vec<PropertyRule>> for StyleSheet {
 }
 
 impl StyleSheet {
-  /// The parsed sheet and its index. The input strings have already been dropped.
+  /// The bytes the parsed sheet and its index retain. The text of its names, strings and values is
+  /// a part of the CSS it was read from, so that counts for all of it, and each list it was read
+  /// into adds its own storage.
   pub(crate) fn estimated_bytes(&self) -> usize {
+    let Self {
+      rules,
+      rule_index,
+      keyframes,
+      property_rules,
+      #[cfg(feature = "font-face")]
+      font_faces,
+      #[cfg(feature = "fragmentation")]
+      page_rules,
+      layer_count: _,
+      breakpoints: _,
+      ignored,
+      source_bytes,
+    } = self;
     let mut bytes = size_of::<Self>()
-      + size_of_val(self.rules.as_ref())
-      + self.rule_index.estimated_bytes()
-      + size_of_val(self.ignored.as_ref())
-      + self.keyframes.allocated_bytes()
-      + self.property_rules.allocated_bytes();
+      + source_bytes
+      + size_of_val(rules.as_ref())
+      + rule_index.estimated_bytes()
+      + keyframes.allocated_bytes()
+      + property_rules.allocated_bytes()
+      + size_of_val(ignored.as_ref());
 
-    for rule in self.rules.iter() {
-      bytes += rule.normal_declarations.heap_bytes()
-        + rule.important_declarations.heap_bytes()
-        + rule.media_queries.allocated_bytes()
+    for rule in rules.iter() {
+      bytes += rule.normal_declarations.list_bytes()
+        + rule.important_declarations.list_bytes()
+        + gate_bytes(&rule.media_queries, rule.layer.as_ref())
         + rule.container_queries.allocated_bytes();
       for selector in rule.selectors.slice() {
         bytes += size_of_val(selector.iter_raw_match_order().as_slice());
       }
     }
-    for frames in &self.keyframes {
-      bytes += frames.name.capacity()
-        + frames.keyframes.allocated_bytes()
-        + frames.media_queries.allocated_bytes();
-      for frame in &frames.keyframes {
-        bytes += frame.offsets.allocated_bytes() + frame.declarations.heap_bytes();
+    for rule in keyframes {
+      bytes += rule.keyframes.allocated_bytes() + gate_bytes(&rule.media_queries, None);
+      for frame in &rule.keyframes {
+        bytes += frame.offsets.allocated_bytes() + frame.declarations.list_bytes();
       }
     }
-    for ignored in &self.ignored {
-      bytes += ignored.property.capacity() + ignored.value.capacity();
+    for rule in property_rules {
+      bytes += gate_bytes(&rule.media_queries, None);
+      if let PropertySyntax::Components(components) = &rule.syntax {
+        bytes += size_of_val(components.as_ref());
+      }
     }
     #[cfg(feature = "font-face")]
     {
-      bytes += self.font_faces.allocated_bytes();
-      for face in &self.font_faces {
+      bytes += font_faces.allocated_bytes();
+      for face in font_faces {
         bytes += face.sources.allocated_bytes()
-          + face.media_queries.allocated_bytes()
-          + face.descriptors.family.as_deref().map_or(0, str::len)
           + face.descriptors.variation_settings.allocated_bytes()
-          + face.descriptors.feature_settings.allocated_bytes();
-        for source in &face.sources {
-          let (FontFaceSrc::Url(name) | FontFaceSrc::Local(name)) = source;
-          bytes += name.len();
-        }
+          + face.descriptors.feature_settings.allocated_bytes()
+          + gate_bytes(&face.media_queries, face.layer.as_ref());
       }
     }
     #[cfg(feature = "fragmentation")]
     {
-      bytes += self.page_rules.allocated_bytes();
+      bytes += page_rules.allocated_bytes();
+      for rule in page_rules {
+        bytes += rule.list_bytes() + gate_bytes(&rule.media_queries, rule.layer.as_ref());
+      }
     }
 
     bytes
@@ -340,8 +371,11 @@ impl StyleSheet {
     lossy: bool,
   ) -> Result<Self, StyleSheetParseError> {
     let mut fragment = StyleSheetFragment::default();
+    let mut source_bytes = 0;
 
     for css in stylesheets {
+      source_bytes += css.as_ref().len();
+
       let mut parser = Parser::new(css.as_ref());
       let mut rule_parser = RuleParser {
         current_layer: None,
@@ -448,6 +482,7 @@ impl StyleSheet {
       page_rules,
       layer_count: layer_order.len(),
       ignored: IgnoredDeclaration::unique(&ignored).into(),
+      source_bytes,
     })
   }
 }

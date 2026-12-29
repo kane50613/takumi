@@ -20,7 +20,7 @@ struct CachedSource {
   kind: SourceKind,
   text: String,
   parsed: Option<ParsedSource>,
-  repeated: bool,
+  rendered: bool,
 }
 
 /// Whether the binding still has a render to run after this pass.
@@ -46,38 +46,32 @@ impl SourceCache {
     pass: Pass,
     parse: impl FnOnce(&str) -> Result<ParsedSource, E>,
   ) -> Result<ParsedSource, E> {
-    let previous = self
-      .0
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .take_if(|held| held.kind == kind && held.text == text);
-    let repeated = previous.is_some();
-    let mut held = previous.unwrap_or(CachedSource {
+    let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(held) = slot
+      .as_mut()
+      .filter(|held| held.kind == kind && held.text == text)
+    {
+      if pass == Pass::Render && !held.rendered {
+        held.rendered = true;
+        if let Some(tree) = held.parsed.take() {
+          return Ok(tree);
+        }
+      }
+      if let Some(tree) = &held.parsed {
+        return Ok(tree.clone());
+      }
+      let tree = parse(&text)?;
+      held.parsed = Some(tree.clone());
+      return Ok(tree);
+    }
+
+    let parsed = parse(&text)?;
+    *slot = Some(CachedSource {
       kind,
       text,
-      parsed: None,
-      repeated: false,
+      parsed: (pass == Pass::Needs).then(|| parsed.clone()),
+      rendered: pass == Pass::Render,
     });
-
-    let parsed = match held.parsed.take() {
-      Some(tree) if pass == Pass::Render && !held.repeated => tree,
-      cached => {
-        let tree = match cached {
-          Some(tree) => tree,
-          None => parse(&held.text)?,
-        };
-        held.repeated = repeated;
-        if repeated || pass == Pass::Needs {
-          held.parsed = Some(tree.clone());
-        }
-        tree
-      }
-    };
-    let _old = self
-      .0
-      .lock()
-      .unwrap_or_else(PoisonError::into_inner)
-      .replace(held);
     Ok(parsed)
   }
 }
@@ -86,6 +80,31 @@ impl SourceCache {
 mod tests {
   use super::*;
   use std::cell::Cell;
+
+  #[test]
+  fn concurrent_needs_share_one_parse() {
+    use std::{
+      sync::atomic::{AtomicUsize, Ordering},
+      thread,
+    };
+
+    let cache = SourceCache::default();
+    let calls = AtomicUsize::new(0);
+    thread::scope(|scope| {
+      for _ in 0..8 {
+        scope.spawn(|| {
+          cache
+            .parse(SourceKind::Html, "a".into(), Pass::Needs, |s| {
+              calls.fetch_add(1, Ordering::Relaxed);
+              thread::yield_now();
+              Ok::<_, ()>((Node::text(s), Vec::new()))
+            })
+            .unwrap();
+        });
+      }
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+  }
 
   #[test]
   fn transfers_a_single_document_and_reuses_a_repeated_one() {
@@ -102,6 +121,8 @@ mod tests {
     let retains_tree = || cache.0.lock().unwrap().as_ref().unwrap().parsed.is_some();
     read(SourceKind::Html, "a", Pass::Needs);
     assert!(retains_tree());
+    // Loading fonts can require another needs pass for the same render.
+    read(SourceKind::Html, "a", Pass::Needs);
     read(SourceKind::Html, "a", Pass::Render);
     assert!(!retains_tree());
     assert_eq!(parses.get(), 1);
