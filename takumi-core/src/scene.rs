@@ -590,7 +590,8 @@ fn build_layers(
       continue;
     }
 
-    // A transform applies to no box that is not atomic.
+    let placed = visit.base.paint_offset + layout.location;
+    // A transform or containment applies to no box that is not atomic.
     let local_transform = if layer.is_some() {
       Affine::IDENTITY
     } else {
@@ -608,10 +609,14 @@ fn build_layers(
     }
     let child_base = ChildBase {
       transform: current_transform,
-      paint_offset: current
-        .context
-        .style
-        .paint_offset_after_translation(visit.base.paint_offset + layout.location, local_transform),
+      paint_offset: if layer.is_some() {
+        placed
+      } else {
+        current
+          .context
+          .style
+          .paint_offset_after_translation(placed, local_transform)
+      },
     };
     // An inline layer shares its block's node, whose placement and contents stay the block's.
     if layer.is_none() {
@@ -2150,6 +2155,22 @@ mod tests {
       }
     });
     assert_eq!(marker_offset, Some(Point { x: 10.5, y: 10.5 }));
+  }
+
+  #[test]
+  fn containment_moves_no_layer_of_a_span() {
+    let root = render_tree(
+      [Node::container([Node::text("note")]).with_class_name("note")],
+      ".container { padding: 10.5px } .note { display: inline; position: relative; contain: paint }",
+    );
+    let scene = Scene::lay_out(root, Viewport::new((200, 200)), false).expect("scene lays out");
+    let mut left = None;
+    scene.view().for_each_paint(|paint| {
+      if paint.inline_layer.is_some() {
+        left = Some(paint.paint_offset.x);
+      }
+    });
+    assert_eq!(left, Some(10.5));
   }
 
   #[test]

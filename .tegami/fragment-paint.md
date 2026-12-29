@@ -1,11 +1,15 @@
 ---
 packages:
   takumi-core: minor
+  takumi-pdf: patch
+  "@takumi-rs/core": patch
 ---
 
 # Read each fragment's position from its paint
 
 If you draw a scene with `takumi-core`, you can visit fragments in any order. Each `NodePaint` identifies its fragment and places its border box in the coordinate space used for pixel snapping.
+
+In a PDF, a block with `background-clip: text` that breaks over pages draws its text on every page.
 
 #### Migration
 
