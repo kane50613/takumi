@@ -1,0 +1,72 @@
+name: Template comparison
+# Draws the templates with the newest release and with master. Differences are for a person to look
+# at, a crash or an empty picture fails.
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+  pull_request:
+    paths:
+      - "takumi-js/tests/vendor/**"
+      - "takumi-js/tests/long-use/**"
+      - "takumi-helpers/src/jsx/**"
+      - "takumi-bindings-js/src/escaped-html.ts"
+      - "e2e/vendor/**"
+      - ".github/workflows/vendor.yml"
+concurrency:
+  # Every merge gets its own comparison. Only a newer push to a pull request cancels one.
+  group: vendor-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-12-25
+      V: takumi-js/tests/vendor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - uses: ./.github/actions/setup-wasm-pack
+      - uses: ./.github/actions/setup-binaryen
+      - run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          bun install --frozen-lockfile --ignore-scripts
+          bun run --filter ./takumi-helpers build
+          (cd takumi-napi && bun run build && bun run build:js)
+          for p in takumi-wasm takumi-pdf-js takumi-js; do bun run --filter ./$p build; done
+      - run: |
+          mkdir "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          npm install --ignore-scripts --package-lock-only --save-exact "takumi-js@$(npm view takumi-js version)" "takumi-pdf@$(npm view takumi-pdf version)"
+          npm ci --ignore-scripts
+          npm ls --depth=0
+      - run: |
+          mkdir "$RUNNER_TEMP/image"
+          cp "$(which bun)" "$RUNNER_TEMP/image/bun"
+          docker build -t vendor -f- "$RUNNER_TEMP/image" <<'DOCKER'
+          FROM ubuntu:24.04
+          RUN apt-get update && apt-get install -y --no-install-recommends imagemagick poppler-utils
+          COPY bun /usr/local/bin/
+          DOCKER
+          mkdir "$RUNNER_TEMP/report" "$V/input"
+          # A template's output reaches this log, and the runner would obey a command in it.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::$token"
+          trap 'echo "::$token::"' EXIT
+          bun "$V/run.ts" > "$RUNNER_TEMP/input.json"
+          bash "$V/sandbox.sh" < "$RUNNER_TEMP/input.json"
+      # The container can leave links in its folder, and the upload would follow them.
+      - if: always()
+        run: |
+          cp -rP "$RUNNER_TEMP/report" "$RUNNER_TEMP/upload"
+          find "$RUNNER_TEMP/upload" ! -type f ! -type d -delete
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: template-differences
+          path: ${{ runner.temp }}/upload
