@@ -37,6 +37,19 @@ function read(...path: string[]): string {
   return readFileSync(join(root, ...path), "utf8").trim();
 }
 
+/** The text of a license file, whose attributions have to name files that exist. */
+function attributions(file: string): string {
+  const text = read(file);
+
+  for (const [path] of text.matchAll(/\bsrc\/[\w/]+\.rs\b/g)) {
+    if (!existsSync(join(root, dirname(file), path))) {
+      throw new Error(`${file} names ${path}, which does not exist`);
+    }
+  }
+
+  return text;
+}
+
 /** The sections of `THIRD-PARTY-NOTICES.md` that name `packageName`, with the files they link to. */
 function notices(packageName: string): string[] {
   return read("THIRD-PARTY-NOTICES.md")
@@ -45,7 +58,7 @@ function notices(packageName: string): string[] {
     .filter((section) => section.includes(`\`${packageName}\``))
     .flatMap((section) => [
       section.trim(),
-      ...[...section.matchAll(/\]\((takumi-[^)]+)\)/g)].map(([, file = ""]) => read(file)),
+      ...[...section.matchAll(/\]\((takumi-[^)]+)\)/g)].map(([, file = ""]) => attributions(file)),
     ]);
 }
 
