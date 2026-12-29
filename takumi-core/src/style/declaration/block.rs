@@ -1,16 +1,15 @@
 use std::{borrow::Cow, str::FromStr, sync::Arc};
 
 use crate::error::StyleDeclarationBlockParseError;
-use cssparser::{Delimiter, Parser, RuleBodyParser};
+use cssparser::{Delimiter, Parser};
 use smallvec::SmallVec;
 use thin_vec::ThinVec;
 
 use crate::style::{
-  BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, DroppedValues,
-  HeldWarning, IgnoredDeclaration, IgnoredReason, LonghandId, ParseMode, ParseResult,
-  ParsedDeclarations, ParsedValues, PropertyId, PropertyMask, Style, StyleDeclaration, drop_shows,
-  rules::parser::{StyleDeclarationParser, log_ignored},
-  skip_to_bang, split_important,
+  BackgroundImage, ContentItem, ContentValue, CssInput, DeclarationOrigin, HeldWarning,
+  IgnoredDeclaration, IgnoredReason, LonghandId, ParseMode, ParseResult, ParsedDeclarations,
+  ParsedValues, PropertyId, PropertyMask, Style, StyleDeclaration, drop_shows,
+  rules::parser::StyleDeclarationParser, skip_to_bang, split_important,
 };
 
 impl<'de> serde::Deserialize<'de> for StyleDeclarationBlock {
@@ -404,12 +403,11 @@ impl StyleDeclarationBlock {
   /// Parses a declaration's value, which ends at its first top-level `!` unless the property is
   /// custom or unknown.
   pub(crate) fn parse_declaration_value<'i>(
+    property: PropertyId,
     name: &str,
     input: &mut Parser<'i>,
     origin: DeclarationOrigin,
   ) -> ParseResult<'i, Self> {
-    let property = PropertyId::from_kebab_case(name);
-
     if matches!(property, PropertyId::Custom | PropertyId::Ignored) {
       return Self::parse_property(property, name, input, origin);
     }
@@ -424,7 +422,7 @@ impl StyleDeclarationBlock {
   }
 
   /// Parses one declaration block for `property`, which `name` names.
-  fn parse_property<'i>(
+  pub(in crate::style) fn parse_property<'i>(
     property: PropertyId,
     name: &str,
     input: &mut Parser<'i>,
@@ -464,30 +462,22 @@ impl StyleDeclarationBlock {
 
   /// Parses a declaration list as a `style` attribute is read, dropping only the declarations that fail.
   pub fn parse_loosy(input: &str) -> Self {
-    let origin = DeclarationOrigin::StyleAttribute;
-    let mut parser = Parser::new(input);
-    let mut declaration_parser = StyleDeclarationParser {
-      origin,
+    Self::parse_list(input, true).unwrap_or_default()
+  }
+
+  fn parse_list(input: &str, lossy: bool) -> Result<Self, StyleDeclarationBlockParseError> {
+    StyleDeclarationParser {
+      origin: DeclarationOrigin::StyleAttribute,
       takes_important: true,
-    };
-    let mut block = Self::default();
-    let mut dropped = DroppedValues::default();
-
-    for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
-      match result {
-        Ok(declarations) => block.append(declarations),
-        Err((_, source, location)) => {
-          log_ignored(source, location);
-          dropped.push(source, origin, location);
-        }
-      }
     }
-    let set = block.longhands();
-
-    for warning in dropped.report(&set, &mut block.ignored) {
-      warning.say();
-    }
-    block
+    .parse_list(&mut Parser::new(input), lossy)
+    .map_err(
+      |(error, context)| StyleDeclarationBlockParseError::InvalidDeclarationBlock {
+        input: input.to_owned(),
+        context: context.to_owned(),
+        reason: error.to_string(),
+      },
+    )
   }
 }
 
@@ -495,26 +485,6 @@ impl FromStr for StyleDeclarationBlock {
   type Err = StyleDeclarationBlockParseError;
 
   fn from_str(input: &str) -> Result<Self, Self::Err> {
-    let mut parser = Parser::new(input);
-    let mut declaration_parser = StyleDeclarationParser {
-      origin: DeclarationOrigin::StyleAttribute,
-      takes_important: true,
-    };
-    let mut block = Self::default();
-
-    for result in RuleBodyParser::new(&mut parser, &mut declaration_parser) {
-      match result {
-        Ok(declarations) => block.append(declarations),
-        Err((error, context, _)) => {
-          return Err(StyleDeclarationBlockParseError::InvalidDeclarationBlock {
-            input: input.to_owned(),
-            context: context.to_owned(),
-            reason: error.to_string(),
-          });
-        }
-      }
-    }
-
-    Ok(block)
+    Self::parse_list(input, false)
   }
 }

@@ -8,24 +8,19 @@ use crate::style::{
   tw::TailwindPropertyParser, unexpected_token,
 };
 
-/// CSSWG `<line-width>` keyword (`thin | medium | thick`).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum LineWidthKeyword {
-  /// `thin`, resolves to 1px.
-  Thin,
-  /// `medium`, resolves to 3px (initial value of `border-width`/`outline-width`).
-  #[default]
-  Medium,
-  /// `thick`, resolves to 5px.
-  Thick,
+impl_css_enum! {
+  /// CSSWG `<line-width>` keyword (`thin | medium | thick`).
+  #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+  pub enum LineWidthKeyword {
+    /// `thin`, resolves to 1px.
+    Thin => "thin",
+    /// `medium`, resolves to 3px (initial value of `border-width`/`outline-width`).
+    #[default]
+    Medium => "medium",
+    /// `thick`, resolves to 5px.
+    Thick => "thick",
+  }
 }
-
-impl_css_enum!(
-  LineWidthKeyword,
-  "thin" => LineWidthKeyword::Thin,
-  "medium" => LineWidthKeyword::Medium,
-  "thick" => LineWidthKeyword::Thick,
-);
 
 /// A `<line-width>` kept as the length it computes to, as Blink's `ConsumeLineWidth` reads
 /// `-webkit-text-stroke-width`.
@@ -258,30 +253,32 @@ impl<'i> FromCss<'i> for BorderRadius {
   const VALID_TOKENS: &'static [&'static str] = &["<length>"];
 }
 
-/// Represents border style options.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub enum BorderStyle {
-  /// No border will be rendered.
-  #[default]
-  None,
-  /// Forces the border to be hidden.
-  Hidden,
-  /// Dotted border style.
-  Dotted,
-  /// Dashed border style.
-  Dashed,
-  /// Solid border style.
-  Solid,
-  /// Double border style.
-  Double,
-  /// Groove border style.
-  Groove,
-  /// Ridge border style.
-  Ridge,
-  /// Inset border style.
-  Inset,
-  /// Outset border style.
-  Outset,
+impl_css_enum! {
+  /// Represents border style options.
+  #[derive(Debug, Default, Clone, Copy, PartialEq)]
+  pub enum BorderStyle {
+    /// No border will be rendered.
+    #[default]
+    None => "none",
+    /// Forces the border to be hidden.
+    Hidden => "hidden",
+    /// Dotted border style.
+    Dotted => "dotted",
+    /// Dashed border style.
+    Dashed => "dashed",
+    /// Solid border style.
+    Solid => "solid",
+    /// Double border style.
+    Double => "double",
+    /// Groove border style.
+    Groove => "groove",
+    /// Ridge border style.
+    Ridge => "ridge",
+    /// Inset border style.
+    Inset => "inset",
+    /// Outset border style.
+    Outset => "outset",
+  }
 }
 
 impl BorderStyle {
@@ -290,20 +287,6 @@ impl BorderStyle {
     !matches!(self, Self::None | Self::Hidden)
   }
 }
-
-impl_css_enum!(
-  BorderStyle,
-  "none" => BorderStyle::None,
-  "hidden" => BorderStyle::Hidden,
-  "dotted" => BorderStyle::Dotted,
-  "dashed" => BorderStyle::Dashed,
-  "solid" => BorderStyle::Solid,
-  "double" => BorderStyle::Double,
-  "groove" => BorderStyle::Groove,
-  "ridge" => BorderStyle::Ridge,
-  "inset" => BorderStyle::Inset,
-  "outset" => BorderStyle::Outset,
-);
 
 #[cfg(test)]
 mod tests {
