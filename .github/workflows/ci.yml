@@ -371,6 +371,7 @@ jobs:
   # The targets nothing else in the pipeline reads; they take longer than every other job
   # put together, so only the release branches build them, right before they publish.
   build-napi-platforms:
+    if: github.event_name != 'pull_request'
     needs: build-helpers
     strategy:
       fail-fast: false
@@ -404,6 +405,7 @@ jobs:
 
   test-napi-intel-mac:
     name: Test @takumi-rs/core for x86_64-apple-darwin
+    if: github.event_name != 'pull_request'
     runs-on: macos-15-intel
     needs: build-napi-platforms
     steps:
