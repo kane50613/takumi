@@ -533,6 +533,18 @@ pub(crate) struct RunFace<'a> {
 }
 
 impl Fonts {
+  fn family_faces(
+    &self,
+    family: &FontFamilyToken,
+    description: &FontSelectionDescription,
+  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+    let (name, generic) = match family {
+      FontFamilyToken::Owned(name) => (name.as_str(), false),
+      FontFamilyToken::Generic(generic) => (generic.keyword(), true),
+    };
+    self.registry.get_font_data(description, name, generic)
+  }
+
   /// The faces each of `families` resolves to, as Blink's `FontFallbackList` takes them: every
   /// face of the family matching `description` best, several when `unicode-range` splits it.
   pub(crate) fn font_group(
@@ -542,14 +554,7 @@ impl Fonts {
   ) -> Vec<Vec<FaceData<MatchedFace>>> {
     families
       .iter()
-      .filter_map(|family| match family {
-        FontFamilyToken::Owned(name) => self.registry.get_font_data(description, name, false),
-        FontFamilyToken::Generic(generic) => {
-          self
-            .registry
-            .get_font_data(description, generic.keyword(), true)
-        }
-      })
+      .filter_map(|family| self.family_faces(family, description))
       .map(|faces| {
         faces
           .into_iter()
@@ -559,23 +564,21 @@ impl Fonts {
       .collect()
   }
 
-  /// Missing named families and an unassigned monospace stack, whose fallback may be proportional.
+  /// Missing names and unassigned monospace keywords before the first family with a face.
   pub(crate) fn missing_families<'k>(
     &self,
     key: &'k FontFallbackKey,
   ) -> impl Iterator<Item = &'k str> + use<'_, 'k> {
-    key.family.tokens().iter().filter_map(|token| match token {
-      FontFamilyToken::Owned(name) if !self.has_family(name, &key.selection) => Some(name.as_str()),
-      FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace)
-        if self
-          .registry
-          .get_font_data(&key.selection, generic.keyword(), true)
-          .is_none() =>
-      {
-        Some(generic.keyword())
-      }
-      _ => None,
-    })
+    key
+      .family
+      .tokens()
+      .iter()
+      .take_while(|family| self.family_faces(family, &key.selection).is_none())
+      .filter_map(|token| match token {
+        FontFamilyToken::Owned(name) => Some(name.as_str()),
+        FontFamilyToken::Generic(generic @ GenericFamilyType::Monospace) => Some(generic.keyword()),
+        FontFamilyToken::Generic(_) => None,
+      })
   }
 
   /// The families the render falls back through, as its `fontFamilies` names them, that no face

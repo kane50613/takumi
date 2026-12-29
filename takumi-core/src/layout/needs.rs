@@ -893,14 +893,14 @@ mod tests {
   }
 
   #[test]
-  fn ignores_an_unassigned_sans_serif_family() {
+  fn reports_only_missing_names_before_the_first_resolved_family() {
     let needs = render_tree(
       [Node::text("a")],
-      ".container { font-family: Missing, 'Geist Mono', missing, sans-serif, Absent }",
+      ".container { font-family: Missing, missing, sans-serif, 'Geist Mono', monospace, Absent }",
     )
     .needs();
 
-    assert_eq!(needs.unresolved_families, ["Missing", "Absent"]);
+    assert_eq!(needs.unresolved_families, ["Missing"]);
   }
 
   #[test]
