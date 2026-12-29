@@ -375,9 +375,8 @@ impl ScenePainter<'_, '_> {
         Some(desired) => filter_image(
           image,
           filters,
-          &context.sizing,
+          &context,
           scale,
-          context.current_color,
           reference_box,
           desired,
           &canvas.budget,
@@ -492,7 +491,7 @@ fn layer_placement(
     &context.style.misc1_data.filter,
     viewport.bounds(),
     content,
-    &context.sizing,
+    context,
     context.transform,
     MapDirection::Reverse,
   );
@@ -517,7 +516,7 @@ fn layer_space_surface(
   let read = map_filter_bounds_in_layer(
     &context.style.misc1_data.filter,
     visible,
-    &context.sizing,
+    context,
     scale,
     content,
     MapDirection::Reverse,

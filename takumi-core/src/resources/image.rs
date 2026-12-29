@@ -944,19 +944,21 @@ pub(crate) fn decode_data_uri(src: &str) -> Result<DecodedDataUri, DataUriError>
 
 /// The SVG `<filter>` with `id="{filter_id}"` in `markup`, resolved for a `width` by `height`
 /// layer, or `None` when no element has that id or the filter does not resolve at that size.
+/// `cache` keeps the images it draws and limits their decoding.
 #[cfg(feature = "svg-raster")]
 pub fn parse_svg_filter(
   markup: &str,
   filter_id: &str,
   width: u32,
   height: u32,
+  cache: &Cache,
 ) -> Result<Option<Arc<SvgFilter>>, ImageError> {
   // The markup may come out of a document that declared `xlink` on an outer element.
   let document = SvgDocument::parse(&format!(
     r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">{markup}</svg>"#
   ))?;
 
-  Ok(document.filter(filter_id, width as f32, height as f32))
+  Ok(document.filter(filter_id, width as f32, height as f32, cache))
 }
 
 /// The MIME type encoded image `bytes` announce, `application/octet-stream` when none matches.
