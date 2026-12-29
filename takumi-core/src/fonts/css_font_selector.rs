@@ -17,7 +17,7 @@ use std::{collections::HashMap, sync::Arc};
 #[cfg(feature = "font-face")]
 use super::font_custom_platform_data::FontCustomPlatformData;
 use super::{
-  css_segmented_font_face::FontPlatformDataForRangeSet,
+  font_custom_platform_data::FontPlatformData,
   font_description::FontSelectionDescription,
   font_face::{FaceData, FontFace, FontFaceDescriptors, PendingSource},
   font_face_cache::{FontFaceCache, fold_family_name, insert_family},
@@ -242,7 +242,7 @@ impl CssFontSelector {
     font_description: &FontSelectionDescription,
     family: &str,
     family_is_generic: bool,
-  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+  ) -> Option<Vec<FaceData<FontPlatformData>>> {
     if !family_is_generic {
       return self.font_face_cache.get_font_data(font_description, family);
     }
@@ -340,7 +340,7 @@ mod tests {
     selector: &CssFontSelector,
     description: &FontSelectionDescription,
     family: &str,
-  ) -> FontPlatformDataForRangeSet {
+  ) -> FontPlatformData {
     let mut faces = selector.get_font_data(description, family, false).unwrap();
 
     assert_eq!(faces.len(), 1);
@@ -355,7 +355,6 @@ mod tests {
   /// The weight class of the face `family` picks for `weight`.
   fn matched_weight(selector: &CssFontSelector, family: &str, weight: f32) -> f32 {
     face(selector, &request(weight, NORMAL_SLOPE_VALUE), family)
-      .font_platform_data
       .typeface
       .attributes
       .weight
@@ -371,8 +370,8 @@ mod tests {
     for weight in [100.0, 350.0, 700.0, 900.0] {
       let face = face(&selector, &request(weight, NORMAL_SLOPE_VALUE), "geist");
 
-      assert_eq!(face.font_platform_data.variation(b"wght"), Some(weight));
-      assert!(!face.font_platform_data.synthetic_bold);
+      assert_eq!(face.variation(b"wght"), Some(weight));
+      assert!(!face.synthetic_bold);
     }
   }
 
@@ -411,12 +410,12 @@ mod tests {
 
     let bold = face(&selector, &request(700.0, NORMAL_SLOPE_VALUE), "Poppins");
 
-    assert!(bold.font_platform_data.synthetic_bold);
-    assert!(!bold.font_platform_data.synthetic_italic);
+    assert!(bold.synthetic_bold);
+    assert!(!bold.synthetic_italic);
 
     let italic = face(&selector, &request(400.0, ITALIC_SLOPE_VALUE), "Poppins");
 
-    assert!(italic.font_platform_data.synthetic_italic);
+    assert!(italic.synthetic_italic);
 
     // Blink only slants for oblique angles at or past the italic threshold.
     let shallow = face(
@@ -425,7 +424,7 @@ mod tests {
       "Poppins",
     );
 
-    assert!(!shallow.font_platform_data.synthetic_italic);
+    assert!(!shallow.synthetic_italic);
 
     let mut forbidden = request(700.0, ITALIC_SLOPE_VALUE);
 
@@ -434,8 +433,8 @@ mod tests {
 
     let forbidden = face(&selector, &forbidden, "Poppins");
 
-    assert!(!forbidden.font_platform_data.synthetic_bold);
-    assert!(!forbidden.font_platform_data.synthetic_italic);
+    assert!(!forbidden.synthetic_bold);
+    assert!(!forbidden.synthetic_italic);
   }
 
   #[test]
@@ -452,15 +451,11 @@ mod tests {
 
     let face = face(&selector, &request(400.0, ITALIC_SLOPE_VALUE), "Mixed");
 
-    assert!(!face.font_platform_data.synthetic_italic);
+    assert!(!face.synthetic_italic);
     // The slope descriptor is explicit, so `slnt` takes the request clamped to it.
-    assert_eq!(face.font_platform_data.variation(b"slnt"), Some(-14.0));
+    assert_eq!(face.variation(b"slnt"), Some(-14.0));
     assert_eq!(
-      face
-        .font_platform_data
-        .typeface
-        .family_name_for_inspector()
-        .as_deref(),
+      face.typeface.family_name_for_inspector().as_deref(),
       Some("Geist Mono")
     );
   }
@@ -568,7 +563,7 @@ mod tests {
 
     let face = face(&selector, &request(700.0, NORMAL_SLOPE_VALUE), "Light");
 
-    assert_eq!(face.font_platform_data.variation(b"wght"), Some(300.0));
+    assert_eq!(face.variation(b"wght"), Some(300.0));
   }
 
   #[test]
