@@ -16,8 +16,7 @@ use takumi_core::resources::{
 #[serde(rename_all = "camelCase")]
 pub struct RendererOptions {
   /// Per-image decode limits for this renderer.
-  #[serde(default)]
-  pub image_limits: ImageLimits,
+  pub image_limits: Option<ImageLimitOptions>,
   /// The memory the renderer keeps across renders.
   pub cache: Option<CacheOptions>,
   /// The old name of [`CacheOptions::max_bytes`].
@@ -42,13 +41,43 @@ pub struct CacheOptions {
   pub fonts: Option<ImageCacheMode>,
 }
 
+/// [`ImageLimits`] with every limit optional, the default one when absent.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageLimitOptions {
+  max_dimension: Option<u32>,
+  max_pixels: Option<u64>,
+  max_animation_pixels: Option<u64>,
+  max_animation_frames: Option<usize>,
+}
+
+impl From<ImageLimitOptions> for ImageLimits {
+  fn from(options: ImageLimitOptions) -> Self {
+    let mut limits = Self::default();
+
+    limits.max_dimension = options.max_dimension;
+    if let Some(pixels) = options.max_pixels {
+      limits.max_pixels = pixels;
+    }
+    if let Some(pixels) = options.max_animation_pixels {
+      limits.max_animation_pixels = pixels;
+    }
+    if let Some(frames) = options.max_animation_frames {
+      limits.max_animation_frames = frames;
+    }
+    limits
+  }
+}
+
 impl RendererOptions {
   /// The cache a renderer built with these options keeps.
   pub fn cache(&self) -> Cache {
     let cache = self.cache.unwrap_or_default();
     let mut options = PoolOptions::default();
 
-    options.image_limits = self.image_limits;
+    options.image_limits = self
+      .image_limits
+      .map_or_else(ImageLimits::default, Into::into);
     options.max_bytes = cache
       .max_bytes
       .or(self.cache_max_bytes)
@@ -172,6 +201,21 @@ mod tests {
     assert!(options.cache.is_none());
     assert!(keeps_stylesheets(r#"{ "cache": null }"#));
     assert!(keeps_stylesheets(r#"{ "cache": { "images": null } }"#));
+  }
+
+  #[test]
+  fn an_absent_limit_keeps_its_default() {
+    let limits = |json| options(json).image_limits.map(ImageLimits::from);
+    let mut expected = ImageLimits::default();
+
+    expected.max_pixels = 9;
+    assert_eq!(limits(r#"{ "imageLimits": null }"#), None);
+    assert_eq!(
+      limits(
+        r#"{ "imageLimits": { "maxPixels": 9, "maxDimension": null, "maxAnimationFrames": null } }"#
+      ),
+      Some(expected)
+    );
   }
 
   #[test]

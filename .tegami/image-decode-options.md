@@ -24,11 +24,13 @@ const renderer = new Renderer({
 });
 ```
 
-In `takumi-core`, `parse_svg_filter` and `FilterReference::filter` now take the `Cache` whose limits apply to the images inside the filter.
+In `takumi-core`, `parse_svg_filter` and `FilterReference::filter` now take the `Cache` whose limits apply to the images inside the filter. `Filter::map_bounds`, `expand_filter_bounds`, `map_filter_bounds` and `map_filter_bounds_in_layer` take the `RenderContext` instead of its sizing.
 
 #### Migration
 
 ```diff
 - parse_svg_filter(markup, "blur", 200, 100)?;
 + parse_svg_filter(markup, "blur", 200, 100, &cache)?;
+- expand_filter_bounds(filters, bounds, &context.sizing, transform);
++ expand_filter_bounds(filters, bounds, &context, transform);
 ```
