@@ -5,25 +5,16 @@ import { rootResult, type ConvertedNodes } from "../root";
 import type { Node, NodeMetadata, RgbaImage, ReactElementLike } from "../types";
 import { NodeMetadataReader, type HtmlProps } from "./metadata";
 export type { HtmlProps } from "./metadata";
-import {
-  callWithDispatcher,
-  enterContext,
-  getElementChildren,
-  getProperty,
-  type RenderEnv,
-} from "./dispatcher";
+import { expandElement, getElementChildren, getProperty, type RenderEnv } from "./dispatcher";
 import type { defaultStylePresets } from "./style-presets";
 import { serializeSvg } from "./svg";
 import { fromStaticMarkup } from "../html/markup";
 import { isEscapedHtml, resolveEscapedHtml } from "./escaped-html";
 import {
   isAsciiWhitespace,
-  componentRenderer,
   isHtmlElement,
   isUnrenderedElement,
-  isReactForwardRef,
   isFragmentLike,
-  isReactMemo,
   isValidElement,
 } from "./utils";
 
@@ -139,36 +130,20 @@ class NodeBuilder implements RenderEnv {
   }
 
   private async element(element: ReactElementLike): Promise<ConvertedNodes> {
-    const contextResult = this.tryContext(element);
-    if (contextResult !== undefined) return contextResult;
+    const expanded = expandElement(element, this);
 
-    const render = componentRenderer(element.type);
-
-    if (render) {
-      return this.functionComponent(render, element.props);
-    }
-
-    const wrapperResult = this.tryWrapper(element);
-    if (wrapperResult !== undefined) return wrapperResult;
-
-    if (isFragmentLike(element)) {
-      return this.children(element);
+    if (expanded) {
+      return this.withContexts(expanded.contexts).build(expanded.children);
     }
 
     if (isHtmlElement(element, "style")) {
       const css = collectStyleText(getElementChildren(element));
-      return {
-        nodes: [],
-        css: css && css.length > 0 ? [css] : [],
-      };
+
+      return { nodes: [], css: css ? [css] : [] };
     }
 
     if (isHtmlElement(element, "head")) {
-      const children = await this.children(element);
-      return {
-        nodes: [],
-        css: children.css,
-      };
+      return { nodes: [], css: (await this.children(element)).css };
     }
 
     if (typeof element.type !== "string" || isUnrenderedElement(element.type)) {
@@ -214,30 +189,6 @@ class NodeBuilder implements RenderEnv {
     };
   }
 
-  private tryContext(element: ReactElementLike): Promise<ConvertedNodes> | undefined {
-    const entered = enterContext(element, this);
-
-    return entered && this.withContexts(entered.contexts).build(entered.children);
-  }
-
-  private tryWrapper(element: ReactElementLike): Promise<ConvertedNodes> | undefined {
-    if (isReactForwardRef(element.type)) {
-      const { render } = element.type;
-      return this.functionComponent((props) => render(props, null), element.props);
-    }
-
-    if (isReactMemo(element.type)) {
-      const innerType = element.type.type;
-      const render = componentRenderer(innerType);
-
-      if (render) {
-        return this.functionComponent(render, element.props);
-      }
-
-      return this.element({ ...element, type: innerType });
-    }
-  }
-
   private withContexts(contexts: RenderEnv["contexts"]): NodeBuilder {
     if (contexts === this.contexts) {
       return this;
@@ -280,20 +231,8 @@ class NodeBuilder implements RenderEnv {
     return this.selectValues.has(value);
   }
 
-  private async functionComponent(
-    component: (props: unknown) => ReactNode,
-    props: unknown,
-  ): Promise<ConvertedNodes> {
-    return this.build(await callWithDispatcher(component, props, this));
-  }
-
   private children(element: ReactElementLike): Promise<ConvertedNodes> {
-    const children = getElementChildren(element);
-    if (children === undefined) {
-      return Promise.resolve(emptyResult());
-    }
-
-    return this.build(children);
+    return this.build(getElementChildren(element));
   }
 
   private async iterable(iterable: Iterable<ReactNode>): Promise<ConvertedNodes> {
@@ -427,32 +366,17 @@ function collectTextFromIterable(children: Iterable<unknown>): string | undefine
 function collectStyleText(node: unknown): string | undefined {
   if (typeof node === "string") return node;
   if (typeof node === "number") return String(node);
-  if (
-    node === null ||
-    node === undefined ||
-    typeof node === "boolean" ||
-    typeof node === "symbol"
-  ) {
+  if (node == null || typeof node === "boolean" || typeof node === "symbol") {
     return "";
   }
 
   if (isIterable(node)) {
-    return collectStyleTextFromIterable(node);
+    const chunks = Array.from(node, collectStyleText);
+
+    return chunks.includes(undefined) ? undefined : chunks.join("");
   }
 
   if (!isValidElement(node)) return;
 
   return collectStyleText(getElementChildren(node));
-}
-
-function collectStyleTextFromIterable(children: Iterable<unknown>): string | undefined {
-  const chunks: string[] = [];
-
-  for (const child of children) {
-    const chunk = collectStyleText(child);
-    if (chunk === undefined) return;
-    chunks.push(chunk);
-  }
-
-  return chunks.join("");
 }

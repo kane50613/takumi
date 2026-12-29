@@ -1,14 +1,7 @@
 import type { ComponentProps, ReactElement } from "react";
-import { callWithDispatcher, enterContext, getProperty, type RenderEnv } from "./dispatcher";
+import { expandElement, getProperty, type RenderEnv } from "./dispatcher";
 import { attributeText } from "./metadata";
-import {
-  camelToKebab,
-  componentRenderer,
-  isReactForwardRef,
-  isReactMemo,
-  isValidElement,
-  type ReactElementLike,
-} from "./utils";
+import { camelToKebab, isValidElement, type ReactElementLike } from "./utils";
 
 // https://www.w3.org/TR/xml/#NT-Name
 const xmlNameStartChars =
@@ -96,30 +89,17 @@ async function serializeNode(node: unknown, env: RenderEnv): Promise<string> {
 }
 
 async function serializeElement(element: ReactElementLike, env: RenderEnv): Promise<string> {
+  const expanded = expandElement(element, env);
+
+  if (expanded) return serializeNode(expanded.children, { ...env, contexts: expanded.contexts });
+
   const { type } = element;
-  const entered = enterContext(element, env);
-
-  if (entered) return serializeNode(entered.children, { ...env, contexts: entered.contexts });
-
-  const render = isReactForwardRef(type)
-    ? (props: unknown) => type.render(props, null)
-    : componentRenderer(type);
-
-  if (render) {
-    return serializeNode(await callWithDispatcher(render, element.props, env), env);
-  }
-
-  if (isReactMemo(type)) return serializeElement({ ...element, type: type.type }, env);
-
-  const props = (element.props as Record<string, unknown>) || {};
-
-  // Fragments and other symbol types have no tag of their own; emit their children in place.
-  if (typeof type === "symbol") return serializeNode(props.children, env);
 
   if (typeof type !== "string") return "";
 
   assertXmlName(type, "element");
 
+  const props = (element.props as Record<string, unknown>) || {};
   const html = getProperty(props.dangerouslySetInnerHTML, "__html");
   const content = html == null ? await serializeNode(props.children, env) : String(html);
 
