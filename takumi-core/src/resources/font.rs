@@ -14,16 +14,13 @@ use std::{
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use harfrust::{Feature, font::Variation};
+use harfrust::font::Variation;
 use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{
   FontRef, GlyphId, MetadataProvider,
   attribute::Style,
   instance::{LocationRef, Size},
-  raw::{
-    TableProvider,
-    types::{F2Dot14, Tag},
-  },
+  raw::types::{F2Dot14, Tag},
 };
 use thiserror::Error;
 use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
@@ -32,19 +29,16 @@ use xxhash_rust::xxh3::{Xxh3Default, xxh3_64, xxh3_128};
 use std::iter::once;
 
 #[cfg(feature = "svg")]
-use crate::{fonts::font_baseline::FontBaseline, resources::glyph::ResolvedGlyph};
+use crate::resources::glyph::ResolvedGlyph;
 use crate::{
   fonts::{
     css_font_selector::CssFontSelector,
-    css_segmented_font_face::FontPlatformDataForRangeSet,
-    font_custom_platform_data::FontCustomPlatformData,
+    font_custom_platform_data::{FontCustomPlatformData, FontPlatformData},
     font_description::{FontFallbackKey, FontSelectionDescription},
-    font_face::{FaceData, FontFace, FontFaceDescriptors, FontMetricsOverride, PendingSource},
+    font_face::{FaceData, FontFace, FontFaceDescriptors, PendingSource},
     font_face_cache::fold_family_name,
-    font_height::{FontHeight, calculate_leading_space},
     system_fonts::SystemFonts,
   },
-  layout_unit::LayoutUnit,
   resources::{
     glyph::{GlyphResolveContext, GlyphTable},
     glyph_cache::GlyphCache,
@@ -75,46 +69,6 @@ pub enum FontError {
   UnknownGenericFamily,
 }
 
-/// Supported font formats for loading and processing
-#[derive(Copy, Clone)]
-#[non_exhaustive]
-pub(crate) enum FontFormat {
-  #[cfg(feature = "woff")]
-  /// Web Open Font Format (WOFF)
-  Woff,
-  #[cfg(feature = "woff2")]
-  /// Web Open Font Format 2 (WOFF2)
-  Woff2,
-  /// TrueType Font format
-  Ttf,
-  /// OpenType Font format
-  Otf,
-  /// TrueType Collection
-  Ttc,
-}
-
-fn guess_font_format(source: &[u8]) -> Result<FontFormat, FontError> {
-  if source.len() < 4 {
-    return Err(FontError::UnsupportedFormat);
-  }
-
-  match &source[0..4] {
-    #[cfg(feature = "woff2")]
-    b"wOF2" => Ok(FontFormat::Woff2),
-    #[cfg(not(feature = "woff2"))]
-    b"wOF2" => Err(FontError::FormatLeftOut("WOFF2")),
-    #[cfg(feature = "woff")]
-    b"wOFF" => Ok(FontFormat::Woff),
-    #[cfg(not(feature = "woff"))]
-    b"wOFF" => Err(FontError::FormatLeftOut("WOFF")),
-    [0x00, 0x01, 0x00, 0x00] => Ok(FontFormat::Ttf),
-    b"OTTO" => Ok(FontFormat::Otf),
-    b"ttcf" => Ok(FontFormat::Ttc),
-    _ => Err(FontError::UnsupportedFormat),
-  }
-}
-
-/// Digest of everything but the glyph id of a run's cache key.
 fn glyph_cache_key_prefix(
   font_id: u64,
   font_index: u32,
@@ -297,34 +251,10 @@ impl Debug for FontBlob {
   }
 }
 
-/// A face font matching picked, before it takes a size: what Blink makes `SimpleFontData` from.
-#[derive(Clone, Debug)]
-pub(crate) struct MatchedFace {
-  /// The registered face, shared with the registry.
-  pub(crate) typeface: Arc<FontCustomPlatformData>,
-  /// Blink's `FontPlatformData::SyntheticBold`.
-  pub(crate) synthetic_bold: bool,
-  /// Blink's `FontPlatformData::SyntheticItalic`.
-  pub(crate) synthetic_italic: bool,
-  /// The design coordinates the face draws at, a later tag winning.
-  pub(crate) variations: Vec<Variation>,
-  /// The face's `unicode-range`, or `None` for every codepoint.
-  pub(crate) unicode_range: Option<UnicodeRangeSet>,
-  /// The face's `font-feature-settings` descriptor.
-  pub(crate) feature_settings: Vec<Feature>,
-  /// The `size-adjust` the face scales its size by.
-  pub(crate) size_adjust: Option<f32>,
-  /// The metrics the face's `@font-face` rule overrides.
-  pub(crate) metrics_override: FontMetricsOverride,
-}
-
-impl MatchedFace {
+impl FontPlatformData {
   /// Whether the face's `unicode-range` holds `codepoint`.
   pub(crate) fn covers(&self, codepoint: u32) -> bool {
-    self
-      .unicode_range
-      .as_ref()
-      .is_none_or(|range| range.contains(codepoint))
+    self.unicode_range.contains(codepoint)
   }
 
   /// The glyph `font`, the face's data, maps `character` to within its `unicode-range`.
@@ -333,21 +263,6 @@ impl MatchedFace {
       .covers(u32::from(character))
       .then(|| font.charmap().map(character))
       .flatten()
-  }
-
-  fn of(face: FontPlatformDataForRangeSet) -> Self {
-    let platform = face.font_platform_data;
-
-    Self {
-      typeface: platform.typeface,
-      synthetic_bold: platform.synthetic_bold,
-      synthetic_italic: platform.synthetic_italic,
-      variations: platform.variations,
-      unicode_range: (!face.range_set.is_entire_range()).then_some(face.range_set),
-      feature_settings: platform.feature_settings,
-      size_adjust: platform.size_adjust,
-      metrics_override: platform.metrics_override,
-    }
   }
 }
 
@@ -421,7 +336,7 @@ impl FontRegistry {
     font_description: &FontSelectionDescription,
     family: &str,
     family_is_generic: bool,
-  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+  ) -> Option<Vec<FaceData<FontPlatformData>>> {
     if family_is_generic {
       return self.selector.get_font_data(font_description, family, true);
     }
@@ -498,11 +413,6 @@ mod woff2;
 use font_face_set::FontFile;
 #[cfg(feature = "font-face")]
 pub(crate) use font_face_set::{DocumentKey, DocumentRegistries};
-#[cfg(feature = "woff")]
-use woff::Woff;
-#[cfg(feature = "woff2")]
-use woff2::Woff2;
-
 impl Deref for FontsSnapshot {
   type Target = Fonts;
 
@@ -535,7 +445,7 @@ impl Fonts {
     &self,
     family: &FontFamilyToken,
     description: &FontSelectionDescription,
-  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+  ) -> Option<Vec<FaceData<FontPlatformData>>> {
     let (name, generic) = match family {
       FontFamilyToken::Owned(name) => (name.as_str(), false),
       FontFamilyToken::Generic(generic) => (generic.keyword(), true),
@@ -550,7 +460,7 @@ impl Fonts {
     &self,
     families: &[FontFamilyToken],
     description: &FontSelectionDescription,
-  ) -> Vec<Vec<FaceData<MatchedFace>>> {
+  ) -> Vec<Vec<FaceData<FontPlatformData>>> {
     let mut seen = FxHashSet::default();
 
     families
@@ -566,12 +476,6 @@ impl Fonts {
         })
       })
       .filter_map(|family| self.family_faces(family, description))
-      .map(|faces| {
-        faces
-          .into_iter()
-          .map(|face| face.map(MatchedFace::of))
-          .collect()
-      })
       .collect()
   }
 
@@ -634,7 +538,7 @@ impl Fonts {
   pub(crate) fn fallback_bucket(
     &self,
     description: &FontSelectionDescription,
-  ) -> Vec<FaceData<MatchedFace>> {
+  ) -> Vec<FaceData<FontPlatformData>> {
     let families: Vec<&Arc<str>> = match &self.fallback_families {
       Some(families) => families.iter().collect(),
       None => self.registry.selector.fallback_families().collect(),
@@ -645,7 +549,6 @@ impl Fonts {
       .filter_map(|family| self.registry.get_font_data(description, family, false))
       .chain(self.registry.system_fonts.fallback(description))
       .flatten()
-      .map(|face| face.map(MatchedFace::of))
       .collect()
   }
 
@@ -896,406 +799,18 @@ impl Fonts {
   }
 }
 
-/// A primary font's vertical metrics at a size, each rounded as Blink's `FontMetrics` rounds them.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PrimaryFontMetrics {
-  pub(crate) ascent: f32,
-  pub(crate) descent: f32,
-  pub(crate) line_gap: f32,
-  /// Unrounded, as Blink's `FontMetrics::XHeight`.
-  pub(crate) x_height: Option<f32>,
-  /// Blink's `FontMetrics::CapHeight`, as [`cap_height`] synthesizes it.
-  pub(crate) cap_height: f32,
-  /// The ascent, descent and line gap before rounding, which a scaled font rounds anew.
-  pub(crate) exact: ExactFontMetrics,
-  /// The `post` table's underline, when the font has one.
-  pub(crate) underline: Option<FontUnderline>,
-  /// How far the em box reaches below the baseline.
-  pub(crate) em_descent: f32,
-  /// Blink's `FontMetrics::ZeroWidth`: the advance of the `0` glyph, the `ch` unit's basis.
-  pub(crate) zero_width: f32,
-  /// Blink's `FontMetrics::HasZeroWidth`: whether the font maps `0` to a glyph.
-  pub(crate) has_zero_width: bool,
-  /// Blink's `SimpleFontData::AvgCharWidth` as `PlatformInit` reads it off FreeType outside Apple
-  /// platforms: the `OS/2` average width, else the `x` glyph's advance, else the x-height.
-  pub(crate) avg_char_width: f32,
-  /// Blink's `SimpleFontData::MaxCharWidth` outside Windows and Apple platforms: the width of the
-  /// `head` table's bounding box, in whole pixels.
-  pub(crate) max_char_width: f32,
-}
-
-/// A font's own underline.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct FontUnderline {
-  /// How far below the baseline its top sits.
-  pub(crate) position: f32,
-  pub(crate) thickness: f32,
-}
-
-/// Blink's `FontMetrics::CapHeight` as Skia's FreeType port synthesizes it: the `OS/2` cap height
-/// from version 2 on, else the top of the `H` outline, else the ascent.
-/// <https://github.com/google/skia/blob/main/src/ports/SkFontHost_FreeType.cpp>
-pub(crate) fn cap_height(
-  font: &FontRef,
-  font_size: f32,
-  location: LocationRef<'_>,
-  ascent: f32,
-) -> f32 {
-  let size = Size::new(font_size);
-
-  font
-    .metrics(size, location)
-    .cap_height
-    .filter(|&height| height != 0.0)
-    .or_else(|| {
-      let glyph = font.charmap().map('H')?;
-
-      font
-        .glyph_metrics(size, location)
-        .bounds(glyph)
-        .map(|bounds| bounds.y_max)
-    })
-    .filter(|&height| height != 0.0)
-    .unwrap_or(ascent)
-}
-
-/// Blink's `SimpleFontData::ZeroInlineSize`, the [`ch`](https://drafts.csswg.org/css-values-4/#ch) unit.
-pub(crate) fn zero_inline_size(
-  font: &FontRef,
-  zero: Option<GlyphId>,
-  font_size: f32,
-  location: LocationRef<'_>,
-) -> f32 {
-  zero
-    .and_then(|glyph| {
-      font
-        .glyph_metrics(Size::new(font_size), location)
-        .advance_width(glyph)
-    })
-    .unwrap_or(font_size / 2.0)
-}
-
-/// How far the [em box](https://drafts.csswg.org/css-inline-3/#ascent-descent) reaches below the baseline.
-pub(crate) fn em_box_descent(
-  font: Option<&FontRef>,
-  font_size: f32,
-  ascent: f32,
-  descent: f32,
-) -> f32 {
-  let (em_ascent, em_descent) = font
-    .and_then(|font| font.os2().ok())
-    .map(|os2| {
-      (
-        f32::from(os2.s_typo_ascender()),
-        -f32::from(os2.s_typo_descender()),
-      )
-    })
-    .filter(|(ascent, descent)| ascent + descent > 0.0)
-    .unwrap_or((ascent, descent));
-
-  if em_ascent + em_descent <= 0.0 || em_ascent < 0.0 {
-    return descent;
-  }
-
-  font_size * em_descent / (em_ascent + em_descent)
-}
-
-/// A font's vertical metrics at a size, unrounded.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ExactFontMetrics {
-  pub(crate) ascent: f32,
-  pub(crate) descent: f32,
-}
-
-impl PrimaryFontMetrics {
-  /// The metrics of `font_ref` at `font_size` and `location`, with those `metrics_override`
-  /// replaces, rounded as Blink's `SimpleFontData::PlatformInit` rounds Skia's.
-  pub(crate) fn of(
-    font_ref: &FontRef,
-    font_size: f32,
-    location: LocationRef<'_>,
-    metrics_override: FontMetricsOverride,
-  ) -> Self {
-    let zero = font_ref.charmap().map('0');
-    let metrics = font_ref.metrics(Size::new(font_size), location);
-    let ascent = metrics_override
-      .ascent
-      .map_or(metrics.ascent, |ascent| font_size * ascent);
-    let descent = metrics_override
-      .descent
-      .map_or(metrics.descent.abs(), |descent| font_size * descent);
-    let line_gap = metrics_override
-      .line_gap
-      .map_or(metrics.leading, |line_gap| font_size * line_gap);
-
-    Self {
-      ascent: ascent.round(),
-      descent: descent.round(),
-      line_gap: line_gap.round(),
-      x_height: metrics.x_height,
-      cap_height: cap_height(font_ref, font_size, location, metrics.ascent),
-      exact: ExactFontMetrics { ascent, descent },
-      underline: metrics.underline.map(|underline| FontUnderline {
-        position: -underline.offset,
-        thickness: underline.thickness,
-      }),
-      em_descent: em_box_descent(Some(font_ref), font_size, ascent, descent),
-      zero_width: zero_inline_size(font_ref, zero, font_size, location),
-      has_zero_width: zero.is_some(),
-      avg_char_width: metrics
-        .average_width
-        .filter(|&width| width != 0.0)
-        .or_else(|| {
-          let glyph = font_ref.charmap().map('x')?;
-
-          font_ref
-            .glyph_metrics(Size::new(font_size), location)
-            .advance_width(glyph)
-        })
-        .or(metrics.x_height)
-        .unwrap_or(0.0),
-      max_char_width: metrics
-        .bounds
-        .map_or(0.0, |bounds| (bounds.x_max - bounds.x_min).round()),
-    }
-  }
-
-  /// Blink's `FontMetrics::GetFontHeight` at the alphabetic baseline: the whole-pixel ascent and
-  /// descent.
-  pub(crate) fn font_height(self) -> FontHeight {
-    FontHeight::new(
-      LayoutUnit::from_float(self.ascent),
-      LayoutUnit::from_float(self.descent),
-    )
-  }
-
-  /// Blink's `FontMetrics::GetFloatFontHeight`: the ascent and descent in the nearest layout units.
-  pub(crate) fn float_font_height(self) -> FontHeight {
-    FontHeight::new(
-      LayoutUnit::from_float_round(self.exact.ascent),
-      LayoutUnit::from_float_round(self.exact.descent),
-    )
-  }
-
-  /// Blink's `FontMetrics::FixedLineSpacing`.
-  pub(crate) fn fixed_line_spacing(self) -> LayoutUnit {
-    LayoutUnit::from_float_round(self.line_spacing())
-  }
-
-  /// The height a used font grows a `line-height: normal` box to at `scale`, as Blink's
-  /// `InlineBoxState::AccumulateUsedFonts` leads it.
-  pub(crate) fn used_font_height(self, scale: f32) -> FontHeight {
-    let mut height = self.font_height();
-
-    height.add_leading(calculate_leading_space(self.fixed_line_spacing(), &height));
-    height.ascent *= scale;
-    height.descent *= scale;
-    height
-  }
-
-  /// The `line-height: normal` these metrics give, as Blink's `FontMetrics::SetLineSpacing`.
-  pub(crate) fn line_spacing(self) -> f32 {
-    self.ascent + self.descent + self.line_gap
-  }
-
-  /// Blink's `FontMetrics::FloatHeight`.
-  #[cfg(feature = "svg")]
-  pub(crate) fn float_height(self) -> f32 {
-    self.ascent + self.descent
-  }
-
-  /// Blink's `FontMetrics::XHeight`: the font's x-height, or 56% of the ascent, as Blink's
-  /// `SimpleFontData::PlatformInit` guesses for a font without one.
-  #[cfg(feature = "svg")]
-  fn float_x_height(self) -> f32 {
-    self
-      .x_height
-      .filter(|x_height| *x_height > 0.0)
-      .unwrap_or(self.ascent * 0.56)
-  }
-
-  /// Blink's `FontMetrics::FloatAscent`: how far `baseline` sits below the top of the text.
-  #[cfg(feature = "svg")]
-  pub(crate) fn float_ascent(self, baseline: FontBaseline) -> f32 {
-    match baseline {
-      FontBaseline::Alphabetic => self.ascent,
-      FontBaseline::Central => self.float_height() / 2.0,
-      FontBaseline::TextUnder | FontBaseline::IdeographicUnder => self.float_height(),
-      FontBaseline::XMiddle => self.ascent - self.float_x_height() / 2.0,
-      FontBaseline::Math => self.ascent * 0.5,
-      FontBaseline::Hanging => self.ascent * 0.2,
-      FontBaseline::TextOver => 0.0,
-    }
-  }
-}
+mod metrics;
+pub(crate) use metrics::{
+  ExactFontMetrics, FontUnderline, PrimaryFontMetrics, cap_height, em_box_descent, zero_inline_size,
+};
 
 /// Bytes the caller already holds behind an `Arc`, taken as they are.
 pub(crate) type SharedBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
-enum FontBytes<'a> {
-  Inline(Cow<'a, [u8]>),
-  Shared(SharedBytes),
-}
-
-impl FontBytes<'_> {
-  fn into_owned(self) -> Vec<u8> {
-    match self {
-      Self::Inline(bytes) => bytes.into_owned(),
-      Self::Shared(bytes) => (*bytes).as_ref().to_vec(),
-    }
-  }
-
-  /// The raw sfnt bytes, decompressing WOFF and WOFF2.
-  fn into_sfnt(self) -> Result<Vec<u8>, FontError> {
-    match guess_font_format(self.as_ref())? {
-      FontFormat::Ttf | FontFormat::Otf | FontFormat::Ttc => Ok(self.into_owned()),
-      #[cfg(feature = "woff2")]
-      FontFormat::Woff2 => Woff2::parse(self.as_ref())
-        .and_then(Woff2::into_sfnt)
-        .map_err(|e| FontError::Woff(Box::new(e))),
-      #[cfg(feature = "woff")]
-      FontFormat::Woff => Woff::parse(self.as_ref())
-        .and_then(Woff::into_sfnt)
-        .map_err(|e| FontError::Woff(Box::new(e))),
-    }
-  }
-}
-
-impl Debug for FontBytes<'_> {
-  fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-    f.debug_tuple("FontBytes")
-      .field(&self.as_ref().len())
-      .finish()
-  }
-}
-
-impl AsRef<[u8]> for FontBytes<'_> {
-  fn as_ref(&self) -> &[u8] {
-    match self {
-      Self::Inline(bytes) => bytes,
-      Self::Shared(bytes) => (**bytes).as_ref(),
-    }
-  }
-}
-
-/// A font source buffer.
-#[derive(Debug)]
-pub struct FontSource<'a> {
-  bytes: FontBytes<'a>,
-  /// Whether `bytes` is already decompressed (woff/woff2 expanded to raw sfnt).
-  is_decoded: bool,
-  /// Blob id to use in place of hashing the decoded bytes, set by [`FontSource::from_static`].
-  cache_id: Option<u64>,
-}
-
-impl<'a, T> From<T> for FontSource<'a>
-where
-  T: Into<Cow<'a, [u8]>>,
-{
-  fn from(value: T) -> Self {
-    Self {
-      bytes: FontBytes::Inline(value.into()),
-      is_decoded: false,
-      cache_id: None,
-    }
-  }
-}
-
-impl<'a> FontSource<'a> {
-  /// Registers shared font bytes without copying them.
-  pub fn from_shared(bytes: Arc<dyn AsRef<[u8]> + Send + Sync>) -> Self {
-    Self {
-      bytes: FontBytes::Shared(bytes),
-      is_decoded: false,
-      cache_id: None,
-    }
-  }
-
-  /// Takes bytes that live as long as the process, `include_bytes!` above all.
-  pub fn from_static(bytes: &'static [u8]) -> Self {
-    let mut id = Xxh3Default::new();
-
-    id.update(&bytes.as_ptr().addr().to_le_bytes());
-    id.update(&bytes.len().to_le_bytes());
-
-    Self {
-      bytes: FontBytes::Shared(Arc::new(bytes)),
-      is_decoded: false,
-      cache_id: Some(id.digest()),
-    }
-  }
-
-  /// Whether the bytes can go to the font system untouched.
-  fn is_sfnt(&self) -> bool {
-    matches!(
-      guess_font_format(self.bytes.as_ref()),
-      Ok(FontFormat::Ttf | FontFormat::Otf | FontFormat::Ttc)
-    )
-  }
-
-  /// The font decompressed to sfnt now, so loading it later costs no decoding, and its byte length.
-  pub fn into_decoded(self) -> Result<(FontSource<'static>, usize), FontError> {
-    let (data, id) = self.into_sfnt_with_id()?;
-    let len = (*data).as_ref().len();
-
-    Ok((FontSource::decoded(data, id), len))
-  }
-
-  /// The id glyph caches key the bytes by, known once [`Self::into_decoded`] gave it.
-  pub fn id(&self) -> Option<u64> {
-    self.is_decoded.then_some(self.cache_id).flatten()
-  }
-
-  /// Sfnt `data` that `id` names, which loads without decoding or hashing.
-  fn decoded(data: SharedBytes, id: u64) -> FontSource<'static> {
-    FontSource {
-      bytes: FontBytes::Shared(data),
-      is_decoded: true,
-      cache_id: Some(id),
-    }
-  }
-
-  /// These bytes copied, so the source outlives the buffer it borrowed.
-  fn into_owned(self) -> FontSource<'static> {
-    FontSource {
-      bytes: match self.bytes {
-        FontBytes::Inline(bytes) => FontBytes::Inline(Cow::Owned(bytes.into_owned())),
-        FontBytes::Shared(bytes) => FontBytes::Shared(bytes),
-      },
-      is_decoded: self.is_decoded,
-      cache_id: self.cache_id,
-    }
-  }
-
-  /// A hash of a font's bytes. It stays out of line so that a binding shares its code.
-  #[doc(hidden)]
-  #[inline(never)]
-  pub fn hash(bytes: &[u8]) -> u64 {
-    xxh3_64(bytes)
-  }
-
-  /// The decoded sfnt bytes and the id the glyph caches key them by.
-  pub(crate) fn into_sfnt_with_id(self) -> Result<(SharedBytes, u64), FontError> {
-    let passthrough = self.is_decoded || self.is_sfnt();
-    let cache_id = self.cache_id;
-    let decoded: SharedBytes = match self.bytes {
-      FontBytes::Shared(bytes) if passthrough => bytes,
-      bytes => Arc::new(bytes.into_sfnt()?),
-    };
-
-    // The id keys the shared glyph caches, so registering the same face again — a second
-    // renderer, a rebuilt one — keeps every glyph it had already resolved.
-    let id = cache_id.unwrap_or_else(|| Self::hash((*decoded).as_ref()));
-
-    Ok((decoded, id))
-  }
-}
-
-impl<'a> AsRef<[u8]> for FontSource<'a> {
-  fn as_ref(&self) -> &[u8] {
-    self.bytes.as_ref()
-  }
-}
+#[cfg(any(feature = "woff", feature = "woff2"))]
+mod sfnt;
+mod source;
+pub use source::FontSource;
 
 /// A CSS generic font family a registered font fulfills.
 /// <https://drafts.csswg.org/css-fonts/#generic-font-families>
@@ -1525,14 +1040,14 @@ impl<'a> FontResource<'a> {
 
   /// Decompresses and hashes the font, so registering it after costs the same at any size.
   pub fn into_resolved(self) -> Result<Self, FontError> {
-    if self.source.is_decoded {
+    if self.source.id().is_some() {
       return Ok(self);
     }
 
     let bytes = self.source.as_ref();
     let origin = SourceOrigin {
       len: bytes.len(),
-      digest: (!self.source.is_sfnt()).then(|| xxh3_128(bytes)),
+      digest: matches!(bytes.get(..4), Some(b"wOFF" | b"wOF2")).then(|| xxh3_128(bytes)),
     };
     let (data, id) = self.source.into_sfnt_with_id()?;
 
@@ -1616,812 +1131,4 @@ impl GlyphCache {
 
 #[cfg(test)]
 #[allow(clippy::panic, clippy::unwrap_used)]
-mod tests {
-  use std::{fs::File, io::Read, path::Path};
-
-  use super::*;
-  use crate::{
-    fonts::font_selection_types::{
-      FontSelectionRequest, NORMAL_SLOPE_VALUE, NORMAL_WEIGHT_VALUE, NORMAL_WIDTH_VALUE,
-    },
-    resources::unicode_range::UnicodeRange,
-    style::FromCssStr,
-  };
-
-  fn read_font_asset(relative: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
-    let mut bytes = Vec::new();
-    let mut file = File::open(&path)
-      .unwrap_or_else(|error| panic!("failed to open test font {}: {error}", path.display()));
-    file
-      .read_to_end(&mut bytes)
-      .unwrap_or_else(|error| panic!("failed to read test font {}: {error}", path.display()));
-    bytes
-  }
-
-  /// The bytes `source` registers, and their id.
-  fn blob(source: FontSource<'_>) -> FontBlob {
-    let (data, id) = source.into_sfnt_with_id().unwrap();
-
-    FontBlob::new(data, id)
-  }
-
-  /// `source` as [`FontResource::into_resolved`] leaves it.
-  fn resolved(source: FontSource<'_>) -> FontSource<'_> {
-    FontResource::new(source).into_resolved().unwrap().source
-  }
-
-  /// The families fallback walks before the system fonts.
-  fn order(fonts: &Fonts) -> Vec<String> {
-    fonts
-      .registry
-      .selector
-      .fallback_families()
-      .map(ToString::to_string)
-      .collect()
-  }
-
-  fn regular() -> FontSelectionDescription {
-    FontSelectionDescription::for_request(FontSelectionRequest::new(
-      NORMAL_WEIGHT_VALUE,
-      NORMAL_WIDTH_VALUE,
-      NORMAL_SLOPE_VALUE,
-    ))
-  }
-
-  #[test]
-  fn a_family_listed_again_resolves_once() {
-    let (fonts, _) = with_system_geist("Geist");
-    let families =
-      ["Geist", "Missing", "geist", "GEIST"].map(|name| FontFamilyToken::Owned(name.to_owned()));
-
-    assert_eq!(fonts.font_group(&families, &regular()).len(), 1);
-  }
-
-  /// The id of the data the first face `family` resolves to draws with.
-  fn matched_id(fonts: &Fonts, family: FontFamilyToken) -> Option<u64> {
-    let group = fonts.font_group(&[family], &regular());
-    let face = group.first()?.first()?.loaded()?;
-
-    Some(face.typeface.id)
-  }
-
-  /// Fonts whose one system font is the Latin Geist under `family`, and its data's id.
-  fn with_system_geist(family: &str) -> (Fonts, u64) {
-    let bytes = read_font_asset("../assets/fonts/geist/geist-latin-wght-300-800.ttf");
-    let (_, id) = FontSource::from(bytes.clone()).into_sfnt_with_id().unwrap();
-    let fonts = Fonts::with_system_fonts([FontResource::new(bytes).override_info(FontOverride {
-      family_name: Some(family.into()),
-      ..Default::default()
-    })])
-    .unwrap();
-
-    (fonts, id)
-  }
-
-  fn geist_bytes() -> Vec<u8> {
-    read_font_asset("../assets/fonts/geist/Geist[wght].woff2")
-  }
-
-  fn geist_mono_bytes() -> Vec<u8> {
-    read_font_asset("../assets/fonts/geist/GeistMono[wght].woff2")
-  }
-
-  fn register_named(fonts: &mut Fonts, bytes: Vec<u8>, family_name: &str) -> Vec<RegisteredFamily> {
-    fonts
-      .register(FontResource::new(bytes).override_info(FontOverride {
-        family_name: Some(family_name.into()),
-        ..Default::default()
-      }))
-      .unwrap()
-  }
-
-  #[test]
-  fn register_returns_family_with_at_least_one_face() {
-    let mut fonts = Fonts::default();
-    let families = register_named(&mut fonts, geist_bytes(), "Geist Test");
-
-    assert_eq!(families.len(), 1);
-    assert_eq!(families[0].name, "Geist Test");
-    assert!(!families[0].faces.is_empty());
-  }
-
-  /// `bytes`, a single-face sfnt, with its `head` table's `unitsPerEm` set to `units_per_em`.
-  fn with_units_per_em(mut bytes: Vec<u8>, units_per_em: u16) -> Vec<u8> {
-    let table_count = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
-    let head = (0..table_count)
-      .map(|table| 12 + table * 16)
-      .find(|&record| &bytes[record..record + 4] == b"head")
-      .map(|record| u32::from_be_bytes(bytes[record + 8..record + 12].try_into().unwrap()))
-      .unwrap() as usize;
-
-    bytes[head + 18..head + 20].copy_from_slice(&units_per_em.to_be_bytes());
-    bytes
-  }
-
-  /// `unitsPerEm` values at and beyond both inclusive bounds of OTS's range, and whether each is valid.
-  const UNITS_PER_EM_CASES: [(u16, bool); 5] = [
-    (1, false),
-    (15, false),
-    (16, true),
-    (16384, true),
-    (16385, false),
-  ];
-
-  fn geist_ttf_bytes() -> Vec<u8> {
-    read_font_asset("../assets/fonts/geist/geist-latin-wght-300-800.ttf")
-  }
-
-  /// A face registers only with a `unitsPerEm` in OTS's inclusive range of 16 to 16384.
-  #[test]
-  fn a_font_with_units_per_em_out_of_range_registers_no_face() {
-    for (units_per_em, valid) in UNITS_PER_EM_CASES {
-      let mut fonts = Fonts::default();
-      let families = register_named(
-        &mut fonts,
-        with_units_per_em(geist_ttf_bytes(), units_per_em),
-        "Geist",
-      );
-
-      assert_eq!(!families.is_empty(), valid, "unitsPerEm {units_per_em}");
-    }
-  }
-
-  /// An `@font-face` file with a `unitsPerEm` outside OTS's range fails to load, so its rule moves
-  /// on to the next source.
-  #[test]
-  #[cfg(feature = "font-face")]
-  fn a_font_file_with_units_per_em_out_of_range_fails_to_load() {
-    for (units_per_em, valid) in UNITS_PER_EM_CASES {
-      let mut fonts = Fonts::default();
-      let loaded = fonts.load_font_file(
-        "geist.ttf",
-        FontSource::from(with_units_per_em(geist_ttf_bytes(), units_per_em)),
-      );
-
-      assert_eq!(loaded.is_ok(), valid, "unitsPerEm {units_per_em}");
-    }
-  }
-
-  /// The same bytes under another family share one decoded face, so one set of shaping tables.
-  #[test]
-  fn a_font_registered_under_two_families_shares_its_face() {
-    let mut fonts = Fonts::default();
-
-    register_named(&mut fonts, geist_bytes(), "Geist A");
-    register_named(&mut fonts, geist_bytes(), "Geist B");
-
-    let faces: Vec<_> = fonts.registry.selector.font_faces().collect();
-
-    assert_eq!(faces.len(), 2);
-    assert!(Arc::ptr_eq(
-      faces[0].custom_platform_data().unwrap(),
-      faces[1].custom_platform_data().unwrap()
-    ));
-  }
-
-  fn register_weighted(fonts: &mut Fonts, weight: f32) {
-    fonts
-      .register(
-        FontResource::new(geist_bytes()).override_info(FontOverride {
-          family_name: Some("Geist".into()),
-          weight: Some(weight),
-          ..Default::default()
-        }),
-      )
-      .unwrap();
-  }
-
-  /// One file declared at two weights keeps a face for each, as `@font-face` rules sharing a `src` do.
-  #[test]
-  fn a_font_registered_at_two_weights_keeps_both_faces() {
-    let mut fonts = Fonts::default();
-
-    register_weighted(&mut fonts, 400.0);
-    register_weighted(&mut fonts, 700.0);
-    register_weighted(&mut fonts, 700.0);
-
-    let weights: Vec<_> = fonts
-      .registry
-      .selector
-      .font_faces()
-      .map(|face| face.descriptors.weight)
-      .collect();
-
-    assert_eq!(weights, vec![Some((400.0, 400.0)), Some((700.0, 700.0))]);
-  }
-
-  /// The ids of the faces `family` registers, in order.
-  fn source_ids(fonts: &Fonts, family: &str) -> Vec<u64> {
-    fonts
-      .registry
-      .selector
-      .font_faces()
-      .filter(|face| &*face.family == family)
-      .map(|face| face.custom_platform_data().unwrap().id)
-      .collect()
-  }
-
-  /// `bytes` registered under `family`, returning their source.
-  fn register_source(fonts: &mut Fonts, bytes: Vec<u8>, family: &str) -> RegisteredSource {
-    let resource = FontResource::new(bytes)
-      .override_info(FontOverride {
-        family_name: Some(family.into()),
-        ..Default::default()
-      })
-      .into_resolved()
-      .unwrap();
-    let source = resource.registered_source().unwrap();
-
-    fonts.register(resource).unwrap();
-
-    source
-  }
-
-  /// The id of the font file `bytes` decode to.
-  fn id(bytes: Vec<u8>) -> u64 {
-    FontResource::new(bytes)
-      .into_resolved()
-      .unwrap()
-      .id()
-      .unwrap()
-  }
-
-  /// `bytes` decoded as a font of `family` that no registry holds.
-  fn load(fonts: &mut Fonts, bytes: Vec<u8>, family: &str) -> LoadedFont {
-    fonts
-      .load(FontResource::new(bytes).override_info(FontOverride {
-        family_name: Some(family.into()),
-        ..Default::default()
-      }))
-      .unwrap()
-  }
-
-  #[test]
-  fn unregistering_a_source_keeps_the_family_s_other_faces() {
-    let mut fonts = Fonts::default();
-    let sans = register_source(&mut fonts, geist_bytes(), "Shared");
-    let mono = register_source(&mut fonts, geist_mono_bytes(), "Shared");
-
-    register_source(&mut fonts, geist_bytes(), "Other");
-
-    let revision = fonts.registry.revision;
-
-    assert!(fonts.unregister_source("shared", &sans));
-    assert_ne!(fonts.registry.revision, revision);
-    assert_eq!(source_ids(&fonts, "Shared"), [mono.id()]);
-    assert_eq!(source_ids(&fonts, "Other"), [sans.id()]);
-    assert!(!fonts.unregister_source("Shared", &sans));
-    assert!(fonts.unregister_source("Shared", &mono));
-    assert_eq!(order(&fonts), ["Other"]);
-  }
-
-  /// The same bytes listed into one family twice, once under a `unicode-range`.
-  #[test]
-  fn each_listed_source_of_one_file_keeps_its_own_faces() {
-    let mut fonts = Fonts::default();
-    let resource = FontResource::new(geist_bytes())
-      .override_info(FontOverride {
-        family_name: Some("Shared".into()),
-        ..Default::default()
-      })
-      .unicode_range([UnicodeRange::new(0x20, 0x7e)].into_iter().collect())
-      .into_resolved()
-      .unwrap();
-    let latin = resource.registered_source().unwrap();
-    let latin_font = fonts.load(resource).unwrap();
-    let mono = load(&mut fonts, geist_mono_bytes(), "Shared");
-    let all = load(&mut fonts, geist_bytes(), "Shared");
-    let mut listed = fonts.with_listed([&latin_font, &mono, &all]);
-
-    assert_eq!(
-      source_ids(&listed, "Shared"),
-      [latin.id(), id(geist_mono_bytes()), latin.id()]
-    );
-    assert!(listed.unregister_source("Shared", &latin));
-    assert_eq!(
-      source_ids(&listed, "Shared"),
-      [id(geist_mono_bytes()), latin.id()]
-    );
-  }
-
-  /// One file loaded twice under two weights, neither registered.
-  #[test]
-  fn fonts_loaded_from_the_same_bytes_share_their_decoded_faces() {
-    let mut fonts = Fonts::default();
-    let regular = load(&mut fonts, geist_bytes(), "Shared");
-    let bold = fonts
-      .load(
-        FontResource::new(geist_bytes()).override_info(FontOverride {
-          family_name: Some("Shared".into()),
-          weight: Some(700.0),
-          ..Default::default()
-        }),
-      )
-      .unwrap();
-    let typeface = |font: &LoadedFont| Arc::clone(font.faces[0].custom_platform_data().unwrap());
-
-    assert!(Arc::ptr_eq(&typeface(&regular), &typeface(&bold)));
-  }
-
-  #[test]
-  fn listed_fonts_follow_the_registered_ones_in_list_order() {
-    let mut fonts = Fonts::default();
-
-    register_source(&mut fonts, geist_bytes(), "Shared");
-
-    let sans = load(&mut fonts, geist_bytes(), "Shared");
-    let mono = load(&mut fonts, geist_mono_bytes(), "Shared");
-    let (sans_id, mono_id) = (id(geist_bytes()), id(geist_mono_bytes()));
-
-    assert_eq!(
-      source_ids(&fonts.with_listed([&mono, &sans]), "Shared"),
-      [mono_id, sans_id]
-    );
-    assert_eq!(
-      source_ids(&fonts.with_listed([&mono, &sans, &mono]), "Shared"),
-      [sans_id, mono_id]
-    );
-    assert_eq!(
-      source_ids(&fonts, "Shared"),
-      [sans_id],
-      "the registry stays"
-    );
-  }
-
-  #[test]
-  fn renders_listing_the_same_fonts_share_a_revision() {
-    let mut fonts = Fonts::default();
-    let sans = load(&mut fonts, geist_bytes(), "Shared");
-    let mono = load(&mut fonts, geist_mono_bytes(), "Shared");
-    let again = load(&mut fonts, geist_bytes(), "Shared");
-    let revision =
-      |listed: &[&LoadedFont]| fonts.with_listed(listed.iter().copied()).registry.revision;
-
-    assert_eq!(revision(&[]), fonts.registry.revision);
-    assert_eq!(revision(&[&sans, &mono]), revision(&[&again, &mono]));
-    assert_ne!(revision(&[&sans, &mono]), revision(&[&mono, &sans]));
-    assert_ne!(revision(&[&sans]), fonts.registry.revision);
-  }
-
-  /// A face registered again takes precedence over faces registered since.
-  #[test]
-  fn a_face_registered_again_takes_precedence_again() {
-    let mut fonts = Fonts::default();
-
-    for wght in [300.0, 700.0, 300.0] {
-      fonts
-        .register(
-          FontResource::new(geist_bytes()).override_info(FontOverride {
-            family_name: Some("Geist".into()),
-            axes: vec![("wght".to_owned(), wght)],
-            ..Default::default()
-          }),
-        )
-        .unwrap();
-    }
-
-    let wghts: Vec<_> = fonts
-      .registry
-      .selector
-      .font_faces()
-      .map(|face| face.descriptors.variation_settings[0].value)
-      .collect();
-
-    assert_eq!(wghts, vec![700.0, 300.0]);
-  }
-
-  /// The same bytes under another family or range reuse what a face still holds.
-  #[test]
-  fn a_font_registered_again_reuses_what_it_resolved_to() {
-    let latin = || -> UnicodeRangeSet { [UnicodeRange::new(0x00, 0xff)].into_iter().collect() };
-    let named = |family: &str| {
-      FontResource::new(geist_bytes())
-        .unicode_range(latin())
-        .override_info(FontOverride {
-          family_name: Some(family.into()),
-          ..Default::default()
-        })
-    };
-    let mut fonts = Fonts::default();
-
-    fonts.register(named("A").into_resolved().unwrap()).unwrap();
-
-    let held = fonts
-      .registry
-      .selector
-      .font_faces()
-      .find_map(|face| face.custom_platform_data())
-      .map(|typeface| (*typeface.data).as_ref().as_ptr())
-      .unwrap();
-    let again = fonts.resolved(&named("B")).unwrap();
-
-    let unranged = fonts.resolved(&FontResource::new(geist_bytes())).unwrap();
-
-    assert_eq!(again.source.as_ref().as_ptr(), held);
-    assert_eq!(unranged.source.as_ref().as_ptr(), held);
-    drop(unranged);
-
-    fonts.register(again).unwrap();
-    fonts.unregister_family("A");
-    assert!(fonts.resolved(&named("C")).is_some());
-
-    fonts.unregister_family("B");
-    assert!(fonts.resolved(&named("C")).is_none());
-  }
-
-  /// Other bytes of the same length resolve on their own, compared directly or by digest.
-  #[test]
-  fn a_font_of_the_same_length_is_not_mistaken_for_another() {
-    let altered = |mut bytes: Vec<u8>| {
-      *bytes.last_mut().unwrap() ^= 1;
-      bytes
-    };
-    let sfnt = || read_font_asset("../assets/fonts/geist/geist-latin-wght-300-800.ttf");
-    let mut fonts = Fonts::default();
-
-    for bytes in [sfnt(), geist_bytes()] {
-      fonts
-        .register(FontResource::new(bytes).into_resolved().unwrap())
-        .unwrap();
-    }
-
-    for bytes in [sfnt(), geist_bytes()] {
-      assert!(fonts.resolved(&FontResource::new(bytes.clone())).is_some());
-      assert!(fonts.resolved(&FontResource::new(altered(bytes))).is_none());
-    }
-  }
-
-  /// One `unicode-range` subset declared at two weights keeps a face for each.
-  #[test]
-  fn a_ranged_subset_registered_at_two_weights_keeps_both_faces() {
-    let mut fonts = Fonts::default();
-    let latin: UnicodeRangeSet = [UnicodeRange::new(0x00, 0xff)].into_iter().collect();
-    let sfnt = read_font_asset("../assets/fonts/geist/geist-latin-wght-300-800.ttf");
-    let mut padded = sfnt.clone();
-
-    padded.extend([1; 8]);
-
-    for (bytes, weight) in [(sfnt, 400.0), (padded, 700.0)] {
-      fonts
-        .register(
-          FontResource::new(bytes)
-            .override_info(FontOverride {
-              family_name: Some("Geist".into()),
-              weight: Some(weight),
-              ..Default::default()
-            })
-            .unicode_range(latin.clone()),
-        )
-        .unwrap();
-    }
-
-    let weights: Vec<_> = fonts
-      .registry
-      .selector
-      .font_faces()
-      .map(|face| face.descriptors.weight)
-      .collect();
-
-    assert_eq!(weights, vec![Some((400.0, 400.0)), Some((700.0, 700.0))]);
-  }
-
-  #[test]
-  fn shared_sfnt_bytes_reach_the_font_system_uncopied() {
-    let sfnt = FontBytes::Inline(Cow::Owned(geist_bytes()))
-      .into_sfnt()
-      .unwrap();
-    let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(sfnt);
-    let address = (*bytes).as_ref().as_ptr();
-    let blob = blob(FontSource::from_shared(Arc::clone(&bytes)));
-
-    assert_eq!(blob.data().as_ptr(), address);
-  }
-
-  #[test]
-  fn static_bytes_keep_one_blob_id_without_reading_them() {
-    static TTF: &[u8] = &[0x00, 0x01, 0x00, 0x00];
-    static OTF: &[u8] = b"OTTO";
-
-    let id = |bytes| blob(FontSource::from_static(bytes)).id();
-
-    // Same slice, same id, so a re-registered face keeps the glyphs it resolved.
-    assert_eq!(id(TTF), id(TTF));
-    assert_ne!(id(TTF), id(OTF));
-  }
-
-  #[test]
-  fn static_sfnt_bytes_reach_the_font_system_uncopied() {
-    let sfnt: &'static [u8] = FontBytes::Inline(Cow::Owned(geist_bytes()))
-      .into_sfnt()
-      .unwrap()
-      .leak();
-    let blob = blob(FontSource::from_static(sfnt));
-
-    assert_eq!(blob.data().as_ptr(), sfnt.as_ptr());
-  }
-
-  #[test]
-  fn a_static_woff2_face_keeps_its_id_through_decompression() {
-    let woff2: &'static [u8] = geist_bytes().leak();
-    let registered = blob(FontSource::from_static(woff2));
-    let resolved_first = blob(resolved(FontSource::from_static(woff2)));
-
-    // The bytes the font system holds are the decompressed sfnt either way, so only
-    // the id carried past decompression keeps the two from being separate faces.
-    assert_ne!(registered.data().as_ptr(), woff2.as_ptr());
-    assert_eq!(registered.id(), resolved_first.id());
-  }
-
-  #[test]
-  fn shared_woff2_bytes_still_decompress() {
-    let mut fonts = Fonts::default();
-    let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(geist_bytes());
-    let families = fonts
-      .register(
-        FontResource::new(FontSource::from_shared(bytes)).override_info(FontOverride {
-          family_name: Some("Shared Geist".into()),
-          ..Default::default()
-        }),
-      )
-      .unwrap();
-
-    assert_eq!(families[0].name, "Shared Geist");
-    assert!(!families[0].faces.is_empty());
-  }
-
-  /// Concatenates sfnt fonts into a ttc, rebasing each table directory's offsets.
-  fn build_ttc(fonts: &[Vec<u8>]) -> Vec<u8> {
-    let header_len = 12 + 4 * fonts.len();
-    let mut ttc = Vec::new();
-    ttc.extend_from_slice(b"ttcf");
-    ttc.extend_from_slice(&1u16.to_be_bytes());
-    ttc.extend_from_slice(&0u16.to_be_bytes());
-    ttc.extend_from_slice(&(fonts.len() as u32).to_be_bytes());
-
-    let mut base = header_len as u32;
-    for font in fonts {
-      ttc.extend_from_slice(&base.to_be_bytes());
-      base += font.len() as u32;
-    }
-
-    for font in fonts {
-      let base = ttc.len() as u32;
-      let mut font = font.clone();
-      let table_count = u16::from_be_bytes([font[4], font[5]]) as usize;
-      for entry in 0..table_count {
-        let offset_at = 12 + entry * 16 + 8;
-        let offset = u32::from_be_bytes(font[offset_at..offset_at + 4].try_into().unwrap());
-        font[offset_at..offset_at + 4].copy_from_slice(&(offset + base).to_be_bytes());
-      }
-      ttc.extend_from_slice(&font);
-    }
-
-    ttc
-  }
-
-  #[test]
-  fn multi_family_file_registers_in_face_order() {
-    let geist = FontBytes::Inline(Cow::Owned(geist_bytes()))
-      .into_sfnt()
-      .unwrap();
-    let mono = FontBytes::Inline(Cow::Owned(geist_mono_bytes()))
-      .into_sfnt()
-      .unwrap();
-    let ttc = build_ttc(&[geist, mono]);
-
-    for _ in 0..32 {
-      let mut fonts = Fonts::default();
-      let names: Vec<String> = fonts
-        .register(FontResource::new(ttc.clone()))
-        .unwrap()
-        .into_iter()
-        .map(|family| family.name)
-        .collect();
-
-      assert_eq!(names, ["Geist", "Geist Mono"]);
-      assert_eq!(order(&fonts), names);
-    }
-  }
-
-  #[test]
-  fn registering_same_bytes_twice_is_idempotent_in_order() {
-    let mut fonts = Fonts::default();
-    let first = register_named(&mut fonts, geist_bytes(), "Geist Test");
-    let second = register_named(&mut fonts, geist_bytes(), "Geist Test");
-
-    assert_eq!(format!("{second:?}"), format!("{first:?}"));
-
-    // Registration order dedups by name: registering the same family name twice does not
-    // list it twice, so default fallback selection stays stable.
-    assert_eq!(
-      order(&fonts)
-        .iter()
-        .filter(|name| *name == "Geist Test")
-        .count(),
-      1
-    );
-  }
-
-  #[test]
-  fn font_override_family_name_renames_family() {
-    let mut fonts = Fonts::default();
-    let families = register_named(&mut fonts, geist_bytes(), "Renamed Family");
-
-    assert_eq!(families[0].name, "Renamed Family");
-    assert!(order(&fonts).contains(&"Renamed Family".to_string()));
-  }
-
-  #[test]
-  fn ranged_subsets_join_one_family() {
-    let mut fonts = Fonts::default();
-
-    for (bytes, range) in [
-      (geist_bytes(), UnicodeRange::new(0x41, 0x5A)),
-      (geist_mono_bytes(), UnicodeRange::new(0x61, 0x7A)),
-    ] {
-      let families = fonts
-        .register(
-          FontResource::new(bytes)
-            .override_info(FontOverride {
-              family_name: Some("Logical".into()),
-              ..Default::default()
-            })
-            .unicode_range(UnicodeRangeSet::from_iter([range])),
-        )
-        .unwrap();
-
-      assert_eq!(families[0].name, "Logical");
-    }
-
-    assert_eq!(order(&fonts), vec!["Logical".to_string()]);
-    assert_eq!(
-      fonts
-        .registry
-        .selector
-        .font_faces()
-        .filter(|face| !face.ranges().is_entire_range())
-        .count(),
-      2
-    );
-  }
-
-  #[test]
-  fn registration_order_defines_default_fallbacks() {
-    let mut fonts = Fonts::default();
-    register_named(&mut fonts, geist_bytes(), "B Family");
-    register_named(&mut fonts, geist_mono_bytes(), "A Family");
-
-    assert_eq!(
-      order(&fonts),
-      vec!["B Family".to_string(), "A Family".to_string()]
-    );
-  }
-
-  #[test]
-  fn system_fonts_fall_back_after_registered_families() {
-    let (mut fonts, system) = with_system_geist("Embedded");
-
-    register_named(&mut fonts, geist_mono_bytes(), "User Font");
-
-    // Installed first, but selected last: a system font never shadows caller fonts.
-    assert_eq!(order(&fonts), vec!["User Font".to_string()]);
-
-    let ids: Vec<u64> = fonts
-      .fallback_bucket(&regular())
-      .iter()
-      .filter_map(FaceData::loaded)
-      .map(|face| face.typeface.id)
-      .collect();
-
-    assert_eq!(ids.len(), 2);
-    assert_eq!(ids.last(), Some(&system));
-  }
-
-  #[test]
-  fn a_family_resolves_to_system_fonts_only_without_registered_faces() {
-    let (mut fonts, system) = with_system_geist("Geist");
-    let geist = || FontFamilyToken::Owned("Geist".into());
-
-    assert_eq!(matched_id(&fonts, geist()), Some(system));
-
-    register_named(&mut fonts, geist_bytes(), "Geist");
-
-    let registered = matched_id(&fonts, geist());
-
-    assert!(registered.is_some_and(|id| id != system));
-    assert!(fonts.unregister_family("Geist"));
-    assert_eq!(matched_id(&fonts, geist()), Some(system));
-    assert!(!fonts.unregister_family("Geist"));
-  }
-
-  #[test]
-  fn a_generic_family_lists_no_system_family() {
-    let (mut fonts, _) = with_system_geist("Geist");
-    let sans_serif = || FontFamilyToken::Generic(GenericFamilyType::SansSerif);
-
-    assert_eq!(matched_id(&fonts, sans_serif()), None);
-
-    fonts
-      .register(
-        FontResource::new(geist_bytes())
-          .override_info(FontOverride {
-            family_name: Some("Geist".into()),
-            ..Default::default()
-          })
-          .generic_family(GenericFamily::SANS_SERIF),
-      )
-      .unwrap();
-
-    assert!(matched_id(&fonts, sans_serif()).is_some());
-    assert!(fonts.unregister_family("Geist"));
-    assert_eq!(matched_id(&fonts, sans_serif()), None);
-  }
-
-  #[test]
-  fn a_registered_face_joins_a_generic_family_later() {
-    let mut fonts = Fonts::default();
-    let monospace = || FontFamilyToken::Generic(GenericFamilyType::Monospace);
-
-    fonts.register(FontResource::new(geist_bytes())).unwrap();
-    assert_eq!(matched_id(&fonts, monospace()), None);
-
-    fonts
-      .register(FontResource::new(geist_bytes()).generic_family(GenericFamily::MONOSPACE))
-      .unwrap();
-    assert!(matched_id(&fonts, monospace()).is_some());
-  }
-
-  #[test]
-  fn a_resolved_subset_holds_the_whole_font() {
-    let basic_latin =
-      || -> UnicodeRangeSet { [UnicodeRange::new(0x20, 0x7e)].into_iter().collect() };
-    let (expected, expected_id) = FontSource::from(geist_bytes()).into_sfnt_with_id().unwrap();
-    let resolved = FontResource::new(geist_bytes())
-      .unicode_range(basic_latin())
-      .into_resolved()
-      .unwrap();
-    let again = resolved.into_resolved().unwrap();
-    let (data, id) = again.source.into_sfnt_with_id().unwrap();
-
-    assert_eq!(id, expected_id);
-    assert_eq!((*data).as_ref(), (*expected).as_ref());
-  }
-
-  #[test]
-  fn same_bytes_produce_the_same_blob_id() {
-    let first = blob(FontSource::from(geist_bytes()));
-    // Decoded up front rather than on registration, so the id has to come from the
-    // decoded sfnt and not from whatever the caller happened to hand over.
-    let second = blob(resolved(FontSource::from(geist_bytes())));
-    let other = blob(FontSource::from(geist_mono_bytes()));
-
-    // The glyph caches key on this id, so a re-registered face has to keep the entries
-    // it already resolved.
-    assert_eq!(first.id(), second.id());
-    assert_ne!(first.id(), other.id());
-  }
-
-  #[test]
-  fn unknown_family_in_fallbacks_does_not_panic() {
-    let fonts = Fonts::default();
-    let unknown = FontFamily::from_css_str("Never Registered").unwrap();
-
-    // Must not panic: an unresolved name simply yields an empty fallback bucket.
-    let _snapshot = fonts.snapshot_with_fallbacks(Some(&unknown));
-  }
-
-  #[test]
-  #[cfg(not(feature = "woff"))]
-  fn a_build_without_woff_names_the_format_it_cannot_read() {
-    let mut fonts = Fonts::default();
-    let error = fonts
-      .register(FontResource::new(b"wOFF\0\0\0\0".to_vec()))
-      .unwrap_err();
-
-    assert_eq!(
-      error.to_string(),
-      "This build cannot read WOFF fonts. Convert the font to a format it reads, such as TTF"
-    );
-  }
-}
+mod tests;

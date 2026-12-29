@@ -8,7 +8,7 @@ mod parser;
 mod types;
 
 pub(crate) use super::length::Unit;
-use arithmetic::{collect_in_order, first_operator, negate_first};
+use arithmetic::{collect_in_order, first_operator};
 pub(crate) use parser::{
   ColorMathKind, is_math_function, numeric_value, parse_angle, parse_color_math, parse_length,
   parse_number, parse_percentage, parse_resolution, parse_time, parse_typed,
@@ -103,6 +103,56 @@ pub(crate) enum Operator {
   Trigonometric(Trigonometric),
 }
 
+// The spelling of a function is the same in specified and computed CSS.
+// round() carries its strategy, which is read before its numeric arguments.
+macro_rules! math_functions {
+  ($($name:literal => $variant:ident $(($arg:path))?),+ $(,)?) => {
+    impl Operator {
+      fn function(name: &str) -> Option<Self> {
+        cssparser::match_ignore_ascii_case! { name,
+          $($name => Some(Self::$variant $(($arg))?),)+
+          "round" => Some(Self::Step(Step::Round(Rounding::Nearest))),
+          _ => None,
+        }
+      }
+
+      fn name(self) -> &'static str {
+        match self {
+          $(Self::$variant $(($arg))? => $name,)+
+          Self::Step(Step::Round(_)) => "round",
+          Self::Add => "+",
+          Self::Subtract => "-",
+          Self::Multiply => "*",
+          Self::Divide => "/",
+          Self::Invert => "",
+        }
+      }
+    }
+  };
+}
+
+math_functions! {
+  "min" => Min,
+  "max" => Max,
+  "clamp" => Clamp,
+  "mod" => Step(Step::Mod),
+  "rem" => Step(Step::Rem),
+  "abs" => Abs,
+  "sign" => Sign,
+  "sin" => Trigonometric(Trigonometric::Sin),
+  "cos" => Trigonometric(Trigonometric::Cos),
+  "tan" => Trigonometric(Trigonometric::Tan),
+  "asin" => Trigonometric(Trigonometric::Asin),
+  "acos" => Trigonometric(Trigonometric::Acos),
+  "atan" => Trigonometric(Trigonometric::Atan),
+  "atan2" => Trigonometric(Trigonometric::Atan2),
+  "pow" => Pow,
+  "sqrt" => Sqrt,
+  "hypot" => Hypot,
+  "log" => Log,
+  "exp" => Exp,
+}
+
 impl Operator {
   fn is_add_or_subtract(self) -> bool {
     matches!(self, Self::Add | Self::Subtract)
@@ -125,37 +175,6 @@ impl Operator {
     )
   }
 
-  /// Blink's `ToString` of the operator.
-  fn name(self) -> &'static str {
-    match self {
-      Self::Add => "+",
-      Self::Subtract => "-",
-      Self::Multiply => "*",
-      Self::Divide => "/",
-      Self::Invert => "",
-      Self::Min => "min",
-      Self::Max => "max",
-      Self::Clamp => "clamp",
-      Self::Step(Step::Round(_)) => "round",
-      Self::Step(Step::Mod) => "mod",
-      Self::Step(Step::Rem) => "rem",
-      Self::Log => "log",
-      Self::Exp => "exp",
-      Self::Sqrt => "sqrt",
-      Self::Pow => "pow",
-      Self::Hypot => "hypot",
-      Self::Abs => "abs",
-      Self::Sign => "sign",
-      Self::Trigonometric(Trigonometric::Sin) => "sin",
-      Self::Trigonometric(Trigonometric::Cos) => "cos",
-      Self::Trigonometric(Trigonometric::Tan) => "tan",
-      Self::Trigonometric(Trigonometric::Asin) => "asin",
-      Self::Trigonometric(Trigonometric::Acos) => "acos",
-      Self::Trigonometric(Trigonometric::Atan) => "atan",
-      Self::Trigonometric(Trigonometric::Atan2) => "atan2",
-    }
-  }
-
   /// Whether a number argument counts as radians, Blink's `ShouldConvertRad2DegForOperator`.
   fn takes_radians(self) -> bool {
     matches!(self, Self::Trigonometric(function) if function.takes_angle())
@@ -167,6 +186,21 @@ impl Operator {
       return nan;
     }
 
+    // CSS orders negative zero before positive zero for comparisons.
+    let minimum = |a: T, b: T| {
+      if b < a || (a == b && b.is_sign_negative()) {
+        b
+      } else {
+        a
+      }
+    };
+    let maximum = |a: T, b: T| {
+      if a < b || (a == b && a.is_sign_negative()) {
+        b
+      } else {
+        a
+      }
+    };
     let first = values.first().copied().unwrap_or(T::NAN);
     let second = || values.get(1).copied().unwrap_or(T::NAN);
 
@@ -176,50 +210,12 @@ impl Operator {
       Self::Multiply => first * second(),
       Self::Divide => first / second(),
       Self::Invert => T::ONE / first,
-      Self::Min => values.iter().fold(first, |minimum, &value| {
-        if minimum == T::ZERO
-          && value == T::ZERO
-          && minimum.is_sign_negative() != value.is_sign_negative()
-        {
-          -T::ZERO
-        } else if value < minimum {
-          value
-        } else {
-          minimum
-        }
-      }),
-      Self::Max => values.iter().fold(first, |maximum, &value| {
-        if maximum == T::ZERO
-          && value == T::ZERO
-          && maximum.is_sign_negative() != value.is_sign_negative()
-        {
-          T::ZERO
-        } else if maximum < value {
-          value
-        } else {
-          maximum
-        }
-      }),
-      Self::Clamp => {
-        let (min, value, max) = (first, second(), values.get(2).copied().unwrap_or(T::NAN));
-        let mut minimum = if max < value { max } else { value };
-
-        if value == T::ZERO && max == T::ZERO && !value.is_sign_negative() && max.is_sign_negative()
-        {
-          minimum = -T::ZERO;
-        }
-
-        let mut maximum = if min < minimum { minimum } else { min };
-
-        if min == T::ZERO
-          && minimum == T::ZERO
-          && min.is_sign_negative()
-          && !minimum.is_sign_negative()
-        {
-          maximum = T::ZERO;
-        }
-        maximum
-      }
+      Self::Min => values.iter().copied().fold(first, minimum),
+      Self::Max => values.iter().copied().fold(first, maximum),
+      Self::Clamp => maximum(
+        first,
+        minimum(second(), values.get(2).copied().unwrap_or(T::NAN)),
+      ),
       Self::Step(step) => step.evaluate(first, second()),
       Self::Exp => first.exp(),
       Self::Log => log(first, values.get(1).copied()),
@@ -417,14 +413,6 @@ impl Operation {
       .collect::<Option<Vec<_>>>()?;
 
     Some(self.operator.evaluate(&values))
-  }
-
-  /// Whether every operand is a literal, Blink's `AllOperandsAreNumeric`.
-  fn all_operands_are_numeric(&self) -> bool {
-    self
-      .operands
-      .iter()
-      .all(|operand| matches!(operand, Node::Literal(_)))
   }
 }
 
@@ -742,26 +730,31 @@ impl Node {
       }
       CalculationNode::PixelsAndPercent(value) => Self::from_pixels_and_percent(*value),
       CalculationNode::Operation(operator, operands) => {
-        let mut operands = children(operands)?;
+        let operands = children(operands)?;
 
-        match operator {
-          Operator::Add | Operator::Subtract | Operator::Multiply => {
-            let right = operands.pop()?;
-            let left = operands.pop()?;
-
-            Self::arithmetic(left, right, *operator)
-          }
-          Operator::Invert => Self::invert(operands.pop()?),
-          Operator::Min | Operator::Max | Operator::Clamp => Self::comparison(operands, *operator),
-          Operator::Step(step) => Self::stepped(operands, *step),
-          Operator::Hypot | Operator::Log | Operator::Exp | Operator::Sqrt | Operator::Pow => {
-            Self::exponential(operands, *operator)
-          }
-          Operator::Abs | Operator::Sign => Self::sign_related(operands, *operator),
-          Operator::Trigonometric(function) => Self::trigonometric(operands, *function),
-          Operator::Divide => None,
-        }
+        Self::operation(*operator, operands)
       }
+    }
+  }
+
+  /// Both parsed arguments and reconstructed computed values obey the same type rules.
+  fn operation(operator: Operator, mut operands: Vec<Self>) -> Option<Self> {
+    match operator {
+      Operator::Add | Operator::Subtract | Operator::Multiply => {
+        let right = operands.pop()?;
+        let left = operands.pop()?;
+
+        Self::arithmetic(left, right, operator)
+      }
+      Operator::Invert => Self::invert(operands.pop()?),
+      Operator::Min | Operator::Max | Operator::Clamp => Self::comparison(operands, operator),
+      Operator::Step(step) => Self::stepped(operands, step),
+      Operator::Hypot | Operator::Log | Operator::Exp | Operator::Sqrt | Operator::Pow => {
+        Self::exponential(operands, operator)
+      }
+      Operator::Abs | Operator::Sign => Self::sign_related(operands, operator),
+      Operator::Trigonometric(function) => Self::trigonometric(operands, function),
+      Operator::Divide => None,
     }
   }
 
@@ -814,8 +807,8 @@ impl Node {
         // A product of two typed values, such as `1px * 1px`, sorts into one term.
         if let [_] = terms[..] {
           terms = vec![
-            (Operator::Multiply, operands[0].clone()),
-            (operation.operator, operands[1].clone()),
+            (Operator::Multiply, &operands[0]),
+            (operation.operator, &operands[1]),
           ];
         }
 
@@ -823,10 +816,16 @@ impl Node {
 
         let (first_operator, first) = &terms[0];
 
-        negate_first(*first_operator, first).write_css(dest)?;
+        if *first_operator == Operator::Subtract
+          && let Some(literal) = first.as_literal()
+        {
+          Self::literal(-literal.value, literal.unit).write_css(dest)?;
+        } else {
+          first.write_css(dest)?;
+        }
 
-        for (operator, node) in &terms[1..] {
-          if *operator == Operator::Multiply
+        for &(operator, node) in &terms[1..] {
+          if operator == Operator::Multiply
             && let Some(invert) = node.as_operation()
             && invert.operator == Operator::Invert
           {
@@ -835,20 +834,20 @@ impl Node {
             continue;
           }
 
-          let (operator, node) = match node.as_literal() {
-            Some(literal) if operator.is_add_or_subtract() && literal.value < 0.0 => (
-              if *operator == Operator::Add {
-                Operator::Subtract
-              } else {
-                Operator::Add
-              },
-              Self::literal(-literal.value, literal.unit),
-            ),
-            _ => (*operator, node.clone()),
-          };
-
-          write!(dest, " {} ", operator.name())?;
-          node.write_css(dest)?;
+          if operator.is_add_or_subtract()
+            && let Some(literal) = node.as_literal()
+            && literal.value < 0.0
+          {
+            dest.write_str(if operator == Operator::Add {
+              " - "
+            } else {
+              " + "
+            })?;
+            Self::literal(-literal.value, literal.unit).write_css(dest)?;
+          } else {
+            write!(dest, " {} ", operator.name())?;
+            node.write_css(dest)?;
+          }
         }
         dest.write_char(')')
       }

@@ -14,15 +14,10 @@ import {
   type HeldFontFiles,
   type ImageLoader,
   type ImageSource,
-  type OutputFormatOptions,
   type RegisteredFamilyLike,
   resolveImageLoaders,
-  type WrapperOptions,
 } from "./renderer";
 import { bindingWarnings, warn, type WarningOptions, warnUndrawn } from "./warning";
-
-/** The binding options that only change how a laid-out page is encoded. */
-type OutputOnly = "format" | "quality" | "lossless" | "dithering" | "drawDebugBorder";
 
 /**
  * Images for {@link Prepared}: entries to use as they are, and how to fetch the rest.
@@ -111,26 +106,6 @@ export function splitExtras<T extends SourceExtras>({
  * @deprecated Use {@link FallbacksLoader}.
  */
 export type FallbackFontsLoader = (characters: string[]) => Awaitable<FontLoader[] | undefined>;
-
-/**
- * Public `prepare` options for a backend whose binding options are {@link TInternal}.
- *
- * @internal
- */
-export type BackendPrepareOptions<TInternal> = Omit<TInternal, WrapperOptions | OutputOnly> &
-  PrepareExtras;
-
-/**
- * Public options for rendering a {@link Prepared} on a backend whose binding options are {@link TInternal}.
- *
- * @internal
- */
-export type BackendPreparedRenderOptions<TInternal> = Pick<
-  TInternal,
-  Extract<keyof TInternal, "dithering" | "drawDebugBorder">
-> &
-  OutputFormatOptions &
-  WarningOptions & { signal?: AbortSignal };
 
 /** What a render reads from a source before it lays it out: the images it draws, the ids of the listed fonts it loads, the `@font-face` files it loads, the loaded ones it draws with, and what no font provides. */
 type SourceNeeds = {

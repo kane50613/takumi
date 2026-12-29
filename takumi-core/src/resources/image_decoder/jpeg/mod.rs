@@ -1,17 +1,11 @@
-//! JPEG stills, or header-only sizing when the decoder is compiled out.
+//! JPEG header sizing and reduced-resolution decoding.
 
-#[cfg(feature = "jpeg")]
 mod header;
-#[cfg(feature = "jpeg")]
 mod huffman;
-#[cfg(feature = "jpeg")]
 mod idct;
-#[cfg(feature = "jpeg")]
 mod output;
-#[cfg(feature = "jpeg")]
 mod scan;
 
-#[cfg(feature = "jpeg")]
 use self::{
   header::{Frame, Header, Scan, Stop},
   huffman::BitReader,
@@ -19,27 +13,19 @@ use self::{
   scan::Picture,
 };
 use super::DecodeResult;
-#[cfg(feature = "jpeg")]
 use super::{
   DecodeError, DecodeFailure, DecodeTarget, DetectedImageFormat, check_dimensions, fit_to_target,
 };
-#[cfg(not(feature = "jpeg"))]
-use super::{DecodeError, header_dimensions};
 use crate::resources::image_buffer::ImageBuffer;
-
-pub(super) const JPEG_SIGNATURE: [u8; 3] = [0xFF, 0xD8, 0xFF];
 
 /// The most scans a picture is read from. Encoders write about ten, and a scan can cover the whole
 /// picture in a few bytes.
-#[cfg(feature = "jpeg")]
 const MAX_SCANS: usize = 100;
 
-#[cfg(feature = "jpeg")]
 fn jpeg_error(cause: DecodeFailure) -> DecodeError {
   DecodeError::format(DetectedImageFormat::Jpeg, cause)
 }
 
-#[cfg(feature = "jpeg")]
 fn frame_size(frame: &Frame) -> DecodeResult<(u32, u32)> {
   let (width, height) = (frame.width as u32, frame.height as u32);
 
@@ -48,12 +34,6 @@ fn frame_size(frame: &Frame) -> DecodeResult<(u32, u32)> {
 }
 
 /// Decodes `bytes` as far as they go: once a scan is read, what breaks after it keeps the picture.
-#[cfg(feature = "jpeg")]
-pub(super) fn decode_jpeg(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
-  decode_to(bytes, None)
-}
-
-#[cfg(feature = "jpeg")]
 pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeResult<ImageBuffer> {
   let mut header = Header::default();
   let mut position = 0;
@@ -120,12 +100,6 @@ pub(super) fn decode_to(bytes: &[u8], target: Option<DecodeTarget>) -> DecodeRes
   fit_to_target(buffer, target)
 }
 
-#[cfg(not(feature = "jpeg"))]
-pub(super) fn decode_jpeg(_bytes: &[u8]) -> DecodeResult<ImageBuffer> {
-  Err(DecodeError::Unsupported)
-}
-
-#[cfg(feature = "jpeg")]
 pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   let mut header = Header::default();
 
@@ -133,12 +107,7 @@ pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
   frame_size(&header.frame.ok_or(jpeg_error(DecodeFailure::Malformed))?)
 }
 
-#[cfg(not(feature = "jpeg"))]
-pub(super) fn jpeg_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
-  header_dimensions(bytes)
-}
-
-#[cfg(all(test, feature = "jpeg"))]
+#[cfg(test)]
 mod tests {
   use super::*;
 
@@ -204,7 +173,9 @@ mod tests {
   const CHECKER: &[u8] = include_bytes!("../../../../../takumi-pdf/tests/images/checker.jpg");
 
   fn failure(bytes: &[u8]) -> Option<DecodeFailure> {
-    decode_jpeg(bytes).err().and_then(|error| error.failure())
+    decode_to(bytes, None)
+      .err()
+      .and_then(|error| error.failure())
   }
 
   /// A JPEG cut inside an `APP1` or `APP13` length field, where the segment's end is unknown.
@@ -250,7 +221,7 @@ mod tests {
       "rgb",
       "gray"
     ] {
-      let decoded = decode_jpeg(jpeg).unwrap_or_else(|error| panic!("{name}: {error}"));
+      let decoded = decode_to(jpeg, None).unwrap_or_else(|error| panic!("{name}: {error}"));
       let channels = if expected.starts_with(b"P5") { 1 } else { 3 };
       let rgba: Vec<u8> = expected[b"P6\n35 21\n255\n".len()..]
         .chunks_exact(channels)
@@ -265,8 +236,8 @@ mod tests {
   #[test]
   fn a_picture_cut_short_keeps_what_it_has() {
     let whole = include_bytes!("../../../../tests/jpeg/444.jpg");
-    let expected = decode_jpeg(whole).expect("a whole picture");
-    let cut = decode_jpeg(&whole[..whole.len() - 60]).expect("a cut picture");
+    let expected = decode_to(whole, None).expect("a whole picture");
+    let cut = decode_to(&whole[..whole.len() - 60], None).expect("a cut picture");
     let first_rows = 35 * 4 * 8;
 
     assert_eq!(cut.data()[..first_rows], expected.data()[..first_rows]);
@@ -285,9 +256,9 @@ mod tests {
     let mut blank = scan[..14].to_vec();
     blank.extend([0xFF, 0xD9]);
     let bytes = [head, &scan.repeat(MAX_SCANS), &blank].concat();
-    let decoded = decode_jpeg(&bytes).expect("many scans");
+    let decoded = decode_to(&bytes, None).expect("many scans");
 
-    assert!(decoded.data() == decode_jpeg(jpeg).expect("one scan").data());
+    assert!(decoded.data() == decode_to(jpeg, None).expect("one scan").data());
   }
 
   #[test]
@@ -304,7 +275,7 @@ mod tests {
           bytes[index] = value;
           // A size of thousands of pixels is valid, and slow here for nothing.
           if jpeg_dimensions(&bytes).is_ok_and(|(width, height)| width.max(height) < 1024) {
-            let _ = decode_jpeg(&bytes);
+            let _ = decode_to(&bytes, None);
           }
         }
         bytes[index] = jpeg[index];

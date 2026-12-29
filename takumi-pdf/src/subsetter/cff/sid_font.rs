@@ -7,6 +7,7 @@ use crate::subsetter::{
   read::Reader,
   write::Writer,
 };
+use std::ops::Range;
 
 /// Metadata required for handling SID-keyed fonts.
 #[derive(Clone, Copy, Default, Debug)]
@@ -19,24 +20,21 @@ pub struct SIDMetadata<'a> {
 pub fn parse_sid_metadata<'a>(data: &'a [u8], top_dict: &TopDictData) -> SIDMetadata<'a> {
   top_dict
     .private
-    .clone()
-    .and_then(|private_dict_range| {
-      let mut metadata = SIDMetadata::default();
-      let private_dict_data = data.get(private_dict_range.clone())?;
-
-      metadata.local_subrs = if let Some(subrs_offset) = parse_subr_offset(private_dict_data) {
-        let start = private_dict_range.start.checked_add(subrs_offset)?;
-        let subrs_data = data.get(start..)?;
-        let mut r = Reader::new(subrs_data);
-        parse_index::<u16>(&mut r)?
-      } else {
-        Index::default()
-      };
-
-      metadata.private_dict_data = private_dict_data;
-      Some(metadata)
-    })
+    .as_ref()
+    .and_then(|range| parse_private(data, range))
     .unwrap_or_default()
+}
+pub(crate) fn parse_private<'a>(data: &'a [u8], range: &Range<usize>) -> Option<SIDMetadata<'a>> {
+  let tail = data.get(range.start..)?;
+  let private_dict_data = tail.get(..range.len())?;
+  let local_subrs = match parse_subr_offset(private_dict_data) {
+    Some(offset) => parse_index::<u16>(&mut Reader::new(tail.get(offset..)?))?,
+    None => Index::default(),
+  };
+  Some(SIDMetadata {
+    local_subrs,
+    private_dict_data,
+  })
 }
 
 /// Write the FD INDEX for SID-keyed fonts.

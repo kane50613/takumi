@@ -1955,3 +1955,36 @@ fn a_page_rule_warns_of_the_values_it_drops() {
   );
   assert!(texts.iter().any(|text| text.contains("notawidth")));
 }
+
+#[test]
+fn enclosing_conditions_reach_nested_rules_in_cascade_order() {
+  let sheet = parse_stylesheet(
+    "@media (min-width: 600px) {
+       @media (min-width: 400px) {
+         @keyframes fade { to { opacity: 1 } }
+         @scope (.root) {
+           @container (min-width: 20px) {
+             .card { @media (min-width: 200px) { @scope (& .child) { color: red } } }
+           }
+         }
+       }
+     }
+     .outside { color: blue }",
+  );
+  let rule = &sheet.rules[0];
+  assert_eq!(rule.container_queries.len(), 1);
+  assert!(rule.scope.as_ref().unwrap().parent.is_some());
+  let matches = |width| {
+    rule
+      .media_queries
+      .iter()
+      .map(|query| query.matches(Viewport::new((width, 300))))
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(matches(300), [true, false, false]);
+  assert_eq!(matches(500), [true, true, false]);
+  assert_eq!(sheet.keyframes[0].media_queries, rule.media_queries[1..]);
+  let outside = &sheet.rules[1];
+  assert!(outside.scope.is_none());
+  assert!(outside.media_queries.is_empty() && outside.container_queries.is_empty());
+}

@@ -16,111 +16,6 @@ enum LigatureState {
   Disabled,
 }
 
-/// `font-variant-ligatures`. swash enables `liga`/`clig`/`calt` by default, so each group
-/// only emits a tag when the author overrides it.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct FontVariantLigatures {
-  common: LigatureState,
-  discretionary: LigatureState,
-  historical: LigatureState,
-  contextual: LigatureState,
-}
-
-impl FontVariantLigatures {
-  fn none() -> Self {
-    Self {
-      common: LigatureState::Disabled,
-      discretionary: LigatureState::Disabled,
-      historical: LigatureState::Disabled,
-      contextual: LigatureState::Disabled,
-    }
-  }
-
-  fn set_keyword(&mut self, ident: &str) -> bool {
-    match_ignore_ascii_case! { ident,
-      "none" => *self = Self::none(),
-      "common-ligatures" => self.common = LigatureState::Enabled,
-      "no-common-ligatures" => self.common = LigatureState::Disabled,
-      "discretionary-ligatures" => self.discretionary = LigatureState::Enabled,
-      "no-discretionary-ligatures" => self.discretionary = LigatureState::Disabled,
-      "historical-ligatures" => self.historical = LigatureState::Enabled,
-      "no-historical-ligatures" => self.historical = LigatureState::Disabled,
-      "contextual" => self.contextual = LigatureState::Enabled,
-      "no-contextual" => self.contextual = LigatureState::Disabled,
-      _ => return false,
-    }
-    true
-  }
-
-  /// Non-zero `letter-spacing` turns every group off, as in Blink's `FontFeatures::Initialize`.
-  pub(crate) fn append_features(&self, letter_spacing: bool, out: &mut Vec<FontFeature>) {
-    let ligatures = if letter_spacing { Self::none() } else { *self };
-
-    for (state, tags) in [
-      (ligatures.common, &[b"liga", b"clig"][..]),
-      (ligatures.discretionary, &[b"dlig"][..]),
-      (ligatures.historical, &[b"hlig"][..]),
-      (ligatures.contextual, &[b"calt"][..]),
-    ] {
-      let value = match state {
-        LigatureState::Normal => continue,
-        LigatureState::Enabled => 1,
-        LigatureState::Disabled => 0,
-      };
-      for tag in tags {
-        out.push(FontFeature::new(Tag::new(tag), value));
-      }
-    }
-  }
-}
-
-impl ComputedValue for FontVariantLigatures {}
-impl<'i> FromCss<'i> for FontVariantLigatures {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_keyword_set(input, Self::set_keyword)
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "normal",
-    "none",
-    "common-ligatures",
-    "no-common-ligatures",
-    "discretionary-ligatures",
-    "no-discretionary-ligatures",
-    "historical-ligatures",
-    "no-historical-ligatures",
-    "contextual",
-    "no-contextual",
-  ];
-}
-
-impl ToCss for FontVariantLigatures {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let keywords = [
-      (self.common, "common-ligatures", "no-common-ligatures"),
-      (
-        self.discretionary,
-        "discretionary-ligatures",
-        "no-discretionary-ligatures",
-      ),
-      (
-        self.historical,
-        "historical-ligatures",
-        "no-historical-ligatures",
-      ),
-      (self.contextual, "contextual", "no-contextual"),
-    ]
-    .into_iter()
-    .filter_map(|(state, on, off)| match state {
-      LigatureState::Normal => None,
-      LigatureState::Enabled => Some(on),
-      LigatureState::Disabled => Some(off),
-    });
-
-    write_keywords(dest, keywords, "normal")
-  }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 enum NumericFigure {
   #[default]
@@ -145,105 +40,6 @@ enum NumericFraction {
   Stacked,
 }
 
-/// `font-variant-numeric`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct FontVariantNumeric {
-  figure: NumericFigure,
-  spacing: NumericSpacing,
-  fraction: NumericFraction,
-  ordinal: bool,
-  slashed_zero: bool,
-}
-
-impl FontVariantNumeric {
-  fn set_keyword(&mut self, ident: &str) -> bool {
-    match_ignore_ascii_case! { ident,
-      "lining-nums" => self.figure = NumericFigure::Lining,
-      "oldstyle-nums" => self.figure = NumericFigure::Oldstyle,
-      "proportional-nums" => self.spacing = NumericSpacing::Proportional,
-      "tabular-nums" => self.spacing = NumericSpacing::Tabular,
-      "diagonal-fractions" => self.fraction = NumericFraction::Diagonal,
-      "stacked-fractions" => self.fraction = NumericFraction::Stacked,
-      "ordinal" => self.ordinal = true,
-      "slashed-zero" => self.slashed_zero = true,
-      _ => return false,
-    }
-    true
-  }
-
-  pub(crate) fn append_features(&self, out: &mut Vec<FontFeature>) {
-    match self.figure {
-      NumericFigure::Normal => {}
-      NumericFigure::Lining => out.push(FontFeature::new(Tag::new(b"lnum"), 1)),
-      NumericFigure::Oldstyle => out.push(FontFeature::new(Tag::new(b"onum"), 1)),
-    }
-    match self.spacing {
-      NumericSpacing::Normal => {}
-      NumericSpacing::Proportional => out.push(FontFeature::new(Tag::new(b"pnum"), 1)),
-      NumericSpacing::Tabular => out.push(FontFeature::new(Tag::new(b"tnum"), 1)),
-    }
-    match self.fraction {
-      NumericFraction::Normal => {}
-      NumericFraction::Diagonal => out.push(FontFeature::new(Tag::new(b"frac"), 1)),
-      NumericFraction::Stacked => out.push(FontFeature::new(Tag::new(b"afrc"), 1)),
-    }
-    if self.ordinal {
-      out.push(FontFeature::new(Tag::new(b"ordn"), 1));
-    }
-    if self.slashed_zero {
-      out.push(FontFeature::new(Tag::new(b"zero"), 1));
-    }
-  }
-}
-
-impl ComputedValue for FontVariantNumeric {}
-impl<'i> FromCss<'i> for FontVariantNumeric {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_keyword_set(input, Self::set_keyword)
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "normal",
-    "lining-nums",
-    "oldstyle-nums",
-    "proportional-nums",
-    "tabular-nums",
-    "diagonal-fractions",
-    "stacked-fractions",
-    "ordinal",
-    "slashed-zero",
-  ];
-}
-
-impl ToCss for FontVariantNumeric {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let figure = match self.figure {
-      NumericFigure::Normal => None,
-      NumericFigure::Lining => Some("lining-nums"),
-      NumericFigure::Oldstyle => Some("oldstyle-nums"),
-    };
-    let spacing = match self.spacing {
-      NumericSpacing::Normal => None,
-      NumericSpacing::Proportional => Some("proportional-nums"),
-      NumericSpacing::Tabular => Some("tabular-nums"),
-    };
-    let fraction = match self.fraction {
-      NumericFraction::Normal => None,
-      NumericFraction::Diagonal => Some("diagonal-fractions"),
-      NumericFraction::Stacked => Some("stacked-fractions"),
-    };
-    let keywords = [
-      figure,
-      spacing,
-      fraction,
-      self.ordinal.then_some("ordinal"),
-      self.slashed_zero.then_some("slashed-zero"),
-    ];
-
-    write_keywords(dest, keywords.into_iter().flatten(), "normal")
-  }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 enum EastAsianForm {
   #[default]
@@ -264,94 +60,136 @@ enum EastAsianWidth {
   Proportional,
 }
 
-/// `font-variant-east-asian`.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct FontVariantEastAsian {
-  form: EastAsianForm,
-  width: EastAsianWidth,
-  ruby: bool,
+// Each field holds the last keyword in its group. Declaration order is also
+// the order of the CSS keywords and of the features sent to shaping.
+macro_rules! feature_groups {
+  (
+    $name:ident, $append:ident {
+      $($field:ident: $ty:ty {
+        $($keyword:literal => $state:expr, $setting:literal, [$($tag:literal),+];)+
+      })+
+    }
+    $($special:literal => $replacement:expr;)?
+  ) => {
+    #[doc = concat!("OpenType feature groups for `", stringify!($name), "`.")]
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    pub struct $name {
+      $($field: $ty,)+
+    }
+
+    impl $name {
+      fn set_keyword(&mut self, ident: &str) -> bool {
+        match_ignore_ascii_case! { ident,
+          $($special => *self = $replacement,)?
+          $($($keyword => self.$field = $state,)+)+
+          _ => return false,
+        }
+        true
+      }
+
+      pub(crate) fn $append(&self, out: &mut Vec<FontFeature>) {
+        $($(
+          if self.$field == $state {
+            $(out.push(FontFeature::new(Tag::new($tag), $setting));)+
+          }
+        )+)+
+      }
+    }
+
+    impl ComputedValue for $name {}
+
+    impl<'i> FromCss<'i> for $name {
+      const VALID_TOKENS: &'static [&'static str] = &["normal", $($special,)? $($($keyword,)+)+];
+
+      fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
+        parse_keyword_set(input, Self::set_keyword)
+      }
+    }
+
+    impl ToCss for $name {
+      fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
+        let keywords = [$($((self.$field == $state).then_some($keyword),)+)+];
+        write_keywords(dest, keywords.into_iter().flatten(), "normal")
+      }
+    }
+  };
 }
 
-impl FontVariantEastAsian {
-  fn set_keyword(&mut self, ident: &str) -> bool {
-    match_ignore_ascii_case! { ident,
-      "jis78" => self.form = EastAsianForm::Jis78,
-      "jis83" => self.form = EastAsianForm::Jis83,
-      "jis90" => self.form = EastAsianForm::Jis90,
-      "jis04" => self.form = EastAsianForm::Jis04,
-      "simplified" => self.form = EastAsianForm::Simplified,
-      "traditional" => self.form = EastAsianForm::Traditional,
-      "full-width" => self.width = EastAsianWidth::Full,
-      "proportional-width" => self.width = EastAsianWidth::Proportional,
-      "ruby" => self.ruby = true,
-      _ => return false,
+feature_groups! {
+  FontVariantLigatures, append_selected {
+    common: LigatureState {
+      "common-ligatures" => LigatureState::Enabled, 1, [b"liga", b"clig"];
+      "no-common-ligatures" => LigatureState::Disabled, 0, [b"liga", b"clig"];
     }
-    true
+    discretionary: LigatureState {
+      "discretionary-ligatures" => LigatureState::Enabled, 1, [b"dlig"];
+      "no-discretionary-ligatures" => LigatureState::Disabled, 0, [b"dlig"];
+    }
+    historical: LigatureState {
+      "historical-ligatures" => LigatureState::Enabled, 1, [b"hlig"];
+      "no-historical-ligatures" => LigatureState::Disabled, 0, [b"hlig"];
+    }
+    contextual: LigatureState {
+      "contextual" => LigatureState::Enabled, 1, [b"calt"];
+      "no-contextual" => LigatureState::Disabled, 0, [b"calt"];
+    }
+  }
+  "none" => Self::none();
+}
+
+impl FontVariantLigatures {
+  fn none() -> Self {
+    Self {
+      common: LigatureState::Disabled,
+      discretionary: LigatureState::Disabled,
+      historical: LigatureState::Disabled,
+      contextual: LigatureState::Disabled,
+    }
   }
 
-  pub(crate) fn append_features(&self, out: &mut Vec<FontFeature>) {
-    match self.form {
-      EastAsianForm::Normal => {}
-      EastAsianForm::Jis78 => out.push(FontFeature::new(Tag::new(b"jp78"), 1)),
-      EastAsianForm::Jis83 => out.push(FontFeature::new(Tag::new(b"jp83"), 1)),
-      EastAsianForm::Jis90 => out.push(FontFeature::new(Tag::new(b"jp90"), 1)),
-      EastAsianForm::Jis04 => out.push(FontFeature::new(Tag::new(b"jp04"), 1)),
-      EastAsianForm::Simplified => out.push(FontFeature::new(Tag::new(b"smpl"), 1)),
-      EastAsianForm::Traditional => out.push(FontFeature::new(Tag::new(b"trad"), 1)),
-    }
-    match self.width {
-      EastAsianWidth::Normal => {}
-      EastAsianWidth::Full => out.push(FontFeature::new(Tag::new(b"fwid"), 1)),
-      EastAsianWidth::Proportional => out.push(FontFeature::new(Tag::new(b"pwid"), 1)),
-    }
-    if self.ruby {
-      out.push(FontFeature::new(Tag::new(b"ruby"), 1));
-    }
+  /// Non-zero letter spacing disables all groups.
+  pub(crate) fn append_features(&self, letter_spacing: bool, out: &mut Vec<FontFeature>) {
+    let ligatures = if letter_spacing { Self::none() } else { *self };
+    ligatures.append_selected(out);
   }
 }
 
-impl ComputedValue for FontVariantEastAsian {}
-impl<'i> FromCss<'i> for FontVariantEastAsian {
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_keyword_set(input, Self::set_keyword)
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &[
-    "normal",
-    "jis78",
-    "jis83",
-    "jis90",
-    "jis04",
-    "simplified",
-    "traditional",
-    "full-width",
-    "proportional-width",
-    "ruby",
-  ];
-}
-
-impl ToCss for FontVariantEastAsian {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    let form = match self.form {
-      EastAsianForm::Normal => None,
-      EastAsianForm::Jis78 => Some("jis78"),
-      EastAsianForm::Jis83 => Some("jis83"),
-      EastAsianForm::Jis90 => Some("jis90"),
-      EastAsianForm::Jis04 => Some("jis04"),
-      EastAsianForm::Simplified => Some("simplified"),
-      EastAsianForm::Traditional => Some("traditional"),
-    };
-    let width = match self.width {
-      EastAsianWidth::Normal => None,
-      EastAsianWidth::Full => Some("full-width"),
-      EastAsianWidth::Proportional => Some("proportional-width"),
-    };
-    let keywords = [form, width, self.ruby.then_some("ruby")];
-
-    write_keywords(dest, keywords.into_iter().flatten(), "normal")
+feature_groups! {
+  FontVariantNumeric, append_features {
+    figure: NumericFigure {
+      "lining-nums" => NumericFigure::Lining, 1, [b"lnum"];
+      "oldstyle-nums" => NumericFigure::Oldstyle, 1, [b"onum"];
+    }
+    spacing: NumericSpacing {
+      "proportional-nums" => NumericSpacing::Proportional, 1, [b"pnum"];
+      "tabular-nums" => NumericSpacing::Tabular, 1, [b"tnum"];
+    }
+    fraction: NumericFraction {
+      "diagonal-fractions" => NumericFraction::Diagonal, 1, [b"frac"];
+      "stacked-fractions" => NumericFraction::Stacked, 1, [b"afrc"];
+    }
+    ordinal: bool { "ordinal" => true, 1, [b"ordn"]; }
+    slashed_zero: bool { "slashed-zero" => true, 1, [b"zero"]; }
   }
 }
 
+feature_groups! {
+  FontVariantEastAsian, append_features {
+    form: EastAsianForm {
+      "jis78" => EastAsianForm::Jis78, 1, [b"jp78"];
+      "jis83" => EastAsianForm::Jis83, 1, [b"jp83"];
+      "jis90" => EastAsianForm::Jis90, 1, [b"jp90"];
+      "jis04" => EastAsianForm::Jis04, 1, [b"jp04"];
+      "simplified" => EastAsianForm::Simplified, 1, [b"smpl"];
+      "traditional" => EastAsianForm::Traditional, 1, [b"trad"];
+    }
+    width: EastAsianWidth {
+      "full-width" => EastAsianWidth::Full, 1, [b"fwid"];
+      "proportional-width" => EastAsianWidth::Proportional, 1, [b"pwid"];
+    }
+    ruby: bool { "ruby" => true, 1, [b"ruby"]; }
+  }
+}
 impl_css_enum! {
   [ident keyword]
   /// `font-variant-caps`. Each value maps to OpenType caps features.

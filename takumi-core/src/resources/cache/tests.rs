@@ -1,0 +1,524 @@
+use std::{hash::Hasher, sync::Arc};
+
+use super::*;
+use crate::geometry::{CoverageMask, Placement};
+#[cfg(feature = "svg-raster")]
+use crate::{
+  Fonts,
+  context::BoxStyle,
+  geometry::Size,
+  resources::image::{SvgOp, SvgRaster, SvgRasterizer},
+  style::{Affine, SizingContext},
+  viewport::Viewport,
+};
+
+/// PNG bytes that decode to a tiny bitmap.
+fn png_bytes() -> Vec<u8> {
+  ImageBuffer::new(2, 2).unwrap().encode_png().unwrap()
+}
+
+fn sized(width: u32, height: u32) -> SizedKey {
+  SizedKey::new(0, width, height, ImageScalingAlgorithm::Auto)
+}
+
+/// Keeps a `side`×`side` buffer for `source`, `width × height × 4` bytes.
+fn keep_buffer(cache: &Cache, source: u64, side: u32) {
+  let _ = cache.sized(Some(source), sized(side, side), || {
+    Ok(Arc::new(ImageBuffer::new(side, side).unwrap()))
+  });
+}
+
+/// A miss on a rayon worker whose same-key computation sits below it on the stack computes its
+/// own copy instead of waiting for itself.
+#[cfg(feature = "rayon")]
+#[test]
+fn a_worker_never_waits_on_a_key_below_it_on_its_stack() {
+  let (done, finished) = std::sync::mpsc::channel();
+
+  std::thread::spawn(move || {
+    let pool = rayon::ThreadPoolBuilder::new()
+      .num_threads(1)
+      .build()
+      .unwrap();
+    let cache = Cache::default();
+
+    pool.install(|| {
+      let _ = cache.sized(Some(1), sized(2, 2), || {
+        rayon::scope(|scope| scope.spawn(|_| keep_buffer(&cache, 1, 2)));
+        Ok(Arc::new(ImageBuffer::new(2, 2).unwrap()))
+      });
+    });
+    let _ = done.send(());
+  });
+
+  assert!(
+    finished
+      .recv_timeout(std::time::Duration::from_secs(10))
+      .is_ok()
+  );
+}
+
+/// A sheet large enough to compete with images for the pool.
+fn keep_sheet(cache: &Cache, seed: u64) -> Arc<StyleSheet> {
+  let source = (0..128)
+    .map(|i| format!(".s{seed}-{i} {{ color: red; padding: 4px }}"))
+    .collect();
+  cache.parse_stylesheet(vec![source])
+}
+
+/// Keeps a glyph mask of about `bytes` bytes, unique to `seed`.
+fn keep_mask(cache: &Cache, seed: u64, bytes: usize) {
+  let placement = Placement {
+    left: 0,
+    top: 0,
+    width: 1,
+    height: 1,
+  };
+
+  cache.glyphs().glyph_mask(seed, || CoverageMask {
+    alpha: vec![0; bytes - ENTRY_OVERHEAD],
+    placement,
+  });
+}
+
+/// What `cache` holds of the kinds no mode covers, such as stylesheets.
+fn other(cache: &Cache) -> CacheKindStats {
+  cache.0.pool.kind_stats()[Kind::Other as usize]
+}
+
+fn pool_weight(cache: &Cache) -> u64 {
+  cache.0.pool.store.weight()
+}
+
+/// Whether `cache` still keeps the buffer [`keep_buffer`] kept for `source`.
+fn keeps_buffer(cache: &Cache, source: u64, side: u32) -> bool {
+  cache
+    .0
+    .pool
+    .get::<Arc<ImageBuffer>>((source, sized(side, side)))
+    .is_some()
+}
+
+#[test]
+fn decodes_and_reuses_on_hit() {
+  let cache = Cache::default();
+  let bytes = png_bytes();
+
+  let first = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+  let second = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+
+  match (&first, &second) {
+    (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(Arc::ptr_eq(x, y)),
+    _ => panic!("expected encoded bitmaps"),
+  }
+}
+
+#[test]
+fn an_uncached_decode_keeps_nothing() {
+  let cache = Cache::default();
+  let bytes = png_bytes();
+
+  let a = cache.decode_image(&bytes, ImageCacheMode::None).unwrap();
+  let b = cache.decode_image(&bytes, ImageCacheMode::None).unwrap();
+
+  match (&a, &b) {
+    (ImageSource::Bitmap(x), ImageSource::Bitmap(y)) => assert!(!Arc::ptr_eq(x, y)),
+    _ => panic!("expected bitmaps"),
+  }
+}
+
+/// A rasterizer that draws nothing, for tests of what the cache keeps.
+#[cfg(feature = "svg-raster")]
+struct BlankRasterizer;
+
+#[cfg(feature = "svg-raster")]
+impl SvgRasterizer for BlankRasterizer {
+  fn rasterize(
+    &self,
+    _ops: &[SvgOp],
+    _transform: Affine,
+    width: u32,
+    height: u32,
+  ) -> Option<ImageBuffer> {
+    ImageBuffer::new(width, height)
+  }
+}
+
+/// The raster an SVG draws is kept in the cache of the render that draws it, not the one that
+/// decoded it.
+#[cfg(feature = "svg-raster")]
+#[test]
+fn an_svg_raster_is_kept_by_the_render_that_draws_it() {
+  let decoding = Cache::default();
+  let drawing = Cache::default();
+  let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
+  let source = decoding.decode_image(svg, ImageCacheMode::Auto).unwrap();
+  let raster = |cache: &Cache| {
+    let host = BoxStyle::builder()
+      .fonts(Fonts::default().snapshot())
+      .sizing(
+        SizingContext::builder()
+          .viewport(Viewport::new((4, 4)))
+          .build(),
+      )
+      .cache(cache.clone())
+      .build();
+
+    let ImageSource::Svg(svg) = &source else {
+      panic!("expected an svg");
+    };
+    let viewport = Size {
+      width: 4.0,
+      height: 4.0,
+    };
+
+    svg
+      .rasterize_cached(
+        SvgRaster::whole(viewport, 4, 4),
+        ImageScalingAlgorithm::Auto,
+        &host,
+        &BlankRasterizer,
+      )
+      .unwrap()
+  };
+
+  assert!(Arc::ptr_eq(&raster(&drawing), &raster(&drawing)));
+  assert!(!Arc::ptr_eq(&raster(&drawing), &raster(&Cache::default())));
+}
+
+#[cfg(feature = "svg-raster")]
+#[test]
+fn an_svg_raster_without_pixels_is_refused_before_the_rasterizer_runs() {
+  let cache = Cache::default();
+  let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>"#;
+  let ImageSource::Svg(source) = cache.decode_image(svg, ImageCacheMode::Auto).unwrap() else {
+    panic!("expected an svg");
+  };
+  let host = BoxStyle::builder()
+    .fonts(Fonts::default().snapshot())
+    .sizing(
+      SizingContext::builder()
+        .viewport(Viewport::new((4, 4)))
+        .build(),
+    )
+    .cache(cache.clone())
+    .build();
+  let viewport = Size {
+    width: 4.0,
+    height: 4.0,
+  };
+  let raster = source.rasterize_cached(
+    SvgRaster::whole(viewport, 0, 4),
+    ImageScalingAlgorithm::Auto,
+    &host,
+    &BlankRasterizer,
+  );
+
+  assert!(matches!(raster, Err(ImageError::InvalidPixmapSize)));
+}
+
+#[test]
+#[cfg(feature = "svg")]
+fn a_cached_svg_reports_its_styles_to_each_render() {
+  let cache = Cache::default();
+  let svg=br#"<svg width="10" height="10"><style>rect { unknown-sheet: 1 }</style><rect style="unknown-attr: 2"/></svg>"#;
+  for _ in 0..2 {
+    let (image, received) = Warnings::collect(|warnings| {
+      cache.decode_image_with_warnings(svg, ImageCacheMode::Auto, None, warnings)
+    });
+    image.unwrap();
+    assert_eq!(received.len(), 2);
+    assert!(received[0].to_string().contains("unknown-attr"));
+    assert!(received[1].to_string().contains("unknown-sheet"));
+  }
+}
+
+/// The nested document is read when the outer one is laid out.
+#[test]
+#[cfg(feature = "svg")]
+fn a_kept_svg_layout_repeats_its_warnings_to_each_render() {
+  let cache = Cache::default();
+  let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><image width='4' height='4' href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect style='unknown-nested: 1'/></svg>\"/></svg>";
+  let Ok(ImageSource::Svg(source)) = cache.decode_image(svg.as_bytes(), ImageCacheMode::Auto)
+  else {
+    unreachable!("valid svg");
+  };
+
+  for _ in 0..3 {
+    let ((), warnings) = Warnings::collect(|warnings| {
+      let host = BoxStyle::builder()
+        .warnings(warnings.clone())
+        .fonts(Fonts::default().snapshot())
+        .sizing(
+          SizingContext::builder()
+            .viewport(Viewport::new((10, 10)))
+            .build(),
+        )
+        .cache(cache.clone())
+        .build();
+
+      source.picture(
+        &host,
+        Size {
+          width: 10.0,
+          height: 10.0,
+        },
+      );
+    });
+
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].to_string().contains("unknown-nested"));
+  }
+}
+
+#[test]
+fn a_stylesheet_counts_its_parse_warnings() {
+  let cache = Cache::default();
+  let css = "div { unknown: 1 }";
+  cache.parse_stylesheet(vec![css.to_owned()]);
+  assert!(other(&cache).current as usize >= css.len() * 3 + size_of::<Warning>() + "unknown".len());
+}
+
+#[test]
+fn a_stylesheet_is_parsed_once() {
+  let cache = Cache::default();
+  let sources = vec![".a { color: red; }".to_string()];
+
+  let first = cache.parse_stylesheet(sources.clone());
+  let second = cache.parse_stylesheet(sources);
+
+  assert!(Arc::ptr_eq(&first, &second));
+}
+
+#[test]
+fn an_image_is_encoded_once_for_its_pixels_and_variant() {
+  let cache = Cache::default();
+  let image = |pixel: u8| ImageBuffer::from_premultiplied_rgba(vec![pixel; 16], 2, 2).unwrap();
+  let encode = |label: &'static str| move || Some((label, 1));
+
+  assert_eq!(
+    cache.encoded_image(&image(0), 0, encode("first")),
+    Some("first")
+  );
+  assert_eq!(
+    cache.encoded_image(&image(0), 0, || unreachable!()),
+    Some("first")
+  );
+  assert_eq!(
+    cache.encoded_image(&image(0), 1, encode("variant")),
+    Some("variant")
+  );
+  assert_eq!(
+    cache.encoded_image(&image(1), 0, encode("pixels")),
+    Some("pixels")
+  );
+  assert_eq!(
+    cache.encoded_image(&image(2), 0, || None::<(u8, usize)>),
+    None
+  );
+}
+
+/// Two variants that hash alike still encode apart, since a hit compares the variant itself.
+#[test]
+fn a_variant_hash_collision_encodes_anew() {
+  #[derive(PartialEq, Eq)]
+  struct Colliding(u8);
+
+  impl Hash for Colliding {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+      state.write_u8(0);
+    }
+  }
+
+  let cache = Cache::default();
+  let image = ImageBuffer::from_premultiplied_rgba(vec![0; 4], 1, 1).unwrap();
+
+  assert_eq!(
+    cache.encoded_image(&image, Colliding(1), || Some(("one", 1))),
+    Some("one")
+  );
+  assert_eq!(
+    cache.encoded_image(&image, Colliding(2), || Some(("two", 1))),
+    Some("two")
+  );
+  assert_eq!(
+    cache.encoded_image(&image, Colliding(1), || unreachable!()),
+    Some("one")
+  );
+}
+
+#[test]
+fn an_entry_can_fill_the_entire_budget() {
+  let probe = Cache::default();
+
+  keep_buffer(&probe, 1, 5000);
+
+  let cache = CacheOptions::builder()
+    .max_bytes(pool_weight(&probe))
+    .build();
+
+  keep_buffer(&cache, 1, 5000);
+
+  assert!(keeps_buffer(&cache, 1, 5000));
+}
+
+#[test]
+fn pinned_and_leased_fonts_leave_the_budget_available_for_images() {
+  let cache = CacheOptions::builder().max_bytes(2 << 20).build();
+  let lease = cache.fonts().keep(1, 64 << 20);
+
+  drop(cache.fonts().keep(2, 64 << 20));
+  drop(cache.fonts().keep(3, 1 << 20));
+  assert!(cache.fonts().pin(3, true));
+  keep_buffer(&cache, 1, 700);
+
+  assert!(keeps_buffer(&cache, 1, 700));
+  assert!(cache.fonts().is_held(1));
+  assert_eq!(cache.stats().fonts.current, 65 << 20);
+
+  drop(lease);
+
+  assert!(keeps_buffer(&cache, 1, 700));
+  assert_eq!(cache.fonts().take_evicted(), [1, 2]);
+  assert_eq!(cache.stats().fonts.current, 1 << 20);
+}
+
+#[test]
+fn a_zero_size_keeps_nothing() {
+  let cache = CacheOptions::builder().max_bytes(0).build();
+  let bytes = png_bytes();
+  let sheet = || cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
+
+  let a = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+  let b = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+
+  match (&a, &b) {
+    (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(!Arc::ptr_eq(x, y)),
+    _ => panic!("expected encoded bitmaps"),
+  }
+  assert!(!Arc::ptr_eq(&sheet(), &sheet()));
+}
+
+#[test]
+fn a_kind_of_mode_none_keeps_none_of_its_kind() {
+  let cache = CacheOptions::builder().images(ImageCacheMode::None).build();
+  let bytes = png_bytes();
+  let sheet = || cache.parse_stylesheet(vec![".a { color: red }".to_owned()]);
+
+  let a = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+  let b = cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+
+  match (&a, &b) {
+    (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(!Arc::ptr_eq(x, y)),
+    _ => panic!("expected encoded bitmaps"),
+  }
+  assert!(Arc::ptr_eq(&sheet(), &sheet()));
+}
+
+#[test]
+fn eviction_stays_within_the_size() {
+  let max_bytes = 4096;
+  let cache = CacheOptions::builder().max_bytes(max_bytes).build();
+
+  for source in 0..64 {
+    keep_buffer(&cache, source, 16);
+  }
+
+  assert!(pool_weight(&cache) <= max_bytes);
+}
+
+#[test]
+fn kinds_share_the_pool() {
+  let max_bytes = 4 << 20;
+  let cache = CacheOptions::builder().max_bytes(max_bytes).build();
+  let images_kept = || {
+    (0..4)
+      .filter(|&source| keeps_buffer(&cache, source, 512))
+      .count()
+  };
+
+  for source in 0..4 {
+    keep_buffer(&cache, source, 512);
+  }
+  assert!(pool_weight(&cache) > 3 << 20);
+
+  for seed in 0..64 {
+    keep_sheet(&cache, seed);
+  }
+
+  assert!(images_kept() < 4);
+  assert!(Arc::ptr_eq(
+    &keep_sheet(&cache, 63),
+    &keep_sheet(&cache, 63)
+  ));
+  assert!(pool_weight(&cache) <= max_bytes);
+}
+
+#[test]
+fn stats_count_each_kind_apart() {
+  let cache = CacheOptions::builder().max_bytes(1 << 20).build();
+  let bytes = png_bytes();
+
+  for _ in 0..2 {
+    cache.decode_image(&bytes, ImageCacheMode::Auto).unwrap();
+    keep_sheet(&cache, 0);
+  }
+
+  let stats = cache.stats();
+
+  assert_eq!((stats.images.hits, stats.images.misses), (1, 1));
+  let sheets = other(&cache);
+
+  assert_eq!((sheets.hits, sheets.misses), (1, 1));
+  assert_eq!(sheets.evictions, 0);
+  assert!(sheets.current > 0);
+  assert_eq!(stats.memory.current, stats.images.current + sheets.current);
+
+  for source in 0..8 {
+    keep_buffer(&cache, source, 256);
+  }
+
+  let stats = cache.stats();
+
+  assert!(stats.images.evictions >= 4, "{}", stats.images.evictions);
+  assert!(stats.memory.current <= 1 << 20);
+  assert!(stats.memory.high >= stats.memory.current);
+}
+
+/// Sets the old process-wide glyph size, which every cache built after it in this process takes.
+#[test]
+fn the_old_glyph_setter_turns_glyphs_off_at_zero() {
+  let keeps_glyphs = |cache: Cache| {
+    keep_mask(&cache, 0, 4 << 10);
+    cache.stats().glyphs.current > 0
+  };
+
+  #[allow(deprecated)]
+  glyph_cache::set_glyph_cache_max_bytes(0);
+
+  let off = keeps_glyphs(Cache::default());
+  let kept = keeps_glyphs(CacheOptions::builder().glyphs(ImageCacheMode::Auto).build());
+
+  #[allow(deprecated)]
+  glyph_cache::set_glyph_cache_max_bytes(8 << 20);
+
+  assert!(!off);
+  assert!(kept);
+  assert!(keeps_glyphs(Cache::default()));
+}
+
+#[test]
+fn a_shared_cache_is_one_cache() {
+  let bytes = png_bytes();
+  let first = Cache::shared()
+    .decode_image(&bytes, ImageCacheMode::Auto)
+    .unwrap();
+  let second = Cache::shared()
+    .decode_image(&bytes, ImageCacheMode::Auto)
+    .unwrap();
+
+  match (&first, &second) {
+    (ImageSource::Encoded(x), ImageSource::Encoded(y)) => assert!(Arc::ptr_eq(x, y)),
+    _ => panic!("expected encoded bitmaps"),
+  }
+}

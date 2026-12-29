@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss,
-  impl_css_enum, impl_length_variant, unexpected_token,
+  ComputedValue, FromCss, InterpolationContext, Length, ParseMode, ParseResult, SizingContext,
+  ToCss, impl_css_enum, impl_length_variant, unexpected_token,
 };
 
 impl_css_enum! {
@@ -167,21 +167,8 @@ impl<'i> FromCss<'i> for FontSize {
 impl ComputedValue for FontSize {
   impl_length_variant!(make_computed);
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = Self::Length(Length::interpolated(
-      &from.to_length(sizing),
-      &to.to_length(sizing),
-      progress,
-      sizing,
-      current_color,
-    ));
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self::Length(at.between(&from.to_length(at.sizing), &to.to_length(at.sizing)))
   }
 }
 

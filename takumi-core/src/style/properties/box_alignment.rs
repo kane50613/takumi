@@ -4,73 +4,37 @@ use crate::style::{
   FromCss, ParseMode, ParseResult, declare_box_alignment_enum_impl, unexpected_token,
 };
 
-/// Represents the `place-items` shorthand.
+/// Alignment along the block and inline axes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct PlaceItems {
+pub struct Place<T> {
   /// The alignment value for the block axis.
-  pub align: AlignItems,
+  pub align: T,
   /// The alignment value for the inline axis.
-  pub justify: AlignItems,
+  pub justify: T,
 }
 
-impl<'i> FromCss<'i> for PlaceItems {
-  const VALID_TOKENS: &'static [&'static str] = AlignItems::VALID_TOKENS;
+/// The `place-items` shorthand.
+pub type PlaceItems = Place<AlignItems>;
+/// The `place-self` shorthand.
+pub type PlaceSelf = Place<AlignItems>;
+/// The `place-content` shorthand.
+pub type PlaceContent = Place<JustifyContent>;
+
+impl<'i, T: FromCss<'i> + Copy> FromCss<'i> for Place<T> {
+  const VALID_TOKENS: &'static [&'static str] = T::VALID_TOKENS;
 
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_pair(input).map(|(align, justify)| Self { align, justify })
+    let align = T::from_css(input)?;
+    let justify = if input.is_exhausted() {
+      align
+    } else {
+      T::from_css(input)?
+    };
+    if !input.is_exhausted() {
+      return Err(unexpected_token!(T, input.next()?,));
+    }
+    Ok(Self { align, justify })
   }
-}
-
-/// Represents the `place-content` shorthand.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct PlaceContent {
-  /// The alignment value for the block axis.
-  pub align: JustifyContent,
-  /// The alignment value for the inline axis.
-  pub justify: JustifyContent,
-}
-
-impl<'i> FromCss<'i> for PlaceContent {
-  const VALID_TOKENS: &'static [&'static str] = JustifyContent::VALID_TOKENS;
-
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_pair(input).map(|(align, justify)| Self { align, justify })
-  }
-}
-
-/// Represents the `place-self` shorthand.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct PlaceSelf {
-  /// The alignment value for the block axis.
-  pub align: AlignItems,
-  /// The alignment value for the inline axis.
-  pub justify: AlignItems,
-}
-
-impl<'i> FromCss<'i> for PlaceSelf {
-  const VALID_TOKENS: &'static [&'static str] = AlignItems::VALID_TOKENS;
-
-  fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    parse_pair(input).map(|(align, justify)| Self { align, justify })
-  }
-}
-
-fn parse_pair<'i, T>(input: &mut Parser<'i>) -> ParseResult<'i, (T, T)>
-where
-  T: FromCss<'i> + Copy,
-{
-  let first = T::from_css(input)?;
-  let second = if input.is_exhausted() {
-    first
-  } else {
-    T::from_css(input)?
-  };
-
-  if !input.is_exhausted() {
-    return Err(unexpected_token!(T, input.next()?,));
-  }
-
-  Ok((first, second))
 }
 
 /// The `justify-content` property.

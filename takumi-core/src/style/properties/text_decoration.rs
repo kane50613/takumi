@@ -6,8 +6,8 @@ use typed_builder::TypedBuilder;
 
 use crate::style::{
   AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
-  FromCss, Length, ParseMode, ParseResult, SizingContext, ToCss, discrete, impl_css_enum,
-  impl_length_variant, unexpected_token, write_keywords,
+  FromCss, InterpolationContext, Length, ParseMode, ParseResult, SizingContext, ToCss, discrete,
+  impl_css_enum, unexpected_token, write_keywords,
 };
 
 bitflags! {
@@ -67,45 +67,22 @@ impl<'i> FromCss<'i> for TextDecorationLines {
 
 impl ComputedValue for TextDecorationLines {}
 
-/// Represents text decoration thickness options.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum TextDecorationThickness {
-  /// Use the font's default thickness, fallback to `auto` if not available.
-  FromFont,
-  /// Use a specific length.
-  Length(Length),
+crate::style::impl_css_enum! {
+  /// Represents text decoration thickness options.
+  #[derive(Debug, Clone, PartialEq)]
+  #[non_exhaustive]
+  pub enum TextDecorationThickness {
+    /// Use the font's default thickness, fallback to `auto` if not available.
+    FromFont => "from-font",
+    ;
+    /// Use a specific length.
+    Length(Length) => &["<length>", "<percentage>"],
+  }
 }
 
 impl Default for TextDecorationThickness {
   fn default() -> Self {
     Self::Length(Length::Auto)
-  }
-}
-
-impl ComputedValue for TextDecorationThickness {
-  impl_length_variant!(make_computed);
-
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from.clone(), to.clone()) {
-      (TextDecorationThickness::Length(from), TextDecorationThickness::Length(to)) => {
-        TextDecorationThickness::Length(Length::interpolated(
-          &from,
-          &to,
-          progress,
-          sizing,
-          current_color,
-        ))
-      }
-      _ => discrete(from, to, progress),
-    };
   }
 }
 
@@ -133,21 +110,14 @@ impl ComputedValue for TextDecorationInset {
     }
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from.clone(), to.clone()) {
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
       (Self::Edges(from_start, from_end), Self::Edges(to_start, to_end)) => Self::Edges(
-        Length::interpolated(&from_start, &to_start, progress, sizing, current_color),
-        Length::interpolated(&from_end, &to_end, progress, sizing, current_color),
+        at.between(from_start, to_start),
+        at.between(from_end, to_end),
       ),
-      _ => discrete(from, to, progress),
-    };
+      _ => discrete(from, to, at.progress),
+    }
   }
 }
 
@@ -394,21 +364,6 @@ impl FromIterator<AppliedTextDecoration> for AppliedTextDecorations {
   }
 }
 
-impl<'i> FromCss<'i> for TextDecorationThickness {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("from-font"))
-      .is_ok()
-    {
-      return Ok(Self::FromFont);
-    }
-
-    Ok(Self::Length(Length::from_css_in(input, mode)?))
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["from-font", "<length>", "<percentage>"];
-}
-
 impl ToCss for TextDecorationLines {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     write_keywords(
@@ -422,25 +377,19 @@ impl ToCss for TextDecorationLines {
   }
 }
 
-impl ToCss for TextDecorationThickness {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::FromFont => dest.write_str("from-font"),
-      Self::Length(l) => l.to_css(dest),
-    }
+crate::style::impl_css_enum! {
+  /// Represents the `text-underline-offset` value, shifting the underline away from
+  /// the text. Positive lengths move it further from the text.
+  #[derive(Debug, Clone, PartialEq, Default)]
+  #[non_exhaustive]
+  pub enum TextUnderlineOffset {
+    /// Use the font's default underline position.
+    #[default]
+    Auto => "auto",
+    ;
+    /// Offset by a specific length; percentages resolve against `1em`.
+    Length(Length) => &["<length>", "<percentage>"],
   }
-}
-
-/// Represents the `text-underline-offset` value, shifting the underline away from
-/// the text. Positive lengths move it further from the text.
-#[derive(Debug, Clone, PartialEq, Default)]
-#[non_exhaustive]
-pub enum TextUnderlineOffset {
-  /// Use the font's default underline position.
-  #[default]
-  Auto,
-  /// Offset by a specific length; percentages resolve against `1em`.
-  Length(Length),
 }
 
 impl TextUnderlineOffset {
@@ -449,56 +398,6 @@ impl TextUnderlineOffset {
     match self {
       Self::Auto => None,
       Self::Length(length) => Some(length.to_px(sizing, sizing.font_size)),
-    }
-  }
-}
-
-impl ComputedValue for TextUnderlineOffset {
-  impl_length_variant!(make_computed);
-
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (from.clone(), to.clone()) {
-      (TextUnderlineOffset::Length(from), TextUnderlineOffset::Length(to)) => {
-        TextUnderlineOffset::Length(Length::interpolated(
-          &from,
-          &to,
-          progress,
-          sizing,
-          current_color,
-        ))
-      }
-      _ => discrete(from, to, progress),
-    };
-  }
-}
-
-impl<'i> FromCss<'i> for TextUnderlineOffset {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("auto"))
-      .is_ok()
-    {
-      return Ok(Self::Auto);
-    }
-
-    Ok(Self::Length(Length::from_css_in(input, mode)?))
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["auto", "<length>", "<percentage>"];
-}
-
-impl ToCss for TextUnderlineOffset {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      Self::Auto => dest.write_str("auto"),
-      Self::Length(length) => length.to_css(dest),
     }
   }
 }

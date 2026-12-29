@@ -1,3 +1,4 @@
+use crate::style::InterpolationContext;
 use std::{
   f32::consts::PI,
   fmt,
@@ -297,15 +298,8 @@ impl ComputedValue for Angle {
     Some(Angle::zero())
   }
 
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    *self = Angle::new(lerp(**from, **to, progress));
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Angle::new(lerp(**from, **to, at.progress))
   }
 }
 

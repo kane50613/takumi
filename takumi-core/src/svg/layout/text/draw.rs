@@ -56,9 +56,7 @@ impl SvgLayout<'_> {
         layer.opacity = span.opacity;
         layer.children = parent.children.split_off(first);
         layer.finish();
-        parent
-          .children
-          .push(LayoutObject::Container(Box::new(layer)));
+        parent.push_group(layer);
       }
       if !complete {
         break;
@@ -235,10 +233,7 @@ impl Ink<'_> {
           rendering: ImageScalingAlgorithm::Auto,
         })));
         group.finish();
-        self
-          .parent
-          .children
-          .push(LayoutObject::Container(Box::new(group)));
+        self.parent.push_group(group);
       }
       return Some(());
     };

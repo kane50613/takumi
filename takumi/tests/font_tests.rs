@@ -396,6 +396,26 @@ fn uncovered_characters_names_each_character_no_font_draws_once() {
   );
 }
 
+/// The same variable font stored as an sfnt and with individually compressed tables.
+#[cfg(feature = "woff")]
+#[test]
+fn a_woff_face_draws_the_same_glyphs_as_its_sfnt() {
+  let draw = |data: &[u8]| {
+    let mut fonts = Fonts::default();
+    fonts.register(FontResource::new(data)).unwrap();
+    let options = RenderOptions::builder()
+      .viewport(Viewport::new((160, 48)))
+      .node(Node::text("Geist 0123".to_owned()))
+      .fonts(&fonts)
+      .build();
+    render(options).unwrap()
+  };
+  let plain = draw(&read_font("geist/geist-latin-wght-300-800.ttf"));
+  let compressed = draw(include_bytes!("fixtures/fonts/geist-latin.woff"));
+  assert!(inked_pixels(&plain) > 0);
+  assert_eq!(pixel_diff(&plain, &compressed), 0);
+}
+
 /// A family registered under the name of a system font draws before it, and the system font
 /// still draws what the family lacks.
 #[test]

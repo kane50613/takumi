@@ -1,4 +1,10 @@
 macro_rules! define_style {
+  (@inherited inherited) => { true };
+  (@inherited) => { false };
+  (@missing $style:ident, current_color) => { &$style.inherited_data.color };
+  (@missing $style:ident, ($initial:expr)) => { &$initial };
+  (@priority First) => { 0 };
+  (@priority Font) => { 1 };
   // Field default for `ComputedStyle`: explicit `= expr` when given, else the type's `Default`.
   (@default $default:expr) => { $default };
   (@default) => { ::core::default::Default::default() };
@@ -30,10 +36,12 @@ macro_rules! define_style {
     groups {
       $(
         $(#[doc = $group_doc:literal])*
-        $group:ident: $group_ty:ident {
+        $group:ident: $group_ty:ident $([$inherit:ident])? {
           $(
             $longhand:ident: $longhand_ty:ty
-              $(where inherit = $longhand_inherit:literal)?
+              $(where alias = $alias:literal)?
+              $(where priority = $priority:ident)?
+              $(where missing = $missing:tt)?
               $(where anonymous = $longhand_anonymous:literal)?
               $(where builder = $longhand_builder:ident)?
               $(where non_negative = $longhand_non_negative:literal)?
@@ -57,8 +65,9 @@ macro_rules! define_style {
     shorthands {
       $(
         $shorthand:ident: $shorthand_ty:ty
-          => [$($target:ident),+ $(,)?]
-          $(|$value:ident, $target_var:ident| $expand:block)?,
+          $(where alias = $shorthand_alias:literal)?
+          => $(|$value:ident| $({ $($setup:tt)* })?)?
+          [$($target:ident $(: $($field:tt).+)? $(= $argument:expr)?),+ $(,)?],
       )*
 
     }
@@ -95,9 +104,19 @@ macro_rules! define_style {
 
         /// Whether each longhand inherits, which decides what `unset` resets it to.
         pub(in crate::style) const INHERITED: [bool; Self::COUNT] = [
-          $($(longhand_inherits!($($longhand_inherit)?),)*)*
+          $($({ let _ = stringify!($longhand); $group_ty::INHERITED },)*)*
           $({ let _ = stringify!($transient); false },)*
         ];
+
+        /// The two cascade phases that run before the remaining longhands.
+        pub(crate) fn high_priority() -> [PropertyMask; 2] {
+          const PRIORITIES: [PropertyMask; 2] = {
+            let mut phases = [PropertyMask::new(); 2];
+            $($($(phases[define_style!(@priority $priority)].insert(LonghandId::[<$longhand:camel>]);)?)*)*
+            phases
+          };
+          PRIORITIES
+        }
 
         /// The longhands `all` resets: every one but `direction`, `unicode-bidi`, and the logical-axis
         /// ones, which resolve onto the others.
@@ -214,6 +233,14 @@ macro_rules! define_style {
       }
 
       impl PropertyId {
+        pub(super) fn alias(name: &str) -> Option<Self> {
+          match name {
+            $($($($alias => Some(Self::Longhand(LonghandId::[<$longhand:camel>])),)?)*)*
+            $($($shorthand_alias => Some(Self::Shorthand(ShorthandId::[<$shorthand:camel>])),)?)*
+            _ => None,
+          }
+        }
+
         pub(super) const NAMED: &[Self] = &[
           $($(Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
           $(Self::Longhand(LonghandId::[<$transient:camel>]),)*
@@ -286,7 +313,7 @@ macro_rules! define_style {
 
         impl $group_ty {
           /// Whether this group's fields inherit.
-          const INHERITED: bool = group_inherits(&[$(longhand_inherits!($($longhand_inherit)?)),*]);
+          const INHERITED: bool = define_style!(@inherited $($inherit)?);
 
           /// Resolves relative units against the sizing context.
           fn make_computed(&mut self, sizing: &SizingContext) {
@@ -351,6 +378,30 @@ macro_rules! define_style {
             $($(LonghandId::[<$longhand:camel>] => &mut self.[<$group _mut>]().$longhand,)*)*
             $(LonghandId::[<$transient:camel>] => return None,)*
           })
+        }
+
+        /// Only properties whose missing endpoint differs from the type default need a separate arm.
+        pub(in crate::style) fn interpolate_property(
+          &mut self, property: LonghandId, from: &Self, to: &Self, at: &InterpolationContext<'_>,
+        ) {
+          match property {
+            $($($(
+              LonghandId::[<$longhand:camel>] => {
+                self.[<$group _mut>]().$longhand = at.optional(
+                  &from.$group.$longhand, &to.$group.$longhand,
+                  define_style!(@missing from, $missing), define_style!(@missing to, $missing),
+                );
+              }
+            )?)*)*
+            _ => {
+              if let (Some(value), Some(from), Some(to)) = (
+                self.value_mut(property), from.value(property), to.value(property),
+              ) {
+                value.set_between(from, to, at);
+              }
+            }
+          }
+          self.clamp_interpolated(property);
         }
 
         /// Brings an interpolated value back into the range of `property`.
@@ -460,13 +511,18 @@ macro_rules! define_style {
             lang_text: parent.lang_text.clone(),
             original_display: Display::default(),
             $(
-              $group: share_group(
-                $group_ty {
-                  $($longhand: define_anonymous_default!(parent.$group.$longhand, define_style!(@default $($longhand_default)?) $(, inherit $longhand_inherit)? $(, anonymous $longhand_anonymous)?),)*
-                },
-                &parent.$group,
-                &initial.$group,
-              ),
+              $group: if $group_ty::INHERITED {
+                Rc::clone(&parent.$group)
+              } else {
+                share_group(
+                  $group_ty {
+                    $($($longhand: { let _ = $longhand_anonymous; parent.$group.$longhand.clone() },)?)*
+                    ..Default::default()
+                  },
+                  &parent.$group,
+                  &initial.$group,
+                )
+              },
             )*
           });
 
@@ -529,7 +585,8 @@ macro_rules! define_style {
           }
 
           fn [<push_ $shorthand>](value: $shorthand_ty, target: &mut ParsedDeclarations) {
-            expand_shorthand!(value, target, [$($target),+] $(, |$value, $target_var| $expand)?);
+            $(let $value = value; $($($setup)*)?)?
+            expand_shorthand!(value, target, [$($target $(: $($field).+)? $(= $argument)?),+]);
           }
         )*
 

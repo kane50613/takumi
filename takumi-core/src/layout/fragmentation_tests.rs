@@ -1859,10 +1859,13 @@ fn a_grid_row_after_a_forced_break_starts_the_next_page() {
     root([grid([block("a", "h150"), block("b", "h150 before")])]),
     GRID_CSS,
   );
-  let (boxes, page_count) = pages(&tree, 200.0);
-
-  assert_eq!(page_count, 2);
-  assert_eq!(boxes["b"], [placed(1, 0.0, 150.0)]);
+  // The break must also apply when both rows fit on the first page.
+  for height in [200.0, 400.0] {
+    let (boxes, page_count) = pages(&tree, height);
+    assert_eq!(page_count, 2);
+    assert_eq!(boxes["a"], [placed(0, 0.0, 150.0)]);
+    assert_eq!(boxes["b"], [placed(1, 0.0, 150.0)]);
+  }
 }
 
 #[test]

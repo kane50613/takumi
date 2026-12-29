@@ -37,13 +37,12 @@ The input is JSX, an HTML string, or a node tree. The result is a `Buffer` on th
     quality: {
       type: "number",
       description:
-        "0 to 100, for JPEG and WebP. Setting it makes WebP lossy unless `lossless` is set. WebAssembly WebP ignores it.",
+        "0 to 100, for JPEG and WebP. Setting it makes WebP lossy unless `lossless` is set.",
       default: "75",
     },
     lossless: {
       type: "boolean",
-      description:
-        "Lossless WebP. That is the default when `quality` is unset. WebAssembly WebP is always lossless.",
+      description: "Lossless WebP. That is the default when `quality` is unset.",
     },
     devicePixelRatio: {
       type: "number",
@@ -198,4 +197,4 @@ Takes the same input and returns an SVG string. It does not take `format`, `qual
 
 ## renderAnimation()
 
-Encodes scenes as an animated file. It takes one object with `scenes`, `width`, `height`, and `fps`. Each scene is `{ node, durationMs }`. It also takes `css`, `fonts`, `images`, and, for native WebP, `quality` and `lossless`. `format` is `"webp"` (default), `"apng"`, or `"gif"`. It throws above 90 fps, or 50 fps for GIF. See [Animation](/docs/animation#an-animated-image-with-renderanimation).
+Encodes scenes as an animated file. It takes one object with `scenes`, `width`, `height`, and `fps`. Each scene is `{ node, durationMs }`. It also takes `css`, `fonts`, `images`, and, for WebP, `quality` and `lossless`. `format` is `"webp"` (default), `"apng"`, or `"gif"`. It throws above 90 fps, or 50 fps for GIF. See [Animation](/docs/animation#an-animated-image-with-renderanimation).

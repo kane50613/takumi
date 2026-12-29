@@ -3,26 +3,28 @@
 //! under the notice in LICENSE-CHROMIUM.
 
 mod borders;
-#[cfg(feature = "fragmentation")]
 mod break_token_data;
 mod columns;
 mod constraint_space_data;
 mod fragment;
 mod fragmentation;
+mod inline_sizes;
 mod layout;
+mod measure_rows;
 mod parts;
 mod row_layout_algorithm;
 mod rows;
 mod section_layout_algorithm;
+mod structure;
 
-#[cfg(feature = "fragmentation")]
 pub(crate) use self::break_token_data::TableBreakTokenData;
 pub(crate) use self::{
   borders::{TableBorders, style_rank},
   columns::ColumnConstraints,
   constraint_space_data::TablePartSpace,
-  layout::{TableLayoutAlgorithm, TableStructure},
+  layout::TableLayoutAlgorithm,
   parts::TABLE_CELL_TAGS,
+  structure::TableStructure,
 };
 pub use self::{fragment::TableFragment, parts::TableSectionKind};
 

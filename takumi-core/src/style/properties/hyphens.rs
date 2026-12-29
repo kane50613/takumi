@@ -37,9 +37,9 @@ impl ComputedValue for HyphenateCharacter {}
 
 impl<'i> FromCss<'i> for HyphenateCharacter {
   fn from_css_in(input: &mut Parser<'i>, _mode: ParseMode) -> ParseResult<'i, Self> {
-    let token = input.next()?.clone();
+    let token = input.next()?;
 
-    match &token {
+    match token {
       Token::Ident(ident) if ident.eq_ignore_ascii_case("auto") => Ok(Self::Auto),
       Token::QuotedString(string) => Ok(Self::String(string.as_ref().into())),
       _ => Err(CssParseError::unexpected_token()),

@@ -27,7 +27,7 @@ use crate::{
       layer::{LayerName, LayerPath, LayerTree},
       media_query::MediaQueryList,
       media_query::is_media_length,
-      parser::{RuleParser, StyleSheetFragment, log_ignored},
+      parser::{NestingContext, StyleSheetFragment, log_ignored},
       preflight::PREFLIGHT_CSS,
       property_rule::PropertyRule,
       property_syntax::PropertySyntax,
@@ -48,19 +48,6 @@ pub(crate) struct Scope {
   pub(crate) owner: Option<u32>,
   /// The scope of an `@scope` rule this one is in, which its roots must be in.
   pub(crate) parent: Option<Arc<Scope>>,
-}
-
-impl Scope {
-  /// This scope inside `outer`, at the end of its chain of enclosing scopes.
-  pub(super) fn within(&self, outer: &Arc<Scope>) -> Arc<Scope> {
-    Arc::new(Self {
-      parent: Some(match &self.parent {
-        Some(parent) => parent.within(outer),
-        None => Arc::clone(outer),
-      }),
-      ..self.clone()
-    })
-  }
 }
 
 /// A style rule with its selectors and declaration blocks. Opaque: its
@@ -405,14 +392,7 @@ impl StyleSheet {
       source_bytes += css.as_ref().len();
 
       let mut parser = Parser::new(css.as_ref());
-      let mut rule_parser = RuleParser {
-        warnings: warnings.clone(),
-        current_layer: None,
-        style_owner: None,
-        lossy,
-        scoped: false,
-        top_level: true,
-      };
+      let mut rule_parser = NestingContext::root(warnings, lossy);
 
       for parsed in StyleSheetParser::new(&mut parser, &mut rule_parser) {
         match parsed {

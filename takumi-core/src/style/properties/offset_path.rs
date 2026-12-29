@@ -1,3 +1,4 @@
+use crate::style::InterpolationContext;
 use std::fmt;
 
 use cssparser::Parser;
@@ -7,8 +8,8 @@ use crate::{
   path::{Path, PathMeasure},
   path_data::PathData,
   style::{
-    AbsoluteColor, Angle, BasicShape, ComputedValue, FromCss, Length, ParseMode, ParseResult,
-    ShapePosition, SizingContext, ToCss, discrete, impl_css_enum, parse_nested_block,
+    Angle, BasicShape, ComputedValue, FromCss, Length, ParseMode, ParseResult, ShapePosition,
+    SizingContext, ToCss, discrete, impl_css_enum, parse_nested_block,
   },
 };
 
@@ -177,21 +178,16 @@ impl ToCss for OffsetPath {
   }
 }
 
-/// CSS `offset-anchor`: the box point that is placed on the path.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum OffsetAnchor {
-  /// `auto`: use `transform-origin`.
-  #[default]
-  Auto,
-  /// A fixed `<position>` within the box.
-  Position(ShapePosition),
-}
-
-impl ComputedValue for OffsetAnchor {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let OffsetAnchor::Position(position) = self {
-      position.make_computed(sizing);
-    }
+crate::style::impl_css_enum! {
+  /// CSS `offset-anchor`: the box point that is placed on the path.
+  #[derive(Debug, Clone, PartialEq, Default)]
+  pub enum OffsetAnchor {
+    /// `auto`: use `transform-origin`.
+    #[default]
+    Auto => "auto",
+    ;
+    /// A fixed `<position>` within the box.
+    Position(ShapePosition) => &["<length>"],
   }
 }
 
@@ -208,48 +204,18 @@ impl OffsetAnchor {
   }
 }
 
-impl<'i> FromCss<'i> for OffsetAnchor {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("auto"))
-      .is_ok()
-    {
-      return Ok(OffsetAnchor::Auto);
-    }
-    Ok(OffsetAnchor::Position(ShapePosition::from_css_in(
-      input, mode,
-    )?))
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["auto", "<length>"];
-}
-
-impl ToCss for OffsetAnchor {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      OffsetAnchor::Auto => dest.write_str("auto"),
-      OffsetAnchor::Position(position) => position.to_css(dest),
-    }
-  }
-}
-
-/// CSS `offset-position`: the path's starting position for `ray()`/shapes.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum OffsetPosition {
-  /// `normal`: behaves as `at center` for the path's start.
-  #[default]
-  Normal,
-  /// `auto`: use the element's static position (approximated as `normal`).
-  Auto,
-  /// A fixed `<position>`.
-  Position(ShapePosition),
-}
-
-impl ComputedValue for OffsetPosition {
-  fn make_computed(&mut self, sizing: &SizingContext) {
-    if let OffsetPosition::Position(position) = self {
-      position.make_computed(sizing);
-    }
+crate::style::impl_css_enum! {
+  /// CSS `offset-position`: the path's starting position for `ray()`/shapes.
+  #[derive(Debug, Clone, PartialEq, Default)]
+  pub enum OffsetPosition {
+    /// `normal`: behaves as `at center` for the path's start.
+    #[default]
+    Normal => "normal",
+    /// `auto`: use the element's static position (approximated as `normal`).
+    Auto => "auto",
+    ;
+    /// A fixed `<position>`.
+    Position(ShapePosition) => &["<length>"],
   }
 }
 
@@ -258,38 +224,6 @@ impl OffsetPosition {
     match self {
       OffsetPosition::Position(position) => Some(position.to_point(sizing, border_box)),
       _ => None,
-    }
-  }
-}
-
-impl<'i> FromCss<'i> for OffsetPosition {
-  fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
-    if input
-      .try_parse(|input| input.expect_ident_matching("normal"))
-      .is_ok()
-    {
-      return Ok(OffsetPosition::Normal);
-    }
-    if input
-      .try_parse(|input| input.expect_ident_matching("auto"))
-      .is_ok()
-    {
-      return Ok(OffsetPosition::Auto);
-    }
-    Ok(OffsetPosition::Position(ShapePosition::from_css_in(
-      input, mode,
-    )?))
-  }
-
-  const VALID_TOKENS: &'static [&'static str] = &["normal", "auto", "<length>"];
-}
-
-impl ToCss for OffsetPosition {
-  fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
-    match self {
-      OffsetPosition::Normal => dest.write_str("normal"),
-      OffsetPosition::Auto => dest.write_str("auto"),
-      OffsetPosition::Position(position) => position.to_css(dest),
     }
   }
 }
@@ -325,38 +259,13 @@ impl OffsetRotate {
 }
 
 impl ComputedValue for OffsetRotate {
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    sizing: &SizingContext,
-    current_color: AbsoluteColor,
-  ) {
-    *self = match (*from, *to) {
-      (Self::Auto(from), Self::Auto(to)) => Self::Auto(Angle::interpolated(
-        &from,
-        &to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      (Self::Reverse(from), Self::Reverse(to)) => Self::Reverse(Angle::interpolated(
-        &from,
-        &to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      (Self::Fixed(from), Self::Fixed(to)) => Self::Fixed(Angle::interpolated(
-        &from,
-        &to,
-        progress,
-        sizing,
-        current_color,
-      )),
-      _ => discrete(from, to, progress),
-    };
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (*from, *to) {
+      (Self::Auto(from), Self::Auto(to)) => Self::Auto(at.between(&from, &to)),
+      (Self::Reverse(from), Self::Reverse(to)) => Self::Reverse(at.between(&from, &to)),
+      (Self::Fixed(from), Self::Fixed(to)) => Self::Fixed(at.between(&from, &to)),
+      _ => discrete(from, to, at.progress),
+    }
   }
 }
 

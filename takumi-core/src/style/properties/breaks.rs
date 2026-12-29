@@ -5,8 +5,7 @@ use std::{fmt, sync::Arc};
 use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serialize_identifier};
 
 use crate::style::{
-  AbsoluteColor, ComputedValue, FromCss, ParseMode, ParseResult, SizingContext, ToCss,
-  impl_css_enum, lerp,
+  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, impl_css_enum, lerp,
 };
 
 impl_css_enum! {
@@ -102,15 +101,8 @@ impl From<u32> for MinLines {
 }
 
 impl ComputedValue for MinLines {
-  fn interpolate(
-    &mut self,
-    from: &Self,
-    to: &Self,
-    progress: f32,
-    _sizing: &SizingContext,
-    _current_color: AbsoluteColor,
-  ) {
-    self.0 = lerp(from.0 as f32, to.0 as f32, progress).round() as u32;
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Self(lerp(from.0 as f32, to.0 as f32, at.progress).round() as u32)
   }
 }
 

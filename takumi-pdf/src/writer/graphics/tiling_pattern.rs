@@ -1,7 +1,5 @@
 //! Tiling patterns.
 
-use std::hash::{Hash, Hasher};
-
 use pdf_writer::{
   Filter, Finish, Ref,
   types::{PaintType, TilingType},
@@ -9,69 +7,31 @@ use pdf_writer::{
 use takumi_core::style::Affine;
 
 use crate::writer::{
-  num::NormalizedF32,
   serialize::{Cacheable, SerializeContext},
   stream::Stream,
+  util::{SipHashable, typed_hash},
 };
 
-#[derive(Debug, PartialEq)]
-pub(crate) struct TilingPattern {
-  stream: Stream,
-  transform: Affine,
-  base_opacity: NormalizedF32,
-  width: f32,
-  height: f32,
+pub(crate) struct TilingPattern<'a> {
+  pub stream: &'a Stream,
+  pub transform: Affine,
+  pub width: f32,
+  pub height: f32,
 }
-
-impl Eq for TilingPattern {}
-
-impl Hash for TilingPattern {
-  fn hash<H: Hasher>(&self, state: &mut H) {
-    self.stream.hash(state);
-    self.transform.hash(state);
-    self.base_opacity.hash(state);
-    self.width.to_bits().hash(state);
-    self.height.to_bits().hash(state);
+impl SipHashable for TilingPattern<'_> {
+  fn sip_hash(&self) -> u128 {
+    typed_hash::<TilingPattern<'static>>(&(
+      self.stream,
+      self.transform,
+      self.width.to_bits(),
+      self.height.to_bits(),
+    ))
   }
 }
-
-impl TilingPattern {
-  pub(crate) fn new(
-    stream: Stream,
-    transform: Affine,
-    base_opacity: NormalizedF32,
-    width: f32,
-    height: f32,
-    serializer_context: &mut SerializeContext,
-  ) -> Self {
-    // stroke/fill opacity doesn't work consistently across different viewers for patterns,
-    // so instead we simulate it ourselves.
-    let pattern_stream = if base_opacity == NormalizedF32::ONE {
-      stream
-    } else {
-      Stream::draw(serializer_context, |surface| {
-        surface.draw_opacified_stream(base_opacity, stream);
-      })
-    };
-
-    Self {
-      stream: pattern_stream,
-      transform,
-      base_opacity,
-      width,
-      height,
-    }
-  }
-}
-
-impl Cacheable for TilingPattern {
+impl Cacheable for TilingPattern<'_> {
   fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let mut chunk = sc.new_chunk();
-
-    for validation_error in self.stream.validation_errors {
-      sc.register_validation_error(validation_error);
-    }
-
+    self.stream.register_errors(sc);
     let pattern_stream = sc.compress(&self.stream.content);
     let mut tiling_pattern = chunk.tiling_pattern(root_ref, &[]);
     tiling_pattern.filter(Filter::FlateDecode);
