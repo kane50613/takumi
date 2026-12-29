@@ -62,14 +62,6 @@ impl CssFontSelector {
   /// the face registered with its family, data, and descriptors there, as registering it anew
   /// places it.
   pub(crate) fn add(&mut self, font_face: &Arc<FontFace>, generic_family: Option<&str>) {
-    if self.promote(font_face) {
-      return;
-    }
-
-    self.font_face_cache.add_font_face(Arc::clone(font_face));
-    self.font_faces.push(Arc::clone(font_face));
-    insert_family(&mut self.fallback_families, &font_face.family);
-
     if let Some(generic_family) = generic_family {
       insert_family(
         self
@@ -79,6 +71,14 @@ impl CssFontSelector {
         &font_face.family,
       );
     }
+
+    if self.promote(font_face) {
+      return;
+    }
+
+    self.font_face_cache.add_font_face(Arc::clone(font_face));
+    self.font_faces.push(Arc::clone(font_face));
+    insert_family(&mut self.fallback_families, &font_face.family);
   }
 
   /// Registers a face of `descriptors`' family with no data yet, which matching finds loading

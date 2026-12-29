@@ -254,8 +254,11 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
     "from_html round-trip diverged for {fixture_name}",
   );
 
-  let html_content = format!(
-    r#"<!doctype html>
+  let html_content = if options.node().tag_name() == Some("html") {
+    format!("<!doctype html>\n{node_html}\n")
+  } else {
+    format!(
+      r#"<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
@@ -268,7 +271,8 @@ pub fn run_fixture_test(node: Node, fixture_name: &str) {
   </body>
 </html>
 "#
-  );
+    )
+  };
   let html_path = generated_path(&format!("{fixture_name}.html"));
 
   fs::write(&html_path, html_content).unwrap();

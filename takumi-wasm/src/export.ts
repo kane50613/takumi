@@ -1,4 +1,7 @@
-import {
+import initWasm, {
+  type InitInput,
+  type InitOutput,
+  initSync,
   Renderer as RendererInternal,
   type CacheStats,
   type MeasuredNode,
@@ -11,10 +14,10 @@ import {
 } from "../pkg/takumi_wasm";
 
 export * from "../pkg/takumi_wasm";
-export { default, default as init } from "../pkg/takumi_wasm";
 
 import {
   FontRegistry,
+  loadWasm,
   Prepared,
   prepareSource,
   needsArgs,
@@ -71,6 +74,23 @@ export type PreparedAnimation = Prepared<
   RenderAnimationOptionsInternal["scenes"],
   Omit<RenderAnimationOptionsInternal, "images" | "fontFamilies" | "scenes">
 >;
+
+let loading: Promise<InitOutput> | undefined;
+
+/**
+ * Loads the wasm module from its bytes, a compiled `WebAssembly.Module`, a `Response` or a URL.
+ * Overlapping calls share the first load, and one that fails lets the next call try again.
+ */
+export function init(
+  source?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>,
+): Promise<InitOutput> {
+  return (loading ??= loadWasm(source, initWasm, initSync).catch((error: unknown) => {
+    loading = undefined;
+    throw error;
+  }));
+}
+
+export default init;
 
 export class Renderer {
   private inner: RendererInternal;

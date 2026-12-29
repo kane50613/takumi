@@ -58,6 +58,9 @@ impl Omissions {
     while let Some(node) = stack.pop() {
       self.unknown_classes(node, &mut messages);
       self.missing_images(node, &mut messages);
+      if let Some(canvas) = &node.canvas_background {
+        self.missing_images(canvas, &mut messages);
+      }
       stack.extend(
         node
           .children

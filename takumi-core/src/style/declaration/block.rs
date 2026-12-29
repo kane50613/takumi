@@ -364,6 +364,17 @@ impl StyleDeclarationBlock {
     self.warnings.extend(other.warnings);
   }
 
+  /// Copies a shared preset straight into the cascade, including custom preset importance.
+  pub(crate) fn append_shared(&mut self, other: &Self) {
+    self.extend_element_state(other.element_state.iter().map(Box::as_ref));
+    self
+      .important
+      .append(self.declarations.len(), &other.important);
+    self.declarations.extend(other.declarations.iter().cloned());
+    self.ignored.extend(other.ignored.iter().cloned());
+    self.warnings.extend(other.warnings.iter().cloned());
+  }
+
   /// Iterates over the declarations in source order.
   pub fn iter(&self) -> std::slice::Iter<'_, StyleDeclaration> {
     self.declarations.iter()

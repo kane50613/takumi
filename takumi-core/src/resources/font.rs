@@ -532,6 +532,19 @@ pub(crate) struct RunFace<'a> {
 }
 
 impl Fonts {
+  /// The faces, loaded or pending, that provide `family`.
+  pub(crate) fn family_faces(
+    &self,
+    family: &FontFamilyToken,
+    description: &FontSelectionDescription,
+  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+    let (name, generic) = match family {
+      FontFamilyToken::Owned(name) => (name.as_str(), false),
+      FontFamilyToken::Generic(generic) => (generic.keyword(), true),
+    };
+    self.registry.get_font_data(description, name, generic)
+  }
+
   /// The faces each of `families` resolves to, as Blink's `FontFallbackList` takes them: every
   /// face of the family matching `description` best, several when `unicode-range` splits it.
   pub(crate) fn font_group(
@@ -541,14 +554,7 @@ impl Fonts {
   ) -> Vec<Vec<FaceData<MatchedFace>>> {
     families
       .iter()
-      .filter_map(|family| match family {
-        FontFamilyToken::Owned(name) => self.registry.get_font_data(description, name, false),
-        FontFamilyToken::Generic(generic) => {
-          self
-            .registry
-            .get_font_data(description, generic.keyword(), true)
-        }
-      })
+      .filter_map(|family| self.family_faces(family, description))
       .map(|faces| {
         faces
           .into_iter()
@@ -1230,6 +1236,13 @@ impl<'a> FontSource<'a> {
     }
   }
 
+  /// A hash of a font's bytes. It stays out of line so that a binding shares its code.
+  #[doc(hidden)]
+  #[inline(never)]
+  pub fn hash(bytes: &[u8]) -> u64 {
+    xxh3_64(bytes)
+  }
+
   /// The decoded sfnt bytes and the id the glyph caches key them by.
   pub(crate) fn into_sfnt_with_id(self) -> Result<(SharedBytes, u64), FontError> {
     let passthrough = self.is_decoded || self.is_sfnt();
@@ -1241,7 +1254,7 @@ impl<'a> FontSource<'a> {
 
     // The id keys the shared glyph caches, so registering the same face again — a second
     // renderer, a rebuilt one — keeps every glyph it had already resolved.
-    let id = cache_id.unwrap_or_else(|| xxh3_64((*decoded).as_ref()));
+    let id = cache_id.unwrap_or_else(|| Self::hash((*decoded).as_ref()));
 
     Ok((decoded, id))
   }
@@ -2303,6 +2316,20 @@ mod tests {
     assert!(matched_id(&fonts, sans_serif()).is_some());
     assert!(fonts.unregister_family("Geist"));
     assert_eq!(matched_id(&fonts, sans_serif()), None);
+  }
+
+  #[test]
+  fn a_registered_face_joins_a_generic_family_later() {
+    let mut fonts = Fonts::default();
+    let monospace = || FontFamilyToken::Generic(GenericFamilyType::Monospace);
+
+    fonts.register(FontResource::new(geist_bytes())).unwrap();
+    assert_eq!(matched_id(&fonts, monospace()), None);
+
+    fonts
+      .register(FontResource::new(geist_bytes()).generic_family(GenericFamily::MONOSPACE))
+      .unwrap();
+    assert!(matched_id(&fonts, monospace()).is_some());
   }
 
   #[test]

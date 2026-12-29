@@ -15,7 +15,7 @@ use super::origin::revert_target;
 impl StyleDeclaration {
   fn wide_keyword(&self) -> Option<CssWideKeyword> {
     match self {
-      Self::CssWideKeyword(_, keyword) => Some(*keyword),
+      Self::CssWideKeyword(_, keyword) | Self::All(keyword) => Some(*keyword),
       _ => None,
     }
   }
@@ -163,6 +163,12 @@ pub(in crate::style) fn apply_winning_declarations(
   let resolve =
     |declaration, source, earlier: &[(StyleDeclaration, CascadeSource)], target, rtl| {
       let candidates = earlier.iter().rev().filter_map(|candidate| {
+        if let (all @ StyleDeclaration::All(keyword), source) = candidate {
+          return all
+            .affects(target)
+            .then_some((StyleDeclaration::CssWideKeyword(target, *keyword), *source));
+        }
+
         expand(candidate, rtl)
           .find(|(_, _, longhand)| *longhand == target)
           .map(|(declaration, source, _)| (declaration, source))
@@ -218,7 +224,7 @@ pub(in crate::style) fn apply_winning_declarations(
   while let Some((declaration, source)) = declarations.pop() {
     let index = declarations.len();
 
-    if declaration.deferred().is_some()
+    if declaration.stands_for_others()
       && declaration
         .affected_longhands()
         .iter()
@@ -244,7 +250,7 @@ pub(in crate::style) fn apply_winning_declarations(
       winners[phase(longhand)].push((index, longhand, resolved));
     };
 
-    if declaration.deferred().is_some() {
+    if declaration.stands_for_others() {
       for expanded in declaration
         .substituted(&custom_properties)
         .into_iter()
@@ -473,7 +479,7 @@ impl StyleDeclaration {
       Self::CssWideKeyword(property, CssWideKeyword::Inherit) => {
         !LonghandId::INHERITED[property.index()]
       }
-      Self::Deferred(..) | Self::VarRef(..) => true,
+      Self::Deferred(..) | Self::VarRef(..) | Self::All(CssWideKeyword::Inherit) => true,
       _ => false,
     }
   }
@@ -512,7 +518,7 @@ impl StyleDeclaration {
           style.custom_properties.enforce_syntax(&[name], parent);
         }
       }
-      Self::Deferred(..) | Self::VarRef(..) => {
+      Self::Deferred(..) | Self::VarRef(..) | Self::All(..) => {
         debug_assert!(false, "`substituted` comes before `apply`");
       }
       // Blink's `TextAlign::ApplyValue`: `th`'s `-internal-center` gives way to a parent's
