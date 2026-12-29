@@ -321,17 +321,17 @@ mod tests {
 
   #[test]
   fn interlaced_rows_need_every_pixel() {
-    let mut bytes =
-      b"GIF89a\x01\0\x03\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x03\0\x40\x02\x02\0\x0a"
-        .to_vec();
+    let head = b"GIF89a\x01\0\x03\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x03\0\x40\x02";
+    let two_pixels = [&head[..], b"\x01\0"].concat();
+    let three_pixels = [&head[..], b"\x02\0\x0a"].concat();
+
     assert_eq!(
-      decode_gif_frames(&bytes, 0, None, None, &mut |_| {})
+      decode_gif_frames(&two_pixels, 0, None, None, &mut |_| {})
         .unwrap_err()
         .failure(),
       Some(DecodeFailure::Truncated)
     );
-    bytes.extend([0, 0x3b]);
-    assert_eq!(our_frames(&bytes, 0).len(), 1);
+    assert_eq!(our_frames(&three_pixels, 0).len(), 1);
   }
 
   #[test]
