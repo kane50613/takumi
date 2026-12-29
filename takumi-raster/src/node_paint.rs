@@ -915,8 +915,8 @@ impl GlyphDevice for CanvasDevice<'_> {
       background.id,
       size.width,
       size.height,
-      fraction.x.to_bits(),
-      fraction.y.to_bits(),
+      device.x.to_bits(),
+      device.y.to_bits(),
     );
     let box_to_strip = Affine::translation(fraction.x - origin.x, fraction.y - origin.y);
     let Some(fill) = self.visible_fill(clip, transform) else {
@@ -944,7 +944,7 @@ impl GlyphDevice for CanvasDevice<'_> {
         },
         RasterContext {
           render: context,
-          transform: self.transform,
+          transform: self.transform * Affine::translation(origin.x, origin.y),
         },
       )
       .and_then(|layers| {
