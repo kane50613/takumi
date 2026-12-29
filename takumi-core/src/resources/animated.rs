@@ -7,19 +7,17 @@ use std::sync::{
 };
 
 #[cfg(feature = "png")]
-use super::image_decoder::{
-  apng_dimensions, apng_frame_infos, decode_apng_frame_alone, decode_apng_frames, is_apng,
-};
+use super::image_decoder::{apng_frame_infos, decode_apng_frame, decode_apng_frame_alone, is_apng};
 #[cfg(feature = "gif")]
 use super::image_decoder::{
-  decode_gif_frame_alone, decode_gif_frames, gif_first_frame_size, gif_frame_infos, is_gif,
+  decode_gif_frame, decode_gif_frame_alone, gif_first_frame_size, gif_frame_infos, is_gif,
 };
 #[cfg(feature = "webp")]
 use super::image_decoder::{
-  decode_webp_frame_alone, decode_webp_frames, is_animated_webp, webp_dimensions, webp_frame_infos,
+  decode_webp_frame_alone, decode_webp_frames, is_animated_webp, webp_frame_infos,
 };
 use super::{
-  cache::{Cache, SizedKey},
+  cache::Cache,
   image::{ImageError, ImageLimits},
   image_buffer::ImageBuffer,
   image_decoder::{DecodeError, DecodeTarget, FrameInfo, Orientation, needs_previous_frame},
@@ -72,20 +70,15 @@ impl AnimatedFormat {
     bytes: &[u8],
     limits: ImageLimits,
   ) -> Result<Option<(u32, u32)>, DecodeError> {
-    #[cfg(any(feature = "png", feature = "webp"))]
-    let check_first = |size| {
-      self
-        .frame(bytes, 0, None, limits)
-        .map(|frame| frame.map(|_| size))
-    };
-    match self {
-      #[cfg(feature = "gif")]
-      Self::Gif => gif_first_frame_size(bytes, limits),
-      #[cfg(feature = "png")]
-      Self::Apng => check_first(apng_dimensions(bytes)?),
-      #[cfg(feature = "webp")]
-      Self::WebP => check_first(webp_dimensions(bytes)?),
+    #[cfg(feature = "gif")]
+    if matches!(self, Self::Gif) {
+      return gif_first_frame_size(bytes, limits);
     }
+    Ok(
+      self
+        .frame(bytes, 0, None, limits)?
+        .map(|frame| (frame.width(), frame.height())),
+    )
   }
 
   /// Frame `index` resampled to `target`, replaying the frames before it, or `None` when the
@@ -96,19 +89,21 @@ impl AnimatedFormat {
     index: usize,
     target: Option<DecodeTarget>,
     limits: ImageLimits,
-  ) -> Result<Option<Arc<ImageBuffer>>, DecodeError> {
-    let mut frame = None;
-    let push = &mut |decoded| frame = Some(decoded);
-
+  ) -> Result<Option<ImageBuffer>, DecodeError> {
     match self {
       #[cfg(feature = "gif")]
-      Self::Gif => decode_gif_frames(bytes, limits, index, Some(1), target, push),
+      Self::Gif => decode_gif_frame(bytes, limits, index, target),
       #[cfg(feature = "png")]
-      Self::Apng => decode_apng_frames(bytes, limits, index, Some(1), target, push),
+      Self::Apng => decode_apng_frame(bytes, limits, index, target),
       #[cfg(feature = "webp")]
-      Self::WebP => decode_webp_frames(bytes, limits, index, Some(1), target, push),
-    }?;
-    Ok(frame)
+      Self::WebP => {
+        let mut frame = None;
+        decode_webp_frames(bytes, limits, index, Some(1), target, &mut |decoded| {
+          frame = Some(decoded)
+        })?;
+        Ok(frame.map(Arc::unwrap_or_clone))
+      }
+    }
   }
 
   /// Decodes one frame without replaying the frames before it. `None` when the
@@ -281,36 +276,19 @@ impl AnimatedSource {
     warnings: &Warnings,
   ) -> (Arc<ImageBuffer>, u64) {
     let (index, until) = self.timing().frame_at(time_ms);
-    let orientation = self.inner.orientation;
-    let target = orientation.stored_target(DecodeTarget::covering(
-      self.dimensions(),
-      (width, height),
-      algorithm,
-    ));
-
+    let target = DecodeTarget::covering(self.dimensions(), (width, height), algorithm);
     let frame = |index| {
-      let decode = || {
-        let frame = self
-          .decode_frame(index, target, warnings)
-          .ok_or(ImageError::InvalidAnimation)?;
-
-        if orientation == Orientation::default() {
-          return Ok(frame);
-        }
-        orientation
-          .apply(Arc::unwrap_or_clone(frame))
-          .map(Arc::new)
-          .map_err(ImageError::decode)
-      };
-
-      match cache {
-        Some(cache) => cache.sized(
-          self.inner.key,
-          SizedKey::new(index as u64, target.width, target.height, algorithm),
-          decode,
-        ),
-        None => decode(),
-      }
+      target.cached(
+        cache,
+        self.inner.key,
+        index,
+        self.inner.orientation,
+        |stored| {
+          self
+            .decode_frame(index, stored, warnings)
+            .ok_or(ImageError::InvalidAnimation)
+        },
+      )
     };
     let image = frame(index).or_else(|_| frame(0)).unwrap_or_else(|_| {
       warnings.push_once(("frame", self.inner.id, None::<usize>), || {
@@ -332,7 +310,7 @@ impl AnimatedSource {
     index: usize,
     target: DecodeTarget,
     warnings: &Warnings,
-  ) -> Option<Arc<ImageBuffer>> {
+  ) -> Option<ImageBuffer> {
     if self.stands_alone(index)
       && let Some(frame) =
         self
@@ -340,7 +318,7 @@ impl AnimatedSource {
           .format
           .decode_frame_alone(&self.inner.bytes, index, target, self.inner.limits)
     {
-      return Some(Arc::new(frame));
+      return Some(frame);
     }
 
     // A decoder can stop at the last intact frame even when the timeline lists more.

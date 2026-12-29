@@ -404,7 +404,6 @@ pub(crate) fn decode_webp_frames(
 fn decode_animated_webp_first_frame(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   AnimatedFormat::WebP
     .frame(bytes, 0, None, ImageLimits::default())?
-    .map(Arc::unwrap_or_clone)
     .ok_or(DecodeError::InvalidBuffer)
 }
 

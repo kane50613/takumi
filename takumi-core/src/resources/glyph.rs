@@ -586,7 +586,7 @@ fn decode_bitmap_image(bitmap: &BitmapGlyph<'_>) -> Option<(ImageBuffer, Origin)
     #[cfg(feature = "png")]
     BitmapData::Png(bytes) => {
       bitmap_dimensions(bytes, ImageLimits::default())?.ok()?;
-      decode_png(bytes).ok()?
+      decode_png(bytes, None).ok()?
     }
     #[cfg(not(feature = "png"))]
     BitmapData::Png(_) => return None,

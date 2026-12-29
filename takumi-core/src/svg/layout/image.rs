@@ -1,8 +1,6 @@
 //! The `image` element, after Blink's `LayoutSVGImage` and `SVGImagePainter`: a bitmap or a
 //! nested SVG, fitted into its rectangle by `preserveAspectRatio`.
 
-#[cfg(feature = "gif")]
-use std::sync::Arc;
 use std::{mem, rc::Rc};
 
 use super::{
@@ -11,7 +9,7 @@ use super::{
   view_box::PreserveAspectRatio,
 };
 #[cfg(feature = "gif")]
-use crate::resources::image_decoder::{decode_gif_frames, gif_dimensions};
+use crate::resources::image_decoder::{decode_gif_frame, gif_dimensions};
 use crate::{
   geometry::{Rect, Size},
   resources::{
@@ -277,15 +275,10 @@ impl SvgLayout<'_> {
       return None;
     }
 
-    let mut first = None;
-
-    let decoded = decode_gif_frames(&data, limits, 0, Some(1), None, &mut |frame| {
-      first = Some(frame)
-    })
-    .is_ok();
-    let image = first
-      .filter(|_| decoded)
-      .map(|frame| Rc::new(SvgImageData::Bitmap(Arc::unwrap_or_clone(frame))));
+    let image = decode_gif_frame(&data, limits, 0, None)
+      .ok()
+      .flatten()
+      .map(|frame| Rc::new(SvgImageData::Bitmap(frame)));
 
     Some((PictureContent::Bitmap(image), size))
   }
