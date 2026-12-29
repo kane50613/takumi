@@ -331,7 +331,7 @@ mod tests {
         .failure(),
       Some(DecodeFailure::Truncated)
     );
-    assert_eq!(our_frames(&three_pixels, 0).len(), 1);
+    assert!(decode_gif_frame_alone(&three_pixels, 0, None).is_some());
   }
 
   #[test]
