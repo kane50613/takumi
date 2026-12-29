@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { WasmModule } from "../src/wasm-renderer";
+import { WasmModule, WasmRenderer } from "../src/wasm-renderer";
 
 describe("WasmModule", () => {
   test("a load that fails lets the next init try again", async () => {
@@ -76,4 +76,50 @@ describe("WasmModule", () => {
     expect(await loadBytes({ module_or_path: Promise.resolve(bytes) })).toBe("ok");
     expect(await loadBytes()).toBe("ok");
   });
+});
+
+test("a rejected font list rejects the call while the module is loading", async () => {
+  const loading = Promise.withResolvers<void>();
+  class Renderer extends WasmRenderer<never, never> {
+    start(fonts: Promise<never>) {
+      return this.ready({ fonts });
+    }
+  }
+  const renderer = new Renderer(
+    { isLoaded: () => false, whenLoaded: () => loading.promise },
+    () => {
+      throw new Error("module finished first");
+    },
+  );
+  const result = renderer.start(Promise.reject(new Error("fonts failed")));
+  setImmediate(() => loading.resolve());
+  await expect(result).rejects.toThrow("fonts failed");
+});
+
+test("an abort stops a call that waits for the module or its fonts", async () => {
+  class Renderer extends WasmRenderer<never, never> {
+    start(signal: AbortSignal, fonts?: Promise<never>) {
+      return this.ready({ fonts, signal });
+    }
+  }
+  const create = () => {
+    throw new Error("made a renderer");
+  };
+  const never = new Promise<never>(() => {});
+  const loading = new Renderer({ isLoaded: () => false, whenLoaded: () => never }, create);
+  const loaded = new Renderer(
+    { isLoaded: () => false, whenLoaded: () => Promise.resolve() },
+    create,
+  );
+  const controller = new AbortController();
+  const calls = [loading.start(controller.signal), loaded.start(controller.signal, never)];
+
+  controller.abort(new Error("cancelled"));
+
+  for (const call of calls) {
+    await expect(call).rejects.toThrow("cancelled");
+  }
+  await expect(
+    loading.start(controller.signal, Promise.reject(new Error("fonts failed"))),
+  ).rejects.toThrow("cancelled");
 });

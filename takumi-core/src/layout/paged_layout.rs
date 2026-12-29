@@ -438,7 +438,11 @@ impl<'r> PagedLayout<'r> {
     let render_node = self.tree.render_node(node);
     let style = &render_node.context.style;
 
-    render_node.paints_own_box() && style.has_background_image()
+    (render_node.paints_own_box() && style.has_background_image())
+      || render_node
+        .canvas_background
+        .as_ref()
+        .is_some_and(|canvas| canvas.context.style.has_background_image())
   }
 
   fn update_pending(&mut self) {

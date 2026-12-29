@@ -26,9 +26,8 @@ use super::detect_image_format;
 use super::header_dimensions;
 #[cfg(feature = "webp")]
 use super::{
-  DecodeFailure, DetectedImageFormat, Dispose, FrameInfo, MAX_ANIMATION_FRAMES,
-  MAX_ANIMATION_TOTAL_PIXELS, check_pixel_budget, covers_canvas, fit_to_target, rgba_buffer,
-  webp_chunks,
+  DecodeFailure, DetectedImageFormat, Dispose, FrameInfo, ImageLimits, check_pixel_budget,
+  covers_canvas, fit_to_target, rgba_buffer, webp_chunks,
 };
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
 use crate::resources::animated::AnimatedFormat;
@@ -187,22 +186,19 @@ pub(crate) fn is_animated_webp(bytes: &[u8]) -> bool {
 /// Per-frame delays in milliseconds, in stream order, read from the `ANMF` headers without decoding
 /// any pixels.
 #[cfg(feature = "webp")]
-pub(crate) fn webp_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
+pub(crate) fn webp_frame_infos(
+  bytes: &[u8],
+  limits: ImageLimits,
+) -> DecodeResult<Box<[FrameInfo]>> {
   let (width, height) = webp_dimensions(bytes)?;
-  let frame_pixels = width as u64 * height as u64;
-  let mut total_pixels = 0_u64;
+  let frame_limit = limits.webp().frame_count(width, height)?;
   let mut frames = Vec::new();
 
   for (id, payload) in webp_chunks(bytes) {
     if &id != b"ANMF" {
       continue;
     }
-    if frames.len() >= MAX_ANIMATION_FRAMES {
-      break;
-    }
-
-    total_pixels += frame_pixels;
-    if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
+    if frames.len() >= frame_limit {
       break;
     }
 
@@ -230,6 +226,7 @@ pub(crate) fn webp_frame_infos(bytes: &[u8]) -> DecodeResult<Box<[FrameInfo]>> {
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
 pub(crate) fn decode_webp_frames(
   bytes: &[u8],
+  limits: ImageLimits,
   skip: usize,
   limit: Option<usize>,
   target: Option<DecodeTarget>,
@@ -240,6 +237,7 @@ pub(crate) fn decode_webp_frames(
   // The decoder allocates two canvases when it is created.
   check_pixel_budget(width, height)?;
 
+  let frame_limit = limits.webp().frame_count(width, height)?;
   let mut decoder = AnimDecoder::new(bytes)?;
 
   if decoder.canvas != (width, height) {
@@ -247,10 +245,9 @@ pub(crate) fn decode_webp_frames(
   }
 
   let target = target.filter(|target| target.shrinks(width, height));
-  let mut total_pixels = 0_u64;
   let mut pushed = 0_usize;
 
-  for index in 0..MAX_ANIMATION_FRAMES {
+  for index in 0..frame_limit {
     if limit.is_some_and(|limit| pushed >= limit) {
       return Ok(false);
     }
@@ -263,11 +260,6 @@ pub(crate) fn decode_webp_frames(
       }
       Some(None) => return Ok(true),
     };
-
-    total_pixels += width as u64 * height as u64;
-    if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
-      return Ok(true);
-    }
 
     if index < skip {
       continue;
@@ -369,6 +361,7 @@ impl Drop for AnimDecoder<'_> {
 #[cfg(all(target_arch = "wasm32", feature = "webp"))]
 pub(crate) fn decode_webp_frames(
   bytes: &[u8],
+  limits: ImageLimits,
   skip: usize,
   limit: Option<usize>,
   target: Option<DecodeTarget>,
@@ -376,13 +369,13 @@ pub(crate) fn decode_webp_frames(
 ) -> DecodeResult<bool> {
   let mut reader = open(bytes)?;
   let (width, height) = reader.size();
+  let frame_limit = limits.webp().frame_count(width, height)?;
   check_pixel_budget(width, height)?;
   let target = target.filter(|target| target.shrinks(width, height));
 
-  let mut total_pixels = 0_u64;
   let mut pushed = 0_usize;
 
-  for index in 0..MAX_ANIMATION_FRAMES {
+  for index in 0..frame_limit {
     if limit.is_some_and(|limit| pushed >= limit) {
       return Ok(false);
     }
@@ -392,11 +385,6 @@ pub(crate) fn decode_webp_frames(
       Some(Err(failure)) if index == 0 => return Err(webp_error(classify(bytes, failure))),
       _ => return Ok(true),
     };
-
-    total_pixels += width as u64 * height as u64;
-    if total_pixels > MAX_ANIMATION_TOTAL_PIXELS {
-      return Ok(true);
-    }
 
     if index < skip {
       continue;
@@ -415,7 +403,7 @@ pub(crate) fn decode_webp_frames(
 #[cfg(all(not(target_arch = "wasm32"), feature = "webp"))]
 fn decode_animated_webp_first_frame(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
   AnimatedFormat::WebP
-    .frame(bytes, 0, None)?
+    .frame(bytes, 0, None, ImageLimits::default())?
     .map(Arc::unwrap_or_clone)
     .ok_or(DecodeError::InvalidBuffer)
 }
@@ -424,6 +412,7 @@ fn decode_animated_webp_first_frame(bytes: &[u8]) -> DecodeResult<ImageBuffer> {
 #[cfg(feature = "webp")]
 pub(crate) fn decode_webp_frame_alone(
   bytes: &[u8],
+  limits: ImageLimits,
   index: usize,
   target: Option<DecodeTarget>,
 ) -> Option<ImageBuffer> {
@@ -453,17 +442,19 @@ pub(crate) fn decode_webp_frame_alone(
   }
 
   let (canvas_width, canvas_height) = canvas?;
-  check_pixel_budget(canvas_width, canvas_height).ok()?;
+  let limits = limits.webp();
+  limits.check(canvas_width, canvas_height).ok()?;
   let payload = payload?;
   let rect = anmf_rect(anmf_header(payload)?);
+  limits.check(rect.2, rect.3).ok()?;
 
   let still = webp_frame_as_still(payload.get(16..)?, rect.2, rect.3)?;
-  let frame = decode_webp(&still).ok()?;
 
   // The `ANMF` rectangle only claims a size; the bitstream is what has one.
-  if frame.width() != rect.2 || frame.height() != rect.3 {
+  if webp_dimensions(&still).ok()? != (rect.2, rect.3) {
     return None;
   }
+  let frame = decode_webp(&still).ok()?;
 
   // A frame filling the canvas is the canvas; a smaller one lands on a cleared
   // canvas, which is what its predecessors would have left behind.
@@ -698,11 +689,44 @@ mod tests {
     bytes
   }
 
+  /// An animation on a 4×4 canvas whose one frame claims to fill it with `picture`.
+  #[cfg(not(target_arch = "wasm32"))]
+  fn animated_with(picture: &[u8]) -> Vec<u8> {
+    let mut bytes = animated_head(0);
+
+    bytes.extend_from_slice(b"ANMF");
+    bytes.extend_from_slice(&(picture.len() as u32 + 16).to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 3, 0, 0, 3, 0, 0, 100, 0, 0, 0b10]);
+    bytes.extend_from_slice(picture);
+
+    let riff_size = bytes.len() as u32 - 8;
+    bytes[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    bytes
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  #[test]
+  fn a_frame_alone_keeps_to_the_limits_and_its_claimed_size() {
+    // The picture follows the 12-byte RIFF header.
+    let fitting = animated_with(&encode_test_webp(4, 4)[12..]);
+    let larger = animated_with(&encode_test_webp(1024, 1024)[12..]);
+    let limits = ImageLimits::default();
+    let tight = ImageLimits {
+      max_pixels: 15,
+      ..limits
+    };
+
+    assert!(decode_webp_frame_alone(&fitting, limits, 0, None).is_some());
+    assert!(decode_webp_frame_alone(&fitting, tight, 0, None).is_none());
+    assert!(decode_webp_frame_alone(&larger, limits, 0, None).is_none());
+    assert!(decode_webp_frames(&larger, limits, 0, None, None, &mut |_| {}).is_err());
+  }
+
   #[cfg(not(target_arch = "wasm32"))]
   #[test]
   fn an_animation_cut_short_is_truncated() {
     let failure = |bytes: &[u8]| {
-      decode_webp_frames(bytes, 0, None, None, &mut |_| {})
+      decode_webp_frames(bytes, ImageLimits::default(), 0, None, None, &mut |_| {})
         .err()
         .and_then(|error| error.failure())
     };

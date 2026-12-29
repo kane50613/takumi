@@ -63,6 +63,32 @@ describe.each(["gif", "apng", "webp"] as const)("an animated %s", (format) => {
     }
   });
 
+  test("imageLimits ends the timeline at the last frame that fits", async () => {
+    const src = await renderer.renderAnimation({
+      width: 8,
+      height: 8,
+      fps: 10,
+      format,
+      scenes: ["red", "blue", "green"].map((color) => ({
+        node: `<div style="width:8px;height:8px;background:${color}"></div>`,
+        durationMs: 100,
+      })),
+    });
+    const frame = (r: Renderer, timeMs: number) =>
+      r.render({ type: "image", src }, { format: "raw", timeMs });
+    const first = await frame(renderer, 0);
+    const second = await frame(renderer, 100);
+
+    expect(second).not.toEqual(first);
+    expect(await frame(renderer, 200)).not.toEqual(first);
+    for (const imageLimits of [{ maxAnimationFrames: 2 }, { maxAnimationPixels: 128 }]) {
+      const limited = new Renderer({ imageLimits });
+
+      expect(await frame(limited, 100)).toEqual(second);
+      expect(await frame(limited, 200)).toEqual(first);
+    }
+  });
+
   test("draws as a background image", async () => {
     const data = await encoded;
     const pixels = await renderer.render(

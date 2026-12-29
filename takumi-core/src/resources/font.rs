@@ -532,6 +532,19 @@ pub(crate) struct RunFace<'a> {
 }
 
 impl Fonts {
+  /// The faces, loaded or pending, that provide `family`.
+  pub(crate) fn family_faces(
+    &self,
+    family: &FontFamilyToken,
+    description: &FontSelectionDescription,
+  ) -> Option<Vec<FaceData<FontPlatformDataForRangeSet>>> {
+    let (name, generic) = match family {
+      FontFamilyToken::Owned(name) => (name.as_str(), false),
+      FontFamilyToken::Generic(generic) => (generic.keyword(), true),
+    };
+    self.registry.get_font_data(description, name, generic)
+  }
+
   /// The faces each of `families` resolves to, as Blink's `FontFallbackList` takes them: every
   /// face of the family matching `description` best, several when `unicode-range` splits it.
   pub(crate) fn font_group(
@@ -541,14 +554,7 @@ impl Fonts {
   ) -> Vec<Vec<FaceData<MatchedFace>>> {
     families
       .iter()
-      .filter_map(|family| match family {
-        FontFamilyToken::Owned(name) => self.registry.get_font_data(description, name, false),
-        FontFamilyToken::Generic(generic) => {
-          self
-            .registry
-            .get_font_data(description, generic.keyword(), true)
-        }
-      })
+      .filter_map(|family| self.family_faces(family, description))
       .map(|faces| {
         faces
           .into_iter()
@@ -2303,6 +2309,20 @@ mod tests {
     assert!(matched_id(&fonts, sans_serif()).is_some());
     assert!(fonts.unregister_family("Geist"));
     assert_eq!(matched_id(&fonts, sans_serif()), None);
+  }
+
+  #[test]
+  fn a_registered_face_joins_a_generic_family_later() {
+    let mut fonts = Fonts::default();
+    let monospace = || FontFamilyToken::Generic(GenericFamilyType::Monospace);
+
+    fonts.register(FontResource::new(geist_bytes())).unwrap();
+    assert_eq!(matched_id(&fonts, monospace()), None);
+
+    fonts
+      .register(FontResource::new(geist_bytes()).generic_family(GenericFamily::MONOSPACE))
+      .unwrap();
+    assert!(matched_id(&fonts, monospace()).is_some());
   }
 
   #[test]

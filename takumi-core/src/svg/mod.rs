@@ -287,9 +287,25 @@ impl SvgDocument {
 
   /// The filter the element `id` names, laid out for content of `width` by `height`.
   #[cfg(feature = "svg-raster")]
-  pub(crate) fn filter(&self, id: &str, width: f32, height: f32) -> Option<Arc<SvgFilter>> {
-    layout::SvgLayout::new(self, SvgHost::BLACK, self.declared_size())
-      .filter_by_id(id, width, height)
+  pub(crate) fn filter(
+    &self,
+    id: &str,
+    width: f32,
+    height: f32,
+    cache: Option<&Cache>,
+  ) -> Option<Arc<SvgFilter>> {
+    let host = SvgHost::Image {
+      current_color: Some(AbsoluteColor::BLACK),
+      fonts: None,
+      cache,
+    };
+
+    layout::SvgLayout::new(self, host, self.declared_size()).filter_by_id(
+      id,
+      width,
+      height,
+      cache.is_some(),
+    )
   }
 
   /// The drawing ops of the document drawn in `host` at `viewport`, in its coordinates, and what

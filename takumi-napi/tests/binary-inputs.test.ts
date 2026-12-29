@@ -226,3 +226,24 @@ describe("input bytes rewritten after the call returns", () => {
     expect(Buffer.compare(await rendering, expected)).toBe(0);
   });
 });
+
+test("imageLimits applies before scaling and belongs to one renderer", async () => {
+  const data = imageUint8Array;
+  const source = image({ src: data, width: 16, height: 16 });
+  const ordinary = new Renderer();
+  const limited = new Renderer({
+    imageLimits: {
+      maxDimension: 16384,
+      maxPixels: 1,
+      maxAnimationPixels: Infinity,
+      maxAnimationFrames: 2,
+    },
+  });
+
+  const first = await ordinary.render(source, { width: 16, height: 16, format: "raw" });
+  const omitted = await limited.render(source, { width: 16, height: 16, format: "raw" });
+
+  expect(first.some((value) => value !== 0)).toBe(true);
+  expect(omitted.every((value) => value === 0)).toBe(true);
+  expect(await ordinary.render(source, { width: 16, height: 16, format: "raw" })).toEqual(first);
+});
