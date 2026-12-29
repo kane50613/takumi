@@ -26,6 +26,8 @@ pub mod png_encoder;
 pub(crate) mod svg_size;
 /// `@font-face` `unicode-range` coverage
 pub mod unicode_range;
+#[cfg(any(feature = "webp-reader", target_arch = "wasm32", test))]
+mod vp8l;
 #[cfg(feature = "webp-reader")]
 pub mod webp_reader;
 #[cfg(any(feature = "webp-reader", target_arch = "wasm32", test))]

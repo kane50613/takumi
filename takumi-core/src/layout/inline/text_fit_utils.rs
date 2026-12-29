@@ -17,7 +17,7 @@ use super::{
   text_fit_scale::TextFitScale,
 };
 use crate::{
-  context::RenderContext,
+  context::{RenderResources, ResolvedStyle},
   fonts::{
     font::Font,
     font_description::FontDescription,
@@ -185,12 +185,12 @@ fn restrict_scale(scale: f32, is_grow: bool, limit: Option<f32>) -> f32 {
 }
 
 /// Blink's `ScaledFontDescription`, as a font.
-fn scaled_font(font: &Font, scale_factor: f32, context: &RenderContext) -> Rc<Font> {
+fn scaled_font(font: &Font, scale_factor: f32, resources: &RenderResources) -> Rc<Font> {
   let mut scaled_description = font.description.clone();
 
   scaled_description.fallback.computed_size *= scale_factor;
 
-  Rc::new(context.font(scaled_description))
+  Rc::new(resources.font(scaled_description))
 }
 
 /// The text fragments of a line box, forced breaks and hidden ones among them, as Blink's cursor
@@ -224,7 +224,7 @@ fn compute_additional_paint_time_scale(
   line: &LineBoxFragment<'_, '_>,
   scale: f32,
   static_total_size: LayoutUnit,
-  context: &RenderContext,
+  context: &ResolvedStyle,
 ) -> f32 {
   let mut flexible_total_size = LayoutUnit::ZERO;
 
@@ -236,11 +236,7 @@ fn compute_additional_paint_time_scale(
     let Some(object) = item.layout_object else {
       continue;
     };
-    let font = scaled_font(
-      &fit_shaper.items_data.fonts.get(object.context()),
-      scale,
-      context,
-    );
+    let font = scaled_font(&object.context().inline_font(), scale, &context.resources);
     let shape_result = match &child.text_content {
       Some(text) => HarfBuzzShaper::new(text).shape_all(&font, item.direction()),
       None => {
@@ -313,7 +309,7 @@ impl<'c> InlineNode<'c> {
         let Some(object) = item.layout_object else {
           continue;
         };
-        let font = items_data.fonts.get(object.context());
+        let font = object.context().inline_font();
 
         // Generated text, such as a hyphen, takes no spacing.
         if child.text_content.is_none() && has_fixed_spacing(&font.description) {
@@ -383,7 +379,6 @@ impl<'c> InlineNode<'c> {
 pub(crate) struct LineFitter<'l, 'a, 'c> {
   node: InlineNode<'c>,
   line_info: &'l mut LineInfo<'a, 'c>,
-  items_data: &'a InlineNodeData<'c>,
   fit_shaper: FitShaper<'a, 'c>,
 }
 
@@ -394,7 +389,6 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
     Self {
       node,
       line_info,
-      items_data,
       fit_shaper: FitShaper::new(items_data),
     }
   }
@@ -439,7 +433,7 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
       let Some(object) = item.item.layout_object else {
         continue;
       };
-      let font = self.items_data.fonts.get(object.context());
+      let font = object.context().inline_font();
 
       if has_fixed_spacing(&font.description) {
         let (nospacing_shape, _) = self.fit_shaper.shape(
@@ -484,9 +478,10 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
     let text_fit = context.style.misc_inherited1_data.text_fit;
     let has_fixed_spacing = self.line_info.results.iter().any(|item| {
       item.item.item_type == InlineItemType::Text
-        && item.item.layout_object.is_some_and(|object| {
-          has_fixed_spacing(&self.items_data.fonts.get(object.context()).description)
-        })
+        && item
+          .item
+          .layout_object
+          .is_some_and(|object| has_fixed_spacing(&object.context().inline_font().description))
     });
 
     // Stable Blink's `TextFitMethod::kScale`.
@@ -503,13 +498,13 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
 
         continue;
       };
-      let font = self.items_data.fonts.get(object.context());
+      let font = object.context().inline_font();
 
       if item.item.item_type != InlineItemType::Text {
         if item.item.is_forced_line_break() {
           item.text_fit_scale = Some(TextFitScale {
             scale: 1.0,
-            font: Some(scaled_font(&font, scale_factor, context)),
+            font: Some(scaled_font(&font, scale_factor, &context.resources)),
           });
         }
 
@@ -518,7 +513,7 @@ impl<'l, 'a, 'c> LineFitter<'l, 'a, 'c> {
         continue;
       }
 
-      let scaled_font = scaled_font(&font, scale_factor, context);
+      let scaled_font = scaled_font(&font, scale_factor, &context.resources);
       let (shape_result, size_without_spacing) = self.fit_shaper.shape(
         item.item,
         item.start_offset(),

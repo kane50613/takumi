@@ -5,7 +5,7 @@ use std::{ops::Range, slice::Iter};
 
 use crate::{
   int_rect::IntRect,
-  matrix::{map_rect, resolution_scale},
+  matrix::{local_clip, map_rect, resolution_scale},
   mipmap::DecodedImage,
   pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
   style::FillRule,
@@ -418,16 +418,25 @@ impl<'a, 'b> Target<'a, 'b> {
       // Approximate: a stroke thinner than a device pixel outlines and fills, where Skia draws it
       // as a hairline of reduced coverage.
       let mut tile = None;
+      let visible = Rect::from_ltrb(
+        0.0,
+        0.0,
+        self.pixmap.width() as f32,
+        self.pixmap.height() as f32,
+      )
+      .and_then(|target| local_clip(self.transform, target));
 
-      if let Some(outline) = path.stroke(&Stroke::from(stroke), resolution_scale(self.transform))
-        && let Some(shader) = shader_of(
-          &stroke.paint,
-          stroke.opacity,
-          self.transform,
-          self.room,
-          &mut tile,
-        )
-      {
+      if let Some(outline) = path.stroke(
+        &Stroke::from(stroke),
+        resolution_scale(self.transform),
+        visible,
+      ) && let Some(shader) = shader_of(
+        &stroke.paint,
+        stroke.opacity,
+        self.transform,
+        self.room,
+        &mut tile,
+      ) {
         self.fill(&outline, FillRule::NonZero, &shader, anti_alias);
       }
     }
@@ -917,7 +926,7 @@ mod tests {
   use super::{LayerRoom, PixelBudget, SvgPixmapRasterizer, Target};
   use takumi_core::{
     Fonts,
-    context::RenderContext,
+    context::BoxStyle,
     geometry::Size,
     resources::{
       cache::Cache,
@@ -931,8 +940,8 @@ mod tests {
   const NS: &str = r#"xmlns="http://www.w3.org/2000/svg""#;
   const XLINK: &str = r#"xmlns:xlink="http://www.w3.org/1999/xlink""#;
 
-  fn context(current_color: Color) -> RenderContext {
-    RenderContext::builder()
+  fn context(current_color: Color) -> BoxStyle {
+    BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -1345,7 +1354,7 @@ mod tests {
     image: &ImageSource,
     width: u32,
     height: u32,
-    host: &RenderContext,
+    host: &BoxStyle,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
     let ImageSource::Svg(svg) = image else {
       panic!("expected an svg");
@@ -1367,7 +1376,7 @@ mod tests {
   fn rasterized(
     image: &ImageSource,
     size: u32,
-    host: &RenderContext,
+    host: &BoxStyle,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
     rasterized_at(image, size, size, host)
   }
@@ -1392,7 +1401,7 @@ mod tests {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect x="0" y="0" width="4" height="4" fill="currentColor"/></svg>"#;
     let image = ImageSource::from_bytes(svg.as_bytes())?;
     let host = context(Color([255, 0, 0, 255]));
-    let render = |host: &RenderContext| rasterized(&image, 4, host);
+    let render = |host: &BoxStyle| rasterized(&image, 4, host);
 
     assert_eq!(
       render(&host.for_svg_element())?.pixel(2, 2),
@@ -1426,7 +1435,7 @@ mod tests {
     let cache = Cache::default();
     let image = cache.decode_image(svg, ImageCacheMode::Auto)?;
     let draw = |color: Color| {
-      let host = RenderContext::builder()
+      let host = BoxStyle::builder()
         .fonts(Fonts::default().snapshot())
         .sizing(
           SizingContext::builder()

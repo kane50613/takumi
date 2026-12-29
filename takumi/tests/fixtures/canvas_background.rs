@@ -1,7 +1,7 @@
 use std::fs;
 use takumi::prelude::*;
 use takumi_core::{
-  context::RenderContext, layout::tree::RenderNode, scene::Scene, style::SizingContext,
+  context::BoxStyle, layout::tree::RenderNode, scene::Scene, style::SizingContext,
 };
 use takumi_raster::render_scene;
 
@@ -79,7 +79,7 @@ fn canvas_background_and_content_share_root_opacity() {
     FromHtmlOptions::default(),
   ).unwrap();
   let viewport = Viewport::new((20, 20));
-  let context = RenderContext::builder()
+  let context = BoxStyle::builder()
     .fonts(CONTEXT.snapshot())
     .sizing(SizingContext::builder().viewport(viewport).build())
     .build();

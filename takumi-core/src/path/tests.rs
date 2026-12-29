@@ -27,7 +27,7 @@ fn a_butt_capped_line_strokes_to_its_width() {
     ..Stroke::default()
   };
   let outline = line((10.0, 10.0), (30.0, 10.0))
-    .stroke(&stroke, 1.0)
+    .stroke(&stroke, 1.0, None)
     .unwrap();
 
   assert_eq!(
@@ -56,7 +56,7 @@ fn square_and_round_caps_reach_half_the_width_past_the_ends() {
       bottom,
     } = bounds(
       &line((10.0, 10.0), (30.0, 10.0))
-        .stroke(&stroke, 1.0)
+        .stroke(&stroke, 1.0, None)
         .unwrap(),
     );
 
@@ -84,7 +84,11 @@ fn a_right_angle_miters_to_its_corner() {
     line_join: LineJoin::Miter,
     ..Stroke::default()
   };
-  let outline = builder.finish().unwrap().stroke(&stroke, 1.0).unwrap();
+  let outline = builder
+    .finish()
+    .unwrap()
+    .stroke(&stroke, 1.0, None)
+    .unwrap();
 
   assert_eq!(
     bounds(&outline),
@@ -126,7 +130,7 @@ fn a_path_past_the_dash_limit_strokes_undashed() {
 
   assert!(line.dash(stroke.dash.as_ref().unwrap(), 1.0).is_none());
   assert_eq!(
-    line.stroke(&stroke, 1.0).unwrap().bounds(),
+    line.stroke(&stroke, 1.0, None).unwrap().bounds(),
     Rect::from_ltrb(0.0, -1.0, 3_000_000.0, 1.0).unwrap(),
   );
 }
@@ -153,7 +157,7 @@ fn a_lone_zero_length_dash_draws_its_round_cap() {
     bottom,
   } = bounds(
     &line((10.0, 10.0), (10.0, 10.0))
-      .stroke(&stroke, 1.0)
+      .stroke(&stroke, 1.0, None)
       .unwrap(),
   );
 
@@ -177,7 +181,7 @@ fn a_round_cap_splits_finer_at_a_larger_resolution_scale() {
   };
   let verbs = |scale: f32| {
     line((10.0, 10.0), (30.0, 10.0))
-      .stroke(&stroke, scale)
+      .stroke(&stroke, scale, None)
       .unwrap()
       .verbs()
       .len()
@@ -203,7 +207,7 @@ fn a_curve_strokes_in_few_pieces_at_any_size() {
     wave
       .finish()
       .unwrap()
-      .stroke(&stroke, scale)
+      .stroke(&stroke, scale, None)
       .unwrap()
       .verbs()
       .len()
@@ -239,7 +243,7 @@ fn a_far_point_leaves_near_lines_and_curves_as_they_are() {
     path
       .finish()
       .unwrap()
-      .stroke(&stroke, 1.0)
+      .stroke(&stroke, 1.0, None)
       .unwrap()
       .points()
       .to_vec()
@@ -337,6 +341,7 @@ fn a_closed_rect_strokes_to_its_outer_and_inner_rects() {
           ..Stroke::default()
         },
         1.0,
+        None,
       )
       .unwrap()
   };
@@ -419,7 +424,7 @@ fn a_round_joined_rect_splits_its_corners_at_the_resolution_scale() {
     line_join: LineJoin::Round,
     ..Stroke::default()
   };
-  let points = |scale: f32| rect.stroke(&stroke, scale).unwrap().points().len();
+  let points = |scale: f32| rect.stroke(&stroke, scale, None).unwrap().points().len();
 
   assert!(points(100.0) > points(1.0));
 }
@@ -446,7 +451,83 @@ fn a_curve_past_the_recursion_limit_stops_splitting() {
     dash: StrokeDash::new(vec![1000.0, 9000.0], 23.859375),
     ..Stroke::default()
   };
-  let outline = builder.finish().unwrap().stroke(&stroke, 1.0).unwrap();
+  let outline = builder
+    .finish()
+    .unwrap()
+    .stroke(&stroke, 1.0, None)
+    .unwrap();
 
   assert!(outline.points().len() < 10_000);
+}
+
+#[test]
+fn a_culled_stroke_outlines_only_the_dashes_near_the_cull_rect() {
+  let mut builder = PathBuilder::new();
+
+  builder.move_to(48.0, 48.0);
+  builder.quad_to(-32720.0, 673_347.0, 292.0, 48.0);
+
+  let stroke = Stroke {
+    width: 28.0,
+    line_cap: LineCap::Round,
+    dash: StrokeDash::new(vec![0.4375, 2.0], 0.0),
+    ..Stroke::default()
+  };
+
+  let path = builder.finish().unwrap();
+  let frame = Rect::from_ltrb(0.0, 0.0, 96.0, 64.0);
+  let dashes = path.dash(stroke.dash.as_ref().unwrap(), 2000.0).unwrap();
+  let outline = path.stroke(&stroke, 2000.0, frame).unwrap();
+
+  assert!(dashes.points().len() > 500_000);
+  assert!(outline.points().len() < 50_000);
+}
+
+#[test]
+fn a_culled_stroke_keeps_every_contour_that_reaches_the_cull_rect() {
+  let cull = Rect::from_ltrb(400.0, 0.0, 420.0, 20.0).unwrap();
+
+  for (line_cap, line_join, reach) in [
+    (LineCap::Butt, LineJoin::Bevel, 3.0),
+    (LineCap::Round, LineJoin::Round, 3.0),
+    (
+      LineCap::Square,
+      LineJoin::Bevel,
+      3.0 * std::f32::consts::SQRT_2,
+    ),
+    (LineCap::Butt, LineJoin::Miter, 12.0),
+  ] {
+    let stroke = Stroke {
+      width: 6.0,
+      line_cap,
+      line_join,
+      dash: StrokeDash::new(vec![2.0, 3.0], 0.0),
+      ..Stroke::default()
+    };
+    let path = line((0.0, 10.0), (1000.0, 10.0));
+    let whole = path.stroke(&stroke, 1.0, None).unwrap();
+    let culled = path.stroke(&stroke, 1.0, Some(cull)).unwrap();
+    let first = (0..200).find(|dash| (dash * 5 + 2) as f32 >= 400.0 - reach);
+    let last = (0..200).rfind(|dash| (dash * 5) as f32 <= 420.0 + reach);
+    let per_dash = whole.points().len().div_ceil(200);
+
+    assert_eq!(
+      culled.points(),
+      &whole.points()[first.unwrap() * per_dash..(last.unwrap() + 1) * per_dash]
+    );
+  }
+}
+
+#[test]
+fn only_dashes_are_culled() {
+  let cull = Rect::from_ltrb(0.0, 100.0, 50.0, 150.0);
+  let path = line((0.0, 10.0), (50.0, 10.0));
+  let solid = Stroke::default();
+  let dashed = Stroke {
+    dash: StrokeDash::new(vec![2.0, 2.0], 0.0),
+    ..solid.clone()
+  };
+
+  assert!(path.stroke(&solid, 1.0, cull).is_some());
+  assert!(path.stroke(&dashed, 1.0, cull).is_none());
 }

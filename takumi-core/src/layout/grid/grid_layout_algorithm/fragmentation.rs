@@ -310,6 +310,7 @@ impl GridLayoutAlgorithm<'_, '_> {
         .builder
         .add_result(self.space, &style, &result, offset.block_offset);
       children.push(PlacedChild {
+        fragment_index: result.fragment_index(),
         node,
         location: self.physical_offset(offset, result.size.inline_size) + relative_offset,
         result,

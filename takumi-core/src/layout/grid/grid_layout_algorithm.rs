@@ -48,7 +48,8 @@ use crate::{
       },
     },
     layout_result::{
-      BlockEdge, InlineEdge, LayoutResult, LogicalStaticPosition, OutOfFlowCandidate,
+      BlockEdge, FragmentContent, InlineEdge, LayoutResult, LogicalStaticPosition,
+      OutOfFlowCandidate, PlacedChild,
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{FitContentMode, LengthResolver, child_available_size, margins_for},
@@ -67,9 +68,10 @@ use crate::{
 
 use GridTrackSizingDirection::{ForColumns, ForRows};
 
-/// What a grid keeps of its last layout to place its out-of-flow boxes in their grid areas.
+/// The grid tracks and item placement used by one fragment's out-of-flow boxes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GridGeometry {
+  placement_data: Rc<GridPlacementData>,
   layout_data: GridLayoutData,
   direction: Direction,
   inline_size: LayoutUnit,
@@ -88,6 +90,7 @@ struct GridLayoutState {
 impl GridLayoutState {
   fn geometry(&self, direction: Direction, inline_size: LayoutUnit) -> GridGeometry {
     GridGeometry {
+      placement_data: Rc::clone(&self.placement_data),
       direction,
       inline_size,
       layout_data: self.layout_data.clone(),
@@ -207,13 +210,6 @@ impl ItemMeasure {
         track_baseline - baseline - self.extra_margin_for_baseline
       })
   }
-}
-
-/// A laid-out item waiting to be placed.
-struct PlacedChild {
-  node: NodeId,
-  location: Point<LayoutUnit>,
-  result: Rc<LayoutResult>,
 }
 
 /// Blink's `GridBaselineAccumulator`.
@@ -751,21 +747,16 @@ fn logical_rect(
 }
 
 impl<'r> LayoutTree<'r> {
-  /// The grid area an out-of-flow `node` resolves its insets against, else `containing_block`.
+  /// The grid area an out-of-flow `node` resolves its insets against.
   pub(crate) fn grid_area(
     &self,
+    geometry: &GridGeometry,
     container: NodeId,
     node: NodeId,
     containing_block: ContainingBlock,
     previously_consumed_block_size: LayoutUnit,
   ) -> ContainingBlock {
-    let container_state = self.node_state(container);
-    let (Some(geometry), Some(placement_data)) = (
-      container_state.grid_geometry.as_deref(),
-      container_state.layout_grid.last_placement_data(),
-    ) else {
-      return containing_block;
-    };
+    let placement_data = &geometry.placement_data;
     let container_style = self.layout_style(container);
     let (direction, inline_size) = (geometry.direction, geometry.inline_size);
     let mut item = GridItemData::new(
@@ -1193,9 +1184,6 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       let child_style = Rc::clone(self.tree.layout_style_rc(child));
 
       if child_style.display == Display::None {
-        if self.space.cache_slot == CacheSlot::Layout {
-          self.tree.hide(child);
-        }
         continue;
       }
       if child_style.is_out_of_flow() {
@@ -2926,6 +2914,7 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
 
       baseline_accumulator.accumulate(item, &result, containing_grid_area.offset.block_offset);
       children.push(PlacedChild {
+        fragment_index: result.fragment_index(),
         node: item.node,
         location,
         result,
@@ -3070,36 +3059,25 @@ impl<'t, 'r> GridLayoutAlgorithm<'t, 'r> {
       self.place_out_of_flow_items(&grid_state, block_size, out_of_flow_children);
 
     out_of_flow.extend(candidates);
-    self.tree.node_state_mut(self.node).grid_geometry =
-      Some(Rc::new(grid_state.geometry(self.direction(), inline_size)));
+    let geometry = grid_state.geometry(self.direction(), inline_size);
     self.keep_break_token_data(grid_state, intrinsic_block_size, held_out_of_flow);
 
     let size = LogicalSize::new(inline_size, fragment_block_size);
     let mut result = LayoutResult::of_box(size, &style, self.space);
+    result.content = Some(FragmentContent::Grid(Rc::new(geometry)));
 
+    if self.space.cache_slot == CacheSlot::Layout {
+      result.children = children;
+    }
     out_of_flow = self.tree.lay_out_container_out_of_flow(
       (self.node, self.fragment_index()),
       &self.style,
-      size,
+      &mut result,
       self.space,
       out_of_flow,
       #[cfg(feature = "fragmentation")]
       &mut self.builder,
     );
-
-    if self.space.cache_slot == CacheSlot::Layout {
-      let fragment_index = self.fragment_index();
-
-      for child in children {
-        self.tree.place_child(
-          child.node,
-          child.result.fragment_index(),
-          fragment_index,
-          child.location,
-          &child.result,
-        );
-      }
-    }
 
     result.intrinsic_block_size = self.fragment_intrinsic_block_size(intrinsic_block_size);
     result.bfc_line_offset = self.space.bfc_offset.line_offset;

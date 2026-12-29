@@ -206,9 +206,8 @@ impl<'c> InlineNode<'c> {
       }
     } else {
       // An estimate, so it may be twice the most lines.
-      let space_width = items_data
-        .fonts
-        .get(block_context)
+      let space_width = block_context
+        .inline_font()
         .primary_font()
         .map_or(0.0, |font_data| font_data.space_width());
 

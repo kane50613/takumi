@@ -7,11 +7,10 @@ use std::{
   str::from_utf8,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use takumi_core::{
-  context::BoxId,
   font_style::SizedFontStyle,
-  geometry::{ComputedLayout as Layout, Point, Rect, Size, transformed_rect_extents},
+  geometry::{Point, Rect, Size, transformed_rect_extents},
   layout::{layout_view::LayoutView, node::Node, page_sizes::PageSizes, tree::RenderNode},
   painter::OwnContent,
   scene::{NodePaint, PageWindows, SceneRef, SceneView},
@@ -29,6 +28,7 @@ use crate::{
     destination::XyzDestination,
     outline::{Outline, OutlineNode},
     page::Page,
+    tagging::TagId,
   },
 };
 
@@ -37,7 +37,7 @@ pub(crate) struct LinkTarget {
   uri: String,
   rect: Rect<f32>,
   /// The source node's box, so the annotation can join that node's `Link` element.
-  node: BoxId,
+  node: usize,
   /// Whether a repeated fragment, such as a table header on a later page, paints this link.
   repeated: bool,
 }
@@ -82,8 +82,8 @@ impl BoxExtent {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AnchorTarget {
   pub(crate) top: f32,
-  /// Path of the element, so a destination can name its structure element.
-  pub(crate) path: Vec<usize>,
+  order: usize,
+  pub(crate) id: TagId,
 }
 
 /// A heading in content coordinates, for the outline.
@@ -92,23 +92,22 @@ pub(crate) struct HeadingTarget {
   level: u8,
   text: String,
   pub(crate) top: f32,
-  /// Path of the heading element. A heading whose text sits in child elements
-  /// paints once per child, and the outline wants one entry.
-  pub(crate) path: Vec<usize>,
+  order: usize,
+  pub(crate) id: TagId,
 }
 
 /// A destination at `point` on output page `page`. PDF/UA-2 destinations
-/// also name the structure element built from `path`.
+/// also name the target's structure element.
 pub(crate) fn xyz_destination(
   page: usize,
   point: Point<f32>,
-  path: &[usize],
+  id: &TagId,
   structural: bool,
 ) -> XyzDestination {
   let destination = XyzDestination::new(page, point);
 
   if structural {
-    destination.with_structure(tag_id(path))
+    destination.with_structure(id.clone())
   } else {
     destination
   }
@@ -212,7 +211,7 @@ impl PageSummary {
       if !self
         .headings
         .iter()
-        .any(|collected| collected.path == heading.path)
+        .any(|collected| collected.order == heading.order)
       {
         self.headings.push(heading);
       }
@@ -241,7 +240,7 @@ impl PageSummary {
     let PaintedBox {
       node,
       source,
-      layout,
+      size,
       rect,
       repeated,
     } = painted;
@@ -261,11 +260,11 @@ impl PageSummary {
           node
             .context
             .style
-            .local_transform(layout.size.width, layout.size.height, &node.context.sizing)
+            .local_transform(size.width, size.height, &node.context.sizing)
             .invert()
         })
         .flatten()
-        .and_then(|undo| transformed_rect(paint.transform * undo, Point::ZERO, layout.size))
+        .and_then(|undo| transformed_rect(paint.transform * undo, Point::ZERO, size))
         .map(|flow| flow.bottom);
 
       extents
@@ -280,40 +279,56 @@ impl PageSummary {
     if let Some(id) = source.id() {
       // The first box wins: a duplicated id is invalid HTML, and the earlier one
       // is what a browser would scroll to.
-      self.anchors.entry(id.into()).or_insert(AnchorTarget {
-        top: rect.top,
-        path: paint.path.clone(),
-      });
+      self
+        .anchors
+        .entry(id.into())
+        .or_insert_with(|| AnchorTarget {
+          top: rect.top,
+          order: node.order,
+          id: tag_id(&paint.path_in(scene.root)),
+        });
     }
 
     // The heading itself paints only when it holds the text directly; markup
     // like `<h1>Plain <strong>bold</strong></h1>` paints the children instead.
-    let Some((path, heading, level)) = heading_ancestor(scene, &paint.path) else {
+    let Some((heading, level)) = heading_ancestor(scene, node.order) else {
       return;
     };
 
-    if self.headings.iter().any(|collected| collected.path == path) {
+    if self
+      .headings
+      .iter()
+      .any(|collected| collected.order == heading.order)
+    {
       return;
     }
     let text = text_content(heading);
 
-    if !text.is_empty() {
+    if !text.is_empty()
+      && let Some(path) = scene.root.path_to(heading)
+    {
       self.headings.push(HeadingTarget {
         level,
         text,
         top: rect.top,
-        path,
+        order: heading.order,
+        id: tag_id(&path),
       });
     }
   }
 
-  /// The element paths a destination can point at, which need structure ids.
-  pub(crate) fn destination_targets(&self) -> FxHashSet<Vec<usize>> {
+  /// Structure ids by document order, for the boxes a destination names.
+  pub(crate) fn destination_targets(&self) -> FxHashMap<usize, &TagId> {
     self
       .anchors
       .values()
-      .map(|anchor| anchor.path.clone())
-      .chain(self.headings.iter().map(|heading| heading.path.clone()))
+      .map(|anchor| (anchor.order, &anchor.id))
+      .chain(
+        self
+          .headings
+          .iter()
+          .map(|heading| (heading.order, &heading.id)),
+      )
       .collect()
   }
 
@@ -365,7 +380,7 @@ impl PageSummary {
 struct PaintedBox<'s> {
   node: &'s RenderNode,
   source: &'s Node,
-  layout: Layout,
+  size: Size<f32>,
   rect: Rect<f32>,
   /// Whether a repeated fragment, such as a table header on a later page, paints it.
   repeated: bool,
@@ -373,7 +388,7 @@ struct PaintedBox<'s> {
 
 impl<'s> PaintedBox<'s> {
   fn of(scene: SceneView<'s>, paint: &NodePaint) -> Option<Self> {
-    let node = scene.root.node_at_path(&paint.path)?;
+    let node = paint.resolve(scene.root)?;
     let layout = paint.layout(scene.results).ok()?;
     let source = node.node.as_ref()?;
     let rect = transformed_rect(paint.transform, Point::ZERO, layout.size)?;
@@ -384,7 +399,7 @@ impl<'s> PaintedBox<'s> {
     Some(Self {
       node,
       source,
-      layout,
+      size: layout.size,
       rect,
       repeated,
     })
@@ -408,38 +423,23 @@ fn collect_paint_links(scene: SceneView<'_>, paint: &NodePaint, links: &mut Vec<
     Some(uri) => links.push(LinkTarget {
       uri: uri.to_string(),
       rect: painted.rect,
-      node: painted.node.context.box_id(),
+      node: painted.node.order,
       repeated: painted.repeated,
     }),
     None if painted.node.should_create_inline_layout() => {
-      collect_inline_links(
-        (scene.root, painted.node),
-        painted.layout,
-        paint,
-        painted.repeated,
-        links,
-      );
+      collect_inline_links((scene, painted.node), paint, painted.repeated, links);
     }
     None => {}
   }
 }
 
-/// The nearest heading at or above `path`, with its own path and level.
-fn heading_ancestor<'s>(
-  scene: SceneView<'s>,
-  path: &[usize],
-) -> Option<(Vec<usize>, &'s RenderNode, u8)> {
-  for length in (0..=path.len()).rev() {
-    let ancestor = scene.root.node_at_path(&path[..length])?;
-    let Some(source) = ancestor.node.as_ref() else {
-      continue;
-    };
-
-    if let Some(level) = source.tag_name().and_then(heading_level) {
-      return Some((path[..length].to_vec(), ancestor, level));
-    }
-  }
-  None
+/// The nearest heading containing this box, including the box itself.
+fn heading_ancestor(scene: SceneView<'_>, order: usize) -> Option<(&RenderNode, u8)> {
+  scene
+    .root
+    .box_path(order)
+    .filter_map(|node| Some((node, heading_level(node.node.as_ref()?.tag_name()?)?)))
+    .last()
 }
 
 /// Whether a tree links to an element inside the document, whose page the link needs to know.
@@ -504,15 +504,13 @@ fn allowed_link_uri(uri: &str) -> bool {
 /// Measures a box's inline layout and records one link box per glyph run that
 /// sits inside an anchor.
 fn collect_inline_links(
-  (root, node): (&RenderNode, &RenderNode),
-  layout: Layout,
+  (scene, node): (SceneView<'_>, &RenderNode),
   paint: &NodePaint,
   repeated: bool,
   links: &mut Vec<LinkTarget>,
 ) {
   let font_style = SizedFontStyle::from_style(&node.context.style, &node.context);
-  let Some(items) = OwnContent::of_paint(root, node, paint).fragment_items(&font_style, layout)
-  else {
+  let Some(items) = OwnContent::of_paint(scene, node, paint).fragment_items(&font_style) else {
     return;
   };
   let (runs, _) = items.measure_runs(node);
@@ -535,7 +533,7 @@ fn collect_inline_links(
     links.push(LinkTarget {
       uri: uri.to_string(),
       rect,
-      node: node.context.box_id(),
+      node: node.order,
       repeated,
     });
   }

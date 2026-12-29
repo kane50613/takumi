@@ -17,11 +17,12 @@ use takumi_core::{
 #[cfg(feature = "svg")]
 use crate::svg::apply_to_layer;
 use crate::{
-  BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, RenderContext,
-  Result, SizedShadow, apply_blur_alpha_bytes, apply_blur_rgba_bytes,
+  BlurType, BorderProperties, Canvas, CanvasViewport, PaintSource, Placement, Result, SizedShadow,
+  apply_blur_alpha_bytes, apply_blur_rgba_bytes,
   canvas::blit_paint_source_translation,
   checked_area, clamp_to_max_texture_size,
   color_filter::ColorFilters,
+  context::ResolvedStyle,
   fit_to_max_texture_size, mul_div_255, render_mask,
   sampler::{ImageFilter, ImageShader},
   source_over::{composite_premultiplied_over, scale_premultiplied_pixel},
@@ -173,7 +174,7 @@ impl Backdrop {
     border: BorderProperties,
     layout_size: Size<f32>,
     transform: Affine,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Result<Option<Self>> {
     let filters: Vec<Filter> = context
       .style
@@ -429,7 +430,7 @@ impl FilterImage {
 pub(crate) fn filter_image(
   mut image: FilterImage,
   filters: &[Filter],
-  context: &RenderContext,
+  context: &ResolvedStyle,
   scale: Point<f32>,
   reference_box: SceneBounds,
   desired: SceneBounds,
@@ -546,7 +547,7 @@ pub(crate) fn filter_image(
       #[cfg(feature = "svg")]
       Filter::Reference(reference) => {
         let Some(svg) = reference
-          .filter_with_cache(context.cache(), reference_box)
+          .filter_with_cache(context.resources.cache(), reference_box)
           .map_err(Error::ImageResolveError)?
         else {
           // An invalid filter reference hides the element.
@@ -789,8 +790,8 @@ mod tests {
   }
 
   /// The context of a box in a viewport `size` wide and high.
-  fn context(size: u32) -> RenderContext {
-    RenderContext::builder()
+  fn context(size: u32) -> takumi_core::context::BoxStyle {
+    takumi_core::context::BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

@@ -8,7 +8,6 @@ use super::{
   inline_box_state::{InlineBoxState, InlineLayoutStateStack, LineHeightMode},
   inline_item::{InlineItem, InlineItemType, LayoutObject},
   inline_item_result::{HyphenResult, InlineItemResult, LineBoxStrut, find_text_scale},
-  inline_node_data::StyleFonts,
   line_breaker::LineBreaker,
   line_info::LineInfo,
   logical_line_item::{LineFragment, LogicalLineItem, LogicalLineItems},
@@ -93,13 +92,7 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
         num_open_items - index - 1,
       );
 
-      self.handle_open_tag(
-        item,
-        &item_result,
-        &text_scale,
-        &mut line_box,
-        &items_data.fonts,
-      );
+      self.handle_open_tag(item, &item_result, &text_scale, &mut line_box);
     }
   }
 
@@ -134,8 +127,6 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
     line_info: &LineInfo<'a, 'c>,
     line_box: &mut LogicalLineItems<'a, 'c>,
   ) {
-    let fonts = &line_info.items_data.fonts;
-
     for (index, item_result) in line_info.results.iter().enumerate() {
       let item = item_result.item;
 
@@ -157,7 +148,7 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
 
           // Under `line-height: normal`, every font the text used counts.
           if box_state.include_used_fonts {
-            box_state.accumulate_used_fonts(shape_result, scale);
+            box_state.accumulate_used_fonts(shape_result.run_fonts(), scale);
           }
 
           match &item_result.hyphen {
@@ -191,11 +182,11 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
             0,
           );
 
-          self.handle_open_tag(item, item_result, &text_scale, line_box, fonts);
+          self.handle_open_tag(item, item_result, &text_scale, line_box);
         }
         InlineItemType::CloseTag => self.handle_close_tag(item, line_box),
         InlineItemType::AtomicInline => {
-          self.place_atomic_inline(item, item_result, line_box, fonts);
+          self.place_atomic_inline(item, item_result, line_box);
           self.has_relative_positioned_items |= is_relative_positioned(item);
         }
         InlineItemType::BlockInInline => {
@@ -256,7 +247,6 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
     item_result: &InlineItemResult<'a, 'c>,
     text_scale: &TextFitBlockScale,
     line_box: &mut LogicalLineItems<'a, 'c>,
-    fonts: &StyleFonts,
   ) {
     let Some(object) = item.layout_object else {
       return;
@@ -266,14 +256,7 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
     // <https://drafts.csswg.org/css2/visudet.html#line-height>
     self
       .box_states
-      .on_open_tag_with_placeholder(
-        item,
-        object.context(),
-        item_result,
-        text_scale,
-        line_box,
-        fonts,
-      )
+      .on_open_tag_with_placeholder(item, object.context(), item_result, text_scale, line_box)
       .compute_text_metrics(Some(text_scale));
   }
 
@@ -319,15 +302,13 @@ impl<'s, 'a, 'c> LogicalLineBuilder<'s, 'a, 'c> {
     item: &'a InlineItem<'c>,
     item_result: &InlineItemResult<'a, 'c>,
     line_box: &mut LogicalLineItems<'a, 'c>,
-    fonts: &StyleFonts,
   ) {
     let Some(object) = item.layout_object else {
       return;
     };
-    let box_state =
-      self
-        .box_states
-        .on_open_tag(item, object.context(), item_result, line_box, fonts);
+    let box_state = self
+      .box_states
+      .on_open_tag(item, object.context(), item_result, line_box);
     let inline_offset = box_state.margins.inline_start + item_result.spacing_before;
 
     place_layout_result(

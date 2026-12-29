@@ -1156,6 +1156,21 @@ fn record_tw_match<'a>(
   layers: usize,
   bucket: &mut Vec<MatchedRule<'a>>,
 ) {
+  if let Some(preflight) = tw_rule.preflight() {
+    // The lowest key, and in front of the author rules that share it, since the sort is stable.
+    bucket.insert(
+      0,
+      MatchedRule {
+        sort_key: 0,
+        properties: MatchedProperties {
+          block: MatchedBlock::Tw(Arc::clone(preflight)),
+          layer: 0,
+          position: 0,
+        },
+      },
+    );
+  }
+
   bucket.push(MatchedRule::new(
     MatchedProperties {
       block: MatchedBlock::Tw(Arc::clone(tw_rule)),
@@ -1262,7 +1277,7 @@ mod tests {
 
   use super::{MatchRoot, ScopeRoots, StyleArena};
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{node::Node, tree::RenderNode},
     matching::element::{StyleNode, lang_matches},
     resources::{cache::Cache, font::Fonts},
@@ -1270,8 +1285,8 @@ mod tests {
     viewport::Viewport,
   };
 
-  fn context(css: &str) -> RenderContext {
-    RenderContext::builder()
+  fn context(css: &str) -> BoxStyle {
+    BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

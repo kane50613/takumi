@@ -641,64 +641,22 @@ impl<'a> Bits<'a> {
   }
 
   /// [`Self::is_set`] for the loop over coefficients.
-  #[cfg(not(target_arch = "wasm32"))]
   #[inline(always)]
   fn read(&mut self, probability: u8) -> bool {
-    // For each normalized interval and probability, precompute both possible
-    // successors. The boundary is the number of values below the split.
-    type Transition = (u8, u8, u8, u8);
-    static TRANSITIONS: [[Transition; 129]; 256] = {
-      let mut table = [[(0, 0, 0, 0); 129]; 256];
-      let mut p = 0;
-      while p < table.len() {
-        let mut range = 127;
-        while range <= 255 {
-          let low = (1 + ((range * p) >> 8)) as u8;
-          let high = (range + 1 - low as usize) as u8;
-          let a = low.leading_zeros() as u8;
-          let b = high.leading_zeros() as u8;
-          table[p][range - 127] = (low, (low << a) - 1, (high << b) - 1, a | (b << 4));
-          range += 1;
-        }
-        p += 1;
-      }
-      table
-    };
-    let (width, low, high, shifts) =
-      TRANSITIONS[usize::from(probability)][self.range as usize - 127];
-    self.refill();
-    let boundary = u64::from(width) << self.count;
-    let bit = self.value >= boundary;
-    self.value -= if bit { boundary } else { 0 };
-    self.range = u32::from(if bit { high } else { low });
-    self.count -= i32::from(if bit { shifts >> 4 } else { shifts & 15 });
-    bit
-  }
-
-  // Avoid shipping the table of range transitions in WebAssembly.
-  #[cfg(target_arch = "wasm32")]
-  #[inline(always)]
-  fn read(&mut self, probability: u8) -> bool {
-    const SHIFT: [u8; 256] = {
-      let mut shifts = [0; 256];
-      let mut i = 1;
-      while i < shifts.len() {
-        shifts[i] = (i as u8).leading_zeros() as u8;
-        i += 1;
-      }
-      shifts
-    };
-
-    let range = self.range;
+    let mut range = self.range;
     self.refill();
     let split = (range * u32::from(probability)) >> 8;
-    let boundary = u64::from(split + 1) << self.count;
-    let bit = self.value >= boundary;
-    let width = if bit { range - split } else { split + 1 };
-    self.value -= if bit { boundary } else { 0 };
-    let shift = SHIFT[width as u8 as usize];
-    self.range = (width << shift) - 1;
-    self.count -= i32::from(shift);
+    // The narrow comparison and the branch let the next bit start before this one is stored.
+    let bit = (self.value >> self.count) as u32 > split;
+    if bit {
+      range -= split;
+      self.value -= u64::from(split + 1) << self.count;
+    } else {
+      range = split + 1;
+    }
+    let shift = 7 ^ (range | 1).ilog2();
+    self.range = (range << shift) - 1;
+    self.count -= shift as i32;
     bit
   }
 
@@ -707,10 +665,9 @@ impl<'a> Bits<'a> {
   fn coefficient(&mut self, magnitude: i32) -> i32 {
     self.refill();
     let split = self.range >> 1;
-    let boundary = u64::from(split + 1) << self.count;
-    let bit = self.value >= boundary;
-    let mask = -i32::from(bit);
-    self.value -= if bit { boundary } else { 0 };
+    let value = (self.value >> self.count) as u32;
+    let mask = (split.wrapping_sub(value) as i32) >> 31;
+    self.value -= u64::from((split + 1) & mask as u32) << self.count;
     self.range = self.range.wrapping_add_signed(mask) | 1;
     self.count -= 1;
     (magnitude ^ mask) - mask

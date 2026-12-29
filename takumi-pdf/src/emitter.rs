@@ -15,20 +15,18 @@ use takumi_core::resources::image::{SvgPicture, SvgSource};
 #[cfg(feature = "images")]
 use takumi_core::{
   blur::{blur_alpha, image_filter_sigma},
-  context::RenderContext,
+  context::BoxStyle,
   layout::node::{ImageData, ImageSourceInput, NodeKind, resolve_image},
   resources::glyph::ResolvedBitmapGlyph,
   style::BlurType,
 };
 use takumi_core::{
   diagnostics::WarningKind,
-  font_style::SizedFontStyle,
   geometry::{ComputedLayout as Layout, PathCommand, Point, Rect, Size},
   layout::{
     background_image_geometry::{BackgroundLayer, ImageTiling},
     border::BorderProperties,
-    inline::{ImageGlyph, InlineBoxKind, PositionedInlineRun, ProcessedInlineSpan, ShapedRun},
-    inline_box::resolve_inline_box,
+    inline::{ImageGlyph, TextFragment},
     tree::{NodeOrigin, RenderNode},
   },
   paint::{ConicGradientTile, SpreadMethod},
@@ -222,19 +220,23 @@ impl Emitter<'_> {
 
   /// Warns that `filter` is left out, once for the document.
   fn warn_omitted_filter(&self, filter: String, node: &RenderNode) {
-    node.context.warnings().push_once(("filter", &filter), || {
-      let owner = node
-        .node
-        .as_ref()
-        .and_then(|node| node.tag_name())
-        .map_or_else(|| "an element".to_owned(), |tag| format!("<{tag}>"));
+    node
+      .context
+      .resources
+      .warnings()
+      .push_once(("filter", &filter), || {
+        let owner = node
+          .node
+          .as_ref()
+          .and_then(|node| node.tag_name())
+          .map_or_else(|| "an element".to_owned(), |tag| format!("<{tag}>"));
 
-      WarningKind::UnsupportedValue {
-        message: format!(
-          "left out `{filter}` of the `filter` of {owner}, since a PDF cannot draw it."
-        ),
-      }
-    });
+        WarningKind::UnsupportedValue {
+          message: format!(
+            "left out `{filter}` of the `filter` of {owner}, since a PDF cannot draw it."
+          ),
+        }
+      });
   }
 
   /// The image to draw, or nothing and a kept failure.
@@ -502,7 +504,7 @@ impl Emitter<'_> {
     let artifact = self.tagged && is_repeated;
 
     if tagged {
-      self.start_node_region(node, Some(&paint.path), surface);
+      self.start_tagged_node(node, surface);
     } else if artifact {
       surface.start_tagged(ContentTag::Artifact);
     }
@@ -638,7 +640,7 @@ impl Emitter<'_> {
 
     #[cfg(feature = "images")]
     if let BackgroundImage::Url(url) = image {
-      let Ok(source) = resolve_image(url, &node.context) else {
+      let Ok(source) = resolve_image(url, &node.context.resources) else {
         return;
       };
       #[cfg(feature = "svg")]
@@ -1084,7 +1086,7 @@ impl Emitter<'_> {
   fn emit_image(
     &self,
     image: &ImageData,
-    context: &RenderContext,
+    context: &BoxStyle,
     frame: BoxFrame,
     surface: &mut Surface,
   ) {
@@ -1210,7 +1212,7 @@ impl Emitter<'_> {
   fn draw_svg(
     &self,
     svg: &SvgSource,
-    context: &RenderContext,
+    context: &BoxStyle,
     at: Point<f32>,
     viewport: Size<f32>,
     size: Size<f32>,
@@ -1298,8 +1300,8 @@ impl Emitter<'_> {
     frame: BoxFrame,
     surface: &mut Surface,
   ) -> Result<(), PdfError> {
-    visit_inline_layout((node, content), frame.layout, |painted, font_style| {
-      self.draw_runs(node, painted, frame, font_style, surface);
+    visit_inline_layout((node, content), frame.layout, |painted| {
+      self.draw_runs(node, painted, frame, surface);
 
       if let OwnContent::Inline(..) = content {
         self.emit_inline_boxes(node, painted, frame, surface);
@@ -1315,7 +1317,6 @@ impl Emitter<'_> {
     node: &RenderNode,
     painted: &PaintedInline<'_>,
     frame: BoxFrame,
-    font_style: &SizedFontStyle,
     surface: &mut Surface,
   ) {
     let frame = painted.frame(frame.origin);
@@ -1327,13 +1328,10 @@ impl Emitter<'_> {
       text: Some(painted.text()),
       shadow: None,
       through: None,
-      content: Some(PaintedContent {
-        owner: node,
-        spans: &painted.spans,
-      }),
+      content: Some(node),
     };
 
-    lines.paint(&painted.spans, font_style, frame, &mut device);
+    lines.paint(frame, &mut device);
   }
 
   /// Paints the inline layout's replaced boxes.
@@ -1352,17 +1350,8 @@ impl Emitter<'_> {
     // Marked content does not nest, so each box takes the caller's region over and hands it back.
     let owner_tagged = self.tagged && draws(&OwnContent::of(owner));
 
-    for positioned in painted
-      .runs
-      .inline_boxes
-      .iter()
-      .filter(|positioned| positioned.kind == InlineBoxKind::InFlow)
-    {
-      let Some(ProcessedInlineSpan::Box(item)) = painted.spans.get(positioned.id as usize) else {
-        continue;
-      };
-      let node = item.render_node;
-
+    for (positioned, replaced) in painted.replaced_boxes() {
+      let node = replaced.node;
       // An in-flow box belongs to the page that owns its line, like the glyph
       // runs beside it.
       if positioned.line_baseline.is_some_and(|baseline| {
@@ -1377,10 +1366,6 @@ impl Emitter<'_> {
       }) {
         continue;
       }
-      let Some(replaced) = resolve_inline_box(positioned, item, layout) else {
-        continue;
-      };
-
       // The opacity and `filter` `emit_box` would apply.
       let opacity = node.context.style.svg_data.opacity.0;
       let faded = opacity < 1.0;
@@ -1459,9 +1444,8 @@ impl Emitter<'_> {
     );
   }
 
-  /// Opens the marked-content region a node's own content draws in: an
-  /// artifact for a decorative image, otherwise a region recorded at `path`.
-  fn start_node_region(&self, node: &RenderNode, path: Option<&[usize]>, surface: &mut Surface) {
+  /// Opens the marked-content region for a box or a decorative image.
+  fn start_tagged_node(&self, node: &RenderNode, surface: &mut Surface) {
     // An image in `content` is one box of it, and another may have read the alternative.
     let reads_nothing = match &node.alternative_text {
       Some(alternative) if is_image(node) => {
@@ -1478,61 +1462,26 @@ impl Emitter<'_> {
     let Some(tags) = self.tags() else {
       return;
     };
-    // Only a marker is placed by its path, and looking one up walks the tree.
-    let path = (node.origin == NodeOrigin::Marker)
-      .then(|| {
-        path
-          .map(Cow::Borrowed)
-          .or_else(|| self.scene.root.path_to(node).map(Cow::Owned))
-      })
-      .flatten();
-
-    if let Some(path) = &path
-      && let Some((_, owner_path)) = path.split_last()
-    {
-      if let Some(owner) = self
+    if node.origin == NodeOrigin::Marker {
+      let mut parent = None;
+      let mut item = None;
+      for ancestor in self
         .scene
         .root
-        .node_at_path(self.marker_tag_target(owner_path))
+        .box_path(node.order)
+        .take_while(|ancestor| ancestor.order != node.order)
       {
-        tags
-          .borrow_mut()
-          .record_label(owner.context.box_id(), identifier);
+        parent = Some(ancestor);
+        if ancestor.context.style.base_data.display == Display::ListItem {
+          item = parent;
+        }
       }
-    } else {
-      tags.borrow_mut().record(node.context.box_id(), identifier);
-    }
-  }
-
-  /// Opens the region for a node the paint list never visited, so its content
-  /// still reaches the structure tree.
-  fn start_tagged_node(&self, node: &RenderNode, surface: &mut Surface) {
-    self.start_node_region(node, None, surface);
-  }
-
-  /// The nearest list item holding the box at `owner_path`, whose `Lbl` holds its marker.
-  fn marker_tag_target<'p>(&self, owner_path: &'p [usize]) -> &'p [usize] {
-    let mut current: &RenderNode = self.scene.root;
-    let mut length = owner_path.len();
-
-    for (depth, index) in owner_path.iter().enumerate() {
-      if current.context.style.base_data.display == Display::ListItem {
-        length = depth;
+      if let Some(owner) = item.or(parent) {
+        tags.borrow_mut().record_label(owner.order, identifier);
+        return;
       }
-      let Some(child) = current
-        .children
-        .as_deref()
-        .and_then(|children| children.get(*index))
-      else {
-        break;
-      };
-      current = child;
     }
-    if current.context.style.base_data.display == Display::ListItem {
-      length = owner_path.len();
-    }
-
-    &owner_path[..length]
+    tags.borrow_mut().record(node.order, identifier);
   }
 
   /// One layer as a pattern glyphs can be filled with, over a box whose border box sits at
@@ -1641,7 +1590,7 @@ impl Emitter<'_> {
   /// no glyphs, no font, or this page does not show it in its block at `line_y`.
   fn glyph_run<'r>(
     &self,
-    run: &PositionedInlineRun,
+    run: &TextFragment<'_>,
     text: Option<&'r str>,
     frame: BoxFrame,
     line_y: f32,
@@ -1650,27 +1599,22 @@ impl Emitter<'_> {
       layout,
       origin: Point { x, y },
     } = frame;
-    let shaped = &run.glyph_run;
 
     // A zero-sized run shows nothing, and its glyph positions divide by the size.
-    if shaped.glyphs.is_empty() || shaped.font_size == 0.0 {
+    if run.glyphs().len() == 0 || run.font_size == 0.0 {
       return None;
     }
-    let font = self.cached_font(shaped)?;
-    let offset = run.glyph_offset(layout);
+    let font = self.cached_font(run)?;
+    let offset = layout.content_box_offset();
     let item = LineItem::of_run(run, layout)?.below(line_y);
 
     if !self.window.shows_line_item(item) {
       return None;
     }
     let text = text
-      .and_then(|text| text.get(shaped.text_range.clone()))
+      .and_then(|text| text.get(run.text_range.clone()))
       .unwrap_or_default();
-    let glyphs = run_glyphs(
-      shaped,
-      text,
-      &mut self.document.issues.borrow_mut().uncovered,
-    );
+    let glyphs = run_glyphs(run, text, &mut self.document.issues.borrow_mut().uncovered);
 
     Some(GlyphRun {
       font,
@@ -1683,7 +1627,12 @@ impl Emitter<'_> {
 
   /// Shears the text about the run's baseline for faux oblique. Approximate: raster shears each
   /// glyph about its own origin.
-  fn push_oblique(&self, shaped: &ShapedRun, origin: Point<f32>, surface: &mut Surface) -> bool {
+  fn push_oblique(
+    &self,
+    shaped: &TextFragment<'_>,
+    origin: Point<f32>,
+    surface: &mut Surface,
+  ) -> bool {
     let Some(degrees) = shaped.synthetic_skew else {
       return false;
     };
@@ -1702,7 +1651,7 @@ impl Emitter<'_> {
 
   /// A writer font for a run's backing blob, instanced at the run's variation
   /// coordinates, sharing the blob's bytes.
-  fn cached_font(&self, shaped: &ShapedRun) -> Option<Font> {
+  fn cached_font(&self, shaped: &TextFragment<'_>) -> Option<Font> {
     let key = (
       shaped.font_id(),
       shaped.font_index,
@@ -1858,10 +1807,7 @@ impl<'a> ChunkWriter<'_, 'a, '_> {
       ChunkPart::InlineOutlines(range) => {
         let font_style = resolved.content.font_style(&node.context);
 
-        if let Some(outlines) = resolved
-          .content
-          .inline_outlines(&font_style, frame.layout, range)
-        {
+        if let Some(outlines) = resolved.content.inline_outlines(&font_style, range) {
           emitter.paint_inline_outlines(&outlines, frame, surface);
         }
         Ok(())
@@ -1968,7 +1914,7 @@ impl PropertySink for ChunkWriter<'_, '_, '_> {
     let mut pushed = 0;
 
     if let Some(owner) = self.owners[id.index()]
-      && let Some(node) = self.emitter.scene.root.node_at_path(&owner.path)
+      && let Some(node) = owner.resolve(self.emitter.scene.root)
     {
       let style = &node.context.style;
 
@@ -2407,13 +2353,7 @@ struct TextDevice<'e, 'x, 's, 'a> {
   /// in place of its own paint.
   through: Option<Rc<[GlyphBackground]>>,
   /// Where the glyphs come from, unless they only draw a mask.
-  content: Option<PaintedContent<'e>>,
-}
-
-/// The inline content a [`TextDevice`] paints for `owner`.
-struct PaintedContent<'e> {
-  owner: &'e RenderNode,
-  spans: &'e [ProcessedInlineSpan<'e>],
+  content: Option<&'e RenderNode>,
 }
 
 impl TextDevice<'_, '_, '_, '_> {
@@ -2486,22 +2426,24 @@ impl TextDevice<'_, '_, '_, '_> {
   }
 
   /// A run's visible `-webkit-text-stroke`, in `color` when a shadow recolours it.
-  fn text_stroke(&self, shaped: &ShapedRun, color: Option<Color>) -> Option<Stroke> {
-    let brush = &shaped.brush;
+  fn text_stroke(&self, shaped: &TextFragment<'_>, color: Option<Color>) -> Option<Stroke> {
+    let text_style = &shaped.style;
 
-    if brush.stroke_width <= 0.0 || brush.stroke_color.0[3] == 0 {
+    if text_style.stroke_width <= 0.0 || text_style.text_stroke_color.0[3] == 0 {
       return None;
     }
 
     let stroke_fill = fill_from_rgba(
-      self.emitter.filtered(color.unwrap_or(brush.stroke_color)),
+      self
+        .emitter
+        .filtered(color.unwrap_or(text_style.text_stroke_color)),
       1.0,
     );
 
     Some(Stroke::solid(
       stroke_fill.paint,
       stroke_fill.opacity,
-      brush.stroke_width,
+      text_style.stroke_width,
     ))
   }
 }
@@ -2702,7 +2644,7 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
   fn draw_image_glyph(&mut self, _: &ImageGlyph, _: Size<f32>, _: GlyphFill, _: Affine) {}
 
   /// Writes the text only when the run holds the text layer's copy.
-  fn write_hidden_text(&mut self, run: &PositionedInlineRun, frame: BoxFrame) {
+  fn write_hidden_text(&mut self, run: &TextFragment<'_>, frame: BoxFrame) {
     let Some(GlyphRun {
       font,
       text,
@@ -2718,24 +2660,15 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 
     if owned {
       self.read_run(run, true, |device| {
-        device.device.surface.draw_invisible_glyphs(
-          origin,
-          &glyphs,
-          font,
-          &text,
-          run.glyph_run.font_size,
-        );
+        device
+          .device
+          .surface
+          .draw_invisible_glyphs(origin, &glyphs, font, &text, run.font_size);
       });
     }
   }
 
-  fn draw_glyph_run(
-    &mut self,
-    run: &PositionedInlineRun,
-    _style: &SizedFontStyle,
-    fill: GlyphFill,
-    frame: BoxFrame,
-  ) {
+  fn draw_glyph_run(&mut self, run: &TextFragment<'_>, fill: GlyphFill, frame: BoxFrame) {
     let (fills, with_paint) = match (fill, &self.through) {
       (GlyphFill::Mask, Some(through)) => (Some(Rc::clone(through)), false),
       (GlyphFill::Text | GlyphFill::Mask, _) => (None, true),
@@ -2773,19 +2706,13 @@ impl GlyphDevice for TextDevice<'_, '_, '_, '_> {
 impl TextDevice<'_, '_, '_, '_> {
   /// Runs `draw`, which draws `run`, read as the alternative text of the run's content: an empty
   /// one makes the run an artifact. Only a run that `speaks` carries it, so a shadow does not.
-  fn read_run(&mut self, run: &PositionedInlineRun, speaks: bool, draw: impl FnOnce(&mut Self)) {
+  fn read_run(&mut self, run: &TextFragment<'_>, speaks: bool, draw: impl FnOnce(&mut Self)) {
     let emitter = self.emitter;
-    let alternative = self.content.as_ref().and_then(|content| {
-      let id = run.glyph_run.brush.source_span_id?;
-      let ProcessedInlineSpan::Text {
-        alternative_text, ..
-      } = content.spans.get(id as usize)?
-      else {
-        return None;
-      };
-
-      Some((content.owner, alternative_text.as_ref()?))
-    });
+    let alternative = self.content.zip(
+      run
+        .text_node()
+        .and_then(|node| node.alternative_text.as_ref()),
+    );
     let Some((owner, alternative)) = alternative.filter(|_| emitter.tagged) else {
       return draw(self);
     };
@@ -2817,7 +2744,7 @@ impl TextDevice<'_, '_, '_, '_> {
   /// `with_paint`, or their shadow while one is open.
   fn paint_glyph_run(
     &mut self,
-    run: &PositionedInlineRun,
+    run: &TextFragment<'_>,
     frame: BoxFrame,
     fills: &[GlyphBackground],
     with_paint: bool,
@@ -2841,11 +2768,10 @@ impl TextDevice<'_, '_, '_, '_> {
     else {
       return;
     };
-    let shaped = &run.glyph_run;
     let shadow_color = self.shadow.map(|shadow| shadow.color);
     let rgba = self
       .emitter
-      .filtered(shadow_color.unwrap_or(shaped.brush.color));
+      .filtered(shadow_color.unwrap_or(run.style.color));
     let paint = fill_from_rgba(rgba, 1.0);
     let colors = shadow_color.map(|_| {
       ColorGlyphs::of(
@@ -2863,14 +2789,14 @@ impl TextDevice<'_, '_, '_, '_> {
         .collect(),
       None => glyphs,
     };
-    let text_stroke = self.text_stroke(shaped, shadow_color);
+    let text_stroke = self.text_stroke(run, shadow_color);
     let stroke = text_stroke
       .clone()
-      .or_else(|| synthetic_stroke(shaped, &paint));
+      .or_else(|| synthetic_stroke(run, &paint));
     // Without a shadow, the fill and the text stroke paint as separate passes over the run.
     let text_stroke = text_stroke.filter(|_| shadow_color.is_none());
     let surface = &mut *self.device.surface;
-    let oblique = self.emitter.push_oblique(shaped, origin, surface);
+    let oblique = self.emitter.push_oblique(run, origin, surface);
 
     // Outlined, so the text layer holds the text once.
     if shadow_color.is_none() {
@@ -2879,8 +2805,8 @@ impl TextDevice<'_, '_, '_, '_> {
           surface.push_clip_path(clip, &FillRule::NonZero);
         }
         surface.set_fill(Some(background.fill.clone()));
-        surface.set_stroke(background_stroke(shaped, &background.fill));
-        surface.draw_glyphs(origin, &glyphs, font.clone(), &text, shaped.font_size, true);
+        surface.set_stroke(background_stroke(run, &background.fill));
+        surface.draw_glyphs(origin, &glyphs, font.clone(), &text, run.font_size, true);
         if background.clip.is_some() {
           surface.pop();
         }
@@ -2914,7 +2840,7 @@ impl TextDevice<'_, '_, '_, '_> {
               stroke.outline.line_join = LineJoin::Round;
               stroke
             }));
-            surface.draw_glyphs(origin, &glyphs, font.clone(), &text, shaped.font_size, true);
+            surface.draw_glyphs(origin, &glyphs, font.clone(), &text, run.font_size, true);
             if let Some(colors) = &colors {
               colors.draw_outlines(surface);
             }
@@ -2936,19 +2862,18 @@ impl TextDevice<'_, '_, '_, '_> {
         None => match text_stroke {
           Some(text_stroke) => {
             // The stroke pass is outlined, so the text layer holds the text once.
-            for phase in shaped.brush.paint_order.text_phases() {
+            for phase in run
+              .style
+              .parent
+              .svg_inherited_data
+              .paint_order
+              .text_phases()
+            {
               match phase {
                 PaintPhase::Fill => {
                   surface.set_fill(Some(paint.clone()));
-                  surface.set_stroke(synthetic_stroke(shaped, &paint));
-                  surface.draw_glyphs(
-                    origin,
-                    &glyphs,
-                    font.clone(),
-                    &text,
-                    shaped.font_size,
-                    !owned,
-                  );
+                  surface.set_stroke(synthetic_stroke(run, &paint));
+                  surface.draw_glyphs(origin, &glyphs, font.clone(), &text, run.font_size, !owned);
                 }
                 PaintPhase::Stroke => {
                   // An outlined color or bitmap glyph would paint its layers or image again.
@@ -2960,14 +2885,7 @@ impl TextDevice<'_, '_, '_, '_> {
 
                   surface.set_fill(None);
                   surface.set_stroke(Some(text_stroke.clone()));
-                  surface.draw_glyphs(
-                    origin,
-                    &outlines,
-                    font.clone(),
-                    &text,
-                    shaped.font_size,
-                    true,
-                  );
+                  surface.draw_glyphs(origin, &outlines, font.clone(), &text, run.font_size, true);
                 }
                 PaintPhase::Markers => {}
               }
@@ -2981,7 +2899,7 @@ impl TextDevice<'_, '_, '_, '_> {
               &glyphs,
               font,
               &text,
-              shaped.font_size,
+              run.font_size,
               shadow_color.is_some() || !owned,
             );
             if let Some(colors) = &colors {
@@ -3181,7 +3099,7 @@ fn image_label(src: &ImageSourceInput) -> &str {
 
 /// The source of `image` and its size, `None` when it is not loaded or has no size.
 #[cfg(feature = "images")]
-fn drawn_source(image: &ImageData, context: &RenderContext) -> Option<(ImageSource, (f32, f32))> {
+fn drawn_source(image: &ImageData, context: &BoxStyle) -> Option<(ImageSource, (f32, f32))> {
   let source = image.src.resolve(context).ok()?;
   let (width, height) = source.size(&context.sizing);
 
@@ -3212,16 +3130,16 @@ fn decorative_image(node: &RenderNode) -> bool {
 
 /// The stroke that fakes bold for a face with no weight of its own to reach, at the width the
 /// raster renderer emboldens with.
-fn background_stroke(shaped: &ShapedRun, fill: &Fill) -> Option<Stroke> {
+fn background_stroke(shaped: &TextFragment<'_>, fill: &Fill) -> Option<Stroke> {
   let width = shaped
     .synthetic_bold
     .unwrap_or(0.0)
-    .max(shaped.brush.stroke_width);
+    .max(shaped.style.stroke_width);
 
   (width > 0.0).then(|| Stroke::solid(fill.paint.clone(), fill.opacity, width))
 }
 
-fn synthetic_stroke(shaped: &ShapedRun, fill: &Fill) -> Option<Stroke> {
+fn synthetic_stroke(shaped: &TextFragment<'_>, fill: &Fill) -> Option<Stroke> {
   // A colour's alpha lives in the fill's opacity, not its paint, so a stroke
   // built from the paint alone comes out fully opaque.
   Some(Stroke::solid(

@@ -2,7 +2,7 @@
 //! (`third_party/blink/renderer/core/paint/box_background_paint_context.cc`).
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{
     background_image_geometry::{BackgroundLayer, BoxBackgroundPaintContext, FillLayers},
@@ -34,7 +34,7 @@ impl BackgroundClipArea {
   /// The area the box at `layout`, snapped to `snapped`, clips its background to, its corners
   /// from `border`, relative to the snapped box.
   pub fn new(
-    context: &RenderContext,
+    context: &ResolvedStyle,
     layout: ComputedLayout,
     border: BorderProperties,
     snapped: &SnappedBox,
@@ -187,7 +187,7 @@ fn clips_in_layer(
   has_color: bool,
   images: &[BackgroundImage],
   fill_layers: &FillLayers,
-  context: &RenderContext,
+  context: &BoxStyle,
 ) -> bool {
   let BackgroundClipArea::BorderBox(border) = clip else {
     return false;
@@ -208,7 +208,7 @@ impl<'c> BoxBackground<'c> {
   /// Resolves the background of the box at `layout`, its corners from `border`, its border box at
   /// `paint_offset` in the space its background snaps to pixels in.
   pub fn new(
-    context: &'c RenderContext,
+    context: &'c BoxStyle,
     layout: ComputedLayout,
     border: BorderProperties,
     paint_offset: Point<f32>,
@@ -224,7 +224,7 @@ impl<'c> BoxBackground<'c> {
   /// Resolves the background of `fragment`, its corners from `border`, its border box at
   /// `paint_offset` in the space its background snaps to pixels in.
   pub(crate) fn of_fragment(
-    context: &'c RenderContext,
+    context: &'c BoxStyle,
     fragment: StitchedFragment,
     border: BorderProperties,
     paint_offset: Point<f32>,
@@ -244,7 +244,7 @@ impl<'c> BoxBackground<'c> {
   /// Resolves the background the `canvas` paints for `root`, the root element's box, both placed in
   /// the space the background snaps to pixels in.
   pub(crate) fn canvas(
-    context: &'c RenderContext,
+    context: &'c BoxStyle,
     canvas: ComputedLayout,
     root: StitchedFragment,
   ) -> Self {
@@ -258,7 +258,7 @@ impl<'c> BoxBackground<'c> {
   }
 
   fn positioned(
-    context: &'c RenderContext,
+    context: &'c BoxStyle,
     layout: ComputedLayout,
     border: BorderProperties,
     paint_offset: Point<f32>,
@@ -292,7 +292,7 @@ impl<'c> BoxBackground<'c> {
   /// The `mask-image` layers of the box at `layout`, painted over its border box inside the
   /// corners of `border`.
   pub fn mask(
-    context: &'c RenderContext,
+    context: &'c BoxStyle,
     layout: ComputedLayout,
     border: BorderProperties,
     paint_offset: Point<f32>,

@@ -209,7 +209,7 @@ use crate::{
   window::{ContentWindow, Window},
   writer::{
     Document, SerializeSettings, configure::Configuration, destination::XyzDestination,
-    page::PageSettings,
+    page::PageSettings, tagging::TagId,
   },
 };
 
@@ -395,7 +395,7 @@ fn render_settling(
     pdf.set_outline(
       rendered
         .summary()
-        .outline(|heading| rendered.destination(heading.top, &heading.path)),
+        .outline(|heading| rendered.destination(heading.top, &heading.id)),
     );
   }
   if let Some(collector) = &state.tags {
@@ -480,10 +480,10 @@ impl Rendered {
     }
   }
 
-  fn destination(&self, top: f32, path: &[usize]) -> Option<XyzDestination> {
+  fn destination(&self, top: f32, id: &TagId) -> Option<XyzDestination> {
     match self {
-      Self::Paged(plan) => plan.destination(top, path),
-      Self::Single(page) => Some(page.destination(top, path)),
+      Self::Paged(plan) => plan.destination(top, id),
+      Self::Single(page) => Some(page.destination(top, id)),
     }
   }
 }
@@ -546,18 +546,18 @@ impl SinglePage {
           .summary
           .anchors
           .get(id)
-          .map(|anchor| rendered.destination(anchor.top, &anchor.path))
+          .map(|anchor| rendered.destination(anchor.top, &anchor.id))
       },
     );
     page.finish();
     Ok(rendered)
   }
 
-  fn destination(&self, top: f32, path: &[usize]) -> XyzDestination {
+  fn destination(&self, top: f32, id: &TagId) -> XyzDestination {
     xyz_destination(
       0,
       Point::new(0.0, top.max(0.0) * PT_PER_PX),
-      path,
+      id,
       self.structural,
     )
   }

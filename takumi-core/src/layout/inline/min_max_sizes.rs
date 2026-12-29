@@ -14,10 +14,7 @@ use super::{
   line_info::{LineInfo, is_hanging_space},
 };
 use crate::{
-  fonts::{
-    font_height::FontHeight,
-    shaping::{shape_result::ShapeResult, shape_result_view::ShapeResultView},
-  },
+  fonts::{font_height::FontHeight, shaping::shape_result::ShapeResult},
   layout::{
     constraint_space::ConstraintSpace,
     exclusions::{exclusion_space::ExclusionSpace, layout_opportunity::LineLayoutOpportunity},
@@ -29,58 +26,6 @@ use crate::{
   style::Direction as TextDirection,
   text::character::SOFT_HYPHEN,
 };
-
-/// Blink's `InlineNode::FloatingObject`: a float on a line, by its margin box's max-content size.
-struct FloatingObject {
-  float: Float,
-  clear: Clear,
-  inline_max_size_with_margin: LayoutUnit,
-}
-
-/// Blink's `FloatsMaxSize`: the floats beside each line in max-content.
-#[derive(Default)]
-struct FloatsMaxSize {
-  floats_inline_size: LayoutUnit,
-  floating_objects: Vec<FloatingObject>,
-}
-
-impl FloatsMaxSize {
-  /// Blink's `ComputeMaxSizeForLine`.
-  fn compute_max_size_for_line(
-    &mut self,
-    line_inline_size: LayoutUnit,
-    mut max_inline_size: LayoutUnit,
-  ) -> LayoutUnit {
-    if self.floating_objects.is_empty() {
-      return max_inline_size.max(line_inline_size);
-    }
-
-    let mut previous_float_type = Float::None;
-
-    for floating_object in &self.floating_objects {
-      let clears_previous = matches!(
-        (previous_float_type, floating_object.clear),
-        (Float::Left, Clear::Both | Clear::Left) | (Float::Right, Clear::Both | Clear::Right)
-      );
-
-      if clears_previous {
-        max_inline_size = max_inline_size.max(line_inline_size + self.floats_inline_size);
-        self.floats_inline_size = LayoutUnit::ZERO;
-      }
-
-      // A float that negative margins move outside the content box takes no room.
-      self.floats_inline_size += floating_object
-        .inline_max_size_with_margin
-        .clamp_negative_to_zero();
-      previous_float_type = floating_object.float;
-    }
-
-    max_inline_size = max_inline_size.max(line_inline_size + self.floats_inline_size);
-    self.floats_inline_size = LayoutUnit::ZERO;
-    self.floating_objects.clear();
-    max_inline_size
-  }
-}
 
 impl<'c> InlineNode<'c> {
   /// A single text item whose unbroken width is its shape's width.
@@ -122,10 +67,10 @@ impl<'c> InlineNode<'c> {
     if self.should_apply_text_fit(data) || self.block.context.style.line_clamp().is_some() {
       return None;
     }
-    let mut state = InlineBoxState::new(0, &self.block.context, &data.fonts);
+    let mut state = InlineBoxState::new(0, &self.block.context);
     state.compute_text_metrics(None);
     if state.include_used_fonts {
-      state.accumulate_used_fonts(&ShapeResultView::create_from_result(shape), 1.0);
+      state.accumulate_used_fonts(shape.run_fonts(), 1.0);
     }
     Some(state.metrics)
   }
@@ -174,8 +119,9 @@ impl<'c> InlineNode<'c> {
     let space = ConstraintSpace::new(None, direction);
     let leading_floats = LeadingFloats::default();
     let mut exclusion_space = ExclusionSpace::default();
-    // Each line's inline size and the floats on it, which take no part in breaking it.
-    let mut lines: Vec<(LayoutUnit, Vec<&'c RenderNode>)> = Vec::new();
+    let mut result = LayoutUnit::ZERO;
+    // Float sizes need the layout object borrowed by the breaker.
+    let mut float_lines = Vec::new();
     let mut line_breaker = LineBreaker::new(
       self,
       items_data,
@@ -197,14 +143,18 @@ impl<'c> InlineNode<'c> {
         break;
       }
 
-      let floats = line_info
+      let floats: Vec<_> = line_info
         .results
         .iter()
         .filter(|item_result| item_result.item.item_type == InlineItemType::Floating)
         .filter_map(|item_result| item_result.item.layout_object.map(LayoutObject::node))
         .collect();
 
-      lines.push((line_info.width(), floats));
+      if floats.is_empty() {
+        result = result.max(line_info.width());
+      } else {
+        float_lines.push((line_info.width(), floats));
+      }
 
       if line_breaker.is_finished() {
         break;
@@ -213,30 +163,31 @@ impl<'c> InlineNode<'c> {
 
     drop(line_breaker);
 
-    let mut floats_max_size = FloatsMaxSize::default();
-    let mut result = LayoutUnit::ZERO;
-
-    for (inline_size, floats) in lines {
-      for float_node in floats {
-        let (min_size, max_size) = atomic_inline.min_max_sizes(float_node);
-        let inline_margins = float_inline_margins(float_node, direction);
-        let float_style = &float_node.context.style.base_data;
-
+    // Blink's `FloatsMaxSize::ComputeMaxSizeForLine`. A clear starts a new group of floats.
+    for (inline_size, floats) in float_lines {
+      let mut previous = Float::None;
+      let mut width = LayoutUnit::ZERO;
+      for node in floats {
+        let (min_size, max_size) = atomic_inline.min_max_sizes(node);
+        let margins = float_inline_margins(node, direction);
         if mode == LineBreakerMode::MinContent {
-          result = result.max(min_size + inline_margins);
+          result = result.max(min_size + margins);
+          continue;
         }
 
-        floats_max_size.floating_objects.push(FloatingObject {
-          float: float_style.float.resolve(direction),
-          clear: float_style.clear.resolve(direction),
-          inline_max_size_with_margin: max_size + inline_margins,
-        });
-      }
+        let style = &node.context.style.base_data;
+        if matches!(
+          (previous, style.clear.resolve(direction)),
+          (Float::Left, Clear::Both | Clear::Left) | (Float::Right, Clear::Both | Clear::Right)
+        ) {
+          result = result.max(inline_size + width);
+          width = LayoutUnit::ZERO;
+        }
 
-      result = match mode {
-        LineBreakerMode::MinContent => result.max(inline_size),
-        _ => floats_max_size.compute_max_size_for_line(inline_size, result),
-      };
+        width += (max_size + margins).clamp_negative_to_zero();
+        previous = style.float.resolve(direction);
+      }
+      result = result.max(inline_size + width);
     }
 
     result

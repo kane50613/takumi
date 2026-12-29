@@ -7,7 +7,7 @@ use std::{cell::RefCell, sync::Arc};
 use rustc_hash::FxHashMap;
 #[cfg(feature = "images")]
 use takumi_core::{
-  context::RenderContext,
+  context::BoxStyle,
   resources::{
     image::{ImageError, ImageSource, RenderedImage},
     image_buffer::{ImageBuffer, demultiply_pixel},
@@ -86,7 +86,7 @@ fn undrawable_reason(filtered: bool, error: &ImageError) -> String {
 #[cfg(feature = "images")]
 pub(crate) fn rasterized_image(
   source: &ImageSource,
-  context: &RenderContext,
+  context: &BoxStyle,
   filter: Option<&ColorFilter>,
 ) -> Result<Option<PdfImage>, String> {
   if filter.is_none()
@@ -119,7 +119,7 @@ pub(crate) fn rasterized_image(
     RenderedImage::Sampled { source, .. } => source.as_ref(),
   };
 
-  let image = context.cache().encoded_image(
+  let image = context.resources.cache().encoded_image(
     buffer,
     filter.map(ColorFilter::key).unwrap_or_default(),
     || {
@@ -176,7 +176,7 @@ impl RasterizedImages {
     &self,
     src: &Arc<str>,
     source: &ImageSource,
-    context: &RenderContext,
+    context: &BoxStyle,
     filter: Option<&ColorFilter>,
   ) -> Result<Option<PdfImage>, String> {
     let key = RasterKey {

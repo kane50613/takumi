@@ -12,14 +12,13 @@ use super::{
   record::Recorder,
 };
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   error::{Error, Result},
-  font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Size},
   layout::{
     background_image_geometry::{BoxBackgroundPaintContext, FillLayers},
-    inline::{InlineBackgroundFragment, InlineBoxKind, ProcessedInlineSpan},
-    inline_box::{ReplacedInlineBox, resolve_inline_box},
+    inline::InlineBackgroundFragment,
+    inline_box::ReplacedInlineBox,
     node::{ImageData, ImageSourceInput},
     tree::RenderNode,
   },
@@ -42,9 +41,7 @@ use rustc_hash::FxHashMap;
 struct InlineText<'t> {
   block: &'t RenderNode,
   block_path: &'t [usize],
-  painted: &'t PaintedInline<'t>,
   lines: &'t InlineLines<'t>,
-  font_style: &'t SizedFontStyle<'t>,
   /// Maps the block's border box onto the page.
   transform: Affine,
   /// The block, at its border box's origin.
@@ -94,9 +91,9 @@ impl Walker {
   pub(super) fn scene(&mut self, scene: &Scene, prefix: &[usize]) -> Result<()> {
     let chunks = PaintChunk::in_paint_order(&scene.contexts);
     let owners = PaintChunk::effect_owners(&chunks, &scene.properties);
-    let paints: FxHashMap<&[usize], &NodePaint> = chunks
+    let paints: FxHashMap<usize, &NodePaint> = chunks
       .iter()
-      .map(|chunk| (chunk.node.path.as_slice(), chunk.node))
+      .map(|chunk| (chunk.node.subtree.start, chunk.node))
       .collect();
     let mut conversion = ConversionContext::new(&scene.properties);
     let mut writer = StepWriter {
@@ -318,32 +315,25 @@ impl Walker {
     };
     let painted = painted?;
 
-    self.text(placed, block, &painted, &font_style);
+    self.text(placed, block, &painted);
 
     if !matches!(content, OwnContent::Inline(..)) {
       return Ok(());
     }
 
-    for inline_box in painted
-      .runs
-      .inline_boxes
-      .iter()
-      .filter(|inline_box| inline_box.kind == InlineBoxKind::InFlow)
-    {
-      let Some(ProcessedInlineSpan::Box(item)) = painted.spans.get(inline_box.id as usize) else {
-        continue;
-      };
-      let Some(relative) = node.path_to(item.render_node) else {
-        continue;
-      };
-      let Some(ReplacedInlineBox {
-        node,
-        layout,
+    for (
+      _,
+      ReplacedInlineBox {
+        node: child,
         offset,
-      }) = resolve_inline_box(inline_box, item, layout)
-      else {
+        layout,
+      },
+    ) in painted.replaced_boxes()
+    {
+      let Some(relative) = node.path_to(child) else {
         continue;
       };
+      let node = child;
       let box_path = [path, &relative].concat();
 
       let local = node.context.style.local_transform(
@@ -410,14 +400,12 @@ impl Walker {
   }
 
   /// Records the inline content `painted` the box at `placed` paints of the block `block` at
-  /// `block_path`: each span fragment with a background or border as a box, then the text, in the
-  /// style `font_style`.
+  /// `block_path`: each span fragment with a background or border as a box, then the text.
   fn text(
     &mut self,
     placed: Placed<'_>,
     (block, block_path): (&RenderNode, &[usize]),
     painted: &PaintedInline<'_>,
-    font_style: &SizedFontStyle,
   ) {
     let lines = painted.lines(|_| true);
     let (transform, frame) = painted.block_placement(placed.transform);
@@ -425,9 +413,7 @@ impl Walker {
     let inline = InlineText {
       block,
       block_path,
-      painted,
       lines: &lines,
-      font_style,
       transform,
       frame,
       baselines: &baselines,
@@ -435,7 +421,7 @@ impl Walker {
     let mut fragments = Vec::new();
 
     for &fragment in lines.background_fragments() {
-      let parent = enclosing_fragment(fragment, &fragments).unwrap_or(placed.parent);
+      let parent = enclosing_fragment(block, fragment, &fragments).unwrap_or(placed.parent);
 
       if let Some(id) = self.inline_fragment(&inline, fragment, parent) {
         fragments.push((fragment, id));
@@ -459,9 +445,7 @@ impl Walker {
     let InlineText {
       block,
       block_path,
-      painted,
       lines,
-      font_style,
       transform,
       frame,
       ..
@@ -472,8 +456,6 @@ impl Walker {
     // The fragment draws at the block's origin, so shift the frame to put it at its own.
     lines.paint_background(
       fragment,
-      &painted.spans,
-      font_style,
       BoxFrame::new(frame.layout, Point::new(-fragment.x, -fragment.y)),
       &mut recorder,
     );
@@ -540,7 +522,7 @@ impl Walker {
     parent: usize,
   ) {
     let font_style = content.font_style(&node.context);
-    let Some(outlines) = content.inline_outlines(&font_style, layout, range) else {
+    let Some(outlines) = content.inline_outlines(&font_style, range) else {
       return;
     };
     let mut recorder = Recorder::new(transform);
@@ -587,21 +569,17 @@ impl Walker {
     let InlineText {
       block,
       block_path,
-      painted,
       lines,
-      font_style,
       transform,
       frame,
       baselines,
     } = *inline;
     let layout = frame.layout;
-    let spans = &painted.spans;
-    let text = painted.text();
     let context = &block.context;
     let runs = lines.runs();
     let mut recorder = Recorder::text(transform, runs.iter().map(|run| run.index).collect());
 
-    lines.paint_glyphs(spans, font_style, frame, &mut recorder);
+    lines.paint_glyphs(frame, &mut recorder);
 
     let drawables = recorder.finish();
 
@@ -612,35 +590,33 @@ impl Walker {
     let text_runs = runs
       .iter()
       .map(|run| {
-        let shaped = &run.glyph_run;
         let origin = run.origin(layout);
         let line_scale = run.transform(Affine::IDENTITY);
-        let style = run.style(spans).unwrap_or(font_style);
+        let style = &run.style;
 
         TextRun {
-          text: run.text(text, spans),
-          element: ElementInfo::authored(block, run.element(spans), block_path),
+          text: run.text(),
+          element: ElementInfo::authored(block, run.element(), block_path),
           x: origin.x,
           y: origin.y,
-          width: shaped.advance,
+          width: run.advance,
           line: baselines
             .iter()
-            .position(|baseline| (baseline - shaped.baseline).abs() < 0.01)
+            .position(|baseline| (baseline - run.baseline).abs() < 0.01)
             .unwrap_or_default(),
-          ascent: shaped.metrics.ascent,
-          descent: shaped.metrics.descent,
-          font: self.fonts.intern(context.fonts(), shaped),
-          font_size: shaped.font_size,
-          line_height: shaped.metrics.line_height,
+          ascent: run.metrics.ascent,
+          descent: run.metrics.descent,
+          font: self.fonts.intern(context.resources.fonts(), run),
+          font_size: run.font_size,
+          line_height: run.metrics.line_height,
           letter_spacing: style.letter_spacing,
-          glyphs: shaped
-            .glyphs
-            .iter()
-            .zip(run.glyph_clusters(text, spans))
+          glyphs: run
+            .glyphs()
+            .zip(run.glyph_clusters())
             .map(|(glyph, cluster)| PaintGlyph {
               id: glyph.id,
-              x: glyph.x - shaped.offset,
-              y: glyph.y - shaped.baseline,
+              x: glyph.x - run.offset,
+              y: glyph.y - run.baseline,
               cluster,
             })
             .collect(),
@@ -802,9 +778,9 @@ struct StepWriter<'w, 's> {
   prefix: &'w [usize],
   owners: &'w [Option<&'s NodePaint>],
   /// Every box the chunks paint, by path.
-  paints: &'w FxHashMap<&'s [usize], &'s NodePaint>,
-  /// The node each box recorded as, by path.
-  boxes: FxHashMap<Vec<usize>, Option<usize>>,
+  paints: &'w FxHashMap<usize, &'s NodePaint>,
+  /// The node each box recorded as, by preorder.
+  boxes: FxHashMap<usize, Option<usize>>,
   /// The node each open clip or effect belongs to, when it was recorded.
   open: Vec<Option<usize>>,
   error: Option<Error>,
@@ -813,7 +789,7 @@ struct StepWriter<'w, 's> {
 impl StepWriter<'_, '_> {
   /// The node `paint` records as, recording it the first time.
   fn node(&mut self, paint: &NodePaint) -> Option<usize> {
-    if let Some(&node) = self.boxes.get(&paint.path) {
+    if let Some(&node) = self.boxes.get(&paint.subtree.start) {
       return node;
     }
 
@@ -832,7 +808,7 @@ impl StepWriter<'_, '_> {
             node,
             (layout, paint.inline_layer.is_some()),
             paint.transform,
-            [self.prefix, &paint.path].concat(),
+            [self.prefix, &paint.path_in(&scene.root)].concat(),
             text_clip.as_ref(),
             &table,
           )
@@ -843,7 +819,7 @@ impl StepWriter<'_, '_> {
         None
       });
 
-    self.boxes.insert(paint.path.clone(), node);
+    self.boxes.insert(paint.subtree.start, node);
     node
   }
 
@@ -855,7 +831,7 @@ impl StepWriter<'_, '_> {
 
     // The canvas belongs to the root element's node, recorded from the paint of its box.
     let owner = if chunk.part == ChunkPart::Canvas {
-      self.paints.get(chunk.node.path.as_slice()).copied()
+      self.paints.get(&chunk.node.subtree.start).copied()
     } else {
       Some(chunk.node)
     };
@@ -866,10 +842,9 @@ impl StepWriter<'_, '_> {
 
     match chunk.part {
       ChunkPart::Canvas => {
-        let Some(painter) = self
-          .scene
-          .root
-          .node_at_path(&chunk.node.path)
+        let Some(painter) = chunk
+          .node
+          .resolve(&self.scene.root)
           .and_then(|root| BoxPainter::of_canvas(chunk.node, root))
         else {
           return;
@@ -884,7 +859,7 @@ impl StepWriter<'_, '_> {
         walker.record_drawables(
           recorder.finish(),
           (painter.layout().size, chunk.node.transform),
-          [self.prefix, &chunk.node.path].concat(),
+          [self.prefix, &chunk.node.path_in(&self.scene.root)].concat(),
         );
       }
       ChunkPart::Decorations => {
@@ -903,10 +878,10 @@ impl StepWriter<'_, '_> {
               node: render_node,
               layout,
               transform: chunk.node.transform,
-              path: &[self.prefix, &chunk.node.path].concat(),
+              path: &[self.prefix, &chunk.node.path_in(&self.scene.root)].concat(),
               parent: node,
             },
-            OwnContent::of_paint(&self.scene.root, render_node, chunk.node),
+            OwnContent::of_paint(self.scene.view(), render_node, chunk.node),
           )
         });
 
@@ -915,10 +890,9 @@ impl StepWriter<'_, '_> {
         }
       }
       ChunkPart::CollapsedBorders => {
-        if !self
-          .scene
-          .root
-          .node_at_path(&chunk.node.path)
+        if !chunk
+          .node
+          .resolve(&self.scene.root)
           .is_some_and(RenderNode::paints_collapsed_borders)
         {
           return;
@@ -945,7 +919,7 @@ impl StepWriter<'_, '_> {
           walker.record_drawables(
             drawables,
             (size, chunk.node.transform),
-            [self.prefix, &chunk.node.path].concat(),
+            [self.prefix, &chunk.node.path_in(&self.scene.root)].concat(),
           );
         }
       }
@@ -956,7 +930,7 @@ impl StepWriter<'_, '_> {
           };
 
           walker.inline_outlines(
-            OwnContent::of_paint(&self.scene.root, render_node, chunk.node),
+            OwnContent::of_paint(self.scene.view(), render_node, chunk.node),
             (render_node, layout, range),
             chunk.node.transform,
             node,
@@ -1006,7 +980,7 @@ impl PropertySink for StepWriter<'_, '_> {
     ) {
       return;
     }
-    let owner = self.paints.get(clip.owner.as_slice()).copied();
+    let owner = self.paints.get(&clip.owner.start).copied();
 
     self.open(owner, |node| PaintStep::BeginClip { node });
   }
@@ -1045,7 +1019,7 @@ pub(super) fn recorded<'s>(
   scene: &'s Scene,
   paint: &NodePaint,
 ) -> Result<Option<(&'s RenderNode, ComputedLayout)>> {
-  let Some(node) = scene.root.node_at_path(&paint.path) else {
+  let Some(node) = paint.resolve(&scene.root) else {
     return Ok(None);
   };
   let layout = paint.layout(scene.results.view())?;
@@ -1129,7 +1103,7 @@ fn decorations(
 /// The background of `context`, a table part, over `background.area` inside its cell, both
 /// relative to `layout`, the box painting it.
 fn cell_background(
-  context: &RenderContext,
+  context: &BoxStyle,
   layout: ComputedLayout,
   background: &CellBackground,
   recorder: &mut Recorder,
@@ -1287,7 +1261,7 @@ fn effects(painter: &BoxPainter<'_>, layout: ComputedLayout) -> Effects {
 }
 
 /// `text-align` with `start` and `end` resolved against the direction.
-fn text_align(context: &RenderContext) -> &'static str {
+fn text_align(context: &ResolvedStyle) -> &'static str {
   match context
     .style
     .inherited_data
@@ -1368,27 +1342,26 @@ impl ElementInfo {
 /// The node of the fragment, among `fragments`, of the innermost span around `fragment` on its
 /// line, looking no further out than the inline layer `fragment` paints in.
 fn enclosing_fragment(
+  block: &RenderNode,
   fragment: &InlineBackgroundFragment<'_>,
   fragments: &[(&InlineBackgroundFragment<'_>, usize)],
 ) -> Option<usize> {
   // A span broken by bidi has several fragments on one line, none inside another.
-  if fragment.link.decoration.layer {
-    return None;
-  }
-
-  for link in fragment.link.parent.as_deref()?.ancestors() {
-    let enclosing = fragments.iter().rev().find(|(outer, _)| {
-      outer.link.decoration.id == link.decoration.id && outer.line_box == fragment.line_box
-    });
-
-    if let Some(&(_, id)) = enclosing {
-      return Some(id);
+  let mut parent = None;
+  for node in block.inline_ancestors(fragment.owner().order) {
+    if node.context.style.paints_inline_layer() {
+      parent = None;
     }
-
-    if link.decoration.layer {
-      return None;
+    if node.order == fragment.owner().order {
+      break;
+    }
+    if let Some((_, id)) = fragments
+      .iter()
+      .rev()
+      .find(|(outer, _)| outer.owner().order == node.order && outer.line_box == fragment.line_box)
+    {
+      parent = Some(*id);
     }
   }
-
-  None
+  parent
 }

@@ -1,16 +1,15 @@
 //! How far above its page a box can paint, bounded from the render tree before any page is laid out.
 
 use crate::{
-  context::{BoxId, RenderContext},
-  font_style::SizedFontStyle,
-  geometry::Size,
+  font_style::{resolved_text_shadows, stroke_width},
+  geometry::{NodeId, Size},
   layout::{
     layout_style::{LayoutLength, LayoutStyle},
     out_of_flow::{ContainingBlockClaims, depends_on_containing_block_block_size},
     tree::RenderNode,
   },
-  scene::{box_ink_reach, has_inline_paint_content, text_ink_reach},
-  style::{Display, Position},
+  scene::{box_ink_reach, has_inline_paint_content, text_shadow_reach},
+  style::{Display, Position, SizingContext},
 };
 
 /// How many font sizes above its line a glyph's ink is taken to reach, which a font would have to
@@ -28,16 +27,16 @@ pub(crate) struct PaintReach {
   pub(crate) back: Option<f32>,
   /// The boxes, each by the block laying out its inline content, whose paint no bound covers. The
   /// layout bounds them once it has laid them out.
-  pub(crate) unbounded: Vec<BoxId>,
+  pub(crate) unbounded: Vec<NodeId>,
   /// The absolute boxes, and the fixed boxes a transformed or filtered box contains.
   pub(crate) positioned: Vec<PositionedBox>,
 }
 
 /// An out-of-flow box and the box that positions it.
 pub(crate) struct PositionedBox {
-  pub(crate) id: BoxId,
+  pub(crate) id: NodeId,
   /// The block that lays out the containing block, none for the initial containing block.
-  pub(crate) containing_block: Option<BoxId>,
+  pub(crate) containing_block: Option<NodeId>,
 }
 
 struct Frame<'n> {
@@ -45,11 +44,11 @@ struct Frame<'n> {
   /// The sum of offsets and filter reaches down to the parent.
   offset: f32,
   /// The block that lays out the inline content the parent belongs to.
-  block: BoxId,
+  block: NodeId,
   /// The block of the nearest ancestor that contains absolute boxes.
-  absolute_container: Option<BoxId>,
+  absolute_container: Option<NodeId>,
   /// The block of the nearest ancestor that contains fixed boxes.
-  fixed_container: Option<BoxId>,
+  fixed_container: Option<NodeId>,
   /// Whether a fixed box or a repeated table group holds it, so a page it is on repeats it.
   repeats: bool,
 }
@@ -64,7 +63,7 @@ impl PaintReach {
     let mut stack = vec![Frame {
       node: root,
       offset: 0.0,
-      block: root.context.box_id(),
+      block: NodeId::ROOT,
       absolute_container: None,
       fixed_container: None,
       repeats: false,
@@ -85,7 +84,7 @@ impl PaintReach {
       let block = if node.is_inline_span() {
         frame.block
       } else {
-        node.context.box_id()
+        root.id_of(node)
       };
       let repeats = frame.repeats
         || position == Position::Fixed
@@ -100,7 +99,7 @@ impl PaintReach {
       }
 
       let displacement = displacement(&styles);
-      let filter = probes.filter();
+      let filter = probes.filter(node);
       let ink = probes.ink(node, &styles);
       let is_placed_by_layout =
         style.has_transform_related_property() || displacement.is_none() || filter.is_none();
@@ -127,13 +126,13 @@ impl PaintReach {
 
       match position {
         Position::Absolute => positioned.push(PositionedBox {
-          id: node.context.box_id(),
+          id: root.id_of(node),
           containing_block: frame.absolute_container,
         }),
         Position::Fixed => {
           if let Some(containing_block) = frame.fixed_container {
             positioned.push(PositionedBox {
-              id: node.context.box_id(),
+              id: root.id_of(node),
               containing_block: Some(containing_block),
             });
           }
@@ -170,27 +169,34 @@ impl PaintReach {
   }
 }
 
-/// A box's context resolved twice, against different container sizes.
-struct Probes([RenderContext; 2]);
-
+/// The two container sizes against which a box resolves its lengths.
+struct Probes([SizingContext; 2]);
 impl Probes {
   fn of(node: &RenderNode) -> Self {
     Self(PROBE_SIZES.map(|size| {
-      let mut context = node.context.clone();
-
-      context.sizing.set_container_size(Some(size), Some(size));
-      context
+      let mut sizing = node.context.sizing.clone();
+      sizing.set_container_size(Some(size), Some(size));
+      sizing
     }))
   }
-
   fn styles(&self, node: &RenderNode) -> [LayoutStyle; 2] {
-    [0, 1].map(|probe| node.layout_box_style(&self.0[probe].sizing))
+    self
+      .0
+      .each_ref()
+      .map(|sizing| node.layout_box_style(sizing))
   }
-
-  /// How far the box's filters spread what it and the boxes inside it paint, none when it
-  /// depends on the container.
-  fn filter(&self) -> Option<f32> {
-    same(filter_reach(&self.0[0])?, filter_reach(&self.0[1])?)
+  fn filter(&self, node: &RenderNode) -> Option<f32> {
+    let reach = |sizing: &SizingContext| {
+      node
+        .context
+        .style
+        .misc1_data
+        .filter
+        .iter()
+        .map(|filter| filter.reach(sizing))
+        .sum::<Option<f32>>()
+    };
+    same(reach(&self.0[0])?, reach(&self.0[1])?)
   }
 
   /// How far the box's own ink reaches past its border box, none when it depends on the container.
@@ -201,8 +207,8 @@ impl Probes {
       height: size,
     });
     let mut ink = same(
-      box_ink_reach(first, sizes[0]),
-      box_ink_reach(second, sizes[1]),
+      box_ink_reach(&node.context, first, sizes[0]),
+      box_ink_reach(&node.context, second, sizes[1]),
     )?;
 
     if styles[0].display == Display::Inline {
@@ -236,30 +242,17 @@ impl Probes {
       ink += same(edge(&styles[0])?, edge(&styles[1])?)?;
     }
     if has_inline_paint_content(node) {
-      let text = |context: &RenderContext| {
-        let font_style = SizedFontStyle::from_style(&context.style, context);
-
-        GLYPH_REACH_EMS * font_style.sizing.font_size + text_ink_reach(&font_style)
+      let text = |sizing: &SizingContext| {
+        let style = &node.context.style;
+        let shadows = resolved_text_shadows(style, sizing, node.context.current_color);
+        GLYPH_REACH_EMS * sizing.font_size
+          + text_shadow_reach(&shadows, stroke_width(style, sizing))
       };
 
       ink += same(text(first), text(second))?;
     }
     Some(ink)
   }
-}
-
-/// How far the node's filters spread its layer, in local px, none for a reference filter, whose
-/// region resolves against the box's size.
-fn filter_reach(context: &RenderContext) -> Option<f32> {
-  let sizing = &context.sizing;
-
-  context
-    .style
-    .misc1_data
-    .filter
-    .iter()
-    .map(|filter| filter.reach(sizing))
-    .sum()
 }
 
 fn same(first: f32, second: f32) -> Option<f32> {
@@ -368,7 +361,7 @@ mod tests {
 
   use super::PaintReach;
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{node::Node, tree::RenderNode},
     resources::font::Fonts,
     style::{SizingContext, StyleSheet},
@@ -380,7 +373,7 @@ mod tests {
       ".block {{ display: block; height: 50px }} .child {{ {css} }}"
     ))
     .expect("stylesheet parses");
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

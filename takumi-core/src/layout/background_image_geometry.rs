@@ -10,7 +10,7 @@ use smallvec::SmallVec;
 
 use crate::resources::image::ImageSource;
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   geometry::{ComputedLayout, Point, Rect, Size},
   layout::{border::BorderProperties, node::resolve_image, tree::StitchedFragment},
   layout_unit::{
@@ -139,7 +139,7 @@ impl<'s> FillLayers<'s> {
     &self,
     images: &'i [BackgroundImage],
     paint_context: &BoxBackgroundPaintContext,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> Vec<BackgroundLayer<'i>> {
     images
       .iter()
@@ -178,7 +178,7 @@ impl<'s> FillLayers<'s> {
     &self,
     index: usize,
     image: &BackgroundImage,
-    context: &RenderContext,
+    context: &ResolvedStyle,
   ) -> bool {
     let tiles = |style| {
       matches!(
@@ -194,7 +194,7 @@ impl<'s> FillLayers<'s> {
       && image_is_opaque(image, context)
   }
 
-  fn layer(&self, index: usize, image: &BackgroundImage, context: &RenderContext) -> FillLayer {
+  fn layer(&self, index: usize, image: &BackgroundImage, context: &ResolvedStyle) -> FillLayer {
     let (clip, origin) = match self.kind {
       FillLayerType::Background => (self.clip, self.origin),
       FillLayerType::Mask => (
@@ -217,12 +217,12 @@ impl<'s> FillLayers<'s> {
 
 /// Blink's `FillLayer::ImageIsOpaque`. A gradient asks for its size with an empty default object
 /// size, so it never counts as opaque.
-fn image_is_opaque(image: &BackgroundImage, context: &RenderContext) -> bool {
+fn image_is_opaque(image: &BackgroundImage, context: &ResolvedStyle) -> bool {
   let BackgroundImage::Url(url) = image else {
     return false;
   };
 
-  match resolve_image(url, context) {
+  match resolve_image(url, &context.resources) {
     Ok(ImageSource::Bitmap(bitmap)) => {
       bitmap.width() > 0 && bitmap.height() > 0 && bitmap.is_opaque()
     }
@@ -281,11 +281,11 @@ struct LayerImage {
 
 impl LayerImage {
   /// A gradient has no natural sizing; a `url()` has its source's.
-  fn of(image: &BackgroundImage, context: &RenderContext) -> Self {
+  fn of(image: &BackgroundImage, context: &ResolvedStyle) -> Self {
     let BackgroundImage::Url(url) = image else {
       return Self::generated();
     };
-    let Ok(source) = resolve_image(url, context) else {
+    let Ok(source) = resolve_image(url, &context.resources) else {
       return Self::generated();
     };
     let natural = source.intrinsic_sizing();

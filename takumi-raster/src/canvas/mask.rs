@@ -18,7 +18,7 @@ use crate::{
   BorderProperties, Canvas, Placement, RasterContext, Result, Style,
   background_drawing::{BackgroundTile, ColorTile, TileLayer, tile_layers},
   background_image_layers, checked_area, coverage, draw_border_box_layers,
-  matrix::{map_rect, resolution_scale},
+  matrix::{local_clip, map_rect, resolution_scale},
   mul_div_255,
   node_paint::{draw_frame_layers, visible_box, within_shape},
   placement_overlap,
@@ -672,7 +672,18 @@ fn rasterize_mask(
   let mut path = PathCommand::build_path(paths)?;
 
   if let Some(stroke) = style.stroke() {
-    path = path.stroke(stroke, transform.map_or(1.0, resolution_scale))?;
+    let visible = cull.and_then(|cull| {
+      let clip = Rect::from_ltrb(
+        cull.origin.x as f32,
+        cull.origin.y as f32,
+        cull.right() as f32,
+        cull.bottom() as f32,
+      )?;
+
+      local_clip(transform.unwrap_or(Affine::IDENTITY), clip)
+    });
+
+    path = path.stroke(stroke, transform.map_or(1.0, resolution_scale), visible)?;
   }
 
   if let Some(transform) = transform {
@@ -835,7 +846,7 @@ mod tests {
     };
     let transform = Affine::scale(40.0, 40.0);
     let outline = PathCommand::build_path(&paths)
-      .and_then(|path| path.stroke(&stroke, 40.0))
+      .and_then(|path| path.stroke(&stroke, 40.0, None))
       .and_then(|path| path.transform(transform))
       .unwrap();
     let bounds = IntRect::round_out(outline.compute_tight_bounds().unwrap()).unwrap();

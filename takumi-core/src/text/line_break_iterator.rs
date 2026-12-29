@@ -179,6 +179,7 @@ pub(crate) struct BreakOptions {
 }
 
 /// The soft wrap opportunities of a text, as Blink's `LazyLineBreakIterator` finds them.
+#[derive(Clone)]
 pub(crate) struct LineBreakIterator<'a> {
   text: &'a str,
   /// Whether a line may break before each byte, and at the end.
@@ -219,7 +220,8 @@ impl<'a> LineBreakIterator<'a> {
       strictness,
       disable_soft_hyphen,
     } = options;
-    let mut breakable = vec![false; text.len() + 1];
+    let mut positions: Rc<[bool]> = std::iter::repeat_n(false, text.len() + 1).collect();
+    let breakable = Rc::make_mut(&mut positions);
 
     if break_type == LineBreakType::BreakCharacter {
       for position in grapheme_boundaries(text) {
@@ -282,7 +284,7 @@ impl<'a> LineBreakIterator<'a> {
 
     breakable[0] = false;
     breakable[text.len()] = true;
-    breakable.into()
+    positions
   }
 
   /// Blink's `BreakType`.

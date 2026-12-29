@@ -185,16 +185,15 @@ impl<'s> ScenePainter<'s, '_> {
       ChunkPart::Decorations | ChunkPart::CollapsedBorders => Ok(()),
       ChunkPart::Content => draw_node_content(
         node,
-        OwnContent::of_paint(root, node, chunk.node),
+        OwnContent::of_paint(self.scene, node, chunk.node),
         context,
         canvas,
         layout,
       ),
       ChunkPart::InlineOutlines(range) => draw_inline_outlines(
-        (OwnContent::of_paint(root, node, chunk.node), range),
+        (OwnContent::of_paint(self.scene, node, chunk.node), range),
         context,
         canvas,
-        layout,
       ),
       ChunkPart::Outline => context.draw_outline(layout, canvas),
     }
@@ -494,7 +493,7 @@ fn placed<'r>(
   paint: &NodePaint,
   space: Affine,
 ) -> Result<(&'r RenderNode, Layout, RasterContext<'r>)> {
-  let Some(node) = scene.root.node_at_path(&paint.path) else {
+  let Some(node) = paint.resolve(scene.root) else {
     return Err(Error::InvalidLayoutNode(paint.node_id.into()));
   };
   let layout = paint.layout(scene.results)?;
@@ -565,7 +564,7 @@ fn draw_node_content(
   canvas: &mut Canvas,
   layout: Layout,
 ) -> Result<()> {
-  let debug = context.render.draw_debug_border();
+  let debug = context.render.resources.draw_debug_border();
   let inline = node.should_create_inline_layout();
   if debug && inline {
     draw_debug_border(canvas, layout, context.transform);

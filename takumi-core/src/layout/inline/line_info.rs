@@ -11,7 +11,7 @@ use super::{
   inline_node_data::InlineNodeData,
 };
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   fonts::shaping::shape_result_run::AdjustMidCluster,
   layout::{
     bfc_rect::BfcOffset, floats_utils::PositionedFloat,
@@ -45,7 +45,7 @@ pub(crate) struct LineInfo<'a, 'c> {
   /// Blink's `ItemsData`.
   pub(crate) items_data: &'a InlineNodeData<'c>,
   /// Blink's `LineStyle`.
-  pub(crate) line_style: &'c RenderContext,
+  pub(crate) line_style: &'c BoxStyle,
   pub(crate) results: InlineItemResults<'a, 'c>,
   /// Blink's `BfcOffset`: the line-left and block offsets of the line opportunity.
   pub(crate) bfc_offset: BfcOffset,
@@ -79,7 +79,7 @@ pub(crate) struct LineInfo<'a, 'c> {
 }
 
 impl<'a, 'c> LineInfo<'a, 'c> {
-  pub(crate) fn new(items_data: &'a InlineNodeData<'c>, line_style: &'c RenderContext) -> Self {
+  pub(crate) fn new(items_data: &'a InlineNodeData<'c>, line_style: &'c BoxStyle) -> Self {
     Self {
       items_data,
       line_style,
@@ -139,7 +139,7 @@ impl<'a, 'c> LineInfo<'a, 'c> {
   }
 
   /// Blink's `SetLineStyle`.
-  pub(crate) fn set_line_style(&mut self, block: &'c RenderContext) {
+  pub(crate) fn set_line_style(&mut self, block: &'c BoxStyle) {
     self.line_style = block;
     self.needs_accurate_end_position = self.compute_needs_accurate_end_position();
   }

@@ -18,7 +18,7 @@ pub use self::document::*;
 use self::outlines::Outlines;
 use crate::{
   Fonts,
-  context::RenderContext,
+  context::BoxStyle,
   diagnostics::Warnings,
   error::Result,
   geometry::Size,
@@ -84,7 +84,7 @@ impl PaintTree {
 impl PaintTreeOptions<'_> {
   /// The styled render tree of `node`.
   fn into_render_tree(self, warnings: &Warnings) -> RenderNode {
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .warnings(warnings.clone())
       .fonts(
         self

@@ -7,19 +7,23 @@ mod builder;
 
 pub(super) use builder::line_span_fragments;
 
-use std::{ops::Range, rc::Rc};
+use std::{
+  cell::Ref,
+  ops::{Deref, Range},
+  rc::Rc,
+  sync::Arc,
+};
 
 use skrifa::FontRef;
 
 use super::{
-  background::BackgroundItem,
+  ImageGlyph,
+  background::{BackgroundItem, InlineBackgroundFragment},
   decorations::DecorationPlacement,
-  items::{DecorationLink, InlineSpans, ProcessedInlineSpan},
   metrics::VisualInlineBox,
   outline::{InlineOutlineRect, OutlineOrder},
   runs::{
-    InlineRunLayout, MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, PositionedInlineRun,
-    ShapedRun, TextFace, slice_text_at_char_boundaries,
+    MeasuredInlineBox, MeasuredInlineRun, PositionedGlyph, TextFace, slice_text_at_char_boundaries,
   },
   text_fit::LineScaleState,
 };
@@ -28,12 +32,13 @@ use crate::painter::{LineItem, OwnContent};
 #[cfg(feature = "paint-tree")]
 use crate::sort_key::sort_by;
 use crate::{
-  context::{BoxId, RenderContext},
+  context::RenderResources,
+  font_style::SizedFontStyle,
   geometry::{ComputedLayout, Point, Size},
-  layout::tree::RenderNode,
+  layout::{list_marker::SymbolMarker, node::Node, tree::RenderNode},
   resources::{
     font::FontError,
-    glyph::{ResolvedGlyph, ResolvedGlyphs},
+    glyph::{GlyphTable, ResolvedGlyph},
   },
 };
 
@@ -44,9 +49,8 @@ pub struct FragmentItems {
   /// The text layout shaped, then the ellipses and hyphens it generated.
   pub(crate) text: String,
   /// Where the generated text starts in `text`.
-  generated_text_start: usize,
-  /// Whether `text-overflow: ellipsis` cut the spans short, which collecting them again does not.
-  pub(crate) ellipsized: bool,
+  #[cfg(feature = "paint-tree")]
+  pub(crate) generated_text_start: usize,
   /// Each line box's top and bottom, below the content box's top.
   line_boxes: Vec<(f32, f32)>,
   /// The first and last shown line's baselines, below the content box's top; `None` when it has
@@ -63,7 +67,7 @@ pub struct FragmentItems {
   outline_rects: Vec<InlineOutlineRect>,
   /// Each block-in-inline, with where the outline phase paints its outline among the
   /// outline rects' elements.
-  block_in_inline_outlines: Vec<(BoxId, OutlineOrder)>,
+  block_in_inline_outlines: Vec<(usize, OutlineOrder)>,
   backgrounds: Vec<BackgroundItem>,
   layers: Vec<InlineLayerRect>,
   #[cfg(feature = "fragmentation")]
@@ -77,6 +81,17 @@ struct NamedRect {
   origin: Point<f32>,
   size: Size<f32>,
   line: LineItem,
+}
+
+#[cfg(test)]
+impl std::fmt::Debug for FragmentItems {
+  fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fmt
+      .debug_struct("FragmentItems")
+      .field("text", &self.text)
+      .field("line_boxes", &self.line_boxes)
+      .finish_non_exhaustive()
+  }
 }
 
 /// A span painting as a layer of its own: the border boxes of its fragments on these lines,
@@ -159,24 +174,77 @@ impl ContentBox {
 }
 
 /// A glyph run on its line: Blink's `FragmentItem` of type `kText`.
-struct TextItem {
-  face: Rc<TextFace>,
-  offset: f32,
-  baseline: f32,
-  advance: f32,
-  text_range: Range<usize>,
+pub struct TextItem {
+  /// An ellipsis belongs to the line's block and has no source text.
+  pub(crate) has_text_owner: bool,
+  pub(crate) owner: usize,
+  pub(crate) symbol_marker: Option<SymbolMarker>,
+  pub(crate) image_glyph: Option<Rc<ImageGlyph>>,
+  /// Font instance that shaped these glyphs.
+  pub face: Rc<TextFace>,
+  /// Start of the run from the line origin.
+  pub offset: f32,
+  /// Baseline from the top of the content box.
+  pub baseline: f32,
+  /// Horizontal advance before text fitting.
+  pub advance: f32,
+  /// Source bytes in the block's text.
+  pub text_range: Range<usize>,
   glyphs: RunGlyphs,
-  placement: RunPlacement,
+  pub(crate) line_scale: LineScaleState,
+  pub(crate) decoration_placement: DecorationPlacement,
+  pub(crate) line_box: (f32, f32),
 }
 
-/// Where a run paints on its line, past where it was shaped.
-struct RunPlacement {
-  line_scale: LineScaleState,
-  decoration_placement: DecorationPlacement,
-  /// How far `position: relative` on its spans moves it.
-  relative_offset: Point<f32>,
-  /// The top and bottom of the line box it sits in.
-  line_box: (f32, f32),
+impl Deref for TextItem {
+  type Target = TextFace;
+  fn deref(&self) -> &TextFace {
+    &self.face
+  }
+}
+
+/// A text item and its glyphs borrowed for one paint pass.
+pub struct TextFragment<'a> {
+  /// The box whose style paints this fragment.
+  pub node: &'a RenderNode,
+  /// The resolved text style of the box.
+  pub style: SizedFontStyle<'a>,
+  pub(crate) block: &'a RenderNode,
+  item: &'a TextItem,
+  pub(crate) items: &'a FragmentItems,
+  resolved: Ref<'a, GlyphTable>,
+  pub(crate) paint_offset: Point<f32>,
+  #[cfg(feature = "paint-tree")]
+  pub(crate) index: usize,
+}
+
+impl Deref for TextFragment<'_> {
+  type Target = TextItem;
+  fn deref(&self) -> &TextItem {
+    self.item
+  }
+}
+
+impl TextFragment<'_> {
+  /// The text node, absent for an ellipsis.
+  pub fn text_node(&self) -> Option<&RenderNode> {
+    self.has_text_owner.then_some(self.node)
+  }
+
+  /// Positioned glyphs in visual order.
+  pub fn glyphs(&self) -> impl ExactSizeIterator<Item = PositionedGlyph> {
+    self.items.glyphs.glyphs(&self.item.glyphs)
+  }
+
+  /// Source bytes of each glyph in visual order.
+  pub fn clusters(&self) -> impl ExactSizeIterator<Item = Range<usize>> {
+    self.items.glyphs.clusters(&self.item.glyphs)
+  }
+
+  /// The glyph outline or bitmap resolved during layout.
+  pub fn resolved_glyph(&self, id: u32) -> Option<&Arc<ResolvedGlyph>> {
+    self.resolved.get(&id)?.as_ref()
+  }
 }
 
 /// The glyphs of every run of a [`FragmentItems`], in two encodings.
@@ -196,8 +264,16 @@ enum RunGlyphs {
     cluster_start: usize,
     cluster_end: usize,
   },
-  /// Any other run. `clusters` is false when its glyphs could not be matched to clusters.
-  Full { glyphs: Range<u32>, clusters: bool },
+  /// Glyphs with other offsets or cluster order.
+  Full { glyphs: Range<u32> },
+}
+
+impl RunGlyphs {
+  fn indices(&self) -> Range<u32> {
+    match self {
+      Self::Simple { glyphs, .. } | Self::Full { glyphs } => glyphs.start..glyphs.end,
+    }
+  }
 }
 
 /// A glyph of a [`RunGlyphs::Simple`] run.
@@ -249,102 +325,34 @@ struct FullGlyph {
 }
 
 impl GlyphStore {
-  fn push(&mut self, glyphs: Vec<PositionedGlyph>, clusters: &[Range<usize>]) -> RunGlyphs {
-    self
-      .push_simple(&glyphs, clusters)
-      .unwrap_or_else(|| self.push_full(glyphs, clusters))
-  }
-
-  /// Stores glyphs as [`RunGlyphs::Simple`], or nothing when they do not fit it.
-  fn push_simple(
-    &mut self,
-    glyphs: &[PositionedGlyph],
-    clusters: &[Range<usize>],
-  ) -> Option<RunGlyphs> {
-    let y = glyphs.first()?.y;
-    let cluster_start = clusters.first()?.start;
-    let cluster_end = clusters.last()?.end;
-    let adjoining = clusters
-      .windows(2)
-      .all(|pair| pair[0].end == pair[1].start && pair[0].start < pair[1].start);
-
-    if clusters.len() != glyphs.len() || !adjoining {
-      return None;
-    }
-    let start = self.simple.len();
-
-    self.simple.reserve(glyphs.len());
-    for (glyph, cluster) in glyphs.iter().zip(clusters) {
-      let Some(encoded) = SimpleGlyph::of(glyph, cluster.start - cluster_start, y) else {
-        self.simple.truncate(start);
-        return None;
-      };
-
-      self.simple.push(encoded);
-    }
-
-    Some(RunGlyphs::Simple {
-      glyphs: start as u32..self.simple.len() as u32,
-      y,
-      cluster_start,
-      cluster_end,
+  fn glyphs(&self, run: &RunGlyphs) -> impl ExactSizeIterator<Item = PositionedGlyph> {
+    run.indices().map(move |i| match run {
+      RunGlyphs::Simple { y, .. } => self.simple[i as usize].glyph(*y),
+      RunGlyphs::Full { .. } => self.full[i as usize].glyph,
     })
   }
 
-  fn push_full(&mut self, glyphs: Vec<PositionedGlyph>, clusters: &[Range<usize>]) -> RunGlyphs {
-    let start = self.full.len() as u32;
-
-    self
-      .full
-      .extend(glyphs.into_iter().enumerate().map(|(index, glyph)| {
-        let cluster = clusters
-          .get(index)
-          .map_or((0, 0), |cluster| (cluster.start as u32, cluster.end as u32));
-
-        FullGlyph { glyph, cluster }
-      }));
-    RunGlyphs::Full {
-      glyphs: start..self.full.len() as u32,
-      clusters: !clusters.is_empty(),
-    }
-  }
-
-  /// A run's glyphs and their cluster ranges, as [`ShapedRun`] holds them.
-  fn get(&self, glyphs: &RunGlyphs) -> (Vec<PositionedGlyph>, Vec<Range<usize>>) {
-    match glyphs {
+  fn clusters(&self, run: &RunGlyphs) -> impl ExactSizeIterator<Item = Range<usize>> {
+    run.indices().map(move |i| match run {
       RunGlyphs::Simple {
         glyphs,
-        y,
         cluster_start,
         cluster_end,
+        ..
       } => {
-        let simple = &self.simple[glyphs.start as usize..glyphs.end as usize];
-        let starts = simple
-          .iter()
-          .map(|glyph| cluster_start + glyph.cluster_offset());
-        let ends = starts.clone().skip(1).chain([*cluster_end]);
-        let positioned = simple.iter().map(|glyph| glyph.glyph(*y)).collect();
-
-        (
-          positioned,
-          starts.zip(ends).map(|(start, end)| start..end).collect(),
-        )
-      }
-      RunGlyphs::Full { glyphs, clusters } => {
-        let full = &self.full[glyphs.start as usize..glyphs.end as usize];
-        let positioned = full.iter().map(|glyph| glyph.glyph).collect();
-        let clusters = if *clusters {
-          full
-            .iter()
-            .map(|glyph| glyph.cluster.0 as usize..glyph.cluster.1 as usize)
-            .collect()
+        let start = cluster_start + self.simple[i as usize].cluster_offset();
+        let end = if i + 1 == glyphs.end {
+          *cluster_end
         } else {
-          Vec::new()
+          cluster_start + self.simple[i as usize + 1].cluster_offset()
         };
-
-        (positioned, clusters)
+        start..end
       }
-    }
+      RunGlyphs::Full { .. } => {
+        let (start, end) = self.full[i as usize].cluster;
+        start as usize..end as usize
+      }
+    })
   }
 }
 
@@ -373,57 +381,45 @@ impl FragmentItems {
   /// Adds `run` as a text item, passing `ink` each glyph that draws with what it resolves to.
   fn push_run(
     &mut self,
-    context: &RenderContext,
-    run: ShapedRun,
-    placement: RunPlacement,
+    resources: &RenderResources,
+    run: TextItem,
     mut ink: impl FnMut(&PositionedGlyph, &ResolvedGlyph),
   ) {
+    let glyphs = self.glyphs.glyphs(&run.glyphs);
     let mut table = run.glyph_table.borrow_mut();
 
-    if run
+    if self
       .glyphs
-      .iter()
+      .glyphs(&run.glyphs)
       .any(|glyph| !table.contains_key(&glyph.id))
       && let Ok(font) = FontRef::from_index(run.font_data(), run.font_index)
     {
-      context.cache().glyphs().resolve_into(
+      resources.cache().glyphs().resolve_into(
         &mut table,
         run.run_face(),
         font,
-        run.glyphs.iter().map(|glyph| glyph.id),
+        self.glyphs.glyphs(&run.glyphs).map(|glyph| glyph.id),
       );
     }
-    for glyph in &run.glyphs {
+    for glyph in glyphs {
       if let Some(Some(resolved)) = table.get(&glyph.id) {
-        ink(glyph, resolved);
+        ink(&glyph, resolved);
       }
     }
     drop(table);
 
-    self.text_items.push(TextItem {
-      glyphs: self.glyphs.push(run.glyphs, &run.cluster_ranges),
-      face: run.face,
-      offset: run.offset,
-      baseline: run.baseline,
-      advance: run.advance,
-      text_range: run.text_range,
-      placement,
-    });
+    self.text_items.push(run);
   }
 
-  /// The characters shaped to `.notdef`, which no font their text can use draws. A run whose
-  /// clusters do not line up with its glyphs names none.
+  /// The characters shaped to `.notdef`, which no available font can draw.
   pub fn uncovered_characters(&self) -> impl Iterator<Item = char> + '_ {
     self.text_items.iter().flat_map(|item| {
-      let (glyphs, cluster_ranges) = self.glyphs.get(&item.glyphs);
-      let aligned = glyphs.len() == cluster_ranges.len();
-
-      glyphs
-        .into_iter()
-        .zip(cluster_ranges)
-        .filter(move |(glyph, _)| aligned && glyph.id == 0)
+      self
+        .glyphs
+        .glyphs(&item.glyphs)
+        .zip(self.glyphs.clusters(&item.glyphs))
+        .filter(|(glyph, _)| glyph.id == 0)
         .flat_map(|(_, cluster)| self.text.get(cluster).unwrap_or_default().chars())
-        .collect::<Vec<_>>()
     })
   }
 
@@ -468,7 +464,7 @@ impl FragmentItems {
 
   /// Each block-in-inline on these lines, with where Blink's outline phase paints its outline
   /// among those of the outlined elements.
-  pub(crate) fn block_in_inline_outlines(&self) -> &[(BoxId, OutlineOrder)] {
+  pub(crate) fn block_in_inline_outlines(&self) -> &[(usize, OutlineOrder)] {
     &self.block_in_inline_outlines
   }
 
@@ -504,42 +500,34 @@ impl FragmentItems {
     &self,
     node: &RenderNode,
   ) -> (Vec<MeasuredInlineRun<'_>>, Vec<MeasuredInlineBox>) {
-    let spans = node.inline_spans(self);
     let mut runs = Vec::with_capacity(self.text_items.len());
 
     for item in &self.text_items {
       let face = &item.face;
-      let span = face
-        .brush
-        .source_span_id
-        .and_then(|id| spans.spans.get(id as usize));
-      let text_range = match span {
-        Some(ProcessedInlineSpan::Text { byte_range, .. })
-          if item.text_range.start < self.generated_text_start =>
-        {
-          item.text_range.start.max(byte_range.start)..item.text_range.end.min(byte_range.end)
-        }
-        _ => item.text_range.clone(),
-      };
-      let text = slice_text_at_char_boundaries(&self.text, text_range);
+      let text = slice_text_at_char_boundaries(&self.text, item.text_range.clone());
 
       if text.is_empty() {
         continue;
       }
 
-      let line_scale = item.placement.line_scale;
+      let line_scale = item.line_scale;
       let scale = line_scale.scale;
       let origin = line_scale.layout_origin - self.content_box.offset;
       let top = item.baseline - face.metrics.ascent;
-      let link = match span {
-        Some(ProcessedInlineSpan::Text { link, .. }) => link.clone(),
-        _ => None,
+      let link = if item.has_text_owner {
+        node
+          .box_path(item.owner)
+          .filter_map(|ancestor| ancestor.node.as_ref().and_then(Node::href))
+          .last()
+          .map(Arc::from)
+      } else {
+        None
       };
 
       runs.push(MeasuredInlineRun {
         text,
-        x: origin.x + (item.offset - origin.x) * scale + item.placement.relative_offset.x,
-        y: origin.y + (top - origin.y) * scale + item.placement.relative_offset.y,
+        x: origin.x + (item.offset - origin.x) * scale,
+        y: origin.y + (top - origin.y) * scale,
         width: item.advance * scale,
         height: (face.metrics.ascent + face.metrics.descent) * scale,
         link,
@@ -551,10 +539,9 @@ impl FragmentItems {
       .inline_boxes
       .iter()
       .filter(|inline_box| {
-        !matches!(
-          spans.spans.get(inline_box.id as usize),
-          Some(ProcessedInlineSpan::Box(item)) if item.render_node.is_inline_content_box()
-        )
+        !node
+          .box_at(inline_box.id)
+          .is_some_and(RenderNode::is_inline_content_box)
       })
       .map(|inline_box| MeasuredInlineBox {
         x: inline_box.x,
@@ -567,103 +554,119 @@ impl FragmentItems {
     (runs, inline_boxes)
   }
 
-  /// The runs resolved for painting at `layout` in `context`, among `spans`: their glyphs'
-  /// outlines, the paint offset of the box they paint in, and the nodes of their spans. With
-  /// `layer`, only the runs, fragments, and outlines the inline layer of that span paints, and no
-  /// inline box.
-  pub(crate) fn resolve_runs<'c>(
-    &self,
-    spans: &InlineSpans<'c>,
-    context: &RenderContext,
-    layout: ComputedLayout,
-    layer: Option<usize>,
-  ) -> Result<InlineRunLayout<'c>, FontError> {
-    let paint_offset = context.box_paint_offset(layout);
-    let in_layer = |link: Option<&DecorationLink>| {
-      layer.is_none_or(|layer| link.and_then(DecorationLink::layer) == Some(layer))
-    };
-    let mut runs = Vec::with_capacity(self.text_items.len());
-
-    for (index, item) in self.text_items.iter().enumerate() {
-      let span = item.face.brush.source_span_id;
-      let chain = span.and_then(|span| spans.spans.get(span as usize)?.chain());
-
-      if !in_layer(chain) {
-        continue;
-      }
-
-      let (glyphs, cluster_ranges) = self.glyphs.get(&item.glyphs);
-      let glyph_run = ShapedRun {
-        glyphs,
-        cluster_ranges,
-        offset: item.offset,
-        baseline: item.baseline,
-        advance: item.advance,
-        text_range: item.text_range.clone(),
-        face: Rc::clone(&item.face),
-      };
-      FontRef::from_index(glyph_run.font_data(), glyph_run.font_index)
+  pub(crate) fn validate_fonts(&self) -> Result<(), FontError> {
+    for item in &self.text_items {
+      FontRef::from_index(item.font_data(), item.font_index)
         .map_err(|_| FontError::InvalidFontIndex)?;
-
-      let resolved_glyphs = ResolvedGlyphs::among(
-        &item.face.glyph_table.borrow(),
-        glyph_run.glyphs.iter().map(|glyph| glyph.id),
-      );
-
-      runs.push(PositionedInlineRun {
-        glyph_run,
-        resolved_glyphs,
-        line_scale: item.placement.line_scale,
-        decoration_placement: item.placement.decoration_placement.clone(),
-        paint_offset,
-        relative_offset: item.placement.relative_offset,
-        line_box: item.placement.line_box,
-        #[cfg(feature = "paint-tree")]
-        index,
-      });
-      #[cfg(not(feature = "paint-tree"))]
-      let _ = index;
     }
+    Ok(())
+  }
 
-    let background_fragments = if self.backgrounds.is_empty() {
-      Vec::new()
-    } else {
-      let links = spans.links();
+  pub(crate) fn runs<'a>(
+    &'a self,
+    block: &'a RenderNode,
+    paint_offset: Point<f32>,
+  ) -> impl Iterator<Item = TextFragment<'a>> {
+    self
+      .text_items
+      .iter()
+      .enumerate()
+      .filter_map(move |(index, item)| {
+        #[cfg(not(feature = "paint-tree"))]
+        let _ = index;
+        let node = block.box_at(item.owner)?;
+        Some(TextFragment {
+          node,
+          block,
+          style: SizedFontStyle::from_style(&node.context.style, &node.context),
+          item,
+          items: self,
+          resolved: item.glyph_table.borrow(),
+          paint_offset,
+          #[cfg(feature = "paint-tree")]
+          index,
+        })
+      })
+  }
 
-      self
-        .backgrounds
-        .iter()
-        .filter_map(|item| Some(item.resolve(Rc::clone(links.get(&item.span)?))))
-        .filter(|fragment| in_layer(Some(&fragment.link)))
-        .collect()
-    };
-
-    Ok(InlineRunLayout {
-      runs,
-      inline_boxes: match layer {
-        Some(_) => Vec::new(),
-        None => self.inline_boxes.clone(),
-      },
-      background_fragments,
-      cache: context.cache().clone(),
-    })
+  pub(crate) fn backgrounds<'c>(&self, block: &'c RenderNode) -> Vec<InlineBackgroundFragment<'c>> {
+    self
+      .backgrounds
+      .iter()
+      .filter_map(|item| Some(item.resolve(block.box_at(item.span)?)))
+      .collect()
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use std::rc::Rc;
+  use std::{collections::BTreeMap, rc::Rc};
 
   use crate::{
-    geometry::{AvailableSpace, NodeId, Size},
+    geometry::{AvailableSpace, NodeId, Point, Size},
     layout::{
       inline::testing::{render_tree, span},
+      node::Node,
       tree::LayoutResults,
     },
   };
 
   #[test]
-  fn spans_share_a_face_only_when_their_runs_draw_alike() {
+  fn engine_regression_absolute_descendant_has_one_parent() {
+    let badge = span("3").with_class_name("badge");
+    let button = Node::container([span("Inbox"), badge]).with_class_name("button");
+    let block = render_tree(
+      [button],
+      ".container {position:relative} .button {display:inline-block} .badge {position:absolute;top:0;right:0}",
+    );
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let children = results.box_children(NodeId::ROOT).unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(results.box_children(children[0].node_id).unwrap().len(), 1);
+  }
+
+  #[test]
+  fn engine_regression_ellipsis_uses_line_style() {
+    let block = render_tree(
+      [
+        Node::container([span("a")]).with_class_name("first"),
+        Node::container([span("b")]).with_class_name("second"),
+      ],
+      ".container {width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-shadow:3px 3px lime}
+       .first {display:inline-block;width:40px;visibility:hidden;text-shadow:none}
+       .second {display:inline-block;width:60px}",
+    );
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let items = results.view().fragment_items(NodeId::ROOT, 0).unwrap();
+    let run = items.runs(&block, Point::ZERO).next().unwrap();
+    assert_eq!(run.node.order, block.order);
+  }
+
+  #[test]
+  fn a_shared_face_preserves_colors_and_links() {
+    let link = Node::container([span("inside")])
+      .with_class_name("span")
+      .with_attributes(BTreeMap::from([(
+        "href".into(),
+        "https://example.com".into(),
+      )]));
+    let block = render_tree(
+      [link, span("outside").with_class_name("other")],
+      ".span {color: red} .other { display: inline; color: blue }",
+    );
+    let results = LayoutResults::compute_document(&block, Size::all(AvailableSpace::MaxContent));
+    let items = results.view().fragment_items(NodeId::ROOT, 0).unwrap();
+    let runs: Vec<_> = items.runs(&block, Point::ZERO).collect();
+    assert_eq!(runs.len(), 2);
+    assert!(Rc::ptr_eq(&runs[0].face, &runs[1].face));
+    assert_ne!(runs[0].style.color, runs[1].style.color);
+    let (measured, _) = items.measure_runs(&block);
+    assert_eq!(measured[0].link.as_deref(), Some("https://example.com"));
+    assert_eq!(measured[1].link, None);
+  }
+
+  #[test]
+  fn items_with_different_owners_share_the_same_face() {
     let mut spans: Vec<_> = (0..40).map(|_| span("a ")).collect();
 
     spans.push(span("aa bb cc dd ee ff"));
@@ -676,8 +679,10 @@ mod tests {
         height: AvailableSpace::MaxContent,
       },
     );
-    let layout = results.layout(NodeId::ROOT).expect("the root's layout");
-    let items = block.fragment_items_in(layout).expect("the root's lines");
+    let items = results
+      .view()
+      .fragment_items(NodeId::ROOT, 0)
+      .expect("the root's lines");
 
     let mut faces = Vec::new();
 
@@ -687,7 +692,7 @@ mod tests {
         faces.push(&item.face);
       }
     }
-    assert_eq!(faces.len(), 41);
+    assert_eq!(faces.len(), 1);
     assert!(items.text_items.len() > 41);
   }
 }

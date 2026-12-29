@@ -31,7 +31,7 @@ use crate::{
     fragmentation_layout_input::FragmentationLayoutInput,
     layout_result::{
       BlockEdge, InlineEdge, LayoutResult, LayoutStatus, LogicalAlignmentDirection,
-      LogicalStaticPosition, OutOfFlowCandidate,
+      LogicalStaticPosition, OutOfFlowCandidate, PlacedChild,
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{
@@ -298,13 +298,6 @@ impl BaselineAccumulator {
       .or(self.last_major_baseline)
       .or(self.last_fallback_baseline)
   }
-}
-
-/// A child placed in the fragment: its border box's location and its layout.
-struct PlacedChild {
-  node: NodeId,
-  location: Point<LayoutUnit>,
-  result: Rc<LayoutResult>,
 }
 
 /// Blink's `FlexLayoutAlgorithm` with its `BoxFragmentBuilder`.
@@ -746,15 +739,12 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
 
   /// The in-flow and out-of-flow children, in `order`, laying out empty the ones `display: none`
   /// hides.
-  fn flex_children(&mut self, phase: Phase) -> Vec<NodeId> {
+  fn flex_children(&self) -> Vec<NodeId> {
     let children = self.tree.child_nodes(self.node);
     let mut shown = Vec::with_capacity(children.len());
 
     for &child in children.iter() {
       if self.tree.layout_style(child).display == Display::None {
-        if phase == Phase::Layout && self.space.cache_slot == CacheSlot::Layout {
-          self.tree.hide(child);
-        }
         continue;
       }
       shown.push(child);
@@ -856,7 +846,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   /// Blink's `ConstructAndAppendFlexItems`: the items with their flex base and hypothetical main
   /// sizes, and the out-of-flow children.
   fn construct_and_append_flex_items(&mut self, phase: Phase) -> Vec<NodeId> {
-    let children = self.flex_children(phase);
+    let children = self.flex_children();
     let child_count = children.len();
     let mut out_of_flow = Vec::new();
 
@@ -1380,7 +1370,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       return result;
     }
 
-    self.tree.layout_provisionally(node, space)
+    self.tree.layout(node, space)
   }
 
   /// Blink's `GiveItemsFinalPositionAndSize`.
@@ -1638,6 +1628,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
       .out_of_flow
       .extend(result.out_of_flow_moved_by(location));
     self.children.push(PlacedChild {
+      fragment_index: result.fragment_index(),
       node,
       location,
       result,
@@ -1815,29 +1806,18 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     let size = LogicalSize::new(inline_size, block_size);
     let mut result = LayoutResult::of_box(size, &style, self.space);
 
+    if self.space.cache_slot == CacheSlot::Layout {
+      result.children = take(&mut self.children);
+    }
     self.out_of_flow = self.tree.lay_out_container_out_of_flow(
       (self.node, self.fragment_index()),
       &self.style,
-      size,
+      &mut result,
       self.space,
       take(&mut self.out_of_flow),
       #[cfg(feature = "fragmentation")]
       &mut self.builder,
     );
-
-    if self.space.cache_slot == CacheSlot::Layout {
-      let fragment_index = self.fragment_index();
-
-      for child in take(&mut self.children) {
-        self.tree.place_child(
-          child.node,
-          child.result.fragment_index(),
-          fragment_index,
-          child.location,
-          &child.result,
-        );
-      }
-    }
 
     result.intrinsic_block_size = self.fragment_intrinsic_block_size(total_intrinsic_block_size);
     result.bfc_line_offset = self.space.bfc_offset.line_offset;
@@ -1850,7 +1830,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
   }
 
   /// Blink's `ComputeMinMaxSizes`.
-  pub(crate) fn compute_min_max_sizes(mut self) -> MinMaxSizesResult {
+  pub(crate) fn compute_min_max_sizes(self) -> MinMaxSizesResult {
     if !self.is_column {
       return self.compute_min_max_size_of_row_container();
     }
@@ -1863,7 +1843,7 @@ impl<'t, 'r> FlexLayoutAlgorithm<'t, 'r> {
     let mut sizes = MinMaxSizes::default();
     let mut depends_on_block_constraints = false;
 
-    for child in self.flex_children(Phase::RowIntrinsicSize) {
+    for child in self.flex_children() {
       let child_style = Rc::clone(self.tree.layout_style_rc(child));
 
       if child_style.is_out_of_flow() {

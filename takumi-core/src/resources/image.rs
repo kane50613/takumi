@@ -41,11 +41,8 @@ pub use crate::svg_vector::{
   SvgFill, SvgFilters, SvgGradient, SvgGradientStop, SvgImageData, SvgOp, SvgOpPaint,
   SvgRasterizer, SvgStrokeStyle,
 };
-#[cfg(feature = "svg")]
-#[allow(deprecated)]
-pub use crate::svg_vector::{SvgLineCap, SvgLineJoin, SvgSpreadMethod};
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   resources::{
     cache::{Cache, SizedKey},
     image_buffer::ImageBuffer,
@@ -210,7 +207,7 @@ impl SvgPicture {
 
   /// The key of the source `source` laid out at `viewport` in `host`, from the host state `reads`
   /// names.
-  fn key_of(source: u64, viewport: Size<f32>, reads: HostReads, host: &RenderContext) -> u64 {
+  fn key_of(source: u64, viewport: Size<f32>, reads: HostReads, host: &BoxStyle) -> u64 {
     let mut hasher = Xxh3Default::new();
 
     hasher.update(&source.to_le_bytes());
@@ -222,7 +219,7 @@ impl SvgPicture {
     }
 
     if reads.fonts {
-      host.fonts().hash_selection(&mut hasher);
+      host.resources.fonts().hash_selection(&mut hasher);
     }
 
     hasher.digest()
@@ -282,7 +279,7 @@ impl SvgSource {
   /// Markup for embedding in a vector backend, drawn at `viewport`, with `host`'s color as a root
   /// presentation attribute when the document's layout there reads it and the root sets none. An
   /// attribute it does not read would still change what a `[color]` selector matches.
-  pub fn embedded_source(&self, host: &RenderContext, viewport: Size<f32>) -> Cow<'_, str> {
+  pub fn embedded_source(&self, host: &BoxStyle, viewport: Size<f32>) -> Cow<'_, str> {
     if !self.reads_color(host, viewport) {
       return Cow::Borrowed(&self.source);
     }
@@ -292,7 +289,7 @@ impl SvgSource {
 
   /// Whether the layout at `viewport` in `host` reads the host's color, from the reads a cached
   /// picture recorded when the source has one, so a repeated image is not laid out again.
-  fn reads_color(&self, host: &RenderContext, viewport: Size<f32>) -> bool {
+  fn reads_color(&self, host: &BoxStyle, viewport: Size<f32>) -> bool {
     self.picture(host, viewport).reads.color
   }
 
@@ -324,8 +321,8 @@ impl SvgSource {
 
   /// The SVG laid out at `viewport`, the size it is drawn at in device pixels, in the box `host`
   /// styles, from `host`'s cache when a box that draws it the same laid it out before.
-  pub fn picture(&self, host: &RenderContext, viewport: Size<f32>) -> Arc<SvgPicture> {
-    let cache = host.cache();
+  pub fn picture(&self, host: &BoxStyle, viewport: Size<f32>) -> Arc<SvgPicture> {
+    let cache = host.resources.cache();
     let lay_out = || {
       let ((ops, reads), warnings) = Warnings::collect(|warnings| {
         self
@@ -357,28 +354,30 @@ impl SvgSource {
     } else {
       Arc::new(lay_out())
     };
-    host.warnings().replay(&picture.warnings);
+    host.resources.warnings().replay(&picture.warnings);
     picture
   }
 
   /// The box the document draws in when the box `host` styles shows it, `warnings` taking what an
   /// image gives.
-  fn host<'a>(&self, host: &'a RenderContext, warnings: &'a Warnings) -> SvgHost<'a> {
+  fn host<'a>(&self, host: &'a BoxStyle, warnings: &'a Warnings) -> SvgHost<'a> {
     if self.inline {
       SvgHost::Inline(host)
     } else {
       SvgHost::Image {
         current_color: host.svg_element.then_some(host.current_color),
-        fonts: Some(host.fonts()),
-        cache: Some(host.cache()),
+        fonts: Some(host.resources.fonts()),
+        cache: Some(host.resources.cache()),
         warnings,
       }
     }
   }
 
   /// The text the document's `text` elements draw in `host`; approximate, white space uncollapsed.
-  pub(crate) fn text_runs(&self, host: &RenderContext) -> Vec<(RenderContext, &str)> {
-    self.document.text_runs(self.host(host, host.warnings()))
+  pub(crate) fn text_runs(&self, host: &BoxStyle) -> Vec<(BoxStyle, &str)> {
+    self
+      .document
+      .text_runs(self.host(host, host.resources.warnings()))
   }
 
   /// An inline `svg` element of an HTML document and its subtree, every attribute kept in the
@@ -425,13 +424,13 @@ impl SvgSource {
     &self,
     raster: SvgRaster,
     image_rendering: ImageScalingAlgorithm,
-    host: &RenderContext,
+    host: &BoxStyle,
     rasterizer: &dyn SvgRasterizer,
   ) -> Result<Arc<ImageBuffer>, ImageError> {
     let sized = SizedKey::new(raster.hash(), raster.width, raster.height, image_rendering);
     let picture = self.picture(host, raster.viewport);
 
-    host.cache().sized(picture.key(), sized, || {
+    host.resources.cache().sized(picture.key(), sized, || {
       picture.rasterize(raster, rasterizer)
     })
   }
@@ -698,7 +697,7 @@ impl ImageSource {
       allow(unused_variables)
     )]
     time_ms: u64,
-    host: &RenderContext,
+    host: &BoxStyle,
   ) -> Result<RenderedImage, ImageError> {
     self.render_at(width, height, image_rendering, Some(time_ms), host)
   }
@@ -710,7 +709,7 @@ impl ImageSource {
     &self,
     width: u32,
     height: u32,
-    host: &RenderContext,
+    host: &BoxStyle,
   ) -> Result<RenderedImage, ImageError> {
     let image_rendering = host.style.misc_inherited_data.image_rendering;
 
@@ -727,7 +726,7 @@ impl ImageSource {
       allow(unused_variables)
     )]
     time_ms: Option<u64>,
-    host: &RenderContext,
+    host: &BoxStyle,
   ) -> Result<RenderedImage, ImageError> {
     match self {
       ImageSource::Bitmap(bitmap) => Ok(RenderedImage::Sampled {
@@ -745,13 +744,13 @@ impl ImageSource {
             width,
             height,
             image_rendering,
-            Some(host.cache()),
-            host.warnings(),
+            Some(host.resources.cache()),
+            host.resources.warnings(),
           )
         };
         let source = match time_ms {
           Some(time_ms) => sample(time_ms).0,
-          None => host.sample_time(sample),
+          None => host.resources.sample_time(sample),
         };
         let (native_width, native_height) = animated.dimensions();
         Ok(RenderedImage::Sampled {
@@ -767,7 +766,7 @@ impl ImageSource {
       }
       ImageSource::Encoded(encoded) => {
         let (source, source_scale) =
-          encoded.decode_at(width, height, image_rendering, host.cache())?;
+          encoded.decode_at(width, height, image_rendering, host.resources.cache())?;
         Ok(RenderedImage::Sampled {
           source,
           width,
@@ -1090,7 +1089,7 @@ mod encoded_tests {
   use super::{ImageCacheMode, ImageLimits, RenderedImage};
   use crate::resources::cache::CacheOptions;
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     resources::{cache::Cache, image::ImageSource, image_buffer::ImageBuffer},
     style::{Color, ImageScalingAlgorithm},
   };
@@ -1155,7 +1154,7 @@ mod encoded_tests {
         height,
         ImageScalingAlgorithm::Auto,
         0,
-        &RenderContext::with_current_color(Color::black().into()),
+        &BoxStyle::with_current_color(Color::black().into()),
       )
       .unwrap()
     {
@@ -1442,7 +1441,7 @@ mod tests {
   #[test]
   fn an_animation_drawn_twice_decodes_its_frame_once() {
     let apng = ImageSource::from_bytes(&encoded_apng(&[(0, 100), (1, 100)])).unwrap();
-    let host = RenderContext::builder()
+    let host = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -1951,7 +1950,7 @@ mod tests {
 
     source
       .picture(
-        &RenderContext::with_current_color(color.into()).for_svg_element(),
+        &BoxStyle::with_current_color(color.into()).for_svg_element(),
         Size {
           width: 4.0,
           height: 4.0,
@@ -2003,7 +2002,7 @@ mod tests {
     let key = |svg: &str, fallbacks: &str| -> Result<Option<u64>, ImageError> {
       let source: SvgSource = svg.parse()?;
       let fallbacks = FontFamily::from_css_str(fallbacks).ok();
-      let host = RenderContext::builder()
+      let host = BoxStyle::builder()
         .fonts(fonts.snapshot_with_fallbacks(fallbacks.as_ref()))
         .sizing(
           SizingContext::builder()
@@ -2057,7 +2056,7 @@ mod tests {
     Ok(
       source
         .picture(
-          &RenderContext::with_current_color(Color([0, 0, 0, 255]).into()),
+          &BoxStyle::with_current_color(Color([0, 0, 0, 255]).into()),
           Size {
             width: 4.0,
             height: 4.0,
@@ -2129,7 +2128,7 @@ mod tests {
   fn svg_embedded_source_injects_the_host_color_it_reads() -> Result<(), ImageError> {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="currentColor"/></svg>"#;
     let source: SvgSource = svg.parse()?;
-    let image = RenderContext::with_current_color(Color([255, 0, 0, 255]).into());
+    let image = BoxStyle::with_current_color(Color([255, 0, 0, 255]).into());
     let red = image.for_svg_element();
     let small = Size::new(4.0, 4.0);
 
@@ -2142,7 +2141,7 @@ mod tests {
     ));
 
     // A host color outside sRGB keeps its full value, which a `color-mix()` in the document reads.
-    let wide_gamut = RenderContext::with_current_color(AbsoluteColor::from_color_space(
+    let wide_gamut = BoxStyle::with_current_color(AbsoluteColor::from_color_space(
       ColorSpace::Srgb,
       [Some(2.0), Some(0.0), Some(0.0)],
       Some(1.0),
@@ -2221,7 +2220,7 @@ mod tests {
       2,
       ImageScalingAlgorithm::Auto,
       0,
-      &RenderContext::with_current_color(Color::black().into()),
+      &BoxStyle::with_current_color(Color::black().into()),
     )?;
 
     assert!(matches!(rendered, RenderedImage::Sampled { .. }));
@@ -2245,7 +2244,7 @@ mod tests {
       4,
       ImageScalingAlgorithm::Pixelated,
       0,
-      &RenderContext::with_current_color(Color::black().into()),
+      &BoxStyle::with_current_color(Color::black().into()),
     )?;
     let RenderedImage::Sampled {
       width,

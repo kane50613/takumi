@@ -227,8 +227,11 @@ impl SvgLayout<'_> {
 
     match source {
       Source::Bitmap(data) => {
-        let (width, height) =
-          bitmap_dimensions(&data, self.styles.root_context().cache().image_limits())?.ok()?;
+        let (width, height) = bitmap_dimensions(
+          &data,
+          self.styles.root_context().resources.cache().image_limits(),
+        )?
+        .ok()?;
         let size = positive_size(width as f32, height as f32)?;
 
         Some((
@@ -248,7 +251,7 @@ impl SvgLayout<'_> {
 
         let document = SvgDocument::parse(
           str::from_utf8(&data).ok()?,
-          self.styles.root_context().warnings(),
+          self.styles.root_context().resources.warnings(),
         )
         .ok()?;
         let (width, height) = document.canvas_size();
@@ -261,7 +264,7 @@ impl SvgLayout<'_> {
 
   #[cfg(feature = "gif")]
   fn gif_content(&mut self, data: Vec<u8>) -> Option<(PictureContent, Size<f32>)> {
-    let limits = self.styles.root_context().cache().image_limits();
+    let limits = self.styles.root_context().resources.cache().image_limits();
     let (width, height) = gif_dimensions(&data, limits).ok()?;
     let size = positive_size(width as f32, height as f32)?;
 
@@ -301,8 +304,8 @@ impl SvgLayout<'_> {
     let host = SvgHost::Image {
       current_color: None,
       fonts: self.fonts,
-      cache: Some(self.styles.root_context().cache()),
-      warnings: self.styles.root_context().warnings(),
+      cache: Some(self.styles.root_context().resources.cache()),
+      warnings: self.styles.root_context().resources.warnings(),
     };
     let mut layout = SvgLayout::nested(document, host, container, self.image_depth + 1);
 

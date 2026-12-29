@@ -2,7 +2,7 @@
 //! its value, as Blink's `TextControlInnerEditorElement` does in the element's shadow tree.
 
 use crate::{
-  context::RenderContext,
+  context::{BoxStyle, ResolvedStyle},
   font_style::BoxLineHeight,
   form_control::{InputType, has_attribute, text_content},
   layout::{
@@ -155,7 +155,7 @@ impl TextControl {
   /// The box `host` lays out its value in, after Blink's
   /// `TextControlInnerEditorElement::CustomStyleForLayoutObject`. Approximate: the editor clips
   /// where Blink's scrolls with its scrollbars hidden, which paints the same.
-  pub(crate) fn inner_editor(self, host: &RenderContext, node: &Node) -> RenderNode {
+  pub(crate) fn inner_editor(self, host: &BoxStyle, node: &Node) -> RenderNode {
     let (mut style, sizing, current_color) =
       host.resolve_pseudo_style(&MatchedDeclarationsView::default());
 
@@ -201,7 +201,7 @@ impl TextControl {
       inherited.white_space_collapse = WhiteSpaceCollapse::Preserve;
     }
 
-    let context = RenderContext::from_parent(host, style, sizing, current_color);
+    let context = BoxStyle::from_parent(host, style, sizing, current_color);
     let value = self.value(node);
     // Blink's inner editor is a `<div>` holding the value as its text.
     let editor_node = if value.is_empty() {
@@ -246,7 +246,7 @@ impl TextControl {
 
   /// Blink's `TextFieldIntrinsicInlineSize` or `TextAreaIntrinsicInlineSize`: the content inline
   /// size `host` takes.
-  pub(crate) fn default_inline_size(self, host: &RenderContext) -> LayoutUnit {
+  pub(crate) fn default_inline_size(self, host: &BoxStyle) -> LayoutUnit {
     let metrics = primary_font_metrics(host);
     let char_width = avg_char_width(host, metrics);
     let size = match self {
@@ -280,7 +280,7 @@ impl TextControl {
 
   /// Blink's `TextFieldIntrinsicBlockSize` or `TextAreaIntrinsicBlockSize`: the content block
   /// size of a host whose inner editor is `editor`, `rows` of the editor's lines.
-  pub(crate) fn default_block_size(self, editor: &RenderContext) -> LayoutUnit {
+  pub(crate) fn default_block_size(self, editor: &BoxStyle) -> LayoutUnit {
     let rows = match self {
       Self::SingleLine { .. } => 1,
       Self::MultiLine { rows, .. } => rows,
@@ -293,7 +293,7 @@ impl TextControl {
 /// Blink's `BlockLayoutAlgorithm::BaselineForEmptyLine`: where an empty editor with `border_padding`
 /// above its content puts its baseline.
 pub(crate) fn baseline_for_empty_line(
-  editor: &RenderContext,
+  editor: &BoxStyle,
   border_padding_block_start: LayoutUnit,
 ) -> Option<LayoutUnit> {
   let metrics = primary_font_metrics(editor)?;
@@ -305,18 +305,18 @@ pub(crate) fn baseline_for_empty_line(
   Some(LayoutUnit::from_float(baseline.to_int() as f32))
 }
 
-fn primary_font_metrics(context: &RenderContext) -> Option<PrimaryFontMetrics> {
+fn primary_font_metrics(context: &BoxStyle) -> Option<PrimaryFontMetrics> {
   context.primary_font_metrics(&context.style, context.sizing.font_size)
 }
 
 /// Blink's `ComputedLineHeightAsFixed` of `context`.
-fn computed_line_height(context: &RenderContext) -> LayoutUnit {
+fn computed_line_height(context: &BoxStyle) -> LayoutUnit {
   BoxLineHeight::of(&context.style, context)
     .computed_with_metrics(primary_font_metrics(context), context.sizing.font_size)
 }
 
 /// Blink's `layout_text_control::HasValidAvgCharWidth`.
-fn has_valid_avg_char_width(context: &RenderContext, metrics: PrimaryFontMetrics) -> bool {
+fn has_valid_avg_char_width(context: &ResolvedStyle, metrics: PrimaryFontMetrics) -> bool {
   // Some fonts match avgCharWidth to CJK full-width characters.
   if metrics.has_zero_width && metrics.avg_char_width > metrics.zero_width * 1.7 {
     return false;
@@ -333,7 +333,7 @@ fn has_valid_avg_char_width(context: &RenderContext, metrics: PrimaryFontMetrics
 
 /// Blink's `layout_text_control::GetAvgCharWidth`. Approximate: without a valid average width it
 /// takes the primary font's `0` advance, where Blink shapes `0` through the whole fallback list.
-fn avg_char_width(context: &RenderContext, metrics: Option<PrimaryFontMetrics>) -> f32 {
+fn avg_char_width(context: &BoxStyle, metrics: Option<PrimaryFontMetrics>) -> f32 {
   match metrics {
     Some(metrics) if has_valid_avg_char_width(context, metrics) => {
       // Rounded only from a fraction of one half up, which keeps the width from shrinking.

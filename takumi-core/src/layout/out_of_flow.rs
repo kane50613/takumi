@@ -21,7 +21,8 @@ use crate::{
   layout::{
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     layout_result::{
-      BlockEdge, InlineEdge, LayoutResult, LogicalAlignmentDirection, OutOfFlowCandidate,
+      BlockEdge, FragmentContent, InlineEdge, LayoutResult, LogicalAlignmentDirection,
+      OutOfFlowCandidate, PlacedChild,
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{FitContentMode, LengthResolver, ReplacedSizeMode},
@@ -541,6 +542,7 @@ impl<'r> LayoutTree<'r> {
     &mut self,
     mut part: OutOfFlowLayoutPart<'_>,
     mut candidates: Vec<OutOfFlowCandidate>,
+    mut parent: Option<&mut LayoutResult>,
   ) -> Vec<OutOfFlowCandidate> {
     let mut unclaimed = Vec::new();
     #[cfg(feature = "fragmentation")]
@@ -571,12 +573,24 @@ impl<'r> LayoutTree<'r> {
           continue;
         }
 
-        let containing_block = self.grid_area(
-          part.container,
-          candidate.node,
-          part.containing_block,
-          part.previously_consumed_block_size(),
-        );
+        let content = match &parent {
+          Some(result) => result.content.as_ref(),
+          None => self
+            .output(part.container)
+            .fragments
+            .get(part.fragment_index)
+            .and_then(|fragment| fragment.content.as_ref()),
+        };
+        let containing_block = match content {
+          Some(FragmentContent::Grid(grid)) => self.grid_area(
+            grid,
+            part.container,
+            candidate.node,
+            part.containing_block,
+            part.previously_consumed_block_size(),
+          ),
+          _ => part.containing_block,
+        };
         let offset_info = self.calculate_out_of_flow_offset(&candidate, containing_block, &part);
         let offset = offset_info.offset;
 
@@ -594,19 +608,26 @@ impl<'r> LayoutTree<'r> {
         if let Some(builder) = part.builder.as_deref_mut() {
           builder.add_out_of_flow_result(&result, offset);
         }
-        if part.space.cache_slot == CacheSlot::Layout {
-          self.place_child(
-            candidate.node,
-            candidate.fragment_index(),
-            part.fragment_index,
-            offset,
-            &result,
-          );
-          self.add_hoisted_child(part.container, candidate.node);
-        }
-
-        // The box's own out-of-flow descendants it does not contain come back to this one.
         candidates.extend(result.out_of_flow_moved_by(offset));
+        if part.space.cache_slot == CacheSlot::Layout {
+          if let Some(parent) = &mut parent {
+            parent.children.push(PlacedChild {
+              node: candidate.node,
+              fragment_index: candidate.fragment_index(),
+              location: offset,
+              result,
+            });
+          } else {
+            self.place_child(
+              candidate.node,
+              candidate.fragment_index(),
+              part.fragment_index,
+              offset,
+              &result,
+            );
+            self.add_hoisted_child(part.container, candidate.node, candidate.fragment_index());
+          }
+        }
       }
     }
 
@@ -618,7 +639,7 @@ impl<'r> LayoutTree<'r> {
     &mut self,
     (node, fragment_index): (NodeId, usize),
     style: &LayoutStyle,
-    size: LogicalSize,
+    result: &mut LayoutResult,
     space: &ConstraintSpace,
     candidates: Vec<OutOfFlowCandidate>,
     #[cfg(feature = "fragmentation")] builder: &mut BoxFragmentBuilder,
@@ -627,6 +648,7 @@ impl<'r> LayoutTree<'r> {
       return candidates;
     }
 
+    let size = result.size;
     // The boxes resolve against this fragment and those before it stitched together.
     #[cfg(feature = "fragmentation")]
     let block_size = builder.stitched_block_size(size.block_size);
@@ -655,7 +677,7 @@ impl<'r> LayoutTree<'r> {
         part
       }
     };
-    self.lay_out_out_of_flow(part, candidates)
+    self.lay_out_out_of_flow(part, candidates, Some(result))
   }
 
   /// Blink's `HandleOutOfFlowPositioned` for the out-of-flow children an earlier fragment broke

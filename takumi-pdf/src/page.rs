@@ -3,7 +3,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use takumi_core::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{Point, Rect, Size},
   layout::{
     node::Node,
@@ -31,7 +31,9 @@ use crate::{
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs},
   window::{ContentWindow, Window},
-  writer::{Document, destination::XyzDestination, page::PageSettings, surface::Surface},
+  writer::{
+    Document, destination::XyzDestination, page::PageSettings, surface::Surface, tagging::TagId,
+  },
 };
 
 /// One page's geometry: everything derived from [`PageOptions`] and the measured band heights.
@@ -97,7 +99,7 @@ impl PageFrame {
   /// The frame with the box model `styles` give the page under `root`, as Blink's
   /// `ResolvePageBoxGeometry` resolves it: the content keeps clear of the page's borders and
   /// padding, and a `width` or `height` sizes the page or centers its area.
-  fn with_page_style(self, root: &RenderContext, styles: &PageStyles) -> Result<Self, PdfError> {
+  fn with_page_style(self, root: &BoxStyle, styles: &PageStyles) -> Result<Self, PdfError> {
     let page_box = PageContainers::page_box(root, styles, self.base_box);
 
     if page_box == self.base_box {
@@ -225,8 +227,8 @@ impl PagePlan {
   }
 
   /// The destination a link or outline entry jumps to, as [`Destinations::destination`] says.
-  pub(crate) fn destination(&self, top: f32, path: &[usize]) -> Option<XyzDestination> {
-    self.destinations().destination(top, path)
+  pub(crate) fn destination(&self, top: f32, id: &TagId) -> Option<XyzDestination> {
+    self.destinations().destination(top, id)
   }
 
   /// Where `href="#id"` lands, or `None` when nothing carries that id or its
@@ -248,7 +250,7 @@ struct Destinations<'p> {
 impl Destinations<'_> {
   /// The page `top` falls on, at its position inside that page. `None` when the page is dropped
   /// by [`crate::PdfOptions::page_ranges`].
-  fn destination(&self, top: f32, path: &[usize]) -> Option<XyzDestination> {
+  fn destination(&self, top: f32, id: &TagId) -> Option<XyzDestination> {
     let index = self.sizes.page_at(top);
     let emitted = self.selection.emitted(index)?;
     let margin = self.frames.get(index, self.sizes.name(index)).margin;
@@ -257,7 +259,7 @@ impl Destinations<'_> {
     Some(xyz_destination(
       emitted,
       Point::new(margin.left * PT_PER_PX, y * PT_PER_PX),
-      path,
+      id,
       self.structural,
     ))
   }
@@ -265,7 +267,7 @@ impl Destinations<'_> {
   fn anchor(&self, anchors: &HashMap<Box<str>, AnchorTarget>, id: &str) -> Option<XyzDestination> {
     let anchor = anchors.get(id)?;
 
-    self.destination(anchor.top, &anchor.path)
+    self.destination(anchor.top, &anchor.id)
   }
 }
 
@@ -279,7 +281,7 @@ struct Solved {
 /// What each page's boxes around its area are styled from.
 struct PageBoxSource {
   /// The root element's context, which page boxes inherit from.
-  root: RenderContext,
+  root: BoxStyle,
   /// The declarations the `@page` rules give each kind of page.
   styles: PerPage<PageStyles>,
 }
@@ -456,17 +458,11 @@ impl PageDrawing<'_, '_> {
           None => selection.push_page().is_some(),
         };
 
-        let mut scene = None;
-
+        let mut collect_from_window = false;
         if reads_summary {
           let pages = stream.pages_of(index);
-
-          // The summary ignores paint bounds, so a drawing scene of the same pages serves it too.
-          if kept && stream.pages_reaching(index) == pages {
-            let window = scene.insert(stream.window(index)?);
-
-            summary.absorb(PageSummary::collect(window.view(), false));
-          } else {
+          collect_from_window = kept && stream.pages_reaching(index) == pages;
+          if !collect_from_window {
             summary.absorb(PageSummary::of_page(
               &root,
               stream.view(),
@@ -477,14 +473,14 @@ impl PageDrawing<'_, '_> {
           }
         }
         if kept {
-          let scene = match scene {
-            Some(scene) => scene,
-            None => stream.window(index)?,
-          };
-
+          let slice = PageSlice::of(index, stream.sizes(), stream.is_finished());
+          let scene = stream.window(index)?;
+          if collect_from_window {
+            summary.absorb(PageSummary::collect(scene.view(), false));
+          }
           composer.compose(
             self.pdf,
-            &PageSlice::of(index, stream.sizes(), stream.is_finished()),
+            &slice,
             counted_pages.unwrap_or_default(),
             scene.view(),
             |id| {
@@ -572,7 +568,7 @@ struct PageComposer<'c, 'g> {
   repeated: &'c RepeatedBoxes,
   inputs: &'c TreeInputs<'g>,
   /// Each page's context, which a repeated box lays out in against the page area.
-  page_contexts: PerPage<Rc<RenderContext>>,
+  page_contexts: PerPage<Rc<BoxStyle>>,
   state: &'c DocumentState<'c>,
   background: Option<Color>,
   page_boxes: PageBoxSource,

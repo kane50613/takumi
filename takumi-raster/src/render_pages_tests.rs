@@ -74,7 +74,7 @@ fn options<'f>(
 
 /// The pages of the document laid out and painted whole, as `render_pages` once did.
 fn whole_document(mut options: RenderOptions<'_>, page_size: Size<f32>) -> Result<Vec<Bitmap>> {
-  let render_context = options.take_render_context();
+  let render_context = options.take_render_context(&Warnings::empty());
   let root = RenderNode::from_node(&render_context, options.node);
   let paged = PagedScene::lay_out(root, PageSizer::uniform(page_size), usize::MAX, true)?;
   let page_count = paged.page_count();
@@ -86,7 +86,7 @@ fn whole_document(mut options: RenderOptions<'_>, page_size: Size<f32>) -> Resul
 
   for index in 0..page_count {
     let origin = sizes.origin(index).map(|length| length.round() as i32);
-    let mut canvas = Canvas::try_new(size, scene.root.context.cache().clone())
+    let mut canvas = Canvas::try_new(size, scene.root.context.resources.cache().clone())
       .ok_or(Error::InvalidViewport)?
       .with_origin(origin);
 
@@ -469,7 +469,7 @@ fn a_released_page_cannot_be_painted_again() {
   let node = parse(&format!("<div>{}</div>", pages_of_blocks(6)));
   let stylesheet = Arc::new(StyleSheet::default());
   let mut options = options(&fonts, &node, &stylesheet, PAGE_SIZE);
-  let render_context = options.take_render_context();
+  let render_context = options.take_render_context(&Warnings::empty());
   let root = RenderNode::from_node(&render_context, options.node);
   let mut stream = PageStream::new(&root, PageSizer::uniform(PAGE_SIZE), usize::MAX);
   let mut drawn = 0;

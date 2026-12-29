@@ -11,14 +11,11 @@ use super::{
   background::{PaddingBox, containing_blocks},
   fragment_items::line_span_fragments,
   inline_layout_algorithm::LineBoxFragment,
-  inline_node::InlineNode,
   inline_node_data::InlineNodeData,
-  items::InlineSpans,
   logical_line_item::LineFragment,
   unpositioned_list_marker::UnpositionedListMarker,
 };
 use crate::{
-  context::BoxId,
   geometry::{AvailableSpace, ComputedLayout, Point, Size},
   layout::{
     layout_result::LayoutResult as BoxLayoutResult, logical_rect::LogicalOffset, tree::RenderNode,
@@ -90,34 +87,14 @@ impl RenderNode {
     // Placing an outside marker changes the space, which the boxes lay out in again as here.
     let available_space = atomic_inline.available_space;
     let geometry = self.inline_geometry(items_data, lines, layout, containers, atomic_inline);
-    let fragment_items = paints.then(|| {
-      FragmentItems::from_lines(
-        items_data,
-        lines,
-        &mut InlineSpans::of(self, items_data, layout.content_box_size().width),
-        layout,
-        &self.context,
-        atomic_inline,
-      )
-    });
+    let fragment_items =
+      paints.then(|| FragmentItems::from_lines(items_data, lines, self, layout, atomic_inline));
 
     InlineContent {
       geometry,
       available_space,
       fragment_items,
     }
-  }
-
-  /// The spans `items`, this node's fragment items, paint with.
-  pub(crate) fn inline_spans(&self, items: &FragmentItems) -> InlineSpans<'_> {
-    if let Some(spans) = InlineSpans::from_text(self, &items.text) {
-      return spans;
-    }
-    let items_data = InlineNode::new(self).collect_inlines();
-    let mut spans = InlineSpans::of(self, &items_data, items.content_box.width());
-
-    items.size_box_spans(&mut spans.spans);
-    spans
   }
 
   /// Where `lines` put this node's boxes, and each of `containers`' padding box, its own `None`.
@@ -129,7 +106,7 @@ impl RenderNode {
     containers: &[&RenderNode],
     atomic_inline: &mut BoxAtomicInline<'_, 'c>,
   ) -> InlineGeometry<'c> {
-    let mut placed: FxHashMap<BoxId, StaticPosition> = FxHashMap::default();
+    let mut placed: FxHashMap<usize, StaticPosition> = FxHashMap::default();
     let mut inline_content_boxes = Vec::new();
 
     for line in lines {
@@ -139,7 +116,7 @@ impl RenderNode {
       let line_left = line.bfc_line_offset;
       let mut place = |node: &RenderNode, offset: LogicalOffset, direction: Direction| {
         placed.insert(
-          node.context.box_id(),
+          node.order,
           StaticPosition {
             point: Point {
               x: (line_left + offset.inline_offset).to_float(),
@@ -229,17 +206,16 @@ impl RenderNode {
     let positions = self
       .inline_out_of_flow()
       .iter()
-      .map(|out_of_flow| placed.get(&out_of_flow.node.context.box_id()).copied())
+      .map(|out_of_flow| placed.get(&out_of_flow.node.order).copied())
       .collect();
 
     let spans = if containers
       .iter()
-      .all(|container| container.context.box_id() == self.context.box_id())
+      .all(|container| container.order == self.order)
     {
       Vec::new()
     } else {
-      let spans = InlineSpans::of(self, items_data, layout.content_box_size().width);
-      let fragments = line_span_fragments(lines, &spans, layout.content_box_offset());
+      let fragments = line_span_fragments(lines, layout);
 
       containing_blocks(&fragments, self.context.style.inherited_data.direction)
     };
@@ -248,7 +224,7 @@ impl RenderNode {
       .map(|container| {
         spans
           .iter()
-          .find(|span| span.owner.context.box_id() == container.context.box_id())
+          .find(|span| span.owner.order == container.order)
           .map(|span| span.padding_box)
       })
       .collect();

@@ -9,7 +9,7 @@ use cssparser::{
 };
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   diagnostics::Warnings,
   error::StyleSheetParseError,
   geometry::{Rect, Size},
@@ -70,7 +70,7 @@ pub struct PageContext {
   sizing: SizingContext,
   custom_properties: CustomProperties,
   /// The root element's context, when the document has one that gets a box.
-  root: Option<RenderContext>,
+  root: Option<BoxStyle>,
   /// Whether the root element is `display: none`, where Blink's `StyleForPage` still makes a
   /// page box but applies no property to it.
   root_is_hidden: bool,
@@ -92,7 +92,7 @@ impl Default for PageContext {
 
 impl PageContext {
   /// [`Self::new`] for the root element whose context is `root`.
-  pub(crate) fn of_root_context(root: RenderContext) -> Self {
+  pub(crate) fn of_root_context(root: BoxStyle) -> Self {
     Self {
       root: Some(root.clone()),
       ..Self::new(
@@ -112,7 +112,7 @@ impl PageContext {
   }
 
   /// The context page boxes inherit from: the root element's, or `initial` without one.
-  pub fn root_context(&self, initial: &RenderContext) -> RenderContext {
+  pub fn root_context(&self, initial: &BoxStyle) -> BoxStyle {
     self.root.clone().unwrap_or_else(|| initial.clone())
   }
 

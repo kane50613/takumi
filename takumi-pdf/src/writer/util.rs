@@ -37,7 +37,7 @@ pub(crate) fn calculate_stroke_bbox(stroke: &Stroke, path: &Path) -> Option<Rect
     dash: None,
     ..stroke.outline.clone()
   };
-  let solid = path.stroke(&undashed, 1.0)?.compute_tight_bounds()?;
+  let solid = path.stroke(&undashed, 1.0, None)?.compute_tight_bounds()?;
 
   if stroke.outline.dash.is_none() {
     return Some(solid);
@@ -45,7 +45,7 @@ pub(crate) fn calculate_stroke_bbox(stroke: &Stroke, path: &Path) -> Option<Rect
 
   // A dash's square cap can pass a corner the solid outline bevels, and the viewer dashes it.
   match path
-    .stroke(&stroke.outline, 1.0)
+    .stroke(&stroke.outline, 1.0, None)
     .and_then(|dashed| dashed.compute_tight_bounds())
   {
     Some(dashed) => solid.join(&dashed),

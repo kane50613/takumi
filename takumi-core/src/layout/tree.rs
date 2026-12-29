@@ -1,6 +1,4 @@
-use std::{
-  borrow::Cow, cell::RefCell, collections::VecDeque, mem::take, rc::Rc, sync::Arc, vec::IntoIter,
-};
+use std::{borrow::Cow, collections::VecDeque, mem::take, rc::Rc, sync::Arc, vec::IntoIter};
 #[cfg(feature = "fragmentation")]
 use std::{num::NonZeroUsize, ops::Range};
 
@@ -11,7 +9,6 @@ use smallvec::SmallVec;
 use crate::layout::{
   block_break_token::BlockBreakToken,
   layout_result::LayoutResult,
-  layout_view::{HoistedBy, LiveLayout},
   page_sizes::{PageSizer, PageSizes},
   paged_layout::PagedLayout,
   releases::{Finished, Releases},
@@ -25,7 +22,7 @@ use crate::layout::widget::{
 #[cfg(feature = "fragmentation")]
 use crate::style::rules::page_rule::PageContext;
 use crate::{
-  context::{BoxId, RenderContext},
+  context::{BoxStyle, ResolvedStyle},
   font_style::SizedFontStyle,
   fonts::{font_description::FontFallbackKey, font_fallback_list::FontFallbackList},
   form_control::{ControlPart, is_drop_down_select, text_content},
@@ -35,13 +32,13 @@ use crate::{
     constraint_space::CacheSlot,
     counters::{CountersAttachmentContext, ListItemCounter},
     floats_utils::Float as LayoutFloat,
-    grid::{grid_layout_algorithm::GridGeometry, layout_grid::LayoutGrid},
+    grid::layout_grid::LayoutGrid,
     inline::{
-      ContentBox, FragmentItems, InlineContent, InlineContentKind, InlineOutOfFlow,
-      inline_node::{InlineNode, ItemShapes},
+      InlineContentKind, InlineOutOfFlow,
+      inline_node::InlineNode,
       inline_node_data::{InlineData, InlineNodeData},
     },
-    layout_result::{OutOfFlowCandidate, StaticPosition},
+    layout_result::{FragmentContent, OutOfFlowCandidate, PlacedChild, StaticPosition},
     layout_style::{LayoutLength, LayoutStyle},
     layout_view::LayoutView,
     length_utils::margins_for,
@@ -50,7 +47,7 @@ use crate::{
     },
     node::{HtmlTag, Node, NodeKind, NodeStyleLayers, TextData, select_image_sources},
     out_of_flow::{ContainingBlock, ContainingBlockClaims, OutOfFlowLayoutPart},
-    table::{ColumnConstraints, HiddenParts, TABLE_CELL_TAGS, TableFragment, TableStructure},
+    table::{ColumnConstraints, HiddenParts, TABLE_CELL_TAGS, TableStructure},
     text_control::{TextControl, TextControlBox},
   },
   layout_unit::{BoxStrut, LayoutUnit},
@@ -60,13 +57,13 @@ use crate::{
   },
   painter::OwnContent,
   resources::font::PrimaryFontMetrics,
-  sort_key::{sort_by, sort_by_key},
+  sort_key::sort_by_key,
   style::{
     AbsoluteColor, Affine, AnimationOrigin, BackgroundClip, BackgroundImage, BackgroundImages,
     CascadeOrigin, CascadeSource, ColorInput, ComputedStyle, ComputedValue, ContainerName,
     ContainerType, ContentItem, ContentValue, Direction, Display, ElementAnimations, Float,
-    FontUnits, LangAttribute, Length, LineHeight, LonghandId, MatchedStyleKey, Position,
-    PropertyMask, Registrations, SizingContext, Style as NodeStyle, StyleDeclaration,
+    FontUnits, LangAttribute, Length, LineHeight, LonghandId, MatchedStyleCache, MatchedStyleKey,
+    Position, PropertyMask, Registrations, SizingContext, Style as NodeStyle, StyleDeclaration,
     StyleDeclarationBlock, TextAlign, UnicodeBidi, WhiteSpaceCollapse,
   },
   viewport::ColorScheme,
@@ -80,20 +77,10 @@ type CascadeSources = SmallVec<[CascadeSource; 16]>;
 pub struct OrderedChild {
   /// Index of the child, or of the inline box holding it, in its parent's render order.
   pub render_index: usize,
-  /// The rest of the path to an out-of-flow box inside the parent's inline content.
-  pub inline_path: Option<Box<[usize]>>,
   /// Layout node id.
   pub node_id: NodeId,
   /// Containing block the child was hoisted to, if out-of-flow.
   pub hoisted_cb: Option<NodeId>,
-}
-
-impl OrderedChild {
-  /// Extends `path`, its parent's, to the child.
-  pub(crate) fn extend_path(&self, path: &mut Vec<usize>) {
-    path.push(self.render_index);
-    path.extend(self.inline_path.iter().flatten());
-  }
 }
 
 /// Each visited node's placement and content box, so a hoisted out-of-flow child resolves against
@@ -163,23 +150,45 @@ impl<P: Copy> ContainingBlocks<P> {
 }
 
 /// Immutable per-node layout output after computing a tree.
+#[derive(Default)]
 pub struct LayoutResults {
+  /// A preorder id has a slot only if its box participates in layout. Inline spans
+  /// can share their block's lines without taking a layout input or fragment.
+  slots: Vec<u32>,
   pub(in crate::layout) nodes: Vec<LayoutResultNode>,
-  /// Each laid-out table's paint data, by node.
-  pub(in crate::layout) tables: FxHashMap<usize, Vec<TableFragment>>,
   /// The cells and rows layout hid, which paint nothing.
   pub(in crate::layout) hidden: FxHashSet<usize>,
   /// The boxes each box positioned as their containing block.
-  #[cfg(feature = "fragmentation")]
   pub(in crate::layout) hoisted_children: FxHashMap<NodeId, Vec<NodeId>>,
 }
 
 pub(in crate::layout) struct LayoutResultNode {
+  id: NodeId,
   pub(in crate::layout) fragments: Fragments,
   pub(in crate::layout) box_children: Box<[OrderedChild]>,
+  #[cfg(feature = "fragmentation")]
+  pub(in crate::layout) child_links: Option<Box<ChildLinks>>,
 }
 
 impl LayoutResults {
+  pub(in crate::layout) fn get(&self, node: NodeId) -> Option<&LayoutResultNode> {
+    self.nodes.get(*self.slots.get(usize::from(node))? as usize)
+  }
+
+  fn slot(&self, node: NodeId) -> usize {
+    self.slots[usize::from(node)] as usize
+  }
+
+  pub(in crate::layout) fn node_mut(&mut self, node: NodeId) -> &mut LayoutResultNode {
+    let slot = self.slot(node);
+    &mut self.nodes[slot]
+  }
+
+  #[cfg(all(test, feature = "fragmentation"))]
+  pub(in crate::layout) fn ids(&self) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+    self.nodes.iter().map(|node| node.id)
+  }
+
   /// Lays out the tree under `root`, a box its parent placed, in `available_space`. The root's
   /// margins shrink the space but leave its border box at the origin, where the parent expects it.
   pub fn compute(root: &RenderNode, available_space: Size<AvailableSpace>) -> Self {
@@ -263,11 +272,6 @@ impl LayoutResults {
   }
 
   #[cfg(all(test, feature = "fragmentation"))]
-  pub(crate) fn node_count(&self) -> usize {
-    self.nodes.len()
-  }
-
-  #[cfg(all(test, feature = "fragmentation"))]
   pub(crate) fn fragments(&self, node_id: NodeId) -> crate::Result<&[BoxFragment]> {
     self.view().fragments(node_id)
   }
@@ -275,7 +279,8 @@ impl LayoutResults {
 
 /// The boxes of a render tree as layout lays them out.
 pub struct LayoutTree<'r> {
-  nodes: Vec<LayoutNodeState<'r>>,
+  pub(in crate::layout) results: LayoutResults,
+  nodes: Vec<LayoutInput<'r>>,
   render_nodes: Vec<&'r RenderNode>,
   /// The inline box that is the containing block of each out-of-flow box an inline formatting
   /// context holds, by node, when one is.
@@ -284,31 +289,11 @@ pub struct LayoutTree<'r> {
   tables: FxHashMap<usize, Rc<TableStructure>>,
   /// Each table's column constraints, measured on its first layout.
   table_columns: FxHashMap<usize, Rc<ColumnConstraints>>,
-  /// Each table's paint data from its last full layout, one per fragment.
-  table_fragments: FxHashMap<usize, Vec<TableFragment>>,
   /// The cells and rows each table's layout hid, which every fragment of it shares.
-  table_hidden: FxHashMap<NodeId, HiddenParts>,
-  /// Every cell and row some table's layout hid.
-  hidden: FxHashSet<usize>,
-  /// Every (container, out-of-flow box) pair in some node's `hoisted_children`.
-  pub(in crate::layout) hoisted_pairs: FxHashSet<(NodeId, NodeId)>,
-  /// Which boxes positioned each out-of-flow box as their containing block.
-  #[cfg(feature = "fragmentation")]
-  pub(in crate::layout) hoisted_by: HoistedBy,
-  #[cfg(feature = "fragmentation")]
-  runs: u32,
-  #[cfg(feature = "fragmentation")]
-  running: Vec<PlacedBy>,
-  /// How many measures or provisional layouts run now, whose placements no page shows.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) provisional: usize,
+  table_hidden: FxHashMap<NodeId, Rc<HiddenParts>>,
+  pub(in crate::layout) running: Vec<NodeId>,
   /// The layout styles the latest table parts took, which an equal part's shares.
   table_part_styles: RecentStyles<LayoutStyle>,
-  /// The node each atomic inline, float, list marker, and block-in-inline of an inline formatting
-  /// context lays out as, made the first time its line lays it out.
-  atomic_inlines: FxHashMap<BoxId, NodeId>,
-  /// Each inline formatting context's lines from its block layout, until it finishes.
-  pub(crate) inline_contents: FxHashMap<NodeId, InlineContent<'r>>,
   /// The first layout of each repeated table header and footer, which every repetition reuses,
   /// as Blink reads a repeated root's first layout result.
   #[cfg(feature = "fragmentation")]
@@ -319,10 +304,7 @@ pub struct LayoutTree<'r> {
   releases: Option<Releases>,
   /// The boxes that measured or prepared inline items since `release_unplaced` last ran.
   #[cfg(feature = "fragmentation")]
-  measured: RefCell<Vec<usize>>,
-  /// The boxes that ended and were released, whose inline items and table parts nothing may read.
-  #[cfg(all(feature = "fragmentation", debug_assertions))]
-  released_boxes: RefCell<FxHashSet<usize>>,
+  measured: Vec<usize>,
 }
 
 /// What a box's part in a table changes in the styles it is laid out with.
@@ -395,14 +377,12 @@ impl TableBoxStyle {
   }
 }
 
-/// A box as layout lays it out: its styles, what it keeps of its layouts, and where it went.
-pub(crate) struct LayoutNodeState<'r> {
+/// A box's inputs and reusable measurements. Paint reads only the committed results.
+pub(crate) struct LayoutInput<'r> {
   pub(crate) inline_data: InlineData<'r>,
   /// The style it lays out with, shared with recent nodes whose style came out equal.
   pub(crate) layout_style: Rc<LayoutStyle>,
   pub(crate) cache: LayoutCache,
-  /// Blink's `LayoutBox::layout_results_`: where each of its fragments went, by fragment index.
-  pub(crate) fragments: Fragments,
   pub(crate) is_inline_children: bool,
   /// Whether its inline formatting context lays it out as an atomic inline, float, list marker,
   /// or block-in-inline.
@@ -412,12 +392,6 @@ pub(crate) struct LayoutNodeState<'r> {
   /// Its children in layout order, or for an inline formatting context the out-of-flow boxes in
   /// its inline content.
   pub(crate) children: Rc<[NodeId]>,
-  /// Its children in paint order, the boxes of its inline content among them.
-  pub(crate) box_children: Box<[OrderedChild]>,
-  /// The out-of-flow boxes this node positioned as their containing block, from its last layout.
-  pub(crate) hoisted_children: Vec<NodeId>,
-  /// The grid this node last laid out, which places its out-of-flow children in their areas.
-  pub(crate) grid_geometry: Option<Rc<GridGeometry>>,
   /// What a grid keeps across its layouts, Blink's `LayoutGrid`.
   pub(crate) layout_grid: LayoutGrid,
   /// The out-of-flow boxes this node is the containing block for.
@@ -427,19 +401,17 @@ pub(crate) struct LayoutNodeState<'r> {
   #[cfg(feature = "fragmentation")]
   pub(crate) ended_by: Option<NonZeroUsize>,
   /// The box whose box children hold it, and its position among them.
-  #[cfg(feature = "fragmentation")]
   pub(crate) box_parent: Option<(u32, u32)>,
-  /// Which of its box children each of its fragments holds, once layout placed any.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) child_links: Option<Box<ChildLinks>>,
 }
 
 /// A box's fragments, one unless it fragmented.
 pub(crate) type Fragments = SmallVec<[BoxFragment; 1]>;
 
 /// Blink's `PhysicalBoxFragment` as takumi keeps it: where its parent placed one fragment of a box.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Default)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct BoxFragment {
+  pub(crate) content: Option<FragmentContent>,
   pub(crate) layout: ComputedLayout,
   /// Blink's `IsLineClampClippedFloat` of the layout that placed it.
   pub(crate) is_line_clamp_clipped_float: bool,
@@ -452,13 +424,6 @@ pub(crate) struct BoxFragment {
   /// Whether layout placed or hid the box, as a box the layout has not reached is not.
   #[cfg(feature = "fragmentation")]
   pub(crate) is_laid_out: bool,
-  /// The run of the box's algorithm that made the layout this is the fragment of.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) run: u32,
-  /// The run of the container's algorithm that placed it. A later run placing the same container
-  /// fragment replaces this one.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) placed_by: PlacedBy,
   /// Blink's `PhysicalBoxFragment::GetBreakToken`, none once the box ended.
   #[cfg(feature = "fragmentation")]
   pub(crate) break_token: Option<FragmentBreak>,
@@ -515,14 +480,6 @@ impl StitchedFragment {
   }
 }
 
-/// A run of a box's layout algorithm: the box and which of its runs, counting from one.
-#[cfg(feature = "fragmentation")]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PlacedBy {
-  pub(crate) node: u32,
-  pub(crate) run: u32,
-}
-
 #[cfg(feature = "fragmentation")]
 impl BoxFragment {
   /// Where in `fragments`, a box's fragments in layout order, are the ones its parent's fragment
@@ -533,6 +490,14 @@ impl BoxFragment {
       fragments[start..].partition_point(|fragment| fragment.container_fragment_index == container);
 
     start..start + len
+  }
+
+  /// Where the next fragment starts, excluding repetitions and trailing overflow.
+  pub(crate) fn continuation_offset(&self) -> Option<f32> {
+    self
+      .break_token
+      .filter(|token| !token.is_repeated && !token.is_at_block_end)
+      .map(|token| token.consumed_block_size.to_float())
   }
 
   /// `fragments[index]` placed in its stitched box, as Blink's `OffsetInStitchedFragments` places it.
@@ -558,11 +523,7 @@ impl BoxFragment {
 
     // The box ends in the first fragment that reaches its block end, past which only its overflow
     // goes on, or in the last one so far.
-    let goes_on = |fragment: &Self| {
-      fragment
-        .break_token
-        .is_some_and(|token| !token.is_repeated && !token.is_at_block_end)
-    };
+    let goes_on = |fragment: &Self| fragment.continuation_offset().is_some();
     let end = fragments.partition_point(goes_on);
 
     debug_assert_eq!(
@@ -600,8 +561,7 @@ impl BoxFragment {
   }
 }
 
-/// Blink's `PhysicalBoxFragment::Children` as a live layout logs them, by position among the box
-/// children. A later layout of a child can leave a link stale, so a reader checks each.
+/// The positions of a fragmented box's children, grouped by the fragment that holds them.
 #[cfg(feature = "fragmentation")]
 #[derive(Default)]
 pub(crate) struct ChildLinks {
@@ -637,7 +597,7 @@ impl ChildLinks {
     }
   }
 
-  fn link_hoisted(&mut self, position: u32) {
+  pub(super) fn link_hoisted(&mut self, position: u32) {
     if let Err(index) = self.hoisted.binary_search(&position) {
       self.hoisted.insert(index, position);
     }
@@ -693,7 +653,7 @@ impl<T: PartialEq> RecentStyles<T> {
   }
 }
 
-impl LayoutNodeState<'_> {
+impl LayoutInput<'_> {
   fn new(
     layout_style: Rc<LayoutStyle>,
     is_inline_children: bool,
@@ -703,22 +663,15 @@ impl LayoutNodeState<'_> {
       layout_style,
       inline_data: InlineData::default(),
       cache: LayoutCache::default(),
-      fragments: SmallVec::from_buf([BoxFragment::default()]),
       is_inline_children,
       is_atomic_inline: false,
       table_box: TableBoxStyle::default(),
       children: Rc::new([]),
-      box_children: Box::new([]),
-      hoisted_children: Vec::new(),
-      grid_geometry: None,
       layout_grid: LayoutGrid::default(),
       claims,
       #[cfg(feature = "fragmentation")]
       ended_by: None,
-      #[cfg(feature = "fragmentation")]
       box_parent: None,
-      #[cfg(feature = "fragmentation")]
-      child_links: None,
     }
   }
 }
@@ -743,7 +696,7 @@ pub enum NodeOrigin {
 #[derive(Clone)]
 pub struct RenderNode {
   /// Resolved style and rendering context.
-  pub context: RenderContext,
+  pub context: BoxStyle,
   /// Source node, absent for anonymous wrappers.
   pub node: Option<Node>,
   /// Who created this box.
@@ -773,10 +726,9 @@ pub struct RenderNode {
   /// The background of the root element, or of its `<body>` when it has none, which paints over the
   /// whole canvas: a box without children that holds the style.
   pub canvas_background: Option<Box<RenderNode>>,
-  /// The fragment items its inline content last laid out to.
-  pub(crate) fragment_items: FragmentItemsCache,
-  /// The shapes its inline items took when its inline content was last prepared.
-  pub(crate) item_shapes: ItemShapes,
+  /// Preorder position in the finished box tree, including anonymous and generated boxes.
+  pub order: usize,
+  subtree_end: usize,
 }
 
 /// Drops the render tree iteratively; recursive drop glue overflows the stack
@@ -797,90 +749,6 @@ impl Drop for RenderNode {
   }
 }
 
-/// The fragment items a node's inline content last laid out to, by fragment index. They belong to
-/// that node, so a clone, which may change its style or content, starts without them.
-#[derive(Default)]
-pub(crate) struct FragmentItemsCache {
-  fragments: RefCell<SmallVec<[Option<Rc<FragmentItems>>; 1]>>,
-  /// The fragments whose items were released, which nothing may read.
-  #[cfg(all(feature = "fragmentation", debug_assertions))]
-  released: RefCell<FxHashSet<usize>>,
-}
-
-impl FragmentItemsCache {
-  /// Whether it kept items for fragment `fragment_index`.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) fn has(&self, fragment_index: usize) -> bool {
-    self
-      .fragments
-      .borrow()
-      .get(fragment_index)
-      .is_some_and(Option::is_some)
-  }
-
-  /// Keeps `items` as fragment `fragment_index`'s.
-  pub(crate) fn keep(&self, fragment_index: usize, items: Rc<FragmentItems>) {
-    let mut fragments = self.fragments.borrow_mut();
-
-    if fragments.len() <= fragment_index {
-      fragments.resize(fragment_index + 1, None);
-    }
-    fragments[fragment_index] = Some(items);
-    #[cfg(all(feature = "fragmentation", debug_assertions))]
-    self.released.borrow_mut().remove(&fragment_index);
-  }
-
-  /// Fragment `fragment_index`'s items, if it kept any.
-  fn get(&self, fragment_index: usize) -> Option<Rc<FragmentItems>> {
-    #[cfg(all(feature = "fragmentation", debug_assertions))]
-    assert!(
-      !self.released.borrow().contains(&fragment_index),
-      "the fragment items of fragment {fragment_index} were read after they were released"
-    );
-
-    self
-      .fragments
-      .borrow()
-      .get(fragment_index)
-      .cloned()
-      .flatten()
-  }
-
-  /// Forgets what it kept.
-  pub(crate) fn clear(&self) {
-    self.fragments.borrow_mut().clear();
-    #[cfg(all(feature = "fragmentation", debug_assertions))]
-    self.released.borrow_mut().clear();
-  }
-}
-
-#[cfg(feature = "fragmentation")]
-impl FragmentItemsCache {
-  /// Keeps fragment `source`'s items as fragment `target`'s too.
-  pub(crate) fn repeat(&self, source: usize, target: usize) {
-    let items = self.get(source);
-
-    if let Some(items) = items {
-      self.keep(target, items);
-    }
-  }
-
-  /// Drops fragment `fragment_index`'s items.
-  fn release(&self, fragment_index: usize) {
-    if let Some(items) = self.fragments.borrow_mut().get_mut(fragment_index) {
-      *items = None;
-    }
-    #[cfg(debug_assertions)]
-    self.released.borrow_mut().insert(fragment_index);
-  }
-}
-
-impl Clone for FragmentItemsCache {
-  fn clone(&self) -> Self {
-    Self::default()
-  }
-}
-
 thread_local! {
   /// The layout an anonymous block box takes in place of a computed style, shared by all of them
   /// in each direction.
@@ -890,7 +758,7 @@ thread_local! {
 
 /// The layout of an anonymous block box in `context`, whose direction it inherits, with a
 /// `text-align` that moves the blocks it holds.
-fn block_style(context: &RenderContext) -> Rc<LayoutStyle> {
+fn block_style(context: &ResolvedStyle) -> Rc<LayoutStyle> {
   let inherited = &context.style.inherited_data;
   let index = usize::from(inherited.direction == Direction::Rtl);
   let shared = BLOCK_STYLES.with(|styles| Rc::clone(&styles[index]));
@@ -940,13 +808,9 @@ impl LayoutTree<'_> {
 
   /// Logs that `node`'s cached layouts are finished with, once the boxes that lay their children
   /// out again as they continue have ended.
-  pub(crate) fn log_cache_finished(&mut self, node: NodeId, finished: Finished) {
-    let running = |index: usize| {
-      self
-        .running
-        .get(index)
-        .map(|run| NodeId::new(run.node as usize))
-    };
+  fn log_end(&mut self, node: NodeId) {
+    let finished = Finished::Ended(node);
+    let running = |index: usize| self.running.get(index).copied();
     let holder = (0..self.running.len())
       .filter_map(|index| Some((running(index)?, running(index + 1).unwrap_or(node))))
       .find(|&(container, child)| {
@@ -966,25 +830,9 @@ impl LayoutTree<'_> {
 
   /// Logs that the items of `node`'s fragment are placed, which its page frees once drawn.
   pub(crate) fn log_items(&mut self, node: NodeId, fragment: usize) {
-    let holder = self.repeating_table();
-
     if let Some(releases) = &mut self.releases {
-      releases.push_items(node, fragment, holder);
+      releases.push(Finished::Items { node, fragment });
     }
-  }
-
-  /// The table laying out a header or footer group now, whose content its later fragments copy.
-  fn repeating_table(&self) -> Option<NodeId> {
-    self
-      .running
-      .windows(2)
-      .find(|run| {
-        matches!(
-          self.layout_style(NodeId::new(run[1].node as usize)).display,
-          Display::TableHeaderGroup | Display::TableFooterGroup
-        )
-      })
-      .map(|run| NodeId::new(run[0].node as usize))
   }
 
   /// Notes whether the last fragment of `node` placed ends the box.
@@ -992,19 +840,17 @@ impl LayoutTree<'_> {
     let Some(releases) = &self.releases else {
       return;
     };
-    if self.provisional > 0 {
-      return;
-    }
 
-    self.nodes[usize::from(node)].ended_by = NonZeroUsize::new(releases.laid()).filter(|_| ends);
+    self.node_state_mut(node).ended_by = NonZeroUsize::new(releases.laid()).filter(|_| ends);
     if ends {
-      self.log_cache_finished(node, Finished::Ended(node));
+      self.log_end(node);
     }
   }
 
   /// Whether the box `node` ended in the first `pages` pages.
   pub(crate) fn ended_by(&self, node: NodeId, pages: usize) -> bool {
-    self.nodes[usize::from(node)]
+    self
+      .node_state(node)
       .ended_by
       .is_some_and(|ended| ended.get() <= pages)
   }
@@ -1016,7 +862,7 @@ impl LayoutTree<'_> {
     };
 
     while let Some((laid, finished)) = releases.pop_up_to(pages) {
-      self.release_finished(&mut releases, pages, laid, finished);
+      self.release_finished(&mut releases, laid, finished);
     }
     self.releases = Some(releases);
     self.release_unplaced();
@@ -1024,30 +870,33 @@ impl LayoutTree<'_> {
 
   /// Drops the measures and inline items of the noted boxes that layout neither placed nor runs.
   fn release_unplaced(&mut self) {
-    let mut measured = take(self.measured.get_mut());
+    let mut measured = take(&mut self.measured);
 
     measured.sort_unstable();
     measured.dedup();
     for index in measured {
-      let state = &mut self.nodes[index];
+      let slot = self.results.slot(NodeId::new(index));
+      let state = &mut self.nodes[slot];
 
-      if state.fragments.iter().any(|fragment| fragment.is_laid_out)
-        || self.running.iter().any(|run| run.node as usize == index)
+      if self.results.nodes[slot]
+        .fragments
+        .iter()
+        .any(|fragment| fragment.is_laid_out)
+        || self.running.iter().any(|run| usize::from(*run) == index)
       {
         continue;
       }
       state.cache.release_measures();
-      if matches!(state.inline_data, InlineData::Prepared(_)) {
-        state.inline_data = InlineData::Empty;
+      if state.inline_data.can_release() {
+        state.inline_data = InlineData::default();
       }
-      self.render_nodes[index].item_shapes.clear();
     }
   }
 
   /// Notes that the box at `index` measured or prepared its inline items.
-  pub(crate) fn note_measured(&self, index: usize) {
+  pub(crate) fn note_measured(&mut self, index: usize) {
     if self.releases.is_some() {
-      self.measured.borrow_mut().push(index);
+      self.measured.push(index);
     }
   }
 
@@ -1055,54 +904,28 @@ impl LayoutTree<'_> {
   pub(crate) fn release_unplaced_batch(&mut self) {
     const BATCH: usize = 4096;
 
-    if self.measured.get_mut().len() >= BATCH {
+    if self.measured.len() >= BATCH {
       self.release_unplaced();
     }
   }
 
-  fn release_finished(
-    &mut self,
-    releases: &mut Releases,
-    pages: usize,
-    laid: usize,
-    finished: Finished,
-  ) {
+  fn release_finished(&mut self, releases: &mut Releases, laid: usize, finished: Finished) {
     match finished {
       Finished::Items { node, fragment } => {
-        if !releases.take_placed_items(node, fragment, laid) {
-          return;
-        }
-        let page = self.live().page_holding(node, fragment);
-
-        if page.is_none_or(|page| page >= pages) {
-          releases.defer_items(node, fragment, page);
-          return;
-        }
-        self.render_nodes[usize::from(node)]
-          .fragment_items
-          .release(fragment);
-      }
-      Finished::LayoutsBefore { node, fragment } => {
-        self.nodes[usize::from(node)].cache.release_before(fragment);
+        self.results.node_mut(node).fragments[fragment].content = None;
       }
       Finished::Ended(node) => {
-        if self.nodes[usize::from(node)]
-          .ended_by
-          .map(NonZeroUsize::get)
-          != Some(laid)
-        {
+        if self.node_state(node).ended_by.map(NonZeroUsize::get) != Some(laid) {
           return;
         }
 
-        self.nodes[usize::from(node)].cache.release_all();
-        self.nodes[usize::from(node)].inline_data = InlineData::Empty;
+        self.node_state_mut(node).cache.release_all();
+        self.node_state_mut(node).inline_data = InlineData::default();
         self.tables.remove(&usize::from(node));
         self.table_columns.remove(&usize::from(node));
         self.repeated_roots.remove(&node);
-        #[cfg(debug_assertions)]
-        self.released_boxes.borrow_mut().insert(usize::from(node));
         for (laid, held) in releases.take_held(node) {
-          self.release_finished(releases, pages, laid, held);
+          self.release_finished(releases, laid, held);
         }
       }
     }
@@ -1114,34 +937,25 @@ impl<'r> LayoutTree<'r> {
   pub fn from_render_node(render_root: &'r RenderNode) -> Self {
     let capacity = render_root.layout_node_estimate();
     let mut tree = Self {
+      results: LayoutResults {
+        slots: Vec::with_capacity(capacity),
+        nodes: Vec::with_capacity(capacity),
+        ..LayoutResults::default()
+      },
       nodes: Vec::with_capacity(capacity),
       render_nodes: Vec::with_capacity(capacity),
       inline_containers: FxHashMap::default(),
       tables: FxHashMap::default(),
       table_columns: FxHashMap::default(),
-      table_fragments: FxHashMap::default(),
       table_hidden: FxHashMap::default(),
-      hidden: FxHashSet::default(),
-      hoisted_pairs: FxHashSet::default(),
-      #[cfg(feature = "fragmentation")]
-      hoisted_by: HoistedBy::default(),
-      #[cfg(feature = "fragmentation")]
-      runs: 0,
-      #[cfg(feature = "fragmentation")]
       running: Vec::new(),
-      #[cfg(feature = "fragmentation")]
-      provisional: 0,
       table_part_styles: RecentStyles::default(),
-      atomic_inlines: FxHashMap::default(),
-      inline_contents: FxHashMap::default(),
       #[cfg(feature = "fragmentation")]
       repeated_roots: FxHashMap::default(),
       #[cfg(feature = "fragmentation")]
       releases: None,
-      #[cfg(all(feature = "fragmentation", debug_assertions))]
-      released_boxes: RefCell::default(),
       #[cfg(feature = "fragmentation")]
-      measured: RefCell::default(),
+      measured: Vec::new(),
     };
 
     tree.push_subtree(render_root);
@@ -1152,14 +966,15 @@ impl<'r> LayoutTree<'r> {
     tree
   }
 
-  /// Adds the atomic inline `child` its inline content placed to the boxes `parent` paints, at
-  /// `path` among `parent`'s render children, keeping them in tree order.
-  pub(crate) fn add_inline_box_children(
-    &mut self,
-    parent: NodeId,
-    children: Vec<(NodeId, SmallVec<[usize; 2]>)>,
-  ) {
-    let state = &mut self.nodes[usize::from(parent)];
+  /// Registers the inline boxes placed in this fragment, in preorder across all fragments.
+  pub(crate) fn add_inline_box_children(&mut self, parent: NodeId, children: &[PlacedChild]) {
+    let render_children = self
+      .render_node(parent)
+      .children
+      .as_deref()
+      .unwrap_or_default();
+    let root_order = self.render_nodes[0].order;
+    let state = self.output(parent);
     let mut known: FxHashSet<NodeId> = state
       .box_children
       .iter()
@@ -1168,16 +983,19 @@ impl<'r> LayoutTree<'r> {
     let mut box_children: Vec<(OrderedChild, usize)> =
       state.box_children.iter().cloned().zip(0..).collect();
 
-    for (child, path) in children {
-      let Some((&render_index, inline_path)) = path.split_first() else {
-        continue;
-      };
-
-      if known.insert(child) {
+    for placed in children {
+      let child = placed.node;
+      if self.node_state(child).is_atomic_inline && known.insert(child) {
+        let order = root_order + usize::from(child);
+        let Some(render_index) = render_children
+          .partition_point(|node| node.order <= order)
+          .checked_sub(1)
+        else {
+          continue;
+        };
         box_children.push((
           OrderedChild {
             render_index,
-            inline_path: (!inline_path.is_empty()).then(|| inline_path.into()),
             node_id: child,
             hoisted_cb: None,
           },
@@ -1188,59 +1006,38 @@ impl<'r> LayoutTree<'r> {
     if box_children.len() == state.box_children.len() {
       return;
     }
-    sort_by(&mut box_children, |(a, _), (b, _)| {
-      (a.render_index, a.inline_path.as_deref()).cmp(&(b.render_index, b.inline_path.as_deref()))
-    });
+    sort_by_key(&mut box_children, |(child, _)| usize::from(child.node_id));
     #[cfg(feature = "fragmentation")]
-    {
-      let known = self.nodes[usize::from(parent)].box_children.len();
-      let mut moved = vec![0; box_children.len()];
+    let mut moved = vec![0; box_children.len()];
 
-      for (position, (child, previous)) in box_children.iter().enumerate() {
-        moved[*previous] = position as u32;
-        self.nodes[usize::from(child.node_id)].box_parent =
-          Some((usize::from(parent) as u32, position as u32));
-      }
-      if let Some(links) = &mut self.nodes[usize::from(parent)].child_links {
-        links.reorder(&moved);
-      }
-      // A box its inline content placed before it joined the box children.
-      for (child, _) in box_children
-        .iter()
-        .filter(|(_, previous)| *previous >= known)
+    for (position, (child, _previous)) in box_children.iter().enumerate() {
+      #[cfg(feature = "fragmentation")]
       {
-        let containers: SmallVec<[usize; 2]> = self.nodes[usize::from(child.node_id)]
-          .fragments
-          .iter()
-          .filter(|fragment| fragment.is_laid_out)
-          .map(|fragment| fragment.container_fragment_index)
-          .collect();
-
-        for container_fragment_index in containers {
-          self.link_child(child.node_id, container_fragment_index);
-        }
+        moved[*_previous] = position as u32;
       }
+      self.node_state_mut(child.node_id).box_parent =
+        Some((usize::from(parent) as u32, position as u32));
     }
-    self.nodes[usize::from(parent)].box_children =
+    #[cfg(feature = "fragmentation")]
+    if let Some(links) = &mut self.results.node_mut(parent).child_links {
+      links.reorder(&moved);
+    }
+    self.results.node_mut(parent).box_children =
       box_children.into_iter().map(|(child, _)| child).collect();
   }
 
   /// The node the box `render_node` of an inline formatting context lays out as, its subtree
   /// appended to the tree the first time.
   pub(crate) fn atomic_inline_node(&mut self, render_node: &'r RenderNode) -> NodeId {
-    if let Some(&node) = self.atomic_inlines.get(&render_node.context.box_id()) {
+    let node = self.render_nodes[0].id_of(render_node);
+    if self.results.get(node).is_some() {
       return node;
     }
-
     let start = self.nodes.len();
-    let node = NodeId::new(start);
 
     self.push_subtree(render_node);
     self.nodes[start].is_atomic_inline = true;
     self.prepare_tables(start);
-    self
-      .atomic_inlines
-      .insert(render_node.context.box_id(), node);
     node
   }
 
@@ -1252,7 +1049,7 @@ impl<'r> LayoutTree<'r> {
   fn assert_not_released(&self, index: usize, what: &str) {
     #[cfg(all(feature = "fragmentation", debug_assertions))]
     assert!(
-      !self.released_boxes.borrow().contains(&index),
+      !self.node_state(NodeId::new(index)).cache.is_released(),
       "the {what} of box {index} were read after they were released"
     );
   }
@@ -1260,17 +1057,18 @@ impl<'r> LayoutTree<'r> {
   /// The prepared items of the inline formatting context the node at `index` establishes.
   pub(crate) fn inline_node_data(&mut self, index: usize) -> Rc<InlineNodeData<'r>> {
     self.assert_not_released(index, "inline items");
+    let slot = self.results.slot(NodeId::new(index));
     #[cfg(feature = "fragmentation")]
-    if !matches!(self.nodes[index].inline_data, InlineData::Prepared(_)) {
+    if !self.nodes[slot].inline_data.can_release() {
       self.note_measured(index);
     }
-    self.nodes[index]
+    self.nodes[slot]
       .inline_data
-      .prepare(InlineNode::new(self.render_nodes[index]))
+      .prepare(InlineNode::new(self.render_nodes[slot]))
   }
 
-  /// Lets go of the prepared text of the cell `node` when one line of it measures the cell.
-  pub(super) fn compact_cell_text(&mut self, node: NodeId) {
+  /// Keeps the line that measures the cell with the items layout will use.
+  pub(super) fn measure_cell_text(&mut self, node: NodeId) {
     let render_node = self.render_node(node);
     let style = self.layout_style(node);
     if !style.contains_inline_size()
@@ -1281,7 +1079,7 @@ impl<'r> LayoutTree<'r> {
       self
         .node_state_mut(node)
         .inline_data
-        .compact(InlineNode::new(render_node));
+        .measure_line(InlineNode::new(render_node));
     }
   }
 
@@ -1298,11 +1096,11 @@ impl<'r> LayoutTree<'r> {
       fn get(&self, index: usize) -> Option<InlineOutOfFlow<'r>> {
         match self {
           Self::Render(children) => children.get(index).map(|child| InlineOutOfFlow {
-            path: SmallVec::from_elem(index, 1),
+            render_index: index,
             node: child,
             container: None,
           }),
-          Self::OutOfFlow(children) => children.get(index).cloned(),
+          Self::OutOfFlow(children) => children.get(index).copied(),
         }
       }
 
@@ -1316,8 +1114,7 @@ impl<'r> LayoutTree<'r> {
 
     struct PendingNode<'r> {
       node_id: NodeId,
-      /// The path from its parent, as its parent's [`OrderedChild`] records it.
-      render_path: SmallVec<[usize; 2]>,
+      render_index: usize,
       /// The inline box containing it, when it is out of flow.
       inline_container: Option<&'r RenderNode>,
       next_child_index: usize,
@@ -1327,16 +1124,24 @@ impl<'r> LayoutTree<'r> {
     }
 
     fn push_node_state<'r>(
-      nodes: &mut Vec<LayoutNodeState<'r>>,
+      nodes: &mut Vec<LayoutInput<'r>>,
+      results: &mut LayoutResults,
       render_nodes: &mut Vec<&'r RenderNode>,
       recent_styles: &mut RecentStyles<LayoutStyle>,
       InlineOutOfFlow {
-        path: render_path,
+        render_index,
         node: render_node,
         container: inline_container,
       }: InlineOutOfFlow<'r>,
     ) -> PendingNode<'r> {
-      let node_id = NodeId::new(nodes.len());
+      let root = render_nodes.first().copied().unwrap_or(render_node);
+      let node_id = root.id_of(render_node);
+      let order = usize::from(node_id);
+      if order >= results.slots.len() {
+        results.slots.resize(order + 1, u32::MAX);
+      }
+      debug_assert_eq!(results.slots[order], u32::MAX);
+      results.slots[order] = nodes.len() as u32;
       let is_inline_children = render_node.should_create_inline_layout();
       let children = if is_inline_children {
         PendingChildren::OutOfFlow(render_node.inline_out_of_flow())
@@ -1344,10 +1149,17 @@ impl<'r> LayoutTree<'r> {
         PendingChildren::Render(render_node.children.as_deref().unwrap_or_default())
       };
       render_nodes.push(render_node);
+      results.nodes.push(LayoutResultNode {
+        id: node_id,
+        fragments: SmallVec::from_buf([BoxFragment::default()]),
+        box_children: Box::new([]),
+        #[cfg(feature = "fragmentation")]
+        child_links: None,
+      });
 
       let layout_style = render_node.layout_box_style(&render_node.context.sizing);
 
-      nodes.push(LayoutNodeState::new(
+      nodes.push(LayoutInput::new(
         recent_styles.share(layout_style),
         is_inline_children,
         ContainingBlockClaims::of(&render_node.context.style),
@@ -1356,7 +1168,7 @@ impl<'r> LayoutTree<'r> {
       let capacity = children.len();
       PendingNode {
         node_id,
-        render_path,
+        render_index,
         inline_container,
         next_child_index: 0,
         children,
@@ -1367,6 +1179,7 @@ impl<'r> LayoutTree<'r> {
 
     let Self {
       nodes,
+      results,
       render_nodes,
       inline_containers,
       ..
@@ -1374,10 +1187,11 @@ impl<'r> LayoutTree<'r> {
     let mut recent_styles = RecentStyles::default();
     let root = push_node_state(
       nodes,
+      results,
       render_nodes,
       &mut recent_styles,
       InlineOutOfFlow {
-        path: SmallVec::new(),
+        render_index: 0,
         node: render_root,
         container: None,
       },
@@ -1387,7 +1201,7 @@ impl<'r> LayoutTree<'r> {
     while let Some(current) = stack.last_mut() {
       if let Some(child) = current.children.get(current.next_child_index) {
         current.next_child_index += 1;
-        let pending = push_node_state(nodes, render_nodes, &mut recent_styles, child);
+        let pending = push_node_state(nodes, results, render_nodes, &mut recent_styles, child);
 
         stack.push(pending);
         continue;
@@ -1396,7 +1210,7 @@ impl<'r> LayoutTree<'r> {
       let Some(finished) = stack.pop() else {
         break;
       };
-      let index = usize::from(finished.node_id);
+      let index = results.slot(finished.node_id);
       let mut child_ids = finished.child_ids;
 
       let display = nodes[index].layout_style.display;
@@ -1404,22 +1218,19 @@ impl<'r> LayoutTree<'r> {
       if display.is_flex() || display.is_grid() {
         sort_by_key(&mut child_ids, |&child_id| {
           render_nodes
-            .get(usize::from(child_id))
+            .get(results.slot(child_id))
             .map_or(0, |child| child.context.style.misc3_data.order.0)
         });
       }
       nodes[index].children = child_ids.into();
-      nodes[index].box_children = finished.box_children.into_boxed_slice();
+      results.nodes[index].box_children = finished.box_children.into_boxed_slice();
 
       if let Some(parent) = stack.last_mut() {
         if let Some(container) = finished.inline_container {
-          inline_containers.insert(index, container);
+          inline_containers.insert(usize::from(finished.node_id), container);
         }
         parent.child_ids.push(finished.node_id);
 
-        let (&render_index, inline_path) = finished.render_path.split_first().unwrap_or((&0, &[]));
-
-        #[cfg(feature = "fragmentation")]
         {
           nodes[index].box_parent = Some((
             usize::from(parent.node_id) as u32,
@@ -1427,8 +1238,7 @@ impl<'r> LayoutTree<'r> {
           ));
         }
         parent.box_children.push(OrderedChild {
-          render_index,
-          inline_path: (!inline_path.is_empty()).then(|| inline_path.into()),
+          render_index: finished.render_index,
           node_id: finished.node_id,
           hoisted_cb: None,
         });
@@ -1510,6 +1320,7 @@ impl<'r> LayoutTree<'r> {
         &space,
       ),
       result.out_of_flow.clone(),
+      None,
     );
   }
 
@@ -1554,64 +1365,37 @@ impl<'r> LayoutTree<'r> {
   }
 
   /// Consumes the tree into immutable per-node layout results.
-  pub(crate) fn into_results(mut self) -> LayoutResults {
-    // The last box in layout order that positioned a box wins.
-    let mut containing_blocks = FxHashMap::default();
-
-    for (index, node) in self.nodes.iter().enumerate() {
-      for &child in &node.hoisted_children {
-        containing_blocks.insert(child, NodeId::new(index));
-      }
-    }
-    // A box another node than its box-tree parent positioned resolves against that containing
-    // block.
-    for (index, node) in self.nodes.iter_mut().enumerate() {
-      for child in node.box_children.iter_mut() {
-        child.hoisted_cb = containing_blocks
-          .get(&child.node_id)
-          .copied()
-          .filter(|&container| usize::from(container) != index);
-      }
-    }
-
-    #[cfg(feature = "fragmentation")]
-    let hoisted_children = self
-      .nodes
-      .iter()
-      .enumerate()
-      .filter(|(_, node)| !node.hoisted_children.is_empty())
-      .map(|(index, node)| (NodeId::new(index), node.hoisted_children.clone()))
-      .collect();
-
-    // A fresh allocation: collecting in place keeps the node states' much larger one alive.
-    let mut nodes = Vec::with_capacity(self.nodes.len());
-
-    nodes.extend(self.nodes.into_iter().map(|node| LayoutResultNode {
-      fragments: node.fragments,
-      box_children: node.box_children,
-    }));
-    LayoutResults {
-      nodes,
-      tables: self.table_fragments,
-      hidden: self.hidden,
-      #[cfg(feature = "fragmentation")]
-      hoisted_children,
-    }
+  pub(crate) fn into_results(self) -> LayoutResults {
+    self.results
   }
 
-  pub(in crate::layout) fn hidden_parts(&self, table: NodeId) -> Option<&HiddenParts> {
+  pub(in crate::layout) fn output(&self, node: NodeId) -> &LayoutResultNode {
+    &self.results.nodes[self.results.slot(node)]
+  }
+
+  #[cfg(test)]
+  pub(in crate::layout) fn hoisted_children_of(&self, node: NodeId) -> &[NodeId] {
+    self
+      .results
+      .hoisted_children
+      .get(&node)
+      .map_or(&[], Vec::as_slice)
+  }
+
+  pub(in crate::layout) fn hidden_parts(&self, table: NodeId) -> Option<&Rc<HiddenParts>> {
     self.table_hidden.get(&table)
   }
 
   /// Keeps `parts` as the cells and rows the layout of the table `table` hid, in place of the ones
   /// it hid before.
-  pub(in crate::layout) fn set_hidden_parts(&mut self, table: NodeId, parts: HiddenParts) {
+  pub(in crate::layout) fn set_hidden_parts(&mut self, table: NodeId, parts: Rc<HiddenParts>) {
     let before = self.table_hidden.get(&table).map(|before| &before.nodes);
 
     for &node in before.into_iter().flatten() {
-      self.hidden.remove(&usize::from(node));
+      self.results.hidden.remove(&usize::from(node));
     }
     self
+      .results
       .hidden
       .extend(parts.nodes.iter().map(|&node| usize::from(node)));
     self.table_hidden.insert(table, parts);
@@ -1620,47 +1404,15 @@ impl<'r> LayoutTree<'r> {
   /// The layout so far, for reading while it lays out more pages.
   #[cfg(feature = "fragmentation")]
   pub fn view(&self) -> LayoutView<'_> {
-    LayoutView::Live(self.live())
+    LayoutView::Live(&self.results)
   }
 
-  /// The layout so far, as the view reads it while it lays out more pages.
-  #[cfg(feature = "fragmentation")]
-  fn live(&self) -> LiveLayout<'_> {
-    LiveLayout {
-      nodes: &self.nodes,
-      tables: &self.table_fragments,
-      hidden: &self.hidden,
-      hoisted_by: &self.hoisted_by,
-    }
+  pub(crate) fn node_state(&self, node: NodeId) -> &LayoutInput<'r> {
+    &self.nodes[self.results.slot(node)]
   }
 
-  #[cfg(feature = "fragmentation")]
-  pub(in crate::layout) fn begin_run(&mut self, node: NodeId) -> u32 {
-    self.runs += 1;
-    self.running.push(PlacedBy {
-      node: usize::from(node) as u32,
-      run: self.runs,
-    });
-    self.runs
-  }
-
-  #[cfg(feature = "fragmentation")]
-  pub(in crate::layout) fn end_run(&mut self) {
-    self.running.pop();
-  }
-
-  /// The run placing a fragment now: the innermost one, none when a page places the root.
-  #[cfg(feature = "fragmentation")]
-  pub(in crate::layout) fn running(&self) -> PlacedBy {
-    self.running.last().copied().unwrap_or_default()
-  }
-
-  pub(crate) fn node_state(&self, node: NodeId) -> &LayoutNodeState<'r> {
-    &self.nodes[usize::from(node)]
-  }
-
-  pub(crate) fn node_state_mut(&mut self, node: NodeId) -> &mut LayoutNodeState<'r> {
-    &mut self.nodes[usize::from(node)]
+  pub(crate) fn node_state_mut(&mut self, node: NodeId) -> &mut LayoutInput<'r> {
+    &mut self.nodes[self.results.slot(node)]
   }
 
   /// Blink's `LayoutBox::SetLayoutResult`: keeps `fragment` as `node`'s fragment
@@ -1671,7 +1423,27 @@ impl<'r> LayoutTree<'r> {
     fragment_index: usize,
     fragment: BoxFragment,
   ) {
-    let fragments = &mut self.nodes[usize::from(node)].fragments;
+    #[cfg(feature = "fragmentation")]
+    let container = fragment
+      .is_laid_out
+      .then_some(fragment.container_fragment_index);
+    #[cfg(feature = "fragmentation")]
+    if fragment_index == 1 && self.output(node).child_links.is_none() {
+      let mut links = Box::<ChildLinks>::default();
+      for (position, child) in self.output(node).box_children.iter().enumerate() {
+        if child.hoisted_cb.is_some() {
+          links.link_hoisted(position as u32);
+        } else {
+          for placed in &self.output(child.node_id).fragments {
+            if placed.is_laid_out {
+              links.link(placed.container_fragment_index, position as u32);
+            }
+          }
+        }
+      }
+      self.results.node_mut(node).child_links = Some(links);
+    }
+    let fragments = &mut self.results.node_mut(node).fragments;
 
     if fragment_index < fragments.len() {
       fragments[fragment_index] = fragment;
@@ -1684,31 +1456,29 @@ impl<'r> LayoutTree<'r> {
       fragments.push(fragment);
     }
     #[cfg(feature = "fragmentation")]
-    if fragment.is_laid_out {
-      self.link_child(node, fragment.container_fragment_index);
+    if let Some(container) = container {
+      self.link_child(node, container);
     }
   }
 
   /// Logs that `child`'s box parent's fragment `container_fragment_index` holds it.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn link_child(&mut self, child: NodeId, container_fragment_index: usize) {
-    if let Some((parent, position)) = self.nodes[usize::from(child)].box_parent {
-      self.nodes[parent as usize]
+    if let Some((parent, position)) = self.node_state(child).box_parent
+      && let Some(links) = &mut self
+        .results
+        .node_mut(NodeId::new(parent as usize))
         .child_links
-        .get_or_insert_default()
-        .link(container_fragment_index, position);
+    {
+      links.link(container_fragment_index, position);
     }
   }
 
-  /// Logs that a box other than its box parent may position `child`.
-  #[cfg(feature = "fragmentation")]
-  pub(crate) fn link_hoisted_child(&mut self, child: NodeId) {
-    if let Some((parent, position)) = self.nodes[usize::from(child)].box_parent {
-      self.nodes[parent as usize]
-        .child_links
-        .get_or_insert_default()
-        .link_hoisted(position);
-    }
+  pub(in crate::layout) fn node_at_slot(&self, slot: usize) -> NodeId {
+    self.results.nodes[slot].id
+  }
+  pub(in crate::layout) fn slot(&self, node: NodeId) -> usize {
+    self.results.slot(node)
   }
 
   /// The number of nodes in the tree.
@@ -1718,7 +1488,7 @@ impl<'r> LayoutTree<'r> {
 
   /// The render node `node` lays out.
   pub(in crate::layout) fn render_node(&self, node: impl Into<usize>) -> &'r RenderNode {
-    self.render_nodes[node.into()]
+    self.render_nodes[self.results.slot(NodeId::new(node.into()))]
   }
 
   /// The children `node` lays out, in layout order.
@@ -1749,7 +1519,7 @@ impl<'r> LayoutTree<'r> {
       if let Some(container) = self.inline_container(child)
         && !containers
           .iter()
-          .any(|known| known.context.box_id() == container.context.box_id())
+          .any(|known| known.order == container.order)
       {
         containers.push(container);
       }
@@ -1787,42 +1557,9 @@ impl<'r> LayoutTree<'r> {
     self.table_columns.insert(usize::from(table), columns);
   }
 
-  /// Copies the table `table`'s paint data for fragment `source` to fragment `target`.
-  #[cfg(feature = "fragmentation")]
-  pub(in crate::layout) fn repeat_table_fragment(
-    &mut self,
-    table: NodeId,
-    source: usize,
-    target: usize,
-  ) {
-    let Some(fragments) = self.table_fragments.get_mut(&usize::from(table)) else {
-      return;
-    };
-    let Some(fragment) = fragments.get(source).cloned() else {
-      return;
-    };
-
-    if fragments.len() <= target {
-      fragments.resize_with(target + 1, TableFragment::default);
-    }
-    fragments[target] = fragment;
-  }
-
-  pub(in crate::layout) fn set_table_fragment(
-    &mut self,
-    table: NodeId,
-    fragment_index: usize,
-    fragment: TableFragment,
-  ) {
-    let fragments = self.table_fragments.entry(usize::from(table)).or_default();
-
-    fragments.truncate(fragment_index);
-    push_tight(fragments, fragment);
-  }
-
   /// Changes what `node`'s part in a table changes in its styles.
   pub(in crate::layout) fn set_table_box_style(&mut self, node: NodeId, table_box: TableBoxStyle) {
-    let index = usize::from(node);
+    let index = self.results.slot(node);
     let render_node = self.render_nodes[index];
     let sizing = &render_node.context.sizing;
     let mut layout_style = render_node.layout_box_style(sizing);
@@ -1832,15 +1569,6 @@ impl<'r> LayoutTree<'r> {
     state.table_box = table_box;
     state.layout_style = self.table_part_styles.share(layout_style);
     state.cache.clear();
-  }
-
-  /// `node`'s layout so far.
-  pub(in crate::layout) fn computed_layout(
-    &self,
-    node: NodeId,
-    fragment_index: usize,
-  ) -> ComputedLayout {
-    self.nodes[usize::from(node)].fragments[fragment_index].layout
   }
 }
 
@@ -1910,7 +1638,7 @@ impl RenderNode {
   /// `svg` element's inherits the box's `color`, and any other image is a document isolated from
   /// it, as Blink's `SVGImage` is.
   #[doc(hidden)]
-  pub fn image_context<'c>(&self, context: &'c RenderContext) -> Cow<'c, RenderContext> {
+  pub fn image_context<'c>(&self, context: &'c BoxStyle) -> Cow<'c, BoxStyle> {
     #[cfg(feature = "svg")]
     if self
       .node
@@ -1925,7 +1653,7 @@ impl RenderNode {
 
   /// A box with no layout override.
   pub(crate) fn new(
-    context: RenderContext,
+    context: BoxStyle,
     origin: NodeOrigin,
     node: Option<Node>,
     children: Option<Box<[RenderNode]>>,
@@ -1945,8 +1673,8 @@ impl RenderNode {
       is_text_run: false,
       text_control: None,
       canvas_background: None,
-      fragment_items: FragmentItemsCache::default(),
-      item_shapes: ItemShapes::default(),
+      order: 0,
+      subtree_end: 0,
     }
   }
 
@@ -1987,39 +1715,9 @@ impl RenderNode {
     count
   }
 
-  #[cfg(test)]
-  pub(crate) fn fragment_items_in(&self, layout: ComputedLayout) -> Option<Rc<FragmentItems>> {
-    self.fragment_items_of(0, layout)
-  }
-
-  /// The fragment items fragment `fragment_index` laid out to in the content box of `layout`, if
-  /// that fragment laid out there last.
-  pub(crate) fn fragment_items_of(
-    &self,
-    fragment_index: usize,
-    layout: ComputedLayout,
-  ) -> Option<Rc<FragmentItems>> {
-    self
-      .fragment_items
-      .get(fragment_index)
-      .filter(|items| items.content_box == ContentBox::of(layout))
-  }
-
-  /// Forgets the fragment items and item shapes it and the boxes under it took, which no longer
-  /// hold once the tree may have changed since.
-  pub(crate) fn clear_layout_caches(&self) {
-    let mut stack = vec![self];
-
-    while let Some(node) = stack.pop() {
-      node.fragment_items.clear();
-      node.item_shapes.clear();
-      stack.extend(node.children.iter().flatten());
-    }
-  }
-
   /// An anonymous box laid out with `layout_style` instead of its computed style.
   fn anonymous(
-    context: RenderContext,
+    context: BoxStyle,
     node: Option<Node>,
     children: Option<Box<[RenderNode]>>,
     layout_style: Rc<LayoutStyle>,
@@ -2030,11 +1728,11 @@ impl RenderNode {
     anonymous
   }
 
-  pub(super) fn anonymous_text_item(parent_context: &RenderContext, text: String) -> Self {
-    Self::text_item(RenderContext::for_anonymous(parent_context), text)
+  pub(super) fn anonymous_text_item(parent_context: &BoxStyle, text: String) -> Self {
+    Self::text_item(BoxStyle::for_anonymous(parent_context), text)
   }
 
-  fn text_item(context: RenderContext, text: String) -> Self {
+  fn text_item(context: BoxStyle, text: String) -> Self {
     let layout_style = block_style(&context);
     let mut item = Self::anonymous(context, None, None, layout_style);
 
@@ -2044,8 +1742,8 @@ impl RenderNode {
     item
   }
 
-  fn anonymous_block_container(parent_context: &RenderContext, children: Vec<RenderNode>) -> Self {
-    let context = RenderContext::for_anonymous(parent_context);
+  fn anonymous_block_container(parent_context: &BoxStyle, children: Vec<RenderNode>) -> Self {
+    let context = BoxStyle::for_anonymous(parent_context);
     let layout_style = block_style(&context);
 
     Self::anonymous(
@@ -2058,8 +1756,8 @@ impl RenderNode {
 
   /// Blink's `LayoutInline::CreateAnonymousContainerForBlockChildren`, which takes the inline box's
   /// direction for the blocks it holds.
-  fn block_in_inline(parent_context: &RenderContext, children: Vec<RenderNode>) -> Self {
-    let context = RenderContext::for_anonymous(parent_context);
+  fn block_in_inline(parent_context: &BoxStyle, children: Vec<RenderNode>) -> Self {
+    let context = BoxStyle::for_anonymous(parent_context);
     let layout_style = block_style(&context);
     let mut block = Self::anonymous(
       context,
@@ -2072,17 +1770,14 @@ impl RenderNode {
     block
   }
 
-  pub(super) fn anonymous_image_item(
-    parent_context: &RenderContext,
-    image: BackgroundImage,
-  ) -> Self {
+  pub(super) fn anonymous_image_item(parent_context: &BoxStyle, image: BackgroundImage) -> Self {
     // Cap image content to the parent pseudo's box so explicit `width` / `height`
     // on the pseudo wins over intrinsic / default sizing.
     let max_size = Size::all(LayoutLength::Percent(1.0));
 
     match image {
       BackgroundImage::Url(url) => Self::anonymous(
-        RenderContext::for_anonymous(parent_context),
+        BoxStyle::for_anonymous(parent_context),
         Some(Node::image(url)),
         None,
         Rc::new(LayoutStyle {
@@ -2091,7 +1786,7 @@ impl RenderNode {
         }),
       ),
       gradient => {
-        let mut context = RenderContext::for_anonymous(parent_context);
+        let mut context = BoxStyle::for_anonymous(parent_context);
 
         context.style_mut().background_data_mut().background_image =
           Some(BackgroundImages::from([gradient]));
@@ -2115,10 +1810,10 @@ impl RenderNode {
 
   /// An element's own text, moved into a child so generated content can precede it or its
   /// content can align.
-  fn generated_sibling_text(parent_context: &RenderContext, text: String) -> Self {
+  fn generated_sibling_text(parent_context: &BoxStyle, text: String) -> Self {
     let (style, sizing, current_color) =
       parent_context.resolve_pseudo_style(&MatchedDeclarationsView::default());
-    let context = RenderContext::from_parent(parent_context, style, sizing, current_color);
+    let context = BoxStyle::from_parent(parent_context, style, sizing, current_color);
 
     Self::text_item(context, text)
   }
@@ -2127,23 +1822,25 @@ impl RenderNode {
   /// `context` and laid out as `layout_style`, holding `children`.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn page_box(
-    context: RenderContext,
+    context: BoxStyle,
     children: Box<[Self]>,
     layout_style: LayoutStyle,
   ) -> Self {
-    Self::anonymous(
+    let mut page = Self::anonymous(
       context,
       Some(Node::container([])),
       Some(children),
       Rc::new(layout_style),
-    )
+    );
+    page.number_boxes();
+    page
   }
 
   /// Blink's `CreateBlockNodeIfNeeded`: the children the `content` of a page-margin box styled
   /// as `context` generates, `None` when it is `normal` or `none`.
   #[cfg(feature = "fragmentation")]
   pub(super) fn page_margin_content(
-    context: &RenderContext,
+    context: &BoxStyle,
     counters: &mut CountersAttachmentContext,
   ) -> Option<Box<[Self]>> {
     let ContentValue::Items(items) = &context.style.misc1_data.content else {
@@ -2175,7 +1872,7 @@ impl RenderNode {
   /// text item, as Blink wraps adjacent generated text in one anonymous flex or grid item.
   fn pseudo_content_children(
     originating_node: &Node,
-    pseudo_context: &RenderContext,
+    pseudo_context: &BoxStyle,
     items: Box<[ContentItem]>,
     counters: &mut CountersAttachmentContext,
   ) -> Box<[Self]> {
@@ -2378,6 +2075,7 @@ impl RenderNode {
   }
 
   /// Whether it is a text node without a tag, whose text belongs to its parent element.
+  #[cfg(feature = "paint-tree")]
   pub(crate) fn is_untagged_text(&self) -> bool {
     self
       .node
@@ -2391,6 +2089,43 @@ impl RenderNode {
       NodeOrigin::Authored { source_order } => Some(source_order),
       _ => None,
     }
+  }
+
+  /// The box's preorder id in the layout rooted here, including a subtree laid out on its own.
+  pub(in crate::layout) fn id_of(&self, node: &RenderNode) -> NodeId {
+    NodeId::new(node.order - self.order)
+  }
+
+  /// Attaches already styled children to a new root and numbers the resulting tree together.
+  pub fn with_children(mut self, children: Box<[Self]>) -> Self {
+    self.children = Some(children);
+    self.number_boxes();
+    self
+  }
+
+  fn number_boxes(&mut self) {
+    enum Visit<'a> {
+      Enter(&'a mut RenderNode),
+      Leave(&'a mut usize),
+    }
+
+    let mut stack = vec![Visit::Enter(self)];
+    let mut order = 0;
+    while let Some(visit) = stack.pop() {
+      match visit {
+        Visit::Enter(node) => {
+          node.order = order;
+          order += 1;
+          stack.push(Visit::Leave(&mut node.subtree_end));
+          stack.extend(node.children.iter_mut().flatten().rev().map(Visit::Enter));
+        }
+        Visit::Leave(end) => *end = order,
+      }
+    }
+  }
+
+  pub(crate) fn subtree(&self) -> std::ops::Range<usize> {
+    self.order..self.subtree_end
   }
 
   /// Resolves the descendant at `path` (child indices from this node).
@@ -2470,14 +2205,14 @@ impl RenderNode {
   }
 
   /// Builds a render tree from a node under the given parent context.
-  pub fn from_node(parent_context: &RenderContext, node: Node) -> Self {
+  pub fn from_node(parent_context: &BoxStyle, node: Node) -> Self {
     Self::build(parent_context, node, MatchRoot::Element)
   }
 
   /// Builds a render tree from `initial_containing_block`, a box that stands in for the initial
   /// containing block: each node it holds is a root element.
   pub fn from_initial_containing_block(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     initial_containing_block: Node,
   ) -> Self {
     Self::build(
@@ -2487,20 +2222,23 @@ impl RenderNode {
     )
   }
 
-  fn build(parent_context: &RenderContext, mut node: Node, root: MatchRoot) -> Self {
+  fn build(parent_context: &BoxStyle, mut node: Node, root: MatchRoot) -> Self {
     render_widgets(&mut node);
     select_image_sources(&mut node, parent_context.sizing.viewport);
 
-    if !parent_context.stylesheet().may_query_containers()
-      && !node.may_query_containers(parent_context.cache().tailwind())
+    if !parent_context.resources.stylesheet().may_query_containers()
+      && !node.may_query_containers(parent_context.resources.cache().tailwind())
     {
       return Self::build_in_containers(parent_context, node, root, None);
     }
 
     let mut tree = Self::build_in_containers(parent_context, node.clone(), root, None);
 
-    if !parent_context.stylesheet().has_container_queries()
-      && !node.has_tw_container_queries(parent_context.cache().tailwind())
+    if !parent_context
+      .resources
+      .stylesheet()
+      .has_container_queries()
+      && !node.has_tw_container_queries(parent_context.resources.cache().tailwind())
       && !(tree.holds_query_container() && tree.reads_query_container())
     {
       return tree;
@@ -2532,7 +2270,7 @@ impl RenderNode {
   }
 
   fn build_in_containers(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     node: Node,
     root: MatchRoot,
     containers: Option<&QueryContainers>,
@@ -2541,12 +2279,12 @@ impl RenderNode {
     let blockifies_children = root == MatchRoot::InitialContainingBlock;
     let matched_styles = match_stylesheets_in_containers(
       (&node, root),
-      &[parent_context.stylesheet()],
+      &[parent_context.resources.stylesheet()],
       parent_context.sizing.viewport,
-      parent_context.cache().tailwind(),
+      parent_context.resources.cache().tailwind(),
       containers,
       parent_context.style.inherited_language(),
-      parent_context.warnings(),
+      parent_context.resources.warnings(),
     );
     let mut list_item_counts = ListItemCounts::default();
 
@@ -2572,6 +2310,7 @@ impl RenderNode {
       &mut list_item_counts,
     );
 
+    tree.number_boxes();
     tree.make_root_element();
     if blockifies_children {
       for child in tree.children.iter_mut().flatten() {
@@ -2684,7 +2423,7 @@ impl RenderNode {
           return None;
         };
         let style = &render_node.context.style.misc_data;
-        let node = NodeId::new(index);
+        let node = tree.node_at_slot(index);
 
         // Blink's `ContainerQueryEvaluator::UpdateContainerSize` keeps the axes it contains.
         (style.container_type != ContainerType::Normal || !style.container_name.0.is_empty()).then(
@@ -2730,7 +2469,7 @@ impl RenderNode {
   }
 
   fn from_node_iterative(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     root: Node,
     matched_declarations: &[NodeMatchedDeclarations<'_>],
     containers: Option<&QueryContainers>,
@@ -2738,6 +2477,7 @@ impl RenderNode {
     list_item_counts: &mut ListItemCounts,
   ) -> Self {
     let mut walk = TreeWalk {
+      styles: MatchedStyleCache::default(),
       matched_declarations,
       containers,
       source_cursor: 0,
@@ -2844,7 +2584,7 @@ impl RenderNode {
     }
   }
 
-  fn empty(parent_context: &RenderContext) -> Self {
+  fn empty(parent_context: &BoxStyle) -> Self {
     Self::new(
       parent_context.clone(),
       NodeOrigin::Anonymous,
@@ -2855,7 +2595,7 @@ impl RenderNode {
 
   /// Blockifies, trims, and wraps `children` as their parent's display requires.
   pub(super) fn normalize_children(
-    context: &mut RenderContext,
+    context: &mut BoxStyle,
     mut children: Box<[RenderNode]>,
     blockifies: bool,
   ) -> Box<[RenderNode]> {
@@ -2974,7 +2714,8 @@ impl RenderNode {
 
   /// The child-index path to `node` in this tree, `self` included.
   pub fn path_to(&self, node: &RenderNode) -> Option<Vec<usize>> {
-    self.path_where(|candidate| candidate.context.box_id() == node.context.box_id())
+    let path = self.inline_child_path(node.order)?;
+    std::ptr::eq(self.node_at_path(&path)?, node).then(|| path.into_vec())
   }
 
   /// The child-index path to the first node in preorder, `self` included, that `matches` accepts.
@@ -3135,6 +2876,7 @@ fn drop_collapsible_boundary_whitespace(
 /// declarations by source order, the query containers by source order, the next source order, the
 /// counters in scope, and the item count of each list that numbers its items from it.
 struct TreeWalk<'a, 'm> {
+  styles: MatchedStyleCache,
   matched_declarations: &'a [NodeMatchedDeclarations<'m>],
   containers: Option<&'a QueryContainers>,
   source_cursor: usize,
@@ -3144,14 +2886,14 @@ struct TreeWalk<'a, 'm> {
 
 /// A `::before` or `::after` styled, its content still to be generated.
 struct PendingPseudo {
-  context: RenderContext,
+  context: BoxStyle,
   items: Box<[ContentItem]>,
 }
 
 impl PendingPseudo {
   /// The pseudo-element `pseudo_matched` styles under `parent_context`, when it generates a box.
   fn resolve(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     pseudo_matched: &MatchedDeclarationsView<'_>,
   ) -> Option<Self> {
     let (mut style, sizing, current_color) = parent_context.resolve_pseudo_style(pseudo_matched);
@@ -3166,7 +2908,7 @@ impl PendingPseudo {
     };
 
     Some(Self {
-      context: RenderContext::from_parent(parent_context, style, sizing, current_color),
+      context: BoxStyle::from_parent(parent_context, style, sizing, current_color),
       items,
     })
   }
@@ -3174,10 +2916,10 @@ impl PendingPseudo {
 
 /// A node whose context is resolved while its children are still being built.
 struct PendingRenderNode {
-  context: RenderContext,
+  context: BoxStyle,
   /// The context its children resolve under when it is a query container, whose container units
   /// read it.
-  container_context: Option<RenderContext>,
+  container_context: Option<BoxStyle>,
   node: Node,
   source_order: usize,
   children_is_some: bool,
@@ -3212,7 +2954,7 @@ impl PendingRenderNode {
   }
 
   fn build(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     mut node: Node,
     walk: &mut TreeWalk<'_, '_>,
     enclosing_ordinals: &mut ListItemOrdinals,
@@ -3224,8 +2966,12 @@ impl PendingRenderNode {
 
     walk.source_cursor += 1;
     let is_rule = node.is_rule();
-    let (style, sizing, current_color) =
-      parent_context.resolve_child_style(&mut node, source_order, walk.matched_declarations);
+    let resolved = parent_context.resolve_child_style(
+      &mut node,
+      source_order,
+      walk.matched_declarations,
+      Some(&mut walk.styles),
+    );
     // A textarea's value is its text content, which its children stop carrying once taken.
     if node.is_element(HtmlTag::Textarea) && matches!(node.kind, NodeKind::Container { .. }) {
       walk.source_cursor += node.subtree_len() - 1;
@@ -3238,7 +2984,7 @@ impl PendingRenderNode {
     let children_is_some = children.is_some();
     let children = children.map_or_else(Vec::new, <[Node]>::into_vec);
     let shown_child = shown_child(&node, &children);
-    let mut context = RenderContext::from_parent(parent_context, style, sizing, current_color);
+    let mut context = BoxStyle::from_resolved(parent_context, resolved);
 
     context.is_rule = is_rule;
     if let Some(mut control) = node.metadata.control {
@@ -3265,8 +3011,9 @@ impl PendingRenderNode {
       .map(|container| {
         let mut container_context = context.clone();
 
-        container_context.sizing.container_size =
-          container.size_within(context.sizing.container_size);
+        Rc::make_mut(&mut container_context.resolved)
+          .sizing
+          .container_size = container.size_within(context.sizing.container_size);
         container_context
       });
     let display = context.style.base_data.display;
@@ -3461,7 +3208,7 @@ impl PendingRenderNode {
   }
 
   /// The text a childless flex or grid item carries, wrapped as its own child.
-  fn anonymous_text_child(context: &RenderContext, node: &Node) -> Option<RenderNode> {
+  fn anonymous_text_child(context: &BoxStyle, node: &Node) -> Option<RenderNode> {
     if !context.style.base_data.display.should_blockify_children() {
       return None;
     }
@@ -3475,7 +3222,7 @@ impl PendingRenderNode {
   }
 }
 
-impl RenderContext {
+impl BoxStyle {
   /// The fallback list of `style`'s font at `font_size`, shared across the render.
   pub(crate) fn fallback_list(
     &self,
@@ -3487,8 +3234,10 @@ impl RenderContext {
       ..self.sizing.clone()
     };
 
-    self.font_fallback_list(&FontFallbackKey {
-      family: self.expand_font_family(&style.inherited_data.font_family),
+    self.resources.font_fallback_list(&FontFallbackKey {
+      family: self
+        .resources
+        .expand_font_family(&style.inherited_data.font_family),
       selection: style.font_selection_description(&sizing),
       computed_size: font_size,
       specified_size: font_size,
@@ -3623,14 +3372,14 @@ impl RenderContext {
 
   /// This style as a child inherits it, with the stylesheet's registered custom properties.
   fn inherited_style(&self) -> Cow<'_, ComputedStyle> {
-    if self.stylesheet().property_rules().is_empty() {
+    if self.resources.stylesheet().property_rules().is_empty() {
       return Cow::Borrowed(&self.style);
     }
 
     // Registrations come only from this render's stylesheet, so a style that carries any carries
     // them all, and its descendants take them through `inherited`.
     let mut style = if self.style.custom_properties.has_registrations() {
-      Cow::Borrowed(self.style.as_ref())
+      Cow::Borrowed(&self.style)
     } else {
       self.registered_inherited_style()
     };
@@ -3645,7 +3394,10 @@ impl RenderContext {
   /// out of line so the common path stays small.
   #[inline(never)]
   fn registered_inherited_style(&self) -> Cow<'_, ComputedStyle> {
-    let registrations = self.stylesheet().active_registrations(self.sizing.viewport);
+    let registrations = self
+      .resources
+      .stylesheet()
+      .active_registrations(self.sizing.viewport);
 
     registered_custom_property_parent_style(&self.style, &registrations)
   }
@@ -3679,7 +3431,8 @@ impl RenderContext {
     node: &mut Node,
     source_order: usize,
     matched_declarations: &[NodeMatchedDeclarations<'_>],
-  ) -> (Rc<ComputedStyle>, SizingContext, AbsoluteColor) {
+    cache: Option<&mut MatchedStyleCache>,
+  ) -> Rc<ResolvedStyle> {
     let default_matched = MatchedDeclarationsView::default();
     let matched = matched_declarations
       .get(source_order)
@@ -3703,20 +3456,21 @@ impl RenderContext {
 
     // A context noting reads of the parent's colour resolves every style itself, so that a shared
     // style cannot skip the note.
-    let key =
-      (layers.is_preset_only() && !is_document_root && self.sizing.current_color_read.is_none())
-        .then(|| {
-          MatchedStyleKey::new(
-            matched,
-            layers.direction.isolate,
-            &self.sizing,
-            self.current_color,
-          )
-        });
-    let cache = self.matched_styles();
+    let key = (cache.is_some()
+      && layers.is_preset_only()
+      && !is_document_root
+      && self.sizing.current_color_read.is_none())
+    .then(|| {
+      MatchedStyleKey::new(
+        matched,
+        layers.direction.isolate,
+        &self.sizing,
+        self.current_color,
+      )
+    });
 
-    if let Some(key) = &key
-      && let Some(resolved) = cache.get(key, &self.style, &self.sizing, layers.preset.as_deref())
+    if let (Some(cache), Some(key)) = (cache.as_deref(), &key)
+      && let Some(resolved) = cache.get(key, self, layers.preset.as_deref())
     {
       return resolved;
     }
@@ -3724,12 +3478,17 @@ impl RenderContext {
     let preset = key.as_ref().and(layers.preset.clone());
     let (style, sizing, current_color) =
       self.resolve_uncached_child_style(layers, matched, is_document_root);
-    let style = Rc::new(style);
+    let resolved = Rc::new(ResolvedStyle {
+      resources: Rc::clone(&self.resources),
+      style,
+      sizing,
+      current_color,
+    });
 
     // A style an animation or a query container decided holds for this box alone.
-    if let Some(key) = key
-      && style.misc1_data.animation_name.is_empty()
-      && !sizing.container_read.get()
+    if let (Some(cache), Some(key)) = (cache, key)
+      && resolved.style.misc1_data.animation_name.is_empty()
+      && !resolved.sizing.container_read.get()
     {
       let inherits_explicitly = matched.inherits_explicitly()
         || preset
@@ -3738,15 +3497,14 @@ impl RenderContext {
 
       cache.insert(
         key,
-        Rc::clone(&self.style),
-        self.sizing.clone(),
+        Rc::clone(&self.resolved),
         preset,
         inherits_explicitly,
-        (Rc::clone(&style), sizing.clone(), current_color),
+        Rc::clone(&resolved),
       );
     }
 
-    (style, sizing, current_color)
+    resolved
   }
 
   /// Resolves a child's style and sizing from its style layers and matched declarations.
@@ -3779,8 +3537,13 @@ impl RenderContext {
 
       times.animation_duration.make_computed(&base_sizing);
       times.animation_delay.make_computed(&base_sizing);
-      ElementAnimations::new(&base, self.stylesheet(), self.time_ms(), &base_sizing)
-        .map(|animations| (declarations, animations))
+      ElementAnimations::new(
+        &base,
+        self.resources.stylesheet(),
+        self.resources.time_ms(),
+        &base_sizing,
+      )
+      .map(|animations| (declarations, animations))
     });
     let mut style = match animations {
       Some((declarations, animations)) => self.animated_style(
@@ -4046,7 +3809,7 @@ impl RenderContext {
 
 /// An element's animations as the animation origin of its cascade.
 struct AnimatedStyle<'a> {
-  context: &'a RenderContext,
+  context: &'a BoxStyle,
   animations: &'a ElementAnimations<'a>,
   /// The longhands they set.
   longhands: PropertyMask,
@@ -4074,7 +3837,7 @@ impl PageContext {
   /// The page context `root` gives as the root element under `parent_context`, as Blink's
   /// `StyleForPage` inherits the root's style. Without an `@page` rule to read it, the root is
   /// not styled and the context is the initial one.
-  pub fn from_root(parent_context: &RenderContext, root: &Node) -> Self {
+  pub fn from_root(parent_context: &BoxStyle, root: &Node) -> Self {
     let Some(matched) = Self::matched(parent_context, root, MatchRoot::Element) else {
       return Self::default();
     };
@@ -4085,7 +3848,7 @@ impl PageContext {
   /// [`Self::from_root`] for the first root element `initial_containing_block` holds, or the
   /// initial page context when it holds none.
   pub fn from_initial_containing_block(
-    parent_context: &RenderContext,
+    parent_context: &BoxStyle,
     initial_containing_block: &Node,
   ) -> Self {
     let Some(matched) = Self::matched(
@@ -4095,12 +3858,13 @@ impl PageContext {
     ) else {
       return Self::default();
     };
-    let (style, sizing, current_color) = parent_context.resolve_child_style(
+    let resolved = parent_context.resolve_child_style(
       &mut initial_containing_block.without_children_keeping_direction(),
       0,
       &matched,
+      None,
     );
-    let context = RenderContext::from_parent(parent_context, style, sizing, current_color);
+    let context = BoxStyle::from_resolved(parent_context, resolved);
     let mut source_order = 1;
 
     for root in initial_containing_block.children().unwrap_or_default() {
@@ -4117,21 +3881,21 @@ impl PageContext {
   /// The declarations the stylesheet of `parent_context` matches in `tree`, or `None` when it has
   /// no `@page` rule to read a page context.
   fn matched<'s>(
-    parent_context: &'s RenderContext,
+    parent_context: &'s BoxStyle,
     tree: &Node,
     root_kind: MatchRoot,
   ) -> Option<Vec<NodeMatchedDeclarations<'s>>> {
-    let stylesheet = parent_context.stylesheet();
+    let stylesheet = parent_context.resources.stylesheet();
 
     (!stylesheet.page_rules.is_empty()).then(|| {
       match_stylesheets_in_containers(
         (tree, root_kind),
         &[stylesheet],
         parent_context.sizing.viewport,
-        parent_context.cache().tailwind(),
+        parent_context.resources.cache().tailwind(),
         None,
         parent_context.style.inherited_language(),
-        parent_context.warnings(),
+        parent_context.resources.warnings(),
       )
     })
   }
@@ -4139,27 +3903,23 @@ impl PageContext {
   /// The page context of `root`, the node at `source_order` in `matched`. A `display: none` root
   /// gives the initial one, as Blink's `StyleForPage` does.
   fn of_root(
-    context: &RenderContext,
+    context: &BoxStyle,
     root: &Node,
     source_order: usize,
     matched: &[NodeMatchedDeclarations<'_>],
   ) -> Self {
-    let (style, sizing, current_color) = context.resolve_child_style(
+    let resolved = context.resolve_child_style(
       &mut root.without_children_keeping_direction(),
       source_order,
       matched,
+      None,
     );
 
-    if style.base_data.display == Display::None {
+    if resolved.style.base_data.display == Display::None {
       return Self::of_hidden_root();
     }
 
-    Self::of_root_context(RenderContext::from_parent(
-      context,
-      style,
-      sizing,
-      current_color,
-    ))
+    Self::of_root_context(BoxStyle::from_resolved(context, resolved))
   }
 }
 
@@ -4174,7 +3934,7 @@ mod tests {
     rules::page_rule::{PageContext, PageKind},
   };
   use crate::{
-    context::RenderContext,
+    context::BoxStyle,
     layout::{floats_utils::Float as LayoutFloat, node::Node},
     resources::font::Fonts,
     style::{
@@ -4210,7 +3970,7 @@ mod tests {
   fn a_page_context_inherits_the_first_root_element() {
     let page = |css: &str| {
       let stylesheet = Arc::new(parse_stylesheet(css));
-      let context = RenderContext::builder()
+      let context = BoxStyle::builder()
         .fonts(Fonts::default().snapshot())
         .sizing(
           SizingContext::builder()
@@ -4266,7 +4026,7 @@ mod tests {
   #[test]
   fn only_container_units_read_a_query_container() {
     let reads = |css: &str| {
-      let context = RenderContext::builder()
+      let context = BoxStyle::builder()
         .fonts(Fonts::default().snapshot())
         .sizing(
           SizingContext::builder()
@@ -4297,7 +4057,7 @@ mod tests {
   /// A container read belongs to the box whose length read it, not to its descendants.
   #[test]
   fn a_container_read_stays_on_the_box_that_reads() {
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4321,7 +4081,7 @@ mod tests {
 
   #[test]
   fn render_node_drop_is_iterative() {
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4346,12 +4106,12 @@ mod tests {
     let sizing = SizingContext::builder()
       .viewport(Viewport::default())
       .build();
-    let parent = RenderContext::builder()
+    let parent = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(sizing)
       .build();
 
-    let anonymous = RenderContext::for_anonymous(&parent);
+    let anonymous = BoxStyle::for_anonymous(&parent);
     let style = &anonymous.style;
     let sizing = &anonymous.sizing;
 
@@ -4367,7 +4127,7 @@ mod tests {
   fn a_flex_or_grid_item_keeps_its_computed_float_and_lays_out_without_it() {
     let stylesheet =
       parse_stylesheet(".flex { display: flex } .grid { display: grid } .float { float: left }");
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4399,7 +4159,7 @@ mod tests {
        .p { font-size: 20px; --g: .5em; --w: .5em }
        .c { font-size: 2em; margin-top: var(--g); margin-bottom: var(--h); margin-left: var(--w) }",
     );
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4441,7 +4201,7 @@ mod tests {
        .u { line-height: 1.5 }
        .e { line-height: 150% }",
     );
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4483,7 +4243,7 @@ mod tests {
       ".p { font-size: 16px; line-height: 2 }
        .c { font-size: 20px; line-height: calc(2lh - 2em) }",
     );
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4511,7 +4271,7 @@ mod tests {
       ".flex { display: flex } .contents { display: contents; color: red; float: left } \
        .abs { position: absolute }",
     );
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -4900,7 +4660,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{
-      context::RenderContext,
+      context::BoxStyle,
       layout::{node::Node, tree::RenderNode},
       resources::font::Fonts,
       style::{Direction, SizingContext},
@@ -4915,7 +4675,7 @@ mod tests {
     )
     .expect("stylesheet parses");
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()
@@ -4951,7 +4711,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{
-      context::RenderContext,
+      context::BoxStyle,
       layout::{node::Node, tree::RenderNode},
       resources::font::Fonts,
       style::{Lang, SizingContext},
@@ -4966,7 +4726,7 @@ mod tests {
     .expect("stylesheet parses");
 
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()
@@ -5005,7 +4765,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{
-      context::RenderContext,
+      context::BoxStyle,
       layout::{node::Node, tree::RenderNode},
       resources::font::Fonts,
       style::{ComputedStyle, Lang, SizingContext},
@@ -5013,7 +4773,7 @@ mod tests {
 
     let stylesheet = StyleSheet::parse(":lang(fr) { width: 10px; }").expect("stylesheet parses");
     let fonts = Fonts::default();
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(fonts.snapshot())
       .sizing(
         SizingContext::builder()
@@ -5049,7 +4809,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{
-      context::RenderContext,
+      context::BoxStyle,
       layout::{node::Node, tree::RenderNode},
       resources::font::Fonts,
       style::{SizingContext, StyleSheet},
@@ -5060,7 +4820,7 @@ mod tests {
       let stylesheet = StyleSheet::parse("#root { font-size: 32px } #child { width: 1rem }")
         .expect("stylesheet parses");
       let fonts = Fonts::default();
-      let context = RenderContext::builder()
+      let context = BoxStyle::builder()
         .fonts(fonts.snapshot())
         .sizing(
           SizingContext::builder()
@@ -5104,7 +4864,7 @@ mod tests {
       ".a { width: 10px } .b { width: 20px } .cell { height: 5px } .inherits { width: inherit }",
     )
     .expect("stylesheet parses");
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()
@@ -5126,8 +4886,8 @@ mod tests {
     let second = rows[1].children.as_deref().expect("cells");
 
     assert!(Rc::ptr_eq(
-      &first[0].context.style,
-      &second[0].context.style
+      &first[0].context.resolved,
+      &second[0].context.resolved
     ));
     assert_eq!(
       first[1].context.style.box_data.width,
@@ -5144,7 +4904,7 @@ mod tests {
     let stylesheet = parse_stylesheet(&format!(
       "div {{ counter-reset: n 4 }} p::before {{ counter-increment: n; content: {content} }}"
     ));
-    let context = RenderContext::builder()
+    let context = BoxStyle::builder()
       .fonts(Fonts::default().snapshot())
       .sizing(
         SizingContext::builder()

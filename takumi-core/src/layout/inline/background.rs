@@ -6,9 +6,7 @@ use crate::{
   style::{BackgroundClip, BoxDecorationBreak, Direction, Sides, SpacePair},
 };
 
-use std::rc::Rc;
-
-use super::items::DecorationLink;
+use super::items::InlineDecoration;
 
 /// A resolved inline background fragment: one rounded rect a decorated span
 /// fills on one line, in border-box space, in paint order (outer spans first).
@@ -33,8 +31,7 @@ pub struct InlineBackgroundFragment<'c> {
   pub(crate) line_box: (f32, f32),
   /// The span's background, when it paints one.
   pub background: Option<FragmentBackground<'c>>,
-  /// The span and the spans around it.
-  pub(crate) link: Rc<DecorationLink<'c>>,
+  owner: &'c RenderNode,
 }
 
 /// The background of a span on one line: its color, and its `background-image` layers laid over
@@ -56,7 +53,7 @@ pub struct FragmentBackground<'c> {
 /// The background fragments of each span's line fragments, which come grouped by span in line
 /// order.
 pub(super) fn resolve_span_fragments(
-  fragments: &[(&DecorationLink<'_>, SpanFragment)],
+  fragments: &[(InlineDecoration<'_>, SpanFragment)],
 ) -> Vec<BackgroundItem> {
   let mut backgrounds = Vec::new();
 
@@ -78,7 +75,7 @@ pub(super) fn resolve_span_fragments(
 /// Resolves `fragment`, `strip_offset` along its span's strip of `strip_width`, into its
 /// background fragment.
 fn resolve_fragment(
-  link: &DecorationLink<'_>,
+  decoration: &InlineDecoration<'_>,
   fragment: SpanFragment,
   strip_offset: f32,
   strip_width: f32,
@@ -96,7 +93,6 @@ fn resolve_fragment(
     has_end,
     ..
   } = fragment;
-  let decoration = &link.decoration;
 
   if !decoration.paints {
     return;
@@ -106,11 +102,7 @@ fn resolve_fragment(
   // The start edge sits on the first line, the end edge on the last;
   // wrap-edge corners stay square, like `box-decoration-break: slice`.
   let (has_left, has_right) = decoration.direction.inline_sides(has_start, has_end);
-  let radii = decoration.radius.0.clone().map(|radius| {
-    let radius = radius.to_px(&decoration.sizing, width, height);
-
-    (radius.x, radius.y)
-  });
+  let radii = decoration.radii(width, height);
   let [top_left, top_right, bottom_right, bottom_left] = radii;
   let sliced = [
     if has_left { top_left } else { (0.0, 0.0) },
@@ -194,7 +186,7 @@ fn resolve_fragment(
   }
 }
 
-/// An [`InlineBackgroundFragment`] naming its span by decoration id instead of holding its link.
+/// An [`InlineBackgroundFragment`] naming its owner by tree order.
 pub(super) struct BackgroundItem {
   pub(super) x: f32,
   pub(super) y: f32,
@@ -210,10 +202,8 @@ pub(super) struct BackgroundItem {
 }
 
 impl BackgroundItem {
-  /// The fragment, its span opening `link`.
-  pub(super) fn resolve<'c>(&self, link: Rc<DecorationLink<'c>>) -> InlineBackgroundFragment<'c> {
-    let owner = link.decoration.owner;
-
+  /// The fragment of the box that painted it.
+  pub(super) fn resolve<'c>(&self, owner: &'c RenderNode) -> InlineBackgroundFragment<'c> {
     InlineBackgroundFragment {
       x: self.x,
       y: self.y,
@@ -231,7 +221,7 @@ impl BackgroundItem {
           strip,
           fragment,
         }),
-      link,
+      owner,
     }
   }
 }
@@ -310,7 +300,7 @@ pub(super) fn fitted_radii(
 impl<'c> InlineBackgroundFragment<'c> {
   /// The span.
   pub fn owner(&self) -> &'c RenderNode {
-    self.link.decoration.owner
+    self.owner
   }
 
   /// The rounded-rect contour the fragment fills, with quarter-ellipse corners.
@@ -384,7 +374,7 @@ impl<'c> InlineBackgroundFragment<'c> {
 /// by span in line order, after Blink's `OutOfFlowLayoutPart::AddInlineContainingBlockInfo`, in a
 /// `direction` formatting context.
 pub(super) fn containing_blocks<'c>(
-  fragments: &[(&DecorationLink<'c>, SpanFragment)],
+  fragments: &[(InlineDecoration<'c>, SpanFragment)],
   direction: Direction,
 ) -> Vec<InlineContainingBlock<'c>> {
   let rtl = direction == Direction::Rtl;
@@ -395,8 +385,7 @@ pub(super) fn containing_blocks<'c>(
   fragments
     .chunk_by(|(_, a), (_, b)| a.id == b.id)
     .filter_map(|span| {
-      let ((link, first), (_, last)) = (span.first()?, span.last()?);
-      let decoration = &link.decoration;
+      let ((decoration, first), (_, last)) = (span.first()?, span.last()?);
       let widths = decoration.border.width;
       let same_direction = decoration.direction == direction;
       let (border_start, border_end) = if rtl {

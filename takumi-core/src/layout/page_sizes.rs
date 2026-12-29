@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::{
-  context::RenderContext,
+  context::BoxStyle,
   geometry::{Point, Rect, Size},
   layout::page_container::PageContainers,
   layout_unit::LayoutUnit,
@@ -89,7 +89,7 @@ pub struct PageRules {
   viewport: Viewport,
   context: PageContext,
   /// The root element's context, which page boxes inherit from.
-  root: RenderContext,
+  root: BoxStyle,
 }
 
 impl PageRules {
@@ -99,7 +99,7 @@ impl PageRules {
     stylesheet: Arc<StyleSheet>,
     base: PageBox,
     context: PageContext,
-    initial: &RenderContext,
+    initial: &BoxStyle,
   ) -> Self {
     Self {
       stylesheet,
@@ -111,7 +111,7 @@ impl PageRules {
   }
 
   /// The root element's context, which page boxes inherit from.
-  pub fn root(&self) -> &RenderContext {
+  pub fn root(&self) -> &BoxStyle {
     &self.root
   }
 

@@ -294,20 +294,20 @@ fn expand_auto_repeat_tracks_from_parent(
   };
   let mut expanded = LinePositions::default();
 
+  // Blink adds the repetition index and the track index. Their sums cover one continuous
+  // range, including both ends, even when several pairs give the same line.
+  let last_offset = (auto_repetitions - 1) + (auto_repeat_track_count - 1);
   for position in parent.iter() {
-    for repetition in 0..auto_repetitions {
-      for track in 0..auto_repeat_track_count {
-        // Blink adds the repetition and the track, not the repetition's first track.
-        let expanded_position = insertion_point + position + repetition + track;
-
-        if subgrid_span.contains(expanded_position) {
-          expanded.push(if is_opposite_direction_to_parent {
-            subgrid_span.end_line() - expanded_position
-          } else {
-            expanded_position - subgrid_span.start_line()
-          });
-        }
-      }
+    let first = insertion_point + position;
+    let last = (first + last_offset).min(subgrid_span.end_line());
+    let first = first.max(subgrid_span.start_line());
+    if first <= last {
+      let low = if is_opposite_direction_to_parent {
+        subgrid_span.end_line() - last
+      } else {
+        first - subgrid_span.start_line()
+      };
+      expanded.push_run(low, 1, last - first + 1);
     }
   }
   expanded.set_descending(is_opposite_direction_to_parent);

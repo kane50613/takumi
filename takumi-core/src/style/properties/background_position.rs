@@ -3,7 +3,7 @@ use std::fmt;
 use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::{
-  context::RenderContext,
+  context::ResolvedStyle,
   style::{
     AbsoluteColor, ComputedValue, FromCss, Length, ListInterpolationStrategy, MathExpr, ParseMode,
     ParseResult, SizingContext, SpacePair, ToCss, impl_length_variant, parse_comma_list,
@@ -46,7 +46,7 @@ pub enum PositionComponent {
 
 impl PositionComponent {
   /// Where this component lands in `available` space, `auto` centring.
-  pub fn resolve(self, context: &RenderContext, available: f32) -> f32 {
+  pub fn resolve(self, context: &ResolvedStyle, available: f32) -> f32 {
     match Length::from(self) {
       Length::Auto => available * 0.5,
       length => length.to_px(&context.sizing, available),

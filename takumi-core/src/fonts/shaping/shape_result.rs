@@ -257,15 +257,15 @@ impl ShapeResult {
     LayoutUnit::from_float_ceil(self.width())
   }
 
-  /// Blink's `HasLigatures`.
-  pub(crate) fn has_ligatures(&self) -> bool {
-    self.runs.iter().any(ShapeResultRun::has_ligatures)
-  }
-
   #[cfg(test)]
   /// Blink's `NumGlyphs`.
   pub(crate) fn num_glyphs(&self) -> u32 {
     self.runs.iter().map(ShapeResultRun::num_glyphs).sum()
+  }
+
+  /// The fonts used by the runs of this result, in visual order.
+  pub(crate) fn run_fonts(&self) -> impl Iterator<Item = &SimpleFontData> {
+    self.runs.iter().filter_map(|run| run.font_data.as_deref())
   }
 
   /// Blink's `HasFallbackFonts`.

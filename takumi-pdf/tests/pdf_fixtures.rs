@@ -5309,6 +5309,43 @@ fn a_float_breaks_only_when_it_does_not_fit_its_page() {
   assert_eq!(float_heights(120), [75.0, 45.0]);
 }
 
+/// `@page` and its margin boxes draw the images the render was given, as their content and as their
+/// backgrounds.
+#[test]
+fn page_and_margin_boxes_draw_images() {
+  const CSS: &str = "
+    @page {
+      size: 240px 200px;
+      margin: 48px;
+      background: url(tile) 0 0 / 24px 24px;
+      @top-left { content: url(logo) }
+      @bottom-right { content: ''; width: 48px; height: 24px; background: url(logo) 0 0 / 12px 12px }
+    }
+    div { height: 104px; background: white }
+  ";
+  let image = |color: [u8; 4], edge: u32| {
+    let pixels = color.repeat((edge * edge) as usize);
+
+    ImageSource::Bitmap(Arc::new(
+      ImageBuffer::from_rgba_bytes(pixels, edge, edge).expect("image buffer"),
+    ))
+  };
+  let pdf = run_pdf_fixture("page-box-images", |fonts| {
+    PdfOptions::builder()
+      .node(from_html("<div>Content</div>", FromHtmlOptions::default()).expect("parse the page"))
+      .stylesheet(Arc::new(StyleSheet::parse(CSS).expect("parse @page")))
+      .images(HashMap::from([
+        ("tile".into(), image([253, 230, 138, 255], 4)),
+        ("logo".into(), image([190, 24, 93, 255], 20)),
+      ]))
+      .page(PageOptions::A4)
+      .fonts(fonts)
+      .build()
+  });
+
+  assert_eq!(inflated_text(&pdf).matches("/Subtype/Image").count(), 2);
+}
+
 /// CSS Paged Media §4: the page-margin rules nested in `@page` draw their content in the page's
 /// margins, with `counter(page)` and `counter(pages)`, sized and placed as Chromium prints them.
 #[test]
@@ -8897,4 +8934,138 @@ fn mask_composite_draws_each_layer_once() {
 
     assert_eq!(soft_masks(12), soft_masks(24), "{operator}");
   }
+}
+
+#[test]
+fn float_in_a_block_in_an_inline() {
+  let pdf = run_pdf_fixture("float-in-block-in-inline", |fonts| {
+    PdfOptions::builder()
+      .node(
+        from_html(
+          r#"<div style="height:90px">Start</div><figure>before <span><p>Tx <input value="v1" style="float:left"></p>after text</span></figure>"#,
+          FromHtmlOptions::default(),
+        )
+        .unwrap(),
+      )
+      .page(PageOptions {
+        width: 300.0,
+        height: 260.0,
+        margin: PageMargins::uniform(38.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+  assert_eq!(text_show_operators(&pdf), 5);
+}
+
+#[test]
+fn a_table_break_keeps_the_link_on_one_page() {
+  let pdf = run_pdf_fixture("table-link-on-one-page", |fonts| {
+    PdfOptions::builder()
+      .node(
+        from_html(
+          r#"<div style="height:160px">Start</div>
+             <table>
+               <tr><td>word<br>word<br>word<br>word<br>word<br>word<br>word<br></td></tr>
+               <p><a href="https://example.com">link</a></p>
+               <tr><td style="break-before:avoid;height:70px">next</td></tr>
+             </table>"#,
+          FromHtmlOptions::default(),
+        )
+        .unwrap(),
+      )
+      .page(PageOptions {
+        width: 300.0,
+        height: 260.0,
+        margin: PageMargins::uniform(38.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+  assert_eq!(inflated_text(&pdf).matches("/Subtype/Link").count(), 1);
+  assert_eq!(text_show_operators(&pdf), 10);
+}
+
+#[test]
+fn inline_badge_and_ellipsis() {
+  run_pdf_fixture("inline-badge-and-ellipsis", |fonts| {
+    PdfOptions::builder()
+      .node(
+        from_html(
+          r#"<div style="position:relative;width:140px">
+               <button>Inbox<b style="position:absolute;top:0;right:0">3</b></button>
+             </div>
+             <div style="text-overflow:ellipsis;overflow:hidden;white-space:nowrap;width:80px;text-shadow:3px 3px lime">
+               <span style="display:inline-block;width:40px;visibility:hidden">a</span><span style="display:inline-block;width:60px">b</span>
+             </div>"#,
+          FromHtmlOptions::default(),
+        )
+        .unwrap(),
+      )
+      .page(PageOptions {
+        width: 200.0,
+        height: 120.0,
+        margin: PageMargins::uniform(16.0),
+      })
+      .fonts(fonts)
+      .build()
+  });
+}
+
+fn render_fragmented_html(name: &str, height: f32) -> Vec<u8> {
+  let mut fonts = Fonts::default();
+  for (family, path) in [
+    ("Inter", "inter/inter-latin-opsz-wght-normal.woff2"),
+    ("TC", "noto-sans/NotoSansTC-VariableFont_wght.woff2"),
+    ("Arab", "sil/scheherazade-new-v17-arabic-regular.woff2"),
+  ] {
+    let data = fs::read(
+      Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/fonts")
+        .join(path),
+    )
+    .unwrap();
+    fonts
+      .register(FontResource::new(data).override_info(FontOverride {
+        family_name: Some(family.into()),
+        ..Default::default()
+      }))
+      .unwrap();
+  }
+  run_pdf_fixture_with(name, &fonts, |fonts| {
+    PdfOptions::builder()
+      .node(html_fixture(&format!("{name}.html")))
+      .fonts(fonts)
+      .tagged(Tagging::Off)
+      .page(PageOptions {
+        width: 200.0,
+        height,
+        margin: PageMargins::uniform(10.0),
+      })
+      .build()
+  })
+}
+
+#[test]
+fn last_page_keeps_the_repeated_footer() {
+  let pdf = render_fragmented_html("repeated-footer-last-page", 90.0);
+  assert!(
+    text_shows_per_page(&pdf)
+      .last()
+      .unwrap()
+      .iter()
+      .any(|line| line.windows(8).any(|bytes| bytes == b"3 307 Tm"))
+  );
+}
+
+#[test]
+fn cloned_cell_clips_background_inside_its_border() {
+  let pdf = render_fragmented_html("cloned-cell-clip", 100.0);
+  assert!(inflated_text(&pdf).contains("10.5 64.5 9 -55.5 re 10.5 6 9 -28.5 re"));
+}
+
+#[test]
+fn sliced_overflow_includes_the_next_fragment() {
+  let pdf = render_fragmented_html("sliced-overflow", 70.0);
+  assert!(inflated_text(&pdf).contains("14.25 38.25 121.5 -42 re"));
 }

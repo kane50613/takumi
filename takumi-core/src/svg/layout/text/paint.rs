@@ -102,7 +102,7 @@ struct TextPainter<'b> {
 impl SvgLayout<'_> {
   /// Paints the laid out text into `parent`.
   pub(super) fn paint_text(&mut self, text: &LaidOutText<'_, '_>, parent: &mut Container) {
-    let cache = self.styles.root_context().cache().clone();
+    let cache = self.styles.root_context().resources.cache().clone();
     let mut painter = TextPainter {
       budget: &mut self.budget,
       exhausted: false,
