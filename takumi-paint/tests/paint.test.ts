@@ -366,3 +366,21 @@ describe("Painter.prepare", () => {
     expect(JSON.stringify((await painter.paint(prepared)).toJSON())).toContain(src);
   });
 });
+
+it("imageLimits skips intrinsic sizing and preserves explicit image boxes", async () => {
+  const data = await readFile(new URL("../../assets/images/yeecord.png", import.meta.url));
+  const source = container({ children: [image({ src: data })] });
+  using limited = new Painter({ imageLimits: { maxDimension: 1 } });
+
+  using full = await painter.paint(source, { width: 160 });
+  using small = await limited.paint(source, { width: 160 });
+  using sized = await limited.paint(image({ src: data, width: 32, height: 32 }), {
+    width: 32,
+    height: 32,
+  });
+
+  expect(full.nodes.some((node) => node.type === "image")).toBe(true);
+  expect(small.nodes.some((node) => node.type === "image")).toBe(false);
+  const picture = sized.nodes.find((node) => node.type === "image");
+  expect(picture?.image.width).toBe(32);
+});

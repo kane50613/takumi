@@ -10,8 +10,7 @@ use std::{
 
 use thiserror::Error;
 
-#[cfg(feature = "webp")]
-use crate::resources::image::within_raster_pixel_budget;
+use crate::resources::image::{ImageLimits, within_raster_pixel_budget};
 use crate::{
   resources::{image_buffer::ImageBuffer, image_resampler::resample_premultiplied},
   style::ImageScalingAlgorithm,
@@ -52,9 +51,7 @@ mod webp;
 #[cfg(any(feature = "png", feature = "webp"))]
 pub(crate) use self::frames::covers_canvas;
 #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
-pub(crate) use self::frames::{
-  Dispose, FrameInfo, MAX_ANIMATION_FRAMES, MAX_ANIMATION_TOTAL_PIXELS, needs_previous_frame,
-};
+pub(crate) use self::frames::{Dispose, FrameInfo, needs_previous_frame};
 #[cfg(feature = "gif")]
 pub(crate) use self::gif::{
   decode_gif_frame_alone, decode_gif_frames, gif_dimensions, gif_frame_infos, is_gif,
@@ -156,8 +153,7 @@ impl DecodeFailure {
 
 pub(crate) type DecodeResult<T> = Result<T, DecodeError>;
 
-/// Maximum decoded image edge length.
-pub(super) const MAX_IMAGE_DIMENSION: u32 = 8192;
+const DEFAULT_IMAGE_DIMENSION: u32 = 8192;
 
 /// The longest edge of a picture in a WebP file. An extended header can declare a longer canvas.
 /// <https://developers.google.com/speed/webp/docs/riff_container>
@@ -175,22 +171,44 @@ pub(super) fn check_pixel_budget(width: u32, height: u32) -> DecodeResult<()> {
   Ok(())
 }
 
-/// Rejects an image without pixels or with an edge over [`MAX_IMAGE_DIMENSION`].
+/// The raster allocation bound applies even when an image's edge limit is raised.
 pub(super) fn check_dimensions(width: u32, height: u32) -> DecodeResult<()> {
   if width == 0 || height == 0 {
     return Err(DecodeError::Empty(width, height));
   }
-
-  check_max_dimensions(width, height)
-}
-
-/// Rejects an edge over [`MAX_IMAGE_DIMENSION`].
-pub(super) fn check_max_dimensions(width: u32, height: u32) -> DecodeResult<()> {
-  if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
+  if !within_raster_pixel_budget(width, height) {
     return Err(DecodeError::OverBudget(width, height));
   }
-
   Ok(())
+}
+
+impl ImageLimits {
+  pub(crate) fn check(self, width: u32, height: u32) -> DecodeResult<()> {
+    check_dimensions(width, height)?;
+    if width.max(height) > self.max_dimension.unwrap_or(DEFAULT_IMAGE_DIMENSION)
+      || u64::from(width) * u64::from(height) > self.max_pixels
+    {
+      return Err(DecodeError::OverBudget(width, height));
+    }
+    Ok(())
+  }
+
+  #[cfg(feature = "webp")]
+  pub(crate) fn webp(mut self) -> Self {
+    self.max_dimension.get_or_insert(MAX_WEBP_EDGE);
+    self
+  }
+
+  #[cfg(any(feature = "png", feature = "webp", feature = "gif"))]
+  fn frame_count(self, width: u32, height: u32) -> DecodeResult<usize> {
+    self.check(width, height)?;
+    let pixels = u64::from(width) * u64::from(height);
+    let frames = (self.max_animation_pixels / pixels).min(self.max_animation_frames as u64);
+    if frames == 0 {
+      return Err(DecodeError::OverBudget(width, height));
+    }
+    Ok(frames as usize)
+  }
 }
 
 /// The size a decode resamples down to, and how.
@@ -378,7 +396,10 @@ pub(super) fn header_dimensions(bytes: &[u8]) -> DecodeResult<(u32, u32)> {
 }
 
 /// Dimensions of the oriented bitmap, from the format header; decodes no pixels.
-pub(crate) fn bitmap_dimensions(bytes: &[u8]) -> Option<DecodeResult<(u32, u32)>> {
+pub(crate) fn bitmap_dimensions(
+  bytes: &[u8],
+  limits: ImageLimits,
+) -> Option<DecodeResult<(u32, u32)>> {
   let dimensions = match detect_image_format(bytes)? {
     DetectedImageFormat::Png => png_dimensions(bytes),
     DetectedImageFormat::Jpeg => jpeg_dimensions(bytes),
@@ -389,7 +410,7 @@ pub(crate) fn bitmap_dimensions(bytes: &[u8]) -> Option<DecodeResult<(u32, u32)>
   // A source that would not decode is rejected before a backend, such as the PDF writer that embeds
   // the encoded bytes, sizes a buffer from its header.
   Some(dimensions.and_then(|(width, height)| {
-    check_dimensions(width, height)?;
+    limits.check(width, height)?;
     Ok(Orientation::read(bytes).orient((width, height)))
   }))
 }
@@ -486,7 +507,7 @@ mod tests {
     ];
 
     assert!(matches!(
-      bitmap_dimensions(&png),
+      bitmap_dimensions(&png, ImageLimits::default()),
       Some(Err(DecodeError::OverBudget(..)))
     ));
   }
@@ -494,7 +515,7 @@ mod tests {
   #[cfg(feature = "webp")]
   #[test]
   fn check_pixel_budget_accepts_budget_edge() {
-    assert!(check_pixel_budget(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION).is_ok());
+    assert!(check_pixel_budget(DEFAULT_IMAGE_DIMENSION, DEFAULT_IMAGE_DIMENSION).is_ok());
     assert!(check_pixel_budget(1, 1).is_ok());
     assert!(check_pixel_budget(MAX_WEBP_EDGE, 1).is_ok());
   }
@@ -502,7 +523,7 @@ mod tests {
   #[cfg(feature = "webp")]
   #[test]
   fn check_pixel_budget_rejects_oversized() {
-    assert!(check_pixel_budget(MAX_IMAGE_DIMENSION + 1, MAX_IMAGE_DIMENSION + 1).is_err());
+    assert!(check_pixel_budget(DEFAULT_IMAGE_DIMENSION + 1, DEFAULT_IMAGE_DIMENSION + 1).is_err());
     assert!(check_pixel_budget(100_000, 100_000).is_err());
     assert!(check_pixel_budget(MAX_WEBP_EDGE + 1, 1).is_err());
   }

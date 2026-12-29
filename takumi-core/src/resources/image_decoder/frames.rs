@@ -1,8 +1,6 @@
 //! Animation frames: per-frame metadata, what the canvas keeps between frames, and the size a
 //! decoded frame resamples down to.
 
-use super::MAX_IMAGE_DIMENSION;
-
 /// What a container says about one frame, read without decoding pixels.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FrameInfo {
@@ -68,13 +66,6 @@ pub(crate) fn needs_previous_frame(frames: &[FrameInfo], index: usize, canvas: (
     Dispose::Previous => false,
   }
 }
-
-/// Total pixels across all frames of an animation (frames are canvas-sized).
-pub(crate) const MAX_ANIMATION_TOTAL_PIXELS: u64 =
-  4 * MAX_IMAGE_DIMENSION as u64 * MAX_IMAGE_DIMENSION as u64;
-
-/// Frames past this point are dropped from a timeline.
-pub(crate) const MAX_ANIMATION_FRAMES: usize = 1024;
 
 /// Whether a frame rectangle spans the entire canvas.
 pub(crate) fn covers_canvas(rect: (u32, u32, u32, u32), canvas: (u32, u32)) -> bool {

@@ -8,13 +8,16 @@ use takumi_core::resources::{
     CacheOptions as PoolOptions,
   },
   glyph_cache,
-  image::ImageCacheMode,
+  image::{ImageCacheMode, ImageLimits},
 };
 
 /// Options for constructing a renderer.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RendererOptions {
+  /// Per-image decode limits for this renderer.
+  #[serde(default)]
+  pub image_limits: ImageLimits,
   /// The memory the renderer keeps across renders.
   pub cache: Option<CacheOptions>,
   /// The old name of [`CacheOptions::max_bytes`].
@@ -45,6 +48,7 @@ impl RendererOptions {
     let cache = self.cache.unwrap_or_default();
     let mut options = PoolOptions::default();
 
+    options.image_limits = self.image_limits;
     options.max_bytes = cache
       .max_bytes
       .or(self.cache_max_bytes)
