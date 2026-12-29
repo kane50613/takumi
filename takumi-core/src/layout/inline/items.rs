@@ -583,6 +583,19 @@ impl<'c> InlineSpans<'c> {
     }
   }
 
+  /// Named spans whose rectangles the block reports. A layer reports its own.
+  #[cfg(feature = "fragmentation")]
+  pub(super) fn named_spans(&self) -> impl Iterator<Item = (usize, &'c str)> + '_ {
+    self.node_decorations.values().filter_map(|link| {
+      let decoration = &link.decoration;
+      let owner = decoration.owner;
+      if decoration.layer || !owner.context.style.is_visible() {
+        return None;
+      }
+      Some((decoration.id, owner.node.as_ref()?.id()?))
+    })
+  }
+
   /// The decoration the inline box `node` opens.
   pub(crate) fn decoration_of(&self, node: &RenderNode) -> Option<&DecorationLink<'c>> {
     self

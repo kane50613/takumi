@@ -117,7 +117,7 @@ The callback runs once after a successful render. If it returns a promise, `rend
 
 ## Find an element on the page
 
-Give the element an `id` and read `rects` in `onLayout`. A box that spans pages or a table header that repeats has a rectangle for each fragment. The first page in the file is page 1, even when you select a range.
+Give the element an `id` and read `rects` in `onLayout`. For a plain `<span>` that wraps, you get one rectangle per line. A box that spans pages or a table header that repeats has a rectangle for each fragment. The first page in the file is page 1, even when you select a range.
 
 ```ts twoslash
 import { render } from "takumi-pdf";

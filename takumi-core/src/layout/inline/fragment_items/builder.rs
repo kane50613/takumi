@@ -1,6 +1,8 @@
 //! Blink's [`FragmentItemsBuilder`](https://source.chromium.org/chromium/chromium/src/+/main:third_party/blink/renderer/core/layout/inline/fragment_items_builder.cc):
 //! the items the inline layout port's line boxes place, as fragment items for painting.
 
+#[cfg(feature = "fragmentation")]
+use std::collections::BTreeMap;
 use std::{ops::Range, ptr, rc::Rc};
 
 use rustc_hash::FxHashMap;
@@ -129,6 +131,10 @@ impl FragmentItems {
       #[cfg(feature = "fragmentation")]
       named_rects: Vec::new(),
     };
+    #[cfg(feature = "fragmentation")]
+    let named: FxHashMap<_, _> = spans.named_spans().collect();
+    #[cfg(feature = "fragmentation")]
+    let mut bounds = BTreeMap::new();
     let mut ink = Ink::default();
     let mut first_baseline = None;
     let mut last_baseline = None;
@@ -194,6 +200,25 @@ impl FragmentItems {
           });
 
           continue;
+        }
+
+        #[cfg(feature = "fragmentation")]
+        if !named.is_empty()
+          && let Some((chain, size)) = child.named_rect_source(spans)
+        {
+          // A box precedes its contents in the line. Its baseline marks where a descendant
+          // stops contributing, as in Blink's InlineCursor::MoveToIncludingCulledInline.
+          for link in chain.ancestors() {
+            let span = link.decoration.id;
+            let own = child.is_inline_box() && ptr::eq(link, chain);
+            if !own && span_baselines.contains_key(&span) {
+              break;
+            }
+            if named.contains_key(&span) {
+              let key = (span, line_index, own.then_some(child_index));
+              InkBox::include(bounds.entry(key).or_default(), origin + content, size);
+            }
+          }
         }
 
         match &child.layout_result {
@@ -334,17 +359,10 @@ impl FragmentItems {
 
     items.layers = InlineLayerRect::of(&span_fragments);
     #[cfg(feature = "fragmentation")]
-    for (link, fragment) in &span_fragments {
-      let owner = link.decoration.owner;
-      if !link.decoration.layer
-        && owner.context.style.is_visible()
-        && let Some(id) = owner.node.as_ref().and_then(|node| node.id())
-      {
-        items.named_rects.push((
-          id.into(),
-          Point::new(fragment.x, fragment.y),
-          Size::new(fragment.width, fragment.height),
-        ));
+    for ((span, _, _), extent) in bounds {
+      if let Some(extent) = extent {
+        let (origin, size) = extent.rect();
+        items.named_rects.push((named[&span].into(), origin, size));
       }
     }
 
@@ -865,6 +883,41 @@ impl FragmentItems {
       Size::new(inline_box.width, inline_box.height),
     );
     self.inline_boxes.push(inline_box);
+  }
+}
+
+#[cfg(feature = "fragmentation")]
+impl LogicalLineItem<'_, '_> {
+  /// The innermost span and border-box size this item contributes to named spans.
+  fn named_rect_source<'s, 'c>(
+    &self,
+    spans: &'s InlineSpans<'c>,
+  ) -> Option<(&'s DecorationLink<'c>, Size<f32>)> {
+    if !self.layout_object()?.style().is_visible() {
+      return None;
+    }
+    let (chain, width, height) = match &self.layout_result {
+      Some(LineFragment::InlineBox(fragment)) if !fragment.is_opaque => (
+        spans.decoration_of(fragment.node)?,
+        fragment.size.inline_size,
+        fragment.size.block_size,
+      ),
+      Some(LineFragment::AtomicInline {
+        node,
+        layout_result,
+      }) => (
+        spans.spans[spans.span_of(node)?].chain()?,
+        layout_result.inline_size,
+        layout_result.block_size,
+      ),
+      None if self.shape_result.is_some() => (
+        spans.spans[spans.item_spans[self.inline_item?.index]?].chain()?,
+        self.inline_size,
+        self.rect.size.block_size,
+      ),
+      _ => return None,
+    };
+    Some((chain, Size::new(width.to_float(), height.to_float())))
   }
 }
 

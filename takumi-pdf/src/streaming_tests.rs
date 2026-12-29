@@ -7,6 +7,7 @@ use takumi_core::{
   Fonts,
   html::{FromHtmlOptions, from_html},
   layout::paged_layout::PagedLayout,
+  resources::font::FontResource,
 };
 
 use crate::{
@@ -631,4 +632,106 @@ fn inline_rects_follow_the_lines_of_a_span() {
       .all(|rect| rect.id == "words" && rect.page == 1)
   );
   assert!(result.rects.windows(2).all(|pair| pair[0].y < pair[1].y));
+}
+
+#[test]
+fn inline_rects_unite_the_text_of_each_named_span() {
+  let fonts = fonts();
+  let source = r#"<div><span id="outer">a<span id="inner">b<span>c</span></span>d</span></div>"#;
+  let result = render_document(options(source, &fonts)).unwrap();
+  let [outer, inner] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!((outer.id.as_str(), inner.id.as_str()), ("outer", "inner"));
+  assert_eq!(
+    (outer.x, outer.y, outer.height),
+    (18.0, inner.y, inner.height)
+  );
+  assert!(inner.x > outer.x && inner.x + inner.width < outer.x + outer.width);
+  let plain = render_document(options("<div><span id='plain'>bc</span></div>", &fonts)).unwrap();
+  assert_eq!(inner.width, plain.rects[0].width);
+}
+
+#[test]
+fn inline_rects_follow_subscripts_superscripts_and_relative_offsets() {
+  let fonts = fonts();
+  let source = r#"<div><span id="base">x</span><sub id="sub">x</sub><sup id="sup">x</sup><span style="position:relative;top:8px"><span id="moved">x</span></span></div>"#;
+  let result = render_document(options(source, &fonts)).unwrap();
+  let [base, sub, sup, moved] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert!(sub.y > base.y && sup.y < base.y, "{:?}", result.rects);
+  assert_eq!((moved.y, moved.height), (base.y + 6.0, base.height));
+}
+
+#[test]
+fn inline_rects_keep_the_border_box_around_an_image() {
+  let fonts = fonts();
+  let source = r#"<div><span id="outer"><span id="padded" style="padding:4px"><img style="width:32px;height:48px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mOwbvr2Hx9mGBkKAKAwrIFG5bLTAAAAAElFTkSuQmCC"></span></span></div>"#;
+  let result = render_document(options(source, &fonts)).unwrap();
+  let [outer, padded] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!((outer.id.as_str(), padded.id.as_str()), ("outer", "padded"));
+  assert_eq!((padded.x, padded.width), (18.0, 30.0));
+  assert!(padded.height < 36.0);
+  assert_eq!(
+    (outer.x, outer.y, outer.width, outer.height),
+    (padded.x, padded.y, padded.width, padded.height)
+  );
+}
+
+#[test]
+fn inline_rects_use_visual_positions_in_rtl_text() {
+  let mut fonts = Fonts::default();
+  let arabic =
+    include_bytes!("../../assets/fonts/noto-sans/noto-sans-arabic-space-kern.subset.ttf");
+  fonts
+    .register(FontResource::new(arabic.as_slice()))
+    .unwrap();
+  let source = r#"<div dir="rtl" style="width:160px;font-family:Noto Sans Arabic"><span id="first">يلعب</span> <span id="second">الأطفال</span></div>"#;
+  let result = render_document(options(source, &fonts)).unwrap();
+  let [first, second] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!(first.x + first.width, 138.0);
+  assert!(second.x + second.width < first.x);
+}
+
+#[test]
+fn inline_rects_skip_hidden_and_out_of_flow_items() {
+  let fonts = fonts();
+  let source = r#"<div><span id="outer"><span id="shown">x</span><span style="visibility:hidden">hidden</span><span style="float:right;width:50px;height:30px"></span><span style="position:absolute;left:80px">abs</span></span></div>"#;
+  let result = render_document(options(source, &fonts)).unwrap();
+  let [outer, shown] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!((outer.x, outer.width), (shown.x, shown.width));
+}
+
+#[test]
+fn inline_rects_exclude_the_text_replaced_by_an_ellipsis() {
+  let fonts = fonts();
+  let source = r#"<div style="width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span id="start">abcdefghijklmno</span><span id="end">hidden</span></div>"#;
+  let result = render_document(options(source, &fonts)).unwrap();
+  let [start] = result.rects.as_slice() else {
+    panic!("{:?}", result.rects);
+  };
+  assert_eq!(start.id, "start");
+  assert!(start.width > 0.0 && start.width < 45.0);
+}
+
+#[test]
+fn inline_rects_leave_decorated_text_unchanged() {
+  let fonts = fonts();
+  let source = r#"<div><span id="line" style="text-decoration:line-through green"><sub id="low" style="text-decoration:overline gray">subscript text</sub> <sup id="high" style="text-decoration:underline blue">superscript text</sup></span></div>"#;
+  let plain = source
+    .replace(" id=\"line\"", "")
+    .replace(" id=\"low\"", "")
+    .replace(" id=\"high\"", "");
+  let named = render_document(options(source, &fonts)).unwrap();
+  let unnamed = render_document(options(&plain, &fonts)).unwrap();
+  assert_eq!(named.rects.len(), 3);
+  assert!(unnamed.rects.is_empty());
+  assert!(named.bytes == unnamed.bytes);
 }

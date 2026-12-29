@@ -108,8 +108,6 @@ impl RenderNode {
     let style = &self.context.style;
 
     self.has_box_decoration_background()
-      || (cfg!(feature = "fragmentation")
-        && self.node.as_ref().is_some_and(|node| node.id().is_some()))
       || self.may_have_padding() != Rect::default()
       || self.may_have_margin() != Rect::default()
       || InlineOutline::of(&self.context).is_some()
