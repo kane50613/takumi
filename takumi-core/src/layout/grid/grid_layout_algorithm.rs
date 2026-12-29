@@ -9,6 +9,10 @@
 #[cfg(feature = "fragmentation")]
 mod fragmentation;
 
+mod baselines;
+mod track_geometry;
+
+use super::layout_grid::LayoutGrid;
 use std::{
   mem::{swap, take},
   rc::Rc,
@@ -48,8 +52,7 @@ use crate::{
       },
     },
     layout_result::{
-      BlockEdge, FragmentContent, InlineEdge, LayoutResult, LogicalStaticPosition,
-      OutOfFlowCandidate, PlacedChild,
+      FragmentContent, LayoutResult, LogicalStaticPosition, OutOfFlowCandidate, PlacedChild,
     },
     layout_style::{LayoutLength, LayoutStyle},
     length_utils::{FitContentMode, LengthResolver, child_available_size, margins_for},
@@ -66,17 +69,16 @@ use crate::{
   style::{Direction, Display, Position},
 };
 
-use super::layout_grid::LayoutGrid;
 use GridTrackSizingDirection::{ForColumns, ForRows};
-
-/// The grid tracks and item placement used by one fragment's out-of-flow boxes.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct GridGeometry {
-  placement_data: Rc<GridPlacementData>,
-  layout_data: GridLayoutData,
-  direction: Direction,
-  inline_size: LayoutUnit,
-}
+use baselines::{
+  BaselineCollectionPhase, GridBaselineAccumulator, extra_margin_for_baseline,
+  first_baseline_or_synthesize, item_baseline, set_track_baseline, synthesized_baseline,
+  track_baseline,
+};
+pub(crate) use track_geometry::GridGeometry;
+use track_geometry::{
+  alignment_offset_for_out_of_flow, compute_out_of_flow_item_containing_rect, logical_rect,
+};
 
 /// What Blink's `ComputeGridGeometry` hands `PlaceGridItems`: the grid's items, its tracks, which
 /// fragmentation moves, and the finalized layout subtree its subgrids lay out in.
@@ -169,14 +171,6 @@ fn validate_min_max_sizes_cache(
   should_invalidate_min_max_sizes_cache
 }
 
-/// Blink's `BaselineCollectionPhase`: which items a baseline pass measures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BaselineCollectionPhase {
-  BaselinesForTrackSizing,
-  FinalBaselines,
-  BaselinesForStandaloneAxes,
-}
-
 /// Blink's `BlockSizeDependentGridItem`.
 struct BlockSizeDependentGridItem {
   row_set_indices: (usize, usize),
@@ -213,216 +207,6 @@ impl ItemMeasure {
         track_baseline - baseline - self.extra_margin_for_baseline
       })
   }
-}
-
-/// Blink's `GridBaselineAccumulator`.
-#[derive(Default)]
-struct GridBaselineAccumulator {
-  first_fallback_baseline: Option<(usize, usize, LayoutUnit)>,
-  last_fallback_baseline: Option<(usize, usize, LayoutUnit)>,
-  first_major_baseline: Option<(usize, LayoutUnit)>,
-  last_major_baseline: Option<(usize, LayoutUnit)>,
-  first_minor_baseline: Option<(usize, LayoutUnit)>,
-  last_minor_baseline: Option<(usize, LayoutUnit)>,
-  first_set_index: Option<usize>,
-  last_set_index: Option<usize>,
-}
-
-impl GridBaselineAccumulator {
-  /// Blink's `Accumulate` for an item at `block_offset` laid out as `result`. Every in-flow item
-  /// has a definite area, so the fallbacks compare start and end lines.
-  fn accumulate(&mut self, item: &GridItemData, result: &LayoutResult, block_offset: LayoutUnit) {
-    let area = &item.resolved_position;
-    let (row_start, column_start) = (area.rows.start_line(), area.columns.start_line());
-    let (row_end, column_end) = (area.rows.end_line(), area.columns.end_line());
-
-    if self
-      .first_fallback_baseline
-      .is_none_or(|(row, column, _)| (row_start, column_start) < (row, column))
-    {
-      self.first_fallback_baseline = Some((
-        row_start,
-        column_start,
-        block_offset + first_baseline_or_synthesize(item, result),
-      ));
-    }
-    if self
-      .last_fallback_baseline
-      .is_none_or(|(row, column, _)| row_end > row || (row_end == row && column_end >= column))
-    {
-      self.last_fallback_baseline = Some((
-        row_end,
-        column_end,
-        block_offset + last_baseline_or_synthesize(item, result),
-      ));
-    }
-
-    let (begin, end) = item.set_indices(ForRows);
-
-    if self.first_set_index.is_none_or(|index| begin < index) {
-      self.first_set_index = Some(begin);
-    }
-    if self.last_set_index.is_none_or(|index| end - 1 > index) {
-      self.last_set_index = Some(end - 1);
-    }
-  }
-
-  /// Blink's `AccumulateRows`.
-  fn accumulate_rows(&mut self, layout_data: &GridLayoutData) {
-    let rows = &layout_data.rows;
-
-    for index in 0..rows.set_count() {
-      let set_offset = rows.set_offset(index);
-
-      if let Some(baseline) = layout_data.major_baseline(ForRows, index) {
-        let baseline = set_offset + baseline;
-
-        self.first_major_baseline.get_or_insert((index, baseline));
-        self.last_major_baseline = Some((index, baseline));
-      }
-      if let Some(baseline) = layout_data.minor_baseline(ForRows, index) {
-        let baseline = set_offset
-          + rows
-            .calculate_set_span_size(index, index + 1)
-            .unwrap_or_default()
-          - baseline;
-
-        self.first_minor_baseline.get_or_insert((index, baseline));
-        self.last_minor_baseline = Some((index, baseline));
-      }
-    }
-  }
-
-  fn first_baseline(&self) -> Option<LayoutUnit> {
-    [self.first_major_baseline, self.first_minor_baseline]
-      .into_iter()
-      .flatten()
-      .find(|&(index, _)| Some(index) == self.first_set_index)
-      .map(|(_, baseline)| baseline)
-      .or(
-        self
-          .first_fallback_baseline
-          .map(|(_, _, baseline)| baseline),
-      )
-  }
-
-  fn last_baseline(&self) -> Option<LayoutUnit> {
-    [self.last_minor_baseline, self.last_major_baseline]
-      .into_iter()
-      .flatten()
-      .find(|&(index, _)| Some(index) == self.last_set_index)
-      .map(|(_, baseline)| baseline)
-      .or(self.last_fallback_baseline.map(|(_, _, baseline)| baseline))
-  }
-}
-
-/// A scroll container's baseline clamped to its border box, as Blink's `LogicalBoxFragment` gives
-/// it.
-fn clamped_baseline(
-  item: &GridItemData,
-  baseline: Option<LayoutUnit>,
-  block_size: LayoutUnit,
-) -> Option<LayoutUnit> {
-  baseline.map(|baseline| {
-    if item.style.is_scroll_container() {
-      baseline.min(block_size).max(LayoutUnit::ZERO)
-    } else {
-      baseline
-    }
-  })
-}
-
-/// Blink's `FirstBaselineOrSynthesize` for an alphabetic baseline: the block-end edge when the
-/// item has none.
-fn first_baseline_or_synthesize(item: &GridItemData, result: &LayoutResult) -> LayoutUnit {
-  clamped_baseline(item, result.first_baseline, result.size.block_size)
-    .unwrap_or(result.size.block_size)
-}
-
-fn last_baseline_or_synthesize(item: &GridItemData, result: &LayoutResult) -> LayoutUnit {
-  clamped_baseline(item, result.last_baseline, result.size.block_size)
-    .unwrap_or(result.size.block_size)
-}
-
-/// Blink's `GetLogicalBaseline` in `direction`'s baseline writing mode. A column baseline lies in
-/// `vertical-lr` or `vertical-rl`, which a horizontal item has no baseline in.
-fn item_baseline(
-  item: &GridItemData,
-  direction: GridTrackSizingDirection,
-  grid_direction: Direction,
-  result: &LayoutResult,
-) -> LayoutUnit {
-  match direction {
-    ForColumns => synthesized_baseline(direction, grid_direction, result.size.inline_size),
-    ForRows => first_baseline_or_synthesize(item, result),
-  }
-}
-
-/// Blink's `GetSynthesizedLogicalBaseline`.
-fn synthesized_baseline(
-  direction: GridTrackSizingDirection,
-  grid_direction: Direction,
-  block_size: LayoutUnit,
-) -> LayoutUnit {
-  match (direction, grid_direction) {
-    (ForColumns, Direction::Ltr) => LayoutUnit::ZERO,
-    _ => block_size,
-  }
-}
-
-/// The margin before an item's baseline in `direction`'s baseline writing mode.
-fn baseline_margin(margins: LogicalBoxStrut, direction: GridTrackSizingDirection) -> LayoutUnit {
-  match direction {
-    ForColumns => margins.inline_start,
-    ForRows => margins.block_start,
-  }
-}
-
-/// Blink's `GetTrackBaseline`: the baseline of the set `item` starts in for its major group, or
-/// ends in for its minor one.
-fn track_baseline(
-  item: &GridItemData,
-  layout_data: &GridLayoutData,
-  direction: GridTrackSizingDirection,
-) -> Option<LayoutUnit> {
-  let (begin_set_index, end_set_index) = item.set_indices(direction);
-
-  match item.baseline_group(direction) {
-    BaselineGroup::Major => layout_data.major_baseline(direction, begin_set_index),
-    BaselineGroup::Minor => layout_data.minor_baseline(direction, end_set_index - 1),
-  }
-}
-
-/// Blink's `SetTrackBaseline`.
-fn set_track_baseline(
-  item: &GridItemData,
-  direction: GridTrackSizingDirection,
-  baseline: LayoutUnit,
-  layout_data: &mut GridLayoutData,
-) {
-  let (begin_set_index, end_set_index) = item.set_indices(direction);
-
-  match item.baseline_group(direction) {
-    BaselineGroup::Major => layout_data.set_major_baseline(direction, begin_set_index, baseline),
-    BaselineGroup::Minor => layout_data.set_minor_baseline(direction, end_set_index - 1, baseline),
-  }
-}
-
-/// Blink's `GetExtraMarginForBaseline`: what the subgrids `subgridded_item` lies in add before its
-/// baseline, its own margin, from the edge of its baseline-sharing group.
-fn extra_margin_for_baseline(
-  margins: LogicalBoxStrut,
-  subgridded_item: &GridItemData,
-  track_collection: &GridTrackCollection,
-) -> LayoutUnit {
-  let direction = track_collection.direction;
-  let (begin_set_index, end_set_index) = subgridded_item.set_indices(direction);
-  let subgrid_extra_margin = match subgridded_item.baseline_group(direction) {
-    BaselineGroup::Major => track_collection.start_extra_margin(begin_set_index),
-    BaselineGroup::Minor => track_collection.end_extra_margin(end_set_index),
-  };
-
-  subgrid_extra_margin + baseline_margin(margins, direction)
 }
 
 /// Blink's `AlignmentOffset`.
@@ -527,226 +311,6 @@ fn calculate_automatic_repetitions(
   };
 
   usize::try_from(count).unwrap_or(0).max(1)
-}
-
-/// Blink's `ComputeTrackSizesInRange`: each set's size per track, as a quotient and remainder of
-/// raw values.
-fn track_sizes_in_range(
-  track_collection: &GridTrackCollection,
-  range_begin_set_index: usize,
-  range_set_count: usize,
-) -> Vec<(i32, i32)> {
-  (range_begin_set_index..range_begin_set_index + range_set_count)
-    .map(|index| {
-      let set_track_count = track_collection.set_track_count(index) as i32;
-      let set_size = (track_collection.set_offset(index + 1)
-        - track_collection.set_offset(index)
-        - track_collection.gutter_size * set_track_count)
-        .clamp_negative_to_zero();
-
-      (
-        set_size.raw_value() / set_track_count,
-        set_size.raw_value() % set_track_count,
-      )
-    })
-    .collect()
-}
-
-/// Blink's `ComputeTrackOffsetInRange`.
-fn track_offset_in_range(
-  track_collection: &GridTrackCollection,
-  range_begin_set_index: usize,
-  range_set_count: usize,
-  offset_in_range: usize,
-) -> LayoutUnit {
-  if range_set_count == 0 || offset_in_range == 0 {
-    return LayoutUnit::ZERO;
-  }
-
-  let floor_set_track_count = offset_in_range / range_set_count;
-  let remaining_track_count = offset_in_range % range_set_count;
-  let mut index_offset = track_collection.gutter_size * offset_in_range as i32;
-
-  for (index, (quotient, remainder)) in
-    track_sizes_in_range(track_collection, range_begin_set_index, range_set_count)
-      .into_iter()
-      .enumerate()
-  {
-    let set_count = (floor_set_track_count + usize::from(remaining_track_count > index)) as i32;
-
-    index_offset += LayoutUnit::from_raw_value(set_count.min(remainder) + set_count * quotient);
-  }
-
-  index_offset
-}
-
-/// Blink's `TrackOffset`.
-fn track_offset(
-  track_collection: &GridTrackCollection,
-  range_index: usize,
-  offset_in_range: usize,
-  snap_to_end_of_track: bool,
-) -> LayoutUnit {
-  let range = &track_collection.ranges[range_index];
-  let mut offset = if offset_in_range == range.track_count {
-    track_collection.set_offset(range.begin_set_index + range.set_count)
-  } else {
-    track_collection.set_offset(range.begin_set_index)
-      + track_offset_in_range(
-        track_collection,
-        range.begin_set_index,
-        range.set_count,
-        offset_in_range,
-      )
-  };
-
-  if snap_to_end_of_track && (range.set_count > 0 || range_index > 0) {
-    offset -= track_collection.gutter_size;
-  }
-  offset
-}
-
-/// Blink's `TrackStartOffset`.
-fn track_start_offset(
-  track_collection: &GridTrackCollection,
-  range_index: usize,
-  offset_in_range: usize,
-) -> LayoutUnit {
-  if track_collection.range_count() == 0 {
-    return track_collection.set_offset(0);
-  }
-
-  let is_end_of_last_range = offset_in_range == track_collection.ranges[range_index].track_count
-    && range_index == track_collection.range_count() - 1;
-
-  track_offset(
-    track_collection,
-    range_index,
-    offset_in_range,
-    is_end_of_last_range,
-  )
-}
-
-/// Blink's `TrackEndOffset`.
-fn track_end_offset(
-  track_collection: &GridTrackCollection,
-  range_index: usize,
-  offset_in_range: usize,
-) -> LayoutUnit {
-  if track_collection.range_count() == 0 {
-    return track_collection.set_offset(0);
-  }
-
-  track_offset(
-    track_collection,
-    range_index,
-    offset_in_range,
-    offset_in_range != 0 || range_index != 0,
-  )
-}
-
-/// Blink's `ComputeOutOfFlowItemContainingRect`: the grid area `item` resolves its insets against,
-/// within `padding_box_rect`.
-fn compute_out_of_flow_item_containing_rect(
-  placement_data: &GridPlacementData,
-  layout_data: &GridLayoutData,
-  padding_box_rect: LogicalRect,
-  item: &mut GridItemData,
-) -> LogicalRect {
-  item.compute_out_of_flow_item_placement(&layout_data.columns, placement_data);
-  item.compute_out_of_flow_item_placement(&layout_data.rows, placement_data);
-
-  let mut rect = padding_box_rect;
-  let edges = |placement: GridItemIndices,
-               offsets: GridItemIndices,
-               track_collection: &GridTrackCollection| {
-    (
-      placement
-        .begin
-        .zip(offsets.begin)
-        .map(|(range, offset)| track_start_offset(track_collection, range, offset)),
-      placement
-        .end
-        .zip(offsets.end)
-        .map(|(range, offset)| track_end_offset(track_collection, range, offset)),
-    )
-  };
-  let (inline_start, inline_end) = edges(
-    item.column_placement.range_index,
-    item.column_placement.offset_in_range,
-    &layout_data.columns,
-  );
-  let (block_start, block_end) = edges(
-    item.row_placement.range_index,
-    item.row_placement.offset_in_range,
-    &layout_data.rows,
-  );
-
-  // Blink's `ShiftInlineStartEdgeTo` and the rest.
-  if let Some(edge) = inline_start {
-    rect.size.inline_size =
-      (rect.offset.inline_offset + rect.size.inline_size - edge).clamp_negative_to_zero();
-    rect.offset.inline_offset = edge;
-  }
-  if let Some(edge) = inline_end {
-    rect.size.inline_size = (edge - rect.offset.inline_offset).clamp_negative_to_zero();
-  }
-  if let Some(edge) = block_start {
-    rect.size.block_size =
-      (rect.offset.block_offset + rect.size.block_size - edge).clamp_negative_to_zero();
-    rect.offset.block_offset = edge;
-  }
-  if let Some(edge) = block_end {
-    rect.size.block_size = (edge - rect.offset.block_offset).clamp_negative_to_zero();
-  }
-  rect
-}
-
-/// Blink's `AlignmentOffsetForOutOfFlow`.
-fn alignment_offset_for_out_of_flow(
-  inline_axis_edge: AxisEdge,
-  block_axis_edge: AxisEdge,
-  container_size: LogicalSize,
-  static_position: &mut LogicalStaticPosition,
-) {
-  match inline_axis_edge {
-    AxisEdge::Start | AxisEdge::FirstBaseline => static_position.inline_edge = InlineEdge::Start,
-    AxisEdge::Center => {
-      static_position.inline_edge = InlineEdge::Center;
-      static_position.offset.inline_offset += container_size.inline_size / 2;
-    }
-    AxisEdge::End => {
-      static_position.inline_edge = InlineEdge::End;
-      static_position.offset.inline_offset += container_size.inline_size;
-    }
-  }
-
-  match block_axis_edge {
-    AxisEdge::Start | AxisEdge::FirstBaseline => static_position.block_edge = BlockEdge::Start,
-    AxisEdge::Center => {
-      static_position.block_edge = BlockEdge::Center;
-      static_position.offset.block_offset += container_size.block_size / 2;
-    }
-    AxisEdge::End => {
-      static_position.block_edge = BlockEdge::End;
-      static_position.offset.block_offset += container_size.block_size;
-    }
-  }
-}
-
-/// A physical rectangle in a box `inline_size` wide as a logical one in `direction`.
-fn logical_rect(
-  origin: Point<LayoutUnit>,
-  size: Size<LayoutUnit>,
-  direction: Direction,
-  inline_size: LayoutUnit,
-) -> LogicalRect {
-  let inline_offset = match direction {
-    Direction::Ltr => origin.x,
-    Direction::Rtl => inline_size - origin.x - size.width,
-  };
-
-  LogicalRect::new(inline_offset, origin.y, size.width, size.height)
 }
 
 impl<'r> LayoutTree<'r> {
