@@ -637,9 +637,6 @@ fn build_layers(
     let mut current_transform = visit.base.transform;
     current_transform *= Affine::translation(layout.location.x, layout.location.y);
     current_transform *= local_transform;
-    if !current_transform.is_invertible() {
-      continue;
-    }
     let child_base = ChildBase {
       transform: current_transform,
       paint_offset: if layer.is_some() {
@@ -651,11 +648,6 @@ fn build_layers(
           .paint_offset_after_translation(placed, local_transform)
       },
     };
-    // An inline layer shares its block's node, whose placement and contents stay the block's.
-    if layer.is_none() {
-      containing_blocks.record_placement(visit.node_id, child_base);
-    }
-
     let state = match visit.line_clamp_float_clip {
       Some(clip) if layout_results.is_line_clamp_clipped_float(visit.node_id) => {
         clip.apply(&mut properties, visit.state, &visit.path)
@@ -677,30 +669,6 @@ fn build_layers(
       current_transform,
       child_base.paint_offset,
     );
-
-    if layer.is_none() {
-      contents.insert(
-        visit.node_id,
-        ContainerContents {
-          clip: node_properties.contents.clip,
-          path: visit.path.clone(),
-          fragment_index: visit.fragment_index,
-        },
-      );
-      hoisted.enter((visit.node_id, visit.fragment_index), visits.len());
-    }
-    #[cfg(feature = "fragmentation")]
-    if let Some(trace) = trace.as_deref_mut()
-      && layer.is_none()
-      && layout_results
-        .hoisted_children(visit.node_id)
-        .next()
-        .is_some()
-    {
-      trace
-        .containing_blocks
-        .push((visit.node_id, visit.fragment_index));
-    }
 
     let node_paint = NodePaint {
       path: visit.path.clone(),
@@ -769,6 +737,37 @@ fn build_layers(
         ..node_paint.clone()
       });
     }
+
+    if !current_transform.is_invertible() {
+      continue;
+    }
+
+    // An inline layer shares its block's node, whose placement and contents stay the block's.
+    if layer.is_none() {
+      containing_blocks.record_placement(visit.node_id, child_base);
+      contents.insert(
+        visit.node_id,
+        ContainerContents {
+          clip: node_properties.contents.clip,
+          path: visit.path.clone(),
+          fragment_index: visit.fragment_index,
+        },
+      );
+      hoisted.enter((visit.node_id, visit.fragment_index), visits.len());
+    }
+    #[cfg(feature = "fragmentation")]
+    if let Some(trace) = trace.as_deref_mut()
+      && layer.is_none()
+      && layout_results
+        .hoisted_children(visit.node_id)
+        .next()
+        .is_some()
+    {
+      trace
+        .containing_blocks
+        .push((visit.node_id, visit.fragment_index));
+    }
+
     let block_bounds = node_paint.paint_bounds;
     let table_borders = (layer.is_none()
       && layout_results

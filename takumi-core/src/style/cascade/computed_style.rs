@@ -332,7 +332,7 @@ impl ComputedStyle {
 
   /// Blink's `ShouldApplyAnyContainment`.
   pub(crate) fn has_containment(&self) -> bool {
-    self.misc_data.contain != Contain::NONE
+    self.misc_data.contain != Contain::NONE || self.contains_style()
   }
 
   /// The local transform, in CSS Transforms 2 order around `transform-origin`.

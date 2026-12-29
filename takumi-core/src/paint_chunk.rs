@@ -89,10 +89,25 @@ fn push_context_chunks<'s>(
   let Some(context) = contexts.get(context_id) else {
     return;
   };
-  let roots = context.roots();
-  let mut outlines = OutlinePhase::new(roots);
   let chunk = |node, part| PaintChunk { node, part };
-  let start = chunks.len();
+  let canvases = context.canvases();
+  chunks.extend(
+    canvases
+      .iter()
+      .map(|canvas| chunk(canvas, ChunkPart::Canvas)),
+  );
+
+  // An initial containing block draws nothing. Its empty chunks would split the root
+  // element's effect between the canvas and the element's own draws.
+  let roots: &[NodePaint] = if canvases
+    .first()
+    .is_some_and(|canvas| !canvas.path.is_empty())
+  {
+    &[]
+  } else {
+    context.roots()
+  };
+  let mut outlines = OutlinePhase::new(roots);
 
   // An inline layer's backgrounds and borders are part of the inline content it paints.
   chunks.extend(
@@ -100,23 +115,6 @@ fn push_context_chunks<'s>(
       .iter()
       .filter(|root| root.inline_layer.is_none())
       .map(|root| chunk(root, ChunkPart::Decorations)),
-  );
-
-  // The canvas paints under the root element, which is the context's root or lies in the box that
-  // stands in for the initial containing block. After that box, which draws nothing, it shares the
-  // root element's effect.
-  let canvases = context.canvases();
-  let under = if canvases.iter().any(|canvas| canvas.path.is_empty()) {
-    start
-  } else {
-    chunks.len()
-  };
-
-  chunks.splice(
-    under..under,
-    canvases
-      .iter()
-      .map(|canvas| chunk(canvas, ChunkPart::Canvas)),
   );
 
   for phase in context.paint_phases() {

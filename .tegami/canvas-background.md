@@ -14,7 +14,7 @@ packages:
 
 # The background of `<body>` covers the whole picture
 
-The background of `<html>`, or of `<body>` when `<html>` has none, now covers the whole image, as in a browser. It used to stop at the element's box, so a `<body>` with a margin, rounded corners, or little content left the rest of the image transparent.
+The background of `<html>` now covers the whole image. If `<html>` has no background, Takumi uses the background of `<body>` unless either element has CSS containment. It used to stop at the element's box, so a `<body>` with a margin, rounded corners, or little content left the rest of the image transparent.
 
 In a paged PDF it covers the area inside the margins of every page. A gradient or an image takes its size and position from the box of `<html>` and repeats from there.
 

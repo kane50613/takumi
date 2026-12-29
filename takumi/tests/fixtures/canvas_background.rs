@@ -1,6 +1,11 @@
+use std::fs;
 use takumi::prelude::*;
+use takumi_core::{
+  context::RenderContext, layout::tree::RenderNode, scene::Scene, style::SizingContext,
+};
+use takumi_raster::render_scene;
 
-use crate::test_utils::run_fixture_test;
+use crate::test_utils::{CONTEXT, generated_path, render_node, run_fixture_test};
 
 fn run_document(name: &str, html: &str, body: &str) {
   let node = Node::from_html(
@@ -12,6 +17,9 @@ fn run_document(name: &str, html: &str, body: &str) {
   .unwrap();
 
   run_fixture_test(node, name);
+  let reference = fs::read_to_string(generated_path(&format!("{name}.html"))).unwrap();
+  assert_eq!(reference.matches("<html").count(), 1);
+  assert_eq!(reference.matches("<body").count(), 1);
 }
 
 /// The canvas takes the background of `<body>`, whatever the margin and corners of its box.
@@ -62,4 +70,53 @@ fn canvas_background_root_effects() {
     "opacity: 0.5; transform: translateX(200px) rotate(10deg)",
     "margin: 60px; background-color: rgb(190, 24, 93)",
   );
+}
+
+#[test]
+fn canvas_background_and_content_share_root_opacity() {
+  let html = Node::from_html(
+    r#"<html style="opacity: .5; background: red"><body style="margin: 0; width: 10px; height: 10px; background: white"></body></html>"#,
+    FromHtmlOptions::default(),
+  ).unwrap();
+  let viewport = Viewport::new((20, 20));
+  let context = RenderContext::builder()
+    .fonts(CONTEXT.snapshot())
+    .sizing(SizingContext::builder().viewport(viewport).build())
+    .build();
+  let root = RenderNode::from_initial_containing_block(&context, Node::container([html]));
+  let scene = Scene::lay_out(root, viewport, true).unwrap();
+  let image = render_scene(&scene).unwrap();
+  let pixels = image.as_raw().as_chunks::<4>().0;
+  assert_eq!(pixels[0][3], pixels[19][3]);
+  assert_eq!(pixels[0][1], pixels[0][0]);
+  assert_ne!(pixels[0][1], 0);
+  assert_eq!(pixels[19][1], 0);
+}
+
+#[test]
+fn canvas_background_survives_a_singular_root_transform() {
+  run_document(
+    "canvas_background_singular_transform",
+    "background: red; transform: scale(0)",
+    "margin: 0; background: blue",
+  );
+}
+
+#[test]
+fn canvas_background_stays_on_the_body_with_containment() {
+  for (html, body) in [
+    ("container-type: inline-size", ""),
+    ("", "container-type: size"),
+    ("contain: style", ""),
+    ("", "contain: paint"),
+  ] {
+    let node = Node::from_html(
+      &format!(r#"<html style="{html}"><body style="{body}; margin: 5px; width: 10px; height: 10px; background: red"></body></html>"#),
+      FromHtmlOptions::default(),
+    ).unwrap();
+    let image = render_node(node, Viewport::new((20, 20)));
+    let pixels = image.as_raw().as_chunks::<4>().0;
+    assert_eq!(pixels[0][3], 0, "{html} {body}");
+    assert_eq!(pixels[210], [255, 0, 0, 255], "{html} {body}");
+  }
 }
