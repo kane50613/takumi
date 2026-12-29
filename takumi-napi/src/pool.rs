@@ -83,8 +83,7 @@ fn pool() -> Option<Arc<Pool>> {
   }
 }
 
-/// Runs `op` with all nested rayon work dispatched to the owned pool. A panic becomes an error here,
-/// since the N-API callback that runs a task cannot unwind.
+/// Runs `op` on the owned pool and returns a panic as an error, since N-API callbacks cannot unwind.
 pub(crate) fn install<R: Send>(op: impl FnOnce() -> Result<R> + Send) -> Result<R> {
   let run = AssertUnwindSafe(|| match pool() {
     Some(pool) => pool.pool.install(op),
