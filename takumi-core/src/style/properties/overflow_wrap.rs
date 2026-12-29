@@ -1,4 +1,4 @@
-use crate::style::{impl_css_enum, tw::TailwindPropertyParser};
+use crate::style::impl_css_enum;
 
 impl_css_enum! {
   /// Controls how text should be overflowed.
@@ -13,8 +13,6 @@ impl_css_enum! {
     BreakWord => "break-word",
   }
 }
-
-impl TailwindPropertyParser for OverflowWrap {}
 
 impl OverflowWrap {
   /// Whether this is `anywhere`.

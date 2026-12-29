@@ -181,6 +181,16 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
+      - run: bun install --frozen-lockfile --ignore-scripts --filter ./
+
+      - name: Compare tw with the Tailwind compiler
+        timeout-minutes: 1
+        env:
+          TW_ORACLE: ${{ runner.temp }}/tailwind
+        run: |
+          bun scripts/tailwind-table.mts --check --oracle "$TW_ORACLE"
+          cargo test --locked --lib style::tw::tests::oracle -- --ignored
+
       - name: Format generated fixtures
         run: bun fmt --no-script takumi/tests/fixtures-generated takumi-cli/tests/fixtures-generated
 

@@ -2,7 +2,6 @@
 //! annotations and the outline.
 
 use std::{
-  cell::RefCell,
   collections::{HashMap, hash_map::Entry},
   str::from_utf8,
 };
@@ -546,7 +545,7 @@ pub(crate) fn add_link_annotations<'l>(
   links: impl IntoIterator<Item = &'l LinkTarget>,
   (y0, y1): (f32, f32),
   offset: Point<f32>,
-  tags: Option<&RefCell<TagCollector>>,
+  mut tags: Option<&mut TagCollector>,
   anchor: impl Fn(&str) -> Option<XyzDestination>,
 ) {
   for link in links {
@@ -575,7 +574,7 @@ pub(crate) fn add_link_annotations<'l>(
       None => Target::Action(LinkAction::new(link.uri.clone())),
     };
     // A repeated fragment is an artifact, and its paths do not join the tag tree.
-    let tags = tags.filter(|_| !link.repeated);
+    let tags = tags.as_deref_mut().filter(|_| !link.repeated);
     let annotation = Annotation::new_link(
       rect,
       target,
@@ -588,7 +587,7 @@ pub(crate) fn add_link_annotations<'l>(
       Some(tags) => {
         let identifier = page.add_tagged_annotation(annotation);
 
-        tags.borrow_mut().record_annotation(link.node, identifier);
+        tags.record_annotation(link.node, identifier);
       }
       None => page.add_annotation(annotation),
     }

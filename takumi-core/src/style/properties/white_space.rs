@@ -1,9 +1,6 @@
 use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case};
 
-use crate::style::{
-  ComputedValue, FromCss, ParseMode, ParseResult, TextWrapMode, impl_css_enum,
-  tw::TailwindPropertyParser,
-};
+use crate::style::{ComputedValue, FromCss, ParseMode, ParseResult, TextWrapMode, impl_css_enum};
 
 /// Controls how whitespace should be handled.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -17,28 +14,7 @@ pub struct WhiteSpace {
 
 impl ComputedValue for WhiteSpace {}
 
-impl TailwindPropertyParser for WhiteSpace {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "normal" => Some(WhiteSpace::normal()),
-      "nowrap" => Some(WhiteSpace::no_wrap()),
-      "pre" => Some(WhiteSpace::pre()),
-      "pre-wrap" => Some(WhiteSpace::pre_wrap()),
-      "pre-line" => Some(WhiteSpace::pre_line()),
-      _ => None,
-    }
-  }
-}
-
 impl WhiteSpace {
-  /// Creates a `WhiteSpace` instance with `nowrap` behavior.
-  const fn no_wrap() -> Self {
-    Self {
-      text_wrap_mode: TextWrapMode::NoWrap,
-      white_space_collapse: WhiteSpaceCollapse::Collapse,
-    }
-  }
-
   /// Creates a `WhiteSpace` instance with `normal` behavior.
   pub const fn normal() -> Self {
     Self {
@@ -179,7 +155,10 @@ mod tests {
   fn test_parse_white_space_no_wrap() {
     assert_eq!(
       WhiteSpace::from_css_str("nowrap"),
-      Ok(WhiteSpace::no_wrap())
+      Ok(WhiteSpace {
+        text_wrap_mode: TextWrapMode::NoWrap,
+        white_space_collapse: WhiteSpaceCollapse::Collapse
+      })
     );
   }
 }

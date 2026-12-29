@@ -3,15 +3,15 @@
 
 use takumi_core::resources::image::sniff_mime;
 
-use crate::writer::image::Image as PdfImage;
+use crate::writer::{Data, image::Image as PdfImage};
 
-pub(crate) fn embedded_image(bytes: &[u8]) -> Option<PdfImage> {
-  let embed = match sniff_mime(bytes) {
+pub(crate) fn embedded_image(bytes: Data) -> Option<PdfImage> {
+  let embed = match sniff_mime(bytes.as_ref()) {
     "image/png" => PdfImage::from_png,
     "image/jpeg" => PdfImage::from_jpeg,
     "image/webp" => PdfImage::from_webp,
     _ => return None,
   };
 
-  embed(bytes.to_vec().into(), false).ok()
+  embed(bytes, false).ok()
 }

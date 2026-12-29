@@ -1,16 +1,13 @@
-use std::{ops::DerefMut, sync::Arc};
+use std::sync::Arc;
 
-use pdf_writer::{Finish, Name, Ref};
+use pdf_writer::{Filter, Finish, Name, Ref};
 use takumi_core::geometry::Rect;
 
 use crate::writer::{
-  chunk_container::ChunkContainer,
   geom::pdf_rect,
   graphics::color::{DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB, rgb},
-  resource,
-  resource::{Resource, Resourceable},
   serialize::{Cacheable, MaybeDeviceColorSpace, SerializeContext},
-  stream::{FilterStreamBuilder, Stream},
+  stream::Stream,
   util::{NameExt, Prehashed},
 };
 
@@ -62,12 +59,7 @@ impl XObject {
 }
 
 impl Cacheable for XObject {
-  fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     let mut chunk = sc.new_chunk();
 
     for validation_error in &self.0.stream.validation_errors {
@@ -86,25 +78,20 @@ impl Cacheable for XObject {
     // So while we don't technically always need to write it, let's just play it save
     // and always add a group color space in case we have a transparency group.
     let transparency_group_cs = if use_transparency_group {
-      Some(sc.register_colorspace(
-        chunk_container,
-        rgb::color_space(serialize_settings.no_device_cs()).into(),
-      ))
+      Some(sc.register_colorspace(rgb::color_space(serialize_settings.no_device_cs()).into()))
     } else {
       None
     };
 
-    let x_object_stream =
-      FilterStreamBuilder::new_from_content_stream(&self.0.stream.content, &serialize_settings)
-        .finish(&serialize_settings);
-    let mut x_object = chunk.form_xobject(root_ref, x_object_stream.encoded_data());
-    x_object_stream.write_filters(x_object.deref_mut().deref_mut());
+    let x_object_stream = sc.compress(&self.0.stream.content);
+    let mut x_object = chunk.form_xobject(root_ref, &[]);
+    x_object.filter(Filter::FlateDecode);
 
-    self.0.stream.resource_dictionary.to_pdf_resources(
-      &mut x_object,
-      sc,
-      &mut chunk_container.non_stream.resource_dictionaries,
-    );
+    self
+      .0
+      .stream
+      .resource_dictionary
+      .to_pdf_resources(&mut x_object, sc, false);
     x_object.bbox(pdf_rect(self.bbox()));
 
     if use_transparency_group {
@@ -120,7 +107,7 @@ impl Cacheable for XObject {
 
         match transparency_group_cs {
           MaybeDeviceColorSpace::DeviceRgb => pdf_cs.primitive(DEVICE_RGB.to_pdf_name()),
-          MaybeDeviceColorSpace::ColorSpace(cs) => pdf_cs.primitive(cs.get_ref()),
+          MaybeDeviceColorSpace::ColorSpace(cs) => pdf_cs.primitive(cs),
           MaybeDeviceColorSpace::DeviceGray => pdf_cs.primitive(DEVICE_GRAY.to_pdf_name()),
           MaybeDeviceColorSpace::DeviceCMYK => pdf_cs.primitive(DEVICE_CMYK.to_pdf_name()),
         }
@@ -131,10 +118,6 @@ impl Cacheable for XObject {
     }
 
     x_object.finish();
-    chunk_container.streams.x_objects.push(chunk);
+    sc.output.stream(chunk, &x_object_stream);
   }
-}
-
-impl Resourceable for XObject {
-  type Resource = resource::XObject;
 }

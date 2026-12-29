@@ -2,7 +2,7 @@ use std::fmt;
 
 use cssparser::Parser;
 
-use crate::style::{tw::TailwindPropertyParser, *};
+use crate::style::*;
 
 impl_css_enum! {
   /// Keyword values for the CSS `vertical-align` property.
@@ -105,14 +105,6 @@ impl VerticalAlign {
 
 impl ComputedValue for VerticalAlign {
   impl_length_variant!(make_computed);
-}
-
-impl TailwindPropertyParser for VerticalAlign {
-  fn parse_tw(token: &str) -> Option<Self> {
-    VerticalAlignKeyword::from_css_str(token)
-      .ok()
-      .map(Self::Keyword)
-  }
 }
 
 impl_css_enum! {

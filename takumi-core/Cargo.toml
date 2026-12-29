@@ -25,7 +25,6 @@ smallvec.workspace = true
 bitflags.workspace = true
 cssparser.workspace = true
 pastey.workspace = true
-phf.workspace = true
 precomputed-hash.workspace = true
 selectors.workspace = true
 thin-vec.workspace = true

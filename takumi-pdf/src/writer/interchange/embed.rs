@@ -1,17 +1,13 @@
 //! Embedding attachments to a PDF file.
 
-use std::ops::DerefMut;
-
-use pdf_writer::{Finish, Name, Ref, Str, TextStr, types::AssociationKind};
+use pdf_writer::{Filter, Finish, Name, Ref, Str, TextStr, types::AssociationKind};
 
 use crate::writer::{
   Data,
-  chunk_container::ChunkContainer,
   configure::ValidationError,
   interchange::metadata::pdf_date,
   metadata::DateTime,
   serialize::{Cacheable, SerializeContext},
-  stream::FilterStreamBuilder,
   surface::Location,
   util::NameExt,
 };
@@ -54,31 +50,29 @@ pub struct EmbeddedFile {
 }
 
 impl Cacheable for EmbeddedFile {
-  fn serialize(
-    self,
-    sc: &mut SerializeContext,
-    chunk_container: &mut ChunkContainer,
-    root_ref: Ref,
-  ) {
+  fn serialize(self, sc: &mut SerializeContext, root_ref: Ref) {
     sc.register_validation_error(ValidationError::EmbeddedFile(
       EmbedError::Existence,
       self.location,
     ));
 
-    let chunk = &mut chunk_container.non_stream.embedded_files;
+    let mut chunk = sc.new_chunk();
     let mut stream_chunk = sc.new_chunk();
     let stream_ref = sc.new_ref();
 
-    let file_stream = match self.compress {
-      Some(true) => FilterStreamBuilder::new_from_binary_data(self.data.as_ref()),
-      Some(false) => FilterStreamBuilder::new_from_uncompressed(self.data.as_ref()),
-      None => FilterStreamBuilder::new_auto_compressed(self.data.as_ref()),
-    }
-    .finish(&sc.serialize_settings());
+    let data = self.data.as_ref();
+    let compressed = (self.compress != Some(false))
+      .then(|| sc.compress(data))
+      .filter(|bytes| {
+        const MAX_COMPRESSED_SIZE: usize = 75;
+        self.compress == Some(true)
+          || (!data.is_empty() && 100 * bytes.len() / data.len() <= MAX_COMPRESSED_SIZE)
+      });
 
-    let mut embedded_file_stream =
-      stream_chunk.embedded_file(stream_ref, file_stream.encoded_data());
-    file_stream.write_filters(embedded_file_stream.deref_mut().deref_mut());
+    let mut embedded_file_stream = stream_chunk.embedded_file(stream_ref, &[]);
+    if compressed.is_some() {
+      embedded_file_stream.filter(Filter::FlateDecode);
+    }
 
     if let Some(mime_type) = &self.mime_type {
       embedded_file_stream.subtype(mime_type.0.to_pdf_name());
@@ -104,6 +98,8 @@ impl Cacheable for EmbeddedFile {
 
     params.finish();
     embedded_file_stream.finish();
+    sc.output
+      .stream(stream_chunk, compressed.as_deref().unwrap_or(data));
 
     let mut file_spec = chunk.file_spec(root_ref);
     file_spec.path(Str(self.path.as_bytes()));
@@ -129,7 +125,7 @@ impl Cacheable for EmbeddedFile {
     }
 
     file_spec.finish();
-    chunk_container.streams.embedded_files.push(stream_chunk);
+    sc.output.object(chunk);
   }
 }
 

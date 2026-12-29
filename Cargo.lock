@@ -1777,7 +1777,6 @@ dependencies = [
  "libz-rs-sys",
  "log",
  "pastey",
- "phf",
  "png",
  "precomputed-hash",
  "quick_cache",

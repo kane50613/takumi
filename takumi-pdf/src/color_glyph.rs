@@ -341,14 +341,7 @@ fn interpret_masked(
   bounds: &Path,
   surface: &mut Surface,
 ) {
-  let mask_stream = {
-    let mut builder = surface.stream_builder();
-    let mut mask_surface = builder.surface();
-
-    interpret(mask, bounds, &mut mask_surface);
-    mask_surface.finish();
-    builder.finish()
-  };
+  let mask_stream = crate::paint::draw_stream(surface, |s| interpret(mask, bounds, s));
 
   surface.push_mask(Mask::new(mask_stream, MaskType::Alpha));
   interpret(visible, bounds, surface);
