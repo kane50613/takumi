@@ -360,16 +360,6 @@ impl BlockChildIterator {
       fresh: first..children.len(),
     }
   }
-
-  pub(crate) fn nodes(
-    children: Rc<[NodeId]>,
-    break_token: Option<&BlockBreakToken>,
-  ) -> impl Iterator<Item = (NodeId, Option<Rc<BlockBreakToken>>)> + use<> {
-    let Self { tokens, fresh } = Self::new(&children, |&node| node, break_token);
-    tokens
-      .map(|(_, token)| (token.node, Some(token)))
-      .chain(fresh.map(move |index| (children[index], None)))
-  }
 }
 
 impl Iterator for BlockChildIterator {
