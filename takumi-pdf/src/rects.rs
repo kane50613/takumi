@@ -1,7 +1,6 @@
 //! Border boxes of the main document's named fragments on the pages that draw them.
 
 use takumi_core::{
-  font_style::SizedFontStyle,
   geometry::{Point, Rect, Size},
   paint_property::{ClipId, ClipKind, PropertyTrees},
   painter::OwnContent,
@@ -66,7 +65,8 @@ impl PageRects<'_> {
     let Ok(layout) = scene.enter(paint) else {
       return;
     };
-    if let Some(id) = node.node.as_ref().and_then(|source| source.id())
+    if paint.inline_layer.is_none()
+      && let Some(id) = node.node.as_ref().and_then(|source| source.id())
       && node.context.style.inherited_data.visibility == Visibility::Visible
     {
       self.push(
@@ -77,10 +77,11 @@ impl PageRects<'_> {
         paint.properties.border_box.clip,
       );
     }
-    if paint.inline_layer.is_none() && node.should_create_inline_layout() {
-      let font_style = SizedFontStyle::from_style(&node.context.style, &node.context);
-      if let Some(items) = OwnContent::of(node).fragment_items(&font_style, layout) {
-        for (id, origin, size) in items.named_rects() {
+    if paint.inline_layer.is_some() || node.should_create_inline_layout() {
+      let content = OwnContent::of_paint(scene.root, node, paint);
+      let font_style = content.font_style(&node.context);
+      if let Some(items) = content.fragment_items(&font_style, layout) {
+        for (id, origin, size) in items.named_rects(&content) {
           self.push(
             id,
             paint.transform,
@@ -101,13 +102,21 @@ impl PageRects<'_> {
     properties: &PropertyTrees,
     clip: Option<ClipId>,
   ) {
-    let Some(rect) = Rect::from_xywh(origin.x, origin.y, size.width, size.height)
-      .and_then(|rect| rect.transformed(transform))
-      .and_then(|rect| clipped(rect, properties, clip))
-    else {
+    let Some(clip) = clipped(self.clip, properties, clip) else {
       return;
     };
-    if let Some(rect) = rect.intersection(&self.clip) {
+    let rect = if size.width == 0.0 || size.height == 0.0 {
+      let (x, y) = transform.transform_point(origin.x, origin.y);
+      if !(clip.left..clip.right).contains(&x) || !(clip.top..clip.bottom).contains(&y) {
+        return;
+      }
+      Rect::from_xywh(x, y, 0.0, 0.0)
+    } else {
+      Rect::from_xywh(origin.x, origin.y, size.width, size.height)
+        .and_then(|rect| rect.transformed(transform))
+        .and_then(|rect| rect.intersection(&clip))
+    };
+    if let Some(rect) = rect {
       self.rects.push(PageRect {
         id: id.to_owned(),
         page: self.page,

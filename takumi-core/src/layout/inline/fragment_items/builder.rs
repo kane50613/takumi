@@ -2,6 +2,8 @@
 //! the items the inline layout port's line boxes place, as fragment items for painting.
 
 #[cfg(feature = "fragmentation")]
+use super::NamedRect;
+#[cfg(feature = "fragmentation")]
 use std::collections::BTreeMap;
 use std::{ops::Range, ptr, rc::Rc};
 
@@ -214,8 +216,8 @@ impl FragmentItems {
             if !own && span_baselines.contains_key(&span) {
               break;
             }
-            if named.contains_key(&span) {
-              let key = (span, line_index, own.then_some(child_index));
+            if let Some(&(_, layer)) = named.get(&span) {
+              let key = (layer, span, line_index, own.then_some(child_index));
               InkBox::include(bounds.entry(key).or_default(), origin + content, size);
             }
           }
@@ -359,10 +361,15 @@ impl FragmentItems {
 
     items.layers = InlineLayerRect::of(&span_fragments);
     #[cfg(feature = "fragmentation")]
-    for ((span, _, _), extent) in bounds {
+    for ((layer, span, _, _), extent) in bounds {
       if let Some(extent) = extent {
         let (origin, size) = extent.rect();
-        items.named_rects.push((named[&span].into(), origin, size));
+        items.named_rects.push(NamedRect {
+          layer,
+          id: named[&span].0.into(),
+          origin,
+          size,
+        });
       }
     }
 

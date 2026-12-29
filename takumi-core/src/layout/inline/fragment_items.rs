@@ -25,6 +25,8 @@ use super::{
   },
   text_fit::LineScaleState,
 };
+#[cfg(feature = "fragmentation")]
+use crate::painter::OwnContent;
 #[cfg(feature = "paint-tree")]
 use crate::sort_key::sort_by;
 use crate::{
@@ -74,7 +76,15 @@ pub struct FragmentItems {
   backgrounds: Vec<BackgroundItem>,
   layers: Vec<InlineLayerRect>,
   #[cfg(feature = "fragmentation")]
-  named_rects: Vec<(Box<str>, Point<f32>, Size<f32>)>,
+  named_rects: Vec<NamedRect>,
+}
+
+#[cfg(feature = "fragmentation")]
+struct NamedRect {
+  layer: Option<usize>,
+  id: Box<str>,
+  origin: Point<f32>,
+  size: Size<f32>,
 }
 
 /// A span painting as a layer of its own: the border boxes of its fragments on these lines,
@@ -498,13 +508,18 @@ impl FragmentItems {
     &self.layers
   }
 
-  /// Named inline fragments in their block's border-box space.
+  /// Named fragments in the coordinates of the box that paints them.
   #[cfg(feature = "fragmentation")]
-  pub fn named_rects(&self) -> impl Iterator<Item = (&str, Point<f32>, Size<f32>)> {
-    self
-      .named_rects
+  pub fn named_rects(
+    &self,
+    content: &OwnContent<'_>,
+  ) -> impl Iterator<Item = (&str, Point<f32>, Size<f32>)> {
+    let (layer, offset) = content.layer_placement();
+    let start = self.named_rects.partition_point(|rect| rect.layer < layer);
+    self.named_rects[start..]
       .iter()
-      .map(|(id, origin, size)| (id.as_ref(), *origin, *size))
+      .take_while(move |rect| rect.layer == layer)
+      .map(move |rect| (rect.id.as_ref(), rect.origin + offset, rect.size))
   }
 
   /// Each run's text, link, and box, and each inline box's border box, all in the content box of
