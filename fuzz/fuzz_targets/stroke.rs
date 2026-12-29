@@ -4,6 +4,7 @@
 use arbitrary::{Arbitrary, Unstructured};
 use libfuzzer_sys::fuzz_target;
 use takumi_core::{
+  geometry::Rect,
   path::{Stroke, StrokeDash},
   style::{LineCap, LineJoin},
 };
@@ -108,7 +109,9 @@ fuzz_target!(|input: Input| {
     line_join,
     dash: dash.clone(),
   };
-  let outline = path.stroke(&stroke, input.resolution_scale);
+  // A path can hold a million dashes, so only those in the frame are outlined, as in a draw.
+  let frame = Rect::from_ltrb(0.0, 0.0, 96.0, 96.0);
+  let outline = path.stroke(&stroke, input.resolution_scale, frame);
 
   if let Some(outline) = &outline {
     assert!(

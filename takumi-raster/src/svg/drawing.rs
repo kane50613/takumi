@@ -5,7 +5,7 @@ use std::{ops::Range, slice::Iter};
 
 use crate::{
   int_rect::IntRect,
-  matrix::{map_rect, resolution_scale},
+  matrix::{local_clip, map_rect, resolution_scale},
   mipmap::DecodedImage,
   pixmap::{Mask, Pixmap, PixmapMut, PixmapRef},
   style::FillRule,
@@ -418,16 +418,25 @@ impl<'a, 'b> Target<'a, 'b> {
       // Approximate: a stroke thinner than a device pixel outlines and fills, where Skia draws it
       // as a hairline of reduced coverage.
       let mut tile = None;
+      let visible = Rect::from_ltrb(
+        0.0,
+        0.0,
+        self.pixmap.width() as f32,
+        self.pixmap.height() as f32,
+      )
+      .and_then(|target| local_clip(self.transform, target));
 
-      if let Some(outline) = path.stroke(&Stroke::from(stroke), resolution_scale(self.transform))
-        && let Some(shader) = shader_of(
-          &stroke.paint,
-          stroke.opacity,
-          self.transform,
-          self.room,
-          &mut tile,
-        )
-      {
+      if let Some(outline) = path.stroke(
+        &Stroke::from(stroke),
+        resolution_scale(self.transform),
+        visible,
+      ) && let Some(shader) = shader_of(
+        &stroke.paint,
+        stroke.opacity,
+        self.transform,
+        self.room,
+        &mut tile,
+      ) {
         self.fill(&outline, FillRule::NonZero, &shader, anti_alias);
       }
     }
