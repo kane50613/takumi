@@ -92,7 +92,7 @@ macro_rules! define_style {
       impl LonghandId {
         pub(crate) const COUNT: usize = [$($(Self::[<$longhand:camel>],)*)* $(Self::[<$transient:camel>],)*].len();
 
-        pub(super) const ALL: [Self; Self::COUNT] = [
+        pub(in crate::style) const ALL: [Self; Self::COUNT] = [
           $($(Self::[<$longhand:camel>],)*)*
           $(Self::[<$transient:camel>],)*
         ];
@@ -465,7 +465,7 @@ macro_rules! define_style {
         /// A property value that must be resolved after `var()` substitution.
         Deferred(DeferredDeclaration),
         /// A CSS variable with the built-in utility scale as its fallback.
-        VarRef(TwVarRef),
+        VarRef(Arc<TwVarRef>),
         /// A CSS-wide keyword targeting a longhand property.
         CssWideKeyword(LonghandId, CssWideKeyword),
         /// The `all` property, which sets every longhand but `direction` and `unicode-bidi`.

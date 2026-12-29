@@ -4,9 +4,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
   ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, lerp,
-  parse_calc_number_expression,
-  tw::{Namespace, TailwindPropertyParser},
-  unexpected_token,
+  parse_calc_number_expression, unexpected_token,
 };
 
 /// Represents font weight value.
@@ -81,29 +79,6 @@ impl<'i> FromCss<'i> for FontWeight {
 
   const VALID_TOKENS: &'static [&'static str] =
     &["<number>", "normal", "bold", "bolder", "lighter"];
-}
-
-impl TailwindPropertyParser for FontWeight {
-  const NAMESPACES: &'static [Namespace] = &[Namespace::FontWeight];
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    if let Ok(value) = token.parse::<f32>() {
-      return Some(value.into());
-    }
-
-    match_ignore_ascii_case! {&token,
-      "thin" => Some(100.0.into()),
-      "extralight" => Some(200.0.into()),
-      "light" => Some(300.0.into()),
-      "normal" => Some(400.0.into()),
-      "medium" => Some(500.0.into()),
-      "semibold" => Some(600.0.into()),
-      "bold" => Some(700.0.into()),
-      "extrabold" => Some(800.0.into()),
-      "black" => Some(900.0.into()),
-      _ => None,
-    }
-  }
 }
 
 impl FontWeight {

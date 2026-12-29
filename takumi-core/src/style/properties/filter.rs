@@ -15,8 +15,7 @@ use crate::{
   style::{
     Affine, Angle, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length,
     ListInterpolationStrategy, ParseMode, ParseResult, PercentageNumber, SizingContext,
-    SvgResource, TextShadow, ToCss, discrete, parse_nested_block, tw::TailwindPropertyParser,
-    unexpected_token,
+    SvgResource, TextShadow, ToCss, discrete, parse_nested_block, unexpected_token,
   },
 };
 
@@ -350,15 +349,6 @@ impl ComputedValue for Filter {
       }
       _ => discrete(from, to, at.progress),
     }
-  }
-}
-
-impl TailwindPropertyParser for Filters {
-  fn parse_tw(token: &str) -> Option<Self> {
-    if token.eq_ignore_ascii_case("none") {
-      return Some(Filters::default());
-    }
-    None
   }
 }
 

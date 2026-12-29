@@ -5,10 +5,8 @@ use cssparser::{
 };
 
 use crate::style::{
-  AspectRatio, ComputedValue, FromCss, FromCssStr, Length, NonNegative, ParseMode, ParseResult,
-  Size, SizingContext, ToCss, ValueError, impl_css_enum, merge_token_lists, merged_token_len,
-  tw::{Namespace, TailwindPropertyParser},
-  unexpected_token,
+  ComputedValue, FromCss, Length, NonNegative, ParseMode, ParseResult, Size, SizingContext, ToCss,
+  ValueError, impl_css_enum, merge_token_lists, merged_token_len, unexpected_token,
 };
 
 crate::style::impl_css_enum! {
@@ -54,18 +52,6 @@ impl From<Size> for FlexBasis {
 impl From<Length> for FlexBasis {
   fn from(length: Length) -> Self {
     Self::Size(Size::Length(length))
-  }
-}
-
-impl TailwindPropertyParser for FlexBasis {
-  const NAMESPACES: &'static [Namespace] = Size::NAMESPACES;
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    if token.eq_ignore_ascii_case("content") {
-      return Some(Self::Content);
-    }
-
-    Size::parse_tw(token).map(Self::Size)
   }
 }
 
@@ -204,23 +190,6 @@ pub struct Flex {
   pub basis: FlexBasis,
 }
 
-impl TailwindPropertyParser for Flex {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "auto" => return Some(Flex::auto()),
-      "none" => return Some(Flex::none()),
-      "initial" => return Some(Flex::initial()),
-      _ => {}
-    }
-
-    let Ok(AspectRatio::Ratio(ratio)) = AspectRatio::from_css_str(token) else {
-      return None;
-    };
-
-    Some(Flex::from_number(ratio))
-  }
-}
-
 impl Flex {
   /// The flex-grow value is 1.
   pub const fn auto() -> Self {
@@ -237,24 +206,6 @@ impl Flex {
       grow: 0.0,
       shrink: 0.0,
       basis: FlexBasis::auto(),
-    }
-  }
-
-  /// The flex-grow value is 0 and the flex-shrink value is 1.
-  pub(crate) const fn initial() -> Self {
-    Self {
-      grow: 0.0,
-      shrink: 1.0,
-      basis: FlexBasis::auto(),
-    }
-  }
-
-  /// Create a new Flex from a number.
-  const fn from_number(number: f32) -> Self {
-    Self {
-      grow: number,
-      shrink: 1.0,
-      basis: FlexBasis::ZERO_PERCENT,
     }
   }
 }
@@ -397,6 +348,7 @@ impl_css_enum! {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::style::FromCssStr;
 
   #[test]
   fn test_flex_three_values() {

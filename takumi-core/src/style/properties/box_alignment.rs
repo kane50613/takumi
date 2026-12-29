@@ -1,8 +1,7 @@
 use cssparser::Parser;
 
 use crate::style::{
-  FromCss, FromCssStr, ParseMode, ParseResult, declare_box_alignment_enum_impl,
-  tw::TailwindPropertyParser, unexpected_token,
+  FromCss, ParseMode, ParseResult, declare_box_alignment_enum_impl, unexpected_token,
 };
 
 /// Alignment along the block and inline axes.
@@ -35,20 +34,6 @@ impl<'i, T: FromCss<'i> + Copy> FromCss<'i> for Place<T> {
       return Err(unexpected_token!(T, input.next()?,));
     }
     Ok(Self { align, justify })
-  }
-}
-
-impl TailwindPropertyParser for AlignItems {
-  fn parse_tw(token: &str) -> Option<Self> {
-    parse_alignment(token)
-  }
-}
-
-/// Reads an alignment keyword, whose `center-safe` is CSS's `safe center`.
-fn parse_alignment<T: for<'i> FromCss<'i>>(token: &str) -> Option<T> {
-  match token.strip_suffix("-safe") {
-    Some(position) => T::from_css_str(&format!("safe {position}")).ok(),
-    None => T::from_css_str(token).ok(),
   }
 }
 
@@ -131,17 +116,6 @@ declare_box_alignment_enum_impl!(
     "space-evenly" => SpaceEvenly,
   }
 );
-
-impl TailwindPropertyParser for JustifyContent {
-  fn parse_tw(token: &str) -> Option<Self> {
-    match token {
-      "between" => Some(JustifyContent::SpaceBetween),
-      "around" => Some(JustifyContent::SpaceAround),
-      "evenly" => Some(JustifyContent::SpaceEvenly),
-      _ => parse_alignment(token),
-    }
-  }
-}
 
 /// The `align-items` property.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

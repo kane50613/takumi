@@ -6,12 +6,11 @@ use std::{
   },
 };
 
-use cssparser::{ParseError as CssParseError, Parser, match_ignore_ascii_case, serialize_string};
+use cssparser::{ParseError as CssParseError, Parser, serialize_string};
 
 use crate::style::{
   ComputedValue, FromCss, ParseMode, ParseResult, ToCss, is_reserved_custom_ident,
   parse_comma_separated,
-  tw::{Namespace, TailwindPropertyParser},
 };
 
 /// Blink's `FontDescription::GenericFamilyType`: a CSS generic font family.
@@ -189,19 +188,6 @@ impl<'i> FromCss<'i> for FontFamily {
   const VALID_TOKENS: &'static [&'static str] = FontFamilyToken::VALID_TOKENS;
 }
 
-impl TailwindPropertyParser for FontFamily {
-  const NAMESPACES: &'static [Namespace] = &[Namespace::Font];
-
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "sans" => Some(FontFamily::from_generic(GenericFamilyType::SansSerif)),
-      "serif" => Some(FontFamily::from_generic(GenericFamilyType::Serif)),
-      "mono" => Some(FontFamily::from_generic(GenericFamilyType::Monospace)),
-      _ => None,
-    }
-  }
-}
-
 /// Blink's `FontFamilyNeedsQuoting`: a name that is a reserved ident, a generic family, or not an
 /// ident, as `IsCSSTokenizerIdentifier` reads one.
 fn font_family_needs_quoting(name: &str) -> bool {
@@ -241,7 +227,7 @@ impl ToCss for FontFamily {
 #[cfg(test)]
 mod tests {
   use super::{FontFamily, FontFamilyToken, GenericFamilyType as GenericFamily};
-  use crate::style::{FromCssStr, ToCss, tw::TailwindPropertyParser};
+  use crate::style::{FromCssStr, ToCss};
 
   #[test]
   fn quotes_the_names_blink_quotes() {
@@ -305,22 +291,5 @@ mod tests {
         FontFamilyToken::Generic(GenericFamily::SansSerif),
       ])
     );
-  }
-
-  #[test]
-  fn parses_tailwind_aliases() {
-    assert_eq!(
-      FontFamily::parse_tw("sans"),
-      Some(FontFamily::new([FontFamilyToken::Generic(
-        GenericFamily::SansSerif,
-      )]))
-    );
-    assert_eq!(
-      FontFamily::parse_tw("mono"),
-      Some(FontFamily::new([FontFamilyToken::Generic(
-        GenericFamily::Monospace,
-      )]))
-    );
-    assert_eq!(FontFamily::parse_tw("display"), None);
   }
 }

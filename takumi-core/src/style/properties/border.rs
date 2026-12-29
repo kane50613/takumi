@@ -5,7 +5,7 @@ use cssparser::Parser;
 use crate::style::{
   ColorInput, ComputedValue, CssExpectedMessage, FromCss, InterpolationContext, Length, ParseMode,
   ParseResult, Sides, SizingContext, SpacePair, ToCss, impl_css_enum, impl_length_variant,
-  tw::TailwindPropertyParser, unexpected_token,
+  unexpected_token,
 };
 
 impl_css_enum! {
@@ -106,15 +106,6 @@ impl ComputedValue for LineWidth {
   }
 }
 
-impl TailwindPropertyParser for LineWidth {
-  fn parse_tw(token: &str) -> Option<Self> {
-    token
-      .parse::<f32>()
-      .ok()
-      .map(|value| Self::Length(Length::Px(value)))
-  }
-}
-
 impl ToCss for LineWidth {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     match self {
@@ -176,8 +167,6 @@ impl ComputedValue for Border {
     self.width.make_computed(sizing);
   }
 }
-
-impl TailwindPropertyParser for BorderStyle {}
 
 /// The `border-radius` property, each corner with its own horizontal and vertical radius.
 #[derive(Debug, Clone, PartialEq, Default)]

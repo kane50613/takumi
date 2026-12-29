@@ -1,21 +1,16 @@
-mod builder;
-/// The `--color-*` style prefixes a utility reads its value from.
-mod namespace;
-/// Parsers for Tailwind utility-class suffixes.
-mod parser;
-mod property_order;
 mod rule;
+mod table;
 mod utility;
+mod value;
 mod variant;
 
 use std::{
   borrow::Cow,
   convert::Infallible,
   str::FromStr,
-  sync::{Arc, OnceLock},
+  sync::{Arc, LazyLock, OnceLock},
 };
 
-pub(crate) use namespace::Namespace;
 pub(crate) use rule::{TwRule, TwSelector};
 use serde::{Deserialize, Deserializer, de::Error as DeError};
 pub(crate) use variant::{Breakpoint, BreakpointOverrides, waits_for_interaction};
@@ -28,15 +23,19 @@ use crate::{
   viewport::Viewport,
 };
 
-/// Tailwind v4 `--spacing` (rem per unit). Prefer [`Length::from_spacing`].
-pub(crate) const TW_VAR_SPACING: f32 = 0.25;
+/// The `@keyframes` of Tailwind's default theme.
+pub(crate) static THEME_KEYFRAMES: LazyLock<StyleSheet> =
+  LazyLock::new(|| StyleSheet::parse_loosy(include_str!("keyframes.css")));
 
 /// Expands an `@apply` list into declarations, `None` for an unknown token or a variant.
 pub(crate) fn expand_apply(source: &str) -> Option<StyleDeclarationBlock> {
   let rules = source
     .split_whitespace()
-    .map(TwRule::parse)
-    .collect::<Option<Vec<_>>>()?;
+    .map(|class| Some(TwRule::parse(class)).filter(|rules| !rules.is_empty()))
+    .collect::<Option<Vec<_>>>()?
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
 
   if rules.iter().any(|rule| {
     !rule.breakpoint.is_empty()
@@ -69,7 +68,24 @@ fn cascaded_block<'r>(rules: impl IntoIterator<Item = &'r TwRule>) -> StyleDecla
   for rule in cascade_order(rules) {
     block.extend_element_state(rule.declarations.element_state.iter().map(Box::as_ref));
     for declaration in rule.declarations.iter() {
-      block.push(declaration.clone(), rule.important);
+      let declaration = match declaration {
+        // In one block, what `revert-rule` rolls back to is the declaration before it.
+        StyleDeclaration::CustomProperty(name, value) if value.contains("revert-rule") => {
+          let earlier = block.iter().rev().find_map(|earlier| match earlier {
+            StyleDeclaration::CustomProperty(other, value) if other == name => Some(value),
+            _ => None,
+          });
+          let value = match earlier {
+            Some(earlier) => value.replace("revert-rule", earlier),
+            None => value.clone(),
+          };
+
+          StyleDeclaration::CustomProperty(name.clone(), value)
+        }
+        declaration => declaration.clone(),
+      };
+
+      block.push(declaration, rule.important);
     }
   }
 
@@ -97,12 +113,18 @@ pub(crate) struct CompiledClasses {
 }
 
 impl CompiledClasses {
+  /// Whether it is a list of several, whose rules the entries of its classes hold.
+  fn is_shared(&self) -> bool {
+    self.source.contains(char::is_whitespace)
+  }
+
   fn estimated_bytes(&self) -> usize {
+    let owned: &[Arc<TwRule>] = if self.is_shared() { &[] } else { &self.rules };
+
     self.source.len()
       + size_of_val(self.rules.as_ref())
       + self.rules.allocated_bytes()
-      + self
-        .rules
+      + owned
         .iter()
         .map(|rule| {
           size_of::<TwRule>()
@@ -116,13 +138,22 @@ impl CompiledClasses {
 }
 
 impl TailwindCache {
-  /// The rules `source` compiles to, compiled once across the renders that send it.
+  /// The rules `source` compiles to, compiled once across the renders that send it. Each of its
+  /// classes is kept as a list of one, which the lists that share it read.
   pub(crate) fn compile(&self, source: &Arc<str>) -> Rules {
     let compiled = self
       .get_or_insert_with(xxh3_64(source.as_bytes()), || {
+        let rules = if source.contains(char::is_whitespace) {
+          source
+            .split_whitespace()
+            .flat_map(|class| Vec::clone(&self.compile(&class.into())))
+            .collect()
+        } else {
+          compile(source)
+        };
         let compiled = CompiledClasses {
           source: Arc::clone(source),
-          rules: Arc::new(compile(source)),
+          rules: Arc::new(rules),
         };
         let bytes = compiled.estimated_bytes();
 
@@ -142,14 +173,14 @@ impl TailwindCache {
 fn compile(source: &str) -> Vec<Arc<TwRule>> {
   source
     .split_whitespace()
-    .filter_map(|class| {
-      let rule = TwRule::parse(class);
+    .flat_map(|class| {
+      let rules = TwRule::parse(class);
 
-      if rule.is_none() {
+      if rules.is_empty() {
         log::debug!(target: "takumi::style", "`{class}` is not a utility takumi knows");
       }
 
-      rule
+      rules
     })
     .map(Arc::new)
     .collect()
@@ -201,23 +232,6 @@ impl TailwindValues {
       .collect::<Vec<_>>()
       .into_iter()
   }
-
-  /// The declarations of the utilities active at the viewport, in the order the cascade applies
-  /// them.
-  #[cfg(test)]
-  pub(crate) fn into_declaration_block(
-    self,
-    viewport: Viewport,
-    breakpoints: &BreakpointOverrides,
-  ) -> StyleDeclarationBlock {
-    cascaded_block(
-      self
-        .rules(None)
-        .iter()
-        .map(Arc::as_ref)
-        .filter(|rule| rule.is_active(viewport, breakpoints)),
-    )
-  }
 }
 
 impl<'de> Deserialize<'de> for TailwindValues {
@@ -229,29 +243,6 @@ impl<'de> Deserialize<'de> for TailwindValues {
 
     TailwindValues::from_str(&string).map_err(D::Error::custom)
   }
-}
-
-/// The percentage a `/50`, `/[.5]` or `/[50%]` colour modifier spells, within `0..=100`, as
-/// Tailwind v4's `withAlpha` reads it.
-pub(crate) fn parse_opacity_modifier(modifier: &str) -> Option<f32> {
-  let arbitrary = modifier
-    .strip_prefix('[')
-    .and_then(|value| value.strip_suffix(']'));
-  let percentage = match arbitrary {
-    // A number in brackets is a fraction of one.
-    Some(value) => match value.strip_suffix('%') {
-      Some(percentage) => percentage.parse::<f32>().ok()?,
-      None => value.parse::<f32>().ok()? * 100.0,
-    },
-    None => modifier.parse::<f32>().ok()?,
-  };
-
-  (0.0..=100.0).contains(&percentage).then_some(percentage)
-}
-
-/// `color` mixed with transparent the way Tailwind's opacity modifier compiles.
-pub(crate) fn with_opacity(color: &str, percentage: f32) -> String {
-  format!("color-mix(in oklab, {color} {percentage}%, transparent)")
 }
 
 pub(crate) fn extract_arbitrary_value(suffix: &str) -> Option<Cow<'_, str>> {
@@ -337,27 +328,6 @@ fn decode_arbitrary_value(value: &str) -> Cow<'_, str> {
     }
   }
   Cow::Owned(out)
-}
-
-/// A trait for parsing tailwind properties.
-pub(crate) trait TailwindPropertyParser: Sized + for<'i> FromCss<'i> {
-  /// Parse a tailwind property from a token. Defaults to the type's `FromCss`
-  /// parser; override for keywords Tailwind spells differently from CSS.
-  fn parse_tw(token: &str) -> Option<Self> {
-    Self::from_css_str(token).ok()
-  }
-
-  /// The variable namespaces this value type reads, in order.
-  const NAMESPACES: &'static [Namespace] = &[];
-
-  /// Parse a tailwind property from a token, with support for arbitrary values.
-  fn parse_tw_with_arbitrary(token: &str) -> Option<Self> {
-    if let Some(value) = extract_arbitrary_value(token) {
-      return Self::from_css_str(&value).ok();
-    }
-
-    Self::parse_tw(token)
-  }
 }
 
 #[cfg(test)]

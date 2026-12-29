@@ -1,11 +1,9 @@
 use std::fmt;
 
-use cssparser::{Parser, match_ignore_ascii_case};
+use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, FromCssStr, InterpolationContext, ParseMode, ParseResult, ToCss,
-  discrete, lerp,
-  tw::{Namespace, TailwindPropertyParser},
+  ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, discrete, lerp,
 };
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
@@ -68,22 +66,6 @@ impl ComputedValue for AspectRatio {
   }
 }
 
-impl TailwindPropertyParser for AspectRatio {
-  const NAMESPACES: &'static [Namespace] = &[Namespace::Aspect];
-
-  /// `square` is a static ratio upstream, `video` a variable token whose built-in
-  /// value this stands in for.
-  fn parse_tw(token: &str) -> Option<Self> {
-    match_ignore_ascii_case! {token,
-      "square" => return Some(AspectRatio::Ratio(1.0)),
-      "video" => return Some(AspectRatio::Ratio(16.0 / 9.0)),
-      _ => {}
-    }
-
-    Self::from_css_str(token).ok()
-  }
-}
-
 impl From<AspectRatio> for Option<f32> {
   fn from(value: AspectRatio) -> Self {
     match value {
@@ -129,6 +111,7 @@ impl ToCss for AspectRatio {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::style::FromCssStr;
 
   #[test]
   fn degenerate_ratios_behave_as_auto() {

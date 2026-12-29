@@ -39,14 +39,6 @@ impl BackgroundRepeat {
     Self(BackgroundRepeatStyle::Repeat, BackgroundRepeatStyle::Repeat)
   }
 
-  /// Returns a repeat value that does not tile on either axis.
-  pub(crate) const fn no_repeat() -> Self {
-    Self(
-      BackgroundRepeatStyle::NoRepeat,
-      BackgroundRepeatStyle::NoRepeat,
-    )
-  }
-
   /// Returns a repeat value that distributes leftover space evenly between tiles; edges flush with sides.
   pub const fn space() -> Self {
     Self(BackgroundRepeatStyle::Space, BackgroundRepeatStyle::Space)

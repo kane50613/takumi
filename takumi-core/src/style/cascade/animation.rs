@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use smallvec::{SmallVec, smallvec};
@@ -12,6 +10,7 @@ use crate::{
   style::{
     StyleDeclarationBlock,
     rules::{media_query::MediaQueryList, stylesheet::StyleSheet},
+    tw::THEME_KEYFRAMES,
     *,
   },
   viewport::Viewport,
@@ -175,7 +174,7 @@ impl<'s> ElementAnimations<'s> {
 
 /// An animation `animation-name` runs that is sampled at the render's time.
 struct ActiveAnimation<'s> {
-  keyframes: Cow<'s, KeyframesRule>,
+  keyframes: &'s KeyframesRule,
   points: Vec<KeyframePoint>,
   /// The longhands its keyframes declare.
   longhands: PropertyMask,
@@ -229,11 +228,10 @@ pub(crate) fn find_keyframes<'a>(
   stylesheet: &'a StyleSheet,
   name: &str,
   viewport: Viewport,
-) -> Option<Cow<'a, KeyframesRule>> {
-  stylesheet
-    .keyframes
-    .iter()
-    .rev()
+) -> Option<&'a KeyframesRule> {
+  [stylesheet, &THEME_KEYFRAMES]
+    .into_iter()
+    .flat_map(|stylesheet| stylesheet.keyframes.iter().rev())
     .find(|rule| {
       rule.name == name
         && rule
@@ -241,8 +239,6 @@ pub(crate) fn find_keyframes<'a>(
           .iter()
           .all(|media_query| media_query.matches(viewport))
     })
-    .map(Cow::Borrowed)
-    .or_else(|| tailwind_animation_keyframes(name).map(Cow::Owned))
 }
 
 impl KeyframeRule {
@@ -355,89 +351,6 @@ impl KeyframesRule {
         StyleDeclaration::CustomProperty(name, _) => Some(name.as_str()),
         _ => None,
       })
-  }
-}
-
-fn tailwind_animation_keyframes(name: &str) -> Option<KeyframesRule> {
-  match name {
-    "spin" => Some(KeyframesRule {
-      name: "spin".to_string(),
-      keyframes: vec![keyframe(
-        1.0,
-        [StyleDeclaration::transform(Some(
-          [Transform::Rotate(Angle::new(360.0))].into(),
-        ))],
-      )],
-      media_queries: Vec::new(),
-    }),
-    "ping" => Some(KeyframesRule {
-      name: "ping".to_string(),
-      keyframes: vec![
-        keyframe(
-          0.75,
-          [
-            StyleDeclaration::scale(Some(SpacePair::from_single(PercentageNumber(2.0)))),
-            StyleDeclaration::opacity(PercentageNumber(0.0)),
-          ],
-        ),
-        keyframe(
-          1.0,
-          [
-            StyleDeclaration::scale(Some(SpacePair::from_single(PercentageNumber(2.0)))),
-            StyleDeclaration::opacity(PercentageNumber(0.0)),
-          ],
-        ),
-      ],
-      media_queries: Vec::new(),
-    }),
-    "pulse" => Some(KeyframesRule {
-      name: "pulse".to_string(),
-      keyframes: vec![keyframe(
-        0.5,
-        [StyleDeclaration::opacity(PercentageNumber(0.5))],
-      )],
-      media_queries: Vec::new(),
-    }),
-    "bounce" => Some(KeyframesRule {
-      name: "bounce".to_string(),
-      keyframes: vec![
-        keyframe(
-          0.0,
-          [StyleDeclaration::translate(Some(SpacePair::from_pair(
-            Length::Px(0.0),
-            Length::Percentage(-25.0),
-          )))],
-        ),
-        keyframe(
-          0.5,
-          [StyleDeclaration::translate(Some(SpacePair::from_pair(
-            Length::Px(0.0),
-            Length::Percentage(0.0),
-          )))],
-        ),
-        keyframe(
-          1.0,
-          [StyleDeclaration::translate(Some(SpacePair::from_pair(
-            Length::Px(0.0),
-            Length::Percentage(-25.0),
-          )))],
-        ),
-      ],
-      media_queries: Vec::new(),
-    }),
-    _ => None,
-  }
-}
-
-fn keyframe<const N: usize>(offset: f32, declarations: [StyleDeclaration; N]) -> KeyframeRule {
-  let mut block = StyleDeclarationBlock::default();
-  for declaration in declarations {
-    block.push(declaration, false);
-  }
-
-  KeyframeRule {
-    offsets: vec![offset],
-    declarations: block,
   }
 }
 
@@ -760,7 +673,6 @@ mod tests {
       SizingContext,
       cascade::animation::{
         ElementAnimations, KeyframeStyles, find_keyframes, sample_animation_progress,
-        tailwind_animation_keyframes,
       },
       *,
     },
@@ -1589,11 +1501,15 @@ mod tests {
   }
 
   #[test]
-  fn tailwind_animation_presets_include_built_in_keyframes() {
-    assert!(tailwind_animation_keyframes("spin").is_some());
-    assert!(tailwind_animation_keyframes("ping").is_some());
-    assert!(tailwind_animation_keyframes("pulse").is_some());
-    assert!(tailwind_animation_keyframes("bounce").is_some());
+  fn the_animations_of_tailwinds_theme_have_keyframes() {
+    let stylesheet = StyleSheet::default();
+
+    for name in ["spin", "ping", "pulse", "bounce"] {
+      assert!(
+        find_keyframes(&stylesheet, name, sizing().viewport).is_some(),
+        "{name}"
+      );
+    }
   }
 
   #[test]

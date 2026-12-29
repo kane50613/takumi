@@ -4,7 +4,7 @@ use cssparser::{Parser, Token, match_ignore_ascii_case};
 
 use crate::style::{
   ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, lerp,
-  tw::TailwindPropertyParser, unexpected_token,
+  unexpected_token,
 };
 
 /// Controls the width/stretch of text rendering.
@@ -57,8 +57,6 @@ impl<'i> FromCss<'i> for FontStretch {
     "<percentage>",
   ];
 }
-
-impl TailwindPropertyParser for FontStretch {}
 
 impl FontStretch {
   const ULTRA_CONDENSED: Self = Self(0.5);
@@ -120,27 +118,5 @@ mod tests {
   #[test]
   fn test_parse_font_stretch_percentage() {
     assert_eq!(FontStretch::from_css_str("75%"), Ok(FontStretch::CONDENSED));
-  }
-
-  #[test]
-  fn test_tailwind_parser() {
-    assert_eq!(
-      FontStretch::parse_tw("condensed"),
-      Some(FontStretch::CONDENSED)
-    );
-    assert_eq!(
-      FontStretch::parse_tw("ultra-expanded"),
-      Some(FontStretch::ULTRA_EXPANDED)
-    );
-    assert_eq!(FontStretch::parse_tw("invalid"), None);
-  }
-
-  #[test]
-  fn test_tailwind_parser_percentage() {
-    assert_eq!(FontStretch::parse_tw("75%"), Some(FontStretch::CONDENSED));
-    assert_eq!(
-      FontStretch::parse_tw("150%"),
-      Some(FontStretch::EXTRA_EXPANDED)
-    );
   }
 }

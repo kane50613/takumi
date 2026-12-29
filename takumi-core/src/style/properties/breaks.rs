@@ -6,7 +6,6 @@ use cssparser::{BasicParseErrorKind, ParseError as CssParseError, Parser, serial
 
 use crate::style::{
   ComputedValue, FromCss, InterpolationContext, ParseMode, ParseResult, ToCss, impl_css_enum, lerp,
-  tw::TailwindPropertyParser,
 };
 
 impl_css_enum! {
@@ -189,10 +188,6 @@ impl ToCss for PageName {
     }
   }
 }
-
-impl TailwindPropertyParser for BreakBetween {}
-impl TailwindPropertyParser for BreakInside {}
-impl TailwindPropertyParser for BoxDecorationBreak {}
 
 #[cfg(test)]
 mod tests {

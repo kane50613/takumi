@@ -1,6 +1,4 @@
-use crate::style::{impl_css_enum, tw::TailwindPropertyParser};
-
-impl TailwindPropertyParser for LineJoin {}
+use crate::style::impl_css_enum;
 
 impl_css_enum! {
   /// Defines how the corners of text strokes are rendered.

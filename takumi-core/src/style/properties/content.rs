@@ -4,8 +4,7 @@ use cssparser::{Parser, Token, serialize_identifier, serialize_string};
 
 use crate::style::{
   BackgroundImage, ComputedValue, Direction, FromCss, ListStyleType, ParseMode, ParseResult,
-  SizingContext, ToCss, parse_nested_block, properties::counter::counter_name,
-  tw::TailwindPropertyParser, unexpected_token,
+  SizingContext, ToCss, parse_nested_block, properties::counter::counter_name, unexpected_token,
 };
 
 /// CSS `content` property value for `::before` / `::after` pseudo-elements.
@@ -140,14 +139,6 @@ impl ComputedValue for ContentValue {
 }
 
 // `content-normal` is Tailwind's `align-content: normal`, so only `none` names a content.
-impl TailwindPropertyParser for ContentValue {
-  fn parse_tw(token: &str) -> Option<Self> {
-    token
-      .eq_ignore_ascii_case("none")
-      .then_some(ContentValue::None)
-  }
-}
-
 impl<'i> FromCss<'i> for ContentValue {
   fn from_css_in(input: &mut Parser<'i>, mode: ParseMode) -> ParseResult<'i, Self> {
     if input

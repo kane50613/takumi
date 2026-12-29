@@ -6,8 +6,8 @@ use typed_builder::TypedBuilder;
 
 use crate::style::{
   AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
-  FromCss, FromCssStr, InterpolationContext, Length, ParseMode, ParseResult, SizingContext, ToCss,
-  discrete, impl_css_enum, tw::TailwindPropertyParser, unexpected_token, write_keywords,
+  FromCss, InterpolationContext, Length, ParseMode, ParseResult, SizingContext, ToCss, discrete,
+  impl_css_enum, unexpected_token, write_keywords,
 };
 
 bitflags! {
@@ -364,26 +364,6 @@ impl FromIterator<AppliedTextDecoration> for AppliedTextDecorations {
   }
 }
 
-impl TailwindPropertyParser for TextDecorationThickness {
-  fn parse_tw(token: &str) -> Option<Self> {
-    if let Ok(number) = token.parse::<f32>() {
-      return Some(Self::Length(Length::Px(number)));
-    }
-
-    Self::from_css_str(token).ok()
-  }
-}
-
-impl TailwindPropertyParser for TextUnderlineOffset {
-  fn parse_tw(token: &str) -> Option<Self> {
-    if let Ok(number) = token.parse::<f32>() {
-      return Some(Self::Length(Length::Px(number)));
-    }
-
-    Self::from_css_str(token).ok()
-  }
-}
-
 impl ToCss for TextDecorationLines {
   fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
     write_keywords(
@@ -555,6 +535,7 @@ impl_css_enum! {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::style::FromCssStr;
   use crate::{
     style::{Color, Style, StyleDeclarationBlock},
     viewport::Viewport,

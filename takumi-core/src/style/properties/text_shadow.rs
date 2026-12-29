@@ -7,7 +7,7 @@ use super::box_shadow::parse_offsets_blur;
 use crate::style::{
   Color, ColorInput, ComputedValue, FromCss, InterpolationContext, Length,
   ListInterpolationStrategy, ParseMode, ParseResult, SizingContext, ToCss,
-  impl_comma_list_from_css, next_is_comma, tw::TailwindPropertyParser,
+  impl_comma_list_from_css, next_is_comma,
 };
 
 /// Represents a text shadow with all its properties.
@@ -81,8 +81,6 @@ impl<'i> FromCss<'i> for TextShadow {
 
   const VALID_TOKENS: &'static [&'static str] = &["<length>", "<color>"];
 }
-
-impl TailwindPropertyParser for TextShadow {}
 
 impl ComputedValue for TextShadow {
   fn make_computed(&mut self, sizing: &SizingContext) {
