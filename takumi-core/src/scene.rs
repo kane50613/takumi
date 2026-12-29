@@ -1700,11 +1700,12 @@ impl PageWindows {
 
     let top = sizes.top(page);
     let bottom = top + sizes.size(page).height;
+    // The page owns its layout markers even when nothing on it has paint bounds.
     let reaching = self
       .reaches
       .iter()
       .enumerate()
-      .filter(|(_, reach)| reach.intersects(top, bottom))
+      .filter(|&(index, reach)| index == page || reach.intersects(top, bottom))
       .map(|(page, _)| page);
 
     self.with_needs(reaching)
