@@ -1,11 +1,11 @@
-//! Parses arbitrary text as HTML and prints it to a PDF, with the CSS it holds.
+//! Parses arbitrary text as HTML with the CSS it holds, and draws it.
 #![no_main]
 
 use std::sync::LazyLock;
 
 use libfuzzer_sys::fuzz_target;
 use takumi::prelude::*;
-use takumi_pdf::PdfOptions;
+use takumi_fuzz::render::render;
 
 static FONTS: LazyLock<Fonts> = LazyLock::new(|| {
   let mut fonts = Fonts::default();
@@ -20,12 +20,6 @@ fuzz_target!(|html: &str| {
     return;
   };
   let stylesheet = StyleSheet::parse_loosy(&parsed.css.join("\n"));
-  let options = PdfOptions::builder()
-    .viewport(Viewport::new((96, 64)))
-    .node(parsed.node)
-    .fonts(&FONTS)
-    .stylesheet(stylesheet.into())
-    .build();
 
-  let _ = takumi_pdf::render(options, &takumi_core::diagnostics::Warnings::empty());
+  render(parsed.node, stylesheet, &FONTS, 0);
 });
