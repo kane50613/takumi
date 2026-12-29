@@ -5,6 +5,7 @@
 use std::{ops::Range, rc::Rc};
 
 use super::{
+  inline_break_token::BreakTokenStyle,
   inline_item::{InlineItem, InlineItemType},
   inline_item_text_index::InlineItemTextIndex,
   text_fit_scale::{TextFitBlockScale, TextFitScale},
@@ -182,8 +183,9 @@ impl HyphenResult {
 #[derive(Debug, Clone)]
 pub(crate) struct InlineItemResult<'a, 'c> {
   pub(crate) item: &'a InlineItem<'c>,
-  pub(crate) item_index: usize,
   pub(crate) text_offset: Range<usize>,
+  /// The style around the item, which a rewind to it takes up again.
+  pub(crate) style: BreakTokenStyle,
   pub(crate) inline_size: LayoutUnit,
   pub(crate) spacing_before: LayoutUnit,
   pub(crate) shape_result: Option<Rc<ShapeResultView>>,
@@ -210,18 +212,11 @@ pub(crate) struct InlineItemResult<'a, 'c> {
 }
 
 impl<'a, 'c> InlineItemResult<'a, 'c> {
-  pub(crate) fn new(
-    item: &'a InlineItem<'c>,
-    item_index: usize,
-    text_offset: Range<usize>,
-    break_anywhere_if_overflow: bool,
-    should_create_line_box: bool,
-    has_unpositioned_floats: bool,
-  ) -> Self {
+  pub(crate) fn new(item: &'a InlineItem<'c>, text_offset: Range<usize>) -> Self {
     Self {
       item,
-      item_index,
       text_offset,
+      style: BreakTokenStyle::Block,
       inline_size: LayoutUnit::ZERO,
       spacing_before: LayoutUnit::ZERO,
       shape_result: None,
@@ -238,11 +233,40 @@ impl<'a, 'c> InlineItemResult<'a, 'c> {
       can_break_after: false,
       has_only_pre_wrap_trailing_spaces: false,
       has_only_bidi_trailing_spaces: false,
-      break_anywhere_if_overflow,
-      should_create_line_box,
-      has_unpositioned_floats,
+      break_anywhere_if_overflow: false,
+      should_create_line_box: false,
+      has_unpositioned_floats: false,
       is_hyphenated: false,
     }
+  }
+
+  /// Blink's `ComputeOpenTagResult`: the edges of the box the tag opens, in a container
+  /// `containing_block_width` wide.
+  pub(crate) fn compute_open_tag(&mut self, containing_block_width: f32) {
+    let Some(object) = self
+      .item
+      .layout_object
+      .filter(|_| self.item.should_create_box_fragment)
+    else {
+      return;
+    };
+    let node = object.node();
+    let direction = node.context.style.inherited_data.direction;
+
+    self.margins = LineBoxStrut::from_physical(node.margin_px(containing_block_width), direction);
+    self.borders = LineBoxStrut::from_physical(node.border_px(), direction);
+    self.padding = LineBoxStrut::from_physical(node.padding_px(containing_block_width), direction);
+    self.inline_size =
+      self.margins.inline_start + self.borders.inline_start + self.padding.inline_start;
+  }
+
+  /// What the margin, border and padding take at the box's inline end.
+  pub(crate) fn inline_end_edge(&self) -> LayoutUnit {
+    self.margins.inline_end + self.borders.inline_end + self.padding.inline_end
+  }
+
+  pub(crate) fn has_edges(&self) -> bool {
+    [self.margins, self.borders, self.padding] != [LineBoxStrut::default(); 3]
   }
 
   pub(crate) fn start_offset(&self) -> usize {
@@ -258,11 +282,11 @@ impl<'a, 'c> InlineItemResult<'a, 'c> {
   }
 
   pub(crate) fn start(&self) -> InlineItemTextIndex {
-    InlineItemTextIndex::new(self.item_index, self.start_offset())
+    InlineItemTextIndex::new(self.item.index, self.start_offset())
   }
 
   pub(crate) fn end(&self) -> InlineItemTextIndex {
-    InlineItemTextIndex::new(self.item_index, self.end_offset())
+    InlineItemTextIndex::new(self.item.index, self.end_offset())
   }
 
   /// Blink's `IsEmptyText`.
@@ -278,19 +302,7 @@ impl<'a, 'c> InlineItemResult<'a, 'c> {
       .filter(|_| self.is_hyphenated)
       .map_or(LayoutUnit::ZERO, HyphenResult::inline_size)
   }
-
-  /// Blink's `ShapeHyphen`.
-  pub(crate) fn shape_hyphen(&mut self) {
-    debug_assert!(self.hyphen.is_none());
-
-    if let Some(object) = self.item.layout_object {
-      self.hyphen = Some(HyphenResult::new(&object.node().context));
-    }
-  }
 }
-
-/// Blink's `InlineItemResults`.
-pub(crate) type InlineItemResults<'a, 'c> = Vec<InlineItemResult<'a, 'c>>;
 
 /// Blink's `FindTextScale`: the scale of the first text from `start_index` at the nesting level
 /// `initial_nesting_level` starts it at, or none unless `should_scale`.

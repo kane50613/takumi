@@ -162,7 +162,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    `LineInfo` in src/layout/inline/line_info.rs, `InlineItemResult` and
    `HyphenResult` in src/layout/inline/inline_item_result.rs, `InlineBreakToken`
    in src/layout/inline/inline_break_token.rs, `LineBreakPoint` in
-   src/layout/inline/line_break_point.rs, `InlineItemTextIndex` in
+   src/layout/inline/inline_break_token.rs, `InlineItemTextIndex` in
    src/layout/inline/inline_item_text_index.rs, the exclusions in
    src/layout/exclusions/, `BfcOffset` and `BfcRect` in src/layout/bfc_rect.rs,
    the float placement in src/layout/floats_utils.rs, `InlineBoxState` in
@@ -180,10 +180,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    src/layout/inline/inline_child_layout_context.rs, `truncate_line` in
    src/layout/inline/line_truncator.rs, `MinMaxSizes` and
    `InlineNode::compute_min_max_sizes` in src/layout/inline/min_max_sizes.rs,
-   `ScoreLineBreaker` and `ScoreLineBreakContext` in
+   `find_break_points`, `LineBreakCandidate` and `ScoreLineBreakContext` in
    src/layout/inline/score_line_breaker.rs, the bisection in
-   src/layout/inline/paragraph_line_breaker.rs, `LineBreakCandidate` in
-   src/layout/inline/line_break_candidate.rs, `LineWidths` in
+   src/layout/inline/paragraph_line_breaker.rs, `LineWidths` in
    src/layout/inline/line_widths.rs, the line clamp in
    src/layout/constraint_space.rs, `capitalize` in src/text/capitalize.rs,
    `CaseMap` in src/text/case_map.rs, `SmallCapsIterator` in
