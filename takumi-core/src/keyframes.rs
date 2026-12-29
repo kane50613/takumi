@@ -3,12 +3,12 @@
 use cssparser::{ParseError, ParseErrorKind, Parser, Token};
 use serde::{
   Deserialize, Deserializer,
-  de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor},
+  de::{self, MapAccess, SeqAccess, Visitor},
 };
 
 use crate::{
   sort_key::sort_by,
-  style::{KeyframeRule, KeyframesRule, StyleDeclarationBlock, StyleSeed},
+  style::{KeyframeRule, KeyframesRule, PropertyId, StyleDeclarationBlock, StyleEntries},
 };
 
 struct StageMap(Vec<(String, StageBlock)>);
@@ -31,7 +31,8 @@ pub(crate) fn deserialize_stage<'de, D>(deserializer: D) -> Result<StyleDeclarat
 where
   D: Deserializer<'de>,
 {
-  StyleSeed(None).deserialize(deserializer).map(Into::into)
+  StyleEntries::deserialize(deserializer)
+    .map(|entries| entries.into_style(PropertyId::parse_input).into())
 }
 
 impl<'de> Deserialize<'de> for StageMap {

@@ -1,11 +1,12 @@
 use std::{borrow::Cow, mem::take, str::FromStr};
 
-use serde::de::DeserializeSeed;
-
 use crate::diagnostics::Warnings;
 use crate::error::StyleDeclarationBlockParseError;
 
-use crate::style::{CssValueSeed, ParsedValues, StyleDeclaration, StyleDeclarationBlock};
+use crate::style::{
+  CssInput, CssValueSeed, ParsedDeclarations, PropertyId, RejectedValue, StyleDeclaration,
+  StyleDeclarationBlock,
+};
 
 /// Defines the style of an element.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -19,30 +20,70 @@ impl<'de> serde::Deserialize<'de> for Style {
   where
     D: serde::Deserializer<'de>,
   {
-    let mut style = StyleSeed(None).deserialize(deserializer)?;
+    let entries = StyleEntries::deserialize(deserializer)?;
+    let mut style = entries.into_style(PropertyId::parse_input);
 
     Warnings::logged(|warnings| warnings.replay(&take(&mut style.declarations.warnings)));
     Ok(style)
   }
 }
 
-/// A style object that holds the warnings of its dropped values, its values reused when it has a
-/// tree's parsed values.
-pub(crate) struct StyleSeed<'v>(pub(crate) Option<&'v ParsedValues>);
+/// The keys and values of a style object, as written.
+pub(crate) struct StyleEntries<'a>(Vec<(Cow<'a, str>, CssInput<'a>)>);
 
-impl<'de> DeserializeSeed<'de> for StyleSeed<'_> {
-  type Value = Style;
+impl StyleEntries<'_> {
+  /// The style they declare, holding the warnings of its dropped values, with each value parsed by
+  /// `parse`.
+  pub(crate) fn into_style(
+    self,
+    mut parse: impl FnMut(PropertyId, &CssInput<'_>) -> Result<ParsedDeclarations, RejectedValue>,
+  ) -> Style {
+    let mut style = Style::default();
+    let dropped = self
+      .0
+      .into_iter()
+      .filter_map(|(key, value)| style.declarations.push_object_entry(key, value, &mut parse))
+      .collect();
 
-  fn deserialize<D>(self, deserializer: D) -> Result<Style, D::Error>
-  where
-    D: serde::Deserializer<'de>,
-  {
-    deserializer.deserialize_map(self)
+    style.declarations.hold_dropped(dropped);
+    style
+  }
+
+  /// Writes to `identity` the bytes only an object with the same entries in the same order has.
+  pub(in crate::style) fn write_identity(&self, identity: &mut Vec<u8>) {
+    identity.clear();
+    let mut push = |kind: u8, bytes: &[u8]| {
+      identity.push(kind);
+      identity.extend_from_slice(&bytes.len().to_le_bytes());
+      identity.extend_from_slice(bytes);
+    };
+
+    for (key, value) in &self.0 {
+      push(0, key.as_bytes());
+      match value {
+        CssInput::Text(text) => push(1, text.as_bytes()),
+        CssInput::Number(number) => push(2, &number.to_le_bytes()),
+        CssInput::Bool(value) => push(3, &[u8::from(*value)]),
+        CssInput::Nothing => push(4, &[]),
+        CssInput::Other(name) => push(5, name.as_bytes()),
+      }
+    }
   }
 }
 
-impl<'de> serde::de::Visitor<'de> for StyleSeed<'_> {
-  type Value = Style;
+impl<'de> serde::Deserialize<'de> for StyleEntries<'de> {
+  fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+  where
+    D: serde::Deserializer<'de>,
+  {
+    deserializer.deserialize_map(StyleEntriesVisitor)
+  }
+}
+
+struct StyleEntriesVisitor;
+
+impl<'de> serde::de::Visitor<'de> for StyleEntriesVisitor {
+  type Value = StyleEntries<'de>;
 
   fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
     formatter.write_str("a style object")
@@ -52,19 +93,12 @@ impl<'de> serde::de::Visitor<'de> for StyleSeed<'_> {
   where
     A: serde::de::MapAccess<'de>,
   {
-    let mut style = Style::default();
+    let mut entries = Vec::with_capacity(map.size_hint().unwrap_or(8).min(64));
 
-    let mut dropped = Vec::new();
-
-    while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-      let css_input = map.next_value_seed(CssValueSeed)?;
-
-      dropped.extend(style.declarations.push_object_entry(key, css_input, self.0));
+    while let Some(key) = map.next_key()? {
+      entries.push((key, map.next_value_seed(CssValueSeed)?));
     }
-
-    style.declarations.hold_dropped(dropped);
-
-    Ok(style)
+    Ok(StyleEntries(entries))
   }
 }
 

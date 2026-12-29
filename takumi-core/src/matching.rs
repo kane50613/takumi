@@ -108,11 +108,6 @@ impl<'a> MatchedDeclarationsView<'a> {
       (id, index >= self.important_start)
     })
   }
-
-  /// Whether a matched declaration may copy a non-inherited value from the parent.
-  pub(crate) fn inherits_explicitly(&self) -> bool {
-    self.blocks.iter().any(|block| block.inherits_explicitly())
-  }
 }
 
 /// Per-node matching result: the element's own declarations plus declarations

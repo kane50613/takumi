@@ -1,9 +1,9 @@
 //! A property's value behind its type, so that what moves values between styles is compiled once
 //! for each type instead of once for each property.
 
-use std::{any::Any, mem};
+use std::any::Any;
 
-use crate::style::values::*;
+use crate::style::{SizingContext, values::*};
 
 /// Any property's value.
 pub(crate) type AnyValue = dyn PropertyValue;
@@ -15,7 +15,8 @@ pub(crate) trait PropertyValue: Any {
 
   fn copy_from(&mut self, source: &AnyValue);
 
-  fn swap_with(&mut self, other: &mut AnyValue);
+  /// Makes a specified value absolute against `sizing`.
+  fn compute(&mut self, sizing: &SizingContext);
 
   /// Becomes the value between `from` and `to`.
   fn set_between(&mut self, from: &AnyValue, to: &AnyValue, context: &InterpolationContext<'_>);
@@ -32,10 +33,8 @@ impl<T: ComputedValue + PartialEq + 'static> PropertyValue for T {
     }
   }
 
-  fn swap_with(&mut self, other: &mut AnyValue) {
-    if let Some(other) = (other as &mut dyn Any).downcast_mut() {
-      mem::swap(self, other);
-    }
+  fn compute(&mut self, sizing: &SizingContext) {
+    self.make_computed(sizing);
   }
 
   fn set_between(&mut self, from: &AnyValue, to: &AnyValue, context: &InterpolationContext<'_>) {

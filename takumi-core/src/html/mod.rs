@@ -621,7 +621,7 @@ fn collapse(mut nodes: Vec<Node>) -> Node {
 }
 
 struct CachedStyle {
-  style: Style,
+  style: Arc<Style>,
   warnings: Range<usize>,
 }
 
@@ -836,7 +836,7 @@ impl NodeBuilder<'_> {
         {
           node = node.with_dir(dir);
         }
-        "style" => node = node.with_style(self.style(value)),
+        "style" => node.metadata.style = Some(self.style(value)),
         // Consumed into `ImageData`; re-emitted by serialization, so keep it out
         // of the passthrough attributes to avoid duplicating on round-trip.
         "src" if tag == "img" => {}
@@ -881,7 +881,7 @@ impl NodeBuilder<'_> {
   }
 
   /// The style a `style` attribute of `css` sets.
-  fn style(&mut self, css: &str) -> Style {
+  fn style(&mut self, css: &str) -> Arc<Style> {
     if let Some(cached) = self.styles.get(css) {
       self.warnings.repeat(cached.warnings.clone());
       return cached.style.clone();
@@ -890,11 +890,12 @@ impl NodeBuilder<'_> {
     let (style, positions) = self
       .warnings
       .record(|| Style::from(StyleDeclarationBlock::parse_attribute(css, self.warnings)));
+    let style = Arc::new(style);
 
     self.styles.insert(
       css.into(),
       CachedStyle {
-        style: style.clone(),
+        style: Arc::clone(&style),
         warnings: positions,
       },
     );

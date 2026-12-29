@@ -224,7 +224,8 @@ impl RenderNode {
         .chain(
           nodes
             .filter_map(|node| node.node.as_ref())
-            .flat_map(|node| node.metadata.ignored.iter()),
+            .filter_map(|node| node.metadata.style.as_ref())
+            .flat_map(|style| style.declarations.ignored.iter()),
         ),
     )
   }

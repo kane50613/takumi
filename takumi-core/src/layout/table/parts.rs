@@ -8,7 +8,7 @@ use crate::{
     node::{HtmlTag, html_integer::parse_clamped_non_negative_integer},
     tree::{NodeOrigin, RenderNode},
   },
-  style::{BorderCollapse, ComputedStyle, Display},
+  style::{BorderCollapse, ComputedStyle, Display, PropertyMask},
 };
 
 /// The tags of Blink's `HTMLTableCellElement`.
@@ -212,7 +212,7 @@ impl RenderNode {
     let mut style = ComputedStyle::from_parent(&parent.style);
 
     style.base_data_mut().display = display;
-    style.make_computed(&parent.sizing);
+    style.make_computed(&parent.sizing, &PropertyMask::new());
 
     RenderNode::new(
       BoxStyle::from_parent(parent, style, parent.sizing.clone(), parent.current_color),

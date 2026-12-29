@@ -156,8 +156,12 @@ impl TextControl {
   /// `TextControlInnerEditorElement::CustomStyleForLayoutObject`. Approximate: the editor clips
   /// where Blink's scrolls with its scrollbars hidden, which paints the same.
   pub(crate) fn inner_editor(self, host: &BoxStyle, node: &Node) -> RenderNode {
-    let (mut style, sizing, current_color) =
-      host.resolve_pseudo_style(&MatchedDeclarationsView::default());
+    let ResolvedStyle {
+      mut style,
+      sizing,
+      current_color,
+      ..
+    } = host.resolve_pseudo_style(&MatchedDeclarationsView::default());
 
     style.base_data_mut().display = Display::Block;
     if let Self::SingleLine { .. } = self {
