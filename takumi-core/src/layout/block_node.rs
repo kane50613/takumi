@@ -1000,10 +1000,9 @@ impl<'r> LayoutTree<'r> {
         let output = self.results.node_mut(parent);
         output.box_children[position as usize].hoisted_cb = Some(container);
         #[cfg(feature = "fragmentation")]
-        output
-          .child_links
-          .get_or_insert_default()
-          .link_hoisted(position);
+        if let Some(links) = &mut output.child_links {
+          links.link_hoisted(position);
+        }
       }
     }
   }

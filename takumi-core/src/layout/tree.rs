@@ -557,8 +557,7 @@ impl BoxFragment {
   }
 }
 
-/// Blink's `PhysicalBoxFragment::Children` as a live layout logs them, by position among the box
-/// children. A later layout of a child can leave a link stale, so a reader checks each.
+/// The positions of a fragmented box's children, grouped by the fragment that holds them.
 #[cfg(feature = "fragmentation")]
 #[derive(Default)]
 pub(crate) struct ChildLinks {
@@ -1421,6 +1420,22 @@ impl<'r> LayoutTree<'r> {
     let container = fragment
       .is_laid_out
       .then_some(fragment.container_fragment_index);
+    #[cfg(feature = "fragmentation")]
+    if fragment_index == 1 && self.output(node).child_links.is_none() {
+      let mut links = Box::<ChildLinks>::default();
+      for (position, child) in self.output(node).box_children.iter().enumerate() {
+        if child.hoisted_cb.is_some() {
+          links.link_hoisted(position as u32);
+        } else {
+          for placed in &self.output(child.node_id).fragments {
+            if placed.is_laid_out {
+              links.link(placed.container_fragment_index, position as u32);
+            }
+          }
+        }
+      }
+      self.results.node_mut(node).child_links = Some(links);
+    }
     let fragments = &mut self.results.node_mut(node).fragments;
 
     if fragment_index < fragments.len() {
@@ -1442,13 +1457,13 @@ impl<'r> LayoutTree<'r> {
   /// Logs that `child`'s box parent's fragment `container_fragment_index` holds it.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn link_child(&mut self, child: NodeId, container_fragment_index: usize) {
-    if let Some((parent, position)) = self.node_state(child).box_parent {
-      self
+    if let Some((parent, position)) = self.node_state(child).box_parent
+      && let Some(links) = &mut self
         .results
         .node_mut(NodeId::new(parent as usize))
         .child_links
-        .get_or_insert_default()
-        .link(container_fragment_index, position);
+    {
+      links.link(container_fragment_index, position);
     }
   }
 

@@ -1,6 +1,8 @@
 //! Backend-agnostic paint scene: the stacking-context tree that decides paint order, grouping, and
 //! bounds.
 
+#[cfg(all(test, feature = "fragmentation"))]
+use crate::layout::tree::OrderedChild;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cfg(feature = "fragmentation")]
@@ -14,7 +16,7 @@ use crate::{
     decoration::OutlineGeometry,
     inline::{FragmentItems, InkBox, OutlineOrder},
     layout_view::LayoutView,
-    tree::{ContainingBlocks, LayoutResults, OrderedChild, RenderNode, StitchedFragment},
+    tree::{ContainingBlocks, LayoutResults, RenderNode, StitchedFragment},
   },
   paint_chunk::PaintChunk,
   paint_property::{
@@ -523,7 +525,6 @@ fn build_layers(
   let mut containing_blocks = ContainingBlocks::default();
   let mut properties = PropertyTrees::default();
   let mut contents: FxHashMap<NodeId, ContainerContents> = FxHashMap::default();
-  let mut fragment_children: FxHashMap<NodeId, FragmentChildren> = FxHashMap::default();
   let mut hoisted = HoistedFragments::default();
   // Each table with collapsed borders being visited: the context its boxes paint in, and its paint.
   let mut collapsed_borders: AfterVisits<(usize, NodePaint)> = AfterVisits::default();
@@ -807,20 +808,10 @@ fn build_layers(
 
     let layout_children = layout_results.box_children(visit.node_id)?;
     // A box broken across pages visits only the children each of its fragments holds.
-    let held = (layout_results
-      .fragment_containers(visit.node_id)
-      .nth(1)
-      .is_some())
-    .then(|| {
-      #[cfg(feature = "fragmentation")]
-      if let Some(linked) = layout_results.linked_children(visit.node_id, visit.fragment_index) {
-        return linked;
-      }
-      fragment_children
-        .entry(visit.node_id)
-        .or_insert_with(|| FragmentChildren::of(layout_results, layout_children))
-        .in_fragment(visit.fragment_index)
-    });
+    #[cfg(feature = "fragmentation")]
+    let mut held = layout_results.linked_children(visit.node_id, visit.fragment_index);
+    #[cfg(not(feature = "fragmentation"))]
+    let mut held: Option<Vec<usize>> = None;
     // Flex and grid items paint in order-modified document order, where an out-of-flow child
     // counts as `order: 0`.
     let display = current.context.style.base_data.display;
@@ -834,21 +825,16 @@ fn build_layers(
         .filter(|child| !child.context.style.base_data.position.is_out_of_flow())
         .map_or(0, |child| child.context.style.misc3_data.order.0)
     };
-    let reordered = ((display.is_flex() || display.is_grid())
-      && (0..layout_children.len()).any(|position| order_of(position) != 0))
-    .then(|| {
-      let mut positions: Vec<usize> = match &held {
-        Some(positions) => positions.to_vec(),
-        None => (0..layout_children.len()).collect(),
-      };
-
-      sort_by_key(&mut positions, |&position| order_of(position));
-      positions
-    });
-    let positions: Box<dyn Iterator<Item = usize>> = match reordered.as_ref().or(held.as_ref()) {
-      Some(positions) => Box::new(positions.iter().rev().copied()),
-      None => Box::new((0..layout_children.len()).rev()),
-    };
+    if (display.is_flex() || display.is_grid())
+      && (0..layout_children.len()).any(|position| order_of(position) != 0)
+    {
+      let positions = held.get_or_insert_with(|| (0..layout_children.len()).collect());
+      sort_by_key(positions, |&position| order_of(position));
+    }
+    let len = held.as_ref().map_or(layout_children.len(), Vec::len);
+    let positions = (0..len)
+      .rev()
+      .map(|i| held.as_ref().map_or(i, |positions| positions[i]));
     let child_container_size = Size {
       width: Some(layout.content_box_width()),
       height: Some(layout.content_box_height()),
@@ -1252,11 +1238,13 @@ impl HoistedFragments {
 
 /// A fragmented box's children by the fragment of it that holds them, as positions among its box
 /// children, and its hoisted children, which belong to the fragment of their containing block.
+#[cfg(all(test, feature = "fragmentation"))]
 pub(crate) struct FragmentChildren {
   held: Vec<Vec<usize>>,
   hoisted: Vec<usize>,
 }
 
+#[cfg(all(test, feature = "fragmentation"))]
 impl FragmentChildren {
   pub(crate) fn of(results: LayoutView<'_>, children: &[OrderedChild]) -> Self {
     let mut held: Vec<Vec<usize>> = Vec::new();

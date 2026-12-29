@@ -232,36 +232,20 @@ impl<'a> LayoutView<'a> {
       .copied()
   }
 
-  /// The positions among `node_id`'s box children its fragment visits, in order, or `None` for a
-  /// finished layout, which logs no links.
+  /// Positions in paint order, or all the children when the box has only one fragment.
   #[cfg(feature = "fragmentation")]
   pub(crate) fn linked_children(
     self,
     node_id: NodeId,
     fragment_index: usize,
   ) -> Option<Vec<usize>> {
-    let Self::Live(live) = self else {
-      return None;
-    };
-    let node = live.get(node_id)?;
-    let Some(links) = node.child_links.as_deref() else {
-      return Some(Vec::new());
-    };
-    let children = &node.box_children;
-    let placed = links.placed_in(fragment_index).iter().filter(|&&position| {
-      let child = &children[position as usize];
-
-      child.hoisted_cb.is_none() && self.fragment_in(child.node_id, fragment_index).is_some()
-    });
-    let hoisted = links
-      .hoisted()
+    let links = self.results().get(node_id)?.child_links.as_deref()?;
+    let mut positions: Vec<_> = links
+      .placed_in(fragment_index)
       .iter()
-      .filter(|&&position| children[position as usize].hoisted_cb.is_some());
-    let mut positions: Vec<usize> = placed
-      .chain(hoisted)
+      .chain(links.hoisted())
       .map(|&position| position as usize)
       .collect();
-
     positions.sort_unstable();
     positions.dedup();
     Some(positions)
