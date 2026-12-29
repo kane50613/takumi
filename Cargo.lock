@@ -1672,6 +1672,7 @@ dependencies = [
  "cssparser",
  "data-url",
  "encoding_rs",
+ "indexmap",
  "libc",
  "log",
  "serde_json",

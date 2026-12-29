@@ -13,19 +13,15 @@ use std::{
 };
 
 use crate::pixmap::{Pixmap, PixmapMut, PixmapRef};
-#[cfg(feature = "svg")]
-pub(crate) use blit::{HighpBlend, RowBlend};
-pub(crate) use blit::{
-  blit_paint_source_translation, composite_layer, overlay_image, overlay_sampled_paint_source,
-  placement_overlap,
-};
-pub(crate) use gradient::{GradientRows, GradientTile, try_overlay_gradient_tile};
+pub(crate) use blit::{blit_paint_source_translation, composite_layer, placement_overlap};
+pub(crate) use composite::{Fill, Paint};
+pub(crate) use gradient::{GradientRows, GradientTile};
 use mask::MaskStackEntry;
 pub(crate) use mask::{
   CanvasViewport, MaskView, NodeMask, PlacedMask, alpha_mask, attenuate_alpha_by_mask, cull_bounds,
   intersect_alpha_masks, render_aliased_mask, render_mask, render_rect_mask, union_alpha_masks,
 };
-pub(crate) use paint_source::{PaddedTile, PaintSource, ResolvedSource};
+pub(crate) use paint_source::{PaddedTile, PaintSource};
 use takumi_core::{
   Cache,
   geometry::{Point, Size},
@@ -38,12 +34,12 @@ use takumi_core::{
 };
 
 use crate::{
-  BackgroundTile, Bitmap, BorderProperties, Placement, Result,
+  Bitmap, BorderProperties, Placement, Result,
   error::Error,
   mul_div_255,
   pixel_budget::PixelBudget,
   source_over::scale_premultiplied_pixel,
-  style::{Affine, BlendMode, Color, ImageScalingAlgorithm},
+  style::{Affine, BlendMode, ImageScalingAlgorithm},
 };
 
 /// The largest pixel buffer allocated, 1 GiB, which fits wasm's 32-bit `usize`.
@@ -116,32 +112,6 @@ pub(crate) struct SamplingOptions {
   pub algorithm: ImageScalingAlgorithm,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct MaskSamplingOptions {
-  pub canvas_to_source: Affine,
-  pub sample_bias: Point<f32>,
-  pub algorithm: ImageScalingAlgorithm,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct OverlayOptions {
-  pub border: BorderProperties,
-  pub transform: Affine,
-  pub algorithm: ImageScalingAlgorithm,
-  pub mode: BlendMode,
-}
-
-impl OverlayOptions {
-  /// The offset of an unbordered overlay that lands on whole pixels.
-  fn whole_pixel_translation(&self) -> Option<Point<f32>> {
-    if !self.border.is_zero() {
-      return None;
-    }
-
-    whole_pixel_translation(self.transform)
-  }
-}
-
 /// The offset of a transform that only moves by whole pixels.
 fn whole_pixel_translation(transform: Affine) -> Option<Point<f32>> {
   (transform.only_translation() && transform.x.fract() == 0.0 && transform.y.fract() == 0.0)
@@ -152,23 +122,10 @@ fn whole_pixel_translation(transform: Affine) -> Option<Point<f32>> {
 }
 
 /// The active pixmap with the canvas's combined constraint mask.
-pub(crate) struct DrawTarget<'a, 'p> {
-  pub pixmap: &'a mut PixmapMut<'p>,
-  pub combined_mask: Option<MaskView<'a>>,
-  /// The cache masks drawn here are kept in.
+pub(crate) struct DrawTarget<'a> {
+  pub pixmap: PixmapMut<'a>,
+  pub clip: Option<MaskView<'a>>,
   pub glyphs: &'a GlyphCache,
-}
-
-impl<'a> DrawTarget<'a, '_> {
-  pub(crate) fn size(&self) -> Size<u32> {
-    self.pixmap.size()
-  }
-
-  /// Blit-level coordinates are already localized, so the cull rect is the
-  /// pixmap itself.
-  pub(crate) fn viewport(&self) -> CanvasViewport {
-    CanvasViewport::local(self.size())
-  }
 }
 
 #[cfg(test)]
@@ -350,7 +307,7 @@ impl Canvas {
     self.clip_layer(&mut isolated_image, offset);
     composite_layer(
       &mut self.image.as_mut(),
-      &mut isolated_image,
+      &isolated_image,
       offset,
       mode,
       opacity,
@@ -373,7 +330,7 @@ impl Canvas {
     let pixels = layer.pixels_mut();
 
     for (y, row) in pixels.chunks_exact_mut(width).enumerate() {
-      let (first, alphas) = clip.row(offset.y + y as i32, offset.x).covered(width);
+      let (first, alphas) = clip.covered(offset.y + y as i32, offset.x, width);
       let (outside, rest) = row.split_at_mut(first);
       let (inside, past) = rest.split_at_mut(alphas.len());
 
@@ -392,10 +349,6 @@ impl Canvas {
       }
       scale_by_alphas(pixel_tail, alpha_tail);
     }
-  }
-
-  pub(crate) fn has_no_constraint_mask(&self) -> bool {
-    self.constraint_mask_stack.is_empty()
   }
 
   pub(crate) fn push_mask(&mut self, mask: PlacedMask) {
@@ -428,49 +381,19 @@ impl Canvas {
     self.image.read_region(region)
   }
 
-  pub(crate) fn draw_mask(
-    &mut self,
-    mask: &[u8],
-    placement: Placement,
-    color: Color,
-    mode: BlendMode,
-  ) {
+  pub(crate) fn paint_mask(&mut self, mask: &[u8], placement: Placement, mut paint: Paint<'_>) {
+    if let Paint::Image(_, sampling) = &mut paint {
+      sampling.logical_to_source *= Affine::translation(self.origin.x as f32, self.origin.y as f32);
+    }
     let placement = self.viewport().to_local(placement);
-    self.with_overlay_state(|target| {
-      blit::draw_mask(
-        target.pixmap,
-        mask,
-        placement,
-        color.0,
-        mode,
-        target.combined_mask,
-      );
-    });
-  }
-
-  pub(crate) fn composite_mask_source(
-    &mut self,
-    mask: &[u8],
-    placement: Placement,
-    source: PaintSource<'_>,
-    sampling: MaskSamplingOptions,
-    mode: BlendMode,
-  ) {
-    let placement = self.viewport().to_local(placement);
-    let sampling = self.localize_mask_sampling(sampling);
-    self.with_overlay_state(|target| {
-      composite::source(
-        target.pixmap,
-        mask,
-        source,
-        composite::Options {
-          placement,
-          sampling,
-          mode,
-          combined_mask: target.combined_mask,
-        },
-      );
-    });
+    let mut target = self.target();
+    Fill {
+      placement,
+      coverage: Some(mask),
+      clip: target.clip,
+      mode: BlendMode::Normal,
+    }
+    .paint(&mut target.pixmap, paint);
   }
 
   pub(crate) fn overlay_sampled_pixmap(
@@ -483,20 +406,9 @@ impl Canvas {
     mode: BlendMode,
   ) {
     let transform = self.localize_transform(transform);
-    self.with_overlay_state(|target| {
-      overlay_sampled_paint_source(
-        target,
-        PaintSource::from(source),
-        size,
-        OverlayOptions {
-          border,
-          transform,
-          algorithm: sampling.algorithm,
-          mode,
-        },
-        sampling,
-      );
-    });
+    self
+      .target()
+      .overlay(source.into(), size, border, transform, sampling, mode);
   }
 
   pub(crate) fn size(&self) -> Size<u32> {
@@ -520,56 +432,30 @@ impl Canvas {
     mode: BlendMode,
   ) {
     let transform = self.localize_transform(transform);
-    self.with_overlay_state(|target| {
-      overlay_image(
-        target,
-        image,
-        OverlayOptions {
-          border,
-          transform,
-          algorithm,
-          mode,
-        },
-      );
-    });
+    let source = image.into();
+    self.target().overlay(
+      source,
+      source.size(),
+      border,
+      transform,
+      SamplingOptions {
+        logical_to_source: Affine::IDENTITY,
+        algorithm,
+      },
+      mode,
+    );
   }
 
-  pub(crate) fn overlay_background_tile_direct(
-    &mut self,
-    tile: &BackgroundTile,
-    translation: Point<f32>,
-    mode: BlendMode,
-  ) -> bool {
-    let localized_translation = Point {
-      x: translation.x - self.origin.x as f32,
-      y: translation.y - self.origin.y as f32,
-    };
-
-    self.with_overlay_state(|target| {
-      try_overlay_gradient_tile(
-        target.pixmap,
-        tile,
-        localized_translation,
-        mode,
-        target.combined_mask,
-      )
-    })
-  }
-
-  fn with_overlay_state<R>(&mut self, f: impl FnOnce(&mut DrawTarget<'_, '_>) -> R) -> R {
-    let combined_mask = self.constraint_mask_stack.last();
-    let combined_mask = combined_mask.map(|entry| MaskView {
-      mask: entry.mask.as_ref(),
-      origin: entry.origin,
-      canvas_origin: self.origin,
-    });
-    let mut pixmap = self.image.as_mut();
-    let mut target = DrawTarget {
-      pixmap: &mut pixmap,
-      combined_mask,
+  fn target(&mut self) -> DrawTarget<'_> {
+    DrawTarget {
+      pixmap: self.image.as_mut(),
+      clip: self.constraint_mask_stack.last().map(|entry| MaskView {
+        mask: entry.mask.as_ref(),
+        origin: entry.origin,
+        canvas_origin: self.origin,
+      }),
       glyphs: self.cache.glyphs(),
-    };
-    f(&mut target)
+    }
   }
 
   fn intersect_with_constraint_mask(&self, mut placed: PlacedMask) -> PlacedMask {
@@ -592,7 +478,7 @@ impl Canvas {
       .chunks_exact_mut(mask_width)
       .enumerate()
     {
-      let (first, lefts) = previous.row(top + y as i32, left).covered(mask_width);
+      let (first, lefts) = previous.covered(top + y as i32, left, mask_width);
       let (outside, rest) = row.split_at_mut(first);
       let (inside, past) = rest.split_at_mut(lefts.len());
 
@@ -614,14 +500,6 @@ impl Canvas {
 
   fn localize_transform(&self, transform: Affine) -> Affine {
     Affine::translation(-(self.origin.x as f32), -(self.origin.y as f32)) * transform
-  }
-
-  fn localize_mask_sampling(&self, sampling: MaskSamplingOptions) -> MaskSamplingOptions {
-    MaskSamplingOptions {
-      canvas_to_source: sampling.canvas_to_source
-        * Affine::translation(self.origin.x as f32, self.origin.y as f32),
-      ..sampling
-    }
   }
 
   fn restore_subcanvas_state(

@@ -1,17 +1,14 @@
 //! Runs `takumi pdf` with the options that say what a PDF is: its standards, metadata, and
 //! attachments. The goldens in `tests/fixtures-generated/` pin an invoice in each standard.
 
-mod common;
-mod golden;
-
 use std::{
   fs,
   path::{Path, PathBuf},
   process::{Command, Output},
 };
 
-use common::TempDir;
-use golden::zero_producer_version;
+use crate::common::TempDir;
+use crate::golden::zero_producer_version;
 
 fn fixture(name: &str) -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -165,4 +162,19 @@ fn an_attachment_that_cannot_be_read_names_the_flag() {
   assert_eq!(missing.status.code(), Some(1), "{missing:?}");
   assert!(String::from_utf8_lossy(&missing.stderr).contains("`--attach no.xml`"));
   assert_eq!(misspelt.status.code(), Some(2), "{misspelt:?}");
+}
+
+#[test]
+fn a_page_background_takes_a_css_color() {
+  let dir = TempDir::new("pdf-background");
+  let out = dir.join("colored.pdf");
+  let input = fixture("invoice.html");
+  assert!(
+    run(&input, &out, &["--background", "rebeccapurple"])
+      .status
+      .success()
+  );
+  let rejected = run(&input, &out, &["--background", "unknown-color"]);
+  assert_eq!(rejected.status.code(), Some(2));
+  assert!(String::from_utf8_lossy(&rejected.stderr).contains("is not a CSS color"));
 }

@@ -6,7 +6,6 @@
 //! the read can step outside it, and nothing outside a root is opened or probed.
 
 use std::{
-  cell::Cell,
   fmt, fs,
   io::{self, Read},
   path::{self, Component, Path, PathBuf, Prefix},
@@ -30,82 +29,46 @@ const MAX_TOTAL_BYTES: u64 = 256 << 20;
 /// The most resources one render may load.
 const MAX_RESOURCES: usize = 1024;
 
-/// Why a resource did not load.
 #[derive(Debug)]
-pub(crate) enum ResourceError {
-  /// The file is outside every granted root. `has_roots` says whether any directory is granted.
-  Denied {
-    url: Url,
-    path: PathBuf,
-    has_roots: bool,
-  },
-  /// The file is named under a granted root, but a symlink in its path leads outside it.
-  Escapes(Url),
-  /// The URL needs the network, which the CLI never reaches.
-  Network(Url),
-  /// The URL's scheme names nothing the CLI can load.
-  UnsupportedScheme(Url),
-  /// A `data:` URL that does not decode.
-  InvalidData(Url),
-  /// The file is missing or unreadable.
-  Io { url: Url, error: io::Error },
-  /// The resource, or all of them together, went past the budget.
-  OverBudget(Url),
-  /// The resource loaded, but takumi cannot decode it as the image or font it should be.
-  Undecodable { url: String, reason: String },
-  /// A stylesheet that `@import` rules nest deeper than the CLI follows.
-  ImportTooDeep(Url),
-  /// The page and a header or footer write the same image URL for different files.
-  SharedKey {
-    written: String,
-    kept: String,
-    other: String,
-  },
+pub(crate) enum Failure {
+  Denied { path: PathBuf, has_roots: bool },
+  Escapes,
+  Network,
+  UnsupportedScheme,
+  InvalidData,
+  Io(io::Error),
+  OverBudget,
+  ImportTooDeep,
+}
+
+#[derive(Debug)]
+pub(crate) struct ResourceError {
+  pub(crate) url: Url,
+  pub(crate) reason: Failure,
 }
 
 impl ResourceError {
-  /// Whether the render stops: the sandbox denied the read or the budget ran out. Anything else
-  /// the render skips, as a browser skips a resource that fails to load.
+  pub(crate) fn denied(&self) -> bool {
+    matches!(self.reason, Failure::Denied { .. } | Failure::Escapes)
+  }
+
   pub(crate) fn fails_render(&self) -> bool {
-    matches!(
-      self,
-      Self::Denied { .. } | Self::Escapes(_) | Self::OverBudget(_)
-    )
+    self.denied() || matches!(self.reason, Failure::OverBudget)
   }
 
-  /// What `--list-resources` calls the failure: `missing` for a file that is not there, and
-  /// `blocked` for one takumi would not or could not load.
   pub(crate) fn listing_status(&self) -> &'static str {
-    match self {
-      Self::Io { error, .. } if error.kind() == io::ErrorKind::NotFound => "missing",
+    match &self.reason {
+      Failure::Io(error) if error.kind() == io::ErrorKind::NotFound => "missing",
       _ => "blocked",
-    }
-  }
-
-  /// The URL that failed to load, none for a failure that names no single URL.
-  pub(crate) fn url(&self) -> Option<&Url> {
-    match self {
-      Self::Denied { url, .. }
-      | Self::Escapes(url)
-      | Self::Network(url)
-      | Self::UnsupportedScheme(url)
-      | Self::InvalidData(url)
-      | Self::Io { url, .. }
-      | Self::OverBudget(url)
-      | Self::ImportTooDeep(url) => Some(url),
-      Self::Undecodable { .. } | Self::SharedKey { .. } => None,
     }
   }
 }
 
 impl fmt::Display for ResourceError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::Denied {
-        url,
-        path,
-        has_roots,
-      } => {
+    let Self { url, reason } = self;
+    match reason {
+      Failure::Denied { path, has_roots } => {
         let directory = Shell::NATIVE.quote(&path.parent().unwrap_or(path).to_string_lossy());
 
         if *has_roots {
@@ -120,33 +83,25 @@ impl fmt::Display for ResourceError {
           )
         }
       }
-      Self::Escapes(url) => write!(
+      Failure::Escapes => write!(
         f,
         "{url} is an absolute symlink, or one that leads out of its readable directory, and takumi follows neither, even into another readable directory. Make the symlink relative, reference the file it points to, or pass a `--root` that holds both."
       ),
-      Self::Network(url) => write!(f, "{url} needs the network, which takumi does not reach."),
-      Self::UnsupportedScheme(url) => write!(f, "{url} has a scheme takumi cannot load."),
-      Self::InvalidData(url) => write!(f, "{url} is not a valid data: URL."),
-      Self::Io { url, error } => write!(f, "{url} could not be read: {error}"),
-      Self::OverBudget(url) => write!(
+      Failure::Network => write!(f, "{url} needs the network, which takumi does not reach."),
+      Failure::UnsupportedScheme => write!(f, "{url} has a scheme takumi cannot load."),
+      Failure::InvalidData => write!(f, "{url} is not a valid data: URL."),
+      Failure::Io(error) => write!(f, "{url} could not be read: {error}"),
+      Failure::OverBudget => write!(
         f,
         "{url} goes past the limit of {} MiB per resource, {} MiB in total, or {MAX_RESOURCES} resources.",
         MAX_RESOURCE_BYTES >> 20,
         MAX_TOTAL_BYTES >> 20
       ),
-      Self::Undecodable { url, reason } => write!(f, "{url} could not be decoded: {reason}"),
-      Self::ImportTooDeep(url) => write!(
+
+      Failure::ImportTooDeep => write!(
         f,
         "{url} is nested deeper than {} `@import` levels, so takumi left it out.",
         crate::stylesheet::MAX_IMPORT_DEPTH
-      ),
-      Self::SharedKey {
-        written,
-        kept,
-        other,
-      } => write!(
-        f,
-        "`{written}` names {kept} in one document and {other} in another, so both draw {kept}. Give the files different names."
       ),
     }
   }
@@ -179,8 +134,8 @@ impl Root {
 #[derive(Debug)]
 pub(crate) struct Sandbox {
   roots: Vec<Root>,
-  loaded_bytes: Cell<u64>,
-  loaded_resources: Cell<usize>,
+  loaded_bytes: u64,
+  loaded_resources: usize,
 }
 
 impl Sandbox {
@@ -208,58 +163,73 @@ impl Sandbox {
 
     Ok(Self {
       roots,
-      loaded_bytes: Cell::new(0),
-      loaded_resources: Cell::new(0),
+      loaded_bytes: 0,
+      loaded_resources: 0,
     })
   }
 
-  /// The bytes `url` holds, if the sandbox lets the document read it.
-  pub(crate) fn read(&self, url: &Url) -> Result<Vec<u8>, ResourceError> {
-    let bytes = match url.scheme() {
-      "data" => decode_data(url)?,
-      "file" => {
-        let mut bytes = Vec::new();
+  pub(crate) fn read(&mut self, url: &Url) -> Result<Vec<u8>, ResourceError> {
+    self.load(url).map_err(|reason| ResourceError {
+      url: url.clone(),
+      reason,
+    })
+  }
 
-        self
-          .open(url)?
+  fn load(&mut self, url: &Url) -> Result<Vec<u8>, Failure> {
+    let bytes = match self.resource(url)? {
+      Resource::Data(bytes) => bytes,
+      Resource::File(root, relative, _) => {
+        let mut bytes = Vec::new();
+        Self::open(root, relative)?
           .take(MAX_RESOURCE_BYTES + 1)
           .read_to_end(&mut bytes)
-          .map_err(|error| ResourceError::Io {
-            url: url.clone(),
-            error,
-          })?;
-
+          .map_err(Failure::Io)?;
         bytes
       }
-      "http" | "https" => return Err(ResourceError::Network(url.clone())),
-      _ => return Err(ResourceError::UnsupportedScheme(url.clone())),
     };
-
-    self.charge(url, bytes.len() as u64)?;
-
+    let size = bytes.len() as u64;
+    if size > MAX_RESOURCE_BYTES
+      || self.loaded_bytes + size > MAX_TOTAL_BYTES
+      || self.loaded_resources >= MAX_RESOURCES
+    {
+      return Err(Failure::OverBudget);
+    }
+    self.loaded_bytes += size;
+    self.loaded_resources += 1;
     Ok(bytes)
   }
 
-  /// Whether the sandbox would let the document read `url` on its own, without reading it.
   pub(crate) fn check(&self, url: &Url) -> Result<(), ResourceError> {
-    let bytes = match url.scheme() {
-      "data" => decode_data(url)?.len() as u64,
-      "file" => self.regular_file(url)?.2,
-      "http" | "https" => return Err(ResourceError::Network(url.clone())),
-      _ => return Err(ResourceError::UnsupportedScheme(url.clone())),
-    };
-
-    if bytes > MAX_RESOURCE_BYTES {
-      return Err(ResourceError::OverBudget(url.clone()));
-    }
-
-    Ok(())
+    self
+      .resource(url)
+      .and_then(|resource| {
+        let size = match resource {
+          Resource::Data(bytes) => bytes.len() as u64,
+          Resource::File(_, _, size) => size,
+        };
+        if size > MAX_RESOURCE_BYTES {
+          Err(Failure::OverBudget)
+        } else {
+          Ok(())
+        }
+      })
+      .map_err(|reason| ResourceError {
+        url: url.clone(),
+        reason,
+      })
   }
 
+  fn resource(&self, url: &Url) -> Result<Resource<'_>, Failure> {
+    match url.scheme() {
+      "data" => decode_data(url).map(Resource::Data),
+      "file" => self.regular_file(url),
+      "http" | "https" => Err(Failure::Network),
+      _ => Err(Failure::UnsupportedScheme),
+    }
+  }
   /// The file `url` names, opened through the root whose path holds it. Only a regular file
   /// opens, so a FIFO or a device under a root cannot hold the render up.
-  fn open(&self, url: &Url) -> Result<cap_std::fs::File, ResourceError> {
-    let (root, relative, _) = self.regular_file(url)?;
+  fn open(root: &Root, relative: PathBuf) -> Result<cap_std::fs::File, Failure> {
     let mut options = OpenOptions::new();
 
     options.read(true);
@@ -275,14 +245,10 @@ impl Sandbox {
     let file = root
       .dir
       .open_with(&relative, &options)
-      .map_err(|error| open_error(url, error))?;
+      .map_err(open_error)?;
 
-    if !file
-      .metadata()
-      .map_err(|error| open_error(url, error))?
-      .is_file()
-    {
-      return Err(not_a_file(url));
+    if !file.metadata().map_err(open_error)?.is_file() {
+      return Err(not_a_file());
     }
 
     Ok(file)
@@ -290,29 +256,26 @@ impl Sandbox {
 
   /// The root holding the regular file `url` names, the file's path inside it, and its size, read
   /// from its metadata without opening it. A URL naming another machine never reaches it.
-  fn regular_file(&self, url: &Url) -> Result<(&Root, PathBuf, u64), ResourceError> {
+  fn regular_file(&self, url: &Url) -> Result<Resource<'_>, Failure> {
     if url
       .host_str()
       .is_some_and(|host| !host.is_empty() && !host.eq_ignore_ascii_case("localhost"))
     {
-      return Err(ResourceError::Network(url.clone()));
+      return Err(Failure::Network);
     }
 
     if has_illegal_encoded_byte(url) {
-      return Err(ResourceError::Io {
-        url: url.clone(),
-        error: io::Error::new(
-          io::ErrorKind::InvalidInput,
-          "an encoded slash, backslash, or NUL cannot be part of a file name",
-        ),
-      });
+      return Err(Failure::Io(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "an encoded slash, backslash, or NUL cannot be part of a file name",
+      )));
     }
 
     let path = url
       .to_file_path()
       .ok()
       .and_then(|path| lexical(&path))
-      .ok_or_else(|| ResourceError::UnsupportedScheme(url.clone()))?;
+      .ok_or(Failure::UnsupportedScheme)?;
     let mut grants: Vec<(&Root, PathBuf)> = self
       .roots
       .iter()
@@ -324,44 +287,30 @@ impl Sandbox {
     // own handle, and an outer grant still reads a symlink whose target leaves the inner one.
     grants.sort_by_key(|(_, relative)| relative.components().count());
 
-    let mut escaped = ResourceError::Denied {
-      url: url.clone(),
+    let mut escaped = Failure::Denied {
       path,
       has_roots: !self.roots.is_empty(),
     };
 
     for (root, relative) in grants {
-      match root
-        .dir
-        .metadata(&relative)
-        .map_err(|error| open_error(url, error))
-      {
-        Ok(metadata) if metadata.is_file() => return Ok((root, relative, metadata.len())),
-        Ok(_) => return Err(not_a_file(url)),
-        Err(error @ ResourceError::Escapes(_)) => escaped = error,
+      match root.dir.metadata(&relative).map_err(open_error) {
+        Ok(metadata) if metadata.is_file() => {
+          return Ok(Resource::File(root, relative, metadata.len()));
+        }
+        Ok(_) => return Err(not_a_file()),
+        Err(error @ Failure::Escapes) => escaped = error,
         Err(error) => return Err(error),
       }
     }
 
     Err(escaped)
   }
-
-  /// Counts `bytes` read from `url` against the budget, failing once it runs out.
-  fn charge(&self, url: &Url, bytes: u64) -> Result<(), ResourceError> {
-    let total = self.loaded_bytes.get() + bytes;
-    let count = self.loaded_resources.get() + 1;
-
-    if bytes > MAX_RESOURCE_BYTES || total > MAX_TOTAL_BYTES || count > MAX_RESOURCES {
-      return Err(ResourceError::OverBudget(url.clone()));
-    }
-
-    self.loaded_bytes.set(total);
-    self.loaded_resources.set(count);
-
-    Ok(())
-  }
 }
 
+enum Resource<'a> {
+  Data(Vec<u8>),
+  File(&'a Root, PathBuf, u64),
+}
 /// Whether `url`'s path encodes a byte no file name can hold, a slash, a NUL, or on Windows a
 /// backslash, which Chromium's `FileURLToFilePath` refuses.
 /// <https://source.chromium.org/chromium/chromium/src/+/main:net/base/filename_util.cc>
@@ -374,36 +323,33 @@ fn has_illegal_encoded_byte(url: &Url) -> bool {
 /// The error for a failed open of `url` through a root. cap-std refuses a path that resolves
 /// outside the root as permission denied with no OS error code, unlike a file the OS refuses,
 /// except on FreeBSD, where a metadata read beneath the root returns the raw `ENOTCAPABLE`.
-fn open_error(url: &Url, error: io::Error) -> ResourceError {
+fn open_error(error: io::Error) -> Failure {
   let escapes = error.kind() == io::ErrorKind::PermissionDenied && error.raw_os_error().is_none();
   #[cfg(target_os = "freebsd")]
   let escapes = escapes || error.raw_os_error() == Some(libc::ENOTCAPABLE);
 
   if escapes {
-    ResourceError::Escapes(url.clone())
+    Failure::Escapes
   } else {
-    ResourceError::Io {
-      url: url.clone(),
-      error,
-    }
+    Failure::Io(error)
   }
 }
 
 /// The error for `url` naming something other than a regular file.
-fn not_a_file(url: &Url) -> ResourceError {
-  ResourceError::Io {
-    url: url.clone(),
-    error: io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"),
-  }
+fn not_a_file() -> Failure {
+  Failure::Io(io::Error::new(
+    io::ErrorKind::InvalidInput,
+    "not a regular file",
+  ))
 }
 
 /// The bytes a `data:` URL holds.
-fn decode_data(url: &Url) -> Result<Vec<u8>, ResourceError> {
+fn decode_data(url: &Url) -> Result<Vec<u8>, Failure> {
   DataUrl::process(url.as_str())
     .ok()
     .and_then(|data| data.decode_to_vec().ok())
     .map(|(bytes, _)| bytes)
-    .ok_or_else(|| ResourceError::InvalidData(url.clone()))
+    .ok_or(Failure::InvalidData)
 }
 
 /// `path` made absolute against the working directory, with `.` and `..` resolved by name.
@@ -467,7 +413,7 @@ mod tests {
 
     fs::write(root.join("a.css"), "a{}").unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("a.css").unwrap();
 
     assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
@@ -476,10 +422,12 @@ mod tests {
   #[cfg(unix)]
   #[test]
   fn the_hint_quotes_a_directory_with_a_space() {
-    let denied = ResourceError::Denied {
+    let denied = ResourceError {
       url: Url::parse("file:///home/me/my%20assets/a.png").unwrap(),
-      path: "/home/me/my assets/a.png".into(),
-      has_roots: true,
+      reason: Failure::Denied {
+        path: "/home/me/my assets/a.png".into(),
+        has_roots: true,
+      },
     };
 
     assert!(
@@ -496,7 +444,7 @@ mod tests {
 
     fs::write(outside.join("secret.txt"), "secret").unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root)
       .unwrap()
       .join(&format!(
@@ -507,7 +455,10 @@ mod tests {
 
     assert!(matches!(
       sandbox.read(&url),
-      Err(ResourceError::Denied { .. })
+      Err(ResourceError {
+        reason: Failure::Denied { .. },
+        ..
+      })
     ));
   }
 
@@ -521,10 +472,16 @@ mod tests {
     let _ = fs::remove_file(root.join("link.txt"));
     std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("link.txt").unwrap();
 
-    assert!(matches!(sandbox.read(&url), Err(ResourceError::Escapes(_))));
+    assert!(matches!(
+      sandbox.read(&url),
+      Err(ResourceError {
+        reason: Failure::Escapes,
+        ..
+      })
+    ));
   }
 
   #[cfg(unix)]
@@ -537,7 +494,7 @@ mod tests {
     let _ = fs::remove_file(&link);
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
-    let sandbox = Sandbox::new([link.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([link.clone()]).unwrap();
 
     for named in [&target, &link] {
       let url = directory_url(named).unwrap().join("a.css").unwrap();
@@ -557,7 +514,7 @@ mod tests {
     let _ = fs::remove_file(&link);
     std::os::unix::fs::symlink(&shared, &link).unwrap();
 
-    let sandbox = Sandbox::new([outer.clone(), link.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([outer.clone(), link.clone()]).unwrap();
     let url = directory_url(&link).unwrap().join("logo.css").unwrap();
 
     assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
@@ -582,7 +539,7 @@ mod tests {
       [site.clone(), assets.clone()],
       [assets.clone(), site.clone()],
     ] {
-      let sandbox = Sandbox::new(roots).unwrap();
+      let mut sandbox = Sandbox::new(roots).unwrap();
 
       assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
     }
@@ -601,17 +558,23 @@ mod tests {
 
     assert!(status.success());
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("pipe.css").unwrap();
 
-    assert!(matches!(sandbox.read(&url), Err(ResourceError::Io { .. })));
+    assert!(matches!(
+      sandbox.read(&url),
+      Err(ResourceError {
+        reason: Failure::Io(_),
+        ..
+      })
+    ));
     assert!(sandbox.check(&url).is_err());
   }
 
   #[test]
   fn never_probes_a_missing_file_outside_every_root() {
     let root = temp_dir("probe-root");
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root)
       .unwrap()
       .join("../takumi-cli-no-such-file")
@@ -619,7 +582,10 @@ mod tests {
 
     assert!(matches!(
       sandbox.read(&url),
-      Err(ResourceError::Denied { .. })
+      Err(ResourceError {
+        reason: Failure::Denied { .. },
+        ..
+      })
     ));
   }
 
@@ -630,38 +596,53 @@ mod tests {
     fs::create_dir_all(root.join("dir")).unwrap();
     fs::write(root.join("dir/style.css"), "a{}").unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root)
       .unwrap()
       .join("dir%2Fstyle.css")
       .unwrap();
 
-    assert!(matches!(sandbox.read(&url), Err(ResourceError::Io { .. })));
+    assert!(matches!(
+      sandbox.read(&url),
+      Err(ResourceError {
+        reason: Failure::Io(_),
+        ..
+      })
+    ));
   }
 
   #[test]
   fn a_file_url_naming_another_machine_never_reaches_it() {
-    let sandbox = Sandbox::new([]).unwrap();
+    let mut sandbox = Sandbox::new([]).unwrap();
 
     assert!(matches!(
       sandbox.read(&Url::parse("file://attacker.example/share/a.png").unwrap()),
-      Err(ResourceError::Network(_))
+      Err(ResourceError {
+        reason: Failure::Network,
+        ..
+      })
     ));
   }
 
   #[test]
   fn never_reaches_the_network() {
-    let sandbox = Sandbox::new([]).unwrap();
+    let mut sandbox = Sandbox::new([]).unwrap();
 
     for url in ["https://example.com/a.css", "http://169.254.169.254/latest"] {
       assert!(matches!(
         sandbox.read(&Url::parse(url).unwrap()),
-        Err(ResourceError::Network(_))
+        Err(ResourceError {
+          reason: Failure::Network,
+          ..
+        })
       ));
     }
     assert!(matches!(
       sandbox.read(&Url::parse("ftp://example.com/a.css").unwrap()),
-      Err(ResourceError::UnsupportedScheme(_))
+      Err(ResourceError {
+        reason: Failure::UnsupportedScheme,
+        ..
+      })
     ));
   }
 
@@ -671,13 +652,16 @@ mod tests {
 
     assert!(matches!(
       sandbox.check(&Url::parse("DATA:image/png;base64,A").unwrap()),
-      Err(ResourceError::InvalidData(_))
+      Err(ResourceError {
+        reason: Failure::InvalidData,
+        ..
+      })
     ));
   }
 
   #[test]
   fn decodes_a_data_url_with_no_root() {
-    let sandbox = Sandbox::new([]).unwrap();
+    let mut sandbox = Sandbox::new([]).unwrap();
     let url = Url::parse("data:text/css;base64,YXt9").unwrap();
 
     assert_eq!(sandbox.read(&url).unwrap(), b"a{}");
@@ -693,16 +677,22 @@ mod tests {
       .set_len(MAX_RESOURCE_BYTES + 1)
       .unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("big.bin").unwrap();
 
     assert!(matches!(
       sandbox.read(&url),
-      Err(ResourceError::OverBudget(_))
+      Err(ResourceError {
+        reason: Failure::OverBudget,
+        ..
+      })
     ));
     assert!(matches!(
       sandbox.check(&url),
-      Err(ResourceError::OverBudget(_))
+      Err(ResourceError {
+        reason: Failure::OverBudget,
+        ..
+      })
     ));
   }
 
@@ -717,7 +707,7 @@ mod tests {
     fs::write(&path, "a{}").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
 
-    let sandbox = Sandbox::new([root.clone()]).unwrap();
+    let mut sandbox = Sandbox::new([root.clone()]).unwrap();
     let url = directory_url(&root).unwrap().join("locked.css").unwrap();
     let result = sandbox.read(&url);
 
@@ -725,7 +715,16 @@ mod tests {
 
     // Root reads any file, so only an unprivileged run sees the denial.
     if let Err(error) = result {
-      assert!(matches!(error, ResourceError::Io { .. }), "{error:?}");
+      assert!(
+        matches!(
+          error,
+          ResourceError {
+            reason: Failure::Io(_),
+            ..
+          }
+        ),
+        "{error:?}"
+      );
       assert!(!error.fails_render());
     }
   }

@@ -25,7 +25,7 @@ use crate::{
   layout::{inline::GraphemeImages, needs::RenderNeeds, node::Node, omissions, tree::RenderNode},
   resources::{cache::Cache, image::ImageSource as DecodedImage},
   scene::Scene,
-  style::{Affine, ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
+  style::{ComputedStyle, FontFamily, Lang, SizingContext, StyleSheet},
   viewport::Viewport,
 };
 
@@ -118,43 +118,7 @@ pub fn paint_tree(options: PaintTreeOptions<'_>, warnings: &Warnings) -> Result<
 
   let scene = Scene::lay_out(root, viewport, false)?;
   let Size { width, height } = scene.size;
-  let has_root = match scene.contexts.first().and_then(|context| context.root()) {
-    Some(paint) => walk::recorded(&scene, paint)?.is_some(),
-    None => false,
-  };
-  let mut walker = walk::Walker::new(
-    &scene,
-    (!has_root).then(|| PaintNode {
-      id: 0,
-      parent: None,
-      element: None,
-      transform: Affine::IDENTITY.to_cols_array(),
-      width,
-      height,
-      bounds: PaintRect {
-        x: 0.0,
-        y: 0.0,
-        width,
-        height,
-      },
-      drawables: Vec::new(),
-      children: Vec::new(),
-      kind: NodeKind::Box {
-        content_box: PaintRect {
-          x: 0.0,
-          y: 0.0,
-          width,
-          height,
-        },
-        outline: Vec::new(),
-        effects: None,
-        overflow_clip: None,
-      },
-    }),
-  );
-
-  walker.walk()?;
-  walker.link();
+  let walker = walk::Walker::record(&scene)?;
 
   let (fonts, data) = walker.fonts.finish();
 

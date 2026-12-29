@@ -12,7 +12,7 @@ use crate::{
     block_layout_algorithm::{BlockLayoutAlgorithm, block_min_max_sizes},
     constraint_space::{AutoSizeBehavior, CacheSlot, ConstraintSpace},
     content_alignment::BlockContentAlignment,
-    flex::flex_layout_algorithm::FlexLayoutAlgorithm,
+    flex::FlexLayoutAlgorithm,
     fragmentation_layout_input::{ChildBreakToken, FragmentationLayoutInput},
     frame::LayoutFrame,
     grid::{grid_layout_algorithm::GridLayoutAlgorithm, grid_sizing_tree::GridLayoutSubtree},
@@ -424,7 +424,7 @@ impl<'r> LayoutTree<'r> {
     match self.algorithm(node) {
       Algorithm::Hidden => LayoutResult::new(LogicalSize::default()),
       Algorithm::Table => TableLayoutAlgorithm::lay_out(self, node, space, input),
-      Algorithm::Flex => FlexLayoutAlgorithm::new(self, node, space, false, input).layout(),
+      Algorithm::Flex => FlexLayoutAlgorithm::lay_out(self, node, space, input),
       Algorithm::Grid => GridLayoutAlgorithm::new(self, node, space, false, input).layout(),
       Algorithm::Replaced => self.lay_out_replaced(node, space),
       Algorithm::Block => BlockLayoutAlgorithm::new(self, node, space, input).layout(),
@@ -604,14 +604,12 @@ impl<'r> LayoutTree<'r> {
     }
 
     let mut result = match algorithm {
-      Algorithm::Flex => FlexLayoutAlgorithm::new(
-        self,
-        node,
-        space,
-        true,
-        &FragmentationLayoutInput::default(),
-      )
-      .compute_min_max_sizes(),
+      Algorithm::Flex => {
+        let input = FragmentationLayoutInput::default();
+
+        FlexLayoutAlgorithm::new(LayoutFrame::new(self, node, space, &input), true)
+          .compute_min_max_sizes()
+      }
       Algorithm::Grid => GridLayoutAlgorithm::new(
         self,
         node,

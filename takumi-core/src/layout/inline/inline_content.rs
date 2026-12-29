@@ -12,7 +12,7 @@ use super::{
   fragment_items::line_span_fragments,
   inline_layout_algorithm::LineBoxFragment,
   inline_node_data::InlineNodeData,
-  logical_line_item::LineFragment,
+  line_item::LineContent,
   unpositioned_list_marker::UnpositionedListMarker,
 };
 use crate::{
@@ -127,29 +127,31 @@ impl RenderNode {
         );
       };
 
-      for child in &line.items.children {
-        if let Some(node) = child.out_of_flow_positioned_box {
-          place(node, child.rect.offset, child.container_direction);
+      for child in &line.items {
+        if let LineContent::OutOfFlow {
+          node,
+          container_direction,
+        } = &child.content
+        {
+          place(node, child.offset, *container_direction);
         }
 
-        let shown = !child.is_hidden_due_to_layout && !child.is_truncated;
-        let inline_content_box = match &child.layout_result {
-          Some(LineFragment::AtomicInline { node, .. })
-            if shown && node.participates_as_inline_box() =>
-          {
+        let shown = !child.is_hidden;
+        let inline_content_box = match &child.content {
+          LineContent::AtomicInline { node, .. } if shown && node.participates_as_inline_box() => {
             Some(InlineContentBox::new(
               node,
               (
-                line_left + child.rect.offset.inline_offset,
-                line_top + child.rect.offset.block_offset,
+                line_left + child.offset.inline_offset,
+                line_top + child.offset.block_offset,
               ),
               None,
             ))
           }
-          Some(LineFragment::Float {
+          LineContent::Float {
             node,
             positioned_float,
-          }) if shown => Some(InlineContentBox::new(
+          } if shown => Some(InlineContentBox::new(
             node,
             (
               positioned_float.bfc_offset.line_offset,
@@ -157,31 +159,18 @@ impl RenderNode {
             ),
             Some(Rc::clone(&positioned_float.layout_result)),
           )),
-          Some(LineFragment::BlockInInline { node, result, .. }) if shown => {
-            Some(InlineContentBox::new(
-              node,
-              (
-                line_left + child.rect.offset.inline_offset,
-                line_top + child.rect.offset.block_offset,
-              ),
-              Some(Rc::clone(result)),
-            ))
-          }
+          LineContent::BlockInInline { node, result, .. } if shown => Some(InlineContentBox::new(
+            node,
+            (
+              line_left + child.offset.inline_offset,
+              line_top + child.offset.block_offset,
+            ),
+            Some(Rc::clone(result)),
+          )),
           _ => None,
         };
 
         inline_content_boxes.extend(inline_content_box);
-
-        // An inline box's fragment took the out-of-flow boxes inside it.
-        if let Some(LineFragment::InlineBox(fragment)) = &child.layout_result {
-          for out_of_flow in &fragment.out_of_flow_children {
-            place(
-              out_of_flow.node,
-              child.rect.offset + out_of_flow.offset,
-              out_of_flow.container_direction,
-            );
-          }
-        }
       }
     }
 

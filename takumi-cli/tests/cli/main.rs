@@ -1,0 +1,12 @@
+mod common;
+mod completions;
+mod document;
+mod golden;
+mod listing;
+mod log;
+mod paint;
+mod pdf_bands;
+mod pdf_options;
+mod selector;
+mod upgrade;
+mod warnings;
