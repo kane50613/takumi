@@ -473,7 +473,7 @@ impl DecorationPlacement {
 
 impl TextFragment<'_> {
   /// The outlines `skip-ink` gives way to, positioned from `origin`.
-  fn ink_outlines<'g>(&'g self, origin: Point<f32>) -> Vec<(Point<f32>, &'g ResolvedOutlineGlyph)> {
+  fn ink_outlines(&self, origin: Point<f32>) -> Vec<(Point<f32>, &ResolvedOutlineGlyph)> {
     self
       .glyphs()
       .filter(|glyph| glyph.skips_ink)
