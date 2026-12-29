@@ -44,7 +44,17 @@ Use `table`, `table-row`, and `table-cell` for table layout. With `border-separa
 | `[&>*]:`, `[&_p]:`, `[.dark_&]:`     | Any selector.                                            |
 | `hover:`, `focus:`, `active:`        | Never. The image is static.                              |
 
-`group-*`, `peer-*`, `has-*`, `data-*`, and `aria-*` variants are not supported.
+Use `*:` for direct children and `**:` for all descendants. Attribute and form variants such as `data-[state=open]:`, `aria-checked:`, `checked:`, and `disabled:` read the state in the input.
+
+Put `group` on an ancestor or `peer` on an earlier sibling. You can name the marker in either `className` or `tw`. Use `has-[…]:` to match a parent by its contents and `in-[…]:` to match an ancestor without a marker.
+
+```tsx twoslash
+<div tw="group/card" data-state="open">
+  <span tw="group-data-[state=open]/card:text-blue-600">Open</span>
+</div>
+```
+
+`supports-[display:grid]:` uses the same CSS support check as `@supports`.
 
 ```tsx twoslash
 <div tw="p-3 odd:bg-slate-100 first:rounded-t-lg after:content-['NEW'] after:ml-2">Row</div>

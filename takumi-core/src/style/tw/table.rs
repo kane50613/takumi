@@ -31,6 +31,17 @@ static VARIABLES: Table = {
 };
 /// How many shades a colour has.
 const SHADES: usize = 11;
+/// A row for each variant that selects or asks something of the page: its name, where it sorts, and
+/// the condition, `{}` standing for its value.
+static VARIANTS: Table = {
+  const TEXT: &str = include_str!("variants.txt");
+  static SLOTS: [u16; count_slots(TEXT)] = index(TEXT);
+
+  Table {
+    text: TEXT,
+    slots: &SLOTS,
+  }
+};
 /// What Tailwind's own variables start with, which both tables write `$`.
 const REGISTERED_PREFIX: &str = "--tw-";
 
@@ -44,6 +55,13 @@ pub(super) struct UtilityRow {
   /// Tailwind's declaration count followed by the property indices, where it writes more
   /// declarations than these.
   pub(super) sort: Option<&'static str>,
+}
+
+/// Where the variant `name` sorts, and its condition.
+pub(super) fn variant(name: &str) -> Option<(u8, &'static str)> {
+  let (rank, condition) = VARIANTS.rows(name).next()?.split_once('\t')?;
+
+  Some((rank.parse().ok()?, condition))
 }
 
 /// The rows of the utility `name`.
@@ -271,7 +289,7 @@ mod tests {
 
   #[test]
   fn every_row_is_found_by_its_name() {
-    for table in [&UTILITIES, &VARIABLES] {
+    for table in [&UTILITIES, &VARIABLES, &VARIANTS] {
       assert!(table.text.is_ascii());
       for row in table.text.lines() {
         let (name, rest) = row.split_once('\t').unwrap_or((row, ""));

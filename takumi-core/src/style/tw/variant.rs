@@ -6,13 +6,19 @@ use std::{cmp::Ordering, collections::HashMap, sync::Arc};
 use cssparser::{Parser, ToCss as _};
 use selectors::parser::{Component, ParseRelative, Selector, SelectorList};
 
-use super::{extract_arbitrary_value, is_ident, rule::TwSelector, table::theme_variable};
+use super::{
+  extract_arbitrary_value, is_ident,
+  rule::TwSelector,
+  table::{theme_variable, variant},
+  value::find_top_level,
+};
 use crate::{
   style::{
     FromCssStr, Length, ToCss,
     rules::{
       media_query::{ContainerQuery, MediaQueryList, is_media_length, viewport_width_matches},
       selector::{PseudoClass, PseudoElement, SelectorImpl, TakumiSelectorParser},
+      supports::parse_supports_condition,
     },
   },
   viewport::Viewport,
@@ -202,49 +208,6 @@ impl ContainerVariant {
   }
 }
 
-/// A variant Tailwind registers after its container queries: a media query the viewport meets,
-/// or a selector the element matches.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum LateCondition {
-  Media(&'static str),
-  PseudoClass(&'static str),
-}
-
-/// The late variants in the order Tailwind registers them.
-const LATE: [(&str, LateCondition); 8] = [
-  ("portrait", LateCondition::Media("(orientation: portrait)")),
-  (
-    "landscape",
-    LateCondition::Media("(orientation: landscape)"),
-  ),
-  (
-    "ltr",
-    LateCondition::PseudoClass(r#":where(:dir(ltr), [dir="ltr"], [dir="ltr"] *)"#),
-  ),
-  (
-    "rtl",
-    LateCondition::PseudoClass(r#":where(:dir(rtl), [dir="rtl"], [dir="rtl"] *)"#),
-  ),
-  ("dark", LateCondition::Media("(prefers-color-scheme: dark)")),
-  ("print", LateCondition::Media("print")),
-  (
-    "forced-colors",
-    LateCondition::Media("(forced-colors: active)"),
-  ),
-  (
-    "inverted-colors",
-    LateCondition::Media("(inverted-colors: inverted)"),
-  ),
-];
-
-/// The preference variants in the order Tailwind registers them, ahead of its breakpoints.
-const PREFERENCES: [(&str, &str); 4] = [
-  ("motion-safe", "(prefers-reduced-motion: no-preference)"),
-  ("motion-reduce", "(prefers-reduced-motion: reduce)"),
-  ("contrast-more", "(prefers-contrast: more)"),
-  ("contrast-less", "(prefers-contrast: less)"),
-];
-
 /// The states of an element no static render is in, whose `not-` variants always apply.
 const UNREACHED_STATES: [&str; 7] = [
   "focus-within",
@@ -263,137 +226,242 @@ pub(crate) fn waits_for_interaction(class: &str) -> (&str, bool) {
   let mut waits = false;
 
   while let Some((variant, rest)) = split_top_level(utility, b':') {
-    waits |= UNREACHED_STATES.contains(&variant)
-      || ["group-", "peer-"]
-        .iter()
-        .any(|prefix| variant.starts_with(prefix));
+    let state = variant
+      .strip_prefix("group-")
+      .or_else(|| variant.strip_prefix("peer-"))
+      .unwrap_or(variant);
+    let state = split_top_level(state, b'/').map_or(state, |(name, _)| name);
+    waits |= UNREACHED_STATES.contains(&state);
     utility = rest;
   }
 
   (utility.trim_matches('!'), waits)
 }
 
-/// One variant of a utility, as Tailwind's `parseVariant` reads it.
+/// A condition and the order Tailwind gives its variant.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Variant {
   Breakpoint(Breakpoint),
   Container(ContainerVariant),
-  Late {
-    condition: LateCondition,
-    rank: u8,
-  },
-  /// A preference media query, `motion-safe:` or `contrast-more:`.
-  Preference {
-    query: &'static str,
-    rank: u8,
-  },
-  /// A pseudo-class on the element itself, such as `:first-child` for `first:`.
-  Structural {
-    pseudo_class: String,
-    rank: u8,
-  },
-  /// An arbitrary variant, `[&:nth-child(4)]`, which sorts after every registered one.
+  Media(String, u8),
+  Structural { pseudo_class: String, rank: u8 },
   Arbitrary(String),
-  /// An arbitrary variant whose selector reaches past the element, such as `[&_p]` or
-  /// `[.dark_&]`, with `&` standing for the utility.
   Nesting(String),
-  PseudoElement(PseudoElement),
+  PseudoElement(PseudoElement, u8),
 }
 
-/// Where Tailwind registers `before:` and `after:`, after `not-*` and ahead of every structural
-/// variant.
-const BEFORE_RANK: u8 = 1;
-const AFTER_RANK: u8 = 2;
-
-/// The structural variants in the order Tailwind registers them, from `STRUCTURAL_RANK` on.
-const REGISTERED: [&str; 9] = [
-  "first",
-  "last",
-  "only",
-  "odd",
-  "even",
-  "first-of-type",
-  "last-of-type",
-  "only-of-type",
-  "empty",
-];
-const STRUCTURAL_RANK: u8 = 3;
-const FUNCTIONAL: [&str; 4] = ["nth-", "nth-last-", "nth-of-type-", "nth-last-of-type-"];
-
 impl Variant {
-  /// The variant `token` names, or `None` for one takumi does not support.
   pub(super) fn parse(token: &str) -> Option<Self> {
-    match token {
-      "before" => return Some(Self::PseudoElement(PseudoElement::Before)),
-      "after" => return Some(Self::PseudoElement(PseudoElement::After)),
-      _ => {}
-    }
-
-    if let Some(rank) = LATE.iter().position(|(name, _)| *name == token) {
-      return Some(Self::Late {
-        condition: LATE[rank].1,
-        rank: rank as u8,
-      });
-    }
-
-    if let Some(rank) = PREFERENCES.iter().position(|(name, _)| *name == token) {
-      return Some(Self::Preference {
-        query: PREFERENCES[rank].1,
-        rank: rank as u8,
-      });
-    }
-
     if token.starts_with('@') {
       return ContainerVariant::parse(token).map(Self::Container);
     }
-
-    if let Some(compound) = arbitrary_compound(token) {
-      return Some(Self::Arbitrary(compound));
+    if let Some(selector) = extract_arbitrary_value(token) {
+      let selector = selector.trim();
+      if let Some(media) = selector.strip_prefix("@media") {
+        return Some(Self::Media(media.trim().into(), 0));
+      }
+      if let Some(query) = selector.strip_prefix("@supports") {
+        return supports(query.trim(), false, 0);
+      }
+      if selector.is_empty() || selector.starts_with(['>', '+', '~', '@']) {
+        return None;
+      }
+      return Some(
+        if let Some(compound) = selector
+          .strip_prefix('&')
+          .filter(|s| s.starts_with([':', '.', '#', '[']))
+        {
+          Self::Arbitrary(compound.to_owned())
+        } else if selector.contains('&') {
+          Self::Nesting(selector.into())
+        } else {
+          Self::Arbitrary(format!(":is({selector})"))
+        },
+      );
     }
 
-    // Tailwind's `parseVariant` reads a selector without `&` as `&:is(selector)`, and leaves a
-    // relative one to compound variants such as `has-`.
-    if let Some(selector) = token
-      .strip_prefix('[')
-      .and_then(|rest| rest.strip_suffix(']'))
-      .filter(|selector| !selector.trim().is_empty() && !selector.starts_with(['>', '+', '~', '@']))
-    {
-      let selector = arbitrary(selector);
-
-      return Some(if selector.contains('&') {
-        Self::Nesting(selector)
+    if let Some((rank, pattern)) = variant(token) {
+      match pattern {
+        "&::before" => return Some(Self::PseudoElement(PseudoElement::Before, rank)),
+        "&::after" => return Some(Self::PseudoElement(PseudoElement::After, rank)),
+        _ => {}
+      }
+      if let Some(query) = pattern.strip_prefix("@media ") {
+        return Some(Self::Media(query.into(), rank));
+      }
+      if !pattern.contains("{}") && !pattern.contains("{marker}") {
+        return Some(Self::Structural {
+          pseudo_class: pattern.into(),
+          rank,
+        });
+      }
+    }
+    let bare = token.trim_start_matches("not-");
+    let depth = (token.len() - bare.len()) / 4;
+    if depth > 0 {
+      let (rank, _) = variant("not")?;
+      if let Some((_, pattern)) = variant(bare)
+        && let Some(query) = pattern.strip_prefix("@media ")
+      {
+        return Some(Self::Media(
+          if depth % 2 == 1 {
+            format!("not {query}")
+          } else {
+            query.to_owned()
+          },
+          rank,
+        ));
+      }
+      if let Some(mut breakpoint) = Breakpoint::parse(bare)
+        && breakpoint.width.is_some()
+      {
+        breakpoint.below ^= depth % 2 == 1;
+        return Some(Self::Breakpoint(breakpoint));
+      }
+    }
+    if let Some(value) = bare.strip_prefix("supports-") {
+      let (rank, _) = variant(if depth > 0 { "not" } else { "supports" })?;
+      let value = extract_arbitrary_value(value).unwrap_or_else(|| value.into());
+      let query = if value.starts_with('(') {
+        value.into_owned()
+      } else if value.contains(':') {
+        format!("({value})")
       } else {
-        Self::Arbitrary(format!(":is({selector})"))
-      });
+        let (_, pattern) = variant("supports")?;
+        pattern.strip_prefix("@supports ")?.replace("{}", &value)
+      };
+      return supports(&query, depth % 2 == 1, rank);
     }
-
-    if let Some(pseudo_class) = pseudo_class(token) {
-      return Some(Self::Structural {
-        rank: structural_rank(token),
-        pseudo_class,
-      });
+    if let Some((rank, pseudo_class)) = selector_pattern(token) {
+      return Some(Self::Structural { pseudo_class, rank });
     }
-
     Breakpoint::parse(token).map(Self::Breakpoint)
   }
 }
 
-/// Where a structural variant sorts. Approximate: values of one variant keep their order.
-fn structural_rank(token: &str) -> u8 {
-  if token.starts_with("not-") {
-    return 0;
+fn supports(query: &str, negative: bool, rank: u8) -> Option<Variant> {
+  let matches = parse_supports_condition(&mut Parser::new(query)).unwrap_or(false);
+  (matches != negative).then(|| Variant::Structural {
+    pseudo_class: "&".into(),
+    rank,
+  })
+}
+
+/// Expand compounds from the innermost selector out. A group or peer marker can appear
+/// in either attribute, including on a node built without HTML.
+fn selector_pattern(token: &str) -> Option<(u8, String)> {
+  let (mut token, modifier) =
+    split_top_level(token, b'/').map_or((token, None), |(v, m)| (v, Some(m)));
+  let mut wrappers = Vec::new();
+  while let Some((root, rest)) = token.split_once('-')
+    && let Some((rank, template)) = variant(root)
+    && let Some(template) = template.strip_prefix('~')
+  {
+    wrappers.push((root, rank, template));
+    token = rest;
   }
-
-  if let Some(index) = REGISTERED.iter().position(|name| *name == token) {
-    return STRUCTURAL_RANK + index as u8;
+  let (mut rank, mut selector) = if let Some(value) = extract_arbitrary_value(token) {
+    if wrappers.is_empty() || value.is_empty() || value.starts_with('@') {
+      return None;
+    }
+    (
+      0,
+      if value.contains('&') || value.starts_with(['>', '~', '+']) {
+        value.into_owned()
+      } else {
+        format!("&:is({value})")
+      },
+    )
+  } else if let Some((rank, pattern)) = variant(token) {
+    if pattern.starts_with('@') || pattern.contains("::") || pattern.contains('{') {
+      return None;
+    }
+    (rank, pattern.to_owned())
+  } else {
+    token.match_indices('-').rev().find_map(|(at, _)| {
+      let (rank, pattern) = variant(&token[..at])?;
+      if !pattern.contains("{}") || pattern.starts_with(['@', '~']) {
+        return None;
+      }
+      let raw = &token[at + 1..];
+      let (bracket, named) = pattern.split_once('\t').unwrap_or((pattern, pattern));
+      let value = extract_arbitrary_value(raw);
+      let template = if value.is_some() { bracket } else { named };
+      if value.is_none() && template.contains("nth-") && raw.parse::<u32>().ok()?.to_string() != raw
+      {
+        return None;
+      }
+      if raw.is_empty() || (value.is_none() && !is_ident(raw)) {
+        return None;
+      }
+      let value = value.unwrap_or_else(|| raw.into());
+      let value = if template.contains('[') {
+        attribute_value(&value)
+      } else {
+        value.into_owned()
+      };
+      Some((rank, template.replace("{}", &value)))
+    })?
+  };
+  let mut modifier = modifier;
+  let mut suffix = String::new();
+  let mut prefix: Vec<&str> = Vec::new();
+  for (root, order, pattern) in wrappers.into_iter().rev() {
+    rank = order;
+    if pattern.contains("{marker}") {
+      let marker = match modifier.take() {
+        Some(name) if is_ident(name) => format!("{root}/{name}"),
+        Some(_) => return None,
+        None => root.to_owned(),
+      };
+      let marker = format!(":where([class~=\"{marker}\"],[tw~=\"{marker}\"])");
+      let nested = format!(
+        "{}{}{}",
+        prefix.drain(..).rev().collect::<String>(),
+        selector,
+        suffix
+      );
+      if nested.matches('&').count() != 1 {
+        return None;
+      }
+      selector = pattern.replace("{marker}", &nested.replace('&', &marker));
+      suffix.clear();
+    } else {
+      let (start, end) = pattern.split_once("{}")?;
+      if let Some(last) = prefix.last_mut() {
+        *last = last.strip_prefix('&').unwrap_or(*last);
+      } else if let Some(rest) = selector.strip_prefix('&') {
+        selector = rest.to_owned();
+      } else {
+        selector = selector.replace('&', "*");
+      }
+      prefix.push(start);
+      suffix.push_str(end);
+    }
   }
+  if modifier.is_some() {
+    return None;
+  }
+  Some((
+    rank,
+    format!(
+      "{}{}{}",
+      prefix.into_iter().rev().collect::<String>(),
+      selector,
+      suffix
+    ),
+  ))
+}
 
-  let functional = FUNCTIONAL
-    .iter()
-    .rposition(|prefix| token.starts_with(prefix))
-    .unwrap_or(FUNCTIONAL.len());
-
-  STRUCTURAL_RANK + REGISTERED.len() as u8 + functional as u8
+fn attribute_value(value: &str) -> String {
+  let Some((name, raw)) = value.split_once('=') else {
+    return value.into();
+  };
+  if raw.starts_with(['\'', '"']) {
+    return value.into();
+  }
+  let (raw, flag) = raw.strip_suffix(" i").map_or((raw, ""), |raw| (raw, " i"));
+  format!("{name}=\"{}\"{flag}", raw.replace('"', "\\\""))
 }
 
 /// The variants of one utility: its breakpoints, at most one pseudo-element, and the
@@ -416,11 +484,7 @@ pub(super) struct Variants {
   /// Whether a variant's selector reaches past the element.
   reaches: bool,
   /// A bit per variant rank, so comparing two sorts them as Tailwind's variant bit sets do.
-  ranks: u32,
-  /// A bit per late variant, which outranks every other variant.
-  late: u8,
-  /// A bit per preference variant, which outranks the structural ones but no breakpoint.
-  preference: u8,
+  ranks: u128,
 }
 
 impl Variants {
@@ -438,27 +502,26 @@ impl Variants {
   }
 
   /// Adds `variant`, or `None` for a second pseudo-element.
-  pub(super) fn push(&mut self, variant: Variant) -> Option<()> {
-    match variant {
+  pub(super) fn push(&mut self, item: Variant) -> Option<()> {
+    match item {
       Variant::Breakpoint(breakpoint) => self.breakpoint.push(breakpoint),
       Variant::Container(container) => self.container.push(container),
-      Variant::Late { condition, rank } => {
-        match condition {
-          LateCondition::Media(query) => self
-            .media
-            .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?),
-          LateCondition::PseudoClass(pseudo_class) => self.push_pseudo_class(pseudo_class),
-        }
-        self.late |= 1 << rank;
-      }
-      Variant::Preference { query, rank } => {
+      Variant::Media(query, rank) => {
         self
           .media
-          .push(MediaQueryList::parse(&mut Parser::new(query)).ok()?);
-        self.preference |= 1 << rank;
+          .push(MediaQueryList::parse(&mut Parser::new(&query)).ok()?);
+        self.ranks |= 1 << rank;
       }
       Variant::Structural { pseudo_class, rank } => {
-        self.push_pseudo_class(&pseudo_class);
+        if let Some(compound) = pseudo_class.strip_prefix('&') {
+          self.push_pseudo_class(compound);
+        } else {
+          if self.pseudo_element.is_some() {
+            return None;
+          }
+          self.nesting.push(pseudo_class);
+          self.reaches = true;
+        }
         self.ranks |= 1 << rank;
       }
       Variant::Arbitrary(compound) => {
@@ -474,12 +537,7 @@ impl Variants {
         self.nesting.push(selector);
         self.reaches = true;
       }
-      Variant::PseudoElement(pseudo_element) => {
-        let rank = match pseudo_element {
-          PseudoElement::Before => BEFORE_RANK,
-          _ => AFTER_RANK,
-        };
-
+      Variant::PseudoElement(pseudo_element, rank) => {
         if self.pseudo_element.replace(pseudo_element).is_some() {
           return None;
         }
@@ -583,7 +641,7 @@ impl Variants {
   pub(super) fn order(&self) -> VariantOrder {
     VariantOrder {
       arbitrary: descending(self.arbitrary.iter().cloned()),
-      late: self.late,
+      late: (self.ranks >> 64) as u64,
       container: descending(
         self
           .container
@@ -591,8 +649,7 @@ impl Variants {
           .map(|container| container.order.clone()),
       ),
       breakpoint: descending(self.breakpoint.iter().map(Breakpoint::order)),
-      preference: self.preference,
-      ranks: self.ranks,
+      ranks: self.ranks as u64,
     }
   }
 }
@@ -611,114 +668,12 @@ pub(crate) struct VariantOrder {
   /// Approximate: Tailwind gives each arbitrary variant a bit by its selector's text, where this
   /// compares the compound's text without the `&`.
   arbitrary: Vec<String>,
-  late: u8,
+  late: u64,
   /// Approximate: several container variants sort by their latest first, where Tailwind's variant
   /// bit set gives each group one bit.
   container: Vec<WidthOrder>,
   breakpoint: Vec<BreakpointOrder>,
-  preference: u8,
-  ranks: u32,
-}
-
-/// The pseudo-class a structural variant compiles to, or `None` for any other variant.
-fn pseudo_class(variant: &str) -> Option<String> {
-  let fixed = match variant {
-    "first" => ":first-child",
-    "last" => ":last-child",
-    "only" => ":only-child",
-    "odd" => ":nth-child(odd)",
-    "even" => ":nth-child(even)",
-    "first-of-type" => ":first-of-type",
-    "last-of-type" => ":last-of-type",
-    "only-of-type" => ":only-of-type",
-    "empty" => ":empty",
-    _ => "",
-  };
-
-  if !fixed.is_empty() {
-    return Some(fixed.to_owned());
-  }
-
-  let negated = variant.trim_start_matches("not-");
-
-  if negated.len() < variant.len() {
-    let mut depth = (variant.len() - negated.len()) / 4;
-    let innermost = if UNREACHED_STATES.contains(&negated) {
-      depth -= 1;
-      format!(":not(:{negated})")
-    } else {
-      pseudo_class(negated)?
-    };
-
-    return Some(format!(
-      "{}{innermost}{}",
-      ":not(".repeat(depth),
-      ")".repeat(depth)
-    ));
-  }
-
-  if let Some(compound) = arbitrary_compound(variant) {
-    return Some(compound);
-  }
-
-  for (prefix, function) in [
-    ("nth-last-of-type-", "nth-last-of-type"),
-    ("nth-of-type-", "nth-of-type"),
-    ("nth-last-", "nth-last-child"),
-    ("nth-", "nth-child"),
-  ] {
-    let Some(argument) = variant.strip_prefix(prefix) else {
-      continue;
-    };
-    let argument = match argument
-      .strip_prefix('[')
-      .and_then(|rest| rest.strip_suffix(']'))
-    {
-      Some(bracketed) => arbitrary(bracketed),
-      None => argument
-        .parse::<u32>()
-        .ok()
-        .filter(|number| number.to_string() == argument)?
-        .to_string(),
-    };
-
-    return Some(format!(":{function}({argument})"));
-  }
-
-  None
-}
-
-/// The compound an arbitrary variant such as `[&:nth-child(3)]` or `[&.active]` adds to the
-/// element itself. Approximate: one that reaches past the element, `[&_p]`, and an at-rule one,
-/// `[@media(…)]`, are unsupported.
-fn arbitrary_compound(variant: &str) -> Option<String> {
-  let compound = variant
-    .strip_prefix("[&")
-    .and_then(|rest| rest.strip_suffix(']'))?;
-
-  compound
-    .starts_with([':', '.', '#', '['])
-    .then(|| arbitrary(compound))
-}
-
-/// An arbitrary value, which Tailwind writes with underscores for spaces and `\_` for an
-/// underscore.
-fn arbitrary(value: &str) -> String {
-  let mut decoded = String::with_capacity(value.len());
-  let mut chars = value.chars();
-
-  while let Some(character) = chars.next() {
-    match character {
-      '\\' if chars.as_str().starts_with('_') => {
-        decoded.push('_');
-        chars.next();
-      }
-      '_' => decoded.push(' '),
-      character => decoded.push(character),
-    }
-  }
-
-  decoded
+  ranks: u64,
 }
 
 fn parse_selector(selector: &str, relative: ParseRelative) -> Option<SelectorList<SelectorImpl>> {
@@ -784,40 +739,22 @@ fn split_variant(token: &str) -> Option<(&str, &str)> {
 /// Splits `token` at the first top-level `separator`, mirroring Tailwind's `segment`: one nested
 /// in brackets, quotes, or escaped by `\` is not a separator, so `url('https://…')` stays intact.
 fn split_top_level(token: &str, separator: u8) -> Option<(&str, &str)> {
-  let bytes = token.as_bytes();
-  let mut stack: Vec<u8> = Vec::new();
-  let mut index = 0;
-  while index < bytes.len() {
-    match bytes[index] {
-      b'\\' => index += 1, // skip the escaped character
-      quote @ (b'\'' | b'"') => {
-        index += 1;
-        while index < bytes.len() && bytes[index] != quote {
-          index += if bytes[index] == b'\\' { 2 } else { 1 };
-        }
-      }
-      b'(' => stack.push(b')'),
-      b'[' => stack.push(b']'),
-      b'{' => stack.push(b'}'),
-      closing @ (b')' | b']' | b'}') => {
-        if stack.last() == Some(&closing) {
-          stack.pop();
-        }
-      }
-      byte if byte == separator && stack.is_empty() => {
-        return Some((&token[..index], &token[index + 1..]));
-      }
-      _ => {}
-    }
-    index += 1;
-  }
-  None
+  let at = find_top_level(token, char::from(separator))?;
+  Some((&token[..at], &token[at + 1..]))
 }
 
 #[cfg(test)]
 mod tests {
-  use super::{Breakpoint, Variant, Variants, condition, pseudo_class, split_variant};
+  use super::{Breakpoint, Variant, Variants, condition, split_variant};
   use crate::{style::rules::selector::PseudoElement, viewport::Viewport};
+
+  fn pseudo_class(token: &str) -> Option<String> {
+    match Variant::parse(token)? {
+      Variant::Structural { pseudo_class, .. } => Some(pseudo_class.strip_prefix('&')?.into()),
+      Variant::Arbitrary(compound) => Some(compound),
+      _ => None,
+    }
+  }
 
   #[test]
   fn structural_variants_compile_to_pseudo_classes() {
@@ -830,7 +767,7 @@ mod tests {
       ("not-first", Some(":not(:first-child)")),
       ("not-hover", Some(":not(:hover)")),
       ("not-focus-within", Some(":not(:focus-within)")),
-      ("not-enabled", None),
+      ("not-enabled", Some(":not(:enabled)")),
       ("[&:nth-child(4)]", Some(":nth-child(4)")),
       ("[&.active]", Some(".active")),
       ("[&[data-x]]", Some("[data-x]")),
@@ -842,7 +779,7 @@ mod tests {
       ("nth-x", None),
       ("nth-007", None),
       ("nth-last-of-type-01", None),
-      ("hover", None),
+      ("hover", Some(":hover")),
       ("md", None),
     ] {
       assert_eq!(pseudo_class(variant).as_deref(), expected, "{variant}");
@@ -886,10 +823,10 @@ mod tests {
 
   #[test]
   fn variants_parse_by_kind() {
-    assert_eq!(
+    assert!(matches!(
       Variant::parse("before"),
-      Some(Variant::PseudoElement(PseudoElement::Before))
-    );
+      Some(Variant::PseudoElement(PseudoElement::Before, _))
+    ));
     assert!(matches!(
       Variant::parse("first"),
       Some(Variant::Structural { .. })

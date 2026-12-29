@@ -557,6 +557,56 @@ async function writeOracle(directory: string) {
   await Bun.write(join(directory, "order.txt"), order.map(([name]) => name).join("\n"));
 }
 
+function variantLines() {
+  const lines: string[] = [];
+  for (const { name, selectors } of design.getVariants()) {
+    const variant = design.variants.get(name);
+    if (
+      !variant ||
+      variant.order === design.variants.get("min")?.order ||
+      name.startsWith("@") ||
+      name === "max"
+    ) {
+      continue;
+    }
+    const prefix = `${name}\t${variant.order}\t`;
+    if (variant.kind === "compound") {
+      // A compound wraps a selector. The marker in group and peer may have a name.
+      const [selector] = selectors({ value: "[&:probe]" });
+      if (selector) {
+        const pattern = selector
+          .replace(`:where(.${name}):probe`, "{marker}")
+          .replace("*:probe", "{}");
+        lines.push(prefix + "~" + pattern);
+      }
+    } else if (variant.kind === "functional") {
+      const [bracket] = selectors({ value: "[probe]" });
+      const [named] = selectors({ value: "probe" });
+      if (bracket) {
+        const pattern = bracket.replace("probe", "{}");
+        lines.push(
+          prefix +
+            pattern +
+            (named && named !== bracket ? "\t" + named.replace("probe", "{}") : ""),
+        );
+      }
+    } else {
+      const [selector] = selectors({});
+      if (selector && !selector.includes("::") && !selector.startsWith("@starting-style")) {
+        lines.push(prefix + selector.replace(/^@media .*? { (&:.*) }$/, "$1"));
+      } else if (name === "before" || name === "after") {
+        const rule = design.candidatesToAst([`${name}:block`])[0]?.[0];
+        if (rule?.kind === "rule") {
+          lines.push(prefix + "&" + rule.selector.slice(rule.selector.indexOf("::")));
+        }
+      }
+    }
+  }
+  return lines;
+}
+
+await writeTable("variants.txt", variantLines());
+
 const keyframes = Array.from(theme.matchAll(/^  @keyframes [^]*?^  }/gm), ([rule]) =>
   rule.replace(/^  /gm, ""),
 );
