@@ -209,11 +209,7 @@ impl Metadata {
       xmp.modify_date(date);
       xmp.create_date(date);
 
-      if sc
-        .serialize_settings()
-        .validators()
-        .requires_file_provenance_information()
-      {
+      if sc.serialize_settings().validators().archival().is_some() {
         let mut history = xmp.history();
         let mut saved = history.add_event();
 
@@ -221,13 +217,7 @@ impl Metadata {
           .action(xmp_writer::ResourceEventAction::Saved)
           .when(date);
 
-        if !sc
-          .serialize_settings()
-          .validators()
-          .prohibits_instance_id_in_xmp_metadata()
-        {
-          saved.instance_id(&format!("{instance_id}_source"));
-        }
+        saved.instance_id(&format!("{instance_id}_source"));
 
         saved.finish();
 
@@ -241,13 +231,7 @@ impl Metadata {
           converted.software_agent(creator);
         }
 
-        if !sc
-          .serialize_settings()
-          .validators()
-          .prohibits_instance_id_in_xmp_metadata()
-        {
-          converted.instance_id(&format!("{instance_id}_source"));
-        }
+        converted.instance_id(&format!("{instance_id}_source"));
       }
     } else {
       sc.register_validation_error(ValidationError::MissingDocumentDate);

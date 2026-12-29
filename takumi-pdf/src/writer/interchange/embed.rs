@@ -2,12 +2,12 @@
 
 use std::ops::DerefMut;
 
-use pdf_writer::{Finish, Name, Ref, Str, TextStr};
+use pdf_writer::{Finish, Name, Ref, Str, TextStr, types::AssociationKind};
 
 use crate::writer::{
   Data,
   chunk_container::ChunkContainer,
-  configure::{PdfVersion, ValidationError},
+  configure::ValidationError,
   interchange::metadata::pdf_date,
   metadata::DateTime,
   serialize::{Cacheable, SerializeContext},
@@ -107,22 +107,16 @@ impl Cacheable for EmbeddedFile {
 
     let mut file_spec = chunk.file_spec(root_ref);
     file_spec.path(Str(self.path.as_bytes()));
-
-    if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf17 {
-      file_spec.unic_file(TextStr(&self.path));
-    }
+    file_spec.unic_file(TextStr(&self.path));
 
     let mut ef = file_spec.insert(Name(b"EF")).dict();
     ef.pair(Name(b"F"), stream_ref);
-
-    if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf17 {
-      ef.pair(Name(b"UF"), stream_ref);
-    }
+    ef.pair(Name(b"UF"), stream_ref);
 
     ef.finish();
 
     if sc.serialize_settings().supports_associated_files() {
-      file_spec.association_kind(self.association_kind.to_pdf());
+      file_spec.association_kind(self.association_kind);
     }
 
     if let Some(description) = self.description {
@@ -136,33 +130,6 @@ impl Cacheable for EmbeddedFile {
 
     file_spec.finish();
     chunk_container.streams.embedded_files.push(stream_chunk);
-  }
-}
-
-/// How an embedded file relates to the PDF document it is embedded in.
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
-pub enum AssociationKind {
-  /// The PDF document was created from this source file.
-  Source,
-  /// This file was used to derive a visual presentation in the PDF.
-  Data,
-  /// An alternative representation of this document.
-  Alternative,
-  /// Additional resources for this document.
-  Supplement,
-  /// There is no clear relationship or it is not known.
-  Unspecified,
-}
-
-impl AssociationKind {
-  fn to_pdf(self) -> pdf_writer::types::AssociationKind {
-    match self {
-      AssociationKind::Source => pdf_writer::types::AssociationKind::Source,
-      AssociationKind::Data => pdf_writer::types::AssociationKind::Data,
-      AssociationKind::Alternative => pdf_writer::types::AssociationKind::Alternative,
-      AssociationKind::Supplement => pdf_writer::types::AssociationKind::Supplement,
-      AssociationKind::Unspecified => pdf_writer::types::AssociationKind::Unspecified,
-    }
   }
 }
 

@@ -7,11 +7,18 @@ use smallvec::SmallVec;
 
 use crate::writer::surface::Location;
 
+/// The semantics of a [`TagGroup`](super::TagGroup), with the attributes its kind takes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tag {
   pub(crate) location: Option<Location>,
   pub(crate) kind: TagKind,
-  pub(crate) attrs: OrdinalSet<Attr>,
+  pub(crate) id: Option<TagId>,
+  pub(crate) alt_text: Option<String>,
+  pub(crate) title: Option<String>,
+  pub(crate) numbering: Option<ListNumbering>,
+  pub(crate) scope: Option<TableHeaderScope>,
+  pub(crate) row_span: Option<NonZeroU32>,
+  pub(crate) col_span: Option<NonZeroU32>,
 }
 
 impl Tag {
@@ -37,25 +44,28 @@ impl Tag {
     Self {
       location: None,
       kind,
-      attrs: OrdinalSet::new(),
+      id: None,
+      alt_text: None,
+      title: None,
+      numbering: None,
+      scope: None,
+      row_span: None,
+      col_span: None,
     }
   }
 
   pub fn heading(level: NonZeroU16, title: Option<String>) -> Self {
-    let mut tag = Self::plain(TagKind::Hn { level });
-
-    tag.attrs.set(Attr::Struct(StructAttr::HeadingLevel(level)));
-    if let Some(title) = title {
-      tag.attrs.set(Attr::Struct(StructAttr::Title(title)));
+    Self {
+      title,
+      ..Self::plain(TagKind::Hn { level })
     }
-    tag
   }
 
   pub fn list(numbering: ListNumbering) -> Self {
-    let mut tag = Self::plain(TagKind::L);
-
-    tag.attrs.set(Attr::List(ListAttr::Numbering(numbering)));
-    tag
+    Self {
+      numbering: Some(numbering),
+      ..Self::plain(TagKind::L)
+    }
   }
 
   pub fn table_header(
@@ -63,64 +73,26 @@ impl Tag {
     row_span: Option<NonZeroU32>,
     col_span: Option<NonZeroU32>,
   ) -> Self {
-    let mut tag = Self::plain(TagKind::TH);
-
-    tag.attrs.set(Attr::Table(TableAttr::HeaderScope(scope)));
-    if let Some(row_span) = row_span {
-      tag.attrs.set(Attr::Table(TableAttr::RowSpan(row_span)));
+    Self {
+      scope: Some(scope),
+      row_span,
+      col_span,
+      ..Self::plain(TagKind::TH)
     }
-    if let Some(col_span) = col_span {
-      tag.attrs.set(Attr::Table(TableAttr::ColSpan(col_span)));
-    }
-    tag
   }
 
   pub fn table_data(row_span: Option<NonZeroU32>, col_span: Option<NonZeroU32>) -> Self {
-    let mut tag = Self::plain(TagKind::TD);
-
-    if let Some(row_span) = row_span {
-      tag.attrs.set(Attr::Table(TableAttr::RowSpan(row_span)));
+    Self {
+      row_span,
+      col_span,
+      ..Self::plain(TagKind::TD)
     }
-    if let Some(col_span) = col_span {
-      tag.attrs.set(Attr::Table(TableAttr::ColSpan(col_span)));
-    }
-    tag
   }
 
   pub fn figure(alt_text: Option<String>) -> Self {
-    let mut tag = Self::plain(TagKind::Figure);
-
-    if let Some(alt_text) = alt_text {
-      tag.attrs.set(Attr::Struct(StructAttr::AltText(alt_text)));
-    }
-    tag
-  }
-
-  pub fn set_id(&mut self, id: Option<TagId>) {
-    match id {
-      Some(id) => self.attrs.set(Attr::Struct(StructAttr::Id(id))),
-      None => self.attrs.remove(StructAttr::ID),
-    }
-  }
-
-  pub(crate) fn id(&self) -> Option<&TagId> {
-    match self.attrs.get(StructAttr::ID) {
-      Some(Attr::Struct(StructAttr::Id(id))) => Some(id),
-      _ => None,
-    }
-  }
-
-  pub(crate) fn title(&self) -> Option<&str> {
-    match self.attrs.get(StructAttr::TITLE) {
-      Some(Attr::Struct(StructAttr::Title(title))) => Some(title),
-      _ => None,
-    }
-  }
-
-  pub(crate) fn alt_text(&self) -> Option<&str> {
-    match self.attrs.get(StructAttr::ALT_TEXT) {
-      Some(Attr::Struct(StructAttr::AltText(alt_text))) => Some(alt_text),
-      _ => None,
+    Self {
+      alt_text,
+      ..Self::plain(TagKind::Figure)
     }
   }
 
@@ -222,144 +194,6 @@ impl TableHeaderScope {
     match self {
       Self::Row => PdfTableHeaderScope::Row,
       Self::Column => PdfTableHeaderScope::Column,
-    }
-  }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct OrdinalSet<A> {
-  items: SmallVec<[A; 1]>,
-}
-
-impl<A> OrdinalSet<A> {
-  pub(crate) const fn new() -> Self {
-    Self {
-      items: SmallVec::new_const(),
-    }
-  }
-}
-
-impl<A: Ordinal> OrdinalSet<A> {
-  pub(crate) fn iter(&self) -> impl Iterator<Item = &A> {
-    self.items.iter()
-  }
-
-  pub(crate) fn set(&mut self, attr: A) {
-    for (index, item) in self.items.iter().enumerate() {
-      if item.ordinal() == attr.ordinal() {
-        self.items[index] = attr;
-        return;
-      }
-      if item.ordinal() > attr.ordinal() {
-        self.items.insert(index, attr);
-        return;
-      }
-    }
-    self.items.push(attr);
-  }
-
-  pub(crate) fn remove(&mut self, ordinal: usize) {
-    if let Some(index) = self.items.iter().position(|item| item.ordinal() == ordinal) {
-      self.items.remove(index);
-    }
-  }
-
-  pub(crate) fn get(&self, ordinal: usize) -> Option<&A> {
-    self.items.iter().find(|item| item.ordinal() == ordinal)
-  }
-}
-
-pub(crate) trait Ordinal {
-  fn ordinal(&self) -> usize;
-}
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Attr {
-  Struct(StructAttr),
-  List(ListAttr),
-  Table(TableAttr),
-}
-
-impl Ordinal for Attr {
-  fn ordinal(&self) -> usize {
-    match self {
-      Self::Struct(a) => a.ordinal(),
-      Self::List(a) => a.ordinal(),
-      Self::Table(a) => a.ordinal(),
-    }
-  }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum StructAttr {
-  /// The tag id.
-  Id(TagId),
-  /// The optional alternate text that describes the text (for example, if the text
-  /// consists of a star symbol, the alt text should describe that in natural language).
-  AltText(String),
-  /// The title, characterizing a specific tag such as `"Chapter 1"`.
-  Title(String),
-  /// The heading level
-  HeadingLevel(NonZeroU16),
-}
-
-impl StructAttr {
-  pub(crate) const ID: usize = 0;
-  const ALT_TEXT: usize = 2;
-  const TITLE: usize = 5;
-  const HEADING_LEVEL: usize = 6;
-}
-
-impl Ordinal for StructAttr {
-  fn ordinal(&self) -> usize {
-    match self {
-      Self::Id(_) => Self::ID,
-      Self::AltText(_) => Self::ALT_TEXT,
-      Self::Title(_) => Self::TITLE,
-      Self::HeadingLevel(_) => Self::HEADING_LEVEL,
-    }
-  }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum ListAttr {
-  /// The list numbering.
-  Numbering(ListNumbering),
-}
-
-impl ListAttr {
-  const NUMBERING: usize = 7;
-}
-
-impl Ordinal for ListAttr {
-  fn ordinal(&self) -> usize {
-    match self {
-      Self::Numbering(_) => Self::NUMBERING,
-    }
-  }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum TableAttr {
-  /// The table header scope.
-  HeaderScope(TableHeaderScope),
-  /// The row span of this table cell.
-  RowSpan(NonZeroU32),
-  /// The column span of this table cell.
-  ColSpan(NonZeroU32),
-}
-
-impl TableAttr {
-  const HEADER_SCOPE: usize = 9;
-  const ROW_SPAN: usize = 11;
-  const COL_SPAN: usize = 12;
-}
-
-impl Ordinal for TableAttr {
-  fn ordinal(&self) -> usize {
-    match self {
-      Self::HeaderScope(_) => Self::HEADER_SCOPE,
-      Self::RowSpan(_) => Self::ROW_SPAN,
-      Self::ColSpan(_) => Self::COL_SPAN,
     }
   }
 }

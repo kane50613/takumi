@@ -16,7 +16,6 @@
 
 use crate::writer::{
   chunk_container::ChunkContainer,
-  configure::PdfVersion,
   error::WriterResult,
   interchange::{embed::EmbeddedFile, metadata::Metadata, outline::Outline, tagging::TagTree},
   page::{Page, PageSettings},
@@ -118,17 +117,12 @@ impl Document {
       chunk_container,
     } = self;
 
-    let version = serializer_context.serialize_settings().pdf_version();
     let (pdf, xref_ref, object_stream) = serializer_context.finish(chunk_container)?;
 
-    if version >= PdfVersion::Pdf15 {
-      Ok(xref::finish_with_stream(
-        pdf,
-        xref_ref,
-        object_stream.as_ref(),
-      ))
-    } else {
-      Ok(pdf.finish())
-    }
+    Ok(xref::finish_with_stream(
+      pdf,
+      xref_ref,
+      object_stream.as_ref(),
+    ))
   }
 }
