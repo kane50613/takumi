@@ -1,4 +1,4 @@
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -19,12 +19,12 @@ use crate::{
   measure_task::MeasureTask,
   needs_task::{AnimationNeedsTask, NeedsTask},
   pdf_task::{PdfJob, PdfMeasureTask, PdfNeedsTask, PdfRenderTask},
-  pool::Pool,
   read_font, read_options,
   render_animation_task::{AnimationInput, RenderAnimationTask},
   render_job::RenderJob,
   render_task::RenderTask,
   svg_render_task::SvgRenderTask,
+  warning::forward_warnings,
 };
 
 /// Represents a single run of text in a measured node.
@@ -199,7 +199,6 @@ pub struct Renderer {
 }
 
 pub(crate) struct RendererState {
-  pool: Weak<Pool>,
   pub(crate) fonts: FontStore,
   pub(crate) cache: Cache,
   pub(crate) sources: SourceCache,
@@ -208,13 +207,6 @@ pub(crate) struct RendererState {
 }
 
 impl RendererState {
-  pub(crate) fn pool(&self) -> Result<Arc<Pool>> {
-    self
-      .pool
-      .upgrade()
-      .ok_or_else(|| Error::from_reason("The renderer's environment has closed"))
-  }
-
   /// A render's `fonts` list read against the fonts this renderer holds.
   pub(crate) fn listed(
     &self,
@@ -249,14 +241,14 @@ impl Renderer {
     ts_args_type = "options?: RendererOptions | undefined | null"
   )]
   pub fn new(env: Env, options: Option<Object>) -> Result<Self> {
-    let pool = Pool::register(&env)?;
+    crate::pool::register_cleanup(&env);
+    forward_warnings(&env)?;
 
     let options: RendererOptions = read_options(options)?;
     let cache = options.cache();
 
     Ok(Self {
       state: Arc::new(RendererState {
-        pool,
         fonts: FontStore::new(cache.clone()).map_err(map_error)?,
         cache,
         sources: SourceCache::default(),

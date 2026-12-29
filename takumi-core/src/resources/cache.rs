@@ -771,27 +771,20 @@ fn store(max_bytes: u64, lifecycle: &PoolLifecycle) -> PoolStore {
   let estimated_items = (max_bytes / (4 << 10)).max(1) as usize;
   // `quick_cache` refuses an entry over the hot part of its shard, so one shard that is all hot
   // takes any entry of up to `max_bytes`.
+  #[expect(clippy::expect_used, reason = "both required capacities are set below")]
   let options = OptionsBuilder::new()
     .estimated_items_capacity(estimated_items)
     .weight_capacity(max_bytes)
     .shards(1)
     .hot_allocation(1.0)
-    .build();
-  match options {
-    Ok(options) => Store::with_options(
-      options,
-      ByBytes,
-      DefaultHashBuilder::default(),
-      lifecycle.clone(),
-    ),
-    Err(_) => Store::with(
-      estimated_items,
-      max_bytes,
-      ByBytes,
-      DefaultHashBuilder::default(),
-      lifecycle.clone(),
-    ),
-  }
+    .build()
+    .expect("the cache has both an item capacity and a weight capacity");
+  Store::with_options(
+    options,
+    ByBytes,
+    DefaultHashBuilder::default(),
+    lifecycle.clone(),
+  )
 }
 
 /// One kind of data the pool keeps, as a variant of its key and of its entry.

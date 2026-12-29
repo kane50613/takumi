@@ -14,13 +14,14 @@ use takumi_raster::{RenderOptions, SequentialScene, write_animation};
 
 use crate::{
   NodeSource, deserialize_with_tracing, map_error,
+  pool::install,
   renderer::{AnimationScene, RendererState},
 };
 
 /// An animation's scenes and what they lay out with, read on the JS thread.
 pub(crate) struct AnimationInput {
   scenes: Option<Vec<(NodeSource, u32)>>,
-  pub(crate) state: Arc<RendererState>,
+  state: Arc<RendererState>,
   /// The fonts as they were when the call was made, so a later change leaves this one alone.
   pub(crate) fonts: Arc<Fonts>,
   /// The options, their scenes read into [`Self::scenes`].
@@ -107,7 +108,7 @@ impl Task for RenderAnimationTask {
       .raster(options.quality, options.lossless);
     let fps = options.fps;
 
-    self.0.state.pool()?.install(move || {
+    install(move || {
       let scenes = self
         .0
         .scenes()?

@@ -35,8 +35,7 @@ pub(crate) fn default_mode() -> ImageCacheMode {
   }
 }
 
-/// The share of the glyph bytes one entry may take: a 32nd, what one shard of the cache holds on
-/// an eight-core machine, so a single raster cannot crowd out the glyphs.
+/// Limit each raster to a 32nd of the glyph budget so it cannot crowd out other glyphs.
 const ENTRY_SHARE: u64 = 32;
 
 /// The glyph bytes an entry's share is taken from, the old default glyph budget.

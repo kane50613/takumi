@@ -1,6 +1,6 @@
 //! The parse a needs pass leaves for the render that follows.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use takumi_core::layout::node::Node;
 
 /// What a source text holds: the node tree, and the CSS of its `<style>` elements.
@@ -19,6 +19,11 @@ pub enum SourceKind {
 struct CachedSource {
   kind: SourceKind,
   text: String,
+  state: Mutex<ParseState>,
+}
+
+#[derive(Default)]
+struct ParseState {
   parsed: Option<ParsedSource>,
   rendered: bool,
 }
@@ -35,7 +40,7 @@ pub enum Pass {
 /// The last source. A single render keeps just its text. A repeated document
 /// keeps the parse too, since the layout tree consumes and edits its input.
 #[derive(Default)]
-pub struct SourceCache(Mutex<Option<CachedSource>>);
+pub struct SourceCache(Mutex<Option<Arc<CachedSource>>>);
 
 impl SourceCache {
   /// A needs pass and the render following it count as one use of a document.
@@ -46,48 +51,75 @@ impl SourceCache {
     pass: Pass,
     parse: impl FnOnce(&str) -> Result<ParsedSource, E>,
   ) -> Result<ParsedSource, E> {
-    let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(held) = slot
-      .as_mut()
-      .filter(|held| held.kind == kind && held.text == text)
-    {
-      if pass == Pass::Render && !held.rendered {
-        held.rendered = true;
-        if let Some(tree) = held.parsed.take() {
-          return Ok(tree);
+    let entry = {
+      let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+      match slot.as_ref() {
+        Some(entry) if entry.kind == kind && entry.text == text => Arc::clone(entry),
+        _ => {
+          let entry = Arc::new(CachedSource {
+            kind,
+            text,
+            state: Mutex::default(),
+          });
+          *slot = Some(Arc::clone(&entry));
+          entry
         }
       }
-      if let Some(tree) = &held.parsed {
-        return Ok(tree.clone());
-      }
-      let tree = parse(&text)?;
-      held.parsed = Some(tree.clone());
+    };
+
+    let mut state = entry.state.lock().unwrap_or_else(PoisonError::into_inner);
+    if pass == Pass::Render && !state.rendered {
+      let tree = match state.parsed.take() {
+        Some(tree) => tree,
+        None => parse(&entry.text)?,
+      };
+      state.rendered = true;
       return Ok(tree);
     }
 
-    let parsed = parse(&text)?;
-    *slot = Some(CachedSource {
-      kind,
-      text,
-      parsed: (pass == Pass::Needs).then(|| parsed.clone()),
-      rendered: pass == Pass::Render,
-    });
-    Ok(parsed)
+    if let Some(tree) = &state.parsed {
+      return Ok(tree.clone());
+    }
+    let tree = parse(&entry.text)?;
+    state.parsed = Some(tree.clone());
+    Ok(tree)
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::cell::Cell;
+  use std::{
+    cell::Cell,
+    sync::{
+      Barrier,
+      atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+  };
+
+  #[test]
+  fn different_documents_parse_in_parallel() {
+    let cache = SourceCache::default();
+    let both = Barrier::new(2);
+    thread::scope(|scope| {
+      for text in ["a", "b"] {
+        let cache = &cache;
+        let both = &both;
+        scope.spawn(move || {
+          cache
+            .parse(SourceKind::Html, text.into(), Pass::Render, |s| {
+              both.wait();
+              Ok::<_, ()>((Node::text(s), Vec::new()))
+            })
+            .unwrap();
+        });
+      }
+    });
+  }
 
   #[test]
   fn concurrent_needs_share_one_parse() {
-    use std::{
-      sync::atomic::{AtomicUsize, Ordering},
-      thread,
-    };
-
     let cache = SourceCache::default();
     let calls = AtomicUsize::new(0);
     thread::scope(|scope| {
@@ -118,7 +150,19 @@ mod tests {
         })
         .unwrap();
     };
-    let retains_tree = || cache.0.lock().unwrap().as_ref().unwrap().parsed.is_some();
+    let retains_tree = || {
+      cache
+        .0
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .state
+        .lock()
+        .unwrap()
+        .parsed
+        .is_some()
+    };
     read(SourceKind::Html, "a", Pass::Needs);
     assert!(retains_tree());
     // Loading fonts can require another needs pass for the same render.

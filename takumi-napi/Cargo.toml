@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 serde.workspace = true
 rayon.workspace = true
 napi-derive.workspace = true
+arc-swap.workspace = true
 
 [dependencies.napi]
 workspace = true

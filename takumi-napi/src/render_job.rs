@@ -16,7 +16,7 @@ use crate::{NodeSource, RenderInput, map_error, renderer::RendererState};
 /// A render of a node tree, read on the JS thread and drawn on a worker.
 pub(crate) struct RenderJob {
   input: Option<RenderInput>,
-  pub(crate) state: Arc<RendererState>,
+  state: Arc<RendererState>,
   /// The fonts as they were when the call was made, so a later change leaves this one alone.
   pub(crate) fonts: Arc<Fonts>,
   pub(crate) options: RenderOptions,

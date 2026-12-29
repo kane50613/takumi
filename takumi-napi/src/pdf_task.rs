@@ -20,6 +20,7 @@ use takumi_core::{Fonts, layout::node::Node};
 use crate::{
   NodeSource, map_error,
   needs_task::with_listed,
+  pool::install,
   renderer::{PdfMeasuredSize, RenderNeeds, RendererState},
 };
 
@@ -116,7 +117,7 @@ impl Task for PdfRenderTask {
   type JsValue = Uint8Array;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    self.0.state.pool()?.install(|| {
+    install(|| {
       let document = self.0.document(Pass::Render)?;
 
       document
@@ -137,7 +138,7 @@ impl Task for PdfMeasureTask {
   type JsValue = PdfMeasuredSize;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    self.0.state.pool()?.install(|| {
+    install(|| {
       let document = self.0.document(Pass::Render)?;
 
       document
@@ -180,7 +181,7 @@ impl Task for PdfNeedsTask {
   type JsValue = RenderNeeds;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    self.job.state.pool()?.install(|| {
+    install(|| {
       let document = self.job.document(Pass::Needs)?;
 
       document

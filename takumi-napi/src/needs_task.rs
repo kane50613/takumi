@@ -11,6 +11,7 @@ use takumi_raster::needs;
 
 use crate::{
   NodeSource,
+  pool::install,
   render_animation_task::AnimationInput,
   render_job::RenderJob,
   renderer::{RenderNeeds, RendererState},
@@ -53,11 +54,7 @@ impl Task for NeedsTask {
   type JsValue = RenderNeeds;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    self
-      .job
-      .state
-      .pool()?
-      .install(|| Ok(needs(self.job.raster(Pass::Needs)?)))
+    install(|| Ok(needs(self.job.raster(Pass::Needs)?)))
   }
 
   fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -96,7 +93,7 @@ impl Task for AnimationNeedsTask {
   type JsValue = RenderNeeds;
 
   fn compute(&mut self) -> Result<Self::Output> {
-    self.input.state.pool()?.install(|| {
+    install(|| {
       Ok(
         self
           .input

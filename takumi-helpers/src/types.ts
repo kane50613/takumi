@@ -125,7 +125,7 @@ export type CacheMode = "auto" | "none";
 export interface CacheOptions {
   /**
    * The estimated bytes available for entries the renderer can evict. Set to `0` to disable caching.
-   * Registered fonts, fonts in use and persistent images stay outside this limit.
+   * Registered fonts and fonts in use stay outside this limit.
    * @default 32 MiB in WebAssembly, 128 MiB on native targets
    */
   maxBytes?: number;

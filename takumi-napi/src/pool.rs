@@ -1,88 +1,34 @@
-//! One Rayon pool per process. Each task sends warnings to its own N-API environment.
-//! Join the workers before Windows ExitProcess can terminate them mid-render (#763).
+//! An owned rayon thread pool that is joined on N-API teardown.
+//!
+//! rayon's global pool spawns detached daemon workers and never joins them. On
+//! Windows, `ExitProcess` force-terminates them mid-flight during process exit,
+//! faulting with `0xC0000005` (#763). This pool keeps its workers'
+//! [`JoinHandle`]s and joins them from an env cleanup hook, so none are alive
+//! when the process exits. All parallel work runs through [`install`].
 
 use std::{
-  cell::RefCell,
-  sync::{Arc, Mutex, OnceLock, PoisonError, Weak},
+  sync::Arc,
   thread::{Builder, JoinHandle, yield_now},
 };
 
-use napi::{Env, Result, threadsafe_function::ThreadsafeFunctionCallMode};
+use arc_swap::ArcSwapOption;
+use napi::Env;
 use rayon::{ThreadPool, ThreadPoolBuilder};
-use takumi_bindings_common::warning::WarningLog;
 use takumi_core::layout::node::RENDER_STACK_SIZE;
 
-use crate::warning::{PrintWarning, printer};
-
-thread_local! {
-  static CURRENT: RefCell<Weak<Pool>> = const { RefCell::new(Weak::new()) };
-}
-
-static SHARED: Mutex<Weak<Workers>> = Mutex::new(Weak::new());
-
-struct Workers {
-  pool: Option<ThreadPool>,
+/// The pool and its workers' handles, joined once the pool is dropped.
+struct Pool {
+  pool: ThreadPool,
   handles: Vec<JoinHandle<()>>,
 }
 
-impl Drop for Workers {
-  fn drop(&mut self) {
-    drop(self.pool.take());
-    for handle in self.handles.drain(..) {
-      let _ = handle.join();
-    }
-  }
-}
-
-pub(crate) struct Pool {
-  print: PrintWarning,
-  workers: OnceLock<Arc<Workers>>,
-}
-
 impl Pool {
-  /// Keep the console alive until this environment finishes its last task.
-  pub(crate) fn register(env: &Env) -> Result<Weak<Self>> {
-    if let Some(pool) = CURRENT.with_borrow(Weak::upgrade) {
-      return Ok(Arc::downgrade(&pool));
-    }
-
-    let pool = Arc::new(Self {
-      print: printer(env)?,
-      workers: OnceLock::new(),
-    });
-    let owner = Arc::downgrade(&pool);
-    env.add_env_cleanup_hook(pool, Self::shutdown)?;
-    CURRENT.set(owner.clone());
-    WarningLog::install(Self::send);
-    Ok(owner)
-  }
-
-  fn send(message: String) {
-    if let Some(pool) = CURRENT.with_borrow(Weak::upgrade) {
-      pool
-        .print
-        .call(message, ThreadsafeFunctionCallMode::NonBlocking);
-    }
-  }
-
-  fn workers(&self) -> Option<&Workers> {
-    if let Some(workers) = self.workers.get() {
-      return Some(workers);
-    }
-    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
-    let workers = match shared.upgrade() {
-      Some(workers) => workers,
-      None => {
-        let workers = Arc::new(Self::build()?);
-        *shared = Arc::downgrade(&workers);
-        workers
-      }
-    };
-    Some(self.workers.get_or_init(|| workers))
-  }
-
-  fn build() -> Option<Workers> {
+  /// Builds an owned pool whose worker `JoinHandle`s are retained for joining.
+  fn build() -> Option<Self> {
     let mut handles = Vec::new();
+
+    // `spawn_handler` is `FnMut` and called synchronously during `build`, so the
+    // handles can be collected without interior mutability.
     let pool = ThreadPoolBuilder::new()
       .stack_size(RENDER_STACK_SIZE)
       .spawn_handler(|thread| {
@@ -99,43 +45,78 @@ impl Pool {
       .build()
       .ok()?;
 
-    Some(Workers {
-      pool: Some(pool),
-      handles,
-    })
+    Some(Self { pool, handles })
   }
 
-  /// The cleanup hook owns the pool. Only work still running holds another strong reference.
-  fn shutdown(mut pool: Arc<Self>) {
-    loop {
-      match Arc::try_unwrap(pool) {
-        Ok(_) => return,
-        Err(shared) => {
-          pool = shared;
-          yield_now();
-        }
+  /// Drops the pool so its workers exit, then joins them.
+  fn join(self) {
+    drop(self.pool);
+    for handle in self.handles {
+      let _ = handle.join();
+    }
+  }
+}
+
+static SHARED: ArcSwapOption<Pool> = ArcSwapOption::const_empty();
+
+/// The current pool, built again if a previous N-API environment shut it down on its own
+/// teardown. Of two threads building at once, the one that loses joins its own pool.
+fn pool() -> Option<Arc<Pool>> {
+  if let Some(pool) = SHARED.load_full() {
+    return Some(pool);
+  }
+
+  let built = Arc::new(Pool::build()?);
+  let previous = SHARED.compare_and_swap(&None::<Arc<Pool>>, Some(Arc::clone(&built)));
+
+  match &*previous {
+    None => Some(built),
+    Some(current) => {
+      let current = Arc::clone(current);
+
+      if let Ok(built) = Arc::try_unwrap(built) {
+        built.join();
+      }
+      Some(current)
+    }
+  }
+}
+
+/// Runs `op` with all nested rayon work dispatched to the owned pool.
+pub(crate) fn install<OP, R>(op: OP) -> R
+where
+  OP: FnOnce() -> R + Send,
+  R: Send,
+{
+  match pool() {
+    Some(pool) => pool.pool.install(op),
+    None => op(),
+  }
+}
+
+/// Joins the pool's workers so none outlive the N-API environment, first waiting for any work
+/// still in flight to let go of the pool.
+fn shutdown() {
+  let Some(mut pool) = SHARED.swap(None) else {
+    return;
+  };
+
+  loop {
+    match Arc::try_unwrap(pool) {
+      Ok(pool) => return pool.join(),
+      Err(shared) => {
+        pool = shared;
+        yield_now();
       }
     }
   }
+}
 
-  /// Bind the console for the duration of the task, including a retry after a build failure.
-  pub(crate) fn install<R: Send>(
-    self: &Arc<Self>,
-    op: impl FnOnce() -> Result<R> + Send,
-  ) -> Result<R> {
-    let run = || {
-      struct Restore(Weak<Pool>);
-      impl Drop for Restore {
-        fn drop(&mut self) {
-          CURRENT.set(std::mem::take(&mut self.0));
-        }
-      }
-      let _restore = Restore(CURRENT.replace(Arc::downgrade(self)));
-      op()
-    };
-    match self.workers().and_then(|workers| workers.pool.as_ref()) {
-      Some(pool) => pool.install(run),
-      None => run(),
-    }
-  }
+/// Joins the pool when the calling N-API environment tears down.
+///
+/// Registered per `Renderer`, not deduplicated: [`shutdown`] is idempotent, and
+/// registering on every environment that builds a pool is what keeps a pool
+/// rebuilt by one environment from outliving another's teardown.
+pub(crate) fn register_cleanup(env: &Env) {
+  let _ = env.add_env_cleanup_hook((), |_| shutdown());
 }

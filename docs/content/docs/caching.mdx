@@ -9,7 +9,7 @@ Caching works without setup. Create your `fonts` list, and any `Renderer`, once 
 
 ## What a renderer keeps
 
-A renderer keeps decoded images, glyphs, fonts, and parsed styles in one pool. By default, each renderer keeps up to 32 MiB in WebAssembly or 128 MiB on native targets. When the pool fills up, the renderer evicts entries it hasn't reused. Registered fonts, fonts in use and persistent images stay outside this limit.
+A renderer keeps decoded images, glyphs, fonts, and parsed styles in one pool. By default, each renderer keeps up to 32 MiB in WebAssembly or 128 MiB on native targets. When the pool fills up, the renderer evicts entries it hasn't reused. Registered fonts and fonts in use stay outside this limit.
 
 In WebAssembly, leave room for the document and the pixels you're drawing. A 2400 × 1260 image needs about 12 MiB for the RGBA pixels alone. `maxBytes` limits the cache. It doesn't limit the memory a render can use or shrink WebAssembly memory after a large render.
 
