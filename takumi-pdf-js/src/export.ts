@@ -37,8 +37,10 @@ export type {
   FontCacheOptions,
   RendererOptions,
 } from "../pkg/takumi_pdf_wasm";
-export type { FontLoader, ImagesInput, PrepareImagesInput } from "@takumi-rs/bindings-js";
 export type {
+  FontLoader,
+  ImagesInput,
+  PrepareImagesInput,
   DefaultFallbacksOptions,
   Fallback,
   FallbackAsset,
